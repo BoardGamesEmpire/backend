@@ -113,7 +113,9 @@ export class PluginArtifactsController {
   @ApiResponse({ status: Http.Ok, type: PluginArtifactResponseDto })
   @ApiResponse({
     status: Http.BadRequest,
-    description: 'Neither a link nor a file, or both, or a multipart upload in a form the route does not take',
+    description:
+      'Neither a link nor a file, or both, or a multipart upload in a form the route does not take, broken or cut ' +
+      'off (code PLUGIN_ARTIFACT_UPLOAD_INVALID)',
   })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })

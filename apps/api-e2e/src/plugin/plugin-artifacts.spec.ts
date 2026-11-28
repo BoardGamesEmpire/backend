@@ -1,12 +1,14 @@
 import { PluginGrantStatus, RiskLevel } from '@bge/database';
 import type { Actors } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
+import { pollUntil } from '@bge/testing-e2e/poll';
 import type { PluginManifest } from '@boardgamesempire/plugin-manifest';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import request from 'supertest';
 import { restoreShippedCatalog } from '../permission-catalog/shipped-catalog';
 import { requireBaseUrl } from '../support/e2e-env';
+import { expectErrorEnvelope } from '../support/error-envelope';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
 import type { ConsentActUnit } from './consent-act-fixtures';
@@ -348,6 +350,32 @@ describe('plugin install ingress (#1094)', () => {
     expect(await exists(join(pluginsRoot(), artifact.slug))).toBe(false);
     expect(await db.client.pluginArtifact.count({ where: { slug: artifact.slug } })).toBe(0);
     expect(await incoming()).toEqual([]);
+  });
+
+  it("a body cut off before its closing boundary is a coded 400 with none of the parser's text, and keeps nothing (#1174)", async () => {
+    const admin = await actors.admin();
+    const artifact = await buildArtifact();
+    const cutOff = Buffer.concat([
+      Buffer.from(
+        `--BGE\r\nContent-Disposition: form-data; name="sha256"\r\n\r\n${artifact.sha256}\r\n` +
+          '--BGE\r\nContent-Disposition: form-data; name="file"; filename="a.tgz"\r\n\r\n',
+      ),
+      artifact.bytes,
+    ]);
+
+    const refused = await request(baseUrl)
+      .post(ARTIFACTS_PATH)
+      .set(admin.headers)
+      .set('content-type', 'multipart/form-data; boundary=BGE')
+      .send(cutOff);
+
+    expectErrorEnvelope(refused, { status: 400, code: 'PLUGIN_ARTIFACT_UPLOAD_INVALID' });
+    expect(refused.text).not.toContain('Unexpected end of form');
+    expect(await db.client.pluginArtifact.findUnique({ where: { sha256: artifact.sha256 } })).toBeNull();
+    // Multer can answer before the storage has removed its partial file.
+    await pollUntil(async () => ((await incoming()).length === 0 ? true : undefined), {
+      description: '.incoming to be empty',
+    });
   });
 
   it('a raw DatabaseService import must be accepted per specifier (#1094)', async () => {

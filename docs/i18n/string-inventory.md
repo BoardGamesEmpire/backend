@@ -91,14 +91,12 @@ Ordered roughly by value/size. Each is an independent unit of work (good for par
       default. `i18nValidationMessage` now joins it with ", ", and the `@bge/i18n` real-catalog spec
       pins the wording (#144).
 - [x] `libs/api/media` — **DONE**. Real surface was **41 exceptions + 1 success** (inventory said
-      35/1; no `assert()` throws in this lib). The two **controller-scoped** filters
-      (`StorageExceptionFilter`, `MulterExceptionFilter`) render responses themselves, so they now
-      resolve `t()` markers via the shared `translateException` helper (`@bge/i18n`).
-      `MulterExceptionFilter` was narrowed from a bare `@Catch()` to `@Catch(MulterError)` (adds
-      `@types/multer`) — the old catch-all had been silently shadowing the **global** exception _and_
-      validation filters for the whole media-object controller (a latent #142 side-effect; validation
-      errors there now format correctly again). Fixed `storage-exception.filter.ts` passing the raw
-      `exception.message` to clients (info-leak → generic `errors.storage.insufficient`).
+      35/1; no `assert()` throws in this lib). The **controller-scoped**
+      `StorageExceptionFilter` renders responses itself, so it now resolves `t()` markers via the shared
+      `translateException` helper (`@bge/i18n`). What multer and its parser refuse is answered in
+      `MediaFileInterceptor`, before any filter, with `errors.upload.*` (#1605). Fixed
+      `storage-exception.filter.ts` passing the raw `exception.message` to clients (info-leak → generic
+      `errors.storage.insufficient`).
       `QuotaExceededException` is left to the quota lib (message centralized in its ctor); its
       `'storage_bytes'` metric-key args carry a `no-restricted-syntax` escape-hatch.
 - [x] `libs/api/friendship` — **DONE**. Actual surface was **15 exceptions + 3 success** (inventory said
@@ -181,7 +179,8 @@ Ordered roughly by value/size. Each is an independent unit of work (good for par
       renders on `GET /notifications/unread` (`docs/i18n/translated-responses.md`, "Stored markers"). A
       catalog spec keeps each `SAFE_MESSAGE` string equal to its key's `en` text. Added
       `errors.game_import.batch_not_found` + `errors.game_import.failure.*`, `success.game_import.enqueued`,
-      `validation.isUUID`. Both DTOs annotated.
+      `validation.isUUID`, and `errors.game_import.batch_id_invalid` for `ParseUUIDPipe`'s English text (#1606).
+      Both DTOs annotated.
 - [x] `libs/api/system-settings` — **DONE**. 2 exceptions (surface matched inventory; no `assert()`, no
       success bodies). Operator-facing "run the seed" invariants →
       `errors.system_settings.{not_found,multiple}` (mirrors the `safe_http.no_policy` / `multiple_policies`
@@ -349,9 +348,9 @@ unavailable`; signature/not-found remapped inside `media-object.service.ts` to
 
   The framework's own copy is catalog copy too, on both transports together (#527); see the next entry.
 
-- **Framework-written copy** — **DONE (#527, #1261)**. Copy that Nest, the throttler or body-parser wrote,
-  which never passed through a catalog, now renders from the `errors.request.*` keys in the request's
-  or connection's locale:
+- **Framework-written copy** — **DONE (#527, #1261, #1605)**. Copy that Nest, the throttler, body-parser or
+  multer wrote, which never passed through a catalog, now renders from the `errors.request.*` and
+  `errors.upload.*` keys in the request's or connection's locale:
   - an unexpected error's 500, over HTTP (`UnknownErrorFilter`), on a WebSocket frame (`WsErrorFilter`)
     and at the handshake (`authenticated.gateway.ts`), was "Internal server error":
     `errors.request.failed`;
@@ -360,10 +359,15 @@ unavailable`; signature/not-found remapped inside `media-object.service.ts` to
   - body-parser's 413 for a body over the limit, and its text for any other request it can't read,
     malformed JSON included: `errors.request.too_large` and `errors.request.unreadable`;
   - Express's text for a path it can't decode: `errors.request.path_unreadable`;
+  - multer's and its parser's text for a media upload they refuse (`MediaFileInterceptor`, #1605):
+    `errors.upload.too_large` and `errors.upload.invalid`;
   - Nest's `Cannot GET /x` for a request no route matches: `errors.request.route_not_found`.
 
   `AuthGuard`'s "Unauthorized" and "Insufficient permissions" are gone: the api runs `ActorAuthGuard`
   instead (#529), and a `WsException` gets the generic 500.
+
+  Still English: an unknown quota scope's 400, where `ParseEnumPipe(QuotaScope)` in
+  `quotas.controller.ts` answers Nest's own "Validation failed (enum string is expected)", with no code.
 
 ---
 

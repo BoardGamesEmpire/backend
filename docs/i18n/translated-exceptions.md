@@ -51,8 +51,15 @@ better-auth writes itself (below):
   - `REQUEST_UNREADABLE`: any other 4xx for a request body-parser or Express
     can't read, with its own status, such as a 400 for malformed JSON or a 415
     for an unknown charset;
-  - `REQUEST_PATH_UNREADABLE`: a 400 for a path the server can't read, such as
-    one Express can't decode (`%FF`);
+  - `REQUEST_PATH_UNREADABLE`: a 400 for a path the server can't read: one
+    Express can't decode (`%FF`), or one holding a NUL (`%00`), which
+    `UnreadablePathMiddleware` refuses, not the framework (#1504);
+  - `UPLOAD_TOO_LARGE`: a 413 for a media upload over the size limit (#1605);
+  - `UPLOAD_INVALID`: a 400 for any other media upload the server can't take or
+    read, such as one cut off before its end, a file in the wrong field, or a
+    multipart type other than `multipart/form-data` (#1605). A file of a
+    disallowed type is a 415 and a request with no file a 400, neither with a
+    code;
   - `RATE_LIMITED`: a 429 from a throttler tier, over HTTP and WebSocket, and
     from `/api/auth`'s own rate limiter.
 
@@ -96,8 +103,8 @@ better-auth writes itself (below):
   `status`, which RFC 9457 problem details keep for the HTTP status code (#1114).
 
 `errorEnvelope(status, message, fields?)` in `@bge/i18n` builds it. Every
-producer goes through it: the global filter and the controller-scoped plugin,
-storage and upload filters (via `translateException`), the WebSocket payloads
+producer goes through it: the global filter and the controller-scoped plugin
+and storage filters (via `translateException`), the WebSocket payloads
 (via `renderErrorBody`), the last-resort filter for errors that aren't
 `HttpException`s, the Host check that answers before Nest sees a request, and
 `/api/auth`'s own answers. A failed health check is an envelope too:
@@ -109,9 +116,10 @@ auth gates among them, keep its `{ code, message }` shape.
 
 ### What the framework writes (#527)
 
-Nest, the throttler and body-parser answer some errors themselves, in English
-and without `error`. Each is replaced at its source, so it leaves as the
-envelope with catalog copy (`errors.request.*`) in the request locale:
+Nest, the throttler, body-parser and multer answer some errors themselves, in
+English and without `error`. Each of these is replaced at its source, so it
+leaves as the envelope with catalog copy (`errors.request.*`, or
+`errors.upload.*` for a media upload) in the request locale:
 
 - **`UnknownErrorFilter`**, a global `@Catch()` registered so that it is tried
   last, answers everything that isn't an `HttpException`:
@@ -132,6 +140,13 @@ envelope with catalog copy (`errors.request.*`) in the request locale:
   The thrower's own text never reaches the client. It extends
   `I18nExceptionFilter` and answers through it, so the two render alike.
 
+- **`MediaFileInterceptor`** (`libs/api/media`) extends Nest's `FileInterceptor`,
+  which answers a media upload that multer or its parser refuses with their own
+  text. It throws a `CodedHttpException` in its place: `UPLOAD_TOO_LARGE` with
+  `errors.upload.too_large`, or `UPLOAD_INVALID` with `errors.upload.invalid`.
+  The original error stays on the `cause`, and an `UPLOAD_INVALID` logs its text
+  as a warning. The 415 for a type the server doesn't take is the interceptor's
+  own, from its `fileFilter`, and is unchanged (#1605).
 - **`RateLimitGuard`** replaces `ThrottlerGuard` app-wide, and is the base of
   `WsThrottlerGuard`. It throws a `CodedHttpException` 429, `RATE_LIMITED`,
   in place of "ThrottlerException: Too Many Requests". The headers the
@@ -155,6 +170,11 @@ envelope with catalog copy (`errors.request.*`) in the request locale:
   set exactly when a route matched, so a 404 a handler throws is never
   stamped. A 404 that already carries a code keeps it, even one a middleware
   throws before routing.
+
+Nest's `ParseEnumPipe` is not replaced: `PATCH /quotas/:scope/:scopeId/:resource`
+(`quotas.controller.ts`) answers an unknown scope with a 400 that carries Nest's
+own "Validation failed (enum string is expected)", in English in every locale
+and with no code.
 
 ### Throwing a coded refusal
 
@@ -227,8 +247,9 @@ locale yet:
   `BetterAuthModule`, a global module, and Nest registers a global module's
   middleware ahead of the app's own, so it runs before any CLS scope exists
   (#527);
-- Express's refusal of a path it can't decode. That same middleware's route is a
-  wildcard, so the path is decoded, and refused, as the route is matched (#1261).
+- Express's refusal of a path it can't decode. That same middleware is a wildcard
+  route registered ahead of the app's own, so the path is decoded, and refused,
+  as that route is matched (#1261).
 
 For these, the global filters (`I18nExceptionFilter`, and `UnknownErrorFilter`
 through it) resolve the locale from the request's `Accept-Language` header
@@ -262,7 +283,7 @@ const refusal = new HttpException(t('errors.storage.unavailable'), Http.ServiceU
 super.catch(translateException(refusal, this.i18n, this.auditContext), host);
 ```
 
-`libs/api/media` does this for its storage/multer filters. Keep such filters
+`libs/api/media` does this for its storage filter. Keep such filters
 **narrow** (`@Catch(SpecificError)`), never a bare `@Catch()`: a catch-all on a
 controller shadows the global exception _and_ validation filters for every route
 on it, silently bypassing translation.

@@ -11,7 +11,7 @@ import type { Observable } from 'rxjs';
 import { finalize } from 'rxjs';
 import { PluginArtifactUploadInvalidError } from './plugin-artifact-upload-invalid.error';
 import type { PluginArtifactUploadedFile } from './plugin-artifact-upload.storage';
-import { PluginArtifactUploadStorage } from './plugin-artifact-upload.storage';
+import { isUploadStorageFailure, PluginArtifactUploadStorage } from './plugin-artifact-upload.storage';
 
 const UPLOAD_FIELD = 'file';
 
@@ -19,19 +19,22 @@ const UPLOAD_FIELD = 'file';
 type UploadHandler = ReturnType<ReturnType<typeof multer>['single']>;
 
 /**
- * Multer's own size limit can fire before the storage's counter does (the
- * limit is one byte over the cap), so it maps to the same domain error. Every
- * other multer error is a malformed request, which the exception filter
- * answers with localized copy and a stable code; multer's English message
- * stays on the cause, for the log. Errors from the storage engine pass
- * through unchanged.
+ * The storage's own failures pass through unchanged. Every other error is a
+ * request the route can't take or couldn't read (#1174): multer's own errors,
+ * the parser's on a body that is broken or cut off, and the request stream's
+ * when the client goes away. The exception filter answers those with localized
+ * copy and a stable code, and the original stays on the cause.
+ *
+ * One of multer's errors has its own answer: its size limit can fire before
+ * the storage's counter does (the limit is one byte over the cap), so it maps
+ * to the same domain error.
  */
 export const transformUploadError = (error: unknown): unknown => {
-  if (!(error instanceof MulterError)) {
+  if (isUploadStorageFailure(error)) {
     return error;
   }
 
-  if (error.code === 'LIMIT_FILE_SIZE') {
+  if (error instanceof MulterError && error.code === 'LIMIT_FILE_SIZE') {
     return new PluginArtifactTooLargeError(PLUGIN_ARCHIVE_MAX_COMPRESSED_BYTES);
   }
 
@@ -80,13 +83,26 @@ export class PluginArtifactUploadInterceptor implements NestInterceptor {
     const http = context.switchToHttp();
     const request = http.getRequest<Parameters<UploadHandler>[0] & { file?: PluginArtifactUploadedFile }>();
 
-    await new Promise<void>((resolve, reject) =>
-      this.upload(request, http.getResponse(), (error: unknown) =>
-        error ? reject(transformUploadError(error)) : resolve(),
-      ),
-    );
+    try {
+      await new Promise<void>((resolve, reject) =>
+        this.upload(request, http.getResponse(), (error: unknown) => (error ? reject(error) : resolve())),
+      );
+    } catch (error) {
+      // Not in the callback: multer runs it twice when it finds no boundary and
+      // the client then leaves, and only the first is the answer.
+      throw this.uploadFailure(error);
+    }
 
     return next.handle().pipe(finalize(() => this.removeUpload(request.file)));
+  }
+
+  private uploadFailure(error: unknown): unknown {
+    const failure = transformUploadError(error);
+    if (failure !== error && !(error instanceof MulterError)) {
+      this.logger.warn(`Refused a plugin artifact upload the server couldn't read: ${String(error)}`);
+    }
+
+    return failure;
   }
 
   private removeUpload(file: PluginArtifactUploadedFile | undefined): void {

@@ -726,7 +726,7 @@ function buildRenderers(): RendererMap {
     fields: { reason: exception.reason },
   }));
 
-  // Multer's own message names the field in English, so it stays on the cause.
+  // The original error's English text stays on the cause, out of the answer.
   renders(PluginArtifactUploadInvalidError, () => ({
     status: Http.BadRequest,
     message: t('errors.plugin.artifact_upload_invalid'),
