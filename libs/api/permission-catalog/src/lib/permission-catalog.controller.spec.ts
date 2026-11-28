@@ -2,9 +2,7 @@ import { Action, ResourceType, RiskLevel } from '@bge/database';
 import type { AppAbility } from '@bge/permissions';
 import { CHECK_POLICIES_KEY, PoliciesGuard } from '@bge/permissions';
 import { createTestingModuleWithDb } from '@bge/testing';
-import { ROUTE_ARGS_METADATA } from '@nestjs/common/constants';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
-import { CatalogEntryNamePipe } from './catalog-entry-name.pipe';
 import { PermissionCatalogController } from './permission-catalog.controller';
 import { PermissionCatalogService } from './permission-catalog.service';
 
@@ -83,33 +81,6 @@ describe('PermissionCatalogController (#772)', () => {
     expect(service.handBackPermission).toHaveBeenCalledWith('update:event');
     expect(service.handBackRole).toHaveBeenCalledWith('HouseholdMember');
     expect(service.handBackGrant).toHaveBeenCalledWith('User', 'read:game');
-  });
-});
-
-describe('PermissionCatalogController path parameters (#772)', () => {
-  /** Every route parameter the controller declares, by handler: its name and the pipes it runs. */
-  const routeParams = () =>
-    Object.getOwnPropertyNames(PermissionCatalogController.prototype)
-      .filter((method) => method !== 'constructor')
-      .flatMap((method) =>
-        Object.values(
-          (Reflect.getMetadata(ROUTE_ARGS_METADATA, PermissionCatalogController, method) ?? {}) as Record<
-            string,
-            { data?: unknown; pipes: unknown[] }
-          >,
-        )
-          .filter(({ data }) => data === 'slug' || data === 'name')
-          .map(({ data, pipes }) => ({ method, data, pipes })),
-      );
-
-  // A NUL in a slug or a name would otherwise reach Postgres, which refuses
-  // it with a bare 500; the pipe answers 404 as for any unknown name.
-  it('runs every :slug and :name through CatalogEntryNamePipe', () => {
-    const params = routeParams();
-
-    // Not vacuous: seven routes take one or both.
-    expect(params).toHaveLength(10);
-    expect(params.filter(({ pipes }) => !pipes.includes(CatalogEntryNamePipe))).toEqual([]);
   });
 });
 

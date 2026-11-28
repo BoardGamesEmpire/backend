@@ -12,9 +12,9 @@ import { createTestDatabase } from '../support/test-db';
  * validation, coded throws, a pipe, the Host check that answers before Nest
  * sees the request, `/api/auth`'s own answers, and what the framework writes
  * itself: an unmatched route's 404, body-parser's 413, and the 400s for
- * malformed JSON and a path Express can't decode (#527, #634, #1261). Each
- * case is a producer, so a new one that skips the envelope shows up here as
- * one failing case.
+ * malformed JSON and a path Express can't decode, and a middleware's refusal
+ * of a NUL in a path (#527, #634, #1261, #1504). Each case is a producer, so a
+ * new one that skips the envelope shows up here as one failing case.
  *
  * The throttler's 429 is pinned where a tier is tripped on purpose,
  * `feedback/feedback-throttle.spec.ts`: tripping one here would spend a
@@ -115,6 +115,33 @@ describe('every HTTP error leaves in one envelope (#1260)', () => {
 
     expectErrorEnvelope(response, { status: 400, code: 'REQUEST_PATH_UNREADABLE' });
     expect(response.text).not.toContain('%FF');
+  });
+
+  // Postgres refuses a NUL in a query's text, which would fail as a 500. The
+  // household route is the case a pipe could not reach: its liveness guard looks
+  // the household up by the path parameter before any pipe runs (#1504, #1205).
+  it('a coded 400 for a NUL in a path, on a route whose guard queries with the parameter (#1504)', async () => {
+    const owner = await actors.user();
+    const { household } = await actors.householdWithMembers({ owner });
+
+    const response = await request(baseUrl).get(`/api/households/${household.id}%00/invites`).set(owner.headers);
+
+    expectErrorEnvelope(response, { status: 400, code: 'REQUEST_PATH_UNREADABLE' });
+  });
+
+  it('a coded 400 for a NUL in a path, for a signed-in user (#1504)', async () => {
+    const user = await actors.user();
+
+    const response = await request(baseUrl).get('/api/api-keys/abc%00def').set(user.headers);
+
+    expectErrorEnvelope(response, { status: 400, code: 'REQUEST_PATH_UNREADABLE' });
+  });
+
+  // 400, not 401: the middleware answers before the guards.
+  it('a coded 400 for a NUL in a path, with no credential (#1504)', async () => {
+    const response = await request(baseUrl).get('/api/events/%00');
+
+    expectErrorEnvelope(response, { status: 400, code: 'REQUEST_PATH_UNREADABLE' });
   });
 
   it('the Host check, which answers before Nest sees the request', async () => {

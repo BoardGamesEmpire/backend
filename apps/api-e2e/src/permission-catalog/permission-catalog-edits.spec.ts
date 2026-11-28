@@ -494,16 +494,16 @@ describe('the Owner edits the permission catalog (#772)', () => {
     });
   });
 
-  // Postgres refuses a NUL in a query's text, which surfaced as a bare 500;
-  // no entry can be named so, so it is answered as an unknown name is.
-  it('answers a slug or a role name holding NUL with 404 CATALOG_ENTRY_NOT_FOUND', async () => {
+  // Postgres refuses a NUL in a query's text, which would fail as a 500; the
+  // path is refused as unreadable before any route sees it (#1504).
+  it('answers a slug or a role name holding NUL with 400 REQUEST_PATH_UNREADABLE (#1504)', async () => {
     const owner = await actors.owner();
 
-    const slug = await editPermission(owner, 'read:game%00', { reason: EDITED_REASON }).expect(404);
-    const name = await revokeGrant(owner, `${SystemRole.User}%00`, 'read:game').expect(404);
+    const slug = await editPermission(owner, 'read:game%00', { reason: EDITED_REASON }).expect(400);
+    const name = await revokeGrant(owner, `${SystemRole.User}%00`, 'read:game').expect(400);
 
-    expect(slug.body).toMatchObject({ code: 'CATALOG_ENTRY_NOT_FOUND' });
-    expect(name.body).toMatchObject({ code: 'CATALOG_ENTRY_NOT_FOUND' });
+    expect(slug.body).toMatchObject({ code: 'REQUEST_PATH_UNREADABLE' });
+    expect(name.body).toMatchObject({ code: 'REQUEST_PATH_UNREADABLE' });
   });
 
   it('refuses to take full control from the Owner with CATALOG_OWNER_LOCKOUT, and the Owner still reads the permission catalog', async () => {
