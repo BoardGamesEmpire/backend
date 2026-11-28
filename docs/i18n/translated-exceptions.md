@@ -44,10 +44,15 @@ better-auth writes itself (below):
   SCREAMING_SNAKE (`CATALOG_ENTRY_CHANGED`, `QUOTA_EXCEEDED`), so a client can
   branch on it, or announce its own copy for it, without parsing the message.
   There is no generic per-status code: a plain 404 or an unknown 500 carries
-  none. The framework's own refusals carry these (#527, #634):
+  none. The framework's own refusals carry these (#527, #634, #1261):
   - `ROUTE_NOT_FOUND`: a 404 for a request no route matched;
   - `REQUEST_TOO_LARGE`: a 413 for a body over the limit, here and on
     `/api/auth`;
+  - `REQUEST_UNREADABLE`: any other 4xx for a request body-parser or Express
+    can't read, with its own status, such as a 400 for malformed JSON or a 415
+    for an unknown charset;
+  - `REQUEST_PATH_UNREADABLE`: a 400 for a path the server can't read, such as
+    one Express can't decode (`%FF`);
   - `RATE_LIMITED`: a 429 from a throttler tier, over HTTP and WebSocket, and
     from `/api/auth`'s own rate limiter.
 
@@ -116,14 +121,13 @@ envelope with catalog copy (`errors.request.*`) in the request locale:
     outage is, and a frame, a WebSocket handshake and `/api/auth` answer it
     the same way. A deadlock is not one: it keeps its 409
     `TRANSACTION_DEADLOCK`;
-  - a body over the limit (body-parser's 413) is `REQUEST_TOO_LARGE`;
-  - any other request body-parser can't read keeps its 4xx status, with
-    `errors.request.unreadable` and no code. The parser's own text goes to
-    the log as a warning;
+  - an `http-errors` error thrown inside a handler, where Nest doesn't map it,
+    is answered as `I18nExceptionFilter` answers body-parser's, below;
   - anything else, a bug's `Error`, a 5xx, or another library's error that
     only carries a status (better-auth's `APIError`), is logged and answered
     as a 500 with `errors.request.failed` and no code. An `http-errors` error
-    is told apart by its `expose` flag.
+    is told apart by its `expose` flag, and one that is unexposed or a 5xx is
+    answered this way too.
 
   The thrower's own text never reaches the client. It extends
   `I18nExceptionFilter` and answers through it, so the two render alike.
@@ -132,16 +136,25 @@ envelope with catalog copy (`errors.request.*`) in the request locale:
   `WsThrottlerGuard`. It throws a `CodedHttpException` 429, `RATE_LIMITED`,
   in place of "ThrottlerException: Too Many Requests". The headers the
   throttler sets, `Retry-After` among them, are unchanged.
-- **`I18nExceptionFilter`** answers a 404 for a request no route matched,
-  where Nest says `Cannot GET /x`, with `ROUTE_NOT_FOUND` and
-  `errors.request.route_not_found`. It reads Express's `req.route`, which is
+- **`I18nExceptionFilter`** answers what Nest makes an `HttpException` from
+  before any filter sees it, with the parser's or the router's own text. Nest
+  keeps the original error as the exception's `cause`, which is how the filter
+  recognises it. That text never reaches the client:
+  - a body over the limit (body-parser's 413) is `REQUEST_TOO_LARGE`, with
+    `errors.request.too_large`;
+  - any other request body-parser or Express can't read, malformed JSON
+    included, keeps its 4xx status and is `REQUEST_UNREADABLE`, with
+    `errors.request.unreadable`. The text goes to the log as a warning. A 404
+    gets no code here (#634);
+  - a path Express can't decode is a 400 `REQUEST_PATH_UNREADABLE`, with
+    `errors.request.path_unreadable`, logged the same way (#1261).
+
+  It also answers a 404 for a request no route matched, where Nest says
+  `Cannot GET /x`, with `ROUTE_NOT_FOUND` and `errors.request.route_not_found`.
+  It reads Express's `req.route`, which is
   set exactly when a route matched, so a 404 a handler throws is never
   stamped. A 404 that already carries a code keeps it, even one a middleware
   throws before routing.
-
-One framework body is still the parser's own: a malformed JSON body's 400
-carries the parser's English text, because Nest turns that error into a
-`BadRequestException` before any filter sees it (#1261).
 
 ### Throwing a coded refusal
 
@@ -213,7 +226,9 @@ locale yet:
 - body-parser's refusals, such as the 413. Its middleware comes from
   `BetterAuthModule`, a global module, and Nest registers a global module's
   middleware ahead of the app's own, so it runs before any CLS scope exists
-  (#527).
+  (#527);
+- Express's refusal of a path it can't decode. That same middleware's route is a
+  wildcard, so the path is decoded, and refused, as the route is matched (#1261).
 
 For these, the global filters (`I18nExceptionFilter`, and `UnknownErrorFilter`
 through it) resolve the locale from the request's `Accept-Language` header

@@ -307,6 +307,7 @@
     "rate_limited": "Too many requests in a short time. Wait a moment, then try again",
     "too_large": "This request was too large for the server to read, so nothing was changed",
     "unreadable": "The server couldn't read this request, so nothing was changed",
+    "path_unreadable": "This address holds characters the server can't read. Check the address, or update the app",
     "route_not_found": "Nothing on this server answers at this address. Check the address, or update the app"
   },
   "household": {
@@ -410,6 +411,7 @@
   },
   "game_import": {
     "batch_not_found": "No import batch found for batchId={batchId}",
+    "batch_id_invalid": "This isn't an import's id. Check the address, or update the app",
     "failure": {
       "not_found": "The requested game could not be found on the gateway.",
       "gateway_error": "Fetching game data from the gateway failed.",

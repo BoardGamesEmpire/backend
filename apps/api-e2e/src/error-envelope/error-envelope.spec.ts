@@ -11,7 +11,8 @@ import { createTestDatabase } from '../support/test-db';
  * One error envelope from every producer (#1260): the global filter's markers,
  * validation, coded throws, a pipe, the Host check that answers before Nest
  * sees the request, `/api/auth`'s own answers, and what the framework writes
- * itself: an unmatched route's 404 and body-parser's 413 (#527, #634). Each
+ * itself: an unmatched route's 404, body-parser's 413, and the 400s for
+ * malformed JSON and a path Express can't decode (#527, #634, #1261). Each
  * case is a producer, so a new one that skips the envelope shows up here as
  * one failing case.
  *
@@ -55,15 +56,12 @@ describe('every HTTP error leaves in one envelope (#1260)', () => {
     expectErrorEnvelope(response, { status: 401, code: 'UNAUTHORIZED' });
   });
 
-  it('a coded 404 from a pipe, before any handler runs', async () => {
-    const owner = await actors.owner();
+  it('a coded 400 from a pipe, before any handler runs (#1606)', async () => {
+    const user = await actors.user();
 
-    const response = await request(baseUrl)
-      .patch('/api/permission-catalog/permissions/read:game%00')
-      .set(owner.headers)
-      .send({ reason: 'A reason the edit never reaches' });
+    const response = await request(baseUrl).get('/api/games/import/not-a-uuid').set(user.headers);
 
-    expectErrorEnvelope(response, { status: 404, code: 'CATALOG_ENTRY_NOT_FOUND' });
+    expectErrorEnvelope(response, { status: 400, code: 'IMPORT_BATCH_ID_INVALID' });
   });
 
   it('a coded 404 for a collection entry the user cannot see (#634)', async () => {
@@ -97,6 +95,26 @@ describe('every HTTP error leaves in one envelope (#1260)', () => {
       .send(JSON.stringify({ name: 'x'.repeat(300 * 1024) }));
 
     expectErrorEnvelope(response, { status: 413, code: 'REQUEST_TOO_LARGE' });
+  });
+
+  it("a coded 400 for malformed JSON, with none of the parser's text (#1261)", async () => {
+    const user = await actors.user();
+
+    const response = await request(baseUrl)
+      .post('/api/languages')
+      .set(user.headers)
+      .set('content-type', 'application/json')
+      .send('{"name":"Klingon",}');
+
+    expectErrorEnvelope(response, { status: 400, code: 'REQUEST_UNREADABLE' });
+    expect(response.text).not.toContain('position');
+  });
+
+  it('a coded 400 for a path Express cannot decode, with none of the path (#1261)', async () => {
+    const response = await request(baseUrl).get('/api/languages/%FF');
+
+    expectErrorEnvelope(response, { status: 400, code: 'REQUEST_PATH_UNREADABLE' });
+    expect(response.text).not.toContain('%FF');
   });
 
   it('the Host check, which answers before Nest sees the request', async () => {

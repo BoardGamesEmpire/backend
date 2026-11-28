@@ -6,6 +6,7 @@ import request from 'supertest';
 import type { Caller } from '../support/api-key';
 import { mintApiKey } from '../support/api-key';
 import { requireBaseUrl } from '../support/e2e-env';
+import { expectErrorEnvelope } from '../support/error-envelope';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
 import { batchEnvelope, listBatchesEnvelope } from './import-wire';
@@ -152,5 +153,17 @@ describe('import status read scope', () => {
     expect(scoped.jobs.map((each) => each.jobId)).toEqual([batches.firstBase]);
 
     await readBatch(key, batches.second).expect(404);
+  });
+
+  // The pipe's own text says "uuid is expected", which names a format; the
+  // refusal carries a code and plain copy instead (#1606).
+  it("answers a malformed batch id with a coded 400 and none of the pipe's text", async () => {
+    const user = await actors.user();
+
+    const response = await readBatch(user, 'not-a-uuid');
+
+    expectErrorEnvelope(response, { status: 400, code: 'IMPORT_BATCH_ID_INVALID' });
+    expect(response.body.message).toBe("This isn't an import's id. Check the address, or update the app");
+    expect(response.text).not.toContain('uuid is expected');
   });
 });

@@ -1,11 +1,21 @@
 import { AuditContextService } from '@bge/actor-context';
 import { I18N_CATALOG_DIR, i18nValidationMessage, t } from '@bge/i18n-core';
-import { Body, Controller, Get, Logger, NotFoundException, Param, Post, Res } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Logger,
+  NotFoundException,
+  Param,
+  Post,
+  Res,
+} from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import { IsString } from 'class-validator';
-import type { Response } from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import { I18nModule, I18nService, I18nValidationExceptionFilter, I18nValidationPipe } from 'nestjs-i18n';
 import { I18nExceptionFilter } from './i18n-exception.filter';
 import { LocaleResolutionService } from './locale-resolution.service';
@@ -20,6 +30,15 @@ const FAILED_COPY =
   "Something went wrong on the server, so your request wasn't completed. Try again, and if it keeps happening, tell the server's admin";
 const TOO_LARGE_COPY = 'This request was too large for the server to read, so nothing was changed';
 const UNREADABLE_COPY = "The server couldn't read this request, so nothing was changed";
+const PATH_UNREADABLE_COPY =
+  "This address holds characters the server can't read. Check the address, or update the app";
+const ROUTE_NOT_FOUND_COPY = 'Nothing on this server answers at this address. Check the address, or update the app';
+
+/** Plain errors of the types Nest's own mapping picks out, with none of the fields a parser sets. */
+const PLAIN_CAUSES: Readonly<Record<string, Error>> = {
+  SyntaxError: new SyntaxError('ours'),
+  URIError: new URIError('ours'),
+};
 
 class NamedDto {
   @IsString({ message: i18nValidationMessage('validation.isString') })
@@ -44,6 +63,11 @@ class TestController {
   @Get('http-error/:status/:expose')
   throwHttpError(@Param('status') status: string, @Param('expose') expose: string): never {
     throw httpError('unsupported charset "X-BOGUS"', Number(status), expose === 'true');
+  }
+
+  @Get('own-cause/:cause')
+  throwOwnException(@Param('cause') cause: string): never {
+    throw new BadRequestException('kept', { cause: PLAIN_CAUSES[cause] });
   }
 
   @Get('half-sent')
@@ -104,6 +128,9 @@ describe('UnknownErrorFilter (integration, #527)', () => {
     app = moduleRef.createNestApplication<NestExpressApplication>({ bodyParser: false });
     app.useBodyParser('json', { limit: BODY_LIMIT });
     app.useGlobalPipes(new I18nValidationPipe({ transform: true }));
+    app.use('/unrouted', (_req: Request, _res: Response, next: NextFunction) =>
+      next(httpError('ENOENT: no such file', 404, true)),
+    );
     await app.listen(0);
     i18n = app.get(I18nService);
   });
@@ -200,25 +227,59 @@ describe('UnknownErrorFilter (integration, #527)', () => {
       const text = await res.text();
 
       expect(res.status).toBe(415);
-      expect(JSON.parse(text)).toEqual({ statusCode: 415, error: 'Unsupported Media Type', message: UNREADABLE_COPY });
+      expect(JSON.parse(text)).toEqual({
+        statusCode: 415,
+        error: 'Unsupported Media Type',
+        code: 'REQUEST_UNREADABLE',
+        message: UNREADABLE_COPY,
+      });
       expect(text).not.toContain('charset');
       // The parser's text goes to the log only (#527).
       expect(warned).toHaveBeenCalledWith(expect.stringContaining('unsupported charset'));
     });
 
-    // Nest 12 maps it to a BadRequestException with the parser's error as its
-    // cause, as it does a 413. Its copy is #1261's to decide, so it is not
-    // answered as an unreadable request here.
-    it("leaves malformed JSON to Nest's own 400 (#1261)", async () => {
+    // Nest maps it to a BadRequestException that carries the parser's text,
+    // with the parser's error as its cause.
+    it.each([
+      ['cut off', '{"name":'],
+      ['not an object', '"text"'],
+    ])("answers malformed JSON (%s) with the coded 400, and logs the parser's text (#1261)", async (_, body) => {
       const res = await fetch(await url('/named'), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: '{"name":',
+        body,
       });
 
       expect(res.status).toBe(400);
-      await expect(res.json()).resolves.not.toMatchObject({ message: UNREADABLE_COPY });
-      expect(warned).not.toHaveBeenCalled();
+      await expect(res.json()).resolves.toEqual({
+        statusCode: 400,
+        error: 'Bad Request',
+        code: 'REQUEST_UNREADABLE',
+        message: UNREADABLE_COPY,
+      });
+      expect(warned).toHaveBeenCalledTimes(1);
+      expect(warned).toHaveBeenCalledWith(expect.stringContaining('JSON'));
+      expect(logged).not.toHaveBeenCalled();
+    });
+
+    // The route matched, so it is no ROUTE_NOT_FOUND either.
+    it('leaves an exposed 404 uncoded by the parser rules (#634)', async () => {
+      const res = await fetch(await url('/http-error/404/true'));
+
+      expect(res.status).toBe(404);
+      await expect(res.json()).resolves.toEqual({ statusCode: 404, error: 'Not Found', message: UNREADABLE_COPY });
+    });
+
+    it('answers an exposed 404 a middleware raises on an unrouted path with ROUTE_NOT_FOUND (#634)', async () => {
+      const res = await fetch(await url('/unrouted'));
+
+      expect(res.status).toBe(404);
+      await expect(res.json()).resolves.toEqual({
+        statusCode: 404,
+        error: 'Not Found',
+        code: 'ROUTE_NOT_FOUND',
+        message: ROUTE_NOT_FOUND_COPY,
+      });
     });
 
     // A 413 is no exception: only an exposed one is the coded REQUEST_TOO_LARGE (#527).
@@ -245,7 +306,50 @@ describe('UnknownErrorFilter (integration, #527)', () => {
     });
   });
 
+  describe('a path Express cannot decode', () => {
+    it('answers with the coded 400, and none of the path (#1261)', async () => {
+      const res = await fetch(await url('/languages/%FF'));
+      const text = await res.text();
+
+      expect(res.status).toBe(400);
+      expect(JSON.parse(text)).toEqual({
+        statusCode: 400,
+        error: 'Bad Request',
+        code: 'REQUEST_PATH_UNREADABLE',
+        message: PATH_UNREADABLE_COPY,
+      });
+      expect(text).not.toContain('%FF');
+      expect(warned).toHaveBeenCalledTimes(1);
+      expect(warned).toHaveBeenCalledWith(
+        "Refused a request the server couldn't read (400): Failed to decode param '%FF'",
+      );
+      expect(logged).not.toHaveBeenCalled();
+    });
+
+    // In the api the path is first decoded to match a wildcard route registered
+    // ahead of the locale middleware, so CLS holds no locale yet (#1261).
+    it("renders the 400 in the request's Accept-Language locale when CLS holds none (#1261)", async () => {
+      getLocale.mockReturnValue(undefined);
+      const translate = jest.spyOn(i18n, 'translate');
+
+      await fetch(await url('/languages/%FF'), { headers: { 'accept-language': 'fr-CA, en;q=0.5' } });
+
+      expect(translate).toHaveBeenCalledWith('errors.request.path_unreadable', expect.objectContaining({ lang: 'fr' }));
+    });
+  });
+
   describe('an HttpException', () => {
+    it.each(Object.keys(PLAIN_CAUSES))(
+      'keeps the message of our own exception whose cause is a plain %s (#1261)',
+      async (cause) => {
+        const res = await fetch(await url(`/own-cause/${cause}`));
+
+        expect(res.status).toBe(400);
+        await expect(res.json()).resolves.toEqual({ statusCode: 400, error: 'Bad Request', message: 'kept' });
+        expect(warned).not.toHaveBeenCalled();
+      },
+    );
+
     it('still reaches the validation filter, which answers as before', async () => {
       const res = await fetch(await url('/named'), {
         method: 'POST',
