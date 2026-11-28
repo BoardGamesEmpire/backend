@@ -5,6 +5,7 @@ import {
   PluginArtifactTooLargeError,
 } from '@bge/plugin-artifacts';
 import { PLUGIN_ARCHIVE_MAX_COMPRESSED_BYTES } from '@boardgamesempire/plugin-manifest';
+import { Logger } from '@nestjs/common';
 import type { StorageEngine } from 'multer';
 import { createHash } from 'node:crypto';
 import type { WriteStream } from 'node:fs';
@@ -68,6 +69,8 @@ const failAsStorage = (error: unknown): never => {
  * a body that breaks off, whose error reaches the callback too (#1174).
  */
 export class PluginArtifactUploadStorage implements StorageEngine {
+  private readonly logger = new Logger(PluginArtifactUploadStorage.name);
+
   constructor(
     private readonly pluginsRoot: string,
     private readonly limitBytes: number = PLUGIN_ARCHIVE_MAX_COMPRESSED_BYTES,
@@ -84,10 +87,21 @@ export class PluginArtifactUploadStorage implements StorageEngine {
     );
   }
 
+  /**
+   * Removes a stored file when multer refuses the rest of the form. A file it
+   * cannot remove is logged here, because multer reports the form's own error:
+   * it keeps this one in `storageErrors`, or drops it when the request has
+   * already failed. The file stays in `.incoming` for the sweep.
+   */
   _removeFile(_req: unknown, file: Express.Multer.File, callback: (error: Error | null) => void): void {
     rm(file.path, { force: true }).then(
       () => callback(null),
-      (error: Error) => callback(error),
+      (error: Error) => {
+        this.logger.warn(
+          `The uploaded plugin artifact at ${file.path} could not be removed and stays in .incoming: ${error.message}`,
+        );
+        callback(error);
+      },
     );
   }
 

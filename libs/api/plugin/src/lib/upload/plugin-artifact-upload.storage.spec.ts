@@ -1,4 +1,5 @@
 import { PluginArchiveRefusedError, PluginArtifactTooLargeError } from '@bge/plugin-artifacts';
+import { Logger } from '@nestjs/common';
 import multer from 'multer';
 import { createHash } from 'node:crypto';
 import {
@@ -206,7 +207,8 @@ describe('PluginArtifactUploadStorage (#1094)', () => {
     await expect(remove()).resolves.toBeUndefined();
   });
 
-  it('hands multer the error when _removeFile cannot remove the path (#1094)', async () => {
+  it('logs a path _removeFile cannot remove, and hands multer the error (#1174)', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const storage = new PluginArtifactUploadStorage(root);
     // rm refuses a directory without `recursive`, even as root.
     const directory = join(root, 'not-a-file');
@@ -218,6 +220,9 @@ describe('PluginArtifactUploadStorage (#1094)', () => {
 
     expect(error).toMatchObject({ code: 'ERR_FS_EISDIR' });
     expect(existsSync(directory)).toBe(true);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(directory));
+    warn.mockRestore();
   });
 
   describe("telling its own failures from the source's (#1174)", () => {

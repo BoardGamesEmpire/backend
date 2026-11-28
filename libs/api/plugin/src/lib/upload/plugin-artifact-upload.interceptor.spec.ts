@@ -58,6 +58,14 @@ let caught: Error | undefined;
 let seen: { body?: unknown; existedInHandler?: boolean; file?: PluginArtifactUploadedFile } = {};
 let handlerFails = false;
 let handlerReplacesFileWithDirectory = false;
+let storedFileBecomesDirectory = false;
+
+/** Makes a path that cannot be removed as a file: rm refuses a directory, even as root. */
+const replaceWithDirectory = (path: string) => {
+  rmSync(path);
+  mkdirSync(path);
+  writeFileSync(join(path, 'child'), '');
+};
 
 class EchoFilter implements ExceptionFilter {
   catch(error: Error, host: ArgumentsHost): void {
@@ -77,10 +85,7 @@ class UploadController {
     }
 
     if (handlerReplacesFileWithDirectory && req.file) {
-      // A path the backstop cannot remove: rmSync refuses a directory, even as root.
-      rmSync(req.file.path);
-      mkdirSync(req.file.path);
-      writeFileSync(join(req.file.path, 'child'), '');
+      replaceWithDirectory(req.file.path);
     }
 
     return { ok: true };
@@ -123,6 +128,7 @@ describe('PluginArtifactUploadInterceptor (#1094)', () => {
     seen = {};
     handlerFails = false;
     handlerReplacesFileWithDirectory = false;
+    storedFileBecomesDirectory = false;
     caught = undefined;
     stored = [];
     const { _handleFile: handleFile } = PluginArtifactUploadStorage.prototype;
@@ -135,6 +141,10 @@ describe('PluginArtifactUploadInterceptor (#1094)', () => {
       stored.push(
         new Promise((settled) =>
           handleFile.call(this, req, file, (error, info) => {
+            if (storedFileBecomesDirectory && info?.path) {
+              replaceWithDirectory(info.path);
+            }
+
             callback(error, info);
             settled();
           }),
@@ -267,6 +277,25 @@ describe('PluginArtifactUploadInterceptor (#1094)', () => {
 
       await expectRefused(response, 'Unexpected end of form');
     });
+
+    // Multer keeps a failed removal off the error it reports, so only the log has it.
+    it.each([
+      ['a body cut off after its file', '\r\n--BGE', 1],
+      ['a form multer refuses', `\r\n${FILE_PART.replace('"file"', '"other"')}${FORM_END}`, 0],
+    ])(
+      'logs a stored file it cannot remove after %s, and still refuses the form (#1174)',
+      async (_name, rest, read) => {
+        storedFileBecomesDirectory = true;
+
+        const response = await postRaw(inPieces(0, FILE_PART, GZIP, rest));
+
+        expect(await response.json()).toMatchObject({ name: 'PluginArtifactUploadInvalidError' });
+        const [left] = incoming();
+        expect(left).toMatch(/\.tgz$/);
+        expect(warn).toHaveBeenCalledTimes(1 + read);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining(left));
+      },
+    );
 
     it('refuses a malformed part header (#1174)', async () => {
       const response = await postRaw(inPieces(0, '--BGE\r\nContent Disposition\r\n\r\nx', FORM_END));
