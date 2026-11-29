@@ -36,7 +36,7 @@ bounded in depth and descends only plain objects/arrays (never `Date`s or class
 instances).
 
 Text put into a message appears as written: the interceptor renders each marker
-with `renderI18nMessage` (`@bge/i18n`), as every edge does (#1603). A catalog
+through `renderI18nMessage` (`@bge/i18n`), as every edge does (#1603). A catalog
 entry that cannot render is logged and the marker's key stands in for it, so the
 rest of the body still arrives.
 
@@ -59,7 +59,8 @@ cache.
 - **Type the stored field `I18nMessage`, not `string`.** The HTTP read renders
   it, but anything that reads the row in-process gets the marker. That includes
   a future push sender (#186) or channel dispatcher (#66), and each must render
-  it for its own recipient (#146).
+  it for its own recipient (#146), with `renderI18nMessage` (`@bge/i18n`), so
+  text put into the message appears as written (#1603).
 - **A stored key is data.** A renamed or deleted key orphans the rows that name
   it: they render as the key itself. Rename a stored key the way you would a
   column.
@@ -88,6 +89,8 @@ cache.
   (`{Entity}`, view/update/delete), use a distinct per-entity / per-action key so
   each is a whole translatable sentence — do not inject an untranslated English
   word into a translated frame.
+- **No `$` in catalog text.** A template's own `$` beside an arg is the one case
+  `renderI18nMessage` can't cover; a test holds this (#1603).
 - **Validation catalog grows per lib.** `validation.json` seeds only the
   class-validator defaults actually annotated so far; add a key (verbatim English
   default) the first time a lib annotates a new decorator.

@@ -1,11 +1,12 @@
 import type { AuditContextService } from '@bge/actor-context';
 import type { I18nMessage, I18nTranslations } from '@bge/i18n-core';
-import { isI18nMessage, renderI18nMessage } from '@bge/i18n-core';
+import { isI18nMessage } from '@bge/i18n-core';
 import { HttpException, Logger } from '@nestjs/common';
 import type { I18nService } from 'nestjs-i18n';
 import type { ErrorEnvelope } from './error-envelope';
 import { errorEnvelope, reasonPhrase } from './error-envelope';
 import { FALLBACK_LOCALE } from './locale.constants';
+import { renderMarkerOrKey } from './render-marker';
 
 const logger = new Logger('translateException');
 
@@ -140,23 +141,15 @@ function renderLine(line: string | I18nMessage, i18n: I18nService<I18nTranslatio
 
 /**
  * A marker in the request locale, or its key when the catalog entry cannot
- * render (a template string-format rejects). That failure is logged, and the
- * key keeps the exception's status and every other body field. A throw would
- * escape the filter that called this: over HTTP the client would get Express's
- * own 500, and a WS frame no answer at all. The args stay off the wire, since
- * some carry request input. `WsTranslator` answers the same failure the same
- * way.
+ * render (see {@link renderMarkerOrKey}). The key keeps the exception's status
+ * and every other body field. A throw would escape the filter that called this:
+ * over HTTP the client would get Express's own 500, and a WS frame no answer at
+ * all.
  */
 export function renderMarker(
   marker: I18nMessage,
   i18n: I18nService<I18nTranslations>,
   locale: EdgeLocaleSource,
 ): string {
-  const lang = resolveEdgeLocale(locale);
-  try {
-    return renderI18nMessage(marker, i18n, lang);
-  } catch (error) {
-    logger.error(`Could not render '${marker.key}' in '${lang}'`, error instanceof Error ? error.stack : error);
-    return marker.key;
-  }
+  return renderMarkerOrKey(marker, i18n, resolveEdgeLocale(locale));
 }

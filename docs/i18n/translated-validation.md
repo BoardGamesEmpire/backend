@@ -32,12 +32,12 @@ export class LanguageQueryDto {
   `nestjs-i18n` directly (mirrors `t()`). `@bge/shared` is the exception and
   imports it from `@bge/i18n-core` (see typed-keys.md for why).
 - The key must live under `validation.*` (its key type enforces it).
-- Catalog strings may interpolate `{property}` (the field name), `{value}` (the
-  rejected value), and positional constraint args `{constraints.0}`,
-  `{constraints.1}`, … (e.g. the `10` in `@MinLength(10)`). An array
-  constraint, such as `@IsIn`'s values, arrives already joined with ", ", as
-  `class-validator` joins it. Extra named args go in the second argument:
-  `i18nValidationMessage('validation.min', { unit: 'kg' })`.
+- Catalog strings may interpolate `{property}` (the field name) and positional
+  constraint args `{constraints.0}`, `{constraints.1}`, … (e.g. the `10` in
+  `@MinLength(10)`), and nothing else. Validation messages are rendered by
+  nestjs-i18n itself and show only the field and its constraints; a test holds
+  this (#1603). An array constraint, such as `@IsIn`'s values, arrives already
+  joined with ", ", as `class-validator` joins it.
 
 Unannotated decorators keep emitting `class-validator`'s English defaults — the
 seeded `validation.*` strings match those defaults verbatim, so annotating a

@@ -1,11 +1,12 @@
 import { AuditContextService } from '@bge/actor-context';
-import type { I18nMessage, I18nTranslations } from '@bge/i18n-core';
-import { isI18nMessage, renderI18nMessage } from '@bge/i18n-core';
-import { CallHandler, ExecutionContext, Injectable, Logger, NestInterceptor } from '@nestjs/common';
+import type { I18nTranslations } from '@bge/i18n-core';
+import { isI18nMessage } from '@bge/i18n-core';
+import { CallHandler, ExecutionContext, Injectable, NestInterceptor } from '@nestjs/common';
 import { I18nService } from 'nestjs-i18n';
 import { Observable } from 'rxjs';
 import { map } from 'rxjs/operators';
 import { FALLBACK_LOCALE } from './locale.constants';
+import { renderMarkerOrKey } from './render-marker';
 
 /**
  * Success-path counterpart to {@link I18nExceptionFilter}. Controllers embed a
@@ -32,8 +33,6 @@ export class I18nResponseInterceptor implements NestInterceptor {
   // shallower than this; a marker below it simply renders untranslated rather
   // than risking an unbounded walk.
   private static readonly MAX_DEPTH = 8;
-
-  private readonly logger = new Logger(I18nResponseInterceptor.name);
 
   constructor(
     private readonly i18n: I18nService<I18nTranslations>,
@@ -68,7 +67,8 @@ export class I18nResponseInterceptor implements NestInterceptor {
    */
   private resolve(value: unknown, lang: string, depth: number): unknown {
     if (isI18nMessage(value)) {
-      return this.render(value, lang);
+      // A throw here would turn a request that succeeded into a 500.
+      return renderMarkerOrKey(value, this.i18n, lang);
     }
 
     if (depth >= I18nResponseInterceptor.MAX_DEPTH) {
@@ -104,20 +104,6 @@ export class I18nResponseInterceptor implements NestInterceptor {
     }
 
     return value;
-  }
-
-  /**
-   * A marker in the request locale, or its key when the catalog entry cannot
-   * render, which is logged. `renderMarker` answers the error path the same way:
-   * a throw here would turn a request that succeeded into a 500.
-   */
-  private render(marker: I18nMessage, lang: string): string {
-    try {
-      return renderI18nMessage(marker, this.i18n, lang);
-    } catch (error) {
-      this.logger.error(`Could not render '${marker.key}' in '${lang}'`, error instanceof Error ? error.stack : error);
-      return marker.key;
-    }
   }
 }
 

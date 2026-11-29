@@ -20,21 +20,34 @@ function textsIn(value: unknown, at: string): CatalogText[] {
     : [];
 }
 
-function catalogTexts(): CatalogText[] {
+/** Every text in the catalog files, or in each locale's `fileName` alone. */
+function catalogTexts(fileName?: string): CatalogText[] {
   return readdirSync(I18N_CATALOG_DIR, { encoding: 'utf8', recursive: true })
-    .filter((name) => name.endsWith('.json'))
+    .filter((name) => (fileName ? path.basename(name) === fileName : name.endsWith('.json')))
     .flatMap((name) => textsIn(JSON.parse(readFileSync(path.join(I18N_CATALOG_DIR, name), 'utf8')), name));
 }
 
 describe('the catalogs', () => {
-  // `renderI18nMessage` hands nestjs-i18n args with no dollar sign in them, so
-  // text put into a message appears as written. A template's own `$` beside an
-  // arg is the one case escaping the args can't cover, so no template has one
-  // (#1603).
+  // `renderI18nMessage` hands nestjs-i18n args with a stand-in for each dollar
+  // sign, so text put into a message appears as written. A template's own `$`
+  // beside an arg is the one case the stand-ins can't cover, so no template has
+  // one (#1603).
   it('no catalog text holds a dollar sign', () => {
     const texts = catalogTexts();
 
     expect(texts.length).toBeGreaterThan(0);
     expect(texts.filter(({ text }) => text.includes('$'))).toEqual([]);
+  });
+
+  // Validation messages are rendered by nestjs-i18n itself and show only the
+  // field and its constraints (#1603). So with those two taken out, no brace is
+  // left in a text.
+  it('no validation text names anything but the field and its constraints', () => {
+    const texts = catalogTexts('validation.json');
+
+    expect(texts.length).toBeGreaterThan(0);
+    expect(texts.filter(({ text }) => /[{}]/.test(text.replaceAll(/\{(?:property|constraints\.\d+)\}/g, '')))).toEqual(
+      [],
+    );
   });
 });

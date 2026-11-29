@@ -50,7 +50,11 @@ class TestController {
 
   @Get('broken')
   broken() {
-    return { game: { id: 'game-1' }, message: t('success.game.created') };
+    return {
+      game: { id: 'game-1' },
+      language: { message: t('errors.language.not_found', { id: '42' }) },
+      message: t('success.game.created'),
+    };
   }
 }
 
@@ -130,7 +134,7 @@ describe('I18nResponseInterceptor (real catalog)', () => {
     });
   });
 
-  it('answers the key when the catalog entry cannot render, so the body still arrives, and logs it (#1603)', async () => {
+  it('answers the key alone when a catalog entry cannot render, so the rest of the body still renders, and logs it (#1603)', async () => {
     const malformed = new Error('no transformer named "x"');
     jest.spyOn(app.get(I18nService), 'translate').mockImplementationOnce(() => {
       throw malformed;
@@ -140,7 +144,11 @@ describe('I18nResponseInterceptor (real catalog)', () => {
     const res = await fetch(`${await app.getUrl()}/games/broken`);
 
     expect(res.status).toBe(200);
-    await expect(res.json()).resolves.toEqual({ game: { id: 'game-1' }, message: 'success.game.created' });
-    expect(logged).toHaveBeenCalledWith("Could not render 'success.game.created' in 'en'", malformed.stack);
+    await expect(res.json()).resolves.toEqual({
+      game: { id: 'game-1' },
+      language: { message: 'errors.language.not_found' },
+      message: 'Game created successfully',
+    });
+    expect(logged.mock.calls).toEqual([["Could not render 'errors.language.not_found' in 'en'", malformed.stack]]);
   });
 });

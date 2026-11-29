@@ -60,7 +60,7 @@ describe('renderI18nMessage (#1603)', () => {
       }
     }
     const at = new Date('2999-01-01T00:00:00.000Z');
-    const refuse = () => '$t(errors.game.not_found)';
+    const labelOf = () => '$t(errors.game.not_found)';
 
     renderI18nMessage(
       t('errors.language.not_found', {
@@ -69,7 +69,7 @@ describe('renderI18nMessage (#1603)', () => {
         bytes: Buffer.from('a $& $1 $$ b'),
         error: new Error('$t(errors.game.not_found)'),
         labels: [new Labelled()],
-        refuse,
+        labelOf,
         url: new URL('https://bge.test/$t(errors.game.not_found)'),
       }),
       i18n,
@@ -82,7 +82,7 @@ describe('renderI18nMessage (#1603)', () => {
       bytes: 'a \uFDD0& \uFDD01 \uFDD0\uFDD0 b',
       error: 'Error: \uFDD0t(errors.game.not_found)',
       labels: ['\uFDD0t(errors.game.not_found)'],
-      refuse: expect.stringContaining('\uFDD0t(errors.game.not_found)'),
+      labelOf: expect.stringContaining('\uFDD0t(errors.game.not_found)'),
       url: 'https://bge.test/\uFDD0t(errors.game.not_found)',
     });
   });

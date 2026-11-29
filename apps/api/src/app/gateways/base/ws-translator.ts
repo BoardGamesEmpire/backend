@@ -1,5 +1,5 @@
 import type { I18nMessage, I18nTranslations } from '@bge/i18n';
-import { FALLBACK_LOCALE, LocaleResolutionService, renderI18nMessage } from '@bge/i18n';
+import { FALLBACK_LOCALE, LocaleResolutionService, renderMarkerOrKey } from '@bge/i18n';
 import type { BaseClientData } from '@bge/shared';
 import { Injectable, Logger } from '@nestjs/common';
 import { I18nService } from 'nestjs-i18n';
@@ -46,21 +46,12 @@ export class WsTranslator {
   /**
    * A `t()` marker, rendered in `locale`.
    *
-   * Never throws. A catalog entry that cannot render (a template string-format
-   * rejects) is logged, and the client gets the key, as nestjs-i18n answers a
-   * key it cannot find. A throw would leave a handshake unanswered, or escape
-   * a coordinator stream's callback.
+   * Never throws: an entry that cannot render is logged, and the client gets
+   * the key ({@link renderMarkerOrKey}). A throw would leave a handshake
+   * unanswered, or escape a coordinator stream's callback.
    */
   translate(locale: string, marker: I18nMessage): string {
-    try {
-      return renderI18nMessage(marker, this.i18n, locale);
-    } catch (error) {
-      this.logger.error(
-        `Could not render '${marker.key}' in '${locale}'`,
-        error instanceof Error ? error.stack : error,
-      );
-      return marker.key;
-    }
+    return renderMarkerOrKey(marker, this.i18n, locale);
   }
 
   /**

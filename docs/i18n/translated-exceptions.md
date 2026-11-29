@@ -27,9 +27,11 @@ Do **not** inject `I18nService` into services and translate there. The only
 component that touches translation is the filter.
 
 Text put into a message appears as written: an id of `$t(errors.game.not_found)`
-is shown as those characters. Every edge renders its markers with
+is shown as those characters. Every edge renders its `t()` markers with
 `renderI18nMessage` (`@bge/i18n`), which sees to that; a marker's args never go
-to `I18nService.translate` directly (#1603).
+to `I18nService.translate` directly (#1603). Validation messages are the
+exception: they are rendered by nestjs-i18n itself and show only the field and
+its constraints (see [translated-validation.md](./translated-validation.md)).
 
 ## The error envelope (#1260)
 
@@ -315,12 +317,14 @@ status's reason phrase, `"Payment Required"`, like every other error's (#1260).
 ### Copy that cannot render
 
 A catalog entry whose template string-format rejects makes the translation
-throw. `renderErrorBody` logs it and sends the marker's key in its place, so
-the response is still a full envelope with its status, and a structured body
-keeps its other fields and its code. A throw would escape the filter: over HTTP the client
-would get Express's own 500, and a WebSocket frame no answer. The args stay off
-the wire, since some carry request input. Every edge that renders a marker
-answers this way, as `WsTranslator` does for the copy a gateway sends itself.
+throw. `renderMarkerOrKey` (`@bge/i18n`), which `renderErrorBody` renders
+through, logs it and answers with the marker's key in its place, so the response
+is still a full envelope with its status, and a structured body keeps its other
+fields and its code. A throw would escape the filter: over HTTP the client would
+get Express's own 500, and a WebSocket frame no answer. The args stay off the
+wire, since some carry request input. The response interceptor and
+`WsTranslator`, for the copy a gateway sends itself, answer this way too. Mail
+doesn't: `renderMail` throws, and that mail isn't sent.
 
 ### Where no edge translates it
 
