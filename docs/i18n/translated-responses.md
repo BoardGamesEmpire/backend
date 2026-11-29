@@ -43,8 +43,8 @@ rest of the body still arrives.
 An arg of a message may be a marker too: a game's name with its subtitle is one
 phrase inside another. `renderI18nMessage` renders it first, in the same
 language, and the text goes into the outer message as written (#1603). That is
-one level; a marker inside a nested marker's own args is not rendered and shows
-as plain data.
+one level; a marker further down isn't rendered and is treated as any other
+object in the args.
 
 ## Swagger stays accurate
 
@@ -62,15 +62,15 @@ in the reader's locale, at the time they read it. The brand is a plain property,
 so the marker survives the JSON column the same way it survives the response
 cache.
 
-A notification's own `message` is not stored. Each read
-works out its title, its body and its `target` (what it opens) from the row's
-type and payload (#1608), then the interceptor renders the markers in the
-reader's locale as above. The only marker a row stores is one its payload
-carries, such as `payload.error`. A row whose payload can't give its message
-what it needs, such as one another version wrote, reads back with the generic
-title, "You have a new notification", and no `target`, so one row never fails
-the list it is in. The copy lives in `notifications.json`, so a reworded title
-reaches the notifications already stored.
+A notification's own `message` is not stored. Each read works out its title, its
+body and its `target` (what it opens) from the row's type and payload (#1608),
+then the interceptor renders the markers in the reader's locale as above. The
+only marker a row stores is one its payload carries, such as `payload.error`. A
+row whose payload can't give its message or target what they need, such as one
+another version wrote, reads back with the generic title, "You have a new
+notification", and no `target`, so one row never fails the list it is in. The
+copy lives in `notifications.json`, so a reworded title reaches the
+notifications already stored.
 
 - **Type the stored field `I18nMessage`, not `string`.** The HTTP read renders
   it, but anything that reads the row in-process gets the marker. That includes
@@ -98,7 +98,8 @@ reaches the notifications already stored.
 
 - **Semantic files, per-entity keys.** `errors.json` → `errors.<entity>.*`,
   `success.json` → `success.<entity>.*`, `validation.json` → `validation.*`,
-  shared cross-lib copy → `common.*`.
+  `notifications.json` → `notifications.<type>.*` (the `NotificationType` in
+  snake_case), shared cross-lib copy → `common.*`.
 - **Hybrid dedup.** Collapse a repeated message into a shared `common.*` key
   only when its interpolated values are non-translatable (ids, counts, user
   input). When a message would otherwise interpolate a translatable **noun/verb**

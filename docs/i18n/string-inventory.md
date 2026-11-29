@@ -12,11 +12,12 @@ stay English).
 ## Confirmed scope (per epic)
 
 - **In:** API exception/error messages, validation messages, and server-generated human-readable
-  strings (incl. controller success `message:` bodies and the import client-safe copy map).
-- **Out:** notification bodies (rendered client-side from `type + payload`; server-written copy that a
-  payload carries as data is in, e.g. ImportFailed's `error`, #188), domain content
-  (game descriptions etc. — own `languageId` relations), and all custom/domain **error classes**
-  (operator/developer-facing — see §5).
+  strings (incl. controller success `message:` bodies and the import client-safe copy map). Also
+  notification titles and bodies: the server works them out from `type + payload` on each read, and
+  their copy is in `notifications.json` (#1608). Server-written copy that a payload itself
+  carries is in too, e.g. ImportFailed's `error` (#188).
+- **Out:** domain content (game descriptions etc. — own `languageId` relations), and all custom/domain
+  **error classes** (operator/developer-facing — see §5).
 
 ---
 
@@ -176,7 +177,7 @@ Ordered roughly by value/size. Each is an independent unit of work (good for par
       for the webhook payload and `Job.result` (§5). The two surfaces a user reads translate from
       `errorCode` through `importErrorMarker(code)` in `sanitize-import-error.ts`: the REST read-back
       (`toJobDto`), and since #188 the ImportFailed notification, which stores the marker in its payload and
-      renders on `GET /notifications/unread` (`docs/i18n/translated-responses.md`, "Stored markers"). A
+      renders on both notification lists (`docs/i18n/translated-responses.md`, "Stored markers"). A
       catalog spec keeps each `SAFE_MESSAGE` string equal to its key's `en` text. Added
       `errors.game_import.batch_not_found` + `errors.game_import.failure.*`, `success.game_import.enqueued`,
       `validation.isUUID`, and `errors.game_import.batch_id_invalid` for `ParseUUIDPipe`'s English text (#1606).

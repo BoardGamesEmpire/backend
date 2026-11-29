@@ -50,10 +50,9 @@ export interface WatchedExpansionImportedPayload {
  * and never reaches the user.
  *
  * `error` is the sanitized, user-safe message, stored as a `t()` marker rather
- * than text (#188). `I18nResponseInterceptor` renders it on
- * `GET /notifications/unread` in the reader's locale, so on the wire it is a
- * string. Anything that reads the row in-process gets the marker and must render
- * it for its recipient.
+ * than text (#188). `I18nResponseInterceptor` renders it on both notification
+ * lists in the reader's locale, so on the wire it is a string. Anything that
+ * reads the row in-process gets the marker and must render it for its recipient.
  */
 export interface ImportFailedPayload {
   batchId: string;
@@ -110,11 +109,11 @@ export interface DataGatewayRefPayload {
 /**
  * For server admins: repeated failures auto-disabled a DataGateway (#763).
  * `reason` is `repeated_connection_failure` or `repeated_call_failure`, a
- * stable code the client words; it is typed `string` so this common lib
- * doesn't depend on the gateway registry. `lastError` is the upstream's own
- * text, untranslated, so they needn't read it in the logs; it's cut to its
- * first 1,000 characters, with U+FFFD in place of any character PostgreSQL
- * can't store in JSON. Times are ISO 8601.
+ * stable code the notification's message words (#1608); it is typed `string` so
+ * this common lib doesn't depend on the gateway registry. `lastError` is the
+ * upstream's own text, untranslated, so they needn't read it in the logs; it's
+ * cut to its first 1,000 characters, with U+FFFD in place of any character
+ * PostgreSQL can't store in JSON. Times are ISO 8601.
  */
 export interface DataGatewayAutoDisabledPayload extends DataGatewayRefPayload {
   consecutiveFailures: number;
@@ -162,13 +161,13 @@ export interface EventCancelledPayload extends EventRefPayload {
 
 /** Someone RSVP'd to an event the recipient hosts. */
 export interface EventRsvpReceivedPayload extends EventRefPayload {
-  /** `null` is an attendee without an account, and the client words it. */
+  /** `null` is an attendee without an account, which the message words (#1608). */
   attendeeName: string | null;
 }
 
 /** Someone else changed the recipient's RSVP to an event (#802). */
 export interface EventRsvpChangedPayload extends EventRefPayload {
-  /** `null` when the person who changed it is not a user, and the client words it. */
+  /** `null` when the person who changed it is not a user; the message then names nobody (#1608). */
   changedByName: string | null;
 
   status: EventParticipationStatus;
@@ -335,7 +334,7 @@ export interface UsernameVariantAssignedPayload {
  * The outcome of the test email an admin asked for (#654), sent to that admin
  * alone. `code` is the stable failure code, `null` when the mail went; `message`
  * is the plain-language outcome as a `t()` marker, which `I18nResponseInterceptor`
- * renders in the reader's language on `GET /notifications/unread`.
+ * renders in the reader's language on both notification lists.
  */
 export interface MailTestResultPayload {
   code: MailFailureCode | null;

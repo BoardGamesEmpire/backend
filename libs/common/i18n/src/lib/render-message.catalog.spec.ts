@@ -87,16 +87,20 @@ describe('renderI18nMessage (real catalog, #1603)', () => {
       ).toBe('Language with id Game with ID $t(errors.game.not_found) not found not found');
     });
 
-    it('leaves a marker two levels down as plain data and does not throw', () => {
-      const inner = t('errors.game.not_found', { id: '7' });
-      const text = renderI18nMessage(
-        t('errors.language.not_found', { id: t('errors.game.not_found', { id: inner }) }),
-        i18n,
-        FALLBACK_LOCALE,
-      );
+    const inner = t('errors.game.not_found', { id: '7' });
+    const fromJson: unknown = JSON.parse(JSON.stringify(inner));
 
-      expect(text).toContain('Language with id Game with ID ');
-      expect(text).not.toContain('Game with ID 7');
+    it.each([
+      ['live', inner],
+      ['that came back from JSON', fromJson],
+    ])('treats a marker two levels down, %s, as any other object in the args', (_, id) => {
+      expect(
+        renderI18nMessage(
+          t('errors.language.not_found', { id: t('errors.game.not_found', { id }) }),
+          i18n,
+          FALLBACK_LOCALE,
+        ),
+      ).toBe('Language with id Game with ID [object Object] not found not found');
     });
   });
 });

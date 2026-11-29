@@ -217,6 +217,22 @@ describe('renderI18nMessage (#1603)', () => {
       expect(handed?.['self']).toBe(handed);
     });
 
+    it.each([
+      ['live', (args: Record<string, unknown>) => t('errors.game.not_found', args)],
+      ['plain data', (args: Record<string, unknown>) => ({ __i18nMessage: true, key: 'errors.game.not_found', args })],
+    ])('renders a nested marker whose args hold that same marker once (%s)', (_, markerWith) => {
+      answerWithArgs();
+      const args: Record<string, unknown> = { id: '7' };
+      const nested = markerWith(args);
+      args['self'] = nested;
+
+      expect(renderI18nMessage(t('errors.language.not_found', { id: nested }), i18n, 'en')).toBe(
+        'errors.language.not_found(errors.game.not_found(7,[object Object]))',
+      );
+      // Once for the nested marker, whose own `self` is an object like any other, and once for the message.
+      expect(translate).toHaveBeenCalledTimes(2);
+    });
+
     it('lets a nested render failure through', () => {
       const failure = new Error('no transformer named "x"');
       translate.mockImplementation(() => {

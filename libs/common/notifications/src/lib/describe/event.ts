@@ -90,7 +90,8 @@ export const EVENT_DESCRIBERS = {
 
   [NotificationType.EventRsvpChanged]: ({ changedByName, eventId, eventTitle, status }) => {
     const name = present(changedByName);
-    const bodyKey = RSVP_BODIES[status];
+    // Own keys only: a stored status may be one this version doesn't know (#1608).
+    const bodyKey = Object.hasOwn(RSVP_BODIES, status) ? RSVP_BODIES[status] : undefined;
 
     return describeAs(
       name

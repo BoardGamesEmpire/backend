@@ -66,7 +66,10 @@ function targetOf(
   return { target: { ...value, kind: value['kind'] } };
 }
 
-/** A bare array of `{ id, type, payload, read, createdAt }`, newest first. */
+/**
+ * A bare array of `{ id, type, payload, message, target?, read, createdAt }`,
+ * newest first. `target` is left out when there is nothing to open (#1608).
+ */
 export function unreadNotifications(
   response: HttpResponseLike,
   request: RequestDescription,

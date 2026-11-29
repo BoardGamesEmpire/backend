@@ -242,12 +242,12 @@ export class EventNotificationListener {
       const inputs: CreateNotificationInput[] = hosts.map((hostId) => ({
         userId: hostId,
         type: NotificationType.EventRsvpReceived,
-        // `null` is an attendee without an account, and the client words it.
+        // `null` is an attendee without an account, which the message words (#1608).
         payload: { eventId, eventTitle: eventRecord.title, attendeeName },
       }));
 
       if (rsvpChangedFor !== null) {
-        // `changedByName` is `null` for a plugin or the system, and the client words it.
+        // `changedByName` is `null` for a plugin or the system; the message then names nobody (#1608).
         inputs.push({
           userId: rsvpChangedFor,
           type: NotificationType.EventRsvpChanged,

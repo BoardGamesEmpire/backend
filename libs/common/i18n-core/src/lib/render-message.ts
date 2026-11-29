@@ -36,8 +36,8 @@ export interface MessageTranslator {
  * An arg may itself be a marker (a game's name with its subtitle is one phrase
  * inside another). It is rendered first, in the same `lang`, and its text goes
  * into the outer message like any other text. That is one level: the args of a
- * nested marker are not searched for markers, so one a level further down shows
- * as the plain data it is.
+ * nested marker are not searched for markers, so one further down isn't rendered
+ * and is treated as any other object in the args.
  *
  * The answer is the marker's key when the catalog holds no text there. A
  * catalog entry that cannot render throws, as `translate` does, a nested one

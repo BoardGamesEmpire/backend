@@ -38,16 +38,17 @@ export function describeNotification<T extends NotificationType>(
   const description = NOTIFICATION_DESCRIBERS[type](payload);
   if (!isComplete(description)) {
     // The payload is left out: the reader logs this, and it can hold names and addresses.
-    throw new TypeError(`A ${type} notification's payload lacks something its message or target needs`);
+    throw new TypeError(`A notification of type ${type} has a payload lacking something its message or target needs`);
   }
 
   return description;
 }
 
 /**
- * True when every arg has a value and every id in the target is one (#1608). A
- * null or undefined arg would show as that word. Args are looked at as far as
- * `renderI18nMessage` renders them: one level into an arg that is a marker.
+ * True when every arg has a value and every value in the target is a string
+ * (#1608). A null or undefined arg would show as that word. Args are looked at
+ * as far as `renderI18nMessage` renders them: one level into an arg that is a
+ * marker.
  */
 function isComplete({ message: { body, title }, target }: NotificationDescription): boolean {
   const args = [title, body].flatMap((marker) => Object.values(marker?.args ?? {}));

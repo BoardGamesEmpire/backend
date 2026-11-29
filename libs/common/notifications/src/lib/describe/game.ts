@@ -68,7 +68,8 @@ export const GAME_DESCRIBERS = {
 
   [NotificationType.GameRemovedFromEvent]: ({ eventId, eventTitle, gameSubtitle, gameTitle, occurrenceId, reason }) => {
     const args = { game: gameName(gameTitle, gameSubtitle), eventTitle };
-    const bodyKey = REMOVAL_BODIES[reason];
+    // Own keys only: a stored reason may be one this version doesn't know (#1608).
+    const bodyKey = Object.hasOwn(REMOVAL_BODIES, reason) ? REMOVAL_BODIES[reason] : undefined;
 
     return describeAs(
       reason === LineupRemovalReason.TakenOut

@@ -66,23 +66,24 @@ describe('notification read-back', () => {
     payload: { eventId: 'event-1', eventTitle, inviteId: 'invite-1', inviterName: 'Ann' },
   });
 
+  const importFailed = (userId: string) => ({
+    userId,
+    type: NotificationType.ImportFailed,
+    payload: {
+      jobType: JobType.GameImport,
+      jobId: 'job-1',
+      batchId: 'batch-1',
+      gatewayId: 'bgg',
+      externalId: 'ext-1',
+      origin: 'Requested',
+      errorCode: 'GATEWAY_ERROR',
+      error: t('errors.game_import.failure.gateway_error'),
+    },
+  });
+
   it('renders an ImportFailed message stored as a marker to its text, and keeps the code', async () => {
     const reader = await actors.user();
-
-    await notifications.create({
-      userId: reader.user.id,
-      type: NotificationType.ImportFailed,
-      payload: {
-        jobType: JobType.GameImport,
-        jobId: 'job-1',
-        batchId: 'batch-1',
-        gatewayId: 'bgg',
-        externalId: 'ext-1',
-        origin: 'Requested',
-        errorCode: 'GATEWAY_ERROR',
-        error: t('errors.game_import.failure.gateway_error'),
-      },
-    });
+    await notifications.create(importFailed(reader.user.id));
 
     const response = await request(baseUrl).get(UNREAD_PATH).set(reader.headers).expect(200);
     const unread = unreadNotifications(response, `GET ${UNREAD_PATH}`);
@@ -130,21 +131,7 @@ describe('notification read-back', () => {
 
   it('gives an ImportFailed notification the rendered error as its body, and opens its batch (#1608)', async () => {
     const reader = await actors.user();
-
-    await notifications.create({
-      userId: reader.user.id,
-      type: NotificationType.ImportFailed,
-      payload: {
-        jobType: JobType.GameImport,
-        jobId: 'job-1',
-        batchId: 'batch-1',
-        gatewayId: 'bgg',
-        externalId: 'ext-1',
-        origin: 'Requested',
-        errorCode: 'GATEWAY_ERROR',
-        error: t('errors.game_import.failure.gateway_error'),
-      },
-    });
+    await notifications.create(importFailed(reader.user.id));
 
     const { listed, unread } = await readBoth(reader);
 
@@ -156,6 +143,30 @@ describe('notification read-back', () => {
         body: 'Fetching game data from the gateway failed.',
       });
       expect(rows[0].target).toEqual({ kind: 'importBatch', batchId: 'batch-1' });
+    }
+  });
+
+  it('names a nominated game with its subtitle, and opens the nomination on its event (#1306)', async () => {
+    const reader = await actors.user();
+
+    await notifications.create({
+      userId: reader.user.id,
+      type: NotificationType.GameNominated,
+      payload: {
+        eventId: 'event-1',
+        eventTitle: 'Game night',
+        nominatedGameSubtitle: 'Seafarers',
+        nominatedGameTitle: 'Catan',
+        nominationId: 'nomination-1',
+      },
+    });
+
+    const { listed, unread } = await readBoth(reader);
+
+    for (const rows of [unread, listed]) {
+      expect(rows).toHaveLength(1);
+      expect(rows[0].message).toEqual({ title: 'Catan: Seafarers was nominated for Game night' });
+      expect(rows[0].target).toEqual({ kind: 'event', eventId: 'event-1', nominationId: 'nomination-1' });
     }
   });
 
@@ -180,7 +191,7 @@ describe('notification read-back', () => {
   it('lists a notification with a JSON null payload under the generic title, and the rows around it (#1608)', async () => {
     const reader = await actors.user();
     await notifications.create(inviteReceived(reader.user.id, 'Game night'));
-    // A row the server did not write, such as one another version left: the column holds a JSON null.
+    // A row this version doesn't write, such as one another version left: the column holds a JSON null.
     await db.client.notification.create({
       data: { userId: reader.user.id, type: NotificationType.EventDeleted, payload: Prisma.JsonNull },
     });

@@ -350,10 +350,7 @@ describe('EventNotificationListener', () => {
     });
 
     // Two editions can share a title, so the subtitle tells them apart (#1306).
-    it.each([
-      ['Asia', 'Asia'],
-      [null, null],
-    ])('carries the game subtitle %s as nominatedGameSubtitle %s (#1306)', async (subtitle, expected) => {
+    it.each(['Asia', null])('carries the game subtitle %s as nominatedGameSubtitle (#1306)', async (subtitle) => {
       db.event.findUnique.mockResolvedValue(makeEvent({ title: 'Game Night', createdById: 'user-host', id: 'ev-1' }));
       db.platformGame.findUnique.mockResolvedValue(
         stubPlatformGameWithGame({ id: 'plat-game-1' }, { id: 'game-1', title: 'Wingspan', subtitle }) as never,
@@ -392,7 +389,7 @@ describe('EventNotificationListener', () => {
             eventTitle: 'Game Night',
             nominationId: 'nom-1',
             nominatedGameTitle: 'Wingspan',
-            nominatedGameSubtitle: expected,
+            nominatedGameSubtitle: subtitle,
           },
         },
       ]);
@@ -413,7 +410,7 @@ describe('EventNotificationListener', () => {
         nominatedById: 'att-1',
         ...(<any>{
           nominatedBy: { userId: 'user-nominator', removedAt: null },
-          platformGame: { game: { title: 'Wingspan' } },
+          platformGame: { game: { title: 'Wingspan', subtitle: null } },
         }),
         platformGameId: 'plat-game-1',
       });
@@ -473,10 +470,7 @@ describe('EventNotificationListener', () => {
     });
 
     // Two editions can share a title, so the subtitle tells them apart (#1306).
-    it.each([
-      ['Asia', 'Asia'],
-      [null, null],
-    ])('carries the game subtitle %s as nominatedGameSubtitle %s (#1306)', async (subtitle, expected) => {
+    it.each(['Asia', null])('carries the game subtitle %s as nominatedGameSubtitle (#1306)', async (subtitle) => {
       db.eventGameNomination.findUnique.mockResolvedValue({
         nominatedById: 'att-1',
         nominatedBy: { userId: 'user-nominator', removedAt: null },
@@ -500,7 +494,7 @@ describe('EventNotificationListener', () => {
           eventId: 'ev-1',
           nominationId: 'nom-1',
           nominatedGameTitle: 'Wingspan',
-          nominatedGameSubtitle: expected,
+          nominatedGameSubtitle: subtitle,
         },
       });
     });
@@ -517,7 +511,7 @@ describe('EventNotificationListener', () => {
       db.eventGameNomination.findUnique.mockResolvedValue({
         nominatedById: 'att-1',
         nominatedBy: { userId: 'user-nominator', removedAt: new Date() },
-        platformGame: { game: { title: 'Wingspan' } },
+        platformGame: { game: { title: 'Wingspan', subtitle: null } },
         platformGameId: 'plat-game-1',
       } as never);
 
@@ -1255,6 +1249,7 @@ function stubPlatformGameWithGame(
   game: Partial<Game> = {
     id: 'game-1',
     title: 'Wingspan',
+    subtitle: null,
   },
 ): PlatformGame & { game: Partial<Game> } {
   const platformGame = makePlatformGame('game-1', 'plat-1', options);

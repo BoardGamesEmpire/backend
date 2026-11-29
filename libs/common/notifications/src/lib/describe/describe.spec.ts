@@ -3,7 +3,9 @@ import { t } from '@bge/i18n';
 import type {
   EventCancelledPayload,
   EventRefPayload,
+  EventRsvpChangedPayload,
   GameImportedPayload,
+  GameRemovedFromEventPayload,
   ImportFailedPayload,
   MailTestResultPayload,
   NominationOutcomePayload,
@@ -91,6 +93,32 @@ describe('describeNotification (#1608)', () => {
     expect(message).not.toHaveProperty('body');
   });
 
+  // `toString` is a name every object has, and no status or reason of ours.
+  it('gives a changed reply with the status toString no body (#1608)', () => {
+    const payload: EventRsvpChangedPayload = JSON.parse(
+      '{"changedByName":"Ann","eventId":"event-1","eventTitle":"Game night","status":"toString"}',
+    );
+
+    expect(describeNotification(NotificationType.EventRsvpChanged, payload)).toStrictEqual({
+      message: {
+        title: t('notifications.event_rsvp_changed.title', { changedByName: 'Ann', eventTitle: 'Game night' }),
+      },
+      target: { kind: 'event', eventId: 'event-1' },
+    });
+  });
+
+  it('gives a game removed from an event for the reason toString no body (#1608)', () => {
+    const payload: GameRemovedFromEventPayload = JSON.parse(
+      '{"eventId":"event-1","eventTitle":"Game night","gameSubtitle":null,"gameTitle":"Root",' +
+        '"lineupGameId":"lineup-game-1","occurrenceId":null,"reason":"toString"}',
+    );
+
+    expect(describeNotification(NotificationType.GameRemovedFromEvent, payload)).toStrictEqual({
+      message: { title: t('notifications.game_removed_from_event.title', { game: 'Root', eventTitle: 'Game night' }) },
+      target: { kind: 'event', eventId: 'event-1' },
+    });
+  });
+
   it('keeps the spaces around a reason someone wrote', () => {
     expect(describeNotification(NotificationType.EventCancelled, { ...EVENT, reason: ' Storm ' }).message.body).toEqual(
       t('notifications.event_cancelled.body', { reason: ' Storm ' }),
@@ -153,7 +181,7 @@ describe('describeNotification (#1608)', () => {
       );
 
       expect(() => describeNotification(NotificationType.GameNominationPassed, payload)).toThrow(
-        /^A GameNominationPassed notification's payload lacks something its message or target needs$/,
+        /^A notification of type GameNominationPassed has a payload lacking something its message or target needs$/,
       );
     });
   });
