@@ -3,6 +3,7 @@ import type { KeysetPosition } from '../pagination/keyset-cursor.js';
 import { encodeKeysetCursor } from '../pagination/keyset-cursor.js';
 import { assertListScopeComposed } from '../scope/assert-list-scope-composed.js';
 import type { ListScope } from '../scope/list-scope.js';
+import type { ListEnvelopeOptions } from './list-envelope.js';
 import { ApiListEnvelope } from './list-envelope.js';
 
 /**
@@ -82,16 +83,16 @@ export function cursorPaginated<K extends string, T>(
 }
 
 /**
- * The 200 response for a cursor-paged list whose rows are not modelled here:
- * the envelope schema with `pagination` a `$ref` to
- * {@link CursorPaginationMetaDto}, plus that model's registration, as one
- * decorator (see `ApiListEnvelope` for why) (#1597).
+ * The 200 response for a cursor-paged list: the envelope schema with
+ * `pagination` a `$ref` to {@link CursorPaginationMetaDto}, plus that model's
+ * registration, as one decorator (see `ApiListEnvelope` for why) (#1597). With
+ * `model`, the rows are a `$ref` to it, and it is registered too (#1608).
  *
- *   ＠ApiCursorPaginatedEnvelope('notifications', { description: 'Notification history' })
+ *   ＠ApiCursorPaginatedEnvelope('notifications', { model: NotificationRowDto })
  */
 export function ApiCursorPaginatedEnvelope(
   resourceKey: string,
-  options: { description?: string; status?: number } = {},
+  options: ListEnvelopeOptions = {},
 ): MethodDecorator & ClassDecorator {
   return ApiListEnvelope(resourceKey, CursorPaginationMetaDto, options);
 }
