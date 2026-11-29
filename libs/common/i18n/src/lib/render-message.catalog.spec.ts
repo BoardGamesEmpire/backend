@@ -57,4 +57,46 @@ describe('renderI18nMessage (real catalog, #1603)', () => {
       `Language with id ${text} not found`,
     );
   });
+
+  describe('a marker inside the args (#1603)', () => {
+    it('renders it inside the message', () => {
+      expect(
+        renderI18nMessage(
+          t('errors.language.not_found', { id: t('errors.game.not_found', { id: '7' }) }),
+          i18n,
+          FALLBACK_LOCALE,
+        ),
+      ).toBe('Language with id Game with ID 7 not found not found');
+    });
+
+    it('renders one that came back from JSON', () => {
+      const rehydrated: unknown = JSON.parse(JSON.stringify(t('errors.game.not_found', { id: '7' })));
+
+      expect(renderI18nMessage(t('errors.language.not_found', { id: rehydrated }), i18n, FALLBACK_LOCALE)).toBe(
+        'Language with id Game with ID 7 not found not found',
+      );
+    });
+
+    it('shows text put into the nested marker as written', () => {
+      expect(
+        renderI18nMessage(
+          t('errors.language.not_found', { id: t('errors.game.not_found', { id: '$t(errors.game.not_found)' }) }),
+          i18n,
+          FALLBACK_LOCALE,
+        ),
+      ).toBe('Language with id Game with ID $t(errors.game.not_found) not found not found');
+    });
+
+    it('leaves a marker two levels down as plain data and does not throw', () => {
+      const inner = t('errors.game.not_found', { id: '7' });
+      const text = renderI18nMessage(
+        t('errors.language.not_found', { id: t('errors.game.not_found', { id: inner }) }),
+        i18n,
+        FALLBACK_LOCALE,
+      );
+
+      expect(text).toContain('Language with id Game with ID ');
+      expect(text).not.toContain('Game with ID 7');
+    });
+  });
 });

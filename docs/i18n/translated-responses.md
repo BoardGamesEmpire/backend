@@ -40,6 +40,12 @@ through `renderI18nMessage` (`@bge/i18n`), as every edge does (#1603). A catalog
 entry that cannot render is logged and the marker's key stands in for it, so the
 rest of the body still arrives.
 
+An arg of a message may be a marker too: a game's name with its subtitle is one
+phrase inside another. `renderI18nMessage` renders it first, in the same
+language, and the text goes into the outer message as written (#1603). That is
+one level; a marker inside a nested marker's own args is not rendered and shows
+as plain data.
+
 ## Swagger stays accurate
 
 A response DTO still types the field as `message: string` (e.g.
