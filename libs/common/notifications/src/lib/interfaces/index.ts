@@ -175,6 +175,9 @@ export interface EventRsvpChangedPayload extends EventRefPayload {
 
 /** A game was nominated for an event (sent to fellow attendees). */
 export interface GameNominatedPayload extends EventRefPayload {
+  /** Tells apart two editions that share a title (#1306). */
+  nominatedGameSubtitle: string | null;
+
   nominatedGameTitle: string;
   nominationId: string;
 }
@@ -182,6 +185,10 @@ export interface GameNominatedPayload extends EventRefPayload {
 /** A nomination the recipient created was resolved (approved/rejected/passed/failed/short of quorum). */
 export interface NominationOutcomePayload {
   eventId: string;
+
+  /** Tells apart two editions that share a title (#1306). */
+  nominatedGameSubtitle: string | null;
+
   nominatedGameTitle: string;
   nominationId: string;
 }

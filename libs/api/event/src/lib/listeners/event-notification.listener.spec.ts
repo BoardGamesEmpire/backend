@@ -348,6 +348,55 @@ describe('EventNotificationListener', () => {
       const calls = notifications.createMany.mock.calls[0][0];
       expect(calls.every((c: { userId: string }) => c.userId !== 'user-a')).toBe(true);
     });
+
+    // Two editions can share a title, so the subtitle tells them apart (#1306).
+    it.each([
+      ['Asia', 'Asia'],
+      [null, null],
+    ])('carries the game subtitle %s as nominatedGameSubtitle %s (#1306)', async (subtitle, expected) => {
+      db.event.findUnique.mockResolvedValue(makeEvent({ title: 'Game Night', createdById: 'user-host', id: 'ev-1' }));
+      db.platformGame.findUnique.mockResolvedValue(
+        stubPlatformGameWithGame({ id: 'plat-game-1' }, { id: 'game-1', title: 'Wingspan', subtitle }) as never,
+      );
+      db.eventAttendee.findMany.mockResolvedValue([
+        makeEventAttendee({ id: 'att-nominator', userId: 'user-a', eventId: 'ev-1' }),
+        makeEventAttendee({ id: 'att-other', userId: 'user-b', eventId: 'ev-1' }),
+      ]);
+
+      await listener.onNominationCreated(
+        new NominationCreatedEvent(
+          {
+            id: 'nom-1',
+            eventId: 'ev-1',
+            occurrenceId: null,
+            platformGameId: 'plat-game-1',
+            nominatedById: 'att-nominator',
+            suppliedFromId: 'gl-1',
+            status: NominationStatus.Open,
+            votingDeadline: null,
+          },
+          new Date(),
+        ),
+      );
+
+      expect(db.platformGame.findUnique).toHaveBeenCalledWith({
+        where: { id: 'plat-game-1' },
+        select: { id: true, game: { select: { title: true, subtitle: true } } },
+      });
+      expect(notifications.createMany).toHaveBeenCalledWith([
+        {
+          userId: 'user-b',
+          type: NotificationType.GameNominated,
+          payload: {
+            eventId: 'ev-1',
+            eventTitle: 'Game Night',
+            nominationId: 'nom-1',
+            nominatedGameTitle: 'Wingspan',
+            nominatedGameSubtitle: expected,
+          },
+        },
+      ]);
+    });
   });
 
   describe('onNominationResolved', () => {
@@ -421,6 +470,39 @@ describe('EventNotificationListener', () => {
           type: NotificationType.GameNominationQuorumNotMet,
         }),
       );
+    });
+
+    // Two editions can share a title, so the subtitle tells them apart (#1306).
+    it.each([
+      ['Asia', 'Asia'],
+      [null, null],
+    ])('carries the game subtitle %s as nominatedGameSubtitle %s (#1306)', async (subtitle, expected) => {
+      db.eventGameNomination.findUnique.mockResolvedValue({
+        nominatedById: 'att-1',
+        nominatedBy: { userId: 'user-nominator', removedAt: null },
+        platformGame: { game: { title: 'Wingspan', subtitle } },
+        platformGameId: 'plat-game-1',
+      } as never);
+
+      await listener.onNominationResolved(makeResolvedEvent(NominationStatus.Approved));
+
+      expect(db.eventGameNomination.findUnique).toHaveBeenCalledWith(
+        expect.objectContaining({
+          select: expect.objectContaining({
+            platformGame: { select: { id: true, game: { select: { title: true, subtitle: true } } } },
+          }),
+        }),
+      );
+      expect(notifications.create).toHaveBeenCalledWith({
+        userId: 'user-nominator',
+        type: NotificationType.GameNominationApproved,
+        payload: {
+          eventId: 'ev-1',
+          nominationId: 'nom-1',
+          nominatedGameTitle: 'Wingspan',
+          nominatedGameSubtitle: expected,
+        },
+      });
     });
 
     it('does not notify on Withdrawn status', async () => {

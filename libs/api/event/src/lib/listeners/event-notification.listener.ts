@@ -322,7 +322,7 @@ export class EventNotificationListener {
         }),
         this.db.platformGame.findUnique({
           where: { id: platformGameId },
-          select: { id: true, game: { select: { title: true } } },
+          select: { id: true, game: { select: { title: true, subtitle: true } } },
         }),
       ]);
 
@@ -347,6 +347,7 @@ export class EventNotificationListener {
             eventId,
             eventTitle: eventRecord.title,
             nominationId,
+            nominatedGameSubtitle: platformGame.game.subtitle,
             nominatedGameTitle: platformGame.game.title,
           },
         }));
@@ -376,7 +377,7 @@ export class EventNotificationListener {
             select: {
               id: true,
 
-              game: { select: { title: true } },
+              game: { select: { title: true, subtitle: true } },
             },
           },
         },
@@ -425,6 +426,7 @@ export class EventNotificationListener {
         payload: {
           eventId,
           nominationId,
+          nominatedGameSubtitle: nomination.platformGame.game.subtitle,
           nominatedGameTitle: nomination.platformGame.game.title,
         },
       });
