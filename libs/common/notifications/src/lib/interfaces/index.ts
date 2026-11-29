@@ -7,6 +7,7 @@ import type {
 } from '@bge/database';
 import type { I18nMessage } from '@bge/i18n';
 import type { MailFailureCode } from '@bge/mail';
+import type { NotificationMessage, NotificationTarget } from '../describe';
 
 /**
  * Per-`NotificationType` payload shapes.
@@ -427,16 +428,21 @@ export interface CreateNotificationInput<T extends NotificationType = Notificati
 /**
  * One unread notification as `UserNotificationsService.getUnread` (`@bge/notifications`)
  * returns it — a discriminated union on
- * `type`, so a consumer that narrows `type` gets the exact `payload` shape. A
- * `t()` marker in a payload (`ImportFailedPayload.error`) is still a marker
- * here; `I18nResponseInterceptor` renders it to a string on the way to the client.
+ * `type`, so a consumer that narrows `type` gets the exact `payload` shape.
+ * `message` is what the notification says, and `target` what it opens, left out
+ * when there is nothing to open (#1608). The `t()` markers in `message`, and one
+ * in a payload (`ImportFailedPayload.error`, `MailTestResultPayload.message`),
+ * are still markers here; `I18nResponseInterceptor` renders them all to text on
+ * the way to the client.
  */
 export type UnreadNotificationDto = {
   [T in NotificationType]: {
     createdAt: Date;
     id: string;
+    message: NotificationMessage;
     payload: NotificationPayloadMap[T];
     read: boolean;
+    target?: NotificationTarget;
     type: T;
   };
 }[NotificationType];
