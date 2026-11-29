@@ -62,6 +62,16 @@ in the reader's locale, at the time they read it. The brand is a plain property,
 so the marker survives the JSON column the same way it survives the response
 cache.
 
+A notification's own `message` is not stored. Each read
+works out its title, its body and its `target` (what it opens) from the row's
+type and payload (#1608), then the interceptor renders the markers in the
+reader's locale as above. The only marker a row stores is one its payload
+carries, such as `payload.error`. A row whose payload can't give its message
+what it needs, such as one another version wrote, reads back with the generic
+title, "You have a new notification", and no `target`, so one row never fails
+the list it is in. The copy lives in `notifications.json`, so a reworded title
+reaches the notifications already stored.
+
 - **Type the stored field `I18nMessage`, not `string`.** The HTTP read renders
   it, but anything that reads the row in-process gets the marker. That includes
   a future push sender (#186) or channel dispatcher (#66), and each must render

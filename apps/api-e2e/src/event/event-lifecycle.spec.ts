@@ -100,7 +100,7 @@ describe('event cancel, reopen and archive (#795)', () => {
       .expect(200);
 
   const notificationsOf = (list: readonly UnreadNotificationWire[], type: NotificationType, eventId: string) =>
-    list.filter((notification) => notification.type === type && notification.payload['eventId'] === eventId);
+    list.filter((notification) => notification.type === type && notification.payload?.['eventId'] === eventId);
 
   /** `actor`'s unread list once it holds `count` notifications of `type` for `eventId`. */
   const unreadOnceHolding = (actor: SessionActor, type: NotificationType, eventId: string, count = 1) =>

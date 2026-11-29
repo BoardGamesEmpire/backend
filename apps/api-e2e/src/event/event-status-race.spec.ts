@@ -369,7 +369,7 @@ describe('status changes racing on one date or nomination (#621)', () => {
       const rsvpChanged = (unread: readonly UnreadNotificationWire[]) =>
         unread.filter(
           (notification) =>
-            notification.type === NotificationType.EventRsvpChanged && notification.payload['eventId'] === eventId,
+            notification.type === NotificationType.EventRsvpChanged && notification.payload?.['eventId'] === eventId,
         );
       const unread = await unreadWhen(baseUrl, invitee, (list) => rsvpChanged(list).length > 0);
       expect(rsvpChanged(unread)).toEqual([

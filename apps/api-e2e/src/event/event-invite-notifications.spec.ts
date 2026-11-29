@@ -55,7 +55,7 @@ describe('event invite notifications (#742)', () => {
 
   /** The notifications of one type, about one invite. */
   const about = (list: Unread, type: NotificationType, inviteId: string) =>
-    list.filter((notification) => notification.type === type && notification.payload['inviteId'] === inviteId);
+    list.filter((notification) => notification.type === type && notification.payload?.['inviteId'] === inviteId);
 
   const holds = (type: NotificationType, inviteId: string) => (list: Unread) => about(list, type, inviteId).length > 0;
 
@@ -99,7 +99,7 @@ describe('event invite notifications (#742)', () => {
 
     const told = await unread(invitee, holds(NotificationType.EventInviteReceived, stored.id));
 
-    expect(told.filter((notification) => notification.payload['eventId'] === eventId)).toEqual([
+    expect(told.filter((notification) => notification.payload?.['eventId'] === eventId)).toEqual([
       expect.objectContaining({
         type: NotificationType.EventInviteReceived,
         payload: expect.objectContaining({ eventId, inviteId: stored.id, inviterName: await nameOf(host) }),
