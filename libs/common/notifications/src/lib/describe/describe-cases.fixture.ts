@@ -1,0 +1,897 @@
+import {
+  DataGatewayCapability,
+  EventParticipationStatus,
+  JobType,
+  NotificationType,
+  ResourceType,
+} from '@bge/database';
+import { t } from '@bge/i18n';
+import type { NotificationPayloadMap } from '../interfaces';
+import { LineupRemovalReason } from '../interfaces';
+import type { NotificationDescription } from './notification-description';
+
+/** What a notification of one type is described as, and the `en` text that renders to (#1608). */
+interface DescribeCase<T extends NotificationType> {
+  expected: NotificationDescription;
+
+  /** What sets this case apart from the type's others. */
+  name: string;
+
+  payload: NotificationPayloadMap[T];
+  text: { body?: string; title: string };
+  type: T;
+}
+
+type AnyDescribeCase = { [T in NotificationType]: DescribeCase<T> }[NotificationType];
+
+const GAME = { batchId: 'batch-1', gameId: 'game-1', gameTitle: 'Root', jobId: 'job-1', thumbnail: null };
+const EVENT = { eventId: 'event-1', eventTitle: 'Game night' };
+const HOUSEHOLD = { householdId: 'household-1', householdName: 'The Meeples' };
+const CONTRIBUTION = {
+  contributionId: 'contribution-1',
+  mediaObjectId: 'media-1',
+  subjectId: 'game-1',
+  subjectType: ResourceType.Game,
+};
+const REJECTED = { ...CONTRIBUTION, reclaimDeadline: '2026-12-28T00:00:00.000Z' };
+const DATA_GATEWAY = { gatewayId: 'gateway-1', gatewayName: 'BoardGameGeek' };
+const AUTO_DISABLED = {
+  ...DATA_GATEWAY,
+  consecutiveFailures: 5,
+  firstFailureAt: '2026-11-28T10:00:00.000Z',
+  lastError: 'connect ECONNREFUSED 127.0.0.1:50051',
+  lastFailureAt: '2026-11-28T11:00:00.000Z',
+};
+const OCCURRENCE = { ...EVENT, occurrenceId: 'occurrence-1', occurrenceLabel: 'Session 2' };
+const NOMINATION = {
+  eventId: 'event-1',
+  nominatedGameSubtitle: 'Second Edition',
+  nominatedGameTitle: 'Root',
+  nominationId: 'nomination-1',
+};
+const LINEUP_GAME = { ...EVENT, gameSubtitle: 'Second Edition', gameTitle: 'Root', lineupGameId: 'lineup-game-1' };
+const NAMED_GAME = t('notifications.game_with_subtitle', { title: 'Root', subtitle: 'Second Edition' });
+const NOMINATION_TARGET = { kind: 'event', eventId: 'event-1', nominationId: 'nomination-1' } as const;
+const OCCURRENCE_TARGET = { kind: 'event', eventId: 'event-1', occurrenceId: 'occurrence-1' } as const;
+
+/**
+ * One case per `NotificationType` and per variant of its message (#1608). For
+ * specs only: `tsconfig.lib.json` excludes a fixture.
+ */
+export const DESCRIBE_CASES: readonly AnyDescribeCase[] = [
+  {
+    type: NotificationType.GameImported,
+    name: 'an imported game',
+    payload: GAME,
+    expected: {
+      message: { title: t('notifications.game_imported.title', { gameTitle: 'Root' }) },
+      target: { kind: 'game', gameId: 'game-1' },
+    },
+    text: { title: 'Root was imported' },
+  },
+  {
+    type: NotificationType.ExpansionImported,
+    name: 'an imported expansion',
+    payload: { ...GAME, gameTitle: 'Root: The Riverfolk Expansion' },
+    expected: {
+      message: { title: t('notifications.expansion_imported.title', { gameTitle: 'Root: The Riverfolk Expansion' }) },
+      target: { kind: 'game', gameId: 'game-1' },
+    },
+    text: { title: 'The expansion Root: The Riverfolk Expansion was imported' },
+  },
+  {
+    type: NotificationType.WatchedExpansionImported,
+    name: 'opens the expansion, not its base game',
+    payload: {
+      baseGameId: 'game-base',
+      baseGameTitle: 'Root',
+      gameId: 'game-1',
+      gameTitle: 'The Riverfolk Expansion',
+      thumbnail: null,
+    },
+    expected: {
+      message: {
+        title: t('notifications.watched_expansion_imported.title', {
+          baseGameTitle: 'Root',
+          gameTitle: 'The Riverfolk Expansion',
+        }),
+      },
+      target: { kind: 'game', gameId: 'game-1' },
+    },
+    text: { title: 'Root has a new expansion: The Riverfolk Expansion' },
+  },
+  {
+    type: NotificationType.ImportFailed,
+    name: 'says what its stored message says',
+    payload: {
+      batchId: 'batch-1',
+      error: t('errors.game_import.failure.not_found'),
+      errorCode: 'NOT_FOUND',
+      externalId: '237182',
+      gatewayId: 'gateway-1',
+      jobId: 'job-1',
+      jobType: JobType.GameImport,
+      origin: 'Requested',
+    },
+    expected: {
+      message: {
+        title: t('notifications.import_failed.title'),
+        body: t('errors.game_import.failure.not_found'),
+      },
+      target: { kind: 'importBatch', batchId: 'batch-1' },
+    },
+    text: { title: 'An import failed', body: 'The requested game could not be found on the gateway.' },
+  },
+  {
+    type: NotificationType.MediaContributionRejected,
+    name: 'with a reason',
+    payload: { ...REJECTED, rejectionReason: 'Too blurry' },
+    expected: {
+      message: {
+        title: t('notifications.media_contribution_rejected.title'),
+        body: t('notifications.media_contribution_rejected.body', { reason: 'Too blurry' }),
+      },
+    },
+    text: { title: 'A contribution of yours was rejected', body: 'Reason: Too blurry' },
+  },
+  {
+    type: NotificationType.MediaContributionRejected,
+    name: 'without a reason',
+    payload: { ...REJECTED, rejectionReason: null },
+    expected: { message: { title: t('notifications.media_contribution_rejected.title') } },
+    text: { title: 'A contribution of yours was rejected' },
+  },
+  {
+    type: NotificationType.MediaContributionReclaimExpired,
+    name: 'a lapsed reclaim window',
+    payload: CONTRIBUTION,
+    expected: {
+      message: {
+        title: t('notifications.media_contribution_reclaim_expired.title'),
+        body: t('notifications.media_contribution_reclaim_expired.body'),
+      },
+    },
+    text: {
+      title: 'A rejected contribution of yours is no longer available',
+      body: 'Its reclaim window has ended',
+    },
+  },
+  {
+    type: NotificationType.AuditUnattributedEvent,
+    name: 'an entry without an actor',
+    payload: { eventName: 'game.updated', source: null, subject: 'Game' },
+    expected: {
+      message: {
+        title: t('notifications.audit_unattributed_event.title'),
+        body: t('notifications.audit_unattributed_event.body', { eventName: 'game.updated' }),
+      },
+    },
+    text: { title: 'The audit log has an entry without an actor', body: 'Event: game.updated' },
+  },
+  {
+    type: NotificationType.MailTestResult,
+    name: 'sent',
+    payload: { code: null, message: t('mail.test_result.sent'), outcome: 'sent' },
+    expected: {
+      message: {
+        title: t('notifications.mail_test_result.title_sent'),
+        body: t('mail.test_result.sent'),
+      },
+    },
+    text: {
+      title: 'The test email was sent',
+      body: "The test email was sent to your address. If it isn't in your inbox, check your spam folder.",
+    },
+  },
+  {
+    type: NotificationType.MailTestResult,
+    name: 'failed',
+    payload: { code: 'MAIL_SEND_FAILED', message: t('mail.test_result.send_failed'), outcome: 'failed' },
+    expected: {
+      message: {
+        title: t('notifications.mail_test_result.title_failed'),
+        body: t('mail.test_result.send_failed'),
+      },
+    },
+    text: {
+      title: "The test email wasn't sent",
+      body: "The test email wasn't sent, because something went wrong while sending it. Try again, and check the worker's log if it keeps failing.",
+    },
+  },
+  {
+    type: NotificationType.DataGatewayAutoDisabled,
+    name: 'after failed connections',
+    payload: { ...AUTO_DISABLED, reason: 'repeated_connection_failure' },
+    expected: {
+      message: {
+        title: t('notifications.data_gateway_auto_disabled.title', { gatewayName: 'BoardGameGeek' }),
+        body: t('notifications.data_gateway_auto_disabled.body_connection_failure'),
+      },
+      target: { kind: 'dataGateway', gatewayId: 'gateway-1' },
+    },
+    text: {
+      title: 'BoardGameGeek was switched off automatically',
+      body: "It couldn't connect, again and again",
+    },
+  },
+  {
+    type: NotificationType.DataGatewayAutoDisabled,
+    name: 'after failed calls',
+    payload: { ...AUTO_DISABLED, reason: 'repeated_call_failure' },
+    expected: {
+      message: {
+        title: t('notifications.data_gateway_auto_disabled.title', { gatewayName: 'BoardGameGeek' }),
+        body: t('notifications.data_gateway_auto_disabled.body_call_failure'),
+      },
+      target: { kind: 'dataGateway', gatewayId: 'gateway-1' },
+    },
+    text: { title: 'BoardGameGeek was switched off automatically', body: 'Its calls kept failing' },
+  },
+  {
+    type: NotificationType.DataGatewayAutoDisabled,
+    name: 'for a reason this build has no words for',
+    payload: { ...AUTO_DISABLED, reason: 'repeated_something_else' },
+    expected: {
+      message: {
+        title: t('notifications.data_gateway_auto_disabled.title', { gatewayName: 'BoardGameGeek' }),
+        body: t('notifications.data_gateway_auto_disabled.body_failures'),
+      },
+      target: { kind: 'dataGateway', gatewayId: 'gateway-1' },
+    },
+    text: {
+      title: 'BoardGameGeek was switched off automatically',
+      body: 'It failed too many times in a row',
+    },
+  },
+  {
+    type: NotificationType.DataGatewayCapabilitiesLost,
+    name: 'lost capabilities',
+    payload: { ...DATA_GATEWAY, lostCapabilities: [DataGatewayCapability.Search] },
+    expected: {
+      message: { title: t('notifications.data_gateway_capabilities_lost.title', { gatewayName: 'BoardGameGeek' }) },
+      target: { kind: 'dataGateway', gatewayId: 'gateway-1' },
+    },
+    text: { title: 'BoardGameGeek lost some capabilities' },
+  },
+  {
+    type: NotificationType.HouseholdInviteReceived,
+    name: 'a household invite',
+    payload: { ...HOUSEHOLD, inviteId: 'invite-1', inviterName: 'Sam' },
+    expected: {
+      message: {
+        title: t('notifications.household_invite_received.title', { inviterName: 'Sam', householdName: 'The Meeples' }),
+      },
+      target: { kind: 'receivedInvite', inviteId: 'invite-1', householdId: 'household-1' },
+    },
+    text: { title: 'Sam invited you to The Meeples' },
+  },
+  {
+    type: NotificationType.HouseholdInviteAwaitingApproval,
+    name: 'an invitee with a name',
+    payload: {
+      ...HOUSEHOLD,
+      inviteeEmail: 'alex@bge.test',
+      inviteeId: null,
+      inviteeName: 'Alex',
+      inviteId: 'invite-1',
+      inviterName: 'Sam',
+    },
+    expected: {
+      message: {
+        title: t('notifications.household_invite_awaiting_approval.title', {
+          inviterName: 'Sam',
+          householdName: 'The Meeples',
+        }),
+        body: t('notifications.household_invite_awaiting_approval.body', { invitee: 'Alex' }),
+      },
+      target: { kind: 'householdInvites', householdId: 'household-1', inviteId: 'invite-1' },
+    },
+    text: { title: "Sam's invite to The Meeples is awaiting approval", body: 'For Alex' },
+  },
+  {
+    type: NotificationType.HouseholdInviteAwaitingApproval,
+    name: 'an invitee with only an address',
+    payload: {
+      ...HOUSEHOLD,
+      inviteeEmail: 'alex@bge.test',
+      inviteeId: null,
+      inviteeName: null,
+      inviteId: 'invite-1',
+      inviterName: 'Sam',
+    },
+    expected: {
+      message: {
+        title: t('notifications.household_invite_awaiting_approval.title', {
+          inviterName: 'Sam',
+          householdName: 'The Meeples',
+        }),
+        body: t('notifications.household_invite_awaiting_approval.body', { invitee: 'alex@bge.test' }),
+      },
+      target: { kind: 'householdInvites', householdId: 'household-1', inviteId: 'invite-1' },
+    },
+    text: { title: "Sam's invite to The Meeples is awaiting approval", body: 'For alex@bge.test' },
+  },
+  {
+    type: NotificationType.HouseholdInviteAwaitingApproval,
+    name: 'an unnamed invitee',
+    payload: {
+      ...HOUSEHOLD,
+      inviteeEmail: null,
+      inviteeId: null,
+      inviteeName: null,
+      inviteId: 'invite-1',
+      inviterName: 'Sam',
+    },
+    expected: {
+      message: {
+        title: t('notifications.household_invite_awaiting_approval.title', {
+          inviterName: 'Sam',
+          householdName: 'The Meeples',
+        }),
+        body: t('notifications.household_invite_awaiting_approval.body_unnamed'),
+      },
+      target: { kind: 'householdInvites', householdId: 'household-1', inviteId: 'invite-1' },
+    },
+    text: {
+      title: "Sam's invite to The Meeples is awaiting approval",
+      body: "For someone the invite doesn't name",
+    },
+  },
+  {
+    type: NotificationType.HouseholdInviteAccepted,
+    name: 'a new member',
+    payload: { ...HOUSEHOLD, inviteId: 'invite-1', memberName: 'Alex', memberUserId: 'user-2' },
+    expected: {
+      message: {
+        title: t('notifications.household_invite_accepted.title', { memberName: 'Alex', householdName: 'The Meeples' }),
+      },
+      target: { kind: 'household', householdId: 'household-1' },
+    },
+    text: { title: 'Alex joined The Meeples' },
+  },
+  {
+    type: NotificationType.HouseholdInviteDeclined,
+    name: 'an invitee with a name',
+    payload: {
+      ...HOUSEHOLD,
+      inviteeEmail: 'alex@bge.test',
+      inviteeId: 'user-2',
+      inviteeName: 'Alex',
+      inviteId: 'invite-1',
+    },
+    expected: {
+      message: {
+        title: t('notifications.household_invite_declined.title', { invitee: 'Alex', householdName: 'The Meeples' }),
+      },
+      target: { kind: 'household', householdId: 'household-1' },
+    },
+    text: { title: 'Alex declined an invite to The Meeples' },
+  },
+  {
+    type: NotificationType.HouseholdInviteDeclined,
+    name: 'an invitee with only an address',
+    payload: { ...HOUSEHOLD, inviteeEmail: 'alex@bge.test', inviteeId: null, inviteeName: null, inviteId: 'invite-1' },
+    expected: {
+      message: {
+        title: t('notifications.household_invite_declined.title', {
+          invitee: 'alex@bge.test',
+          householdName: 'The Meeples',
+        }),
+      },
+      target: { kind: 'household', householdId: 'household-1' },
+    },
+    text: { title: 'alex@bge.test declined an invite to The Meeples' },
+  },
+  {
+    type: NotificationType.HouseholdInviteDeclined,
+    name: 'an unnamed invitee',
+    payload: { ...HOUSEHOLD, inviteeEmail: null, inviteeId: null, inviteeName: null, inviteId: 'invite-1' },
+    expected: {
+      message: {
+        title: t('notifications.household_invite_declined.title_unnamed', { householdName: 'The Meeples' }),
+      },
+      target: { kind: 'household', householdId: 'household-1' },
+    },
+    text: { title: 'Someone declined an invite to The Meeples' },
+  },
+  {
+    type: NotificationType.HouseholdOwnershipTransferred,
+    name: 'from a named member',
+    payload: {
+      ...HOUSEHOLD,
+      newOwnerMemberId: 'member-2',
+      newOwnerName: 'Alex',
+      previousOwnerMemberId: 'member-1',
+      previousOwnerName: 'Sam',
+    },
+    expected: {
+      message: {
+        title: t('notifications.household_ownership_transferred.title', {
+          householdName: 'The Meeples',
+          previousOwnerName: 'Sam',
+        }),
+      },
+      target: { kind: 'household', householdId: 'household-1' },
+    },
+    text: { title: 'Ownership of The Meeples passed to you from Sam' },
+  },
+  {
+    type: NotificationType.HouseholdOwnershipTransferred,
+    name: 'from a deleted user',
+    payload: {
+      ...HOUSEHOLD,
+      newOwnerMemberId: 'member-2',
+      newOwnerName: 'Alex',
+      previousOwnerMemberId: 'member-1',
+      previousOwnerName: null,
+    },
+    expected: {
+      message: {
+        title: t('notifications.household_ownership_transferred.title_unnamed', { householdName: 'The Meeples' }),
+      },
+      target: { kind: 'household', householdId: 'household-1' },
+    },
+    text: { title: 'Ownership of The Meeples passed to you from the previous owner' },
+  },
+  {
+    type: NotificationType.EventCreated,
+    name: 'a new event',
+    payload: EVENT,
+    expected: {
+      message: { title: t('notifications.event_created.title', { eventTitle: 'Game night' }) },
+      target: { kind: 'event', eventId: 'event-1' },
+    },
+    text: { title: 'New event: Game night' },
+  },
+  {
+    type: NotificationType.EventReopened,
+    name: 'a reopened event',
+    payload: EVENT,
+    expected: {
+      message: { title: t('notifications.event_reopened.title', { eventTitle: 'Game night' }) },
+      target: { kind: 'event', eventId: 'event-1' },
+    },
+    text: { title: 'Game night was reopened' },
+  },
+  {
+    type: NotificationType.EventCancelled,
+    name: 'with a reason',
+    payload: { ...EVENT, reason: 'Storm' },
+    expected: {
+      message: {
+        title: t('notifications.event_cancelled.title', { eventTitle: 'Game night' }),
+        body: t('notifications.event_cancelled.body', { reason: 'Storm' }),
+      },
+      target: { kind: 'event', eventId: 'event-1' },
+    },
+    text: { title: 'Game night was cancelled', body: 'Reason: Storm' },
+  },
+  {
+    type: NotificationType.EventCancelled,
+    name: 'without a reason',
+    payload: { ...EVENT, reason: null },
+    expected: {
+      message: { title: t('notifications.event_cancelled.title', { eventTitle: 'Game night' }) },
+      target: { kind: 'event', eventId: 'event-1' },
+    },
+    text: { title: 'Game night was cancelled' },
+  },
+  {
+    type: NotificationType.EventDeleted,
+    name: 'opens nothing',
+    payload: EVENT,
+    expected: { message: { title: t('notifications.event_deleted.title', { eventTitle: 'Game night' }) } },
+    text: { title: 'Game night was deleted' },
+  },
+  {
+    type: NotificationType.EventAttendeeRemoved,
+    name: 'opens nothing',
+    payload: EVENT,
+    expected: { message: { title: t('notifications.event_attendee_removed.title', { eventTitle: 'Game night' }) } },
+    text: { title: 'You were removed from Game night' },
+  },
+  {
+    type: NotificationType.EventRsvpReceived,
+    name: 'from a user',
+    payload: { ...EVENT, attendeeName: 'Alex' },
+    expected: {
+      message: {
+        title: t('notifications.event_rsvp_received.title', { attendeeName: 'Alex', eventTitle: 'Game night' }),
+      },
+      target: { kind: 'event', eventId: 'event-1' },
+    },
+    text: { title: 'Alex replied to Game night' },
+  },
+  {
+    type: NotificationType.EventRsvpReceived,
+    name: 'from an attendee without an account',
+    payload: { ...EVENT, attendeeName: null },
+    expected: {
+      message: { title: t('notifications.event_rsvp_received.title_without_account', { eventTitle: 'Game night' }) },
+      target: { kind: 'event', eventId: 'event-1' },
+    },
+    text: { title: 'Someone without an account replied to Game night' },
+  },
+  {
+    type: NotificationType.EventRsvpChanged,
+    name: 'to attending',
+    payload: { ...EVENT, changedByName: 'Sam', status: EventParticipationStatus.Attending },
+    expected: {
+      message: {
+        title: t('notifications.event_rsvp_changed.title', { changedByName: 'Sam', eventTitle: 'Game night' }),
+        body: t('notifications.event_rsvp_changed.body_attending'),
+      },
+      target: { kind: 'event', eventId: 'event-1' },
+    },
+    text: { title: 'Sam changed your reply to Game night', body: 'Now: Going' },
+  },
+  {
+    type: NotificationType.EventRsvpChanged,
+    name: 'to maybe',
+    payload: { ...EVENT, changedByName: 'Sam', status: EventParticipationStatus.Maybe },
+    expected: {
+      message: {
+        title: t('notifications.event_rsvp_changed.title', { changedByName: 'Sam', eventTitle: 'Game night' }),
+        body: t('notifications.event_rsvp_changed.body_maybe'),
+      },
+      target: { kind: 'event', eventId: 'event-1' },
+    },
+    text: { title: 'Sam changed your reply to Game night', body: 'Now: Maybe' },
+  },
+  {
+    type: NotificationType.EventRsvpChanged,
+    name: 'to not attending',
+    payload: { ...EVENT, changedByName: 'Sam', status: EventParticipationStatus.NotAttending },
+    expected: {
+      message: {
+        title: t('notifications.event_rsvp_changed.title', { changedByName: 'Sam', eventTitle: 'Game night' }),
+        body: t('notifications.event_rsvp_changed.body_not_attending'),
+      },
+      target: { kind: 'event', eventId: 'event-1' },
+    },
+    text: { title: 'Sam changed your reply to Game night', body: 'Now: Not going' },
+  },
+  {
+    type: NotificationType.EventRsvpChanged,
+    name: 'to invited, by someone who is not a user',
+    payload: { ...EVENT, changedByName: null, status: EventParticipationStatus.Invited },
+    expected: {
+      message: {
+        title: t('notifications.event_rsvp_changed.title_unnamed', { eventTitle: 'Game night' }),
+        body: t('notifications.event_rsvp_changed.body_invited'),
+      },
+      target: { kind: 'event', eventId: 'event-1' },
+    },
+    text: { title: 'Your reply to Game night was changed', body: 'Now: Invited' },
+  },
+  {
+    type: NotificationType.EventRsvpChanged,
+    name: 'to a status this build has no words for',
+    payload: { ...EVENT, changedByName: 'Sam', status: 'Tentative' as EventParticipationStatus },
+    expected: {
+      message: {
+        title: t('notifications.event_rsvp_changed.title', { changedByName: 'Sam', eventTitle: 'Game night' }),
+      },
+      target: { kind: 'event', eventId: 'event-1' },
+    },
+    text: { title: 'Sam changed your reply to Game night' },
+  },
+  {
+    type: NotificationType.EventInviteReceived,
+    name: 'an event invite',
+    payload: { ...EVENT, inviteId: 'invite-1', inviterName: 'Sam' },
+    expected: {
+      message: {
+        title: t('notifications.event_invite_received.title', { inviterName: 'Sam', eventTitle: 'Game night' }),
+      },
+      target: { kind: 'receivedInvite', inviteId: 'invite-1', eventId: 'event-1' },
+    },
+    text: { title: 'Sam invited you to Game night' },
+  },
+  {
+    type: NotificationType.EventInviteAccepted,
+    name: 'an accepted invite',
+    payload: { ...EVENT, inviteeName: 'Alex', inviteId: 'invite-1' },
+    expected: {
+      message: {
+        title: t('notifications.event_invite_accepted.title', { inviteeName: 'Alex', eventTitle: 'Game night' }),
+      },
+      target: { kind: 'event', eventId: 'event-1' },
+    },
+    text: { title: 'Alex accepted your invite to Game night' },
+  },
+  {
+    type: NotificationType.EventInviteDeclined,
+    name: 'a declined invite',
+    payload: { ...EVENT, inviteeName: 'Alex', inviteId: 'invite-1' },
+    expected: {
+      message: {
+        title: t('notifications.event_invite_declined.title', { inviteeName: 'Alex', eventTitle: 'Game night' }),
+      },
+      target: { kind: 'event', eventId: 'event-1' },
+    },
+    text: { title: 'Alex declined your invite to Game night' },
+  },
+  {
+    type: NotificationType.EventOccurrenceProposed,
+    name: 'with a label',
+    payload: OCCURRENCE,
+    expected: {
+      message: {
+        title: t('notifications.event_occurrence_proposed.title', { eventTitle: 'Game night' }),
+        body: t('notifications.event_occurrence_proposed.body', { occurrenceLabel: 'Session 2' }),
+      },
+      target: OCCURRENCE_TARGET,
+    },
+    text: { title: 'A new date was proposed for Game night', body: 'Date: Session 2' },
+  },
+  {
+    type: NotificationType.EventOccurrenceConfirmed,
+    name: 'with a label',
+    payload: OCCURRENCE,
+    expected: {
+      message: {
+        title: t('notifications.event_occurrence_confirmed.title', { eventTitle: 'Game night' }),
+        body: t('notifications.event_occurrence_confirmed.body', { occurrenceLabel: 'Session 2' }),
+      },
+      target: OCCURRENCE_TARGET,
+    },
+    text: { title: 'A date for Game night was confirmed', body: 'Date: Session 2' },
+  },
+  {
+    type: NotificationType.EventOccurrenceConfirmed,
+    name: 'without a label',
+    payload: { ...OCCURRENCE, occurrenceLabel: null },
+    expected: {
+      message: { title: t('notifications.event_occurrence_confirmed.title', { eventTitle: 'Game night' }) },
+      target: OCCURRENCE_TARGET,
+    },
+    text: { title: 'A date for Game night was confirmed' },
+  },
+  {
+    type: NotificationType.EventOccurrenceDeclined,
+    name: 'with a label',
+    payload: OCCURRENCE,
+    expected: {
+      message: {
+        title: t('notifications.event_occurrence_declined.title', { eventTitle: 'Game night' }),
+        body: t('notifications.event_occurrence_declined.body', { occurrenceLabel: 'Session 2' }),
+      },
+      target: OCCURRENCE_TARGET,
+    },
+    text: { title: 'A proposed date for Game night was declined', body: 'Date: Session 2' },
+  },
+  {
+    type: NotificationType.EventOccurrenceCanceled,
+    name: 'with a label',
+    payload: OCCURRENCE,
+    expected: {
+      message: {
+        title: t('notifications.event_occurrence_canceled.title', { eventTitle: 'Game night' }),
+        body: t('notifications.event_occurrence_canceled.body', { occurrenceLabel: 'Session 2' }),
+      },
+      target: OCCURRENCE_TARGET,
+    },
+    text: { title: 'A date for Game night was cancelled', body: 'Date: Session 2' },
+  },
+  {
+    type: NotificationType.EventOccurrenceRescheduled,
+    name: 'with a label',
+    payload: OCCURRENCE,
+    expected: {
+      message: {
+        title: t('notifications.event_occurrence_rescheduled.title', { eventTitle: 'Game night' }),
+        body: t('notifications.event_occurrence_rescheduled.body', { occurrenceLabel: 'Session 2' }),
+      },
+      target: OCCURRENCE_TARGET,
+    },
+    text: { title: 'A date for Game night was rescheduled', body: 'Date: Session 2' },
+  },
+  {
+    type: NotificationType.GameNominated,
+    name: 'a game with a subtitle',
+    payload: { ...NOMINATION, ...EVENT },
+    expected: {
+      message: { title: t('notifications.game_nominated.title', { game: NAMED_GAME, eventTitle: 'Game night' }) },
+      target: NOMINATION_TARGET,
+    },
+    text: { title: 'Root: Second Edition was nominated for Game night' },
+  },
+  {
+    type: NotificationType.GameNominated,
+    name: 'a game without a subtitle',
+    payload: { ...NOMINATION, ...EVENT, nominatedGameSubtitle: null },
+    expected: {
+      message: { title: t('notifications.game_nominated.title', { game: 'Root', eventTitle: 'Game night' }) },
+      target: NOMINATION_TARGET,
+    },
+    text: { title: 'Root was nominated for Game night' },
+  },
+  {
+    type: NotificationType.GameNominationApproved,
+    name: 'a game with a subtitle',
+    payload: NOMINATION,
+    expected: {
+      message: { title: t('notifications.game_nomination_approved.title', { game: NAMED_GAME }) },
+      target: NOMINATION_TARGET,
+    },
+    text: { title: 'Your nomination of Root: Second Edition was approved' },
+  },
+  {
+    type: NotificationType.GameNominationRejected,
+    name: 'a game with a subtitle',
+    payload: NOMINATION,
+    expected: {
+      message: { title: t('notifications.game_nomination_rejected.title', { game: NAMED_GAME }) },
+      target: NOMINATION_TARGET,
+    },
+    text: { title: 'Your nomination of Root: Second Edition was turned down' },
+  },
+  {
+    type: NotificationType.GameNominationPassed,
+    name: 'a game with a subtitle',
+    payload: NOMINATION,
+    expected: {
+      message: { title: t('notifications.game_nomination_passed.title', { game: NAMED_GAME }) },
+      target: NOMINATION_TARGET,
+    },
+    text: { title: 'Your nomination of Root: Second Edition passed the vote' },
+  },
+  {
+    type: NotificationType.GameNominationFailed,
+    name: 'a game with a subtitle',
+    payload: NOMINATION,
+    expected: {
+      message: { title: t('notifications.game_nomination_failed.title', { game: NAMED_GAME }) },
+      target: NOMINATION_TARGET,
+    },
+    text: { title: "Your nomination of Root: Second Edition didn't pass the vote" },
+  },
+  {
+    type: NotificationType.GameNominationQuorumNotMet,
+    name: 'a game with a subtitle',
+    payload: NOMINATION,
+    expected: {
+      message: { title: t('notifications.game_nomination_quorum_not_met.title', { game: NAMED_GAME }) },
+      target: NOMINATION_TARGET,
+    },
+    text: { title: 'Too few people voted on your nomination of Root: Second Edition' },
+  },
+  {
+    type: NotificationType.GameAddedToEvent,
+    name: 'a game with a subtitle',
+    payload: { ...EVENT, nominatedGameSubtitle: 'Second Edition', nominatedGameTitle: 'Root' },
+    expected: {
+      message: { title: t('notifications.game_added_to_event.title', { game: NAMED_GAME, eventTitle: 'Game night' }) },
+      target: { kind: 'event', eventId: 'event-1' },
+    },
+    text: { title: 'Root: Second Edition was added to the lineup for Game night' },
+  },
+  {
+    type: NotificationType.GameRemovedFromEvent,
+    name: "taken out of the event's own lineup",
+    payload: { ...LINEUP_GAME, occurrenceId: null, reason: LineupRemovalReason.TakenOut },
+    expected: {
+      message: {
+        title: t('notifications.game_removed_from_event.title_taken_out', {
+          game: NAMED_GAME,
+          eventTitle: 'Game night',
+        }),
+      },
+      target: { kind: 'event', eventId: 'event-1' },
+    },
+    text: { title: 'Root: Second Edition was taken out of the lineup for Game night' },
+  },
+  {
+    type: NotificationType.GameRemovedFromEvent,
+    name: 'from an occurrence, when its supplier left',
+    payload: { ...LINEUP_GAME, occurrenceId: 'occurrence-1', reason: LineupRemovalReason.SupplierLeft },
+    expected: {
+      message: {
+        title: t('notifications.game_removed_from_event.title', { game: NAMED_GAME, eventTitle: 'Game night' }),
+        body: t('notifications.game_removed_from_event.body_supplier_left'),
+      },
+      target: OCCURRENCE_TARGET,
+    },
+    text: {
+      title: 'Root: Second Edition left the lineup for Game night',
+      body: 'Whoever was bringing it left the event',
+    },
+  },
+  {
+    type: NotificationType.GameRemovedFromEvent,
+    name: 'with nobody bringing it',
+    payload: {
+      ...LINEUP_GAME,
+      gameSubtitle: null,
+      occurrenceId: null,
+      reason: LineupRemovalReason.NobodyBringing,
+    },
+    expected: {
+      message: {
+        title: t('notifications.game_removed_from_event.title', { game: 'Root', eventTitle: 'Game night' }),
+        body: t('notifications.game_removed_from_event.body_nobody_bringing'),
+      },
+      target: { kind: 'event', eventId: 'event-1' },
+    },
+    text: { title: 'Root left the lineup for Game night', body: 'Nobody is bringing it now' },
+  },
+  {
+    type: NotificationType.GameRemovedFromEvent,
+    name: "removed from its supplier's collection",
+    payload: { ...LINEUP_GAME, occurrenceId: null, reason: LineupRemovalReason.RemovedFromCollection },
+    expected: {
+      message: {
+        title: t('notifications.game_removed_from_event.title', { game: NAMED_GAME, eventTitle: 'Game night' }),
+        body: t('notifications.game_removed_from_event.body_removed_from_collection'),
+      },
+      target: { kind: 'event', eventId: 'event-1' },
+    },
+    text: {
+      title: 'Root: Second Edition left the lineup for Game night',
+      body: 'Whoever was bringing it removed it from their collection',
+    },
+  },
+  {
+    type: NotificationType.GameRemovedFromEvent,
+    name: 'for a reason this build has no words for',
+    payload: { ...LINEUP_GAME, occurrenceId: null, reason: 'Retired' as LineupRemovalReason },
+    expected: {
+      message: {
+        title: t('notifications.game_removed_from_event.title', { game: NAMED_GAME, eventTitle: 'Game night' }),
+      },
+      target: { kind: 'event', eventId: 'event-1' },
+    },
+    text: { title: 'Root: Second Edition left the lineup for Game night' },
+  },
+  {
+    type: NotificationType.GameShareReceived,
+    name: 'a shared game',
+    payload: { gameId: 'game-1', gameTitle: 'Root', shareId: 'share-1', sharerName: 'Sam' },
+    expected: {
+      message: { title: t('notifications.game_share_received.title', { sharerName: 'Sam', gameTitle: 'Root' }) },
+      target: { kind: 'game', gameId: 'game-1' },
+    },
+    text: { title: 'Sam shared Root with you' },
+  },
+  {
+    type: NotificationType.GameShareAwaitingApproval,
+    name: 'a share with a household',
+    payload: { ...HOUSEHOLD, gameId: 'game-1', gameTitle: 'Root', shareId: 'share-1', sharerName: 'Sam' },
+    expected: {
+      message: {
+        title: t('notifications.game_share_awaiting_approval.title', {
+          sharerName: 'Sam',
+          gameTitle: 'Root',
+          householdName: 'The Meeples',
+        }),
+      },
+      target: { kind: 'household', householdId: 'household-1' },
+    },
+    text: { title: "Sam's share of Root with The Meeples is awaiting approval" },
+  },
+  {
+    type: NotificationType.UsernameVariantAssigned,
+    name: 'the user can change it',
+    payload: { requestedUsername: 'sam', username: 'sam-2', usernameChangeAllowed: true },
+    expected: {
+      message: {
+        title: t('notifications.username_variant_assigned.title', { username: 'sam-2', requestedUsername: 'sam' }),
+        body: t('notifications.username_variant_assigned.body_changeable'),
+      },
+    },
+    text: { title: 'Your username is sam-2, because sam was taken', body: 'You can change your username' },
+  },
+  {
+    type: NotificationType.UsernameVariantAssigned,
+    name: 'only a server admin can change it',
+    payload: { requestedUsername: 'sam', username: 'sam-2', usernameChangeAllowed: false },
+    expected: {
+      message: {
+        title: t('notifications.username_variant_assigned.title', { username: 'sam-2', requestedUsername: 'sam' }),
+        body: t('notifications.username_variant_assigned.body_ask_admin'),
+      },
+    },
+    text: { title: 'Your username is sam-2, because sam was taken', body: 'A server admin can change it' },
+  },
+];

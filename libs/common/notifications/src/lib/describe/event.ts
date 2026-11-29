@@ -1,0 +1,113 @@
+import { EventParticipationStatus, NotificationType } from '@bge/database';
+import type { I18nPath } from '@bge/i18n';
+import { t } from '@bge/i18n';
+import type { OccurrenceChangePayload } from '../interfaces';
+import type { NotificationDescribers, NotificationDescription } from './notification-description';
+import { describeAs, present } from './notification-description';
+
+const RSVP_BODIES: Readonly<Partial<Record<EventParticipationStatus, I18nPath>>> = {
+  [EventParticipationStatus.Attending]: 'notifications.event_rsvp_changed.body_attending',
+  [EventParticipationStatus.Invited]: 'notifications.event_rsvp_changed.body_invited',
+  [EventParticipationStatus.Maybe]: 'notifications.event_rsvp_changed.body_maybe',
+  [EventParticipationStatus.NotAttending]: 'notifications.event_rsvp_changed.body_not_attending',
+} satisfies Record<EventParticipationStatus, I18nPath>;
+
+function describeOccurrenceChange(
+  titleKey: I18nPath,
+  bodyKey: I18nPath,
+): (payload: OccurrenceChangePayload) => NotificationDescription {
+  return ({ eventId, eventTitle, occurrenceId, occurrenceLabel }) => {
+    const label = present(occurrenceLabel);
+
+    return describeAs(t(titleKey, { eventTitle }), {
+      body: label ? t(bodyKey, { occurrenceLabel: label }) : undefined,
+      target: { kind: 'event', eventId, occurrenceId },
+    });
+  };
+}
+
+export const EVENT_DESCRIBERS = {
+  [NotificationType.EventAttendeeRemoved]: ({ eventTitle }) =>
+    describeAs(t('notifications.event_attendee_removed.title', { eventTitle })),
+
+  [NotificationType.EventCancelled]: ({ eventId, eventTitle, reason }) => {
+    const given = present(reason);
+
+    return describeAs(t('notifications.event_cancelled.title', { eventTitle }), {
+      body: given ? t('notifications.event_cancelled.body', { reason: given }) : undefined,
+      target: { kind: 'event', eventId },
+    });
+  },
+
+  [NotificationType.EventCreated]: ({ eventId, eventTitle }) =>
+    describeAs(t('notifications.event_created.title', { eventTitle }), { target: { kind: 'event', eventId } }),
+
+  [NotificationType.EventDeleted]: ({ eventTitle }) =>
+    describeAs(t('notifications.event_deleted.title', { eventTitle })),
+
+  [NotificationType.EventInviteAccepted]: ({ eventId, eventTitle, inviteeName }) =>
+    describeAs(t('notifications.event_invite_accepted.title', { inviteeName, eventTitle }), {
+      target: { kind: 'event', eventId },
+    }),
+
+  [NotificationType.EventInviteDeclined]: ({ eventId, eventTitle, inviteeName }) =>
+    describeAs(t('notifications.event_invite_declined.title', { inviteeName, eventTitle }), {
+      target: { kind: 'event', eventId },
+    }),
+
+  [NotificationType.EventInviteReceived]: ({ eventId, eventTitle, inviteId, inviterName }) =>
+    describeAs(t('notifications.event_invite_received.title', { inviterName, eventTitle }), {
+      target: { kind: 'receivedInvite', inviteId, eventId },
+    }),
+
+  [NotificationType.EventOccurrenceCanceled]: describeOccurrenceChange(
+    'notifications.event_occurrence_canceled.title',
+    'notifications.event_occurrence_canceled.body',
+  ),
+
+  [NotificationType.EventOccurrenceConfirmed]: describeOccurrenceChange(
+    'notifications.event_occurrence_confirmed.title',
+    'notifications.event_occurrence_confirmed.body',
+  ),
+
+  [NotificationType.EventOccurrenceDeclined]: describeOccurrenceChange(
+    'notifications.event_occurrence_declined.title',
+    'notifications.event_occurrence_declined.body',
+  ),
+
+  [NotificationType.EventOccurrenceProposed]: describeOccurrenceChange(
+    'notifications.event_occurrence_proposed.title',
+    'notifications.event_occurrence_proposed.body',
+  ),
+
+  [NotificationType.EventOccurrenceRescheduled]: describeOccurrenceChange(
+    'notifications.event_occurrence_rescheduled.title',
+    'notifications.event_occurrence_rescheduled.body',
+  ),
+
+  [NotificationType.EventReopened]: ({ eventId, eventTitle }) =>
+    describeAs(t('notifications.event_reopened.title', { eventTitle }), { target: { kind: 'event', eventId } }),
+
+  [NotificationType.EventRsvpChanged]: ({ changedByName, eventId, eventTitle, status }) => {
+    const name = present(changedByName);
+    const bodyKey = RSVP_BODIES[status];
+
+    return describeAs(
+      name
+        ? t('notifications.event_rsvp_changed.title', { changedByName: name, eventTitle })
+        : t('notifications.event_rsvp_changed.title_unnamed', { eventTitle }),
+      { body: bodyKey && t(bodyKey), target: { kind: 'event', eventId } },
+    );
+  },
+
+  [NotificationType.EventRsvpReceived]: ({ attendeeName, eventId, eventTitle }) => {
+    const name = present(attendeeName);
+
+    return describeAs(
+      name
+        ? t('notifications.event_rsvp_received.title', { attendeeName: name, eventTitle })
+        : t('notifications.event_rsvp_received.title_without_account', { eventTitle }),
+      { target: { kind: 'event', eventId } },
+    );
+  },
+} satisfies Partial<NotificationDescribers>;

@@ -1,0 +1,50 @@
+import type { NotificationType } from '@bge/database';
+import type { I18nMessage } from '@bge/i18n';
+import type { NotificationPayloadMap } from '../interfaces';
+
+/** What a notification is about, for a client to open (#1608). */
+export type NotificationTarget =
+  | { gameId: string; kind: 'game' }
+  | { eventId: string; kind: 'event'; nominationId?: string; occurrenceId?: string }
+  | { householdId: string; kind: 'household' }
+  | { householdId: string; inviteId: string; kind: 'householdInvites' }
+  | { eventId?: string; householdId?: string; inviteId: string; kind: 'receivedInvite' }
+  | { batchId: string; kind: 'importBatch' }
+  | { gatewayId: string; kind: 'dataGateway' };
+
+/** What a notification says, in plain text. */
+export interface NotificationMessage {
+  body?: I18nMessage;
+  title: I18nMessage;
+}
+
+export interface NotificationDescription {
+  message: NotificationMessage;
+  target?: NotificationTarget;
+}
+
+/** One describer per `NotificationType`: a type without one fails `tsc` (#1608). */
+export type NotificationDescribers = {
+  [T in NotificationType]: (payload: NotificationPayloadMap[T]) => NotificationDescription;
+};
+
+interface DescriptionExtras {
+  body?: I18nMessage;
+  target?: NotificationTarget;
+}
+
+/** Leaves `body` and `target` out, rather than undefined, when there is none (#1608). */
+export function describeAs(title: I18nMessage, { body, target }: DescriptionExtras = {}): NotificationDescription {
+  return {
+    message: { title, ...(body && { body }) },
+    ...(target && { target }),
+  };
+}
+
+/**
+ * The text as it was written, or undefined when there is none to show: null,
+ * blank, or a field its row was written without (#1608).
+ */
+export function present(text: string | null | undefined): string | undefined {
+  return text?.trim() ? text : undefined;
+}
