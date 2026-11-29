@@ -1,8 +1,9 @@
 import { NotificationType } from '@bge/database';
 import type { I18nMessage, I18nPath } from '@bge/i18n';
 import { isI18nMessage, t } from '@bge/i18n';
+import type { MailTestResultPayload } from '../interfaces';
 import type { NotificationDescribers } from './notification-description';
-import { describeAs, present } from './notification-description';
+import { describeAs, present, unreadableField } from './notification-description';
 
 /** Any reason gets a body, including one this build doesn't know (#1608). */
 function autoDisabledBody(reason: string): I18nPath {
@@ -15,6 +16,16 @@ function autoDisabledBody(reason: string): I18nPath {
       return 'notifications.data_gateway_auto_disabled.body_failures';
   }
 }
+
+const MAIL_TEST_TITLES: Readonly<Record<MailTestResultPayload['outcome'], I18nPath>> = {
+  failed: 'notifications.mail_test_result.title_failed',
+  sent: 'notifications.mail_test_result.title_sent',
+};
+
+const USERNAME_BODIES = new Map<unknown, I18nPath>([
+  [true, 'notifications.username_variant_assigned.body_changeable'],
+  [false, 'notifications.username_variant_assigned.body_ask_admin'],
+]);
 
 /** A message its row stores as a marker. Anything else there has no translation, so it isn't shown (#1608). */
 function storedMarker(value: unknown): I18nMessage | undefined {
@@ -45,13 +56,13 @@ export const SERVER_DESCRIBERS = {
       target: { kind: 'importBatch', batchId },
     }),
 
-  [NotificationType.MailTestResult]: ({ message, outcome }) =>
-    describeAs(
-      outcome === 'sent'
-        ? t('notifications.mail_test_result.title_sent')
-        : t('notifications.mail_test_result.title_failed'),
-      { body: storedMarker(message) },
-    ),
+  [NotificationType.MailTestResult]: ({ message, outcome }) => {
+    if (!Object.hasOwn(MAIL_TEST_TITLES, outcome)) {
+      throw unreadableField('outcome');
+    }
+
+    return describeAs(t(MAIL_TEST_TITLES[outcome]), { body: storedMarker(message) });
+  },
 
   [NotificationType.MediaContributionReclaimExpired]: () =>
     describeAs(t('notifications.media_contribution_reclaim_expired.title'), {
@@ -66,10 +77,14 @@ export const SERVER_DESCRIBERS = {
     });
   },
 
-  [NotificationType.UsernameVariantAssigned]: ({ requestedUsername, username, usernameChangeAllowed }) =>
-    describeAs(t('notifications.username_variant_assigned.title', { username, requestedUsername }), {
-      body: usernameChangeAllowed
-        ? t('notifications.username_variant_assigned.body_changeable')
-        : t('notifications.username_variant_assigned.body_ask_admin'),
-    }),
+  [NotificationType.UsernameVariantAssigned]: ({ requestedUsername, username, usernameChangeAllowed }) => {
+    const bodyKey = USERNAME_BODIES.get(usernameChangeAllowed);
+    if (bodyKey === undefined) {
+      throw unreadableField('usernameChangeAllowed');
+    }
+
+    return describeAs(t('notifications.username_variant_assigned.title', { username, requestedUsername }), {
+      body: t(bodyKey),
+    });
+  },
 } satisfies Partial<NotificationDescribers>;

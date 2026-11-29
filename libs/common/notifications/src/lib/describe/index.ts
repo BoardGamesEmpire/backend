@@ -28,7 +28,7 @@ export const UNDESCRIBED_NOTIFICATION: NotificationDescription = describeAs(t('n
 
 /**
  * What a notification says and opens (#1608). Throws when the payload can't be
- * read, or lacks something its message or target needs; the reader catches, and
+ * read, or lacks something its message or target needs, or holds it as a value of another kind; the reader catches, and
  * shows {@link UNDESCRIBED_NOTIFICATION} instead.
  */
 export function describeNotification<T extends NotificationType>(
@@ -45,18 +45,19 @@ export function describeNotification<T extends NotificationType>(
 }
 
 /**
- * True when every arg has a value and every value in the target is a string
- * (#1608). A null or undefined arg would show as that word. Args are looked at
- * as far as `renderI18nMessage` renders them: one level into an arg that is a
- * marker.
+ * True when every arg is text, a number or a marker, every arg of a nested
+ * marker is text or a number, and every value in the target is a string
+ * (#1608). Anything else, such as null or an object, would show as that word or
+ * as `[object Object]`. Args are looked at as far as `renderI18nMessage` renders
+ * them: one level into an arg that is a marker.
  */
 function isComplete({ message: { body, title }, target }: NotificationDescription): boolean {
   const args = [title, body].flatMap((marker) => Object.values(marker?.args ?? {}));
-  const nestedArgs = args.flatMap((arg) => (isI18nMessage(arg) ? Object.values(arg.args ?? {}) : []));
+  const values = args.flatMap((arg) => (isI18nMessage(arg) ? Object.values(arg.args ?? {}) : [arg]));
   const ids: unknown[] = Object.values(target ?? {});
 
   return (
-    [...args, ...nestedArgs].every((arg) => arg !== null && arg !== undefined) &&
+    values.every((value) => typeof value === 'string' || typeof value === 'number') &&
     ids.every((id) => typeof id === 'string')
   );
 }

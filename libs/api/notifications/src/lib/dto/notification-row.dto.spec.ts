@@ -146,12 +146,12 @@ describe('the OpenAPI notification row (#1608)', () => {
 
   // A client must accept a type it doesn't know, and #1604 adds ones that
   // aren't in the enum at all.
-  it('documents the type as text rather than an enum, and the payload as an open object', () => {
+  it('documents the type as text rather than an enum, and the payload as an open object or null', () => {
     const { properties } = schema('UnreadNotificationRowDto');
 
     expect(properties?.['type']).toMatchObject({ type: 'string' });
     expect(properties?.['type']).not.toHaveProperty('enum');
-    expect(properties?.['payload']).toMatchObject({ type: 'object', additionalProperties: true });
+    expect(properties?.['payload']).toMatchObject({ type: 'object', additionalProperties: true, nullable: true });
   });
 
   it.each(ROW_MODELS)('documents when a %s was created as a date and time, and whether it is read', (name) => {

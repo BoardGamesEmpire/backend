@@ -146,9 +146,12 @@ export class UnreadNotificationRowDto {
   @ApiProperty({
     type: 'object',
     additionalProperties: true,
-    description: 'The details behind the message. Its fields depend on `type`.',
+    nullable: true,
+    description:
+      'The details behind the message. Its fields depend on `type`. Null only on a row stored without them, such as ' +
+      'one another version of the server wrote.',
   })
-  payload!: Record<string, unknown>;
+  payload!: Record<string, unknown> | null;
 
   @ApiProperty({ type: String, format: 'date-time' })
   createdAt!: Date;

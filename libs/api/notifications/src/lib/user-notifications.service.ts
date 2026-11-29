@@ -30,6 +30,9 @@ type StoredNotification = Pick<Notification, 'createdAt' | 'id' | 'payload' | 'r
 export class UserNotificationsService {
   private readonly logger = new Logger(UserNotificationsService.name);
 
+  /** The types this process has logged an error for, since it couldn't describe one (#1608). */
+  private readonly undescribedTypes = new Set<string>();
+
   constructor(
     private readonly db: DatabaseService,
     private readonly abilityService: AbilityService,
@@ -155,7 +158,9 @@ export class UserNotificationsService {
    * What the notification says and opens. One whose payload is null, or lacks a
    * field its message or target needs, such as one another version wrote, gets
    * the generic title, so it never fails the list it is in. The log line leaves
-   * the payload out: it can hold names and addresses (#1608).
+   * the payload out: it can hold names and addresses (#1608). Only the first of
+   * a type is an error, with its stack: `/unread` is polled, and the rest would
+   * be logged on every read.
    */
   private describe(
     id: string,
@@ -165,11 +170,15 @@ export class UserNotificationsService {
     try {
       return describeNotification(type, payload);
     } catch (error) {
-      this.logger.error(
-        `Could not describe notification ${id} of type ${type}`,
+      const line = `Could not describe notification ${id} of type ${type}`;
+
+      if (this.undescribedTypes.has(type)) {
+        this.logger.debug(line);
+      } else {
+        this.undescribedTypes.add(type);
         // The stack, not the error: nestjs-pino drops an Error object.
-        error instanceof Error ? error.stack : undefined,
-      );
+        this.logger.error(line, error instanceof Error ? error.stack : undefined);
+      }
 
       return UNDESCRIBED_NOTIFICATION;
     }

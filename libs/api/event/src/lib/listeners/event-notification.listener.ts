@@ -486,8 +486,8 @@ export class EventNotificationListener {
    * (a host's removal, the supplier leaving, a date write that found nobody
    * bringing it, the supplier removing the game from their collection,
    * #1221), except the person acting. A supplier who left is out of
-   * that audience already. The reason rides on the notification so the client
-   * can say why.
+   * that audience already. The reason rides on the notification, whose
+   * message says why; that is worked out when it is read (#1608).
    */
   @OnEvent(NominationEvent.GameRemovedFromEvent, { async: true })
   async onGameRemoved(event: GameRemovedFromEventEvent): Promise<void> {

@@ -28,7 +28,10 @@ the target, so the copy can change later and the rows already written follow it.
    its own, or no body. A row lacking a field its type requires, such as one
    another version wrote, is different: when the message or target needs that
    field, the API shows the generic title instead, so don't fill the gap with a
-   placeholder word.
+   placeholder word. Args and ids are checked for you. A field that only picks
+   between statements, such as an outcome or a flag, isn't: throw
+   `unreadableField()` unless it holds a value its type allows, or fall back to
+   copy that is true whatever it holds.
 3. **Copy.** Add the title, and the body if there is one, under
    `notifications.<type>` in
    `libs/common/i18n-core/src/lib/i18n/en/notifications.json`, with the type in

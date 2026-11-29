@@ -500,7 +500,7 @@ export const DESCRIBE_CASES: readonly AnyDescribeCase[] = [
       },
       target: { kind: 'event', eventId: 'event-1' },
     },
-    text: { title: 'Alex replied to Game night' },
+    text: { title: "Alex RSVP'd to Game night" },
   },
   {
     type: NotificationType.EventRsvpReceived,
@@ -510,7 +510,7 @@ export const DESCRIBE_CASES: readonly AnyDescribeCase[] = [
       message: { title: t('notifications.event_rsvp_received.title_without_account', { eventTitle: 'Game night' }) },
       target: { kind: 'event', eventId: 'event-1' },
     },
-    text: { title: 'Someone without an account replied to Game night' },
+    text: { title: "Someone without an account RSVP'd to Game night" },
   },
   {
     type: NotificationType.EventRsvpChanged,
@@ -523,7 +523,7 @@ export const DESCRIBE_CASES: readonly AnyDescribeCase[] = [
       },
       target: { kind: 'event', eventId: 'event-1' },
     },
-    text: { title: 'Sam changed your reply to Game night', body: 'Now: Going' },
+    text: { title: 'Sam changed your RSVP to Game night', body: 'Now: Going' },
   },
   {
     type: NotificationType.EventRsvpChanged,
@@ -536,7 +536,7 @@ export const DESCRIBE_CASES: readonly AnyDescribeCase[] = [
       },
       target: { kind: 'event', eventId: 'event-1' },
     },
-    text: { title: 'Sam changed your reply to Game night', body: 'Now: Maybe' },
+    text: { title: 'Sam changed your RSVP to Game night', body: 'Now: Maybe' },
   },
   {
     type: NotificationType.EventRsvpChanged,
@@ -549,7 +549,7 @@ export const DESCRIBE_CASES: readonly AnyDescribeCase[] = [
       },
       target: { kind: 'event', eventId: 'event-1' },
     },
-    text: { title: 'Sam changed your reply to Game night', body: 'Now: Not going' },
+    text: { title: 'Sam changed your RSVP to Game night', body: 'Now: Not going' },
   },
   {
     type: NotificationType.EventRsvpChanged,
@@ -562,7 +562,7 @@ export const DESCRIBE_CASES: readonly AnyDescribeCase[] = [
       },
       target: { kind: 'event', eventId: 'event-1' },
     },
-    text: { title: 'Your reply to Game night was changed', body: 'Now: Invited' },
+    text: { title: 'Your RSVP to Game night was changed', body: 'Now: Invited' },
   },
   {
     type: NotificationType.EventRsvpChanged,
@@ -574,7 +574,7 @@ export const DESCRIBE_CASES: readonly AnyDescribeCase[] = [
       },
       target: { kind: 'event', eventId: 'event-1' },
     },
-    text: { title: 'Sam changed your reply to Game night' },
+    text: { title: 'Sam changed your RSVP to Game night' },
   },
   {
     type: NotificationType.EventInviteReceived,
@@ -784,7 +784,7 @@ export const DESCRIBE_CASES: readonly AnyDescribeCase[] = [
   },
   {
     type: NotificationType.GameRemovedFromEvent,
-    name: 'from an occurrence, when its supplier left',
+    name: 'from an occurrence, when its supplier was removed or is not attending',
     payload: { ...LINEUP_GAME, occurrenceId: 'occurrence-1', reason: LineupRemovalReason.SupplierLeft },
     expected: {
       message: {
@@ -795,7 +795,7 @@ export const DESCRIBE_CASES: readonly AnyDescribeCase[] = [
     },
     text: {
       title: 'Root: Second Edition left the lineup for Game night',
-      body: 'Whoever was bringing it left the event',
+      body: "Whoever was bringing it isn't coming any more",
     },
   },
   {

@@ -224,6 +224,33 @@ describe('UserNotificationsService', () => {
         expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(PAYLOAD_TEXT);
       },
     );
+
+    // `/unread` is polled, so a row that can never be described would otherwise
+    // fill the log.
+    it('logs one error per type, and further failures of that type at debug without the stack', async () => {
+      const debugSpy = jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
+      const undescribable = (id: string, type: NotificationType) => notificationRow({ id, type, payload: null });
+      db.notification.findMany.mockResolvedValue([
+        undescribable('n-2', NotificationType.EventCreated),
+        undescribable('n-3', NotificationType.EventCreated),
+        undescribable('n-4', NotificationType.EventDeleted),
+      ]);
+
+      await rowsOf();
+      await rowsOf();
+
+      expect(errorSpy.mock.calls.map(([line]) => line)).toEqual([
+        'Could not describe notification n-2 of type EventCreated',
+        'Could not describe notification n-4 of type EventDeleted',
+      ]);
+      expect(debugSpy.mock.calls.filter(([line]) => String(line).startsWith('Could not describe'))).toEqual([
+        ['Could not describe notification n-3 of type EventCreated'],
+        ['Could not describe notification n-2 of type EventCreated'],
+        ['Could not describe notification n-3 of type EventCreated'],
+        ['Could not describe notification n-4 of type EventDeleted'],
+      ]);
+      debugSpy.mockRestore();
+    });
   });
 
   describe('list (#1597)', () => {

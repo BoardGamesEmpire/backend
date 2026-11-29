@@ -4,11 +4,14 @@ import type {
   EventCancelledPayload,
   EventRefPayload,
   EventRsvpChangedPayload,
+  EventRsvpReceivedPayload,
   GameImportedPayload,
   GameRemovedFromEventPayload,
+  HouseholdInviteAwaitingApprovalPayload,
   ImportFailedPayload,
   MailTestResultPayload,
   NominationOutcomePayload,
+  UsernameVariantAssignedPayload,
 } from '../interfaces';
 import { DESCRIBE_CASES } from './describe-cases.fixture';
 import { describeNotification, NOTIFICATION_DESCRIBERS, UNDESCRIBED_NOTIFICATION } from './index';
@@ -94,7 +97,7 @@ describe('describeNotification (#1608)', () => {
   });
 
   // `toString` is a name every object has, and no status or reason of ours.
-  it('gives a changed reply with the status toString no body (#1608)', () => {
+  it('gives a changed RSVP with the status toString no body (#1608)', () => {
     const payload: EventRsvpChangedPayload = JSON.parse(
       '{"changedByName":"Ann","eventId":"event-1","eventTitle":"Game night","status":"toString"}',
     );
@@ -132,9 +135,9 @@ describe('describeNotification (#1608)', () => {
   });
 
   describe('a payload without something its message or target needs (#1608)', () => {
-    // The three say nothing about a name and open nothing. Every other type
-    // needs a name or an id, and has neither here.
-    it('throws for an empty one, unless the message and target take no name or id', () => {
+    // The two say the same whatever the payload holds, and open nothing. Every
+    // other type needs a name, an id or an outcome, and has none here.
+    it('throws for an empty one, unless the message and target need nothing from it', () => {
       const described = Object.values(NotificationType).filter((type) => {
         try {
           describeNotification(type, JSON.parse('{}'));
@@ -146,7 +149,6 @@ describe('describeNotification (#1608)', () => {
       });
 
       expect(described.sort()).toEqual([
-        NotificationType.MailTestResult,
         NotificationType.MediaContributionReclaimExpired,
         NotificationType.MediaContributionRejected,
       ]);
@@ -170,6 +172,68 @@ describe('describeNotification (#1608)', () => {
     it('throws for a nominated game with a subtitle and no title', () => {
       const payload: NominationOutcomePayload = JSON.parse(
         '{"eventId":"event-1","nominatedGameSubtitle":"Second Edition","nominationId":"nomination-1"}',
+      );
+
+      expect(() => describeNotification(NotificationType.GameNominationPassed, payload)).toThrow(TypeError);
+    });
+
+    // A field that picks which statement the message makes: a row without it
+    // must not be shown one of them, which may be false.
+    it.each(['{}', '{"outcome":null}', '{"outcome":"queued"}', '{"outcome":"toString"}'])(
+      'throws for the mail test result %s, which says neither that it was sent nor that it failed',
+      (json) => {
+        const payload: MailTestResultPayload = JSON.parse(json);
+
+        expect(() => describeNotification(NotificationType.MailTestResult, payload)).toThrow(TypeError);
+      },
+    );
+
+    it.each(['', ',"attendeeName":""', ',"attendeeName":7'])(
+      'throws for an RSVP with %j for its attendee, which does not say they have no account',
+      (attendee) => {
+        const payload: EventRsvpReceivedPayload = JSON.parse(
+          `{"eventId":"event-1","eventTitle":"Game night"${attendee}}`,
+        );
+
+        expect(() => describeNotification(NotificationType.EventRsvpReceived, payload)).toThrow(TypeError);
+      },
+    );
+
+    it.each(['', ',"usernameChangeAllowed":null', ',"usernameChangeAllowed":"true"'])(
+      'throws for a username variant with %j for whether it can be changed',
+      (allowed) => {
+        const payload: UsernameVariantAssignedPayload = JSON.parse(
+          `{"requestedUsername":"robin","username":"robin2"${allowed}}`,
+        );
+
+        expect(() => describeNotification(NotificationType.UsernameVariantAssigned, payload)).toThrow(TypeError);
+      },
+    );
+
+    it.each(['', ',"inviteeName":null', ',"inviteeEmail":null'])(
+      'throws for an invite awaiting approval with %j for its invitee, which does not say it names nobody',
+      (invitee) => {
+        const payload: HouseholdInviteAwaitingApprovalPayload = JSON.parse(
+          `{"householdId":"household-1","householdName":"The Den","inviteId":"invite-1","inviterName":"Ann"${invitee}}`,
+        );
+
+        expect(() => describeNotification(NotificationType.HouseholdInviteAwaitingApproval, payload)).toThrow(
+          TypeError,
+        );
+      },
+    );
+
+    // Any of these would be shown as `[object Object]`, `true` or the like.
+    it.each(['{"text":"Game night"}', '["Game night"]', 'true'])('throws for the event title %s', (eventTitle) => {
+      const payload: EventRefPayload = JSON.parse(`{"eventId":"event-1","eventTitle":${eventTitle}}`);
+
+      expect(() => describeNotification(NotificationType.EventCreated, payload)).toThrow(TypeError);
+    });
+
+    it('throws for a nominated game with a subtitle and a title that is not text', () => {
+      const payload: NominationOutcomePayload = JSON.parse(
+        '{"eventId":"event-1","nominatedGameSubtitle":"Second Edition","nominatedGameTitle":{"text":"Root"},' +
+          '"nominationId":"nomination-1"}',
       );
 
       expect(() => describeNotification(NotificationType.GameNominationPassed, payload)).toThrow(TypeError);

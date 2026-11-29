@@ -42,6 +42,15 @@ export function describeAs(title: I18nMessage, { body, target }: DescriptionExtr
 }
 
 /**
+ * For a describer to throw when a field that picks between statements is
+ * missing, or holds nothing its type allows: whichever statement it fell back
+ * to could be false (#1608). It names the field, never what it holds.
+ */
+export function unreadableField(field: string): TypeError {
+  return new TypeError(`A notification's payload has no ${field} its message can be worked out from`);
+}
+
+/**
  * The text as it was written, or undefined when there is none to show: null,
  * blank, or a field its row was written without (#1608).
  */

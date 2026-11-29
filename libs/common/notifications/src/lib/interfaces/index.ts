@@ -209,7 +209,7 @@ export const LineupRemovalReason = {
    * household event.
    */
   TakenOut: 'TakenOut',
-  /** The attendee supplying it left the event: removed, or not attending. */
+  /** The attendee supplying it was removed from the event, or isn't attending. */
   SupplierLeft: 'SupplierLeft',
   /** A write to the event's dates put its lineup ahead again, with nobody bringing the game. */
   NobodyBringing: 'NobodyBringing',
@@ -322,7 +322,7 @@ export interface GameShareAwaitingApprovalPayload extends HouseholdRefPayload {
  * A first sign-in through a sign-in provider asked for a username that was
  * taken, so the user got the first free variant (#912). Sent to the new
  * user alone. `usernameChangeAllowed` is the server setting as it stood when
- * the notification was sent, so a client can offer the change or say it is off.
+ * the notification was sent, which the message words (#1608).
  */
 export interface UsernameVariantAssignedPayload {
   requestedUsername: string;

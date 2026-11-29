@@ -3,7 +3,7 @@ import type { I18nPath } from '@bge/i18n';
 import { t } from '@bge/i18n';
 import type { OccurrenceChangePayload } from '../interfaces';
 import type { NotificationDescribers, NotificationDescription } from './notification-description';
-import { describeAs, present } from './notification-description';
+import { describeAs, present, unreadableField } from './notification-description';
 
 const RSVP_BODIES: Readonly<Partial<Record<EventParticipationStatus, I18nPath>>> = {
   [EventParticipationStatus.Attending]: 'notifications.event_rsvp_changed.body_attending',
@@ -103,6 +103,10 @@ export const EVENT_DESCRIBERS = {
 
   [NotificationType.EventRsvpReceived]: ({ attendeeName, eventId, eventTitle }) => {
     const name = present(attendeeName);
+    // Only null is an attendee without an account (#1608).
+    if (!name && attendeeName !== null) {
+      throw unreadableField('attendeeName');
+    }
 
     return describeAs(
       name

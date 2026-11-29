@@ -458,7 +458,7 @@ describe('EventNotificationListener', () => {
     });
 
     // "Your nomination failed" misleads when everyone who voted voted For: too
-    // few voted for the result to count, and the type is how the client says so.
+    // few voted for the result to count, and the type is how its message says so.
     it('notifies the nominator with GameNominationQuorumNotMet when too few voted (#798)', async () => {
       await listener.onNominationResolved(makeResolvedEvent(NominationStatus.QuorumNotMet, null));
 

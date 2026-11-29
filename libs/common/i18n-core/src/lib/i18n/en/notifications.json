@@ -76,12 +76,12 @@
     "title": "You were removed from {eventTitle}"
   },
   "event_rsvp_received": {
-    "title": "{attendeeName} replied to {eventTitle}",
-    "title_without_account": "Someone without an account replied to {eventTitle}"
+    "title": "{attendeeName} RSVP'd to {eventTitle}",
+    "title_without_account": "Someone without an account RSVP'd to {eventTitle}"
   },
   "event_rsvp_changed": {
-    "title": "{changedByName} changed your reply to {eventTitle}",
-    "title_unnamed": "Your reply to {eventTitle} was changed",
+    "title": "{changedByName} changed your RSVP to {eventTitle}",
+    "title_unnamed": "Your RSVP to {eventTitle} was changed",
     "body_attending": "Now: Going",
     "body_maybe": "Now: Maybe",
     "body_not_attending": "Now: Not going",
@@ -140,7 +140,7 @@
   "game_removed_from_event": {
     "title": "{game} left the lineup for {eventTitle}",
     "title_taken_out": "{game} was taken out of the lineup for {eventTitle}",
-    "body_supplier_left": "Whoever was bringing it left the event",
+    "body_supplier_left": "Whoever was bringing it isn't coming any more",
     "body_nobody_bringing": "Nobody is bringing it now",
     "body_removed_from_collection": "Whoever was bringing it removed it from their collection"
   },

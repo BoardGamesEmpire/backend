@@ -2,7 +2,7 @@ import { NotificationType } from '@bge/database';
 import { t } from '@bge/i18n';
 import type { InviteeAsInvitedPayload } from '../interfaces';
 import type { NotificationDescribers } from './notification-description';
-import { describeAs, present } from './notification-description';
+import { describeAs, present, unreadableField } from './notification-description';
 
 /** The invitee as the invite names them, or undefined when it names nobody (#682). */
 function inviteeOf({ inviteeEmail, inviteeName }: InviteeAsInvitedPayload): string | undefined {
@@ -16,8 +16,12 @@ export const HOUSEHOLD_DESCRIBERS = {
     }),
 
   [NotificationType.HouseholdInviteAwaitingApproval]: (payload) => {
-    const { householdId, householdName, inviteId, inviterName } = payload;
+    const { householdId, householdName, inviteeEmail, inviteeName, inviteId, inviterName } = payload;
     const invitee = inviteeOf(payload);
+    // A row without these fields doesn't say that the invite names nobody (#1608).
+    if (!invitee && (inviteeEmail === undefined || inviteeName === undefined)) {
+      throw unreadableField('invitee');
+    }
 
     return describeAs(t('notifications.household_invite_awaiting_approval.title', { inviterName, householdName }), {
       body: invitee
