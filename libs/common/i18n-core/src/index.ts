@@ -1,6 +1,7 @@
 // The translatable vocabulary: the catalogs, the key types generated from them,
 // and the markers call sites use to name a key without translating it (`t()`
-// for exceptions, `i18nValidationMessage` for decorators). Nothing here reads
+// for exceptions, `i18nValidationMessage` for decorators), with the one helper
+// that renders a marker through a translator it is handed. Nothing here reads
 // the request context or loads nestjs-i18n. `@bge/i18n` builds on these and
 // re-exports them beside the edge machinery that does the translating, and
 // everything imports them there, with two exceptions:
@@ -26,5 +27,6 @@ export {
 // See "Known hazard" in docs/i18n/typed-keys.md before trusting a cached
 // typecheck after a catalog edit.
 export type { I18nPath, I18nTranslations } from './lib/generated/i18n.generated';
+export { renderI18nMessage, type MessageTranslator } from './lib/render-message';
 export { I18nMessage, isI18nMessage, t } from './lib/translatable';
 export { i18nValidationMessage, type I18nValidationPath } from './lib/validation-message';

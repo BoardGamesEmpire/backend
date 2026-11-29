@@ -14,10 +14,12 @@ export {
   isI18nMessage,
   isStandardPrivacyPolicy,
   readPolicyFile,
+  renderI18nMessage,
   t,
   type I18nPath,
   type I18nTranslations,
   type I18nValidationPath,
+  type MessageTranslator,
   type PolicyFileContents,
 } from '@bge/i18n-core';
 export { ClsLocaleResolver } from './lib/cls-locale.resolver';

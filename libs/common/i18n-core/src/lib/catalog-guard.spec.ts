@@ -1,0 +1,40 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import * as path from 'node:path';
+import { I18N_CATALOG_DIR } from './catalog';
+
+interface CatalogText {
+  /** Its file and key, for a failure to name. */
+  at: string;
+
+  text: string;
+}
+
+/** Every text in one catalog value, however deep. */
+function textsIn(value: unknown, at: string): CatalogText[] {
+  if (typeof value === 'string') {
+    return [{ at, text: value }];
+  }
+
+  return value !== null && typeof value === 'object'
+    ? Object.entries(value).flatMap(([key, nested]) => textsIn(nested, `${at}.${key}`))
+    : [];
+}
+
+function catalogTexts(): CatalogText[] {
+  return readdirSync(I18N_CATALOG_DIR, { encoding: 'utf8', recursive: true })
+    .filter((name) => name.endsWith('.json'))
+    .flatMap((name) => textsIn(JSON.parse(readFileSync(path.join(I18N_CATALOG_DIR, name), 'utf8')), name));
+}
+
+describe('the catalogs', () => {
+  // `renderI18nMessage` hands nestjs-i18n args with no dollar sign in them, so
+  // text put into a message appears as written. A template's own `$` beside an
+  // arg is the one case escaping the args can't cover, so no template has one
+  // (#1603).
+  it('no catalog text holds a dollar sign', () => {
+    const texts = catalogTexts();
+
+    expect(texts.length).toBeGreaterThan(0);
+    expect(texts.filter(({ text }) => text.includes('$'))).toEqual([]);
+  });
+});
