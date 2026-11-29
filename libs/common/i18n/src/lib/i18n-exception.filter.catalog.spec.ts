@@ -93,6 +93,18 @@ describe('I18nExceptionFilter (real catalog)', () => {
     });
   });
 
+  it('shows text put into a message as written (#1603)', async () => {
+    const id = '$t(errors.game.not_found)';
+    const res = await fetch(`${await app.getUrl()}/languages/translated/${encodeURIComponent(id)}`);
+
+    expect(res.status).toBe(404);
+    await expect(res.json()).resolves.toEqual({
+      statusCode: 404,
+      message: `Language with id ${id} not found`,
+      error: 'Not Found',
+    });
+  });
+
   it('renders a marker that middleware passes to next()', async () => {
     const res = await fetch(`${await app.getUrl()}/refused`);
 

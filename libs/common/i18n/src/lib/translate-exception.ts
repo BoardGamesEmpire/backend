@@ -1,6 +1,6 @@
 import type { AuditContextService } from '@bge/actor-context';
 import type { I18nMessage, I18nTranslations } from '@bge/i18n-core';
-import { isI18nMessage } from '@bge/i18n-core';
+import { isI18nMessage, renderI18nMessage } from '@bge/i18n-core';
 import { HttpException, Logger } from '@nestjs/common';
 import type { I18nService } from 'nestjs-i18n';
 import type { ErrorEnvelope } from './error-envelope';
@@ -154,7 +154,7 @@ export function renderMarker(
 ): string {
   const lang = resolveEdgeLocale(locale);
   try {
-    return i18n.translate(marker.key, { lang, args: marker.args });
+    return renderI18nMessage(marker, i18n, lang);
   } catch (error) {
     logger.error(`Could not render '${marker.key}' in '${lang}'`, error instanceof Error ? error.stack : error);
     return marker.key;

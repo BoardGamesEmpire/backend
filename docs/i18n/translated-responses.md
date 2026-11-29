@@ -35,6 +35,11 @@ Marker-free bodies pass through by reference (no reallocation); the walk is
 bounded in depth and descends only plain objects/arrays (never `Date`s or class
 instances).
 
+Text put into a message appears as written: the interceptor renders each marker
+with `renderI18nMessage` (`@bge/i18n`), as every edge does (#1603). A catalog
+entry that cannot render is logged and the marker's key stands in for it, so the
+rest of the body still arrives.
+
 ## Swagger stays accurate
 
 A response DTO still types the field as `message: string` (e.g.

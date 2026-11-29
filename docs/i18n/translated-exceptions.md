@@ -26,6 +26,11 @@ throw new NotFoundException(t('errors.language.not_found', { id }));
 Do **not** inject `I18nService` into services and translate there. The only
 component that touches translation is the filter.
 
+Text put into a message appears as written: an id of `$t(errors.game.not_found)`
+is shown as those characters. Every edge renders its markers with
+`renderI18nMessage` (`@bge/i18n`), which sees to that; a marker's args never go
+to `I18nService.translate` directly (#1603).
+
 ## The error envelope (#1260)
 
 Every HTTP error the api answers leaves in one shape, apart from the bodies

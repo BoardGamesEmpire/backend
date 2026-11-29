@@ -27,7 +27,7 @@ describe('renderMail', () => {
     await moduleRef.close();
   });
 
-  const reset = () =>
+  const reset = (to = context) =>
     renderMail(
       {
         kind: 'password-reset',
@@ -35,7 +35,7 @@ describe('renderMail', () => {
         lifetimeMinutes: 1440,
         expiresAt: '2999-01-01T00:00:00.000Z',
       },
-      context,
+      to,
       i18n,
     );
 
@@ -58,5 +58,18 @@ describe('renderMail', () => {
   it('keeps both messages plain text, with no angle brackets (#654)', () => {
     expect(reset().text).not.toMatch(/[<>]/);
     expect(renderMail({ kind: 'test' }, context, i18n).text).not.toMatch(/[<>]/);
+  });
+
+  it('shows a username and a server name as written (#1603)', () => {
+    const literal = { ...context, serverName: 'a $& $1 $$ b', username: '$t(mail.test.subject)' };
+    const testMail = renderMail({ kind: 'test' }, literal, i18n);
+    const resetMail = reset(literal);
+
+    expect(testMail.subject).toBe('Test email from a $& $1 $$ b');
+    expect(resetMail.subject).toBe('Reset your password on a $& $1 $$ b');
+    for (const { text } of [testMail, resetMail]) {
+      expect(text).toContain('Hello $t(mail.test.subject),');
+      expect(text).toContain('a $& $1 $$ b');
+    }
   });
 });

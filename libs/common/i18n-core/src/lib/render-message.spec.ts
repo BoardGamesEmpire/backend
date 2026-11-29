@@ -95,6 +95,13 @@ describe('renderI18nMessage (#1603)', () => {
     expect(handedArgs()).toEqual({ language: { id: '\uFDD0t(' } });
   });
 
+  it('copies the args under their names only, which are all a message can show', () => {
+    renderI18nMessage(t('errors.language.not_found', { id: '$t(', [Symbol('unnamed')]: '$t(' }), i18n, 'en');
+
+    expect(Reflect.ownKeys(handedArgs() ?? {})).toEqual(['id']);
+    expect(handedArgs()).toEqual({ id: '\uFDD0t(' });
+  });
+
   it('renders a marker whose args refer to themselves', () => {
     const args: Record<string, unknown> = { id: '$t(' };
     args['self'] = args;

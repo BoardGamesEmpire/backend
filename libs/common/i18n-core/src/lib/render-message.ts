@@ -34,12 +34,12 @@ export function renderI18nMessage(marker: I18nMessage, i18n: MessageTranslator, 
 
 /**
  * A copy of a message's args, or of plain data inside them, with
- * {@link DOLLAR_STAND_IN} for every `$` in its values. `copies` holds each copy
- * by its original, so args that refer to themselves are copied once and still
- * do.
+ * {@link DOLLAR_STAND_IN} for every `$` in its values. Only string keys are
+ * copied, the ones a template can name. `copies` holds each copy by its
+ * original, so args that refer to themselves are copied once and still do.
  */
 function withStandIns(record: Record<string, unknown>, copies = new Map<unknown, unknown>()): Record<string, unknown> {
-  const copy = { ...record };
+  const copy: Record<string, unknown> = Object.fromEntries(Object.entries(record));
   copies.set(record, copy);
   for (const name of Object.keys(copy)) {
     copy[name] = valueWithStandIns(copy[name], copies);

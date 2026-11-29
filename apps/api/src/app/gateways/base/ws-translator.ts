@@ -1,5 +1,5 @@
 import type { I18nMessage, I18nTranslations } from '@bge/i18n';
-import { FALLBACK_LOCALE, LocaleResolutionService } from '@bge/i18n';
+import { FALLBACK_LOCALE, LocaleResolutionService, renderI18nMessage } from '@bge/i18n';
 import type { BaseClientData } from '@bge/shared';
 import { Injectable, Logger } from '@nestjs/common';
 import { I18nService } from 'nestjs-i18n';
@@ -51,12 +51,15 @@ export class WsTranslator {
    * key it cannot find. A throw would leave a handshake unanswered, or escape
    * a coordinator stream's callback.
    */
-  translate(locale: string, { key, args }: I18nMessage): string {
+  translate(locale: string, marker: I18nMessage): string {
     try {
-      return this.i18n.translate(key, { lang: locale, args });
+      return renderI18nMessage(marker, this.i18n, locale);
     } catch (error) {
-      this.logger.error(`Could not render '${key}' in '${locale}'`, error instanceof Error ? error.stack : error);
-      return key;
+      this.logger.error(
+        `Could not render '${marker.key}' in '${locale}'`,
+        error instanceof Error ? error.stack : error,
+      );
+      return marker.key;
     }
   }
 
