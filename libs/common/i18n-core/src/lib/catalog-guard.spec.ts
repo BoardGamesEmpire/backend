@@ -31,12 +31,13 @@ describe('the catalogs', () => {
   // `renderI18nMessage` hands nestjs-i18n args with a stand-in for each dollar
   // sign, so text put into a message appears as written. A template's own `$`
   // beside an arg is the one case the stand-ins can't cover, so no template has
-  // one (#1603).
-  it('no catalog text holds a dollar sign', () => {
+  // one (#1603). Nor has any a stand-in, which would show as a dollar sign, or
+  // the character that escapes one.
+  it('no catalog text holds a dollar sign or a stand-in', () => {
     const texts = catalogTexts();
 
     expect(texts.length).toBeGreaterThan(0);
-    expect(texts.filter(({ text }) => text.includes('$'))).toEqual([]);
+    expect(texts.filter(({ text }) => /[$\uFDD0\uFDD1]/.test(text))).toEqual([]);
   });
 
   // Validation messages are rendered by nestjs-i18n itself and show only the

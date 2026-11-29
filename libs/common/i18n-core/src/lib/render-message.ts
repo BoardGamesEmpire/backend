@@ -4,9 +4,19 @@ import type { I18nMessage } from './translatable';
 /**
  * Stands in for `$` in a message's args while nestjs-i18n renders it. U+FDD0 is
  * a Unicode noncharacter, set aside for a program's own use and not expected in
- * text. One that is there shows as `$`.
+ * text. One that is there is handed over behind {@link STAND_IN_ESCAPE}, so it
+ * shows as written too.
  */
 const DOLLAR_STAND_IN = '\uFDD0';
+
+/** Marks the stand-in or the escape after it as the text's own character. */
+const STAND_IN_ESCAPE = '\uFDD1';
+
+/** Both characters above, in text that has no stand-ins yet. */
+const OWN_CHARACTERS = /[\uFDD0\uFDD1]/g;
+
+/** An escaped character, or else a stand-in, in text that has stand-ins. */
+const STAND_INS = /\uFDD1([\uFDD0\uFDD1])|\uFDD0/g;
 
 /**
  * What renders a catalog key. `I18nService<I18nTranslations>` is one as it is;
@@ -29,7 +39,7 @@ export interface MessageTranslator {
 export function renderI18nMessage(marker: I18nMessage, i18n: MessageTranslator, lang: string): string {
   const text = i18n.translate(marker.key, { lang, args: marker.args && withStandIns(marker.args) });
 
-  return typeof text === 'string' ? text.replaceAll(DOLLAR_STAND_IN, '$') : marker.key;
+  return typeof text === 'string' ? textAsWritten(text) : marker.key;
 }
 
 /**
@@ -52,8 +62,8 @@ function withStandIns(record: Record<string, unknown>, copies = new Map<unknown,
  * One arg, as the translator is handed it. Text gets stand-ins, and a list or
  * plain data is copied with them inside. A number, boolean or other primitive
  * stays as it is, so `count` still selects a plural. Anything else (a `URL`, a
- * `Date`, an `Error`, a function) is handed over as its text, `String(value)`,
- * which gets stand-ins too.
+ * `Date`, an `Error`, a function, an object literal with its own `toString`) is
+ * handed over as its text, `String(value)`, which gets stand-ins too.
  */
 function valueWithStandIns(value: unknown, copies: Map<unknown, unknown>): unknown {
   if (typeof value === 'string') {
@@ -78,19 +88,36 @@ function valueWithStandIns(value: unknown, copies: Map<unknown, unknown>): unkno
     return copy;
   }
 
-  return isPlainObject(value) ? withStandIns(value, copies) : textWithStandIns(String(value));
+  return isPlainData(value) ? withStandIns(value, copies) : textWithStandIns(String(value));
 }
 
 function textWithStandIns(text: string): string {
-  return text.replaceAll('$', DOLLAR_STAND_IN);
+  return text.replaceAll(OWN_CHARACTERS, `${STAND_IN_ESCAPE}$&`).replaceAll('$', DOLLAR_STAND_IN);
 }
 
-/** Plain data only: no `Date` or other class instance, which is handed over as its text. */
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+/** Undoes {@link textWithStandIns}. */
+function textAsWritten(text: string): string {
+  return text.replaceAll(STAND_INS, (_match, own?: string) => own ?? '$');
+}
+
+/**
+ * Plain data only: no `Date` or other class instance, and no object literal that
+ * has its own text. Those are handed over as their text. A copy of one could
+ * not be converted to text, its `toString` being text itself by then.
+ */
+function isPlainData(value: unknown): value is Record<string, unknown> {
   if (value === null || typeof value !== 'object') {
     return false;
   }
 
   const prototype: unknown = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
+  return (prototype === Object.prototype || prototype === null) && !hasOwnText(value);
+}
+
+/** Whether an object literal defines how it converts to text. A field only named `toString` does not. */
+function hasOwnText(value: object): boolean {
+  return (
+    (Object.hasOwn(value, 'toString') && typeof value.toString === 'function') ||
+    (Symbol.toPrimitive in value && typeof value[Symbol.toPrimitive] === 'function')
+  );
 }

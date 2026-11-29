@@ -42,6 +42,16 @@ describe('renderI18nMessage (#1603)', () => {
     );
   });
 
+  it.each(['a \uFDD0 b', 'a \uFDD1 b', '\uFDD0$\uFDD1$', '$\uFDD1', '\uFDD1\uFDD0\uFDD1\uFDD1$\uFDD0\uFDD0'])(
+    'shows the characters it uses for itself as written (case %#)',
+    (id) => {
+      translate.mockImplementation((_key, { args }) => `<${args?.['id']}${args?.['next']}>`);
+
+      expect(renderI18nMessage(t('errors.language.not_found', { id, next: id }), i18n, 'en')).toBe(`<${id}${id}>`);
+      expect(handedArgs()?.['id']).not.toContain('$');
+    },
+  );
+
   it('leaves numbers, null and a message without args alone', () => {
     const primitives = { big: 42n, count: 3, id: null, on: true, unset: undefined };
 
@@ -85,6 +95,27 @@ describe('renderI18nMessage (#1603)', () => {
       labelOf: expect.stringContaining('\uFDD0t(errors.game.not_found)'),
       url: 'https://bge.test/\uFDD0t(errors.game.not_found)',
     });
+  });
+
+  it('hands over an object literal that has its own text as that text', () => {
+    const labelled = { toString: () => '$t(errors.game.not_found)' };
+    const converted = { [Symbol.toPrimitive]: () => '$t(errors.game.not_found)' };
+
+    renderI18nMessage(t('errors.language.not_found', { converted, labelled, list: [labelled] }), i18n, 'en');
+
+    expect(handedArgs()).toEqual({
+      converted: '\uFDD0t(errors.game.not_found)',
+      labelled: '\uFDD0t(errors.game.not_found)',
+      list: ['\uFDD0t(errors.game.not_found)'],
+    });
+  });
+
+  it('copies plain data with a field that is only named toString', () => {
+    const language = { id: '$t(', toString: 'text' };
+
+    renderI18nMessage(t('errors.language.not_found', { language }), i18n, 'en');
+
+    expect(handedArgs()).toEqual({ language: { id: '\uFDD0t(', toString: 'text' } });
   });
 
   it('copies plain data that has no prototype', () => {

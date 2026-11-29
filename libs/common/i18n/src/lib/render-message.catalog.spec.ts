@@ -39,7 +39,7 @@ describe('renderI18nMessage (real catalog, #1603)', () => {
     await moduleRef.close();
   });
 
-  it.each(['$t(errors.game.not_found)', '$t(', '{id}', '{{id}}', 'a $& $1 $$ b', '<b>x</b> & "q"'])(
+  it.each(['$t(errors.game.not_found)', '$t(', '{id}', '{{id}}', 'a $& $1 $$ b', '<b>x</b> & "q"', '\uFDD0$\uFDD1'])(
     'shows %s as written',
     (id) => {
       expect(renderI18nMessage(t('errors.language.not_found', { id }), i18n, FALLBACK_LOCALE)).toBe(
@@ -51,6 +51,7 @@ describe('renderI18nMessage (real catalog, #1603)', () => {
   it.each([
     ['a URL', new URL('https://bge.test/$t(errors.game.not_found)'), 'https://bge.test/$t(errors.game.not_found)'],
     ['an object with its own text', new Labelled(), '$t(errors.game.not_found)'],
+    ['an object literal with its own text', { toString: () => '$t(' }, '$t('],
   ])('shows the text of %s as written', (_, id, text) => {
     expect(renderI18nMessage(t('errors.language.not_found', { id }), i18n, FALLBACK_LOCALE)).toBe(
       `Language with id ${text} not found`,
