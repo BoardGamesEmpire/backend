@@ -63,7 +63,7 @@ export async function appendRatingChange(
  * from `current`, the rating the locked row holds (#1231): `sent` undefined
  * is no rating sent, and null clears it. A new entry's `current` is null, so
  * its first rating appends one and a null appends none. A write that repeats
- * the rating appends nothing, so a replayed add or PATCH leaves the history
+ * the rating appends nothing, so a repeated add or PATCH leaves the history
  * as it was.
  */
 export async function appendRatingChangeIfChanged(

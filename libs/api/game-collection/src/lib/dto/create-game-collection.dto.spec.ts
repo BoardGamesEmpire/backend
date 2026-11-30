@@ -38,16 +38,36 @@ describe.each([
   });
 });
 
-// The entry add is safe to repeat already, as an entry still owned gets no
-// copy from it, so its `copy` takes no key of its own (#1231).
-it("POST refuses a clientRequestId in the entry's copy (#1231)", async () => {
-  await expect(
-    propertiesWithErrors(CreateGameCollectionDto, {
-      platformGameId: 'pg-1',
-      medium: GameMedium.Physical,
-      copy: { clientRequestId: 'key-1' },
-    }),
-  ).resolves.toEqual(['copy']);
+// A key on the copy says which copy the add made, and makes its retry safe (#1613).
+describe("the key of an entry add's copy", () => {
+  const base = { platformGameId: 'pg-1', medium: GameMedium.Physical };
+
+  it("POST takes a clientRequestId in the entry's copy, trimmed (#1613)", async () => {
+    const dto = plainToInstance(
+      CreateGameCollectionDto,
+      { ...base, copy: { clientRequestId: '  key-1 ' } },
+      { enableImplicitConversion: true },
+    );
+    expect(await validate(dto, { whitelist: true, forbidNonWhitelisted: true })).toEqual([]);
+    expect(dto.copy?.clientRequestId).toBe('key-1');
+  });
+
+  it.each([
+    ['blank', '  '],
+    ['past 128 characters', 'k'.repeat(129)],
+    ['a number', 5],
+    ['an object', { key: 'k' }],
+  ])("POST refuses a clientRequestId in the entry's copy that is %s (#1613)", async (_, clientRequestId) => {
+    await expect(
+      propertiesWithErrors(CreateGameCollectionDto, { ...base, copy: { clientRequestId } }),
+    ).resolves.toEqual(['copy']);
+  });
+
+  it('POST refuses a clientRequestId outside the copy (#1613)', async () => {
+    await expect(propertiesWithErrors(CreateGameCollectionDto, { ...base, clientRequestId: 'key-1' })).resolves.toEqual(
+      ['clientRequestId'],
+    );
+  });
 });
 
 describe.each([

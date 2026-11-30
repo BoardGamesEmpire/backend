@@ -5,6 +5,7 @@ import {
   identifiesConstraint,
   isPrismaForeignKeyConstraintError,
   ListKind,
+  normalizeClientRequestId,
   Prisma,
   readBaseGameLinksOnPlatform,
   readWishlistedPlatformGames,
@@ -20,6 +21,7 @@ import {
   assertRemovableOn,
   copyCreateData,
   copyRemovalData,
+  copyUnderKey,
   isCopyReleaseViolation,
   removalOf,
 } from './collection-copy-data';
@@ -311,8 +313,21 @@ export class GameCollectionService {
    * - **A removed entry:** acquired again. Its own fields are updated and it
    *   gets one new copy from `copy`; the write runner then clears its removal
    *   and resumes the offers the removal paused (#1221).
-   * - **An entry still owned:** only its own fields are updated. `copy` is not
-   *   read, so a replayed add adds no copy.
+   * - **An entry still owned:** only its own fields are updated. What `copy`
+   *   describes is not read, so a repeated add adds no copy.
+   * - **An entry holding a copy under the add's `clientRequestId`**, in any
+   *   state: a replay (ADR 0002, #1613). It makes no copy, doesn't acquire a
+   *   removed entry again and writes none of the fields it sends, `rating`
+   *   included, so a late one can't overwrite what another device set since.
+   *   It stamps `lastUpdated` and answers the entry as it stands.
+   *
+   * The key is kept on the copy the add makes, so an add that makes none, of
+   * an entry still owned, keeps no key: repeated after the entry is removed,
+   * it acquires the entry again (#1613). An entry's copies share one set of
+   * keys, whichever add sent them, so a key `POST /game-collections/:id/copies`
+   * stored is found here too. The key is looked up under the entry's lock,
+   * after the actor is checked against `update` and before the write, so it is
+   * no way past that check.
    *
    * Play history (`playCount`, `lastPlayed`) and every field the add leaves
    * out survive a removal and an acquisition.
@@ -329,12 +344,14 @@ export class GameCollectionService {
    * nothing, and a concurrent first add of the same game may insert it too.
    * The second insert waits for the first to commit, then fails on the
    * entry's unique key, and the whole transaction runs once more, finding the
-   * entry the other made.
+   * entry the other made, and its copy under the key when both sent one. A
+   * copy's key needs no second run of its own: it is written under the
+   * entry's lock, or with a new entry, whose identity trips first (#1613).
    *
    * A rating the add carries is a change of the entry's rating, kept in the
    * history dated today: the first one for a new entry, and one for an
    * existing entry only when it differs from the rating the locked row holds,
-   * so a replayed add appends nothing (#1231).
+   * so a repeated add appends nothing (#1231).
    *
    * The platform game and the copy's release are read without a lock, so
    * either can go before the insert commits. The insert's foreign key then
@@ -354,7 +371,8 @@ export class GameCollectionService {
     }
 
     const identity = { userId, platformGameId, medium };
-    const described = copy ?? {};
+    const { clientRequestId: sentKey, ...described } = copy ?? {};
+    const clientRequestId = normalizeClientRequestId(sentKey);
     const provided = pickDefined(attributes);
     const now = new Date();
 
@@ -373,7 +391,10 @@ export class GameCollectionService {
           if (locked === undefined) {
             this.abilityService.assertCurrentActorCan(Action.create, ResourceType.GameCollection, identity);
 
-            const copyData = await copyCreateData(tx, described, identity, now);
+            const copyData = {
+              ...(await copyCreateData(tx, described, identity, now)),
+              ...(clientRequestId === undefined ? {} : { clientRequestId }),
+            };
             let createdId: string;
             try {
               const created = await tx.gameCollection.create({
@@ -401,19 +422,25 @@ export class GameCollectionService {
             ...identity,
             deletedAt: locked.deletedAt,
           });
+
+          const replayed = clientRequestId === undefined ? null : await copyUnderKey(tx, locked.id, clientRequestId);
           await writeEntryUnder(
             tx,
             this.abilityService,
             locked.id,
             Action.update,
             {},
-            { ...provided, lastUpdated: now },
+            replayed === null ? { ...provided, lastUpdated: now } : { lastUpdated: now },
           );
+
+          if (replayed !== null) {
+            return locked.id;
+          }
 
           await appendRatingChangeIfChanged(tx, locked.id, provided.rating, locked.rating, now);
 
           if (locked.deletedAt !== null) {
-            await addCopy(tx, { ...identity, id: locked.id }, described, now);
+            await addCopy(tx, { ...identity, id: locked.id }, described, now, clientRequestId);
           }
 
           return locked.id;

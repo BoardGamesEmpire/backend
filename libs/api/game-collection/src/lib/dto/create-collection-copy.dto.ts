@@ -21,8 +21,8 @@ export const COPY_NOTE_MAX_LENGTH = 10000;
  * whether the edition is a release of the entry's platform game are the
  * service's to judge, where a refusal can carry its own code.
  *
- * The `copy` of `POST /game-collections` is this alone: that add is safe to
- * repeat already, as an entry still owned gets no copy from it.
+ * Both adds that make a copy take it with the key that makes them safe to
+ * repeat: {@link CreateCollectionCopyDto} and {@link CollectionEntryCopyDto}.
  */
 export class CollectionCopyDescriptionDto {
   @ApiPropertyOptional({ description: "The copy's edition: a release of the entry's platform game" })
@@ -105,6 +105,24 @@ export class CreateCollectionCopyDto extends CollectionCopyDescriptionDto {
     'For a copy the key is narrower still, kept per collection entry: the same key sent to another entry adds a ' +
       "copy there. A repeat answers the copy as it stands now, even one you've removed " +
       'since, and adds no copy, so it never meets the most copies an entry holds.',
+  )
+  clientRequestId?: string;
+}
+
+/**
+ * The `copy` of `POST /game-collections` (#1613): a copy as the user describes
+ * it, and the key that makes the add safe to repeat (#252). An entry still
+ * owned gets no copy from a repeat anyway, but only the key says which copy an
+ * add made, and keeps a repeat from bringing back an entry removed since. It
+ * is the same key `CreateCollectionCopyDto` takes, one per entry across both.
+ */
+export class CollectionEntryCopyDto extends CollectionCopyDescriptionDto {
+  @ClientRequestIdProperty(
+    'collection entry',
+    'The key is kept on the copy the add makes, per collection entry, and is one with the key of adding a copy ' +
+      'to that entry. A repeat makes no copy, does not bring back ' +
+      'an entry removed since, and writes none of the fields it sends. An add that makes no copy, because you ' +
+      'still owned the game, keeps no key: repeated after the entry is removed, it acquires the entry again.',
   )
   clientRequestId?: string;
 }

@@ -65,8 +65,12 @@ export class GameCollectionController {
       'Idempotent on (user, platformGame, medium). A new entry is created with one copy, described by `copy`. ' +
       'Adding a removed entry again restores it with its play history and one new copy, described by `copy`, ' +
       'and the offers its removal paused in events count again. Adding an entry you still own updates its ' +
-      'fields, ignores `copy` and adds no copy, so a repeated request is harmless. Every add needs ' +
-      'permission to create an entry; an entry you already have needs permission to update it too.',
+      'fields, ignores what `copy` describes and adds no copy, so a repeated request is harmless. Every add needs ' +
+      'permission to create an entry; an entry you already have needs permission to update it too. ' +
+      'Send a `clientRequestId` in `copy` to make a retry safe: a repeat answers the entry as it stands, with no ' +
+      'new copy, and writes none of the fields it sends. The copy the add made carries the key in the answer ' +
+      'while you still own it. An add that makes no copy, because you still owned the game, keeps no key: repeated ' +
+      'after the entry is removed, it acquires the entry again.',
   })
   @ApiResponse({ status: Http.Created, type: GameCollectionMessageResponseDto })
   @ApiResponse({
