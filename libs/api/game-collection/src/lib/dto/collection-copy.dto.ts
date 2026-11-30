@@ -85,6 +85,13 @@ export class CollectionCopyDto {
   })
   retractedAt!: Date | null;
 
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'The client request id you sent with the add that made this copy. Null when it was added without one.',
+  })
+  clientRequestId!: string | null;
+
   @ApiProperty({ type: String, format: 'date-time' })
   createdAt!: Date;
 }
@@ -107,6 +114,7 @@ export function toCollectionCopyDto(row: OwnerCopyRow): CollectionCopyDto {
     removedOn: removed === null ? null : formatPartialDate(removed),
     removeReason: row.removeReason,
     retractedAt: row.retractedAt,
+    clientRequestId: row.clientRequestId,
     createdAt: row.createdAt,
   };
 }

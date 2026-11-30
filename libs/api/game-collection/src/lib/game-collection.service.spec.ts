@@ -1956,6 +1956,7 @@ describe('GameCollectionService', () => {
       removedOn: null,
       removedOnPrecision: null,
       removeReason: null,
+      clientRequestId: 'key-1',
       release: null,
     });
 
@@ -1972,6 +1973,7 @@ describe('GameCollectionService', () => {
       removedAt: null,
       removedOn: null,
       removeReason: null,
+      clientRequestId: 'key-1',
       release: null,
     });
 

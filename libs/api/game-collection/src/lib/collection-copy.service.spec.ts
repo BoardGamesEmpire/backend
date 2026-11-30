@@ -55,6 +55,7 @@ const copyRow = (overrides: Partial<CollectionCopy> & { release?: unknown } = {}
   release: null,
   releaseId: null,
   retractedAt: null,
+  clientRequestId: null,
   ...overrides,
 });
 
@@ -195,6 +196,16 @@ describe('CollectionCopyService (#1231)', () => {
           removeReason: GameRemovalReason.Sold,
         }),
       ]);
+    });
+
+    it("sends each copy's client request id, or null for a copy added without one (#1613)", async () => {
+      db.gameCollection.findUnique.mockResolvedValue({
+        copies: [copyRow({ clientRequestId: 'key-1' }), copyRow({ id: 'copy-2', clientRequestId: null })],
+      } as never);
+
+      const copies = await service.list('gc-1');
+
+      expect(copies.map(({ clientRequestId }) => clientRequestId)).toEqual(['key-1', null]);
     });
 
     it("answers COLLECTION_ENTRY_NOT_FOUND for an entry that isn't the actor's", async () => {

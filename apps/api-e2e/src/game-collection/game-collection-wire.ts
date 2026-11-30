@@ -161,6 +161,7 @@ export const collectionCopyWireSchema = z
   .object({
     acquiredFrom: z.string().nullable(),
     acquiredOn: z.string().nullable(),
+    clientRequestId: z.string().nullable(),
     condition: z.enum(GameCondition).nullable(),
     createdAt: z.string(),
     currentValue: moneyWireSchema.nullable(),
@@ -315,7 +316,7 @@ export function listRatingsEnvelope(
  * add's client request id, fails the parse.
  */
 export const revisionValuesWireSchema = collectionCopyWireSchema
-  .omit({ createdAt: true, id: true, retractedAt: true })
+  .omit({ clientRequestId: true, createdAt: true, id: true, retractedAt: true })
   .strict();
 
 /** A revision of a copy (#1231). Strict, as its values are. */

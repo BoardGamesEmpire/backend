@@ -31,10 +31,11 @@ export const OWNED_COPY: Prisma.CollectionCopyWhereInput = { removedAt: null, re
 export const REMOVED_COPY: Prisma.CollectionCopyWhereInput = { removedAt: { not: null }, retractedAt: null };
 
 /**
- * A copy as the entry's owner reads it on the copy routes (#1231): every field that
- * describes it, its acquisition, its removal and its take-back included, and
- * its release's name and year. When the user last edited it, and the upstream account that
- * synced it, are never selected, so they never ship.
+ * A copy as the entry's owner reads it on the copy routes (#1231): every field
+ * that describes it, its acquisition, its removal and its take-back included,
+ * its release's name and year, and the client request id its add carried
+ * (#1613). When the user last edited it, and the upstream account that synced
+ * it, are never selected, so they never ship.
  */
 export const OWNER_COPY_SELECT = {
   id: true,
@@ -53,6 +54,7 @@ export const OWNER_COPY_SELECT = {
   removedOnPrecision: true,
   removeReason: true,
   retractedAt: true,
+  clientRequestId: true,
   release: { select: { id: true, editionName: true, releaseYear: true } },
 } as const satisfies Prisma.CollectionCopySelect;
 

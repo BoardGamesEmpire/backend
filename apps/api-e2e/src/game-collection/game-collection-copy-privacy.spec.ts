@@ -280,6 +280,67 @@ describe('copy privacy on collection rows (#1231)', () => {
     }
   });
 
+  // The key is the owner's to read back, so a client that lost the answer to an
+  // add finds its copy again; to every other reader it says nothing (#1613).
+  it("the entry's owner reads a copy's client request id on every read of theirs, and no other reader gets it (#1613)", async () => {
+    const owner = await actors.user();
+    const friend = await actors.user();
+    const guest = await actors.anonymous();
+    await befriend(db.client, owner, friend);
+    const { entryId } = await addedEntry(owner, Reach.Public);
+    const clientRequestId = 'e2e-owner-key';
+
+    const added = copyEnvelope(
+      await request(baseUrl)
+        .post(`${COLLECTIONS_PATH}/${entryId}/copies`)
+        .set(owner.headers)
+        .send({ clientRequestId, condition: GameCondition.Good })
+        .expect(201),
+      "POST /api/game-collections/:id/copies as the entry's owner",
+    );
+    expect(added.clientRequestId).toBe(clientRequestId);
+
+    const listedCopies = "GET /api/game-collections/:id/copies as the entry's owner";
+    const listed = "GET /api/game-collections as the entry's owner";
+    const copyList = listCopiesEnvelope(
+      await request(baseUrl).get(`${COLLECTIONS_PATH}/${entryId}/copies`).set(owner.headers).expect(200),
+      listedCopies,
+    );
+    const byId = await rowById(owner, entryId, 'the owner');
+    const onList = rowOnPage(
+      listCollectionsEnvelope(await request(baseUrl).get(COLLECTIONS_PATH).set(owner.headers).expect(200), listed)
+        .collections,
+      entryId,
+      listed,
+    );
+
+    for (const { copies, description } of [
+      { copies: copyList, description: listedCopies },
+      { copies: ownerRowCopies(byId.row, byId.description), description: byId.description },
+      { copies: ownerRowCopies(onList, listed), description: listed },
+    ]) {
+      expect({ description, copy: copies.find(({ id }) => id === added.id)?.clientRequestId }).toEqual({
+        description,
+        copy: clientRequestId,
+      });
+    }
+
+    for (const { row, description } of [
+      await rowById(friend, entryId, 'a friend'),
+      await rowListed(friend, owner.user.id, entryId, 'a friend'),
+      await rowById(guest, entryId, 'an anonymous guest'),
+      await rowListed(guest, owner.user.id, entryId, 'an anonymous guest'),
+      // The owner reading their own collection through the user's route is a
+      // reader like any other.
+      await rowListed(owner, owner.user.id, entryId, 'the owner'),
+    ]) {
+      expect({ description, keys: keysOf(row, description) }).toEqual({
+        description,
+        keys: [PUBLIC_COPY_KEYS, PUBLIC_COPY_KEYS],
+      });
+    }
+  });
+
   // A removed copy says what the owner sold or gave away, and a taken-back one
   // what never happened: both are the entry owner's alone (#1231).
   it('removed copies are never shown to other readers', async () => {
@@ -337,6 +398,7 @@ describe('copy privacy on collection rows (#1231)', () => {
     const { entryId, releaseId } = await addedEntry(owner, Reach.Public);
     const ownersCopy = {
       ...EVERY_PRIVATE_FIELD,
+      clientRequestId: null,
       createdAt: expect.any(String),
       id: (await publicCopyOf(entryId, releaseId)).id,
       release: { editionName: 'Deluxe', id: releaseId, releaseYear: 2019 },
