@@ -263,12 +263,17 @@ describe('GameCollectionService', () => {
    * for the answer, which includes the row's relations (#1231).
    */
   function entryReads(
-    state: { deletedAt: Date | null; owned: number; rating?: number | null },
+    state: { deletedAt: Date | null; deleteReason?: GameRemovalReason | null; owned: number; rating?: number | null },
     row: GameCollection = entryOwning(state.owned, { deletedAt: state.deletedAt }),
   ): void {
     db.gameCollection.findUniqueOrThrow.mockImplementation((async (args: { include?: unknown }) =>
       args.include === undefined
-        ? { deletedAt: state.deletedAt, rating: state.rating ?? null, _count: { copies: state.owned } }
+        ? {
+            deleteReason: state.deleteReason ?? null,
+            deletedAt: state.deletedAt,
+            rating: state.rating ?? null,
+            _count: { copies: state.owned },
+          }
         : row) as never);
   }
 
@@ -900,9 +905,9 @@ describe('GameCollectionService', () => {
       expect(db.gameCollection.update.mock.calls[0]?.[0]?.data).toEqual({ rating: 6, lastUpdated: expect.any(Date) });
     });
 
-    // A replayed add of a game the user owns updates the entry's own fields
-    // and adds no copy, whatever `copy` says, so a replay is harmless. The
-    // copy is never read, so its release isn't looked up either (#1231).
+    // A repeated add of a game the user owns, with no key, updates the entry's
+    // own fields and adds no copy, whatever `copy` says. The copy is never read,
+    // so its release isn't looked up either (#1231).
     it('a repeated add of an owned entry adds no copy (#1231)', async () => {
       lockedAs({ id: 'gc-1', deletedAt: null });
 
@@ -978,8 +983,8 @@ describe('GameCollectionService', () => {
         );
       });
 
-      // A replayed add repeats the rating it already carries (#1231).
-      it('a replayed add that sends the rating the entry holds appends nothing', async () => {
+      // A repeated add sends the rating the entry already carries (#1231).
+      it('a repeated add that sends the rating the entry holds appends nothing', async () => {
         lockedAs({ id: 'gc-1', deletedAt: null, rating: 8 });
 
         await service.addToCollection({ platformGameId: 'pg-1', medium: GameMedium.Physical, rating: 8 });
@@ -1153,6 +1158,195 @@ describe('GameCollectionService', () => {
 
       expect(syncSupply).not.toHaveBeenCalled();
       expect(emitSupply).not.toHaveBeenCalled();
+    });
+
+    /**
+     * #1613, ADR 0002. The key is kept on the copy the add makes, so the
+     * entry's own copies say which one that was, and a repeat under it makes
+     * no copy, acquires nothing and writes nothing its body names. The lookup
+     * runs under the entry's lock and after the check that the actor may
+     * update it, so a key is no way past that check.
+     */
+    describe('with a clientRequestId (#1613)', () => {
+      const KEY = 'key-1';
+      const ADD = { platformGameId: 'pg-1', medium: GameMedium.Physical };
+
+      /** The entry holds a copy under the key, in whatever state. */
+      const keyedCopyFound = () => db.collectionCopy.findUnique.mockResolvedValue({ id: 'copy-1' } as never);
+
+      beforeEach(() => {
+        db.collectionCopy.findUnique.mockResolvedValue(null);
+      });
+
+      it('a new entry stores the key on its copy', async () => {
+        await service.addToCollection({ ...ADD, copy: { note: 'Deluxe', clientRequestId: ' key-1 ' } });
+
+        expect(db.gameCollection.create.mock.calls[0]?.[0]?.data.copies).toEqual({
+          create: { ...UNKNOWN_COPY, note: 'Deluxe', clientRequestId: KEY },
+        });
+        expect(db.collectionCopy.findUnique).not.toHaveBeenCalled();
+      });
+
+      it('a removed entry acquired again stores the key on its new copy', async () => {
+        lockedAs({ id: 'gc-1', deletedAt: REMOVED_AT });
+
+        await service.addToCollection({ ...ADD, copy: { clientRequestId: KEY } });
+
+        expect(db.collectionCopy.create).toHaveBeenCalledWith({
+          data: { entryId: 'gc-1', ...UNKNOWN_COPY, clientRequestId: KEY },
+          select: OWNER_COPY_SELECT,
+        });
+      });
+
+      // A late repeat must not overwrite what another device set in between,
+      // nor bring back an entry removed since.
+      it.each([
+        ['an owned entry', null, 1],
+        ['a removed entry', REMOVED_AT, 0],
+      ])(
+        'a repeat on %s makes no copy, acquires nothing and writes none of its fields',
+        async (_, deletedAt, owned) => {
+          lockedAs({ id: 'gc-1', deletedAt, rating: 5 });
+          entryReads({ deletedAt, owned, deleteReason: deletedAt === null ? null : GameRemovalReason.Sold });
+          // A copy removed with the entry still carries its reason.
+          db.collectionCopy.count.mockResolvedValue(1);
+          keyedCopyFound();
+
+          const row = await service.addToCollection({
+            ...ADD,
+            rating: 9,
+            favorite: true,
+            copy: { releaseId: 'rel-1', clientRequestId: KEY },
+          });
+
+          expect(db.collectionCopy.create).not.toHaveBeenCalled();
+          expect(db.gameRelease.findUnique).not.toHaveBeenCalled();
+          expect(db.collectionRatingChange.create).not.toHaveBeenCalled();
+          expect(db.gameCollection.update.mock.calls.map(([{ data }]) => data)).toEqual([
+            { lastUpdated: expect.any(Date) },
+            // The reconcile: a removed entry stays removed, with its reason.
+            { lastUpdated: expect.any(Date), ...(deletedAt === null ? {} : { deleteReason: GameRemovalReason.Sold }) },
+          ]);
+          expect(syncSupply).not.toHaveBeenCalled();
+          expect(emitSupply).not.toHaveBeenCalled();
+          expect(row).toMatchObject({ id: 'gc-1', deletedAt, quantity: owned });
+        },
+      );
+
+      it('looks the key up under the lock, after the update check, on this entry alone', async () => {
+        const order: string[] = [];
+        db.$queryRaw.mockImplementation((async () => {
+          order.push('lock');
+          return [{ id: 'gc-1', deletedAt: null, rating: null }];
+        }) as never);
+        abilityService.assertCurrentActorCan.mockImplementation(() => {
+          order.push('check');
+        });
+        db.collectionCopy.findUnique.mockImplementation((async () => {
+          order.push('lookup');
+          return null;
+        }) as never);
+        // The add's own write; the reconcile's comes after it.
+        db.gameCollection.update.mockImplementationOnce((async () => {
+          order.push('write');
+          return { id: 'gc-1' };
+        }) as never);
+
+        await service.addToCollection({ ...ADD, copy: { clientRequestId: KEY } });
+
+        expect(order).toEqual(['lock', 'check', 'lookup', 'write']);
+        expect(db.collectionCopy.findUnique).toHaveBeenCalledWith({
+          where: { entryId_clientRequestId: { entryId: 'gc-1', clientRequestId: KEY } },
+          select: OWNER_COPY_SELECT,
+        });
+      });
+
+      it('a repeat the actor may not update is refused before the lookup', async () => {
+        lockedAs({ id: 'gc-1', deletedAt: null });
+        keyedCopyFound();
+        abilityService.assertCurrentActorCan.mockImplementation((action) => {
+          if (action === Action.update) {
+            throw new ForbiddenException();
+          }
+        });
+
+        await expect(service.addToCollection({ ...ADD, copy: { clientRequestId: KEY } })).rejects.toThrow(
+          ForbiddenException,
+        );
+        expect(db.collectionCopy.findUnique).not.toHaveBeenCalled();
+        expect(db.gameCollection.update).not.toHaveBeenCalled();
+      });
+
+      it('a repeat outside the update conditions answers COLLECTION_ENTRY_NOT_FOUND', async () => {
+        lockedAs({ id: 'gc-1', deletedAt: null });
+        keyedCopyFound();
+        db.gameCollection.update.mockRejectedValueOnce(dependentRecordNotFound());
+
+        await expect(service.addToCollection({ ...ADD, copy: { clientRequestId: KEY } })).rejects.toMatchObject(
+          ENTRY_NOT_FOUND,
+        );
+        expect(db.gameCollection.update).toHaveBeenCalledWith(
+          expect.objectContaining({ where: { id: 'gc-1', AND: [COND] } }),
+        );
+      });
+
+      // An add that makes no copy has nothing to keep its key on.
+      it('an owned entry holding no copy under the key is updated and gets no copy', async () => {
+        lockedAs({ id: 'gc-1', deletedAt: null });
+
+        await service.addToCollection({ ...ADD, favorite: true, copy: { clientRequestId: KEY } });
+
+        expect(db.collectionCopy.findUnique).toHaveBeenCalledTimes(1);
+        expect(db.gameCollection.update.mock.calls[0]?.[0]?.data).toEqual({
+          favorite: true,
+          lastUpdated: expect.any(Date),
+        });
+        expect(db.collectionCopy.create).not.toHaveBeenCalled();
+      });
+
+      // The DTO refuses a blank key over HTTP; in-process, it is no key.
+      it.each([
+        ['no key', {}],
+        ['a blank key', { clientRequestId: '  ' }],
+      ])('an add with %s looks nothing up, and its copy carries none', async (_, copy) => {
+        await service.addToCollection({ ...ADD, copy });
+        lockedAs({ id: 'gc-1', deletedAt: REMOVED_AT });
+        await service.addToCollection({ ...ADD, copy });
+
+        expect(db.collectionCopy.findUnique).not.toHaveBeenCalled();
+        expect(db.gameCollection.create.mock.calls[0]?.[0]?.data.copies).toEqual({ create: UNKNOWN_COPY });
+        expect(db.collectionCopy.create).toHaveBeenCalledTimes(1);
+        expect(db.collectionCopy.create.mock.calls[0]?.[0]?.data).not.toHaveProperty('clientRequestId');
+      });
+
+      // Both attempts found no entry to lock. The entry's identity trips
+      // before any copy is written, so the second run locks the entry the
+      // other attempt made, and finds its copy under the key.
+      it("a first add that loses the race finds the other attempt's copy and replays", async () => {
+        db.$queryRaw
+          .mockResolvedValueOnce([] as never)
+          .mockResolvedValueOnce([{ id: 'gc-1', deletedAt: null, rating: null }] as never);
+        db.gameCollection.create.mockRejectedValueOnce(identityViolation());
+        keyedCopyFound();
+
+        const row = await service.addToCollection({
+          ...ADD,
+          rating: 9,
+          favorite: true,
+          copy: { clientRequestId: KEY },
+        });
+
+        expect(db.$transaction).toHaveBeenCalledTimes(2);
+        expect(db.collectionCopy.findUnique).toHaveBeenCalledTimes(1);
+        expect(db.collectionCopy.findUnique).toHaveBeenCalledWith({
+          where: { entryId_clientRequestId: { entryId: 'gc-1', clientRequestId: KEY } },
+          select: OWNER_COPY_SELECT,
+        });
+        expect(db.gameCollection.update.mock.calls[0]?.[0]?.data).toEqual({ lastUpdated: expect.any(Date) });
+        expect(db.collectionCopy.create).not.toHaveBeenCalled();
+        expect(db.collectionRatingChange.create).not.toHaveBeenCalled();
+        expect(row.id).toBe('gc-1');
+      });
     });
   });
 
@@ -1956,6 +2150,7 @@ describe('GameCollectionService', () => {
       removedOn: null,
       removedOnPrecision: null,
       removeReason: null,
+      clientRequestId: 'key-1',
       release: null,
     });
 
@@ -1972,6 +2167,7 @@ describe('GameCollectionService', () => {
       removedAt: null,
       removedOn: null,
       removeReason: null,
+      clientRequestId: 'key-1',
       release: null,
     });
 

@@ -10,6 +10,7 @@ import {
   assertRemovableOn,
   copyColumns,
   copyRemovalData,
+  copyUnderKey,
   removalOf,
   writingRelease,
 } from './collection-copy-data';
@@ -26,7 +27,6 @@ import {
   REVISION_LIST_READ,
   takeBackData,
 } from './collection-revisions';
-import type { OwnerCopyRow } from './collection-row';
 import { COPY_ORDER, OWNED_COPY, OWNER_COPY_SELECT, readOwnEntry, removedWithEntry } from './collection-row';
 import type { LockedEntry } from './collection-write.service';
 import { CollectionWriteService, retryKeyedAdd } from './collection-write.service';
@@ -132,8 +132,7 @@ export class CollectionCopyService {
         this.writes.run(
           async (tx) => {
             const entry = await this.writes.lockOwnEntryForUpdate(tx, entryId, now);
-            const replayed =
-              clientRequestId === undefined ? null : await this.copyUnderKey(tx, entryId, clientRequestId);
+            const replayed = clientRequestId === undefined ? null : await copyUnderKey(tx, entryId, clientRequestId);
             const copy = replayed ?? (await addCopy(tx, { ...entry, id: entryId }, description, now, clientRequestId));
 
             return { entryId, result: toCollectionCopyDto(copy) };
@@ -144,18 +143,6 @@ export class CollectionCopyService {
       clientRequestId,
       COPY_KEY_SPELLINGS,
     );
-  }
-
-  /** The copy the entry's add under `clientRequestId` made, in any state, or null (#252). */
-  private async copyUnderKey(
-    tx: Prisma.TransactionClient,
-    entryId: string,
-    clientRequestId: string,
-  ): Promise<OwnerCopyRow | null> {
-    return tx.collectionCopy.findUnique({
-      where: { entryId_clientRequestId: { entryId, clientRequestId } },
-      select: OWNER_COPY_SELECT,
-    });
   }
 
   /**

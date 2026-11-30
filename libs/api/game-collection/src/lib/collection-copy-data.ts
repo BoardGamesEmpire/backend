@@ -170,8 +170,8 @@ export async function assertCopyRoom(tx: Prisma.TransactionClient, entryId: stri
  * Adds one copy to an entry that exists, as the user described it (#1231):
  * the copy route's add, and the add that acquires a removed entry again.
  * Under the entry's lock, the room is checked first, then the description,
- * then the copy is written, keyed by `clientRequestId` when the route's
- * client sent one. Answers the copy in the entry owner's shape.
+ * then the copy is written, keyed by `clientRequestId` when the client sent
+ * one. Answers the copy in the entry owner's shape.
  *
  * A release read by {@link copyColumns} can still go before the insert; its
  * failure then answers `GAME_RELEASE_NOT_FOUND`, as a release never there
@@ -193,6 +193,23 @@ export async function addCopy(
       select: OWNER_COPY_SELECT,
     }),
   );
+}
+
+/**
+ * The copy of the entry made under `clientRequestId`, in any state, or null
+ * (#252). The copy route's add and the entry add share the entry's keys, so
+ * each finds what the other made (#1613). Run it under the entry's lock, so a
+ * repeat that waited for the first attempt finds its copy.
+ */
+export async function copyUnderKey(
+  tx: Prisma.TransactionClient,
+  entryId: string,
+  clientRequestId: string,
+): Promise<OwnerCopyRow | null> {
+  return tx.collectionCopy.findUnique({
+    where: { entryId_clientRequestId: { entryId, clientRequestId } },
+    select: OWNER_COPY_SELECT,
+  });
 }
 
 /** What a removal is checked against: the copy's acquisition (#1231). */

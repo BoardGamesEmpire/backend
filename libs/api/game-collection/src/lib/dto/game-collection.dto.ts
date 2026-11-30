@@ -234,6 +234,15 @@ export class CollectionRowCopyDto implements PublicCopyRow, EveryFieldOf<Collect
 
   @ApiPropertyOptional({
     type: String,
+    nullable: true,
+    description:
+      'Sent to the entry’s owner only. The client request id you sent with the add that made this copy. Null when ' +
+      'it was added without one.',
+  })
+  clientRequestId?: string | null;
+
+  @ApiPropertyOptional({
+    type: String,
     format: 'date-time',
     description: 'Sent to the entry’s owner only. When the copy was recorded',
   })

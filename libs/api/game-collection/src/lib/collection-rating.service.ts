@@ -62,9 +62,9 @@ export async function appendRatingChange(
  * Appends a change of the entry's rating when a write sends one that differs
  * from `current`, the rating the locked row holds (#1231): `sent` undefined
  * is no rating sent, and null clears it. A new entry's `current` is null, so
- * its first rating appends one and a null appends none. A write that repeats
- * the rating appends nothing, so a replayed add or PATCH leaves the history
- * as it was.
+ * its first rating appends one and a null appends none. A repeat of the rating
+ * the entry still holds appends nothing, so an add or PATCH that repeats it
+ * leaves the history as it was.
  */
 export async function appendRatingChangeIfChanged(
   tx: Prisma.TransactionClient,

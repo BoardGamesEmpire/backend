@@ -111,7 +111,7 @@ describe('collection rating history (#1231)', () => {
 
     expect(await historyOf(owner, entryId)).toEqual([{ occurredOn: day, rating: 7 }]);
 
-    // A replayed add, and a PATCH that sends the same rating, change nothing.
+    // A repeated add, and a PATCH that sends the same rating, change nothing.
     await addEntry(owner, platformGameId, { rating: 7 });
     await patchEntry(owner, entryId, { rating: 7, comment: 'Still good' }).expect(200);
     await patchEntry(owner, entryId, { comment: 'No rating sent' }).expect(200);

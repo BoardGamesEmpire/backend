@@ -161,6 +161,7 @@ export const collectionCopyWireSchema = z
   .object({
     acquiredFrom: z.string().nullable(),
     acquiredOn: z.string().nullable(),
+    clientRequestId: z.string().nullable(),
     condition: z.enum(GameCondition).nullable(),
     createdAt: z.string(),
     currentValue: moneyWireSchema.nullable(),
@@ -309,13 +310,14 @@ export function listRatingsEnvelope(
 
 /**
  * What a copy said before a correction, as the entry's owner reads a revision
- * (#1231): the copy's shape without its id, creation time and take-back.
+ * (#1231): the copy's shape without its id, creation time, take-back and client
+ * request id.
  * Strict, so a field the revision must never carry, such as when the user
  * last edited the copy, whether it is taken back, its upstream account or the
  * add's client request id, fails the parse.
  */
 export const revisionValuesWireSchema = collectionCopyWireSchema
-  .omit({ createdAt: true, id: true, retractedAt: true })
+  .omit({ clientRequestId: true, createdAt: true, id: true, retractedAt: true })
   .strict();
 
 /** A revision of a copy (#1231). Strict, as its values are. */

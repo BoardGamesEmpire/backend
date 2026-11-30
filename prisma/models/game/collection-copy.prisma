@@ -60,9 +60,11 @@ model CollectionCopy {
 
   // The key a client chose for the add that made this copy, so a retried
   // `POST /game-collections/:id/copies` answers this copy again rather than
-  // adding a second (#1231, #252). Scoped to the entry, which is one user's:
-  // a copy has no user of its own. NULLs are distinct, so copies added without
-  // a key, and those every other path makes, are unaffected.
+  // adding a second (#1231, #252), and a retried `POST /game-collections`
+  // makes no second copy and brings back no entry removed since (#1613).
+  // Scoped to the entry, which is one user's: a copy has no user of its own.
+  // NULLs are distinct, so copies added without a key, and those every other
+  // path makes, are unaffected.
   clientRequestId String? @map("client_request_id")
 
   loans     GameLoan[]

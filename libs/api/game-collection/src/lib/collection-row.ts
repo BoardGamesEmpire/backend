@@ -31,10 +31,11 @@ export const OWNED_COPY: Prisma.CollectionCopyWhereInput = { removedAt: null, re
 export const REMOVED_COPY: Prisma.CollectionCopyWhereInput = { removedAt: { not: null }, retractedAt: null };
 
 /**
- * A copy as the entry's owner reads it on the copy routes (#1231): every field that
- * describes it, its acquisition, its removal and its take-back included, and
- * its release's name and year. When the user last edited it, and the upstream account that
- * synced it, are never selected, so they never ship.
+ * A copy as the entry's owner reads it on the copy routes (#1231): every field
+ * that describes it, its acquisition, its removal and its take-back included,
+ * its release's name and year, and the client request id its add carried
+ * (#1613). When the user last edited it, and the upstream account that synced
+ * it, are never selected, so they never ship.
  */
 export const OWNER_COPY_SELECT = {
   id: true,
@@ -53,6 +54,7 @@ export const OWNER_COPY_SELECT = {
   removedOnPrecision: true,
   removeReason: true,
   retractedAt: true,
+  clientRequestId: true,
   release: { select: { id: true, editionName: true, releaseYear: true } },
 } as const satisfies Prisma.CollectionCopySelect;
 
@@ -61,8 +63,9 @@ export type OwnerCopyRow = Prisma.CollectionCopyGetPayload<{ select: typeof OWNE
 /**
  * A copy as every reader of its entry but the entry's owner sees it (#1231): its id,
  * its edition and its condition. What it cost, what it is worth, where and
- * when it was acquired, and its note are the entry owner's alone, whatever the
- * entry's reach, so they are not selected here and can't ship to anyone else.
+ * when it was acquired, its note, and the client request id its add carried
+ * (#1613) are the entry owner's alone, whatever the entry's reach, so they are
+ * not selected here and can't ship to anyone else.
  */
 export const PUBLIC_COPY_SELECT = {
   condition: true,

@@ -8,14 +8,16 @@ import { requireBaseUrl } from '../support/e2e-env';
 import { expectLockWaiter, withBarrier } from '../support/lock-barrier';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
-import { readCollectionEnvelope } from './game-collection-wire';
+import { ownerRowCopies, readCollectionEnvelope } from './game-collection-wire';
 
 /**
  * Two first adds of one game, raced (#1231). Neither finds an entry to lock,
  * so both insert one, and the entry's unique identity lets only the first
  * stand. The second insert waits for the first to commit, then fails; the
  * add then runs its transaction once more, finds the entry the other made,
- * still owned, and adds no copy. A replayed add stays harmless under a race.
+ * still owned, and adds no copy. A repeated add adds no second copy under a race.
+ * When both adds sent one key, the second run finds the other's copy under it
+ * and answers as a replay, writing none of the fields it names (#1613).
  *
  * The barrier stands in for the add that inserts first: it holds the entry
  * and its copy uncommitted, and the add under test runs over its route.
@@ -39,8 +41,11 @@ describe('a first add racing another of the same game (#1231)', () => {
     await db.close();
   });
 
-  const add = (owner: AuthenticatedActor, platformGameId: string) =>
-    request(baseUrl).post(COLLECTIONS_PATH).set(owner.headers).send({ platformGameId, medium: GameMedium.Physical });
+  const add = (owner: AuthenticatedActor, platformGameId: string, body: Record<string, unknown> = {}) =>
+    request(baseUrl)
+      .post(COLLECTIONS_PATH)
+      .set(owner.headers)
+      .send({ platformGameId, medium: GameMedium.Physical, ...body });
 
   /**
    * Fires a request that is expected to block, and keeps hold of it
@@ -65,9 +70,17 @@ describe('a first add racing another of the same game (#1231)', () => {
     return { settled, settledEarly: () => outcome };
   };
 
-  it('ends with one entry and one copy, and answers the entry the other add made', async () => {
-    const owner = await actors.user();
-    const { platformGameId } = await arrangePlatformGame(db.client);
+  /**
+   * The add of `platformGameId` with `body`, run over its route against one
+   * the barrier holds uncommitted: an entry with the rating `inserted` names,
+   * and its copy under the key it names. Answers once the barrier's commits.
+   */
+  const addBehindBarrier = async (
+    owner: AuthenticatedActor,
+    platformGameId: string,
+    inserted: { readonly clientRequestId?: string; readonly rating?: number } = {},
+    body: Record<string, unknown> = {},
+  ) => {
     // Warms the owner's session and the route, so the add under test reaches
     // its insert well inside the barrier's wait.
     await add(owner, (await arrangePlatformGame(db.client)).platformGameId).expect(201);
@@ -78,17 +91,17 @@ describe('a first add racing another of the same game (#1231)', () => {
 
       await holder.begin();
       await holder.query(
-        `INSERT INTO game_collections (id, user_id, platform_game_id, medium, reach, updated_at)
-         VALUES ($1, $2, $3, 'Physical', 'Private', now())`,
-        [entryId, owner.user.id, platformGameId],
+        `INSERT INTO game_collections (id, user_id, platform_game_id, medium, reach, rating, updated_at)
+         VALUES ($1, $2, $3, 'Physical', 'Private', $4, now())`,
+        [entryId, owner.user.id, platformGameId, inserted.rating ?? null],
       );
-      await holder.query('INSERT INTO collection_copies (id, entry_id, updated_at) VALUES ($1, $2, now())', [
-        `e2e-race-copy-${randomUUID()}`,
-        entryId,
-      ]);
+      await holder.query(
+        'INSERT INTO collection_copies (id, entry_id, client_request_id, updated_at) VALUES ($1, $2, $3, now())',
+        [`e2e-race-copy-${randomUUID()}`, entryId, inserted.clientRequestId ?? null],
+      );
 
       // Deliberately not awaited: it is supposed to be stuck.
-      const adding = fire(() => add(owner, platformGameId));
+      const adding = fire(() => add(owner, platformGameId, body));
 
       const waiting = await expectLockWaiter(barrier, {
         heldBy: holder.pid,
@@ -106,6 +119,15 @@ describe('a first add racing another of the same game (#1231)', () => {
       return adding.settled;
     });
 
+    return { entryId, raced };
+  };
+
+  it('ends with one entry and one copy, and answers the entry the other add made', async () => {
+    const owner = await actors.user();
+    const { platformGameId } = await arrangePlatformGame(db.client);
+
+    const { entryId, raced } = await addBehindBarrier(owner, platformGameId);
+
     expect(raced.status).toBe(201);
     expect(readCollectionEnvelope(raced, `POST ${COLLECTIONS_PATH} behind the barrier`).collection).toMatchObject({
       id: entryId,
@@ -113,5 +135,29 @@ describe('a first add racing another of the same game (#1231)', () => {
     });
     expect(await db.client.gameCollection.count({ where: { userId: owner.user.id, platformGameId } })).toBe(1);
     expect(await db.client.collectionCopy.count({ where: { entryId } })).toBe(1);
+  });
+
+  it('two keyed first adds in flight leave one entry and one copy, and the second answers it (#1613)', async () => {
+    const owner = await actors.user();
+    const { platformGameId } = await arrangePlatformGame(db.client);
+    const clientRequestId = 'e2e-raced-add-key';
+
+    const { entryId, raced } = await addBehindBarrier(
+      owner,
+      platformGameId,
+      { clientRequestId, rating: 8 },
+      { copy: { clientRequestId }, rating: 5 },
+    );
+
+    expect(raced.status).toBe(201);
+    const description = `POST ${COLLECTIONS_PATH} with a key, behind the barrier`;
+    const { collection } = readCollectionEnvelope(raced, description);
+    expect(collection).toMatchObject({ id: entryId, quantity: 1, rating: 8 });
+    expect(ownerRowCopies(collection, description)).toEqual([expect.objectContaining({ clientRequestId })]);
+    expect(await db.client.gameCollection.count({ where: { userId: owner.user.id, platformGameId } })).toBe(1);
+    expect(await db.client.collectionCopy.count({ where: { entryId } })).toBe(1);
+    // The barrier's entry was inserted with its rating and no history, so a
+    // change here would be the add's.
+    expect(await db.client.collectionRatingChange.count({ where: { entryId } })).toBe(0);
   });
 });

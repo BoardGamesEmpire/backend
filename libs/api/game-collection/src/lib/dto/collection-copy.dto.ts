@@ -20,9 +20,9 @@ export class CollectionReleaseSummaryDto {
 
 /**
  * One copy of a game, as the entry's owner reads it (#1231): its edition and
- * condition, its acquisition, what it is worth, a note, its removal, and
- * whether it was taken back. Dates are sent at their own precision, prices
- * as minor units and a currency.
+ * condition, its acquisition, what it is worth, a note, its removal, whether
+ * it was taken back, and the client request id its add carried (#1613). Dates
+ * are sent at their own precision, prices as minor units and a currency.
  */
 export class CollectionCopyDto {
   @ApiProperty({ description: 'Unique copy identifier' })
@@ -85,6 +85,13 @@ export class CollectionCopyDto {
   })
   retractedAt!: Date | null;
 
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'The client request id you sent with the add that made this copy. Null when it was added without one.',
+  })
+  clientRequestId!: string | null;
+
   @ApiProperty({ type: String, format: 'date-time' })
   createdAt!: Date;
 }
@@ -107,6 +114,7 @@ export function toCollectionCopyDto(row: OwnerCopyRow): CollectionCopyDto {
     removedOn: removed === null ? null : formatPartialDate(removed),
     removeReason: row.removeReason,
     retractedAt: row.retractedAt,
+    clientRequestId: row.clientRequestId,
     createdAt: row.createdAt,
   };
 }

@@ -65,6 +65,8 @@ export class CollectionCopyController {
       'A copy of a game you already have, with its own edition, condition, acquisition and price. Adding a copy ' +
       'to an entry you removed adds the game back, and the offers its removal paused in events count again. ' +
       'Send a `clientRequestId` to make a retry safe: a repeat answers the copy the first request added. ' +
+      'Adding the game (`POST /game-collections`) shares the entry’s keys, so a key used there may answer the ' +
+      'copy that add made. ' +
       'Only the entry’s owner can add one: anyone else is told the entry was not found.',
   })
   @ApiParam({ name: 'id', type: String, description: 'The collection entry' })
