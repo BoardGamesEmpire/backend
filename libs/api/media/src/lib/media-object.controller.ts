@@ -34,7 +34,6 @@ import { MediaFileInterceptor } from './interceptors/media-file.interceptor';
 import { MediaLinkService } from './link/link.service';
 import { MediaContributionService } from './media-contribution.service';
 import { MediaObjectService } from './media-object.service';
-import { MulterExceptionFilter } from './multer-exception.filter';
 
 const PaginatedMediaResponse = PaginatedResponseDto(MediaObjectResponseDto, 'media');
 
@@ -45,7 +44,7 @@ const PaginatedMediaResponse = PaginatedResponseDto(MediaObjectResponseDto, 'med
 // the old page for the cache TTL, and `GET /media/:id` would keep serving an
 // unpublished item's metadata to other callers for the same window.
 @UseGuards(PoliciesGuard)
-@UseFilters(StorageExceptionFilter, MulterExceptionFilter)
+@UseFilters(StorageExceptionFilter)
 @ApiTags('media')
 @Controller('media')
 export class MediaObjectController {
@@ -55,7 +54,11 @@ export class MediaObjectController {
     private readonly link: MediaLinkService,
   ) {}
 
-  @ApiResponse({ status: Http.PayloadTooLarge, description: 'File exceeds the size limit' })
+  @ApiResponse({
+    status: Http.BadRequest,
+    description: 'An upload the server could not take or read (code UPLOAD_INVALID), or no file (no code)',
+  })
+  @ApiResponse({ status: Http.PayloadTooLarge, description: 'File exceeds the size limit (code UPLOAD_TOO_LARGE)' })
   @ApiResponse({ status: Http.UnsupportedMediaType, description: 'Disallowed media type' })
   @ApiConsumes('multipart/form-data')
   @CheckPolicies((ability) => ability.can(Action.create, ResourceType.MediaObject))
@@ -69,7 +72,12 @@ export class MediaObjectController {
     return from(this.media.upload(file)).pipe(map((media) => ({ media: toMediaObjectResponse(media) })));
   }
 
-  @ApiResponse({ status: Http.PayloadTooLarge, description: 'File exceeds the size limit' })
+  @ApiResponse({
+    status: Http.BadRequest,
+    description:
+      'An upload the server could not take or read (code UPLOAD_INVALID), or an invalid field or no file (no code)',
+  })
+  @ApiResponse({ status: Http.PayloadTooLarge, description: 'File exceeds the size limit (code UPLOAD_TOO_LARGE)' })
   @ApiResponse({ status: Http.UnsupportedMediaType, description: 'Disallowed media type' })
   @ApiConsumes('multipart/form-data')
   @CheckPolicies(

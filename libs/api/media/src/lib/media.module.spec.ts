@@ -39,15 +39,15 @@ class EmptyModule {}
 /**
  * Boot-time DI guard for `MediaModule`.
  *
- * The Storage/Multer exception filters are controller-scoped (`@UseFilters`), so
- * Nest resolves their constructor deps (`I18nService` + `AuditContextService`)
- * from THIS module's injector at app startup — not per request. Drop MediaModule's
+ * `StorageExceptionFilter` is controller-scoped (`@UseFilters`), so Nest resolves
+ * its constructor deps (`I18nService` + `AuditContextService`) from THIS module's
+ * injector at app startup — not per request. Drop MediaModule's
  * `AuditContextModule` import and the real api app crashes on boot; no other media
  * spec compiles the module graph, so this is the only test that catches it.
  *
  * Everything except the controller -> filter wiring is neutralised: the heavy
  * imports are emptied, the media services + `PoliciesGuard` stubbed, and Cls/I18n
- * stand in for the app-wide globals. The filters themselves are left REAL.
+ * stand in for the app-wide globals. The filter itself is left REAL.
  */
 describe('MediaModule (DI wiring smoke test)', () => {
   it('resolves its controller-scoped filter dependencies at compile time', async () => {
@@ -78,7 +78,7 @@ describe('MediaModule (DI wiring smoke test)', () => {
 
     // AuditContextService resolves only because MediaModule imports
     // AuditContextModule (the fix under guard); I18nService is global. Both are
-    // exactly what the controller-scoped filters inject.
+    // exactly what the controller-scoped filter injects.
     expect(moduleRef.get(AuditContextService, { strict: false })).toBeDefined();
     await moduleRef.close();
   });

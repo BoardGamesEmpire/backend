@@ -3,6 +3,7 @@ import type { Logger } from '@nestjs/common';
 import { HttpException } from '@nestjs/common';
 import { Http } from '@status/codes';
 import { CodedHttpException } from './coded-http.exception';
+import { RequestPathUnreadableException } from './request-path-unreadable.exception';
 
 /**
  * An error from the `http-errors` package, which body-parser and Express raise
@@ -25,8 +26,10 @@ export interface HttpError {
  * - a body over the limit (body-parser's 413) is the coded refusal
  *   `REQUEST_TOO_LARGE`, the one `/api/auth` answers;
  * - any other request the parser or Express can't read keeps its 4xx status
- *   and says so, with no code. The error's own text goes to the log, as a
- *   warning: the request was the client's to fix;
+ *   and is the coded refusal `REQUEST_UNREADABLE` (#1261). The error's own text
+ *   goes to the log, as a warning: the request was the client's to fix;
+ * - a 404 is answered the same way but with no code, so that one for a request
+ *   no route matched still becomes `ROUTE_NOT_FOUND` (#634);
  * - a 5xx, or an error marked unexposed, is logged and answered as a 500 with
  *   no code: it is the server's fault, and the client learns nothing about it.
  */
@@ -38,8 +41,13 @@ export function answerHttpError(error: HttpError, logger: Logger): HttpException
   }
 
   if (status < Http.InternalServerError && error.expose) {
-    logger.warn(`Refused a request the server couldn't read (${status}): ${error.message}`);
-    return new HttpException(t('errors.request.unreadable'), status, { cause: error });
+    warnUnreadable(logger, status, error.message);
+
+    if (status === Http.NotFound) {
+      return new HttpException(t('errors.request.unreadable'), status, { cause: error });
+    }
+
+    return new CodedHttpException(status, 'REQUEST_UNREADABLE', t('errors.request.unreadable'), { cause: error });
   }
 
   logger.error(error);
@@ -47,23 +55,40 @@ export function answerHttpError(error: HttpError, logger: Logger): HttpException
 }
 
 /**
+ * The answer to a path Express can't decode: the coded 400, with the error's
+ * own text, which quotes the path, only in the log (#1261).
+ */
+export function answerUndecodablePath(error: URIError, logger: Logger): HttpException {
+  warnUnreadable(logger, Http.BadRequest, error.message);
+  return new RequestPathUnreadableException({ cause: error });
+}
+
+function warnUnreadable(logger: Logger, status: number, text: string): void {
+  logger.warn(`Refused a request the server couldn't read (${status}): ${text}`);
+}
+
+/**
  * The `http-errors` error behind an `HttpException` Nest made from one. Since
  * Nest 12, Express's error handler turns a 4xx `http-errors` error, such as
  * body-parser's 413, into an `HttpException` that keeps the parser's text and
- * the error as its `cause`, before any filter sees it.
- *
- * Malformed JSON and a path Express can't decode are left out: Nest answered
- * those as a `BadRequestException` before Nest 12 too, and their copy is
- * #1261's to decide.
+ * the error as its `cause`, before any filter sees it. Malformed JSON's is a
+ * `SyntaxError` that body-parser gives the `http-errors` fields, so a plain
+ * `SyntaxError` behind an exception of our own is not one (#1261).
  */
 export function mappedHttpError(exception: HttpException): HttpError | undefined {
   const { cause } = exception;
 
-  if (cause instanceof SyntaxError || cause instanceof URIError) {
-    return undefined;
-  }
-
   return isHttpError(cause) ? cause : undefined;
+}
+
+/**
+ * A path Express can't decode, such as one holding `%FF` (#1261). Express's
+ * router gives the `URIError` a `status` of 400 and none of the other
+ * `http-errors` fields, so it takes a check of its own. A `URIError` without
+ * that status came from our own code.
+ */
+export function isUndecodablePath(cause: unknown): cause is URIError {
+  return cause instanceof URIError && 'status' in cause && cause.status === Http.BadRequest;
 }
 
 /**

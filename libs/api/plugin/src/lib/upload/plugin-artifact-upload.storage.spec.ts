@@ -1,13 +1,60 @@
 import { PluginArchiveRefusedError, PluginArtifactTooLargeError } from '@bge/plugin-artifacts';
+import { Logger } from '@nestjs/common';
+import multer from 'multer';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import {
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 import type { PluginArtifactUploadedFile } from './plugin-artifact-upload.storage';
-import { PluginArtifactUploadStorage } from './plugin-artifact-upload.storage';
+import {
+  isUploadStorageFailure,
+  markUploadStorageFailure,
+  PluginArtifactUploadStorage,
+} from './plugin-artifact-upload.storage';
+
+// The real write stream, behind a mock a test can swap for one that fails.
+jest.mock('node:fs', () => {
+  const actual = jest.requireActual('node:fs');
+  return { ...actual, createWriteStream: jest.fn(actual.createWriteStream) };
+});
+
+const actualFs = jest.requireActual<typeof import('node:fs')>('node:fs');
 
 const GZIP_HEAD = Buffer.from([0x1f, 0x8b, 0x08, 0x00]);
+
+const diskFull = () => Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+
+/** The next file is written through these calls in place of the real ones. */
+const writeThrough = (calls: Record<string, unknown>) => {
+  const { close, open, write } = actualFs;
+  jest
+    .mocked(createWriteStream)
+    .mockImplementationOnce((path) =>
+      actualFs.createWriteStream(path, { fs: { close, open, write, ...calls } as never }),
+    );
+};
+
+const until = async (met: () => boolean) => {
+  const deadline = Date.now() + 2000;
+  while (!met()) {
+    if (Date.now() > deadline) {
+      throw new Error('waited too long');
+    }
+
+    await new Promise((r) => setTimeout(r, 1));
+  }
+};
 
 const handle = (storage: PluginArtifactUploadStorage, stream: Readable, mimetype = 'application/gzip') =>
   new Promise<PluginArtifactUploadedFile>((done, fail) => {
@@ -36,7 +83,10 @@ describe('PluginArtifactUploadStorage (#1094)', () => {
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), 'bge-upload-'));
   });
-  afterEach(() => rmSync(root, { recursive: true, force: true }));
+  afterEach(() => {
+    jest.mocked(createWriteStream).mockReset().mockImplementation(actualFs.createWriteStream);
+    rmSync(root, { recursive: true, force: true });
+  });
 
   it('streams to the plugins volume and reports the checksum (#1094)', async () => {
     const body = Buffer.concat([GZIP_HEAD, Buffer.from('the rest of the artifact')]);
@@ -157,7 +207,8 @@ describe('PluginArtifactUploadStorage (#1094)', () => {
     await expect(remove()).resolves.toBeUndefined();
   });
 
-  it('hands multer the error when _removeFile cannot remove the path (#1094)', async () => {
+  it('logs a path _removeFile cannot remove, and hands multer the error (#1174)', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const storage = new PluginArtifactUploadStorage(root);
     // rm refuses a directory without `recursive`, even as root.
     const directory = join(root, 'not-a-file');
@@ -169,5 +220,179 @@ describe('PluginArtifactUploadStorage (#1094)', () => {
 
     expect(error).toMatchObject({ code: 'ERR_FS_EISDIR' });
     expect(existsSync(directory)).toBe(true);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(directory));
+    warn.mockRestore();
+  });
+
+  describe("telling its own failures from the source's (#1174)", () => {
+    const failureOf = (source: Readable, limitBytes?: number) =>
+      handle(new PluginArtifactUploadStorage(root, limitBytes), source).then(
+        () => {
+          throw new Error('the upload was stored');
+        },
+        (error: unknown) => error,
+      );
+
+    /** A source that has sent some of its file and stays open. */
+    const openSource = (sent = Buffer.concat([GZIP_HEAD, Buffer.alloc(100)])) => {
+      const source = new PassThrough();
+      source.write(sent);
+      return source;
+    };
+
+    it.each<[string, () => Promise<unknown>, object]>([
+      ['a file that is not gzip', () => failureOf(openSource(Buffer.from('PK\x03\x04rest'))), { rule: 'not-gzip' }],
+      ['a file too short to be gzip', () => failureOf(Readable.from([Buffer.from([0x1f])])), { rule: 'not-gzip' }],
+      [
+        'a file over the limit',
+        () => failureOf(openSource(Buffer.concat([GZIP_HEAD, Buffer.alloc(1024)])), 1024),
+        { limitBytes: 1024 },
+      ],
+      [
+        'no place to write',
+        () => {
+          writeFileSync(incoming(), 'not a directory');
+          return failureOf(Readable.from([GZIP_HEAD]));
+        },
+        { code: 'EEXIST' },
+      ],
+      [
+        'a write stream that cannot open',
+        () => {
+          const missing = join(root, 'missing', 'a.tgz');
+          jest.mocked(createWriteStream).mockImplementationOnce(() => actualFs.createWriteStream(missing));
+          return failureOf(openSource());
+        },
+        { code: 'ENOENT' },
+      ],
+      [
+        'a disk that fills while the file is still arriving',
+        async () => {
+          writeThrough({
+            write: (...args: unknown[]) => setImmediate(args.at(-1) as (error: Error) => void, diskFull()),
+          });
+          const source = openSource();
+          const failure = await failureOf(source);
+          expect(source.readableEnded).toBe(false);
+          return failure;
+        },
+        { code: 'ENOSPC' },
+      ],
+      [
+        'a write stream that fails after the whole file has arrived',
+        async () => {
+          writeThrough({
+            close: (fd: number, closed: (error: Error) => void) => actualFs.close(fd, () => closed(diskFull())),
+          });
+          const source = Readable.from([GZIP_HEAD]);
+          const failure = await failureOf(source);
+          expect(source.readableEnded).toBe(true);
+          return failure;
+        },
+        { code: 'ENOSPC' },
+      ],
+      [
+        'a partial file it cannot remove',
+        async () => {
+          // rm refuses a directory without `recursive`, even as root.
+          jest.mocked(createWriteStream).mockImplementationOnce((path) => {
+            mkdirSync(path as string);
+            return actualFs.createWriteStream(join(root, 'elsewhere.tgz'));
+          });
+          const source = openSource();
+          const pending = failureOf(source);
+          await until(() => existsSync(join(root, 'elsewhere.tgz')));
+          source.destroy(new Error('Unexpected end of form'));
+          return pending;
+        },
+        { code: 'ERR_FS_EISDIR' },
+      ],
+    ])('marks its own failure: %s (#1174)', async (_name, fail, expected) => {
+      const error = await fail();
+
+      expect(error).toMatchObject(expected);
+      expect(isUploadStorageFailure(error)).toBe(true);
+    });
+
+    it.each<[string, (source: PassThrough) => void, object]>([
+      [
+        'it fails',
+        (source) => source.destroy(new Error('Unexpected end of form')),
+        { message: 'Unexpected end of form' },
+      ],
+      ['it closes without an error', (source) => source.destroy(), { code: 'ERR_STREAM_PREMATURE_CLOSE' }],
+    ])("does not mark the source's failure: %s mid-file (#1174)", async (_name, stop, expected) => {
+      const source = openSource();
+      const pending = failureOf(source);
+      await until(() => leftovers().length > 0);
+
+      stop(source);
+
+      const error = await pending;
+      expect(error).toMatchObject(expected);
+      expect(isUploadStorageFailure(error)).toBe(false);
+      expect(leftovers()).toEqual([]);
+    });
+
+    it("does not mark the source's failure: it failed before the storage could read it (#1174)", async () => {
+      const source = openSource();
+      source.on('error', () => undefined);
+      const pending = failureOf(source);
+
+      source.destroy(new Error('Unexpected end of form'));
+
+      const error = await pending;
+      expect(error).toMatchObject({ message: 'Unexpected end of form' });
+      expect(isUploadStorageFailure(error)).toBe(false);
+      expect(leftovers()).toEqual([]);
+    });
+
+    // A file stream of multer's own parser, whose end the parser decides.
+    it.each<[string, (request: PassThrough) => void, string]>([
+      ['the form is cut off', (request) => request.end(), 'Unexpected end of form'],
+      ['the request closes', (request) => request.destroy(), 'Request closed'],
+      ['the request fails', (request) => request.destroy(new Error('aborted')), 'aborted'],
+    ])("does not mark the source's failure under multer: %s mid-file (#1174)", async (_name, stop, message) => {
+      const storage = new PluginArtifactUploadStorage(root);
+      const handleFile = storage._handleFile.bind(storage);
+      const request = Object.assign(new PassThrough(), {
+        headers: { 'content-type': 'multipart/form-data; boundary=BGE', 'transfer-encoding': 'chunked' },
+      });
+      const reported = new Promise<unknown>((report) => {
+        jest.spyOn(storage, '_handleFile').mockImplementation((req, file, callback) =>
+          handleFile(req, file, (error, info) => {
+            callback(error, info);
+            report(error);
+          }),
+        );
+      });
+      const answered = new Promise<unknown>((answer) =>
+        multer({ storage }).single('file')(request as never, {} as never, answer),
+      );
+      request.write('--BGE\r\nContent-Disposition: form-data; name="file"; filename="a.tgz"\r\n\r\n');
+      request.write(Buffer.concat([GZIP_HEAD, Buffer.alloc(100)]));
+      await until(() => leftovers().length > 0);
+
+      stop(request);
+
+      const errors = await Promise.all([reported, answered]);
+      expect(errors).toMatchObject([{ message }, { message }]);
+      expect(errors.map((error) => isUploadStorageFailure(error))).toEqual([false, false]);
+      expect(leftovers()).toEqual([]);
+    });
+
+    it('leaves a marked error as it was, and takes what is not an error (#1174)', () => {
+      const error = diskFull();
+
+      expect(markUploadStorageFailure(error)).toBe(error);
+      expect(Object.keys(error)).toEqual(['code']);
+      expect(isUploadStorageFailure(error)).toBe(true);
+      expect(isUploadStorageFailure(diskFull())).toBe(false);
+      for (const value of [undefined, null, 'ENOSPC', 28]) {
+        expect(markUploadStorageFailure(value)).toBe(value);
+        expect(isUploadStorageFailure(value)).toBe(false);
+      }
+    });
   });
 });

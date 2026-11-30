@@ -20,8 +20,8 @@ import { MediaStreamController } from './media-stream.controller';
     QuotaModule,
     ServicesModule,
     NotificationsServiceModule,
-    // Supplies AuditContextService to the controller-scoped Storage/Multer
-    // exception filters, which read the request locale to translate their copy.
+    // Supplies AuditContextService to the controller-scoped
+    // StorageExceptionFilter, which reads the request locale to translate its copy.
     // No provider in this module injects it directly, so the need is easy to miss.
     AuditContextModule,
   ],

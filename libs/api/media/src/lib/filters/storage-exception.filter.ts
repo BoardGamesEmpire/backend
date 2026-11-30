@@ -18,11 +18,10 @@ type MappableStorageError =
   StorageUnavailableError | InsufficientStorageError | StorageMisconfiguredError | DriverNotRegisteredError;
 
 /**
- * Translates the storage failure vocabulary into HTTP statuses, mirroring
- * MulterExceptionFilter: map only the cases we own, delegate the rest to the
- * base filter. Catches just the four mappable subtypes, so a deliberate
- * ObjectNotFound/Signature mapping done inside a service (already a Nest
- * exception by the time it reaches here) is never intercepted.
+ * Translates the storage failure vocabulary into HTTP statuses. Catches just
+ * the four mappable subtypes, so a deliberate ObjectNotFound/Signature mapping
+ * done inside a service (already a Nest exception by the time it reaches here)
+ * is never intercepted.
  *
  *   StorageUnavailableError(retryable)  -> 503 + Retry-After
  *   StorageUnavailableError(!retryable) -> 503

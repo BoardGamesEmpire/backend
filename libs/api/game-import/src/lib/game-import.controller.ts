@@ -1,6 +1,6 @@
 import { GatewayCoordinatorClientService } from '@bge/coordinator';
 import { Action, ResourceType } from '@bge/database';
-import { t } from '@bge/i18n';
+import { CodedHttpException, t } from '@bge/i18n';
 import { AbilityService, CheckPolicies, PoliciesGuard } from '@bge/permissions';
 import { DefaultPaginationQueryDto, paginated, PaginatedResponseDto } from '@bge/shared';
 import { Body, Controller, Get, Logger, Param, ParseUUIDPipe, Post, Query, UseGuards } from '@nestjs/common';
@@ -11,6 +11,13 @@ import { map, tap } from 'rxjs/operators';
 import { ImportStartDto } from './dto/import-start.dto';
 import { ImportBatchStatusResponseDto } from './dto/import-status.dto';
 import { GameImportStatusService } from './services/import-status.service';
+
+// The pipe's own message names a format; the refusal carries a code and plain
+// copy a client can announce instead (#1606).
+const batchIdPipe = new ParseUUIDPipe({
+  exceptionFactory: () =>
+    new CodedHttpException(Http.BadRequest, 'IMPORT_BATCH_ID_INVALID', t('errors.game_import.batch_id_invalid')),
+});
 
 const PaginatedBatchesResponse = PaginatedResponseDto(ImportBatchStatusResponseDto, 'batches');
 
@@ -104,7 +111,7 @@ export class GameImportController {
   })
   @ApiParam({ name: 'batchId', type: String, format: 'uuid', description: 'batchId returned by POST /games/import' })
   @ApiResponse({ status: Http.Ok, type: ImportBatchStatusResponseDto })
-  @ApiResponse({ status: Http.BadRequest, description: 'Malformed batchId (not a UUID)' })
+  @ApiResponse({ status: Http.BadRequest, description: 'Malformed batchId (not a UUID): IMPORT_BATCH_ID_INVALID' })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
   @ApiResponse({ status: Http.NotFound, description: 'Unknown batchId, or none of its jobs is readable by the actor' })
@@ -114,7 +121,7 @@ export class GameImportController {
   // view is the list route above.
   @CheckPolicies((ability) => ability.can(Action.read, ResourceType.Job))
   @Get(':batchId')
-  getImportStatus(@Param('batchId', ParseUUIDPipe) batchId: string) {
+  getImportStatus(@Param('batchId', batchIdPipe) batchId: string) {
     return from(this.importStatus.getBatchStatus(batchId));
   }
 }

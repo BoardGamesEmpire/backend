@@ -3,7 +3,6 @@ import { CheckPolicies, PoliciesGuard } from '@bge/permissions';
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { Http } from '@status/codes';
-import { CatalogEntryNamePipe } from './catalog-entry-name.pipe';
 import { CatalogEditRefusalDto, CatalogErrorDto } from './dto/catalog-refusal.response';
 import {
   CatalogRoleDto,
@@ -107,10 +106,7 @@ export class PermissionCatalogController {
   })
   @CheckPolicies((ability) => ability.can(Action.update, ResourceType.Permission))
   @Patch('permissions/:slug')
-  updatePermission(
-    @Param('slug', CatalogEntryNamePipe) slug: string,
-    @Body() body: UpdatePermissionDto,
-  ): Promise<PermissionEditDto> {
+  updatePermission(@Param('slug') slug: string, @Body() body: UpdatePermissionDto): Promise<PermissionEditDto> {
     return this.permissionCatalogService.updatePermission(slug, body);
   }
 
@@ -137,7 +133,7 @@ export class PermissionCatalogController {
   })
   @CheckPolicies((ability) => ability.can(Action.update, ResourceType.Role))
   @Patch('roles/:name')
-  updateRole(@Param('name', CatalogEntryNamePipe) name: string, @Body() body: UpdateRoleDto): Promise<CatalogRoleDto> {
+  updateRole(@Param('name') name: string, @Body() body: UpdateRoleDto): Promise<CatalogRoleDto> {
     return this.permissionCatalogService.updateRole(name, body);
   }
 
@@ -169,10 +165,7 @@ export class PermissionCatalogController {
   @ApiResponse({ status: Http.UnprocessableEntity, type: CatalogEditRefusalDto, description: GRANT_CHECK_REFUSAL })
   @CheckPolicies((ability) => ability.can(Action.create, ResourceType.RolePermission))
   @Put('roles/:name/grants/:slug')
-  addGrant(
-    @Param('name', CatalogEntryNamePipe) name: string,
-    @Param('slug', CatalogEntryNamePipe) slug: string,
-  ): Promise<GrantEditDto> {
+  addGrant(@Param('name') name: string, @Param('slug') slug: string): Promise<GrantEditDto> {
     return this.permissionCatalogService.addGrant(name, slug);
   }
 
@@ -201,10 +194,7 @@ export class PermissionCatalogController {
   @ApiResponse({ status: Http.UnprocessableEntity, type: CatalogEditRefusalDto, description: GRANT_CHECK_REFUSAL })
   @CheckPolicies((ability) => ability.can(Action.delete, ResourceType.RolePermission))
   @Delete('roles/:name/grants/:slug')
-  revokeGrant(
-    @Param('name', CatalogEntryNamePipe) name: string,
-    @Param('slug', CatalogEntryNamePipe) slug: string,
-  ): Promise<GrantEditDto> {
+  revokeGrant(@Param('name') name: string, @Param('slug') slug: string): Promise<GrantEditDto> {
     return this.permissionCatalogService.revokeGrant(name, slug);
   }
 
@@ -230,7 +220,7 @@ export class PermissionCatalogController {
   @CheckPolicies((ability) => ability.can(Action.update, ResourceType.Permission))
   @HttpCode(Http.Ok)
   @Post('permissions/:slug/hand-back')
-  handBackPermission(@Param('slug', CatalogEntryNamePipe) slug: string): Promise<HandBackDto> {
+  handBackPermission(@Param('slug') slug: string): Promise<HandBackDto> {
     return this.permissionCatalogService.handBackPermission(slug);
   }
 
@@ -256,7 +246,7 @@ export class PermissionCatalogController {
   @CheckPolicies((ability) => ability.can(Action.update, ResourceType.Role))
   @HttpCode(Http.Ok)
   @Post('roles/:name/hand-back')
-  handBackRole(@Param('name', CatalogEntryNamePipe) name: string): Promise<HandBackDto> {
+  handBackRole(@Param('name') name: string): Promise<HandBackDto> {
     return this.permissionCatalogService.handBackRole(name);
   }
 
@@ -284,10 +274,7 @@ export class PermissionCatalogController {
   @CheckPolicies((ability) => ability.can(Action.update, ResourceType.RolePermission))
   @HttpCode(Http.Ok)
   @Post('roles/:name/grants/:slug/hand-back')
-  handBackGrant(
-    @Param('name', CatalogEntryNamePipe) name: string,
-    @Param('slug', CatalogEntryNamePipe) slug: string,
-  ): Promise<HandBackDto> {
+  handBackGrant(@Param('name') name: string, @Param('slug') slug: string): Promise<HandBackDto> {
     return this.permissionCatalogService.handBackGrant(name, slug);
   }
 }

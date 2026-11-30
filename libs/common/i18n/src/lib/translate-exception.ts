@@ -47,13 +47,13 @@ export function resolveEdgeLocale(locale: EdgeLocaleSource): string {
  * {@link renderErrorBody} for how each body is read.
  *
  * Shared by every edge component that renders exceptions itself: the global
- * {@link I18nExceptionFilter}; the media `StorageExceptionFilter` /
- * `MulterExceptionFilter` and the plugin `PluginExceptionFilter`, which are
- * controller-scoped and therefore run *instead of* the global filter (Nest picks
- * the most specific matching filter), so they must resolve markers themselves
- * rather than delegate. The WebSocket gateways' `WsErrorFilter`, which no
- * global filter backs either (#180), sends the envelope as a frame rather than
- * an exception, so it calls {@link renderErrorBody} directly.
+ * {@link I18nExceptionFilter}; the media `StorageExceptionFilter` and the plugin
+ * `PluginExceptionFilter`, which are controller-scoped and therefore run
+ * *instead of* the global filter (Nest picks the most specific matching filter),
+ * so they must resolve markers themselves rather than delegate. The WebSocket
+ * gateways' `WsErrorFilter`, which no global filter backs either (#180), sends
+ * the envelope as a frame rather than an exception, so it calls
+ * {@link renderErrorBody} directly.
  */
 export function translateException(
   exception: HttpException,

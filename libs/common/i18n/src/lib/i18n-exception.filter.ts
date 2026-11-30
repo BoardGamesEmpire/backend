@@ -6,7 +6,7 @@ import { BaseExceptionFilter } from '@nestjs/core';
 import { Http } from '@status/codes';
 import { I18nService } from 'nestjs-i18n';
 import { CodedHttpException } from './coded-http.exception';
-import { answerHttpError, mappedHttpError } from './http-error';
+import { answerHttpError, answerUndecodablePath, isUndecodablePath, mappedHttpError } from './http-error';
 import { LocaleResolutionService } from './locale-resolution.service';
 import type { EdgeLocaleSource } from './translate-exception';
 import { translateException } from './translate-exception';
@@ -39,8 +39,10 @@ interface EdgeRequest {
  *   reachable only for an `rpc` host, which this app has no inbound transport
  *   for.
  * - An `HttpException` Nest made from an `http-errors` error (body-parser's
- *   413, for one) is answered as {@link answerHttpError} says, with catalog
- *   copy in place of the parser's text (#527).
+ *   413 or its 400 for malformed JSON) is answered as {@link answerHttpError}
+ *   says, with catalog copy in place of the parser's text (#527, #1261).
+ * - One Nest made from a path Express can't decode is answered as
+ *   {@link answerUndecodablePath} says, with none of the path in it (#1261).
  * - Every `HttpException` leaves as the envelope, with or without a `t()`
  *   payload: a body without `error` or `statusCode` (a string body, a coded
  *   refusal's `{ code, message }`) gains them, and a custom `error` label gives
@@ -57,7 +59,8 @@ interface EdgeRequest {
  * seam resolves before guards run) rather than `I18nContext.current()`, which
  * is unset for guard-thrown errors. An error raised before that seam ran has no
  * CLS locale: body-parser's, whose middleware a global module registers ahead
- * of the app's own. It is rendered in the locale the request's
+ * of the app's own, or Express's for a path it can't decode to match that
+ * middleware's wildcard. It is rendered in the locale the request's
  * `Accept-Language` resolves to, since its actor isn't known yet (#527).
  * Registered via `APP_FILTER` so Nest wires the `HttpAdapter` and injects the
  * services.
@@ -83,8 +86,17 @@ export class I18nExceptionFilter extends BaseExceptionFilter {
       return;
     }
 
+    this.render(this.withoutFrameworkText(exception), host);
+  }
+
+  /** The exception, or the catalog's answer in place of one Nest made from a parser's or the router's error. */
+  private withoutFrameworkText(exception: HttpException): HttpException {
+    if (isUndecodablePath(exception.cause)) {
+      return answerUndecodablePath(exception.cause, this.logger);
+    }
+
     const httpError = mappedHttpError(exception);
-    this.render(httpError ? answerHttpError(httpError, this.logger) : exception, host);
+    return httpError ? answerHttpError(httpError, this.logger) : exception;
   }
 
   /**

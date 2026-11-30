@@ -64,6 +64,7 @@ import { API_CACHE_NAMESPACE, configModuleOptions } from './configuration';
 import { WsFrameScope } from './gateways/base/ws-frame-scope';
 import { WsTranslator } from './gateways/base/ws-translator';
 import { GameSearchGateway } from './gateways/game/search.gateway';
+import { UnreadablePathMiddleware } from './http/unreadable-path.middleware';
 import { TransactionDeadlockInterceptor } from './interceptors/transaction-deadlock.interceptor';
 import { UserAwareCacheInterceptor } from './interceptors/user-aware-cache.interceptor';
 import { baseLogger } from './lib/logger';
@@ -272,7 +273,7 @@ import { apiPluginModuleOptions } from './plugin-module.options';
     // last. Do not reorder these three providers (locked by integration tests).
 
     // Last resort: answers everything that isn't an HttpException (a bug's
-    // Error, body-parser's 413) in the error envelope with catalog copy, where
+    // Error, a database outage) in the error envelope with catalog copy, where
     // Nest would answer in English with no `error` field (#527). Declared
     // FIRST so it is tried LAST.
     { provide: APP_FILTER, useClass: UnknownErrorFilter },
@@ -335,13 +336,22 @@ export class AppModule {
   configure(consumer: MiddlewareConsumer) {
     // Order matters: HttpActorMiddleware populates the CLS actor;
     // LocaleResolutionMiddleware reads that actor (stored language
-    // preference) to resolve and store the request locale; and
-    // AbilityContextMiddleware reads the actor to resolve and prime the
-    // per-request ability array. All run before guards, so PoliciesGuard
-    // (which reads the primed abilities via AbilityService) sees them — and
-    // guard-thrown errors already carry a resolved locale (#142/#143).
+    // preference) to resolve and store the request locale;
+    // UnreadablePathMiddleware refuses a NUL in the path, and runs after the
+    // locale so its answer is in the request's language, but before
+    // everything that reads a path parameter; and AbilityContextMiddleware
+    // reads the actor to resolve and prime the per-request ability array. All
+    // run before guards, so PoliciesGuard (which reads the primed abilities
+    // via AbilityService) sees them — and guard-thrown errors already carry a
+    // resolved locale (#142/#143).
     consumer
-      .apply(ClsMiddleware, HttpActorMiddleware, LocaleResolutionMiddleware, AbilityContextMiddleware)
+      .apply(
+        ClsMiddleware,
+        HttpActorMiddleware,
+        LocaleResolutionMiddleware,
+        UnreadablePathMiddleware,
+        AbilityContextMiddleware,
+      )
       .forRoutes('*');
   }
 }
