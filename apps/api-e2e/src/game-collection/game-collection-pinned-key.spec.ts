@@ -32,6 +32,10 @@ import { readCollectionEnvelope } from './game-collection-wire';
  * A `read`, `update` or `delete` pin the route takes, since `GameCollection`
  * is pinnable, so those keys are minted through it: each reaches the entry
  * it names, and no other. That is the e2e the pinnable list asks of a type.
+ *
+ * The key that may create entries but not update them is pinned to none: it
+ * meets the same two checks, so it adds a game and is refused its own retry,
+ * even under a client request id (#1613).
  */
 describe('a key pinned to one collection entry (#1288)', () => {
   const baseUrl = requireBaseUrl(process.env);
@@ -57,8 +61,11 @@ describe('a key pinned to one collection entry (#1288)', () => {
       resourceId: entryId,
     });
 
-  const add = (caller: Caller, platformGameId: string) =>
-    request(baseUrl).post(COLLECTIONS_PATH).set(caller.headers).send({ platformGameId, medium: GameMedium.Physical });
+  const add = (caller: Caller, platformGameId: string, body: Record<string, unknown> = {}) =>
+    request(baseUrl)
+      .post(COLLECTIONS_PATH)
+      .set(caller.headers)
+      .send({ platformGameId, medium: GameMedium.Physical, ...body });
 
   /** Removes the entry through the owner's session, as the owner would, so its copy is removed with it. */
   const removed = async (owner: SessionActor, entryId: string) =>
@@ -157,6 +164,34 @@ describe('a key pinned to one collection entry (#1288)', () => {
       { removeReason: GameRemovalReason.Sold, removedAt: expect.any(Date) },
       { removeReason: null, removedAt: null },
     ]);
+  });
+
+  // A key is no way around the add's own checks: an entry that exists is held
+  // to `update` before the lookup, as an unkeyed repeat is (#1613).
+  it('a key that may create but not update entries is refused the retry of its keyed add (#1613)', async () => {
+    const owner = await actors.user();
+    const { platformGameId } = await arrangePlatformGame(db.client);
+    const key = await mintApiKey(baseUrl, db.client, owner, {
+      slugs: ['create:game_collection'],
+      resourceType: ResourceType.GameCollection,
+    });
+    const keyed = (caller: Caller, fields: Record<string, unknown> = {}) =>
+      add(caller, platformGameId, { ...fields, copy: { clientRequestId: 'e2e-key-add' } });
+
+    await keyed(key).expect(201);
+    expect(await held(owner.user.id)).toEqual({ entries: 1, copies: 1 });
+
+    await keyed(key).expect(403);
+    expect(await held(owner.user.id)).toEqual({ entries: 1, copies: 1 });
+
+    // The control: the owner's session sends the same retry, and it is a
+    // replay, so the rating it adds isn't written.
+    const replayed = readCollectionEnvelope(
+      await keyed(owner, { rating: 7 }).expect(201),
+      `POST ${COLLECTIONS_PATH} with the key's client request id, as the owner`,
+    ).collection;
+    expect(replayed.rating).toBeNull();
+    expect(await held(owner.user.id)).toEqual({ entries: 1, copies: 1 });
   });
 
   it('a key whose read grant is pinned to one entry reads it, and no other (#1288)', async () => {
