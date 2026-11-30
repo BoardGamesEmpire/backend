@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import type { HttpResponseLike, RequestDescription } from '../support/wire';
 import { envelopeFailure, isRecord } from '../support/wire';
 
@@ -21,32 +22,33 @@ export interface UnreadNotificationWire {
 }
 
 /** What a notification says: its title, and a body when it has one (#1608). */
-export interface NotificationMessageWire {
-  readonly body?: string;
-  readonly title: string;
-}
+const notificationMessageWireSchema = z.object({ body: z.string().optional(), title: z.string() }).readonly();
 
-/** What a notification opens: a `kind` and the ids that kind needs (#1608). */
-export type NotificationTargetWire = Readonly<Record<string, unknown>> & { readonly kind: string };
+export type NotificationMessageWire = z.infer<typeof notificationMessageWireSchema>;
+
+/**
+ * What a notification opens: a `kind` and the ids that kind needs (#1608).
+ * Loose, so the ids reach the assertions, which compare the whole target.
+ */
+const notificationTargetWireSchema = z.looseObject({ kind: z.string() }).readonly();
+
+export type NotificationTargetWire = z.infer<typeof notificationTargetWireSchema>;
 
 const fail = envelopeFailure('apps/api-e2e/src/notification/notification-wire.ts');
 
 /** The row's `message`: an object with a string `title` and, if present, a string `body` (#1608). */
 function messageOf(value: unknown, request: RequestDescription, response: HttpResponseLike): NotificationMessageWire {
-  if (!isRecord(value) || typeof value['title'] !== 'string') {
-    return fail("one of its entries carried no object 'message' with a string 'title'", request, response);
+  const parsed = notificationMessageWireSchema.safeParse(value);
+  if (!parsed.success) {
+    return fail(
+      "one of its entries carried no object 'message' with a string 'title' and, if present, a string 'body' " +
+        `(${parsed.error.message})`,
+      request,
+      response,
+    );
   }
 
-  const { body, title } = value;
-  if (body === undefined) {
-    return { title };
-  }
-
-  if (typeof body !== 'string') {
-    return fail("one of its entries carried a 'message' whose 'body' is not a string", request, response);
-  }
-
-  return { title, body };
+  return parsed.data;
 }
 
 /** The row's `target`, which is left out when there is nothing to open: an object with a string `kind` (#1608). */
@@ -59,11 +61,16 @@ function targetOf(
     return {};
   }
 
-  if (!isRecord(value) || typeof value['kind'] !== 'string') {
-    return fail("one of its entries carried a 'target' that is not an object with a string 'kind'", request, response);
+  const parsed = notificationTargetWireSchema.safeParse(value);
+  if (!parsed.success) {
+    return fail(
+      `one of its entries carried a 'target' that is not an object with a string 'kind' (${parsed.error.message})`,
+      request,
+      response,
+    );
   }
 
-  return { target: { ...value, kind: value['kind'] } };
+  return { target: parsed.data };
 }
 
 /**
