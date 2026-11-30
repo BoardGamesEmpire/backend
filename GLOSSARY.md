@@ -1100,6 +1100,9 @@ _Avoid_: backend, store; driver on its own
 A message inside the app to one user about something that concerns them, such as an invite, an RSVP, a nomination's outcome or a finished import, which they mark as read. Email and push delivery are planned.
 _Avoid_: alert; notification for a webhook delivery
 
+**Notification target**:
+What a notification opens when the reader selects it, such as an invite they received, an import batch or a game, named by a `kind` and the ids that kind needs. A notification with nothing to open has none. A client that doesn't know a `kind` opens nothing and still shows the message.
+
 **Outgoing mail**:
 Email the server sends, such as password reset links and an admin's test email, through the SMTP server set in the mail settings. The worker sends it; nothing is sent until the mail settings name a host and a From address.
 _Avoid_: mailer, email transport

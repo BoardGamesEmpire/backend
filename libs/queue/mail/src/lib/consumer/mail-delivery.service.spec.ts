@@ -143,7 +143,7 @@ describe('MailDeliveryService', () => {
       expect(createTransport).toHaveBeenCalledWith(smtpTransportOptions({ ...SETTINGS, smtpPassword: null }, null));
     });
 
-    it('tells the admin a test email went, in a message the client renders in their language (#654)', async () => {
+    it('tells the admin a test email went, in a message rendered in their language when it is read (#654)', async () => {
       await service.deliver(TEST);
 
       expect(notifications.create).toHaveBeenCalledWith({

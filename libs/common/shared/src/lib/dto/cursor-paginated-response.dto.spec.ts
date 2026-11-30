@@ -1,4 +1,4 @@
-import { DECORATORS } from '@nestjs/swagger';
+import { ApiProperty, DECORATORS } from '@nestjs/swagger';
 import { ClsServiceManager } from 'nestjs-cls';
 import { decodeKeysetCursor } from '../pagination/keyset-cursor';
 import { Unscoped } from '../scope/list-scope.js';
@@ -188,5 +188,46 @@ describe('ApiCursorPaginatedEnvelope — the schema and its model registration, 
     expect(Reflect.getMetadata(DECORATORS.API_RESPONSE, Custom.prototype.list)['201'].description).toBe(
       'Only the visible ones',
     );
+  });
+
+  describe('with a row model (#1608)', () => {
+    class WidgetDto {
+      @ApiProperty()
+      id!: string;
+    }
+
+    class Modelled {
+      // eslint-disable-next-line @typescript-eslint/no-empty-function -- a probe route; only its decorators matter (#1321)
+      list() {}
+    }
+
+    beforeAll(() => {
+      applyToList(ApiCursorPaginatedEnvelope('widgets', { model: WidgetDto }), Modelled);
+    });
+
+    it('references the row model, and leaves the rest of the envelope as it is', () => {
+      const responses = Reflect.getMetadata(DECORATORS.API_RESPONSE, Modelled.prototype.list) ?? {};
+
+      expect(responses['200'].description).toBe('Paginated widgets');
+      expect(responses['200'].schema).toEqual({
+        type: 'object',
+        required: ['widgets', 'pagination'],
+        properties: {
+          widgets: { type: 'array', items: { $ref: '#/components/schemas/WidgetDto' } },
+          pagination: { $ref: '#/components/schemas/CursorPaginationMetaDto' },
+        },
+      });
+    });
+
+    it('registers the row model beside CursorPaginationMetaDto, so both $refs resolve', () => {
+      expect(Reflect.getMetadata(DECORATORS.API_EXTRA_MODELS, Modelled.prototype.list)).toEqual([
+        CursorPaginationMetaDto,
+        WidgetDto,
+      ]);
+    });
+
+    it('registers only CursorPaginationMetaDto without one', () => {
+      expect(Reflect.getMetadata(DECORATORS.API_EXTRA_MODELS, Probe.prototype.list)).toEqual([CursorPaginationMetaDto]);
+    });
   });
 });

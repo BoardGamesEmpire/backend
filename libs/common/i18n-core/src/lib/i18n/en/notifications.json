@@ -1,0 +1,158 @@
+{
+  "unknown": {
+    "title": "You have a new notification"
+  },
+  "game_with_subtitle": "{title}: {subtitle}",
+  "game_imported": {
+    "title": "{gameTitle} was imported"
+  },
+  "expansion_imported": {
+    "title": "The expansion {gameTitle} was imported"
+  },
+  "watched_expansion_imported": {
+    "title": "{baseGameTitle} has a new expansion: {gameTitle}"
+  },
+  "import_failed": {
+    "title": "An import failed"
+  },
+  "media_contribution_rejected": {
+    "title": "A contribution of yours was rejected",
+    "body": "Reason: {reason}"
+  },
+  "media_contribution_reclaim_expired": {
+    "title": "A rejected contribution of yours is no longer available",
+    "body": "Its reclaim window has ended"
+  },
+  "audit_unattributed_event": {
+    "title": "The audit log has an entry without an actor",
+    "body": "Event: {eventName}"
+  },
+  "mail_test_result": {
+    "title_sent": "The test email was sent",
+    "title_failed": "The test email wasn't sent"
+  },
+  "data_gateway_auto_disabled": {
+    "title": "{gatewayName} was switched off automatically",
+    "body_connection_failure": "It couldn't connect, again and again",
+    "body_call_failure": "Its calls kept failing",
+    "body_failures": "It failed too many times in a row"
+  },
+  "data_gateway_capabilities_lost": {
+    "title": "{gatewayName} lost some capabilities"
+  },
+  "household_invite_received": {
+    "title": "{inviterName} invited you to {householdName}"
+  },
+  "household_invite_awaiting_approval": {
+    "title": "{inviterName}'s invite to {householdName} is awaiting approval",
+    "body": "For {invitee}",
+    "body_unnamed": "For someone the invite doesn't name"
+  },
+  "household_invite_accepted": {
+    "title": "{memberName} joined {householdName}"
+  },
+  "household_invite_declined": {
+    "title": "{invitee} declined an invite to {householdName}",
+    "title_unnamed": "Someone declined an invite to {householdName}"
+  },
+  "household_ownership_transferred": {
+    "title": "Ownership of {householdName} passed to you from {previousOwnerName}",
+    "title_unnamed": "Ownership of {householdName} passed to you from the previous owner"
+  },
+  "event_created": {
+    "title": "New event: {eventTitle}"
+  },
+  "event_reopened": {
+    "title": "{eventTitle} was reopened"
+  },
+  "event_cancelled": {
+    "title": "{eventTitle} was cancelled",
+    "body": "Reason: {reason}"
+  },
+  "event_deleted": {
+    "title": "{eventTitle} was deleted"
+  },
+  "event_attendee_removed": {
+    "title": "You were removed from {eventTitle}"
+  },
+  "event_rsvp_received": {
+    "title": "{attendeeName} RSVP'd to {eventTitle}",
+    "title_without_account": "Someone without an account RSVP'd to {eventTitle}"
+  },
+  "event_rsvp_changed": {
+    "title": "{changedByName} changed your RSVP to {eventTitle}",
+    "title_unnamed": "Your RSVP to {eventTitle} was changed",
+    "body_attending": "Now: Going",
+    "body_maybe": "Now: Maybe",
+    "body_not_attending": "Now: Not going",
+    "body_invited": "Now: Invited"
+  },
+  "event_invite_received": {
+    "title": "{inviterName} invited you to {eventTitle}"
+  },
+  "event_invite_accepted": {
+    "title": "{inviteeName} accepted your invite to {eventTitle}"
+  },
+  "event_invite_declined": {
+    "title": "{inviteeName} declined your invite to {eventTitle}"
+  },
+  "event_occurrence_proposed": {
+    "title": "A new date was proposed for {eventTitle}",
+    "body": "Date: {occurrenceLabel}"
+  },
+  "event_occurrence_confirmed": {
+    "title": "A date for {eventTitle} was confirmed",
+    "body": "Date: {occurrenceLabel}"
+  },
+  "event_occurrence_declined": {
+    "title": "A proposed date for {eventTitle} was declined",
+    "body": "Date: {occurrenceLabel}"
+  },
+  "event_occurrence_canceled": {
+    "title": "A date for {eventTitle} was cancelled",
+    "body": "Date: {occurrenceLabel}"
+  },
+  "event_occurrence_rescheduled": {
+    "title": "A date for {eventTitle} was rescheduled",
+    "body": "Date: {occurrenceLabel}"
+  },
+  "game_nominated": {
+    "title": "{game} was nominated for {eventTitle}"
+  },
+  "game_nomination_approved": {
+    "title": "Your nomination of {game} was approved"
+  },
+  "game_nomination_rejected": {
+    "title": "Your nomination of {game} was turned down"
+  },
+  "game_nomination_passed": {
+    "title": "Your nomination of {game} passed the vote"
+  },
+  "game_nomination_failed": {
+    "title": "Your nomination of {game} didn't pass the vote"
+  },
+  "game_nomination_quorum_not_met": {
+    "title": "Too few people voted on your nomination of {game}"
+  },
+  "game_added_to_event": {
+    "title": "{game} was added to the lineup for {eventTitle}"
+  },
+  "game_removed_from_event": {
+    "title": "{game} left the lineup for {eventTitle}",
+    "title_taken_out": "{game} was taken out of the lineup for {eventTitle}",
+    "body_supplier_left": "Whoever was bringing it isn't coming any more",
+    "body_nobody_bringing": "Nobody is bringing it now",
+    "body_removed_from_collection": "Whoever was bringing it removed it from their collection"
+  },
+  "game_share_received": {
+    "title": "{sharerName} shared {gameTitle} with you"
+  },
+  "game_share_awaiting_approval": {
+    "title": "{sharerName}'s share of {gameTitle} with {householdName} is awaiting approval"
+  },
+  "username_variant_assigned": {
+    "title": "Your username is {username}, because {requestedUsername} was taken",
+    "body_changeable": "You can change your username",
+    "body_ask_admin": "A server admin can change it"
+  }
+}

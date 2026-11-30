@@ -65,7 +65,7 @@ describe('event create idempotency (#252)', () => {
   const invitesTo = (list: Unread, eventId: string) =>
     list.filter(
       (notification) =>
-        notification.type === NotificationType.EventInviteReceived && notification.payload['eventId'] === eventId,
+        notification.type === NotificationType.EventInviteReceived && notification.payload?.['eventId'] === eventId,
     );
 
   /** `actor`'s unread list, once it holds an invite to `eventId`. */

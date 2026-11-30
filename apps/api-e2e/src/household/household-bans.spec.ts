@@ -124,7 +124,7 @@ describe('household bans (#782)', () => {
       unread.some(
         (notification) =>
           notification.type === NotificationType.HouseholdInviteReceived &&
-          notification.payload['inviteId'] === inviteId,
+          notification.payload?.['inviteId'] === inviteId,
       ),
     );
 

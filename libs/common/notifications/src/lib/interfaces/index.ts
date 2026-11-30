@@ -7,6 +7,7 @@ import type {
 } from '@bge/database';
 import type { I18nMessage } from '@bge/i18n';
 import type { MailFailureCode } from '@bge/mail';
+import type { NotificationMessage, NotificationTarget } from '../describe';
 
 /**
  * Per-`NotificationType` payload shapes.
@@ -49,10 +50,9 @@ export interface WatchedExpansionImportedPayload {
  * and never reaches the user.
  *
  * `error` is the sanitized, user-safe message, stored as a `t()` marker rather
- * than text (#188). `I18nResponseInterceptor` renders it on
- * `GET /notifications/unread` in the reader's locale, so on the wire it is a
- * string. Anything that reads the row in-process gets the marker and must render
- * it for its recipient.
+ * than text (#188). `I18nResponseInterceptor` renders it on both notification
+ * lists in the reader's locale, so on the wire it is a string. Anything that
+ * reads the row in-process gets the marker and must render it for its recipient.
  */
 export interface ImportFailedPayload {
   batchId: string;
@@ -109,11 +109,11 @@ export interface DataGatewayRefPayload {
 /**
  * For server admins: repeated failures auto-disabled a DataGateway (#763).
  * `reason` is `repeated_connection_failure` or `repeated_call_failure`, a
- * stable code the client words; it is typed `string` so this common lib
- * doesn't depend on the gateway registry. `lastError` is the upstream's own
- * text, untranslated, so they needn't read it in the logs; it's cut to its
- * first 1,000 characters, with U+FFFD in place of any character PostgreSQL
- * can't store in JSON. Times are ISO 8601.
+ * stable code the notification's message words (#1608); it is typed `string` so
+ * this common lib doesn't depend on the gateway registry. `lastError` is the
+ * upstream's own text, untranslated, so they needn't read it in the logs; it's
+ * cut to its first 1,000 characters, with U+FFFD in place of any character
+ * PostgreSQL can't store in JSON. Times are ISO 8601.
  */
 export interface DataGatewayAutoDisabledPayload extends DataGatewayRefPayload {
   consecutiveFailures: number;
@@ -161,13 +161,13 @@ export interface EventCancelledPayload extends EventRefPayload {
 
 /** Someone RSVP'd to an event the recipient hosts. */
 export interface EventRsvpReceivedPayload extends EventRefPayload {
-  /** `null` is an attendee without an account, and the client words it. */
+  /** `null` is an attendee without an account, which the message words (#1608). */
   attendeeName: string | null;
 }
 
 /** Someone else changed the recipient's RSVP to an event (#802). */
 export interface EventRsvpChangedPayload extends EventRefPayload {
-  /** `null` when the person who changed it is not a user, and the client words it. */
+  /** `null` when the person who changed it is not a user; the message then names nobody (#1608). */
   changedByName: string | null;
 
   status: EventParticipationStatus;
@@ -175,6 +175,9 @@ export interface EventRsvpChangedPayload extends EventRefPayload {
 
 /** A game was nominated for an event (sent to fellow attendees). */
 export interface GameNominatedPayload extends EventRefPayload {
+  /** Tells apart two editions that share a title (#1306). */
+  nominatedGameSubtitle: string | null;
+
   nominatedGameTitle: string;
   nominationId: string;
 }
@@ -182,6 +185,10 @@ export interface GameNominatedPayload extends EventRefPayload {
 /** A nomination the recipient created was resolved (approved/rejected/passed/failed/short of quorum). */
 export interface NominationOutcomePayload {
   eventId: string;
+
+  /** Tells apart two editions that share a title (#1306). */
+  nominatedGameSubtitle: string | null;
+
   nominatedGameTitle: string;
   nominationId: string;
 }
@@ -202,7 +209,7 @@ export const LineupRemovalReason = {
    * household event.
    */
   TakenOut: 'TakenOut',
-  /** The attendee supplying it left the event: removed, or not attending. */
+  /** The attendee supplying it was removed from the event, or isn't attending. */
   SupplierLeft: 'SupplierLeft',
   /** A write to the event's dates put its lineup ahead again, with nobody bringing the game. */
   NobodyBringing: 'NobodyBringing',
@@ -315,7 +322,7 @@ export interface GameShareAwaitingApprovalPayload extends HouseholdRefPayload {
  * A first sign-in through a sign-in provider asked for a username that was
  * taken, so the user got the first free variant (#912). Sent to the new
  * user alone. `usernameChangeAllowed` is the server setting as it stood when
- * the notification was sent, so a client can offer the change or say it is off.
+ * the notification was sent, which the message words (#1608).
  */
 export interface UsernameVariantAssignedPayload {
   requestedUsername: string;
@@ -327,7 +334,7 @@ export interface UsernameVariantAssignedPayload {
  * The outcome of the test email an admin asked for (#654), sent to that admin
  * alone. `code` is the stable failure code, `null` when the mail went; `message`
  * is the plain-language outcome as a `t()` marker, which `I18nResponseInterceptor`
- * renders in the reader's language on `GET /notifications/unread`.
+ * renders in the reader's language on both notification lists.
  */
 export interface MailTestResultPayload {
   code: MailFailureCode | null;
@@ -420,16 +427,21 @@ export interface CreateNotificationInput<T extends NotificationType = Notificati
 /**
  * One unread notification as `UserNotificationsService.getUnread` (`@bge/notifications`)
  * returns it — a discriminated union on
- * `type`, so a consumer that narrows `type` gets the exact `payload` shape. A
- * `t()` marker in a payload (`ImportFailedPayload.error`) is still a marker
- * here; `I18nResponseInterceptor` renders it to a string on the way to the client.
+ * `type`, so a consumer that narrows `type` gets the exact `payload` shape.
+ * `message` is what the notification says, and `target` what it opens, left out
+ * when there is nothing to open (#1608). The `t()` markers in `message`, and one
+ * in a payload (`ImportFailedPayload.error`, `MailTestResultPayload.message`),
+ * are still markers here; `I18nResponseInterceptor` renders them all to text on
+ * the way to the client.
  */
 export type UnreadNotificationDto = {
   [T in NotificationType]: {
     createdAt: Date;
     id: string;
+    message: NotificationMessage;
     payload: NotificationPayloadMap[T];
     read: boolean;
+    target?: NotificationTarget;
     type: T;
   };
 }[NotificationType];

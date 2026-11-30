@@ -77,7 +77,7 @@ describe('household notifications', () => {
 
   /** The notifications of one type, about one invite. */
   const about = (list: Unread, type: NotificationType, inviteId: string) =>
-    list.filter((notification) => notification.type === type && notification.payload['inviteId'] === inviteId);
+    list.filter((notification) => notification.type === type && notification.payload?.['inviteId'] === inviteId);
 
   const holds = (type: NotificationType, inviteId: string) => (list: Unread) => about(list, type, inviteId).length > 0;
 
@@ -129,7 +129,7 @@ describe('household notifications', () => {
         }),
       ]);
 
-      expect(told.map((notification) => notification.payload['inviteId'])).toEqual([sentinel.id]);
+      expect(told.map((notification) => notification.payload?.['inviteId'])).toEqual([sentinel.id]);
       expect(about(told, NotificationType.HouseholdInviteReceived, toUnverified.id)).toEqual([]);
     });
 
@@ -196,7 +196,7 @@ describe('household notifications', () => {
       const sentinel = await createdInvite(elsewhereOwner, elsewhere.id, { inviteeId: invitee.user.id });
       const whileWaiting = await unread(invitee, holds(NotificationType.HouseholdInviteReceived, sentinel.id));
 
-      expect(whileWaiting.map((notification) => notification.payload['inviteId'])).toEqual([sentinel.id]);
+      expect(whileWaiting.map((notification) => notification.payload?.['inviteId'])).toEqual([sentinel.id]);
 
       await approve(admin, household.id, invite.id).expect(200);
 

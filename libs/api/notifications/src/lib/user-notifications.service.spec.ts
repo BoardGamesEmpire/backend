@@ -1,12 +1,55 @@
+import type { Prisma } from '@bge/database';
 import { Action, NotificationType, ResourceType } from '@bge/database';
+import { t } from '@bge/i18n';
+import { UNDESCRIBED_NOTIFICATION } from '@bge/notifications-service';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
 import { encodeKeysetCursor, keysetOlderThan } from '@bge/shared';
 import type { MockAbilityService, MockDatabaseService } from '@bge/testing';
 import { createMockAbilityService, createTestingModuleWithDb } from '@bge/testing';
+import { Logger } from '@nestjs/common';
 import { UserNotificationsService } from './user-notifications.service';
 
 /** Stands in for the caller's ceiling, so each assertion can tell it from the read's own clauses. */
 const COND = { id: 'within-the-ceiling' };
+
+const CREATED_AT = new Date('2026-11-28T12:00:00.000Z');
+const EVENT = { eventId: 'event-1', eventTitle: 'Game night' };
+
+/** Its message as the JSON column gives it back: the marker's fields, without its class. */
+const IMPORT_FAILED: Prisma.JsonObject = {
+  batchId: 'batch-1',
+  error: JSON.parse(JSON.stringify(t('errors.game_import.failure.not_found'))),
+};
+
+/** Payload text no log line may carry (#1608). */
+const PAYLOAD_TEXT = 'Surprise party for Robin';
+
+/** Rows with nothing to make a message from (#1608). */
+const UNDESCRIBABLE_ROWS = [
+  { name: 'a null payload', type: NotificationType.EventCreated, payload: null },
+  {
+    name: 'a payload lacking a needed field',
+    type: NotificationType.EventCreated,
+    payload: { eventTitle: PAYLOAD_TEXT },
+  },
+  // Prisma refuses an enum value it doesn't know on read today. This case holds
+  // the guard for when the column is no longer an enum (#1604).
+  { name: 'a type outside the enum (#1604)', type: 'OutsideTheEnum', payload: { eventTitle: PAYLOAD_TEXT } },
+];
+
+/** One unread notification row, of any type and payload. */
+function notificationRow(row: { id?: string; payload: Prisma.JsonValue; type: string }) {
+  return {
+    id: 'n-1',
+    userId: 'user-1',
+    read: false,
+    readAt: null,
+    createdAt: CREATED_AT,
+    ...row,
+    // The cast lets a case use a type outside the enum (#1604).
+    type: row.type as NotificationType,
+  };
+}
 
 describe('UserNotificationsService', () => {
   let service: UserNotificationsService;
@@ -56,6 +99,158 @@ describe('UserNotificationsService', () => {
         expect.objectContaining({ where: { userId: 'user-1', read: false, AND: [COND] } }),
       );
     });
+
+    // What a notification says and opens comes from its type and payload, so
+    // the read asks for nothing more (#1608).
+    it('selects no more than it did before its rows were described (#1608)', async () => {
+      await service.getUnread('user-1');
+
+      expect(db.notification.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ select: { id: true, type: true, read: true, payload: true, createdAt: true } }),
+      );
+    });
+
+    it('carries no readAt (#1608)', async () => {
+      db.notification.findMany.mockResolvedValue([
+        notificationRow({ type: NotificationType.EventCreated, payload: EVENT }),
+      ]);
+
+      await expect(service.getUnread('user-1')).resolves.toStrictEqual([
+        {
+          id: 'n-1',
+          type: NotificationType.EventCreated,
+          read: false,
+          payload: EVENT,
+          createdAt: CREATED_AT,
+          message: { title: t('notifications.event_created.title', { eventTitle: 'Game night' }) },
+          target: { kind: 'event', eventId: 'event-1' },
+        },
+      ]);
+    });
+  });
+
+  // Both reads say what each notification says and opens (#1608).
+  describe.each([
+    { read: 'getUnread', rowsOf: () => service.getUnread('user-1') },
+    { read: 'list', rowsOf: async () => (await service.list('user-1', { pageSize: 25 })).rows },
+  ])('what the rows of $read say and open (#1608)', ({ rowsOf }) => {
+    let errorSpy: jest.SpyInstance;
+
+    beforeEach(() => {
+      errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => errorSpy.mockRestore());
+
+    it('adds the message and the target beside the stored fields', async () => {
+      db.notification.findMany.mockResolvedValue([
+        notificationRow({ type: NotificationType.EventCancelled, payload: { ...EVENT, reason: 'Snow' } }),
+      ]);
+
+      const [row] = await rowsOf();
+
+      expect(row).toEqual(
+        expect.objectContaining({
+          id: 'n-1',
+          type: NotificationType.EventCancelled,
+          read: false,
+          payload: { ...EVENT, reason: 'Snow' },
+          createdAt: CREATED_AT,
+          message: {
+            title: t('notifications.event_cancelled.title', { eventTitle: 'Game night' }),
+            body: t('notifications.event_cancelled.body', { reason: 'Snow' }),
+          },
+          target: { kind: 'event', eventId: 'event-1' },
+        }),
+      );
+      expect(errorSpy).not.toHaveBeenCalled();
+    });
+
+    it('leaves the target key out of a row with nothing to open', async () => {
+      db.notification.findMany.mockResolvedValue([
+        notificationRow({ type: NotificationType.EventDeleted, payload: EVENT }),
+      ]);
+
+      const [row] = await rowsOf();
+
+      expect(row.message).toEqual({ title: t('notifications.event_deleted.title', { eventTitle: 'Game night' }) });
+      expect(row).not.toHaveProperty('target');
+    });
+
+    // One row that can't be described costs that row its message, not the
+    // reader the rest of the list.
+    it.each(UNDESCRIBABLE_ROWS)(
+      'gives $name the generic title and nothing to open, and still describes the row beside it',
+      async (odd) => {
+        db.notification.findMany.mockResolvedValue([
+          notificationRow({ id: 'n-2', type: odd.type, payload: odd.payload }),
+          notificationRow({ type: NotificationType.EventCreated, payload: EVENT }),
+        ]);
+
+        const [undescribed, described] = await rowsOf();
+
+        expect(undescribed).toEqual(
+          expect.objectContaining({
+            id: 'n-2',
+            type: odd.type,
+            payload: odd.payload,
+            message: UNDESCRIBED_NOTIFICATION.message,
+          }),
+        );
+        expect(undescribed.message).toEqual({ title: t('notifications.unknown.title') });
+        expect(undescribed).not.toHaveProperty('target');
+        expect(described.message).toEqual({
+          title: t('notifications.event_created.title', { eventTitle: 'Game night' }),
+        });
+        expect(described.target).toEqual({ kind: 'event', eventId: 'event-1' });
+      },
+    );
+
+    // A payload can hold names and addresses, so the log names the row alone.
+    // The stack goes over as text: nestjs-pino drops an Error object.
+    it.each(UNDESCRIBABLE_ROWS)(
+      'logs $name by row id and type, with the stack and without the payload',
+      async ({ type, payload }) => {
+        db.notification.findMany.mockResolvedValue([notificationRow({ id: 'n-2', type, payload })]);
+
+        await rowsOf();
+
+        expect(errorSpy.mock.calls).toEqual([
+          [
+            `Could not describe notification n-2 of type ${type}`,
+            expect.stringMatching(/^TypeError: [^]*\n\s+at .*describeNotification/),
+          ],
+        ]);
+        expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(PAYLOAD_TEXT);
+      },
+    );
+
+    // `/unread` is polled, so a row that can never be described would otherwise
+    // fill the log.
+    it('logs one error per type, and further failures of that type at debug without the stack', async () => {
+      const debugSpy = jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
+      const undescribable = (id: string, type: NotificationType) => notificationRow({ id, type, payload: null });
+      db.notification.findMany.mockResolvedValue([
+        undescribable('n-2', NotificationType.EventCreated),
+        undescribable('n-3', NotificationType.EventCreated),
+        undescribable('n-4', NotificationType.EventDeleted),
+      ]);
+
+      await rowsOf();
+      await rowsOf();
+
+      expect(errorSpy.mock.calls.map(([line]) => line)).toEqual([
+        'Could not describe notification n-2 of type EventCreated',
+        'Could not describe notification n-4 of type EventDeleted',
+      ]);
+      expect(debugSpy.mock.calls.filter(([line]) => String(line).startsWith('Could not describe'))).toEqual([
+        ['Could not describe notification n-3 of type EventCreated'],
+        ['Could not describe notification n-2 of type EventCreated'],
+        ['Could not describe notification n-3 of type EventCreated'],
+        ['Could not describe notification n-4 of type EventDeleted'],
+      ]);
+      debugSpy.mockRestore();
+    });
   });
 
   describe('list (#1597)', () => {
@@ -67,7 +262,7 @@ describe('UserNotificationsService', () => {
         type: NotificationType.ImportFailed,
         read: index % 2 === 0,
         readAt: index % 2 === 0 ? new Date(Date.UTC(2026, 10, 27, 13, 0, 0)) : null,
-        payload: { error: 'failed' },
+        payload: IMPORT_FAILED,
         createdAt: new Date(Date.UTC(2026, 10, 27, 12, 0, count - index)),
       }));
 
@@ -101,19 +296,24 @@ describe('UserNotificationsService', () => {
       );
     });
 
-    it('maps readAt through and cuts the extra row into a next cursor (#1597)', async () => {
+    it('maps readAt through and cuts the extra row into a next cursor (#1597, #1608)', async () => {
       db.notification.findMany.mockResolvedValue(rows(26));
 
       const page = await service.list('user-1', { pageSize: 25 });
 
       expect(page.rows).toHaveLength(25);
-      expect(page.rows[0]).toEqual({
+      expect(page.rows[0]).toStrictEqual({
         id: 'n-026',
         type: NotificationType.ImportFailed,
         read: true,
         readAt: new Date('2026-11-27T13:00:00.000Z'),
-        payload: { error: 'failed' },
+        payload: IMPORT_FAILED,
         createdAt: new Date('2026-11-27T12:00:26.000Z'),
+        message: {
+          title: t('notifications.import_failed.title'),
+          body: IMPORT_FAILED.error,
+        },
+        target: { kind: 'importBatch', batchId: 'batch-1' },
       });
       expect(page.rows[1]).toEqual(expect.objectContaining({ read: false, readAt: null }));
       // The 25th row kept, n-002 at 12:00:02, is where the next page starts.

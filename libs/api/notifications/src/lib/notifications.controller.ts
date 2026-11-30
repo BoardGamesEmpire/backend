@@ -8,6 +8,7 @@ import { ApiBearerAuth, ApiResponse, ApiSecurity, ApiTags } from '@nestjs/swagge
 import { Http } from '@status/codes';
 import { ListNotificationsQueryDto } from './dto/list-notifications.query.dto';
 import { MarkReadDto } from './dto/mark-read.dto';
+import { NotificationRowDto, UnreadNotificationRowDto } from './dto/notification-row.dto';
 import { UnreadCountDto } from './dto/unread-count.dto';
 import { MAX_UNREAD_NOTIFICATIONS } from './notifications.constants';
 import { UserNotificationsService } from './user-notifications.service';
@@ -33,6 +34,12 @@ export class NotificationsController {
     private readonly abilityService: AbilityService,
   ) {}
 
+  @ApiResponse({
+    status: Http.Ok,
+    type: UnreadNotificationRowDto,
+    isArray: true,
+    description: `The acting user's unread notifications, newest first, at most ${MAX_UNREAD_NOTIFICATIONS}`,
+  })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
   @CheckPolicies((ability) => ability.can(Action.read, ResourceType.Notification))
@@ -43,6 +50,7 @@ export class NotificationsController {
 
   @ApiCursorPaginatedEnvelope('notifications', {
     description: "A page of the acting user's notification history, read and unread, newest first",
+    model: NotificationRowDto,
   })
   @ApiResponse({
     status: Http.BadRequest,

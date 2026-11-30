@@ -72,7 +72,7 @@ describe('game share notifications', () => {
 
   /** The notifications of one type, about one share. */
   const about = (list: Unread, type: NotificationType, shareId: string) =>
-    list.filter((notification) => notification.type === type && notification.payload['shareId'] === shareId);
+    list.filter((notification) => notification.type === type && notification.payload?.['shareId'] === shareId);
 
   const holds = (type: NotificationType, shareId: string) => (list: Unread) => about(list, type, shareId).length > 0;
 
@@ -124,7 +124,7 @@ describe('game share notifications', () => {
       const shareBack = await sharedWith(recipient, gameBack.id, { userId: owner.user.id });
       const sharerList = await unread(owner, holds(NotificationType.GameShareReceived, shareBack.id));
 
-      expect(sharerList.map((notification) => notification.payload['shareId'])).toEqual([shareBack.id]);
+      expect(sharerList.map((notification) => notification.payload?.['shareId'])).toEqual([shareBack.id]);
       expect(about(sharerList, NotificationType.GameShareReceived, share.id)).toEqual([]);
     });
   });
@@ -203,7 +203,7 @@ describe('game share notifications', () => {
         const told = await unread(approver, holds(NotificationType.GameShareAwaitingApproval, waiting.id));
 
         // The one that waits, and nothing about the two that took effect.
-        expect(told.map((notification) => [notification.type, notification.payload['shareId']])).toEqual([
+        expect(told.map((notification) => [notification.type, notification.payload?.['shareId']])).toEqual([
           [NotificationType.GameShareAwaitingApproval, waiting.id],
         ]);
       }

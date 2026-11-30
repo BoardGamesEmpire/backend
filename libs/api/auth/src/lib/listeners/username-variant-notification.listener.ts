@@ -31,8 +31,8 @@ export class UsernameVariantNotificationListener {
     }
 
     try {
-      // Read now, not at sign-in: the wording a client shows is fixed by what
-      // the server allows when the notification is sent.
+      // Read now, not at sign-in: the message, worked out when it is read
+      // (#1608), goes by what the server allowed when the notification was sent.
       const settings = await this.db.systemSetting.findUnique({
         where: { singleton: true },
         select: { allowUsernameChange: true },

@@ -89,8 +89,9 @@ export class NotificationListener {
         type: NotificationType.ImportFailed,
         payload: {
           // ImportFailed is shared by every import domain (game today, profile
-          // sync etc. later). jobType is the generic discriminator clients key
-          // copy off; the remaining fields are jobType-specific detail.
+          // sync etc. later). jobType is the generic discriminator clients tell
+          // them apart by; the remaining fields are jobType-specific detail. What
+          // the notification says is worked out when it is read (#1608).
           jobType: JobType.GameImport,
           jobId: event.subjectId,
           batchId: event.batchId,

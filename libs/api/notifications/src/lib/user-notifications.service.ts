@@ -1,10 +1,20 @@
+import type { Notification } from '@bge/database';
 import { Action, DatabaseService, ResourceType } from '@bge/database';
-import type { NotificationDto, NotificationPayload, UnreadNotificationDto } from '@bge/notifications-service';
+import type {
+  NotificationDescription,
+  NotificationDto,
+  NotificationPayload,
+  UnreadNotificationDto,
+} from '@bge/notifications-service';
+import { UNDESCRIBED_NOTIFICATION, describeNotification } from '@bge/notifications-service';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
 import type { CursorPage, KeysetPosition } from '@bge/shared';
 import { cursorPage, keysetOlderThan } from '@bge/shared';
 import { Injectable, Logger } from '@nestjs/common';
 import { MAX_UNREAD_NOTIFICATIONS } from './notifications.constants';
+
+/** What both reads select of a notification. */
+type StoredNotification = Pick<Notification, 'createdAt' | 'id' | 'payload' | 'read' | 'type'>;
 
 /**
  * One user's own notifications: the history and unread lists, the unread
@@ -19,6 +29,9 @@ import { MAX_UNREAD_NOTIFICATIONS } from './notifications.constants';
 @Injectable()
 export class UserNotificationsService {
   private readonly logger = new Logger(UserNotificationsService.name);
+
+  /** The types this process has logged an error for, since it couldn't describe one (#1608). */
+  private readonly undescribedTypes = new Set<string>();
 
   constructor(
     private readonly db: DatabaseService,
@@ -42,18 +55,7 @@ export class UserNotificationsService {
 
     this.logger.debug(`Found ${notifications.length} unread notifications for user ${userId}`);
 
-    // The (type, payload) pairing is written together by `create()`, so it is
-    // sound — but the compiler can't prove the correlation from a JSON column,
-    // so assert the discriminated-union shape once here.
-    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- the (type, payload) pairing create() writes is a correlation a JSON column can't carry (#1321)
-    return notifications.map((notification) => ({
-      id: notification.id,
-      type: notification.type,
-      read: notification.read,
-      // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma types the column as JsonValue, which shares no shape with the payload interfaces, so the cast goes through unknown (#1321)
-      payload: notification.payload as unknown as NotificationPayload,
-      createdAt: notification.createdAt,
-    })) as UnreadNotificationDto[];
+    return notifications.map((notification) => this.toRow(notification));
   }
 
   /**
@@ -86,18 +88,10 @@ export class UserNotificationsService {
 
     this.logger.debug(`Found ${notifications.length} notifications for user ${userId}`);
 
-    // The same assertion as getUnread's: create() writes (type, payload)
-    // together, but a JSON column can't carry that correlation to the compiler.
-    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- the (type, payload) pairing create() writes is a correlation a JSON column can't carry (#1321)
     const rows = notifications.map((notification) => ({
-      id: notification.id,
-      type: notification.type,
-      read: notification.read,
+      ...this.toRow(notification),
       readAt: notification.readAt,
-      // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma types the column as JsonValue, which shares no shape with the payload interfaces, so the cast goes through unknown (#1321)
-      payload: notification.payload as unknown as NotificationPayload,
-      createdAt: notification.createdAt,
-    })) as NotificationDto[];
+    }));
 
     return cursorPage(rows, pageSize);
   }
@@ -148,5 +142,45 @@ export class UserNotificationsService {
       },
       data: { read: true, readAt: new Date() },
     });
+  }
+
+  /** A stored notification with what it says and opens, as both reads return it (#1608). */
+  private toRow({ createdAt, id, payload: stored, read, type }: StoredNotification): UnreadNotificationDto {
+    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma types the column as JsonValue, which shares no shape with the payload interfaces, so the cast goes through unknown (#1321)
+    const payload = stored as unknown as NotificationPayload;
+
+    // `create()` writes type and payload together, so the pairing is sound.
+    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- the (type, payload) pairing create() writes is a correlation a JSON column can't carry (#1321)
+    return { id, type, read, payload, createdAt, ...this.describe(id, type, payload) } as UnreadNotificationDto;
+  }
+
+  /**
+   * What the notification says and opens. One whose payload is null, or lacks a
+   * field its message or target needs, such as one another version wrote, gets
+   * the generic title, so it never fails the list it is in. The log line leaves
+   * the payload out: it can hold names and addresses (#1608). Only the first of
+   * a type is an error, with its stack: `/unread` is polled, and the rest would
+   * be logged on every read.
+   */
+  private describe(
+    id: string,
+    type: StoredNotification['type'],
+    payload: NotificationPayload,
+  ): NotificationDescription {
+    try {
+      return describeNotification(type, payload);
+    } catch (error) {
+      const line = `Could not describe notification ${id} of type ${type}`;
+
+      if (this.undescribedTypes.has(type)) {
+        this.logger.debug(line);
+      } else {
+        this.undescribedTypes.add(type);
+        // The stack, not the error: nestjs-pino drops an Error object.
+        this.logger.error(line, error instanceof Error ? error.stack : undefined);
+      }
+
+      return UNDESCRIBED_NOTIFICATION;
+    }
   }
 }

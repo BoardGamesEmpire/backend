@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import type { HttpResponseLike, RequestDescription } from '../support/wire';
 import { envelopeFailure, isRecord } from '../support/wire';
 
@@ -11,13 +12,71 @@ import { envelopeFailure, isRecord } from '../support/wire';
 
 export interface UnreadNotificationWire {
   readonly id: string;
-  readonly payload: Record<string, unknown>;
+  readonly message: NotificationMessageWire;
+
+  /** `null` is a row whose stored payload is a JSON `null`, which the API still lists (#1608). */
+  readonly payload: Record<string, unknown> | null;
+
+  readonly target?: NotificationTargetWire;
   readonly type: string;
 }
 
+/** What a notification says: its title, and a body when it has one (#1608). */
+const notificationMessageWireSchema = z.object({ body: z.string().optional(), title: z.string() }).readonly();
+
+export type NotificationMessageWire = z.infer<typeof notificationMessageWireSchema>;
+
+/**
+ * What a notification opens: a `kind` and the ids that kind needs (#1608).
+ * Loose, so the ids reach the assertions, which compare the whole target.
+ */
+const notificationTargetWireSchema = z.looseObject({ kind: z.string() }).readonly();
+
+export type NotificationTargetWire = z.infer<typeof notificationTargetWireSchema>;
+
 const fail = envelopeFailure('apps/api-e2e/src/notification/notification-wire.ts');
 
-/** A bare array of `{ id, type, payload, read, createdAt }`, newest first. */
+/** The row's `message`: an object with a string `title` and, if present, a string `body` (#1608). */
+function messageOf(value: unknown, request: RequestDescription, response: HttpResponseLike): NotificationMessageWire {
+  const parsed = notificationMessageWireSchema.safeParse(value);
+  if (!parsed.success) {
+    return fail(
+      "one of its entries carried no object 'message' with a string 'title' and, if present, a string 'body' " +
+        `(${parsed.error.message})`,
+      request,
+      response,
+    );
+  }
+
+  return parsed.data;
+}
+
+/** The row's `target`, which is left out when there is nothing to open: an object with a string `kind` (#1608). */
+function targetOf(
+  value: unknown,
+  request: RequestDescription,
+  response: HttpResponseLike,
+): { readonly target?: NotificationTargetWire } {
+  if (value === undefined) {
+    return {};
+  }
+
+  const parsed = notificationTargetWireSchema.safeParse(value);
+  if (!parsed.success) {
+    return fail(
+      `one of its entries carried a 'target' that is not an object with a string 'kind' (${parsed.error.message})`,
+      request,
+      response,
+    );
+  }
+
+  return { target: parsed.data };
+}
+
+/**
+ * A bare array of `{ id, type, payload, message, target?, read, createdAt }`,
+ * newest first. `target` is left out when there is nothing to open (#1608).
+ */
 export function unreadNotifications(
   response: HttpResponseLike,
   request: RequestDescription,
@@ -32,11 +91,21 @@ export function unreadNotifications(
     }
 
     const { id, type, payload } = entry;
-    if (typeof id !== 'string' || typeof type !== 'string' || !isRecord(payload)) {
-      return fail("one of its entries carried no string 'id', string 'type' and object 'payload'", request, response);
+    if (typeof id !== 'string' || typeof type !== 'string' || (payload !== null && !isRecord(payload))) {
+      return fail(
+        "one of its entries carried no string 'id', string 'type' and object-or-null 'payload'",
+        request,
+        response,
+      );
     }
 
-    return { id, type, payload };
+    return {
+      id,
+      type,
+      payload,
+      message: messageOf(entry['message'], request, response),
+      ...targetOf(entry['target'], request, response),
+    };
   });
 }
 
@@ -87,20 +156,29 @@ export function notificationPage(response: HttpResponseLike, request: RequestDes
     if (
       typeof id !== 'string' ||
       typeof type !== 'string' ||
-      !isRecord(payload) ||
+      (payload !== null && !isRecord(payload)) ||
       typeof read !== 'boolean' ||
       (readAt !== null && typeof readAt !== 'string') ||
       typeof createdAt !== 'string'
     ) {
       return fail(
-        "one of its notifications carried no string 'id', 'type' and 'createdAt', object 'payload', " +
+        "one of its notifications carried no string 'id', 'type' and 'createdAt', object-or-null 'payload', " +
           "boolean 'read' and string-or-null 'readAt'",
         request,
         response,
       );
     }
 
-    return { id, type, payload, read, readAt, createdAt };
+    return {
+      id,
+      type,
+      payload,
+      read,
+      readAt,
+      createdAt,
+      message: messageOf(entry['message'], request, response),
+      ...targetOf(entry['target'], request, response),
+    };
   });
 
   return { notifications, limit, hasMore, nextCursor };

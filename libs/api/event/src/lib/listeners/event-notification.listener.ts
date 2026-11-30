@@ -242,12 +242,12 @@ export class EventNotificationListener {
       const inputs: CreateNotificationInput[] = hosts.map((hostId) => ({
         userId: hostId,
         type: NotificationType.EventRsvpReceived,
-        // `null` is an attendee without an account, and the client words it.
+        // `null` is an attendee without an account, which the message words (#1608).
         payload: { eventId, eventTitle: eventRecord.title, attendeeName },
       }));
 
       if (rsvpChangedFor !== null) {
-        // `changedByName` is `null` for a plugin or the system, and the client words it.
+        // `changedByName` is `null` for a plugin or the system; the message then names nobody (#1608).
         inputs.push({
           userId: rsvpChangedFor,
           type: NotificationType.EventRsvpChanged,
@@ -322,7 +322,7 @@ export class EventNotificationListener {
         }),
         this.db.platformGame.findUnique({
           where: { id: platformGameId },
-          select: { id: true, game: { select: { title: true } } },
+          select: { id: true, game: { select: { title: true, subtitle: true } } },
         }),
       ]);
 
@@ -347,6 +347,7 @@ export class EventNotificationListener {
             eventId,
             eventTitle: eventRecord.title,
             nominationId,
+            nominatedGameSubtitle: platformGame.game.subtitle,
             nominatedGameTitle: platformGame.game.title,
           },
         }));
@@ -376,7 +377,7 @@ export class EventNotificationListener {
             select: {
               id: true,
 
-              game: { select: { title: true } },
+              game: { select: { title: true, subtitle: true } },
             },
           },
         },
@@ -425,6 +426,7 @@ export class EventNotificationListener {
         payload: {
           eventId,
           nominationId,
+          nominatedGameSubtitle: nomination.platformGame.game.subtitle,
           nominatedGameTitle: nomination.platformGame.game.title,
         },
       });
@@ -484,8 +486,8 @@ export class EventNotificationListener {
    * (a host's removal, the supplier leaving, a date write that found nobody
    * bringing it, the supplier removing the game from their collection,
    * #1221), except the person acting. A supplier who left is out of
-   * that audience already. The reason rides on the notification so the client
-   * can say why.
+   * that audience already. The reason rides on the notification, whose
+   * message says why; that is worked out when it is read (#1608).
    */
   @OnEvent(NominationEvent.GameRemovedFromEvent, { async: true })
   async onGameRemoved(event: GameRemovedFromEventEvent): Promise<void> {
