@@ -15,7 +15,7 @@ import { ownerRowCopies, readCollectionEnvelope } from './game-collection-wire';
  * so both insert one, and the entry's unique identity lets only the first
  * stand. The second insert waits for the first to commit, then fails; the
  * add then runs its transaction once more, finds the entry the other made,
- * still owned, and adds no copy. A repeated add stays harmless under a race.
+ * still owned, and adds no copy. A repeated add adds no second copy under a race.
  * When both adds sent one key, the second run finds the other's copy under it
  * and answers as a replay, writing none of the fields it names (#1613).
  *
@@ -137,7 +137,7 @@ describe('a first add racing another of the same game (#1231)', () => {
     expect(await db.client.collectionCopy.count({ where: { entryId } })).toBe(1);
   });
 
-  it('two keyed first adds in flight leave one entry and one copy, and both answer it (#1613)', async () => {
+  it('two keyed first adds in flight leave one entry and one copy, and the second answers it (#1613)', async () => {
     const owner = await actors.user();
     const { platformGameId } = await arrangePlatformGame(db.client);
     const clientRequestId = 'e2e-raced-add-key';

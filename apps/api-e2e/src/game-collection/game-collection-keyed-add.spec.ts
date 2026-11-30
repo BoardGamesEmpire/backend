@@ -23,11 +23,13 @@ import {
  * is a replay: it makes no copy, doesn't acquire a removed entry again, and
  * leaves the entry's own fields as they are.
  *
- * The first two cases pin the key on the answer, and the later ones the
- * replay itself. An add of an entry still owned makes no copy with or without
- * a key, so a count of copies there doesn't show a replay: those cases repeat
- * the add on a removed entry, which an add that isn't a replay acquires again,
- * or send a rating, which a replay doesn't write.
+ * The first two cases pin the key on the answer, the first of them the replay
+ * as well. The rest pin the replay, except the add that made no copy: it keeps
+ * no key, so its repeat is an ordinary add. An add of an entry still owned makes no copy with
+ * or without a key, so a count of copies there doesn't show a replay: the
+ * cases that pin one repeat the add on a removed entry, which an add that
+ * isn't a replay acquires again, or send a rating, which a replay doesn't
+ * write.
  */
 describe('the entry add under a client request id (#1613)', () => {
   const baseUrl = requireBaseUrl(process.env);
@@ -86,6 +88,16 @@ describe('the entry add under a client request id (#1613)', () => {
       .query({ reason: GameRemovalReason.Sold })
       .set(owner.headers)
       .expect(200);
+
+  const setRating = (owner: SessionActor, entryId: string, rating: number) =>
+    request(baseUrl).patch(`${COLLECTIONS_PATH}/${entryId}`).set(owner.headers).send({ rating }).expect(200);
+
+  /** Every change of the entry's rating, as the entry's owner lists them. */
+  const listRatings = async (owner: SessionActor, entryId: string) =>
+    listRatingsEnvelope(
+      await request(baseUrl).get(`${COLLECTIONS_PATH}/${entryId}/ratings`).set(owner.headers).expect(200),
+      "GET /api/game-collections/:id/ratings as the entry's owner",
+    ).map(({ rating }) => rating);
 
   const copyCount = (entryId: string) => db.client.collectionCopy.count({ where: { entryId } });
 
@@ -182,7 +194,7 @@ describe('the entry add under a client request id (#1613)', () => {
     const owner = await actors.user();
     const { platformGameId } = await arrangePlatformGame(db.client);
     const { entry } = await keyedAdd(owner, platformGameId, { rating: 5 });
-    await request(baseUrl).patch(`${COLLECTIONS_PATH}/${entry.id}`).set(owner.headers).send({ rating: 9 }).expect(200);
+    await setRating(owner, entry.id, 9);
 
     const repeat = await keyedAdd(owner, platformGameId, { rating: 5 });
 
@@ -190,15 +202,10 @@ describe('the entry add under a client request id (#1613)', () => {
     expect(
       await db.client.gameCollection.findUniqueOrThrow({ where: { id: entry.id }, select: { rating: true } }),
     ).toEqual({ rating: 9 });
-    expect(
-      listRatingsEnvelope(
-        await request(baseUrl).get(`${COLLECTIONS_PATH}/${entry.id}/ratings`).set(owner.headers).expect(200),
-        "GET /api/game-collections/:id/ratings as the entry's owner",
-      ).map(({ rating }) => rating),
-    ).toEqual([5, 9]);
+    expect(await listRatings(owner, entry.id)).toEqual([5, 9]);
   });
 
-  it('an add that made no copy keeps no key', async () => {
+  it('an add that made no copy keeps no key, so its repeat is an ordinary add', async () => {
     const owner = await actors.user();
     const entryId = await arrangeCollectionEntry(db.client, owner.user.id, Reach.Private);
     const { platformGameId } = await db.client.gameCollection.findUniqueOrThrow({
@@ -206,10 +213,18 @@ describe('the entry add under a client request id (#1613)', () => {
       select: { platformGameId: true },
     });
 
-    const first = await keyedAdd(owner, platformGameId);
-    expect(first.entry).toMatchObject({ id: entryId, quantity: 1 });
+    const first = await keyedAdd(owner, platformGameId, { rating: 5 });
+    expect(first.entry).toMatchObject({ id: entryId, quantity: 1, rating: 5 });
     expect(first.copies).toEqual([expect.objectContaining({ clientRequestId: null })]);
 
+    // Still owned, the repeat writes the rating it sends over one set since.
+    await setRating(owner, entryId, 9);
+    const owned = await keyedAdd(owner, platformGameId, { rating: 5 });
+    expect(owned.entry).toMatchObject({ id: entryId, quantity: 1, rating: 5 });
+    expect(owned.copies).toEqual(first.copies);
+    expect(await listRatings(owner, entryId)).toEqual([5, 9, 5]);
+
+    // Removed, it is acquired again, and the copy the repeat makes holds the key.
     await removeEntry(owner, entryId);
     const repeat = await keyedAdd(owner, platformGameId);
 

@@ -322,12 +322,14 @@ export class GameCollectionService {
    *   It stamps `lastUpdated` and answers the entry as it stands.
    *
    * The key is kept on the copy the add makes, so an add that makes none, of
-   * an entry still owned, keeps no key: repeated after the entry is removed,
-   * it acquires the entry again (#1613). An entry's copies share one set of
-   * keys, whichever add sent them, so a key `POST /game-collections/:id/copies`
-   * stored is found here too. The key is looked up under the entry's lock,
-   * after the actor is checked against `update` and before the write, so it is
-   * no way past that check.
+   * an entry still owned, keeps no key, and its repeat is an ordinary add:
+   * while the entry is still owned it writes the fields it sends again,
+   * `rating` included, and after the entry is removed it acquires the entry
+   * again (#1613). An entry's copies share one set of keys, whichever add sent
+   * them, so a key `POST /game-collections/:id/copies` stored is found here
+   * too. The key is looked up under the entry's lock, after the actor is
+   * checked against `update` and before the write, so it is no way past that
+   * check.
    *
    * Play history (`playCount`, `lastPlayed`) and every field the add leaves
    * out survive a removal and an acquisition.
@@ -351,7 +353,7 @@ export class GameCollectionService {
    * A rating the add carries is a change of the entry's rating, kept in the
    * history dated today: the first one for a new entry, and one for an
    * existing entry only when it differs from the rating the locked row holds,
-   * so a repeated add appends nothing (#1231).
+   * so a repeat of the rating the entry still holds appends nothing (#1231).
    *
    * The platform game and the copy's release are read without a lock, so
    * either can go before the insert commits. The insert's foreign key then

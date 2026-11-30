@@ -63,8 +63,9 @@ export type OwnerCopyRow = Prisma.CollectionCopyGetPayload<{ select: typeof OWNE
 /**
  * A copy as every reader of its entry but the entry's owner sees it (#1231): its id,
  * its edition and its condition. What it cost, what it is worth, where and
- * when it was acquired, and its note are the entry owner's alone, whatever the
- * entry's reach, so they are not selected here and can't ship to anyone else.
+ * when it was acquired, its note, and the client request id its add carried
+ * (#1613) are the entry owner's alone, whatever the entry's reach, so they are
+ * not selected here and can't ship to anyone else.
  */
 export const PUBLIC_COPY_SELECT = {
   condition: true,

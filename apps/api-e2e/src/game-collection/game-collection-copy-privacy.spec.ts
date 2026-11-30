@@ -280,8 +280,9 @@ describe('copy privacy on collection rows (#1231)', () => {
     }
   });
 
-  // The key is the owner's to read back, so a client that lost the answer to an
-  // add finds its copy again; to every other reader it says nothing (#1613).
+  // The key is for the entry's owner to read back, so a client that lost the
+  // answer to an add finds its copy again; to every other reader it says
+  // nothing (#1613).
   it("the entry's owner reads a copy's client request id on every read of theirs, and no other reader gets it (#1613)", async () => {
     const owner = await actors.user();
     const friend = await actors.user();
@@ -306,7 +307,7 @@ describe('copy privacy on collection rows (#1231)', () => {
       await request(baseUrl).get(`${COLLECTIONS_PATH}/${entryId}/copies`).set(owner.headers).expect(200),
       listedCopies,
     );
-    const byId = await rowById(owner, entryId, 'the owner');
+    const byId = await rowById(owner, entryId, "the entry's owner");
     const onList = rowOnPage(
       listCollectionsEnvelope(await request(baseUrl).get(COLLECTIONS_PATH).set(owner.headers).expect(200), listed)
         .collections,
@@ -319,10 +320,10 @@ describe('copy privacy on collection rows (#1231)', () => {
       { copies: ownerRowCopies(byId.row, byId.description), description: byId.description },
       { copies: ownerRowCopies(onList, listed), description: listed },
     ]) {
-      expect({ description, copy: copies.find(({ id }) => id === added.id)?.clientRequestId }).toEqual({
+      expect({
         description,
-        copy: clientRequestId,
-      });
+        clientRequestId: copies.find(({ id }) => id === added.id)?.clientRequestId,
+      }).toEqual({ description, clientRequestId });
     }
 
     for (const { row, description } of [
@@ -330,9 +331,9 @@ describe('copy privacy on collection rows (#1231)', () => {
       await rowListed(friend, owner.user.id, entryId, 'a friend'),
       await rowById(guest, entryId, 'an anonymous guest'),
       await rowListed(guest, owner.user.id, entryId, 'an anonymous guest'),
-      // The owner reading their own collection through the user's route is a
-      // reader like any other.
-      await rowListed(owner, owner.user.id, entryId, 'the owner'),
+      // The entry's owner reading their own collection through the user's route
+      // is a reader like any other.
+      await rowListed(owner, owner.user.id, entryId, "the entry's owner"),
     ]) {
       expect({ description, keys: keysOf(row, description) }).toEqual({
         description,

@@ -104,7 +104,8 @@ export class CreateCollectionCopyDto extends CollectionCopyDescriptionDto {
     'copy',
     'For a copy the key is narrower still, kept per collection entry: the same key sent to another entry adds a ' +
       "copy there. A repeat answers the copy as it stands now, even one you've removed " +
-      'since, and adds no copy, so it never meets the most copies an entry holds.',
+      'since, and adds no copy, so it never meets the most copies an entry holds. Adding the game ' +
+      '(`POST /game-collections`) shares the entry’s keys, so a key used there may answer the copy that add made.',
   )
   clientRequestId?: string;
 }
@@ -113,16 +114,21 @@ export class CreateCollectionCopyDto extends CollectionCopyDescriptionDto {
  * The `copy` of `POST /game-collections` (#1613): a copy as the user describes
  * it, and the key that makes the add safe to repeat (#252). An entry still
  * owned gets no copy from a repeat anyway, but only the key says which copy an
- * add made, and keeps a repeat from bringing back an entry removed since. It
- * is the same key `CreateCollectionCopyDto` takes, one per entry across both.
+ * add made, and keeps a repeat from bringing back an entry removed since. A
+ * key is unique within its entry, and this add and the copy add
+ * ({@link CreateCollectionCopyDto}) share the entry's keys, so each finds the
+ * copy the other made.
  */
 export class CollectionEntryCopyDto extends CollectionCopyDescriptionDto {
   @ClientRequestIdProperty(
     'collection entry',
-    'The key is kept on the copy the add makes, per collection entry, and is one with the key of adding a copy ' +
-      'to that entry. A repeat makes no copy, does not bring back ' +
-      'an entry removed since, and writes none of the fields it sends. An add that makes no copy, because you ' +
-      'still owned the game, keeps no key: repeated after the entry is removed, it acquires the entry again.',
+    'Here the key is narrower still, kept per collection entry, on the copy the add makes: the same key sent for ' +
+      'another game or medium adds that one. Adding a copy to the entry (`POST /game-collections/:id/copies`) ' +
+      'shares the entry’s keys, so a key used there is found here too. An add that makes no copy, because you ' +
+      'still owned the game, keeps no key, so its repeat is an ordinary add: while you still own the game it writes ' +
+      'the fields it sends again, rating included, and after the entry is removed it acquires the entry again. A ' +
+      'repeat that finds its key makes no copy, does not bring back an entry removed since, and writes none of the ' +
+      'fields it sends.',
   )
   clientRequestId?: string;
 }

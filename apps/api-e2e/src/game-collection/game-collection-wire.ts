@@ -310,7 +310,8 @@ export function listRatingsEnvelope(
 
 /**
  * What a copy said before a correction, as the entry's owner reads a revision
- * (#1231): the copy's shape without its id, creation time and take-back.
+ * (#1231): the copy's shape without its id, creation time, take-back and client
+ * request id.
  * Strict, so a field the revision must never carry, such as when the user
  * last edited the copy, whether it is taken back, its upstream account or the
  * add's client request id, fails the parse.

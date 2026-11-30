@@ -8,8 +8,9 @@ import { CollectionCopyDto } from './collection-copy.dto';
 /**
  * What a copy said before a correction, in the shape the entry's owner reads the copy
  * (#1231): dates at their precision, prices as one value, and the edition's
- * name and year. When the user last edited the copy, and the upstream account
- * that synced it, are no part of it.
+ * name and year. When the user last edited the copy, the upstream account that
+ * synced it, and the client request id its add carried (#1613) are no part of
+ * it.
  */
 export class CollectionCopyRevisionValuesDto extends PickType(CollectionCopyDto, [
   'acquiredFrom',

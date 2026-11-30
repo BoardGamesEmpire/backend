@@ -906,8 +906,8 @@ describe('GameCollectionService', () => {
     });
 
     // A repeated add of a game the user owns, with no key, updates the entry's
-    // own fields and adds no copy, whatever `copy` says, so it is harmless. The
-    // copy is never read, so its release isn't looked up either (#1231).
+    // own fields and adds no copy, whatever `copy` says. The copy is never read,
+    // so its release isn't looked up either (#1231).
     it('a repeated add of an owned entry adds no copy (#1231)', async () => {
       lockedAs({ id: 'gc-1', deletedAt: null });
 

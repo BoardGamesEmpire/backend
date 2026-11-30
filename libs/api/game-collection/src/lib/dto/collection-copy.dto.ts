@@ -20,9 +20,9 @@ export class CollectionReleaseSummaryDto {
 
 /**
  * One copy of a game, as the entry's owner reads it (#1231): its edition and
- * condition, its acquisition, what it is worth, a note, its removal, and
- * whether it was taken back. Dates are sent at their own precision, prices
- * as minor units and a currency.
+ * condition, its acquisition, what it is worth, a note, its removal, whether
+ * it was taken back, and the client request id its add carried (#1613). Dates
+ * are sent at their own precision, prices as minor units and a currency.
  */
 export class CollectionCopyDto {
   @ApiProperty({ description: 'Unique copy identifier' })
