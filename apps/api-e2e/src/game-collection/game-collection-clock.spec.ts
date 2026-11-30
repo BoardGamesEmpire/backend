@@ -17,12 +17,14 @@ import { copyEnvelope, readCollectionEnvelope } from './game-collection-wire';
  * put `lastUpdated` an hour ahead of the clock, so no write can pass it by
  * luck of timing: only the step stamps after it. That also stands in for two
  * writes that read the same millisecond, which this suite can't arrange
- * reliably over HTTP.
+ * reliably over HTTP. A stamp ahead of the clock only orders the writes: what
+ * they date is still dated by the clock.
  */
 describe('the stamps of a collection entry (#1592)', () => {
   const baseUrl = requireBaseUrl(process.env);
   const COLLECTIONS_PATH = '/api/game-collections';
   const AN_HOUR_MS = 60 * 60 * 1000;
+  const A_MONTH_MS = 30 * 24 * AN_HOUR_MS;
 
   let db: TestDatabase;
   let actors: Actors;
@@ -54,9 +56,9 @@ describe('the stamps of a collection entry (#1592)', () => {
     return { entryId: collection.id, platformGameId };
   };
 
-  /** Puts the entry's last stamp an hour ahead of the clock, and answers it. */
-  const stampedAnHourAhead = async (entryId: string) => {
-    const lastUpdated = new Date(Date.now() + AN_HOUR_MS);
+  /** Puts the entry's last stamp `aheadMs` ahead of the clock, and answers it. */
+  const stampedAhead = async (entryId: string, aheadMs: number) => {
+    const lastUpdated = new Date(Date.now() + aheadMs);
     await db.client.gameCollection.update({ where: { id: entryId }, data: { lastUpdated } });
 
     return lastUpdated;
@@ -86,7 +88,7 @@ describe('the stamps of a collection entry (#1592)', () => {
   it("a write is stamped after the entry's last one, even when that is ahead of the clock (#1592)", async () => {
     const owner = await actors.user();
     const { entryId, platformGameId } = await addedEntry(owner);
-    const ahead = await stampedAnHourAhead(entryId);
+    const ahead = await stampedAhead(entryId, AN_HOUR_MS);
 
     await request(baseUrl).patch(entryPath(entryId)).set(owner.headers).send({ favorite: true }).expect(200);
     const afterPatch = await lastUpdatedOf(entryId);
@@ -116,7 +118,7 @@ describe('the stamps of a collection entry (#1592)', () => {
       throw new Error('the add of the entry made no copy');
     }
 
-    const ahead = await stampedAnHourAhead(entryId);
+    const ahead = await stampedAhead(entryId, AN_HOUR_MS);
 
     await request(baseUrl)
       .delete(`${copiesPath(entryId)}/${first.id}`)
@@ -166,5 +168,26 @@ describe('the stamps of a collection entry (#1592)', () => {
         select: { deleteReason: true },
       }),
     ).toEqual({ deleteReason: GameRemovalReason.Traded });
+  });
+
+  // The server's clock ran fast when the entry was last written, and was then
+  // corrected. The removal is ordered after that write, but happened today.
+  it('a removal with no date is dated today, though the entry was last stamped a month ahead (#1592)', async () => {
+    const owner = await actors.user();
+    const { entryId } = await addedEntry(owner);
+    const ahead = await stampedAhead(entryId, A_MONTH_MS);
+    const utcDay = () => new Date().toISOString().slice(0, 10);
+
+    const before = utcDay();
+    await request(baseUrl).delete(entryPath(entryId)).set(owner.headers).expect(200);
+    const after = utcDay();
+
+    const [copy] = await db.client.collectionCopy.findMany({
+      where: { entryId },
+      select: { removedAt: true, removedOn: true },
+    });
+    expect(copy?.removedAt).toEqual(new Date(ahead.getTime() + 1));
+    // Either side of the request, which may straddle midnight UTC.
+    expect([before, after]).toContain(copy?.removedOn?.toISOString().slice(0, 10));
   });
 });

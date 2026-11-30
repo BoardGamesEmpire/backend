@@ -243,14 +243,14 @@ export function assertRemovableOn(copy: RemovalCheckSource, removal: PartialDate
 export function copyRemovalData(
   removal: PartialDate,
   reason: GameRemovalReason | null | undefined,
-  now: Date,
+  stamp: Date,
 ): Prisma.CollectionCopyUpdateManyMutationInput {
   return {
-    removedAt: now,
+    removedAt: stamp,
     removedOn: removal.on,
     removedOnPrecision: removal.precision,
     removeReason: reason ?? null,
-    editedByUserAt: now,
+    editedByUserAt: stamp,
   };
 }
 

@@ -160,7 +160,7 @@ export function assertRemovalAfterAcquisition(acquired: PartialDate | null, remo
  * own.
  *
  * `now` is the clock at the request for a date read before the write's lock,
- * and the write's moment for one read under it (#1592). A removal's date and
+ * and the clock of the write's moment for one read under it (#1592). A removal's date and
  * an edit's `removedOn` or `occurredOn` are refused before any lock, so a bad
  * one never makes another write wait; `acquiredOn` and an added rating
  * change's `occurredOn` are judged inside the transaction.

@@ -502,8 +502,8 @@ describe('CollectionRatingService (#1231)', () => {
     const CALLED_AT = new Date('2026-11-26T12:00:00.000Z');
     const GRANTED_AT = new Date('2026-11-26T12:00:05.000Z');
 
-    /** The moment of a write granted the lock at `GRANTED_AT`: after the write it waited for. */
-    const MOMENT = new Date('2026-11-26T12:00:05.001Z');
+    /** The stamp of a write granted the lock at `GRANTED_AT`: after the write it waited for. */
+    const STAMP = new Date('2026-11-26T12:00:05.001Z');
 
     /** Has the lock granted at `at`, once the write that held it stamped the entry in that millisecond. */
     const lockGrantedAt = (at: Date) =>
@@ -528,9 +528,9 @@ describe('CollectionRatingService (#1231)', () => {
     });
 
     it.each<[string, () => Promise<unknown>, Record<string, Date | null>]>([
-      ['add', () => service.add('gc-1', { occurredOn: '2018', rating: 9 }), { editedByUserAt: MOMENT }],
-      ['update', () => service.update('gc-1', 'rc-1', { rating: 8 }), { editedByUserAt: MOMENT }],
-      ['takeBack', () => service.takeBack('gc-1', 'rc-1'), { editedByUserAt: MOMENT, retractedAt: MOMENT }],
+      ['add', () => service.add('gc-1', { occurredOn: '2018', rating: 9 }), { editedByUserAt: STAMP }],
+      ['update', () => service.update('gc-1', 'rc-1', { rating: 8 }), { editedByUserAt: STAMP }],
+      ['takeBack', () => service.takeBack('gc-1', 'rc-1'), { editedByUserAt: STAMP, retractedAt: STAMP }],
       [
         'undoTakeBack',
         () => {
@@ -540,13 +540,13 @@ describe('CollectionRatingService (#1231)', () => {
 
           return service.undoTakeBack('gc-1', 'rc-1');
         },
-        { editedByUserAt: MOMENT, retractedAt: null },
+        { editedByUserAt: STAMP, retractedAt: null },
       ],
-      ['restore', () => service.restore('gc-1', 'rc-1', 'rev-1'), { editedByUserAt: MOMENT }],
+      ['restore', () => service.restore('gc-1', 'rc-1', 'rev-1'), { editedByUserAt: STAMP }],
     ])('%s stamps after the wait (#1592)', async (_, write, stamps) => {
       await write();
 
-      expect(db.gameCollection.update.mock.calls.map(([{ data }]) => data)).toEqual([{ lastUpdated: MOMENT }]);
+      expect(db.gameCollection.update.mock.calls.map(([{ data }]) => data)).toEqual([{ lastUpdated: STAMP }]);
       const written = [
         ...db.collectionRatingChange.create.mock.calls.map(([{ data }]) => data),
         ...db.collectionRatingChange.update.mock.calls.map(([{ data }]) => data),
@@ -554,7 +554,27 @@ describe('CollectionRatingService (#1231)', () => {
       expect(written).toEqual([expect.objectContaining(stamps)]);
     });
 
-    // The dates checked inside the transaction are judged by the same moment
+    // The server's clock ran fast when the entry was last written. The stamps
+    // keep ordering the writes; what a date is judged by is the real time.
+    it.each<[string, () => Promise<unknown>]>([
+      ['an added date', () => service.add('gc-1', { occurredOn: '2027-01-01', rating: 9 })],
+      [
+        'a restored date',
+        () => {
+          db.collectionRatingRevision.findUnique.mockResolvedValue({
+            values: storedValues({ occurredOn: '2027-01-01', occurredOnPrecision: DatePrecision.Day }),
+          } as never);
+
+          return service.restore('gc-1', 'rc-1', 'rev-1');
+        },
+      ],
+    ])('%s in the future is refused for an entry stamped ahead of the clock (#1592)', async (_, write) => {
+      db.$queryRaw.mockResolvedValue([{ ...LOCKED, lastUpdated: new Date('2027-11-26T12:00:00.000Z') }] as never);
+
+      await expect(write()).rejects.toMatchObject({ code: 'COLLECTION_DATE_IN_FUTURE' });
+    });
+
+    // The dates checked inside the transaction are judged by the same clock
     // as the rest of the write: the 27th begins at UTC+14 during the wait.
     it.each<[string, () => Promise<unknown>]>([
       ['an added date', () => service.add('gc-1', { occurredOn: '2026-11-27', rating: 9 })],

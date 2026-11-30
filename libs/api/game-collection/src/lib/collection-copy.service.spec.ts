@@ -9,7 +9,8 @@ import {
   ResourceType,
 } from '@bge/database';
 import { foreignKeyViolation, uniqueViolation } from '@bge/database/testing';
-import { syncCollectionEntrySupply } from '@bge/event';
+import type { CollectionSupplyChange } from '@bge/event';
+import { emitCollectionSupplyChanges, syncCollectionEntrySupply } from '@bge/event';
 import { AbilityService } from '@bge/permissions';
 import type { MockDatabaseService } from '@bge/testing';
 import { createTestingModuleWithDb, rawQueryText, unwrapTransaction } from '@bge/testing';
@@ -1607,8 +1608,8 @@ describe('CollectionCopyService (#1231)', () => {
     const CALLED_AT = new Date('2026-11-26T12:00:00.000Z');
     const GRANTED_AT = new Date('2026-11-26T12:00:05.000Z');
 
-    /** The moment of a write granted the lock at `GRANTED_AT`: after the write it waited for. */
-    const MOMENT = new Date('2026-11-26T12:00:05.001Z');
+    /** The stamp of a write granted the lock at `GRANTED_AT`: after the write it waited for. */
+    const STAMP = new Date('2026-11-26T12:00:05.001Z');
 
     /** Has the lock granted at `at`, once the write that held it stamped the entry in that millisecond. */
     const lockGrantedAt = (at: Date) =>
@@ -1646,8 +1647,8 @@ describe('CollectionCopyService (#1231)', () => {
 
     it.each<[string, () => Promise<unknown>, Record<string, Date | null>[]]>([
       ['add', () => service.add('gc-1', {}), []],
-      ['update', () => service.update('gc-1', 'copy-1', { note: 'Sleeved' }), [{ editedByUserAt: MOMENT }]],
-      ['remove', () => service.remove('gc-1', 'copy-1', {}), [{ editedByUserAt: MOMENT, removedAt: MOMENT }]],
+      ['update', () => service.update('gc-1', 'copy-1', { note: 'Sleeved' }), [{ editedByUserAt: STAMP }]],
+      ['remove', () => service.remove('gc-1', 'copy-1', {}), [{ editedByUserAt: STAMP, removedAt: STAMP }]],
       [
         'restore',
         () => {
@@ -1657,9 +1658,9 @@ describe('CollectionCopyService (#1231)', () => {
 
           return service.restore('gc-1', 'copy-1', 'rev-1');
         },
-        [{ editedByUserAt: MOMENT, removedAt: MOMENT }],
+        [{ editedByUserAt: STAMP, removedAt: STAMP }],
       ],
-      ['takeBack', () => service.takeBack('gc-1', 'copy-1'), [{ editedByUserAt: MOMENT, retractedAt: MOMENT }]],
+      ['takeBack', () => service.takeBack('gc-1', 'copy-1'), [{ editedByUserAt: STAMP, retractedAt: STAMP }]],
       [
         'undoTakeBack',
         () => {
@@ -1669,30 +1670,52 @@ describe('CollectionCopyService (#1231)', () => {
 
           return service.undoTakeBack('gc-1', 'copy-1');
         },
-        [{ editedByUserAt: MOMENT, retractedAt: null }],
+        [{ editedByUserAt: STAMP, retractedAt: null }],
       ],
     ])('%s stamps after the wait (#1592)', async (_, write, copyStamps) => {
       await write();
 
       // The entry's first write under the lock, then the reconcile's.
-      expect(stampsWritten(db.gameCollection.update)).toEqual([{ lastUpdated: MOMENT }, { lastUpdated: MOMENT }]);
+      expect(stampsWritten(db.gameCollection.update)).toEqual([{ lastUpdated: STAMP }, { lastUpdated: STAMP }]);
       expect(stampsWritten(db.collectionCopy.update)).toEqual(copyStamps);
     });
 
     // A copy removed with the entry is known by sharing its stamp
     // (`removedWithEntry`).
-    it('a removal of the last owned copy removes the entry at the same moment, and syncs its offers then (#1592)', async () => {
+    it('a removal of the last owned copy removes the entry with the same stamp, and syncs its offers by the clock (#1592)', async () => {
       db.collectionCopy.count.mockResolvedValue(1);
       db.gameCollection.findUniqueOrThrow.mockResolvedValue({ deletedAt: null, _count: { copies: 0 } } as never);
 
       await service.remove('gc-1', 'copy-1', {});
 
-      expect(stampsWritten(db.collectionCopy.update)).toEqual([{ editedByUserAt: MOMENT, removedAt: MOMENT }]);
+      expect(stampsWritten(db.collectionCopy.update)).toEqual([{ editedByUserAt: STAMP, removedAt: STAMP }]);
       expect(stampsWritten(db.gameCollection.update)).toEqual([
-        { lastUpdated: MOMENT },
-        { deletedAt: MOMENT, lastUpdated: MOMENT },
+        { lastUpdated: STAMP },
+        { deletedAt: STAMP, lastUpdated: STAMP },
       ]);
-      expect(syncSupply).toHaveBeenCalledWith(db, { id: 'gc-1', deletedAt: MOMENT }, MOMENT);
+      expect(syncSupply).toHaveBeenCalledWith(db, { id: 'gc-1', deletedAt: STAMP }, GRANTED_AT);
+    });
+
+    // The second run begins after the first one's wait, and the audit's
+    // duration keeps it, so the emit is given the request's start.
+    it("a keyed add that trips its key's unique emits the start of its first run (#1592)", async () => {
+      db.collectionCopy.findUnique.mockResolvedValue(null);
+      db.collectionCopy.create.mockRejectedValueOnce(
+        uniqueViolation({ index: 'collection_copy_entry_client_request_id_unique' }),
+      );
+      db.gameCollection.findUniqueOrThrow.mockResolvedValue({
+        deletedAt: new Date('2026-11-01T00:00:00Z'),
+        _count: { copies: 1 },
+      } as never);
+      const changes: CollectionSupplyChange[] = [
+        { eventId: 'ev-1', changes: { paused: [], resumed: [], removedGames: [] } },
+      ];
+      syncSupply.mockResolvedValue(changes);
+
+      await service.add('gc-1', { clientRequestId: 'key-1' });
+
+      expect(db.$transaction).toHaveBeenCalledTimes(2);
+      expect(jest.mocked(emitCollectionSupplyChanges)).toHaveBeenCalledWith(expect.anything(), changes, ME, CALLED_AT);
     });
 
     it('a removal with no date that waited across midnight UTC is dated the day it was written (#1592)', async () => {
@@ -1707,7 +1730,49 @@ describe('CollectionCopyService (#1231)', () => {
       });
     });
 
-    // The dates checked inside the transaction are judged by the same moment
+    // The server's clock ran fast when the entry was last written. The stamps
+    // keep ordering the writes; what a date is judged by is the real time.
+    describe('with the entry stamped a year ahead of the clock', () => {
+      const AHEAD = new Date('2027-11-26T12:00:00.000Z');
+      const AFTER_AHEAD = new Date('2027-11-26T12:00:00.001Z');
+
+      beforeEach(() => {
+        db.$queryRaw.mockResolvedValue([{ ...LOCKED, lastUpdated: AHEAD }] as never);
+      });
+
+      it('a removal with no date is stamped after it, and dated by the clock (#1592)', async () => {
+        await service.remove('gc-1', 'copy-1', {});
+
+        expect(db.collectionCopy.update.mock.calls[0]?.[0]?.data).toMatchObject({
+          editedByUserAt: AFTER_AHEAD,
+          removedAt: AFTER_AHEAD,
+          removedOn: new Date('2026-11-26T00:00:00Z'),
+        });
+      });
+
+      it.each<[string, () => Promise<unknown>]>([
+        ['an added acquisition', () => service.add('gc-1', { acquiredOn: '2027-01-01' })],
+        ['an edited acquisition', () => service.update('gc-1', 'copy-1', { acquiredOn: '2027-01-01' })],
+        [
+          'a restored removal',
+          () => {
+            db.collectionCopyRevision.findUnique.mockResolvedValue({
+              values: storedValues({
+                removedAt: '2024-07-01T10:00:00.000Z',
+                removedOn: '2027-01-01',
+                removedOnPrecision: DatePrecision.Day,
+              }),
+            } as never);
+
+            return service.restore('gc-1', 'copy-1', 'rev-1');
+          },
+        ],
+      ])('%s in the future is refused (#1592)', async (_, write) => {
+        await expect(write()).rejects.toMatchObject({ code: 'COLLECTION_DATE_IN_FUTURE' });
+      });
+    });
+
+    // The dates checked inside the transaction are judged by the same clock
     // as the rest of the write: the 27th begins at UTC+14 during the wait.
     it.each<[string, () => Promise<unknown>]>([
       ['an added acquisition', () => service.add('gc-1', { acquiredOn: '2026-11-27' })],

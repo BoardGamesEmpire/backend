@@ -39,9 +39,9 @@ import {
   UpdateGameCollectionDto,
 } from './dto';
 import { collectionEntryNotFound, platformGameNotFound, releaseNotFound } from './game-collection.errors';
-import { nextStamp } from './values/next-stamp';
 import type { PartialDate } from './values/partial-date';
 import { defaultRemovalDate, sentDate } from './values/partial-date';
+import { writeMoment } from './values/write-moment';
 
 /**
  * The unique that keeps a user to one entry per platform game and medium, in
@@ -377,6 +377,7 @@ export class GameCollectionService {
     const { clientRequestId: sentKey, ...described } = copy ?? {};
     const clientRequestId = normalizeClientRequestId(sentKey);
     const provided = pickDefined(attributes);
+    const initiatedAt = new Date();
 
     const acquire = () =>
       this.writes.runForRow(
@@ -393,7 +394,7 @@ export class GameCollectionService {
           // Read once the lock is held, and again by a second run, so an add
           // that waited is stamped after the write it waited for. A new entry
           // has no earlier stamp, and takes the clock (#1592).
-          const now = nextStamp(locked?.lastUpdated ?? null);
+          const { now, stamp } = writeMoment(locked?.lastUpdated ?? null);
 
           if (locked === undefined) {
             this.abilityService.assertCurrentActorCan(Action.create, ResourceType.GameCollection, identity);
@@ -405,7 +406,7 @@ export class GameCollectionService {
             let createdId: string;
             try {
               const created = await tx.gameCollection.create({
-                data: { ...identity, ...provided, lastUpdated: now, copies: { create: copyData } },
+                data: { ...identity, ...provided, lastUpdated: stamp, copies: { create: copyData } },
                 select: { id: true },
               });
               createdId = created.id;
@@ -421,7 +422,7 @@ export class GameCollectionService {
             // its history starts empty (#1231).
             await appendRatingChangeIfChanged(tx, createdId, provided.rating, null, now);
 
-            return { entryId: createdId, now };
+            return { entryId: createdId, now, stamp };
           }
 
           this.abilityService.assertCurrentActorCan(Action.update, ResourceType.GameCollection, {
@@ -437,11 +438,11 @@ export class GameCollectionService {
             locked.id,
             Action.update,
             {},
-            replayed === null ? { ...provided, lastUpdated: now } : { lastUpdated: now },
+            replayed === null ? { ...provided, lastUpdated: stamp } : { lastUpdated: stamp },
           );
 
           if (replayed !== null) {
-            return { entryId: locked.id, now };
+            return { entryId: locked.id, now, stamp };
           }
 
           await appendRatingChangeIfChanged(tx, locked.id, provided.rating, locked.rating, now);
@@ -450,10 +451,11 @@ export class GameCollectionService {
             await addCopy(tx, { ...identity, id: locked.id }, described, now, clientRequestId);
           }
 
-          return { entryId: locked.id, now };
+          return { entryId: locked.id, now, stamp };
         },
         (tx, entryId) => this.readWrittenRow(tx, entryId),
         userId,
+        initiatedAt,
       );
 
     return this.writtenRow(
@@ -491,14 +493,14 @@ export class GameCollectionService {
     return this.writtenRow(
       () =>
         this.db.$transaction(async (tx) => {
-          const { now } = await this.writes.lockEntryUnder(tx, this.abilityService, id, Action.update);
+          const { now, stamp } = await this.writes.lockEntryUnder(tx, this.abilityService, id, Action.update);
 
           const current =
             data.rating === undefined
               ? null
               : await tx.gameCollection.findUniqueOrThrow({ where: { id }, select: { rating: true } });
 
-          await writeEntryUnder(tx, this.abilityService, id, Action.update, {}, { ...data, lastUpdated: now });
+          await writeEntryUnder(tx, this.abilityService, id, Action.update, {}, { ...data, lastUpdated: stamp });
 
           await appendRatingChangeIfChanged(tx, id, data.rating, current?.rating ?? null, now);
 
@@ -539,13 +541,14 @@ export class GameCollectionService {
    */
   async remove(id: string, { reason, removedOn }: RemoveGameCollectionQueryDto): Promise<GameCollectionDto> {
     const actingUserId = resolveActingUserIdOrNull(this.abilityService);
-    const given = sentDate(removedOn, new Date(), 'removedOn');
+    const initiatedAt = new Date();
+    const given = sentDate(removedOn, initiatedAt, 'removedOn');
 
     return this.writtenRow(
       () =>
         this.writes.runForRow(
           async (tx) => {
-            const { now } = await this.writes.lockEntryUnder(tx, this.abilityService, id, Action.delete);
+            const { now, stamp } = await this.writes.lockEntryUnder(tx, this.abilityService, id, Action.delete);
 
             await writeEntryUnder(
               tx,
@@ -553,7 +556,7 @@ export class GameCollectionService {
               id,
               Action.delete,
               { deletedAt: null },
-              { lastUpdated: now },
+              { lastUpdated: stamp },
             );
 
             const owned = await tx.collectionCopy.findMany({
@@ -587,21 +590,22 @@ export class GameCollectionService {
               const removal = dated[0]?.removal ?? given ?? defaultRemovalDate(null, now);
               await tx.collectionCopy.updateMany({
                 where: { entryId: id, ...OWNED_COPY },
-                data: copyRemovalData(removal, reason, now),
+                data: copyRemovalData(removal, reason, stamp),
               });
             } else {
               for (const { copyIds, removal } of dated) {
                 await tx.collectionCopy.updateMany({
                   where: { id: { in: copyIds }, entryId: id, ...OWNED_COPY },
-                  data: copyRemovalData(removal, reason, now),
+                  data: copyRemovalData(removal, reason, stamp),
                 });
               }
             }
 
-            return { entryId: id, now };
+            return { entryId: id, now, stamp };
           },
           (tx, entryId) => this.readWrittenRow(tx, entryId),
           actingUserId,
+          initiatedAt,
           reason ?? null,
         ),
       (error) => this.unexpected(error, `Error removing collection entry ${id}`),

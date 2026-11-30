@@ -356,8 +356,8 @@ export function isAlreadyTakenBackAs(row: { retractedAt: Date | null }, takenBac
  * it, so an upstream sync never undoes the user's word. It changes none of the
  * values a revision holds, so neither keeps a revision.
  */
-export function takeBackData(takenBack: boolean, now: Date): { editedByUserAt: Date; retractedAt: Date | null } {
-  return { editedByUserAt: now, retractedAt: takenBack ? now : null };
+export function takeBackData(takenBack: boolean, stamp: Date): { editedByUserAt: Date; retractedAt: Date | null } {
+  return { editedByUserAt: stamp, retractedAt: takenBack ? stamp : null };
 }
 
 /**

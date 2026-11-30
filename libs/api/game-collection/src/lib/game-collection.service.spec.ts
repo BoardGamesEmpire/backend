@@ -1437,8 +1437,50 @@ describe('GameCollectionService', () => {
         expect(stamps()).toEqual([secondRun, secondRun]);
       });
 
+      // The second run begins after the first one's wait, and the audit's
+      // duration keeps it, so the emit is given the request's start.
+      it('a first add that loses the race emits the start of its first run (#1592)', async () => {
+        const began = new Date('2026-11-26T12:00:00.000Z');
+        db.$queryRaw
+          .mockResolvedValueOnce([] as never)
+          .mockResolvedValueOnce([{ id: 'gc-1', deletedAt: REMOVED_AT, lastUpdated: null, rating: null }] as never);
+        db.gameCollection.create.mockImplementationOnce((async () => {
+          jest.setSystemTime(new Date('2026-11-26T12:00:05.000Z'));
+          throw identityViolation();
+        }) as never);
+        entryReads({ deletedAt: REMOVED_AT, owned: 1 });
+        syncSupply.mockResolvedValue(SUPPLY_CHANGES);
+
+        await service.addToCollection(ADD);
+
+        expect(db.$transaction).toHaveBeenCalledTimes(2);
+        expect(emitSupply).toHaveBeenCalledWith(eventEmitter, SUPPLY_CHANGES, ME, began);
+      });
+
+      // The server's clock ran fast when the entry was last written. The
+      // stamps keep ordering the writes; the dates are the real ones.
+      it('an entry stamped ahead of the clock is stamped after it, and its rating change dated by the clock (#1592)', async () => {
+        const ahead = new Date('2027-11-26T12:00:00.000Z');
+        lockedAs({ id: 'gc-1', deletedAt: null, lastUpdated: ahead, rating: 5 });
+
+        await service.addToCollection({ ...ADD, rating: 8 });
+
+        expect(stamps()).toEqual([new Date('2027-11-26T12:00:00.001Z'), new Date('2027-11-26T12:00:00.001Z')]);
+        expect(db.collectionRatingChange.create).toHaveBeenCalledWith(
+          expect.objectContaining({ data: expect.objectContaining({ occurredOn: new Date('2026-11-26T00:00:00Z') }) }),
+        );
+      });
+
+      it('an acquisition in the future is refused for an entry stamped ahead of the clock (#1592)', async () => {
+        lockedAs({ id: 'gc-1', deletedAt: REMOVED_AT, lastUpdated: new Date('2027-11-26T12:00:00.000Z') });
+
+        await expect(service.addToCollection({ ...ADD, copy: { acquiredOn: '2027-01-01' } })).rejects.toMatchObject({
+          code: 'COLLECTION_DATE_IN_FUTURE',
+        });
+      });
+
       // The copy's acquisition is checked inside the transaction, so by the
-      // moment it is written at: the 27th begins at UTC+14 during the lock read.
+      // clock it is written at: the 27th begins at UTC+14 during the lock read.
       it.each([
         ['a new entry', []],
         ['a removed entry acquired again', [{ id: 'gc-1', deletedAt: REMOVED_AT, lastUpdated: null, rating: null }]],
@@ -1893,7 +1935,8 @@ describe('GameCollectionService', () => {
             { lastUpdated: AFTER_T },
             { deletedAt: AFTER_T, deleteReason: GameRemovalReason.Sold, lastUpdated: AFTER_T },
           ]);
-          expect(syncSupply).toHaveBeenCalledWith(db, { id: 'gc-1', deletedAt: AFTER_T }, AFTER_T);
+          // Stamped a millisecond on, but judged by the clock itself.
+          expect(syncSupply).toHaveBeenCalledWith(db, { id: 'gc-1', deletedAt: AFTER_T }, T);
           // The audit measures the removal from its start, not from its stamp.
           expect(emitSupply).toHaveBeenCalledWith(eventEmitter, SUPPLY_CHANGES, ME, T);
         },
@@ -1920,6 +1963,23 @@ describe('GameCollectionService', () => {
           });
         },
       );
+
+      // Judged by a stamp ahead of the clock, a date that hasn't started yet
+      // would count as started, and keep the removed game on its lineup.
+      it('a removal of an entry stamped ahead of the clock is dated, and syncs its offers, by the clock (#1592)', async () => {
+        const stamp = new Date('2027-11-26T12:00:00.001Z');
+        db.$queryRaw.mockResolvedValue([{ ...LOCKED, lastUpdated: new Date('2027-11-26T12:00:00.000Z') }] as never);
+        db.collectionCopy.findMany.mockResolvedValueOnce([revisionColumns('copy-1')] as never);
+
+        await service.remove('gc-1', {});
+
+        expect(db.collectionCopy.updateMany.mock.calls[0]?.[0]?.data).toMatchObject({
+          editedByUserAt: stamp,
+          removedAt: stamp,
+          removedOn: new Date('2026-11-26T00:00:00Z'),
+        });
+        expect(syncSupply).toHaveBeenCalledWith(db, { id: 'gc-1', deletedAt: stamp }, T);
+      });
 
       // A date the user sends is refused before any lock, by the clock at the
       // request, so it stays refused though its day, the 27th at UTC+14,
