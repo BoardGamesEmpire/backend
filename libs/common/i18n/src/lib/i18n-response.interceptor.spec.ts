@@ -1,10 +1,10 @@
 import { AuditContextService } from '@bge/actor-context';
 import { I18N_CATALOG_DIR, t } from '@bge/i18n-core';
 import type { INestApplication } from '@nestjs/common';
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, Logger } from '@nestjs/common';
 import { APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
-import { I18nModule } from 'nestjs-i18n';
+import { I18nModule, I18nService } from 'nestjs-i18n';
 import { I18nResponseInterceptor } from './i18n-response.interceptor';
 import { FALLBACK_LOCALE } from './locale.constants';
 
@@ -42,6 +42,20 @@ class TestController {
     // instance. It must still be resolved (regression for the `instanceof` gap).
     return JSON.parse(JSON.stringify({ game: { id: 'game-1' }, message: t('success.game.created') }));
   }
+
+  @Get('literal')
+  literal() {
+    return { message: t('errors.language.not_found', { id: '$t(errors.game.not_found)' }) };
+  }
+
+  @Get('broken')
+  broken() {
+    return {
+      game: { id: 'game-1' },
+      language: { message: t('errors.language.not_found', { id: '42' }) },
+      message: t('success.game.created'),
+    };
+  }
 }
 
 describe('I18nResponseInterceptor (real catalog)', () => {
@@ -65,6 +79,11 @@ describe('I18nResponseInterceptor (real catalog)', () => {
 
     app = moduleRef.createNestApplication();
     await app.listen(0);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    getLocale.mockReturnValue(FALLBACK_LOCALE);
   });
 
   afterAll(async () => {
@@ -105,5 +124,31 @@ describe('I18nResponseInterceptor (real catalog)', () => {
       game: { id: 'game-1' },
       message: 'Game created successfully',
     });
+  });
+
+  it('shows text put into a message as written (#1603)', async () => {
+    const res = await fetch(`${await app.getUrl()}/games/literal`);
+
+    await expect(res.json()).resolves.toEqual({
+      message: 'Language with id $t(errors.game.not_found) not found',
+    });
+  });
+
+  it('answers the key alone when a catalog entry cannot render, so the rest of the body still renders, and logs it (#1603)', async () => {
+    const malformed = new Error('no transformer named "x"');
+    jest.spyOn(app.get(I18nService), 'translate').mockImplementationOnce(() => {
+      throw malformed;
+    });
+    const logged = jest.spyOn(Logger.prototype, 'error').mockReturnValue(undefined);
+
+    const res = await fetch(`${await app.getUrl()}/games/broken`);
+
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toEqual({
+      game: { id: 'game-1' },
+      language: { message: 'errors.language.not_found' },
+      message: 'Game created successfully',
+    });
+    expect(logged.mock.calls).toEqual([["Could not render 'errors.language.not_found' in 'en'", malformed.stack]]);
   });
 });

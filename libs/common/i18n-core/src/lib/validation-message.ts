@@ -33,8 +33,12 @@ export interface ValidationMessageArguments {
  * ```
  *
  * `key` is checked against the `validation.*` catalog — an unknown key fails
- * `tsc`. The catalog string may interpolate `{property}`, `{value}`, and
- * positional `{constraints.0}`; extra named args passed here are merged in too.
+ * `tsc`. The catalog string may interpolate `{property}` and positional
+ * `{constraints.0}`, and nothing else: validation messages are rendered by
+ * nestjs-i18n itself and show only the field and its constraints (#1603). Extra
+ * named args passed here are carried in the marker and no catalog string may
+ * name them, so don't reuse `property` or `constraints` for one.
+ *
  * The marker only becomes a translated string once the request hits
  * `I18nValidationPipe` + `I18nValidationExceptionFilter` (registered in the
  * app); calling `class-validator`'s `validate()` directly yields the raw marker.

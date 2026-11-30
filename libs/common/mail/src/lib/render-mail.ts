@@ -1,4 +1,5 @@
 import type { I18nTranslations } from '@bge/i18n-core';
+import { renderI18nMessage, t } from '@bge/i18n-core';
 import type { I18nService } from 'nestjs-i18n';
 import { formatLinkLifetime } from './link-lifetime';
 
@@ -30,21 +31,22 @@ export function renderMail(
 
   if (message.kind === 'test') {
     return {
-      subject: i18n.translate('mail.test.subject', { lang, args: { server } }),
-      text: i18n.translate('mail.test.body', { lang, args: { server, username } }),
+      subject: renderI18nMessage(t('mail.test.subject', { server }), i18n, lang),
+      text: renderI18nMessage(t('mail.test.body', { server, username }), i18n, lang),
     };
   }
 
   return {
-    subject: i18n.translate('mail.password_reset.subject', { lang, args: { server } }),
-    text: i18n.translate('mail.password_reset.body', {
-      lang,
-      args: {
+    subject: renderI18nMessage(t('mail.password_reset.subject', { server }), i18n, lang),
+    text: renderI18nMessage(
+      t('mail.password_reset.body', {
         server,
         username,
         link: message.link,
         lifetime: formatLinkLifetime(message.lifetimeMinutes, lang),
-      },
-    }),
+      }),
+      i18n,
+      lang,
+    ),
   };
 }

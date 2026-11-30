@@ -6,6 +6,7 @@ import { I18nService } from 'nestjs-i18n';
 import { Observable } from 'rxjs';
 import { map } from 'rxjs/operators';
 import { FALLBACK_LOCALE } from './locale.constants';
+import { renderMarkerOrKey } from './render-marker';
 
 /**
  * Success-path counterpart to {@link I18nExceptionFilter}. Controllers embed a
@@ -66,7 +67,8 @@ export class I18nResponseInterceptor implements NestInterceptor {
    */
   private resolve(value: unknown, lang: string, depth: number): unknown {
     if (isI18nMessage(value)) {
-      return this.i18n.translate(value.key, { lang, args: value.args });
+      // A throw here would turn a request that succeeded into a 500.
+      return renderMarkerOrKey(value, this.i18n, lang);
     }
 
     if (depth >= I18nResponseInterceptor.MAX_DEPTH) {

@@ -103,12 +103,15 @@ commands above — the same first-clone experience the Prisma client and protobu
 Type your i18n call sites against `I18nTranslations` so invalid keys are caught by the compiler:
 
 ```ts
-import { I18nTranslations, i18nValidationMessage } from '@bge/i18n';
-import { I18nContext } from 'nestjs-i18n';
+import type { I18nTranslations } from '@bge/i18n';
+import { i18nValidationMessage, renderMarkerOrKey, t } from '@bge/i18n';
+import type { I18nService } from 'nestjs-i18n';
 
-// In a resolver / edge component that reads I18nContext:
-const i18n = I18nContext.current<I18nTranslations>();
-i18n.t('common.at_least_one_field');
+// In an edge that answers a client; t() checks the key, text put into the
+// message appears as written, and an entry that cannot render gives its key (#1603):
+function languageNotFound(id: string, i18n: I18nService<I18nTranslations>, lang: string): string {
+  return renderMarkerOrKey(t('errors.language.not_found', { id }), i18n, lang);
+}
 
 // In a DTO decorator (Phase 2, #142); the key is checked against validation.*:
 @IsNotEmpty({ message: i18nValidationMessage('validation.isNotEmpty') })

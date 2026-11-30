@@ -14,10 +14,12 @@ export {
   isI18nMessage,
   isStandardPrivacyPolicy,
   readPolicyFile,
+  renderI18nMessage,
   t,
   type I18nPath,
   type I18nTranslations,
   type I18nValidationPath,
+  type MessageTranslator,
   type PolicyFileContents,
 } from '@bge/i18n-core';
 export { ClsLocaleResolver } from './lib/cls-locale.resolver';
@@ -40,6 +42,7 @@ export { I18nResponseInterceptor } from './lib/i18n-response.interceptor';
 export { I18nConfigModule } from './lib/i18n.module';
 export { LocaleResolutionService, type LocaleResolutionInput } from './lib/locale-resolution.service';
 export { FALLBACK_LOCALE } from './lib/locale.constants';
+export { renderMarkerOrKey } from './lib/render-marker';
 export { RequestPathUnreadableException } from './lib/request-path-unreadable.exception';
 export { SupportedLocalesService } from './lib/supported-locales.service';
 export { renderErrorBody, renderMarker, translateException } from './lib/translate-exception';
