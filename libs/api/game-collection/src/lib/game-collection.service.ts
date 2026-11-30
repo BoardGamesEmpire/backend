@@ -39,6 +39,7 @@ import {
   UpdateGameCollectionDto,
 } from './dto';
 import { collectionEntryNotFound, platformGameNotFound, releaseNotFound } from './game-collection.errors';
+import { nextStamp } from './values/next-stamp';
 import type { PartialDate } from './values/partial-date';
 import { defaultRemovalDate, sentDate } from './values/partial-date';
 
@@ -376,19 +377,23 @@ export class GameCollectionService {
     const { clientRequestId: sentKey, ...described } = copy ?? {};
     const clientRequestId = normalizeClientRequestId(sentKey);
     const provided = pickDefined(attributes);
-    const now = new Date();
 
     const acquire = () =>
       this.writes.runForRow(
         async (tx) => {
           const [locked] = await tx.$queryRaw<
-            { deletedAt: Date | null; id: string; rating: number | null }[]
+            { deletedAt: Date | null; id: string; lastUpdated: Date | null; rating: number | null }[]
           >(Prisma.sql`
-            SELECT id, deleted_at AS "deletedAt", rating
+            SELECT id, deleted_at AS "deletedAt", last_updated AS "lastUpdated", rating
             FROM game_collections
             WHERE user_id = ${userId} AND platform_game_id = ${platformGameId} AND medium = ${medium}::game_mediums
             FOR UPDATE
           `);
+
+          // Read once the lock is held, and again by a second run, so an add
+          // that waited is stamped after the write it waited for. A new entry
+          // has no earlier stamp, and takes the clock (#1592).
+          const now = nextStamp(locked?.lastUpdated ?? null);
 
           if (locked === undefined) {
             this.abilityService.assertCurrentActorCan(Action.create, ResourceType.GameCollection, identity);
@@ -416,7 +421,7 @@ export class GameCollectionService {
             // its history starts empty (#1231).
             await appendRatingChangeIfChanged(tx, createdId, provided.rating, null, now);
 
-            return createdId;
+            return { entryId: createdId, now };
           }
 
           this.abilityService.assertCurrentActorCan(Action.update, ResourceType.GameCollection, {
@@ -436,7 +441,7 @@ export class GameCollectionService {
           );
 
           if (replayed !== null) {
-            return locked.id;
+            return { entryId: locked.id, now };
           }
 
           await appendRatingChangeIfChanged(tx, locked.id, provided.rating, locked.rating, now);
@@ -445,11 +450,10 @@ export class GameCollectionService {
             await addCopy(tx, { ...identity, id: locked.id }, described, now, clientRequestId);
           }
 
-          return locked.id;
+          return { entryId: locked.id, now };
         },
         (tx, entryId) => this.readWrittenRow(tx, entryId),
         userId,
-        now,
       );
 
     return this.writtenRow(
@@ -484,12 +488,10 @@ export class GameCollectionService {
       throw new BadRequestException(t('common.at_least_one_field'));
     }
 
-    const now = new Date();
-
     return this.writtenRow(
       () =>
         this.db.$transaction(async (tx) => {
-          await this.writes.lockEntryUnder(tx, this.abilityService, id, Action.update);
+          const { now } = await this.writes.lockEntryUnder(tx, this.abilityService, id, Action.update);
 
           const current =
             data.rating === undefined
@@ -536,15 +538,14 @@ export class GameCollectionService {
    * sync changed.
    */
   async remove(id: string, { reason, removedOn }: RemoveGameCollectionQueryDto): Promise<GameCollectionDto> {
-    const now = new Date();
     const actingUserId = resolveActingUserIdOrNull(this.abilityService);
-    const given = sentDate(removedOn, now, 'removedOn');
+    const given = sentDate(removedOn, new Date(), 'removedOn');
 
     return this.writtenRow(
       () =>
         this.writes.runForRow(
           async (tx) => {
-            await this.writes.lockEntryUnder(tx, this.abilityService, id, Action.delete);
+            const { now } = await this.writes.lockEntryUnder(tx, this.abilityService, id, Action.delete);
 
             await writeEntryUnder(
               tx,
@@ -597,11 +598,10 @@ export class GameCollectionService {
               }
             }
 
-            return id;
+            return { entryId: id, now };
           },
           (tx, entryId) => this.readWrittenRow(tx, entryId),
           actingUserId,
-          now,
           reason ?? null,
         ),
       (error) => this.unexpected(error, `Error removing collection entry ${id}`),

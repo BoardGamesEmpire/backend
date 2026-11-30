@@ -303,7 +303,8 @@ export type GameCollectionRow = Omit<GameCollectionWithRelations, '_count' | 'co
 /**
  * Whether `copy` was removed with its entry (#1231): every write that removes
  * an entry stamps the copy's `removedAt` and the entry's `deletedAt` from one
- * instant.
+ * instant, and no other write of the entry shares it, as each entry's stamps
+ * strictly increase under its lock (`nextStamp`, #1592).
  */
 export function removedWithEntry(copy: { removedAt: Date | null }, entry: { deletedAt: Date | null }): boolean {
   return copy.removedAt !== null && entry.deletedAt !== null && copy.removedAt.getTime() === entry.deletedAt.getTime();

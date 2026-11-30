@@ -158,6 +158,12 @@ export function assertRemovalAfterAcquisition(acquired: PartialDate | null, remo
  * today nowhere yet is refused (`COLLECTION_DATE_IN_FUTURE`). The one place a
  * sent date is read, so no route refuses a date the DTO passed in a way of its
  * own.
+ *
+ * `now` is the clock at the request for a date read before the write's lock,
+ * and the write's moment for one read under it (#1592). A removal's date and
+ * an edit's `removedOn` or `occurredOn` are refused before any lock, so a bad
+ * one never makes another write wait; `acquiredOn` and an added rating
+ * change's `occurredOn` are judged inside the transaction.
  */
 export function sentDate(text: string | null | undefined, now: Date, field: CollectionDateField): PartialDate | null {
   const date = text === undefined || text === null ? null : parsePartialDate(text);

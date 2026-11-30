@@ -28,8 +28,8 @@ const syncSupply = jest.mocked(syncCollectionEntrySupply);
 const COND = { id: 'sentinel-condition' };
 const ME = 'user-1';
 
-/** The entry's row as `lockEntry` answers it (#1231). */
-const LOCKED = { deletedAt: null, medium: GameMedium.Physical, platformGameId: 'pg-1', userId: ME };
+/** The entry's row as the lock's query reads it, with its last stamp, none yet (#1231, #1592). */
+const LOCKED = { deletedAt: null, lastUpdated: null, medium: GameMedium.Physical, platformGameId: 'pg-1', userId: ME };
 
 /** A rating change row as the routes read it: a 7 on 2019-03-02, unless given (#1231). */
 const changeRow = (overrides: Partial<CollectionRatingChange> = {}) => ({
@@ -277,7 +277,7 @@ describe('CollectionRatingService (#1231)', () => {
           code: 'COLLECTION_DATE_IN_FUTURE',
           response: expect.objectContaining({ field: 'occurredOn' }),
         });
-        // The refusal comes before the lock: nothing was written for it.
+        // Nothing was written for the refused one.
         expect(db.collectionRatingChange.create).toHaveBeenCalledTimes(1);
       } finally {
         jest.useRealTimers();
@@ -490,6 +490,101 @@ describe('CollectionRatingService (#1231)', () => {
         code: 'COLLECTION_ENTRY_NOT_FOUND',
       });
       expect(db.collectionRatingChange.findUnique).not.toHaveBeenCalled();
+    });
+  });
+
+  /**
+   * #1592. Each write reads its moment under the entry's lock, so one that
+   * waited for another is stamped after it, and every stamp the write sets
+   * itself carries that one moment.
+   */
+  describe("the moment read under the entry's lock", () => {
+    const CALLED_AT = new Date('2026-11-26T12:00:00.000Z');
+    const GRANTED_AT = new Date('2026-11-26T12:00:05.000Z');
+
+    /** The moment of a write granted the lock at `GRANTED_AT`: after the write it waited for. */
+    const MOMENT = new Date('2026-11-26T12:00:05.001Z');
+
+    /** Has the lock granted at `at`, once the write that held it stamped the entry in that millisecond. */
+    const lockGrantedAt = (at: Date) =>
+      db.$queryRaw.mockImplementation((async () => {
+        jest.setSystemTime(at);
+        return [{ ...LOCKED, lastUpdated: at }];
+      }) as never);
+
+    beforeEach(() => {
+      jest.useFakeTimers({ now: CALLED_AT, doNotFake: ['nextTick', 'setImmediate'] });
+      lockGrantedAt(GRANTED_AT);
+      // The clock moves on with the write's first statement under the lock,
+      // so a moment read any later than the lock differs from its own.
+      db.gameCollection.update.mockImplementation((async () => {
+        jest.setSystemTime(Date.now() + 1000);
+        return { id: 'gc-1' };
+      }) as never);
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it.each<[string, () => Promise<unknown>, Record<string, Date | null>]>([
+      ['add', () => service.add('gc-1', { occurredOn: '2018', rating: 9 }), { editedByUserAt: MOMENT }],
+      ['update', () => service.update('gc-1', 'rc-1', { rating: 8 }), { editedByUserAt: MOMENT }],
+      ['takeBack', () => service.takeBack('gc-1', 'rc-1'), { editedByUserAt: MOMENT, retractedAt: MOMENT }],
+      [
+        'undoTakeBack',
+        () => {
+          db.collectionRatingChange.findUnique.mockResolvedValue(
+            changeRow({ retractedAt: new Date('2026-11-20T00:00:00Z') }) as never,
+          );
+
+          return service.undoTakeBack('gc-1', 'rc-1');
+        },
+        { editedByUserAt: MOMENT, retractedAt: null },
+      ],
+      ['restore', () => service.restore('gc-1', 'rc-1', 'rev-1'), { editedByUserAt: MOMENT }],
+    ])('%s stamps after the wait (#1592)', async (_, write, stamps) => {
+      await write();
+
+      expect(db.gameCollection.update.mock.calls.map(([{ data }]) => data)).toEqual([{ lastUpdated: MOMENT }]);
+      const written = [
+        ...db.collectionRatingChange.create.mock.calls.map(([{ data }]) => data),
+        ...db.collectionRatingChange.update.mock.calls.map(([{ data }]) => data),
+      ];
+      expect(written).toEqual([expect.objectContaining(stamps)]);
+    });
+
+    // The dates checked inside the transaction are judged by the same moment
+    // as the rest of the write: the 27th begins at UTC+14 during the wait.
+    it.each<[string, () => Promise<unknown>]>([
+      ['an added date', () => service.add('gc-1', { occurredOn: '2026-11-27', rating: 9 })],
+      [
+        'a restored date',
+        () => {
+          db.collectionRatingRevision.findUnique.mockResolvedValue({
+            values: storedValues({ occurredOn: '2026-11-27', occurredOnPrecision: DatePrecision.Day }),
+          } as never);
+
+          return service.restore('gc-1', 'rc-1', 'rev-1');
+        },
+      ],
+    ])('%s on a day that began during the wait is not in the future (#1592)', async (_, write) => {
+      jest.setSystemTime(new Date('2026-11-26T09:59:59.900Z'));
+      lockGrantedAt(new Date('2026-11-26T10:00:00.100Z'));
+
+      await expect(write()).resolves.toMatchObject({ id: 'rc-1' });
+    });
+
+    // An edit's date is refused before any lock, by the clock at the request,
+    // so it stays refused though its day began during the wait.
+    it("an edit's date is judged by the clock at the request (#1592)", async () => {
+      jest.setSystemTime(new Date('2026-11-26T09:59:59.900Z'));
+      lockGrantedAt(new Date('2026-11-26T10:00:00.100Z'));
+
+      await expect(service.update('gc-1', 'rc-1', { occurredOn: '2026-11-27' })).rejects.toMatchObject({
+        code: 'COLLECTION_DATE_IN_FUTURE',
+      });
+      expect(db.$transaction).not.toHaveBeenCalled();
     });
   });
 

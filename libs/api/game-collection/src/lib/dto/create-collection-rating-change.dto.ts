@@ -14,11 +14,11 @@ export const RATING_MAX = 10;
 /**
  * An earlier change of an entry's rating, as the entry's owner adds it (#1231): what
  * the rating became, and when. Both are required: a change with no `rating`
- * is the rating being cleared, and says so by sending `null`. The date is
- * judged against the clock by the service, where a refusal can carry its code.
- * Adding one never changes the entry's current rating. The key makes the add
- * safe to repeat (ADR 0002, #1231); a correction of the change takes none, so
- * `UpdateCollectionRatingChangeDto` has none.
+ * is the rating being cleared, and says so by sending `null`. The service
+ * judges the date as of the moment the change is written, where a refusal can
+ * carry its code. Adding one never changes the entry's current rating. The key
+ * makes the add safe to repeat (ADR 0002, #1231); a correction of the change
+ * takes none, so `UpdateCollectionRatingChangeDto` has none.
  */
 export class CreateCollectionRatingChangeDto {
   @ApiProperty({

@@ -125,21 +125,16 @@ export class CollectionCopyService {
   async add(entryId: string, dto: CreateCollectionCopyDto): Promise<CollectionCopyDto> {
     const { clientRequestId: sentKey, ...description } = dto;
     const clientRequestId = normalizeClientRequestId(sentKey);
-    const now = new Date();
 
     return retryKeyedAdd(
       () =>
-        this.writes.run(
-          async (tx) => {
-            const entry = await this.writes.lockOwnEntryForUpdate(tx, entryId, now);
-            const replayed = clientRequestId === undefined ? null : await copyUnderKey(tx, entryId, clientRequestId);
-            const copy = replayed ?? (await addCopy(tx, { ...entry, id: entryId }, description, now, clientRequestId));
+        this.writes.run(async (tx) => {
+          const { entry, now } = await this.writes.lockOwnEntryForUpdate(tx, entryId);
+          const replayed = clientRequestId === undefined ? null : await copyUnderKey(tx, entryId, clientRequestId);
+          const copy = replayed ?? (await addCopy(tx, { ...entry, id: entryId }, description, now, clientRequestId));
 
-            return { entryId, result: toCollectionCopyDto(copy) };
-          },
-          resolveActingUserIdOrNull(this.abilityService),
-          now,
-        ),
+          return { entryId, now, result: toCollectionCopyDto(copy) };
+        }, resolveActingUserIdOrNull(this.abilityService)),
       clientRequestId,
       COPY_KEY_SPELLINGS,
     );
@@ -164,56 +159,52 @@ export class CollectionCopyService {
     }
 
     const { removedOn, removeReason, ...described } = dto;
-    const now = new Date();
-    const newRemoval = sentDate(removedOn, now, 'removedOn');
+    const newRemoval = sentDate(removedOn, new Date(), 'removedOn');
 
-    return this.writes.run(
-      async (tx) => {
-        const entry = await this.writes.lockOwnEntryForUpdate(tx, entryId, now);
-        const copy = await tx.collectionCopy.findUnique({
-          where: { id: copyId, entryId, retractedAt: null },
-          select: COPY_REVISION_SELECT,
-        });
+    return this.writes.run(async (tx) => {
+      const { entry, now } = await this.writes.lockOwnEntryForUpdate(tx, entryId);
+      const copy = await tx.collectionCopy.findUnique({
+        where: { id: copyId, entryId, retractedAt: null },
+        select: COPY_REVISION_SELECT,
+      });
 
-        if (copy === null) {
-          throw copyNotFound(copyId);
-        }
+      if (copy === null) {
+        throw copyNotFound(copyId);
+      }
 
-        if ((removedOn !== undefined || removeReason !== undefined) && copy.removedAt === null) {
-          throw copyNotRemoved();
-        }
+      if ((removedOn !== undefined || removeReason !== undefined) && copy.removedAt === null) {
+        throw copyNotRemoved();
+      }
 
-        const columns = await copyColumns(tx, described, entry, now);
-        const removal = newRemoval ?? partialDateFromColumns(copy.removedOn, copy.removedOnPrecision);
-        const acquisition =
-          columns.acquiredOn === undefined
-            ? partialDateFromColumns(copy.acquiredOn, copy.acquiredOnPrecision)
-            : partialDateFromColumns(columns.acquiredOn, columns.acquiredOnPrecision ?? null);
-        assertRemovalAfterAcquisition(acquisition, removal);
+      const columns = await copyColumns(tx, described, entry, now);
+      const removal = newRemoval ?? partialDateFromColumns(copy.removedOn, copy.removedOnPrecision);
+      const acquisition =
+        columns.acquiredOn === undefined
+          ? partialDateFromColumns(copy.acquiredOn, copy.acquiredOnPrecision)
+          : partialDateFromColumns(columns.acquiredOn, columns.acquiredOnPrecision ?? null);
+      assertRemovalAfterAcquisition(acquisition, removal);
 
-        await recordCopyRevision(tx, copy);
-        const edited = await writingRelease(described.releaseId, () =>
-          tx.collectionCopy.update({
-            where: { id: copyId },
-            data: {
-              ...columns,
-              ...(newRemoval === null ? {} : { removedOn: newRemoval.on, removedOnPrecision: newRemoval.precision }),
-              ...(removeReason !== undefined ? { removeReason } : {}),
-              editedByUserAt: now,
-            },
-            select: OWNER_COPY_SELECT,
-          }),
-        );
+      await recordCopyRevision(tx, copy);
+      const edited = await writingRelease(described.releaseId, () =>
+        tx.collectionCopy.update({
+          where: { id: copyId },
+          data: {
+            ...columns,
+            ...(newRemoval === null ? {} : { removedOn: newRemoval.on, removedOnPrecision: newRemoval.precision }),
+            ...(removeReason !== undefined ? { removeReason } : {}),
+            editedByUserAt: now,
+          },
+          select: OWNER_COPY_SELECT,
+        }),
+      );
 
-        return {
-          entryId,
-          result: toCollectionCopyDto(edited),
-          ...(removeReason !== undefined && removedWithEntry(copy, entry) ? { removeReason } : {}),
-        };
-      },
-      resolveActingUserIdOrNull(this.abilityService),
-      now,
-    );
+      return {
+        entryId,
+        now,
+        result: toCollectionCopyDto(edited),
+        ...(removeReason !== undefined && removedWithEntry(copy, entry) ? { removeReason } : {}),
+      };
+    }, resolveActingUserIdOrNull(this.abilityService));
   }
 
   /**
@@ -225,9 +216,9 @@ export class CollectionCopyService {
    * Removing the entry's last owned copy removes the entry, so it is also
    * held to the entry's `delete` permission (#1288). The write runner then
    * removes the entry with this removal's reason, handed to it rather than
-   * read back from the copies, so a removal stamped later by a racing request
-   * can't lend the entry its own; and it pauses the entry's offers in events,
-   * as `DELETE /game-collections/:id` does (#1221).
+   * read back from the copies, and at this removal's own stamp, which no
+   * other write of the entry shares (#1592); and it pauses the entry's offers
+   * in events, as `DELETE /game-collections/:id` does (#1221).
    *
    * A removal is the user's word on the copy, so it stamps `editedByUserAt`
    * (`copyRemovalData`), and a sync leaves the removed copy as it is; it
@@ -239,12 +230,11 @@ export class CollectionCopyService {
     copyId: string,
     { reason, removedOn }: RemoveCollectionCopyQueryDto,
   ): Promise<CollectionCopyDto> {
-    const now = new Date();
-    const given = sentDate(removedOn, now, 'removedOn');
+    const given = sentDate(removedOn, new Date(), 'removedOn');
 
     return this.writes.run(
       async (tx) => {
-        const entry = await this.writes.lockOwnEntryForUpdate(tx, entryId, now);
+        const { entry, now } = await this.writes.lockOwnEntryForUpdate(tx, entryId);
         const copy = await tx.collectionCopy.findUnique({
           where: { id: copyId, entryId, AND: OWNED_COPY },
           select: COPY_REVISION_SELECT,
@@ -266,10 +256,9 @@ export class CollectionCopyService {
           select: OWNER_COPY_SELECT,
         });
 
-        return { entryId, result: toCollectionCopyDto(removed) };
+        return { entryId, now, result: toCollectionCopyDto(removed) };
       },
       resolveActingUserIdOrNull(this.abilityService),
-      now,
       reason ?? null,
     );
   }
@@ -352,75 +341,70 @@ export class CollectionCopyService {
    * keeps still holds the earlier stamp.
    */
   async restore(entryId: string, copyId: string, revisionId: string): Promise<CollectionCopyDto> {
-    const now = new Date();
+    return this.writes.run(async (tx) => {
+      const { entry, now } = await this.writes.lockOwnEntryForUpdate(tx, entryId);
+      const copy = await tx.collectionCopy.findUnique({
+        where: { id: copyId, entryId, retractedAt: null },
+        select: COPY_REVISION_SELECT,
+      });
 
-    return this.writes.run(
-      async (tx) => {
-        const entry = await this.writes.lockOwnEntryForUpdate(tx, entryId, now);
-        const copy = await tx.collectionCopy.findUnique({
-          where: { id: copyId, entryId, retractedAt: null },
-          select: COPY_REVISION_SELECT,
-        });
+      if (copy === null) {
+        throw copyNotFound(copyId);
+      }
 
-        if (copy === null) {
-          throw copyNotFound(copyId);
-        }
+      const values = await this.revisionValues(tx, copyId, revisionId);
+      const { description, removal } = restoredCopyOf(values);
+      const columns = await copyColumns(tx, description, entry, now);
 
-        const values = await this.revisionValues(tx, copyId, revisionId);
-        const { description, removal } = restoredCopyOf(values);
-        const columns = await copyColumns(tx, description, entry, now);
+      assertNotInFuture(removal.removedOn, now, 'removedOn');
+      assertRemovalAfterAcquisition(
+        partialDateFromColumns(columns.acquiredOn ?? null, columns.acquiredOnPrecision ?? null),
+        removal.removedOn,
+      );
 
-        assertNotInFuture(removal.removedOn, now, 'removedOn');
-        assertRemovalAfterAcquisition(
-          partialDateFromColumns(columns.acquiredOn ?? null, columns.acquiredOnPrecision ?? null),
-          removal.removedOn,
-        );
+      const releaseId =
+        values.releaseId === null ? null : await restorableRelease(tx, values.releaseId, entry.platformGameId);
+      const removesEntry =
+        copy.removedAt === null &&
+        removal.removedAt !== null &&
+        (await this.assertMayRemoveIfLastOwned(tx, entryId, entry));
 
-        const releaseId =
-          values.releaseId === null ? null : await restorableRelease(tx, values.releaseId, entry.platformGameId);
-        const removesEntry =
-          copy.removedAt === null &&
-          removal.removedAt !== null &&
-          (await this.assertMayRemoveIfLastOwned(tx, entryId, entry));
+      if (copy.removedAt !== null && removal.removedAt === null) {
+        await assertCopyRoom(tx, entryId);
+      }
 
-        if (copy.removedAt !== null && removal.removedAt === null) {
-          await assertCopyRoom(tx, entryId);
-        }
+      await recordCopyRevision(tx, copy);
+      const restored = await tx.collectionCopy.update({
+        where: { id: copyId },
+        data: {
+          ...columns,
+          releaseId,
+          // A copy the restore removes records the removal as written now,
+          // and one that stays removed keeps its own stamp: the copy that
+          // removed the entry is the one removed at its `deletedAt`, which
+          // the write runner reads the entry's reason from (#1231).
+          removedAt: removal.removedAt === null ? null : (copy.removedAt ?? now),
+          removedOn: removal.removedOn?.on ?? null,
+          removedOnPrecision: removal.removedOn?.precision ?? null,
+          removeReason: removal.removeReason,
+          editedByUserAt: now,
+        },
+        select: OWNER_COPY_SELECT,
+      });
 
-        await recordCopyRevision(tx, copy);
-        const restored = await tx.collectionCopy.update({
-          where: { id: copyId },
-          data: {
-            ...columns,
-            releaseId,
-            // A copy the restore removes records the removal as written now,
-            // and one that stays removed keeps its own stamp: the copy that
-            // removed the entry is the one removed at its `deletedAt`, which
-            // the write runner reads the entry's reason from (#1231).
-            removedAt: removal.removedAt === null ? null : (copy.removedAt ?? now),
-            removedOn: removal.removedOn?.on ?? null,
-            removedOnPrecision: removal.removedOn?.precision ?? null,
-            removeReason: removal.removeReason,
-            editedByUserAt: now,
-          },
-          select: OWNER_COPY_SELECT,
-        });
-
-        return {
-          entryId,
-          result: toCollectionCopyDto(restored),
-          // The entry's removal is this restore's, so it takes the restored
-          // reason, not one read back from another copy; and a copy removed
-          // with the entry that stays removed hands the entry its restored
-          // reason, as a corrected reason does (#1231).
-          ...(removesEntry || (removal.removedAt !== null && removedWithEntry(copy, entry))
-            ? { removeReason: removal.removeReason }
-            : {}),
-        };
-      },
-      resolveActingUserIdOrNull(this.abilityService),
-      now,
-    );
+      return {
+        entryId,
+        now,
+        result: toCollectionCopyDto(restored),
+        // The entry's removal is this restore's, so it takes the restored
+        // reason, not one read back from another copy; and a copy removed
+        // with the entry that stays removed hands the entry its restored
+        // reason, as a corrected reason does (#1231).
+        ...(removesEntry || (removal.removedAt !== null && removedWithEntry(copy, entry))
+          ? { removeReason: removal.removeReason }
+          : {}),
+      };
+    }, resolveActingUserIdOrNull(this.abilityService));
   }
 
   /**
@@ -483,44 +467,38 @@ export class CollectionCopyService {
    * (ADR 0002).
    */
   private async setTakenBack(entryId: string, copyId: string, takenBack: boolean): Promise<CollectionCopyDto> {
-    const now = new Date();
+    return this.writes.run(async (tx) => {
+      const { now } = await this.writes.lockOwnEntryForUpdate(tx, entryId);
+      const copy = await tx.collectionCopy.findUnique({
+        where: { id: copyId, entryId },
+        select: OWNER_COPY_SELECT,
+      });
 
-    return this.writes.run(
-      async (tx) => {
-        await this.writes.lockOwnEntryForUpdate(tx, entryId, now);
-        const copy = await tx.collectionCopy.findUnique({
-          where: { id: copyId, entryId },
-          select: OWNER_COPY_SELECT,
-        });
+      if (copy === null) {
+        throw copyNotFound(copyId);
+      }
 
-        if (copy === null) {
-          throw copyNotFound(copyId);
-        }
+      if (isAlreadyTakenBackAs(copy, takenBack)) {
+        return { entryId, now, result: toCollectionCopyDto(copy) };
+      }
 
-        if (isAlreadyTakenBackAs(copy, takenBack)) {
-          return { entryId, result: toCollectionCopyDto(copy) };
-        }
+      // Neither taken back nor removed, the copy is owned.
+      if (takenBack && copy.removedAt === null && (await this.isLastOwned(tx, entryId))) {
+        throw lastCopyTakeBack();
+      }
 
-        // Neither taken back nor removed, the copy is owned.
-        if (takenBack && copy.removedAt === null && (await this.isLastOwned(tx, entryId))) {
-          throw lastCopyTakeBack();
-        }
+      if (!takenBack && copy.removedAt === null) {
+        await assertCopyRoom(tx, entryId);
+      }
 
-        if (!takenBack && copy.removedAt === null) {
-          await assertCopyRoom(tx, entryId);
-        }
+      const written = await tx.collectionCopy.update({
+        where: { id: copyId },
+        data: takeBackData(takenBack, now),
+        select: OWNER_COPY_SELECT,
+      });
 
-        const written = await tx.collectionCopy.update({
-          where: { id: copyId },
-          data: takeBackData(takenBack, now),
-          select: OWNER_COPY_SELECT,
-        });
-
-        return { entryId, result: toCollectionCopyDto(written) };
-      },
-      resolveActingUserIdOrNull(this.abilityService),
-      now,
-    );
+      return { entryId, now, result: toCollectionCopyDto(written) };
+    }, resolveActingUserIdOrNull(this.abilityService));
   }
 
   /**
