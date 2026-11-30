@@ -94,6 +94,14 @@ export class CollectionCopyDescriptionDto {
   note?: string;
 }
 
+/** What each key of a collection entry's adds is unique within (#1231). */
+export const KEY_SCOPE = 'collection entry';
+
+/** What the repeat of an add to an entry the user already has still needs (#1288). */
+export const KEYED_ENTRY_UPDATE =
+  'The repeat still needs permission to update the entry: a user or API key refused that since is refused the ' +
+  'repeat too.';
+
 /**
  * The body of `POST /game-collections/:id/copies` (#1231): a copy as the user
  * describes it, and the key that makes the add safe to repeat (#252). A
@@ -102,10 +110,11 @@ export class CollectionCopyDescriptionDto {
 export class CreateCollectionCopyDto extends CollectionCopyDescriptionDto {
   @ClientRequestIdProperty(
     'copy',
-    'For a copy the key is narrower still, kept per collection entry: the same key sent to another entry adds a ' +
+    'The same key sent to another entry adds a ' +
       "copy there. A repeat answers the copy as it stands now, even one you've removed " +
       'since, and adds no copy, so it never meets the most copies an entry holds. Adding the game ' +
       '(`POST /game-collections`) shares the entry’s keys, so a key used there may answer the copy that add made.',
+    { permission: KEYED_ENTRY_UPDATE, scope: KEY_SCOPE },
   )
   clientRequestId?: string;
 }
@@ -122,13 +131,20 @@ export class CreateCollectionCopyDto extends CollectionCopyDescriptionDto {
 export class CollectionEntryCopyDto extends CollectionCopyDescriptionDto {
   @ClientRequestIdProperty(
     'collection entry',
-    'Here the key is narrower still, kept per collection entry, on the copy the add makes: the same key sent for ' +
-      'another game or medium adds that one. Adding a copy to the entry (`POST /game-collections/:id/copies`) ' +
+    'The key is kept on the copy the add makes, and the same key sent for another game or medium adds that one. ' +
+      'Adding a copy to the entry (`POST /game-collections/:id/copies`) ' +
       'shares the entry’s keys, so a key used there is found here too. An add that makes no copy, because you ' +
       'still owned the game, keeps no key, so its repeat is an ordinary add: while you still own the game it writes ' +
-      'the fields it sends again, rating included, and after the entry is removed it acquires the entry again. A ' +
-      'repeat that finds its key makes no copy, does not bring back an entry removed since, and writes none of the ' +
-      'fields it sends.',
+      'the fields it sends again, rating included, and after the entry is removed it acquires the entry again.',
+    {
+      payload:
+        "A repeat that finds its key ignores its payload: it makes no copy, doesn't bring back an entry removed " +
+        'since, and writes none of the fields it sends.',
+      permission:
+        'The repeat still needs permission to create an entry, and to update the one the first request made or ' +
+        'found: an API key that may only create entries is refused the repeat.',
+      scope: KEY_SCOPE,
+    },
   )
   clientRequestId?: string;
 }

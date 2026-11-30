@@ -87,4 +87,29 @@ describe('ClientRequestIdProperty (#252)', () => {
       expect.stringContaining('too. A repeat does not forward the report to its sinks again. The repeat'),
     );
   });
+
+  // A key kept per entry, or whose repeat may write, must not also carry the
+  // usual sentence that says otherwise (#1613).
+  it('says a create’s own scope, permission and payload in place of the usual ones (#1613)', () => {
+    class ScopedCreateDto {
+      @ClientRequestIdProperty('copy', undefined, {
+        payload: 'A found key ignores the payload.',
+        permission: 'The repeat needs update.',
+        scope: 'collection entry',
+      })
+      clientRequestId?: string;
+    }
+
+    const published: Record<string, unknown> = Reflect.getMetadata(
+      DECORATORS.API_MODEL_PROPERTIES,
+      ScopedCreateDto.prototype,
+      'clientRequestId',
+    );
+
+    expect(published['description']).toEqual(expect.stringContaining('scoped per collection entry.'));
+    expect(published['description']).toEqual(
+      expect.stringContaining('since. The repeat needs update. A found key ignores the payload. Keys are kept'),
+    );
+    expect(published['description']).not.toMatch(/per user|kind of create|first writer wins/);
+  });
 });

@@ -67,7 +67,7 @@ export class GameCollectionController {
       'and the offers its removal paused in events count again. Adding an entry you still own updates its ' +
       'fields, ignores what `copy` describes and adds no copy, so a repeat adds no second copy while you still ' +
       'own the game. Every add needs permission to create an entry; an entry you already have needs permission to ' +
-      'update it too. Send a `clientRequestId` in `copy` to make a retry safe: a repeat answers the entry as it ' +
+      'update it too. Send a `clientRequestId` in `copy` to make the retry of an add that makes a copy safe: a repeat answers the entry as it ' +
       'stands, with no new copy, writes none of the fields it sends, and stamps only `lastUpdated`, so `updatedSince` sends the ' +
       'entry again. The copy the add made carries the key in the answer while you still own it. An add that makes ' +
       'no copy, because you still owned the game, keeps no key, so its repeat is an ordinary add: while you still ' +

@@ -2,6 +2,7 @@ import { i18nValidationMessage } from '@bge/i18n';
 import { ClientRequestIdProperty } from '@bge/shared';
 import { ApiProperty } from '@nestjs/swagger';
 import { IsInt, Max, Min, ValidateIf } from 'class-validator';
+import { KEYED_ENTRY_UPDATE, KEY_SCOPE } from './create-collection-copy.dto';
 import { IsPartialDate } from './partial-date.decorator';
 
 /** The lowest personal rating (#1231). */
@@ -45,8 +46,9 @@ export class CreateCollectionRatingChangeDto {
 
   @ClientRequestIdProperty(
     'rating change',
-    'For a rating change the key is kept per collection entry: the same key sent to another entry adds a ' +
+    'The same key sent to another entry adds a ' +
       "change there. A repeat answers the change as it stands now, even one you've taken back since, and adds nothing.",
+    { permission: KEYED_ENTRY_UPDATE, scope: KEY_SCOPE },
   )
   clientRequestId?: string;
 }
