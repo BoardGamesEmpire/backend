@@ -40,7 +40,9 @@ export class EventController {
       'events is still readable at `GET /events/:id`. An **API key** is additionally floored by its own ' +
       'permissions (effective access is key ∩ owner). Paginated: `?page=` (1-based) and `?limit=`, with a ' +
       '`pagination` envelope carrying `total`, `totalPages` and `hasMore`; `total` counts the caller\u2019s ' +
-      'visible events. See #230; the row shape is modelled in #402.',
+      'visible events. `clientRequestId` is the client request id the creator sent with the create, or `null`. ' +
+      'Every reader of this route gets it, so a client can match a create whose answer was lost (#942). ' +
+      'See #230; the row shape is modelled in #402.',
   })
   @ApiPaginatedEnvelope('events')
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
@@ -104,7 +106,8 @@ export class EventController {
       'to `true` mean no restriction of that kind on that date. A date\u2019s policy is the event\u2019s with ' +
       'those overrides laid over it. `occurrencePolicies` is `[]` when `policy` is `null` (#796, #1211). ' +
       '`attendance` is `null` when the acting user doesn\u2019t attend or was removed, or when the actor doesn\u2019t ' +
-      'have permission to read attendees.',
+      'have permission to read attendees. `clientRequestId` is the client request id the creator sent with the create, ' +
+      'or `null`. Every reader of this route gets it, so a client can match a create whose answer was lost (#942).',
   })
   @ApiParam({ name: 'id', type: String })
   @ApiResponse({ status: Http.Ok, description: 'Event retrieved successfully' })

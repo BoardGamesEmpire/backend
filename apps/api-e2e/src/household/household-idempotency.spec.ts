@@ -1,4 +1,4 @@
-import { isPrismaUniqueConstraintError } from '@bge/database';
+import { isPrismaUniqueConstraintError, SystemRole } from '@bge/database';
 import type { Actors, SessionActor } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
 import { randomUUID } from 'node:crypto';
@@ -7,7 +7,7 @@ import { requireBaseUrl } from '../support/e2e-env';
 import { expectBackendsQueuedBehind, withBarrier } from '../support/lock-barrier';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
-import { constraintTargetNames, createEnvelope } from './household-wire';
+import { constraintTargetNames, createEnvelope, listEnvelope, readEnvelope } from './household-wire';
 
 /**
  * The wire payload for `POST /api/households`. Declared here rather than
@@ -402,6 +402,86 @@ describe('household create idempotency (#210 acceptance)', () => {
       }
 
       expect(names).toEqual([]);
+    });
+  });
+
+  describe('the key on reads (#942)', () => {
+    /**
+     * The founder creates the household through the route, with `clientRequestId`
+     * when given, and a `HouseholdMember` is written straight to the database:
+     * the member routes are product behaviour under test elsewhere. The member
+     * is written before their first request, so the ability cache sees the role.
+     */
+    const readersOf = async (clientRequestId?: string) => {
+      const founder = await actors.user();
+      const member = await actors.user();
+
+      const { household } = createEnvelope(
+        await post(founder, { name: 'Keyed household', clientRequestId }).expect(201),
+        'POST /api/households',
+      );
+
+      const role = await db.client.role.findUniqueOrThrow({
+        where: { name: SystemRole.HouseholdMember },
+        select: { id: true },
+      });
+      const { id: householdMemberId } = await db.client.householdMember.create({
+        data: { householdId: household.id, userId: member.user.id },
+      });
+      await db.client.householdRole.create({ data: { householdMemberId, roleId: role.id } });
+
+      return {
+        householdId: household.id,
+        readers: [
+          ['the founder', founder],
+          ['a member', member],
+        ] as const,
+      };
+    };
+
+    /** The key on the household's row in `reader`'s `GET /households`; a missing row names the reader. */
+    const listedKey = async (reader: SessionActor, householdId: string, who: string) => {
+      const { households } = listEnvelope(
+        await request(baseUrl).get(HOUSEHOLDS_PATH).set(reader.headers).expect(200),
+        `GET /api/households as ${who}`,
+      );
+      const row = households.find((household) => household.id === householdId);
+      expect({ who, listed: row !== undefined }).toEqual({ who, listed: true });
+
+      return row?.clientRequestId;
+    };
+
+    const detailKey = async (reader: SessionActor, householdId: string, who: string) =>
+      readEnvelope(
+        await request(baseUrl).get(`${HOUSEHOLDS_PATH}/${householdId}`).set(reader.headers).expect(200),
+        `GET /api/households/:id as ${who}`,
+      ).household.clientRequestId;
+
+    it('GET /households and GET /households/:id return the key to the founder and to a HouseholdMember', async () => {
+      // The key lets a client match a create whose answer was lost. The staff
+      // list at `GET /admin/households` withholds it on purpose.
+      const clientRequestId = freshKey();
+      const { householdId, readers } = await readersOf(clientRequestId);
+
+      for (const [who, reader] of readers) {
+        const listed = await listedKey(reader, householdId, who);
+        const detail = await detailKey(reader, householdId, who);
+
+        expect({ who, listed, detail }).toEqual({ who, listed: clientRequestId, detail: clientRequestId });
+      }
+    });
+
+    it('GET /households and GET /households/:id return null for a household created without one', async () => {
+      // `null` rather than a falsy check: a dropped field is `undefined` and
+      // must fail here.
+      const { householdId, readers } = await readersOf();
+
+      for (const [who, reader] of readers) {
+        const listed = await listedKey(reader, householdId, who);
+        const detail = await detailKey(reader, householdId, who);
+
+        expect({ who, listed, detail }).toEqual({ who, listed: null, detail: null });
+      }
     });
   });
 });

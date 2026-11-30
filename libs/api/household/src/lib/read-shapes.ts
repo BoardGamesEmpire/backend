@@ -41,7 +41,8 @@ import { SHOWN_NAME_SELECT } from './shown-name';
  * `HOUSEHOLD_LIST_INCLUDE` — so a column added to `Household` fails this suite
  * until the staff list classifies it, but reaches clients of those reads the
  * moment it is added.
- * Nothing sensitive ships today (`clientRequestId` is the founder’s client request id, and `deletedAt` is null
+ * Nothing sensitive ships today (`clientRequestId` is the founder’s client request id, which every reader of
+ * those reads gets on purpose, so a client can match a create whose answer was lost (#942), and `deletedAt` is null
  * on every read but `GET /households/restorable`, where telling the household
  * owners who can restore it when it was deleted is intended), which is why it
  * was left rather than folded in: converting it changes the exported
@@ -190,6 +191,7 @@ export const HOUSEHOLD_SCALARS_OMITTED_FROM_ADMIN_ROW = {
   description: 'Detail, not a list column: read it on `GET /households/:id`.',
   languageTagId: 'Detail, not a list column: read it on `GET /households/:id`.',
   createdById: 'The founder is history, not authority: the household owners stand for the household.',
-  clientRequestId: 'The founder’s client request id (#210): only their client, replaying its create, has a use for it.',
+  clientRequestId:
+    'The founder’s client request id (#210): only their client, matching or replaying its create, has a use for it.',
   updatedAt: 'Row bookkeeping. Nothing staff decide from the list depends on when a household last changed.',
 } as const satisfies Partial<Record<Prisma.HouseholdScalarFieldEnum, string>>;
