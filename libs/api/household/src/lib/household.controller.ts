@@ -63,7 +63,8 @@ export class HouseholdController {
       'key-authenticated read. Each of a key\u2019s scopes keeps its permission\u2019s conditions, applied where the ' +
       'key\u2019s owner holds that permission (#266). Paginated: `?page=` (1-based) and `?limit=`, with ' +
       'a `pagination` envelope carrying `total`, `totalPages` and `hasMore`; `total` counts the caller\u2019s ' +
-      'visible memberships. See #230.',
+      'visible memberships. `clientRequestId` is the client request id the founder sent with the create, or `null`. ' +
+      'Every reader of this route gets it, so a client can match a create whose answer was lost (#942). See #230.',
   })
   @ApiPaginatedEnvelope('households')
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
@@ -239,7 +240,9 @@ export class HouseholdController {
       'up to five of their game collections. The household\u2019s invites are not included (#665): this route ' +
       'answers every member, plus a friend of any member when the household\u2019s reach admits friends ' +
       '(`read:households:friends`). The household\u2019s owners and admins list its invites at ' +
-      '`GET /households/:householdId/invites`, and an inviter finds their own at `GET /invites/sent`.',
+      '`GET /households/:householdId/invites`, and an inviter finds their own at `GET /invites/sent`. ' +
+      '`clientRequestId` is the client request id the founder sent with the create, or `null`. Every reader of this ' +
+      'route gets it, so a client can match a create whose answer was lost (#942).',
   })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })

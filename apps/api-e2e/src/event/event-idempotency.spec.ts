@@ -12,7 +12,7 @@ import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
 import { inviteAndAccept } from './event-join';
 import { createEventClient, EVENTS_PATH } from './event-request';
-import { eventDetailEnvelope, eventEnvelope, eventReplayEnvelope } from './event-wire';
+import { eventDetailEnvelope, eventEnvelope, eventReplayEnvelope, listEventsEnvelope } from './event-wire';
 
 type Unread = readonly UnreadNotificationWire[];
 
@@ -395,6 +395,70 @@ describe('event create idempotency (#252)', () => {
       );
 
       expect(isPrismaUniqueConstraintError(duplicate)).toBe(true);
+    });
+  });
+
+  describe('the key on reads (#942)', () => {
+    /** The list row for `eventId` in `reader`'s `GET /events`; a missing row names the reader. */
+    const listedRow = async (reader: SessionActor, eventId: string, who: string) => {
+      const { events } = listEventsEnvelope(
+        await request(baseUrl).get(EVENTS_PATH).set(reader.headers).expect(200),
+        `GET /api/events as ${who}`,
+      );
+      const row = events.find((event) => event.id === eventId);
+      expect({ who, listed: row !== undefined }).toEqual({ who, listed: true });
+
+      return row;
+    };
+
+    const detailOf = async (reader: SessionActor, eventId: string, who: string) =>
+      eventDetailEnvelope(
+        await request(baseUrl).get(`${EVENTS_PATH}/${eventId}`).set(reader.headers).expect(200),
+        `GET /api/events/:id as ${who}`,
+      );
+
+    it('GET /events and GET /events/:id return the key to the host and to another attendee', async () => {
+      // The key is the creator's client request id, kept on the row so a client
+      // can match a create whose answer was lost. It is no secret from anyone
+      // who may read the event, so the attendee gets it too.
+      const host = await actors.user();
+      const attendee = await actors.user();
+      const clientRequestId = freshKey();
+      const eventId = await createdEventId(host, { clientRequestId });
+      await inviteAndAccept(baseUrl, host, attendee, eventId);
+
+      const readers = [
+        ['the host', host],
+        ['an attendee', attendee],
+      ] as const;
+
+      for (const [who, reader] of readers) {
+        const listed = (await listedRow(reader, eventId, who))?.clientRequestId;
+        const detail = (await detailOf(reader, eventId, who)).clientRequestId;
+
+        expect({ who, listed, detail }).toEqual({ who, listed: clientRequestId, detail: clientRequestId });
+      }
+    });
+
+    it('GET /events and GET /events/:id return null for an event created without one', async () => {
+      // `null` rather than a falsy check: a dropped field is `undefined` and
+      // must fail here.
+      const host = await actors.user();
+      const attendee = await actors.user();
+      const eventId = await createdEventId(host);
+      await inviteAndAccept(baseUrl, host, attendee, eventId);
+
+      const readers = [
+        ['the host', host],
+        ['an attendee', attendee],
+      ] as const;
+
+      for (const [who, reader] of readers) {
+        const listed = (await listedRow(reader, eventId, who))?.clientRequestId;
+        const detail = (await detailOf(reader, eventId, who)).clientRequestId;
+
+        expect({ who, listed, detail }).toEqual({ who, listed: null, detail: null });
+      }
     });
   });
 });
