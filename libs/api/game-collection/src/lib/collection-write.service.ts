@@ -15,6 +15,8 @@ import { Injectable } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { OWNED_COPY, REMOVED_COPY } from './collection-row';
 import { collectionEntryNotFound } from './game-collection.errors';
+import type { WriteMoment } from './values/write-moment';
+import { writeMoment } from './values/write-moment';
 
 /** A collection entry as {@link CollectionWriteService.lockEntry} holds it. */
 export interface LockedEntry {
@@ -24,8 +26,23 @@ export interface LockedEntry {
   userId: string;
 }
 
-/** What one write of a collection entry did: its answer, and the entry whose copies it may have changed. */
-export interface EntryWrite<T> {
+/**
+ * What {@link CollectionWriteService.lockEntry} answers: the entry, and the
+ * moment of the write holding the lock, read after the lock was granted
+ * (#1592).
+ */
+export interface EntryLock extends WriteMoment {
+  entry: LockedEntry;
+}
+
+/**
+ * What one write of a collection entry did: its answer, the entry whose copies
+ * it may have changed, and its moment, read under the entry's lock
+ * ({@link EntryLock}) or, for a new entry, from the clock. The reconcile takes
+ * its `stamp`, so every stamp the write sets itself is the same one, and the
+ * sync its `now` (#1592).
+ */
+export interface EntryWrite<T> extends WriteMoment {
   entryId: string;
 
   /**
@@ -132,6 +149,12 @@ export async function retryKeyedAdd<T>(
  * entry's row first (`syncCollectionEntrySupply`). The transaction keeps the
  * default isolation, READ COMMITTED: the sync relies on each of its statements
  * reading what had committed when it started.
+ *
+ * A write's moment is read under that lock or, for a new entry, from the
+ * clock. Every write stamps the entry's `lastUpdated` with its moment's stamp,
+ * which is later than any stamp already there, so each entry's stamps strictly
+ * increase. What a write dates or judges by time, it takes from its moment's
+ * clock instead, which the stamp may run ahead of (`writeMoment`, #1592).
  */
 @Injectable()
 export class CollectionWriteService {
@@ -145,7 +168,12 @@ export class CollectionWriteService {
    * Runs `write`, then {@link reconcileOwnership} on the entry it names, in
    * one transaction. When ownership flipped, the entry's offers are synced in
    * that transaction, and the changes emitted after it commits, as
-   * `actingUserId`'s. Answers what `write` answered.
+   * `actingUserId`'s and begun at `initiatedAt`. Answers what `write`
+   * answered.
+   *
+   * `initiatedAt` is when the request began, read by the caller once: one that
+   * may run the write twice reads it before the first run, so the audit's
+   * duration keeps the first run's wait (#1592).
    *
    * A copy removal passes its own `removeReason`, which the reconcile gives
    * the entry only when the removal removes it ({@link reconcileOwnership}).
@@ -155,34 +183,34 @@ export class CollectionWriteService {
   async run<T>(
     write: (tx: Prisma.TransactionClient) => Promise<EntryWrite<T>>,
     actingUserId: string | null,
-    now: Date,
+    initiatedAt: Date,
     removeReason?: GameRemovalReason | null,
   ): Promise<T> {
-    return this.transact(write, async (_tx, { result }) => result, actingUserId, now, removeReason);
+    return this.transact(write, async (_tx, { result }) => result, actingUserId, initiatedAt, removeReason);
   }
 
   /**
    * {@link run} for a write whose answer is the entry itself. `write` answers
-   * the id of the entry it wrote, and the answer is what `read` reads of that
-   * entry after its ownership is reconciled, in the same transaction, under
-   * the entry's lock: the removal or acquisition the write caused shows, and
-   * no later write does (#1231).
+   * the id of the entry it wrote and its moment, and the answer is what `read`
+   * reads of that entry after its ownership is reconciled, in the same
+   * transaction, under the entry's lock: the removal or acquisition the write
+   * caused shows, and no later write does (#1231).
    *
    * An entry removal passes its own `removeReason`, which the reconcile gives
    * the entry when it removes it ({@link reconcileOwnership}).
    */
   async runForRow<T>(
-    write: (tx: Prisma.TransactionClient) => Promise<string>,
+    write: (tx: Prisma.TransactionClient) => Promise<Omit<EntryWrite<unknown>, 'removeReason' | 'result'>>,
     read: (tx: Prisma.TransactionClient, entryId: string) => Promise<T>,
     actingUserId: string | null,
-    now: Date,
+    initiatedAt: Date,
     removeReason?: GameRemovalReason | null,
   ): Promise<T> {
     return this.transact(
-      async (tx) => ({ entryId: await write(tx), result: null }),
+      async (tx) => ({ ...(await write(tx)), result: null }),
       (tx, { entryId }) => read(tx, entryId),
       actingUserId,
-      now,
+      initiatedAt,
       removeReason,
     );
   }
@@ -190,39 +218,50 @@ export class CollectionWriteService {
   /**
    * Locks the entry's row `FOR UPDATE`, and answers what a write checks it
    * against: the entry's owner, platform game and medium, and whether it is removed.
-   * Null when no entry has the id, or, given `ownerId`, none of that user's
-   * has it: another user's entry is then never locked (#1231). Make it the
-   * transaction's first lock (#1221).
+   * With it comes the write's moment, read once the lock is held, so a write
+   * that waited is dated after the wait, and its stamp later than the entry's
+   * last one (#1592). Null when no entry has the id, or, given `ownerId`, none of
+   * that user's has it: another user's entry is then never locked (#1231).
+   * Make it the transaction's first lock (#1221).
    */
-  async lockEntry(tx: Prisma.TransactionClient, entryId: string, ownerId?: string): Promise<LockedEntry | null> {
-    const [locked] = await tx.$queryRaw<LockedEntry[]>(Prisma.sql`
-      SELECT deleted_at AS "deletedAt", medium, platform_game_id AS "platformGameId", user_id AS "userId"
+  async lockEntry(tx: Prisma.TransactionClient, entryId: string, ownerId?: string): Promise<EntryLock | null> {
+    const [locked] = await tx.$queryRaw<Array<LockedEntry & { lastUpdated: Date | null }>>(Prisma.sql`
+      SELECT deleted_at AS "deletedAt", last_updated AS "lastUpdated", medium, platform_game_id AS "platformGameId", user_id AS "userId"
       FROM game_collections
       WHERE id = ${entryId}${ownerId === undefined ? Prisma.empty : Prisma.sql` AND user_id = ${ownerId}`}
       FOR UPDATE
     `);
 
-    return locked ?? null;
+    if (locked === undefined) {
+      return null;
+    }
+
+    const { lastUpdated, ...entry } = locked;
+
+    // Read once the lock is held, so a write that waited stamps after the
+    // holder it waited for (#1592).
+    return { entry, ...writeMoment(lastUpdated) };
   }
 
   /**
    * Locks the entry's row, as the transaction's first lock (#1221), only when
    * it belongs to the acting user (#1231), so a request for another user's
-   * entry never makes its owner's writes wait, and writes its `lastUpdated`
-   * under the actor's `update` conditions (#1288): the start of every write
-   * the entry's owner alone makes, which is an update of the entry, as the
-   * copy routes' and the rating change routes' are. Another user's entry, or
-   * any entry for an actor that is no user, answers
-   * `COLLECTION_ENTRY_NOT_FOUND` before anything is read or written, as the
-   * reads of your own entry do. Answers what the write is checked against:
-   * the entry's medium and platform game.
+   * entry never makes its owner's writes wait, and stamps its `lastUpdated`
+   * with the write's own stamp (#1592), under the actor's `update` conditions
+   * (#1288): the start of every write the entry's owner alone makes, which is
+   * an update of the entry, as the copy routes' and the rating change routes'
+   * are. Another user's entry, or any entry for an actor that is no user,
+   * answers `COLLECTION_ENTRY_NOT_FOUND` before anything is read or written,
+   * as the reads of your own entry do. Answers what the write is checked
+   * against, the entry's medium and platform game, and the write's moment,
+   * whose stamp every stamp the write sets itself carries.
    *
    * The `lastUpdated` write runs even for a write that turns out to change
    * nothing, such as a take-back repeated: ADR 0002 asks only that such a
    * repeat emits nothing and leaves the row it names as it was, and the
    * entry's stamp only makes the `updatedSince` catch-up resend the row.
    */
-  async lockOwnEntryForUpdate(tx: Prisma.TransactionClient, entryId: string, now: Date): Promise<LockedEntry> {
+  async lockOwnEntryForUpdate(tx: Prisma.TransactionClient, entryId: string): Promise<EntryLock> {
     const actingUserId = resolveActingUserIdOrNull(this.abilityService);
     const locked = actingUserId === null ? null : await this.lockEntry(tx, entryId, actingUserId);
 
@@ -230,26 +269,27 @@ export class CollectionWriteService {
       throw collectionEntryNotFound(entryId);
     }
 
-    await writeEntryUnder(tx, this.abilityService, entryId, Action.update, {}, { lastUpdated: now });
+    await writeEntryUnder(tx, this.abilityService, entryId, Action.update, {}, { lastUpdated: locked.stamp });
 
     return locked;
   }
 
   /**
-   * Locks the entry's row as {@link lockEntry} does, once a plain read has
-   * found it inside the actor's `action` conditions (#1231). An entry the
-   * actor may not write answers `COLLECTION_ENTRY_NOT_FOUND` before anything
-   * is locked, so a request for another user's entry never makes its owner's
-   * writes wait. The read takes no lock, so the entry's is still the
-   * transaction's first (#1221); the write's own `where` still holds the
-   * entry to the conditions ({@link writeEntryUnder}).
+   * Locks the entry's row and reads the write's moment, as {@link lockEntry}
+   * does, once a plain read has found it inside the actor's `action`
+   * conditions (#1231). An entry the actor may not write answers
+   * `COLLECTION_ENTRY_NOT_FOUND` before anything is locked, so a request for
+   * another user's entry never makes its owner's writes wait. The read takes
+   * no lock, so the entry's is still the transaction's first (#1221); the
+   * write's own `where` still holds the entry to the conditions
+   * ({@link writeEntryUnder}).
    */
   async lockEntryUnder(
     tx: Prisma.TransactionClient,
     abilityService: Pick<AbilityService, 'getCurrentResourceConditions'>,
     entryId: string,
     action: Action,
-  ): Promise<LockedEntry> {
+  ): Promise<EntryLock> {
     const writable = await tx.gameCollection.findFirst({
       where: {
         id: entryId,
@@ -271,13 +311,13 @@ export class CollectionWriteService {
    * Brings the entry's removal into line with its copies (#1231), and
    * answers the entry's new state when it flipped, else null:
    *
-   * - **No owned copy, the entry live:** the entry is removed now. Its reason
-   *   is `removeReason` when the write gives one, as an entry removal does,
-   *   an explicit `null` included: the entry's removal is that request's, and
-   *   a copy removal that committed while it waited for the entry's lock may
-   *   carry a later `removedAt` than its own. Otherwise it is the reason of
-   *   the copy that removed it ({@link entryRemovalReason}). A copy taken back
-   *   is no removal, so its reason never names the entry's.
+   * - **No owned copy, the entry live:** the entry is removed at `stamp`, the
+   *   write's own, which no other write of the entry shares, as its stamps
+   *   strictly increase under its lock (#1592). Its reason is `removeReason`
+   *   when the write gives one, as an entry removal does, an explicit `null`
+   *   included: the entry's removal is that request's. Otherwise it is the
+   *   reason of the copy that removed it ({@link entryRemovalReason}). A copy
+   *   taken back is no removal, so its reason never names the entry's.
    * - **An owned copy, the entry removed:** its removal clears.
    * - **No owned copy, the entry removed already:** it stays removed. A write
    *   that gives a `removeReason`, as a correction of the reason of a copy
@@ -293,7 +333,7 @@ export class CollectionWriteService {
   async reconcileOwnership(
     tx: Prisma.TransactionClient,
     entryId: string,
-    now: Date,
+    stamp: Date,
     removeReason?: GameRemovalReason | null,
   ): Promise<Pick<GameCollection, 'id' | 'deletedAt'> | null> {
     const entry = await tx.gameCollection.findUniqueOrThrow({
@@ -304,16 +344,16 @@ export class CollectionWriteService {
 
     if (owned === 0 && entry.deletedAt === null) {
       await this.writeEntry(tx, entryId, {
-        deletedAt: now,
-        deleteReason: removeReason === undefined ? await this.entryRemovalReason(tx, entryId, now) : removeReason,
-        lastUpdated: now,
+        deletedAt: stamp,
+        deleteReason: removeReason === undefined ? await this.entryRemovalReason(tx, entryId, stamp) : removeReason,
+        lastUpdated: stamp,
       });
 
-      return { id: entryId, deletedAt: now };
+      return { id: entryId, deletedAt: stamp };
     }
 
     if (owned > 0 && entry.deletedAt !== null) {
-      await this.writeEntry(tx, entryId, { deletedAt: null, deleteReason: null, lastUpdated: now });
+      await this.writeEntry(tx, entryId, { deletedAt: null, deleteReason: null, lastUpdated: stamp });
 
       return { id: entryId, deletedAt: null };
     }
@@ -324,13 +364,13 @@ export class CollectionWriteService {
           removeReason === undefined
             ? await this.entryRemovalReason(tx, entryId, entry.deletedAt, entry.deleteReason)
             : removeReason,
-        lastUpdated: now,
+        lastUpdated: stamp,
       });
 
       return null;
     }
 
-    await this.writeEntry(tx, entryId, { lastUpdated: now });
+    await this.writeEntry(tx, entryId, { lastUpdated: stamp });
 
     return null;
   }
@@ -341,11 +381,11 @@ export class CollectionWriteService {
    * re-read use, so they agree.
    *
    * Every write that removes an entry stamps the copy's `removedAt` and the
-   * entry's `deletedAt` from the same `now`, and so does the migration's
-   * backfill, so that copy is the one removed at `deletedAt`. The latest
-   * `removedAt` is not: a racing copy removal may commit a later stamp while
-   * its request waits for the entry's lock. When no copy was removed at that
-   * instant, the copy removed last stands in.
+   * entry's `deletedAt` with the same `stamp`, and so does the migration's
+   * backfill. Each entry's stamps strictly increase under its lock, so no
+   * other write's removal carries that instant, and that copy is the one
+   * removed at `deletedAt` (#1592). When no copy was removed at that instant,
+   * the copy removed last stands in.
    *
    * Several copies removed with the entry may carry different reasons once
    * one is corrected, so the entry's `current` reason, when given, stands
@@ -384,13 +424,17 @@ export class CollectionWriteService {
   /**
    * The transaction every write runs in: `write`, the reconcile, the sync on
    * a flip, then `answer`. The emit waits for the commit, so no listener
-   * hears of a change that rolled back.
+   * hears of a change that rolled back, and is given `initiatedAt`, when the
+   * request began: the audit measures a write from there, not from the write's
+   * moment (#1592). The sync judges which lineups are still ahead by the
+   * moment's clock, as a stamp ahead of it would keep a game on the lineup of
+   * a date that hasn't started.
    */
   private async transact<W extends EntryWrite<unknown>, T>(
     write: (tx: Prisma.TransactionClient) => Promise<W>,
     answer: (tx: Prisma.TransactionClient, written: W) => Promise<T>,
     actingUserId: string | null,
-    now: Date,
+    initiatedAt: Date,
     removeReason?: GameRemovalReason | null,
   ): Promise<T> {
     const { answered, supplyChanges } = await this.db.$transaction(async (tx) => {
@@ -398,17 +442,17 @@ export class CollectionWriteService {
       const flipped = await this.reconcileOwnership(
         tx,
         written.entryId,
-        now,
+        written.stamp,
         written.removeReason === undefined ? removeReason : written.removeReason,
       );
       const synced: CollectionSupplyChange[] | null =
-        flipped === null ? null : await syncCollectionEntrySupply(tx, flipped, now);
+        flipped === null ? null : await syncCollectionEntrySupply(tx, flipped, written.now);
 
       return { answered: await answer(tx, written), supplyChanges: synced };
     });
 
     if (supplyChanges !== null) {
-      emitCollectionSupplyChanges(this.eventEmitter, supplyChanges, actingUserId, now);
+      emitCollectionSupplyChanges(this.eventEmitter, supplyChanges, actingUserId, initiatedAt);
     }
 
     return answered;

@@ -27,6 +27,7 @@ import type {
 import { toCollectionRatingChangeDto, toCollectionRatingRevisionDto } from './dto';
 import { ratingChangeNotFound } from './game-collection.errors';
 import { assertNotInFuture, sentDate, todayUtc } from './values/partial-date';
+import type { WriteMoment } from './values/write-moment';
 
 /** What the rating history reads of each change (#1231). */
 export const RATING_CHANGE_SELECT = {
@@ -163,10 +164,9 @@ export class CollectionRatingService {
    */
   async add(entryId: string, dto: CreateCollectionRatingChangeDto): Promise<CollectionRatingChangeDto> {
     const clientRequestId = normalizeClientRequestId(dto.clientRequestId);
-    const now = new Date();
 
     const attempt = () =>
-      this.write(entryId, now, async (tx) => {
+      this.write(entryId, async (tx, { now, stamp }) => {
         const replayed =
           clientRequestId === undefined
             ? null
@@ -183,7 +183,7 @@ export class CollectionRatingService {
         const added = await tx.collectionRatingChange.create({
           data: {
             clientRequestId,
-            editedByUserAt: now,
+            editedByUserAt: stamp,
             entryId,
             occurredOn: occurred?.on ?? null,
             occurredOnPrecision: occurred?.precision ?? null,
@@ -214,10 +214,9 @@ export class CollectionRatingService {
       throw new BadRequestException(t('common.at_least_one_field'));
     }
 
-    const now = new Date();
-    const occurred = sentDate(dto.occurredOn, now, 'occurredOn');
+    const occurred = sentDate(dto.occurredOn, new Date(), 'occurredOn');
 
-    return this.write(entryId, now, async (tx) => {
+    return this.write(entryId, async (tx, { stamp }) => {
       const change = await this.findLive(tx, entryId, ratingId);
 
       await recordRatingRevision(tx, change);
@@ -227,7 +226,7 @@ export class CollectionRatingService {
         ...(dto.occurredOn === undefined
           ? {}
           : { occurredOn: occurred?.on ?? null, occurredOnPrecision: occurred?.precision ?? null }),
-        editedByUserAt: now,
+        editedByUserAt: stamp,
       });
     });
   }
@@ -289,9 +288,7 @@ export class CollectionRatingService {
    * held to what an edit is: one that is today nowhere yet is refused.
    */
   async restore(entryId: string, ratingId: string, revisionId: string): Promise<CollectionRatingChangeDto> {
-    const now = new Date();
-
-    return this.write(entryId, now, async (tx) => {
+    return this.write(entryId, async (tx, { now, stamp }) => {
       const change = await this.findLive(tx, entryId, ratingId);
       const values = await this.revisionValues(tx, ratingId, revisionId);
       const { occurredOn, rating } = restoredRatingOf(values);
@@ -300,7 +297,7 @@ export class CollectionRatingService {
       await recordRatingRevision(tx, change);
 
       return this.writeChange(tx, ratingId, {
-        editedByUserAt: now,
+        editedByUserAt: stamp,
         occurredOn: occurredOn?.on ?? null,
         occurredOnPrecision: occurredOn?.precision ?? null,
         rating,
@@ -319,9 +316,7 @@ export class CollectionRatingService {
     ratingId: string,
     takenBack: boolean,
   ): Promise<CollectionRatingChangeDto> {
-    const now = new Date();
-
-    return this.write(entryId, now, async (tx) => {
+    return this.write(entryId, async (tx, { stamp }) => {
       const change = await tx.collectionRatingChange.findUnique({
         where: { id: ratingId, entryId },
         select: RATING_CHANGE_SELECT,
@@ -335,22 +330,26 @@ export class CollectionRatingService {
         return toCollectionRatingChangeDto(change);
       }
 
-      return this.writeChange(tx, ratingId, takeBackData(takenBack, now));
+      return this.writeChange(tx, ratingId, takeBackData(takenBack, stamp));
     });
   }
 
   /**
    * Runs `write` in one transaction that begins by locking the entry and
    * checking it is the actor's own, under their `update` conditions
-   * (`CollectionWriteService.lockOwnEntryForUpdate`). It doesn't reconcile
-   * the entry's ownership or run the supply sync: no rating change write
-   * changes what the entry supplies.
+   * (`CollectionWriteService.lockOwnEntryForUpdate`), and hands it the moment
+   * read under that lock, whose stamp every stamp the write sets itself carries
+   * (#1592). It doesn't reconcile the entry's ownership or run the supply
+   * sync: no rating change write changes what the entry supplies.
    */
-  private async write<T>(entryId: string, now: Date, write: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  private async write<T>(
+    entryId: string,
+    write: (tx: Prisma.TransactionClient, moment: WriteMoment) => Promise<T>,
+  ): Promise<T> {
     return this.db.$transaction(async (tx) => {
-      await this.writes.lockOwnEntryForUpdate(tx, entryId, now);
+      const { now, stamp } = await this.writes.lockOwnEntryForUpdate(tx, entryId);
 
-      return write(tx);
+      return write(tx, { now, stamp });
     });
   }
 

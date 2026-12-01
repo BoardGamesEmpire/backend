@@ -26,6 +26,9 @@ const SUPPLY_CHANGES: CollectionSupplyChange[] = [
 ];
 
 const NOW = new Date('2026-11-26T12:00:00Z');
+
+/** When the requests below began, as their callers read it before any attempt (#1592). */
+const STARTED_AT = new Date('2026-11-26T11:59:50Z');
 const REMOVED_AT = new Date('2026-11-01T00:00:00Z');
 
 /** The entry as reconcile reads it: its removal and reason, and its number of owned copies (#1231). */
@@ -118,8 +121,7 @@ describe('CollectionWriteService', () => {
     });
 
     // An entry removal's own reason names the entry's removal, an explicit
-    // null as much as a reason, so a copy removal stamped later meanwhile
-    // can't lend it another (#1231).
+    // null as much as a reason, so no copy is read for another (#1231).
     it.each([
       ['a reason', GameRemovalReason.Sold],
       ['null', null],
@@ -241,16 +243,17 @@ describe('CollectionWriteService', () => {
   /**
    * #1231. The flip and the re-read take the entry's reason from one
    * definition: the copy removed at the entry's `deletedAt`, which every
-   * removal stamps from the same instant. A copy removal that raced the
-   * entry's and committed a later `removedAt` while it waited for the lock is
-   * not the one that removed the entry, so it lends the entry no reason.
+   * removal stamps from the same instant. Each write carries one stamp and no
+   * two share one, so a copy removed at any other instant was removed by
+   * another write, and lends the entry its reason only when no copy removed
+   * at `deletedAt` is left (#1592).
    */
-  describe("the entry's removal reason after a race (#1231)", () => {
+  describe("the entry's removal reason among several removed copies (#1231)", () => {
     it("re-reads the reason of the copy removed at the entry's deletedAt, not the copy removed last", async () => {
       db.gameCollection.findUniqueOrThrow.mockResolvedValue(entryState(REMOVED_AT, 0) as never);
       db.collectionCopy.findFirst.mockImplementation((async (args: { where: { removedAt?: unknown } }) =>
-        // The copy removed at the entry's instant, or one a racing removal
-        // stamped later, which a "latest first" read alone would pick.
+        // The copy removed at the entry's instant, or one stamped later,
+        // which a "latest first" read alone would pick.
         args.where.removedAt === REMOVED_AT
           ? { removeReason: GameRemovalReason.Sold }
           : { removeReason: GameRemovalReason.Lost }) as never);
@@ -265,9 +268,8 @@ describe('CollectionWriteService', () => {
       });
     });
 
-    // An entry removed before copies existed, or by a write that stamped
-    // them apart, has no copy removed at its instant: the copy removed last
-    // stands in.
+    // The copy removed with the entry was taken back since, so no copy
+    // removed at its instant is left: the copy removed last stands in.
     it('falls back to the copy removed last when none was removed at deletedAt', async () => {
       db.gameCollection.findUniqueOrThrow.mockResolvedValue(entryState(REMOVED_AT, 0) as never);
       db.collectionCopy.findFirst
@@ -289,17 +291,53 @@ describe('CollectionWriteService', () => {
   });
 
   describe('lockEntry (#1231)', () => {
-    it("locks the entry's row FOR UPDATE by id, and answers its owner, platform game, medium and removal", async () => {
-      const locked = { deletedAt: null, medium: GameMedium.Physical, platformGameId: 'pg-1', userId: 'user-1' };
-      db.$queryRaw.mockResolvedValue([locked] as never);
+    afterEach(() => {
+      jest.useRealTimers();
+    });
 
-      await expect(service.lockEntry(asTx(db), 'gc-1')).resolves.toEqual(locked);
+    it("locks the entry's row FOR UPDATE by id, and answers its owner, platform game, medium and removal, with the write's moment", async () => {
+      jest.useFakeTimers().setSystemTime(NOW);
+      const locked = { deletedAt: null, medium: GameMedium.Physical, platformGameId: 'pg-1', userId: 'user-1' };
+      db.$queryRaw.mockResolvedValue([{ ...locked, lastUpdated: null }] as never);
+
+      await expect(service.lockEntry(asTx(db), 'gc-1')).resolves.toEqual({ entry: locked, now: NOW, stamp: NOW });
 
       const [query] = db.$queryRaw.mock.calls[0] as unknown as [Prisma.Sql];
       expect(rawQueryText(query)).toBe(
-        'SELECT deleted_at AS "deletedAt", medium, platform_game_id AS "platformGameId", user_id AS "userId" FROM game_collections WHERE id = ? FOR UPDATE',
+        'SELECT deleted_at AS "deletedAt", last_updated AS "lastUpdated", medium, platform_game_id AS "platformGameId", user_id AS "userId" FROM game_collections WHERE id = ? FOR UPDATE',
       );
       expect(query.values).toEqual(['gc-1']);
+    });
+
+    // The moment is read once the lock is held, so a write that waited for
+    // another holder is stamped after it (#1592).
+    it('the moment is read after the lock (#1592)', async () => {
+      jest.useFakeTimers().setSystemTime(NOW);
+      const LATER = new Date('2026-11-26T12:00:05.000Z');
+      db.$queryRaw.mockImplementation((async () => {
+        jest.setSystemTime(LATER);
+        return [
+          { deletedAt: null, lastUpdated: null, medium: GameMedium.Physical, platformGameId: 'pg-1', userId: 'u' },
+        ];
+      }) as never);
+
+      const locked = await service.lockEntry(asTx(db), 'gc-1');
+
+      expect(locked).toMatchObject({ now: LATER, stamp: LATER });
+    });
+
+    // The clock stepped back since the entry's last write, and this one is
+    // still stamped after it, while the clock it read stays the clock (#1592).
+    it("the stamp is later than the entry's stored lastUpdated, and the clock is not moved by it (#1592)", async () => {
+      jest.useFakeTimers().setSystemTime(NOW);
+      const ahead = new Date('2026-11-26T12:00:05.000Z');
+      db.$queryRaw.mockResolvedValue([
+        { deletedAt: null, lastUpdated: ahead, medium: GameMedium.Physical, platformGameId: 'pg-1', userId: 'u' },
+      ] as never);
+
+      const locked = await service.lockEntry(asTx(db), 'gc-1');
+
+      expect(locked).toMatchObject({ now: NOW, stamp: new Date('2026-11-26T12:00:05.001Z') });
     });
 
     it('answers null for an entry that does not exist', async () => {
@@ -324,13 +362,22 @@ describe('CollectionWriteService', () => {
   describe('lockEntryUnder (#1231)', () => {
     const COND = { userId: 'user-1' };
     const abilityService = { getCurrentResourceConditions: jest.fn(() => [COND]) };
-    const LOCKED = { deletedAt: null, medium: GameMedium.Physical, platformGameId: 'pg-1', userId: 'user-1' };
+    const ENTRY = { deletedAt: null, medium: GameMedium.Physical, platformGameId: 'pg-1', userId: 'user-1' };
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
 
     it("reads the entry under the action's conditions, then locks it", async () => {
+      jest.useFakeTimers().setSystemTime(NOW);
       db.gameCollection.findFirst.mockResolvedValue({ id: 'gc-1' } as never);
-      db.$queryRaw.mockResolvedValue([LOCKED] as never);
+      db.$queryRaw.mockResolvedValue([{ ...ENTRY, lastUpdated: null }] as never);
 
-      await expect(service.lockEntryUnder(asTx(db), abilityService, 'gc-1', Action.delete)).resolves.toEqual(LOCKED);
+      await expect(service.lockEntryUnder(asTx(db), abilityService, 'gc-1', Action.delete)).resolves.toEqual({
+        entry: ENTRY,
+        now: NOW,
+        stamp: NOW,
+      });
 
       expect(abilityService.getCurrentResourceConditions).toHaveBeenCalledWith(
         ResourceType.GameCollection,
@@ -392,23 +439,23 @@ describe('CollectionWriteService', () => {
       const result = await service.run(
         async () => {
           order.push('write');
-          return { result: 'the copy', entryId: 'gc-1' };
+          return { entryId: 'gc-1', now: NOW, stamp: NOW, result: 'the copy' };
         },
         'user-1',
-        NOW,
+        STARTED_AT,
       );
 
       expect(result).toBe('the copy');
       expect(order).toEqual(['begin', 'write', 'reconcile', 'sync', 'commit', 'emit']);
       expect(syncSupply).toHaveBeenCalledWith(db, { id: 'gc-1', deletedAt: NOW }, NOW);
-      expect(emitSupply).toHaveBeenCalledWith(eventEmitter, SUPPLY_CHANGES, 'user-1', NOW);
+      expect(emitSupply).toHaveBeenCalledWith(eventEmitter, SUPPLY_CHANGES, 'user-1', STARTED_AT);
       expect(db.$transaction.mock.calls[0]).toHaveLength(1);
     });
 
     it('runs no sync and emits nothing when ownership did not flip', async () => {
       db.gameCollection.findUniqueOrThrow.mockResolvedValue(entryState(null, 1) as never);
 
-      await service.run(async () => ({ result: null, entryId: 'gc-1' }), 'user-1', NOW);
+      await service.run(async () => ({ entryId: 'gc-1', now: NOW, stamp: NOW, result: null }), 'user-1', STARTED_AT);
 
       expect(syncSupply).not.toHaveBeenCalled();
       expect(emitSupply).not.toHaveBeenCalled();
@@ -417,7 +464,7 @@ describe('CollectionWriteService', () => {
     it('reconciles, syncs and emits nothing when the write fails', async () => {
       const refused = new Error('refused');
 
-      await expect(service.run(async () => Promise.reject(refused), 'user-1', NOW)).rejects.toBe(refused);
+      await expect(service.run(async () => Promise.reject(refused), 'user-1', STARTED_AT)).rejects.toBe(refused);
 
       expect(db.gameCollection.findUniqueOrThrow).not.toHaveBeenCalled();
       expect(syncSupply).not.toHaveBeenCalled();
@@ -428,11 +475,66 @@ describe('CollectionWriteService', () => {
       db.gameCollection.findUniqueOrThrow.mockResolvedValue(entryState(REMOVED_AT, 1) as never);
       syncSupply.mockResolvedValue(SUPPLY_CHANGES);
 
-      await service.run(async () => ({ result: null, entryId: 'gc-1' }), null, NOW);
+      await service.run(async () => ({ entryId: 'gc-1', now: NOW, stamp: NOW, result: null }), null, STARTED_AT);
 
       expect(syncSupply).toHaveBeenCalledWith(db, { id: 'gc-1', deletedAt: null }, NOW);
-      expect(emitSupply).toHaveBeenCalledWith(eventEmitter, SUPPLY_CHANGES, null, NOW);
+      expect(emitSupply).toHaveBeenCalledWith(eventEmitter, SUPPLY_CHANGES, null, STARTED_AT);
     });
+  });
+
+  // The write reads its moment under the entry's lock. The reconcile stamps
+  // the entry with its stamp; the sync judges which lineups are still ahead by
+  // its clock, which the stamp may run ahead of. The emit gets neither: the
+  // audit measures a write from its start, before any wait (#1592).
+  describe("the write's moment, and the moment it started (#1592)", () => {
+    const CALLED_AT = new Date('2026-11-26T12:00:00.000Z');
+    const GRANTED_AT = new Date('2026-11-26T12:00:05.000Z');
+    const STORED = new Date('2026-11-26T12:00:07.000Z');
+    const STAMP = new Date('2026-11-26T12:00:07.001Z');
+
+    /** A write that locks the entry: its moment is the lock's. */
+    const lockingWrite = async (tx: Prisma.TransactionClient) => {
+      const locked = await service.lockEntry(tx, 'gc-1');
+
+      if (locked === null) {
+        throw new Error('the entry was not locked');
+      }
+
+      return { entryId: 'gc-1', now: locked.now, stamp: locked.stamp };
+    };
+
+    beforeEach(() => {
+      jest.useFakeTimers({ now: CALLED_AT, doNotFake: ['nextTick', 'setImmediate'] });
+      db.$queryRaw.mockImplementation((async () => {
+        jest.setSystemTime(GRANTED_AT);
+        return [
+          { deletedAt: null, lastUpdated: STORED, medium: GameMedium.Physical, platformGameId: 'pg-1', userId: 'u' },
+        ];
+      }) as never);
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it.each([
+      ['run', () => service.run(async (tx) => ({ ...(await lockingWrite(tx)), result: null }), 'user-1', STARTED_AT)],
+      ['runForRow', () => service.runForRow(lockingWrite, async () => null, 'user-1', STARTED_AT)],
+    ])(
+      '%s hands its stamp to the reconcile, its clock to the sync and its start to the emit (#1592)',
+      async (_, write) => {
+        db.gameCollection.findUniqueOrThrow.mockResolvedValue(entryState(null, 0) as never);
+        syncSupply.mockResolvedValue(SUPPLY_CHANGES);
+
+        await write();
+
+        expect(db.gameCollection.update.mock.calls.map(([{ data }]) => data)).toEqual([
+          { deletedAt: STAMP, deleteReason: null, lastUpdated: STAMP },
+        ]);
+        expect(syncSupply).toHaveBeenCalledWith(db, { id: 'gc-1', deletedAt: STAMP }, GRANTED_AT);
+        expect(emitSupply).toHaveBeenCalledWith(eventEmitter, SUPPLY_CHANGES, 'user-1', STARTED_AT);
+      },
+    );
   });
 
   describe('runForRow (#1231)', () => {
@@ -461,11 +563,11 @@ describe('CollectionWriteService', () => {
         service.runForRow(
           async () => {
             order.push('write');
-            return 'gc-1';
+            return { entryId: 'gc-1', now: NOW, stamp: NOW };
           },
           read,
           'user-1',
-          NOW,
+          STARTED_AT,
         ),
       ).resolves.toBe(row);
 
@@ -473,13 +575,18 @@ describe('CollectionWriteService', () => {
       expect(read).toHaveBeenCalledWith(db, 'gc-1');
     });
 
-    // A copy removal names its own reason, so a removal stamped later by a
-    // racing request can't lend the entry another (#1231).
+    // A copy removal names its own reason, so none is read back from the
+    // copies (#1231).
     it("run hands the reconcile the copy removal's reason (#1231)", async () => {
       db.gameCollection.findUniqueOrThrow.mockResolvedValue(entryState(null, 0) as never);
       db.collectionCopy.findFirst.mockResolvedValue({ removeReason: GameRemovalReason.Traded } as never);
 
-      await service.run(async () => ({ entryId: 'gc-1', result: null }), 'user-1', NOW, GameRemovalReason.Lost);
+      await service.run(
+        async () => ({ entryId: 'gc-1', now: NOW, stamp: NOW, result: null }),
+        'user-1',
+        STARTED_AT,
+        GameRemovalReason.Lost,
+      );
 
       expect(db.gameCollection.update.mock.calls[0]?.[0]?.data).toMatchObject({
         deletedAt: NOW,
@@ -496,9 +603,9 @@ describe('CollectionWriteService', () => {
       db.collectionCopy.findFirst.mockResolvedValue({ removeReason: GameRemovalReason.Lost } as never);
 
       await service.run(
-        async () => ({ entryId: 'gc-1', result: null, removeReason: GameRemovalReason.Traded }),
+        async () => ({ entryId: 'gc-1', now: NOW, stamp: NOW, removeReason: GameRemovalReason.Traded, result: null }),
         'user-1',
-        NOW,
+        STARTED_AT,
       );
 
       expect(db.gameCollection.update.mock.calls[0]?.[0]?.data).toMatchObject({
@@ -513,10 +620,10 @@ describe('CollectionWriteService', () => {
       db.collectionCopy.findFirst.mockResolvedValue({ removeReason: GameRemovalReason.Traded } as never);
 
       await service.runForRow(
-        async () => 'gc-1',
+        async () => ({ entryId: 'gc-1', now: NOW, stamp: NOW }),
         async () => null,
         'user-1',
-        NOW,
+        STARTED_AT,
         GameRemovalReason.Lost,
       );
 
