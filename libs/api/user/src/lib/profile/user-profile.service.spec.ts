@@ -124,6 +124,15 @@ describe('UserProfileService', () => {
       expect(db.userProfile.update.mock.calls[0][0].data.bio).toBe('    rolls 2d6\n\nThen moves.');
     });
 
+    it.each([
+      ['a no-break space at its end', '[rules]: /rules "Rules"\u00A0'],
+      ['a blank line and a byte order mark at its start', '\n\uFEFF[rules]: /rules'],
+    ])('trims a bio before it sanitizes it: %s', async (_, bio) => {
+      await service.updateOwnProfile(edit({ bio }));
+
+      expect(db.userProfile.update.mock.calls[0][0].data.bio).toBeNull();
+    });
+
     it('leaves the bio alone when the edit does not name it', async () => {
       await service.updateOwnProfile(edit({ location: 'London' }));
 
