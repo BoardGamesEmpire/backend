@@ -261,7 +261,7 @@ function htmlBlockContent(html: string): RootContent[] {
 }
 
 /** Blocks, with each run of phrasing among them made a paragraph. */
-function asBlocks(nodes: readonly RootContent[]): RootContent[] {
+export function asBlocks(nodes: readonly RootContent[]): RootContent[] {
   const blocks: RootContent[] = [];
   let run: PhrasingContent[] = [];
 
@@ -292,6 +292,6 @@ function unwrap(node: Parents, unsafeIds: ReadonlySet<string>): RootContent[] {
   return node.children;
 }
 
-function altText(alt: string | null | undefined): PhrasingContent[] {
+export function altText(alt: string | null | undefined): PhrasingContent[] {
   return alt ? [{ type: 'text', value: alt }] : [];
 }
