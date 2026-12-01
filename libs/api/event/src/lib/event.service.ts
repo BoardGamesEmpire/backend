@@ -36,6 +36,7 @@ import { Http } from '@status/codes';
 import assert from 'node:assert';
 import { isDeepStrictEqual } from 'node:util';
 import { browseEventScope } from './browse-event-scope';
+import { assertCreatedChatPolicy } from './chat/chat-policy';
 import { ATTENDEE_ORDER } from './constants/attendee-order.constant';
 import { ATTENDEE_USER_AND_ROLE_INCLUDE } from './constants/attendee-user-and-role.constant';
 import type { CreatedEvent } from './constants/event-create-include.constant';
@@ -431,9 +432,11 @@ export class EventService {
 
         this.validateOccurrencesForMode(dto.schedulingMode ?? EventSchedulingMode.Fixed, occurrences);
 
-        // Create judges the policy as the policy edit does (#1274). Its dates
-        // start with empty policies, so only the event's own needs judging.
+        // Create judges the policy as the policy edit does (#1274, #1544). Its
+        // dates start with empty policies, so only the event's own needs
+        // judging.
         assertValidCreatedVotingPolicy(policy);
+        assertCreatedChatPolicy(policy);
 
         const created = await this.db.$transaction(async (tx) => {
           // The check above cannot settle whether the household is still live.
@@ -504,6 +507,10 @@ export class EventService {
                       votingWindowHours: policy.votingWindowHours,
                       // Left out, the column's default, Any (#796).
                       occurrenceOverrideScope: policy.occurrenceOverrideScope,
+                      chatEnabled: policy.chatEnabled,
+                      chatReadAccess: policy.chatReadAccess,
+                      chatPostAccess: policy.chatPostAccess,
+                      chatSpectatorsMayPost: policy.chatSpectatorsMayPost,
                       ...policyListsCreateData(policy),
                       // always create an event policy -- even an empty one
                     }

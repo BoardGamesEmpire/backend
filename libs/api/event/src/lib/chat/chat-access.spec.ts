@@ -10,7 +10,10 @@ import {
 } from '@bge/database';
 import type { MockDatabaseService } from '@bge/testing';
 import { createMockDatabaseService } from '@bge/testing';
-import { chatAccess, decideChatAccess } from './chat-access';
+import { getDMMF } from '@prisma/get-dmmf';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { chatAccess, decideChatAccess, DEFAULT_CHAT_POLICY } from './chat-access';
 import type { ChatFacts, ChatGrants, ChatPolicy } from './chat-facts';
 import { chatGrantsOf } from './chat-facts';
 
@@ -51,6 +54,29 @@ const facts = (overrides: Partial<ChatFacts> = {}): ChatFacts => {
     hostMutedUntil: null,
     ...overrides,
   };
+};
+
+/** The schema Prisma reads. This spec reads it too, so `event:test` takes it as an input. */
+const SCHEMA_DIR = join(__dirname, '../../../../../../prisma');
+
+/** Each event chat setting's column default, from the schema. */
+const chatColumnDefaults = (): Record<string, unknown> => {
+  const schemaFiles = readdirSync(SCHEMA_DIR, { encoding: 'utf8', recursive: true }).filter((file) =>
+    file.endsWith('.prisma'),
+  );
+  const schema = getDMMF({
+    datamodel: schemaFiles.map((file) => [file, readFileSync(join(SCHEMA_DIR, file), 'utf8')]),
+  });
+
+  if (!('datamodel' in schema)) {
+    throw schema.error;
+  }
+
+  const fields = schema.datamodel.models.find(({ name }) => name === 'EventPolicy')?.fields ?? [];
+
+  return Object.fromEntries(
+    fields.filter(({ name }) => name.startsWith('chat')).map((field) => [field.name, field.default]),
+  );
 };
 
 const ALL_GRANTS: ChatGrants = { read: true, post: true, moderate: true };
@@ -388,6 +414,12 @@ describe('decideChatAccess (#1543, #1544)', () => {
   });
 
   describe('an event with no policy row', () => {
+    // A create is judged by them too, so one that strays from its column would
+    // judge levels other than the ones stored (#1544).
+    it("takes the defaults of the event policy's columns (#1544)", () => {
+      expect(DEFAULT_CHAT_POLICY).toEqual(chatColumnDefaults());
+    });
+
     it('lets an attendee who has not answered read and post, as the defaults do', () => {
       expect(decideChatAccess(facts({ status: Invited, policy: null }), NOW)).toEqual({
         canRead: true,

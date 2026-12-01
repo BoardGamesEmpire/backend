@@ -117,7 +117,8 @@
     "occurrences_exceed_scope": "{count} of the event's dates would go past what the event's policy lets a date change about which games are allowed or how many may come. Change those dates first, then try again.",
     "platform_types_unrestricted_with_list": "A date can't both allow only some platform types and allow every platform type. Choose one of the two.",
     "platforms_unrestricted_with_list": "A date can't both allow only some platforms and allow every platform. Choose one of the two.",
-    "capacity_unrestricted_with_limit": "A date can't both limit how many may come and have no limit. Choose one of the two."
+    "capacity_unrestricted_with_limit": "A date can't both limit how many may come and have no limit. Choose one of the two.",
+    "chat_post_wider": "More people would be able to post in this event chat than to read it. Let the same people post as read, or fewer. To let more people post, change who can read as well. To let fewer people read it, change who can post as well."
   },
   "occurrence": {
     "not_found": "Occurrence {occurrenceId} not found for event {eventId}",

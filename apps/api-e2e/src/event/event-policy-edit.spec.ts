@@ -1,4 +1,5 @@
 import {
+  EventChatAccess,
   EventSchedulingMode,
   GameAdditionMode,
   OccurrenceStatus,
@@ -366,6 +367,144 @@ describe("changing an event's policy (#796)", () => {
 
       await updatePolicy(host, eventId, { allowSpectators: true }).expect(404);
       expect((await storedPolicy(eventId)).allowSpectators).toBe(false);
+    });
+  });
+
+  // Who reads and who posts are set apart, by RSVP, and judged together:
+  // whoever posts must be able to read.
+  describe('the event chat settings (#1544)', () => {
+    const CHAT_DEFAULTS = {
+      chatEnabled: true,
+      chatReadAccess: EventChatAccess.AllAttendees,
+      chatPostAccess: EventChatAccess.AllAttendees,
+      chatSpectatorsMayPost: false,
+    };
+
+    /** Both levels at their narrowest, which a patch has to send together. */
+    const ATTENDING_ONLY = { chatReadAccess: EventChatAccess.Attending, chatPostAccess: EventChatAccess.Attending };
+
+    it('stores them on create and serves them on the event read', async () => {
+      const host = await actors.user();
+      const chat = {
+        chatEnabled: false,
+        chatReadAccess: EventChatAccess.Responded,
+        chatPostAccess: EventChatAccess.Attending,
+        chatSpectatorsMayPost: true,
+      };
+      const eventId = await createdEventId(host, { policy: chat });
+
+      expect((await readEvent(host, eventId)).policy).toMatchObject(chat);
+      expect(await storedPolicy(eventId)).toMatchObject(chat);
+    });
+
+    it('takes the defaults on create', async () => {
+      const host = await actors.user();
+      const eventId = await createdEventId(host, { policy: { maxAttendees: 6 } });
+
+      expect((await readEvent(host, eventId)).policy).toMatchObject(CHAT_DEFAULTS);
+      expect(await storedPolicy(eventId)).toMatchObject(CHAT_DEFAULTS);
+    });
+
+    it('changes them on the policy route and records one audit entry', async () => {
+      const host = await actors.user();
+      const eventId = await createdEventId(host);
+
+      const policy = eventPolicyEnvelope(
+        await updatePolicy(host, eventId, ATTENDING_ONLY).expect(200),
+        'PATCH /api/events/:eventId/policy narrowing who reads and posts in the event chat',
+      );
+      expect(policy).toMatchObject(ATTENDING_ONLY);
+
+      const { id } = await storedPolicy(eventId);
+      const entries = await auditEntriesOnceOneChanges(id, 'chatReadAccess');
+      expect(entries).toHaveLength(1);
+      expect(entries[0].payload).toEqual({
+        before: {
+          id,
+          chatReadAccess: EventChatAccess.AllAttendees,
+          chatPostAccess: EventChatAccess.AllAttendees,
+        },
+        after: { id, ...ATTENDING_ONLY },
+      });
+    });
+
+    it('answers 400 EVENT_POLICY_CHAT_POST_WIDER to read access narrowed alone, and writes nothing', async () => {
+      const host = await actors.user();
+      const eventId = await createdEventId(host);
+      const before = await storedPolicy(eventId);
+
+      expectErrorEnvelope(await updatePolicy(host, eventId, { chatReadAccess: EventChatAccess.Attending }), {
+        status: 400,
+        code: 'EVENT_POLICY_CHAT_POST_WIDER',
+      });
+      expect(await storedPolicy(eventId)).toEqual(before);
+
+      // Control: read access narrowed with post access.
+      await updatePolicy(host, eventId, ATTENDING_ONLY).expect(200);
+    });
+
+    it('answers 400 EVENT_POLICY_CHAT_POST_WIDER to post access wider than the stored read access', async () => {
+      const host = await actors.user();
+      const eventId = await createdEventId(host);
+      await updatePolicy(host, eventId, ATTENDING_ONLY).expect(200);
+      const before = await storedPolicy(eventId);
+
+      expectErrorEnvelope(await updatePolicy(host, eventId, { chatPostAccess: EventChatAccess.AllAttendees }), {
+        status: 400,
+        code: 'EVENT_POLICY_CHAT_POST_WIDER',
+      });
+      expect(await storedPolicy(eventId)).toEqual(before);
+
+      // Control: the same post access, with read access widened beside it.
+      await updatePolicy(host, eventId, {
+        chatReadAccess: EventChatAccess.AllAttendees,
+        chatPostAccess: EventChatAccess.AllAttendees,
+      }).expect(200);
+    });
+
+    it('answers 400 EVENT_POLICY_CHAT_POST_WIDER to a create that leaves post access wider, and creates nothing', async () => {
+      const host = await actors.user();
+      const title = `e2e chat post wider ${host.user.id}`;
+
+      expectErrorEnvelope(await createEvent(host, { title, policy: { chatReadAccess: EventChatAccess.Attending } }), {
+        status: 400,
+        code: 'EVENT_POLICY_CHAT_POST_WIDER',
+      });
+      expect(await db.client.event.count({ where: { title } })).toBe(0);
+
+      // Control: the same create with post access narrowed as far.
+      await createEvent(host, { title, policy: ATTENDING_ONLY }).expect(201);
+    });
+
+    // Implicit conversion reads any non-empty string as true, so a malformed
+    // "false" would leave the chat on and answer 200 (#623).
+    it('answers 400 to chatEnabled sent as the string "false", and leaves the chat on', async () => {
+      const host = await actors.user();
+      const eventId = await createdEventId(host);
+
+      expectErrorEnvelope(await updatePolicy(host, eventId, { chatEnabled: 'false' }), { status: 400, code: null });
+      expect((await storedPolicy(eventId)).chatEnabled).toBe(true);
+
+      // Control: the boolean turns it off.
+      await updatePolicy(host, eventId, { chatEnabled: false }).expect(200);
+      expect((await storedPolicy(eventId)).chatEnabled).toBe(false);
+    });
+
+    it('refuses an organizer the event chat settings', async () => {
+      // The organizer hosts an event of their own, so the route's type-level
+      // check passes them and only the binding to this event's policy refuses.
+      const host = await actors.user();
+      const organizer = await actors.user();
+      const eventId = await createdEventId(host);
+      const ownEventId = await createdEventId(organizer);
+      await inviteAndAccept(baseUrl, host, organizer, eventId, SystemRole.EventOrganizer);
+
+      // Control: the organizer turns the chat off on the event they host.
+      await updatePolicy(organizer, ownEventId, { chatEnabled: false }).expect(200);
+
+      const before = await storedPolicy(eventId);
+      await updatePolicy(organizer, eventId, { chatEnabled: false }).expect(403);
+      expect(await storedPolicy(eventId)).toEqual(before);
     });
   });
 

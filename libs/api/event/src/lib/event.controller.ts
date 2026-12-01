@@ -129,7 +129,10 @@ export class EventController {
   @ApiResponse({ status: Http.Created, description: 'Event created successfully' })
   @ApiResponse({
     status: Http.BadRequest,
-    description: 'Invalid body, or a Fixed event sent with more than one date (code EVENT_FIXED_MODE_TOO_MANY_DATES)',
+    description:
+      'Invalid body; a Fixed event sent with more than one date (code EVENT_FIXED_MODE_TOO_MANY_DATES); or an event ' +
+      'chat whose post access is wider than its read access, each `AllAttendees` when left out (code ' +
+      'EVENT_POLICY_CHAT_POST_WIDER)',
   })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({

@@ -60,6 +60,29 @@ describe('UpdateEventPolicyDto', () => {
     ]);
   });
 
+  // An event always says who may read and post in its chat (#1544).
+  it('accepts each chat access level, and refuses null or one that does not exist (#1544)', async () => {
+    for (const field of ['chatReadAccess', 'chatPostAccess']) {
+      for (const level of ['AllAttendees', 'Responded', 'MaybeOrAttending', 'Attending']) {
+        await expect(propertiesWithErrors({ [field]: level })).resolves.toEqual([]);
+      }
+
+      await expect(propertiesWithErrors({ [field]: null })).resolves.toEqual([field]);
+      await expect(propertiesWithErrors({ [field]: 'Everyone' })).resolves.toEqual([field]);
+    }
+  });
+
+  // Implicit conversion would make the string "false" true, so a malformed
+  // "false" would leave the chat on instead of being refused (#1544).
+  it('accepts the chat switches, and refuses null or a string, rather than reading "false" as true (#1544)', async () => {
+    for (const field of ['chatEnabled', 'chatSpectatorsMayPost']) {
+      await expect(propertiesWithErrors({ [field]: true })).resolves.toEqual([]);
+      await expect(propertiesWithErrors({ [field]: false })).resolves.toEqual([]);
+      await expect(propertiesWithErrors({ [field]: null })).resolves.toEqual([field]);
+      await expect(propertiesWithErrors({ [field]: 'false' })).resolves.toEqual([field]);
+    }
+  });
+
   // The lists are not columns, so there is nothing for null to clear (#1268).
   it('refuses null for each list (#1268)', async () => {
     await expect(

@@ -1,4 +1,5 @@
 import {
+  EventChatAccess,
   GameAdditionMode,
   InterestedWeight,
   OccurrenceOverrideScope,
@@ -9,8 +10,10 @@ import {
 } from '@bge/database';
 import { INT32_MAX } from '@bge/game-search';
 import { i18nValidationMessage } from '@bge/i18n';
+import { TransformAsSent } from '@bge/shared';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { IsArray, IsBoolean, IsEnum, IsInt, IsOptional, IsString, Max, Min, ValidateIf } from 'class-validator';
+import { CHAT_ACCESS_LEVELS_DESCRIPTION } from '../chat/chat-access-levels';
 import { MAX_PERCENT, MIN_SUPERMAJORITY_PERCENT } from '../policy/effective-policy';
 
 /**
@@ -21,6 +24,9 @@ import { MAX_PERCENT, MIN_SUPERMAJORITY_PERCENT } from '../policy/effective-poli
  * which skips `null` as well as a missing key and so let `null` through to the
  * write as a 500 (#1275). A nullable column keeps `IsOptional`, and `null`
  * leaves it empty.
+ *
+ * The event chat's switches are read as sent: implicit conversion would turn
+ * the string `"false"` into `true` and leave the chat on (#1544).
  */
 export class CreateEventPolicyDto {
   // --- Invite controls ---
@@ -183,4 +189,48 @@ export class CreateEventPolicyDto {
   @Max(INT32_MAX, { message: i18nValidationMessage('validation.max') })
   @IsOptional()
   votingWindowHours?: number;
+
+  // --- Event chat controls ---
+
+  @ApiPropertyOptional({
+    default: true,
+    description:
+      "Whether the event chat is on. Off hides its messages from everyone but the event's hosts, co-hosts and " +
+      'event moderators, and keeps them.',
+  })
+  @TransformAsSent()
+  @ValidateIf((_, value) => value !== undefined)
+  @IsBoolean({ message: i18nValidationMessage('validation.isBoolean') })
+  chatEnabled?: boolean;
+
+  @ApiPropertyOptional({
+    enum: EventChatAccess,
+    default: EventChatAccess.AllAttendees,
+    description:
+      'Whose RSVP lets them read the event chat. Hosts, co-hosts and event moderators always may. ' +
+      CHAT_ACCESS_LEVELS_DESCRIPTION,
+  })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsEnum(EventChatAccess, { message: i18nValidationMessage('validation.isEnum') })
+  chatReadAccess?: EventChatAccess;
+
+  @ApiPropertyOptional({
+    enum: EventChatAccess,
+    default: EventChatAccess.AllAttendees,
+    description:
+      'Whose RSVP lets them post in the event chat. Never wider than `chatReadAccess`, so narrowing reading ' +
+      `means sending both. ${CHAT_ACCESS_LEVELS_DESCRIPTION}`,
+  })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsEnum(EventChatAccess, { message: i18nValidationMessage('validation.isEnum') })
+  chatPostAccess?: EventChatAccess;
+
+  @ApiPropertyOptional({
+    default: false,
+    description: 'Whether spectators may post in the event chat, where their RSVP lets them.',
+  })
+  @TransformAsSent()
+  @ValidateIf((_, value) => value !== undefined)
+  @IsBoolean({ message: i18nValidationMessage('validation.isBoolean') })
+  chatSpectatorsMayPost?: boolean;
 }
