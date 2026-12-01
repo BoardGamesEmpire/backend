@@ -1,5 +1,5 @@
 import type { BlockContent, Nodes, Root } from 'mdast';
-import { cleanChatTree } from './chat';
+import { cleanChatTree, holdsOnlyChat } from './chat';
 import { parseMarkdown, serializeMarkdown } from './markdown';
 import { sanitizeTree } from './sanitize';
 
@@ -27,6 +27,12 @@ function shownText(tree: Root): string {
     .replace(/\s/g, '');
 }
 
+/**
+ * The nodes a chat message may hold, written out here rather than taken from
+ * chat.ts, so that changing what a message may hold changes a test too.
+ * chat-markdown.spec.ts checks what it stores with `holdsOnlyChat`, which
+ * this file holds to the list.
+ */
 const ALLOWED: ReadonlySet<string> = new Set([
   'blockquote',
   'break',
@@ -147,7 +153,24 @@ const REDUCED: [description: string, markdown: string, cleaned: string][] = [
   ],
 
   ['a link to an unsafe address to its text', '[a](javascript:alert(1))', 'a'],
-  ['a link definition nothing refers to', 'a\n\n[i]: https://x.com', 'a'],
+  ['a link definition nothing refers to, to the text it was typed as', 'a\n\n[i]: x', 'a\n\n\\[i\\]: x'],
+  [
+    'link definitions nothing refers to, each to a paragraph',
+    '[1]: Catan\n[2]: Azul',
+    '\\[1\\]: Catan\n\n\\[2\\]: Azul',
+  ],
+  ['a link definition nothing refers to, with its title', '[a\\*b]: <b c> "t"', '\\[a\\*b\\]: b c "t"'],
+  [
+    'a link definition to an unsafe address nothing refers to',
+    '[x]: javascript:alert(1)',
+    '\\[x\\]: javascript:alert(1)',
+  ],
+  ['a link definition in a footnote', '[^1]: [i]: x', '\\[i\\]: x'],
+  [
+    'a link definition nothing refers to, beside one a link does',
+    '[a][j]\n\n[i]: x\n[j]: https://y.com',
+    '[a][1]\n\n\\[i\\]: x\n\n[1]: https://y.com',
+  ],
   [
     'a link definition only an image referred to',
     '[a][j] ![p][i]\n\n[i]: https://x.com\n[j]: https://y.com',
@@ -159,9 +182,14 @@ const REDUCED: [description: string, markdown: string, cleaned: string][] = [
     '[a][i]\n\n[i]: https://x.com\n[i]: https://y.com',
     '[a][1]\n\n[1]: https://x.com',
   ],
-  ['a quote of link definitions nothing refers to', 'a\n\n> [i]: https://x.com', 'a'],
+  ['a quote of a link definition nothing refers to', 'a\n\n> [i]: x', 'a\n\n> \\[i\\]: x'],
   ['an empty list item, list and quote', 'a\n\n- b\n-\n\n>\n\n1.', 'a\n\n- b'],
   ['a link with no text', 'a [](https://x.com)', 'a'],
+  [
+    'a link reference with no text, beside one to the same definition',
+    '[a][i] [][i]\n\n[i]: https://x.com',
+    '[a][1]\n\n[1]: https://x.com',
+  ],
   [
     'a link in the text of a link to its text',
     '[a *<https://y.com>*](https://x.com)',
@@ -194,6 +222,7 @@ const NESTED: [description: string, markdown: string, cleaned: string][] = [
 /** Lists whose items hold no blank line, where what stands in for a block is a line rather than a paragraph. */
 const TIGHT: [description: string, markdown: string, cleaned: string][] = [
   ['a heading and the paragraph after it', '- # a\n  b\n- c', '- a\\\n  b\n- c'],
+  ['a heading and code after it', '- # a\n  ```\n  b\n  ```', '- a\n  ```\n  b\n  ```'],
   ['two headings', '- # a\n  # b', '- a\\\n  b'],
   ['paragraphs either side of a rule', '- a\n  ***\n  b', '- a\\\n  b'],
   ['the rows of a table', '- |a|b|\n  |-|-|\n  |1|2|', '- a b\\\n  1 2'],
@@ -205,8 +234,10 @@ const TIGHT: [description: string, markdown: string, cleaned: string][] = [
     '- # a\n  [i]: https://x.com\n  b [i][]',
     '- a\\\n  b [i][1]\n\n[1]: https://x.com',
   ],
+  ['a link definition nothing refers to', '- # a\n  [i]: x\n  b', '- a\\\n  \\[i\\]: x\\\n  b'],
   ['a heading before a list', '- # a\n  - b', '- a\n  - b'],
   ['a numbered list after another list', '- - a\n  * 2. # b', '- - a\n  * 2. b'],
+  ['a numbered list in a quote after another list', '- - a\n  > 2. # b', '- - a\n  > 2. b'],
 ];
 
 /** Text that would be read as something else once what stood beside it has gone. */
@@ -298,12 +329,12 @@ const ESCAPED: [description: string, markdown: string, cleaned: string][] = [
     `${IMAGE} [a\\_b]\n\n[a\\_b]: https://x.com "c"`,
     'p [a_b][1]\n\n[1]: https://x.com "c"',
   ],
-  ['a link reference, its label of escapes', labelled('\\*'.repeat(450)), 'p [a][1]\n\n[1]: https://x.com "**b** <i>"'],
-  ['a link reference, its label of letters', labelled('ΐ'.repeat(400)), 'p [a][1]\n\n[1]: https://x.com "**b** <i>"'],
+  ['a link reference, its label of escapes', labelled('\\*'.repeat(450)), 'p [a][1]\n\n[1]: https://x.com "**b** c"'],
+  ['a link reference, its label of letters', labelled('ΐ'.repeat(400)), 'p [a][1]\n\n[1]: https://x.com "**b** c"'],
   [
     'a link reference, its label of other letters',
     labelled('ß'.repeat(520)),
-    'p [a][1]\n\n[1]: https://x.com "**b** <i>"',
+    'p [a][1]\n\n[1]: https://x.com "**b** c"',
   ],
   [
     'the title of a link definition',
@@ -311,8 +342,21 @@ const ESCAPED: [description: string, markdown: string, cleaned: string][] = [
     'p [a][1]\n\n[1]: https://x.com "b c"',
   ],
   ['the title of a link', `${IMAGE} [a](https://x.com "b&#10;&#10;c")`, 'p [a](https://x.com "b&#xA;&#xA;c")'],
+  ['an email address', `${IMAGE} m@x.com`, 'p <m@x.com>'],
   ['an email address and more', `${IMAGE} [m@x.com\`c\`](mailto:m@x.com)`, 'p [m@x.com`c`](mailto:m@x.com)'],
-  ['an email address', `${IMAGE} m@x.com_c`, 'p [m@x.com_c](mailto:m@x.com_c)'],
+  ['an email address linked as itself', `${IMAGE} [m@x.com](mailto:m@x.com)`, 'p <m@x.com>'],
+  ['an email address no angle brackets hold', `${IMAGE} m@x.com_c`, 'p [m@x.com_c](mailto:m@x.com_c)'],
+  ['an email address with nothing before its at sign', `${IMAGE} [@ab](mailto:@ab)`, 'p [@ab](mailto:@ab)'],
+  [
+    'an email address of other characters',
+    `${IMAGE} [a&b@x.com](mailto:a&b@x.com)`,
+    'p [a\\&b@x.com](mailto:a\\&b@x.com)',
+  ],
+  [
+    'an email address no angle brackets hold, and more',
+    `${IMAGE} [m@x.com_c\`d\`](mailto:m@x.com_c)`,
+    'p [m@x.com_c`d`](mailto:m@x.com_c)',
+  ],
   ['strikethrough that meets strikethrough', `~~a~~${NO_ALT}~~b~~${NO_ALT}~~c~~`, '~~abc~~'],
   ['strikethrough that meets markers', `~~a~~${NO_ALT}~~~b~~~`, '~~a~~\\~\\~\\~b\\~\\~\\~'],
   ['strikethrough in strikethrough', `~~a ~~b~~${NO_ALT}~~`, '~~a b~~'],
@@ -356,21 +400,18 @@ const ESCAPED: [description: string, markdown: string, cleaned: string][] = [
   ['a hard break ending emphasis', `**a\\\n${NO_ALT}**\n\nb`, '**a**\n\nb'],
 ];
 
-/** A message with a link reference of that label, and a title that isn't read as Markdown. */
+/** A message with a link reference of that label, whose definition has a title. */
 function labelled(label: string): string {
-  return `${IMAGE} [a][${label}]\n\n[${label}]: https://x.com "**b** <i>"`;
+  return `${IMAGE} [a][${label}]\n\n[${label}]: https://x.com "**b** c"`;
 }
 
 /** Messages that show nothing. */
 const EMPTY = [
-  '[i]: https://x.com',
-  '[i]: https://x.com\n\n[j]: https://y.com',
   `[${NO_ALT}][i]\n\n[i]: https://x.com`,
   '- ',
   '1.\n2.',
   '>',
   '> - >',
-  '> [i]: https://x.com',
   '#',
   '---',
   '[](https://x.com)',
@@ -378,7 +419,6 @@ const EMPTY = [
   `- [x] ${NO_ALT}`,
   `![ ](https://t.example/x.png)\\\n${NO_ALT}`,
   `|${NO_ALT}|\n|-|`,
-  '[^1]: [i]: https://x.com',
   '<!-- a -->',
   '&nbsp;',
   '&#x200B;',
@@ -395,7 +435,7 @@ const ALL: [description: string, markdown: string][] = [
   ]),
 ];
 
-describe('cleanChatTree', () => {
+describe('cleanChatTree (#1545)', () => {
   it.each(UNCHANGED)('says there was nothing to change in %j', (markdown) => {
     expect(cleanChatTree(parseMarkdown(markdown))).toBe(false);
   });
@@ -460,6 +500,7 @@ describe('cleanChatTree', () => {
       expect(nodes.map(({ node }) => node.type).filter((type) => !ALLOWED.has(type))).toEqual([]);
       expect(nodes.filter(({ node }) => 'checked' in node && typeof node.checked === 'boolean')).toEqual([]);
       expect(nodes.filter(({ depth }) => depth > 4)).toEqual([]);
+      expect(holdsOnlyChat(parseMarkdown(written))).toBe(true);
     });
 
     it('reads back as the same text', () => {
@@ -476,5 +517,25 @@ describe('cleanChatTree', () => {
       expect(cleanChatTree(again)).toBe(false);
       expect(serializeMarkdown(again)).toBe(written);
     });
+  });
+});
+
+describe('holdsOnlyChat (#1545)', () => {
+  it.each([
+    ['a heading', '# a'],
+    ['an image', '![a](https://t.example/x.png)'],
+    ['raw HTML', '<b>a</b>'],
+    ['a table', '|a|\n|-|'],
+    ['a rule', '---'],
+    ['a footnote', '[^1]: b'],
+    ['a task box', '- [x] a'],
+    ['lists nested 5 deep', '- - - - - a'],
+    ['quotes and lists nested 5 deep', '> - > - > a'],
+  ])('says a message with %s holds more than a chat message may', (_, markdown) => {
+    expect(holdsOnlyChat(parseMarkdown(markdown))).toBe(false);
+  });
+
+  it('says a message nested 4 deep holds only what a chat message may', () => {
+    expect(holdsOnlyChat(parseMarkdown('> - > - **a** [b](https://x.com)'))).toBe(true);
   });
 });

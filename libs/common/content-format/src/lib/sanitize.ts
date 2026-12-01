@@ -96,7 +96,7 @@ export function writeSanitized(tree: Root): string | null {
  * address isn't safe. A bare address isn't counted: Markdown makes a link of
  * it however it's escaped, as plain text too, and it shows as written.
  */
-function holdsUnsafe(tree: Root): boolean {
+export function holdsUnsafe(tree: Root): boolean {
   let unsafe = false;
 
   visit(tree, (node) => {

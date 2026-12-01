@@ -9,6 +9,7 @@ import type {
   List,
   ListItem,
   Paragraph,
+  Parents,
   PhrasingContent,
   Root,
   RootContent,
@@ -16,12 +17,19 @@ import type {
   TableRow,
   Text,
 } from 'mdast';
+import { visit } from 'unist-util-visit';
 import { isEmptyContainer } from './markdown';
 import { joinText, trimEndSpace, trimPhrasing, wrap } from './phrasing';
 import { altText, asBlocks, sanitizeTree } from './sanitize';
 
 /** How deep lists and quotes may nest in a chat message, counted together. */
-const MAX_NESTING = 4;
+const MAX_CHAT_NESTING = 4;
+
+/** The nodes a chat message may hold, as `cleanChatTree` leaves them: blocks, then phrasing. */
+const CHAT_NODES: ReadonlySet<string> = new Set([
+  ...['blockquote', 'code', 'definition', 'list', 'listItem', 'paragraph'],
+  ...['break', 'delete', 'emphasis', 'inlineCode', 'link', 'linkReference', 'strong', 'text'],
+]);
 
 /** The highest number an item of a list can have: one of ten digits is read as text. */
 const MAX_ITEM_NUMBER = 999_999_999;
@@ -34,6 +42,15 @@ const LINE_ENDING = /\r\n?|\n/g;
 
 /** A run of the characters Markdown shows as one space. */
 const SPACES = /[ \t\r\n]+/g;
+
+/**
+ * An email address to write between angle brackets: of the characters most
+ * hold, and one that reads back as a link from there. Markdown makes a link
+ * of more addresses where they're bare: one with an underscore in its domain,
+ * for one.
+ */
+const BRACKETED_EMAIL =
+  /^[A-Za-z0-9._+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/;
 
 /** The blocks a chat message may hold, besides link definitions. */
 type ChatBlock = Blockquote | Code | List | Paragraph;
@@ -69,20 +86,20 @@ interface Reduction {
  * task list's boxes and a reference to a footnote show no text, so they go.
  * So does an image but for its alt text: showing an image loads its address,
  * which tells whoever sent it who read the message, and when. A link
- * definition no link refers to goes too, and a message that shows nothing is
- * left with nothing in it.
+ * definition no reference refers to is kept as the text it was typed as, and
+ * one that only an image or an emptied link referred to goes. A message that
+ * shows nothing is left with nothing in it.
  *
- * Either way the tree is left as one that can be written out: it reads back
- * as the same blocks, formatting and links, and text that isn't an address
- * as text. An address becomes a link, as Markdown makes it however it's
- * escaped, and the parser reads some tight lists in a quote as loose. For
- * this, some nodes become others that show the same: formatting inside the
- * same formatting becomes its content, for one, and link references are
- * numbered, with their definitions last.
+ * Either way the tree is left as one that can be written out and read back
+ * as the same, as the helpers below see to, except that an address becomes a
+ * link, as Markdown makes it however it's escaped, and the parser reads some
+ * tight lists in a quote as loose.
  */
 export function cleanChatTree(tree: Root): boolean {
+  // Before sanitizing, which drops a definition to an address no link may have.
+  const typed = typeUnusedDefinitions(tree);
   const reduction: Reduction = {
-    changed: sanitizeTree(tree),
+    changed: sanitizeTree(tree) || typed,
     definitions: [],
     labels: new Map(),
     visible: false,
@@ -98,6 +115,54 @@ export function cleanChatTree(tree: Root): boolean {
   return reduction.changed || used.length < definitions.length || (!visible && blocks.length > 0);
 }
 
+/** Whether everything under `parent` is what a chat message may hold, nested no deeper than one may. */
+export function holdsOnlyChat(parent: Parents, depth = 0): boolean {
+  for (const node of parent.children) {
+    const inside = node.type === 'list' || node.type === 'blockquote' ? depth + 1 : depth;
+    const isTask = node.type === 'listItem' && typeof node.checked === 'boolean';
+
+    if (!CHAT_NODES.has(node.type) || isTask || inside > MAX_CHAT_NESTING) {
+      return false;
+    }
+
+    if ('children' in node && !holdsOnlyChat(node, inside)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Replaces each link definition no reference refers to with a paragraph of
+ * the text it was typed as, in place. Returns whether there was one. Alone on
+ * a line, `[1]: Catan` is a definition, which shows nothing, and in a message
+ * it's meant as text.
+ */
+function typeUnusedDefinitions(tree: Root): boolean {
+  const referred = new Set<string>();
+  visit(tree, (node) => {
+    if (node.type === 'imageReference' || node.type === 'linkReference') {
+      referred.add(node.identifier);
+    }
+  });
+
+  let typed = false;
+  visit(tree, 'definition', (definition, index, parent) => {
+    if (parent && index !== undefined && !referred.has(definition.identifier)) {
+      parent.children[index] = { type: 'paragraph', children: [textOf(typedText(definition))] };
+      typed = true;
+    }
+  });
+
+  return typed;
+}
+
+/** A link definition as it was typed, but for how it was spaced and its title quoted. */
+function typedText({ identifier, label, title, url }: Definition): string {
+  return `[${label ?? identifier}]: ${url}${typeof title === 'string' ? ` "${title}"` : ''}`;
+}
+
 /** The definition each link reference kept resolves to, which is the first of its identifier. */
 function definitionsUsed({ definitions, labels }: Reduction): Definition[] {
   const first = new Map<string, Definition>();
@@ -111,7 +176,7 @@ function definitionsUsed({ definitions, labels }: Reduction): Definition[] {
   for (const [identifier, label] of labels) {
     const definition = first.get(identifier);
     if (definition) {
-      // Character references can put a blank line in a title. The serializer encodes one in a link's, but not here.
+      // However many spaces and line ends a title holds side by side, they show as one space.
       const title = definition.title?.replace(SPACES, ' ');
       used.push({ type: 'definition', identifier: label, label, title, url: definition.url });
     }
@@ -121,13 +186,22 @@ function definitionsUsed({ definitions, labels }: Reduction): Definition[] {
 }
 
 /**
- * Adds the blocks that `nodes` reduce to, at the end of `blocks`. What is
- * nested too deep adds its own there, rather than have each level copy them
- * from the one inside it.
+ * Adds the blocks that `nodes` reduce to, at the end of `blocks`. A list or a
+ * quote nested too deep, a footnote, an item and a table add the blocks they
+ * hold there, rather than have each level copy them from the one inside it.
  */
 function appendBlocks(blocks: ChatBlock[], nodes: readonly RootContent[], depth: number, reduction: Reduction): void {
   // An item of HTML can hold phrasing beside its blocks.
   for (const node of asBlocks(nodes)) {
+    const isTooDeep = (node.type === 'blockquote' || node.type === 'list') && depth >= MAX_CHAT_NESTING;
+
+    // A list nested too deep leaves its items, and an item its blocks, as HTML can hold one alone too.
+    if (isTooDeep || node.type === 'footnoteDefinition' || node.type === 'listItem' || node.type === 'table') {
+      reduction.changed = true;
+      appendBlocks(blocks, node.children, depth, reduction);
+      continue;
+    }
+
     switch (node.type) {
       case 'paragraph': {
         appendUnlessEmpty(blocks, toParagraph(toLine(node.children, reduction)), reduction);
@@ -147,40 +221,19 @@ function appendBlocks(blocks: ChatBlock[], nodes: readonly RootContent[], depth:
       }
 
       case 'blockquote': {
-        if (depth >= MAX_NESTING) {
-          reduction.changed = true;
-          appendBlocks(blocks, node.children, depth, reduction);
-        } else {
-          const children: ChatBlock[] = [];
-          appendBlocks(children, node.children, depth + 1, reduction);
-          appendUnlessEmpty(blocks, { ...node, children }, reduction);
-        }
-
+        const children: ChatBlock[] = [];
+        appendBlocks(children, node.children, depth + 1, reduction);
+        appendUnlessEmpty(blocks, { ...node, children }, reduction);
         break;
       }
 
       case 'list': {
-        if (depth >= MAX_NESTING) {
-          reduction.changed = true;
-          appendBlocks(blocks, node.children, depth, reduction);
-        } else {
-          const children: ListItem[] = [];
-          for (const item of node.children) {
-            appendUnlessEmpty(children, reduceItem(item, depth + 1, reduction), reduction);
-          }
-
-          appendUnlessEmpty(blocks, { ...node, children, start: writableStart(node, children.length) }, reduction);
+        const children: ListItem[] = [];
+        for (const item of node.children) {
+          appendUnlessEmpty(children, reduceItem(item, depth + 1, reduction), reduction);
         }
 
-        break;
-      }
-
-      case 'footnoteDefinition':
-      case 'listItem':
-      case 'table': {
-        // A list too deep leaves its items. HTML can hold an item or a row alone, too.
-        reduction.changed = true;
-        appendBlocks(blocks, node.children, depth, reduction);
+        appendUnlessEmpty(blocks, { ...node, children, start: writableStart(node, children.length) }, reduction);
         break;
       }
 
@@ -344,9 +397,8 @@ function toLine(nodes: readonly RootContent[], reduction: Reduction): PhrasingCo
 }
 
 /**
- * A paragraph of `line`, with a space before it if it starts with a link
- * whose text has code holding `]:`. Nothing can be escaped in code, so the
- * link would be read as a link definition.
+ * A paragraph of `line`. A link that starts it, and whose text has code
+ * holding `]:`, gets a space before it, to read back as it was.
  */
 function toParagraph(line: readonly PhrasingContent[]): Paragraph {
   const [first] = line;
@@ -392,7 +444,7 @@ function appendPhrasing(
           break;
         }
 
-        // A line ending in code shows as a space, and the line it ends could open a code fence.
+        // A line ending in code shows as a space, so it's written as one.
         noteShown(node.value, reduction);
         phrasing.push({ ...node, value: node.value.replace(LINE_ENDING, ' ') });
         break;
@@ -503,32 +555,39 @@ function settle(nodes: readonly PhrasingContent[]): PhrasingContent[] {
 }
 
 /**
- * A link's text, changed in two cases so that it reads back as it was. Text
- * that starts with `^` and has code holding `]:` gets a space before it, or
- * it would start a footnote where it starts a line. An email address linked
- * as itself gets an empty node after it, since the serializer writes one
- * that's alone as `<m@x.com>`, and not every address reads back from that.
+ * A link's text, changed so that it reads back as it was: text that starts
+ * with `^` and has code holding `]:` gets a space before it, and a link's
+ * text is kept out of angle brackets where it has to be.
  */
 function linkText(link: Link | LinkReference): PhrasingContent[] {
   const children = settle(link.children);
   const [first] = children;
-  if (first?.type !== 'text') {
-    return children;
-  }
 
-  if (first.value.startsWith('^') && children.some(hasLabelEnd)) {
+  if (first?.type === 'text' && first.value.startsWith('^') && children.some(hasLabelEnd)) {
     return [textOf(' '), ...children];
   }
 
-  const isEmail = link.type === 'link' && children.length === 1 && link.url === `mailto:${first.value}`;
-  return isEmail ? [first, textOf('')] : children;
+  return link.type === 'link' ? outOfBrackets(link.url, children) : children;
 }
 
 /**
- * Phrasing with each line of text as a node of its own. The serializer finds
- * a marker that starts a line by the newline before it, and one that is a
- * whole line by the newline after it too. It reads a newline once, so in one
- * node it would leave the marker on the next line unescaped.
+ * A link's text, with an empty text node after it where the serializer would
+ * write the link as `<text>`, a link to its own text as an email address, and
+ * that isn't to be written so: `<m@x.com_c>` reads back as text, brackets
+ * and all, and `<@ab>` is how a chat message names a user. With the node, it's
+ * written as any other link is.
+ */
+export function outOfBrackets(url: string, children: PhrasingContent[]): PhrasingContent[] {
+  const [text] = children;
+  const isBracketed = children.length === 1 && text.type === 'text' && url === `mailto:${text.value}`;
+
+  return isBracketed && !BRACKETED_EMAIL.test(text.value) ? [...children, textOf('')] : children;
+}
+
+/**
+ * Phrasing with each line of text as a node of its own, so that the
+ * serializer looks for a marker at the start of each, whatever the line
+ * before it holds.
  */
 function joinLines(nodes: readonly PhrasingContent[]): PhrasingContent[] {
   return joinText(nodes).flatMap((node): PhrasingContent[] =>
@@ -597,8 +656,8 @@ function trimAtBreaks(nodes: readonly PhrasingContent[]): PhrasingContent[] {
 
 /**
  * The label a link reference and its definition are written with: a number,
- * the same one for each reference to the same definition. A label of the
- * sender's can be read back as another one, or as none. Written in full, as
+ * the same one for each reference to the same definition. So a label reads
+ * back as it's written, whatever the sender's held. Written in full, as
  * `[text][1]`, a reference is also read as nothing else before a `:` or a
  * link, as one written by its text alone could be.
  */
