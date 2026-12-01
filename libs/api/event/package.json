@@ -20,7 +20,7 @@
     ],
     "targets": {
       "test": {
-        "// inputs": "The inferred list plus the Prisma schema and its parser: chat-access.spec.ts compares the event chat defaults with the schema's, so without them a schema-only change keeps this task's hash and replays a cached pass (#1544).",
+        "// inputs": "The inferred list plus the Prisma schema and its parser: chat-access.spec.ts and effective-policy.spec.ts compare the event policy defaults they copy with the schema's, so without them a schema-only change keeps this task's hash and replays a cached pass (#1544).",
         "inputs": [
           "default",
           "^production",
