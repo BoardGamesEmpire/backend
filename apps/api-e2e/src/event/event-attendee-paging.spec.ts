@@ -1,4 +1,3 @@
-import { EventParticipationStatus, SystemRole } from '@bge/database';
 import type { Actors, AuthenticatedActor } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
 import { randomUUID } from 'node:crypto';
@@ -6,6 +5,7 @@ import request from 'supertest';
 import { requireBaseUrl } from '../support/e2e-env';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
+import { arrangeAttendee } from './event-fixtures';
 import { attendeesPath, createEventClient, EVENTS_PATH } from './event-request';
 import { attendeeEnvelope, eventDetailEnvelope, listAttendeesEnvelope } from './event-wire';
 
@@ -70,18 +70,7 @@ describe('GET /api/events/:eventId/attendees pages (#373)', () => {
       select: { createdAt: true },
     });
     for (const attendee of [first, second]) {
-      await db.client.eventAttendee.create({
-        data: {
-          createdAt,
-          // What an accepted invite writes: a registered user is Attending,
-          // dated, never left at the schema's Invited (#742).
-          status: EventParticipationStatus.Attending,
-          rsvpDate: createdAt,
-          event: { connect: { id: eventId } },
-          user: { connect: { id: attendee.user.id } },
-          role: { create: { role: { connect: { name: SystemRole.EventParticipant } } } },
-        },
-      });
+      await arrangeAttendee(db.client, { eventId, joinedAt: createdAt, userId: attendee.user.id });
     }
 
     const pages = [];

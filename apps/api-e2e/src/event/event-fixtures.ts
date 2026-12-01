@@ -1,5 +1,5 @@
 import type { PrismaClient } from '@bge/database';
-import { ContentType, GameMedium, PlatformType, Reach } from '@bge/database';
+import { ContentType, EventParticipationStatus, GameMedium, PlatformType, Reach, SystemRole } from '@bge/database';
 import { randomUUID } from 'node:crypto';
 import { arrangeCollectionEntry } from '../game-collection/game-collection-fixtures';
 import { tabletopPlatform } from '../support/seeded-platforms';
@@ -8,6 +8,32 @@ const HOUR_MS = 60 * 60 * 1000;
 
 /** An ISO timestamp `hours` from now, or before now when negative, as a date's start or end is sent. */
 export const hoursFromNow = (hours: number): string => new Date(Date.now() + hours * HOUR_MS).toISOString();
+
+/**
+ * Makes `userId` an attendee of the event by writing the row an accepted
+ * invite writes: a participant, Attending and dated, never left at the
+ * schema's Invited (#742). For a spec that needs many attendees, one no route
+ * seats, or a time of joining of its own; `inviteAndAccept` is the way in
+ * otherwise.
+ */
+export async function arrangeAttendee(
+  prisma: PrismaClient,
+  { eventId, joinedAt = new Date(), userId }: { eventId: string; joinedAt?: Date; userId: string },
+): Promise<{ attendeeId: string }> {
+  const { id } = await prisma.eventAttendee.create({
+    data: {
+      createdAt: joinedAt,
+      status: EventParticipationStatus.Attending,
+      rsvpDate: joinedAt,
+      event: { connect: { id: eventId } },
+      user: { connect: { id: userId } },
+      role: { create: { role: { connect: { name: SystemRole.EventParticipant } } } },
+    },
+    select: { id: true },
+  });
+
+  return { attendeeId: id };
+}
 
 /**
  * An offered entry for `ownerId`'s attendee row on `eventId`: a fresh game in

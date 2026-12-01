@@ -35,8 +35,9 @@ interface ArrangedMessage {
  * a reply stays inside its event chat, a deleted account leaves its messages
  * without a name, and a removed occurrence leaves its tag's snapshot.
  *
- * Messages are written with raw inserts. The send route doesn't exist yet,
- * and these are the database's guarantees, which hold whatever writes the row.
+ * Messages are written with raw inserts rather than sent. These are the
+ * database's guarantees, which hold whatever writes the row; what the chat's
+ * routes do is `event-chat-messages.spec.ts` (#1545).
  * Events and occurrences are made through their routes, as the other event
  * specs make them.
  */
