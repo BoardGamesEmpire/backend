@@ -1,3 +1,4 @@
+import { AuditContextModule } from '@bge/actor-context';
 import { DatabaseModule } from '@bge/database';
 import { InvitesModule } from '@bge/invites';
 import { NotificationsServiceModule } from '@bge/notifications-service';
@@ -6,6 +7,8 @@ import { QuotaModule } from '@bge/quota';
 import { Module } from '@nestjs/common';
 import { EventAttendeeController } from './attendee/event-attendee.controller';
 import { EventAttendeeService } from './attendee/event-attendee.service';
+import { ChatMessageService } from './chat/chat-message.service';
+import { EventChatController } from './chat/event-chat.controller';
 import { EventController } from './event.controller';
 import { EventService } from './event.service';
 import { HouseholdEventsController } from './household-events.controller';
@@ -34,7 +37,17 @@ import { EventPolicyService } from './policy/event-policy.service';
   // QuotaModule supplies QuotaService to the invite create, and to the
   // event's create, which invites its invitees: each gates
   // `event_invite_daily_count` in its own transaction (#742).
-  imports: [DatabaseModule, PermissionsModule, NotificationsServiceModule, InvitesModule, QuotaModule],
+  //
+  // AuditContextModule supplies AuditContextService, which EventChatController
+  // reads the request's actor from and passes to ChatMessageService (#1545).
+  imports: [
+    AuditContextModule,
+    DatabaseModule,
+    PermissionsModule,
+    NotificationsServiceModule,
+    InvitesModule,
+    QuotaModule,
+  ],
   controllers: [
     EventController,
     HouseholdEventsController,
@@ -46,6 +59,7 @@ import { EventPolicyService } from './policy/event-policy.service';
     LineupController,
     EventPolicyController,
     EventInviteController,
+    EventChatController,
   ],
   providers: [
     EventService,
@@ -59,6 +73,7 @@ import { EventPolicyService } from './policy/event-policy.service';
     EventPolicyService,
     EventInviteService,
     EventInviteResponder,
+    ChatMessageService,
   ],
   // EventInviteResponder is the event's side of the party routes under
   // `/invites`, which `@bge/party-invite` serves for every kind of invite

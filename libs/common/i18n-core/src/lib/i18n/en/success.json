@@ -67,6 +67,11 @@
   "event_policy": {
     "updated": "Event policy updated"
   },
+  "event_chat": {
+    "sent": "Message sent",
+    "edited": "Message edited",
+    "deleted": "Message deleted"
+  },
   "occurrence_policy": {
     "updated": "Occurrence policy updated"
   },
