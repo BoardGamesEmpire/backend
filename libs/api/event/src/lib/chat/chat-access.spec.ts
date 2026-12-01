@@ -60,8 +60,8 @@ const chatColumnDefaults = (): Record<string, unknown> =>
 
 const ALL_GRANTS: ChatGrants = { read: true, post: true, moderate: true, deleteOwn: true, editOwn: true };
 
-/** A moderator who may post: the access a host reads with, own grants and all. */
-const READS_AS_MODERATOR = {
+/** Whoever moderates the chat and may post: the access a host reads with, own grants and all. */
+const MODERATING_ACCESS = {
   canRead: true,
   attendeeId: 'attendee-1',
   moderates: true,
@@ -97,7 +97,7 @@ const ADMITTED: readonly [EventChatAccess, EventParticipationStatus, boolean][] 
 ];
 
 describe('decideChatAccess (#1543, #1544)', () => {
-  it('lets an attending participant read and post, as no moderator', () => {
+  it('lets an attending participant read and post, moderating nothing', () => {
     expect(decideChatAccess(facts(), NOW)).toEqual({
       canRead: true,
       attendeeId: 'attendee-1',
@@ -166,7 +166,7 @@ describe('decideChatAccess (#1543, #1544)', () => {
         NOW,
       );
 
-      expect(access).toEqual(READS_AS_MODERATOR);
+      expect(access).toEqual(MODERATING_ACCESS);
     });
 
     // Moderating is a grant, not a role name: the shipped catalog gives the
@@ -180,7 +180,7 @@ describe('decideChatAccess (#1543, #1544)', () => {
     });
 
     it.each([SystemRole.EventOrganizer, SystemRole.EventParticipant, SystemRole.EventGuest, SystemRole.EventSpectator])(
-      'counts a %s as no moderator',
+      'counts a %s as moderating nothing',
       (role) => {
         expect(decideChatAccess(facts({ role }), NOW)).toEqual(expect.objectContaining({ moderates: false }));
       },
@@ -251,7 +251,7 @@ describe('decideChatAccess (#1543, #1544)', () => {
         NOW,
       );
 
-      expect(access).toEqual(READS_AS_MODERATOR);
+      expect(access).toEqual(MODERATING_ACCESS);
     });
   });
 
@@ -277,9 +277,7 @@ describe('decideChatAccess (#1543, #1544)', () => {
 
     // Hosts, co-hosts and event moderators always read and post (#1544).
     it.each(MODERATING_ROLES)('lets a %s read and post', (role) => {
-      expect(decideChatAccess(facts({ role, policy: policy({ chatEnabled: false }) }), NOW)).toEqual(
-        READS_AS_MODERATOR,
-      );
+      expect(decideChatAccess(facts({ role, policy: policy({ chatEnabled: false }) }), NOW)).toEqual(MODERATING_ACCESS);
     });
 
     // Only a cancelled or archived event stops them posting (#1544).
@@ -389,24 +387,24 @@ describe('decideChatAccess (#1543, #1544)', () => {
   // A reader's own messages are theirs through their own grants, which the
   // event's policy doesn't touch: an edit is a post that needs the edit grant
   // too, and a delete is allowed while the chat is read-only or the author is
-  // muted (#1545).
+  // under a host mute (#1545).
   describe('own messages (#1545)', () => {
     const MUTED_AT = new Date('2026-11-26T10:00:00.000Z');
     const MUTED_UNTIL = new Date('2026-11-26T13:00:00.000Z');
     const REFUSED_EDIT = { allowed: false, refusal: 'EVENT_CHAT_EDIT_NOT_ALLOWED', mutedUntil: null };
 
     // Grants of a plain participant: every grant but the moderating one, so a
-    // reader's post follows the event's policy and a mute or a closed event.
+    // reader's post follows the event's policy, a host mute and a closed event.
     const PARTICIPANT_GRANTS: ChatGrants = { ...ALL_GRANTS, moderate: false };
 
-    // The same grants held by a moderator, written out so it is plain which
-    // case moderates.
-    const MODERATOR_GRANTS: ChatGrants = { ...ALL_GRANTS, moderate: true };
+    // The same grants with the moderating one, written out so it is plain
+    // which case moderates.
+    const MODERATING_GRANTS: ChatGrants = { ...ALL_GRANTS, moderate: true };
 
     const withoutEdit: ChatGrants = { ...PARTICIPANT_GRANTS, editOwn: false };
     const withoutDelete: ChatGrants = { ...PARTICIPANT_GRANTS, deleteOwn: false };
 
-    /** Each way the post is refused, as facts overrides, with the refusal it gives. */
+    /** Each way but a missing post grant that the post is refused, as facts overrides, with the refusal it gives. */
     const POST_REFUSALS: readonly [string, Partial<ChatFacts>, ChatPost][] = [
       ['cancelled', { cancelledAt: NOW }, { allowed: false, refusal: 'EVENT_CHAT_READ_ONLY', mutedUntil: null }],
       ['archived', { archivedAt: NOW }, { allowed: false, refusal: 'EVENT_CHAT_READ_ONLY', mutedUntil: null }],
@@ -461,7 +459,7 @@ describe('decideChatAccess (#1543, #1544)', () => {
     });
 
     it.each(MODERATING_ROLES)('refuses an edit to a %s who holds no edit grant, though they moderate', (role) => {
-      const access = decideChatAccess(facts({ role, grants: { ...MODERATOR_GRANTS, editOwn: false } }), NOW);
+      const access = decideChatAccess(facts({ role, grants: { ...MODERATING_GRANTS, editOwn: false } }), NOW);
 
       expect(access).toEqual(expect.objectContaining({ moderates: true, post: { allowed: true }, edit: REFUSED_EDIT }));
     });
@@ -491,7 +489,7 @@ describe('decideChatAccess (#1543, #1544)', () => {
 
     it.each([
       ['participant', SystemRole.EventParticipant, PARTICIPANT_GRANTS],
-      ['host', SystemRole.EventHost, MODERATOR_GRANTS],
+      ['host', SystemRole.EventHost, MODERATING_GRANTS],
     ])(
       'lets a %s delete their own message when they hold the grant, and not when they do not',
       (_name, role, grants) => {
@@ -502,7 +500,7 @@ describe('decideChatAccess (#1543, #1544)', () => {
       },
     );
 
-    // A delete follows its grant alone: no post refusal, a moderator's powers
+    // A delete follows its grant alone: no post refusal, the grant to moderate
     // or the lack of an edit grant changes it.
     it.each([
       ['host-muted', { hostMutedAt: MUTED_AT, hostMutedUntil: null }],
@@ -519,7 +517,7 @@ describe('decideChatAccess (#1543, #1544)', () => {
 
     describe.each([
       ['participant', SystemRole.EventParticipant, withoutDelete],
-      ['host', SystemRole.EventHost, { ...MODERATOR_GRANTS, deleteOwn: false }],
+      ['host', SystemRole.EventHost, { ...MODERATING_GRANTS, deleteOwn: false }],
     ])('a %s who holds no delete grant', (_name, role, grants) => {
       it.each([
         ['host-muted', { hostMutedAt: MUTED_AT, hostMutedUntil: null }],
@@ -636,7 +634,7 @@ describe('chatAccess (#1543)', () => {
     expect(db.eventAttendee.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({ where: expect.objectContaining({ eventId: 'event-1', userId: 'user-1' }) }),
     );
-    expect(access).toEqual({ ...READS_AS_MODERATOR, attendeeId: 'attendee-7' });
+    expect(access).toEqual({ ...MODERATING_ACCESS, attendeeId: 'attendee-7' });
   });
 
   it('refuses a signed-in user with no attendance on the event', async () => {

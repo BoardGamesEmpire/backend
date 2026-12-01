@@ -620,7 +620,7 @@ describe('prepareChatMarkdown (#1545)', () => {
 
       expect([...new Set(storedOutsideCode(stored))].sort()).toEqual([...kept].sort());
       expect(tokensInText(stored).filter((token) => !kept.some((id) => token === `<@${id}>`))).toEqual([]);
-      expect(storedMentionIds(stored)).toEqual(expect.arrayContaining(kept));
+      expect([...storedMentionIds(stored)].sort()).toEqual([...kept].sort());
     });
 
     // chat.spec.ts holds holdsOnlyChat to a list of its own.
@@ -647,8 +647,36 @@ describe('storedMentionIds (#1545)', () => {
     expect(storedMentionIds(`<@${'a'.repeat(64)}>`)).toEqual(['a'.repeat(64)]);
   });
 
-  it('reads by pattern alone, so in code too', () => {
-    expect(storedMentionIds('`<@ana>` and \\<@bob>')).toEqual(['ana', 'bob']);
+  // Code is stored as it was sent, and a mention in it names nobody, so a
+  // user spelled there is no mention of theirs (#1545).
+  it.each([
+    ['inline code', '`<@bob>` and <@ana>'],
+    ['a fenced code block', '```\n<@bob>\n```\n\n<@ana>'],
+    ['a tilde fence', '~~~\n<@bob>\n~~~\n\n<@ana>'],
+    ['an indented code block', '    <@bob>\n\n<@ana>'],
+    ['code in a list', '- `<@bob>`\n- <@ana>'],
+  ])('lists no id that %s spells', (_, stored) => {
+    expect(storedMentionIds(stored)).toEqual(['ana']);
+  });
+
+  it('lists an id escaped as text, which is stored only where a send kept it', () => {
+    expect(storedMentionIds('\\<@bob>')).toEqual(['bob']);
+  });
+
+  it('parses only text that spells an id as stored', () => {
+    jest.mocked(parseMarkdown).mockClear();
+
+    expect(storedMentionIds('*hi* @ana <@ana|A>')).toEqual([]);
+    expect(parseMarkdown).not.toHaveBeenCalled();
+  });
+
+  it('names nobody in text over the bound on what is parsed, or too deep to read', () => {
+    expect(storedMentionIds(`<@ana> ${'*a* '.repeat(100_000)}`)).toEqual([]);
+
+    jest.mocked(parseMarkdown).mockImplementationOnce(() => {
+      throw new RangeError('Maximum call stack size exceeded');
+    });
+    expect(storedMentionIds('<@ana>')).toEqual([]);
   });
 
   it('lists nothing for text that names nobody', () => {

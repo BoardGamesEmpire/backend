@@ -40,6 +40,9 @@ export type ChatSend = Readonly<Record<string, unknown>> | string;
  * callers keep `.expect()`, except the three that parse a success.
  */
 export interface EventChatClient {
+  /** `DELETE /api/events/:eventId/chat/messages/:messageId`. */
+  delete(caller: Caller, eventId: string, messageId: string): request.Test;
+
   /** `PATCH /api/events/:eventId/chat/messages/:messageId` with `body` as the new text. */
   edit(caller: Caller, eventId: string, messageId: string, body: string): request.Test;
 
@@ -51,9 +54,6 @@ export interface EventChatClient {
 
   /** The page of history, failing the test unless the read answers 200. */
   page(caller: Caller, eventId: string, query?: ChatHistoryQuery): Promise<ChatHistoryWire>;
-
-  /** `DELETE /api/events/:eventId/chat/messages/:messageId`. */
-  remove(caller: Caller, eventId: string, messageId: string): request.Test;
 
   /** `DELETE /api/events/:eventId/attendees/:attendeeId`: a host taking an attendee out of the event. */
   removeAttendee(caller: Caller, eventId: string, attendeeId: string): request.Test;
@@ -88,6 +88,8 @@ export function createEventChatClient(baseUrl: string): EventChatClient {
     request(baseUrl).patch(chatMessagePath(eventId, messageId)).set(caller.headers).send({ body });
 
   return {
+    delete: (caller, eventId, messageId) =>
+      request(baseUrl).delete(chatMessagePath(eventId, messageId)).set(caller.headers),
     edit,
     edited: async (caller, eventId, messageId, body) =>
       chatMessageEnvelope(
@@ -97,8 +99,6 @@ export function createEventChatClient(baseUrl: string): EventChatClient {
     history,
     page: async (caller, eventId, query) =>
       chatHistoryEnvelope(await history(caller, eventId, query).expect(200), 'GET /api/events/:eventId/chat/messages'),
-    remove: (caller, eventId, messageId) =>
-      request(baseUrl).delete(chatMessagePath(eventId, messageId)).set(caller.headers),
     removeAttendee: (caller, eventId, attendeeId) =>
       request(baseUrl)
         .delete(`${attendeesPath(eventId)}/${attendeeId}`)

@@ -4,7 +4,9 @@ import { ResourceType } from '@bge/database';
 import { ChatEvents } from '../constants';
 
 /** What the audit log keeps of a chat message: which one, whose, and when it was deleted. Never its text. */
-type ChatMessageSnapshot = Readonly<Pick<EventChatMessage, 'authorId' | 'deletedAt' | 'eventId' | 'id' | 'sequence'>>;
+export type ChatMessageSnapshot = Readonly<
+  Pick<EventChatMessage, 'authorId' | 'deletedAt' | 'eventId' | 'id' | 'sequence'>
+>;
 
 /**
  * Someone other than its author deleted a chat message, or the author's

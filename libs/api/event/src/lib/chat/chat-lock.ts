@@ -4,23 +4,18 @@ import type { ChatReader } from './chat-refusals';
 import { chatReadRefusal, requireChatReader, requireChatUserId } from './chat-refusals';
 
 /**
- * Holds the event and the caller's attendee row as they are, and the caller's
- * account from being deleted, until the caller's transaction ends, then answers
- * the actor's access read under those locks, throwing the coded refusal of a
- * chat they can't read (`requireChatReader`, #1545). Run it first in the write's
+ * Holds the event and the actor's attendee row as they are, and the actor's
+ * account from being deleted, until the transaction ends, then answers the
+ * actor's access read under those locks, throwing the coded refusal of a chat
+ * they can't read (`requireChatReader`, #1545). Run it first in the write's
  * own transaction, and judge the write from the access it returns.
  *
- * It takes the caller's user row `FOR KEY SHARE`, then the event's row
- * `FOR SHARE`, then the caller's attendee row `FOR SHARE`. The first waits on
- * the deletion of the caller's account, and comes before the event's row
- * because that deletion clears the account from the attendee rows, and from
- * the event rows it cancelled or deleted, while holding the user row that a
- * message's foreign key needs. The second waits on a cancel, an archive, a
- * policy edit and the event's delete, and the third on the caller's RSVP and
- * on a host removing them, since each updates its row: whichever comes second
- * sees the first. A removal deletes the attendee's event role while it holds
- * their row, so which role it is holds too. The lock order, and why it can't
- * deadlock with the event's other writes, is stated once on `shareLiveEvent`.
+ * The event's row waits on a cancel, an archive, a policy edit and the event's
+ * delete, and the attendee's row on the actor's RSVP and on a host removing
+ * them, since each updates its row: whichever comes second sees the first. A
+ * removal deletes the attendee's event role while it holds their row, so which
+ * role it is holds too. The lock order, why the user's row comes first, and why
+ * it can't deadlock with the event's other writes are on `shareLiveEvent`.
  *
  * It doesn't hold the host mute's row, the event role's grants or the
  * household's delete, so a host mute's write must take the target's attendee
@@ -31,7 +26,7 @@ import { chatReadRefusal, requireChatReader, requireChatUserId } from './chat-re
  * and answers `EVENT_CHAT_NOT_FOUND` for a deleted event and a removed attendee
  * alike. With no attendee row to lock, a deleted account's included, it answers
  * the same without reading the facts: an invite accept could otherwise seat the
- * caller in between, on a row nothing here holds.
+ * actor in between, on a row nothing here holds.
  *
  * Any actor but a user signed in as themself is refused before the first
  * query, so nothing is locked for them.
@@ -40,7 +35,6 @@ export async function lockChatReader(
   tx: Prisma.TransactionClient,
   actor: Actor | null,
   eventId: string,
-  now?: Date,
 ): Promise<ChatReader> {
   const userId = requireChatUserId(actor);
 
@@ -55,7 +49,7 @@ export async function lockChatReader(
     throw chatReadRefusal('EVENT_CHAT_NOT_FOUND');
   }
 
-  // `now` is passed on unset, so a host mute is judged after the wait for the
-  // locks, which can outlast it.
-  return requireChatReader(tx, actor, eventId, now);
+  // A host mute is judged at a moment read here, after the wait for the locks,
+  // which can outlast it.
+  return requireChatReader(tx, actor, eventId);
 }

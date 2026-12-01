@@ -116,7 +116,7 @@ describe('who an event chat admits (#1545)', () => {
     history: await chat.history(caller, eventId),
     send: await chat.send(caller, eventId, 'Sent by someone the chat may refuse'),
     edit: await chat.edit(caller, eventId, messageId, 'Edited by someone the chat may refuse'),
-    delete: await chat.remove(caller, eventId, messageId),
+    delete: await chat.delete(caller, eventId, messageId),
   });
 
   /**
@@ -163,13 +163,13 @@ describe('who an event chat admits (#1545)', () => {
     const own = await chat.sent(actor, eventId, 'Here now');
     expect(own.author?.id).toBe(actor.user.id);
     await chat.edit(actor, eventId, own.id, 'Here now, edited').expect(200);
-    await chat.remove(actor, eventId, own.id).expect(200);
+    await chat.delete(actor, eventId, own.id).expect(200);
 
     expectErrorEnvelope(await chat.edit(actor, eventId, messageId, 'Not theirs to edit'), {
       status: 403,
       code: 'EVENT_CHAT_NOT_AUTHOR',
     });
-    expectErrorEnvelope(await chat.remove(actor, eventId, messageId), {
+    expectErrorEnvelope(await chat.delete(actor, eventId, messageId), {
       status: 403,
       code: 'EVENT_CHAT_DELETE_NOT_ALLOWED',
     });
@@ -278,14 +278,14 @@ describe('who an event chat admits (#1545)', () => {
 
     it('refuses an anonymous user on the event', async () => {
       const host = await actors.user();
-      const guest = await actors.anonymous();
+      const anonymous = await actors.anonymous();
       const arranged = await arrangeChat(host);
 
       // No route seats an anonymous user, so their row is written directly.
       // The chat refuses them for who they are.
-      await arrangeAttendee(db.client, { eventId: arranged.eventId, userId: guest.user.id });
+      await arrangeAttendee(db.client, { eventId: arranged.eventId, userId: anonymous.user.id });
 
-      await expectRefusedEverywhere(guest, arranged, USER_REQUIRED);
+      await expectRefusedEverywhere(anonymous, arranged, USER_REQUIRED);
 
       // Control: what refuses them is the account, not the row.
       const attendee = await actors.user();
@@ -327,7 +327,10 @@ describe('who an event chat admits (#1545)', () => {
       return outcomes;
     };
 
-    /** A message of the attendee's for each RSVP, so each can be edited or deleted under its own. */
+    /**
+     * A message of the attendee's for each RSVP, so each can be edited or
+     * deleted under its own. The cast: `fromEntries` types every key as string.
+     */
     const ownByRsvp = async (attendee: AuthenticatedActor, eventId: string) =>
       Object.fromEntries(
         await Promise.all(
@@ -367,7 +370,7 @@ describe('who an event chat admits (#1545)', () => {
       );
 
       // A reader deletes their own message, without posting, and a non-reader doesn't.
-      expect(await outcomes(async (status) => chat.remove(attendee, eventId, own[status]))).toEqual(
+      expect(await outcomes(async (status) => chat.delete(attendee, eventId, own[status]))).toEqual(
         expectedBy(level, '200', '403 EVENT_CHAT_READ_NOT_ALLOWED'),
       );
       const standing = await db.client.eventChatMessage.findMany({
@@ -431,7 +434,7 @@ describe('who an event chat admits (#1545)', () => {
       expect(outcomeOf(await chat.send(spectator, eventId, 'Again'))).toBe('403 EVENT_CHAT_POST_NOT_ALLOWED');
       expect(outcomeOf(await chat.edit(spectator, eventId, own.id, 'Again'))).toBe('403 EVENT_CHAT_POST_NOT_ALLOWED');
       // What they sent is still theirs to take back.
-      await chat.remove(spectator, eventId, own.id).expect(200);
+      await chat.delete(spectator, eventId, own.id).expect(200);
     });
 
     it('hides a chat turned off from all but its host, co-host and event moderator, and shows it again turned on', async () => {
@@ -468,7 +471,7 @@ describe('who an event chat admits (#1545)', () => {
         expect((await chat.history(attendee, eventId).expect(200)).text).toContain(marker);
         const own = await chat.sent(attendee, eventId, 'While it is off');
         await chat.edit(attendee, eventId, own.id, 'While it is off, edited').expect(200);
-        await chat.remove(attendee, eventId, own.id).expect(200);
+        await chat.delete(attendee, eventId, own.id).expect(200);
       }
 
       await chat.setPolicy(host, eventId, { chatEnabled: true }).expect(200);
@@ -480,8 +483,9 @@ describe('who an event chat admits (#1545)', () => {
   });
 
   // An event chat's history is held to the ability too, the one place it is
-  // (#1545, ADR 0009). A denial an operator gives a user directly refuses the
-  // history, and leaves the writes, which the access check alone decides.
+  // (#1545, ADR 0009). A direct denial with no condition, which no route writes
+  // today, refuses the history, and leaves the writes, which the access check
+  // alone decides.
   it('refuses the history to an attendee denied the read directly, and takes their messages', async () => {
     const host = await actors.user();
     const admin = await actors.admin();
@@ -520,7 +524,7 @@ describe('who an event chat admits (#1545)', () => {
 
     const own = await chat.sent(denied, eventId, 'I can still post');
     await chat.edit(denied, eventId, own.id, 'I can still post, edited').expect(200);
-    await chat.remove(denied, eventId, own.id).expect(200);
+    await chat.delete(denied, eventId, own.id).expect(200);
   });
 
   // The routes that set a host mute are #1552's. This is what the chat makes
@@ -555,7 +559,7 @@ describe('who an event chat admits (#1545)', () => {
         }
 
         expect((await chat.history(muted, eventId).expect(200)).text).toContain(marker);
-        await chat.remove(muted, eventId, own.id).expect(200);
+        await chat.delete(muted, eventId, own.id).expect(200);
 
         // Past its end, it no longer holds.
         await mute(hoursFromNow(-1));
@@ -596,8 +600,8 @@ describe('who an event chat admits (#1545)', () => {
 
       /** The participant takes back their own message, and the host removes another. */
       const deletePair = async (pair: { readonly ours: string; readonly theirs: string }) => {
-        await chat.remove(participant, eventId, pair.theirs).expect(200);
-        await chat.remove(host, eventId, pair.ours).expect(200);
+        await chat.delete(participant, eventId, pair.theirs).expect(200);
+        await chat.delete(host, eventId, pair.ours).expect(200);
         await expect(
           db.client.eventChatMessage.count({
             where: { id: { in: [pair.ours, pair.theirs] }, body: null, deletedAt: { not: null } },

@@ -294,9 +294,9 @@ describe('event chat storage (#1543)', () => {
     expect(await db.client.eventChatMessage.count({ where: { eventId } })).toBe(4);
   });
 
-  // Each author is a fresh account that shares nothing: it owns only what
-  // signing up gives it (sessions, its sign-in method, profile, preferences,
-  // role and wishlist), all of which cascade, and it created neither event.
+  // The author is a fresh account: it owns only what signing up gives it
+  // (sessions, its sign-in method, profile, preferences, role and wishlist), all
+  // of which cascade, and it created neither event.
   // So nothing but the chat's own keys decides the delete (#1277).
   //
   // The author holds the same client request id in two events, which the

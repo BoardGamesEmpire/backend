@@ -4,7 +4,6 @@ import { createMockDatabaseService } from '@bge/testing';
 import { ATTENDEE_USER_AND_ROLE_INCLUDE } from '../constants/attendee-user-and-role.constant';
 import type { ChatMessageRow } from './chat-message.view';
 import { CHAT_MESSAGE_SELECT, toChatMessageDtos } from './chat-message.view';
-import { MAX_CHAT_MENTIONS } from './dto/send-chat-message.dto';
 
 const SENT = new Date('2026-11-26T12:00:00.000Z');
 const EDITED = new Date('2026-11-26T12:05:00.000Z');
@@ -340,17 +339,23 @@ describe('toChatMessageDtos (#1545)', () => {
       expect(message.mentions).toEqual([{ userId: 'ana', username: 'ana', displayName: null }]);
     });
 
-    // The text of a message is found by pattern, code included, so it can
-    // spell more ids than a message may mention. Only as many as it may
-    // mention are looked up, which bounds the read for a page.
-    it(`looks up no more than the ${MAX_CHAT_MENTIONS} ids a message may mention`, async () => {
-      const ids = Array.from({ length: MAX_CHAT_MENTIONS + 5 }, (_, index) => `u${index}`);
-      attending(...ids.map((id) => attendee(id, id)));
+    // A send stores code as it was sent and keeps no mention in it, so an
+    // attendee whose id code spells, one who can't read the chat among them,
+    // is not mentioned (#1545).
+    it('names nobody whose id code spells', async () => {
+      attending(attendee('ana', 'ana', 'Ana B'), attendee('bo', 'bo'));
 
-      const [message] = await view(row({ body: `\`${ids.map((id) => `<@${id}>`).join('')}\`` }));
+      const [message] = await view(row({ body: 'Ping `<@bo>`\n\n```\n<@bo>\n```\n\nand <@ana>' }));
 
-      expect(askedFor()).toEqual({ in: ids.slice(0, MAX_CHAT_MENTIONS) });
-      expect(message.mentions.map(({ userId }) => userId)).toEqual(ids.slice(0, MAX_CHAT_MENTIONS));
+      expect(askedFor()).toEqual({ in: ['ana'] });
+      expect(message.mentions.map(({ userId }) => userId)).toEqual(['ana']);
+    });
+
+    it('asks nothing for a message whose only ids are in code', async () => {
+      const [message] = await view(row({ body: 'Ping `<@bo>`' }));
+
+      expect(message.mentions).toEqual([]);
+      expect(db.eventAttendee.findMany).not.toHaveBeenCalled();
     });
 
     it('names nobody for the text of the message replied to', async () => {

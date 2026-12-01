@@ -27,9 +27,9 @@ export const MAX_CHAT_ID_LENGTH = 128;
  * It is read as sent: implicit conversion would store the number 5 as the
  * text '5'. It isn't trimmed, since Markdown reads the spaces a line starts
  * with, and it may be blank here: the service refuses a message with nothing
- * to show, blank or reduced to nothing, with one code,
- * `EVENT_CHAT_MESSAGE_EMPTY`. The limit counts characters as class-validator
- * does, an emoji as one. Postgres refuses a null character in text.
+ * that can be shown with one code, `EVENT_CHAT_MESSAGE_EMPTY`. The limit counts
+ * characters as class-validator does: Unicode code points, less a U+FE0E or
+ * U+FE0F after another. Postgres refuses a null character in text.
  *
  * `note` ends the field's description with what only one of the two says.
  */
@@ -40,8 +40,9 @@ export function ChatMessageBodyProperty(note?: string): PropertyDecorator {
         "The message's text, as Markdown. Bold, italics, strikethrough, links, lists, block quotes, inline code " +
         'and code blocks are kept, and anything else is reduced to its text. `<@userId>` or `<@userId|Label>` ' +
         'mentions a user: one who can read the event chat is stored as `<@userId>`, and any other becomes the ' +
-        `text \`@Label\`. At most ${MAX_CHAT_MENTIONS} users may be mentioned, or the answer is 400 ` +
-        '`EVENT_CHAT_TOO_MANY_MENTIONS`. A message with nothing left to show answers 400 `EVENT_CHAT_MESSAGE_EMPTY`.' +
+        `text \`@Label\`. A token in code is no mention. At most ${MAX_CHAT_MENTIONS} users may be mentioned, or ` +
+        'the answer is 400 `EVENT_CHAT_TOO_MANY_MENTIONS`. A message with nothing that can be shown answers 400 ' +
+        '`EVENT_CHAT_MESSAGE_EMPTY`.' +
         (note === undefined ? '' : ` ${note}`),
       maxLength: MAX_CHAT_MESSAGE_LENGTH,
     }),

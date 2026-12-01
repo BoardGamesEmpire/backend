@@ -31,7 +31,9 @@ export class ChatReplyToDto {
   @ApiProperty({
     type: String,
     nullable: true,
-    description: "The replied-to message's text, as Markdown. Null once that message is deleted.",
+    description:
+      "The replied-to message's text, as Markdown. The users its `<@id>`s name may not be in `mentions`. Null once " +
+      'that message is deleted.',
   })
   body!: string | null;
 
@@ -155,8 +157,9 @@ export class ChatMessageDto {
   @ApiProperty({
     type: [ChatMentionDto],
     description:
-      "The users the message's text names with `<@id>`, in the order it first names them, with the names to " +
-      "show for each. Only the event's attendees are named, those removed since included, and at most " +
+      'The users the message mentions, in the order its text first names them, with the names to show for each. ' +
+      'A mention is kept only for a user who could read the event chat when it was sent, and a `<@id>` in code ' +
+      "mentions nobody. Only the event's attendees are named, those removed since included, and at most " +
       `${MAX_CHAT_MENTIONS} for one message. Empty for a deleted message.`,
   })
   mentions!: ChatMentionDto[];

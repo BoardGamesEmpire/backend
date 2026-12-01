@@ -36,8 +36,7 @@ describe('lockChatReader (#1545)', () => {
   /** Each statement and read in the order they ran: the mocks count their calls apart. */
   let order: { statement: string; values?: unknown[] }[];
 
-  const lock = (actor: Actor | null, now: Date | undefined = NOW) =>
-    lockChatReader(tx as unknown as Prisma.TransactionClient, actor, 'event-1', now);
+  const lock = (actor: Actor | null) => lockChatReader(tx as unknown as Prisma.TransactionClient, actor, 'event-1');
 
   beforeEach(() => {
     order = [];
@@ -123,7 +122,7 @@ describe('lockChatReader (#1545)', () => {
 
   // A wait on the locks can outlast a host mute, so the moment it is judged at
   // is read once they are held, not when the call began.
-  it('judges a host mute at a moment read after the locks, when given none', async () => {
+  it('judges a host mute at a moment read after the locks', async () => {
     const until = new Date(NOW.getTime() + 1_000);
     jest.useFakeTimers({ now: NOW });
 
@@ -137,9 +136,7 @@ describe('lockChatReader (#1545)', () => {
         row({ chatState: { hostMutedAt: new Date(0), hostMutedUntil: until } }) as never,
       );
 
-      await expect(lockChatReader(tx as unknown as Prisma.TransactionClient, USER, 'event-1')).resolves.toMatchObject({
-        post: { allowed: true },
-      });
+      await expect(lock(USER)).resolves.toMatchObject({ post: { allowed: true } });
     } finally {
       jest.useRealTimers();
     }

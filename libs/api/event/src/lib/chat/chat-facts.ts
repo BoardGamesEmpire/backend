@@ -23,8 +23,8 @@ export const CHAT_MODERATE_SLUG = 'delete:event_chat_message' satisfies Permissi
 
 /**
  * The permission an event role needs for its attendee to delete their own chat
- * messages (#1543). It stands apart from posting, so a muted or read-only
- * author can still take back what they wrote (#1545).
+ * messages (#1543). It stands apart from posting, so an author under a
+ * host mute or in a read-only chat can still take back what they wrote (#1545).
  */
 export const CHAT_DELETE_OWN_SLUG = 'delete:event_chat_message:own' satisfies PermissionSlug;
 
@@ -46,9 +46,7 @@ const CHAT_GRANT_SLUGS: readonly string[] = [
  * Which of the chat's permissions an attendee's event role holds (#1543).
  * The two own-message grants are read separately from `moderate`, because a
  * role may hold them without moderating, and the Owner can take either from a
- * role on its own (#772, #1545). The delete-own grant is not the only way to
- * delete one's own message: the delete-any grant (`moderate`) reaches it too.
- * Only the edit has no such second way.
+ * role on its own (#772, #1545).
  */
 export interface ChatGrants {
   readonly deleteOwn: boolean;

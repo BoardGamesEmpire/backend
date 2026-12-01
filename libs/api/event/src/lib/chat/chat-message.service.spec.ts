@@ -91,6 +91,10 @@ const POST_REFUSALS: [string, string, object][] = [
   ],
 ];
 
+/** Code that spells `count` distinct ids as mentions, which name nobody. */
+const codeSpelling = (count: number): string =>
+  `\`${Array.from({ length: count }, (_, n) => `<@code${n}>`).join(' ')}\``;
+
 /** A mentioned user's attendee row, as the readers' read selects it: someone who reads the chat. */
 const reader = (userId: string) => ({
   ...facts({ id: `attendee-of-${userId}` }),
@@ -490,7 +494,7 @@ describe('ChatMessageService.send (#1545)', () => {
     });
 
     // A repeat needs read access only, so a send that succeeded still answers
-    // once the event is cancelled or its author is muted (#1545).
+    // once the event is cancelled or its author is under a host mute (#1545).
     it.each(POST_REFUSALS)('answers it though posting is now refused by %s', async (_name, _code, overrides) => {
       db.eventAttendee.findFirst.mockImplementation(step('db: access', facts(overrides)));
 
@@ -640,13 +644,24 @@ describe('ChatMessageService.send (#1545)', () => {
       await expect(send({ body })).resolves.toMatchObject({ sequence: 8 });
     });
 
-    // A mention in code names nobody, so it isn't counted.
+    // A mention in code names nobody, so it counts only beside one that's kept.
     it('does not count what code spells as a mention', async () => {
       const body = `\`${Array.from({ length: 21 }, (_, n) => `<@u${n}>`).join(' ')}\``;
 
       await expect(send({ body })).resolves.toMatchObject({ sequence: 8 });
       expect(order).not.toContain('db: readers');
       expect(order).not.toContain('tx: readers');
+    });
+
+    // Code spells a mention of nobody, so however many ids it spells, a
+    // mention beside them is kept and the text is stored as sent (#1545).
+    it('takes code that spells more than 20 ids beside a mention that is kept', async () => {
+      reading('ana');
+      const body = `${codeSpelling(21)} <@ana>`;
+
+      await send({ body });
+
+      expect(insertedData().body).toBe(body);
     });
 
     // A message with nothing to show is refused before any lock is taken.
@@ -1316,9 +1331,9 @@ describe('ChatMessageService.history (#1545)', () => {
     });
 
     // The access above reads the event's policy, the caller's RSVP and their
-    // event role's read grant, all live. The ability reads the grants from the
-    // request's graph, with direct denials. A direct denial on the chat, or a
-    // graph cached before the caller joined, leaves them apart: the ability
+    // event role's read grant, all live. The ability reads the grants and direct
+    // denials in the request's graph. A graph cached before the caller joined,
+    // or a direct denial with no condition, leaves them apart: the ability
     // would answer 200 with an empty page, which a client reads as no messages.
     it("refuses 403 EVENT_CHAT_READ_NOT_ALLOWED a reader whose ability cannot read the event's chat messages, reading none", async () => {
       abilityService.currentActorCan.mockImplementation(() => {
@@ -1368,7 +1383,7 @@ describe('ChatMessageService.history (#1545)', () => {
     });
 
     // The composer gives a deny-all ceiling when no grant reads the chat, or a
-    // denial takes away every one that does. It is the where's to keep: the read
+    // denial with no condition takes every one away. It is the where's to keep: the read
     // answers nothing, and the ability check above is what tells a client why.
     it('passes a deny-all ceiling through to the read', async () => {
       abilityService.getCurrentResourceConditions.mockReturnValue([{ OR: [] }]);
@@ -1642,7 +1657,7 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
   const role = (name: string, ...permissions: object[]) => ({ role: { role: { name, permissions } } });
 
   const PARTICIPANT = role(SystemRole.EventParticipant, READ, POST, EDIT_OWN, DELETE_OWN);
-  const MODERATOR = role(SystemRole.EventModerator, READ, POST, EDIT_OWN, DELETE_OWN, MODERATE);
+  const EVENT_MODERATOR = role(SystemRole.EventModerator, READ, POST, EDIT_OWN, DELETE_OWN, MODERATE);
 
   /** The same access before the transaction and under its locks. */
   const access = (...overrides: object[]) => {
@@ -2050,8 +2065,8 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
 
       it.each([
         ["another user's message", 'user-2', PARTICIPANT],
-        ["another user's message, to a moderator too", 'user-2', MODERATOR],
-        ["a message whose author's account is deleted, to a moderator too", null, MODERATOR],
+        ["another user's message, to an event moderator too", 'user-2', EVENT_MODERATOR],
+        ["a message whose author's account is deleted, to an event moderator too", null, EVENT_MODERATOR],
       ])('refuse %s with 403 EVENT_CHAT_NOT_AUTHOR', async (_name, authorId, held) => {
         access(held);
         found(message({ authorId }));
@@ -2089,7 +2104,7 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
         );
       });
 
-      it('refuse a moderator without the edit-own grant their own message', async () => {
+      it('refuse an event moderator without the edit-own grant their own message', async () => {
         access(role(SystemRole.EventModerator, READ, POST, DELETE_OWN, MODERATE));
 
         await expect(edit()).rejects.toMatchObject(refusal(Http.Forbidden, 'EVENT_CHAT_EDIT_NOT_ALLOWED'));
@@ -2133,8 +2148,8 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
         expect(order.slice(-2)).toEqual(['tx: write', 'transaction ends']);
       });
 
-      it('lets a moderator edit their own message', async () => {
-        access(MODERATOR);
+      it('lets an event moderator edit their own message', async () => {
+        access(EVENT_MODERATOR);
 
         await edit();
 
@@ -2262,7 +2277,7 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
     // transaction does. The event is emitted once it has committed, and before
     // the answer is read, which may fail.
     it("runs each step in order, for another user's message", async () => {
-      access(MODERATOR);
+      access(EVENT_MODERATOR);
       found(message({ authorId: 'user-2' }));
 
       await remove();
@@ -2285,15 +2300,15 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
         expect(tx.eventChatMessage.updateMany).toHaveBeenCalledTimes(1);
       });
 
-      it.each(OTHERS)('lets a moderator delete %s', async (_name, authorId) => {
-        access(MODERATOR);
+      it.each(OTHERS)('lets an event moderator delete %s', async (_name, authorId) => {
+        access(EVENT_MODERATOR);
         found(message({ authorId }));
 
         await expect(remove()).resolves.toMatchObject({ body: null, deletedAt: NOW });
         expect(tx.eventChatMessage.updateMany).toHaveBeenCalledTimes(1);
       });
 
-      it('lets a moderator without the delete-own grant delete their own message', async () => {
+      it('lets an event moderator without the delete-own grant delete their own message', async () => {
         access(role(SystemRole.EventModerator, READ, POST, MODERATE));
 
         await remove();
@@ -2317,8 +2332,8 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
       });
 
       // The access under the locks decides, not the one read before them.
-      it('refuses a moderator who lost the role meanwhile', async () => {
-        access(MODERATOR);
+      it('refuses an event moderator who lost the role meanwhile', async () => {
+        access(EVENT_MODERATOR);
         accessUnderLock(PARTICIPANT);
         found(message({ authorId: 'user-2' }));
 
@@ -2341,8 +2356,8 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
         expect(tx.eventChatMessage.updateMany).toHaveBeenCalledTimes(1);
       });
 
-      it('works for a moderator in an event cancelled, archived and with the chat off', async () => {
-        access(MODERATOR, { event: { cancelledAt: new Date(0), archivedAt: new Date(0), policy: CHAT_OFF } });
+      it('works for an event moderator in an event cancelled, archived and with the chat off', async () => {
+        access(EVENT_MODERATOR, { event: { cancelledAt: new Date(0), archivedAt: new Date(0), policy: CHAT_OFF } });
         found(message({ authorId: 'user-2' }));
 
         await remove();
@@ -2392,9 +2407,9 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
       });
 
       it.each(OTHERS)(
-        'answers a moderator the placeholder of %s, writing and emitting nothing',
+        'answers an event moderator the placeholder of %s, writing and emitting nothing',
         async (_name, authorId) => {
-          access(MODERATOR);
+          access(EVENT_MODERATOR);
           found(message({ authorId, body: null, deletedAt: DELETED }));
 
           await expect(remove()).resolves.toMatchObject({ body: null, deletedAt: DELETED });
@@ -2412,7 +2427,7 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
       // Deleted by someone else while the write waited: theirs is the delete
       // that is audited.
       it('answers the placeholder and emits nothing when the write finds it deleted', async () => {
-        access(MODERATOR);
+        access(EVENT_MODERATOR);
         found(message({ authorId: 'user-2' }));
         changed = 0;
 
@@ -2433,7 +2448,7 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
       };
 
       it.each(OTHERS)('is emitted for %s, with the ids, the sequence and the deletion', async (_name, authorId) => {
-        access(MODERATOR);
+        access(EVENT_MODERATOR);
         found(message({ authorId }));
 
         await remove();
@@ -2450,12 +2465,12 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
       // The clock moves on while the caller's access is read, so when the
       // delete was asked for stands apart from when it was done.
       it('says when the delete was asked for and when it was done', async () => {
-        access(MODERATOR);
+        access(EVENT_MODERATOR);
         found(message({ authorId: 'user-2' }));
         db.eventAttendee.findFirst.mockImplementation((async () => {
           jest.advanceTimersByTime(1_000);
 
-          return facts(MODERATOR);
+          return facts(EVENT_MODERATOR);
         }) as never);
 
         await remove();
@@ -2470,7 +2485,7 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
       // The read selects no text, and were a whole row to come back, the event
       // would keep none of it.
       it('holds no text, whatever the row holds', async () => {
-        access(MODERATOR);
+        access(EVENT_MODERATOR);
         found(message({ authorId: 'user-2', body: TEXT }));
 
         await remove();
@@ -2484,7 +2499,7 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
 
       it.each([
         ['an author', PARTICIPANT],
-        ['a moderator', MODERATOR],
+        ['an event moderator', EVENT_MODERATOR],
       ])("is not emitted for %s's own message", async (_name, held) => {
         access(held);
 
@@ -2496,7 +2511,7 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
 
       // Nothing is announced that did not happen.
       it('is not emitted when the transaction fails to commit', async () => {
-        access(MODERATOR);
+        access(EVENT_MODERATOR);
         found(message({ authorId: 'user-2' }));
         commitError = new Error('the commit failed');
 
@@ -2508,7 +2523,7 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
       // The delete has committed, so its audit entry is written whether or not
       // the answer can be.
       it('is emitted though the message cannot be read back', async () => {
-        access(MODERATOR);
+        access(EVENT_MODERATOR);
         found(message({ authorId: 'user-2' }));
         answered = null;
 
@@ -2519,7 +2534,7 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
       // A listener that throws would be answered as a refusal of a delete that
       // has committed (#245).
       it('answers the placeholder though a listener throws, logging which event was lost', async () => {
-        access(MODERATOR);
+        access(EVENT_MODERATOR);
         found(message({ authorId: 'user-2' }));
         emitter.emit.mockImplementation(() => {
           throw new Error('a listener broke');

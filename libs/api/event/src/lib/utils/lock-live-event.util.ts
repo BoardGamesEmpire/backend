@@ -98,9 +98,10 @@ export async function lockLiveEvent(tx: Prisma.TransactionClient, id: string): P
  *   waits on none of them. Foreign keys' `FOR KEY SHARE` on the two rows
  *   conflicts with neither share. One limit: deleting another user's account
  *   locks that user's messages and updates the events they cancelled or
- *   deleted, so if its foreign keys reach the messages first, it and a
- *   moderator's delete of that user's message in an event that user cancelled
- *   can wait on each other, which ends as a retryable deadlock for one of them.
+ *   deleted, so if its foreign keys reach the messages first, it and a host's,
+ *   co-host's or event moderator's delete of that user's message in an event
+ *   that user cancelled can wait on each other, which ends as a retryable
+ *   deadlock for one of them.
  *   Sends and edits are refused in a cancelled event, so they can't.
  * - None of these can wait on another in a cycle: each takes the event's row
  *   as a share, and shares never wait on each other.

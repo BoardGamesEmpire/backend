@@ -112,7 +112,7 @@ describe('chatReaders (#1545)', () => {
     await expect(readers('user-1', 'user-2')).resolves.toEqual(new Set(['user-2']));
   });
 
-  it('keeps a moderator, and no one else, with the chat off (#1544)', async () => {
+  it('keeps a host, and no one else, with the chat off (#1544)', async () => {
     found(row('host', HOST, { chatEnabled: false }), row('user-2', {}, { chatEnabled: false }));
 
     await expect(readers('host', 'user-2')).resolves.toEqual(new Set(['host']));

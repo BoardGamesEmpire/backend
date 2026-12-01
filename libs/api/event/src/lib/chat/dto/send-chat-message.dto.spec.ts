@@ -86,9 +86,9 @@ describe('SendChatMessageDto (#1545)', () => {
       await expect(keysFor({ body: 'a'.repeat(4_001) })).resolves.toEqual({ 'body.maxLength': 'validation.maxLength' });
     });
 
-    // The limit counts characters, not UTF-16 units: 4,000 emoji are 8,000
-    // units long.
-    it('counts an emoji as one character: accepts 4,000 of them, and refuses 4,001', async () => {
+    // The limit counts Unicode code points, not UTF-16 units: 4,000 emoji of
+    // one code point each are 8,000 units long.
+    it('counts a code point as one character: accepts 4,000 emoji of one each, and refuses 4,001', async () => {
       expect(EMOJI.repeat(4_000)).toHaveLength(8_000);
 
       await expect(keysFor({ body: EMOJI.repeat(4_000) })).resolves.toEqual({});

@@ -279,7 +279,7 @@ describe('event chat messages (#1545)', () => {
 
       for (const response of [
         await chat.edit(host, eventId, elsewhere.id, 'Edited from here'),
-        await chat.remove(host, eventId, elsewhere.id),
+        await chat.delete(host, eventId, elsewhere.id),
       ]) {
         expectErrorEnvelope(response, { status: 404, code: 'EVENT_CHAT_MESSAGE_NOT_FOUND' });
       }
@@ -288,7 +288,7 @@ describe('event chat messages (#1545)', () => {
 
       // Control: both work under the message's own event.
       await chat.edit(host, otherEventId, elsewhere.id, 'Edited').expect(200);
-      await chat.remove(host, otherEventId, elsewhere.id).expect(200);
+      await chat.delete(host, otherEventId, elsewhere.id).expect(200);
     });
 
     it("moves the author's last read sequence to their message's number, and no one else's", async () => {
@@ -311,7 +311,7 @@ describe('event chat messages (#1545)', () => {
       expect(await lastReadOf(eventId, participant)).toBe(3);
     });
 
-    it(`takes ${MAX_CHARACTERS} characters, an emoji as one, and refuses one more`, async () => {
+    it(`takes ${MAX_CHARACTERS} characters, counted as Unicode code points, and refuses one more`, async () => {
       const host = await actors.user();
       const eventId = await createdEventId(host);
       const longest = '🎲'.repeat(MAX_CHARACTERS);
@@ -327,9 +327,10 @@ describe('event chat messages (#1545)', () => {
     });
 
     // Postgres refuses a null character in text, and the global pipe's implicit
-    // conversion would read a number as the text of its digits. An id read so
-    // would be looked up, and answer the code of one not found, so each
-    // refusal is the pipe's own, which carries no code.
+    // conversion would read a number as the text of its digits. Were a reply's
+    // or an occurrence's id read so, it would be looked up and answered with
+    // the code of one not found, so each refusal must be the pipe's own, which
+    // carries no code.
     it('refuses a null character in the text and in each id, and any of them that is not a string', async () => {
       const host = await actors.user();
       const eventId = await createdEventId(host);
@@ -468,6 +469,32 @@ describe('event chat messages (#1545)', () => {
       expect(edited.mentions.map(({ userId }) => userId)).toEqual([reader.user.id, declined.user.id]);
     });
 
+    // Code is stored as sent and names nobody, so no answer may list as
+    // mentioned a user whose id it spells, one who can't read the chat least
+    // of all (#1545).
+    it('mentions nobody whose id code spells, in the answer to the send or in the history', async () => {
+      const host = await actors.user();
+      const [reader, declined] = await Promise.all([actors.user(), actors.user()]);
+      const eventId = await createdEventId(host);
+      await inviteAndAccept(baseUrl, host, reader, eventId);
+      const { attendeeId: declinedId } = await inviteAndAccept(baseUrl, host, declined, eventId);
+      await db.client.eventAttendee.update({
+        where: { id: declinedId },
+        data: { status: EventParticipationStatus.NotAttending },
+      });
+
+      const text = `Ping \`<@${declined.user.id}>\` and <@${reader.user.id}>\n\n\`\`\`\n<@${reader.user.id}>\n\`\`\``;
+
+      const sent = await chat.sent(host, eventId, text);
+      expect((await storedMessage(sent.id)).body).toBe(text);
+      expect(sent.mentions.map(({ userId }) => userId)).toEqual([reader.user.id]);
+
+      const { messages } = await chat.page(host, eventId);
+      expect(messages.map(({ id, mentions }) => [id, mentions.map(({ userId }) => userId)])).toEqual([
+        [sent.id, [reader.user.id]],
+      ]);
+    });
+
     it(`mentions up to ${MAX_MENTIONS} users, each counted once, and refuses one more`, async () => {
       const host = await actors.user();
       const eventId = await createdEventId(host);
@@ -519,7 +546,7 @@ describe('event chat messages (#1545)', () => {
       expect((await readings()).map(({ text }) => text.includes(marker))).toEqual([true, true, true, true, true]);
       expect(reply.replyTo?.body).toBe(keyed.body);
 
-      const removal = await chat.remove(participant, eventId, original.id).expect(200);
+      const removal = await chat.delete(participant, eventId, original.id).expect(200);
 
       const row = await storedMessage(original.id);
       expect(row.body).toBeNull();
@@ -535,7 +562,7 @@ describe('event chat messages (#1545)', () => {
         // The send repeated answers the message as it stands, not as it was.
         await chat.send(participant, eventId, keyed).expect(201),
         await chat.send(host, eventId, { body: 'A late reply', replyToId: original.id }).expect(201),
-        await chat.remove(participant, eventId, original.id).expect(200),
+        await chat.delete(participant, eventId, original.id).expect(200),
         await chat.edit(participant, eventId, original.id, 'Too late'),
       ];
       expect(after.map(({ text }) => text.includes(marker))).toEqual(after.map(() => false));
@@ -588,13 +615,13 @@ describe('event chat messages (#1545)', () => {
       const meanwhile = [
         () => chat.send(participant, eventId, 'Six').expect(201),
         async () => {
-          await chat.remove(host, eventId, opening[0].id).expect(200);
+          await chat.delete(host, eventId, opening[0].id).expect(200);
           await chat.send(host, eventId, 'Seven').expect(201);
         },
         () => chat.send(participant, eventId, 'Eight').expect(201),
       ];
       // And one deleted ahead of the reader, which keeps its place.
-      await chat.remove(host, eventId, opening[4].id).expect(200);
+      await chat.delete(host, eventId, opening[4].id).expect(200);
 
       const read: number[] = [];
       let hasMore = true;
@@ -881,7 +908,7 @@ describe('event chat messages (#1545)', () => {
       // Both have found the message standing once both wait to write it.
       const { answers, waitedOn } = await queued({
         lock: { sql: 'SELECT id FROM event_chat_messages WHERE id = $1 FOR UPDATE', params: [messageId] },
-        first: () => chat.remove(host, eventId, messageId),
+        first: () => chat.delete(host, eventId, messageId),
         second: () => chat.edit(participant, eventId, messageId, editedMarker),
       });
 
@@ -909,9 +936,9 @@ describe('event chat messages (#1545)', () => {
       const message = await chat.sent(participant, eventId, marker);
 
       const { auditRows } = await auditRowsDuring(baseUrl, db.client, host, async () => {
-        await chat.remove(host, eventId, message.id).expect(200);
+        await chat.delete(host, eventId, message.id).expect(200);
         // Deleted already, so there is nothing to record.
-        await chat.remove(host, eventId, message.id).expect(200);
+        await chat.delete(host, eventId, message.id).expect(200);
       });
       expect(auditRows).toBe(1);
 
@@ -942,7 +969,7 @@ describe('event chat messages (#1545)', () => {
         const { auditRows, result } = await auditRowsDuring(baseUrl, db.client, author, async () => {
           const { id } = await chat.sent(author, eventId, marker);
           await chat.edit(author, eventId, id, `${marker} edited`).expect(200);
-          await chat.remove(author, eventId, id).expect(200);
+          await chat.delete(author, eventId, id).expect(200);
 
           return id;
         });
@@ -954,7 +981,7 @@ describe('event chat messages (#1545)', () => {
       // The host moderating is the one thing recorded, so the log is being written.
       const theirs = await chat.sent(participant, eventId, marker);
       const { auditRows } = await auditRowsDuring(baseUrl, db.client, host, () =>
-        chat.remove(host, eventId, theirs.id).expect(200),
+        chat.delete(host, eventId, theirs.id).expect(200),
       );
       expect(auditRows).toBe(1);
       expect(JSON.stringify(await db.client.auditLog.findMany())).not.toContain(marker);

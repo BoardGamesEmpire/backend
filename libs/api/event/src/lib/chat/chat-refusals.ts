@@ -81,7 +81,7 @@ export async function requireChatReader(
  * Refuses, with 403, a reader whose `post` isn't allowed (#1545). Give it a
  * reader's `post` for a send and their `edit` for an edit. Only a host mute
  * has an end to wait for, so only `EVENT_CHAT_MUTED` carries `mutedUntil`: an
- * ISO string, or null while the mute holds until it is lifted.
+ * ISO string, or null while the host mute holds until it is lifted.
  */
 export function assertMayPost(post: ChatPost): void {
   if (post.allowed) {
@@ -103,7 +103,7 @@ export function chatDeleteNotAllowed(): CodedHttpException {
   );
 }
 
-/** 403 for editing someone else's message, which no one may, a moderator included (#1545). */
+/** 403 for editing someone else's message, which no one may, a host, co-host or event moderator included (#1545). */
 export function chatNotAuthor(): CodedHttpException {
   return new CodedHttpException(Http.Forbidden, 'EVENT_CHAT_NOT_AUTHOR', t('errors.event_chat.not_author'));
 }
@@ -122,12 +122,12 @@ export function chatMessageDeleted(): CodedHttpException {
   return new CodedHttpException(Http.Conflict, 'EVENT_CHAT_MESSAGE_DELETED', t('errors.event_chat.message_deleted'));
 }
 
-/** 400 for a message whose text leaves nothing to show once it is sanitized (#1545). */
+/** 400 for a message with nothing that can be shown once it is sanitized, or that can't be stored (#1545). */
 export function chatMessageEmpty(): CodedHttpException {
   return new CodedHttpException(Http.BadRequest, 'EVENT_CHAT_MESSAGE_EMPTY', t('errors.event_chat.message_empty'));
 }
 
-/** 400 for a message that mentions more than `max` people, the limit kept as a field (#1545). */
+/** 400 for a message that mentions more than `max` people. The limit is kept as a field (#1545). */
 export function chatTooManyMentions(max: number): CodedHttpException {
   return new CodedHttpException(
     Http.BadRequest,

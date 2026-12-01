@@ -196,11 +196,10 @@ describe('EventChatController (#1545)', () => {
     expect(service.remove.mock.calls[0][0]).toBe(actors[3]);
   });
 
-  // `chatAccess` decides, so a route-level check could admit no one. It could
-  // only refuse, with an uncoded 403, someone `chatAccess` would admit or refuse
-  // with its own code (an API key, a direct denial, permissions cached from
-  // before they joined). ADR 0009. Nothing may be added to a route later
-  // without this failing.
+  // `chatAccess` decides, so a route-level check could only refuse, with an
+  // uncoded 403, someone it would admit or refuse with its own code, such as an
+  // API key (ADR 0009). Nothing may be added to a route later without this
+  // failing.
   describe('no policy check', () => {
     it('has no guard and no policy on the class', () => {
       expect(Reflect.getMetadata(GUARDS_METADATA, EventChatController)).toBeUndefined();

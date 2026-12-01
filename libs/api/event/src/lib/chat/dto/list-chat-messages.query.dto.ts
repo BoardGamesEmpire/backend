@@ -16,16 +16,11 @@ export const MAX_CHAT_CURSOR = INT32_MAX;
 const WHOLE_NUMBER = /^\d+$/;
 
 /**
- * Reads a query parameter as a whole number only if it is spelled as one.
- * Implicit conversion reads a string with `Number()`, which also takes `''` as
- * 0, `' 5'` as 5, `'1e3'` as 1000, `'0x10'` as 16 and `['1']` as 1. A cursor
- * read as another number starts a page where the client did not ask for one:
- * an empty `after` would turn a page of the newest messages into the oldest.
- * Anything else stays as sent, for `@IsInt` to refuse (#1545).
- *
- * `TransformRangeBound` is not used for this: it reads a blank value as
- * absent, and a blank `after` read as absent would change the page's
- * direction without a word.
+ * Reads a query parameter as a whole number only if it is spelled as one, and
+ * leaves anything else as sent, for `@IsInt` to refuse (#1545). Implicit
+ * conversion also takes `''` as 0 and `['1']` as 1, so an empty `after` would
+ * turn a page of the newest messages into the oldest. `TransformRangeBound`
+ * reads a blank value as absent, which would change the page's direction too.
  */
 const TransformWholeNumber = (): PropertyDecorator =>
   Transform(({ obj, key, value }: { key: string; obj: Record<string, unknown>; value: unknown }): unknown => {

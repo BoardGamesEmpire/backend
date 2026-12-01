@@ -8,7 +8,6 @@ import type {
   ChatOccurrenceTagDto,
   ChatReplyToDto,
 } from './dto/chat-message.dto';
-import { MAX_CHAT_MENTIONS } from './dto/send-chat-message.dto';
 
 /**
  * A user as an event chat names them (#1545): by username, display name and
@@ -70,25 +69,21 @@ const MENTIONED_ATTENDEE_SELECT = {
  * A deleted message, and a deleted message replied to, carry no text. The
  * delete erases it, and a row that still held some would serve none here.
  *
- * The users a message mentions are found in its stored text by pattern, with
- * no Markdown parsed, and named in one read for all the rows, which asks
- * nothing when no message names anyone. Names come only from the event's own
- * attendees, those a host has removed included, so a mention of someone
- * removed since still shows a name, and an id that is no attendee's names
- * nobody. The text of a message replied to is served as it is stored, and the
- * users it mentions are not named.
- *
- * The pattern finds what code spells as a mention too, so stored text can
- * spell more ids than a message may mention. Only the first
- * {@link MAX_CHAT_MENTIONS} of a message are looked up, which bounds the read
- * by the number of rows.
+ * The users a message mentions are found in its stored text, outside code, as
+ * the send kept them: a user whose id code spells is not mentioned, and a
+ * mention is kept only for a user who could read the chat. They are named in
+ * one read for all the rows, which asks nothing when no message names anyone.
+ * Names come only from the event's own attendees, those a host has removed
+ * included, so a mention of someone removed since still shows a name, and an
+ * id that is no attendee's names nobody. The text of a message replied to is
+ * served as it is stored, and the users it mentions are not named.
  */
 export async function toChatMessageDtos(
   db: Pick<Prisma.TransactionClient, 'eventAttendee'>,
   eventId: string,
   rows: readonly ChatMessageRow[],
 ): Promise<ChatMessageDto[]> {
-  const mentioned = rows.map((row) => storedMentionIds(shownBody(row) ?? '').slice(0, MAX_CHAT_MENTIONS));
+  const mentioned = rows.map((row) => storedMentionIds(shownBody(row) ?? ''));
   const attendees = await mentionedAttendees(db, eventId, mentioned.flat());
 
   return rows.map((row, index) => ({
