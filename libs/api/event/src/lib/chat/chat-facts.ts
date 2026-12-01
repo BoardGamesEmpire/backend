@@ -98,7 +98,8 @@ export interface ChatFacts {
   readonly status: EventParticipationStatus;
 }
 
-const CHAT_FACTS_SELECT = {
+/** What {@link toChatFacts} maps: an attendee row's columns and the relations access is decided from. */
+export const CHAT_FACTS_SELECT = {
   id: true,
   status: true,
   role: {
@@ -129,6 +130,35 @@ const CHAT_FACTS_SELECT = {
   chatState: { select: { hostMutedAt: true, hostMutedUntil: true } },
 } as const satisfies Prisma.EventAttendeeSelect;
 
+/** An attendee row as {@link CHAT_FACTS_SELECT} reads it. */
+type ChatFactsRow = Prisma.EventAttendeeGetPayload<{ select: typeof CHAT_FACTS_SELECT }>;
+
+/**
+ * The attendee rows on an event that chat access may be decided from: none a
+ * host has removed (#551), and none while the event isn't live, being
+ * soft-deleted or in a soft-deleted household (#992). Stated once, so the read
+ * of one user's facts and the read of many users' (`chatReaders`, #1545) leave
+ * out the same rows.
+ */
+export function chatAttendeesWhere(eventId: string) {
+  return { eventId, ...NOT_REMOVED, event: { is: liveEventWhere() } } satisfies Prisma.EventAttendeeWhereInput;
+}
+
+/** The {@link ChatFacts} an attendee row gives (#1543). */
+export function toChatFacts(row: ChatFactsRow): ChatFacts {
+  return {
+    attendeeId: row.id,
+    status: row.status,
+    role: row.role?.role.name ?? null,
+    grants: chatGrantsOf(row.role?.role.permissions.map(({ permission }) => permission.slug) ?? []),
+    cancelledAt: row.event.cancelledAt,
+    archivedAt: row.event.archivedAt,
+    policy: row.event.policy,
+    hostMutedAt: row.chatState?.hostMutedAt ?? null,
+    hostMutedUntil: row.chatState?.hostMutedUntil ?? null,
+  };
+}
+
 /**
  * Reads {@link ChatFacts} for a user on an event (#1543). Null when the event
  * isn't live, being soft-deleted or in a soft-deleted household (#992), or the
@@ -151,23 +181,9 @@ export async function loadChatFacts(
   eventId: string,
 ): Promise<ChatFacts | null> {
   const row = await db.eventAttendee.findFirst({
-    where: { eventId, userId, ...NOT_REMOVED, event: { is: liveEventWhere() } },
+    where: { userId, ...chatAttendeesWhere(eventId) },
     select: CHAT_FACTS_SELECT,
   });
 
-  if (!row) {
-    return null;
-  }
-
-  return {
-    attendeeId: row.id,
-    status: row.status,
-    role: row.role?.role.name ?? null,
-    grants: chatGrantsOf(row.role?.role.permissions.map(({ permission }) => permission.slug) ?? []),
-    cancelledAt: row.event.cancelledAt,
-    archivedAt: row.event.archivedAt,
-    policy: row.event.policy,
-    hostMutedAt: row.chatState?.hostMutedAt ?? null,
-    hostMutedUntil: row.chatState?.hostMutedUntil ?? null,
-  };
+  return row ? toChatFacts(row) : null;
 }
