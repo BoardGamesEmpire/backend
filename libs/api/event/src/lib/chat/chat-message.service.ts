@@ -2,7 +2,9 @@ import type { Actor } from '@bge/actor-context';
 import type { ChatMarkdown } from '@bge/content-format';
 import { prepareChatMarkdown } from '@bge/content-format';
 import type { Prisma } from '@bge/database';
-import { createOrReplay, DatabaseService, normalizeClientRequestId } from '@bge/database';
+import { Action, createOrReplay, DatabaseService, normalizeClientRequestId, ResourceType } from '@bge/database';
+import { AbilityService, ScopeComposer } from '@bge/permissions';
+import { DEFAULT_PAGE_SIZE } from '@bge/shared';
 import { Injectable, Logger } from '@nestjs/common';
 import { lockChatReader } from './chat-lock';
 import type { ChatMessageRow } from './chat-message.view';
@@ -10,6 +12,7 @@ import { CHAT_MESSAGE_SELECT, toChatMessageDtos } from './chat-message.view';
 import { chatReaders } from './chat-readers';
 import {
   assertMayPost,
+  chatCursorConflict,
   chatMessageEmpty,
   chatOccurrenceNotFound,
   chatReadRefusal,
@@ -19,7 +22,9 @@ import {
   requireChatUserId,
 } from './chat-refusals';
 import { nextChatSequence } from './chat-sequence';
+import type { ChatHistoryDto } from './dto/chat-history.dto';
 import type { ChatMessageDto } from './dto/chat-message.dto';
+import type { ListChatMessagesQueryDto } from './dto/list-chat-messages.query.dto';
 import type { SendChatMessageDto } from './dto/send-chat-message.dto';
 import { MAX_CHAT_MENTIONS } from './dto/send-chat-message.dto';
 
@@ -62,7 +67,7 @@ interface NewMessage {
 /**
  * The chat messages of an event chat (#1545). A send asks the caller's access
  * to the chat first, and asks it again in its own transaction, under the locks
- * `lockChatReader` takes.
+ * `lockChatReader` takes. A read of history asks it once, first.
  *
  * Nothing here logs or emits a message's text. A log line names ids only.
  */
@@ -70,7 +75,11 @@ interface NewMessage {
 export class ChatMessageService {
   private readonly logger = new Logger(ChatMessageService.name);
 
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly scopeComposer: ScopeComposer,
+    private readonly abilityService: AbilityService,
+  ) {}
 
   /**
    * Sends a chat message as the caller, and answers it as every reader of the
@@ -141,6 +150,76 @@ export class ChatMessageService {
     const [message] = await toChatMessageDtos(this.db, eventId, [row]);
 
     return message;
+  }
+
+  /**
+   * A page of the event chat's history, for a caller who can read it (#1545).
+   *
+   * `actor` must be the request's own. The chat's access is read for it, but
+   * the ability the page is held to is the request's current one, which the
+   * composer and the check below read from the request and not from `actor`.
+   *
+   * The caller is refused as a send refuses them, before anything of the chat
+   * is read. A page named both before and after a sequence is refused first of
+   * all, with no query: it is a mistake in the request, and says nothing of the
+   * chat.
+   *
+   * The access says who may read the chat by the event's policy and the
+   * caller's RSVP, and the ability says what the caller's grants read of its
+   * messages. They can part: a direct denial on the chat, which an operator
+   * may keep on purpose, or a cached graph older than the caller's join. A
+   * read under such an ability would answer 200 with an empty page, which a
+   * client takes for no messages. So the ability is asked, for a message of
+   * this event, and a reader it denies is refused 403
+   * `EVENT_CHAT_READ_NOT_ALLOWED` before any message is read.
+   *
+   * The sequence is the cursor, so every read is ordered by it and none skips:
+   * `before` reads the messages below it, newest first, `after` the messages
+   * above it, oldest first, and neither reads the newest, newest first. The
+   * messages are answered in the order they were read. One more than the limit
+   * is read, and that extra message is cut and only tells whether the page has
+   * more, so no count is taken.
+   *
+   * The `where` is the one `ScopeComposer` composes for a read of the chat's
+   * messages, with the event as its own scope: the event's messages, within
+   * what the caller's ability reads of them. A ceiling that reads nothing is
+   * kept in it, so the check above is not the only thing holding the read.
+   *
+   * `occurrenceId` keeps the messages tagged with that occurrence. The event
+   * is part of the same `where`, so the id of another event's occurrence, or
+   * of none, lists nothing, and nothing is looked up that would tell the two
+   * apart. A deleted message is on the page, with none of its text.
+   */
+  async history(actor: Actor | null, eventId: string, query: ListChatMessagesQueryDto): Promise<ChatHistoryDto> {
+    if (query.before !== undefined && query.after !== undefined) {
+      throw chatCursorConflict();
+    }
+
+    await requireChatReader(this.db, actor, eventId);
+
+    if (!this.abilityService.currentActorCan(Action.read, ResourceType.EventChatMessage, { eventId })) {
+      throw chatReadRefusal('EVENT_CHAT_READ_NOT_ALLOWED');
+    }
+
+    const limit = query.limit ?? DEFAULT_PAGE_SIZE;
+    const ascending = query.after !== undefined;
+
+    const rows = await this.db.eventChatMessage.findMany({
+      where: this.scopeComposer.compose(ResourceType.EventChatMessage, Action.read, {
+        eventId,
+        ...(query.before !== undefined && { sequence: { lt: query.before } }),
+        ...(query.after !== undefined && { sequence: { gt: query.after } }),
+        ...(query.occurrenceId !== undefined && { occurrenceId: query.occurrenceId }),
+      }),
+      select: CHAT_MESSAGE_SELECT,
+      orderBy: { sequence: ascending ? 'asc' : 'desc' },
+      take: limit + 1,
+    });
+
+    return {
+      messages: await toChatMessageDtos(this.db, eventId, rows.slice(0, limit)),
+      pagination: { hasMore: rows.length > limit, limit },
+    };
   }
 
   /**

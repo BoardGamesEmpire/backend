@@ -2,10 +2,16 @@ import type { Actor } from '@bge/actor-context';
 import { SERVER_PLUGIN_UNIT } from '@bge/actor-context';
 import { prepareChatMarkdown } from '@bge/content-format';
 import type { Prisma } from '@bge/database';
-import { EventChatAccess, EventParticipationStatus, SystemRole } from '@bge/database';
+import { Action, EventChatAccess, EventParticipationStatus, ResourceType, SystemRole } from '@bge/database';
 import { uniqueViolationWithoutMeta } from '@bge/database/testing';
-import type { MockDatabaseService } from '@bge/testing';
-import { createMockDatabaseService, createTestingModuleWithDb, rawQueryText } from '@bge/testing';
+import { AbilityService, ScopeComposer } from '@bge/permissions';
+import type { MockAbilityService, MockDatabaseService } from '@bge/testing';
+import {
+  createMockAbilityService,
+  createMockDatabaseService,
+  createTestingModuleWithDb,
+  rawQueryText,
+} from '@bge/testing';
 import { Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Http } from '@status/codes';
@@ -13,6 +19,7 @@ import { inspect } from 'node:util';
 import { ChatMessageService } from './chat-message.service';
 import type { ChatMessageRow } from './chat-message.view';
 import { CHAT_MESSAGE_SELECT } from './chat-message.view';
+import type { ListChatMessagesQueryDto } from './dto/list-chat-messages.query.dto';
 import type { SendChatMessageDto } from './dto/send-chat-message.dto';
 
 // The real Markdown, wrapped so a test can see when a message is parsed and
@@ -252,7 +259,12 @@ describe('ChatMessageService.send (#1545)', () => {
     });
 
     const { module, db: moduleDb } = await createTestingModuleWithDb({
-      providers: [ChatMessageService, { provide: EventEmitter2, useValue: emitter }],
+      providers: [
+        ChatMessageService,
+        ScopeComposer,
+        { provide: AbilityService, useValue: createMockAbilityService() },
+        { provide: EventEmitter2, useValue: emitter },
+      ],
     });
 
     service = module.get(ChatMessageService);
@@ -1135,6 +1147,434 @@ describe('ChatMessageService.send (#1545)', () => {
       await send({ clientRequestId: 'key-1' });
 
       expect(logged).toEqual([]);
+    });
+  });
+});
+
+describe('ChatMessageService.history (#1545)', () => {
+  let service: ChatMessageService;
+  let db: MockDatabaseService;
+  let abilityService: MockAbilityService & { currentActorCan: jest.Mock };
+
+  /** The composer's own `compose`, called through, so what it was given is on record. */
+  let compose: jest.SpyInstance;
+
+  /** Every step in the order it ran. */
+  let order: string[];
+
+  /** What the page's read answers. */
+  let found: ChatMessageRow[];
+
+  /** The attendees the view names a page's mentions from. */
+  let attendees: object[];
+
+  /** Everything a history was refused with. */
+  let thrown: unknown[];
+
+  /**
+   * The caller's ceiling on chat messages, which the ability service answers.
+   * It stands for whatever the ability grants an attendee: an event-bound read.
+   */
+  const CEILING = { eventId: 'ceiling-event' };
+
+  const history = (query: ListChatMessagesQueryDto = {}, actor: Actor | null = USER) => {
+    const reading = service.history(actor, 'event-1', query);
+
+    reading.catch((error: unknown) => thrown.push(error));
+
+    return reading;
+  };
+
+  /** The `findMany` the page was read with. */
+  const pageRead = () => {
+    const args = db.eventChatMessage.findMany.mock.calls[0]?.[0];
+
+    if (args === undefined) {
+      throw new Error('The page was not read');
+    }
+
+    return args;
+  };
+
+  /** `count` rows, numbered from `from` upwards, as the read answers them. */
+  const rowsFrom = (from: number, count: number): ChatMessageRow[] =>
+    Array.from({ length: count }, (_unused, index) =>
+      row({ id: `message-${from + index}`, sequence: from + index, body: `${TEXT} ${from + index}` }),
+    );
+
+  const refusal = (status: number, code: string) => ({ status, response: { statusCode: status, code } });
+
+  const nothingRead = () => {
+    expect(order).not.toContain('messages');
+    expect(db.eventChatMessage.findMany).not.toHaveBeenCalled();
+    expect(compose).not.toHaveBeenCalled();
+    expect(abilityService.currentActorCan).not.toHaveBeenCalled();
+  };
+
+  beforeEach(async () => {
+    order = [];
+    thrown = [];
+    found = [];
+    attendees = [];
+
+    abilityService = Object.assign(createMockAbilityService(), {
+      currentActorCan: jest.fn().mockImplementation(() => {
+        order.push('can');
+
+        return true;
+      }),
+    });
+    abilityService.getCurrentResourceConditions.mockImplementation(() => {
+      order.push('ceiling');
+
+      return [CEILING];
+    });
+
+    const ctx = await createTestingModuleWithDb({
+      providers: [
+        ChatMessageService,
+        // The REAL composer, over the mocked ability service, so the where
+        // the read runs is the merge the composer makes.
+        ScopeComposer,
+        { provide: AbilityService, useValue: abilityService },
+      ],
+    });
+
+    service = ctx.module.get(ChatMessageService);
+    db = ctx.db;
+    compose = jest.spyOn(ctx.module.get(ScopeComposer), 'compose');
+
+    const step = (name: string, answer: () => unknown) =>
+      (async () => {
+        order.push(name);
+
+        return answer();
+      }) as never;
+
+    db.eventAttendee.findFirst.mockImplementation(step('access', () => facts()));
+    db.eventAttendee.findMany.mockImplementation(step('names', () => attendees));
+    db.eventChatMessage.findMany.mockImplementation(step('messages', () => found));
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  describe('who may read', () => {
+    it.each(NON_USERS)('refuses %s with 403 EVENT_CHAT_USER_REQUIRED, reading nothing', async (_name, actor) => {
+      await expect(history({}, actor)).rejects.toMatchObject(refusal(Http.Forbidden, 'EVENT_CHAT_USER_REQUIRED'));
+      expect(order).toEqual([]);
+      nothingRead();
+    });
+
+    it("reads the caller's access to the event chat first, then asks the ability, then composes, then reads", async () => {
+      await history();
+
+      expect(order).toEqual(['access', 'can', 'ceiling', 'messages']);
+      expect(db.eventAttendee.findFirst.mock.calls[0][0]?.where).toMatchObject({
+        userId: 'user-1',
+        eventId: 'event-1',
+      });
+    });
+
+    it('answers a caller removed from the event 404 EVENT_CHAT_NOT_FOUND, composing and reading nothing', async () => {
+      db.eventAttendee.findFirst.mockImplementation((async () => {
+        order.push('access');
+
+        return null;
+      }) as never);
+
+      await expect(history()).rejects.toMatchObject(refusal(Http.NotFound, 'EVENT_CHAT_NOT_FOUND'));
+      expect(order).toEqual(['access']);
+      nothingRead();
+    });
+
+    it('answers a caller the chat is off for its refusal, composing and reading nothing', async () => {
+      db.eventAttendee.findFirst.mockImplementation((async () => {
+        order.push('access');
+
+        return facts({ event: { cancelledAt: null, archivedAt: null, policy: CHAT_OFF } });
+      }) as never);
+
+      await expect(history()).rejects.toMatchObject(refusal(Http.Forbidden, 'EVENT_CHAT_OFF'));
+      expect(order).toEqual(['access']);
+      nothingRead();
+    });
+
+    // Reading is not posting: a cancelled event is a chat to read still.
+    it('serves a caller who may read but not post', async () => {
+      db.eventAttendee.findFirst.mockImplementation((async () =>
+        facts({ event: { cancelledAt: new Date(0), archivedAt: null, policy: null } })) as never);
+      found = rowsFrom(1, 1);
+
+      await expect(history()).resolves.toMatchObject({ messages: [{ id: 'message-1' }] });
+    });
+
+    // The access above reads the event's policy and the caller's RSVP, and the
+    // ability reads the grants. A direct denial on the chat, or a graph cached
+    // before the caller joined, leaves them apart: the ability would answer 200
+    // with an empty page, which a client reads as no messages.
+    it("refuses 403 EVENT_CHAT_READ_NOT_ALLOWED a reader whose ability cannot read the event's chat messages, reading none", async () => {
+      abilityService.currentActorCan.mockImplementation(() => {
+        order.push('can');
+
+        return false;
+      });
+
+      await expect(history()).rejects.toMatchObject(refusal(Http.Forbidden, 'EVENT_CHAT_READ_NOT_ALLOWED'));
+      expect(order).toEqual(['access', 'can']);
+      expect(db.eventChatMessage.findMany).not.toHaveBeenCalled();
+      expect(compose).not.toHaveBeenCalled();
+    });
+
+    it('asks the ability whether it reads a chat message of this event, as the matcher takes one', async () => {
+      await history();
+
+      expect(abilityService.currentActorCan).toHaveBeenCalledTimes(1);
+      expect(abilityService.currentActorCan).toHaveBeenCalledWith(Action.read, ResourceType.EventChatMessage, {
+        eventId: 'event-1',
+      });
+    });
+
+    it('reads on the service client, in no transaction', async () => {
+      await history();
+
+      expect(db.$transaction).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('the scope', () => {
+    it("composes the where by the ability's chat message read, with the event as its intrinsic scope", async () => {
+      await history();
+
+      expect(compose).toHaveBeenCalledTimes(1);
+      expect(compose).toHaveBeenCalledWith(ResourceType.EventChatMessage, Action.read, { eventId: 'event-1' });
+      expect(abilityService.getCurrentResourceConditions).toHaveBeenCalledWith(
+        ResourceType.EventChatMessage,
+        Action.read,
+      );
+    });
+
+    it("reads the event's messages within the caller's ceiling, and no other", async () => {
+      await history();
+
+      expect(pageRead().where).toEqual({ eventId: 'event-1', AND: [CEILING] });
+    });
+
+    // The composer gives a deny-all ceiling when the grants that read the chat
+    // all name another event. It is the where's to keep: the read answers
+    // nothing, and the ability check above is what tells a client why.
+    it('passes a deny-all ceiling through to the read', async () => {
+      abilityService.getCurrentResourceConditions.mockReturnValue([{ OR: [] }]);
+
+      await history();
+
+      expect(pageRead().where).toEqual({ eventId: 'event-1', AND: [{ OR: [] }] });
+    });
+
+    it('keeps the event and the ceiling beside a cursor and an occurrence', async () => {
+      await history({ before: 10, occurrenceId: 'occurrence-1' });
+
+      expect(pageRead().where).toEqual({
+        eventId: 'event-1',
+        sequence: { lt: 10 },
+        occurrenceId: 'occurrence-1',
+        AND: [CEILING],
+      });
+    });
+  });
+
+  describe('the order', () => {
+    it('reads the newest first with no cursor, and names no sequence', async () => {
+      await history();
+
+      expect(pageRead().orderBy).toEqual({ sequence: 'desc' });
+      expect(pageRead().where).not.toHaveProperty('sequence');
+    });
+
+    it('reads before a sequence: below it, newest first', async () => {
+      await history({ before: 10 });
+
+      expect(pageRead().where).toMatchObject({ sequence: { lt: 10 } });
+      expect(pageRead().orderBy).toEqual({ sequence: 'desc' });
+    });
+
+    it('reads after a sequence: above it, oldest first', async () => {
+      await history({ after: 10 });
+
+      expect(pageRead().where).toMatchObject({ sequence: { gt: 10 } });
+      expect(pageRead().orderBy).toEqual({ sequence: 'asc' });
+    });
+
+    // 0 is a cursor, not no cursor: a page after it starts at the first
+    // message, and is read oldest first.
+    it('starts at the first message after 0, oldest first', async () => {
+      await history({ after: 0 });
+
+      expect(pageRead().where).toMatchObject({ sequence: { gt: 0 } });
+      expect(pageRead().orderBy).toEqual({ sequence: 'asc' });
+    });
+
+    it('answers the messages in the order they were read, not sorted again', async () => {
+      found = rowsFrom(1, 3).reverse();
+
+      const page = await history();
+
+      expect(page.messages.map(({ sequence }) => sequence)).toEqual([3, 2, 1]);
+
+      found = rowsFrom(4, 3);
+
+      const next = await history({ after: 3 });
+
+      expect(next.messages.map(({ sequence }) => sequence)).toEqual([4, 5, 6]);
+    });
+
+    it('pages by the sequence alone, with no offset', async () => {
+      await history({ before: 10, limit: 5 });
+
+      expect(Object.keys(pageRead()).sort()).toEqual(['orderBy', 'select', 'take', 'where']);
+    });
+
+    it.each([
+      ['before and after', { before: 10, after: 5 }],
+      ['before and an after of 0', { before: 10, after: 0 }],
+    ])('refuses %s with 400 EVENT_CHAT_CURSOR_CONFLICT, before anything is read', async (_name, query) => {
+      await expect(history(query)).rejects.toMatchObject(refusal(Http.BadRequest, 'EVENT_CHAT_CURSOR_CONFLICT'));
+      expect(order).toEqual([]);
+      nothingRead();
+    });
+
+    it('refuses both cursors from a non-user as the conflict, which says nothing of the chat', async () => {
+      await expect(history({ before: 10, after: 5 }, null)).rejects.toMatchObject(
+        refusal(Http.BadRequest, 'EVENT_CHAT_CURSOR_CONFLICT'),
+      );
+      expect(order).toEqual([]);
+    });
+  });
+
+  describe('the cut', () => {
+    it('reads 25 and one more by default, and answers a limit of 25', async () => {
+      found = rowsFrom(1, 3);
+
+      await expect(history()).resolves.toMatchObject({ pagination: { hasMore: false, limit: 25 } });
+      expect(pageRead().take).toBe(26);
+    });
+
+    it.each([
+      [1, 2],
+      [30, 31],
+      [100, 101],
+    ])('reads one more than a limit of %i: %i', async (limit, take) => {
+      await history({ limit });
+
+      expect(pageRead().take).toBe(take);
+    });
+
+    it('cuts the extra row, and says there is more', async () => {
+      found = rowsFrom(1, 4);
+
+      const page = await history({ limit: 3 });
+
+      expect(page.messages.map(({ id }) => id)).toEqual(['message-1', 'message-2', 'message-3']);
+      expect(page.pagination).toEqual({ hasMore: true, limit: 3 });
+    });
+
+    it('says there is no more when the read fills the page exactly', async () => {
+      found = rowsFrom(1, 3);
+
+      const page = await history({ limit: 3 });
+
+      expect(page.messages).toHaveLength(3);
+      expect(page.pagination).toEqual({ hasMore: false, limit: 3 });
+    });
+
+    it('answers a short page, and an empty one, as the last', async () => {
+      found = rowsFrom(1, 2);
+
+      await expect(history({ limit: 3 })).resolves.toMatchObject({ pagination: { hasMore: false, limit: 3 } });
+
+      found = [];
+
+      await expect(history({ limit: 3 })).resolves.toEqual({
+        messages: [],
+        pagination: { hasMore: false, limit: 3 },
+      });
+    });
+
+    it('cuts the same way reading after a cursor', async () => {
+      found = rowsFrom(11, 4);
+
+      const page = await history({ after: 10, limit: 3 });
+
+      expect(page.messages.map(({ sequence }) => sequence)).toEqual([11, 12, 13]);
+      expect(page.pagination.hasMore).toBe(true);
+    });
+  });
+
+  describe('the occurrence tag', () => {
+    it('filters by the tag, within the event', async () => {
+      await history({ occurrenceId: 'occurrence-1' });
+
+      expect(pageRead().where).toEqual({ eventId: 'event-1', occurrenceId: 'occurrence-1', AND: [CEILING] });
+    });
+
+    it('names no tag when none is asked for', async () => {
+      await history();
+
+      expect(pageRead().where).not.toHaveProperty('occurrenceId');
+    });
+
+    // An occurrence of another event tags no message of this one, so the page
+    // is empty, as it is for an id that never was. Nothing is looked up that
+    // would tell the two apart.
+    it("answers another event's occurrence an empty page, not an error, and looks nothing up", async () => {
+      found = [];
+
+      await expect(history({ occurrenceId: 'occurrence-of-another-event' })).resolves.toEqual({
+        messages: [],
+        pagination: { hasMore: false, limit: 25 },
+      });
+
+      expect(pageRead().where).toMatchObject({ eventId: 'event-1', occurrenceId: 'occurrence-of-another-event' });
+      expect(db.eventOccurrence.findUnique).not.toHaveBeenCalled();
+      expect(db.eventOccurrence.findFirst).not.toHaveBeenCalled();
+      expect(db.eventOccurrence.findMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('the messages', () => {
+    it('reads each with the view select', async () => {
+      await history();
+
+      expect(pageRead().select).toBe(CHAT_MESSAGE_SELECT);
+    });
+
+    it('serves a deleted message as a placeholder in its place, with none of its text', async () => {
+      found = [
+        row({ id: 'message-3', sequence: 3 }),
+        row({ id: 'message-2', sequence: 2, body: TEXT, deletedAt: DELETED }),
+        row({ id: 'message-1', sequence: 1 }),
+      ];
+
+      const page = await history();
+
+      expect(page.messages.map(({ sequence }) => sequence)).toEqual([3, 2, 1]);
+      expect(page.messages[1]).toMatchObject({ id: 'message-2', body: null, deletedAt: DELETED, mentions: [] });
+      expect(JSON.stringify(page.messages[1])).not.toContain(TEXT);
+    });
+
+    it("names a page's mentions in one read, as the view does", async () => {
+      found = [row({ sequence: 2, body: '<@ana> hello' }), row({ id: 'message-1', sequence: 1, body: '<@ana> again' })];
+      attendees = [named('ana', 'Ana B')];
+
+      const page = await history();
+
+      expect(page.messages.map(({ mentions }) => mentions)).toEqual([
+        [{ userId: 'ana', username: 'ana', displayName: 'Ana B' }],
+        [{ userId: 'ana', username: 'ana', displayName: 'Ana B' }],
+      ]);
+      expect(order).toEqual(['access', 'can', 'ceiling', 'messages', 'names']);
+      expect(db.eventAttendee.findMany).toHaveBeenCalledTimes(1);
     });
   });
 });

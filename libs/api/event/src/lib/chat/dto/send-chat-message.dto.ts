@@ -50,6 +50,22 @@ export function ChatMessageBodyProperty(): PropertyDecorator {
 }
 
 /**
+ * The validators of an id a chat request names a record by (#1545): a
+ * string, not empty, at most {@link MAX_CHAT_ID_LENGTH} characters, and with
+ * no null character, which Postgres refuses in text. It carries no
+ * `IsOptional`, no `TransformAsSent` and no OpenAPI description, so each
+ * request says those for itself.
+ */
+export function IsChatId(): PropertyDecorator {
+  return applyDecorators(
+    IsString({ message: i18nValidationMessage('validation.isString') }),
+    IsNotEmpty({ message: i18nValidationMessage('validation.isNotEmpty') }),
+    MaxLength(MAX_CHAT_ID_LENGTH, { message: i18nValidationMessage('validation.maxLength') }),
+    NotContains('\u0000', { message: i18nValidationMessage('validation.noNullCharacter') }),
+  );
+}
+
+/**
  * The id of a record a chat message may name, or nothing (#1545). Left out or
  * `null`, the message names none. An empty id is refused, not read as none.
  *
@@ -63,10 +79,7 @@ function ChatReferenceIdProperty(description: string): PropertyDecorator {
   return applyDecorators(
     ApiPropertyOptional({ type: String, nullable: true, description, minLength: 1, maxLength: MAX_CHAT_ID_LENGTH }),
     IsOptional(),
-    IsString({ message: i18nValidationMessage('validation.isString') }),
-    IsNotEmpty({ message: i18nValidationMessage('validation.isNotEmpty') }),
-    MaxLength(MAX_CHAT_ID_LENGTH, { message: i18nValidationMessage('validation.maxLength') }),
-    NotContains('\u0000', { message: i18nValidationMessage('validation.noNullCharacter') }),
+    IsChatId(),
   );
 }
 
