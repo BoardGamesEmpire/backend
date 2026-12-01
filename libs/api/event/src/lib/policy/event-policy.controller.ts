@@ -35,7 +35,9 @@ export class EventPolicyController {
       '`EVENT_POLICY_UNKNOWN_REFERENCE` (#1268). `occurrenceOverrideScope` says how far a date’s own policy may ' +
       'override the allowed lists and capacity. A change to it, or to a restriction, that would leave a date ' +
       'past it answers 400 `EVENT_POLICY_OCCURRENCES_EXCEED_SCOPE`, with those dates’ ids in `occurrenceIds`; ' +
-      'change those dates first (#796).',
+      'change those dates first (#796). A change that would leave the event chat’s `chatPostAccess` wider than its ' +
+      '`chatReadAccess`, each sent or already stored, answers 400 `EVENT_POLICY_CHAT_POST_WIDER`, so narrowing ' +
+      'read access past post access means sending both levels; neither is changed unasked (#1544).',
   })
   @ApiResponse({ status: Http.Ok, description: 'Event policy updated' })
   @ApiResponse({
@@ -43,9 +45,10 @@ export class EventPolicyController {
     description:
       'Invalid patch, or a vote threshold or quorum left without a value or out of bounds (code ' +
       'EVENT_POLICY_INVALID, with `occurrenceIds` naming the date when a date’s policy is the one refused); a platform ' +
-      'or category id that names none (code EVENT_POLICY_UNKNOWN_REFERENCE); or a change that would leave a ' +
+      'or category id that names none (code EVENT_POLICY_UNKNOWN_REFERENCE); a change that would leave a ' +
       'date’s own policy past the override scope (code EVENT_POLICY_OCCURRENCES_EXCEED_SCOPE, with ' +
-      '`occurrenceIds`)',
+      '`occurrenceIds`); or event chat post access left wider than read access (code ' +
+      'EVENT_POLICY_CHAT_POST_WIDER), so narrowing read access past post access means sending both levels',
   })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })

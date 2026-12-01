@@ -32,7 +32,7 @@ export type ChatAccess =
   | { readonly attendeeId: string; readonly canRead: true; readonly moderates: boolean; readonly post: ChatPost };
 
 /** The schema's defaults, which an event with no policy row reads as (#1544). */
-const DEFAULT_CHAT_POLICY: ChatPolicy = {
+export const DEFAULT_CHAT_POLICY: ChatPolicy = {
   chatEnabled: true,
   chatReadAccess: EventChatAccess.AllAttendees,
   chatPostAccess: EventChatAccess.AllAttendees,

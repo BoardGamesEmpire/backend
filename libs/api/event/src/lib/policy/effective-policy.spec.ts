@@ -1,7 +1,7 @@
 import type { EventOccurrencePolicy } from '@bge/database';
 import { GameAdditionMode, InterestedWeight, VoteEligibility, VoteQuorumType, VoteThresholdType } from '@bge/database';
 import { t } from '@bge/i18n';
-import { makeEventPolicy } from '@bge/testing';
+import { makeEventPolicy, schemaColumnDefaults } from '@bge/testing';
 import { assertValidCreatedVotingPolicy, assertValidVotingPolicy, foldPolicy } from './effective-policy';
 
 /** The error `run` throws, or a failure when it throws none. */
@@ -27,6 +27,16 @@ describe('foldPolicy', () => {
       interestedWeight: InterestedWeight.AsAbstain,
       votingWindowHours: null,
     });
+  });
+
+  // The fold copies the column defaults by hand, and a create is judged over
+  // them, so one that strays from its column would judge a policy other than
+  // the one stored (#1544).
+  it("takes the defaults of the event policy's columns (#1544)", () => {
+    const folded = foldPolicy(null, null);
+    const columnDefaults = schemaColumnDefaults('EventPolicy');
+
+    expect(folded).toEqual(Object.fromEntries(Object.keys(folded).map((name) => [name, columnDefaults[name]])));
   });
 
   it("serves the event's policy when the date has no row of its own (#796)", () => {

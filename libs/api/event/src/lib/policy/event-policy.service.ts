@@ -8,6 +8,7 @@ import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundEx
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Http } from '@status/codes';
 import assert from 'node:assert';
+import { assertChatPostWithinRead } from '../chat/chat-policy';
 import { eventWebhookIds } from '../event.service';
 import { lockLiveEvent } from '../utils/lock-live-event.util';
 import type { UpdateEventPolicyDto } from './dto/update-event-policy.dto';
@@ -85,7 +86,8 @@ export class EventPolicyService {
    * judged, and it is the ceiling on the write too. The patch is judged as the policy it leaves: the
    * stored row with the patch over it, and that folded under each date's
    * overrides, since a date that sets only a threshold type relies on the
-   * event's value.
+   * event's value. It may not leave the event chat's post access wider than
+   * its read access (#1544).
    *
    * Each date's own restrictions are judged against the override scope and
    * the restrictions the patch leaves (#796). A patch that would leave a date
@@ -128,6 +130,8 @@ export class EventPolicyService {
         // it, and each list sent in place of the stored one.
         const merged = { ...existing, ...columns, ...lists.after };
         assertValidVotingPolicy(merged);
+        assertChatPostWithinRead(merged);
+
         // A refusal of a date's folded policy names the date, as a scope
         // refusal does: the host changed the event, not the date (#1274).
         for (const occurrencePolicy of storedOccurrencePolicies) {

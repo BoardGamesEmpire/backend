@@ -1,6 +1,7 @@
 import type { EventOccurrencePolicy, EventPolicy } from '@bge/database';
 import {
   Action,
+  EventChatAccess,
   GameAdditionMode,
   OccurrenceOverrideScope,
   PlatformType,
@@ -305,6 +306,83 @@ describe('EventPolicyService', () => {
       });
 
       expect(tx.eventPolicy.update).not.toHaveBeenCalled();
+    });
+  });
+
+  // Reading and posting are set apart but judged together, on the policy the
+  // patch leaves: whoever posts must be able to read (#1544).
+  describe('the chat access the patch leaves', () => {
+    const POST_WIDER = {
+      status: 400,
+      response: { code: 'EVENT_POLICY_CHAT_POST_WIDER', message: t('errors.event_policy.chat_post_wider') },
+    };
+
+    it('refuses narrowing read access alone (#1544)', async () => {
+      await expect(update({ chatReadAccess: EventChatAccess.Attending })).rejects.toMatchObject(POST_WIDER);
+
+      expect(tx.eventPolicy.update).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
+    });
+
+    it('refuses post access wider than the stored read access (#1544)', async () => {
+      stored = makeEventPolicy('event-1', {
+        id: 'policy-1',
+        chatReadAccess: EventChatAccess.Attending,
+        chatPostAccess: EventChatAccess.Attending,
+      });
+
+      await expect(update({ chatPostAccess: EventChatAccess.Responded })).rejects.toMatchObject(POST_WIDER);
+
+      expect(tx.eventPolicy.update).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
+    });
+
+    it('accepts read and post access narrowed together (#1544)', async () => {
+      const levels = { chatReadAccess: EventChatAccess.Attending, chatPostAccess: EventChatAccess.Attending };
+
+      await update(levels);
+
+      expect(tx.eventPolicy.update).toHaveBeenCalledWith(expect.objectContaining({ data: levels }));
+    });
+
+    // The policy it leaves is judged, so a narrower read access needs post
+    // access beside it only when post access would be left wider.
+    it('accepts read access narrowed alone, where the stored post access is already as narrow (#1544)', async () => {
+      stored = makeEventPolicy('event-1', { id: 'policy-1', chatPostAccess: EventChatAccess.Attending });
+
+      await update({ chatReadAccess: EventChatAccess.Attending });
+
+      expect(tx.eventPolicy.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: { chatReadAccess: EventChatAccess.Attending } }),
+      );
+    });
+
+    it('accepts an unrelated patch on narrowed chat settings (#1544)', async () => {
+      stored = makeEventPolicy('event-1', {
+        id: 'policy-1',
+        chatReadAccess: EventChatAccess.MaybeOrAttending,
+        chatPostAccess: EventChatAccess.Attending,
+      });
+
+      await update({ allowSpectators: false });
+
+      expect(tx.eventPolicy.update).toHaveBeenCalledWith(expect.objectContaining({ data: { allowSpectators: false } }));
+    });
+
+    it('audits the changed chat settings, and names them in the webhook without values (#1544)', async () => {
+      await update({ chatEnabled: false, chatReadAccess: EventChatAccess.AllAttendees });
+
+      const [, audited] = emitter.emit.mock.calls.find(([name]) => name === EventPolicyUpdatedEvent.eventName);
+      expect(audited.before).toEqual({ id: 'policy-1', chatEnabled: true });
+      expect(audited.after).toEqual({ id: 'policy-1', chatEnabled: false });
+
+      const [, webhook] = emitter.emit.mock.calls.find(([name]) => name === WebhookEventType.EventPolicyUpdated);
+      expect(webhook.data).toEqual({
+        eventId: 'event-1',
+        householdId: null,
+        policyId: 'policy-1',
+        changedFields: ['chatEnabled'],
+      });
     });
   });
 

@@ -8,19 +8,12 @@ import {
 } from '@bge/database';
 import { INT32_MAX } from '@bge/game-search';
 import { i18nValidationMessage } from '@bge/i18n';
+import { TransformAsSent } from '@bge/shared';
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { Transform } from 'class-transformer';
 import { IsArray, IsBoolean, IsEnum, IsInt, IsOptional, IsString, Max, Min, ValidateIf } from 'class-validator';
 import { MAX_PERCENT, MIN_SUPERMAJORITY_PERCENT } from '../effective-policy';
 
 const NULL_MEANS_EVENTS = "`null` means the event's.";
-
-/**
- * The value as sent. Implicit conversion would turn any non-empty string into
- * `true`, so `"false"` would lift a restriction for the date. Read as sent, a
- * string is refused as not a boolean.
- */
-const asSent = Transform(({ obj, key }) => obj[key]);
 
 /**
  * A patch to a date's own policy (#796): the fields it overrides for that
@@ -31,6 +24,10 @@ const asSent = Transform(({ obj, key }) => obj[key]);
  * three "no restriction" flags can't be null, since `false` already means no
  * flag, so they take `ValidateIf` rather than `IsOptional`, which skips `null`
  * as well as a missing key, and `null` answers 400 naming the field.
+ *
+ * The booleans are read as sent: implicit conversion would turn the string
+ * `"false"` into `true`, which would lift a restriction for the date
+ * (#623).
  *
  * The allowed lists replace the date's when sent, `[]` hands the list back to
  * the event's, and one left out stays (#1268). They are not columns, so `null`
@@ -48,7 +45,7 @@ export class UpdateOccurrencePolicyDto {
       "`false` lifts the event's category restriction for this date. `None` refuses any value but `null`, " +
       `and \`TightenOnly\` refuses \`false\` while the event restricts categories. ${NULL_MEANS_EVENTS}`,
   })
-  @asSent
+  @TransformAsSent()
   @IsBoolean({ message: i18nValidationMessage('validation.isBoolean') })
   @IsOptional()
   restrictToGameCategories?: boolean | null;
@@ -86,7 +83,7 @@ export class UpdateOccurrencePolicyDto {
       'scope, and not beside `allowedPlatformTypes`.',
   })
   @ValidateIf((_, value) => value !== undefined)
-  @asSent
+  @TransformAsSent()
   @IsBoolean({ message: i18nValidationMessage('validation.isBoolean') })
   platformTypesUnrestricted?: boolean;
 
@@ -96,7 +93,7 @@ export class UpdateOccurrencePolicyDto {
       'and not beside `allowedPlatformIds`.',
   })
   @ValidateIf((_, value) => value !== undefined)
-  @asSent
+  @TransformAsSent()
   @IsBoolean({ message: i18nValidationMessage('validation.isBoolean') })
   platformsUnrestricted?: boolean;
 
@@ -117,7 +114,7 @@ export class UpdateOccurrencePolicyDto {
   maxTotalParticipants?: number | null;
 
   @ApiPropertyOptional({ nullable: true, description: NULL_MEANS_EVENTS })
-  @asSent
+  @TransformAsSent()
   @IsBoolean({ message: i18nValidationMessage('validation.isBoolean') })
   @IsOptional()
   strictCapacity?: boolean | null;
@@ -128,20 +125,20 @@ export class UpdateOccurrencePolicyDto {
       'not beside `maxAttendees` or `maxTotalParticipants`.',
   })
   @ValidateIf((_, value) => value !== undefined)
-  @asSent
+  @TransformAsSent()
   @IsBoolean({ message: i18nValidationMessage('validation.isBoolean') })
   capacityUnrestricted?: boolean;
 
   // --- Participation ---
 
   @ApiPropertyOptional({ nullable: true, description: NULL_MEANS_EVENTS })
-  @asSent
+  @TransformAsSent()
   @IsBoolean({ message: i18nValidationMessage('validation.isBoolean') })
   @IsOptional()
   requireHostApprovalToJoin?: boolean | null;
 
   @ApiPropertyOptional({ nullable: true, description: NULL_MEANS_EVENTS })
-  @asSent
+  @TransformAsSent()
   @IsBoolean({ message: i18nValidationMessage('validation.isBoolean') })
   @IsOptional()
   allowSpectators?: boolean | null;
@@ -154,7 +151,7 @@ export class UpdateOccurrencePolicyDto {
   gameAdditionMode?: GameAdditionMode | null;
 
   @ApiPropertyOptional({ nullable: true, description: NULL_MEANS_EVENTS })
-  @asSent
+  @TransformAsSent()
   @IsBoolean({ message: i18nValidationMessage('validation.isBoolean') })
   @IsOptional()
   restrictToAttendeePool?: boolean | null;

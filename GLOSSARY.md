@@ -552,7 +552,7 @@ An attendee's answer to an event: attending, maybe, or not attending. Before ans
 _Avoid_: participation status, attendee status; confirmed (to mean attending)
 
 **Event policy**:
-An event's rules: who may invite, how many may come, which games are allowed, how games get chosen and how voting works. An occurrence can override them for its day, as far as the event's occurrence override scope allows for which games are allowed and how many may come.
+An event's rules: who may invite, how many may come, which games are allowed, how games get chosen, how voting works, and who may read and post in the event chat. An occurrence can override them for its day, except who may invite and who may read and post in the event chat. The event's occurrence override scope limits how far it may change which games are allowed and how many may come.
 _Avoid_: event settings, event rules
 
 **Event chat**:

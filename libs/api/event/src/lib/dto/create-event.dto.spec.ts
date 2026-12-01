@@ -174,6 +174,31 @@ describe('CreateEventDto', () => {
     await expect(propertiesWithErrors(policy('Loose'))).resolves.toEqual(['policy']);
   });
 
+  // An event always says who may read and post in its chat, so null is refused (#1544).
+  it('accepts each chat access level on a policy, and refuses null or one that does not exist (#1544)', async () => {
+    const policy = (fields: PlainPayload) => ({ title: 'Game night', policy: fields });
+
+    for (const field of ['chatReadAccess', 'chatPostAccess']) {
+      for (const level of ['AllAttendees', 'Responded', 'MaybeOrAttending', 'Attending']) {
+        await expect(propertiesWithErrors(policy({ [field]: level }))).resolves.toEqual([]);
+      }
+
+      await expect(propertiesWithErrors(policy({ [field]: null }))).resolves.toEqual(['policy']);
+      await expect(propertiesWithErrors(policy({ [field]: 'Everyone' }))).resolves.toEqual(['policy']);
+    }
+  });
+
+  it('accepts the chat switches on a policy, and refuses null or a string, rather than reading "false" as true (#1544)', async () => {
+    const policy = (fields: PlainPayload) => ({ title: 'Game night', policy: fields });
+
+    for (const field of ['chatEnabled', 'chatSpectatorsMayPost']) {
+      await expect(propertiesWithErrors(policy({ [field]: true }))).resolves.toEqual([]);
+      await expect(propertiesWithErrors(policy({ [field]: false }))).resolves.toEqual([]);
+      await expect(propertiesWithErrors(policy({ [field]: null }))).resolves.toEqual(['policy']);
+      await expect(propertiesWithErrors(policy({ [field]: 'false' }))).resolves.toEqual(['policy']);
+    }
+  });
+
   // The number fields are checked whenever sent, as the policy edit checks
   // them: a type that reads no number used to skip every check, so a bad one
   // reached the database (#1274).

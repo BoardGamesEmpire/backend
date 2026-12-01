@@ -118,6 +118,20 @@ describe('UpdateOccurrencePolicyDto', () => {
     await expect(propertiesWithErrors({ allowMemberInvites: false })).resolves.toEqual(['allowMemberInvites']);
   });
 
+  // The event chat is the event's, so no date sets who reads or posts in it.
+  it('refuses the event chat settings, which a date has none of (#1544)', async () => {
+    const settings = {
+      chatEnabled: false,
+      chatReadAccess: 'Attending',
+      chatPostAccess: 'Attending',
+      chatSpectatorsMayPost: true,
+    };
+
+    for (const [field, value] of Object.entries(settings)) {
+      await expect(propertiesWithErrors({ [field]: value })).resolves.toEqual([field]);
+    }
+  });
+
   // Each column is a 32-bit Int, so a larger number answers 400 naming the
   // field rather than failing the write as a 500 (#1444).
   it.each([

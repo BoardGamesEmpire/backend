@@ -9,8 +9,8 @@ import {
   SystemRole,
 } from '@bge/database';
 import type { MockDatabaseService } from '@bge/testing';
-import { createMockDatabaseService } from '@bge/testing';
-import { chatAccess, decideChatAccess } from './chat-access';
+import { createMockDatabaseService, schemaColumnDefaults } from '@bge/testing';
+import { chatAccess, decideChatAccess, DEFAULT_CHAT_POLICY } from './chat-access';
 import type { ChatFacts, ChatGrants, ChatPolicy } from './chat-facts';
 import { chatGrantsOf } from './chat-facts';
 
@@ -52,6 +52,10 @@ const facts = (overrides: Partial<ChatFacts> = {}): ChatFacts => {
     ...overrides,
   };
 };
+
+/** Each event chat setting's column default, from the schema. */
+const chatColumnDefaults = (): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(schemaColumnDefaults('EventPolicy')).filter(([name]) => name.startsWith('chat')));
 
 const ALL_GRANTS: ChatGrants = { read: true, post: true, moderate: true };
 
@@ -388,6 +392,12 @@ describe('decideChatAccess (#1543, #1544)', () => {
   });
 
   describe('an event with no policy row', () => {
+    // A create is judged by them too, so one that strays from its column would
+    // judge levels other than the ones stored (#1544).
+    it("takes the defaults of the event policy's columns (#1544)", () => {
+      expect(DEFAULT_CHAT_POLICY).toEqual(chatColumnDefaults());
+    });
+
     it('lets an attendee who has not answered read and post, as the defaults do', () => {
       expect(decideChatAccess(facts({ status: Invited, policy: null }), NOW)).toEqual({
         canRead: true,

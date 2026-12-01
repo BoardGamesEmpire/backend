@@ -1,6 +1,7 @@
 import type { Event } from '@bge/database';
 import {
   Action,
+  EventChatAccess,
   EventParticipationStatus,
   EventSchedulingMode,
   EventStatus,
@@ -1798,6 +1799,37 @@ describe('EventService', () => {
         },
       });
       expect(db.$transaction).not.toHaveBeenCalled();
+    });
+
+    // Post access left out is AllAttendees, the column's default, so read
+    // access narrowed alone is refused, as the policy edit refuses it (#1544).
+    it('refuses a create that leaves post access wider than read access, and opens no transaction (#1544)', async () => {
+      await expect(
+        service.createEvent({ title: 'X', policy: { chatReadAccess: EventChatAccess.Attending } } as CreateEventDto),
+      ).rejects.toMatchObject({
+        status: 400,
+        response: { code: 'EVENT_POLICY_CHAT_POST_WIDER', message: t('errors.event_policy.chat_post_wider') },
+      });
+      expect(db.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('stores the event chat settings it was given (#1544)', async () => {
+      const chat = {
+        chatEnabled: false,
+        chatReadAccess: EventChatAccess.Responded,
+        chatPostAccess: EventChatAccess.Attending,
+        chatSpectatorsMayPost: true,
+      };
+
+      await service.createEvent({ title: 'X', policy: chat } as CreateEventDto);
+      await service.createEvent({ title: 'X', policy: { maxAttendees: 6 } } as CreateEventDto);
+
+      expect(written(0)).toMatchObject({ policy: { create: chat } });
+
+      // Left out, each takes its column's default.
+      for (const field of Object.keys(chat)) {
+        expect(written(1)).toHaveProperty(`policy.create.${field}`, undefined);
+      }
     });
 
     it('creates an empty policy when the request names none', async () => {
