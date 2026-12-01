@@ -96,6 +96,32 @@ describe('parsePolicyFile (#934)', () => {
     });
   });
 
+  // A table's rows have no blank line between them. A link in each row still
+  // leaves it within the sanitizer's bounds, so it keeps its structure.
+  it('keeps a body with a long table of links', () => {
+    const vendors = `# Privacy\n\n|Vendor|Use|\n|-|-|\n${'|[Vendor](https://example.com/v)|analytics|\n'.repeat(400)}`;
+
+    expect(vendors.length).toBeLessThan(PRIVACY_POLICY_MAX_LENGTH);
+    expect(parsePolicyFile('en.md', policyFile(vendors))).toMatchObject({ markdown: vendors });
+  });
+
+  // Removing a link means writing the rest out again, with a space each side
+  // of every cell, which takes this past the sanitizer's bound. It would be
+  // kept as plain text, its headings flattened, so it is refused too.
+  it('refuses a body that comes out too long to keep its structure once a link is removed', () => {
+    const table = (rows: number) => `| Cookie | Use |\n|-|-|\n${'|session|sign-in|\n'.repeat(rows)}`;
+    const cookies = (rows: number) => `# Privacy\n\n${table(rows)}\nSee [the list](/cookies).\n`;
+
+    expect(cookies(1_000).length).toBeLessThan(PRIVACY_POLICY_MAX_LENGTH);
+    expect(parsePolicyFile('en.md', policyFile(cookies(1_000)))).toEqual({ problem: 'too-complex' });
+    expect(parsePolicyFile('en.md', policyFile(cookies(500)))).toMatchObject({
+      markdown: expect.stringMatching(/^# Privacy\n\n\| Cookie \| Use \|\n/),
+    });
+    expect(parsePolicyFile('en.md', policyFile(`# Privacy\n\n${table(1_000)}`))).toMatchObject({
+      markdown: expect.stringMatching(/^# Privacy\n/),
+    });
+  });
+
   // The limit must stay within the sanitizer's own bound, past which it keeps
   // Markdown as plain text and escapes the heading below as `\# Privacy`, so a
   // limit raised past that bound fails here.

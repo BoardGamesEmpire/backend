@@ -127,13 +127,13 @@ export class PrivacyPolicyService {
    * 400 `PRIVACY_POLICY_TOO_LONG` before it is sanitized. This is the only
    * check of the length: the request's validation would count a character
    * outside the Basic Multilingual Plane once, not twice, and refuse the same
-   * rule in a second shape. With more runs of emphasis markers than the
-   * sanitizer parses, it is refused with 400 `PRIVACY_POLICY_TOO_COMPLEX`.
-   * With nothing but whitespace left once sanitized, it is refused
-   * with 400 `PRIVACY_POLICY_EMPTY`. The language tag is canonicalized, so
-   * `EN-us` names `en-US`, and must be one the server knows, or the answer is
-   * 404 `PRIVACY_POLICY_LANGUAGE_TAG_NOT_FOUND`. It need not be a language the
-   * app is translated into.
+   * rule in a second shape. When sanitizing can't keep its headings and lists,
+   * it is refused with 400 `PRIVACY_POLICY_TOO_COMPLEX`. With nothing but
+   * whitespace left once sanitized, it is refused with 400
+   * `PRIVACY_POLICY_EMPTY`. The language tag is canonicalized, so `EN-us`
+   * names `en-US`, and must be one the server knows, or the answer is 404
+   * `PRIVACY_POLICY_LANGUAGE_TAG_NOT_FOUND`. It need not be a language the app
+   * is translated into.
    *
    * One transaction locks the language tag's row ({@link lockLanguageTag}),
    * reads the text being replaced, and upserts the row. The replaced event,
