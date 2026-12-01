@@ -1,4 +1,5 @@
 import type { Actor } from '@bge/actor-context';
+import { emitAfterCommit } from '@bge/actor-context';
 import type { ChatMarkdown } from '@bge/content-format';
 import { prepareChatMarkdown } from '@bge/content-format';
 import type { Prisma } from '@bge/database';
@@ -6,14 +7,20 @@ import { Action, createOrReplay, DatabaseService, normalizeClientRequestId, Reso
 import { AbilityService, ScopeComposer } from '@bge/permissions';
 import { DEFAULT_PAGE_SIZE } from '@bge/shared';
 import { Injectable, Logger } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { lockChatReader } from './chat-lock';
 import type { ChatMessageRow } from './chat-message.view';
 import { CHAT_MESSAGE_SELECT, toChatMessageDtos } from './chat-message.view';
 import { chatReaders } from './chat-readers';
+import type { ChatReader } from './chat-refusals';
 import {
   assertMayPost,
   chatCursorConflict,
+  chatDeleteNotAllowed,
+  chatMessageDeleted,
   chatMessageEmpty,
+  chatMessageNotFound,
+  chatNotAuthor,
   chatOccurrenceNotFound,
   chatReadRefusal,
   chatReplyNotFound,
@@ -24,9 +31,11 @@ import {
 import { nextChatSequence } from './chat-sequence';
 import type { ChatHistoryDto } from './dto/chat-history.dto';
 import type { ChatMessageDto } from './dto/chat-message.dto';
+import type { EditChatMessageDto } from './dto/edit-chat-message.dto';
 import type { ListChatMessagesQueryDto } from './dto/list-chat-messages.query.dto';
 import type { SendChatMessageDto } from './dto/send-chat-message.dto';
 import { MAX_CHAT_MENTIONS } from './dto/send-chat-message.dto';
+import { ChatMessageRemovedEvent } from './events/chat.events';
 
 /** The occurrence tag's columns, as a message is written with them (#1543). */
 type OccurrenceTag = Pick<
@@ -64,10 +73,44 @@ interface NewMessage {
   readonly text: PreparedText;
 }
 
+/** A chat message to change, in its event, and the user who asked. */
+interface MessageChange {
+  readonly eventId: string;
+  readonly messageId: string;
+  readonly userId: string;
+}
+
+/** A chat message's new text, as its edit read it before the transaction. */
+interface MessageEdit extends MessageChange {
+  readonly text: PreparedText;
+}
+
 /**
- * The chat messages of an event chat (#1545). A send asks the caller's access
- * to the chat first, and asks it again in its own transaction, under the locks
- * `lockChatReader` takes. A read of history asks it once, first.
+ * What a delete reads of a message: what it is judged by and what the audit
+ * log keeps of it, and never its text (#1545).
+ */
+const REMOVAL_SELECT = {
+  id: true,
+  eventId: true,
+  authorId: true,
+  sequence: true,
+  deletedAt: true,
+} as const satisfies Prisma.EventChatMessageSelect;
+
+/** A chat message as {@link REMOVAL_SELECT} reads it. */
+type RemovalRow = Prisma.EventChatMessageGetPayload<{ select: typeof REMOVAL_SELECT }>;
+
+/** A chat message before and after someone else deleted it. */
+interface ModeratedMessage {
+  readonly after: RemovalRow;
+  readonly before: RemovalRow;
+}
+
+/**
+ * The chat messages of an event chat (#1545). A send, an edit and a delete ask
+ * the caller's access to the chat first, and ask it again in their own
+ * transaction, under the locks `lockChatReader` takes. A read of history asks
+ * it once, first.
  *
  * Nothing here logs or emits a message's text. A log line names ids only.
  */
@@ -79,6 +122,7 @@ export class ChatMessageService {
     private readonly db: DatabaseService,
     private readonly scopeComposer: ScopeComposer,
     private readonly abilityService: AbilityService,
+    private readonly eventEmitter: EventEmitter2,
   ) {}
 
   /**
@@ -110,8 +154,8 @@ export class ChatMessageService {
    * ended, so that read holds no lock, and answers the message as it stands
    * then, as a repeat's does.
    *
-   * A send announces nothing: the events of a message sent, edited or deleted
-   * come with their first listeners (#1546, #1551).
+   * A send announces nothing: the event of a message sent comes with its first
+   * listeners (#1546, #1551).
    */
   async send(actor: Actor | null, eventId: string, dto: SendChatMessageDto): Promise<ChatMessageDto> {
     const authorId = requireChatUserId(actor);
@@ -164,14 +208,15 @@ export class ChatMessageService {
    * all, with no query: it is a mistake in the request, and says nothing of the
    * chat.
    *
-   * The access says who may read the chat by the event's policy and the
-   * caller's RSVP, and the ability says what the caller's grants read of its
-   * messages. They can part: a direct denial on the chat, which an operator
-   * may keep on purpose, or a cached graph older than the caller's join. A
-   * read under such an ability would answer 200 with an empty page, which a
-   * client takes for no messages. So the ability is asked, for a message of
-   * this event, and a reader it denies is refused 403
-   * `EVENT_CHAT_READ_NOT_ALLOWED` before any message is read.
+   * The access says who may read the chat, from the event's policy, the
+   * caller's RSVP and their event role's read grant, all read live. The ability
+   * says what the caller reads of its messages, from the grants in the
+   * request's graph together with the direct denials. They can part: a direct
+   * denial on the chat, which an operator may keep on purpose, or a cached
+   * graph older than the caller's join. A read under such an ability would
+   * answer 200 with an empty page, which a client takes for no messages. So the
+   * ability is asked, for a message of this event, and a reader it denies is
+   * refused 403 `EVENT_CHAT_READ_NOT_ALLOWED` before any message is read.
    *
    * The sequence is the cursor, so every read is ordered by it and none skips:
    * `before` reads the messages below it, newest first, `after` the messages
@@ -223,12 +268,94 @@ export class ChatMessageService {
   }
 
   /**
-   * A message just written, as the view reads one. It is read once its
-   * transaction has ended: in it, the read of the author and of the message
-   * replied to would keep every other send to the event waiting on the
-   * counter.
+   * Edits the text of the caller's own chat message, and answers it as every
+   * reader of the chat is served it.
    *
-   * Only the event's own delete removes a message's row, and it takes the
+   * The edit is refused before its transaction where it can be, as a send is:
+   * a caller who can't read the chat, then what {@link requireEditable}
+   * refuses, then the text {@link prepareText} refuses. So nothing is parsed
+   * and nothing is locked for an edit that was never allowed, and the Markdown
+   * is parsed and rendered with no lock held. What the plain reads let through
+   * is judged again under the locks, by {@link editMessage}.
+   *
+   * An edit of a message to the text it would be stored as writes nothing, so
+   * it isn't marked as edited. A mention is settled anew, as a send's is: one of
+   * a user who can read the chat no longer becomes text, though the stored text
+   * was sent unchanged. Stored text keeps no label, so `<@id>` would become
+   * `@id`. A client prefilling a mention sends `<@id|Name>` using the names in
+   * `mentions`, which becomes `@Name`.
+   *
+   * The message is read back once the transaction has ended, and answers as it
+   * stands then.
+   *
+   * An edit announces nothing: the event of a message edited comes with its
+   * first listener (#1546).
+   */
+  async edit(
+    actor: Actor | null,
+    eventId: string,
+    messageId: string,
+    dto: EditChatMessageDto,
+  ): Promise<ChatMessageDto> {
+    const change: MessageChange = { eventId, messageId, userId: requireChatUserId(actor) };
+    const access = await requireChatReader(this.db, actor, eventId);
+    await requireEditable(this.db, access, change);
+
+    const edit: MessageEdit = { ...change, text: await prepareText(this.db, eventId, dto.body) };
+    await this.db.$transaction((tx) => editMessage(tx, actor, edit));
+
+    return this.answer(eventId, messageId);
+  }
+
+  /**
+   * Deletes a chat message, leaving the placeholder it answers: its author may
+   * with the delete-own grant, and a moderator may delete anyone's. Neither
+   * needs to post, so it works under a host mute and in a cancelled or archived
+   * event. The transaction's steps are {@link removeMessage}'s.
+   *
+   * A message deleted already answers its placeholder, to someone who may
+   * delete it, and nothing is written.
+   *
+   * A delete of someone else's message, or of one whose author's account is
+   * gone, is moderation, and is audited through `ChatMessageRemovedEvent`. It
+   * is emitted once the transaction has committed, so a delete that rolls back
+   * leaves no audit entry, and before the answer is read, so one that can't be
+   * read leaves no gap. Deleting one's own message emits nothing.
+   */
+  async remove(actor: Actor | null, eventId: string, messageId: string): Promise<ChatMessageDto> {
+    const initiatedAt = new Date();
+    const userId = requireChatUserId(actor);
+    await requireChatReader(this.db, actor, eventId);
+
+    const moderated = await this.db.$transaction((tx) => removeMessage(tx, actor, { eventId, messageId, userId }));
+
+    if (moderated !== null) {
+      emitAfterCommit(
+        this.eventEmitter,
+        this.logger,
+        ChatMessageRemovedEvent.eventName,
+        new ChatMessageRemovedEvent(moderated.before, moderated.after, initiatedAt),
+        `message ${messageId}`,
+      );
+    }
+
+    return this.answer(eventId, messageId);
+  }
+
+  /** The message as it stands now, as every reader of the chat is served it. */
+  private async answer(eventId: string, id: string): Promise<ChatMessageDto> {
+    const [message] = await toChatMessageDtos(this.db, eventId, [await this.readMessage(id)]);
+
+    return message;
+  }
+
+  /**
+   * A message as it stands now, as the view reads one. A write reads it once
+   * its transaction has ended: in a send's, the read of the author and of the
+   * message replied to would keep every other send to the event waiting on
+   * the counter.
+   *
+   * Only a hard delete of the event removes a message's row, and it takes the
    * whole chat with it. Should that land in between, the chat is no longer
    * there to find.
    */
@@ -281,6 +408,27 @@ function storedText(markdown: ChatMarkdown, readers: ReadonlySet<string>): strin
   return text;
 }
 
+/**
+ * The text to store, under the locks `lockChatReader` took, for a message
+ * prepared before them. Who of the mentioned can read the chat is read again.
+ * The event's row is held, so its policy can't change under this read. If they
+ * are who the text was rendered for, it is that text. If not, for example a
+ * removal, an RSVP or a policy edit came in between, and the text is rendered
+ * again for those who read the chat now, so a mention of anyone else is stored
+ * as text. Only then is anything parsed while a lock is held. The mentioned
+ * users' own rows are not held: one who stops reading the chat after this read
+ * is as one who stops after the write, and their mention stays.
+ */
+async function textUnderLock(
+  tx: Pick<Prisma.TransactionClient, 'eventAttendee'>,
+  eventId: string,
+  text: PreparedText,
+): Promise<string> {
+  const readers = await chatReaders(tx, eventId, text.markdown.mentionIds);
+
+  return areSameUsers(readers, text.readers) ? text.stored : storedText(text.markdown, readers);
+}
+
 /** Whether two sets hold the same users. */
 function areSameUsers(users: ReadonlySet<string>, others: ReadonlySet<string>): boolean {
   return users.size === others.size && [...users].every((userId) => others.has(userId));
@@ -293,14 +441,8 @@ function areSameUsers(users: ReadonlySet<string>, others: ReadonlySet<string>): 
  * 1. `lockChatReader` holds the event and the caller's attendee row as they
  *    are, and refuses someone who can no longer read the chat.
  * 2. The post is judged again, from the access read under those locks.
- * 3. Who of the mentioned can read the chat is read again. The event's row is
- *    held, so its policy can't change under this read. If they are who the
- *    text was rendered for, that text is stored. If not, a removal, an RSVP or
- *    a policy edit came in between, and the text is rendered again for those
- *    who read the chat now, so a mention of anyone else is stored as text.
- *    Only then is anything parsed while a lock is held. The mentioned users'
- *    own rows are not held: one who stops reading the chat after this read is
- *    as one who stops after the send, and their mention stays.
+ * 3. {@link textUnderLock} reads again who of the mentioned can read the chat,
+ *    and renders the text again if they are not who it was rendered for.
  * 4. The message replied to must be in this event chat, and the occurrence
  *    one of this event's. Both are plain reads.
  * 5. `nextChatSequence` hands out the message's number. Its lock makes every
@@ -317,8 +459,7 @@ async function writeMessage(tx: Prisma.TransactionClient, actor: Actor | null, m
   const reader = await lockChatReader(tx, actor, eventId);
   assertMayPost(reader.post);
 
-  const readers = await chatReaders(tx, eventId, text.markdown.mentionIds);
-  const body = areSameUsers(readers, text.readers) ? text.stored : storedText(text.markdown, readers);
+  const body = await textUnderLock(tx, eventId, text);
   const replyToId = await replyTarget(tx, eventId, message.replyToId);
   const occurrenceTag = await occurrenceTagOf(tx, eventId, message.occurrenceId);
   const sequence = await nextChatSequence(tx, eventId);
@@ -409,4 +550,135 @@ async function markReadThrough(tx: Prisma.TransactionClient, attendeeId: string,
     update: { lastReadSequence: sequence },
     select: { id: true },
   });
+}
+
+/**
+ * The text of a message the reader may edit, refusing in this order: 404 when
+ * it isn't in this event chat, whether never there or another event's, 403 for
+ * anyone but its author, a moderator included, 409 once it is deleted, then
+ * whatever `access.edit` refuses (#1545). It locks nothing: run it once on the
+ * plain client and again under the locks.
+ */
+async function requireEditable(
+  client: Pick<Prisma.TransactionClient, 'eventChatMessage'>,
+  access: ChatReader,
+  { eventId, messageId, userId }: MessageChange,
+): Promise<string | null> {
+  const message = await client.eventChatMessage.findUnique({
+    where: { id: messageId, eventId },
+    select: { authorId: true, body: true, deletedAt: true },
+  });
+
+  if (message === null) {
+    throw chatMessageNotFound();
+  }
+
+  if (message.authorId !== userId) {
+    throw chatNotAuthor();
+  }
+
+  if (message.deletedAt !== null) {
+    throw chatMessageDeleted();
+  }
+
+  assertMayPost(access.edit);
+
+  return message.body;
+}
+
+/**
+ * Edits a chat message in the edit's own transaction (#1545). In this order:
+ *
+ * 1. `lockChatReader` holds the event and the caller's attendee row as they
+ *    are, and refuses someone who can no longer read the chat.
+ * 2. {@link requireEditable} judges the edit again, from the access read under
+ *    those locks. It holds no lock on the message, so a moderator's delete can
+ *    still come before the write.
+ * 3. {@link textUnderLock} settles the text. One equal to the text stored
+ *    writes nothing.
+ * 4. The message is written, guarded to the author's own and still there. A
+ *    delete that came first matches nothing, and refuses the edit. The guard
+ *    is in the `where` with no `limit`, so it is checked again after a wait
+ *    for that delete.
+ *
+ * The write alone locks the message's row, and is the last statement, so
+ * nothing is parsed or read while that row is held.
+ */
+async function editMessage(tx: Prisma.TransactionClient, actor: Actor | null, edit: MessageEdit): Promise<void> {
+  const { eventId, messageId, text, userId } = edit;
+
+  const access = await lockChatReader(tx, actor, eventId);
+  const stored = await requireEditable(tx, access, edit);
+  const body = await textUnderLock(tx, eventId, text);
+
+  if (body === stored) {
+    return;
+  }
+
+  const { count } = await tx.eventChatMessage.updateMany({
+    where: { id: messageId, eventId, authorId: userId, deletedAt: null },
+    data: { body, editedAt: new Date() },
+  });
+
+  if (count === 0) {
+    throw chatMessageDeleted();
+  }
+}
+
+/**
+ * Deletes a chat message in the delete's own transaction, and answers the
+ * message before and after where it was moderation, whose event is emitted
+ * once the transaction has committed, or null where there is none to emit
+ * (#1545). In this order:
+ *
+ * 1. `lockChatReader` holds the event and the caller's attendee row as they
+ *    are, and refuses someone who can no longer read the chat.
+ * 2. The message must be in this event chat, and the caller a moderator, or
+ *    its author with the delete-own grant. A message whose author's account is
+ *    gone is nobody's own, so it is a moderator's alone to delete. This comes
+ *    before whether it is deleted already, so a caller who may not delete it
+ *    is refused either way.
+ * 3. The text is erased and the deletion set, guarded to a message still
+ *    there, so of two deletes at once one writes. The guard is in the `where`
+ *    with no `limit`, so it is checked again after a wait for the other.
+ *
+ * The write alone locks the message's row, and is the last statement.
+ */
+async function removeMessage(
+  tx: Prisma.TransactionClient,
+  actor: Actor | null,
+  { eventId, messageId, userId }: MessageChange,
+): Promise<ModeratedMessage | null> {
+  const access = await lockChatReader(tx, actor, eventId);
+  const message = await tx.eventChatMessage.findUnique({
+    where: { id: messageId, eventId },
+    select: REMOVAL_SELECT,
+  });
+
+  if (message === null) {
+    throw chatMessageNotFound();
+  }
+
+  const isOwn = message.authorId === userId;
+
+  if (!access.moderates && !(isOwn && access.mayDeleteOwn)) {
+    throw chatDeleteNotAllowed();
+  }
+
+  if (message.deletedAt !== null) {
+    return null;
+  }
+
+  const deletedAt = new Date();
+  const { count } = await tx.eventChatMessage.updateMany({
+    where: { id: messageId, eventId, deletedAt: null },
+    data: { body: null, deletedAt },
+  });
+
+  // None written: another delete came first, and its event is the one emitted.
+  if (count === 0 || isOwn) {
+    return null;
+  }
+
+  return { before: message, after: { ...message, deletedAt } };
 }

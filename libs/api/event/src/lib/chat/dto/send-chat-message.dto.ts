@@ -30,8 +30,10 @@ export const MAX_CHAT_ID_LENGTH = 128;
  * to show, blank or reduced to nothing, with one code,
  * `EVENT_CHAT_MESSAGE_EMPTY`. The limit counts characters as class-validator
  * does, an emoji as one. Postgres refuses a null character in text.
+ *
+ * `note` ends the field's description with what only one of the two says.
  */
-export function ChatMessageBodyProperty(): PropertyDecorator {
+export function ChatMessageBodyProperty(note?: string): PropertyDecorator {
   return applyDecorators(
     ApiProperty({
       description:
@@ -39,7 +41,8 @@ export function ChatMessageBodyProperty(): PropertyDecorator {
         'and code blocks are kept, and anything else is reduced to its text. `<@userId>` or `<@userId|Label>` ' +
         'mentions a user: one who can read the event chat is stored as `<@userId>`, and any other becomes the ' +
         `text \`@Label\`. At most ${MAX_CHAT_MENTIONS} users may be mentioned, or the answer is 400 ` +
-        '`EVENT_CHAT_TOO_MANY_MENTIONS`. A message with nothing left to show answers 400 `EVENT_CHAT_MESSAGE_EMPTY`.',
+        '`EVENT_CHAT_TOO_MANY_MENTIONS`. A message with nothing left to show answers 400 `EVENT_CHAT_MESSAGE_EMPTY`.' +
+        (note === undefined ? '' : ` ${note}`),
       maxLength: MAX_CHAT_MESSAGE_LENGTH,
     }),
     TransformAsSent(),
@@ -68,16 +71,12 @@ export function IsChatId(): PropertyDecorator {
 /**
  * The id of a record a chat message may name, or nothing (#1545). Left out or
  * `null`, the message names none. An empty id is refused, not read as none.
- *
- * It needs no `TransformAsSent`, which would do nothing here. Implicit
- * conversion turns a value into the field's declared type, and a field
- * declared `string | null` gives it none to turn to, so a number arrives as
- * the number it was sent as and `IsString` refuses it. The spec sends one: a
- * field declared `string` alone would need the transform.
+ * A number is refused, not read as the string it would convert to.
  */
 function ChatReferenceIdProperty(description: string): PropertyDecorator {
   return applyDecorators(
     ApiPropertyOptional({ type: String, nullable: true, description, minLength: 1, maxLength: MAX_CHAT_ID_LENGTH }),
+    TransformAsSent(),
     IsOptional(),
     IsChatId(),
   );

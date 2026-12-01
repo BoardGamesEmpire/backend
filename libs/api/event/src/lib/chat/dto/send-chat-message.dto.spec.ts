@@ -137,9 +137,7 @@ describe('SendChatMessageDto (#1545)', () => {
       await expect(keysFor(send(value))).resolves.toEqual({});
     });
 
-    // Sent as it is, with no conversion to a string: the field is declared
-    // `string | null`, which implicit conversion has no type to turn a value
-    // into. Declared `string` alone, the 5 would arrive as '5' and pass.
+    // Read as sent: converted to a string, the 5 would arrive as '5' and pass.
     it.each([[5], [true], [{ id: 'x' }], [['x']]])('refuses the non-string %p', async (value) => {
       await expect(keysFor(send(value))).resolves.toEqual(notAString(field));
     });

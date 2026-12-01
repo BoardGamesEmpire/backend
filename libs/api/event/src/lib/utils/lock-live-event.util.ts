@@ -85,22 +85,23 @@ export async function lockLiveEvent(tx: Prisma.TransactionClient, id: string): P
  *   invite rows.
  * - A chat write (`lockChatReader`, #1545): the caller's user row
  *   `FOR KEY SHARE`, then this as a share, then the caller's attendee row as a
- *   share, then the event's chat counter, then the message's row, never before
- *   the counter, then the caller's chat state. The user row comes first
- *   because the account's deletion locks it, then reaches attendee and event
- *   rows through its foreign keys. The rest crosses the supply check in order,
- *   and is safe because both take the event's and attendee's rows as shares. A
- *   write that updates the attendee's row (an RSVP, a removal, an accept) holds
- *   this share already, and locks the chat state, where it does, only while
- *   holding that row. So a chat write waits for one of those holding nothing
- *   but shares, and once it has the row it waits on none of them. Foreign keys'
- *   `FOR KEY SHARE` on the two rows conflicts with neither share. One limit:
- *   deleting another user's account locks that user's messages and updates the
- *   events they cancelled or deleted, so if its foreign keys reach the messages
- *   first, it and a moderator's delete of that user's message in an event that
- *   user cancelled can wait on each other, which ends as a retryable deadlock
- *   for one of them. Sends and edits are refused in a cancelled event, so they
- *   can't.
+ *   share. Then a send takes the event's chat counter, then the message's row,
+ *   never before the counter, then the caller's chat state. An edit or a delete
+ *   takes the message's row alone, last, and waits on nothing while it holds
+ *   it. The user row comes first because the account's deletion locks it, then
+ *   reaches attendee and event rows through its foreign keys. The rest crosses
+ *   the supply check in order, and is safe because both take the event's and
+ *   attendee's rows as shares. A write that updates the attendee's row (an
+ *   RSVP, a removal, an accept) holds this share already, and locks the chat
+ *   state, where it does, only while holding that row. So a chat write waits
+ *   for one of those holding nothing but shares, and once it has the row it
+ *   waits on none of them. Foreign keys' `FOR KEY SHARE` on the two rows
+ *   conflicts with neither share. One limit: deleting another user's account
+ *   locks that user's messages and updates the events they cancelled or
+ *   deleted, so if its foreign keys reach the messages first, it and a
+ *   moderator's delete of that user's message in an event that user cancelled
+ *   can wait on each other, which ends as a retryable deadlock for one of them.
+ *   Sends and edits are refused in a cancelled event, so they can't.
  * - None of these can wait on another in a cycle: each takes the event's row
  *   as a share, and shares never wait on each other.
  * - Removing a date writes to the nominations that name it while holding the

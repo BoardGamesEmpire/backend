@@ -21,6 +21,7 @@ import type { ChatMessageRow } from './chat-message.view';
 import { CHAT_MESSAGE_SELECT } from './chat-message.view';
 import type { ListChatMessagesQueryDto } from './dto/list-chat-messages.query.dto';
 import type { SendChatMessageDto } from './dto/send-chat-message.dto';
+import { ChatMessageRemovedEvent } from './events/chat.events';
 
 // The real Markdown, wrapped so a test can see when a message is parsed and
 // when it is rendered, and stand in a message the real one can't produce.
@@ -133,13 +134,14 @@ const NON_USERS: [string, Actor | null][] = [
 ];
 
 /**
- * A logged or thrown value as text. An Error is written out by hand, with its
- * message, its stack and what it carries: `JSON.stringify` makes `{}` of one,
- * which would hide a message's text in it.
+ * A logged or thrown value as text. An Error is written out with its message,
+ * its stack and what it carries, its cause included, which no copy of its
+ * enumerable properties holds. `JSON.stringify` makes `{}` of one, which would
+ * hide a message's text in it.
  */
 const textOf = (value: unknown): string =>
   value instanceof Error
-    ? [value.message, value.stack, inspect({ ...value }, { depth: null })].join('\n')
+    ? [value.message, value.stack, inspect(value, { depth: null })].join('\n')
     : inspect(value, { depth: null });
 
 describe('ChatMessageService.send (#1545)', () => {
@@ -395,6 +397,8 @@ describe('ChatMessageService.send (#1545)', () => {
     expect(JSON.stringify(new Error(TEXT))).toBe('{}');
     expect(textOf(new Error(TEXT))).toContain(TEXT);
     expect(textOf(Object.assign(new Error('refused'), { response: { fields: [TEXT] } }))).toContain(TEXT);
+    expect(textOf(new Error('refused', { cause: new Error(TEXT) }))).toContain(TEXT);
+    expect(textOf(new Error('refused', { cause: { fields: { lines: [{ text: TEXT }] } } }))).toContain(TEXT);
     expect(textOf({ lines: [TEXT] })).toContain(TEXT);
   });
 
@@ -1134,7 +1138,7 @@ describe('ChatMessageService.send (#1545)', () => {
       expect(JSON.stringify(answer)).not.toContain(TEXT);
     });
 
-    // Only the event's own delete removes a message's row, and it takes the
+    // Only a hard delete of the event removes a message's row, and it takes the
     // whole chat with it.
     it('is 404 EVENT_CHAT_NOT_FOUND when the message is gone by the time it is read', async () => {
       written = null;
@@ -1237,6 +1241,7 @@ describe('ChatMessageService.history (#1545)', () => {
         // the read runs is the merge the composer makes.
         ScopeComposer,
         { provide: AbilityService, useValue: abilityService },
+        { provide: EventEmitter2, useValue: { emit: jest.fn() } },
       ],
     });
 
@@ -1310,10 +1315,11 @@ describe('ChatMessageService.history (#1545)', () => {
       await expect(history()).resolves.toMatchObject({ messages: [{ id: 'message-1' }] });
     });
 
-    // The access above reads the event's policy and the caller's RSVP, and the
-    // ability reads the grants. A direct denial on the chat, or a graph cached
-    // before the caller joined, leaves them apart: the ability would answer 200
-    // with an empty page, which a client reads as no messages.
+    // The access above reads the event's policy, the caller's RSVP and their
+    // event role's read grant, all live. The ability reads the grants from the
+    // request's graph, with direct denials. A direct denial on the chat, or a
+    // graph cached before the caller joined, leaves them apart: the ability
+    // would answer 200 with an empty page, which a client reads as no messages.
     it("refuses 403 EVENT_CHAT_READ_NOT_ALLOWED a reader whose ability cannot read the event's chat messages, reading none", async () => {
       abilityService.currentActorCan.mockImplementation(() => {
         order.push('can');
@@ -1361,9 +1367,9 @@ describe('ChatMessageService.history (#1545)', () => {
       expect(pageRead().where).toEqual({ eventId: 'event-1', AND: [CEILING] });
     });
 
-    // The composer gives a deny-all ceiling when the grants that read the chat
-    // all name another event. It is the where's to keep: the read answers
-    // nothing, and the ability check above is what tells a client why.
+    // The composer gives a deny-all ceiling when no grant reads the chat, or a
+    // denial takes away every one that does. It is the where's to keep: the read
+    // answers nothing, and the ability check above is what tells a client why.
     it('passes a deny-all ceiling through to the read', async () => {
       abilityService.getCurrentResourceConditions.mockReturnValue([{ OR: [] }]);
 
@@ -1575,6 +1581,953 @@ describe('ChatMessageService.history (#1545)', () => {
       ]);
       expect(order).toEqual(['access', 'can', 'ceiling', 'messages', 'names']);
       expect(db.eventAttendee.findMany).toHaveBeenCalledTimes(1);
+    });
+  });
+});
+
+describe('ChatMessageService.edit and remove (#1545)', () => {
+  let service: ChatMessageService;
+
+  /** The service's own client: what runs on it runs outside any transaction. */
+  let db: MockDatabaseService;
+
+  /** The client the transaction is handed. */
+  let tx: MockDatabaseService;
+
+  /** Every step in the order it ran: the mocks count their calls apart. */
+  let order: string[];
+
+  /** Everything handed to the logger, at any level. */
+  let logged: unknown[];
+
+  /** Everything a call was refused with. */
+  let thrown: unknown[];
+
+  /** The message as it is found before the transaction. Null when there is none. */
+  let foundBefore: StoredMessage | null;
+
+  /** The message as it is found under the locks. Null when there is none. */
+  let foundUnderLock: StoredMessage | null;
+
+  /** How many rows the guarded write changes: none once another write has deleted the message. */
+  let changed: number;
+
+  /** The message as the read after the commit finds it. */
+  let answered: ChatMessageRow | null;
+
+  /** What the commit throws, where it fails. */
+  let commitError: Error | undefined;
+
+  /** Who of the mentioned reads the chat when the text is rendered, before the transaction. */
+  let readersBefore: object[];
+
+  /** Who of the mentioned reads the chat once the locks are held. */
+  let readersUnderLock: object[];
+
+  let emitter: { emit: jest.Mock; emitAsync: jest.Mock };
+
+  /** What an edit or a delete reads of a message's row. */
+  type StoredMessage = Pick<ChatMessageRow, 'body' | 'deletedAt' | 'eventId' | 'id' | 'sequence'> & {
+    readonly authorId: string | null;
+  };
+
+  const OLD = 'lorem ipsum';
+  const NOW = new Date('2026-11-26T13:00:00.000Z');
+
+  const EDIT_OWN = { permission: { slug: 'update:event_chat_message:own' } };
+  const DELETE_OWN = { permission: { slug: 'delete:event_chat_message:own' } };
+  const MODERATE = { permission: { slug: 'delete:event_chat_message' } };
+
+  /** An event role holding `permissions`. */
+  const role = (name: string, ...permissions: object[]) => ({ role: { role: { name, permissions } } });
+
+  const PARTICIPANT = role(SystemRole.EventParticipant, READ, POST, EDIT_OWN, DELETE_OWN);
+  const MODERATOR = role(SystemRole.EventModerator, READ, POST, EDIT_OWN, DELETE_OWN, MODERATE);
+
+  /** The same access before the transaction and under its locks. */
+  const access = (...overrides: object[]) => {
+    const row = facts(Object.assign({}, PARTICIPANT, ...overrides));
+
+    db.eventAttendee.findFirst.mockImplementation(step('db: access', () => row));
+    tx.eventAttendee.findFirst.mockImplementation(step('tx: access', () => row));
+  };
+
+  const accessUnderLock = (...overrides: object[]) =>
+    tx.eventAttendee.findFirst.mockImplementation(
+      step('tx: access', () => facts(Object.assign({}, PARTICIPANT, ...overrides))),
+    );
+
+  /** A message as an edit or a delete finds it: the caller's own, unless it says otherwise. */
+  const message = (overrides: Partial<StoredMessage> = {}): StoredMessage => ({
+    id: 'message-1',
+    eventId: 'event-1',
+    authorId: 'user-1',
+    sequence: 7,
+    body: OLD,
+    deletedAt: null,
+    ...overrides,
+  });
+
+  /** The same message before the transaction and under its locks. */
+  const found = (stored: StoredMessage | null) => {
+    foundBefore = stored;
+    foundUnderLock = stored;
+  };
+
+  /** A mock's answer, read when it is asked, that also records the step. */
+  const step = (name: string, answer: () => unknown) =>
+    (async () => {
+      order.push(name);
+
+      return answer();
+    }) as never;
+
+  const recorded = <T>(running: Promise<T>): Promise<T> => {
+    running.catch((error: unknown) => thrown.push(error));
+
+    return running;
+  };
+
+  const edit = (body: string = TEXT, actor: Actor | null = USER) =>
+    recorded(service.edit(actor, 'event-1', 'message-1', { body }));
+
+  const remove = (actor: Actor | null = USER) => recorded(service.remove(actor, 'event-1', 'message-1'));
+
+  const refusal = (status: number, code: string, fields: object = {}) => ({
+    status,
+    response: { statusCode: status, code, ...fields },
+  });
+
+  const nothingWritten = () => {
+    for (const client of [db, tx]) {
+      expect(client.eventChatMessage.update).not.toHaveBeenCalled();
+      expect(client.eventChatMessage.updateMany).not.toHaveBeenCalled();
+      expect(client.eventChatMessage.delete).not.toHaveBeenCalled();
+      expect(client.eventChatMessage.deleteMany).not.toHaveBeenCalled();
+      expect(client.$executeRaw).not.toHaveBeenCalled();
+    }
+  };
+
+  const nothingEmitted = () => {
+    expect(emitter.emit).not.toHaveBeenCalled();
+    expect(emitter.emitAsync).not.toHaveBeenCalled();
+  };
+
+  const LOCKS = ['tx: lock user', 'tx: lock event', 'tx: lock attendee', 'tx: access'];
+
+  beforeEach(async () => {
+    jest.useFakeTimers({ now: NOW, doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
+
+    order = [];
+    logged = [];
+    thrown = [];
+    changed = 1;
+    answered = row();
+    commitError = undefined;
+    readersBefore = [];
+    readersUnderLock = [];
+    found(message());
+
+    emitter = {
+      emit: jest.fn().mockImplementation(() => {
+        order.push('emit');
+
+        return true;
+      }),
+      emitAsync: jest.fn(),
+    };
+
+    for (const level of ['debug', 'error', 'fatal', 'log', 'verbose', 'warn'] as const) {
+      jest.spyOn(Logger.prototype, level).mockImplementation((...lines: unknown[]) => {
+        logged.push(...lines);
+      });
+    }
+
+    prepare.mockReset();
+    prepare.mockImplementation((markdown) => {
+      order.push('parse');
+      const prepared = realPrepareChatMarkdown(markdown);
+
+      return {
+        mentionIds: prepared.mentionIds,
+        render: (readers) => {
+          order.push('render');
+
+          return prepared.render(readers);
+        },
+      };
+    });
+
+    const { module, db: moduleDb } = await createTestingModuleWithDb({
+      providers: [
+        ChatMessageService,
+        ScopeComposer,
+        { provide: AbilityService, useValue: createMockAbilityService() },
+        { provide: EventEmitter2, useValue: emitter },
+      ],
+    });
+
+    service = module.get(ChatMessageService);
+    db = moduleDb;
+
+    // Nest logs the module's start through the same logger.
+    logged = [];
+
+    tx = createMockDatabaseService();
+
+    db.$transaction.mockImplementation((async (run: (client: MockDatabaseService) => Promise<unknown>) => {
+      order.push('transaction opens');
+
+      try {
+        const result = await run(tx);
+
+        if (commitError !== undefined) {
+          throw commitError;
+        }
+
+        return result;
+      } finally {
+        order.push('transaction ends');
+      }
+    }) as never);
+
+    access();
+
+    db.eventAttendee.findMany.mockImplementation((async ({ select }: { select: object }) => {
+      const isReadersRead = 'status' in select;
+      order.push(isReadersRead ? 'db: readers' : 'db: names');
+
+      return isReadersRead ? readersBefore : [];
+    }) as never);
+    tx.eventAttendee.findMany.mockImplementation(step('tx: readers', () => readersUnderLock));
+
+    // Two reads share this mock: the one the edit is judged by, within the
+    // event, and the view's, by id alone once the transaction has ended.
+    db.eventChatMessage.findUnique.mockImplementation((async ({ where }: { where: object }) => {
+      const isJudged = 'eventId' in where;
+      order.push(isJudged ? 'db: message' : 'db: answer');
+
+      return isJudged ? foundBefore : answered;
+    }) as never);
+    tx.eventChatMessage.findUnique.mockImplementation(step('tx: message', () => foundUnderLock));
+    tx.eventChatMessage.updateMany.mockImplementation(step('tx: write', () => ({ count: changed })));
+
+    tx.$queryRaw.mockImplementation((async (query: unknown) => {
+      const statement = rawQueryText(query);
+
+      if (/FROM users .* FOR KEY SHARE$/.test(statement)) {
+        order.push('tx: lock user');
+
+        return [];
+      }
+
+      if (/FROM events .* FOR SHARE$/.test(statement)) {
+        order.push('tx: lock event');
+
+        return [];
+      }
+
+      if (/FROM event_attendees .* FOR SHARE$/.test(statement)) {
+        order.push('tx: lock attendee');
+
+        return [{ id: 'attendee-1' }];
+      }
+
+      throw new Error(`A statement an edit or a delete should not run: ${statement}`);
+    }) as never);
+  });
+
+  afterEach(() => {
+    // Nothing logs or emits a message's text, and no refusal carries it.
+    for (const text of [TEXT, OLD]) {
+      expect(logged.map(textOf).join('\n')).not.toContain(text);
+      expect(thrown.map(textOf).join('\n')).not.toContain(text);
+      expect(emitter.emit.mock.calls.map(textOf).join('\n')).not.toContain(text);
+    }
+
+    expect(emitter.emitAsync).not.toHaveBeenCalled();
+
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  describe.each<[string, (actor?: Actor | null) => Promise<unknown>]>([
+    ['an edit', (actor) => edit(TEXT, actor)],
+    ['a delete', (actor) => remove(actor)],
+  ])('%s', (_name, ask) => {
+    it.each(NON_USERS)('refuses %s with 403 EVENT_CHAT_USER_REQUIRED, reading nothing', async (_actorName, actor) => {
+      await expect(ask(actor)).rejects.toMatchObject(refusal(Http.Forbidden, 'EVENT_CHAT_USER_REQUIRED'));
+      expect(order).toEqual([]);
+      nothingWritten();
+    });
+
+    it('answers a removed author 404 EVENT_CHAT_NOT_FOUND, locking and parsing nothing', async () => {
+      db.eventAttendee.findFirst.mockImplementation(step('db: access', () => null));
+
+      await expect(ask()).rejects.toMatchObject(refusal(Http.NotFound, 'EVENT_CHAT_NOT_FOUND'));
+      expect(order).toEqual(['db: access']);
+      nothingWritten();
+    });
+
+    it('answers a caller the chat is off for its refusal, looking no message up', async () => {
+      access({ event: { cancelledAt: null, archivedAt: null, policy: CHAT_OFF } });
+
+      await expect(ask()).rejects.toMatchObject(refusal(Http.Forbidden, 'EVENT_CHAT_OFF'));
+      expect(order).toEqual(['db: access']);
+      nothingWritten();
+    });
+
+    // Someone removed since the first read is refused under the lock, where
+    // their removal and this write take turns.
+    it('refuses a caller removed meanwhile with 404 EVENT_CHAT_NOT_FOUND, writing nothing', async () => {
+      tx.eventAttendee.findFirst.mockImplementation(step('tx: access', () => null));
+
+      await expect(ask()).rejects.toMatchObject(refusal(Http.NotFound, 'EVENT_CHAT_NOT_FOUND'));
+      expect(order.slice(-2)).toEqual(['tx: access', 'transaction ends']);
+      nothingWritten();
+      nothingEmitted();
+    });
+
+    it("locks the caller's rows for the event, as lockChatReader does", async () => {
+      await ask();
+
+      const locks = tx.$queryRaw.mock.calls.map(([query]) => (query as Prisma.Sql).values);
+
+      expect(locks).toEqual([['user-1'], ['event-1'], ['event-1', 'user-1']]);
+    });
+
+    it('looks the message up in this event alone', async () => {
+      await ask();
+
+      expect(tx.eventChatMessage.findUnique).toHaveBeenCalledTimes(1);
+      expect(tx.eventChatMessage.findUnique.mock.calls[0][0].where).toEqual({ id: 'message-1', eventId: 'event-1' });
+    });
+
+    // Another event's message is not found either: the event is in the where.
+    it('answers a message not in this event chat 404 EVENT_CHAT_MESSAGE_NOT_FOUND, writing nothing', async () => {
+      found(null);
+
+      await expect(ask()).rejects.toMatchObject(refusal(Http.NotFound, 'EVENT_CHAT_MESSAGE_NOT_FOUND'));
+      nothingWritten();
+      nothingEmitted();
+    });
+
+    it('writes nothing outside the transaction, and takes no sequence', async () => {
+      await ask();
+
+      expect(db.eventChatMessage.updateMany).not.toHaveBeenCalled();
+      expect(db.eventChatMessage.update).not.toHaveBeenCalled();
+      expect(db.$queryRaw).not.toHaveBeenCalled();
+      expect(tx.eventChatState.upsert).not.toHaveBeenCalled();
+      expect(tx.eventChatMessage.create).not.toHaveBeenCalled();
+    });
+
+    it('answers the message through the view, as it stands once the transaction has ended', async () => {
+      answered = row({ body: TEXT, editedAt: EDITED });
+
+      await expect(ask()).resolves.toEqual({
+        id: 'message-1',
+        eventId: 'event-1',
+        sequence: 7,
+        body: TEXT,
+        author: { id: 'user-1', username: 'uma', displayName: 'Uma', avatarUrl: null },
+        replyTo: null,
+        occurrence: null,
+        mentions: [],
+        clientRequestId: null,
+        createdAt: SENT,
+        editedAt: EDITED,
+        deletedAt: null,
+      });
+      expect(order.slice(-2)).toEqual(['transaction ends', 'db: answer']);
+      expect(db.eventChatMessage.findUnique).toHaveBeenLastCalledWith({
+        where: { id: 'message-1' },
+        select: CHAT_MESSAGE_SELECT,
+      });
+    });
+
+    // Only a hard delete of the event removes a message's row.
+    it('answers 404 EVENT_CHAT_NOT_FOUND when the message is gone by the time it is read', async () => {
+      answered = null;
+
+      await expect(ask()).rejects.toMatchObject(refusal(Http.NotFound, 'EVENT_CHAT_NOT_FOUND'));
+    });
+
+    it('logs nothing', async () => {
+      await ask();
+
+      expect(logged).toEqual([]);
+    });
+  });
+
+  describe('edit', () => {
+    /** Text that mentions two users. */
+    const MENTIONING = `${TEXT} <@ana|Ana B> and <@bob|Bob>`;
+
+    /** The one `updateMany` the edit ran. */
+    const write = () => {
+      expect(tx.eventChatMessage.updateMany).toHaveBeenCalledTimes(1);
+
+      return tx.eventChatMessage.updateMany.mock.calls[0][0];
+    };
+
+    // The row of the message is locked by the write alone, which is the last
+    // thing the transaction does: nothing is parsed, rendered or read while
+    // it is held.
+    it('runs each step in order, the write last', async () => {
+      await edit(MENTIONING);
+
+      expect(order).toEqual([
+        'db: access',
+        'db: message',
+        'parse',
+        'db: readers',
+        'render',
+        'transaction opens',
+        ...LOCKS,
+        'tx: message',
+        'tx: readers',
+        'tx: write',
+        'transaction ends',
+        'db: answer',
+      ]);
+    });
+
+    it('emits nothing', async () => {
+      await edit();
+
+      nothingEmitted();
+    });
+
+    describe('the refusals', () => {
+      const MUTED = { chatState: { hostMutedAt: new Date(0), hostMutedUntil: MUTED_UNTIL } };
+      const NO_GRANT = role(SystemRole.EventParticipant, READ, POST, DELETE_OWN);
+
+      const EDIT_REFUSALS: [string, string, object][] = [
+        ...POST_REFUSALS.filter(([, code]) => code !== 'EVENT_CHAT_POST_NOT_ALLOWED'),
+        [
+          'an event role that may not post',
+          'EVENT_CHAT_POST_NOT_ALLOWED',
+          role(SystemRole.EventParticipant, READ, EDIT_OWN, DELETE_OWN),
+        ],
+        ['an event role without the edit-own grant', 'EVENT_CHAT_EDIT_NOT_ALLOWED', NO_GRANT],
+      ];
+
+      /** Everything that refuses an edit at once, taken away one by one in the order it is refused. */
+      it('come in order: not found, not the author, deleted, then the edit', async () => {
+        access(NO_GRANT);
+
+        found(null);
+        await expect(edit()).rejects.toMatchObject(refusal(Http.NotFound, 'EVENT_CHAT_MESSAGE_NOT_FOUND'));
+
+        found(message({ authorId: 'user-2', body: null, deletedAt: DELETED }));
+        await expect(edit()).rejects.toMatchObject(refusal(Http.Forbidden, 'EVENT_CHAT_NOT_AUTHOR'));
+
+        found(message({ body: null, deletedAt: DELETED }));
+        await expect(edit()).rejects.toMatchObject(refusal(Http.Conflict, 'EVENT_CHAT_MESSAGE_DELETED'));
+
+        found(message());
+        await expect(edit()).rejects.toMatchObject(refusal(Http.Forbidden, 'EVENT_CHAT_EDIT_NOT_ALLOWED'));
+      });
+
+      it('come in the same order under the locks', async () => {
+        accessUnderLock(NO_GRANT);
+
+        foundUnderLock = null;
+        await expect(edit()).rejects.toMatchObject(refusal(Http.NotFound, 'EVENT_CHAT_MESSAGE_NOT_FOUND'));
+
+        foundUnderLock = message({ authorId: null, body: null, deletedAt: DELETED });
+        await expect(edit()).rejects.toMatchObject(refusal(Http.Forbidden, 'EVENT_CHAT_NOT_AUTHOR'));
+
+        foundUnderLock = message({ body: null, deletedAt: DELETED });
+        await expect(edit()).rejects.toMatchObject(refusal(Http.Conflict, 'EVENT_CHAT_MESSAGE_DELETED'));
+
+        foundUnderLock = message();
+        await expect(edit()).rejects.toMatchObject(refusal(Http.Forbidden, 'EVENT_CHAT_EDIT_NOT_ALLOWED'));
+
+        nothingWritten();
+      });
+
+      it.each([
+        ["another user's message", 'user-2', PARTICIPANT],
+        ["another user's message, to a moderator too", 'user-2', MODERATOR],
+        ["a message whose author's account is deleted, to a moderator too", null, MODERATOR],
+      ])('refuse %s with 403 EVENT_CHAT_NOT_AUTHOR', async (_name, authorId, held) => {
+        access(held);
+        found(message({ authorId }));
+
+        await expect(edit()).rejects.toMatchObject(refusal(Http.Forbidden, 'EVENT_CHAT_NOT_AUTHOR'));
+        nothingWritten();
+      });
+
+      // Refused from the plain read, so nothing is parsed and nothing locked
+      // for an edit that was never allowed.
+      it.each(EDIT_REFUSALS)('refuse an edit in %s with 403 %s, parsing nothing', async (_name, code, overrides) => {
+        access(overrides);
+
+        await expect(edit()).rejects.toMatchObject(refusal(Http.Forbidden, code));
+        expect(order).toEqual(['db: access', 'db: message']);
+        nothingWritten();
+      });
+
+      it.each(EDIT_REFUSALS)(
+        'refuse an edit that %s refuses under the lock with 403 %s',
+        async (_name, code, overrides) => {
+          accessUnderLock(overrides);
+
+          await expect(edit()).rejects.toMatchObject(refusal(Http.Forbidden, code));
+          expect(order.slice(-3)).toEqual(['tx: access', 'tx: message', 'transaction ends']);
+          nothingWritten();
+        },
+      );
+
+      it('carry the end of a host mute', async () => {
+        access(MUTED);
+
+        await expect(edit()).rejects.toMatchObject(
+          refusal(Http.Forbidden, 'EVENT_CHAT_MUTED', { mutedUntil: MUTED_UNTIL.toISOString() }),
+        );
+      });
+
+      it('refuse a moderator without the edit-own grant their own message', async () => {
+        access(role(SystemRole.EventModerator, READ, POST, DELETE_OWN, MODERATE));
+
+        await expect(edit()).rejects.toMatchObject(refusal(Http.Forbidden, 'EVENT_CHAT_EDIT_NOT_ALLOWED'));
+      });
+
+      it('refuse 21 distinct mentions with 400 EVENT_CHAT_TOO_MANY_MENTIONS, looking nobody up and locking nothing', async () => {
+        const body = Array.from({ length: 21 }, (_unused, index) => `<@user${index}>`).join(' ');
+
+        await expect(edit(body)).rejects.toMatchObject(
+          refusal(Http.BadRequest, 'EVENT_CHAT_TOO_MANY_MENTIONS', { max: 20 }),
+        );
+        expect(order).toEqual(['db: access', 'db: message', 'parse']);
+      });
+
+      it.each([[''], ['   '], ['![](https://example.com/a.png)']])(
+        'refuse the empty message %j with 400 EVENT_CHAT_MESSAGE_EMPTY, locking nothing',
+        async (body) => {
+          await expect(edit(body)).rejects.toMatchObject(refusal(Http.BadRequest, 'EVENT_CHAT_MESSAGE_EMPTY'));
+          expect(db.$transaction).not.toHaveBeenCalled();
+          nothingWritten();
+        },
+      );
+    });
+
+    describe('the write', () => {
+      // With a `limit`, Prisma would move the guard into a subquery, where it
+      // is not checked again after a wait for another write.
+      it("sets the text and when it was edited, guarded to the author's own message still there", async () => {
+        await edit();
+
+        expect(write()).toStrictEqual({
+          where: { id: 'message-1', eventId: 'event-1', authorId: 'user-1', deletedAt: null },
+          data: { body: TEXT, editedAt: NOW },
+        });
+      });
+
+      it('refuses a message deleted while the write waited with 409 EVENT_CHAT_MESSAGE_DELETED', async () => {
+        changed = 0;
+
+        await expect(edit()).rejects.toMatchObject(refusal(Http.Conflict, 'EVENT_CHAT_MESSAGE_DELETED'));
+        expect(order.slice(-2)).toEqual(['tx: write', 'transaction ends']);
+      });
+
+      it('lets a moderator edit their own message', async () => {
+        access(MODERATOR);
+
+        await edit();
+
+        expect(write().data).toEqual({ body: TEXT, editedAt: NOW });
+      });
+
+      it('writes the text as it renders, not as it was sent', async () => {
+        readersBefore = [reader('ana')];
+        readersUnderLock = [reader('ana')];
+
+        await edit(MENTIONING);
+
+        expect(write().data).toMatchObject({ body: `${TEXT} <@ana> and @Bob` });
+        expect(order.filter((name) => name === 'render')).toHaveLength(1);
+      });
+
+      it('renders again under the locks when who reads the chat has changed, before the write', async () => {
+        readersBefore = [reader('ana')];
+        readersUnderLock = [reader('bob')];
+
+        await edit(MENTIONING);
+
+        expect(write().data).toMatchObject({ body: `${TEXT} @Ana B and <@bob>` });
+        expect(order.slice(order.indexOf('tx: message'))).toEqual([
+          'tx: message',
+          'tx: readers',
+          'render',
+          'tx: write',
+          'transaction ends',
+          'db: answer',
+        ]);
+      });
+    });
+
+    describe('the text it would be stored as', () => {
+      it('writes nothing, and answers the message', async () => {
+        found(message({ body: TEXT }));
+
+        await expect(edit(TEXT)).resolves.toMatchObject({ id: 'message-1', editedAt: null });
+        expect(order).not.toContain('tx: write');
+        nothingWritten();
+      });
+
+      // The rendered text is compared, not what was sent.
+      it('writes nothing when what was sent renders as the stored text', async () => {
+        found(message({ body: `${TEXT} @Ana B and @Bob` }));
+
+        await edit(MENTIONING);
+
+        nothingWritten();
+      });
+
+      // The text rendered before the transaction is the stored one, and the
+      // text for those who read the chat now is not.
+      it('is the text as it renders under the locks', async () => {
+        readersBefore = [];
+        readersUnderLock = [reader('ana')];
+        found(message({ body: `${TEXT} @Ana B and @Bob` }));
+
+        await edit(MENTIONING);
+
+        expect(write().data).toMatchObject({ body: `${TEXT} <@ana> and @Bob` });
+      });
+
+      it('is compared under the locks, with the text another edit stored since', async () => {
+        foundBefore = message({ body: TEXT });
+        foundUnderLock = message({ body: OLD });
+
+        await edit(TEXT);
+
+        expect(write().data).toMatchObject({ body: TEXT });
+      });
+
+      it('writes nothing for a stored mention of a user who still reads the chat', async () => {
+        readersBefore = [reader('bob')];
+        readersUnderLock = [reader('bob')];
+        found(message({ body: 'hello <@bob>' }));
+
+        await edit('hello <@bob>');
+
+        nothingWritten();
+      });
+
+      // The stored text keeps no label, so one sent back unchanged has none to
+      // become once its user can no longer read the chat. A client that sends
+      // the name the message's `mentions` gave keeps it.
+      it.each([
+        ['sent back unchanged, as the raw id', 'hello <@bob>', 'hello @bob'],
+        ['sent back with a name, as the name', 'hello <@bob|Bob>', 'hello @Bob'],
+      ])(
+        'stores a mention of a user who no longer reads the chat, %s, and marks the message edited',
+        async (_name, sent, stored) => {
+          found(message({ body: 'hello <@bob>' }));
+
+          await edit(sent);
+
+          expect(write().data).toEqual({ body: stored, editedAt: NOW });
+        },
+      );
+
+      it('is still refused for a message deleted since', async () => {
+        foundBefore = message({ body: TEXT });
+        foundUnderLock = message({ body: TEXT, deletedAt: DELETED });
+
+        await expect(edit(TEXT)).rejects.toMatchObject(refusal(Http.Conflict, 'EVENT_CHAT_MESSAGE_DELETED'));
+        nothingWritten();
+      });
+    });
+  });
+
+  describe('remove', () => {
+    /** The placeholder a deleted message is served as. */
+    const placeholder = () => row({ body: null, deletedAt: NOW });
+
+    const OTHERS: [string, string | null][] = [
+      ["another user's message", 'user-2'],
+      ["a message whose author's account is deleted", null],
+    ];
+
+    beforeEach(() => {
+      answered = placeholder();
+    });
+
+    // The row of the message is locked by the write alone, the last thing the
+    // transaction does. The event is emitted once it has committed, and before
+    // the answer is read, which may fail.
+    it("runs each step in order, for another user's message", async () => {
+      access(MODERATOR);
+      found(message({ authorId: 'user-2' }));
+
+      await remove();
+
+      expect(order).toEqual([
+        'db: access',
+        'transaction opens',
+        ...LOCKS,
+        'tx: message',
+        'tx: write',
+        'transaction ends',
+        'emit',
+        'db: answer',
+      ]);
+    });
+
+    describe('who may', () => {
+      it('lets an author with the delete-own grant delete their message, answering the placeholder', async () => {
+        await expect(remove()).resolves.toMatchObject({ id: 'message-1', body: null, deletedAt: NOW });
+        expect(tx.eventChatMessage.updateMany).toHaveBeenCalledTimes(1);
+      });
+
+      it.each(OTHERS)('lets a moderator delete %s', async (_name, authorId) => {
+        access(MODERATOR);
+        found(message({ authorId }));
+
+        await expect(remove()).resolves.toMatchObject({ body: null, deletedAt: NOW });
+        expect(tx.eventChatMessage.updateMany).toHaveBeenCalledTimes(1);
+      });
+
+      it('lets a moderator without the delete-own grant delete their own message', async () => {
+        access(role(SystemRole.EventModerator, READ, POST, MODERATE));
+
+        await remove();
+
+        expect(tx.eventChatMessage.updateMany).toHaveBeenCalledTimes(1);
+      });
+
+      it.each(OTHERS)('refuses anyone else %s with 403 EVENT_CHAT_DELETE_NOT_ALLOWED', async (_name, authorId) => {
+        found(message({ authorId }));
+
+        await expect(remove()).rejects.toMatchObject(refusal(Http.Forbidden, 'EVENT_CHAT_DELETE_NOT_ALLOWED'));
+        nothingWritten();
+        nothingEmitted();
+      });
+
+      it('refuses an author without the delete-own grant their message', async () => {
+        access(role(SystemRole.EventParticipant, READ, POST, EDIT_OWN));
+
+        await expect(remove()).rejects.toMatchObject(refusal(Http.Forbidden, 'EVENT_CHAT_DELETE_NOT_ALLOWED'));
+        nothingWritten();
+      });
+
+      // The access under the locks decides, not the one read before them.
+      it('refuses a moderator who lost the role meanwhile', async () => {
+        access(MODERATOR);
+        accessUnderLock(PARTICIPANT);
+        found(message({ authorId: 'user-2' }));
+
+        await expect(remove()).rejects.toMatchObject(refusal(Http.Forbidden, 'EVENT_CHAT_DELETE_NOT_ALLOWED'));
+        nothingWritten();
+        nothingEmitted();
+      });
+
+      // Taking back what one wrote needs no right to post (#1545).
+      it.each<[string, object]>([
+        ...POST_REFUSALS.filter(([, code]) => code !== 'EVENT_CHAT_POST_NOT_ALLOWED').map<[string, object]>(
+          ([name, , overrides]) => [name, overrides],
+        ),
+        ['an event role that may not post', role(SystemRole.EventSpectator, READ, DELETE_OWN)],
+      ])('works for an author in %s', async (_name, overrides) => {
+        access(overrides);
+
+        await remove();
+
+        expect(tx.eventChatMessage.updateMany).toHaveBeenCalledTimes(1);
+      });
+
+      it('works for a moderator in an event cancelled, archived and with the chat off', async () => {
+        access(MODERATOR, { event: { cancelledAt: new Date(0), archivedAt: new Date(0), policy: CHAT_OFF } });
+        found(message({ authorId: 'user-2' }));
+
+        await remove();
+
+        expect(tx.eventChatMessage.updateMany).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    describe('the write', () => {
+      it('erases the text and sets when it was deleted, guarded to a message still there', async () => {
+        await remove();
+
+        expect(tx.eventChatMessage.updateMany.mock.calls).toStrictEqual([
+          [
+            {
+              where: { id: 'message-1', eventId: 'event-1', deletedAt: null },
+              data: { body: null, deletedAt: NOW },
+            },
+          ],
+        ]);
+      });
+
+      it('reads none of the text', async () => {
+        await remove();
+
+        expect(tx.eventChatMessage.findUnique.mock.calls[0][0].select).toEqual({
+          id: true,
+          eventId: true,
+          authorId: true,
+          sequence: true,
+          deletedAt: true,
+        });
+        expect(prepare).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('a message already deleted', () => {
+      beforeEach(() => {
+        found(message({ body: null, deletedAt: DELETED }));
+        answered = row({ body: null, deletedAt: DELETED });
+      });
+
+      it('answers its author the placeholder, writing and emitting nothing', async () => {
+        await expect(remove()).resolves.toMatchObject({ id: 'message-1', body: null, deletedAt: DELETED });
+        nothingWritten();
+        nothingEmitted();
+      });
+
+      it.each(OTHERS)(
+        'answers a moderator the placeholder of %s, writing and emitting nothing',
+        async (_name, authorId) => {
+          access(MODERATOR);
+          found(message({ authorId, body: null, deletedAt: DELETED }));
+
+          await expect(remove()).resolves.toMatchObject({ body: null, deletedAt: DELETED });
+          nothingWritten();
+          nothingEmitted();
+        },
+      );
+
+      it.each(OTHERS)('refuses anyone else %s as it would one still there', async (_name, authorId) => {
+        found(message({ authorId, body: null, deletedAt: DELETED }));
+
+        await expect(remove()).rejects.toMatchObject(refusal(Http.Forbidden, 'EVENT_CHAT_DELETE_NOT_ALLOWED'));
+      });
+
+      // Deleted by someone else while the write waited: theirs is the delete
+      // that is audited.
+      it('answers the placeholder and emits nothing when the write finds it deleted', async () => {
+        access(MODERATOR);
+        found(message({ authorId: 'user-2' }));
+        changed = 0;
+
+        await expect(remove()).resolves.toMatchObject({ body: null, deletedAt: DELETED });
+        expect(order).toContain('tx: write');
+        nothingEmitted();
+      });
+    });
+
+    describe('the event', () => {
+      const SNAPSHOT = { id: 'message-1', eventId: 'event-1', authorId: 'user-2', sequence: 7 };
+
+      /** The one event emitted. */
+      const emitted = (): [string, ChatMessageRemovedEvent] => {
+        expect(emitter.emit).toHaveBeenCalledTimes(1);
+
+        return emitter.emit.mock.calls[0];
+      };
+
+      it.each(OTHERS)('is emitted for %s, with the ids, the sequence and the deletion', async (_name, authorId) => {
+        access(MODERATOR);
+        found(message({ authorId }));
+
+        await remove();
+
+        const [name, event] = emitted();
+
+        expect(name).toBe('event.chat.message_removed');
+        expect(event).toBeInstanceOf(ChatMessageRemovedEvent);
+        expect(event.before).toStrictEqual({ ...SNAPSHOT, authorId, deletedAt: null });
+        expect(event.after).toStrictEqual({ ...SNAPSHOT, authorId, deletedAt: NOW });
+        expect(event.subjectId).toBe('message-1');
+      });
+
+      // The clock moves on while the caller's access is read, so when the
+      // delete was asked for stands apart from when it was done.
+      it('says when the delete was asked for and when it was done', async () => {
+        access(MODERATOR);
+        found(message({ authorId: 'user-2' }));
+        db.eventAttendee.findFirst.mockImplementation((async () => {
+          jest.advanceTimersByTime(1_000);
+
+          return facts(MODERATOR);
+        }) as never);
+
+        await remove();
+
+        const [, event] = emitted();
+
+        expect(event.initiatedAt).toEqual(NOW);
+        expect(event.after.deletedAt).toEqual(new Date(NOW.getTime() + 1_000));
+        expect(event.occurredAt).toEqual(new Date(NOW.getTime() + 1_000));
+      });
+
+      // The read selects no text, and were a whole row to come back, the event
+      // would keep none of it.
+      it('holds no text, whatever the row holds', async () => {
+        access(MODERATOR);
+        found(message({ authorId: 'user-2', body: TEXT }));
+
+        await remove();
+
+        const [, event] = emitted();
+
+        expect(JSON.stringify(event)).not.toContain(TEXT);
+        expect(Object.keys(event.before).sort()).toEqual(['authorId', 'deletedAt', 'eventId', 'id', 'sequence']);
+        expect(Object.keys(event.after).sort()).toEqual(['authorId', 'deletedAt', 'eventId', 'id', 'sequence']);
+      });
+
+      it.each([
+        ['an author', PARTICIPANT],
+        ['a moderator', MODERATOR],
+      ])("is not emitted for %s's own message", async (_name, held) => {
+        access(held);
+
+        await remove();
+
+        expect(tx.eventChatMessage.updateMany).toHaveBeenCalledTimes(1);
+        nothingEmitted();
+      });
+
+      // Nothing is announced that did not happen.
+      it('is not emitted when the transaction fails to commit', async () => {
+        access(MODERATOR);
+        found(message({ authorId: 'user-2' }));
+        commitError = new Error('the commit failed');
+
+        await expect(remove()).rejects.toBe(commitError);
+        expect(order).toContain('tx: write');
+        nothingEmitted();
+      });
+
+      // The delete has committed, so its audit entry is written whether or not
+      // the answer can be.
+      it('is emitted though the message cannot be read back', async () => {
+        access(MODERATOR);
+        found(message({ authorId: 'user-2' }));
+        answered = null;
+
+        await expect(remove()).rejects.toMatchObject(refusal(Http.NotFound, 'EVENT_CHAT_NOT_FOUND'));
+        emitted();
+      });
+
+      // A listener that throws would be answered as a refusal of a delete that
+      // has committed (#245).
+      it('answers the placeholder though a listener throws, logging which event was lost', async () => {
+        access(MODERATOR);
+        found(message({ authorId: 'user-2' }));
+        emitter.emit.mockImplementation(() => {
+          throw new Error('a listener broke');
+        });
+
+        await expect(remove()).resolves.toMatchObject({ body: null, deletedAt: NOW });
+        expect(logged.map(textOf).join('\n')).toContain('event.chat.message_removed (message message-1)');
+      });
     });
   });
 });
