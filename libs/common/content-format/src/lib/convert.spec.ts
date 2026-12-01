@@ -2,6 +2,7 @@ import { ContentFormat } from '@bge/database';
 import type { Nodes } from 'mdast';
 import { convertToMarkdown } from './convert';
 import { parseMarkdown } from './markdown';
+import { plainTextToMarkdown } from './plain-text';
 
 /**
  * What a reader sees of Markdown made only of paragraphs, text and hard
@@ -89,6 +90,20 @@ describe('convertToMarkdown', () => {
     it('converts empty or blank text to nothing', () => {
       expect(convertToMarkdown('', ContentFormat.PlainText)).toBe('');
       expect(convertToMarkdown(' \n\n \t', ContentFormat.PlainText)).toBe('');
+    });
+
+    it.each([
+      ['a byte order mark', '\uFEFF- - a', String.raw`\- - a`],
+      ['two of them', '\uFEFF\uFEFF# a', String.raw`\# a`],
+      ['two of them on a line of their own', '\uFEFF\uFEFF\n# a', String.raw`\# a`],
+      ['one after spaces and newlines', ' \r\n\uFEFF> a', String.raw`\> a`],
+      ['one before spaces and newlines', '\uFEFF \n\t1. a', String.raw`1\. a`],
+    ])('drops %s at the start', (_, text, markdown) => {
+      expect(convertToMarkdown(text, ContentFormat.PlainText)).toBe(markdown);
+    });
+
+    it('keeps a byte order mark anywhere else', () => {
+      expect(convertToMarkdown('a\uFEFF\n\uFEFFb', ContentFormat.PlainText)).toBe('a\uFEFF\\\n\uFEFFb');
     });
 
     it('reads text from a DataGateway that declared no content format as plain text', () => {
@@ -205,7 +220,7 @@ describe('convertToMarkdown', () => {
 
     it('closes the tag a closing tag names, leaving one opened inside it as written', () => {
       expect(convertToMarkdown('[b]bold [i]open[/b] after', ContentFormat.BBCode)).toBe(
-        String.raw`**bold \[i]open** after`,
+        String.raw`**bold \[i\]open** after`,
       );
     });
 
@@ -285,17 +300,24 @@ Next`,
       ).toBe('[Site](https://www.example.com) [CDN](https://cdn.example)');
     });
 
+    it('writes formatting inside the same formatting once', () => {
+      expect(convertToMarkdown('[b]a [i]b [b]c[/b][/i][/b] [i]d [u]e[/u][/i]', ContentFormat.BBCode)).toBe(
+        '**a _b c_** *d e*',
+      );
+      expect(convertToMarkdown('[s]a [s]b[/s][/s]', ContentFormat.BBCode)).toBe('~~a b~~');
+    });
+
     it('reads tags nested deeper than 32 as text', () => {
       const bbcode = '[i]'.repeat(40) + 'x' + '[/i]'.repeat(40);
 
-      expect(convertToMarkdown(bbcode, ContentFormat.BBCode)).toContain(String.raw`\[i]`);
+      expect(convertToMarkdown(bbcode, ContentFormat.BBCode)).toContain(String.raw`\[i\]`);
     });
 
     it('leaves the closing tag of one nested too deep as text, so it closes none outside it', () => {
       const bbcode = '[quote]'.repeat(32) + '[quote]inner[/quote]tail' + '[/quote]'.repeat(32);
 
       expect(convertToMarkdown(bbcode, ContentFormat.BBCode)).toBe(
-        '> '.repeat(32) + String.raw`\[quote]inner\[/quote]tail`,
+        '> '.repeat(32) + String.raw`\[quote\]inner\[/quote\]tail`,
       );
     });
   });
@@ -321,11 +343,82 @@ Next`,
     // that's kept as plain text. BBCode can't nest this deep.
     it.each([
       ['HTML', ContentFormat.Html, '<i>'.repeat(6_600) + 'Deep'],
-      ['Markdown with something to remove', ContentFormat.Markdown, '>'.repeat(5000) + ' <b>Deep</b>'],
+      ['Markdown with raw HTML', ContentFormat.Markdown, '**Before**\n\n<div>\n' + '<i>'.repeat(6_600) + 'Deep'],
     ])('reads %s as plain text rather than failing', (_, format, text) => {
-      const markdown = convertToMarkdown(text, format);
+      expect(convertToMarkdown(text, format)).toBe(plainTextToMarkdown(text));
+    });
+  });
 
-      expect(markdown).toContain('Deep');
+  describe('reading back what it wrote', () => {
+    it('keeps HTML as plain text unless what it converts to reads back with nothing to remove', () => {
+      const html = '<ol start="999999999"><li>a</li><li><pre>&lt;i></pre></li></ol>';
+
+      expect(convertToMarkdown(html, ContentFormat.Html)).toBe(plainTextToMarkdown(html));
+      expect(shownText(convertToMarkdown(html, ContentFormat.Html))).toBe(html);
+    });
+
+    it.each([
+      ['HTML', ContentFormat.Html, '<p><b>Note</b> see www.example.com[1]</p>'],
+      ['BBCode', ContentFormat.BBCode, '[b]Note[/b] see www.example.com[1]'],
+    ])('keeps %s with a bare address that reads back as a link', (_, format, text) => {
+      expect(convertToMarkdown(text, format)).toBe(String.raw`**Note** see www\.example.com\[1\]`);
+    });
+  });
+
+  it.each([
+    ['HTML', ContentFormat.Html, '&#xFEFF;# a'],
+    ['HTML of only a block', ContentFormat.Html, '<p>\uFEFF# a</p>'],
+    ['BBCode', ContentFormat.BBCode, '\uFEFF[b][/b]\uFEFF# a'],
+    ['BBCode with nothing else in its first paragraphs', ContentFormat.BBCode, '\uFEFF\n\n\uFEFF\n\n\uFEFF# a'],
+    ['Markdown', ContentFormat.Markdown, '<b>\uFEFF# a'],
+  ])('drops a byte order mark that %s would leave at the start', (_, format, text) => {
+    expect(convertToMarkdown(text, format)).toBe(String.raw`\# a`);
+  });
+
+  it('converts a byte order mark alone to nothing', () => {
+    for (const format of [ContentFormat.PlainText, ContentFormat.Html, ContentFormat.BBCode]) {
+      expect(convertToMarkdown('\uFEFF', format)).toBe('');
+      expect(convertToMarkdown('\uFEFF\n\n\uFEFF', format)).toBe('');
+    }
+  });
+
+  it.each([
+    ['HTML', ContentFormat.Html, '<b>x</b> '],
+    ['BBCode', ContentFormat.BBCode, '[b]x[/b] '],
+  ])('keeps %s whose Markdown would be too costly to read back as plain text', (_, format, word) => {
+    // Each bold word is written with two runs of emphasis markers.
+    expect(convertToMarkdown(word.repeat(1_000), format)).toBe('**x** '.repeat(1_000).trim());
+    expect(convertToMarkdown(word.repeat(1_001), format)).toBe(plainTextToMarkdown(word.repeat(1_001)));
+  });
+
+  it.each([
+    ['HTML', ContentFormat.Html],
+    ['BBCode', ContentFormat.BBCode],
+    ['plain text', ContentFormat.PlainText],
+  ])('writes the closing brackets in %s so that reading them back costs nothing', (_, format) => {
+    expect(convertToMarkdown(`Note ${']'.repeat(9_000)}`, format)).toBe(`Note ${String.raw`\]`.repeat(9_000)}`);
+  });
+
+  describe('formatting too costly to write out', () => {
+    it.each([
+      ['HTML', ContentFormat.Html, '<b>a</b> ', '<b>a <b>b</b></b> '],
+      ['BBCode', ContentFormat.BBCode, '[b]a[/b] ', '[b]a[/b][i]b[/i][s]c[/s][b]d[/b] '],
+    ])(
+      'keeps %s with too much tangled formatting as plain text, and any amount of plain',
+      (_, format, phrase, tangled) => {
+        expect(convertToMarkdown(phrase.repeat(900), format)).toBe('**a** '.repeat(900).trim());
+        expect(convertToMarkdown(tangled.repeat(50), format)).not.toBe(plainTextToMarkdown(tangled.repeat(50)));
+        expect(convertToMarkdown(tangled.repeat(200), format)).toBe(plainTextToMarkdown(tangled.repeat(200)));
+      },
+    );
+
+    it.each([
+      ['HTML', ContentFormat.Html, '<b>Card</b> <i>Action</i> - draw two<br>\n'],
+      ['BBCode', ContentFormat.BBCode, '[b]Card[/b] [i]Action[/i] - draw two\n'],
+    ])('converts %s that names a card and an action on each of its lines', (_, format, line) => {
+      expect(convertToMarkdown(`${line.repeat(400)}End`, format)).toBe(
+        `${'**Card** *Action* - draw two\\\n'.repeat(400)}End`,
+      );
     });
   });
 

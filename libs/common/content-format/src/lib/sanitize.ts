@@ -1,30 +1,24 @@
-import type { Nodes, Parents, PhrasingContent, Root, RootContent } from 'mdast';
+import type { Link, Nodes, Parents, PhrasingContent, Root, RootContent } from 'mdast';
 import { phrasing } from 'mdast-util-phrasing';
-import { visit } from 'unist-util-visit';
-import { isTooCostlyToParse } from './cost';
+import { EXIT, visit } from 'unist-util-visit';
+import { isTooCostlyToParse, isTooCostlyToWrite } from './cost';
 import { htmlTree } from './html';
 import { isEmptyContainer, parseMarkdown, serializeMarkdown } from './markdown';
-import { joinText, trimPhrasing, wrap } from './phrasing';
+import { joinText, PHRASING_PARENTS, trimPhrasing, wrap } from './phrasing';
 import { plainTextToMarkdown } from './plain-text';
 import { isSafeUrl } from './url';
 
 /** Parents whose children are blocks, where a block of raw HTML can stand. */
 const FLOW_PARENTS: ReadonlySet<string> = new Set(['root', 'blockquote', 'listItem', 'footnoteDefinition']);
 
-/** Parents whose children are phrasing. */
-const PHRASING_PARENTS: ReadonlySet<string> = new Set([
-  'delete',
-  'emphasis',
-  'heading',
-  'link',
-  'linkReference',
-  'paragraph',
-  'strong',
-  'tableCell',
-]);
-
 /** Phrasing parents whose ends are a block's, where spaces show as nothing and are dropped. */
 const TRIMMED_PARENTS: ReadonlySet<string> = new Set(['heading', 'paragraph', 'tableCell']);
+
+/**
+ * How an unsafe address starts when it's bare: one `URL` refuses, such as
+ * `http://example.com:99999`, or an XMPP address.
+ */
+const BARE_ADDRESS = /^(?:https?:\/\/|xmpp:)/i;
 
 /**
  * Markdown as the server stores it: raw HTML is stripped, and a link, image
@@ -39,33 +33,96 @@ const TRIMMED_PARENTS: ReadonlySet<string> = new Set(['heading', 'paragraph', 't
  * Markdown with nothing to remove is returned exactly as given. Otherwise
  * what's left is written out again, which can change how the rest of it is
  * spelled, such as `__bold__` becoming `**bold**`, but not what it shows.
- * Markdown nested deeper than that can be written, thousands of levels, is
- * kept as plain text instead, which shows its markup as written. So is
- * Markdown that would take too long to parse: over 20,000 characters, or
- * with more than 2,000 runs of emphasis markers.
+ * What's written is read back, and unless there's nothing to remove from it
+ * either, the Markdown is kept as plain text, which shows its markup as
+ * written. So is Markdown that would take too long to parse or to write out
+ * again, by the limits in `cost.ts`, and Markdown nested deeper than the tree
+ * code can recurse. A block of raw HTML that would take too long to convert
+ * is read as plain text too.
+ *
+ * With `orNull`, Markdown that would be kept as plain text gives null, for a
+ * caller that would rather refuse it than lose its headings and lists.
  *
  * Every description the server stores passes through here, whether a
  * DataGateway sent it or someone typed it (#714). A client should still
  * render it with raw HTML turned off.
  */
 export function sanitizeMarkdown(markdown: string): string;
+export function sanitizeMarkdown(markdown: string, options: { readonly orNull: true }): string | null;
 export function sanitizeMarkdown<T extends null | undefined>(markdown: string | T): string | T;
-export function sanitizeMarkdown(markdown: string | null | undefined): string | null | undefined {
+export function sanitizeMarkdown(
+  markdown: string | null | undefined,
+  options?: { readonly orNull: true },
+): string | null | undefined {
   if (markdown === null || markdown === undefined) {
     return markdown;
   }
 
+  return sanitizedAsMarkdown(markdown) ?? (options?.orNull ? null : plainTextToMarkdown(markdown));
+}
+
+/** Sanitized Markdown, or null when it can't be kept as Markdown. */
+function sanitizedAsMarkdown(markdown: string): string | null {
   if (isTooCostlyToParse(markdown)) {
-    return plainTextToMarkdown(markdown);
+    return null;
   }
 
   try {
     const tree = parseMarkdown(markdown);
-    return sanitizeTree(tree) ? serializeMarkdown(tree) : markdown;
+    return sanitizeTree(tree) ? writeSanitized(tree) : markdown;
   } catch {
     // The tree code recurses, so a deep enough tree exhausts the stack.
-    return plainTextToMarkdown(markdown);
+    return null;
   }
+}
+
+/**
+ * A sanitized tree as Markdown, or null when that takes too long to write out
+ * or to parse, or doesn't hold what the tree does. What's written is read
+ * back and checked, so what was removed from the tree isn't in it.
+ */
+export function writeSanitized(tree: Root): string | null {
+  if (isTooCostlyToWrite(tree)) {
+    return null;
+  }
+
+  const markdown = serializeMarkdown(tree);
+
+  return isTooCostlyToParse(markdown) || holdsUnsafe(parseMarkdown(markdown)) ? null : markdown;
+}
+
+/**
+ * Whether a tree holds raw HTML, or a link, image or definition whose
+ * address isn't safe. A bare address isn't counted: Markdown makes a link of
+ * it however it's escaped, as plain text too, and it shows as written.
+ */
+function holdsUnsafe(tree: Root): boolean {
+  let unsafe = false;
+
+  visit(tree, (node) => {
+    unsafe =
+      node.type === 'html' ||
+      ((node.type === 'definition' || node.type === 'image') && !isSafeUrl(node.url)) ||
+      (node.type === 'link' && !isSafeUrl(node.url) && !isBareAddress(node));
+
+    return unsafe ? EXIT : undefined;
+  });
+
+  return unsafe;
+}
+
+/** Whether a link is one Markdown makes of text that's an address, rather than one to it from other text. */
+function isBareAddress({ children, title, url }: Link): boolean {
+  const [text] = children;
+
+  return (
+    !title &&
+    children.length === 1 &&
+    text.type === 'text' &&
+    // `www.example.com` is read as `http://www.example.com`.
+    (text.value === url || `http://${text.value}` === url) &&
+    BARE_ADDRESS.test(url)
+  );
 }
 
 /** Removes everything unsafe from a Markdown tree, in place. Returns whether anything was. */

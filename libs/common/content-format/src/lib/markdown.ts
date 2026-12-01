@@ -36,18 +36,24 @@ export function parseMarkdown(markdown: string): Root {
 /**
  * Writes the tree as Markdown, dropping containers left empty. Text is
  * escaped wherever Markdown would read it as syntax, so the output reads
- * back as the same tree.
+ * back as the same tree. A closing bracket in text is escaped too, though it
+ * would read as text without: the parser looks back from each one it meets
+ * for what it closes, and never meets an escaped one. So text costs no more
+ * to read back for the brackets in it, whatever the bounds in `cost.ts`.
  *
  * `*` for emphasis because `_` can't open or close inside a word, and a
- * converted `x[i]y[/i]z` needs it to. The serializer ends with a newline,
- * which a stored description doesn't need.
+ * converted `x[i]y[/i]z` needs it to. A table's cells aren't padded to line
+ * up, which would make each as long as its column's longest. The serializer
+ * ends with a newline, which a stored description doesn't need.
  */
 export function serializeMarkdown(tree: Root): string {
   dropEmpty(tree);
+  dropByteOrderMarks(tree);
 
   const markdown = toMarkdown(tree, {
-    extensions: [gfmToMarkdown()],
+    extensions: [gfmToMarkdown({ tablePipeAlign: false })],
     handlers: { text },
+    unsafe: [{ character: ']', inConstruct: 'phrasing' }],
     bullet: '-',
     emphasis: '*',
     strong: '*',
@@ -73,6 +79,32 @@ const text: Handle = (node: Text, parent, state, info) => {
 
   return state.safe(node.value, { ...info, afterNode: siblings[index + 1], beforeNode: siblings[index - 1] });
 };
+
+/**
+ * Drops the byte order marks a tree's text starts with, in place, and the
+ * spaces among them. Markdown is read without the one it starts with, so what
+ * follows would be read as starting a line, which it isn't escaped for.
+ */
+function dropByteOrderMarks(tree: Root): void {
+  for (let first = tree.children.at(0); first !== undefined; first = tree.children.at(0)) {
+    const nodes: Nodes[] = first.type === 'paragraph' || first.type === 'heading' ? first.children : tree.children;
+    const [node] = nodes;
+
+    if (node?.type !== 'text' && nodes.length > 0) {
+      return;
+    }
+
+    if (node?.type === 'text') {
+      node.value = node.value.replace(/^(?:[ \t\n]*\uFEFF)+[ \t\n]*/, '');
+      if (node.value !== '') {
+        return;
+      }
+    }
+
+    // What's left empty goes, and what comes after it is first.
+    (nodes.length > 0 ? nodes : tree.children).shift();
+  }
+}
 
 /** Whether `node` is a container that's dropped for having nothing in it. */
 export function isEmptyContainer(node: Nodes): boolean {

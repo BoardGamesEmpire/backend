@@ -3,9 +3,8 @@ import type { Root } from 'mdast';
 import { bbcodeTree } from './bbcode';
 import { isTooLongToConvert } from './cost';
 import { htmlTree } from './html';
-import { serializeMarkdown } from './markdown';
-import { plainTextToMarkdown, plainTextTree } from './plain-text';
-import { sanitizeMarkdown, sanitizeTree } from './sanitize';
+import { plainTextToMarkdown } from './plain-text';
+import { sanitizeMarkdown, sanitizeTree, writeSanitized } from './sanitize';
 
 /**
  * A DataGateway's free text, such as a game's description, as the Markdown
@@ -17,7 +16,8 @@ import { sanitizeMarkdown, sanitizeTree } from './sanitize';
  * written; a guess at it is how unsafe markup would get through (#714).
  * Text that fails to convert, such as markup nested thousands deep, is read
  * as plain text too, so converting never fails an import or a search. So is
- * markup longer than 20,000 characters, whose conversion would take too long.
+ * markup that would take too long to convert, such as any longer than 20,000
+ * characters.
  */
 export function convertToMarkdown(text: string, format: ContentFormat | null): string;
 export function convertToMarkdown<T extends null | undefined>(
@@ -38,17 +38,22 @@ export function convertToMarkdown(
 
   try {
     const tree = treeOf(text, format);
+    if (tree === null) {
+      return plainTextToMarkdown(text);
+    }
+
     sanitizeTree(tree);
-    return serializeMarkdown(tree);
+    return writeSanitized(tree) ?? plainTextToMarkdown(text);
   } catch {
     // The tree code recurses, so a deep enough tree exhausts the stack.
     return plainTextToMarkdown(text);
   }
 }
 
-function treeOf(text: string, format: Exclude<ContentFormat, 'Markdown'> | null): Root {
+/** The tree that marked-up text converts to, or null for text to read as plain. */
+function treeOf(text: string, format: Exclude<ContentFormat, 'Markdown'> | null): Root | null {
   if (isTooLongToConvert(text)) {
-    return plainTextTree(text);
+    return null;
   }
 
   switch (format) {
@@ -61,7 +66,7 @@ function treeOf(text: string, format: Exclude<ContentFormat, 'Markdown'> | null)
     }
 
     default: {
-      return plainTextTree(text);
+      return null;
     }
   }
 }
