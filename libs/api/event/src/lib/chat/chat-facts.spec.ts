@@ -2,7 +2,7 @@ import type { Prisma } from '@bge/database';
 import { EventChatAccess, EventParticipationStatus, liveEventWhere, SystemRole } from '@bge/database';
 import type { MockDatabaseService } from '@bge/testing';
 import { createMockDatabaseService } from '@bge/testing';
-import { loadChatFacts } from './chat-facts';
+import { chatGrantsOf, loadChatFacts } from './chat-facts';
 
 const CANCELLED_AT = new Date('2026-11-20T09:00:00.000Z');
 const MUTED_AT = new Date('2026-11-26T10:00:00.000Z');
@@ -31,6 +31,25 @@ const row = (overrides: object = {}) => ({
   event: { cancelledAt: CANCELLED_AT, archivedAt: null, policy: POLICY },
   chatState: { hostMutedAt: MUTED_AT, hostMutedUntil: MUTED_UNTIL },
   ...overrides,
+});
+
+const NO_GRANTS = { read: false, post: false, moderate: false, deleteOwn: false, editOwn: false };
+
+describe('chatGrantsOf (#1543, #1545)', () => {
+  it.each([
+    ['read:event_chat_message', 'read'],
+    ['create:event_chat_message', 'post'],
+    ['delete:event_chat_message', 'moderate'],
+    ['delete:event_chat_message:own', 'deleteOwn'],
+    ['update:event_chat_message:own', 'editOwn'],
+  ])('reads %s as the %s grant, and no other', (slug, grant) => {
+    expect(chatGrantsOf([slug])).toEqual({ ...NO_GRANTS, [grant]: true });
+  });
+
+  it('holds no grant for no slugs, or for slugs the chat does not use', () => {
+    expect(chatGrantsOf([])).toEqual(NO_GRANTS);
+    expect(chatGrantsOf(['read:event'])).toEqual(NO_GRANTS);
+  });
 });
 
 describe('loadChatFacts (#1543)', () => {
@@ -90,7 +109,13 @@ describe('loadChatFacts (#1543)', () => {
                   permission: {
                     is: {
                       slug: {
-                        in: ['read:event_chat_message', 'create:event_chat_message', 'delete:event_chat_message'],
+                        in: [
+                          'read:event_chat_message',
+                          'create:event_chat_message',
+                          'delete:event_chat_message',
+                          'delete:event_chat_message:own',
+                          'update:event_chat_message:own',
+                        ],
                       },
                       retiredAt: null,
                       inverted: false,
@@ -121,7 +146,7 @@ describe('loadChatFacts (#1543)', () => {
       attendeeId: 'attendee-1',
       status: EventParticipationStatus.Maybe,
       role: SystemRole.EventCoHost,
-      grants: { read: true, post: false, moderate: true },
+      grants: { read: true, post: false, moderate: true, deleteOwn: false, editOwn: false },
       cancelledAt: CANCELLED_AT,
       archivedAt: null,
       policy: POLICY,
@@ -142,7 +167,7 @@ describe('loadChatFacts (#1543)', () => {
     db.eventAttendee.findFirst.mockResolvedValue(row({ role: null }) as never);
 
     await expect(loadChatFacts(client(), 'user-1', 'event-1')).resolves.toEqual(
-      expect.objectContaining({ role: null, grants: { read: false, post: false, moderate: false } }),
+      expect.objectContaining({ role: null, grants: NO_GRANTS }),
     );
   });
 
@@ -154,7 +179,7 @@ describe('loadChatFacts (#1543)', () => {
     );
 
     await expect(loadChatFacts(client(), 'user-1', 'event-1')).resolves.toEqual(
-      expect.objectContaining({ grants: { read: false, post: false, moderate: false } }),
+      expect.objectContaining({ grants: NO_GRANTS }),
     );
   });
 
