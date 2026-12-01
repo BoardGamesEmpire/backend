@@ -22,6 +22,7 @@ import {
   chatReplyNotFound,
   chatTooManyMentions,
   requireChatReader,
+  requireChatUserId,
 } from './chat-refusals';
 
 const NOW = new Date('2026-11-26T12:00:00.000Z');
@@ -126,6 +127,30 @@ describe('the refusals of a message request (#1545)', () => {
     expect(refusal.getResponse()).toEqual(
       body(400, 'EVENT_CHAT_TOO_MANY_MENTIONS', t('errors.event_chat.too_many_mentions', { max: 20 }), { max: 20 }),
     );
+  });
+});
+
+describe('requireChatUserId (#1545)', () => {
+  const USER: Actor = { kind: 'user', userId: 'user-1' };
+
+  it('answers the id of a user signed in as themself', () => {
+    expect(requireChatUserId(USER)).toBe('user-1');
+  });
+
+  // An API key, a plugin acting for a user and an anonymous user each carry a
+  // user id. None of them is that user signed in, so none is answered it.
+  it.each<[string, Actor | null]>([
+    ['a missing actor', null],
+    ['an API key', { kind: 'apiKey', apiKeyId: 'key-1', userId: 'user-1' }],
+    ['a plugin acting for a user', { kind: 'plugin', pluginId: 'plugin-1', unit: SERVER_PLUGIN_UNIT, trigger: USER }],
+    ['the system', { kind: 'system', reason: 'test' }],
+    ['a foreign system', { kind: 'external', system: 'gateway', identifier: 'gw-1' }],
+    ['an anonymous user', { kind: 'anonymous', userId: 'user-1' }],
+  ])('refuses %s with 403 EVENT_CHAT_USER_REQUIRED', (_name, actor) => {
+    expect(thrownBy(() => requireChatUserId(actor))).toMatchObject({
+      status: Http.Forbidden,
+      response: body(403, 'EVENT_CHAT_USER_REQUIRED', t('errors.event_chat.user_required')),
+    });
   });
 });
 

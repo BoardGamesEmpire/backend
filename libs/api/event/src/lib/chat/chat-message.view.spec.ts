@@ -1,0 +1,375 @@
+import type { Prisma } from '@bge/database';
+import type { MockDatabaseService } from '@bge/testing';
+import { createMockDatabaseService } from '@bge/testing';
+import { ATTENDEE_USER_AND_ROLE_INCLUDE } from '../constants/attendee-user-and-role.constant';
+import type { ChatMessageRow } from './chat-message.view';
+import { CHAT_MESSAGE_SELECT, toChatMessageDtos } from './chat-message.view';
+import { MAX_CHAT_MENTIONS } from './dto/send-chat-message.dto';
+
+const SENT = new Date('2026-11-26T12:00:00.000Z');
+const EDITED = new Date('2026-11-26T12:05:00.000Z');
+const DELETED = new Date('2026-11-26T12:10:00.000Z');
+const STARTS = new Date('2026-12-05T18:00:00.000Z');
+
+/** Text no response may hold once its message is deleted. */
+const ERASED = 'text that was deleted';
+
+const ANA = {
+  id: 'ana',
+  username: 'ana',
+  profile: { displayName: 'Ana B', avatarUrl: 'https://media.example/ana.png' },
+};
+
+const BO = { id: 'bo', username: 'bo', profile: null };
+
+type ParentRow = NonNullable<ChatMessageRow['replyTo']>;
+
+/** A chat message's row as the view's select reads it: Ana's, untagged, replying to nothing, unless overridden. */
+const row = (overrides: Partial<ChatMessageRow> = {}): ChatMessageRow => ({
+  id: 'message-1',
+  eventId: 'event-1',
+  sequence: 7,
+  body: 'hello',
+  clientRequestId: null,
+  occurrenceId: null,
+  occurrenceTagged: false,
+  occurrenceLabel: null,
+  occurrenceStartDate: null,
+  createdAt: SENT,
+  editedAt: null,
+  deletedAt: null,
+  author: ANA,
+  replyTo: null,
+  ...overrides,
+});
+
+const parent = (overrides: Partial<ParentRow> = {}): ParentRow => ({
+  id: 'message-0',
+  sequence: 3,
+  body: 'first',
+  deletedAt: null,
+  author: BO,
+  ...overrides,
+});
+
+/** An attendee row as the mention read selects it. */
+const attendee = (id: string, username: string, displayName?: string | null) => ({
+  user: { id, username, profile: displayName === undefined ? null : { displayName } },
+});
+
+describe('CHAT_MESSAGE_SELECT (#1545)', () => {
+  // A select, so a column added to the model is served only once it is named
+  // here. Naming one is a decision about what every reader of the chat sees.
+  it('reads the columns the view serves, and no others', () => {
+    expect(Object.keys(CHAT_MESSAGE_SELECT).sort()).toEqual(
+      [
+        'author',
+        'body',
+        'clientRequestId',
+        'createdAt',
+        'deletedAt',
+        'editedAt',
+        'eventId',
+        'id',
+        'occurrenceId',
+        'occurrenceLabel',
+        'occurrenceStartDate',
+        'occurrenceTagged',
+        'replyTo',
+        'sequence',
+      ].sort(),
+    );
+  });
+
+  it('names no relation of the event, the occurrence or the reactions', () => {
+    expect(CHAT_MESSAGE_SELECT).not.toHaveProperty('event');
+    expect(CHAT_MESSAGE_SELECT).not.toHaveProperty('occurrence');
+    expect(CHAT_MESSAGE_SELECT).not.toHaveProperty('reactions');
+    expect(CHAT_MESSAGE_SELECT).not.toHaveProperty('replies');
+    expect(CHAT_MESSAGE_SELECT.replyTo.select).not.toHaveProperty('event');
+    expect(CHAT_MESSAGE_SELECT.replyTo.select).not.toHaveProperty('reactions');
+  });
+
+  // The names and avatar that show with a user wherever they appear, and
+  // nothing else of the account. The fields are written out, so one added to
+  // the attendee list's select is not read for every message without a
+  // decision made here.
+  it("reads an author's public fields only, the replied-to message's author included", () => {
+    const user = { id: true, username: true, profile: { select: { avatarUrl: true, displayName: true } } };
+
+    expect(CHAT_MESSAGE_SELECT.author).toEqual({ select: user });
+    expect(CHAT_MESSAGE_SELECT.author.select).toBe(ATTENDEE_USER_AND_ROLE_INCLUDE.user.select);
+    expect(CHAT_MESSAGE_SELECT.replyTo).toEqual({
+      select: { id: true, sequence: true, body: true, deletedAt: true, author: { select: user } },
+    });
+  });
+});
+
+describe('toChatMessageDtos (#1545)', () => {
+  let db: MockDatabaseService;
+
+  const view = (...rows: ChatMessageRow[]) =>
+    toChatMessageDtos(db as unknown as Prisma.TransactionClient, 'event-1', rows);
+
+  const attending = (...rows: object[]) => db.eventAttendee.findMany.mockResolvedValue(rows as never);
+
+  /** The user ids the mention read asked for. */
+  const askedFor = (): unknown => db.eventAttendee.findMany.mock.calls[0][0]?.where?.userId;
+
+  beforeEach(() => {
+    db = createMockDatabaseService();
+    attending();
+  });
+
+  it('answers nothing for no rows, and reads nothing', async () => {
+    await expect(view()).resolves.toEqual([]);
+    expect(db.eventAttendee.findMany).not.toHaveBeenCalled();
+  });
+
+  it('serves a message whole', async () => {
+    await expect(view(row({ clientRequestId: 'key-1', editedAt: EDITED }))).resolves.toEqual([
+      {
+        id: 'message-1',
+        eventId: 'event-1',
+        sequence: 7,
+        body: 'hello',
+        author: {
+          id: 'ana',
+          username: 'ana',
+          displayName: 'Ana B',
+          avatarUrl: 'https://media.example/ana.png',
+        },
+        replyTo: null,
+        occurrence: null,
+        mentions: [],
+        clientRequestId: 'key-1',
+        createdAt: SENT,
+        editedAt: EDITED,
+        deletedAt: null,
+      },
+    ]);
+  });
+
+  it('keeps the order of the rows it is given', async () => {
+    const page = await view(row({ id: 'message-9', sequence: 9 }), row({ id: 'message-8', sequence: 8 }));
+
+    expect(page.map(({ id }) => id)).toEqual(['message-9', 'message-8']);
+  });
+
+  describe('a deleted message', () => {
+    // The delete erases the text. The view doesn't rely on it: a row that
+    // still held some would serve none.
+    it('has no body, even from a row that still holds text', async () => {
+      const [message] = await view(row({ body: ERASED, deletedAt: DELETED }));
+
+      expect(message).toMatchObject({ body: null, deletedAt: DELETED });
+      expect(JSON.stringify(message)).not.toContain(ERASED);
+    });
+
+    it('has no mentions, and none are looked up for it', async () => {
+      attending(attendee('ana', 'ana'));
+
+      const [message] = await view(row({ body: 'hi <@ana>', deletedAt: DELETED }));
+
+      expect(message.mentions).toEqual([]);
+      expect(db.eventAttendee.findMany).not.toHaveBeenCalled();
+    });
+
+    it('keeps its place, its author and its times', async () => {
+      await expect(view(row({ body: null, deletedAt: DELETED, editedAt: EDITED }))).resolves.toEqual([
+        expect.objectContaining({
+          id: 'message-1',
+          sequence: 7,
+          author: expect.objectContaining({ id: 'ana' }),
+          createdAt: SENT,
+          editedAt: EDITED,
+          deletedAt: DELETED,
+        }),
+      ]);
+    });
+  });
+
+  describe('the message replied to', () => {
+    it('is served with its place, text, author and deletion', async () => {
+      const [message] = await view(row({ replyTo: parent() }));
+
+      expect(message.replyTo).toEqual({
+        id: 'message-0',
+        sequence: 3,
+        body: 'first',
+        author: { id: 'bo', username: 'bo', displayName: null, avatarUrl: null },
+        deletedAt: null,
+      });
+    });
+
+    // A reply to a message deleted since carries none of its text (#1545).
+    it('has no body once it is deleted, even from a row that still holds text', async () => {
+      const [message] = await view(row({ replyTo: parent({ body: ERASED, deletedAt: DELETED }) }));
+
+      expect(message.replyTo).toMatchObject({ id: 'message-0', sequence: 3, body: null, deletedAt: DELETED });
+      expect(JSON.stringify(message)).not.toContain(ERASED);
+    });
+
+    it('has no author once their account is deleted', async () => {
+      const [message] = await view(row({ replyTo: parent({ author: null }) }));
+
+      expect(message.replyTo).toMatchObject({ author: null, body: 'first' });
+    });
+  });
+
+  describe('the author', () => {
+    // The account's deletion leaves the message in the conversation with no
+    // name on it (#1277).
+    it('is null once their account is deleted', async () => {
+      const [message] = await view(row({ author: null }));
+
+      expect(message).toMatchObject({ author: null, body: 'hello' });
+    });
+
+    it('has no display name or avatar without a profile', async () => {
+      const [message] = await view(row({ author: BO }));
+
+      expect(message.author).toEqual({ id: 'bo', username: 'bo', displayName: null, avatarUrl: null });
+    });
+  });
+
+  describe('the occurrence tag', () => {
+    it('is null for a message sent from no occurrence', async () => {
+      const [message] = await view(row());
+
+      expect(message.occurrence).toBeNull();
+    });
+
+    it('is the occurrence as it read when the message was sent', async () => {
+      const [message] = await view(
+        row({
+          occurrenceId: 'occurrence-1',
+          occurrenceTagged: true,
+          occurrenceLabel: 'Day 1',
+          occurrenceStartDate: STARTS,
+        }),
+      );
+
+      expect(message.occurrence).toEqual({ id: 'occurrence-1', label: 'Day 1', startDate: STARTS, removed: false });
+    });
+
+    // Removing the occurrence nulls the id and keeps the tag (#1543).
+    it('is marked removed, with what it read, once its occurrence is gone', async () => {
+      const [message] = await view(
+        row({ occurrenceId: null, occurrenceTagged: true, occurrenceLabel: 'Day 1', occurrenceStartDate: STARTS }),
+      );
+
+      expect(message.occurrence).toEqual({ id: null, label: 'Day 1', startDate: STARTS, removed: true });
+    });
+
+    // An occurrence still to be decided has neither, so only the flag tells a
+    // removed tag from no tag.
+    it('is kept for an occurrence with no label and no start date, removed or not', async () => {
+      const [standing, removed] = await view(
+        row({ occurrenceId: 'occurrence-1', occurrenceTagged: true }),
+        row({ occurrenceId: null, occurrenceTagged: true }),
+      );
+
+      expect(standing.occurrence).toEqual({ id: 'occurrence-1', label: null, startDate: null, removed: false });
+      expect(removed.occurrence).toEqual({ id: null, label: null, startDate: null, removed: true });
+    });
+  });
+
+  describe('mentions', () => {
+    it('reads nothing when no message names anyone', async () => {
+      await view(row(), row({ id: 'message-2', body: 'no one here, not even @ana' }));
+
+      expect(db.eventAttendee.findMany).not.toHaveBeenCalled();
+    });
+
+    // One read however many messages the page holds. It is scoped to the
+    // event, and leaves out no attendee a host removed: a mention of someone
+    // removed since still shows their name.
+    it("reads the page's names once, from the event's attendees, removed ones included", async () => {
+      await view(row({ body: 'hi <@ana>' }), row({ id: 'message-2', body: '<@bo> and <@ana>' }));
+
+      expect(db.eventAttendee.findMany).toHaveBeenCalledTimes(1);
+      expect(db.eventAttendee.findMany).toHaveBeenCalledWith({
+        where: { eventId: 'event-1', userId: { in: ['ana', 'bo'] } },
+        select: { user: { select: { id: true, username: true, profile: { select: { displayName: true } } } } },
+      });
+    });
+
+    it('names each mentioned attendee by username and display name, in the order the text names them', async () => {
+      attending(attendee('ana', 'ana', 'Ana B'), attendee('bo', 'bo'), attendee('cy', 'cy', null));
+
+      const [message] = await view(row({ body: '<@cy> <@bo> <@ana> and <@bo> again' }));
+
+      expect(message.mentions).toEqual([
+        { userId: 'cy', username: 'cy', displayName: null },
+        { userId: 'bo', username: 'bo', displayName: null },
+        { userId: 'ana', username: 'ana', displayName: 'Ana B' },
+      ]);
+    });
+
+    it('gives each message its own mentions', async () => {
+      attending(attendee('ana', 'ana', 'Ana B'), attendee('bo', 'bo'));
+
+      const [first, second, third] = await view(
+        row({ body: 'hi <@ana>' }),
+        row({ id: 'message-2', body: 'hi <@bo>' }),
+        row({ id: 'message-3', body: 'hi' }),
+      );
+
+      expect(first.mentions.map(({ userId }) => userId)).toEqual(['ana']);
+      expect(second.mentions.map(({ userId }) => userId)).toEqual(['bo']);
+      expect(third.mentions).toEqual([]);
+    });
+
+    // Names come only from this event's attendees: an id that is no
+    // attendee's, another event's attendee or a deleted account, names nobody.
+    it('leaves out an id that is no attendee of the event', async () => {
+      attending(attendee('ana', 'ana', 'Ana B'));
+
+      const [message] = await view(row({ body: '<@stranger> <@ana>' }));
+
+      expect(askedFor()).toEqual({ in: ['stranger', 'ana'] });
+      expect(message.mentions).toEqual([{ userId: 'ana', username: 'ana', displayName: 'Ana B' }]);
+    });
+
+    it('leaves out an attendee row with no user', async () => {
+      attending({ user: null }, attendee('ana', 'ana'));
+
+      const [message] = await view(row({ body: '<@ana>' }));
+
+      expect(message.mentions).toEqual([{ userId: 'ana', username: 'ana', displayName: null }]);
+    });
+
+    // The text of a message is found by pattern, code included, so it can
+    // spell more ids than a message may mention. Only as many as it may
+    // mention are looked up, which bounds the read for a page.
+    it(`looks up no more than the ${MAX_CHAT_MENTIONS} ids a message may mention`, async () => {
+      const ids = Array.from({ length: MAX_CHAT_MENTIONS + 5 }, (_, index) => `u${index}`);
+      attending(...ids.map((id) => attendee(id, id)));
+
+      const [message] = await view(row({ body: `\`${ids.map((id) => `<@${id}>`).join('')}\`` }));
+
+      expect(askedFor()).toEqual({ in: ids.slice(0, MAX_CHAT_MENTIONS) });
+      expect(message.mentions.map(({ userId }) => userId)).toEqual(ids.slice(0, MAX_CHAT_MENTIONS));
+    });
+
+    it('names nobody for the text of the message replied to', async () => {
+      attending(attendee('ana', 'ana'));
+
+      const [message] = await view(row({ replyTo: parent({ body: 'hi <@ana>' }) }));
+
+      expect(message.mentions).toEqual([]);
+      expect(db.eventAttendee.findMany).not.toHaveBeenCalled();
+    });
+  });
+
+  // The view is the same for every reader, so it reads nobody's access.
+  it('reads nothing but the mentioned attendees', async () => {
+    await view(row({ body: 'hi <@ana>', replyTo: parent() }));
+
+    expect(db.eventAttendee.findMany).toHaveBeenCalledTimes(1);
+    expect(db.eventAttendee.findFirst).not.toHaveBeenCalled();
+    expect(db.user.findMany).not.toHaveBeenCalled();
+    expect(db.eventChatMessage.findMany).not.toHaveBeenCalled();
+  });
+});

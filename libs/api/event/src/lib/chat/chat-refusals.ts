@@ -1,4 +1,5 @@
 import type { Actor } from '@bge/actor-context';
+import { sessionUserId } from '@bge/actor-context';
 import type { Prisma } from '@bge/database';
 import type { I18nPath } from '@bge/i18n';
 import { CodedHttpException, t } from '@bge/i18n';
@@ -32,6 +33,23 @@ export function chatReadRefusal(refusal: ChatReadRefusal): CodedHttpException {
   const status = refusal === 'EVENT_CHAT_NOT_FOUND' ? Http.NotFound : Http.Forbidden;
 
   return new CodedHttpException(status, refusal, t(ACCESS_MESSAGE[refusal]));
+}
+
+/**
+ * The id of the user `actor` is signed in as, throwing 403
+ * `EVENT_CHAT_USER_REQUIRED` for any other actor, a missing one included
+ * (#1545). Only a registered user signed in as themself takes part in an event
+ * chat, so a chat write names its author by this, before anything is read or
+ * locked for them.
+ */
+export function requireChatUserId(actor: Actor | null): string {
+  const userId = sessionUserId(actor);
+
+  if (userId === null) {
+    throw chatReadRefusal('EVENT_CHAT_USER_REQUIRED');
+  }
+
+  return userId;
 }
 
 /**

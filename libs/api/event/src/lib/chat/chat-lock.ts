@@ -1,8 +1,7 @@
 import type { Actor } from '@bge/actor-context';
-import { sessionUserId } from '@bge/actor-context';
 import { Prisma } from '@bge/database';
 import type { ChatReader } from './chat-refusals';
-import { chatReadRefusal, requireChatReader } from './chat-refusals';
+import { chatReadRefusal, requireChatReader, requireChatUserId } from './chat-refusals';
 
 /**
  * Holds the event and the caller's attendee row as they are, and the caller's
@@ -43,11 +42,7 @@ export async function lockChatReader(
   eventId: string,
   now?: Date,
 ): Promise<ChatReader> {
-  const userId = sessionUserId(actor);
-
-  if (userId === null) {
-    throw chatReadRefusal('EVENT_CHAT_USER_REQUIRED');
-  }
+  const userId = requireChatUserId(actor);
 
   await tx.$queryRaw(Prisma.sql`SELECT id FROM users WHERE id = ${userId} FOR KEY SHARE`);
   await tx.$queryRaw(Prisma.sql`SELECT id FROM events WHERE id = ${eventId} FOR SHARE`);

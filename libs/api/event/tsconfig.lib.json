@@ -30,6 +30,9 @@
       "path": "../game-search/tsconfig.lib.json"
     },
     {
+      "path": "../../common/content-format/tsconfig.lib.json"
+    },
+    {
       "path": "../../common/invites/tsconfig.lib.json"
     },
     {
