@@ -1,6 +1,7 @@
 import { AuditContextModule } from '@bge/actor-context';
 import { DatabaseModule, PLUGIN_ACTIVE_MANIFEST_READER } from '@bge/database';
 import { Global, Module } from '@nestjs/common';
+import { PluginActivityStore } from './activity/plugin-activity.store';
 import { PluginConfigEventsService } from './config/plugin-config-events.service';
 import { PluginConfigSchemaService } from './config/plugin-config-schema.service';
 import { PluginConfigService } from './config/plugin-config.service';
@@ -60,6 +61,7 @@ import { PluginUpdateService } from './update/plugin-update.service';
   providers: [
     { provide: PLUGIN_MODULE_IMPORTER, useClass: DynamicImportPluginModuleImporter },
     { provide: PLUGIN_ACTIVE_MANIFEST_READER, useClass: StoredActiveManifestReader },
+    PluginActivityStore,
     PluginConsentActService,
     PluginConsentCheckClassifier,
     PluginConsentPresentationService,
