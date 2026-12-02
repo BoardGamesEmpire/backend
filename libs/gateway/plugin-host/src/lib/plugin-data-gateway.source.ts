@@ -133,7 +133,11 @@ function countedCall<T>(
 
     // `defer`, so a throw from the operation, or an answer `from()` can't
     // read, is the answer's error and counts as a failed call. `tap` runs
-    // before the end goes on to the server; `finalize` runs after.
+    // before the end goes on to the server; `finalize` runs after, and for a
+    // server that stops listening inside a frame the plugin emits
+    // synchronously, only once the plugin's subscribe returns. Its
+    // `unsubscribe` runs as the server stops listening, so what the plugin
+    // does after that frame stays out of the time.
     return defer(() => from(call())).pipe(
       tap({
         complete: () => {
@@ -142,6 +146,9 @@ function countedCall<T>(
         error: () => {
           endedAt = performance.now();
           failed = true;
+        },
+        unsubscribe: () => {
+          endedAt = performance.now();
         },
       }),
       finalize(() => count(failed, (endedAt ?? performance.now()) - startedAt)),

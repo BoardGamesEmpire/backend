@@ -1274,6 +1274,27 @@ describe('PluginDataGatewaySource', () => {
           expect(recorded.map(({ sample }) => sample.durationMs)).toEqual([250]);
         },
       );
+
+      // The server's `take(1)` stops listening inside the plugin's frame,
+      // before the plugin's subscribe returns. What the plugin does after it
+      // is past the end of the call, which the server no longer waits for (#67).
+      it('stops the time when the server stops listening inside a frame the plugin emits synchronously, leaving out what the plugin does after (#67)', async () => {
+        const driver = await driverWhosePing(
+          () =>
+            new Observable<proto.GatewayPingResponse>((subscriber) => {
+              jest.advanceTimersByTime(250);
+              subscriber.next(PONG);
+              // The plugin keeps working for 100 ms after its frame.
+              jest.advanceTimersByTime(100);
+            }),
+        );
+
+        await expect(triggered(() => lastValueFrom(driver.ping({ correlationId: 'c' }).pipe(take(1))))).resolves.toBe(
+          PONG,
+        );
+
+        expect(recorded.map(({ sample }) => sample.durationMs)).toEqual([250]);
+      });
     });
   });
 });

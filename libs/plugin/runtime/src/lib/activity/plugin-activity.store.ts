@@ -37,8 +37,12 @@ interface BucketColumns {
  * - **Additive.** One upsert per 1,000 rows adds onto whatever the row
  *   holds, so two processes writing one bucket land their sum.
  * - **Whole or not at all.** Every statement of a batch runs in one
- *   transaction. A batch that fails puts nothing in, so the recorder can put
- *   all of it back for the next flush without counting any of it twice.
+ *   transaction. A batch that rolls back puts nothing in, so the recorder can
+ *   put all of it back for the next flush without counting any of it twice.
+ *   The one exception is a commit whose acknowledgement is lost with the
+ *   connection: the batch landed, the recorder sees a connection failure and
+ *   puts it back, and the next flush counts it a second time. That costs at
+ *   most one batch, and only when the connection drops at that moment.
  * - **One order.** Deltas for one bucket are merged first: one statement
  *   can't update a row twice. The rows are then sorted by primary key, so
  *   two flushes at once take their row locks in the same order and can't

@@ -707,6 +707,28 @@ describe('buildPluginHttp', () => {
       });
     });
 
+    // The service's own timeout had fired, so the upstream was too slow: a
+    // failure, whatever the plugin did while the service reported it. What
+    // the plugin sees doesn't change: it cancelled before the fetch settled,
+    // so it gets its own reason, as fetch gives (#67).
+    it('counts a timeout the plugin cancelled during as a failed call, and still rejects with its reason (#67)', async () => {
+      const controller = new AbortController();
+      const reason = new Error('the search was unsubscribed');
+      request.mockImplementationOnce(async () => {
+        controller.abort(reason);
+        throw new RequestTimeoutError(asked, 5_000);
+      });
+
+      const err = await fetchOnce(asked, { signal: controller.signal });
+
+      expect(err).toBe(reason);
+      expect(theSample()).toMatchObject({
+        counter: PluginActivityCounter.OutboundCall,
+        label: 'api.example.com',
+        failed: true,
+      });
+    });
+
     // The service refuses before it looks at the signal, so the refusal
     // stands even though the plugin had cancelled (#67).
     it('counts a redirect refused after the plugin cancelled as a failed call and a refusal (#67)', async () => {

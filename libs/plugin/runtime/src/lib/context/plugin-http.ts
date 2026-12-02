@@ -4,6 +4,7 @@ import {
   canonicalHostname,
   HostNotAllowedError,
   RedirectToDisallowedTargetError,
+  RequestTimeoutError,
   SafeHttpError,
   SsrfRejectionError,
 } from '@bge/secure-http';
@@ -63,7 +64,8 @@ const IS_OUTBOUND_HTTP_POLICY_REASON: Readonly<Record<SsrfRejectionReason, boole
  * request did leave, so it counts as a failed outbound call too. A request
  * the plugin cancelled counts as an outbound call that didn't fail: the
  * plugin chose to stop it, and the host didn't let it down. Counting never
- * changes what the plugin sees.
+ * changes what the plugin sees. A timeout is a failed call even when the
+ * plugin cancelled before it heard of it.
  */
 export function buildPluginHttp(
   slug: string,
@@ -153,9 +155,12 @@ export function buildPluginHttp(
         // the declared host answered with the redirect: that call failed,
         // and the refusal counts as well. A request the plugin cancelled
         // didn't fail: counted as failed, a plugin that times out slow
-        // requests would look like its upstream was down (#67).
+        // requests would look like its upstream was down. A timeout did
+        // fail, even if the plugin cancelled while the service was still
+        // reporting it: the service's own timer had fired first (#67).
         if (refusal === undefined || refusal.onRedirect) {
-          recordOutboundCall(hostname, refusal !== undefined || !cancelled, startedAt);
+          const failed = refusal !== undefined || !cancelled || err instanceof RequestTimeoutError;
+          recordOutboundCall(hostname, failed, startedAt);
         }
 
         if (refusal !== undefined) {

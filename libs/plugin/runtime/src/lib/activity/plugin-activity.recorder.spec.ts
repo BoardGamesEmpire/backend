@@ -145,9 +145,17 @@ describe('PluginActivityRecorder (#67)', () => {
     recorder.record(sample({ durationMs: 30 }));
     await recorder.flush();
 
-    const day = written().find((delta) => delta.resolution === PluginActivityResolution.Day);
+    // Summed over the Day buckets, so a UTC midnight between the two samples,
+    // which puts them in two Day buckets, doesn't split the tally.
+    const days = written().filter((delta) => delta.resolution === PluginActivityResolution.Day);
+    const total = (field: 'count' | 'durationMsSum' | 'errors'): bigint =>
+      days.reduce((sum, delta) => sum + delta[field], 0n);
 
-    expect(day).toMatchObject({ count: 2n, errors: 1n, durationMsSum: 150n });
+    expect({ count: total('count'), errors: total('errors'), durationMsSum: total('durationMsSum') }).toEqual({
+      count: 2n,
+      errors: 1n,
+      durationMsSum: 150n,
+    });
   });
 
   it('does not write when nothing was recorded (#67)', async () => {
@@ -348,6 +356,61 @@ describe('PluginActivityRecorder (#67)', () => {
       'second.example.com',
       'second.example.com',
     ]);
+  });
+
+  // No flush follows the last one, so counts it couldn't write are lost.
+  // Logged as held for the next flush, or not logged at all mid-outage, they
+  // would vanish without a word (#67).
+  it.each([
+    ['the database was unavailable', connectionTerminated],
+    ['the write lost a deadlock', () => deadlock({ shape: 'raw' })],
+  ])(
+    'reports the counts the last flush at shutdown could not write as dropped, when %s (#67)',
+    async (_name, fault) => {
+      store.add.mockRejectedValueOnce(fault());
+      recorder.record(sample());
+
+      await recorder.beforeApplicationShutdown();
+
+      expect(store.add).toHaveBeenCalledTimes(1);
+      expect(errorLog).toHaveBeenCalledTimes(1);
+      expect(errorLog.mock.calls[0]?.[0]).toContain('Dropped 3 plugin activity bucket delta(s) at shutdown');
+      expect(errorLog.mock.calls[0]?.[0]).not.toContain('holding');
+    },
+  );
+
+  it('reports dropped counts at shutdown even while an outage keeps its log quiet (#67)', async () => {
+    const start = Date.now();
+    store.add.mockRejectedValue(connectionTerminated());
+    recorder.record(sample());
+
+    await recorder.flush(new Date(start));
+    await recorder.flush(new Date(start + 15_000));
+    await recorder.beforeApplicationShutdown();
+
+    expect(errorLog).toHaveBeenCalledTimes(2);
+    expect(errorLog.mock.calls[1]?.[0]).toContain('Dropped 3 plugin activity bucket delta(s) at shutdown');
+  });
+
+  // The running flush isn't the last: what it puts back, the last one writes.
+  it('puts back what a flush running at shutdown failed to write, for the last flush to write (#67)', async () => {
+    let failRunning: (error: unknown) => void = () => undefined;
+    store.add.mockReturnValueOnce(
+      new Promise<void>((_resolve, reject) => {
+        failRunning = reject;
+      }),
+    );
+    recorder.record(sample());
+
+    const running = recorder.flush();
+    const shutdown = recorder.beforeApplicationShutdown();
+
+    failRunning(connectionTerminated());
+    await running;
+    await shutdown;
+
+    expect(store.add).toHaveBeenCalledTimes(2);
+    expect(countsByResolution(written(1))).toEqual({ Minute: 1n, Hour: 1n, Day: 1n });
   });
 
   it('records OTel without household or user ids (#67)', () => {

@@ -72,7 +72,8 @@ const MAX_LABEL_BYTES = 512;
  *   those two are known to pass on a retry, and a batch that fails the same
  *   way every time would otherwise block every flush after it. An outage
  *   logs when it starts (with the stack), at most once a minute while it
- *   lasts, and when writes recover.
+ *   lasts, and when writes recover. The flush at shutdown has no next
+ *   flush: what it can't write is logged as dropped.
  */
 @Injectable()
 export class PluginActivityRecorder implements BeforeApplicationShutdown {
@@ -86,6 +87,9 @@ export class PluginActivityRecorder implements BeforeApplicationShutdown {
   private outage: { failedSinceLog: number; lastLoggedAt: number } | null = null;
 
   private running: Promise<void> | null = null;
+
+  /** Set for the flush at shutdown, which no flush follows to write what it puts back. */
+  private shuttingDown = false;
 
   constructor(
     private readonly store: PluginActivityStore,
@@ -141,6 +145,8 @@ export class PluginActivityRecorder implements BeforeApplicationShutdown {
       await this.running;
     }
 
+    // Set only now: what the running flush put back, this last one writes.
+    this.shuttingDown = true;
     await this.flush();
   }
 
@@ -172,6 +178,17 @@ export class PluginActivityRecorder implements BeforeApplicationShutdown {
       this.logger.error(
         `Dropped ${deltas.length} plugin activity bucket delta(s): the write failed in a way a retry isn't ` +
           `known to cure (${describeDatabaseError(error)}): ${message}`,
+        stack,
+      );
+      return;
+    }
+
+    // No flush follows the one at shutdown, so its counts are lost. Said so
+    // every time, outage or not: held quietly, they would vanish unreported.
+    if (this.shuttingDown) {
+      this.logger.error(
+        `Dropped ${deltas.length} plugin activity bucket delta(s) at shutdown: the last write failed ` +
+          `(${describeDatabaseError(error)}): ${message}`,
         stack,
       );
       return;
