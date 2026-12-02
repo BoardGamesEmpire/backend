@@ -1,6 +1,14 @@
 import type { PluginUnit } from '@bge/actor-context';
 import { MutationEvent } from '@bge/actor-context';
-import type { HouseholdPlugin, Plugin, PluginGrant, UserPlugin } from '@bge/database';
+import type {
+  HouseholdPlugin,
+  Plugin,
+  PluginGrant,
+  PluginGrantScope,
+  PluginGrantStatus,
+  RiskLevel,
+  UserPlugin,
+} from '@bge/database';
 import { ResourceType } from '@bge/database';
 import type { StaticAnalysisFinding } from '@boardgamesempire/plugin-analysis';
 import type { PluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
@@ -399,6 +407,46 @@ export class PluginUpdatePendingEvent extends MutationEvent<Plugin> {
   }
 }
 
+/** A consent decision's status and the risk it was decided at: what an approval can change on a row. */
+type ConsentDecisionState = Readonly<Pick<PluginGrant, 'decidedRiskLevel' | 'status'>>;
+
+/**
+ * A consent decision an update approval changed on a row that already stood
+ * (#1153): a denial it overturned, or a grant it re-stamped at today's risk.
+ * The approval is one consent act with one lifecycle event, so the change is
+ * listed there, as the row stood and as the approval left it, rather than
+ * announced by an event of its own.
+ */
+export interface ChangedDecisionRecord {
+  readonly after: ConsentDecisionState;
+  readonly before: ConsentDecisionState;
+  readonly permissionSlug: string;
+}
+
+/**
+ * A pre-consent that rejecting its staged update deleted (#1153): the consent
+ * unit that gave it, the decision as it stood, and the consent act that gave
+ * it. The row is gone, so the rejection's lifecycle event is the only record
+ * of what went and who gave it.
+ */
+export interface DeletedPreConsentRecord {
+  /** The staged review that gave the pre-consent; every consent decision names its act (#1336). */
+  readonly actId: string;
+
+  readonly decidedRiskLevel: RiskLevel;
+  readonly permissionSlug: string;
+
+  /**
+   * Household.id or User.id. Null stands for the Server unit's empty-string
+   * sentinel, as on every lifecycle row; a rejection never reaches the Server
+   * unit's decisions, so it does not occur.
+   */
+  readonly scopeId: string | null;
+
+  readonly scopeType: PluginGrantScope;
+  readonly status: PluginGrantStatus;
+}
+
 export class PluginUpdateApprovedEvent extends MutationEvent<Plugin> {
   static readonly eventName = PluginEvent.UpdateApproved;
   declare readonly before: PluginUpdateStagingSnapshot;
@@ -415,12 +463,17 @@ export class PluginUpdateApprovedEvent extends MutationEvent<Plugin> {
      * Every server-scope permission this approval granted under its
      * `UpdateApprove` consent act (#1336), required ones that were already
      * granted included. Approval IS the consent act, so the record rides the
-     * event the same way install's seed rides `plugin.installed`. A decision
-     * the approval writes where none stood gets no per-grant event. One it
-     * changes on an existing row, a denial overturned or a risk re-stamped,
-     * also emits its grant event, which carries the row as it stood before.
+     * event the same way install's seed rides `plugin.installed`. No consent
+     * decision the approval writes gets an event of its own (#1153).
      */
     public readonly grantedPermissions: readonly GrantedPermissionRecord[],
+    /**
+     * The decisions among those that changed a row that already stood: a
+     * denial overturned or a risk re-stamped, in permission order (#1153). A
+     * decision written where none stood, or re-written exactly as it stood,
+     * is listed in `grantedPermissions` only.
+     */
+    public readonly changedDecisions: readonly ChangedDecisionRecord[],
     /**
      * Activation found the retained server config invalid under the NEW
      * manifest's `config.schema` and reset it to `{}` (D-CN) — the same
@@ -450,7 +503,19 @@ export class PluginUpdateRejectedEvent extends MutationEvent<Plugin> {
   readonly subject = ResourceType.Plugin;
   readonly subjectId: string;
 
-  constructor(before: PluginUpdateStagingSnapshot, after: PluginUpdateStagingSnapshot, initiatedAt: Date) {
+  constructor(
+    before: PluginUpdateStagingSnapshot,
+    after: PluginUpdateStagingSnapshot,
+    /**
+     * The pre-consents households and users gave to the rejected staging,
+     * deleted with it (#1152), each with its consent unit and act (#1153).
+     * Empty when nobody reviewed the staging. Nobody in those units did
+     * anything, so the list rides the server's rejection rather than an event
+     * per unit or per decision.
+     */
+    public readonly deletedPreConsents: readonly DeletedPreConsentRecord[],
+    initiatedAt: Date,
+  ) {
     super(before, after, initiatedAt);
     this.subjectId = after.id;
   }

@@ -633,6 +633,77 @@ describe('plugin update consent (approve/reject/pending)', () => {
       );
     });
 
+    it('an update that asks units nothing tells every switched-on household and user unit it landed, asks none to re-consent, and tells switched-off units nothing (#1153)', async () => {
+      // A version bump with the same requested permissions: no re-consent
+      // slug at any scope, the patch-release shape.
+      const admin = await actors.admin();
+      const [ownerOn, ownerOff, userOff] = await Promise.all([actors.user(), actors.user(), actors.user()]);
+      const [{ household: on }, { household: off }] = await Promise.all([
+        actors.householdWithMembers({ owner: ownerOn }),
+        actors.householdWithMembers({ owner: ownerOff }),
+      ]);
+      const { plugin } = await arrangeStagedPlugin([MANAGE_DIGEST_CHECK], undefined, { scope: 'household' });
+
+      await db.client.householdPlugin.createMany({
+        data: [
+          { householdId: on.id, pluginId: plugin.id, enabled: true, config: {} },
+          { householdId: off.id, pluginId: plugin.id, enabled: false, config: {} },
+        ],
+      });
+      await db.client.userPlugin.createMany({
+        data: [
+          { userId: admin.user.id, pluginId: plugin.id, enabled: true },
+          { userId: userOff.user.id, pluginId: plugin.id, enabled: false },
+        ],
+      });
+
+      const response = await approve(admin, plugin.slug).expect(200);
+
+      expect(response.body.reconsentHouseholdUnits).toEqual([]);
+      expect(response.body.reconsentUserUnits).toEqual([]);
+
+      // The listener writes after the response: wait for the approval's row
+      // and both units' rows, then read every row of the plugin.
+      const rows = await pollUntil(
+        async () => {
+          const found = await db.client.pluginLifecycleEvent.findMany({ where: { pluginId: plugin.id } });
+
+          return found.length >= 3 ? found : undefined;
+        },
+        {
+          description: `the approval's and both switched-on units' lifecycle rows for '${plugin.slug}'`,
+          timeoutMs: 5_000,
+        },
+      );
+
+      expect(rows.map((row) => row.event).sort()).toEqual(
+        [
+          PluginLifecycleEventType.UpdateApproved,
+          PluginLifecycleEventType.Updated,
+          PluginLifecycleEventType.Updated,
+        ].sort(),
+      );
+
+      const updated = rows.filter((row) => row.event === PluginLifecycleEventType.Updated);
+
+      expect(updated).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            scopeType: PluginGrantScope.Household,
+            scopeId: on.id,
+            manifestVersion: '1.3.0',
+            payload: {},
+          }),
+          expect.objectContaining({
+            scopeType: PluginGrantScope.User,
+            scopeId: admin.user.id,
+            manifestVersion: '1.3.0',
+            payload: {},
+          }),
+        ]),
+      );
+    });
+
     it('re-writes a risk-escalated required server decision at today’s risk, under the approval’s act (#1336)', async () => {
       const admin = await actors.admin();
       const { plugin } = await arrangeStagedPlugin(
@@ -727,26 +798,36 @@ describe('plugin update consent (approve/reject/pending)', () => {
         });
 
       /**
-       * The plugin's revocation lifecycle rows, read once both approvals' own
-       * rows have landed. The listener writes each event on its own, so the
-       * approval rows do not order a revocation row the second approval
-       * might have caused: an empty answer shows no revocation landed by
-       * then, not that none was announced. The row-equality assertions are
+       * Every lifecycle kind of the plugin, read once the household's
+       * switch-on and both activations have recorded theirs: five rows. No
+       * update asks the household for anything, so each activation tells it
+       * the update landed (#1153), and nothing records a decision going
+       * away: only a rejection lists deleted decisions, and neither update
+       * was rejected. The listener writes each event on its own, so a row
+       * landing after this read goes unseen; the row-equality assertions are
        * what guard the decisions.
        */
-      const revocationsAfterTwoApprovals = async (plugin: Plugin) => {
-        await pollUntil(
-          async () =>
-            (await db.client.pluginLifecycleEvent.count({
-              where: { pluginId: plugin.id, event: PluginLifecycleEventType.UpdateApproved },
-            })) >= 2 || undefined,
-          { description: `both update approval lifecycle rows for '${plugin.slug}'`, timeoutMs: 5_000 },
+      const kindsAfterTwoApprovals = async (plugin: Plugin) => {
+        const rows = await pollUntil(
+          async () => {
+            const found = await db.client.pluginLifecycleEvent.findMany({ where: { pluginId: plugin.id } });
+
+            return found.length >= 5 ? found : undefined;
+          },
+          { description: `the switch-on and both activations' lifecycle rows for '${plugin.slug}'`, timeoutMs: 5_000 },
         );
 
-        return db.client.pluginLifecycleEvent.findMany({
-          where: { pluginId: plugin.id, event: PluginLifecycleEventType.GrantRevoked },
-        });
+        return rows.map((row) => row.event).sort();
       };
+
+      /** The switch-on, both approvals and the `Updated` each told the household that owed nothing (#1153). */
+      const SWITCH_ON_AND_TWO_SETTLED_ACTIVATIONS = [
+        PluginLifecycleEventType.UnitSwitchedOn,
+        PluginLifecycleEventType.UpdateApproved,
+        PluginLifecycleEventType.UpdateApproved,
+        PluginLifecycleEventType.Updated,
+        PluginLifecycleEventType.Updated,
+      ].sort();
 
       it('a consent decision on a permission the update stops requesting survives activation, confers nothing, and confers again when a later update requests it, with no act (#1152)', async () => {
         const admin = await actors.admin();
@@ -784,7 +865,7 @@ describe('plugin update consent (approve/reject/pending)', () => {
           HOUSEHOLD_OPTIONAL_CHECK.slug,
         );
         expect(await householdActCount(plugin, householdId)).toBe(actsBefore);
-        expect(await revocationsAfterTwoApprovals(plugin)).toEqual([]);
+        expect(await kindsAfterTwoApprovals(plugin)).toEqual(SWITCH_ON_AND_TWO_SETTLED_ACTIVATIONS);
       });
 
       it('a household decision on a permission whose consent scope moves to user survives, confers nothing, and confers again after the move back (#1152)', async () => {
@@ -821,7 +902,7 @@ describe('plugin update consent (approve/reject/pending)', () => {
           HOUSEHOLD_OPTIONAL_CHECK.slug,
         );
         expect(await householdActCount(plugin, householdId)).toBe(actsBefore);
-        expect(await revocationsAfterTwoApprovals(plugin)).toEqual([]);
+        expect(await kindsAfterTwoApprovals(plugin)).toEqual(SWITCH_ON_AND_TWO_SETTLED_ACTIVATIONS);
       });
 
       it('a decision on a permission the plugin stops declaring survives, confers nothing while undeclared, and confers again when a later update declares it, with no act (#1152)', async () => {
@@ -882,7 +963,7 @@ describe('plugin update consent (approve/reject/pending)', () => {
         expect(await catalogRow()).toEqual({ riskLevel: RiskLevel.Low });
         expect(await pluginOwnAbilitySlugsForHousehold(db.client, plugin.id, householdId)).toContain(ownSlug);
         expect(await householdActCount(plugin, householdId)).toBe(actsBefore);
-        expect(await revocationsAfterTwoApprovals(plugin)).toEqual([]);
+        expect(await kindsAfterTwoApprovals(plugin)).toEqual(SWITCH_ON_AND_TWO_SETTLED_ACTIVATIONS);
       });
     });
 
@@ -1467,6 +1548,38 @@ describe('plugin update consent (approve/reject/pending)', () => {
       );
       expect(owing.every((entry) => entry.outstanding.join() === HOUSEHOLD_CHECK.slug)).toBe(true);
       expect(approved.body.reconsentUserUnits).toEqual([]);
+
+      // Each switched-on household is told once what the activation asks of
+      // it: the one that accepted ahead of time that the update landed, the
+      // others that they owe re-consent; none hears both (#1153). The
+      // listener writes after the response, so wait for all three rows.
+      const told = await pollUntil(
+        async () => {
+          const found = await db.client.pluginLifecycleEvent.findMany({
+            where: {
+              pluginId: plugin.id,
+              event: { in: [PluginLifecycleEventType.Updated, PluginLifecycleEventType.ReconsentRequested] },
+            },
+          });
+
+          return found.length >= 3 ? found : undefined;
+        },
+        { description: `the three households' activation rows for '${plugin.slug}'`, timeoutMs: 5_000 },
+      );
+
+      expect(
+        told.map((row) => [row.scopeId, row.event]).sort(([a], [b]) => String(a).localeCompare(String(b))),
+      ).toEqual(
+        [
+          [accepting.id, PluginLifecycleEventType.Updated],
+          ...waiting.map((household) => [household.id, PluginLifecycleEventType.ReconsentRequested]),
+        ].sort(([a], [b]) => String(a).localeCompare(String(b))),
+      );
+      expect(told.find((row) => row.scopeId === accepting.id)).toMatchObject({
+        scopeType: PluginGrantScope.Household,
+        manifestVersion: '1.3.0',
+        payload: {},
+      });
     });
 
     it('draws the 404 / 410 / 409 distinctions', async () => {

@@ -26,12 +26,14 @@ import { PluginConfigSchemaService } from '../config/plugin-config-schema.servic
 import { PluginConsentActStaleError } from '../consent/plugin-consent-act.errors';
 import {
   HouseholdPluginReconsentRequestedEvent,
+  HouseholdPluginUpdatedEvent,
   PluginGrantCreatedEvent,
   PluginGrantRevokedEvent,
   PluginUpdateApprovedEvent,
   PluginUpdatePendingEvent,
   PluginUpdateRejectedEvent,
   UserPluginReconsentRequestedEvent,
+  UserPluginUpdatedEvent,
 } from '../events/plugin.events';
 import type { PluginGrantAuthorityService } from '../grants/plugin-grant-authority.service';
 import type { PluginStaticAnalysisService } from '../install/plugin-static-analysis.service';
@@ -124,6 +126,34 @@ describe('PluginUpdateService', () => {
       .filter(
         (event): event is UserPluginReconsentRequestedEvent => event instanceof UserPluginReconsentRequestedEvent,
       );
+
+  /**
+   * The units activation told it left owing nothing (#1153). Both scopes share
+   * one routing key, as the re-consent announcements do.
+   */
+  const householdUpdatedEvents = (): HouseholdPluginUpdatedEvent[] =>
+    (emitter.emit.mock.calls as [string, unknown][])
+      .filter(([name]) => name === HouseholdPluginUpdatedEvent.eventName)
+      .map(([, event]) => event)
+      .filter((event): event is HouseholdPluginUpdatedEvent => event instanceof HouseholdPluginUpdatedEvent);
+  const userUpdatedEvents = (): UserPluginUpdatedEvent[] =>
+    (emitter.emit.mock.calls as [string, unknown][])
+      .filter(([name]) => name === UserPluginUpdatedEvent.eventName)
+      .map(([, event]) => event)
+      .filter((event): event is UserPluginUpdatedEvent => event instanceof UserPluginUpdatedEvent);
+
+  /** The approval's own event, the one `plugin.update_approved` emit of the case. */
+  const approvedEvent = (): PluginUpdateApprovedEvent => {
+    const [event] = (emitter.emit.mock.calls as [string, unknown][])
+      .map(([, emitted]) => emitted)
+      .filter((emitted): emitted is PluginUpdateApprovedEvent => emitted instanceof PluginUpdateApprovedEvent);
+
+    if (event === undefined) {
+      throw new Error('plugin.update_approved was not emitted');
+    }
+
+    return event;
+  };
 
   const makeGrant = (overrides: Partial<PluginGrant> = {}): PluginGrant => ({
     id: 'grant-1',
@@ -720,7 +750,7 @@ describe('PluginUpdateService', () => {
       expect(db.pluginGrant.create).not.toHaveBeenCalled();
       expect(emitter.emit).toHaveBeenCalledWith(
         PluginUpdateApprovedEvent.eventName,
-        expect.objectContaining({ grantedPermissions: [], actId: null }),
+        expect.objectContaining({ grantedPermissions: [], changedDecisions: [], actId: null }),
       );
       expect(emitter.emit).not.toHaveBeenCalledWith(PluginGrantCreatedEvent.eventName, expect.anything());
     });
@@ -1476,28 +1506,34 @@ describe('PluginUpdateService', () => {
         ]);
       });
 
-      it('approval announces the denial it overturns as a grant decision, with the row as it stood, under the act (#1336)', async () => {
+      it('approval lists the denial it overturns on plugin.update_approved, as it stood and as it left it, and announces no grant decision (#1153)', async () => {
         db.plugin.findUnique.mockResolvedValue(pendingPlugin(nextRequiringFeedbackRead()));
         db.pluginGrant.findMany.mockResolvedValue([deniedFeedbackRead(), grantedDigest()]);
 
         await service.approve(approveInput());
 
-        const grantEvents = emitter.emit.mock.calls.filter(([name]) => name === PluginGrantCreatedEvent.eventName);
-
-        // manage:digest is re-written exactly as it stood, so it announces nothing.
-        expect(grantEvents).toHaveLength(1);
-        expect(grantEvents[0][1]).toMatchObject({
-          before: { permissionSlug: 'feedback:read', status: PluginGrantStatus.Denied },
-          after: { permissionSlug: 'feedback:read', status: PluginGrantStatus.Granted },
-          context: { manifestVersion: '1.3.0', actId: 'act-approve' },
+        // One lifecycle event for the approval's act: the change rides it.
+        expect(emitter.emit).not.toHaveBeenCalledWith(PluginGrantCreatedEvent.eventName, expect.anything());
+        // manage:digest is re-written exactly as it stood, so it is no change.
+        expect(approvedEvent()).toMatchObject({
+          actId: 'act-approve',
+          changedDecisions: [
+            {
+              permissionSlug: 'feedback:read',
+              before: { status: PluginGrantStatus.Denied, decidedRiskLevel: RiskLevel.Medium },
+              after: { status: PluginGrantStatus.Granted, decidedRiskLevel: RiskLevel.Medium },
+            },
+          ],
         });
-        expect(emitter.emit).toHaveBeenCalledWith(
-          PluginUpdateApprovedEvent.eventName,
-          expect.objectContaining({ actId: 'act-approve' }),
-        );
+        // Exactly the two fields of each side, never the whole row.
+        expect(approvedEvent().changedDecisions[0]).toEqual({
+          permissionSlug: 'feedback:read',
+          before: { status: PluginGrantStatus.Denied, decidedRiskLevel: RiskLevel.Medium },
+          after: { status: PluginGrantStatus.Granted, decidedRiskLevel: RiskLevel.Medium },
+        });
       });
 
-      it('approval announces a decision it writes where none stood only through plugin.update_approved (#1336)', async () => {
+      it('approval lists a decision it writes where none stood only in its granted permissions, never as a change (#1336, #1153)', async () => {
         db.plugin.findUnique.mockResolvedValue(pendingPlugin(nextManifest()));
         db.pluginGrant.findMany.mockResolvedValue([]);
 
@@ -1505,6 +1541,10 @@ describe('PluginUpdateService', () => {
 
         expect(result.seededGrants.map((grant) => grant.permissionSlug)).toContain('plugin|demo-sink|manage:digest');
         expect(emitter.emit).not.toHaveBeenCalledWith(PluginGrantCreatedEvent.eventName, expect.anything());
+        expect(approvedEvent().grantedPermissions.map((granted) => granted.slug)).toContain(
+          'plugin|demo-sink|manage:digest',
+        );
+        expect(approvedEvent().changedDecisions).toEqual([]);
       });
 
       it('approval records one UpdateApprove act holding the staged sha, the staged version and what it showed (#1336)', async () => {
@@ -2168,6 +2208,16 @@ describe('PluginUpdateService', () => {
           }),
         );
         expect(db.pluginGrant.update).not.toHaveBeenCalled();
+        // The re-stamp is a change to a decision that stood, listed on the
+        // approval's event rather than announced on its own (#1153).
+        expect(emitter.emit).not.toHaveBeenCalledWith(PluginGrantCreatedEvent.eventName, expect.anything());
+        expect(approvedEvent().changedDecisions).toEqual([
+          {
+            permissionSlug: 'feedback:read',
+            before: { status: PluginGrantStatus.Granted, decidedRiskLevel: RiskLevel.Medium },
+            after: { status: PluginGrantStatus.Granted, decidedRiskLevel: RiskLevel.Critical },
+          },
+        ]);
       });
     });
 
@@ -2567,6 +2617,8 @@ describe('PluginUpdateService', () => {
         expect(householdReconsentEvents()).toEqual([
           expect.objectContaining({ subjectId: 'hp-1', outstandingPermissionSlugs: ['calendar:read'] }),
         ]);
+        // The household that owes nothing is told the update landed (#1153).
+        expect(householdUpdatedEvents().map((event) => event.subjectId)).toEqual(['hp-2']);
         expect(description.unitCoverage.household).toEqual({ switchedOn: 2, covered: 1 });
       });
 
@@ -2579,6 +2631,177 @@ describe('PluginUpdateService', () => {
           { householdId: 'household-1', outstanding: ['calendar:read'] },
           { householdId: 'household-2', outstanding: ['calendar:read'] },
         ]);
+        expect(householdUpdatedEvents()).toEqual([]);
+      });
+    });
+
+    /**
+     * Activation tells every switched-on household and user unit what the
+     * update asks of it (#1153): `plugin.re_consent_requested` when it owes
+     * something, `plugin.updated` when it owes nothing, never both. A
+     * switched-off unit is told neither: it is asked the whole required set
+     * when it switches on again (#1149).
+     */
+    describe('activation tells each switched-on unit whether it owes anything (#1153)', () => {
+      const makeUserUnit = (overrides: Partial<UserPlugin> = {}): UserPlugin => ({
+        id: 'up-1',
+        userId: 'user-1',
+        pluginId: 'plugin-1',
+        enabled: true,
+        config: {},
+        createdAt: new Date(0),
+        updatedAt: new Date(0),
+        ...overrides,
+      });
+
+      const households = [
+        makeUnit(),
+        makeUnit({ id: 'hp-2', householdId: 'household-2' }),
+        makeUnit({ id: 'hp-3', householdId: 'household-3', enabled: false }),
+      ];
+      const users = [makeUserUnit(), makeUserUnit({ id: 'up-2', userId: 'user-2', enabled: false })];
+
+      /** What happened, in order: each emit's routing key, and the commit of the activation transaction. */
+      let order: string[];
+
+      beforeEach(() => {
+        // The mocks honour the `enabled` filter the way the database would, so
+        // a switched-off unit is left out by the read, not by the assertion.
+        db.householdPlugin.findMany.mockImplementation(((args: { where?: { enabled?: boolean } }) =>
+          Promise.resolve(
+            households.filter((unit) => args.where?.enabled === undefined || unit.enabled === args.where.enabled),
+          )) as never);
+        db.userPlugin.findMany.mockImplementation(((args: { where?: { enabled?: boolean } }) =>
+          Promise.resolve(
+            users.filter((unit) => args.where?.enabled === undefined || unit.enabled === args.where.enabled),
+          )) as never);
+
+        order = [];
+        db.$transaction.mockImplementation((async (callback: (tx: MockDatabaseService) => Promise<unknown>) => {
+          const value = await callback(db);
+          order.push('commit');
+
+          return value;
+        }) as never);
+        emitter.emit.mockImplementation((name: string) => {
+          order.push(name);
+
+          return true;
+        });
+      });
+
+      it('a patch release asks nothing, so every switched-on unit is told it was updated and none is asked to re-consent (#1153)', async () => {
+        // Nothing escalates, so the update activates as it is staged.
+        await writeManifest(nextManifest());
+
+        const result = await service.stage(input());
+
+        expect(result.activated).toBe(true);
+        expect(householdReconsentEvents()).toEqual([]);
+        expect(userReconsentEvents()).toEqual([]);
+        expect(householdUpdatedEvents().map((event) => [event.subjectId, event.manifestVersion])).toEqual([
+          ['hp-1', '1.3.0'],
+          ['hp-2', '1.3.0'],
+        ]);
+        expect(userUpdatedEvents().map((event) => [event.subjectId, event.manifestVersion])).toEqual([
+          ['up-1', '1.3.0'],
+        ]);
+        // Nothing on the unit enablement moved: the event carries one snapshot.
+        expect(householdUpdatedEvents()[0].before).toEqual({
+          id: 'hp-1',
+          householdId: 'household-1',
+          pluginId: 'plugin-1',
+          enabled: true,
+        });
+        expect(householdUpdatedEvents()[0].after).toEqual(householdUpdatedEvents()[0].before);
+        expect(userUpdatedEvents()[0].after).toEqual({
+          id: 'up-1',
+          userId: 'user-1',
+          pluginId: 'plugin-1',
+          enabled: true,
+        });
+        // A fixed number of reads under the plugin row's lock: each scope's
+        // switched-on units once, and no unit decision at all, since no
+        // permission asks for re-consent.
+        expect(db.householdPlugin.findMany).toHaveBeenCalledTimes(1);
+        expect(db.householdPlugin.findMany).toHaveBeenCalledWith({ where: { pluginId: 'plugin-1', enabled: true } });
+        expect(db.userPlugin.findMany).toHaveBeenCalledTimes(1);
+        expect(db.userPlugin.findMany).toHaveBeenCalledWith({ where: { pluginId: 'plugin-1', enabled: true } });
+        // compare() and the Server unit's decisions under the claim; no unit's.
+        expect(db.pluginGrant.findMany).toHaveBeenCalledTimes(2);
+        // Announced after the commit, never from inside the transaction.
+        const committedAt = order.indexOf('commit');
+        expect(committedAt).toBeGreaterThanOrEqual(0);
+        expect(order.slice(0, committedAt)).toEqual([]);
+      });
+
+      it('a unit that owes is asked to re-consent and a unit that owes nothing is told it was updated, never both (#1153)', async () => {
+        // v1.3.0 asks every household for calendar:read; household-2 granted
+        // it on the staged manifest ahead of time. Users are asked nothing new.
+        const next = nextManifest({
+          scope: 'household',
+          permissions: {
+            ...activeManifest.permissions,
+            checks: [
+              ...activeManifest.permissions.checks,
+              {
+                slug: 'calendar:read',
+                required: true,
+                reason: { en: 'Schedules digests around events.' },
+                consentScope: 'household' as const,
+              },
+            ],
+          },
+        });
+        db.plugin.findUnique.mockResolvedValue(pendingPlugin(next));
+        db.permission.findMany.mockResolvedValue([
+          feedbackRead,
+          {
+            slug: 'calendar:read',
+            ...UNIT_BOUND_RULES.Household,
+            riskLevel: RiskLevel.Medium,
+          } as unknown as Permission,
+        ]);
+        routeGrantsByScope([
+          makeGrant(),
+          makeGrant({
+            id: 'grant-2',
+            permissionSlug: 'plugin|demo-sink|manage:digest',
+            decidedRiskLevel: RiskLevel.Low,
+          }),
+          makeGrant({
+            id: 'grant-pre',
+            scopeType: PluginGrantScope.Household,
+            scopeId: 'household-2',
+            permissionSlug: 'calendar:read',
+            decidedRiskLevel: RiskLevel.Medium,
+          }),
+        ]);
+
+        const result = await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+
+        expect(householdReconsentEvents().map((event) => [event.subjectId, event.outstandingPermissionSlugs])).toEqual([
+          ['hp-1', ['calendar:read']],
+        ]);
+        expect(householdUpdatedEvents().map((event) => event.subjectId)).toEqual(['hp-2']);
+        expect(userUpdatedEvents().map((event) => event.subjectId)).toEqual(['up-1']);
+        expect(userReconsentEvents()).toEqual([]);
+
+        // Every switched-on unit hears exactly once; the switched-off ones never.
+        const told = [...householdReconsentEvents(), ...householdUpdatedEvents()].map((event) => event.subjectId);
+        expect(told.sort()).toEqual(['hp-1', 'hp-2']);
+        expect([...userReconsentEvents(), ...userUpdatedEvents()].map((event) => event.subjectId)).toEqual(['up-1']);
+
+        // The approval's result still names only the units that owe.
+        expect(result.reconsentHouseholdUnits).toEqual([
+          { householdId: 'household-1', outstanding: ['calendar:read'] },
+        ]);
+        expect(result.reconsentUserUnits).toEqual([]);
+        // compare(), the Server unit's decisions under the claim, and one
+        // grouped household read; users are asked nothing, so none of theirs.
+        expect(db.pluginGrant.findMany).toHaveBeenCalledTimes(3);
+        expect(db.userPlugin.findMany).toHaveBeenCalledTimes(1);
+        expect(order.slice(0, order.indexOf('commit'))).toEqual([]);
       });
     });
   });
@@ -2855,6 +3078,10 @@ describe('PluginUpdateService', () => {
       (emitter.emit.mock.calls as [string, unknown][])
         .map(([, event]) => event)
         .filter((event): event is PluginGrantRevokedEvent => event instanceof PluginGrantRevokedEvent);
+    const rejectedEvents = (): PluginUpdateRejectedEvent[] =>
+      (emitter.emit.mock.calls as [string, unknown][])
+        .map(([, event]) => event)
+        .filter((event): event is PluginUpdateRejectedEvent => event instanceof PluginUpdateRejectedEvent);
 
     beforeEach(() => {
       // No household or user has pre-consented, unless a case says so.
@@ -2912,22 +3139,32 @@ describe('PluginUpdateService', () => {
       expect(db.pluginGrant.findMany.mock.invocationCallOrder[0]).toBeLessThan(
         db.pluginGrant.deleteMany.mock.invocationCallOrder[0] ?? 0,
       );
-      expect(revokedEvents()).toEqual([
-        expect.objectContaining({
-          subjectId: 'grant-hh',
-          reason: 'staged-update-rejected',
-          // The staged version the pre-consent was given to, not the active one.
-          context: { manifestVersion: '1.3.0', actId: 'act-hh' },
-        }),
-        expect.objectContaining({
-          subjectId: 'grant-user',
-          reason: 'staged-update-rejected',
-          context: { manifestVersion: '1.3.0', actId: 'act-user' },
-        }),
+      // The rejection's one lifecycle event lists what went, by consent unit
+      // and with the act that gave each, and no decision announces its own
+      // deletion (#1153). The row is gone, so this list is its only record.
+      expect(revokedEvents()).toEqual([]);
+      expect(rejectedEvents()).toHaveLength(1);
+      expect(rejectedEvents()[0].deletedPreConsents).toEqual([
+        {
+          scopeType: PluginGrantScope.Household,
+          scopeId: 'household-1',
+          permissionSlug: 'events:read',
+          status: PluginGrantStatus.Granted,
+          decidedRiskLevel: RiskLevel.Medium,
+          actId: 'act-hh',
+        },
+        {
+          scopeType: PluginGrantScope.User,
+          scopeId: 'user-1',
+          permissionSlug: 'notes:read',
+          status: PluginGrantStatus.Granted,
+          decidedRiskLevel: RiskLevel.Medium,
+          actId: 'act-user',
+        },
       ]);
     });
 
-    it('reject deletes nothing and announces no revocation when nobody pre-consented (#1150)', async () => {
+    it('reject deletes nothing and lists no pre-consent when nobody pre-consented (#1150, #1153)', async () => {
       db.plugin.findUnique.mockResolvedValue(staged());
 
       await service.reject({ slug: 'demo-sink', rejectorId: 'admin-1', stagingId: 'staging-a' });
@@ -2935,7 +3172,10 @@ describe('PluginUpdateService', () => {
       // No staged review names the staging, so no decision is read either (#1152).
       expect(db.pluginGrant.findMany).not.toHaveBeenCalled();
       expect(db.pluginGrant.deleteMany).not.toHaveBeenCalled();
-      expect(revokedEvents()).toEqual([]);
+      // One event and nothing else: the rejection, with an empty list.
+      expect(emitter.emit).toHaveBeenCalledTimes(1);
+      expect(rejectedEvents()).toHaveLength(1);
+      expect(rejectedEvents()[0].deletedPreConsents).toEqual([]);
     });
 
     it('rejection over an unreadable active manifest still deletes the pre-consents given to the staging (#1152)', async () => {
@@ -2962,8 +3202,9 @@ describe('PluginUpdateService', () => {
         PluginUpdateRejectedEvent.eventName,
         expect.any(PluginUpdateRejectedEvent),
       );
-      expect(revokedEvents()).toEqual([
-        expect.objectContaining({ subjectId: 'grant-hh', reason: 'staged-update-rejected' }),
+      expect(revokedEvents()).toEqual([]);
+      expect(rejectedEvents()[0].deletedPreConsents).toEqual([
+        expect.objectContaining({ scopeId: 'household-1', permissionSlug: 'events:read', actId: 'act-hh' }),
       ]);
     });
 
@@ -3585,11 +3826,17 @@ describe('PluginUpdateService', () => {
         expect(db.userPlugin.findMany).not.toHaveBeenCalled();
       });
 
-      it('activation counts no units in a scope that owes nothing, while it holds the plugin row (#1336)', async () => {
+      it('activation counts no units while it holds the plugin row, and reads the switched-on users once to tell them of the update (#1336, #1153)', async () => {
         await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
 
         expect(db.userPlugin.count).not.toHaveBeenCalled();
         expect(db.householdPlugin.count).not.toHaveBeenCalled();
+        // Users owe nothing here, so their decisions are not read: only the
+        // units, for the `plugin.updated` each switched-on one is told.
+        expect(db.userPlugin.findMany).toHaveBeenCalledTimes(1);
+        expect(db.pluginGrant.findMany).not.toHaveBeenCalledWith(
+          expect.objectContaining({ where: expect.objectContaining({ scopeType: PluginGrantScope.User }) }),
+        );
       });
 
       it('names, on approval, exactly the households the read left uncovered (#1336)', async () => {

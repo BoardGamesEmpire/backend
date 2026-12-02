@@ -1234,31 +1234,41 @@ describe('consent acts (#1150)', () => {
       expect(inForce).toMatchObject({ status: PluginGrantStatus.Granted });
       expect(await actsAt(plugin.id, PluginGrantScope.Household, householdId)).toHaveLength(2);
 
-      // The lifecycle listener writes after the response. The poll returns on
-      // the first revocation row, so it shows the pre-consent's revocation
-      // and its fields, not that no other decision was revoked.
-      const revoked = await pollUntil(
+      // The lifecycle listener writes after the response. The rejection's one
+      // row lists what it deleted, by consent unit (#1153): the pre-consent
+      // alone, and not the decision in force.
+      const preConsent = decisionsBefore.find((decision) => decision.permissionSlug === HOUSEHOLD_REQUIRED.slug);
+      const rejected = await pollUntil(
         async () => {
           const rows = await db.client.pluginLifecycleEvent.findMany({
-            where: { pluginId: plugin.id, event: PluginLifecycleEventType.GrantRevoked },
+            where: { pluginId: plugin.id, event: PluginLifecycleEventType.UpdateRejected },
           });
 
           return rows.length > 0 ? rows : undefined;
         },
-        { description: `the pre-consent's revocation lifecycle row for '${plugin.slug}'`, timeoutMs: 5_000 },
+        { description: `the rejection's lifecycle row for '${plugin.slug}'`, timeoutMs: 5_000 },
       );
 
-      expect(revoked).toEqual([
+      expect(rejected).toEqual([
         expect.objectContaining({
-          scopeId: householdId,
-          manifestVersion: '1.3.0',
-          payload: expect.objectContaining({
-            permissionSlug: HOUSEHOLD_REQUIRED.slug,
-            reason: 'staged-update-rejected',
-            // The deleted row named the review that pre-consented; the
-            // lifecycle row is the only place that link survives.
-            actId: reviewed.body.act.id,
-          }),
+          // The plugin's row: nobody in the household did anything.
+          scopeType: null,
+          scopeId: null,
+          payload: {
+            stagingId: INVENTORY_STAGING_ID,
+            deletedPreConsents: [
+              {
+                scopeType: PluginGrantScope.Household,
+                scopeId: householdId,
+                permissionSlug: HOUSEHOLD_REQUIRED.slug,
+                status: PluginGrantStatus.Granted,
+                decidedRiskLevel: preConsent?.decidedRiskLevel,
+                // The deleted row named the review that pre-consented; the
+                // lifecycle row is the only place that link survives.
+                actId: reviewed.body.act.id,
+              },
+            ],
+          },
         }),
       ]);
 
@@ -1492,20 +1502,33 @@ describe('consent acts (#1150)', () => {
 
       expect(await decisionsAt(plugin.id, PluginGrantScope.Household, householdId)).toEqual([given]);
 
-      // The listener writes after the response: wait for Q's revocation row,
-      // then read every revocation row of the plugin.
-      const revocations = () =>
-        db.client.pluginLifecycleEvent.findMany({
-          where: { pluginId: plugin.id, event: PluginLifecycleEventType.GrantRevoked },
-        });
+      // The listener writes after the response: wait for the rejection's row,
+      // the plugin's only one, which lists Q alone among what it deleted
+      // (#1153); P's decision, given under A, is not on it.
+      const rejected = await pollUntil(
+        async () => {
+          const rows = await db.client.pluginLifecycleEvent.findMany({
+            where: { pluginId: plugin.id, event: PluginLifecycleEventType.UpdateRejected },
+          });
 
-      await pollUntil(async () => ((await revocations()).length > 0 ? true : undefined), {
-        description: `the pre-consent's revocation lifecycle row for '${plugin.slug}'`,
-        timeoutMs: 5_000,
-      });
-      expect(await revocations()).toEqual([
+          return rows.length > 0 ? rows : undefined;
+        },
+        { description: `the rejection's lifecycle row for '${plugin.slug}'`, timeoutMs: 5_000 },
+      );
+
+      expect(rejected).toEqual([
         expect.objectContaining({
-          payload: expect.objectContaining({ permissionSlug: Q.slug, reason: 'staged-update-rejected' }),
+          payload: {
+            stagingId: THIRD_STAGING_ID,
+            deletedPreConsents: [
+              expect.objectContaining({
+                scopeType: PluginGrantScope.Household,
+                scopeId: householdId,
+                permissionSlug: Q.slug,
+                actId: reviewed.body.act.id,
+              }),
+            ],
+          },
         }),
       ]);
     });

@@ -205,12 +205,19 @@ describe('PluginLifecycleListener', () => {
     });
 
     /** D-CN on #59/#370: the reset flag rides the same payload the seeded grants already do. */
-    it('persists an UpdateApproved row carrying granted permissions, the retained-config reset flag and the act (#1336)', async () => {
+    it('persists an UpdateApproved row carrying granted permissions, the decisions it changed, the retained-config reset flag and the act (#1336, #1153)', async () => {
       const event = new PluginUpdateApprovedEvent(
         { id: 'plugin-1', slug: 'demo-sink', version: '1.2.0', pendingVersion: '1.3.0', pendingStagingId: 'staging-1' },
         { id: 'plugin-1', slug: 'demo-sink', version: '1.3.0', pendingVersion: null, pendingStagingId: null },
         stagedProvenance,
         [{ slug: 'plugin.demo-sink.send', required: true, consentScope: 'server', reason: 'Send digests' }],
+        [
+          {
+            permissionSlug: 'plugin.demo-sink.send',
+            before: { status: PluginGrantStatus.Denied, decidedRiskLevel: RiskLevel.Low },
+            after: { status: PluginGrantStatus.Granted, decidedRiskLevel: RiskLevel.Low },
+          },
+        ],
         true,
         'act-approve',
         initiatedAt,
@@ -227,6 +234,15 @@ describe('PluginLifecycleListener', () => {
           payload: expect.objectContaining({
             grantedPermissions: [
               { slug: 'plugin.demo-sink.send', required: true, consentScope: 'server', reason: 'Send digests' },
+            ],
+            // A denial the approval overturned is recorded on the approval's
+            // own row, as it stood and as the approval left it (#1153).
+            changedDecisions: [
+              {
+                permissionSlug: 'plugin.demo-sink.send',
+                before: { status: PluginGrantStatus.Denied, decidedRiskLevel: RiskLevel.Low },
+                after: { status: PluginGrantStatus.Granted, decidedRiskLevel: RiskLevel.Low },
+              },
             ],
             retainedConfigReset: true,
             actId: 'act-approve',
@@ -249,6 +265,7 @@ describe('PluginLifecycleListener', () => {
           { id: 'plugin-1', slug: 'demo-sink', version: '1.3.0', pendingVersion: null, pendingStagingId: null },
           stagedProvenance,
           [],
+          [],
           false,
           null,
           initiatedAt,
@@ -257,7 +274,7 @@ describe('PluginLifecycleListener', () => {
       await flush();
 
       expect(createdRow()).toEqual(
-        expect.objectContaining({ payload: expect.objectContaining({ stagingId: 'staging-2' }) }),
+        expect.objectContaining({ payload: expect.objectContaining({ stagingId: 'staging-2', changedDecisions: [] }) }),
       );
     });
 
@@ -274,6 +291,7 @@ describe('PluginLifecycleListener', () => {
           },
           { id: 'plugin-1', slug: 'demo-sink', version: '1.3.0', pendingVersion: null, pendingStagingId: null },
           stagedProvenance,
+          [],
           [],
           false,
           'act-approve',
@@ -344,7 +362,7 @@ describe('PluginLifecycleListener', () => {
       );
     });
 
-    it('records which staging a rejection answered, which the cleared row no longer names (#357)', async () => {
+    it('records which staging a rejection answered, which the cleared row no longer names, and that it deleted no pre-consent (#357, #1153)', async () => {
       emitter.emit(
         PluginEvent.UpdateRejected,
         new PluginUpdateRejectedEvent(
@@ -356,6 +374,7 @@ describe('PluginLifecycleListener', () => {
             pendingStagingId: 'staging-1',
           },
           { id: 'plugin-1', slug: 'demo-sink', version: '1.2.0', pendingVersion: null, pendingStagingId: null },
+          [],
           initiatedAt,
         ),
       );
@@ -366,7 +385,57 @@ describe('PluginLifecycleListener', () => {
           pluginId: 'plugin-1',
           pluginSlug: 'demo-sink',
           event: PluginLifecycleEventType.UpdateRejected,
-          payload: { stagingId: 'staging-1' },
+          scopeType: null,
+          scopeId: null,
+          payload: { stagingId: 'staging-1', deletedPreConsents: [] },
+        }),
+      );
+    });
+
+    it('lists the pre-consents a rejection deleted on its row, by consent unit and with the act that gave each (#1153)', async () => {
+      const deletedPreConsents = [
+        {
+          scopeType: PluginGrantScope.Household,
+          scopeId: 'household-1',
+          permissionSlug: 'events:read',
+          status: PluginGrantStatus.Granted,
+          decidedRiskLevel: RiskLevel.Medium,
+          actId: 'act-hh',
+        },
+        {
+          scopeType: PluginGrantScope.User,
+          scopeId: 'user-1',
+          permissionSlug: 'notes:read',
+          status: PluginGrantStatus.Denied,
+          decidedRiskLevel: RiskLevel.Low,
+          actId: 'act-user',
+        },
+      ];
+
+      emitter.emit(
+        PluginEvent.UpdateRejected,
+        new PluginUpdateRejectedEvent(
+          {
+            id: 'plugin-1',
+            slug: 'demo-sink',
+            version: '1.2.0',
+            pendingVersion: '1.3.0',
+            pendingStagingId: 'staging-1',
+          },
+          { id: 'plugin-1', slug: 'demo-sink', version: '1.2.0', pendingVersion: null, pendingStagingId: null },
+          deletedPreConsents,
+          initiatedAt,
+        ),
+      );
+      await flush();
+
+      // The plugin's row, not a unit's: nobody in a unit did anything.
+      expect(createdRow()).toEqual(
+        expect.objectContaining({
+          event: PluginLifecycleEventType.UpdateRejected,
+          scopeType: null,
+          scopeId: null,
+          payload: { stagingId: 'staging-1', deletedPreConsents },
         }),
       );
     });

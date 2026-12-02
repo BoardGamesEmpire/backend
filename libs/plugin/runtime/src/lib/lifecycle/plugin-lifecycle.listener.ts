@@ -388,8 +388,8 @@ export class PluginLifecycleListener implements OnModuleInit, OnApplicationShutd
       return {
         ...this.pluginRowIdentity(event.after),
         // Approval is the consent act for the update's server checks, so this
-        // payload is where a fresh grant's provenance lives: only a decision
-        // changed on an existing row gets its own grant event (#1336).
+        // one row is where its decisions' provenance lives (#1336): no
+        // decision it writes gets a row of its own (#1153).
         payload: {
           // The staging this approval answered (#357); null when an update
           // with nothing to consent to activated as it was staged.
@@ -398,6 +398,10 @@ export class PluginLifecycleListener implements OnModuleInit, OnApplicationShutd
           // this row says which plugin artifact became active.
           provenance: event.provenance,
           grantedPermissions: event.grantedPermissions,
+          // The decisions it changed on rows that already stood, a denial
+          // overturned or a risk re-stamped, as they stood and as it left
+          // them (#1153).
+          changedDecisions: event.changedDecisions,
           // Whether activation dropped retained server config as
           // schema-invalid under the manifest just promoted (D-CN) — same
           // "asked of this table directly" contract as install's field.
@@ -411,9 +415,15 @@ export class PluginLifecycleListener implements OnModuleInit, OnApplicationShutd
     if (event instanceof PluginUpdateRejectedEvent) {
       return {
         ...this.pluginRowIdentity(event.before),
-        // The staging this rejection answered (#357); the row's columns are
-        // cleared by now, so this is the only record of which one it was.
-        payload: { stagingId: event.before.pendingStagingId },
+        payload: {
+          // The staging this rejection answered (#357); the row's columns are
+          // cleared by now, so this is the only record of which one it was.
+          stagingId: event.before.pendingStagingId,
+          // The pre-consents deleted with it, by consent unit and with the act
+          // that gave each (#1153). Their rows are gone, so this is the only
+          // record of what went.
+          deletedPreConsents: event.deletedPreConsents,
+        },
       };
     }
 
