@@ -1,7 +1,12 @@
 import type { PluginConsentAct, PluginConsentActKind, PluginGrant, PluginGrantScope, Prisma } from '@bge/database';
-import type { WrittenDecision } from './consent-decision-events';
 import { decisionStands } from './consent-decision-stands';
 import type { ConsentActDecision, ConsentActPresentation } from './plugin-consent-act.types';
+
+/** A consent decision a consent act wrote, with the row it replaced. */
+export interface WrittenDecision {
+  readonly after: PluginGrant;
+  readonly before: PluginGrant | null;
+}
 
 export interface ConsentActWrite {
   readonly actorId: string;

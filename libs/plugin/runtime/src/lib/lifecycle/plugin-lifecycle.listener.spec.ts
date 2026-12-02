@@ -25,13 +25,9 @@ import {
 import type { PluginProvenance } from '../events/plugin.events';
 import {
   HouseholdPluginConfigUpdatedEvent,
-  HouseholdPluginEnabledEvent,
   HouseholdPluginReconsentRequestedEvent,
   HouseholdPluginUpdatedEvent,
   PluginConfigUpdatedEvent,
-  PluginDisabledEvent,
-  PluginGrantCreatedEvent,
-  PluginGrantRevokedEvent,
   PluginInstalledEvent,
   PluginLoadFailedEvent,
   PluginUninstalledEvent,
@@ -39,7 +35,6 @@ import {
   PluginUpdateCheckCompletedEvent,
   PluginUpdatePendingEvent,
   PluginUpdateRejectedEvent,
-  UserPluginDisabledEvent,
   UserPluginReconsentRequestedEvent,
   UserPluginUpdatedEvent,
 } from '../events/plugin.events';
@@ -112,7 +107,7 @@ describe('PluginLifecycleListener', () => {
 
   describe('registration and filtering', () => {
     it('ignores lifecycle routing keys carrying a non-MutationEvent payload', async () => {
-      emitter.emit(PluginEvent.Enabled, { id: 'plugin-1', slug: 'demo-sink' });
+      emitter.emit(PluginEvent.UnitSwitchedOff, { id: 'plugin-1', slug: 'demo-sink' });
       await flush();
 
       expect(db.pluginLifecycleEvent.create).not.toHaveBeenCalled();
@@ -129,10 +124,13 @@ describe('PluginLifecycleListener', () => {
       listener.onApplicationShutdown();
 
       emitter.emit(
-        PluginEvent.Disabled,
-        new PluginDisabledEvent(
-          { id: 'plugin-1', slug: 'demo-sink', enabled: true },
-          { id: 'plugin-1', slug: 'demo-sink', enabled: false },
+        PluginEvent.UnitSwitchedOff,
+        new PluginUnitSwitchedOffEvent(
+          {
+            scopeType: 'Server',
+            before: { id: 'plugin-1', slug: 'demo-sink', enabled: true },
+            after: { id: 'plugin-1', slug: 'demo-sink', enabled: false },
+          },
           initiatedAt,
         ),
       );
@@ -459,122 +457,18 @@ describe('PluginLifecycleListener', () => {
       );
     });
 
-    it('persists grant rows with scope coordinates, translating the Server empty-string sentinel to null', async () => {
-      const event = new PluginGrantCreatedEvent(
-        null,
-        {
-          id: 'grant-1',
-          pluginId: 'plugin-1',
-          scopeType: PluginGrantScope.Server,
-          scopeId: '',
-          permissionSlug: 'plugin.demo-sink.send',
-          status: PluginGrantStatus.Granted,
-          decidedRiskLevel: RiskLevel.Low,
-        },
-        { manifestVersion: '1.2.3', actId: 'act-1' },
-        initiatedAt,
-      );
-      db.plugin.findUnique.mockResolvedValue({ slug: 'demo-sink' } as Plugin);
-
-      emitter.emit(PluginEvent.GrantCreated, event);
-      await flush();
-
-      expect(db.plugin.findUnique).toHaveBeenCalledWith({ where: { id: 'plugin-1' }, select: { slug: true } });
-      expect(createdRow()).toEqual(
-        expect.objectContaining({
-          event: PluginLifecycleEventType.GrantCreated,
-          pluginSlug: 'demo-sink',
-          scopeType: PluginGrantScope.Server,
-          scopeId: null,
-          manifestVersion: '1.2.3',
-          payload: {
-            permissionSlug: 'plugin.demo-sink.send',
-            status: PluginGrantStatus.Granted,
-            decidedRiskLevel: RiskLevel.Low,
-            actId: 'act-1',
-          },
-        }),
-      );
-    });
-
-    // The decision row no longer stores the manifest version, so the event's
-    // context is the only source of it and of the consent act behind it (#1150).
-    it("records a grant event's manifest version and act id from the event's context (#1150)", async () => {
-      const event = new PluginGrantCreatedEvent(
-        null,
-        {
-          id: 'grant-1',
-          pluginId: 'plugin-1',
-          scopeType: PluginGrantScope.Household,
-          scopeId: 'household-1',
-          permissionSlug: 'plugin.demo-sink.send',
-          status: PluginGrantStatus.Granted,
-          decidedRiskLevel: RiskLevel.Low,
-        },
-        { manifestVersion: '2.0.0', actId: 'act-1' },
-        initiatedAt,
-      );
-      db.plugin.findUnique.mockResolvedValue({ slug: 'demo-sink' } as Plugin);
-
-      emitter.emit(PluginEvent.GrantCreated, event);
-      await flush();
-
-      expect(createdRow()).toEqual(
-        expect.objectContaining({
-          manifestVersion: '2.0.0',
-          payload: expect.objectContaining({ actId: 'act-1' }),
-        }),
-      );
-    });
-
-    // A server admin's decision is written by a consent act too, so its row
-    // names the act as a household's or user's does (#1336).
-    it("records a server-scope grant event's manifest version and act id from the event's context (#1336)", async () => {
-      const event = new PluginGrantCreatedEvent(
-        null,
-        {
-          id: 'grant-1',
-          pluginId: 'plugin-1',
-          scopeType: PluginGrantScope.Server,
-          scopeId: '',
-          permissionSlug: 'plugin.demo-sink.send',
-          status: PluginGrantStatus.Granted,
-          decidedRiskLevel: RiskLevel.Low,
-        },
-        { manifestVersion: '2.0.0', actId: 'act-server' },
-        initiatedAt,
-      );
-      db.plugin.findUnique.mockResolvedValue({ slug: 'demo-sink' } as Plugin);
-
-      emitter.emit(PluginEvent.GrantCreated, event);
-      await flush();
-
-      expect(createdRow()).toEqual(
-        expect.objectContaining({
-          manifestVersion: '2.0.0',
-          payload: expect.objectContaining({ actId: 'act-server' }),
-        }),
-      );
-    });
-
     it('records the labeled placeholder slug when the plugin row is gone (uninstall race)', async () => {
-      const event = new PluginGrantCreatedEvent(
-        null,
+      const event = new PluginUnitSwitchedOffEvent(
         {
-          id: 'grant-1',
-          pluginId: 'plugin-gone',
-          scopeType: PluginGrantScope.Household,
-          scopeId: 'household-1',
-          permissionSlug: 'plugin.x.y',
-          status: PluginGrantStatus.Granted,
-          decidedRiskLevel: RiskLevel.Low,
+          scopeType: 'Household',
+          before: { id: 'hp-1', householdId: 'household-1', pluginId: 'plugin-gone', enabled: true },
+          after: { id: 'hp-1', householdId: 'household-1', pluginId: 'plugin-gone', enabled: false },
         },
-        { manifestVersion: '1.0.0', actId: 'act-1' },
         initiatedAt,
       );
       db.plugin.findUnique.mockResolvedValue(null);
 
-      emitter.emit(PluginEvent.GrantCreated, event);
+      emitter.emit(PluginEvent.UnitSwitchedOff, event);
       await flush();
 
       expect(createdRow()).toEqual(
@@ -582,69 +476,6 @@ describe('PluginLifecycleListener', () => {
           pluginSlug: 'unknown',
           scopeType: PluginGrantScope.Household,
           scopeId: 'household-1',
-        }),
-      );
-    });
-
-    it('persists a GrantRevoked row from the BEFORE snapshot with the reason and the act that wrote it — the deleted grant leaves only this record (#211, #1150)', async () => {
-      const event = new PluginGrantRevokedEvent(
-        {
-          id: 'grant-1',
-          pluginId: 'plugin-1',
-          scopeType: PluginGrantScope.User,
-          scopeId: 'user-1',
-          permissionSlug: 'read:public_content',
-          status: PluginGrantStatus.Granted,
-          decidedRiskLevel: RiskLevel.Medium,
-        },
-        'staged-update-rejected',
-        { manifestVersion: '1.2.3', actId: 'act-1' },
-        initiatedAt,
-      );
-      db.plugin.findUnique.mockResolvedValue({ slug: 'demo-sink' } as Plugin);
-
-      emitter.emit(PluginEvent.GrantRevoked, event);
-      await flush();
-
-      expect(createdRow()).toEqual(
-        expect.objectContaining({
-          event: PluginLifecycleEventType.GrantRevoked,
-          scopeType: PluginGrantScope.User,
-          scopeId: 'user-1',
-          manifestVersion: '1.2.3',
-          payload: {
-            permissionSlug: 'read:public_content',
-            decidedRiskLevel: RiskLevel.Medium,
-            reason: 'staged-update-rejected',
-            actId: 'act-1',
-          },
-        }),
-      );
-    });
-
-    it('persists a household unit-switch flip with Household scope and the PLUGIN id — never the unit row id (#323)', async () => {
-      // These classes share plugin.enabled/plugin.disabled with the
-      // server-scope events; without their own identity branches the
-      // subject-guarded fallback would refuse them.
-      const event = new HouseholdPluginEnabledEvent(
-        null,
-        { id: 'hp-1', householdId: 'household-1', pluginId: 'plugin-1', enabled: true },
-        initiatedAt,
-      );
-      db.plugin.findUnique.mockResolvedValue({ slug: 'demo-sink' } as Plugin);
-
-      emitter.emit(PluginEvent.Enabled, event);
-      await flush();
-
-      expect(createdRow()).toEqual(
-        expect.objectContaining({
-          event: PluginLifecycleEventType.Enabled,
-          pluginId: 'plugin-1',
-          pluginSlug: 'demo-sink',
-          scopeType: PluginGrantScope.Household,
-          scopeId: 'household-1',
-          manifestVersion: null,
-          payload: { actId: null },
         }),
       );
     });
@@ -665,7 +496,7 @@ describe('PluginLifecycleListener', () => {
 
       const errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
 
-      emitter.emit(PluginEvent.Enabled, new UnmappedUnitEvent({ id: 'hp-9' }));
+      emitter.emit(PluginEvent.UnitSwitchedOn, new UnmappedUnitEvent({ id: 'hp-9' }));
       await flush();
 
       expect(db.pluginLifecycleEvent.create).not.toHaveBeenCalled();
@@ -673,74 +504,32 @@ describe('PluginLifecycleListener', () => {
       errorSpy.mockRestore();
     });
 
-    it('persists a USER unit-switch flip with User scope coordinates (#323)', async () => {
-      const event = new UserPluginDisabledEvent(
-        { id: 'up-1', userId: 'user-9', pluginId: 'plugin-1', enabled: true },
-        { id: 'up-1', userId: 'user-9', pluginId: 'plugin-1', enabled: false },
-        initiatedAt,
-      );
+    // A consent act's configuration write rides its consent-unit row, so a
+    // ConfigUpdated row only ever records a write outside an act (#1153).
+    it('persists a household config write outside a consent act with Household scope and no act (#1153)', async () => {
       db.plugin.findUnique.mockResolvedValue({ slug: 'demo-sink' } as Plugin);
 
-      emitter.emit(PluginEvent.Disabled, event);
+      emitter.emit(
+        PluginEvent.ConfigUpdated,
+        new HouseholdPluginConfigUpdatedEvent(
+          { id: 'hp-1', householdId: 'household-1', pluginId: 'plugin-1', config: {} },
+          { id: 'hp-1', householdId: 'household-1', pluginId: 'plugin-1', config: { webhookUrl: 'https://x' } },
+          initiatedAt,
+        ),
+      );
       await flush();
 
       expect(createdRow()).toEqual(
         expect.objectContaining({
-          event: PluginLifecycleEventType.Disabled,
+          event: PluginLifecycleEventType.ConfigUpdated,
           pluginId: 'plugin-1',
-          scopeType: PluginGrantScope.User,
-          scopeId: 'user-9',
+          scopeType: PluginGrantScope.Household,
+          scopeId: 'household-1',
+          manifestVersion: null,
+          payload: { actId: null },
         }),
       );
     });
-
-    it.each([
-      {
-        label: 'a household switch',
-        routingKey: PluginEvent.Enabled,
-        event: () =>
-          new HouseholdPluginEnabledEvent(
-            { id: 'hp-1', householdId: 'household-1', pluginId: 'plugin-1', enabled: false },
-            { id: 'hp-1', householdId: 'household-1', pluginId: 'plugin-1', enabled: true },
-            initiatedAt,
-            { manifestVersion: '1.2.0', actId: 'act-1' },
-          ),
-      },
-      {
-        label: 'a user switch',
-        routingKey: PluginEvent.Disabled,
-        event: () =>
-          new UserPluginDisabledEvent(
-            { id: 'up-1', userId: 'user-9', pluginId: 'plugin-1', enabled: true },
-            { id: 'up-1', userId: 'user-9', pluginId: 'plugin-1', enabled: false },
-            initiatedAt,
-            { manifestVersion: '1.2.0', actId: 'act-1' },
-          ),
-      },
-      {
-        label: 'a household config write',
-        routingKey: PluginEvent.ConfigUpdated,
-        event: () =>
-          new HouseholdPluginConfigUpdatedEvent(
-            { id: 'hp-1', householdId: 'household-1', pluginId: 'plugin-1', config: {} },
-            { id: 'hp-1', householdId: 'household-1', pluginId: 'plugin-1', config: { webhookUrl: 'https://x' } },
-            initiatedAt,
-            { manifestVersion: '1.2.0', actId: 'act-1' },
-          ),
-      },
-    ])(
-      'persists $label a consent act made with the act id and its manifest version (#1150)',
-      async ({ routingKey, event }) => {
-        db.plugin.findUnique.mockResolvedValue({ slug: 'demo-sink' } as Plugin);
-
-        emitter.emit(routingKey, event());
-        await flush();
-
-        expect(createdRow()).toEqual(
-          expect.objectContaining({ pluginId: 'plugin-1', manifestVersion: '1.2.0', payload: { actId: 'act-1' } }),
-        );
-      },
-    );
 
     it('persists a ReconsentRequested row with the outstanding slugs and manifest version (#1149)', async () => {
       const event = new HouseholdPluginReconsentRequestedEvent(
@@ -1006,10 +795,13 @@ describe('PluginLifecycleListener', () => {
       auditContext.getCorrelationId.mockReturnValue(null);
 
       emitter.emit(
-        PluginEvent.Disabled,
-        new PluginDisabledEvent(
-          { id: 'plugin-1', slug: 'demo-sink', enabled: true },
-          { id: 'plugin-1', slug: 'demo-sink', enabled: false },
+        PluginEvent.UnitSwitchedOff,
+        new PluginUnitSwitchedOffEvent(
+          {
+            scopeType: 'Server',
+            before: { id: 'plugin-1', slug: 'demo-sink', enabled: true },
+            after: { id: 'plugin-1', slug: 'demo-sink', enabled: false },
+          },
           initiatedAt,
         ),
       );
@@ -1120,10 +912,13 @@ describe('PluginLifecycleListener', () => {
 
       expect(() =>
         emitter.emit(
-          PluginEvent.Disabled,
-          new PluginDisabledEvent(
-            { id: 'plugin-1', slug: 'demo-sink', enabled: true },
-            { id: 'plugin-1', slug: 'demo-sink', enabled: false },
+          PluginEvent.UnitSwitchedOff,
+          new PluginUnitSwitchedOffEvent(
+            {
+              scopeType: 'Server',
+              before: { id: 'plugin-1', slug: 'demo-sink', enabled: true },
+              after: { id: 'plugin-1', slug: 'demo-sink', enabled: false },
+            },
             initiatedAt,
           ),
         ),

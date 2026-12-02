@@ -23,14 +23,18 @@
  * is `plugin.unit_switched_on` or `plugin.unit_switched_off`, at every scope,
  * the server's included; the scope rides the event, not the routing key.
  *
+ * Every kind records a cause, never a stored state (#1153). No kind
+ * announces a consent decision on its own: a decision rides the act that
+ * made it, an update approval's changed decisions ride `plugin.update_approved`,
+ * and the pre-consents a rejected staged update deleted ride
+ * `plugin.update_rejected`.
+ *
  * No event announces dormancy. Whether a household's unit can run is worked
  * out when read, from the active manifest's scope and the unit's retained
  * configuration (#1151), so there is no stored transition to announce.
  */
 export enum PluginEvent {
   Installed = 'plugin.installed',
-  Enabled = 'plugin.enabled',
-  Disabled = 'plugin.disabled',
   Uninstalled = 'plugin.uninstalled',
   ConfigUpdated = 'plugin.config_updated',
   UpdateCheckCompleted = 'plugin.update_check_completed',
@@ -38,9 +42,6 @@ export enum PluginEvent {
   UpdateApproved = 'plugin.update_approved',
   UpdateRejected = 'plugin.update_rejected',
   LoadFailed = 'plugin.load_failed',
-  GrantCreated = 'plugin.grant_created',
-  GrantRejected = 'plugin.grant_rejected',
-  GrantRevoked = 'plugin.grant_revoked',
   ReconsentRequested = 'plugin.re_consent_requested',
   ConsentGiven = 'plugin.consent_given',
   ConsentRefused = 'plugin.consent_refused',

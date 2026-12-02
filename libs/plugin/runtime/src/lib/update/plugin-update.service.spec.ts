@@ -27,8 +27,6 @@ import { PluginConsentActStaleError } from '../consent/plugin-consent-act.errors
 import {
   HouseholdPluginReconsentRequestedEvent,
   HouseholdPluginUpdatedEvent,
-  PluginGrantCreatedEvent,
-  PluginGrantRevokedEvent,
   PluginUpdateApprovedEvent,
   PluginUpdatePendingEvent,
   PluginUpdateRejectedEvent,
@@ -752,7 +750,6 @@ describe('PluginUpdateService', () => {
         PluginUpdateApprovedEvent.eventName,
         expect.objectContaining({ grantedPermissions: [], changedDecisions: [], actId: null }),
       );
-      expect(emitter.emit).not.toHaveBeenCalledWith(PluginGrantCreatedEvent.eventName, expect.anything());
     });
 
     it('refuses when a concurrent stage claims the empty pending slot mid-activation, rather than clobbering it', async () => {
@@ -880,7 +877,6 @@ describe('PluginUpdateService', () => {
       });
       expect(db.pluginGrant.deleteMany).not.toHaveBeenCalled();
       expect(db.pluginGrant.delete).not.toHaveBeenCalled();
-      expect(emitter.emit).not.toHaveBeenCalledWith(PluginGrantRevokedEvent.eventName, expect.anything());
     });
 
     it('activation keeps every consent decision on a permission the next manifest stops requesting, granted or denied (#1152)', async () => {
@@ -910,7 +906,6 @@ describe('PluginUpdateService', () => {
       expect(db.pluginGrant.deleteMany).not.toHaveBeenCalled();
       expect(db.pluginGrant.delete).not.toHaveBeenCalled();
       expect(db.pluginPermission.deleteMany).not.toHaveBeenCalled();
-      expect(emitter.emit).not.toHaveBeenCalledWith(PluginGrantRevokedEvent.eventName, expect.anything());
     });
   });
 
@@ -1513,7 +1508,6 @@ describe('PluginUpdateService', () => {
         await service.approve(approveInput());
 
         // One lifecycle event for the approval's act: the change rides it.
-        expect(emitter.emit).not.toHaveBeenCalledWith(PluginGrantCreatedEvent.eventName, expect.anything());
         // manage:digest is re-written exactly as it stood, so it is no change.
         expect(approvedEvent()).toMatchObject({
           actId: 'act-approve',
@@ -1540,7 +1534,6 @@ describe('PluginUpdateService', () => {
         const result = await service.approve(approveInput());
 
         expect(result.seededGrants.map((grant) => grant.permissionSlug)).toContain('plugin|demo-sink|manage:digest');
-        expect(emitter.emit).not.toHaveBeenCalledWith(PluginGrantCreatedEvent.eventName, expect.anything());
         expect(approvedEvent().grantedPermissions.map((granted) => granted.slug)).toContain(
           'plugin|demo-sink|manage:digest',
         );
@@ -2210,7 +2203,6 @@ describe('PluginUpdateService', () => {
         expect(db.pluginGrant.update).not.toHaveBeenCalled();
         // The re-stamp is a change to a decision that stood, listed on the
         // approval's event rather than announced on its own (#1153).
-        expect(emitter.emit).not.toHaveBeenCalledWith(PluginGrantCreatedEvent.eventName, expect.anything());
         expect(approvedEvent().changedDecisions).toEqual([
           {
             permissionSlug: 'feedback:read',
@@ -2262,7 +2254,6 @@ describe('PluginUpdateService', () => {
       );
       expect(db.pluginGrant.deleteMany).not.toHaveBeenCalled();
       expect(db.pluginGrant.delete).not.toHaveBeenCalled();
-      expect(emitter.emit).not.toHaveBeenCalledWith(PluginGrantRevokedEvent.eventName, expect.anything());
     });
 
     it('a later activation that declares a permission again creates its catalog row at Low and writes no consent decision (#1152)', async () => {
@@ -3074,10 +3065,6 @@ describe('PluginUpdateService', () => {
         pendingStagingId: 'staging-a',
         ...overrides,
       });
-    const revokedEvents = (): PluginGrantRevokedEvent[] =>
-      (emitter.emit.mock.calls as [string, unknown][])
-        .map(([, event]) => event)
-        .filter((event): event is PluginGrantRevokedEvent => event instanceof PluginGrantRevokedEvent);
     const rejectedEvents = (): PluginUpdateRejectedEvent[] =>
       (emitter.emit.mock.calls as [string, unknown][])
         .map(([, event]) => event)
@@ -3140,9 +3127,9 @@ describe('PluginUpdateService', () => {
         db.pluginGrant.deleteMany.mock.invocationCallOrder[0] ?? 0,
       );
       // The rejection's one lifecycle event lists what went, by consent unit
-      // and with the act that gave each, and no decision announces its own
-      // deletion (#1153). The row is gone, so this list is its only record.
-      expect(revokedEvents()).toEqual([]);
+      // and with the act that gave each (#1153). The row is gone, so this list
+      // is its only record, and the rejection is the one event emitted.
+      expect(emitter.emit).toHaveBeenCalledTimes(1);
       expect(rejectedEvents()).toHaveLength(1);
       expect(rejectedEvents()[0].deletedPreConsents).toEqual([
         {
@@ -3202,7 +3189,6 @@ describe('PluginUpdateService', () => {
         PluginUpdateRejectedEvent.eventName,
         expect.any(PluginUpdateRejectedEvent),
       );
-      expect(revokedEvents()).toEqual([]);
       expect(rejectedEvents()[0].deletedPreConsents).toEqual([
         expect.objectContaining({ scopeId: 'household-1', permissionSlug: 'events:read', actId: 'act-hh' }),
       ]);

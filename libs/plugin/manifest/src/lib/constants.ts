@@ -27,8 +27,6 @@ export const PLUGIN_SLUG_PATTERN = /^[a-z][a-z0-9-]{2,63}$/;
  */
 export const RESERVED_PLUGIN_SLUGS: ReadonlySet<string> = new Set([
   'installed',
-  'enabled',
-  'disabled',
   'uninstalled',
   'config-updated',
   'update-check-completed',
@@ -36,9 +34,6 @@ export const RESERVED_PLUGIN_SLUGS: ReadonlySet<string> = new Set([
   'update-approved',
   'update-rejected',
   'load-failed',
-  'grant-created',
-  'grant-rejected',
-  'grant-revoked',
   're-consent-requested',
   'consent-given',
   'consent-refused',

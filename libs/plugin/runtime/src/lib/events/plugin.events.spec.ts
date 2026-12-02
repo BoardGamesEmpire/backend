@@ -1,5 +1,4 @@
 import { MutationEvent } from '@bge/actor-context';
-import { PluginGrantScope, PluginGrantStatus, RiskLevel } from '@bge/database';
 import type { StaticAnalysisFinding } from '@boardgamesempire/plugin-analysis';
 import { PluginEvent, buildPluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import type {
@@ -13,10 +12,6 @@ import {
   HouseholdPluginReconsentRequestedEvent,
   HouseholdPluginUpdatedEvent,
   PluginConfigUpdatedEvent,
-  PluginDisabledEvent,
-  PluginGrantCreatedEvent,
-  PluginGrantRejectedEvent,
-  PluginGrantRevokedEvent,
   PluginInstalledEvent,
   PluginUninstalledEvent,
   PluginUpdateCheckCompletedEvent,
@@ -155,20 +150,6 @@ describe('plugin lifecycle events', () => {
     });
   });
 
-  describe('enable/disable', () => {
-    it('PluginDisabledEvent is update-shaped over the enablement snapshot', () => {
-      const event = new PluginDisabledEvent(
-        { id: 'plg_1', slug: 'demo-sink', enabled: true },
-        { id: 'plg_1', slug: 'demo-sink', enabled: false },
-        initiatedAt,
-      );
-
-      expect(event.action).toBe('update');
-      expect(event.before.enabled).toBe(true);
-      expect(event.after.enabled).toBe(false);
-    });
-  });
-
   describe('config updates share one routing key across two subjects', () => {
     it('server-scope and household-scope config events use PluginEvent.ConfigUpdated with distinct subjects', () => {
       const serverEvent = new PluginConfigUpdatedEvent(
@@ -216,57 +197,6 @@ describe('plugin lifecycle events', () => {
       expect(event.updateAvailable).toBe(true);
       expect(event.action).toBe('update');
       expect(event.after.latestKnownVersion).toBe('1.3.0');
-    });
-  });
-
-  describe('grant decisions (#59 durable-denial model)', () => {
-    const grantRow = {
-      id: 'grant_1',
-      pluginId: 'plg_1',
-      scopeType: PluginGrantScope.Household,
-      scopeId: 'hh_1',
-      permissionSlug: 'plugin|demo-sink|update:calendar',
-      status: PluginGrantStatus.Granted,
-      decidedRiskLevel: RiskLevel.Low,
-    };
-    const context = { manifestVersion: '1.2.0', actId: 'act_1' };
-
-    it('first decision is create-shaped', () => {
-      const event = new PluginGrantCreatedEvent(null, grantRow, context, initiatedAt);
-
-      expect(event.action).toBe('create');
-      expect(event.subject).toBe('PluginGrant');
-      expect(PluginGrantCreatedEvent.eventName).toBe(PluginEvent.GrantCreated);
-    });
-
-    it('a Denied → Granted flip is update-shaped on the same row', () => {
-      const event = new PluginGrantCreatedEvent(
-        { ...grantRow, status: PluginGrantStatus.Denied },
-        grantRow,
-        context,
-        initiatedAt,
-      );
-
-      expect(event.action).toBe('update');
-      expect(event.before?.status).toBe(PluginGrantStatus.Denied);
-    });
-
-    it('rejection events carry the Denied row as the after snapshot', () => {
-      const denied = { ...grantRow, status: PluginGrantStatus.Denied };
-      const event = new PluginGrantRejectedEvent(null, denied, context, initiatedAt);
-
-      expect(event.after.status).toBe(PluginGrantStatus.Denied);
-      expect(PluginGrantRejectedEvent.eventName).toBe(PluginEvent.GrantRejected);
-    });
-
-    it('revocation is delete-shaped and carries the rejected staged update that caused it (#211, #1152)', () => {
-      const event = new PluginGrantRevokedEvent(grantRow, 'staged-update-rejected', context, initiatedAt);
-
-      expect(event.action).toBe('delete');
-      expect(event.after).toBeNull();
-      expect(event.reason).toBe('staged-update-rejected');
-      expect(event.before.decidedRiskLevel).toBe(RiskLevel.Low);
-      expect(PluginGrantRevokedEvent.eventName).toBe(PluginEvent.GrantRevoked);
     });
   });
 
@@ -333,10 +263,10 @@ describe('plugin lifecycle events', () => {
 
   describe('base invariants', () => {
     it('rejects construction with both snapshots null (inherited MutationEvent guard)', () => {
-      type Snapshot = Readonly<{ enabled: boolean; id: string; slug: string }>;
+      type Snapshot = ConstructorParameters<typeof PluginConfigUpdatedEvent>[0];
 
       expect(
-        () => new PluginDisabledEvent(null as unknown as Snapshot, null as unknown as Snapshot, initiatedAt),
+        () => new PluginConfigUpdatedEvent(null as unknown as Snapshot, null as unknown as Snapshot, initiatedAt),
       ).toThrow(TypeError);
     });
   });

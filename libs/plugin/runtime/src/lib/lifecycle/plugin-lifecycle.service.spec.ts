@@ -782,7 +782,7 @@ describe('PluginLifecycleService', () => {
       expect(event.before).toEqual({ id: 'plugin-1', slug: 'demo-sink', version: '1.2.0' });
     });
 
-    it('emits only the uninstalled event — the force-disable rides it, not a second disabled event', async () => {
+    it('emits only the uninstalled event — the forced switch-off rides it, not a second switch-off event (#1153)', async () => {
       await service.uninstall({ slug: 'demo-sink', actorId: 'admin-1' });
 
       expect(emitter.emit).toHaveBeenCalledTimes(1);

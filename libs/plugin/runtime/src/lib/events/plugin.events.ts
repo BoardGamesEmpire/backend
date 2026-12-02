@@ -20,7 +20,7 @@ import type { UpdateEscalation } from '../update/update-escalation.types';
  * Plugin lifecycle events (#59).
  *
  * Every lifecycle transition IS a row mutation on `Plugin`,
- * `HouseholdPlugin`, or `PluginGrant`, so these extend `MutationEvent` and
+ * `HouseholdPlugin`, or `UserPlugin`, so these extend `MutationEvent` and
  * ride the existing default-auditable pipeline (#57) into `AuditLog` with
  * zero new plumbing — actor/source/correlationId come from CLS at handle
  * time, snapshots are diffed by the audit listener. The dedicated
@@ -30,6 +30,12 @@ import type { UpdateEscalation } from '../update/update-escalation.types';
  * lifecycle-specific CONTEXT fields below (provenance, grants, audit
  * findings) which deliberately stay off the before/after snapshots and
  * therefore out of `AuditLog.payload`.
+ *
+ * Each kind records a cause (#1153): an install, a consent act, a switch, a
+ * step of an update. A consent act's decisions and the switch or
+ * configuration write it made ride its one consent-unit event
+ * (`consent-unit.events.ts`), and a switch no act caused is a consent-unit
+ * event at every scope, the server's included.
  */
 
 /**
@@ -143,34 +149,8 @@ export class PluginInstalledEvent extends MutationEvent<Plugin> {
   }
 }
 
-/** The server's unit enablement: the plugin row's own switch. */
+/** The server's unit enablement: the plugin row's own switch, as its consent-unit events carry it. */
 export type PluginEnablementSnapshot = Readonly<Pick<Plugin, 'id' | 'slug' | 'enabled'>>;
-
-export class PluginEnabledEvent extends MutationEvent<Plugin> {
-  static readonly eventName = PluginEvent.Enabled;
-  declare readonly before: PluginEnablementSnapshot;
-  declare readonly after: PluginEnablementSnapshot;
-  readonly subject = ResourceType.Plugin;
-  readonly subjectId: string;
-
-  constructor(before: PluginEnablementSnapshot, after: PluginEnablementSnapshot, initiatedAt: Date) {
-    super(before, after, initiatedAt);
-    this.subjectId = after.id;
-  }
-}
-
-export class PluginDisabledEvent extends MutationEvent<Plugin> {
-  static readonly eventName = PluginEvent.Disabled;
-  declare readonly before: PluginEnablementSnapshot;
-  declare readonly after: PluginEnablementSnapshot;
-  readonly subject = ResourceType.Plugin;
-  readonly subjectId: string;
-
-  constructor(before: PluginEnablementSnapshot, after: PluginEnablementSnapshot, initiatedAt: Date) {
-    super(before, after, initiatedAt);
-    this.subjectId = after.id;
-  }
-}
 
 type PluginUninstalledSnapshot = Readonly<Pick<Plugin, 'id' | 'slug' | 'version'>>;
 
@@ -213,17 +193,6 @@ export class PluginConfigUpdatedEvent extends MutationEvent<Plugin> {
   }
 }
 
-/**
- * The consent act behind a unit event (#1150): the manifest version it was
- * decided against and the act's id, so the lifecycle row of every switch or
- * config write an act causes names the act. Null when no act caused
- * the change: a switch-off or a config write through the unit lifecycle.
- */
-export interface PluginConsentActEventContext {
-  readonly actId: string;
-  readonly manifestVersion: string;
-}
-
 type HouseholdPluginConfigSnapshot = Readonly<Pick<HouseholdPlugin, 'id' | 'householdId' | 'pluginId' | 'config'>>;
 
 /** Per-household plugin configuration changed (`HouseholdPlugin.config`). Same routing key as the server-scope event. */
@@ -234,116 +203,19 @@ export class HouseholdPluginConfigUpdatedEvent extends MutationEvent<HouseholdPl
   readonly subject = ResourceType.HouseholdPlugin;
   readonly subjectId: string;
 
-  constructor(
-    before: HouseholdPluginConfigSnapshot,
-    after: HouseholdPluginConfigSnapshot,
-    initiatedAt: Date,
-    /** The consent act that made the change; null for one no act caused. */
-    public readonly act: PluginConsentActEventContext | null = null,
-  ) {
+  constructor(before: HouseholdPluginConfigSnapshot, after: HouseholdPluginConfigSnapshot, initiatedAt: Date) {
     super(before, after, initiatedAt);
     this.subjectId = after.id;
   }
 }
 
-/** A household's unit enablement, as its switch, re-consent and update events carry it. */
+/** A household's unit enablement, as its consent-unit, re-consent and update events carry it. */
 export type HouseholdPluginSwitchSnapshot = Readonly<
   Pick<HouseholdPlugin, 'id' | 'householdId' | 'pluginId' | 'enabled'>
 >;
 
-/**
- * The household admin flipped their unit's `enabled` switch ON — or first
- * enabled the plugin, creating the row (`before` is `null` exactly then;
- * #323). Shares the `plugin.enabled` routing key with the server-scope
- * class (the documented `ConfigUpdated` two-class precedent): listeners
- * discriminate on `instanceof` / `subject`, never on the key.
- */
-export class HouseholdPluginEnabledEvent extends MutationEvent<HouseholdPlugin> {
-  static readonly eventName = PluginEvent.Enabled;
-  declare readonly before: HouseholdPluginSwitchSnapshot | null;
-  declare readonly after: HouseholdPluginSwitchSnapshot;
-  readonly subject = ResourceType.HouseholdPlugin;
-  readonly subjectId: string;
-
-  constructor(
-    before: HouseholdPluginSwitchSnapshot | null,
-    after: HouseholdPluginSwitchSnapshot,
-    initiatedAt: Date,
-    /** The consent act that made the change; null for one no act caused. */
-    public readonly act: PluginConsentActEventContext | null = null,
-  ) {
-    super(before, after, initiatedAt);
-    this.subjectId = after.id;
-  }
-}
-
-/** The household admin flipped their unit's `enabled` switch OFF (#323) — see {@link HouseholdPluginEnabledEvent}. */
-export class HouseholdPluginDisabledEvent extends MutationEvent<HouseholdPlugin> {
-  static readonly eventName = PluginEvent.Disabled;
-  declare readonly before: HouseholdPluginSwitchSnapshot;
-  declare readonly after: HouseholdPluginSwitchSnapshot;
-  readonly subject = ResourceType.HouseholdPlugin;
-  readonly subjectId: string;
-
-  constructor(
-    before: HouseholdPluginSwitchSnapshot,
-    after: HouseholdPluginSwitchSnapshot,
-    initiatedAt: Date,
-    /** The consent act that made the change; null for one no act caused. */
-    public readonly act: PluginConsentActEventContext | null = null,
-  ) {
-    super(before, after, initiatedAt);
-    this.subjectId = after.id;
-  }
-}
-
-/** A user's unit enablement, as its switch, re-consent and update events carry it. */
+/** A user's unit enablement, as its consent-unit, re-consent and update events carry it. */
 export type UserPluginSwitchSnapshot = Readonly<Pick<UserPlugin, 'id' | 'userId' | 'pluginId' | 'enabled'>>;
-
-/**
- * The user flipped their own unit's `enabled` switch ON (#323), or switched
- * the plugin on for the first time with a consent act, creating the row
- * (`before` is `null` exactly then; #1150). Shares the `plugin.enabled`
- * routing key; `subject` disambiguates.
- */
-export class UserPluginEnabledEvent extends MutationEvent<UserPlugin> {
-  static readonly eventName = PluginEvent.Enabled;
-  declare readonly before: UserPluginSwitchSnapshot | null;
-  declare readonly after: UserPluginSwitchSnapshot;
-  readonly subject = ResourceType.UserPlugin;
-  readonly subjectId: string;
-
-  constructor(
-    before: UserPluginSwitchSnapshot | null,
-    after: UserPluginSwitchSnapshot,
-    initiatedAt: Date,
-    /** The consent act that made the change; null for one no act caused. */
-    public readonly act: PluginConsentActEventContext | null = null,
-  ) {
-    super(before, after, initiatedAt);
-    this.subjectId = after.id;
-  }
-}
-
-/** The user flipped their own unit's `enabled` switch OFF (#323) — see {@link UserPluginEnabledEvent}. */
-export class UserPluginDisabledEvent extends MutationEvent<UserPlugin> {
-  static readonly eventName = PluginEvent.Disabled;
-  declare readonly before: UserPluginSwitchSnapshot;
-  declare readonly after: UserPluginSwitchSnapshot;
-  readonly subject = ResourceType.UserPlugin;
-  readonly subjectId: string;
-
-  constructor(
-    before: UserPluginSwitchSnapshot,
-    after: UserPluginSwitchSnapshot,
-    initiatedAt: Date,
-    /** The consent act that made the change; null for one no act caused. */
-    public readonly act: PluginConsentActEventContext | null = null,
-  ) {
-    super(before, after, initiatedAt);
-    this.subjectId = after.id;
-  }
-}
 
 type PluginUpdateCheckSnapshot = Readonly<
   Pick<Plugin, 'id' | 'slug' | 'lastUpdateCheckAt' | 'latestKnownVersion' | 'latestKnownChannel' | 'securityAdvisory'>
@@ -534,110 +406,6 @@ export class PluginLoadFailedEvent extends MutationEvent<Plugin> {
   constructor(before: PluginLoadFailureSnapshot, after: PluginLoadFailureSnapshot, initiatedAt: Date) {
     super(before, after, initiatedAt);
     this.subjectId = after.id;
-  }
-}
-
-type PluginGrantSnapshot = Readonly<
-  Pick<PluginGrant, 'id' | 'pluginId' | 'scopeType' | 'scopeId' | 'permissionSlug' | 'status' | 'decidedRiskLevel'>
->;
-
-/**
- * What a grant event carries beyond the row (#1150): the consent decision row
- * no longer stores the manifest version, so the emitter states it, together
- * with the consent act that wrote the decision.
- */
-export interface PluginGrantEventContext {
-  /** The consent act that wrote the decision; every decision has one, the Server unit's included (#1336). */
-  readonly actId: string;
-
-  /** Version of the manifest the decision was made against. */
-  readonly manifestVersion: string;
-}
-
-/**
- * A consent unit decided `Granted` — create-shaped on first decision,
- * update-shaped when a prior `Denied` row flips (#59 durable-denial model).
- */
-export class PluginGrantCreatedEvent extends MutationEvent<PluginGrant> {
-  static readonly eventName = PluginEvent.GrantCreated;
-  declare readonly before: PluginGrantSnapshot | null;
-  declare readonly after: PluginGrantSnapshot;
-  readonly subject = ResourceType.PluginGrant;
-  readonly subjectId: string;
-
-  constructor(
-    before: PluginGrantSnapshot | null,
-    after: PluginGrantSnapshot,
-    public readonly context: PluginGrantEventContext,
-    initiatedAt: Date,
-  ) {
-    super(before, after, initiatedAt);
-    this.subjectId = after.id;
-  }
-}
-
-/** A consent unit decided `Denied` — the durable rejection record (#59/#60). */
-export class PluginGrantRejectedEvent extends MutationEvent<PluginGrant> {
-  static readonly eventName = PluginEvent.GrantRejected;
-  declare readonly before: PluginGrantSnapshot | null;
-  declare readonly after: PluginGrantSnapshot;
-  readonly subject = ResourceType.PluginGrant;
-  readonly subjectId: string;
-
-  constructor(
-    before: PluginGrantSnapshot | null,
-    after: PluginGrantSnapshot,
-    public readonly context: PluginGrantEventContext,
-    initiatedAt: Date,
-  ) {
-    super(before, after, initiatedAt);
-    this.subjectId = after.id;
-  }
-}
-
-/**
- * Why a revocation fired. Carried on the event and persisted into the
- * lifecycle row payload — the consent decision itself is DELETED, so this is
- * the only durable record of why.
- *
- * One thing revokes a consent decision: rejecting the staged update it was
- * given to. Activating an update revokes none (#1152): a decision the active
- * manifest does not request at its scope is kept and confers nothing.
- * Uninstall's purge deletes every decision of the plugin, and announces the
- * uninstall rather than a revocation per decision. Losing authority revokes
- * nothing either: a consent decision belongs to the unit and survives the
- * person who made it (#1150).
- */
-export type PluginGrantRevocationReason =
-  /**
-   * The staged update was rejected, so the pre-consents households and users
-   * gave to it were deleted with it: a later update that requests the same
-   * permission starts from no decision (#1150, #1152).
-   */
-  'staged-update-rejected';
-
-/**
- * A consent decision was revoked: the row is deleted, returning the unit to
- * pending on that permission (#211) — delete-shaped, never a decision flip.
- * `reason` says why: a rejected staged update is the one thing that revokes
- * a consent decision (#1152). Distinct from `PluginGrantRejectedEvent`,
- * which records a decision somebody MADE.
- */
-export class PluginGrantRevokedEvent extends MutationEvent<PluginGrant> {
-  static readonly eventName = PluginEvent.GrantRevoked;
-  declare readonly before: PluginGrantSnapshot;
-  declare readonly after: null;
-  readonly subject = ResourceType.PluginGrant;
-  readonly subjectId: string;
-
-  constructor(
-    before: PluginGrantSnapshot,
-    public readonly reason: PluginGrantRevocationReason,
-    public readonly context: PluginGrantEventContext,
-    initiatedAt: Date,
-  ) {
-    super(before, null, initiatedAt);
-    this.subjectId = before.id;
   }
 }
 

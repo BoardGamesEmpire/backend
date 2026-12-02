@@ -18,6 +18,30 @@ describe('PLUGIN_EVENT_TO_LIFECYCLE_TYPE', () => {
     expect(Object.keys(PluginLifecycleEventType)).not.toContain('UnitEnabled');
   });
 
+  // Every kind records a cause: an act, a switch, an update step. A kind
+  // that named a stored state (enabled, a consent decision's row) recorded a
+  // consequence instead and left with #1153.
+  it('no lifecycle event kind describes a stored state (#1153)', () => {
+    expect(Object.values(PluginLifecycleEventType).sort()).toEqual(
+      [
+        'Installed',
+        'Uninstalled',
+        'ConfigUpdated',
+        'UpdateCheckCompleted',
+        'UpdatePending',
+        'UpdateApproved',
+        'UpdateRejected',
+        'LoadFailed',
+        'ConsentGiven',
+        'ConsentRefused',
+        'UnitSwitchedOn',
+        'UnitSwitchedOff',
+        'ReconsentRequested',
+        'Updated',
+      ].sort(),
+    );
+  });
+
   it('is a bijection onto PluginLifecycleEventType — no enum member unmapped, none reused', () => {
     const mappedValues = Object.values(PLUGIN_EVENT_TO_LIFECYCLE_TYPE);
     const enumValues = Object.values(PluginLifecycleEventType);

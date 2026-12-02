@@ -1302,7 +1302,7 @@ A grant given when the permission carried a lower risk level than it does now. I
 _Avoid_: stale risk, risk-stale grant
 
 **Revocation**:
-A consent decision undone without anyone choosing to undo it: the staged update a pre-consent was given to was rejected. An update never revokes a decision: one the active manifest does not request at its consent scope is kept and confers nothing, and confers again if a later manifest requests it there. A decision is never revoked because whoever gave it left or lost their role. The permission goes back to awaiting an answer, and the reason is kept.
+A consent decision undone without anyone choosing to undo it: the staged update a pre-consent was given to was rejected. An update never revokes a decision: one the active manifest does not request at its consent scope is kept and confers nothing, and confers again if a later manifest requests it there. A decision is never revoked because whoever gave it left or lost their role. The permission goes back to awaiting an answer, and the rejection's lifecycle event lists what it removed.
 _Avoid_: invalidation; durable denial (a refusal someone chose)
 
 **Categorical exclusion**:
@@ -1352,7 +1352,7 @@ What remains when a plugin is uninstalled: every consent is discarded and every 
 _Avoid_: tombstone, deleted, removed
 
 **Lifecycle event**:
-A permanent record of one change in a plugin's life, such as its install, a consent decided, a re-consent requested, or its uninstall. It is kept after uninstall and never cleaned away.
+A permanent record of one thing that happened to a plugin, recorded as its cause rather than the state it left. It is kept after uninstall and never cleaned away. There are fourteen kinds: `Installed`, `Uninstalled`, `ConfigUpdated`, `UpdateCheckCompleted`, `UpdatePending` (an update was staged), `UpdateApproved`, `UpdateRejected`, `LoadFailed`, `ConsentGiven`, `ConsentRefused`, `UnitSwitchedOn`, `UnitSwitchedOff`, `ReconsentRequested` and `Updated` (an activation left a switched-on unit owing nothing). Each consent act leaves exactly one, which lists the consent decisions it made, and a switch at any consent unit, the server's included, is `UnitSwitchedOn` or `UnitSwitchedOff`.
 _Avoid_: plugin event, audit entry, provenance timeline
 
 **Channel floor**:

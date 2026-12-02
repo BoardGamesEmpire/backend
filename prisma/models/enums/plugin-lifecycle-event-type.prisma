@@ -1,10 +1,11 @@
 /// Persisted event kind for plugin_lifecycle_events.
 /// Bijective with the PluginEvent routing-key enum in @bge/plugin
-/// (PLUGIN_EVENT_TO_LIFECYCLE_TYPE + spec).
+/// (PLUGIN_EVENT_TO_LIFECYCLE_TYPE + spec). Every kind records a cause:
+/// an install, a consent act, a switch, a step of an update (#1153). A
+/// consent act's decisions, switch and configuration write ride its one
+/// row; no kind records a consent decision on its own.
 enum PluginLifecycleEventType {
   Installed
-  Enabled
-  Disabled
   Uninstalled
   ConfigUpdated
   UpdateCheckCompleted
@@ -12,9 +13,6 @@ enum PluginLifecycleEventType {
   UpdateApproved
   UpdateRejected
   LoadFailed
-  GrantCreated
-  GrantRejected
-  GrantRevoked
   ReconsentRequested
   ConsentGiven
   ConsentRefused

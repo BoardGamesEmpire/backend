@@ -16,14 +16,9 @@ import { PLUGIN_EVENT_TO_LIFECYCLE_TYPE } from '../events/plugin-lifecycle-event
 import type { HouseholdPluginSwitchSnapshot, UserPluginSwitchSnapshot } from '../events/plugin.events';
 import {
   HouseholdPluginConfigUpdatedEvent,
-  HouseholdPluginDisabledEvent,
-  HouseholdPluginEnabledEvent,
   HouseholdPluginReconsentRequestedEvent,
   HouseholdPluginUpdatedEvent,
   PluginConfigUpdatedEvent,
-  PluginGrantCreatedEvent,
-  PluginGrantRejectedEvent,
-  PluginGrantRevokedEvent,
   PluginInstalledEvent,
   PluginLoadFailedEvent,
   PluginUninstalledEvent,
@@ -31,8 +26,6 @@ import {
   PluginUpdateCheckCompletedEvent,
   PluginUpdatePendingEvent,
   PluginUpdateRejectedEvent,
-  UserPluginDisabledEvent,
-  UserPluginEnabledEvent,
   UserPluginReconsentRequestedEvent,
   UserPluginUpdatedEvent,
 } from '../events/plugin.events';
@@ -251,46 +244,19 @@ export class PluginLifecycleListener implements OnModuleInit, OnApplicationShutd
       return { ...this.unitEnablementIdentity(event.after), manifestVersion: event.manifestVersion, payload: {} };
     }
 
-    // A unit's config write or switch names the consent act that
-    // made it, as a consent decision's row does, so every recorded act leaves
-    // a lifecycle row naming it (#1150). `actId` is null, and the manifest
-    // version unknown, for a change no act caused: a switch-off or a config
-    // write through the unit lifecycle.
+    // A configuration write outside a consent act names none (#1153): an
+    // act's own write rides its consent-unit event, so this row only ever
+    // records a write through the unit lifecycle. The payload keeps the
+    // `actId` key the consent-unit rows carry, so a reader asks one question
+    // of every unit row.
     if (event instanceof HouseholdPluginConfigUpdatedEvent) {
       return {
         pluginId: event.after.pluginId,
         pluginSlug: null,
         scopeType: PluginGrantScope.Household,
         scopeId: event.after.householdId,
-        manifestVersion: event.act?.manifestVersion ?? null,
-        payload: { actId: event.act?.actId ?? null },
-      };
-    }
-
-    // Unit-switch flips (#323) share the plugin.enabled/plugin.disabled
-    // routing keys with the server-scope classes; without these branches
-    // the plugin-subject fallback below would record the UNIT row's id as
-    // the pluginId. The class IS the scope, exactly as for the two-class
-    // ConfigUpdated precedent.
-    if (event instanceof HouseholdPluginEnabledEvent || event instanceof HouseholdPluginDisabledEvent) {
-      return {
-        pluginId: event.after.pluginId,
-        pluginSlug: null,
-        scopeType: PluginGrantScope.Household,
-        scopeId: event.after.householdId,
-        manifestVersion: event.act?.manifestVersion ?? null,
-        payload: { actId: event.act?.actId ?? null },
-      };
-    }
-
-    if (event instanceof UserPluginEnabledEvent || event instanceof UserPluginDisabledEvent) {
-      return {
-        pluginId: event.after.pluginId,
-        pluginSlug: null,
-        scopeType: PluginGrantScope.User,
-        scopeId: event.after.userId,
-        manifestVersion: event.act?.manifestVersion ?? null,
-        payload: { actId: event.act?.actId ?? null },
+        manifestVersion: null,
+        payload: { actId: null },
       };
     }
 
@@ -303,50 +269,6 @@ export class PluginLifecycleListener implements OnModuleInit, OnApplicationShutd
         ...this.unitEnablementIdentity(event.after),
         manifestVersion: event.manifestVersion,
         payload: { outstandingPermissionSlugs: event.outstandingPermissionSlugs },
-      };
-    }
-
-    if (event instanceof PluginGrantRevokedEvent) {
-      return {
-        pluginId: event.before.pluginId,
-        pluginSlug: null,
-        scopeType: event.before.scopeType,
-        scopeId: event.before.scopeId === '' ? null : event.before.scopeId,
-        manifestVersion: event.context.manifestVersion,
-        // The consent decision's row is gone (#211): the lifecycle row
-        // is the only durable record of what was revoked and why, and of the
-        // consent act that wrote it (#1150).
-        payload: {
-          permissionSlug: event.before.permissionSlug,
-          decidedRiskLevel: event.before.decidedRiskLevel,
-          reason: event.reason,
-          actId: event.context.actId,
-        },
-      };
-    }
-
-    if (event instanceof PluginGrantCreatedEvent || event instanceof PluginGrantRejectedEvent) {
-      return {
-        pluginId: event.after.pluginId,
-        pluginSlug: null,
-        scopeType: event.after.scopeType,
-        // The grant row's Server-scope EMPTY-STRING SENTINEL exists for
-        // uniqueness enforcement there; no uniqueness rides this table, so
-        // the readable form is null.
-        scopeId: event.after.scopeId === '' ? null : event.after.scopeId,
-        // The decision row no longer stores the manifest version; the emitter
-        // states it on the event, with the consent act that wrote it (#1150).
-        manifestVersion: event.context.manifestVersion,
-        // decidedRiskLevel rides every grant lifecycle row, not just revocations:
-        // the risk a unit consented under is the comparison input for update-time
-        // escalation, and reconstructing it later from the seed catalog would read
-        // TODAY's classification rather than the one shown at decision time.
-        payload: {
-          permissionSlug: event.after.permissionSlug,
-          status: event.after.status,
-          decidedRiskLevel: event.after.decidedRiskLevel,
-          actId: event.context.actId,
-        },
       };
     }
 
@@ -439,11 +361,10 @@ export class PluginLifecycleListener implements OnModuleInit, OnApplicationShutd
       };
     }
 
-    // Remaining Plugin-subject events (Enabled, Disabled,
-    // ConfigUpdated): id + slug live on
-    // whichever snapshot is non-null; no extra context payload. Guarded on
-    // the subject: for any OTHER subject the snapshot's id is a unit or
-    // grant row's, and recording it as the pluginId is silent provenance
+    // The remaining Plugin-subject event (the server's ConfigUpdated): id +
+    // slug live on whichever snapshot is non-null; no extra context payload.
+    // Guarded on the subject: for any OTHER subject the snapshot's id is a
+    // unit row's, and recording it as the pluginId is silent provenance
     // corruption — the caller refuses those loudly instead.
     if (event.subject !== ResourceType.Plugin) {
       return null;
@@ -536,7 +457,7 @@ export class PluginLifecycleListener implements OnModuleInit, OnApplicationShutd
   }
 
   /**
-   * Grant/household events carry `pluginId` but not the slug; the table
+   * Household and user unit events carry `pluginId` but not the slug; the table
    * denormalizes the slug so timelines stay readable after uninstall. A
    * missing row (uninstall race) records the labeled placeholder rather
    * than failing provenance.
