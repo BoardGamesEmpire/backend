@@ -55,9 +55,9 @@ const PaginatedHouseholdPluginsResponse = PaginatedResponseDto(PluginHouseholdIn
  * Household-scope plugin consent (#59 Phase C4, #322): the household
  * admin's consent acts (#1150) and the consent surface they answer. #323
  * adds the unit enable/disable/config endpoints to this class. Nested under
- * the household per D-AX; plugins stay slug-addressed.
+ * the household (#322); plugins stay slug-addressed.
  *
- * Guard layering (D-AZ): the coarse CASL gate carries an INSTANCE check on
+ * Guard layering (#322): the coarse CASL gate carries an INSTANCE check on
  * the route's household — the `manage:plugin:household` /
  * `read:plugin:household` seeds are conditioned on membership
  * (`{{ householdId }}` renders one rule per membership), so a type-level
@@ -136,9 +136,10 @@ export class HouseholdPluginsController {
   // these rows, and must be visible on the re-read.
   @Get()
   list(@Param('householdId') householdId: string, @Query() query: DefaultPaginationQueryDto) {
-    // The instance half of the D-AZ gate. This read has no service seam to
-    // re-verify authority, so without it a type-level `can()` would serve one
-    // household's enablement states to another household's admin.
+    // The instance half of the household gate (#322). This read has no
+    // service seam to re-verify authority, so without it a type-level `can()`
+    // would serve one household's enablement states to another household's
+    // admin.
     this.abilityService.assertCurrentActorCan(Action.read, ResourceType.HouseholdPlugin, { householdId });
 
     return from(this.listInventory(householdId, query)).pipe(

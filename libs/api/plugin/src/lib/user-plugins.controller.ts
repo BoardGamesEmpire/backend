@@ -36,7 +36,7 @@ const PaginatedUserPluginsResponse = PaginatedResponseDto(PluginUnitInventoryEnt
  * User-scope plugin consent (#59 Phase C4, #322): each user's own consent
  * acts (#1150) and the consent surface they answer. #323 adds the unit
  * enable/disable endpoints to this class. Self-addressed under `/users/me`
- * per D-AX — the acting user from CLS is BOTH the decider and the consent
+ * (#322): the acting user from CLS is BOTH the decider and the consent
  * unit, so no one else's unit is addressable. No permission seed exists for
  * deciding on this axis (#59's C4 seeded only the server and household pairs).
  * The list is the one read with a seed: it composes the caller's ceiling on
