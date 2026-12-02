@@ -94,7 +94,9 @@ export function writeSanitized(tree: Root): string | null {
 /**
  * Whether a tree holds raw HTML, or a link, image or definition whose
  * address isn't safe. A bare address isn't counted: Markdown makes a link of
- * it however it's escaped, as plain text too, and it shows as written.
+ * it however the writers here spell it, as plain text too, and it shows as
+ * written. An XMPP address spelled `xmpp\:a@example.com` would read as text
+ * and a `mailto:` link instead, but neither writer spells it that way.
  */
 function holdsUnsafe(tree: Root): boolean {
   let unsafe = false;
