@@ -5,12 +5,21 @@ import { DatabaseService, PluginGrantScope, ResourceType } from '@bge/database';
 import { Injectable, Logger, OnApplicationShutdown, OnModuleInit } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PluginConfigEventsService } from '../config/plugin-config-events.service';
+import type { ConsentActOutcome, ConsentUnitRef } from '../events/consent-unit.events';
+import {
+  PluginConsentGivenEvent,
+  PluginConsentRefusedEvent,
+  PluginUnitSwitchedOffEvent,
+  PluginUnitSwitchedOnEvent,
+} from '../events/consent-unit.events';
 import { PLUGIN_EVENT_TO_LIFECYCLE_TYPE } from '../events/plugin-lifecycle-event-type.map';
+import type { HouseholdPluginSwitchSnapshot, UserPluginSwitchSnapshot } from '../events/plugin.events';
 import {
   HouseholdPluginConfigUpdatedEvent,
   HouseholdPluginDisabledEvent,
   HouseholdPluginEnabledEvent,
   HouseholdPluginReconsentRequestedEvent,
+  HouseholdPluginUpdatedEvent,
   PluginConfigUpdatedEvent,
   PluginGrantCreatedEvent,
   PluginGrantRejectedEvent,
@@ -25,6 +34,7 @@ import {
   UserPluginDisabledEvent,
   UserPluginEnabledEvent,
   UserPluginReconsentRequestedEvent,
+  UserPluginUpdatedEvent,
 } from '../events/plugin.events';
 
 /**
@@ -213,6 +223,34 @@ export class PluginLifecycleListener implements OnModuleInit, OnApplicationShutd
       };
     }
 
+    // A consent act's one lifecycle event (#1153) carries the act's outcome:
+    // which permissions it granted and refused, and whether it switched the
+    // unit off or wrote its configuration. A switch no act caused records a
+    // null act id and no manifest version. The unit, not the class, says the
+    // scope, so the server's switch lands here too and never reaches the
+    // Plugin-subject fallback below.
+    if (
+      event instanceof PluginConsentGivenEvent ||
+      event instanceof PluginConsentRefusedEvent ||
+      event instanceof PluginUnitSwitchedOnEvent
+    ) {
+      return {
+        ...this.consentUnitIdentity(event.unit),
+        manifestVersion: event.act?.manifestVersion ?? null,
+        payload: event.act === null ? { actId: null } : this.consentActPayload(event.act),
+      };
+    }
+
+    if (event instanceof PluginUnitSwitchedOffEvent) {
+      return { ...this.consentUnitIdentity(event.unit), manifestVersion: null, payload: { actId: null } };
+    }
+
+    // An activation that left a switched-on unit owing nothing (#1153). The
+    // class is the scope, as for the re-consent announcement it pairs with.
+    if (event instanceof HouseholdPluginUpdatedEvent || event instanceof UserPluginUpdatedEvent) {
+      return { ...this.unitEnablementIdentity(event.after), manifestVersion: event.manifestVersion, payload: {} };
+    }
+
     // A unit's config write or switch names the consent act that
     // made it, as a consent decision's row does, so every recorded act leaves
     // a lifecycle row naming it (#1150). `actId` is null, and the manifest
@@ -260,23 +298,9 @@ export class PluginLifecycleListener implements OnModuleInit, OnApplicationShutd
     // routing key across both axes; the class IS the scope. The outstanding
     // slugs are the durable "why" for the review, read from here by the
     // notification listener and the timeline, never from a mutable column.
-    if (event instanceof HouseholdPluginReconsentRequestedEvent) {
+    if (event instanceof HouseholdPluginReconsentRequestedEvent || event instanceof UserPluginReconsentRequestedEvent) {
       return {
-        pluginId: event.after.pluginId,
-        pluginSlug: null,
-        scopeType: PluginGrantScope.Household,
-        scopeId: event.after.householdId,
-        manifestVersion: event.manifestVersion,
-        payload: { outstandingPermissionSlugs: event.outstandingPermissionSlugs },
-      };
-    }
-
-    if (event instanceof UserPluginReconsentRequestedEvent) {
-      return {
-        pluginId: event.after.pluginId,
-        pluginSlug: null,
-        scopeType: PluginGrantScope.User,
-        scopeId: event.after.userId,
+        ...this.unitEnablementIdentity(event.after),
         manifestVersion: event.manifestVersion,
         payload: { outstandingPermissionSlugs: event.outstandingPermissionSlugs },
       };
@@ -424,6 +448,70 @@ export class PluginLifecycleListener implements OnModuleInit, OnApplicationShutd
       id: typeof snapshot.id === 'string' ? snapshot.id : event.subjectId,
       slug: typeof snapshot.slug === 'string' ? snapshot.slug : null,
     });
+  }
+
+  /**
+   * A consent unit's row coordinates. The server's unit has no scope id, and
+   * names the plugin's slug itself; a household or user unit's slug is
+   * looked up.
+   */
+  private consentUnitIdentity(
+    unit: ConsentUnitRef,
+  ): Pick<LifecycleRowIdentity, 'pluginId' | 'pluginSlug' | 'scopeId' | 'scopeType'> {
+    switch (unit.scopeType) {
+      case 'Household':
+        return {
+          pluginId: unit.pluginId,
+          pluginSlug: null,
+          scopeType: PluginGrantScope.Household,
+          scopeId: unit.householdId,
+        };
+      case 'User':
+        return { pluginId: unit.pluginId, pluginSlug: null, scopeType: PluginGrantScope.User, scopeId: unit.userId };
+      case 'Server':
+        return {
+          pluginId: unit.pluginId,
+          pluginSlug: unit.pluginSlug,
+          scopeType: PluginGrantScope.Server,
+          scopeId: null,
+        };
+    }
+  }
+
+  /**
+   * A household or user unit enablement's row coordinates, for the events
+   * that carry the row itself rather than a consent unit: the re-consent
+   * announcement and the update that left a unit owing nothing.
+   */
+  private unitEnablementIdentity(
+    unit: HouseholdPluginSwitchSnapshot | UserPluginSwitchSnapshot,
+  ): Pick<LifecycleRowIdentity, 'pluginId' | 'pluginSlug' | 'scopeId' | 'scopeType'> {
+    if ('householdId' in unit) {
+      return this.consentUnitIdentity({
+        scopeType: 'Household',
+        pluginId: unit.pluginId,
+        householdId: unit.householdId,
+      });
+    }
+
+    return this.consentUnitIdentity({ scopeType: 'User', pluginId: unit.pluginId, userId: unit.userId });
+  }
+
+  /**
+   * An act's outcome as its row stores it (#1153). The manifest version has
+   * its own column, so it stays out of the payload; the decided risk rides
+   * each decision, read as it was when the person decided.
+   */
+  private consentActPayload(act: ConsentActOutcome): Record<string, unknown> {
+    return {
+      actId: act.actId,
+      actKind: act.actKind,
+      granted: act.granted,
+      refused: act.refused,
+      requiredSetRefused: act.requiredSetRefused,
+      switchedOff: act.switchedOff,
+      configWritten: act.configWritten,
+    };
   }
 
   private pluginRowIdentity(snapshot: { readonly id: string; readonly slug: string | null }): LifecycleRowIdentity {

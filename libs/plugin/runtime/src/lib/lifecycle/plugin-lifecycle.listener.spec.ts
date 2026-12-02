@@ -1,18 +1,33 @@
 import type { Actor, AuditContextService } from '@bge/actor-context';
 import { MutationEvent } from '@bge/actor-context';
 import type { DatabaseService, Plugin, PluginLifecycleEvent } from '@bge/database';
-import { PluginGrantScope, PluginGrantStatus, PluginLifecycleEventType, ResourceType, RiskLevel } from '@bge/database';
+import {
+  PluginConsentActKind,
+  PluginGrantScope,
+  PluginGrantStatus,
+  PluginLifecycleEventType,
+  ResourceType,
+  RiskLevel,
+} from '@bge/database';
 import type { MockDatabaseService } from '@bge/testing';
 import { createMockDatabaseService } from '@bge/testing';
 import { PluginEvent, buildPluginArtifactSha256 as sha } from '@boardgamesempire/plugin-contract';
 import { Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import type { PluginConfigEventsService } from '../config/plugin-config-events.service';
+import type { ConsentActOutcome } from '../events/consent-unit.events';
+import {
+  PluginConsentGivenEvent,
+  PluginConsentRefusedEvent,
+  PluginUnitSwitchedOffEvent,
+  PluginUnitSwitchedOnEvent,
+} from '../events/consent-unit.events';
 import type { PluginProvenance } from '../events/plugin.events';
 import {
   HouseholdPluginConfigUpdatedEvent,
   HouseholdPluginEnabledEvent,
   HouseholdPluginReconsentRequestedEvent,
+  HouseholdPluginUpdatedEvent,
   PluginConfigUpdatedEvent,
   PluginDisabledEvent,
   PluginGrantCreatedEvent,
@@ -26,6 +41,7 @@ import {
   PluginUpdateRejectedEvent,
   UserPluginDisabledEvent,
   UserPluginReconsentRequestedEvent,
+  UserPluginUpdatedEvent,
 } from '../events/plugin.events';
 import { PluginLifecycleListener, UNATTRIBUTED_LIFECYCLE_ACTOR } from './plugin-lifecycle.listener';
 
@@ -702,6 +718,196 @@ describe('PluginLifecycleListener', () => {
           payload: { outstandingPermissionSlugs: ['read:user_digest'] },
         }),
       );
+    });
+
+    describe('consent-unit events (#1153)', () => {
+      const act: ConsentActOutcome = {
+        actId: 'act-1',
+        actKind: PluginConsentActKind.Review,
+        manifestVersion: '1.2.0',
+        granted: [{ permissionSlug: 'calendar:read', decidedRiskLevel: RiskLevel.Low }],
+        refused: [{ permissionSlug: 'contacts:read', decidedRiskLevel: RiskLevel.Medium }],
+        requiredSetRefused: false,
+        switchedOff: false,
+        configWritten: true,
+      };
+
+      /** The act's outcome as its lifecycle row stores it: every key but the manifest version, which has its column. */
+      const actPayload = {
+        actId: 'act-1',
+        actKind: PluginConsentActKind.Review,
+        granted: [{ permissionSlug: 'calendar:read', decidedRiskLevel: RiskLevel.Low }],
+        refused: [{ permissionSlug: 'contacts:read', decidedRiskLevel: RiskLevel.Medium }],
+        requiredSetRefused: false,
+        switchedOff: false,
+        configWritten: true,
+      };
+
+      const householdUnit = { id: 'hp-1', householdId: 'household-1', pluginId: 'plugin-1', enabled: true };
+      const userUnit = { id: 'up-1', userId: 'user-9', pluginId: 'plugin-1', enabled: true };
+
+      it("persists a household act's ConsentGiven row with Household scope, the act's version and its outcome", async () => {
+        db.plugin.findUnique.mockResolvedValue({ slug: 'demo-sink' } as Plugin);
+
+        emitter.emit(
+          PluginEvent.ConsentGiven,
+          new PluginConsentGivenEvent(
+            { scopeType: 'Household', before: householdUnit, after: householdUnit },
+            act,
+            initiatedAt,
+          ),
+        );
+        await flush();
+
+        expect(createdRow()).toEqual(
+          expect.objectContaining({
+            event: PluginLifecycleEventType.ConsentGiven,
+            pluginId: 'plugin-1',
+            pluginSlug: 'demo-sink',
+            scopeType: PluginGrantScope.Household,
+            scopeId: 'household-1',
+            manifestVersion: '1.2.0',
+            payload: actPayload,
+          }),
+        );
+      });
+
+      it("persists a user act's ConsentRefused row with User scope and the act's outcome", async () => {
+        db.plugin.findUnique.mockResolvedValue({ slug: 'demo-sink' } as Plugin);
+
+        emitter.emit(
+          PluginEvent.ConsentRefused,
+          new PluginConsentRefusedEvent({ scopeType: 'User', before: userUnit, after: userUnit }, act, initiatedAt),
+        );
+        await flush();
+
+        expect(createdRow()).toEqual(
+          expect.objectContaining({
+            event: PluginLifecycleEventType.ConsentRefused,
+            pluginId: 'plugin-1',
+            scopeType: PluginGrantScope.User,
+            scopeId: 'user-9',
+            manifestVersion: '1.2.0',
+            payload: actPayload,
+          }),
+        );
+      });
+
+      it("persists a server act's UnitSwitchedOn row with Server scope and the slug from the unit, not a lookup", async () => {
+        emitter.emit(
+          PluginEvent.UnitSwitchedOn,
+          new PluginUnitSwitchedOnEvent(
+            {
+              scopeType: 'Server',
+              before: { id: 'plugin-1', slug: 'demo-sink', enabled: false },
+              after: { id: 'plugin-1', slug: 'demo-sink', enabled: true },
+            },
+            act,
+            initiatedAt,
+          ),
+        );
+        await flush();
+
+        expect(db.plugin.findUnique).not.toHaveBeenCalled();
+        expect(createdRow()).toEqual(
+          expect.objectContaining({
+            event: PluginLifecycleEventType.UnitSwitchedOn,
+            pluginId: 'plugin-1',
+            pluginSlug: 'demo-sink',
+            scopeType: PluginGrantScope.Server,
+            scopeId: null,
+            manifestVersion: '1.2.0',
+            payload: actPayload,
+          }),
+        );
+      });
+
+      it('persists a household switch-on no act caused with no manifest version and a null act id', async () => {
+        db.plugin.findUnique.mockResolvedValue({ slug: 'demo-sink' } as Plugin);
+
+        emitter.emit(
+          PluginEvent.UnitSwitchedOn,
+          new PluginUnitSwitchedOnEvent(
+            { scopeType: 'Household', before: { ...householdUnit, enabled: false }, after: householdUnit },
+            null,
+            initiatedAt,
+          ),
+        );
+        await flush();
+
+        expect(createdRow()).toEqual(
+          expect.objectContaining({
+            event: PluginLifecycleEventType.UnitSwitchedOn,
+            scopeType: PluginGrantScope.Household,
+            scopeId: 'household-1',
+            manifestVersion: null,
+            payload: { actId: null },
+          }),
+        );
+      });
+
+      it('persists a server UnitSwitchedOff row with Server scope, a null scope id and a null act id', async () => {
+        emitter.emit(
+          PluginEvent.UnitSwitchedOff,
+          new PluginUnitSwitchedOffEvent(
+            {
+              scopeType: 'Server',
+              before: { id: 'plugin-1', slug: 'demo-sink', enabled: true },
+              after: { id: 'plugin-1', slug: 'demo-sink', enabled: false },
+            },
+            initiatedAt,
+          ),
+        );
+        await flush();
+
+        expect(createdRow()).toEqual(
+          expect.objectContaining({
+            event: PluginLifecycleEventType.UnitSwitchedOff,
+            pluginId: 'plugin-1',
+            pluginSlug: 'demo-sink',
+            scopeType: PluginGrantScope.Server,
+            scopeId: null,
+            manifestVersion: null,
+            payload: { actId: null },
+          }),
+        );
+      });
+
+      it('persists an Updated row for a household unit with the activated version and an empty payload', async () => {
+        db.plugin.findUnique.mockResolvedValue({ slug: 'demo-sink' } as Plugin);
+
+        emitter.emit(PluginEvent.Updated, new HouseholdPluginUpdatedEvent(householdUnit, '1.3.0', initiatedAt));
+        await flush();
+
+        expect(createdRow()).toEqual(
+          expect.objectContaining({
+            event: PluginLifecycleEventType.Updated,
+            pluginId: 'plugin-1',
+            pluginSlug: 'demo-sink',
+            scopeType: PluginGrantScope.Household,
+            scopeId: 'household-1',
+            manifestVersion: '1.3.0',
+            payload: {},
+          }),
+        );
+      });
+
+      it('persists an Updated row for a user unit with User scope coordinates', async () => {
+        db.plugin.findUnique.mockResolvedValue({ slug: 'demo-sink' } as Plugin);
+
+        emitter.emit(PluginEvent.Updated, new UserPluginUpdatedEvent(userUnit, '1.3.0', initiatedAt));
+        await flush();
+
+        expect(createdRow()).toEqual(
+          expect.objectContaining({
+            event: PluginLifecycleEventType.Updated,
+            scopeType: PluginGrantScope.User,
+            scopeId: 'user-9',
+            manifestVersion: '1.3.0',
+            payload: {},
+          }),
+        );
+      });
     });
 
     it('persists an UpdateCheckCompleted row with the updateAvailable flag', async () => {

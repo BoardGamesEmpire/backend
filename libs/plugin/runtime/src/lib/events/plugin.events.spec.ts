@@ -11,6 +11,7 @@ import type {
 import {
   HouseholdPluginConfigUpdatedEvent,
   HouseholdPluginReconsentRequestedEvent,
+  HouseholdPluginUpdatedEvent,
   PluginConfigUpdatedEvent,
   PluginDisabledEvent,
   PluginGrantCreatedEvent,
@@ -20,6 +21,7 @@ import {
   PluginUninstalledEvent,
   PluginUpdateCheckCompletedEvent,
   UserPluginReconsentRequestedEvent,
+  UserPluginUpdatedEvent,
 } from './plugin.events';
 
 const initiatedAt = new Date('2026-07-22T10:00:00.000Z');
@@ -299,6 +301,33 @@ describe('plugin lifecycle events', () => {
       expect(event.subjectId).toBe('up_1');
       expect(event.before).toBe(event.after);
       expect(UserPluginReconsentRequestedEvent.eventName).toBe(PluginEvent.ReconsentRequested);
+    });
+  });
+
+  describe('HouseholdPluginUpdatedEvent', () => {
+    it('announces the activated manifest version with an unchanged row (#1153)', () => {
+      const unit = { id: 'hp_1', householdId: 'hh_1', pluginId: 'plg_1', enabled: true };
+      const event = new HouseholdPluginUpdatedEvent(unit, '1.3.0', initiatedAt);
+
+      expect(event.manifestVersion).toBe('1.3.0');
+      expect(event.subject).toBe('HouseholdPlugin');
+      expect(event.subjectId).toBe('hp_1');
+      expect(event.action).toBe('update');
+      expect(event.before).toBe(event.after);
+      expect(HouseholdPluginUpdatedEvent.eventName).toBe(PluginEvent.Updated);
+    });
+  });
+
+  describe('UserPluginUpdatedEvent', () => {
+    it('shares the Updated routing key and disambiguates on subject (#1153)', () => {
+      const unit = { id: 'up_1', userId: 'user_1', pluginId: 'plg_1', enabled: true };
+      const event = new UserPluginUpdatedEvent(unit, '1.3.0', initiatedAt);
+
+      expect(event.manifestVersion).toBe('1.3.0');
+      expect(event.subject).toBe('UserPlugin');
+      expect(event.subjectId).toBe('up_1');
+      expect(event.before).toBe(event.after);
+      expect(UserPluginUpdatedEvent.eventName).toBe(PluginEvent.Updated);
     });
   });
 

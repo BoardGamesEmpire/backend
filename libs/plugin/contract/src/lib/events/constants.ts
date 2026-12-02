@@ -12,7 +12,16 @@
  * `plugin.re_consent_requested` is likewise shared by a household and a user
  * class (#1149): it announces that an activation left a unit without
  * consent for the new manifest's re-consent slugs, and changes no unit
- * enablement.
+ * enablement. `plugin.updated` is shared the same way (#1153): the activation
+ * left a switched-on unit owing nothing, and a unit gets one of the two,
+ * never both.
+ *
+ * Every consent act leaves one lifecycle event naming it (#1153), whichever
+ * consent unit it was made for: `plugin.unit_switched_on` when the act
+ * switched the unit on, otherwise `plugin.consent_refused` when it refused
+ * any permission, otherwise `plugin.consent_given`. A switch no act caused
+ * is `plugin.unit_switched_on` or `plugin.unit_switched_off`, at every scope,
+ * the server's included; the scope rides the event, not the routing key.
  *
  * No event announces dormancy. Whether a household's unit can run is worked
  * out when read, from the active manifest's scope and the unit's retained
@@ -33,6 +42,11 @@ export enum PluginEvent {
   GrantRejected = 'plugin.grant_rejected',
   GrantRevoked = 'plugin.grant_revoked',
   ReconsentRequested = 'plugin.re_consent_requested',
+  ConsentGiven = 'plugin.consent_given',
+  ConsentRefused = 'plugin.consent_refused',
+  UnitSwitchedOn = 'plugin.unit_switched_on',
+  UnitSwitchedOff = 'plugin.unit_switched_off',
+  Updated = 'plugin.updated',
 }
 
 /**

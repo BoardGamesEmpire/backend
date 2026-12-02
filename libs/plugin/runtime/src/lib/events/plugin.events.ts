@@ -135,7 +135,8 @@ export class PluginInstalledEvent extends MutationEvent<Plugin> {
   }
 }
 
-type PluginEnablementSnapshot = Readonly<Pick<Plugin, 'id' | 'slug' | 'enabled'>>;
+/** The server's unit enablement: the plugin row's own switch. */
+export type PluginEnablementSnapshot = Readonly<Pick<Plugin, 'id' | 'slug' | 'enabled'>>;
 
 export class PluginEnabledEvent extends MutationEvent<Plugin> {
   static readonly eventName = PluginEvent.Enabled;
@@ -237,7 +238,10 @@ export class HouseholdPluginConfigUpdatedEvent extends MutationEvent<HouseholdPl
   }
 }
 
-type HouseholdPluginSwitchSnapshot = Readonly<Pick<HouseholdPlugin, 'id' | 'householdId' | 'pluginId' | 'enabled'>>;
+/** A household's unit enablement, as its switch, re-consent and update events carry it. */
+export type HouseholdPluginSwitchSnapshot = Readonly<
+  Pick<HouseholdPlugin, 'id' | 'householdId' | 'pluginId' | 'enabled'>
+>;
 
 /**
  * The household admin flipped their unit's `enabled` switch ON — or first
@@ -285,7 +289,8 @@ export class HouseholdPluginDisabledEvent extends MutationEvent<HouseholdPlugin>
   }
 }
 
-type UserPluginSwitchSnapshot = Readonly<Pick<UserPlugin, 'id' | 'userId' | 'pluginId' | 'enabled'>>;
+/** A user's unit enablement, as its switch, re-consent and update events carry it. */
+export type UserPluginSwitchSnapshot = Readonly<Pick<UserPlugin, 'id' | 'userId' | 'pluginId' | 'enabled'>>;
 
 /**
  * The user flipped their own unit's `enabled` switch ON (#323), or switched
@@ -620,6 +625,58 @@ export class UserPluginReconsentRequestedEvent extends MutationEvent<UserPlugin>
     /** The re-consent slugs of the activated manifest that this unit does not yet cover. */
     public readonly outstandingPermissionSlugs: readonly string[],
     /** The manifest version whose activation announced the review. */
+    public readonly manifestVersion: string,
+    initiatedAt: Date,
+  ) {
+    super(unit, unit, initiatedAt);
+    this.subjectId = unit.id;
+  }
+}
+
+/**
+ * Activating a plugin update left this switched-on household unit owing
+ * nothing (#1153): the new manifest asks it for no consent it has not given,
+ * so it runs the new version as it stands. The other outcome of the same
+ * activation is {@link HouseholdPluginReconsentRequestedEvent}; a unit gets
+ * one of the two, never both. Nothing on the unit enablement changed, so
+ * `before` and `after` are the same snapshot.
+ *
+ * Shares the `plugin.updated` routing key with {@link UserPluginUpdatedEvent};
+ * listeners discriminate on `instanceof` / `subject`, never on the key.
+ */
+export class HouseholdPluginUpdatedEvent extends MutationEvent<HouseholdPlugin> {
+  static readonly eventName = PluginEvent.Updated;
+  declare readonly before: HouseholdPluginSwitchSnapshot;
+  declare readonly after: HouseholdPluginSwitchSnapshot;
+  readonly subject = ResourceType.HouseholdPlugin;
+  readonly subjectId: string;
+
+  constructor(
+    unit: HouseholdPluginSwitchSnapshot,
+    /** The manifest version the activation made active. */
+    public readonly manifestVersion: string,
+    initiatedAt: Date,
+  ) {
+    super(unit, unit, initiatedAt);
+    this.subjectId = unit.id;
+  }
+}
+
+/**
+ * The user-scope mirror of {@link HouseholdPluginUpdatedEvent} (#1153): an
+ * activation left this switched-on user unit owing nothing. The unit
+ * enablement is untouched.
+ */
+export class UserPluginUpdatedEvent extends MutationEvent<UserPlugin> {
+  static readonly eventName = PluginEvent.Updated;
+  declare readonly before: UserPluginSwitchSnapshot;
+  declare readonly after: UserPluginSwitchSnapshot;
+  readonly subject = ResourceType.UserPlugin;
+  readonly subjectId: string;
+
+  constructor(
+    unit: UserPluginSwitchSnapshot,
+    /** The manifest version the activation made active. */
     public readonly manifestVersion: string,
     initiatedAt: Date,
   ) {

@@ -23,4 +23,9 @@ export const PLUGIN_EVENT_TO_LIFECYCLE_TYPE: Readonly<Record<PluginEvent, Plugin
   [PluginEvent.GrantRejected]: PluginLifecycleEventType.GrantRejected,
   [PluginEvent.GrantRevoked]: PluginLifecycleEventType.GrantRevoked,
   [PluginEvent.ReconsentRequested]: PluginLifecycleEventType.ReconsentRequested,
+  [PluginEvent.ConsentGiven]: PluginLifecycleEventType.ConsentGiven,
+  [PluginEvent.ConsentRefused]: PluginLifecycleEventType.ConsentRefused,
+  [PluginEvent.UnitSwitchedOn]: PluginLifecycleEventType.UnitSwitchedOn,
+  [PluginEvent.UnitSwitchedOff]: PluginLifecycleEventType.UnitSwitchedOff,
+  [PluginEvent.Updated]: PluginLifecycleEventType.Updated,
 };

@@ -40,6 +40,11 @@ export const RESERVED_PLUGIN_SLUGS: ReadonlySet<string> = new Set([
   'grant-rejected',
   'grant-revoked',
   're-consent-requested',
+  'consent-given',
+  'consent-refused',
+  'unit-switched-on',
+  'unit-switched-off',
+  'updated',
 ]);
 
 /** Manifest categories — mirrors the Prisma `PluginCategory` enum (bijection spec in `@bge/plugin`). */

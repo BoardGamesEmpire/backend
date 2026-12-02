@@ -16,4 +16,9 @@ enum PluginLifecycleEventType {
   GrantRejected
   GrantRevoked
   ReconsentRequested
+  ConsentGiven
+  ConsentRefused
+  UnitSwitchedOn
+  UnitSwitchedOff
+  Updated
 }
