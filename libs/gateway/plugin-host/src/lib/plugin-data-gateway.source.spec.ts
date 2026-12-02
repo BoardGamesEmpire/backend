@@ -1017,6 +1017,7 @@ describe('PluginDataGatewaySource', () => {
     /** The sample of one call of `operation`, timed. */
     const driverCall = (operation: string, failed: boolean): PluginActivitySample => ({
       pluginId: PLUGIN_ID,
+      installedAt: new Date(INSTALLED_AT),
       slug: SLUG,
       counter: PluginActivityCounter.DriverCall,
       label: operation,

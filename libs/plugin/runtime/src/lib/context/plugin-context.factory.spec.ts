@@ -12,6 +12,7 @@ import { PluginContextFactory } from './plugin-context.factory';
 describe('PluginContextFactory', () => {
   const slug = 'demo-sink';
   const pluginId = 'plugin-1';
+  const installedAt = new Date('2026-01-01T00:00:00.000Z');
   const declaredEvent = `plugin.${slug}.digest-sent`;
 
   let emitter: jest.Mocked<Pick<EventEmitter2, 'emit'>>;
@@ -59,7 +60,7 @@ describe('PluginContextFactory', () => {
   });
 
   it('closes the context over the plugin identity', () => {
-    const context = factory.create({ pluginId, slug, manifest: manifest([declaredEvent]) });
+    const context = factory.create({ pluginId, slug, installedAt, manifest: manifest([declaredEvent]) });
 
     expect(context.pluginId).toBe(pluginId);
     expect(context.slug).toBe(slug);
@@ -77,7 +78,7 @@ describe('PluginContextFactory', () => {
     });
 
     it('emits manifest-declared events through the host emitter', () => {
-      const context = factory.create({ pluginId, slug, manifest: manifest([declaredEvent]) });
+      const context = factory.create({ pluginId, slug, installedAt, manifest: manifest([declaredEvent]) });
       const payload = { digestId: 'd-1' };
 
       context.events.emit(declaredEvent, payload);
@@ -86,21 +87,21 @@ describe('PluginContextFactory', () => {
     });
 
     it('throws PluginEmitNotDeclaredError for an undeclared event and emits nothing', () => {
-      const context = factory.create({ pluginId, slug, manifest: manifest([declaredEvent]) });
+      const context = factory.create({ pluginId, slug, installedAt, manifest: manifest([declaredEvent]) });
 
       expect(() => context.events.emit(`plugin.${slug}.other-event`, {})).toThrow(PluginEmitNotDeclaredError);
       expect(emitter.emit).not.toHaveBeenCalled();
     });
 
     it('rejects lifecycle routing keys — they are never in a manifest allowlist', () => {
-      const context = factory.create({ pluginId, slug, manifest: manifest([declaredEvent]) });
+      const context = factory.create({ pluginId, slug, installedAt, manifest: manifest([declaredEvent]) });
 
       expect(() => context.events.emit('plugin.installed', {})).toThrow(PluginEmitNotDeclaredError);
     });
 
     it('snapshots the allowlist at construction: later manifest mutation cannot widen it', () => {
       const mutable = manifest([declaredEvent]);
-      const context = factory.create({ pluginId, slug, manifest: mutable });
+      const context = factory.create({ pluginId, slug, installedAt, manifest: mutable });
 
       (mutable.events.emits as string[]).push(`plugin.${slug}.smuggled`);
 
@@ -108,29 +109,38 @@ describe('PluginContextFactory', () => {
     });
 
     it('counts a declared emit under the event name (#67)', () => {
-      const context = factory.create({ pluginId, slug, manifest: manifest([declaredEvent]) });
+      const context = factory.create({ pluginId, slug, installedAt, manifest: manifest([declaredEvent]) });
 
       context.events.emit(declaredEvent, {});
 
       expect(recorder.record.mock.calls).toEqual([
-        [{ pluginId, slug, counter: PluginActivityCounter.Emit, label: declaredEvent, failed: false }],
+        [{ pluginId, installedAt, slug, counter: PluginActivityCounter.Emit, label: declaredEvent, failed: false }],
       ]);
     });
 
     // The refused event name is the plugin's own string, so it is not a
     // label: the refusal carries a fixed reason (#67).
     it('counts an undeclared emit as a refusal and still throws (#67)', () => {
-      const context = factory.create({ pluginId, slug, manifest: manifest([declaredEvent]) });
+      const context = factory.create({ pluginId, slug, installedAt, manifest: manifest([declaredEvent]) });
 
       expect(() => context.events.emit(`plugin.${slug}.other-event`, {})).toThrow(PluginEmitNotDeclaredError);
       expect(recorder.record.mock.calls).toEqual([
-        [{ pluginId, slug, counter: PluginActivityCounter.Refusal, label: 'undeclared_emit', failed: false }],
+        [
+          {
+            pluginId,
+            installedAt,
+            slug,
+            counter: PluginActivityCounter.Refusal,
+            label: 'undeclared_emit',
+            failed: false,
+          },
+        ],
       ]);
     });
 
     // The log line is the one place the refused name appears (#67).
     it('logs an undeclared emit with the plugin slug and the event name (#67)', () => {
-      const context = factory.create({ pluginId, slug, manifest: manifest([declaredEvent]) });
+      const context = factory.create({ pluginId, slug, installedAt, manifest: manifest([declaredEvent]) });
 
       expect(() => context.events.emit(`plugin.${slug}.other-event`, {})).toThrow(PluginEmitNotDeclaredError);
       expect(warn).toHaveBeenCalledTimes(1);
@@ -144,7 +154,7 @@ describe('PluginContextFactory', () => {
     // A plugin emitting an undeclared event in a loop must not flood the log;
     // each refusal still counts (#67).
     it('logs an undeclared event name once, and counts every refusal (#67)', () => {
-      const context = factory.create({ pluginId, slug, manifest: manifest([declaredEvent]) });
+      const context = factory.create({ pluginId, slug, installedAt, manifest: manifest([declaredEvent]) });
 
       for (let i = 0; i < 3; i += 1) {
         expect(() => context.events.emit(`plugin.${slug}.other-event`, {})).toThrow(PluginEmitNotDeclaredError);
@@ -158,7 +168,7 @@ describe('PluginContextFactory', () => {
     });
 
     it('logs nothing for a declared emit (#67)', () => {
-      const context = factory.create({ pluginId, slug, manifest: manifest([declaredEvent]) });
+      const context = factory.create({ pluginId, slug, installedAt, manifest: manifest([declaredEvent]) });
 
       context.events.emit(declaredEvent, {});
 
@@ -172,18 +182,18 @@ describe('PluginContextFactory', () => {
       emitter.emit.mockImplementation(() => {
         throw boom;
       });
-      const context = factory.create({ pluginId, slug, manifest: manifest([declaredEvent]) });
+      const context = factory.create({ pluginId, slug, installedAt, manifest: manifest([declaredEvent]) });
 
       expect(() => context.events.emit(declaredEvent, {})).toThrow(boom);
       expect(recorder.record.mock.calls).toEqual([
-        [{ pluginId, slug, counter: PluginActivityCounter.Emit, label: declaredEvent, failed: true }],
+        [{ pluginId, installedAt, slug, counter: PluginActivityCounter.Emit, label: declaredEvent, failed: true }],
       ]);
     });
   });
 
   describe('config', () => {
     it('reads the current snapshot for this plugin on every access', () => {
-      const context = factory.create({ pluginId, slug, manifest: manifest([]) });
+      const context = factory.create({ pluginId, slug, installedAt, manifest: manifest([]) });
 
       expect(context.config.current()).toEqual({ apiKey: 'k' });
       expect(configService.snapshotFor).toHaveBeenCalledWith(slug);
@@ -201,7 +211,7 @@ describe('PluginContextFactory', () => {
         };
         auditContext.getActor.mockReturnValue(actor);
 
-        const context = factory.create({ pluginId, slug, manifest: manifest([]) });
+        const context = factory.create({ pluginId, slug, installedAt, manifest: manifest([]) });
         const view = context.actor.current();
 
         expect(view).toEqual({
@@ -217,7 +227,7 @@ describe('PluginContextFactory', () => {
       it('returns null when no actor is populated', () => {
         auditContext.getActor.mockReturnValue(null);
 
-        const context = factory.create({ pluginId, slug, manifest: manifest([]) });
+        const context = factory.create({ pluginId, slug, installedAt, manifest: manifest([]) });
 
         expect(context.actor.current()).toBeNull();
       });
@@ -228,9 +238,10 @@ describe('PluginContextFactory', () => {
     // Each context closes over its own plugin manifest's outbound domains, so
     // one plugin's declaration never lets another out (#1083).
     it("gives each plugin an http client held to its own plugin manifest's hosts (#1083)", async () => {
-      const one = factory.create({ pluginId, slug, manifest: manifest([], ['api.one.example']) });
+      const one = factory.create({ pluginId, slug, installedAt, manifest: manifest([], ['api.one.example']) });
       const two = factory.create({
         pluginId: 'plugin-2',
+        installedAt,
         slug: 'other-sink',
         manifest: manifest([], ['api.two.example']),
       });
@@ -246,7 +257,7 @@ describe('PluginContextFactory', () => {
     });
 
     it("counts the http client's calls against its own plugin (#67)", async () => {
-      const context = factory.create({ pluginId, slug, manifest: manifest([], ['api.one.example']) });
+      const context = factory.create({ pluginId, slug, installedAt, manifest: manifest([], ['api.one.example']) });
 
       await context.http.fetch('https://api.one.example/', { method: 'GET', headers: {} });
 
@@ -254,6 +265,7 @@ describe('PluginContextFactory', () => {
       expect(recorder.record).toHaveBeenCalledWith(
         expect.objectContaining({
           pluginId,
+          installedAt,
           slug,
           counter: PluginActivityCounter.OutboundCall,
           label: 'api.one.example',
@@ -271,7 +283,7 @@ describe('PluginContextFactory', () => {
       const errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
 
       try {
-        const context = factory.create({ pluginId, slug, manifest: manifest([]) });
+        const context = factory.create({ pluginId, slug, installedAt, manifest: manifest([]) });
 
         context.logger.debug('d');
         context.logger.info('i');

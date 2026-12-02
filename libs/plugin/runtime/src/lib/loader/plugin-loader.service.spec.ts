@@ -179,6 +179,21 @@ describe('PluginLoaderService', () => {
       expect(registry.resolve(row.slug).installedAt).toEqual(new Date('2026-11-02T08:30:00Z'));
     });
 
+    // The context counts the plugin's activity under the install it serves,
+    // so a flush after a reinstall can leave this install's counts out (#67).
+    it('builds the plugin context for the install it loaded (#67)', async () => {
+      const row = makePluginRow({ installedAt: new Date('2026-11-02T08:30:00Z') });
+      db.plugin.findMany.mockResolvedValue([row]);
+      directories.resolve.mockResolvedValue(await scaffoldDirectory(row.slug));
+      importer.importModule.mockResolvedValue({ default: jest.fn().mockReturnValue({}) });
+
+      await loader.loadAllEnabled();
+
+      expect(contextFactory.create).toHaveBeenCalledWith(
+        expect.objectContaining({ pluginId: row.id, installedAt: new Date('2026-11-02T08:30:00Z') }),
+      );
+    });
+
     it('primes the config snapshot BEFORE invoking the factory', async () => {
       const order: string[] = [];
       const row = makePluginRow();

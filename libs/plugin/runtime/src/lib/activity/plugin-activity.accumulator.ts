@@ -4,6 +4,10 @@ import { bucketStart } from './plugin-activity.buckets';
 
 export interface PluginActivityKey {
   readonly counter: PluginActivityCounter;
+
+  /** The install the counts came from, so counts of two installs never merge (#67). */
+  readonly installedAt: Date;
+
   readonly label: string;
   readonly pluginId: string;
 
@@ -88,6 +92,7 @@ export class PluginActivityAccumulator {
 function entryId(delta: PluginActivityBucketDelta): string {
   return JSON.stringify([
     delta.pluginId,
+    delta.installedAt.getTime(),
     delta.scopeType,
     delta.scopeId,
     delta.counter,

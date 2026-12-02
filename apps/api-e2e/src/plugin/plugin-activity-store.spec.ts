@@ -33,6 +33,10 @@ interface ArrangedDelta {
   readonly count?: bigint;
   readonly durationMsSum?: bigint;
   readonly errors?: bigint;
+
+  /** The install the counts came from; the plugin's current one unless it says otherwise. */
+  readonly installedAt?: Date;
+
   readonly label?: string;
   readonly pluginId: string;
   readonly resolution?: PluginActivityResolution;
@@ -48,7 +52,8 @@ interface ArrangedDelta {
  * pin the SQL that ships: it adds instead of replacing, it writes each unit's
  * foreign key from the unit, it leaves out rows whose plugin, household or user
  * is gone instead of failing the flush, it leaves out rows of an uninstalled
- * plugin, even one uninstalled while it waits, and two processes adding to one bucket
+ * plugin, even one uninstalled while it waits, and rows of any install but the
+ * plugin's current one, and two processes adding to one bucket
  * at once land their sum. Values are bound as the store binds them: text
  * arrays, the bucket start as an ISO instant and the sums as decimal text.
  *
@@ -73,6 +78,7 @@ describe("the plugin activity store's upsert (#67)", () => {
       'columns.counts',
       'columns.errors',
       'columns.durationMsSums',
+      'columns.installedAts',
     ],
     { matching: /ON CONFLICT \(plugin_id, scope_type, scope_id, counter, label, resolution, bucket_start\) DO UPDATE/ },
   );
@@ -89,7 +95,15 @@ describe("the plugin activity store's upsert (#67)", () => {
     await db.close();
   });
 
-  const arrangePlugin = (): Promise<Plugin> => arrangeActivityPlugin(db);
+  /** Each arranged plugin's current install, which a delta counts under unless it names another. */
+  const installs = new Map<string, Date>();
+
+  const arrangePlugin = async (): Promise<Plugin> => {
+    const plugin = await arrangeActivityPlugin(db);
+    installs.set(plugin.id, plugin.installedAt);
+
+    return plugin;
+  };
 
   /** The statement's parameters for a batch, in the order the store binds them. */
   const bind = (deltas: readonly ArrangedDelta[]): unknown[] => {
@@ -102,6 +116,7 @@ describe("the plugin activity store's upsert (#67)", () => {
       count: 1n,
       errors: 0n,
       durationMsSum: 0n,
+      installedAt: installs.get(delta.pluginId) ?? new Date(0),
       ...delta,
     }));
 
@@ -116,6 +131,7 @@ describe("the plugin activity store's upsert (#67)", () => {
       rows.map((row) => row.count.toString()),
       rows.map((row) => row.errors.toString()),
       rows.map((row) => row.durationMsSum.toString()),
+      rows.map((row) => row.installedAt.toISOString()),
     ];
   };
 
@@ -369,6 +385,27 @@ describe("the plugin activity store's upsert (#67)", () => {
     expect(await bucketsOf(live.id, uninstalled.id)).toEqual([
       expect.objectContaining({ pluginId: live.id, label: 'live.example.com' }),
     ]);
+  });
+
+  // A reinstall reuses the plugin's row and stamps a new installed_at. Counts
+  // a process still held from before it, even for the very bucket the new
+  // install counts in, must not land: a purge before the reinstall deleted
+  // them. Both rows in one statement also show the earlier one is left out
+  // before the upsert, which would refuse to reach one row twice (#67).
+  it("leaves out the rows of an earlier install and lands the current install's (#67)", async () => {
+    const plugin = await arrangePlugin();
+    const earlierInstall = new Date(plugin.installedAt.getTime() - 24 * 60 * 60 * 1000);
+
+    await expect(
+      outcomeOf(
+        add([
+          { pluginId: plugin.id, installedAt: earlierInstall, count: 2n },
+          { pluginId: plugin.id, count: 3n },
+        ]),
+      ),
+    ).resolves.toBe('accepted');
+
+    expect(await bucketsOf(plugin.id)).toEqual([expect.objectContaining({ count: 3n })]);
   });
 
   // The uninstall's claim is a FOR NO KEY UPDATE, which a FOR KEY SHARE

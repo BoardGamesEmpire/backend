@@ -21,6 +21,9 @@ import { buildPluginHttp } from './plugin-http';
 import { createRefusalLog } from './refusal-log';
 
 export interface PluginContextInput {
+  /** The plugin row's `installedAt` the loader read: which install the context serves, for its activity (#67). */
+  readonly installedAt: Date;
+
   readonly manifest: PluginManifest;
   readonly pluginId: string;
   readonly slug: string;
@@ -58,11 +61,12 @@ export class PluginContextFactory {
       slug: input.slug,
       logger: this.buildLogger(input.slug),
       config: this.buildConfigAccessor(input.slug),
-      events: this.buildEventPublisher(input.slug, input.pluginId, input.manifest),
+      events: this.buildEventPublisher(input, input.manifest),
       actor: this.buildActorAccessor(),
       http: buildPluginHttp(
         input.slug,
         input.pluginId,
+        input.installedAt,
         input.manifest.network.outboundDomains,
         this.secureHttp,
         this.record,
@@ -87,7 +91,10 @@ export class PluginContextFactory {
     };
   }
 
-  private buildEventPublisher(slug: string, pluginId: string, manifest: PluginManifest): PluginEventPublisher {
+  private buildEventPublisher(
+    { slug, pluginId, installedAt }: PluginContextInput,
+    manifest: PluginManifest,
+  ): PluginEventPublisher {
     // Copied into a Set at construction: the allowlist is fixed for the
     // lifetime of the loaded version, and a later mutation of the manifest
     // object must not widen what the plugin may emit.
@@ -105,6 +112,7 @@ export class PluginContextFactory {
           logRefusal(eventName, () => `Refused an emit of plugin '${slug}' (undeclared_emit): ${eventName}`);
           this.record({
             pluginId,
+            installedAt,
             slug,
             counter: PluginActivityCounter.Refusal,
             label: 'undeclared_emit',
@@ -122,11 +130,25 @@ export class PluginContextFactory {
         try {
           this.emitter.emit(eventName, payload);
         } catch (err) {
-          this.record({ pluginId, slug, counter: PluginActivityCounter.Emit, label: eventName, failed: true });
+          this.record({
+            pluginId,
+            installedAt,
+            slug,
+            counter: PluginActivityCounter.Emit,
+            label: eventName,
+            failed: true,
+          });
           throw err;
         }
 
-        this.record({ pluginId, slug, counter: PluginActivityCounter.Emit, label: eventName, failed: false });
+        this.record({
+          pluginId,
+          installedAt,
+          slug,
+          counter: PluginActivityCounter.Emit,
+          label: eventName,
+          failed: false,
+        });
       },
     };
   }

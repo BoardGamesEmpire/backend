@@ -4,6 +4,7 @@ import { PluginActivityAccumulator } from './plugin-activity.accumulator';
 
 const key: PluginActivityKey = {
   pluginId: 'plugin-1',
+  installedAt: new Date('2026-01-01T00:00:00.000Z'),
   scopeType: PluginGrantScope.Server,
   scopeId: '',
   counter: PluginActivityCounter.OutboundCall,
@@ -37,6 +38,22 @@ describe('PluginActivityAccumulator (#67)', () => {
     const [delta] = accumulator.drain();
 
     expect(delta).toMatchObject({ count: 2n, errors: 1n, durationMsSum: 25n });
+  });
+
+  // A reinstall's counts are written only while it is the plugin's install,
+  // so they never merge with an earlier install's (#67).
+  it('keeps the counts of two installs of one plugin apart', () => {
+    const reinstalled = { ...key, installedAt: new Date('2026-06-01T00:00:00.000Z') };
+
+    accumulator.add(key, false, undefined, at);
+    accumulator.add(reinstalled, false, undefined, at);
+
+    const days = accumulator.drain().filter((delta) => delta.resolution === PluginActivityResolution.Day);
+
+    expect(days.map((delta) => [delta.installedAt, delta.count])).toEqual([
+      [key.installedAt, 1n],
+      [reinstalled.installedAt, 1n],
+    ]);
   });
 
   it('empties the accumulator on drain', () => {

@@ -70,6 +70,7 @@ const IS_OUTBOUND_HTTP_POLICY_REASON: Readonly<Record<SsrfRejectionReason, boole
 export function buildPluginHttp(
   slug: string,
   pluginId: string,
+  installedAt: Date,
   outboundDomains: readonly string[] | 'configured',
   secureHttp: Pick<SecureHttpService, 'request'>,
   record: (sample: PluginActivitySample) => void,
@@ -82,7 +83,7 @@ export function buildPluginHttp(
       `${reason}\n${refusedHost ?? ''}`,
       () => `Refused an outbound request of plugin '${slug}' (${reason}): ${refusedHost ?? 'the URL names no host'}`,
     );
-    record({ pluginId, slug, counter: PluginActivityCounter.Refusal, label: reason, failed: false });
+    record({ pluginId, installedAt, slug, counter: PluginActivityCounter.Refusal, label: reason, failed: false });
   };
 
   // The hosts of a `configured` plugin come from its configuration, which
@@ -123,7 +124,15 @@ export function buildPluginHttp(
     }
 
     const durationMs = performance.now() - startedAt;
-    record({ pluginId, slug, counter: PluginActivityCounter.OutboundCall, label: host, failed, durationMs });
+    record({
+      pluginId,
+      installedAt,
+      slug,
+      counter: PluginActivityCounter.OutboundCall,
+      label: host,
+      failed,
+      durationMs,
+    });
   };
 
   return {

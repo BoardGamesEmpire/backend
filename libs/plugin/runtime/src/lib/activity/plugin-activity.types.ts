@@ -8,6 +8,13 @@ interface PluginActivitySampleBase {
   /** Whether it ended in an error. A failed sample still counts, and also counts as an error. */
   readonly failed: boolean;
 
+  /**
+   * Which install of the plugin did it: the plugin row's `installedAt` as the
+   * loader read it (#1083). A reinstall keeps the row and stamps a new one,
+   * so a flush can tell counts of an earlier install and leave them out (#67).
+   */
+  readonly installedAt: Date;
+
   readonly pluginId: string;
   readonly slug: string;
 }

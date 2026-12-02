@@ -29,6 +29,7 @@ import { buildPluginHttp } from './plugin-http';
 describe('buildPluginHttp', () => {
   const slug = 'demo-gateway';
   const pluginId = 'plugin-1';
+  const installedAt = new Date('2026-01-01T00:00:00.000Z');
   const declared = ['api.example.com'];
 
   let request: jest.Mock;
@@ -79,7 +80,7 @@ describe('buildPluginHttp', () => {
       }),
     );
     const controller = new AbortController();
-    const http = buildPluginHttp(slug, pluginId, declared, secureHttp, record);
+    const http = buildPluginHttp(slug, pluginId, installedAt, declared, secureHttp, record);
 
     const response = await http.fetch('https://api.example.com/v1/games?id=7', {
       method: 'POST',
@@ -111,7 +112,7 @@ describe('buildPluginHttp', () => {
   // DNS root's trailing dot is still that host; anything else is not, an IP
   // literal included (#1083).
   it('allowHost accepts a declared host in capitals or with a trailing dot, and nothing else (#1083)', async () => {
-    await buildPluginHttp(slug, pluginId, declared, secureHttp, record).fetch('https://api.example.com/', {
+    await buildPluginHttp(slug, pluginId, installedAt, declared, secureHttp, record).fetch('https://api.example.com/', {
       method: 'GET',
       headers: {},
     });
@@ -140,7 +141,7 @@ describe('buildPluginHttp', () => {
     for (const refusal of refusals) {
       request.mockRejectedValueOnce(refusal);
 
-      const err = await buildPluginHttp(slug, pluginId, declared, secureHttp, record)
+      const err = await buildPluginHttp(slug, pluginId, installedAt, declared, secureHttp, record)
         .fetch('https://api.example.com/r?token=s3cret', { method: 'GET', headers: {} })
         .catch((e: unknown) => e);
 
@@ -187,7 +188,7 @@ describe('buildPluginHttp', () => {
     ])("%s rejects as the runtime's own coded error (#1083)", async (_label, code, failure) => {
       request.mockRejectedValueOnce(failure);
 
-      const err = (await buildPluginHttp(slug, pluginId, declared, secureHttp, record)
+      const err = (await buildPluginHttp(slug, pluginId, installedAt, declared, secureHttp, record)
         .fetch(asked, { method: 'GET', headers: {} })
         .catch((e: unknown) => e)) as Error;
 
@@ -204,7 +205,7 @@ describe('buildPluginHttp', () => {
     // Node's URL parser puts the input on its TypeError, so that error must
     // not reach the plugin either.
     it("refuses a URL it can't parse with the runtime's own coded error, without calling out (#1083)", async () => {
-      const err = (await buildPluginHttp(slug, pluginId, declared, secureHttp, record)
+      const err = (await buildPluginHttp(slug, pluginId, installedAt, declared, secureHttp, record)
         .fetch('api.example.com/v1/secret-path?token=s3cret', { method: 'GET', headers: {} })
         .catch((e: unknown) => e)) as Error;
 
@@ -224,7 +225,7 @@ describe('buildPluginHttp', () => {
     it.each(['file:///etc/secret-path?token=s3cret', 'mailto:s3cret@example.com', 'data:text/plain,s3cret'])(
       'refuses %s, a URL that names no host, with a null hostname and without calling out (#1083)',
       async (url) => {
-        const err = (await buildPluginHttp(slug, pluginId, declared, secureHttp, record)
+        const err = (await buildPluginHttp(slug, pluginId, installedAt, declared, secureHttp, record)
           .fetch(url, { method: 'GET', headers: {} })
           .catch((e: unknown) => e)) as Error;
 
@@ -244,7 +245,7 @@ describe('buildPluginHttp', () => {
       request.mockRejectedValueOnce(bug);
 
       await expect(
-        buildPluginHttp(slug, pluginId, declared, secureHttp, record).fetch('https://api.example.com/', {
+        buildPluginHttp(slug, pluginId, installedAt, declared, secureHttp, record).fetch('https://api.example.com/', {
           method: 'GET',
           headers: {},
         }),
@@ -255,7 +256,7 @@ describe('buildPluginHttp', () => {
   // `configured` means the hosts come from the plugin's configuration, which
   // the client can't hold it to yet. Refusing is the bounded answer (#1293).
   it('refuses every request of a plugin that declares configured, without calling out (#1293)', async () => {
-    const http = buildPluginHttp(slug, pluginId, 'configured', secureHttp, record);
+    const http = buildPluginHttp(slug, pluginId, installedAt, 'configured', secureHttp, record);
 
     await expect(http.fetch('https://api.example.com/', { method: 'GET', headers: {} })).rejects.toMatchObject({
       constructor: PluginOutboundDomainsNotSupportedError,
@@ -270,7 +271,7 @@ describe('buildPluginHttp', () => {
   // would break `response.json()`. So the client asks for the identity
   // encoding whatever the plugin passed, in any letter case (#1083).
   it('never asks for compression (#1083)', async () => {
-    await buildPluginHttp(slug, pluginId, declared, secureHttp, record).fetch('https://api.example.com/', {
+    await buildPluginHttp(slug, pluginId, installedAt, declared, secureHttp, record).fetch('https://api.example.com/', {
       method: 'GET',
       headers: { 'Accept-Encoding': 'gzip', 'ACCEPT-ENCODING': 'br', 'accept-encoding': 'zstd', 'x-api-key': 'k' },
     });
@@ -284,7 +285,7 @@ describe('buildPluginHttp', () => {
     for (const status of [204, 205, 304]) {
       request.mockResolvedValueOnce(answer({ status, headers: { etag: '"v1"' } }));
 
-      const response = await buildPluginHttp(slug, pluginId, declared, secureHttp, record).fetch(
+      const response = await buildPluginHttp(slug, pluginId, installedAt, declared, secureHttp, record).fetch(
         'https://api.example.com/',
         {
           method: 'GET',
@@ -311,7 +312,7 @@ describe('buildPluginHttp', () => {
         throw new OutboundNetworkError(asked, new Error('This operation was aborted'));
       });
 
-      const err = (await buildPluginHttp(slug, pluginId, declared, secureHttp, record)
+      const err = (await buildPluginHttp(slug, pluginId, installedAt, declared, secureHttp, record)
         .fetch(asked, { method: 'GET', headers: {}, signal: controller.signal })
         .catch((e: unknown) => e)) as Error;
 
@@ -325,7 +326,7 @@ describe('buildPluginHttp', () => {
       request.mockRejectedValueOnce(new OutboundNetworkError(asked, reason));
 
       await expect(
-        buildPluginHttp(slug, pluginId, declared, secureHttp, record).fetch(asked, {
+        buildPluginHttp(slug, pluginId, installedAt, declared, secureHttp, record).fetch(asked, {
           method: 'GET',
           headers: {},
           signal: AbortSignal.abort(reason),
@@ -337,7 +338,7 @@ describe('buildPluginHttp', () => {
       request.mockRejectedValueOnce(new OutboundNetworkError(asked, new Error('connect ECONNRESET')));
 
       await expect(
-        buildPluginHttp(slug, pluginId, declared, secureHttp, record).fetch(asked, {
+        buildPluginHttp(slug, pluginId, installedAt, declared, secureHttp, record).fetch(asked, {
           method: 'GET',
           headers: {},
           signal: new AbortController().signal,
@@ -350,7 +351,7 @@ describe('buildPluginHttp', () => {
       request.mockRejectedValueOnce(bug);
 
       await expect(
-        buildPluginHttp(slug, pluginId, declared, secureHttp, record).fetch(asked, {
+        buildPluginHttp(slug, pluginId, installedAt, declared, secureHttp, record).fetch(asked, {
           method: 'GET',
           headers: {},
           signal: AbortSignal.abort(),
@@ -364,7 +365,10 @@ describe('buildPluginHttp', () => {
   // DataGateway driver written against fetch reads them (#1083).
   describe('what the Response constructor does not take (#1083)', () => {
     const get = (url = 'https://api.example.com/'): Promise<Response> =>
-      buildPluginHttp(slug, pluginId, declared, secureHttp, record).fetch(url, { method: 'GET', headers: {} });
+      buildPluginHttp(slug, pluginId, installedAt, declared, secureHttp, record).fetch(url, {
+        method: 'GET',
+        headers: {},
+      });
 
     // Some upstreams answer outside the registered range: 999 is a known
     // "request denied". fetch resolves with it, and so does this client.
@@ -437,7 +441,7 @@ describe('buildPluginHttp', () => {
       answer({ headers: { 'set-cookie': cookies.join(', '), 'x-trace': 't-1' }, setCookie: cookies }),
     );
 
-    const response = await buildPluginHttp(slug, pluginId, declared, secureHttp, record).fetch(
+    const response = await buildPluginHttp(slug, pluginId, installedAt, declared, secureHttp, record).fetch(
       'https://api.example.com/',
       {
         method: 'GET',
@@ -454,7 +458,7 @@ describe('buildPluginHttp', () => {
   // contract, so this assignment, checked by the typecheck, is what keeps the
   // two shapes together (#1083).
   it('fits where a DataGateway driver takes its upstream fetch (#1083)', () => {
-    const fetch: UpstreamFetch = buildPluginHttp(slug, pluginId, declared, secureHttp, record).fetch;
+    const fetch: UpstreamFetch = buildPluginHttp(slug, pluginId, installedAt, declared, secureHttp, record).fetch;
 
     expect(fetch).toBeInstanceOf(Function);
   });
@@ -475,6 +479,7 @@ describe('buildPluginHttp', () => {
     /** The failed outbound call a redirect refused mid-chain still counts for the first request. */
     const failedCall: PluginActivitySample = {
       pluginId,
+      installedAt,
       slug,
       counter: PluginActivityCounter.OutboundCall,
       label: 'api.example.com',
@@ -483,7 +488,7 @@ describe('buildPluginHttp', () => {
     };
 
     const fetchOnce = (url = asked, init: Partial<PluginHttpRequest> = {}): Promise<unknown> =>
-      buildPluginHttp(slug, pluginId, declared, secureHttp, record)
+      buildPluginHttp(slug, pluginId, installedAt, declared, secureHttp, record)
         .fetch(url, { method: 'GET', headers: {}, ...init })
         .catch((e: unknown) => e);
 
@@ -495,6 +500,7 @@ describe('buildPluginHttp', () => {
 
     const refusal = (label: PluginActivityRefusal): PluginActivitySample => ({
       pluginId,
+      installedAt,
       slug,
       counter: PluginActivityCounter.Refusal,
       label,
@@ -508,6 +514,7 @@ describe('buildPluginHttp', () => {
       const sample = theSample();
       expect(sample).toEqual({
         pluginId,
+        installedAt,
         slug,
         counter: PluginActivityCounter.OutboundCall,
         label: 'api.example.com',
@@ -543,6 +550,7 @@ describe('buildPluginHttp', () => {
       expect(err).toBeInstanceOf(PluginHttpRequestFailedError);
       expect(theSample()).toEqual({
         pluginId,
+        installedAt,
         slug,
         counter: PluginActivityCounter.OutboundCall,
         label: 'api.example.com',
@@ -666,6 +674,7 @@ describe('buildPluginHttp', () => {
         expect(err).toBeInstanceOf(PluginHttpRequestFailedError);
         expect(theSample()).toEqual({
           pluginId,
+          installedAt,
           slug,
           counter: PluginActivityCounter.OutboundCall,
           label: 'api.example.com',
@@ -676,7 +685,7 @@ describe('buildPluginHttp', () => {
     );
 
     it('counts every fetch of a plugin that declares configured as a refusal (#67)', async () => {
-      const err = await buildPluginHttp(slug, pluginId, 'configured', secureHttp, record)
+      const err = await buildPluginHttp(slug, pluginId, installedAt, 'configured', secureHttp, record)
         .fetch(asked, { method: 'GET', headers: {} })
         .catch((e: unknown) => e);
 
@@ -750,7 +759,7 @@ describe('buildPluginHttp', () => {
     // A plugin retrying a refused host in a loop must not flood the log; each
     // refusal still counts. A new host is logged, once (#67).
     it('logs each refused host once, and counts every refusal (#67)', async () => {
-      const http = buildPluginHttp(slug, pluginId, declared, secureHttp, record);
+      const http = buildPluginHttp(slug, pluginId, installedAt, declared, secureHttp, record);
       const fetchFrom = (url: string): Promise<unknown> =>
         http.fetch(url, { method: 'GET', headers: {} }).catch((e: unknown) => e);
 

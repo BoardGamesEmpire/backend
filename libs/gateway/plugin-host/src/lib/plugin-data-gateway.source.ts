@@ -406,6 +406,7 @@ export class PluginDataGatewaySource implements PluginDriverSource {
     try {
       this.activity.record({
         pluginId: plugin.id,
+        installedAt: plugin.installedAt,
         slug: plugin.slug,
         counter: PluginActivityCounter.DriverCall,
         label: operation,

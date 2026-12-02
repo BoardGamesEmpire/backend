@@ -13,12 +13,16 @@ import type { PluginActivitySample } from './plugin-activity.types';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** When plugin p1 was installed: which install its samples come from. */
+const INSTALLED_AT = new Date('2026-01-01T00:00:00.000Z');
+
 /** A sample of any counter but Refusal, whose label is free text rather than a fixed reason. */
 type CountedSample = Exclude<PluginActivitySample, { readonly counter: typeof PluginActivityCounter.Refusal }>;
 
 /** One outbound call by plugin p1, with whatever the test overrides. */
 const sample = (overrides: Partial<CountedSample> = {}): CountedSample => ({
   pluginId: 'p1',
+  installedAt: INSTALLED_AT,
   slug: 'weather',
   counter: PluginActivityCounter.OutboundCall,
   label: 'api.example.com',
@@ -109,6 +113,7 @@ describe('PluginActivityRecorder (#67)', () => {
         Object.values(PluginActivityResolution).map((resolution) =>
           expect.objectContaining({
             pluginId: 'p1',
+            installedAt: INSTALLED_AT,
             scopeType,
             scopeId,
             counter: PluginActivityCounter.OutboundCall,
@@ -155,6 +160,29 @@ describe('PluginActivityRecorder (#67)', () => {
       count: 2n,
       errors: 1n,
       durationMsSum: 150n,
+    });
+  });
+
+  // A reinstall stamps a new install time; the store leaves out the counts of
+  // any install but the current one, so the two must not merge (#67).
+  it('keeps the counts of two installs of one plugin apart (#67)', async () => {
+    const reinstalledAt = new Date(INSTALLED_AT.getTime() + DAY_MS);
+
+    recorder.record(sample());
+    recorder.record(sample({ installedAt: reinstalledAt }));
+    await recorder.flush();
+
+    // Day counts per install, summed so a UTC midnight between the samples doesn't matter.
+    const dayCountsByInstall = written()
+      .filter((delta) => delta.resolution === PluginActivityResolution.Day)
+      .reduce<Record<string, bigint>>((totals, delta) => {
+        const install = delta.installedAt.toISOString();
+        return { ...totals, [install]: (totals[install] ?? 0n) + delta.count };
+      }, {});
+
+    expect(dayCountsByInstall).toEqual({
+      [INSTALLED_AT.toISOString()]: 1n,
+      [reinstalledAt.toISOString()]: 1n,
     });
   });
 
@@ -455,6 +483,8 @@ describe('PluginActivityRecorder (#67)', () => {
   it.each([
     ['an unknown counter', { counter: 'Bogus' as CountedSample['counter'] }],
     ['an empty plugin id', { pluginId: '' }],
+    // Written as an ISO instant, which an invalid Date throws on, failing the batch.
+    ['an invalid install time', { installedAt: new Date(Number.NaN) }],
     ['an empty label', { label: '' }],
     ['a NUL byte in the label', { label: 'api.example.com\u0000' }],
     // The label is part of the primary key's index, which refuses an entry

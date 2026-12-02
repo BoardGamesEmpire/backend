@@ -8,10 +8,12 @@ import type { PluginActivityBucketDelta } from './plugin-activity.accumulator';
 import { PluginActivityStore } from './plugin-activity.store';
 
 const MINUTE = new Date('2026-12-01T13:47:00.000Z');
+const INSTALLED_AT = new Date('2026-01-01T00:00:00.000Z');
 
 /** A Server unit's Minute delta for one outbound call, with whatever the test overrides. */
 const delta = (overrides: Partial<PluginActivityBucketDelta> = {}): PluginActivityBucketDelta => ({
   pluginId: 'plugin-a',
+  installedAt: INSTALLED_AT,
   scopeType: PluginGrantScope.Server,
   scopeId: '',
   counter: PluginActivityCounter.OutboundCall,
@@ -50,7 +52,7 @@ describe('PluginActivityStore (#67)', () => {
   /**
    * The rows one statement binds, read back out of its column arrays, each as
    * [plugin, scope type, scope id, counter, label, resolution, bucket start,
-   * count, errors, duration sum].
+   * count, errors, duration sum, install].
    */
   const rowsOf = (statement: number): unknown[][] => {
     const sql = db.$executeRaw.mock.calls[statement]?.[0] as Prisma.Sql;
@@ -90,6 +92,7 @@ describe('PluginActivityStore (#67)', () => {
         '9007199254740993',
         '2',
         '1500',
+        '2026-01-01T00:00:00.000Z',
       ],
     ]);
   });
@@ -103,9 +106,23 @@ describe('PluginActivityStore (#67)', () => {
       delta({ count: 3n, errors: 0n, durationMsSum: 12n }),
     ]);
 
-    expect(rowsOf(0).map((row) => [row[4], ...row.slice(7)])).toEqual([
+    expect(rowsOf(0).map((row) => [row[4], ...row.slice(7, 10)])).toEqual([
       ['api.example.com', '5', '1', '42'],
       ['other.example.com', '1', '0', '0'],
+    ]);
+  });
+
+  // A reinstall before a flush leaves the earlier install's counts in memory.
+  // Merged, they would take the reinstall's install time and be written; kept
+  // apart, the statement leaves the earlier install's row out (#67).
+  it('keeps the deltas of two installs for one bucket as two rows, in one order (#67)', async () => {
+    const reinstalledAt = new Date('2026-06-01T00:00:00.000Z');
+
+    await store.add([delta({ installedAt: reinstalledAt, count: 2n }), delta({ count: 3n })]);
+
+    expect(rowsOf(0).map((row) => [row[7], row[10]])).toEqual([
+      ['3', '2026-01-01T00:00:00.000Z'],
+      ['2', '2026-06-01T00:00:00.000Z'],
     ]);
   });
 

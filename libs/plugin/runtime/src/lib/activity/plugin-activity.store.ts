@@ -21,6 +21,10 @@ interface BucketColumns {
 
   readonly durationMsSums: string[];
   readonly errors: string[];
+
+  /** ISO instants, as `bucketStarts`: the install each row's counts came from. */
+  readonly installedAts: string[];
+
   readonly labels: string[];
   readonly pluginIds: string[];
   readonly resolutions: PluginActivityResolution[];
@@ -52,12 +56,16 @@ interface BucketColumns {
  *   The statement skips its rows rather than failing every other row on the
  *   foreign key, without deadlocking with the delete ({@link upsertStatement}
  *   says how).
- * - **So are uninstalled plugins.** An uninstall keeps the plugin's row, so
- *   the foreign key alone would let a flush write back counts that every
- *   process still held when an uninstall with `purgeData` deleted the
- *   plugin's buckets. Counts held for a plugin that is uninstalled when they
- *   land are dropped, under a plain uninstall too: a plugin that isn't
- *   installed does nothing more worth counting.
+ * - **So are uninstalled plugins, and earlier installs.** An uninstall keeps
+ *   the plugin's row, so the foreign key alone would let a flush write back
+ *   counts that every process still held when an uninstall with `purgeData`
+ *   deleted the plugin's buckets. Counts held for a plugin that is
+ *   uninstalled when they land are dropped, under a plain uninstall too: a
+ *   plugin that isn't installed does nothing more worth counting. A
+ *   reinstall reuses the row too, and stamps a new `installedAt`, so counts
+ *   of an install other than the plugin's current one are dropped as well:
+ *   without that, a reinstall before the next flush would let the flush
+ *   write back what the purge deleted.
  *
  * The statement writes `household_id` and `user_id` from the consent unit
  * itself, so a row's foreign key always agrees with its unit (why a bucket
@@ -134,8 +142,9 @@ export class PluginActivityStore {
  * its cascade, deadlocked with it (#67). It also leaves the foreign key
  * check nothing to find missing; `add` still handles a 23503 in case.
  *
- * The plugin's check also leaves out an uninstalled plugin, and claims the
- * plugin `FOR SHARE`, a step up from the key share. An uninstall marks the
+ * The plugin's check also leaves out an uninstalled plugin and a row whose
+ * counts came from an install other than the plugin's current one, and
+ * claims the plugin `FOR SHARE`, a step up from the key share. An uninstall marks the
  * plugin row uninstalled as its transaction's first write, which a key share
  * doesn't block: a flush whose snapshot predates that commit would see the
  * plugin installed, and its rows would land after the purge in the same
@@ -143,7 +152,12 @@ export class PluginActivityStore {
  * uninstall waits for a flush that claimed the plugin first, and its purge
  * then deletes what that flush wrote; a flush arriving second waits for the
  * uninstall, then rechecks the plugin's row as committed and leaves its rows
- * out (#67).
+ * out. A reinstall writes the plugin row as well, so it waits the same way,
+ * and a flush after it finds a new `installed_at` (#67).
+ *
+ * Rows of two installs can name one bucket. At most one of them is the
+ * plugin's current install, so the check leaves the others out before the
+ * upsert, which would refuse to update one row twice.
  */
 function upsertStatement(columns: BucketColumns): Prisma.Sql {
   return Prisma.sql`
@@ -169,13 +183,18 @@ function upsertStatement(columns: BucketColumns): Prisma.Sql {
         ${columns.bucketStarts}::timestamptz[],
         ${columns.counts}::bigint[],
         ${columns.errors}::bigint[],
-        ${columns.durationMsSums}::bigint[]
+        ${columns.durationMsSums}::bigint[],
+        ${columns.installedAts}::timestamptz[]
       ) WITH ORDINALITY AS d (
         plugin_id, scope_type, scope_id, counter, label,
-        resolution, bucket_start, count, errors, duration_ms_sum, ordinal
+        resolution, bucket_start, count, errors, duration_ms_sum, installed_at, ordinal
       )
     ) AS v
-    WHERE EXISTS (SELECT 1 FROM plugins p WHERE p.id = v.plugin_id AND p.uninstalled_at IS NULL FOR SHARE)
+    WHERE EXISTS (
+        SELECT 1 FROM plugins p
+        WHERE p.id = v.plugin_id AND p.uninstalled_at IS NULL AND p.installed_at = v.installed_at
+        FOR SHARE
+      )
       AND (v.household_id IS NULL OR EXISTS (SELECT 1 FROM households h WHERE h.id = v.household_id FOR KEY SHARE))
       AND (v.user_id IS NULL OR EXISTS (SELECT 1 FROM users u WHERE u.id = v.user_id FOR KEY SHARE))
     ORDER BY v.ordinal
@@ -199,12 +218,12 @@ function primaryKeyOf(delta: PluginActivityBucketDelta): readonly string[] {
   ];
 }
 
-/** One delta per bucket, adding up any that name the same one. */
+/** One delta per bucket and install, adding up any that name the same pair. */
 function mergeByBucket(deltas: readonly PluginActivityBucketDelta[]): PluginActivityBucketDelta[] {
   const merged = new Map<string, PluginActivityBucketDelta>();
 
   for (const delta of deltas) {
-    const id = JSON.stringify(primaryKeyOf(delta));
+    const id = JSON.stringify(sortKeyOf(delta));
     const held = merged.get(id);
 
     merged.set(
@@ -223,10 +242,15 @@ function mergeByBucket(deltas: readonly PluginActivityBucketDelta[]): PluginActi
   return [...merged.values()];
 }
 
+/** The primary key, then the install, which only orders two installs' rows for one bucket. */
+function sortKeyOf(delta: PluginActivityBucketDelta): readonly string[] {
+  return [...primaryKeyOf(delta), delta.installedAt.toISOString()];
+}
+
 /** Orders deltas by primary key, column by column, the same way in every process. */
 function byPrimaryKey(left: PluginActivityBucketDelta, right: PluginActivityBucketDelta): number {
-  const leftKey = primaryKeyOf(left);
-  const rightKey = primaryKeyOf(right);
+  const leftKey = sortKeyOf(left);
+  const rightKey = sortKeyOf(right);
 
   for (const [index, part] of leftKey.entries()) {
     const other = rightKey[index] ?? '';
@@ -261,6 +285,7 @@ function toColumns(rows: readonly PluginActivityBucketDelta[]): BucketColumns {
     counts: rows.map((row) => row.count.toString()),
     errors: rows.map((row) => row.errors.toString()),
     durationMsSums: rows.map((row) => row.durationMsSum.toString()),
+    installedAts: rows.map((row) => row.installedAt.toISOString()),
   };
 }
 

@@ -283,7 +283,14 @@ export class PluginActivityRecorder implements BeforeApplicationShutdown {
 function keyOf(sample: PluginActivitySample, unit: PluginUnit): PluginActivityKey {
   const { scopeType, scopeId } = scopeCoordinatesOfUnit(unit);
 
-  return { pluginId: sample.pluginId, scopeType, scopeId, counter: sample.counter, label: sample.label };
+  return {
+    pluginId: sample.pluginId,
+    installedAt: sample.installedAt,
+    scopeType,
+    scopeId,
+    counter: sample.counter,
+    label: sample.label,
+  };
 }
 
 /** Whether the retention sweep would already delete the delta's bucket, by the cutoff it uses. */
@@ -294,8 +301,8 @@ function pastRetention(delta: PluginActivityBucketDelta, now: Date): boolean {
 /**
  * Refuses a sample Postgres would refuse (#67). A hook passes values the
  * database can't hold: an unknown counter fails the enum cast, a NUL byte
- * fails any text column, and a label past `MAX_LABEL_BYTES` can fail the
- * primary key's index. Left in, one such sample would fail, and drop, every
+ * fails any text column, a label past `MAX_LABEL_BYTES` can fail the
+ * primary key's index, and an invalid install time can't be written at all. Left in, one such sample would fail, and drop, every
  * batch it lands in. The messages are fixed, so each logs once.
  */
 function assertWellFormed(sample: PluginActivitySample): void {
@@ -305,6 +312,11 @@ function assertWellFormed(sample: PluginActivitySample): void {
 
   if (!isStorableText(sample.pluginId)) {
     throw new RangeError('Plugin activity sample has an empty or unstorable plugin id');
+  }
+
+  // Written as an ISO instant, which an invalid Date throws on.
+  if (!(sample.installedAt instanceof Date) || Number.isNaN(sample.installedAt.getTime())) {
+    throw new RangeError('Plugin activity sample has no valid install time');
   }
 
   if (!isStorableText(sample.label)) {
