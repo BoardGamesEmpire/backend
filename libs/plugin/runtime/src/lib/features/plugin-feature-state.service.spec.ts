@@ -8,6 +8,7 @@ import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import { PluginConsentCheckClassifier } from '../consent/plugin-consent-check-classifier.service';
 import { PluginConsentStandingService } from '../consent/plugin-consent-standing.service';
+import { mockConsentActGroups } from '../testing/consent-act-groups.fixture';
 import { buildPluginModuleOptions } from '../testing/plugin-module-options.fixture';
 import { PluginUnitScopeError } from '../units/unit.errors';
 import {
@@ -113,6 +114,7 @@ describe('PluginFeatureStateService', () => {
   const pluginRow = (
     overrides: Partial<{
       enabled: boolean;
+      installedAt: Date;
       manifestJson: unknown;
       scope: PluginScope;
       uninstalledAt: Date | null;
@@ -123,6 +125,7 @@ describe('PluginFeatureStateService', () => {
     version: '1.2.0',
     enabled: true,
     scope: PluginScope.Household,
+    installedAt: new Date('2026-07-01T00:00:00.000Z'),
     uninstalledAt: null,
     manifestJson: manifest,
     ...overrides,
@@ -191,6 +194,8 @@ describe('PluginFeatureStateService', () => {
     // is not dormant unless a test arranges a cause (#1151).
     db.householdPlugin.findUnique.mockResolvedValue({ enabled: true, config: {} } as never);
     db.userPlugin.findUnique.mockResolvedValue({ enabled: true } as never);
+    // No consent act recorded unless a test says otherwise (#1153).
+    mockConsentActGroups(db);
     db.pluginGrant.findMany.mockResolvedValue(householdHappyGrants as never);
     db.permission.findMany.mockResolvedValue(allCoreRisks as never);
     db.pluginPermission.findMany.mockResolvedValue([
@@ -482,7 +487,7 @@ describe('PluginFeatureStateService', () => {
         served: true,
         serverEnabled: true,
         state: 'on',
-        consent: { outstanding: [], optionalOff: [] },
+        consent: { outstanding: [], optionalOff: [], lastActAt: null },
       });
     });
 
@@ -694,6 +699,63 @@ describe('PluginFeatureStateService', () => {
         consent: { outstanding: [], optionalOff: [] },
         features: [],
       });
+    });
+  });
+
+  describe('consent.lastActAt (#1153)', () => {
+    const LAST_ACT_AT = new Date('2026-11-21T10:00:00.000Z');
+
+    it("is the unit's latest decidedAt, read on the unit's own coordinates", async () => {
+      mockConsentActGroups(db, [{ pluginId: 'plg_1', decidedAt: LAST_ACT_AT }]);
+
+      const result = await service.resolveForUnit('plg_1', HOUSEHOLD_UNIT);
+
+      expect(db.pluginConsentAct.groupBy).toHaveBeenCalledTimes(1);
+      expect(db.pluginConsentAct.groupBy).toHaveBeenCalledWith({
+        by: ['pluginId'],
+        where: { pluginId: { in: ['plg_1'] }, scopeType: PluginGrantScope.Household, scopeId: 'hh-1' },
+        _max: { decidedAt: true },
+      });
+      expect(result?.consent.lastActAt).toEqual(LAST_ACT_AT);
+    });
+
+    it('is null when the unit never recorded an act', async () => {
+      const result = await service.resolveForUnit('plg_1', USER_UNIT);
+
+      expect(result?.consent.lastActAt).toBeNull();
+    });
+
+    it('is reported on the tombstoned short-circuit too, because acts survive an uninstall', async () => {
+      mockConsentActGroups(db, [{ pluginId: 'plg_1', decidedAt: LAST_ACT_AT }]);
+      db.plugin.findUnique.mockResolvedValue(pluginRow({ uninstalledAt: new Date('2026-08-01T00:00:00Z') }) as never);
+
+      const result = await service.resolveForUnit('plg_1', HOUSEHOLD_UNIT);
+
+      expect(result?.consent).toEqual({ outstanding: [], optionalOff: [], lastActAt: LAST_ACT_AT });
+    });
+
+    it('is read for the Server unit with the sentinel coordinates', async () => {
+      mockConsentActGroups(db, [{ pluginId: 'plg_1', decidedAt: LAST_ACT_AT }]);
+
+      const result = await service.resolveForUnit('plg_1', SERVER_UNIT);
+
+      expect(db.pluginConsentAct.groupBy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { pluginId: { in: ['plg_1'] }, scopeType: PluginGrantScope.Server, scopeId: '' },
+        }),
+      );
+      expect(result?.consent.lastActAt).toEqual(LAST_ACT_AT);
+    });
+
+    it('is null after a reinstall, when the latest act is older than the current install: it stands behind nothing', async () => {
+      // Uninstall deleted the consent decisions the act made; the reinstall
+      // kept the plugin row and stamped a new install time.
+      mockConsentActGroups(db, [{ pluginId: 'plg_1', decidedAt: LAST_ACT_AT }]);
+      db.plugin.findUnique.mockResolvedValue(pluginRow({ installedAt: new Date('2026-11-22T10:00:00.000Z') }) as never);
+
+      const result = await service.resolveForUnit('plg_1', HOUSEHOLD_UNIT);
+
+      expect(result?.consent.lastActAt).toBeNull();
     });
   });
 

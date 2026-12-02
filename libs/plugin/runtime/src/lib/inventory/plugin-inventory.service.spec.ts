@@ -15,6 +15,7 @@ import { PluginConfigSchemaService } from '../config/plugin-config-schema.servic
 import { PluginConsentCheckClassifier } from '../consent/plugin-consent-check-classifier.service';
 import { PluginConsentStandingService } from '../consent/plugin-consent-standing.service';
 import { PluginDirectoryLayoutError } from '../loader/loader.errors';
+import { mockConsentActGroups } from '../testing/consent-act-groups.fixture';
 import { buildPluginModuleOptions } from '../testing/plugin-module-options.fixture';
 import {
   PluginInventoryManifestError,
@@ -29,6 +30,8 @@ describe('PluginInventoryService', () => {
 
   const manifest = buildPluginManifest();
   const INSTALLED_AT = new Date('2026-08-01T00:00:00Z');
+  const FIRST_ACT_AT = new Date('2026-11-20T10:00:00.000Z');
+  const SECOND_ACT_AT = new Date('2026-11-21T10:00:00.000Z');
   const MANAGE_CANONICAL = 'plugin|demo-sink|manage:digest';
 
   const grant = (
@@ -105,6 +108,8 @@ describe('PluginInventoryService', () => {
     // The server-consented checks of the baseline manifest are granted, so a
     // unit enablement reads `on` unless a test makes it owe something (#1149).
     db.pluginGrant.findMany.mockResolvedValue(serverGrants as never);
+    // No consent act recorded unless a test says otherwise (#1153).
+    mockConsentActGroups(db);
     db.permission.findMany.mockResolvedValue([{ slug: 'feedback:read', riskLevel: RiskLevel.Low }] as never);
     db.pluginPermission.findMany.mockResolvedValue([{ slug: MANAGE_CANONICAL, riskLevel: RiskLevel.Low }] as never);
 
@@ -361,7 +366,11 @@ describe('PluginInventoryService', () => {
 
         const { rows } = await service.listForServer({ skip: 0, pageSize: 25 }, serverCeiling);
 
-        expect(rows[0].unit).toEqual({ state: 'on', dormancy: null, consent: { outstanding: [], optionalOff: [] } });
+        expect(rows[0].unit).toEqual({
+          state: 'on',
+          dormancy: null,
+          consent: { outstanding: [], optionalOff: [], lastActAt: null },
+        });
       });
 
       it('a risk-raised server-scope consent decision reads review_pending and lists the permission as risk_raised', async () => {
@@ -405,7 +414,7 @@ describe('PluginInventoryService', () => {
         expect(rows[0].unit).toEqual({
           state: 'unavailable',
           dormancy: 'unavailable',
-          consent: { outstanding: [], optionalOff: [] },
+          consent: { outstanding: [], optionalOff: [], lastActAt: null },
         });
         expect(rows[1].unit.state).toBe('review_pending');
       });
@@ -419,8 +428,51 @@ describe('PluginInventoryService', () => {
           includeUninstalled: true,
         });
 
-        expect(rows[0].unit).toEqual({ state: 'off', dormancy: null, consent: { outstanding: [], optionalOff: [] } });
+        expect(rows[0].unit).toEqual({
+          state: 'off',
+          dormancy: null,
+          consent: { outstanding: [], optionalOff: [], lastActAt: null },
+        });
         expect(resolve).not.toHaveBeenCalled();
+      });
+
+      it('reads the last consent act of every row on the page with ONE groupBy on the Server coordinates (#1153)', async () => {
+        mockConsentActGroups(db, [{ pluginId: 'plugin-2', decidedAt: SECOND_ACT_AT }]);
+        db.plugin.findMany.mockResolvedValue([row(), row({ id: 'plugin-2', slug: 'other-sink' })] as never);
+        db.plugin.count.mockResolvedValue(2 as never);
+
+        const { rows } = await service.listForServer({ skip: 0, pageSize: 25 }, serverCeiling);
+
+        expect(db.pluginConsentAct.groupBy).toHaveBeenCalledTimes(1);
+        expect(db.pluginConsentAct.groupBy).toHaveBeenCalledWith({
+          by: ['pluginId'],
+          where: { pluginId: { in: ['plugin-1', 'plugin-2'] }, scopeType: PluginGrantScope.Server, scopeId: '' },
+          _max: { decidedAt: true },
+        });
+        expect(rows[0].unit.consent.lastActAt).toBeNull();
+        expect(rows[1].unit.consent.lastActAt).toEqual(SECOND_ACT_AT);
+      });
+
+      it('a row whose manifest cannot be read still reports its last act: an act is a recorded cause (#1153)', async () => {
+        mockConsentActGroups(db, [{ pluginId: 'plugin-1', decidedAt: FIRST_ACT_AT }]);
+        db.plugin.findMany.mockResolvedValue([row({ manifestJson: { nonsense: true } })] as never);
+        db.plugin.count.mockResolvedValue(1 as never);
+
+        const { rows } = await service.listForServer({ skip: 0, pageSize: 25 }, serverCeiling);
+
+        expect(rows[0].unit.consent).toEqual({ outstanding: [], optionalOff: [], lastActAt: FIRST_ACT_AT });
+      });
+
+      it('an uninstalled plugin still reports its last act, because acts survive an uninstall (#1153)', async () => {
+        mockConsentActGroups(db, [{ pluginId: 'plugin-1', decidedAt: FIRST_ACT_AT }]);
+        db.plugin.findMany.mockResolvedValue([row({ uninstalledAt: new Date('2026-08-22T00:00:00Z') })] as never);
+        db.plugin.count.mockResolvedValue(1 as never);
+
+        const { rows } = await service.listForServer({ skip: 0, pageSize: 25 }, serverCeiling, {
+          includeUninstalled: true,
+        });
+
+        expect(rows[0].unit.consent).toEqual({ outstanding: [], optionalOff: [], lastActAt: FIRST_ACT_AT });
       });
 
       it('carries exactly three fields: the Server unit has no unit enablement', async () => {
@@ -548,8 +600,25 @@ describe('PluginInventoryService', () => {
         consent: {
           outstanding: [expect.objectContaining({ slug: MANAGE_CANONICAL, kind: 'risk_raised' })],
           optionalOff: [],
+          lastActAt: null,
         },
       });
+    });
+  });
+
+  describe('getBySlug consent.lastActAt (#1153)', () => {
+    it("reads the Server unit's last act for the one plugin", async () => {
+      mockConsentActGroups(db, [{ pluginId: 'plugin-1', decidedAt: FIRST_ACT_AT }]);
+      db.plugin.findUnique.mockResolvedValue(row({ executionMode: PluginExecutionMode.InProcess }) as never);
+
+      const detail = await service.getBySlug('demo-sink');
+
+      expect(db.pluginConsentAct.groupBy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { pluginId: { in: ['plugin-1'] }, scopeType: PluginGrantScope.Server, scopeId: '' },
+        }),
+      );
+      expect(detail.unit.consent.lastActAt).toEqual(FIRST_ACT_AT);
     });
   });
 
@@ -684,7 +753,7 @@ describe('PluginInventoryService', () => {
         enabled: false,
         state: 'off',
         dormancy: null,
-        consent: { outstanding: [], optionalOff: [] },
+        consent: { outstanding: [], optionalOff: [], lastActAt: null },
       });
     });
 
@@ -699,7 +768,7 @@ describe('PluginInventoryService', () => {
         enabled: true,
         state: 'on',
         dormancy: null,
-        consent: { outstanding: [], optionalOff: [] },
+        consent: { outstanding: [], optionalOff: [], lastActAt: null },
       });
     });
 
@@ -761,6 +830,36 @@ describe('PluginInventoryService', () => {
       ]);
     });
 
+    it("reads each row's last consent act with ONE groupBy on the household's coordinates (#1153)", async () => {
+      mockConsentActGroups(db, [{ pluginId: 'plugin-2', decidedAt: SECOND_ACT_AT }]);
+      db.plugin.findMany.mockResolvedValue([
+        householdRow(),
+        householdRow({ id: 'plugin-2', slug: 'other-sink' }),
+      ] as never);
+      db.plugin.count.mockResolvedValue(2 as never);
+
+      const { rows } = await service.listForHousehold('hh-1', { skip: 0, pageSize: 25 }, unitCeiling);
+
+      expect(db.pluginConsentAct.groupBy).toHaveBeenCalledTimes(1);
+      expect(db.pluginConsentAct.groupBy).toHaveBeenCalledWith({
+        by: ['pluginId'],
+        where: { pluginId: { in: ['plugin-1', 'plugin-2'] }, scopeType: PluginGrantScope.Household, scopeId: 'hh-1' },
+        _max: { decidedAt: true },
+      });
+      expect(rows[0].unit.consent.lastActAt).toBeNull();
+      expect(rows[1].unit.consent.lastActAt).toEqual(SECOND_ACT_AT);
+    });
+
+    it('a household row whose manifest cannot be read still reports its last act (#1153)', async () => {
+      mockConsentActGroups(db, [{ pluginId: 'plugin-1', decidedAt: FIRST_ACT_AT }]);
+      db.plugin.findMany.mockResolvedValue([householdRow({ manifestJson: { nonsense: true } })] as never);
+      db.plugin.count.mockResolvedValue(1 as never);
+
+      const { rows } = await service.listForHousehold('hh-1', { skip: 0, pageSize: 25 }, unitCeiling);
+
+      expect(rows[0].unit.consent).toEqual({ outstanding: [], optionalOff: [], lastActAt: FIRST_ACT_AT });
+    });
+
     it('a row whose manifest cannot be read keeps its marker, reads unavailable with dormancy unavailable and reports an empty standing (#1149, #1151)', async () => {
       db.plugin.findMany.mockResolvedValue([
         householdRow({ manifestJson: { nonsense: true } }, [{ enabled: true, config: {} }]),
@@ -777,7 +876,7 @@ describe('PluginInventoryService', () => {
         enabled: true,
         state: 'unavailable',
         dormancy: 'unavailable',
-        consent: { outstanding: [], optionalOff: [] },
+        consent: { outstanding: [], optionalOff: [], lastActAt: null },
       });
       expect(db.pluginGrant.findMany).not.toHaveBeenCalled();
     });
@@ -1003,8 +1102,25 @@ describe('PluginInventoryService', () => {
         enabled: false,
         state: 'off',
         dormancy: null,
-        consent: { outstanding: [], optionalOff: [] },
+        consent: { outstanding: [], optionalOff: [], lastActAt: null },
       });
+    });
+
+    it("reads each row's last consent act with ONE groupBy on the user's coordinates (#1153)", async () => {
+      mockConsentActGroups(db, [{ pluginId: 'plugin-1', decidedAt: FIRST_ACT_AT }]);
+      db.plugin.findMany.mockResolvedValue([userRow(), userRow({ id: 'plugin-2', slug: 'other-sink' })] as never);
+      db.plugin.count.mockResolvedValue(2 as never);
+
+      const { rows } = await service.listForUser('user-1', { skip: 0, pageSize: 25 }, unitCeiling);
+
+      expect(db.pluginConsentAct.groupBy).toHaveBeenCalledTimes(1);
+      expect(db.pluginConsentAct.groupBy).toHaveBeenCalledWith({
+        by: ['pluginId'],
+        where: { pluginId: { in: ['plugin-1', 'plugin-2'] }, scopeType: PluginGrantScope.User, scopeId: 'user-1' },
+        _max: { decidedAt: true },
+      });
+      expect(rows[0].unit.consent.lastActAt).toEqual(FIRST_ACT_AT);
+      expect(rows[1].unit.consent.lastActAt).toBeNull();
     });
 
     it('a switched-on user row under a server-scope manifest reads dormancy null and runs (#225, #1151)', async () => {
@@ -1051,7 +1167,7 @@ describe('PluginInventoryService', () => {
       'uninstalledAt',
     ] as const;
 
-    it('the household read neither selects nor serves the operational columns', async () => {
+    it('the household read serves none of the operational columns and selects only the ones it needs (#1153)', async () => {
       db.plugin.findMany.mockResolvedValue([
         { ...row({ scope: PluginScope.Household }), householdPlugins: [] },
       ] as never);
@@ -1075,7 +1191,6 @@ describe('PluginInventoryService', () => {
         'pendingVersion',
         'pendingSince',
         'pendingSha256',
-        'installedAt',
         'restartRequired',
         'uninstalledAt',
       ]) {
@@ -1083,11 +1198,14 @@ describe('PluginInventoryService', () => {
       }
 
       // `version` IS selected — the manifest re-validation cross-checks it —
-      // but it must not reach the response, which the field loop above proves.
+      // and so is `installedAt`, which leaves out a consent act from an
+      // earlier install (#1153); neither may reach the response, which the
+      // field loop above proves.
       expect(select).toHaveProperty('version');
+      expect(select).toHaveProperty('installedAt');
     });
 
-    it('the user read neither selects nor serves them either', async () => {
+    it('the user read serves none of them either, and selects no provenance', async () => {
       db.plugin.findMany.mockResolvedValue([{ ...row(), userPlugins: [] }] as never);
       db.plugin.count.mockResolvedValue(1 as never);
 

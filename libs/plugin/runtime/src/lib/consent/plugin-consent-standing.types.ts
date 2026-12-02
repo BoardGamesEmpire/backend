@@ -46,6 +46,23 @@ export interface PluginConsentStanding {
   readonly outstanding: readonly ConsentOutstandingCheck[];
 }
 
+/**
+ * The standing plus when the unit last recorded a consent act for the plugin
+ * (#1153). The standing is worked out on every read and the act is a recorded
+ * cause, which is why they sit side by side rather than the one deriving from
+ * the other.
+ */
+export interface PluginConsentStandingReport extends PluginConsentStanding {
+  /**
+   * The `decidedAt` of the unit's latest consent act for the plugin since its
+   * current install, or `null` when it recorded none. An act from an earlier
+   * install stands behind nothing, since uninstalling deleted its consent
+   * decisions. Acts survive an uninstall, so an uninstalled plugin still
+   * reports the latest act of its last install.
+   */
+  readonly lastActAt: Date | null;
+}
+
 /** The standing plus the detail feature state needs and the wire shape leaves out. */
 export interface PluginConsentStandingDetail {
   /**

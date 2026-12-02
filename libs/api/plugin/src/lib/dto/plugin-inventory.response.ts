@@ -10,7 +10,7 @@ import {
 import type {
   ConsentOutstandingCheck,
   ConsentOutstandingKind,
-  PluginConsentStanding,
+  PluginConsentStandingReport,
   PluginHouseholdInventoryEntry,
   PluginInventoryDetail,
   PluginInventoryEntry,
@@ -175,7 +175,7 @@ export class ConsentOutstandingCheckDto implements ConsentOutstandingCheck {
   reason!: string;
 }
 
-export class PluginConsentStandingDto implements PluginConsentStanding {
+export class PluginConsentStandingDto implements PluginConsentStandingReport {
   @ApiProperty({
     type: [ConsentOutstandingCheckDto],
     description:
@@ -189,6 +189,16 @@ export class PluginConsentStandingDto implements PluginConsentStanding {
     description: 'Optional checks that confer nothing yet. Each switches its feature off without holding the unit.',
   })
   optionalOff!: ConsentOutstandingCheckDto[];
+
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    nullable: true,
+    description:
+      'When this consent unit last recorded a consent act for the plugin since its current install; null when ' +
+      'it has recorded none since. A recorded cause, not a state.',
+  })
+  lastActAt!: Date | null;
 }
 
 /**
@@ -226,8 +236,8 @@ class ServerUnitStateDto implements PluginInventoryServerUnitState {
     type: PluginConsentStandingDto,
     description:
       "What the server still owes the plugin for the manifest's server-scope requested permissions, worked out " +
-      'from its consent decisions and the active manifest. Empty when the stored manifest cannot be read, and for ' +
-      'an uninstalled plugin.',
+      'from its consent decisions and the active manifest. outstanding and optionalOff are empty when the stored ' +
+      'manifest cannot be read, and for an uninstalled plugin; lastActAt is still reported then (#1153).',
   })
   consent!: PluginConsentStandingDto;
 }
