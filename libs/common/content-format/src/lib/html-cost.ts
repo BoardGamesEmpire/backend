@@ -280,7 +280,7 @@ function listsTooMuch(tree: Root): boolean {
       return SKIP;
     }
 
-    if (node.tagName === 'input' && node.properties.list) {
+    if (node.tagName === 'input' && node.properties.list && !hasValue(node)) {
       fields += node.properties.multiple ? 0 : 1;
       fieldsOfSeveral += node.properties.multiple ? 1 : 0;
     }
@@ -289,6 +289,17 @@ function listsTooMuch(tree: Root): boolean {
   });
 
   return fields * longest + fieldsOfSeveral * listed > MAX_LISTED;
+}
+
+/**
+ * Whether a field shows a value of its own, which the converter takes in
+ * place of its list's: its value, or its placeholder if it has none, with
+ * something in it besides spaces.
+ */
+function hasValue(field: Element): boolean {
+  const { placeholder, value } = field.properties;
+
+  return /[^\t\n\f\r ]/.test(String(value || placeholder || ''));
 }
 
 /** How much text each option of a list holds: what's in it, and the value and label it can have in place of that. */

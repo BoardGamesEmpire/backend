@@ -28,6 +28,25 @@ function reachable(markdown: string): { html: boolean; urls: string[] } {
   return { urls, html };
 }
 
+/** How many of each kind of formatting the Markdown reads as. */
+function formattingIn(markdown: string): Record<string, number> {
+  const counts: Record<string, number> = {};
+
+  const visit = (node: Nodes) => {
+    if (node.type === 'delete' || node.type === 'emphasis' || node.type === 'strong') {
+      counts[node.type] = (counts[node.type] ?? 0) + 1;
+    }
+
+    if ('children' in node) {
+      node.children.forEach(visit);
+    }
+  };
+
+  visit(parseMarkdown(markdown));
+
+  return counts;
+}
+
 describe('sanitizeMarkdown', () => {
   it('returns Markdown with nothing unsafe in it exactly as given', () => {
     const markdown = [
@@ -705,6 +724,34 @@ Last`);
       expect(isTooCostlyToParse('- x\r\n' + lines(1_999).replaceAll('\n', '\r\n'))).toBe(false);
     });
 
+    it.each(['\n', '\r\n', '\r'])('does not count a line ending of %j at the end as a line', (ending) => {
+      const lines = (count: number) => Array.from({ length: count }, () => '- x').join(ending);
+
+      expect(isTooCostlyToParse(lines(2_000) + ending)).toBe(false);
+      expect(isTooCostlyToParse(lines(2_000) + ending + ending)).toBe(true);
+    });
+
+    describe('in a fence of code', () => {
+      const deep = '> '.repeat(33) + 'x';
+
+      it('counts no containers where it is certain that the fence is', () => {
+        const sample = 'Quotes:\n\n```md\n' + deep + '\n```\n\nThe end.';
+
+        expect(sanitizeMarkdown(sample)).toBe(sample);
+        expect(isTooCostlyToParse('```md\n' + '> x\n'.repeat(2_001) + '```')).toBe(false);
+        expect(isTooCostlyToParse('- x\n\n```\n' + 'x\n'.repeat(2_100) + '```')).toBe(false);
+      });
+
+      it.each([
+        ['that follows no blank line', '- a\n```\n' + deep + '\n```'],
+        ['in a quote', '> ```\n' + deep + '\n```'],
+        ['after a fence in a list item', '- ```\n  ```\n\n```\n' + deep + '\n```'],
+        ['where a <pre> may be open', '<pre>\n\n```\n' + deep + '\n```'],
+      ])('counts the containers in a fence %s', (_, markdown) => {
+        expect(isTooCostlyToParse(markdown)).toBe(true);
+      });
+    });
+
     it('does not count a hyphen inside a line', () => {
       expect(isTooCostlyToParse('a - b '.repeat(500))).toBe(false);
     });
@@ -748,8 +795,10 @@ Last`);
       ['bold and italics side by side', '**a**_b_ '],
     ])('keeps a paragraph of %s, however many', (_, phrase) => {
       const markdown = phrase.repeat(400);
+      const sanitized = sanitizeMarkdown(`${markdown}<b>`);
 
-      expect(sanitizeMarkdown(`${markdown}<b>`)).not.toMatch(/\\[*~]/);
+      expect(sanitized).not.toMatch(/\\[*~]/);
+      expect(formattingIn(sanitized)).toEqual(formattingIn(markdown));
     });
 
     it('keeps Markdown that is returned as given, however tangled its formatting', () => {

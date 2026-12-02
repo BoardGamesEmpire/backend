@@ -159,10 +159,12 @@ describe('isTooCostlyToConvert', () => {
     });
 
     it('counts a cell in every row it spans, as far as there are rows', () => {
+      // With a header's row, four rows of 100 cells fill out to the 400 a short table may.
       const grouped = (rows: number, cells: number) =>
-        `<table><tr>${`<td rowspan=${rows} colspan=120>x`.repeat(cells)}</tr>${row(1)}${row(1)}</table>`;
+        `<table><tr>${`<td rowspan=${rows} colspan=100>x`.repeat(cells)}</tr>${row(1)}${row(1)}</table>`;
 
-      expect(isCostly(grouped(1, 1))).toBe(true);
+      expect(isCostly(grouped(1, 1))).toBe(false);
+      expect(isCostly(grouped(2, 1))).toBe(true);
       expect(isCostly(`<table>${row(60)}<tr><td rowspan=999>x</tr>${row(60).repeat(4)}</table>`)).toBe(false);
     });
 
@@ -216,6 +218,16 @@ describe('isTooCostlyToConvert', () => {
     it('allows one field 20,000 characters of an option, and no more', () => {
       expect(isCostly(list(`<option>${'a'.repeat(20_000)}`) + fields(1))).toBe(false);
       expect(isCostly(list(`<option>${'a'.repeat(20_001)}`) + fields(1))).toBe(true);
+    });
+
+    // The converter shows a field's own value, or its placeholder if it has none, and reads no list for it.
+    it.each([
+      ['a value', '<input list=x value=Paris>', false],
+      ['a placeholder', '<input list=x placeholder=Paris>', false],
+      ['a value of spaces', '<input list=x value="  ">', true],
+      ['a value of spaces and a placeholder', '<input list=x value="  " placeholder=Paris>', true],
+    ])('counts a field with %s only if it shows an option', (_, field, counted) => {
+      expect(isCostly(list(`<option>${'a'.repeat(1_000)}`) + fields(21, field))).toBe(counted);
     });
 
     it('counts the longest option of any list, whichever list a field names', () => {

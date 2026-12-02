@@ -80,6 +80,9 @@ const BLANK_LINE = /^[ \t]*$/;
 /** A fence of code that starts its line: backticks with none after them on the line, or tildes. */
 const TOP_FENCE = /^(?:`{3,}(?=[^`]*$)|~{3,})/;
 
+/** A line that may close a fence of code: a run of backticks or tildes, with nothing but spaces after it. */
+const CLOSING_FENCE = /^ {0,3}(`+|~+)[ \t]*$/;
+
 /** What a fence is made of, anywhere in a line. */
 const FENCE_MARKERS = /`{3}|~{3}/;
 
@@ -134,6 +137,9 @@ const FOOTNOTE_INDENT = 4;
 
 /** The line endings the parser reads. */
 const LINE_ENDING = /\r\n?|\n/;
+
+/** A line ending at the text's end. */
+const FINAL_LINE_ENDING = /(?:\r\n?|\n)$/;
 
 /** The formatting whose markers the serializer pairs up. */
 const FORMATTING: ReadonlySet<string> = new Set(['delete', 'emphasis', 'strong']);
@@ -328,14 +334,14 @@ function linesOutsideFences(markdown: string): string[] {
   }
 
   const outside: string[] = [];
-  let closing: RegExp | null = null;
+  let opening: string | null = null;
   let isCertain = true;
   let canOpen = true;
 
   for (const line of lines) {
-    if (closing !== null) {
-      if (closing.test(line)) {
-        closing = null;
+    if (opening !== null) {
+      if (closes(line, opening)) {
+        opening = null;
         canOpen = true;
         outside.push(line);
       }
@@ -345,7 +351,7 @@ function linesOutsideFences(markdown: string): string[] {
 
     const fence = isCertain && canOpen ? TOP_FENCE.exec(line)?.[0] : undefined;
     if (fence !== undefined) {
-      closing = new RegExp(`^ {0,3}${fence[0]}{${fence.length},}[ \\t]*$`);
+      opening = fence;
     } else if (FENCE_MARKERS.test(line)) {
       isCertain = false;
     }
@@ -355,6 +361,13 @@ function linesOutsideFences(markdown: string): string[] {
   }
 
   return outside;
+}
+
+/** Whether a line closes a fence: with the fence's character, at least as many times. */
+function closes(line: string, fence: string): boolean {
+  const run = CLOSING_FENCE.exec(line)?.[1];
+
+  return run !== undefined && run[0] === fence[0] && run.length >= fence.length;
 }
 
 /**
@@ -383,9 +396,15 @@ function titleCost(markdown: string): number {
   return cost + open * markdown.length - from;
 }
 
+/**
+ * Whether Markdown opens too many containers, nests them too deep or runs on
+ * too far after the first. A fence of code where it's certain that it is
+ * opens none, nor does what's in it. A line ending at the text's end starts
+ * no line.
+ */
 function opensTooManyContainers(markdown: string): boolean {
   // The parser skips a byte order mark, so the first line starts after it.
-  const lines = markdown.replace(/^\uFEFF/, '').split(LINE_ENDING);
+  const lines = linesOutsideFences(markdown.replace(/^\uFEFF/, '').replace(FINAL_LINE_ENDING, ''));
 
   let containers = 0;
   let linesFromContainer = 0;
