@@ -1,0 +1,78 @@
+/// Plugin activity (#67): how often a plugin made an outbound HTTP call,
+/// emitted an event, served a DataGateway call or was refused, counted per
+/// consent unit, counter and label, in UTC-aligned minute, hour and day
+/// buckets. The recorder adds samples up in memory and flushes them as one
+/// additive upsert, so a row's counts only ever grow until the retention
+/// sweep deletes it (the figures per resolution live in
+/// `plugin-activity.buckets.ts`).
+///
+/// The consent unit is named twice on purpose. `scopeType` and `scopeId` are
+/// the key the recorder writes under, as on PluginGrant. `householdId` and
+/// `userId` are real foreign keys that tie the row's life to the unit's:
+/// a hard-deleted user takes their buckets along, as UserPlugin's rows go.
+/// Hand-written CHECK constraints in the migration keep the two in step
+/// (Prisma can't express them): a Server row has the sentinel and neither
+/// key, a Household row's `householdId` is its `scopeId`, and a User row's
+/// `userId` is its `scopeId`.
+///
+/// Rows delete with their plugin, household or user: a hard delete of any of
+/// the three cascades through these foreign keys. An uninstalled plugin keeps
+/// its Plugin row (`uninstalledAt`), so its history outlives a plain
+/// uninstall and is there again on reinstall. An uninstall with `purgeData`
+/// deletes the plugin's buckets in the same transaction as its unit rows.
+model PluginActivityBucket {
+  pluginId String @map("plugin_id")
+  plugin   Plugin @relation(fields: [pluginId], references: [id], onDelete: Cascade)
+
+  scopeType PluginGrantScope @map("scope_type")
+
+  /// Consent-unit id: Household.id or User.id per scopeType. Server-scope
+  /// rows store the empty string rather than NULL, for the reason PluginGrant
+  /// does: the column is part of the primary key, which can't hold a NULL.
+  /// The recorder writes it as `SERVER_SCOPE_SENTINEL` (`@bge/database`).
+  scopeId String @default("") @map("scope_id")
+
+  /// The household a Household-scope row counts for; null otherwise.
+  householdId String?    @map("household_id")
+  household   Household? @relation(fields: [householdId], references: [id], onDelete: Cascade)
+
+  /// The user a User-scope row counts for; null otherwise.
+  userId String? @map("user_id")
+  user   User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  counter PluginActivityCounter
+
+  /// What the counter counted: a host, an event name, a driver operation or
+  /// a refusal reason, per PluginActivityCounter. Never a household or user id.
+  label String
+
+  resolution PluginActivityResolution
+
+  /// The bucket's UTC-aligned start: `:00.000` for a minute, `:00:00` for an
+  /// hour, `00:00:00Z` for a day.
+  bucketStart DateTime @map("bucket_start") @db.Timestamptz(3)
+
+  /// Samples counted in the bucket.
+  count BigInt @default(0)
+
+  /// How many of `count` failed.
+  errors BigInt @default(0)
+
+  /// Total duration of the samples that reported one, in milliseconds.
+  durationMsSum BigInt @default(0) @map("duration_ms_sum")
+
+  /// The additive upsert's conflict target: one row per unit, counter, label
+  /// and bucket.
+  @@id([pluginId, scopeType, scopeId, counter, label, resolution, bucketStart])
+  /// The retention sweep: expired buckets per resolution.
+  @@index([resolution, bucketStart])
+  /// Reads: one plugin's buckets at one resolution over a range.
+  @@index([pluginId, resolution, bucketStart])
+  /// The cascades: deleting a household or a user finds its buckets by these
+  /// keys. Postgres doesn't index the referencing side of a foreign key, and
+  /// no other index starts with them, so without these each delete would
+  /// scan the whole table while it holds the household or user row (#67).
+  @@index([householdId])
+  @@index([userId])
+  @@map("plugin_activity_buckets")
+}

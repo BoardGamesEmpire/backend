@@ -111,6 +111,8 @@ model Plugin {
   householdPlugins    HouseholdPlugin[]
   userPlugins         UserPlugin[]
   declaredPermissions PluginPermission[]
+  /// What the plugin did, per consent unit (#67); kept through an uninstall.
+  activityBuckets     PluginActivityBucket[]
   /// A data-gateway plugin's DataGateway row (#1083); other categories have none.
   dataGateway         DataGateway?
 

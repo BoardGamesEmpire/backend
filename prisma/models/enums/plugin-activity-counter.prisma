@@ -1,0 +1,12 @@
+/// What a plugin activity bucket counts (#67). Each counter has its own
+/// label vocabulary: `OutboundCall` is labelled with the canonical declared
+/// host, `Emit` with the event name, `DriverCall` with the driver operation,
+/// and `Refusal` with one of a fixed set of reasons (`undeclared_host`,
+/// `undeclared_emit`, `configured_domains`, `outbound_http_policy`), never
+/// with the refused host itself.
+enum PluginActivityCounter {
+  OutboundCall
+  Emit
+  DriverCall
+  Refusal
+}

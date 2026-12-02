@@ -1,0 +1,9 @@
+/// The width of a plugin activity bucket (#67). Every sample is counted at
+/// all three at once, UTC-aligned, so a read picks the finest resolution
+/// that still covers its range: minute buckets are kept 24 hours, hour
+/// buckets 30 days and day buckets 365 days.
+enum PluginActivityResolution {
+  Minute
+  Hour
+  Day
+}

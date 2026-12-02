@@ -33,6 +33,7 @@ model Household {
   invites              Invite[]
   members              HouseholdMember[]
   mediaShares          MediaShare[]
+  pluginActivity       PluginActivityBucket[]
   ruleVariants         RuleVariant[]
   settings             HouseholdSettings?
   webhookSubscriptions WebhookSubscription[]

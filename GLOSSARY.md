@@ -1247,6 +1247,14 @@ _Avoid_: catalog, installed list
 An event a plugin publishes under its own name. It may emit only the events its manifest declares.
 _Avoid_: plugin event, lifecycle event
 
+**Plugin activity**:
+Counts of what a plugin did (outbound HTTP calls, emitted events, DataGateway calls, refusals) per consent unit, kept as history. Each count names what it counted, such as the host or the event, but never a household or a user.
+_Avoid_: telemetry, usage stats
+
+**Refusal**:
+A plugin trying a host or an event its plugin manifest didn't declare, any host while its outbound domains are `configured`, or a host the outbound HTTP policy refuses. Plugin activity counts it by reason, never by the refused host, which only the server's log keeps.
+_Avoid_: blocked call
+
 ### Plugin consent
 
 **Consent scope**:
