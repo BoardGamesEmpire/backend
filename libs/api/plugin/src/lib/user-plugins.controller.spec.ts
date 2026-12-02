@@ -1,9 +1,18 @@
 import type { Actor, AuditContextService } from '@bge/actor-context';
-import { Action, PluginGrantStatus, ResourceType, RiskLevel } from '@bge/database';
+import {
+  Action,
+  PluginActivityCounter,
+  PluginActivityResolution,
+  PluginGrantStatus,
+  ResourceType,
+  RiskLevel,
+} from '@bge/database';
 import type { SupportedLocalesService } from '@bge/i18n';
 import type { AppAbility } from '@bge/permissions';
 import { CHECK_POLICIES_KEY, PoliciesGuard, ScopeComposer } from '@bge/permissions';
 import type {
+  PluginActivityReader,
+  PluginActivityReport,
   PluginConsentActService,
   PluginConsentPresentation,
   PluginConsentPresentationService,
@@ -20,6 +29,7 @@ import { ForbiddenException, RequestMethod } from '@nestjs/common';
 import { ClsServiceManager } from 'nestjs-cls';
 import 'reflect-metadata';
 import { firstValueFrom } from 'rxjs';
+import { pluginActivityQueryOf } from './dto';
 import { UserPluginsController } from './user-plugins.controller';
 
 const USER_ID = 'user-e2e-1';
@@ -68,6 +78,19 @@ const FEATURE_STATE = {
   consent: { outstanding: [], optionalOff: [] },
   features: [],
 } as unknown as PluginFeatureUnitState;
+const ACTIVITY_REPORT: PluginActivityReport = {
+  plugin: { id: 'plugin-1', slug: 'demo-sink' },
+  from: new Date('2026-11-30T00:00:00Z'),
+  to: new Date('2026-12-01T00:00:00Z'),
+  resolution: PluginActivityResolution.Minute,
+  series: [
+    {
+      counter: PluginActivityCounter.Emit,
+      label: 'plugin.demo-sink.digest-sent',
+      points: [{ at: new Date('2026-11-30T12:00:00Z'), count: 2, errors: 0, durationMsSum: 0 }],
+    },
+  ],
+};
 
 describe('UserPluginsController (delegation + actor-kind floor)', () => {
   let controller: UserPluginsController;
@@ -78,6 +101,7 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
   let units: jest.Mocked<Pick<PluginUnitLifecycleService, 'disableUser'>>;
   let featureState: jest.Mocked<Pick<PluginFeatureStateService, 'resolveForUnitBySlug'>>;
   let inventory: jest.Mocked<Pick<PluginInventoryService, 'listForUser'>>;
+  let activity: jest.Mocked<Pick<PluginActivityReader, 'readBySlug'>>;
   let auditContext: jest.Mocked<Pick<AuditContextService, 'getLocale' | 'getActor'>>;
   let abilityService: MockAbilityService;
   let scopeComposer: ScopeComposer;
@@ -98,6 +122,7 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
     };
     featureState = { resolveForUnitBySlug: jest.fn().mockResolvedValue(FEATURE_STATE) };
     inventory = { listForUser: jest.fn().mockResolvedValue(INVENTORY_PAGE as never) };
+    activity = { readBySlug: jest.fn().mockResolvedValue(ACTIVITY_REPORT) };
     auditContext = {
       getLocale: jest.fn().mockReturnValue(null),
       getActor: jest.fn().mockReturnValue({ kind: 'user', userId: USER_ID } as Actor),
@@ -115,6 +140,7 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
       auditContext as never,
       scopeComposer,
       { getSupportedTags: () => ['en', 'de'] } as unknown as SupportedLocalesService,
+      activity as never,
     );
   });
 
@@ -295,6 +321,23 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
     expect(result).toEqual({ featureState: FEATURE_STATE });
   });
 
+  // A user reads their own unit's activity only (#67): the session user is
+  // the unit, so no one else's counts are addressable.
+  describe('your own plugin activity (#67)', () => {
+    it('reads the session user as the unit with the mapped query, and wraps the report', async () => {
+      const query = { to: '2026-12-01T00:00:00Z', counter: PluginActivityCounter.DriverCall };
+
+      const result = await firstValueFrom(controller.activity('demo-sink', query));
+
+      expect(activity.readBySlug).toHaveBeenCalledWith(
+        'demo-sink',
+        { kind: 'unit', unit: { scopeType: 'User', userId: USER_ID } },
+        pluginActivityQueryOf(query),
+      );
+      expect(result).toEqual({ activity: ACTIVITY_REPORT });
+    });
+  });
+
   /**
    * The actor-kind floor: no permission seed exists for deciding on this axis
    * (#59's C4 seeded server + household pairs only), so there is no ability for
@@ -335,6 +378,7 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
       ['reviewConsent', () => controller.reviewConsent('demo-sink', { manifestSha256: SHA, answers: [ANSWER] })],
       ['disable', () => controller.disable('demo-sink')],
       ['featureStates', () => controller.featureStates('demo-sink')],
+      ['activity', () => controller.activity('demo-sink', {})],
     ] as const)('the floor holds on the %s route too — before the service is asked', (_name, invoke) => {
       auditContext.getActor.mockReturnValue({ kind: 'apiKey', userId: USER_ID, apiKeyId: 'key-1' } as unknown as Actor);
 
@@ -343,6 +387,7 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
       expect(consentActs.review).not.toHaveBeenCalled();
       expect(units.disableUser).not.toHaveBeenCalled();
       expect(featureState.resolveForUnitBySlug).not.toHaveBeenCalled();
+      expect(activity.readBySlug).not.toHaveBeenCalled();
     });
   });
 
@@ -458,12 +503,13 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
       ['reviewConsent', ':slug/consent/review', RequestMethod.POST],
       ['disable', ':slug/disable', RequestMethod.POST],
       ['featureStates', ':slug/features', RequestMethod.GET],
+      ['activity', ':slug/activity', RequestMethod.GET],
     ] as const)('binds %s to %s', (handler, path, method) => {
       expect(Reflect.getMetadata('path', UserPluginsController.prototype[handler])).toBe(path);
       expect(Reflect.getMetadata('method', UserPluginsController.prototype[handler])).toBe(method);
     });
 
-    it('registers exactly the consent and unit-enablement routes, with no per-permission grant route (#1150)', () => {
+    it('registers exactly the consent, unit-enablement and activity routes, with no per-permission grant route (#1150, #67)', () => {
       const handlers = Object.getOwnPropertyNames(UserPluginsController.prototype).filter(
         (name) =>
           name !== 'constructor' &&
@@ -478,6 +524,7 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
         'reviewConsent',
         'disable',
         'featureStates',
+        'activity',
       ]);
     });
   });
