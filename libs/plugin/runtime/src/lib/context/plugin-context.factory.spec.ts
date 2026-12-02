@@ -1,8 +1,10 @@
 import type { Actor, AuditContextService } from '@bge/actor-context';
+import { PluginActivityCounter } from '@bge/database';
 import type { SafeHttpRequestOptions, SecureHttpService } from '@bge/secure-http';
 import type { PluginManifest } from '@boardgamesempire/plugin-manifest';
 import { Logger } from '@nestjs/common';
 import type { EventEmitter2 } from '@nestjs/event-emitter';
+import type { PluginActivityRecorder } from '../activity/plugin-activity.recorder';
 import type { PluginConfigService } from '../config/plugin-config.service';
 import { PluginEmitNotDeclaredError } from '../loader/loader.errors';
 import { PluginContextFactory } from './plugin-context.factory';
@@ -16,6 +18,7 @@ describe('PluginContextFactory', () => {
   let configService: jest.Mocked<Pick<PluginConfigService, 'snapshotFor'>>;
   let auditContext: jest.Mocked<Pick<AuditContextService, 'getActor'>>;
   let secureHttp: { request: jest.Mock };
+  let recorder: jest.Mocked<Pick<PluginActivityRecorder, 'record'>>;
   let factory: PluginContextFactory;
 
   const manifest = (emits: readonly string[], outboundDomains: readonly string[] = []): PluginManifest =>
@@ -44,11 +47,14 @@ describe('PluginContextFactory', () => {
       }),
     };
 
+    recorder = { record: jest.fn() };
+
     factory = new PluginContextFactory(
       emitter as unknown as EventEmitter2,
       configService as unknown as PluginConfigService,
       auditContext as unknown as AuditContextService,
       secureHttp as unknown as SecureHttpService,
+      recorder as unknown as PluginActivityRecorder,
     );
   });
 
@@ -60,6 +66,16 @@ describe('PluginContextFactory', () => {
   });
 
   describe('events', () => {
+    let warn: jest.SpyInstance;
+
+    beforeEach(() => {
+      warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+      warn.mockRestore();
+    });
+
     it('emits manifest-declared events through the host emitter', () => {
       const context = factory.create({ pluginId, slug, manifest: manifest([declaredEvent]) });
       const payload = { digestId: 'd-1' };
@@ -89,6 +105,79 @@ describe('PluginContextFactory', () => {
       (mutable.events.emits as string[]).push(`plugin.${slug}.smuggled`);
 
       expect(() => context.events.emit(`plugin.${slug}.smuggled`, {})).toThrow(PluginEmitNotDeclaredError);
+    });
+
+    it('counts a declared emit under the event name (#67)', () => {
+      const context = factory.create({ pluginId, slug, manifest: manifest([declaredEvent]) });
+
+      context.events.emit(declaredEvent, {});
+
+      expect(recorder.record.mock.calls).toEqual([
+        [{ pluginId, slug, counter: PluginActivityCounter.Emit, label: declaredEvent, failed: false }],
+      ]);
+    });
+
+    // The refused event name is the plugin's own string, so it is not a
+    // label: the refusal carries a fixed reason (#67).
+    it('counts an undeclared emit as a refusal and still throws (#67)', () => {
+      const context = factory.create({ pluginId, slug, manifest: manifest([declaredEvent]) });
+
+      expect(() => context.events.emit(`plugin.${slug}.other-event`, {})).toThrow(PluginEmitNotDeclaredError);
+      expect(recorder.record.mock.calls).toEqual([
+        [{ pluginId, slug, counter: PluginActivityCounter.Refusal, label: 'undeclared_emit', failed: false }],
+      ]);
+    });
+
+    // The log line is the one place the refused name appears (#67).
+    it('logs an undeclared emit with the plugin slug and the event name (#67)', () => {
+      const context = factory.create({ pluginId, slug, manifest: manifest([declaredEvent]) });
+
+      expect(() => context.events.emit(`plugin.${slug}.other-event`, {})).toThrow(PluginEmitNotDeclaredError);
+      expect(warn).toHaveBeenCalledTimes(1);
+
+      const line = String(warn.mock.calls[0][0]);
+      expect(line).toContain(slug);
+      expect(line).toContain('undeclared_emit');
+      expect(line).toContain(`plugin.${slug}.other-event`);
+    });
+
+    // A plugin emitting an undeclared event in a loop must not flood the log;
+    // each refusal still counts (#67).
+    it('logs an undeclared event name once, and counts every refusal (#67)', () => {
+      const context = factory.create({ pluginId, slug, manifest: manifest([declaredEvent]) });
+
+      for (let i = 0; i < 3; i += 1) {
+        expect(() => context.events.emit(`plugin.${slug}.other-event`, {})).toThrow(PluginEmitNotDeclaredError);
+      }
+
+      expect(() => context.events.emit(`plugin.${slug}.third-event`, {})).toThrow(PluginEmitNotDeclaredError);
+
+      expect(warn).toHaveBeenCalledTimes(2);
+      expect(String(warn.mock.calls[1][0])).toContain(`plugin.${slug}.third-event`);
+      expect(recorder.record).toHaveBeenCalledTimes(4);
+    });
+
+    it('logs nothing for a declared emit (#67)', () => {
+      const context = factory.create({ pluginId, slug, manifest: manifest([declaredEvent]) });
+
+      context.events.emit(declaredEvent, {});
+
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    // A listener that throws synchronously reaches the plugin as it did
+    // before; the emit still counts, once, as failed (#67).
+    it('counts an emit a listener throws on as failed, and rethrows the error as it is (#67)', () => {
+      const boom = new Error('a listener failed');
+      emitter.emit.mockImplementation(() => {
+        throw boom;
+      });
+      const context = factory.create({ pluginId, slug, manifest: manifest([declaredEvent]) });
+
+      expect(() => context.events.emit(declaredEvent, {})).toThrow(boom);
+      expect(recorder.record.mock.calls).toEqual([
+        [{ pluginId, slug, counter: PluginActivityCounter.Emit, label: declaredEvent, failed: true }],
+      ]);
     });
   });
 
@@ -154,6 +243,23 @@ describe('PluginContextFactory', () => {
       );
       expect([allowOne('api.one.example'), allowOne('api.two.example')]).toEqual([true, false]);
       expect([allowTwo('api.two.example'), allowTwo('api.one.example')]).toEqual([true, false]);
+    });
+
+    it("counts the http client's calls against its own plugin (#67)", async () => {
+      const context = factory.create({ pluginId, slug, manifest: manifest([], ['api.one.example']) });
+
+      await context.http.fetch('https://api.one.example/', { method: 'GET', headers: {} });
+
+      expect(recorder.record).toHaveBeenCalledTimes(1);
+      expect(recorder.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          pluginId,
+          slug,
+          counter: PluginActivityCounter.OutboundCall,
+          label: 'api.one.example',
+          failed: false,
+        }),
+      );
     });
   });
 
