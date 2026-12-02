@@ -1,6 +1,7 @@
 export * from './constraint-identity';
 export * from './database-unavailable';
 export * from './deadlock';
+export * from './driver-error';
 export * from './event-conditions';
 export * from './expansion-links';
 export * from './friendship-conditions';

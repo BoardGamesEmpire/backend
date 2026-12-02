@@ -1,6 +1,7 @@
 import { PG, PrismaError } from '@status/codes';
 import { Prisma } from '../client';
-import { sqlStateOf } from './deadlock';
+import { driverAdapterCauseOf, sqlStateOf, sqlStateOfError } from './driver-error';
+import { isRecord } from './is-record';
 
 /** Prisma's own codes for a database it couldn't reach or keep talking to (#1172). */
 const UNAVAILABLE_PRISMA_CODES: ReadonlySet<string> = new Set([
@@ -68,31 +69,6 @@ const CODELESS_DRIVER_MESSAGES: ReadonlySet<string> = new Set([
   // A statement on a client whose connection already failed.
   'Client has encountered a connection error and is not queryable',
 ]);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-/**
- * A driver adapter's `cause`: bare on a `DriverAdapterError` thrown with no
- * Prisma class around it (the #398 shape), or under `meta.driverAdapterError`.
- * The bare one counts only when it names a `kind`, as every adapter cause
- * does, so another library's error whose `cause` carries a `code` isn't read
- * as a SQLSTATE (#1172).
- */
-function driverCauseOf(error: Record<string, unknown>): Record<string, unknown> | undefined {
-  const bare = error['cause'];
-
-  if (isRecord(bare) && typeof bare['kind'] === 'string') {
-    return bare;
-  }
-
-  const meta = error['meta'];
-  const driverAdapterError = isRecord(meta) ? meta['driverAdapterError'] : undefined;
-  const cause = isRecord(driverAdapterError) ? driverAdapterError['cause'] : undefined;
-
-  return isRecord(cause) ? cause : undefined;
-}
 
 /**
  * Whether an error means the database couldn't be reached, or dropped the
@@ -163,7 +139,7 @@ export function isDatabaseUnavailableError(error: unknown): boolean {
     }
   }
 
-  const sqlState = sqlStateOf(driverCauseOf(error));
+  const sqlState = sqlStateOfError(error);
 
   return (
     sqlState !== undefined && (UNAVAILABLE_SQLSTATES.has(sqlState) || sqlState.startsWith(CONNECTION_EXCEPTION_CLASS))
@@ -189,7 +165,7 @@ export function describeDatabaseError(error: unknown): string {
     parts.push(`code=${code}`);
   }
 
-  const cause = driverCauseOf(error);
+  const cause = driverAdapterCauseOf(error);
   const kind = cause?.['kind'];
   const sqlState = sqlStateOf(cause);
 

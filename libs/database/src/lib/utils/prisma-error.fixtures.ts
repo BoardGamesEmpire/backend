@@ -184,6 +184,19 @@ export interface ForeignKeyViolationOptions {
 
   /** No `constraint` under the cause: a trigger that raised `foreign_key_violation` and named nothing. */
   readonly omitConstraint?: boolean;
+
+  /**
+   * Which statement failed, which decides the class around the driver error:
+   *
+   * - `model-write` (the default): P2003, driver error under `meta.driverAdapterError`.
+   * - `raw`: `$executeRaw`/`$queryRaw`, wrapped as P2010 whatever the kind,
+   *   driver error under `meta.driverAdapterError`, as
+   *   `apps/api-e2e/src/plugin/plugin-activity-store.spec.ts` pins (#67).
+   * - `bare`: the driver error with no Prisma class around it, as up to 7.8
+   *   (the shape `deadlock({ shape: 'bare' })` keeps), its SQLSTATE on its own
+   *   `cause`.
+   */
+  readonly shape?: 'model-write' | 'raw' | 'bare';
 }
 
 /**
@@ -193,23 +206,62 @@ export interface ForeignKeyViolationOptions {
  * maps a `pg` error, a column under `fields` or else a name under `index`.
  * Defaults to `index`, the shape a real foreign key's failure reports.
  */
-export function foreignKeyViolation(options: ForeignKeyViolationOptions = {}): Prisma.PrismaClientKnownRequestError {
-  const { fields, index = 'test_fkey', omitConstraint = false } = options;
+export function foreignKeyViolation(options: ForeignKeyViolationOptions & { readonly shape: 'bare' }): Error;
+export function foreignKeyViolation(
+  options?: ForeignKeyViolationOptions & { readonly shape?: 'model-write' | 'raw' },
+): Prisma.PrismaClientKnownRequestError;
+export function foreignKeyViolation(options: ForeignKeyViolationOptions = {}): Error {
+  const { fields, index = 'test_fkey', omitConstraint = false, shape = 'model-write' } = options;
   const constraint = fields !== undefined ? { fields } : { index };
+  const originalMessage = 'insert or update violates foreign key constraint';
+  const driverAdapterError = new DriverAdapterError({
+    originalCode: '23503',
+    originalMessage,
+    kind: 'ForeignKeyConstraintViolation',
+    ...(omitConstraint ? {} : { constraint }),
+  });
+
+  if (shape === 'bare') {
+    return driverAdapterError;
+  }
+
+  if (shape === 'raw') {
+    return rawQueryFailed('23503', originalMessage, driverAdapterError);
+  }
 
   return new Prisma.PrismaClientKnownRequestError('Foreign key constraint violated', {
     code: PrismaError.ForeignKeyConstraintViolation,
     clientVersion: 'test',
-    meta: {
-      modelName: 'TestModel',
-      driverAdapterError: new DriverAdapterError({
-        originalCode: '23503',
-        originalMessage: 'insert or update violates foreign key constraint',
-        kind: 'ForeignKeyConstraintViolation',
-        ...(omitConstraint ? {} : { constraint }),
-      }),
-    },
+    meta: { modelName: 'TestModel', driverAdapterError },
   });
+}
+
+/**
+ * A raw statement Postgres refused on a CHECK constraint (SQLSTATE 23514), as
+ * a malformed row raises: P2010 with the driver error under
+ * `meta.driverAdapterError`, which the adapter passes through as
+ * `kind: 'postgres'` (#67).
+ */
+export function checkViolation(): Prisma.PrismaClientKnownRequestError {
+  const originalMessage = 'new row violates check constraint';
+
+  return rawQueryFailed(
+    '23514',
+    originalMessage,
+    new DriverAdapterError({ originalCode: '23514', originalMessage, kind: 'postgres' }),
+  );
+}
+
+/** P2010, the class Prisma wraps any raw statement's failure in, with its driver error under `meta`. */
+function rawQueryFailed(
+  sqlState: string,
+  message: string,
+  driverAdapterError: DriverAdapterError,
+): Prisma.PrismaClientKnownRequestError {
+  return new Prisma.PrismaClientKnownRequestError(
+    `\nInvalid \`prisma.$executeRaw()\` invocation:\n\n\nRaw query failed. Code: \`${sqlState}\`. Message: \`${message}\``,
+    { code: PrismaError.RawQueryFailed, clientVersion: 'test', meta: { driverAdapterError } },
+  );
 }
 
 export interface DeadlockOptions {
@@ -276,14 +328,7 @@ export function deadlock(options: DeadlockOptions = {}): Error {
   });
 
   if (shape === 'raw') {
-    return new Prisma.PrismaClientKnownRequestError(
-      '\nInvalid `prisma.$queryRaw()` invocation:\n\n\nRaw query failed. Code: `40P01`. Message: `deadlock detected`',
-      {
-        code: PrismaError.RawQueryFailed,
-        clientVersion: 'test',
-        meta: { driverAdapterError: driverError },
-      },
-    );
+    return rawQueryFailed(sqlState, 'deadlock detected', driverError);
   }
 
   return new Prisma.PrismaClientKnownRequestError(

@@ -1,4 +1,6 @@
 import type { Prisma } from '../client';
+import { driverAdapterCauseOf, sqlStateOf } from './driver-error';
+import { isRecord } from './is-record';
 import { isPrismaForeignKeyConstraintError, isPrismaUniqueConstraintError } from './prisma-errors';
 
 /**
@@ -33,7 +35,10 @@ export interface IdentifiedConstraint {
 
   readonly source: IdentifiedConstraintSource;
 
-  /** SQLSTATE from `cause.originalCode`, when the adapter reported one. */
+  /**
+   * SQLSTATE from `cause.originalCode`, or the postgres passthrough `cause.code`
+   * when there is no `originalCode`, when the adapter reported either.
+   */
   readonly sqlState?: string;
 }
 
@@ -70,10 +75,6 @@ export interface NotAForeignKeyViolation {
 }
 
 export type ForeignKeyIdentity = IdentifiedConstraint | UnidentifiedConstraint | NotAForeignKeyViolation;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 /**
  * Both constructors OMIT `sqlState` rather than carrying an explicit `undefined`.
@@ -126,24 +127,6 @@ function normalizeNames(value: unknown): readonly string[] {
     .filter((entry): entry is string => typeof entry === 'string')
     .map(unquote)
     .filter((entry) => entry.length > 0);
-}
-
-/**
- * Reads the driver adapter's `cause`, which is where the identity lives on this
- * stack. `driverAdapterError` is an `Error` INSTANCE whose `cause` is a plain
- * object; `name` and `cause` are own and enumerable (the real class declares
- * `name` as a class field, shadowing `Error.prototype.name`), while
- * `message`/`stack` are not.
- *
- * Enumerability is irrelevant to this function — it is property access throughout
- * — but it decides what `JSON.stringify(meta)` captures for the callers that log
- * the payload, so `prisma-error.fixtures.ts` pins it.
- */
-function driverAdapterCause(meta: Record<string, unknown>): Record<string, unknown> | undefined {
-  const driverAdapterError = meta['driverAdapterError'];
-  const cause = isRecord(driverAdapterError) ? driverAdapterError['cause'] : undefined;
-
-  return isRecord(cause) ? cause : undefined;
 }
 
 /**
@@ -208,16 +191,26 @@ export function foreignKeyIdentity(error: unknown): ForeignKeyIdentity {
   return identityOf(error);
 }
 
-/** The identity a known request error's driver payload reports, for either reader above. */
+/**
+ * The identity a known request error's driver payload reports, for either
+ * reader above. The identity lives on the driver adapter error's `cause`
+ * under `meta`: `driverAdapterError` is an `Error` INSTANCE whose `cause` is a
+ * plain object; `name` and `cause` are own and enumerable (the real class
+ * declares `name` as a class field, shadowing `Error.prototype.name`), while
+ * `message`/`stack` are not.
+ *
+ * Enumerability is irrelevant here — it is property access throughout — but it
+ * decides what `JSON.stringify(meta)` captures for the callers that log the
+ * payload, so `prisma-error.fixtures.ts` pins it.
+ */
 function identityOf(error: Prisma.PrismaClientKnownRequestError): IdentifiedConstraint | UnidentifiedConstraint {
   const meta = error.meta;
   if (!isRecord(meta)) {
     return unidentified(undefined);
   }
 
-  const cause = driverAdapterCause(meta);
-  const originalCode = cause?.['originalCode'];
-  const sqlState = typeof originalCode === 'string' ? originalCode : undefined;
+  const cause = driverAdapterCauseOf(error);
+  const sqlState = sqlStateOf(cause);
 
   const constraint = cause === undefined ? undefined : cause['constraint'];
   if (isRecord(constraint)) {
