@@ -10,9 +10,9 @@
  * (or `subject`), not on the routing key.
  *
  * `plugin.re_consent_requested` is likewise shared by a household and a user
- * class (#1149): it announces that an activation left a unit without
- * consent for the new manifest's re-consent slugs, and changes no unit
- * enablement. `plugin.updated` is shared the same way (#1153): the activation
+ * class (#1149): it announces that an activation left a unit owing consent
+ * under the new manifest, whichever update first asked for it (#1153), and
+ * changes no unit enablement. `plugin.updated` is shared the same way (#1153): the activation
  * left a switched-on unit owing nothing, and a unit gets one of the two,
  * never both.
  *

@@ -45,10 +45,10 @@ describe('consent-unit events (#1153)', () => {
       expect(kind).toBe('unit_switched_on');
     });
 
-    it('names an act that left a required permission unconsented consent_refused, though it lists nothing as refused (#1153)', () => {
-      // A switch-on that leaves a required permission undecided does not
-      // switch the unit on, and records no refusal for it: only the
-      // requiredSetRefused flag says the act fell short.
+    it('names an act flagged requiredSetRefused consent_refused, even with nothing listed as refused (#1153)', () => {
+      // No recorded act takes this shape: a review that refuses a required
+      // permission lists it under refused too. The case pins the order of
+      // kinds, so the flag alone is enough to make the act consent_refused.
       const kind = consentActEventKind({
         switchedOn: false,
         outcome: outcome({ refused: [], requiredSetRefused: true, switchedOff: true }),

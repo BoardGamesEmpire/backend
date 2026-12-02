@@ -83,7 +83,11 @@ export interface ConsentActOutcome {
   /** Every permission the act refused, with the risk it was refused under. */
   readonly refused: readonly ConsentActDecisionRecord[];
 
-  /** The act refused a permission the manifest requires, so the unit cannot run. */
+  /**
+   * The act refused a permission the manifest requires, so the unit cannot
+   * run. Today it always equals `switchedOff`, because a switch-on that
+   * refuses or lacks a required permission records no act (#1150).
+   */
   readonly requiredSetRefused: boolean;
 
   /** The act switched the unit off. */

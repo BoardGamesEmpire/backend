@@ -284,7 +284,8 @@ type ConsentDecisionState = Readonly<Pick<PluginGrant, 'decidedRiskLevel' | 'sta
 
 /**
  * A consent decision an update approval changed on a row that already stood
- * (#1153): a denial it overturned, or a grant it re-stamped at today's risk.
+ * (#1153): a durable denial it overturned, or a grant it re-stamped at today's
+ * risk.
  * The approval is one consent act with one lifecycle event, so the change is
  * listed there, as the row stood and as the approval left it, rather than
  * announced by an event of its own.
@@ -341,9 +342,9 @@ export class PluginUpdateApprovedEvent extends MutationEvent<Plugin> {
     public readonly grantedPermissions: readonly GrantedPermissionRecord[],
     /**
      * The decisions among those that changed a row that already stood: a
-     * denial overturned or a risk re-stamped, in permission order (#1153). A
-     * decision written where none stood, or re-written exactly as it stood,
-     * is listed in `grantedPermissions` only.
+     * durable denial overturned or a risk re-stamped, in permission order
+     * (#1153). A decision written where none stood, or re-written exactly as
+     * it stood, is listed in `grantedPermissions` only.
      */
     public readonly changedDecisions: readonly ChangedDecisionRecord[],
     /**
@@ -410,12 +411,15 @@ export class PluginLoadFailedEvent extends MutationEvent<Plugin> {
 }
 
 /**
- * Activating a plugin update announced that this household unit does not cover
- * the new manifest's re-consent slugs (#1149). Nothing on the unit enablement
- * changed and nothing was suspended: the household's consent standing is worked out
- * when read, so this event is the durable, notifiable record that a household
- * admin has a review pending, not a state transition. Hence `before` and
- * `after` are the same snapshot, as in {@link PluginUpdateCheckCompletedEvent}.
+ * Activating a plugin update announced that this household unit owes consent
+ * under the new manifest (#1149): a required permission its consent decisions
+ * do not cover, or an optional one whose consent went stale, whether this
+ * update or an earlier one first asked for it (#1153). Nothing on the unit
+ * enablement changed and nothing was suspended: the household's consent
+ * standing is worked out when read, so this event is the durable, notifiable
+ * record that a household admin has a review pending, not a state transition.
+ * Hence `before` and `after` are the same snapshot, as in
+ * {@link PluginUpdateCheckCompletedEvent}.
  *
  * Shares the `plugin.re_consent_requested` routing key with
  * {@link UserPluginReconsentRequestedEvent}; listeners discriminate on
@@ -430,7 +434,7 @@ export class HouseholdPluginReconsentRequestedEvent extends MutationEvent<Househ
 
   constructor(
     unit: HouseholdPluginSwitchSnapshot,
-    /** The re-consent slugs of the activated manifest that this unit does not yet cover. */
+    /** Every permission of the activated manifest this unit owes, in manifest order. */
     public readonly outstandingPermissionSlugs: readonly string[],
     /** The manifest version whose activation announced the review. */
     public readonly manifestVersion: string,
@@ -443,8 +447,9 @@ export class HouseholdPluginReconsentRequestedEvent extends MutationEvent<Househ
 
 /**
  * The user-scope mirror of {@link HouseholdPluginReconsentRequestedEvent}
- * (#1149): an activation announced that this user's unit does not cover the
- * new manifest's re-consent slugs. The unit enablement is untouched.
+ * (#1149): an activation announced that this user's unit owes consent under
+ * the new manifest, whichever update first asked for it (#1153). The unit
+ * enablement is untouched.
  */
 export class UserPluginReconsentRequestedEvent extends MutationEvent<UserPlugin> {
   static readonly eventName = PluginEvent.ReconsentRequested;
@@ -455,7 +460,7 @@ export class UserPluginReconsentRequestedEvent extends MutationEvent<UserPlugin>
 
   constructor(
     unit: UserPluginSwitchSnapshot,
-    /** The re-consent slugs of the activated manifest that this unit does not yet cover. */
+    /** Every permission of the activated manifest this unit owes, in manifest order. */
     public readonly outstandingPermissionSlugs: readonly string[],
     /** The manifest version whose activation announced the review. */
     public readonly manifestVersion: string,
@@ -468,11 +473,13 @@ export class UserPluginReconsentRequestedEvent extends MutationEvent<UserPlugin>
 
 /**
  * Activating a plugin update left this switched-on household unit owing
- * nothing (#1153): the new manifest asks it for no consent it has not given,
- * so it runs the new version as it stands. The other outcome of the same
- * activation is {@link HouseholdPluginReconsentRequestedEvent}; a unit gets
- * one of the two, never both. Nothing on the unit enablement changed, so
- * `before` and `after` are the same snapshot.
+ * nothing (#1153): its consent decisions cover every permission the new
+ * manifest requires of it and every optional one it consented to, whichever
+ * update first asked for it, so it runs the new version as it stands. The
+ * other outcome of the same activation is
+ * {@link HouseholdPluginReconsentRequestedEvent}; a unit gets one of the two,
+ * never both. Nothing on the unit enablement changed, so `before` and `after`
+ * are the same snapshot.
  *
  * Shares the `plugin.updated` routing key with {@link UserPluginUpdatedEvent};
  * listeners discriminate on `instanceof` / `subject`, never on the key.
@@ -497,7 +504,8 @@ export class HouseholdPluginUpdatedEvent extends MutationEvent<HouseholdPlugin> 
 
 /**
  * The user-scope mirror of {@link HouseholdPluginUpdatedEvent} (#1153): an
- * activation left this switched-on user unit owing nothing. The unit
+ * activation left this switched-on user unit owing nothing under the new
+ * manifest, whichever update first asked for a permission. The unit
  * enablement is untouched.
  */
 export class UserPluginUpdatedEvent extends MutationEvent<UserPlugin> {

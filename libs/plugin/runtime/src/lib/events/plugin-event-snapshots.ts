@@ -1,7 +1,7 @@
 import type { HouseholdPlugin, UserPlugin } from '@bge/database';
 
 /**
- * What a plugin event carries of the unit enablement it is about, one copy
+ * What a lifecycle event carries of the unit enablement it is about, one copy
  * of each shape (#1150). A consent act, the unit lifecycle and an update all
  * announce switches, and a field added to one writer's snapshot and not
  * another's would make the same transition read differently depending on who

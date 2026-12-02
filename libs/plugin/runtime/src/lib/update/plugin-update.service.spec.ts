@@ -1501,7 +1501,7 @@ describe('PluginUpdateService', () => {
         ]);
       });
 
-      it('approval lists the denial it overturns on plugin.update_approved, as it stood and as it left it, and announces no grant decision (#1153)', async () => {
+      it('approval lists the durable denial it overturns on plugin.update_approved, as it stood and as it left it, and announces no consent decision (#1153)', async () => {
         db.plugin.findUnique.mockResolvedValue(pendingPlugin(nextRequiringFeedbackRead()));
         db.pluginGrant.findMany.mockResolvedValue([deniedFeedbackRead(), grantedDigest()]);
 
@@ -2545,10 +2545,11 @@ describe('PluginUpdateService', () => {
     });
 
     /**
-     * An optional permission reaches the re-consent list only because its
-     * risk rose, so only a unit holding a Granted decision on it has anything
-     * to re-consent to. A unit that never decided it is asked nothing, where a
-     * required permission still asks every unit (#1369).
+     * A unit owes what its consent standing reads under the next manifest
+     * (#1153). An optional permission it holds no Granted decision on is off,
+     * not owed, so only a unit whose Granted decision no longer covers the
+     * risk is asked about it. A required permission is owed by every unit its
+     * decisions do not cover (#1369).
      */
     describe('a unit with no consent decision on a permission whose risk rose (#1369)', () => {
       const calendarRisen = {
@@ -2712,8 +2713,8 @@ describe('PluginUpdateService', () => {
           enabled: true,
         });
         // A fixed number of reads under the plugin row's lock: each scope's
-        // switched-on units once, and no unit decision at all, since no
-        // permission asks for re-consent.
+        // switched-on units once, and no unit decision at all, since the
+        // manifest asks households and users for no permission.
         expect(db.householdPlugin.findMany).toHaveBeenCalledTimes(1);
         expect(db.householdPlugin.findMany).toHaveBeenCalledWith({ where: { pluginId: 'plugin-1', enabled: true } });
         expect(db.userPlugin.findMany).toHaveBeenCalledTimes(1);
@@ -2794,12 +2795,157 @@ describe('PluginUpdateService', () => {
         expect(db.userPlugin.findMany).toHaveBeenCalledTimes(1);
         expect(order.slice(0, order.indexOf('commit'))).toEqual([]);
       });
+
+      /**
+       * What a unit owes is its consent standing under the activated manifest,
+       * not only what this update changed (#1153). A household that never
+       * answered a permission an earlier update required is still review
+       * pending after a patch release that asks nothing new, so it is asked
+       * again rather than told the update asks it nothing.
+       */
+      describe('a unit still owing a permission an earlier update required (#1153)', () => {
+        const calendarRequired = {
+          ...activeManifest.permissions,
+          checks: [
+            ...activeManifest.permissions.checks,
+            {
+              slug: 'calendar:read',
+              required: true,
+              reason: { en: 'Schedules digests around events.' },
+              consentScope: 'household' as const,
+            },
+          ],
+        };
+
+        beforeEach(() => {
+          // Both manifests already require calendar:read of households at the
+          // same risk, so the update itself asks no household anything new.
+          const householdActive = buildPluginManifest({ scope: 'household', permissions: calendarRequired });
+          db.plugin.findUnique.mockResolvedValue(
+            pendingPlugin(nextManifest({ scope: 'household', permissions: calendarRequired }), {
+              manifestJson: householdActive as unknown as Prisma.JsonValue,
+            }),
+          );
+          db.permission.findMany.mockResolvedValue([
+            feedbackRead,
+            {
+              slug: 'calendar:read',
+              ...UNIT_BOUND_RULES.Household,
+              riskLevel: RiskLevel.Medium,
+            } as unknown as Permission,
+          ]);
+          // household-1 consented to calendar:read when it was asked;
+          // household-2 never answered.
+          routeGrantsByScope([
+            makeGrant(),
+            makeGrant({
+              id: 'grant-2',
+              permissionSlug: 'plugin|demo-sink|manage:digest',
+              decidedRiskLevel: RiskLevel.Low,
+            }),
+            makeGrant({
+              id: 'grant-hh-1',
+              scopeType: PluginGrantScope.Household,
+              scopeId: 'household-1',
+              permissionSlug: 'calendar:read',
+              decidedRiskLevel: RiskLevel.Medium,
+            }),
+          ]);
+        });
+
+        it('asks the unit with no covering decision to re-consent, naming the permission, and sends it no updated event (#1153)', async () => {
+          const result = await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+
+          // The update's own comparison names nothing for households.
+          expect(result.comparison.householdReconsentSlugs).toEqual([]);
+          expect(
+            householdReconsentEvents().map((event) => [event.subjectId, event.outstandingPermissionSlugs]),
+          ).toEqual([['hp-2', ['calendar:read']]]);
+          expect(result.reconsentHouseholdUnits).toEqual([
+            { householdId: 'household-2', outstanding: ['calendar:read'] },
+          ]);
+          expect(householdUpdatedEvents().map((event) => event.subjectId)).not.toContain('hp-2');
+        });
+
+        it('still tells a unit covered on every required permission that it was updated (#1153)', async () => {
+          await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+
+          expect(householdUpdatedEvents().map((event) => event.subjectId)).toEqual(['hp-1']);
+          expect(householdReconsentEvents().map((event) => event.subjectId)).not.toContain('hp-1');
+        });
+
+        it('the staged-update read counts the unit with no covering decision as owing (#1153, #1336)', async () => {
+          const description = await service.describePending('demo-sink');
+
+          expect(description.unitCoverage.household).toEqual({ switchedOn: 2, covered: 1 });
+        });
+      });
+
+      it('asks again about an optional permission whose consent an earlier rise left stale, on a release that changes nothing about it (#1153, #1369)', async () => {
+        // Both manifests ask households for calendar:read as optional. Its
+        // risk rose to Medium before this release; household-1 consented at
+        // Low and never answered again, household-2 never chose it.
+        const calendarOptional = {
+          ...activeManifest.permissions,
+          checks: [
+            ...activeManifest.permissions.checks,
+            {
+              slug: 'calendar:read',
+              required: false,
+              reason: { en: 'Schedules digests around events.' },
+              consentScope: 'household' as const,
+            },
+          ],
+        };
+        const householdActive = buildPluginManifest({ scope: 'household', permissions: calendarOptional });
+        db.plugin.findUnique.mockResolvedValue(
+          pendingPlugin(nextManifest({ scope: 'household', permissions: calendarOptional }), {
+            manifestJson: householdActive as unknown as Prisma.JsonValue,
+          }),
+        );
+        db.permission.findMany.mockResolvedValue([
+          feedbackRead,
+          {
+            slug: 'calendar:read',
+            ...UNIT_BOUND_RULES.Household,
+            riskLevel: RiskLevel.Medium,
+          } as unknown as Permission,
+        ]);
+        routeGrantsByScope([
+          makeGrant(),
+          makeGrant({
+            id: 'grant-2',
+            permissionSlug: 'plugin|demo-sink|manage:digest',
+            decidedRiskLevel: RiskLevel.Low,
+          }),
+          makeGrant({
+            id: 'grant-hh-1',
+            scopeType: PluginGrantScope.Household,
+            scopeId: 'household-1',
+            permissionSlug: 'calendar:read',
+            decidedRiskLevel: RiskLevel.Low,
+          }),
+        ]);
+
+        const result = await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+
+        expect(householdReconsentEvents().map((event) => [event.subjectId, event.outstandingPermissionSlugs])).toEqual([
+          ['hp-1', ['calendar:read']],
+        ]);
+        expect(result.reconsentHouseholdUnits).toEqual([
+          { householdId: 'household-1', outstanding: ['calendar:read'] },
+        ]);
+        // The stale unit is not told it was updated; the one that never chose
+        // the optional permission owes nothing and is.
+        expect(householdUpdatedEvents().map((event) => event.subjectId)).toEqual(['hp-2']);
+      });
     });
   });
 
   /**
    * The household pass's exact user-scope mirror (#225): same batched
-   * candidate shape against `UserPlugin`, driven by `userReconsentSlugs`.
+   * candidate shape against `UserPlugin`, driven by the user-scope checks of
+   * the next manifest (#1153).
    * Household coverage above owns the full matrix; these assert the mirrored
    * wiring plus the two behaviors unique to the scope — user escalations never
    * server-gate, and rowless users are untouched by construction.
@@ -3110,8 +3256,12 @@ describe('PluginUpdateService', () => {
         },
         select: { id: true },
       });
+      // Read in a fixed order, by consent unit and then permission, so the
+      // rejection's list does not depend on how the database returns rows
+      // (#1153).
       expect(db.pluginGrant.findMany).toHaveBeenCalledWith({
         where: { pluginId: 'plugin-1', actId: { in: ['act-hh', 'act-user'] } },
+        orderBy: [{ scopeType: 'asc' }, { scopeId: 'asc' }, { permissionSlug: 'asc' }],
       });
       expect(db.pluginGrant.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['grant-hh', 'grant-user'] } } });
       // The clear claims the plugin row before the acts and decisions are
@@ -3803,7 +3953,7 @@ describe('PluginUpdateService', () => {
         expect(db.householdPlugin.findMany).toHaveBeenCalledWith({ where: { pluginId: 'plugin-1', enabled: true } });
       });
 
-      it('counts every switched-on user as covered when the staged update asks users nothing new (#1336)', async () => {
+      it('counts every switched-on user as covered when the staged update asks users for no permission (#1336, #1153)', async () => {
         const description = await service.describePending('demo-sink');
 
         expect(description.unitCoverage.user).toEqual({ switchedOn: 2, covered: 2 });
@@ -3817,8 +3967,9 @@ describe('PluginUpdateService', () => {
 
         expect(db.userPlugin.count).not.toHaveBeenCalled();
         expect(db.householdPlugin.count).not.toHaveBeenCalled();
-        // Users owe nothing here, so their decisions are not read: only the
-        // units, for the `plugin.updated` each switched-on one is told.
+        // The staged update asks users for no permission, so their decisions
+        // are not read: only the units, for the `plugin.updated` each
+        // switched-on one is told.
         expect(db.userPlugin.findMany).toHaveBeenCalledTimes(1);
         expect(db.pluginGrant.findMany).not.toHaveBeenCalledWith(
           expect.objectContaining({ where: expect.objectContaining({ scopeType: PluginGrantScope.User }) }),

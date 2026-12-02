@@ -149,7 +149,7 @@ export class PluginLifecycleListener implements OnModuleInit, OnApplicationShutd
     const identity = this.buildIdentity(event);
 
     // A wrong row is worse than a missing one here: the fallback would
-    // record a unit row's id as the pluginId and 'unknown' as the slug —
+    // record a unit enablement's id as the pluginId and 'unknown' as the slug —
     // corrupted provenance nothing downstream can detect. Refuse loudly
     // instead; the fix is always an identity branch for the new class.
     if (identity === null) {
@@ -247,8 +247,8 @@ export class PluginLifecycleListener implements OnModuleInit, OnApplicationShutd
     // A configuration write outside a consent act names none (#1153): an
     // act's own write rides its consent-unit event, so this row only ever
     // records a write through the unit lifecycle. The payload keeps the
-    // `actId` key the consent-unit rows carry, so a reader asks one question
-    // of every unit row.
+    // `actId` key the consent-unit lifecycle events carry, so a reader asks
+    // one question of every consent unit's lifecycle event.
     if (event instanceof HouseholdPluginConfigUpdatedEvent) {
       return {
         pluginId: event.after.pluginId,
@@ -261,9 +261,10 @@ export class PluginLifecycleListener implements OnModuleInit, OnApplicationShutd
     }
 
     // Re-consent announcements (#1149) share the plugin.re_consent_requested
-    // routing key across both axes; the class IS the scope. The outstanding
-    // slugs are the durable "why" for the review, read from here by the
-    // notification listener and the timeline, never from a mutable column.
+    // routing key for household and user units alike; the class IS the
+    // consent scope. The outstanding slugs are the durable "why" for the
+    // review, read from here by the notification listener and the timeline,
+    // never from a mutable column.
     if (event instanceof HouseholdPluginReconsentRequestedEvent || event instanceof UserPluginReconsentRequestedEvent) {
       return {
         ...this.unitEnablementIdentity(event.after),
@@ -320,9 +321,9 @@ export class PluginLifecycleListener implements OnModuleInit, OnApplicationShutd
           // this row says which plugin artifact became active.
           provenance: event.provenance,
           grantedPermissions: event.grantedPermissions,
-          // The decisions it changed on rows that already stood, a denial
-          // overturned or a risk re-stamped, as they stood and as it left
-          // them (#1153).
+          // The decisions it changed on rows that already stood, a durable
+          // denial overturned or a risk re-stamped, as they stood and as it
+          // left them (#1153).
           changedDecisions: event.changedDecisions,
           // Whether activation dropped retained server config as
           // schema-invalid under the manifest just promoted (D-CN) — same
@@ -364,7 +365,7 @@ export class PluginLifecycleListener implements OnModuleInit, OnApplicationShutd
     // The remaining Plugin-subject event (the server's ConfigUpdated): id +
     // slug live on whichever snapshot is non-null; no extra context payload.
     // Guarded on the subject: for any OTHER subject the snapshot's id is a
-    // unit row's, and recording it as the pluginId is silent provenance
+    // unit enablement's, and recording it as the pluginId is silent provenance
     // corruption — the caller refuses those loudly instead.
     if (event.subject !== ResourceType.Plugin) {
       return null;
