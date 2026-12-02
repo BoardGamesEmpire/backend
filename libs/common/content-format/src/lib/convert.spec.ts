@@ -390,6 +390,25 @@ Next`,
     }
   });
 
+  // A hard break needs text before and after it on its line: at a paragraph's
+  // start or end Markdown writes it as a stray backslash, or a blank line the
+  // source didn't show.
+  it.each([
+    ['BBCode, after a byte order mark', ContentFormat.BBCode, '\uFEFF\nhello', 'hello'],
+    ['BBCode, after a byte order mark and a space', ContentFormat.BBCode, '\uFEFF \nhello', 'hello'],
+    ['HTML, after a byte order mark', ContentFormat.Html, '\uFEFF<br><br>hello', 'hello'],
+    ['HTML, at the start', ContentFormat.Html, '<br>hello', 'hello'],
+    ['HTML, at the end', ContentFormat.Html, 'hello<br>', 'hello'],
+    ['HTML, at the end of a paragraph before another', ContentFormat.Html, 'a<br><p>b</p>', 'a\n\nb'],
+    ['HTML, alone', ContentFormat.Html, '\uFEFF<br>', ''],
+  ])('drops a line break at either end of a paragraph from %s', (_, format, text, markdown) => {
+    expect(convertToMarkdown(text, format)).toBe(markdown);
+  });
+
+  it('keeps a line break between two lines', () => {
+    expect(convertToMarkdown('\uFEFFa<br>b', ContentFormat.Html)).toBe('a\\\nb');
+  });
+
   it.each([
     ['HTML', ContentFormat.Html, '<b>x</b> '],
     ['BBCode', ContentFormat.BBCode, '[b]x[/b] '],

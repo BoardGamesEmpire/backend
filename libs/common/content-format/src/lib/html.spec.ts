@@ -30,7 +30,7 @@ describe('htmlTree', () => {
       '<video src="https://example.com/v">See <a href="https://example.com/t">the transcript</a>.</video>',
       'See [the transcript](https://example.com/t).',
     ],
-    ['many lines', 'A line<br>'.repeat(800), 'A line\\\n'.repeat(800).trimEnd()],
+    ['many lines', 'A line<br>'.repeat(800), Array(800).fill('A line').join('\\\n')],
     [
       'a blank table',
       `<table>${`<tr>${'<td></td>'.repeat(3)}</tr>\n`.repeat(200)}</table>`,

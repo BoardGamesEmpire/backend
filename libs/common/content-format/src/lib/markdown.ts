@@ -4,6 +4,7 @@ import { gfmFromMarkdown, gfmToMarkdown } from 'mdast-util-gfm';
 import type { Handle } from 'mdast-util-to-markdown';
 import { defaultHandlers, toMarkdown } from 'mdast-util-to-markdown';
 import { gfm } from 'micromark-extension-gfm';
+import { visit } from 'unist-util-visit';
 
 /** The highest number a numbered list item can have: Markdown allows nine digits. */
 const MAX_ITEM_NUMBER = 999_999_999;
@@ -50,8 +51,9 @@ export function parseMarkdown(markdown: string): Root {
  * ends with a newline, which a stored description doesn't need.
  */
 export function serializeMarkdown(tree: Root): string {
-  dropEmpty(tree);
   dropByteOrderMarks(tree);
+  dropEdgeBreaks(tree);
+  dropEmpty(tree);
 
   const markdown = toMarkdown(tree, {
     extensions: [gfmToMarkdown({ tablePipeAlign: false })],
@@ -143,6 +145,31 @@ function dropByteOrderMarks(tree: Root): void {
     // What's left empty goes, and what comes after it is first.
     (nodes.length > 0 ? nodes : tree.children).shift();
   }
+}
+
+/**
+ * Drops the line breaks a paragraph starts or ends with, in place, and those
+ * the tree does: converted HTML holds its first run of text in the tree
+ * itself. A hard break needs text on its line before and after it: at a
+ * paragraph's end it's written as a stray backslash, and at its start as a
+ * blank line the source didn't show, as after a byte order mark that's been
+ * dropped.
+ */
+function dropEdgeBreaks(tree: Root): void {
+  visit(tree, (node) => {
+    if (node.type !== 'root' && node.type !== 'paragraph') {
+      return;
+    }
+
+    const { children } = node;
+    while (children.at(0)?.type === 'break') {
+      children.shift();
+    }
+
+    while (children.at(-1)?.type === 'break') {
+      children.pop();
+    }
+  });
 }
 
 /** Whether `node` is a container that's dropped for having nothing in it. */
