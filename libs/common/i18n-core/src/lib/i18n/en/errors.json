@@ -544,7 +544,12 @@
     "feature_state_not_found": "Plugin '{slug}' is not installed",
     "feature_state_tombstoned": "Plugin '{slug}' was uninstalled and has no feature state",
     "inventory_not_found": "Plugin '{slug}' is not installed",
-    "inventory_tombstoned": "Plugin '{slug}' was uninstalled — reinstall it to manage it again"
+    "inventory_tombstoned": "Plugin '{slug}' was uninstalled — reinstall it to manage it again",
+    "activity_not_found": "There's no plugin '{slug}'",
+    "activity_range_from_after_to": "The start of the range must be before its end",
+    "activity_range_from_too_old": "The range can reach back at most 365 days",
+    "activity_range_span_too_long": "The range can be at most 365 days",
+    "activity_range_to_in_future": "The end of the range can't be in the future"
   },
   "database": {
     "deadlock": "Another change was being applied at the same time. Please retry the request.",

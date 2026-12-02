@@ -894,6 +894,40 @@ describe('PluginExceptionFilter', () => {
     });
   });
 
+  // A plugin's activity read (#67): an unknown plugin, or a range it can't read.
+  describe('plugin activity reads (#67)', () => {
+    it('renders an unknown plugin as 404 with its slug (#67)', () => {
+      filter.catch(new pluginRuntime.PluginActivityNotFoundError('sample'), host);
+
+      expect(rendered().getStatus()).toBe(Http.NotFound);
+      expect(body()).toEqual(
+        expect.objectContaining({
+          code: 'PLUGIN_ACTIVITY_NOT_FOUND',
+          message: 't:errors.plugin.activity_not_found',
+          slug: 'sample',
+        }),
+      );
+      expect(translate).toHaveBeenCalledWith(
+        expect.stringContaining('errors.plugin.activity_not_found'),
+        expect.objectContaining({ args: { slug: 'sample' } }),
+      );
+    });
+
+    it.each([
+      ['from_after_to', 'activity_range_from_after_to'],
+      ['from_too_old', 'activity_range_from_too_old'],
+      ['span_too_long', 'activity_range_span_too_long'],
+      ['to_in_future', 'activity_range_to_in_future'],
+    ] as const)('says why a %s range was refused, as 400 (#67)', (reason, key) => {
+      filter.catch(new pluginRuntime.PluginActivityRangeError(reason), host);
+
+      expect(rendered().getStatus()).toBe(Http.BadRequest);
+      expect(body()['code']).toBe('PLUGIN_ACTIVITY_RANGE');
+      expect(body()['message']).toBe(`t:errors.plugin.${key}`);
+      expect(body()['reason']).toBe(reason);
+    });
+  });
+
   describe('vocabulary completeness', () => {
     /**
      * Error classes the runtime exports that never surface through the

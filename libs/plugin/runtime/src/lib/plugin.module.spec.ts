@@ -1,5 +1,6 @@
 import { PLUGIN_ACTIVE_MANIFEST_READER } from '@bge/database';
 import { GLOBAL_MODULE_METADATA, MODULE_METADATA } from '@nestjs/common/constants.js';
+import { PluginActivityReader } from './activity/plugin-activity.reader';
 import { PluginActivityRecorder } from './activity/plugin-activity.recorder';
 import { PluginActivityStore } from './activity/plugin-activity.store';
 import { PluginConsentActService } from './consent/plugin-consent-act.service';
@@ -65,5 +66,10 @@ describe('PluginModule exports for plugin activity (#67)', () => {
     );
     expect(Reflect.getMetadata(MODULE_METADATA.EXPORTS, PluginModule)).toContain(PluginActivityRecorder);
     expect(Reflect.getMetadata(MODULE_METADATA.EXPORTS, PluginModule)).not.toContain(PluginActivityStore);
+  });
+
+  it('provides and exports the reader, for the HTTP edges that read activity', () => {
+    expect(Reflect.getMetadata(MODULE_METADATA.PROVIDERS, PluginModule)).toContain(PluginActivityReader);
+    expect(Reflect.getMetadata(MODULE_METADATA.EXPORTS, PluginModule)).toContain(PluginActivityReader);
   });
 });
