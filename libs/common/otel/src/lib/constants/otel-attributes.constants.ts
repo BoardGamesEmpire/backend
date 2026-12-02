@@ -57,6 +57,28 @@ export const BGE_OTEL_ATTRIBUTES = {
   ACTOR_EXTERNAL_SYSTEM: 'bge.actor.external_system',
 
   /**
+   * Plugin slug, on plugin activity metrics (#67). Plugin slugs are not PII:
+   * a server-wide package name, the same for every household and user.
+   */
+  PLUGIN_SLUG: 'bge.plugin.slug',
+
+  /**
+   * What a plugin activity metric counts (`OutboundCall` | `Emit` |
+   * `DriverCall` | `Refusal`) (#67). A fixed enum, not PII.
+   */
+  PLUGIN_ACTIVITY_COUNTER: 'bge.plugin.activity_counter',
+
+  /**
+   * The plugin activity counter's label (#67): the canonical host the
+   * plugin manifest declares, an event name, a driver operation, or a fixed
+   * refusal reason. Not PII: each comes from the plugin manifest or a fixed
+   * vocabulary, never from a user's input, and a refused host is never a
+   * label. Never a household or user id: the consent unit rides only as
+   * `ACTOR_PLUGIN_UNIT_SCOPE`, its consent scope.
+   */
+  PLUGIN_ACTIVITY_LABEL: 'bge.plugin.activity_label',
+
+  /**
    * Household scope, when the operation is bounded to a single household.
    */
   HOUSEHOLD_ID: 'bge.household.id',

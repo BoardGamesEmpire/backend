@@ -1,5 +1,7 @@
 import { PLUGIN_ACTIVE_MANIFEST_READER } from '@bge/database';
 import { GLOBAL_MODULE_METADATA, MODULE_METADATA } from '@nestjs/common/constants.js';
+import { PluginActivityRecorder } from './activity/plugin-activity.recorder';
+import { PluginActivityStore } from './activity/plugin-activity.store';
 import { PluginConsentActService } from './consent/plugin-consent-act.service';
 import { PluginServerConsentActService } from './consent/plugin-server-consent-act.service';
 import { PluginGrantAuthorityService } from './grants/plugin-grant-authority.service';
@@ -48,5 +50,20 @@ describe('PluginModule exports for the plugin artifacts lib (#1094)', () => {
     expect(Reflect.getMetadata(MODULE_METADATA.EXPORTS, PluginModule)).toEqual(
       expect.arrayContaining([PluginDirectoryResolverService, PluginGrantAuthorityService, MODULE_OPTIONS_TOKEN]),
     );
+  });
+});
+
+/**
+ * The hooks around outbound calls, emits and driver calls live in other libs
+ * and report to the recorder, so it's exported; the store it writes through
+ * stays internal (#67).
+ */
+describe('PluginModule exports for plugin activity (#67)', () => {
+  it('provides the recorder and its store, and exports only the recorder', () => {
+    expect(Reflect.getMetadata(MODULE_METADATA.PROVIDERS, PluginModule)).toEqual(
+      expect.arrayContaining([PluginActivityRecorder, PluginActivityStore]),
+    );
+    expect(Reflect.getMetadata(MODULE_METADATA.EXPORTS, PluginModule)).toContain(PluginActivityRecorder);
+    expect(Reflect.getMetadata(MODULE_METADATA.EXPORTS, PluginModule)).not.toContain(PluginActivityStore);
   });
 });

@@ -34,19 +34,34 @@ export type PluginUnitCoordinates =
  * between the ability read path and the feature-state derivation so the
  * two can never disagree about what a unit consumes.
  */
-export function grantScopeCoordinatesForUnit(
-  unit: PluginUnitCoordinates,
-): { scopeId: string; scopeType: PluginGrantScope }[] {
-  const serverScope = { scopeType: PluginGrantScope.Server, scopeId: SERVER_SCOPE_SENTINEL };
+export function grantScopeCoordinatesForUnit(unit: PluginUnitCoordinates): PluginScopeCoordinates[] {
+  const serverScope = scopeCoordinatesOfUnit({ scopeType: 'Server' });
 
+  return unit.scopeType === 'Server' ? [serverScope] : [serverScope, scopeCoordinatesOfUnit(unit)];
+}
+
+/** A consent unit as the tables keyed by one store it: a consent scope and an id. */
+export interface PluginScopeCoordinates {
+  /** Household.id or User.id, or {@link SERVER_SCOPE_SENTINEL} for the Server unit. */
+  readonly scopeId: string;
+
+  readonly scopeType: PluginGrantScope;
+}
+
+/**
+ * The unit's own coordinates, as every table keyed by consent unit stores
+ * them: plugin grants (#60) and plugin activity buckets (#67). The Server
+ * unit is the sentinel, a Household or User unit its own id.
+ */
+export function scopeCoordinatesOfUnit(unit: PluginUnitCoordinates): PluginScopeCoordinates {
   switch (unit.scopeType) {
     case 'Server':
-      return [serverScope];
+      return { scopeType: PluginGrantScope.Server, scopeId: SERVER_SCOPE_SENTINEL };
     case 'Household':
-      return [serverScope, { scopeType: PluginGrantScope.Household, scopeId: unit.householdId }];
+      return { scopeType: PluginGrantScope.Household, scopeId: unit.householdId };
     case 'User':
-      return [serverScope, { scopeType: PluginGrantScope.User, scopeId: unit.userId }];
+      return { scopeType: PluginGrantScope.User, scopeId: unit.userId };
     default:
-      throw new RangeError(`Unhandled plugin unit scope type: ${JSON.stringify(unit)}`);
+      throw new RangeError(`Unhandled plugin unit consent scope: ${JSON.stringify(unit)}`);
   }
 }
