@@ -535,10 +535,9 @@ describe('PluginLifecycleListener', () => {
       const event = new HouseholdPluginReconsentRequestedEvent(
         { id: 'hp-1', householdId: 'household-1', pluginId: 'plugin-1', enabled: true },
         ['plugin|demo-sink|update:calendar'],
-        '1.3.0',
+        { manifestVersion: '1.3.0', pluginSlug: 'demo-sink' },
         initiatedAt,
       );
-      db.plugin.findUnique.mockResolvedValue({ slug: 'demo-sink' } as Plugin);
 
       emitter.emit(PluginEvent.ReconsentRequested, event);
       await flush();
@@ -559,10 +558,9 @@ describe('PluginLifecycleListener', () => {
       const event = new UserPluginReconsentRequestedEvent(
         { id: 'up-1', userId: 'user-1', pluginId: 'plugin-1', enabled: true },
         ['read:user_digest'],
-        '1.3.0',
+        { manifestVersion: '1.3.0', pluginSlug: 'demo-sink' },
         initiatedAt,
       );
-      db.plugin.findUnique.mockResolvedValue({ slug: 'demo-sink' } as Plugin);
 
       emitter.emit(PluginEvent.ReconsentRequested, event);
       await flush();
@@ -731,10 +729,15 @@ describe('PluginLifecycleListener', () => {
         );
       });
 
-      it('persists an Updated row for a household unit with the activated version and an empty payload', async () => {
-        db.plugin.findUnique.mockResolvedValue({ slug: 'demo-sink' } as Plugin);
-
-        emitter.emit(PluginEvent.Updated, new HouseholdPluginUpdatedEvent(householdUnit, '1.3.0', initiatedAt));
+      it('persists an Updated row for a household unit with the activated version and an empty payload, reading no plugin row for the slug the event names (#1153)', async () => {
+        emitter.emit(
+          PluginEvent.Updated,
+          new HouseholdPluginUpdatedEvent(
+            householdUnit,
+            { manifestVersion: '1.3.0', pluginSlug: 'demo-sink' },
+            initiatedAt,
+          ),
+        );
         await flush();
 
         expect(createdRow()).toEqual(
@@ -748,12 +751,16 @@ describe('PluginLifecycleListener', () => {
             payload: {},
           }),
         );
+        // One activation emits this for every switched-on unit, so a lookup
+        // per row would scale with the plugin's installs.
+        expect(db.plugin.findUnique).not.toHaveBeenCalled();
       });
 
       it('persists an Updated row for a user unit with User scope coordinates', async () => {
-        db.plugin.findUnique.mockResolvedValue({ slug: 'demo-sink' } as Plugin);
-
-        emitter.emit(PluginEvent.Updated, new UserPluginUpdatedEvent(userUnit, '1.3.0', initiatedAt));
+        emitter.emit(
+          PluginEvent.Updated,
+          new UserPluginUpdatedEvent(userUnit, { manifestVersion: '1.3.0', pluginSlug: 'demo-sink' }, initiatedAt),
+        );
         await flush();
 
         expect(createdRow()).toEqual(

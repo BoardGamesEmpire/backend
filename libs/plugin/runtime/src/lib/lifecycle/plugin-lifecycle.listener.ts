@@ -241,7 +241,11 @@ export class PluginLifecycleListener implements OnModuleInit, OnApplicationShutd
     // An activation that left a switched-on unit owing nothing (#1153). The
     // class is the scope, as for the re-consent announcement it pairs with.
     if (event instanceof HouseholdPluginUpdatedEvent || event instanceof UserPluginUpdatedEvent) {
-      return { ...this.unitEnablementIdentity(event.after), manifestVersion: event.manifestVersion, payload: {} };
+      return {
+        ...this.unitEnablementIdentity(event.after, event.pluginSlug),
+        manifestVersion: event.manifestVersion,
+        payload: {},
+      };
     }
 
     // A configuration write outside a consent act names none (#1153): an
@@ -267,7 +271,7 @@ export class PluginLifecycleListener implements OnModuleInit, OnApplicationShutd
     // never from a mutable column.
     if (event instanceof HouseholdPluginReconsentRequestedEvent || event instanceof UserPluginReconsentRequestedEvent) {
       return {
-        ...this.unitEnablementIdentity(event.after),
+        ...this.unitEnablementIdentity(event.after, event.pluginSlug),
         manifestVersion: event.manifestVersion,
         payload: { outstandingPermissionSlugs: event.outstandingPermissionSlugs },
       };
@@ -413,20 +417,20 @@ export class PluginLifecycleListener implements OnModuleInit, OnApplicationShutd
   /**
    * A household or user unit enablement's row coordinates, for the events
    * that carry the row itself rather than a consent unit: the re-consent
-   * announcement and the update that left a unit owing nothing.
+   * announcement and the update that left a unit owing nothing. Both come
+   * from an activation, one per switched-on unit, and name the plugin's
+   * slug, so no row of theirs reads the plugin row to find it (#1153).
    */
   private unitEnablementIdentity(
     unit: HouseholdPluginSwitchSnapshot | UserPluginSwitchSnapshot,
+    pluginSlug: string,
   ): Pick<LifecycleRowIdentity, 'pluginId' | 'pluginSlug' | 'scopeId' | 'scopeType'> {
-    if ('householdId' in unit) {
-      return this.consentUnitIdentity({
-        scopeType: 'Household',
-        pluginId: unit.pluginId,
-        householdId: unit.householdId,
-      });
-    }
+    const coordinates =
+      'householdId' in unit
+        ? this.consentUnitIdentity({ scopeType: 'Household', pluginId: unit.pluginId, householdId: unit.householdId })
+        : this.consentUnitIdentity({ scopeType: 'User', pluginId: unit.pluginId, userId: unit.userId });
 
-    return this.consentUnitIdentity({ scopeType: 'User', pluginId: unit.pluginId, userId: unit.userId });
+    return { ...coordinates, pluginSlug };
   }
 
   /**

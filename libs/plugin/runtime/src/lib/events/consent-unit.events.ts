@@ -31,20 +31,30 @@ export type ConsentUnitRef =
   | { readonly pluginId: string; readonly pluginSlug: string; readonly scopeType: 'Server' }
   | { readonly pluginId: string; readonly scopeType: 'User'; readonly userId: string };
 
+/**
+ * A household's unit enablement as a consent-unit event carries it: its
+ * switch, plus its configuration document when the act wrote one. An act's
+ * write announces no configuration event of its own, so this is the only
+ * record of the document it replaced and the one it wrote (#1153).
+ */
+export type HouseholdConsentUnitSnapshot = HouseholdPluginSwitchSnapshot &
+  Readonly<Partial<Pick<HouseholdPlugin, 'config'>>>;
+
 /** The unit enablement an event is about: a household's, a user's, or the plugin row's for the server. */
-export type ConsentUnitSnapshot = HouseholdPluginSwitchSnapshot | PluginEnablementSnapshot | UserPluginSwitchSnapshot;
+export type ConsentUnitSnapshot = HouseholdConsentUnitSnapshot | PluginEnablementSnapshot | UserPluginSwitchSnapshot;
 
 /**
  * What an event did to one consent unit's enablement: its scope with the row
  * before and after, of that scope's own shape (#1153). The scope and the
  * snapshots arrive together, so an emitter cannot pair a household's scope
  * with the plugin row. `before` is `null` only on a household or user unit's
- * first switch-on, which creates the row; the server's row always exists.
+ * first switch-on, which creates the row; the server's row always exists. A
+ * household's snapshots carry `config` exactly when the act wrote it.
  */
 export type ConsentUnitChange =
   | {
-      readonly after: HouseholdPluginSwitchSnapshot;
-      readonly before: HouseholdPluginSwitchSnapshot | null;
+      readonly after: HouseholdConsentUnitSnapshot;
+      readonly before: HouseholdConsentUnitSnapshot | null;
       readonly scopeType: 'Household';
     }
   | {
@@ -71,7 +81,11 @@ export interface ConsentActOutcome {
 
   readonly actKind: PluginConsentActKind;
 
-  /** The act wrote the unit's configuration document; no separate configuration event follows. */
+  /**
+   * The act wrote the unit's configuration document; no separate
+   * configuration event follows. The documents before and after ride the
+   * event's household snapshots, so the audit log diffs them.
+   */
   readonly configWritten: boolean;
 
   /** Every permission the act granted, with the risk it was granted under. */

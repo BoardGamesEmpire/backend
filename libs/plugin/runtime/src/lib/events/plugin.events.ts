@@ -411,6 +411,17 @@ export class PluginLoadFailedEvent extends MutationEvent<Plugin> {
 }
 
 /**
+ * The release an activation made active, as its per-unit events name it
+ * (#1153). The plugin's slug rides along because activation already holds
+ * it, so the lifecycle listener records each unit's row without reading the
+ * plugin row again: one activation emits an event for every switched-on unit.
+ */
+export interface ActivatedRelease {
+  readonly manifestVersion: string;
+  readonly pluginSlug: string;
+}
+
+/**
  * Activating a plugin update announced that this household unit owes consent
  * under the new manifest (#1149): a required permission its consent decisions
  * do not cover, or an optional one whose consent went stale, whether this
@@ -432,16 +443,22 @@ export class HouseholdPluginReconsentRequestedEvent extends MutationEvent<Househ
   readonly subject = ResourceType.HouseholdPlugin;
   readonly subjectId: string;
 
+  /** The manifest version whose activation announced the review. */
+  readonly manifestVersion: string;
+
+  readonly pluginSlug: string;
+
   constructor(
     unit: HouseholdPluginSwitchSnapshot,
     /** Every permission of the activated manifest this unit owes, in manifest order. */
     public readonly outstandingPermissionSlugs: readonly string[],
-    /** The manifest version whose activation announced the review. */
-    public readonly manifestVersion: string,
+    release: ActivatedRelease,
     initiatedAt: Date,
   ) {
     super(unit, unit, initiatedAt);
     this.subjectId = unit.id;
+    this.manifestVersion = release.manifestVersion;
+    this.pluginSlug = release.pluginSlug;
   }
 }
 
@@ -458,16 +475,22 @@ export class UserPluginReconsentRequestedEvent extends MutationEvent<UserPlugin>
   readonly subject = ResourceType.UserPlugin;
   readonly subjectId: string;
 
+  /** The manifest version whose activation announced the review. */
+  readonly manifestVersion: string;
+
+  readonly pluginSlug: string;
+
   constructor(
     unit: UserPluginSwitchSnapshot,
     /** Every permission of the activated manifest this unit owes, in manifest order. */
     public readonly outstandingPermissionSlugs: readonly string[],
-    /** The manifest version whose activation announced the review. */
-    public readonly manifestVersion: string,
+    release: ActivatedRelease,
     initiatedAt: Date,
   ) {
     super(unit, unit, initiatedAt);
     this.subjectId = unit.id;
+    this.manifestVersion = release.manifestVersion;
+    this.pluginSlug = release.pluginSlug;
   }
 }
 
@@ -491,14 +514,16 @@ export class HouseholdPluginUpdatedEvent extends MutationEvent<HouseholdPlugin> 
   readonly subject = ResourceType.HouseholdPlugin;
   readonly subjectId: string;
 
-  constructor(
-    unit: HouseholdPluginSwitchSnapshot,
-    /** The manifest version the activation made active. */
-    public readonly manifestVersion: string,
-    initiatedAt: Date,
-  ) {
+  /** The manifest version the activation made active. */
+  readonly manifestVersion: string;
+
+  readonly pluginSlug: string;
+
+  constructor(unit: HouseholdPluginSwitchSnapshot, release: ActivatedRelease, initiatedAt: Date) {
     super(unit, unit, initiatedAt);
     this.subjectId = unit.id;
+    this.manifestVersion = release.manifestVersion;
+    this.pluginSlug = release.pluginSlug;
   }
 }
 
@@ -515,13 +540,15 @@ export class UserPluginUpdatedEvent extends MutationEvent<UserPlugin> {
   readonly subject = ResourceType.UserPlugin;
   readonly subjectId: string;
 
-  constructor(
-    unit: UserPluginSwitchSnapshot,
-    /** The manifest version the activation made active. */
-    public readonly manifestVersion: string,
-    initiatedAt: Date,
-  ) {
+  /** The manifest version the activation made active. */
+  readonly manifestVersion: string;
+
+  readonly pluginSlug: string;
+
+  constructor(unit: UserPluginSwitchSnapshot, release: ActivatedRelease, initiatedAt: Date) {
     super(unit, unit, initiatedAt);
     this.subjectId = unit.id;
+    this.manifestVersion = release.manifestVersion;
+    this.pluginSlug = release.pluginSlug;
   }
 }

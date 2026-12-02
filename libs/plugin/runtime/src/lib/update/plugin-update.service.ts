@@ -39,6 +39,7 @@ import { planServerAcceptance, planServerApproval, staleShownRisks } from '../co
 import { writeConsentAct } from '../consent/write-consent-act';
 import { householdSwitchSnapshot, userSwitchSnapshot } from '../events/plugin-event-snapshots';
 import type {
+  ActivatedRelease,
   ChangedDecisionRecord,
   DeletedPreConsentRecord,
   GrantedPermissionRecord,
@@ -2123,19 +2124,24 @@ export class PluginUpdateService {
       ),
     );
 
+    // Every per-unit event below names the release, slug included, so the
+    // lifecycle listener writes each unit's row without a read of its own.
+    const release: ActivatedRelease = { manifestVersion: next.manifest.version, pluginSlug: before.slug };
+
     // One announcement per unit that owes re-consent under the activated
     // manifest (#1149, #1153): the durable, notifiable record that a household
-    // admin or user has a review pending. What it owes is its consent standing
-    // after activation, so a permission an earlier update asked for and the
-    // unit never answered is named again. The unit enablement did not change,
-    // so each event carries one snapshot.
+    // admin or user has a review pending. What it owes is read from its
+    // consent decisions after activation, so a permission an earlier update
+    // asked for and the unit never answered is named again, and so is an
+    // optional grant whose risk rose (#1369). The unit enablement did not
+    // change, so each event carries one snapshot.
     for (const candidate of outcome.reconsentHouseholdUnits) {
       this.emitter.emit(
         HouseholdPluginReconsentRequestedEvent.eventName,
         new HouseholdPluginReconsentRequestedEvent(
           householdSwitchSnapshot(candidate.unit),
           candidate.outstanding,
-          next.manifest.version,
+          release,
           initiatedAt,
         ),
       );
@@ -2147,7 +2153,7 @@ export class PluginUpdateService {
         new UserPluginReconsentRequestedEvent(
           userSwitchSnapshot(candidate.unit),
           candidate.outstanding,
-          next.manifest.version,
+          release,
           initiatedAt,
         ),
       );
@@ -2161,14 +2167,14 @@ export class PluginUpdateService {
     for (const unit of outcome.updatedHouseholdUnits) {
       this.emitter.emit(
         HouseholdPluginUpdatedEvent.eventName,
-        new HouseholdPluginUpdatedEvent(householdSwitchSnapshot(unit), next.manifest.version, initiatedAt),
+        new HouseholdPluginUpdatedEvent(householdSwitchSnapshot(unit), release, initiatedAt),
       );
     }
 
     for (const unit of outcome.updatedUserUnits) {
       this.emitter.emit(
         UserPluginUpdatedEvent.eventName,
-        new UserPluginUpdatedEvent(userSwitchSnapshot(unit), next.manifest.version, initiatedAt),
+        new UserPluginUpdatedEvent(userSwitchSnapshot(unit), release, initiatedAt),
       );
     }
   }
@@ -2179,16 +2185,22 @@ export class PluginUpdateService {
    * announce re-consent, and the staged-update read calls it outside one to
    * count the units already covered, so the two cannot disagree (#1336).
    *
-   * What a unit owes is its consent standing under `next`, not only what this
-   * update changed (#1153): every permission `next` asks of the unit's scope
-   * is a candidate, so a unit that never answered a permission an earlier
-   * update required still owes it after a later release that asks nothing
-   * new. Whether a Granted row still covers is `decideConsentCheck`, the rule
-   * the consent standing and the consent surface read, so a unit the standing
-   * reads as owing is a unit counted as owing here (#1149). The update's own
-   * re-consent slugs need no separate place: the comparison lists a slug for
-   * a scope only where `next` checks it at that scope, so they are always
-   * among the candidates.
+   * What a unit owes is read from its consent decisions under `next`, not
+   * only from what this update changed (#1153): every permission `next` asks
+   * of the unit's scope is a candidate, so a unit that never answered a
+   * permission an earlier update required still owes it after a later
+   * release that asks nothing new. A unit owes every required permission
+   * whose decision does not confer, and every optional one it granted whose
+   * decision no longer covers (#1369). Whether a Granted row still covers is
+   * `decideConsentCheck`, the rule the consent standing and the consent
+   * surface read, so every required permission the standing lists as
+   * outstanding is owed here (#1149). A stale optional grant is owed here as
+   * well, though the standing lists it under `optionalOff` as `risk_raised`,
+   * not under `outstanding`: the unit is asked to review it, while its state
+   * does not read `review_pending`, because nothing it requires is missing.
+   * The update's own re-consent slugs need no separate place: the comparison
+   * lists a slug for a scope only where `next` checks it at that scope, so
+   * they are always among the candidates.
    *
    * With `readSettled`, it also returns each scope's switched-on units that
    * owe nothing, the ones activation tells the update landed (#1153). A unit

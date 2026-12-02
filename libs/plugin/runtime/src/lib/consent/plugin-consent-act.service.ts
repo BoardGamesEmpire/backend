@@ -609,7 +609,7 @@ export class PluginConsentActService {
     emitConsentActEvent(
       this.emitter,
       {
-        change: unitChange(unitBefore, unit),
+        change: unitChange(unitBefore, unit, outcome.configWritten),
         // A unit already on that the act leaves on was not switched on by it,
         // so a toggle or a switch-on over a running unit gives or refuses
         // consent instead.
@@ -628,16 +628,21 @@ export class PluginConsentActService {
 /**
  * The unit enablement before and after an act, both from the same unit's
  * rows, so the scope the event names and the snapshots it carries agree.
+ * When the act wrote a household's configuration, both snapshots carry the
+ * document as well: the act's event is the only audit row for that write,
+ * and a diff of the switch alone would record nothing of it (#1153).
  */
-function unitChange(before: UnitEnablement | null, after: UnitEnablement): ConsentUnitChange {
+function unitChange(before: UnitEnablement | null, after: UnitEnablement, configWritten: boolean): ConsentUnitChange {
   if (isHouseholdEnablement(after)) {
     // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- before is the same unit enablement as after, read before the act, but TypeScript narrows only after (#1321)
     const householdBefore = before as HouseholdPlugin | null;
+    const snapshot = (row: HouseholdPlugin) =>
+      configWritten ? { ...householdSwitchSnapshot(row), config: row.config } : householdSwitchSnapshot(row);
 
     return {
       scopeType: 'Household',
-      before: householdBefore === null ? null : householdSwitchSnapshot(householdBefore),
-      after: householdSwitchSnapshot(after),
+      before: householdBefore === null ? null : snapshot(householdBefore),
+      after: snapshot(after),
     };
   }
 

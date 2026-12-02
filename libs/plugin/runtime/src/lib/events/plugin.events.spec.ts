@@ -206,12 +206,13 @@ describe('plugin lifecycle events', () => {
       const event = new HouseholdPluginReconsentRequestedEvent(
         unit,
         ['plugin|demo-sink|update:calendar', 'calendar:read'],
-        '1.3.0',
+        { manifestVersion: '1.3.0', pluginSlug: 'demo-sink' },
         initiatedAt,
       );
 
       expect(event.outstandingPermissionSlugs).toEqual(['plugin|demo-sink|update:calendar', 'calendar:read']);
       expect(event.manifestVersion).toBe('1.3.0');
+      expect(event.pluginSlug).toBe('demo-sink');
       expect(event.subject).toBe('HouseholdPlugin');
       expect(event.subjectId).toBe('hp_1');
       expect(event.action).toBe('update');
@@ -223,10 +224,16 @@ describe('plugin lifecycle events', () => {
   describe('UserPluginReconsentRequestedEvent', () => {
     it('shares the ReconsentRequested routing key and disambiguates on subject (#1149)', () => {
       const unit = { id: 'up_1', userId: 'user_1', pluginId: 'plg_1', enabled: true };
-      const event = new UserPluginReconsentRequestedEvent(unit, ['read:user_digest'], '1.3.0', initiatedAt);
+      const event = new UserPluginReconsentRequestedEvent(
+        unit,
+        ['read:user_digest'],
+        { manifestVersion: '1.3.0', pluginSlug: 'demo-sink' },
+        initiatedAt,
+      );
 
       expect(event.outstandingPermissionSlugs).toEqual(['read:user_digest']);
       expect(event.manifestVersion).toBe('1.3.0');
+      expect(event.pluginSlug).toBe('demo-sink');
       expect(event.subject).toBe('UserPlugin');
       expect(event.subjectId).toBe('up_1');
       expect(event.before).toBe(event.after);
@@ -237,9 +244,14 @@ describe('plugin lifecycle events', () => {
   describe('HouseholdPluginUpdatedEvent', () => {
     it('announces the activated manifest version with an unchanged row (#1153)', () => {
       const unit = { id: 'hp_1', householdId: 'hh_1', pluginId: 'plg_1', enabled: true };
-      const event = new HouseholdPluginUpdatedEvent(unit, '1.3.0', initiatedAt);
+      const event = new HouseholdPluginUpdatedEvent(
+        unit,
+        { manifestVersion: '1.3.0', pluginSlug: 'demo-sink' },
+        initiatedAt,
+      );
 
       expect(event.manifestVersion).toBe('1.3.0');
+      expect(event.pluginSlug).toBe('demo-sink');
       expect(event.subject).toBe('HouseholdPlugin');
       expect(event.subjectId).toBe('hp_1');
       expect(event.action).toBe('update');
@@ -251,9 +263,14 @@ describe('plugin lifecycle events', () => {
   describe('UserPluginUpdatedEvent', () => {
     it('shares the Updated routing key and disambiguates on subject (#1153)', () => {
       const unit = { id: 'up_1', userId: 'user_1', pluginId: 'plg_1', enabled: true };
-      const event = new UserPluginUpdatedEvent(unit, '1.3.0', initiatedAt);
+      const event = new UserPluginUpdatedEvent(
+        unit,
+        { manifestVersion: '1.3.0', pluginSlug: 'demo-sink' },
+        initiatedAt,
+      );
 
       expect(event.manifestVersion).toBe('1.3.0');
+      expect(event.pluginSlug).toBe('demo-sink');
       expect(event.subject).toBe('UserPlugin');
       expect(event.subjectId).toBe('up_1');
       expect(event.before).toBe(event.after);

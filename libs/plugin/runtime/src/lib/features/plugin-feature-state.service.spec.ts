@@ -725,7 +725,7 @@ describe('PluginFeatureStateService', () => {
       expect(result?.consent.lastActAt).toBeNull();
     });
 
-    it('is reported on the tombstoned short-circuit too, because acts survive an uninstall', async () => {
+    it('is reported for an uninstalled plugin too, because acts survive an uninstall (#1153)', async () => {
       mockConsentActGroups(db, [{ pluginId: 'plg_1', decidedAt: LAST_ACT_AT }]);
       db.plugin.findUnique.mockResolvedValue(pluginRow({ uninstalledAt: new Date('2026-08-01T00:00:00Z') }) as never);
 

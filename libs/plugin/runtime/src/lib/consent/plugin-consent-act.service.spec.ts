@@ -822,6 +822,14 @@ describe('PluginConsentActService', () => {
         expect(emitted()[0].event.act).toEqual(
           expect.objectContaining({ actId: 'act-1', manifestVersion: '1.2.0', configWritten: true, refused: [] }),
         );
+        // The one event is the write's only audit row, so its snapshots carry
+        // the document replaced and the one written (#1153).
+        expect(emitted()[0].event.before).toEqual(
+          expect.objectContaining({ enabled: true, config: { webhookUrl: 42 } }),
+        );
+        expect(emitted()[0].event.after).toEqual(
+          expect.objectContaining({ enabled: true, config: { webhookUrl: 'https://new.test' } }),
+        );
       });
     });
 
@@ -843,6 +851,10 @@ describe('PluginConsentActService', () => {
       const [{ event }] = emitted();
       expect(event.unit).toEqual(HOUSEHOLD_REF);
       expect(event.before).toBeNull();
+      expect(event.after).toEqual({
+        ...householdSnapshot(makeHouseholdRow()),
+        config: { webhookUrl: 'https://example.com' },
+      });
       expect(event.act).toEqual(
         expect.objectContaining({ granted: [decided(REQUIRED), decided(OPTIONAL)], configWritten: true }),
       );
