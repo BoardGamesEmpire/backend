@@ -16,13 +16,11 @@ import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
 import { PluginConfigSchemaUnusableError } from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import {
-  HouseholdPluginConfigUpdatedEvent,
-  HouseholdPluginDisabledEvent,
-  HouseholdPluginEnabledEvent,
-  PluginGrantCreatedEvent,
-  PluginGrantRejectedEvent,
-  UserPluginEnabledEvent,
-} from '../events/plugin.events';
+  PluginConsentGivenEvent,
+  PluginConsentRefusedEvent,
+  PluginUnitSwitchedOnEvent,
+} from '../events/consent-unit.events';
+import { HouseholdPluginConfigUpdatedEvent } from '../events/plugin.events';
 import type { PluginGrantAuthorityService } from '../grants/plugin-grant-authority.service';
 import { buildPluginModuleOptions } from '../testing/plugin-module-options.fixture';
 import { PluginUnitAuthorityError, PluginUnitConfigRequiredError } from '../units/unit.errors';
@@ -363,6 +361,19 @@ describe('PluginConsentActService', () => {
 
   const emitted = () => emitter.emit.mock.calls.map(([name, event]) => ({ name, event }));
 
+  /** The household unit enablement as a consent-unit event carries it. */
+  const householdSnapshot = (row: HouseholdPlugin) => ({
+    id: row.id,
+    householdId: row.householdId,
+    pluginId: row.pluginId,
+    enabled: row.enabled,
+  });
+
+  const HOUSEHOLD_REF = { scopeType: 'Household', householdId: 'hh-1', pluginId: 'plugin-1' } as const;
+
+  /** A decision as an act's outcome lists it: every one in the tests is decided at Low risk. */
+  const decided = (permissionSlug: string) => ({ permissionSlug, decidedRiskLevel: RiskLevel.Low });
+
   /** Nothing reached the tables a consent act writes. */
   const expectNothingWritten = () => {
     expect(db.pluginConsentAct.create).not.toHaveBeenCalled();
@@ -526,9 +537,16 @@ describe('PluginConsentActService', () => {
       );
       expect(result.unit).toEqual(expect.objectContaining({ userId: 'user-1', enabled: true }));
 
-      const enabled = emitted().filter(({ event }) => event instanceof UserPluginEnabledEvent);
-      expect(enabled).toHaveLength(1);
-      expect(enabled[0].event.before).toBeNull();
+      // One lifecycle event for the act, naming the user's unit (#1153).
+      expect(emitted().map(({ event }) => event.constructor)).toEqual([PluginUnitSwitchedOnEvent]);
+
+      const [{ event }] = emitted();
+      expect(event.unit).toEqual({ scopeType: 'User', userId: 'user-1', pluginId: 'plugin-1' });
+      expect(event.before).toBeNull();
+      expect(event.after).toEqual({ id: 'up-1', userId: 'user-1', pluginId: 'plugin-1', enabled: true });
+      expect(event.act).toEqual(
+        expect.objectContaining({ actId: 'act-1', actKind: 'SwitchOn', granted: [decided(USER_OPTIONAL)] }),
+      );
     });
 
     it('a user switch-on of a plugin that requests nothing at user scope is refused before any lock (#381, #1150)', async () => {
@@ -603,17 +621,23 @@ describe('PluginConsentActService', () => {
 
       expect(db.pluginConsentAct.create).toHaveBeenCalledTimes(1);
       // Every planned decision is written with the act, so its actId names the
-      // act that last set it, but only a changed row is announced.
+      // act that last set it.
       expect(db.pluginGrant.upsert).toHaveBeenCalledTimes(2);
       expect(db.householdPlugin.upsert).toHaveBeenCalledWith(
         expect.objectContaining({ update: { enabled: true, config: undefined } }),
       );
       expect(result.changed).toBe(true);
       expect(result.unit).toEqual(expect.objectContaining({ enabled: true }));
-      // No consent decision changed, so the switch event is what names the
-      // act in the lifecycle table.
-      expect(emitted().map(({ event }) => event.constructor)).toEqual([HouseholdPluginEnabledEvent]);
-      expect(emitted()[0].event.act).toEqual({ manifestVersion: '1.2.0', actId: 'act-1' });
+      // No consent decision changed, but the act is still one event, and it
+      // lists every decision the act wrote (#1153).
+      expect(emitted().map(({ event }) => event.constructor)).toEqual([PluginUnitSwitchedOnEvent]);
+
+      const [{ event }] = emitted();
+      expect(event.before).toEqual(householdSnapshot(makeHouseholdRow({ enabled: false })));
+      expect(event.after).toEqual(householdSnapshot(makeHouseholdRow()));
+      expect(event.act).toEqual(
+        expect.objectContaining({ actId: 'act-1', granted: [decided(REQUIRED), decided(OPTIONAL)], refused: [] }),
+      );
     });
 
     it('a household switch-on without config is refused when the manifest requires one and none is retained (#1150)', async () => {
@@ -640,10 +664,24 @@ describe('PluginConsentActService', () => {
       expect(db.householdPlugin.upsert).not.toHaveBeenCalled();
       expect(db.householdPlugin.update).not.toHaveBeenCalled();
       expect(result).toEqual(expect.objectContaining({ changed: true, switchedOff: false, unit: householdRow }));
-      expect(emitted().map(({ event }) => event.constructor)).toEqual([
-        PluginGrantCreatedEvent,
-        PluginGrantCreatedEvent,
-      ]);
+      // The unit was already on, so the act gave consent rather than
+      // switching anything on (#1153).
+      expect(emitted().map(({ event }) => event.constructor)).toEqual([PluginConsentGivenEvent]);
+
+      const [{ event }] = emitted();
+      expect(event.before).toEqual(householdSnapshot(makeHouseholdRow()));
+      expect(event.after).toEqual(event.before);
+      expect(event.act).toEqual(expect.objectContaining({ granted: [decided(REQUIRED), decided(OPTIONAL)] }));
+    });
+
+    it('a first household switch-on that refuses an optional permission is the unit switching on, listing the refusal (#1153)', async () => {
+      await service.switchOn({ ...householdSwitchOn, answers: [granted(REQUIRED), denied(OPTIONAL)] });
+
+      // Switched on comes first in the kind order, whatever the act refused.
+      expect(emitted().map(({ event }) => event.constructor)).toEqual([PluginUnitSwitchedOnEvent]);
+      expect(emitted()[0].event.act).toEqual(
+        expect.objectContaining({ granted: [decided(REQUIRED)], refused: [decided(OPTIONAL)], switchedOff: false }),
+      );
     });
 
     /**
@@ -746,7 +784,8 @@ describe('PluginConsentActService', () => {
           [{ update: Record<string, unknown> }],
         ];
         expect(update).toEqual({ enabled: true });
-        expect(emitted().map(({ event }) => event.constructor)).toEqual([HouseholdPluginEnabledEvent]);
+        expect(emitted().map(({ event }) => event.constructor)).toEqual([PluginUnitSwitchedOnEvent]);
+        expect(emitted()[0].event.act).toEqual(expect.objectContaining({ configWritten: false }));
       });
 
       it('switches on with a supplied document and writes only the switch and the document (#1151)', async () => {
@@ -764,7 +803,7 @@ describe('PluginConsentActService', () => {
         );
       });
 
-      it('emits no dormancy event: a supplied document over one the schema rejects announces the configuration and nothing else (#1151)', async () => {
+      it('emits no dormancy event: a supplied document over one the schema rejects is one consent-given event that wrote the configuration (#1151, #1153)', async () => {
         // The held document reads as needs_configuration. Dormancy is worked
         // out when read, so the act announces only what it wrote.
         householdRow = makeHouseholdRow({ enabled: true, config: { webhookUrl: 42 } });
@@ -775,14 +814,18 @@ describe('PluginConsentActService', () => {
         expect(db.householdPlugin.upsert).toHaveBeenCalledWith(
           expect.objectContaining({ update: { enabled: true, config: { webhookUrl: 'https://new.test' } } }),
         );
-        // The decisions stood and the switch was already on, so the
-        // configuration event is the one that names the act.
-        expect(emitted().map(({ event }) => event.constructor)).toEqual([HouseholdPluginConfigUpdatedEvent]);
-        expect(emitted()[0].event.act).toEqual({ manifestVersion: '1.2.0', actId: 'act-1' });
+        // The decisions stood and the switch was already on: the act's one
+        // event records the configuration it wrote, and no configuration
+        // event follows it (#1153).
+        expect(emitted().map(({ event }) => event.constructor)).toEqual([PluginConsentGivenEvent]);
+        expect(emitter.emit).not.toHaveBeenCalledWith(HouseholdPluginConfigUpdatedEvent.eventName, expect.anything());
+        expect(emitted()[0].event.act).toEqual(
+          expect.objectContaining({ actId: 'act-1', manifestVersion: '1.2.0', configWritten: true, refused: [] }),
+        );
       });
     });
 
-    it('a household switch-on with config writes it with the unit enablement and announces it (#1150)', async () => {
+    it('a first household switch-on with config writes it with the unit enablement and records it on the one switch-on event (#1150, #1153)', async () => {
       await service.switchOn({ ...householdSwitchOn, config: { webhookUrl: 'https://example.com' } });
 
       expect(db.householdPlugin.upsert).toHaveBeenCalledWith(
@@ -795,8 +838,14 @@ describe('PluginConsentActService', () => {
           },
         }),
       );
-      const config = emitted().find(({ event }) => event instanceof HouseholdPluginConfigUpdatedEvent);
-      expect(config?.event.before).toEqual({ id: 'hp-1', householdId: 'hh-1', pluginId: 'plugin-1', config: {} });
+      expect(emitted().map(({ event }) => event.constructor)).toEqual([PluginUnitSwitchedOnEvent]);
+
+      const [{ event }] = emitted();
+      expect(event.unit).toEqual(HOUSEHOLD_REF);
+      expect(event.before).toBeNull();
+      expect(event.act).toEqual(
+        expect.objectContaining({ granted: [decided(REQUIRED), decided(OPTIONAL)], configWritten: true }),
+      );
     });
   });
 
@@ -849,7 +898,52 @@ describe('PluginConsentActService', () => {
       ]);
       expect(db.householdPlugin.update).not.toHaveBeenCalled();
       expect(result).toEqual(expect.objectContaining({ changed: true, switchedOff: false, unit: householdRow }));
-      expect(emitted().map(({ name }) => name)).toEqual([PluginGrantCreatedEvent.eventName]);
+      expect(emitted().map(({ name }) => name)).toEqual([PluginConsentGivenEvent.eventName]);
+    });
+
+    it('a toggle granting an optional permission on a unit already on is one consent-given event whose before and after are the same snapshot (#1153)', async () => {
+      // Nothing about the switch moved: the act gave consent, it did not
+      // switch the unit on.
+      householdRow = makeHouseholdRow();
+
+      await service.toggle(householdToggle);
+
+      expect(emitted().map(({ event }) => event.constructor)).toEqual([PluginConsentGivenEvent]);
+
+      const [{ event }] = emitted();
+      expect(event.unit).toEqual(HOUSEHOLD_REF);
+      expect(event.before).toEqual(householdSnapshot(householdRow));
+      expect(event.after).toEqual(event.before);
+      expect(event.act).toEqual({
+        actId: 'act-1',
+        actKind: 'Toggle',
+        manifestVersion: '1.2.0',
+        granted: [decided(OPTIONAL)],
+        refused: [],
+        requiredSetRefused: false,
+        switchedOff: false,
+        configWritten: false,
+      });
+    });
+
+    it('a toggle refusing an optional permission is one consent-refused event that refused no required permission (#1153)', async () => {
+      householdRow = makeHouseholdRow();
+
+      await service.toggle({ ...householdToggle, answers: [denied(OPTIONAL)] });
+
+      expect(emitted().map(({ event }) => event.constructor)).toEqual([PluginConsentRefusedEvent]);
+
+      const [{ event }] = emitted();
+      expect(event.after).toEqual(event.before);
+      expect(event.act).toEqual(
+        expect.objectContaining({
+          actKind: 'Toggle',
+          granted: [],
+          refused: [decided(OPTIONAL)],
+          requiredSetRefused: false,
+          switchedOff: false,
+        }),
+      );
     });
   });
 
@@ -876,11 +970,24 @@ describe('PluginConsentActService', () => {
       expect(db.householdPlugin.update).toHaveBeenCalledWith({ where: { id: 'hp-1' }, data: { enabled: false } });
       expect(result).toEqual(expect.objectContaining({ changed: true, switchedOff: true }));
       expect(result.unit.enabled).toBe(false);
-      expect(emitted().map(({ event }) => event.constructor)).toEqual([
-        PluginGrantRejectedEvent,
-        HouseholdPluginDisabledEvent,
-      ]);
-      expect(emitted()[1].event.act).toEqual({ manifestVersion: '1.2.0', actId: 'act-1' });
+      // One consent-refused event records both the refusal and the switch-off;
+      // no separate switch-off event follows (#1153).
+      expect(emitted().map(({ event }) => event.constructor)).toEqual([PluginConsentRefusedEvent]);
+
+      const [{ event }] = emitted();
+      expect(event.before).toEqual(householdSnapshot(makeHouseholdRow()));
+      expect(event.after).toEqual(householdSnapshot(makeHouseholdRow({ enabled: false })));
+      expect(event.after.enabled).toBe(false);
+      expect(event.act).toEqual(
+        expect.objectContaining({
+          actId: 'act-1',
+          actKind: 'Review',
+          granted: [],
+          refused: [decided(REQUIRED)],
+          requiredSetRefused: true,
+          switchedOff: true,
+        }),
+      );
     });
 
     it('a review sent again after it switched the unit off changes nothing, and still says the unit is switched off (#1150)', async () => {
@@ -911,8 +1018,12 @@ describe('PluginConsentActService', () => {
       );
       expect(db.householdPlugin.update).toHaveBeenCalledWith({ where: { id: 'hp-1' }, data: { enabled: false } });
       expect(result).toEqual(expect.objectContaining({ changed: true, switchedOff: true }));
-      // The row's status and risk did not change, so no consent decision event.
-      expect(emitted().map(({ event }) => event.constructor)).toEqual([HouseholdPluginDisabledEvent]);
+      // The row's status and risk did not change, but the act wrote it, so
+      // its one event lists the refusal (#1153).
+      expect(emitted().map(({ event }) => event.constructor)).toEqual([PluginConsentRefusedEvent]);
+      expect(emitted()[0].event.act).toEqual(
+        expect.objectContaining({ refused: [decided(REQUIRED)], requiredSetRefused: true, switchedOff: true }),
+      );
     });
 
     it('a review that switches the unit off is refused when the unit is off and the denial does not stand yet (#1150)', async () => {
@@ -952,9 +1063,10 @@ describe('PluginConsentActService', () => {
       });
       expect(result.changed).toBe(true);
 
-      const [created] = emitted();
-      expect(created.event).toBeInstanceOf(PluginGrantCreatedEvent);
-      expect(created.event.context).toEqual({ manifestVersion: '1.3.0', actId: 'act-1' });
+      expect(emitted().map(({ event }) => event.constructor)).toEqual([PluginConsentGivenEvent]);
+      expect(emitted()[0].event.act).toEqual(
+        expect.objectContaining({ actId: 'act-1', manifestVersion: '1.3.0', granted: [decided(STAGED_NEW)] }),
+      );
     });
 
     it('a staged review writes only the decisions it changes, so a decision that already stands keeps the act that gave it (#1152)', async () => {
@@ -998,6 +1110,12 @@ describe('PluginConsentActService', () => {
       expect(order.filter((step) => step.startsWith('grant:'))).toEqual([`grant:${STAGED_NEW}`]);
       expect(db.pluginGrant.upsert).not.toHaveBeenCalledWith(
         expect.objectContaining({ create: expect.objectContaining({ permissionSlug: KEPT }) }),
+      );
+      // The act wrote one decision, so its event lists only that one: a kept
+      // answer is not written, hence not listed (#1153).
+      expect(emitted().map(({ event }) => event.constructor)).toEqual([PluginConsentGivenEvent]);
+      expect(emitted()[0].event.act).toEqual(
+        expect.objectContaining({ actKind: 'Review', granted: [decided(STAGED_NEW)], refused: [] }),
       );
       // The act still records everything the review was shown and answered.
       expect(db.pluginConsentAct.create).toHaveBeenCalledWith({
@@ -1112,7 +1230,7 @@ describe('PluginConsentActService', () => {
   });
 
   describe('events', () => {
-    it('events carry the act id and are emitted only after the transaction resolves (#1150)', async () => {
+    it('a first household switch-on is one switch-on event carrying the act, emitted only after the transaction resolves (#1150, #1153)', async () => {
       db.$transaction.mockImplementation(async (cb) => {
         const result = await cb(db);
         order.push('commit');
@@ -1125,33 +1243,32 @@ describe('PluginConsentActService', () => {
 
       await service.switchOn(householdSwitchOn);
 
-      expect(order.slice(order.indexOf('commit'))).toEqual([
-        'commit',
-        `emit:${PluginGrantCreatedEvent.eventName}`,
-        `emit:${PluginGrantCreatedEvent.eventName}`,
-        `emit:${HouseholdPluginEnabledEvent.eventName}`,
-      ]);
+      // No consent decision, switch or configuration event of its own: the
+      // act's outcome rides the one event (#1153).
+      expect(order.slice(order.indexOf('commit'))).toEqual(['commit', `emit:${PluginUnitSwitchedOnEvent.eventName}`]);
 
-      const grants = emitted()
-        .map(({ event }) => event)
-        .filter((event) => event instanceof PluginGrantCreatedEvent);
-      expect(grants.map((event) => event.context)).toEqual([
-        { manifestVersion: '1.2.0', actId: 'act-1' },
-        { manifestVersion: '1.2.0', actId: 'act-1' },
-      ]);
-      expect(grants.map((event) => event.after.permissionSlug)).toEqual([REQUIRED, OPTIONAL]);
-      expect(grants.every((event) => event.before === null)).toBe(true);
-
-      // The unit's own event names the act too (#1150).
-      const switchedOn = emitted().find(({ event }) => event instanceof HouseholdPluginEnabledEvent);
-      expect(switchedOn?.event.act).toEqual({ manifestVersion: '1.2.0', actId: 'act-1' });
+      const [{ event }] = emitted();
+      expect(event).toBeInstanceOf(PluginUnitSwitchedOnEvent);
+      expect(event.unit).toEqual(HOUSEHOLD_REF);
+      expect(event.before).toBeNull();
+      expect(event.after).toEqual(householdSnapshot(makeHouseholdRow()));
+      expect(event.act).toEqual({
+        actId: 'act-1',
+        actKind: 'SwitchOn',
+        manifestVersion: '1.2.0',
+        granted: [decided(REQUIRED), decided(OPTIONAL)],
+        refused: [],
+        requiredSetRefused: false,
+        switchedOff: false,
+        configWritten: false,
+      });
     });
 
-    it('a household switch-on with config names the act on its config event (#1150)', async () => {
+    it('a household switch-on with config records the write on its one event, with no configuration event (#1150, #1153)', async () => {
       await service.switchOn({ ...householdSwitchOn, config: { webhookUrl: 'https://example.com' } });
 
-      const config = emitted().find(({ event }) => event instanceof HouseholdPluginConfigUpdatedEvent);
-      expect(config?.event.act).toEqual({ manifestVersion: '1.2.0', actId: 'act-1' });
+      expect(emitted().map(({ event }) => event.constructor)).toEqual([PluginUnitSwitchedOnEvent]);
+      expect(emitted()[0].event.act).toEqual(expect.objectContaining({ actId: 'act-1', configWritten: true }));
     });
 
     it('a refused act emits nothing (#1150)', async () => {

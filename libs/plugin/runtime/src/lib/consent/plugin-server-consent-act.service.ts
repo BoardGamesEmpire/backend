@@ -1,5 +1,5 @@
 import { AuditContextService, SERVER_PLUGIN_UNIT } from '@bge/actor-context';
-import type { Plugin, PluginConsentAct } from '@bge/database';
+import type { Plugin, PluginConsentAct, PluginGrant } from '@bge/database';
 import { DatabaseService, PluginConsentActKind, PluginGrantScope, Prisma, SERVER_SCOPE_SENTINEL } from '@bge/database';
 import type { PluginManifestValidationResult } from '@boardgamesempire/plugin-manifest';
 import { Inject, Injectable } from '@nestjs/common';
@@ -15,9 +15,8 @@ import {
   PluginUnitPluginNotFoundError,
   PluginUnitPluginTombstonedError,
 } from '../units/unit.errors';
+import { consentActOutcome, emitConsentActEvent } from './consent-act-event';
 import { planConsentAct } from './consent-act-plan';
-import type { WrittenDecision } from './consent-decision-events';
-import { emitDecisionEvents } from './consent-decision-events';
 import { decisionsStand } from './consent-decision-stands';
 import { PluginConsentActStaleError } from './plugin-consent-act.errors';
 import type { ConsentActAnswer } from './plugin-consent-act.types';
@@ -56,8 +55,8 @@ type ServerActOutcome =
       readonly act: PluginConsentAct;
       readonly changed: true;
 
-      /** Only the decisions whose row changed: the ones an event announces. */
-      readonly changedDecisions: readonly WrittenDecision[];
+      /** Every decision's row the act wrote, in the order it wrote them: what its event lists. */
+      readonly rows: readonly PluginGrant[];
     };
 
 /**
@@ -65,8 +64,8 @@ type ServerActOutcome =
  * refuses one optional server-scope requested permission, or accepts what a
  * catalog risk rise left outstanding, each as ONE recorded consent act. One
  * transaction claims the plugin row on the active manifest's sha, writes the
- * act and the consent decisions it carries, and the events go out after it
- * commits.
+ * act and the consent decisions it carries, and the act's one lifecycle event
+ * goes out after it commits (#1153).
  *
  * The Server unit has no household row and no unit enablement, so its
  * transaction takes the plugin row, shared, on the sha the act names, and then
@@ -194,19 +193,33 @@ export class PluginServerConsentActService {
         correlationId,
       });
 
-      return { changed: true, act: written.act, changedDecisions: written.changed };
+      return { changed: true, act: written.act, rows: written.rows };
     });
 
     if (!outcome.changed) {
       return { act: null, changed: false };
     }
 
-    // One event per decision whose row changed, each carrying the act, so
-    // every lifecycle row a server act leaves names it (#1336).
-    emitDecisionEvents(
+    // One event for the act, naming it and listing every decision it wrote
+    // (#1153). Its subject is the plugin row, the Server unit's enablement,
+    // as read before the transaction: an act never moves the Server switch,
+    // so before and after are the same snapshot. A server act cannot refuse
+    // a required permission (the planner refuses a toggle of one and a review
+    // that refuses anything), switches nothing off and writes no
+    // configuration.
+    const enablement = { id: plugin.id, slug: plugin.slug, enabled: plugin.enabled };
+
+    emitConsentActEvent(
       this.emitter,
-      outcome.changedDecisions,
-      { manifestVersion: plugin.version, actId: outcome.act.id },
+      {
+        change: { scopeType: 'Server', before: enablement, after: enablement },
+        switchedOn: false,
+        outcome: consentActOutcome(outcome.act, outcome.rows, {
+          requiredSetRefused: false,
+          switchedOff: false,
+          configWritten: false,
+        }),
+      },
       initiatedAt,
     );
 

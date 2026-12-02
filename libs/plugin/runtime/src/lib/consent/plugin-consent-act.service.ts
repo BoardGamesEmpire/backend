@@ -1,5 +1,13 @@
 import { AuditContextService } from '@bge/actor-context';
-import type { HouseholdPlugin, Plugin, PluginConsentAct, PluginScope, Prisma, UserPlugin } from '@bge/database';
+import type {
+  HouseholdPlugin,
+  Plugin,
+  PluginConsentAct,
+  PluginGrant,
+  PluginScope,
+  Prisma,
+  UserPlugin,
+} from '@bge/database';
 import { DatabaseService, lockLiveHousehold, PluginConsentActKind, PluginGrantScope } from '@bge/database';
 import type { PluginManifestValidationResult } from '@boardgamesempire/plugin-manifest';
 import { Inject, Injectable } from '@nestjs/common';
@@ -7,14 +15,8 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PluginConfigValidationError } from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import { isSameConfigDocument } from '../config/same-config-document';
+import type { ConsentUnitChange } from '../events/consent-unit.events';
 import { householdSwitchSnapshot, userSwitchSnapshot } from '../events/plugin-event-snapshots';
-import {
-  HouseholdPluginConfigUpdatedEvent,
-  HouseholdPluginDisabledEvent,
-  HouseholdPluginEnabledEvent,
-  UserPluginDisabledEvent,
-  UserPluginEnabledEvent,
-} from '../events/plugin.events';
 import { PluginGrantAuthorityService } from '../grants/plugin-grant-authority.service';
 import { revalidateStoredManifest } from '../manifest/stored-manifest';
 import type { PluginModuleOptions } from '../plugin-module.options';
@@ -29,11 +31,10 @@ import {
   PluginUnitPluginNotFoundError,
   PluginUnitPluginTombstonedError,
 } from '../units/unit.errors';
+import { consentActOutcome, emitConsentActEvent } from './consent-act-event';
 import { planConsentAct } from './consent-act-plan';
 import type { ConsentManifestSource } from './consent-classification.types';
 import { unitOwnsConsentScope } from './consent-classification.types';
-import type { WrittenDecision } from './consent-decision-events';
-import { emitDecisionEvents } from './consent-decision-events';
 import { decisionsStand, decisionStands } from './consent-decision-stands';
 import {
   PluginConsentActNoUserScopeError,
@@ -109,8 +110,11 @@ type ActOutcome =
       readonly act: PluginConsentAct;
       readonly changed: true;
 
-      /** Only the decisions whose row changed: the ones an event announces. */
-      readonly changedDecisions: readonly WrittenDecision[];
+      /** The act refused a permission the manifest requires, which is what switched the unit off. */
+      readonly requiredSetRefused: boolean;
+
+      /** Every decision's row the act wrote, in the order it wrote them: what its event lists. */
+      readonly rows: readonly PluginGrant[];
 
       readonly unit: UnitEnablement;
       readonly unitBefore: UnitEnablement | null;
@@ -121,8 +125,8 @@ type ActOutcome =
  * toggles one optional requested permission, or reviews what an update left
  * outstanding, each as ONE recorded consent act. One transaction claims the
  * plugin row on the named manifest's sha, writes the act, the consent
- * decisions it carries and the unit enablement, and the events go out after
- * it commits.
+ * decisions it carries and the unit enablement, and the act's one lifecycle
+ * event goes out after it commits (#1153).
  *
  * Its transaction takes, in this order: the household row, shared (#548); the
  * plugin row, shared, on the sha the act names; the consent decisions, in
@@ -367,7 +371,7 @@ export class PluginConsentActService {
         stagingId === null
           ? plan.decisions
           : plan.decisions.filter((decision) => !decisionStands(decision, standingBySlug.get(decision.permissionSlug)));
-      const { act, changed: changedDecisions } = await writeConsentAct(tx, {
+      const { act, rows } = await writeConsentAct(tx, {
         pluginId: plugin.id,
         pluginSlug: plugin.slug,
         scopeType,
@@ -389,7 +393,8 @@ export class PluginConsentActService {
       const writtenOutcome = (unitAfter: UnitEnablement, effects: Partial<UnitEffects> = {}): ActOutcome => ({
         changed: true,
         act,
-        changedDecisions,
+        rows,
+        requiredSetRefused: plan.switchesOff,
         unitBefore,
         unit: unitAfter,
         switchedOff: effects.switchedOff ?? false,
@@ -455,7 +460,7 @@ export class PluginConsentActService {
       return { act: null, changed: false, unit: outcome.unit, switchedOff: outcome.switchedOff };
     }
 
-    this.emitEvents(outcome, named.version, initiatedAt);
+    this.emitActEvent(outcome, initiatedAt);
 
     return { act: outcome.act, changed: true, unit: outcome.unit, switchedOff: outcome.switchedOff };
   }
@@ -591,95 +596,59 @@ export class PluginConsentActService {
   }
 
   /**
-   * Every event an act causes carries the act, so each lifecycle row it leaves
-   * names it, and every recorded act leaves at least one: a changed decision,
-   * a switch or a config write (#1150). An act is recorded only when one of
-   * those changes: a switch-on whose decisions stand over a unit already on,
-   * with no document supplied or the one it holds (#903), answers
-   * `changed: false` and writes nothing.
+   * A recorded act's one lifecycle event (#1153): it names the act and
+   * carries what the act did, its consent decisions, switch and configuration
+   * write together, so nothing else is announced for them. An act is recorded
+   * only when something changes: a switch-on whose decisions stand over a
+   * unit already on, with no document supplied or the one it holds (#903),
+   * answers `changed: false`, writes nothing and announces nothing.
    */
-  private emitEvents(
-    outcome: Extract<ActOutcome, { changed: true }>,
-    manifestVersion: string,
-    initiatedAt: Date,
-  ): void {
-    const context = { manifestVersion, actId: outcome.act.id };
+  private emitActEvent(outcome: Extract<ActOutcome, { changed: true }>, initiatedAt: Date): void {
+    const { act, rows, unitBefore, unit } = outcome;
 
-    emitDecisionEvents(this.emitter, outcome.changedDecisions, context, initiatedAt);
-
-    const { unitBefore, unit } = outcome;
-    const switchedOn = unit.enabled && (unitBefore === null || !unitBefore.enabled);
-
-    if (isHouseholdEnablement(unit)) {
-      // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- unitBefore is the same unit enablement as unit, read before the act, but TypeScript narrows only unit (#1321)
-      const before = unitBefore as HouseholdPlugin | null;
-
-      if (switchedOn) {
-        this.emitter.emit(
-          HouseholdPluginEnabledEvent.eventName,
-          new HouseholdPluginEnabledEvent(
-            before === null ? null : householdSwitchSnapshot(before),
-            householdSwitchSnapshot(unit),
-            initiatedAt,
-            context,
-          ),
-        );
-      }
-
-      if (outcome.switchedOff && before !== null) {
-        this.emitter.emit(
-          HouseholdPluginDisabledEvent.eventName,
-          new HouseholdPluginDisabledEvent(
-            householdSwitchSnapshot(before),
-            householdSwitchSnapshot(unit),
-            initiatedAt,
-            context,
-          ),
-        );
-      }
-
-      if (outcome.configWritten) {
-        // On creation the before is the `{}` column default the unit
-        // enablement was born from, so a listener sees the whole document
-        // arrive (#323).
-        const configBefore = before ?? {
-          id: unit.id,
-          householdId: unit.householdId,
-          pluginId: unit.pluginId,
-          config: {},
-        };
-
-        this.emitter.emit(
-          HouseholdPluginConfigUpdatedEvent.eventName,
-          new HouseholdPluginConfigUpdatedEvent(configBefore, unit, initiatedAt, context),
-        );
-      }
-
-      return;
-    }
-
-    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- unitBefore is the same unit enablement as unit, read before the act, but TypeScript narrows only unit (#1321)
-    const before = unitBefore as UserPlugin | null;
-
-    if (switchedOn) {
-      this.emitter.emit(
-        UserPluginEnabledEvent.eventName,
-        new UserPluginEnabledEvent(
-          before === null ? null : userSwitchSnapshot(before),
-          userSwitchSnapshot(unit),
-          initiatedAt,
-          context,
-        ),
-      );
-    }
-
-    if (outcome.switchedOff && before !== null) {
-      this.emitter.emit(
-        UserPluginDisabledEvent.eventName,
-        new UserPluginDisabledEvent(userSwitchSnapshot(before), userSwitchSnapshot(unit), initiatedAt, context),
-      );
-    }
+    emitConsentActEvent(
+      this.emitter,
+      {
+        change: unitChange(unitBefore, unit),
+        // A unit already on that the act leaves on was not switched on by it,
+        // so a toggle or a switch-on over a running unit gives or refuses
+        // consent instead.
+        switchedOn: unit.enabled && (unitBefore === null || !unitBefore.enabled),
+        outcome: consentActOutcome(act, rows, {
+          requiredSetRefused: outcome.requiredSetRefused,
+          switchedOff: outcome.switchedOff,
+          configWritten: outcome.configWritten,
+        }),
+      },
+      initiatedAt,
+    );
   }
+}
+
+/**
+ * The unit enablement before and after an act, both from the same unit's
+ * rows, so the scope the event names and the snapshots it carries agree.
+ */
+function unitChange(before: UnitEnablement | null, after: UnitEnablement): ConsentUnitChange {
+  if (isHouseholdEnablement(after)) {
+    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- before is the same unit enablement as after, read before the act, but TypeScript narrows only after (#1321)
+    const householdBefore = before as HouseholdPlugin | null;
+
+    return {
+      scopeType: 'Household',
+      before: householdBefore === null ? null : householdSwitchSnapshot(householdBefore),
+      after: householdSwitchSnapshot(after),
+    };
+  }
+
+  // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- before is the same unit enablement as after, read before the act, but TypeScript narrows only after (#1321)
+  const userBefore = before as UserPlugin | null;
+
+  return {
+    scopeType: 'User',
+    before: userBefore === null ? null : userSwitchSnapshot(userBefore),
+    after: userSwitchSnapshot(after),
+  };
 }
 
 function isHouseholdEnablement(row: UnitEnablement): row is HouseholdPlugin {

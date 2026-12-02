@@ -116,8 +116,8 @@ function consentUnitRef(change: ConsentUnitChange): ConsentUnitRef {
  * order: an act that switched the unit on is `unit_switched_on`, whatever it
  * refused; otherwise an act that refused any permission, a required one or
  * not, is `consent_refused`; otherwise `consent_given`. `requiredSetRefused`
- * counts on its own: an act that leaves a required permission undecided does
- * not switch the unit on, yet lists nothing as refused. Every kind lists both
+ * is set only by a review that refuses a required permission, which switches
+ * the unit off, and `refused` lists that permission too. Every kind lists both
  * the granted and the refused permissions, so the order loses nothing.
  */
 export function consentActEventKind(input: {
@@ -173,11 +173,10 @@ export class PluginConsentGivenEvent extends ConsentUnitEvent {
 }
 
 /**
- * A consent act that refused at least one permission, or left a required one
- * unconsented, and did not switch the unit on (#1153). It is also the record
- * of an act that left the unit off, and of one that switched it off by
- * refusing a required permission (`act.switchedOff`); no separate switch-off
- * event follows.
+ * A consent act that refused at least one permission and did not switch the
+ * unit on (#1153). It is also the record of a review that switched the unit
+ * off by refusing a required permission (`act.switchedOff`); no separate
+ * switch-off event follows.
  */
 export class PluginConsentRefusedEvent extends ConsentUnitEvent {
   static readonly eventName = PluginEvent.ConsentRefused;
