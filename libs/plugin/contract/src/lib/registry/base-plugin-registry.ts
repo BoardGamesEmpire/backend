@@ -99,7 +99,7 @@ export abstract class BasePluginRegistry<TInstance> {
     return entry.instance;
   }
 
-  /** Flips enablement without touching the instance (admin enable/disable, `plugin.enabled`/`plugin.disabled`). */
+  /** Flips enablement without touching the instance (the server's enable/disable, which records a unit switch, #1153). */
   public setEnabled(slug: string, enabled: boolean): void {
     const entry = this.entries.get(slug);
 

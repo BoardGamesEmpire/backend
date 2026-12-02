@@ -87,6 +87,8 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
   beforeEach(async () => {
     workDir = await realpath(await mkdtemp(join(tmpdir(), 'bge-loader-c3-')));
     db = createMockDatabaseService();
+    db.$transaction.mockImplementation((cb) => cb(db));
+    db.plugin.updateMany.mockResolvedValue({ count: 1 });
     db.plugin.update.mockResolvedValue(makePluginRow());
     directories = { resolve: jest.fn() } as unknown as jest.Mocked<Pick<PluginDirectoryResolverService, 'resolve'>>;
     importer = { importModule: jest.fn().mockResolvedValue({ default: () => ({}) }) };
@@ -192,6 +194,9 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
         ([args]) => args.data['loadFailed'] === true,
       )?.[0];
 
+    /** The guard of the switch-off write: the loader switches the plugin off only while it is still on. */
+    const switchOffGuard = () => db.plugin.updateMany.mock.calls[0]?.[0]?.where;
+
     it('quarantines when the artifact directory holds another version, without importing it', async () => {
       db.plugin.findMany.mockResolvedValue([makePluginRow({ version: '1.1.0', restartRequired: true })]);
       directories.resolve.mockResolvedValue(await scaffoldDirectory('demo-sink', '1.0.0'));
@@ -200,8 +205,8 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
 
       expect(importer.importModule).not.toHaveBeenCalled();
       expect(registry.has('demo-sink')).toBe(false);
+      expect(switchOffGuard()).toEqual(expect.objectContaining({ id: 'plugin-1', enabled: true }));
       expect(quarantineWrite()?.data).toEqual({
-        enabled: false,
         loadFailed: true,
         loadError: expect.stringContaining('holds v1.0.0, but its version on record is v1.1.0'),
       });
@@ -216,7 +221,6 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
 
       expect(importer.importModule).not.toHaveBeenCalled();
       expect(quarantineWrite()?.data).toEqual({
-        enabled: false,
         loadFailed: true,
         loadError: expect.stringContaining('holds a manifest with no readable version'),
       });
@@ -244,7 +248,8 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
 
       expect(importer.importModule).not.toHaveBeenCalled();
       expect(registry.has('demo-sink')).toBe(false);
-      expect(quarantineWrite()?.data).toEqual(expect.objectContaining({ enabled: false, loadFailed: true }));
+      expect(quarantineWrite()?.data).toEqual(expect.objectContaining({ loadFailed: true }));
+      expect(switchOffGuard()).toEqual(expect.objectContaining({ enabled: true }));
     });
   });
 });

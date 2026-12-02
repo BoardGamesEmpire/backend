@@ -8,11 +8,8 @@ import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
 import { Logger } from '@nestjs/common';
 import { PluginConfigValidationError } from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
-import {
-  HouseholdPluginConfigUpdatedEvent,
-  HouseholdPluginDisabledEvent,
-  UserPluginDisabledEvent,
-} from '../events/plugin.events';
+import { PluginUnitSwitchedOffEvent } from '../events/consent-unit.events';
+import { HouseholdPluginConfigUpdatedEvent } from '../events/plugin.events';
 import type { PluginGrantAuthorityService } from '../grants/plugin-grant-authority.service';
 import { buildPluginModuleOptions } from '../testing/plugin-module-options.fixture';
 import { PluginUnitLifecycleService } from './plugin-unit-lifecycle.service';
@@ -412,7 +409,7 @@ describe('PluginUnitLifecycleService', () => {
   });
 
   describe('disableHousehold', () => {
-    it('flips the switch and emits the disabled event', async () => {
+    it('flips the switch and emits PluginUnitSwitchedOffEvent for the household (#1153)', async () => {
       const before = makeHouseholdRow();
       db.householdPlugin.findUnique.mockResolvedValue(before);
       db.householdPlugin.update.mockResolvedValue({ ...before, enabled: false });
@@ -422,8 +419,15 @@ describe('PluginUnitLifecycleService', () => {
       expect(row.enabled).toBe(false);
       expect(db.householdPlugin.update).toHaveBeenCalledWith({ where: { id: 'hp-1' }, data: { enabled: false } });
       const [{ name, event }] = emittedEvents();
-      expect(name).toBe(PluginEvent.Disabled);
-      expect(event).toBeInstanceOf(HouseholdPluginDisabledEvent);
+      expect(name).toBe(PluginEvent.UnitSwitchedOff);
+      expect(event).toBeInstanceOf(PluginUnitSwitchedOffEvent);
+      expect((event as PluginUnitSwitchedOffEvent).before).toMatchObject({ id: before.id, enabled: true });
+      expect((event as PluginUnitSwitchedOffEvent).after).toMatchObject({ id: before.id, enabled: false });
+      expect((event as PluginUnitSwitchedOffEvent).unit).toEqual({
+        scopeType: 'Household',
+        pluginId: before.pluginId,
+        householdId: before.householdId,
+      });
     });
 
     it('is idempotent on an already-disabled row: no write, no event', async () => {
@@ -570,7 +574,7 @@ describe('PluginUnitLifecycleService', () => {
   describe('user switch-off', () => {
     const userInput = { slug: 'demo-sink', userId: 'user-1' };
 
-    it('disables under the plugin row share lock, writing only the enabled flag, and emits the user disabled event (#1149, #1152)', async () => {
+    it('disables under the plugin row share lock, writing only the enabled flag, and emits PluginUnitSwitchedOffEvent for the user (#1149, #1152, #1153)', async () => {
       const before = makeUserRow();
       db.userPlugin.findUnique.mockResolvedValue(before);
       db.userPlugin.update.mockResolvedValue({ ...before, enabled: false });
@@ -584,8 +588,15 @@ describe('PluginUnitLifecycleService', () => {
       expect(db.userPlugin.update).toHaveBeenCalledWith({ where: { id: 'up-1' }, data: { enabled: false } });
       expect(row.enabled).toBe(false);
       const [{ name, event }] = emittedEvents();
-      expect(name).toBe(PluginEvent.Disabled);
-      expect(event).toBeInstanceOf(UserPluginDisabledEvent);
+      expect(name).toBe(PluginEvent.UnitSwitchedOff);
+      expect(event).toBeInstanceOf(PluginUnitSwitchedOffEvent);
+      expect((event as PluginUnitSwitchedOffEvent).before).toMatchObject({ id: before.id, enabled: true });
+      expect((event as PluginUnitSwitchedOffEvent).after).toMatchObject({ id: before.id, enabled: false });
+      expect((event as PluginUnitSwitchedOffEvent).unit).toEqual({
+        scopeType: 'User',
+        pluginId: before.pluginId,
+        userId: before.userId,
+      });
     });
 
     it('is idempotent: a matching state returns unchanged with no write, no event', async () => {

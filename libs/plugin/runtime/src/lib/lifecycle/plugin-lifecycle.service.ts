@@ -6,12 +6,8 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PluginConfigValidationError } from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import { isSameConfigDocument } from '../config/same-config-document';
-import {
-  PluginConfigUpdatedEvent,
-  PluginDisabledEvent,
-  PluginEnabledEvent,
-  PluginUninstalledEvent,
-} from '../events/plugin.events';
+import { PluginUnitSwitchedOffEvent, PluginUnitSwitchedOnEvent } from '../events/consent-unit.events';
+import { PluginConfigUpdatedEvent, PluginUninstalledEvent } from '../events/plugin.events';
 import { PluginGrantAuthorityService } from '../grants/plugin-grant-authority.service';
 import { disablePluginDataGatewayRow } from '../install/plugin-data-gateway-row';
 import { PluginInstanceRegistry } from '../loader/plugin-instance-registry';
@@ -360,19 +356,17 @@ export class PluginLifecycleService {
       this.registry.setEnabled(plugin.slug, enabled);
     }
 
-    const snapshotBefore = { id: plugin.id, slug: plugin.slug, enabled: plugin.enabled };
-    const snapshotAfter = { id: updated.id, slug: updated.slug, enabled: updated.enabled };
+    // The server's switch is a consent unit switch no consent act caused (#1153).
+    const change = {
+      scopeType: 'Server',
+      before: { id: plugin.id, slug: plugin.slug, enabled: plugin.enabled },
+      after: { id: updated.id, slug: updated.slug, enabled: updated.enabled },
+    } as const;
 
     if (enabled) {
-      this.emitter.emit(
-        PluginEnabledEvent.eventName,
-        new PluginEnabledEvent(snapshotBefore, snapshotAfter, initiatedAt),
-      );
+      this.emitter.emit(PluginUnitSwitchedOnEvent.eventName, new PluginUnitSwitchedOnEvent(change, null, initiatedAt));
     } else {
-      this.emitter.emit(
-        PluginDisabledEvent.eventName,
-        new PluginDisabledEvent(snapshotBefore, snapshotAfter, initiatedAt),
-      );
+      this.emitter.emit(PluginUnitSwitchedOffEvent.eventName, new PluginUnitSwitchedOffEvent(change, initiatedAt));
     }
 
     return updated;

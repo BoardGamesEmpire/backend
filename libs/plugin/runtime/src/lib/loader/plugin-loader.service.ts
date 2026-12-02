@@ -10,7 +10,8 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { readFile } from 'node:fs/promises';
 import { PluginConfigService } from '../config/plugin-config.service';
 import { PluginContextFactory } from '../context/plugin-context.factory';
-import { PluginDisabledEvent, PluginLoadFailedEvent } from '../events/plugin.events';
+import { PluginUnitSwitchedOffEvent } from '../events/consent-unit.events';
+import { PluginLoadFailedEvent } from '../events/plugin.events';
 import type { PluginModuleOptions } from '../plugin-module.options';
 import { MODULE_OPTIONS_TOKEN } from '../plugin-module.options';
 import type { PluginPackageDescriptor } from './entrypoint-resolver';
@@ -307,6 +308,12 @@ export class PluginLoaderService implements OnApplicationBootstrap {
    * reinstall, while the load ran has moved the row on, and the old
    * artifact failing says nothing about the one the row names now; that
    * row is left as it is, with a warning, and nothing is emitted.
+   *
+   * The switch-off is guarded on the row still being enabled, and its
+   * event is emitted only when this call made the switch: a row an admin
+   * or another process switched off in the meantime keeps that switch as
+   * its own record, and the loader must not claim it (#1153). The failure
+   * itself is recorded either way.
    */
   private async quarantine(plugin: Plugin, err: unknown): Promise<void> {
     const message = err instanceof Error ? err.message : String(err);
@@ -318,10 +325,20 @@ export class PluginLoaderService implements OnApplicationBootstrap {
 
     try {
       const initiatedAt = new Date();
-      const updated = await this.db.plugin.update({
-        where: { id: plugin.id, installedSha256: plugin.installedSha256 },
-        data: { enabled: false, loadFailed: true, loadError: message },
-        select: { id: true, slug: true, enabled: true, loadFailed: true, loadError: true },
+      // One transaction: the switch-off and the failure record land together,
+      // or, when the row has moved on, neither does (#1094).
+      const { switchedOff, updated } = await this.db.$transaction(async (tx) => {
+        const flipped = await tx.plugin.updateMany({
+          where: { id: plugin.id, installedSha256: plugin.installedSha256, enabled: true },
+          data: { enabled: false },
+        });
+        const row = await tx.plugin.update({
+          where: { id: plugin.id, installedSha256: plugin.installedSha256 },
+          data: { loadFailed: true, loadError: message },
+          select: { id: true, slug: true, enabled: true, loadFailed: true, loadError: true },
+        });
+
+        return { switchedOff: flipped.count === 1, updated: row };
       });
 
       this.emitter.emit(
@@ -333,14 +350,19 @@ export class PluginLoaderService implements OnApplicationBootstrap {
         ),
       );
 
-      this.emitter.emit(
-        PluginDisabledEvent.eventName,
-        new PluginDisabledEvent(
-          { id: plugin.id, slug: plugin.slug, enabled: plugin.enabled },
-          { id: updated.id, slug: updated.slug, enabled: updated.enabled },
-          initiatedAt,
-        ),
-      );
+      if (switchedOff) {
+        this.emitter.emit(
+          PluginUnitSwitchedOffEvent.eventName,
+          new PluginUnitSwitchedOffEvent(
+            {
+              scopeType: 'Server',
+              before: { id: plugin.id, slug: plugin.slug, enabled: true },
+              after: { id: updated.id, slug: updated.slug, enabled: updated.enabled },
+            },
+            initiatedAt,
+          ),
+        );
+      }
     } catch (persistErr) {
       if (isPrismaDependentRecordNotFoundError(persistErr)) {
         this.logger.warn(

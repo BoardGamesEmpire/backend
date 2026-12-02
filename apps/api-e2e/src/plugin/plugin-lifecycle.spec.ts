@@ -92,6 +92,27 @@ describe('plugin lifecycle (server-level)', () => {
       expect(row.enabled).toBe(true);
     });
 
+    it('enable writes a UnitSwitchedOn lifecycle row for the server, no consent act behind it (#1153)', async () => {
+      const admin = await actors.admin();
+      const plugin = await arrangePlugin();
+
+      await post(admin, `/${plugin.slug}/enable`).expect(200);
+
+      const rows = await pollUntil(
+        async () => {
+          const found = await db.client.pluginLifecycleEvent.findMany({
+            where: { pluginId: plugin.id, event: PluginLifecycleEventType.UnitSwitchedOn },
+          });
+
+          return found.length > 0 ? found : undefined;
+        },
+        { description: `the server switch-on lifecycle row for '${plugin.slug}'`, timeoutMs: 5_000 },
+      );
+
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ scopeType: PluginGrantScope.Server, scopeId: null, payload: { actId: null } });
+    });
+
     it('enable is idempotent over the wire', async () => {
       const admin = await actors.admin();
       const plugin = await arrangePlugin({ enabled: true });
@@ -108,6 +129,27 @@ describe('plugin lifecycle (server-level)', () => {
 
       const row = await db.client.plugin.findUniqueOrThrow({ where: { id: plugin.id } });
       expect(row.enabled).toBe(false);
+    });
+
+    it('disable writes a UnitSwitchedOff lifecycle row for the server (#1153)', async () => {
+      const admin = await actors.admin();
+      const plugin = await arrangePlugin({ enabled: true });
+
+      await post(admin, `/${plugin.slug}/disable`).expect(200);
+
+      const rows = await pollUntil(
+        async () => {
+          const found = await db.client.pluginLifecycleEvent.findMany({
+            where: { pluginId: plugin.id, event: PluginLifecycleEventType.UnitSwitchedOff },
+          });
+
+          return found.length > 0 ? found : undefined;
+        },
+        { description: `the server switch-off lifecycle row for '${plugin.slug}'`, timeoutMs: 5_000 },
+      );
+
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ scopeType: PluginGrantScope.Server, scopeId: null, payload: { actId: null } });
     });
 
     it('an unknown slug is 404 with the domain code', async () => {

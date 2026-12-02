@@ -166,7 +166,7 @@ describe('staging a plugin update from a plugin artifact (#1096)', () => {
 
     await rowsOf(event);
     await request(baseUrl).post(`${PLUGINS_PATH}/${slug}/enable`).set(actor.headers).send({}).expect(200);
-    await rowsOf(PluginLifecycleEventType.Enabled);
+    await rowsOf(PluginLifecycleEventType.UnitSwitchedOn);
 
     return db.client.pluginLifecycleEvent.findMany({ where: { pluginId, event } });
   };
