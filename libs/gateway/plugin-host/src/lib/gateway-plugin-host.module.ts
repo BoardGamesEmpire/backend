@@ -20,11 +20,12 @@ import { PluginGatewayController } from './plugin-gateway.controller';
  * What a process that mounts it must also mount, relied on as globals and
  * not imported here:
  * - `PluginModule.forRoot(...)` or `forRootAsync(...)` of `@bge/plugin`,
- *   whose `PluginInstanceRegistry` holds the plugins this process loaded.
- *   Its options name `PluginCategory.DataGateway` in `loadCategories`, and
- *   carry `dataGatewayProductCheck` for that category in `productChecks`. A
- *   static import of `PluginModule` here would build a second runtime with
- *   no options.
+ *   whose `PluginInstanceRegistry` holds the plugins this process loaded,
+ *   and whose `PluginActivityRecorder` counts each call a plugin's driver
+ *   serves (#67). Its options name `PluginCategory.DataGateway` in
+ *   `loadCategories`, and carry `dataGatewayProductCheck` for that category
+ *   in `productChecks`. A static import of `PluginModule` here would build a
+ *   second runtime with no options.
  * - `GatewayRegistryModule` of `@bge/gateway-registry`, for the
  *   `GatewayRegistryService` the controller routes each call through.
  * - `ClsModule.forRoot({ global: true, ... })`, which the plugin actor

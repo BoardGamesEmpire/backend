@@ -11,7 +11,7 @@ import {
   RemoteGatewayDriverFactory,
 } from '@bge/gateway-registry';
 import type { LoadedPlugin } from '@bge/plugin';
-import { PluginInstanceRegistry } from '@bge/plugin';
+import { PluginActivityRecorder, PluginInstanceRegistry } from '@bge/plugin';
 import { InMemoryGatewayDriver } from '@boardgamesempire/gateway-driver-contract-testing';
 import { Global, Logger, Module } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
@@ -43,13 +43,17 @@ interface PluginRow extends RoutedPlugin {
  * What the coordinator mounts globally beside the plugin host module, and
  * the module itself never imports: the gateway registry, which is the real
  * one here, and the plugin runtime's registry of the plugins this process
- * loaded.
+ * loaded and its activity recorder, which counts nothing here (#67).
  */
 @Global()
 @Module({
   imports: [AuditContextModule],
-  providers: [GatewayRegistryService, PluginInstanceRegistry],
-  exports: [GatewayRegistryService, PluginInstanceRegistry],
+  providers: [
+    GatewayRegistryService,
+    PluginInstanceRegistry,
+    { provide: PluginActivityRecorder, useValue: { record: () => undefined } },
+  ],
+  exports: [GatewayRegistryService, PluginInstanceRegistry, PluginActivityRecorder],
 })
 class CoordinatorGlobalsModule {}
 

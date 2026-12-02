@@ -1,6 +1,7 @@
 import type { Observable } from 'rxjs';
 import { defer, lastValueFrom, of } from 'rxjs';
 import { aroundDriverCalls } from './around-driver-calls.js';
+import type { DataGatewayDriverOperation } from './data-gateway-driver-factory.js';
 import { DATA_GATEWAY_DRIVER_OPERATIONS } from './data-gateway-driver-factory.js';
 import type { DataGatewayDriver } from './data-gateway-driver.js';
 import type { GatewayInboundEvent } from './types.js';
@@ -29,14 +30,15 @@ function fakeDriver(): jest.Mocked<DataGatewayDriver> {
 
 /**
  * An `around` that runs each call as given once its answer is subscribed to,
- * and the record of each time it was asked. Running the call late lets a test
- * see that the operation waits for `around`.
+ * and the record of each time it was asked, with the operation it was asked
+ * for. Running the call late lets a test see that the operation waits for
+ * `around`.
  */
 function passThrough() {
-  const asked = jest.fn();
+  const asked = jest.fn<void, [DataGatewayDriverOperation]>();
 
-  const around = <T>(call: () => Observable<T>): Observable<T> => {
-    asked();
+  const around = <T>(operation: DataGatewayDriverOperation, call: () => Observable<T>): Observable<T> => {
+    asked(operation);
 
     return defer(call);
   };
@@ -70,6 +72,20 @@ describe('aroundDriverCalls', () => {
       expect(driver[operation]).toHaveBeenCalledWith(request);
     },
   );
+
+  // The plugin activity counts each call a plugin's driver serves by the
+  // operation it was, so each operation names itself, not another (#67).
+  it.each(DATA_GATEWAY_DRIVER_OPERATIONS)("hands around %s's own name (#67)", async (operation) => {
+    const driver = fakeDriver();
+    const { around, asked } = passThrough();
+
+    // Each operation takes its own request type; the test picks one by name at run time.
+    const call = aroundDriverCalls(driver, around)[operation] as (request: unknown) => Observable<unknown>;
+    await lastValueFrom(call({ correlationId: `for-${operation}` }));
+
+    expect(asked.mock.calls).toEqual([[operation]]);
+    expect(driver[operation]).toHaveBeenCalledTimes(1);
+  });
 
   it('answers what around returns, not what the operation does (#1083)', async () => {
     const replaced = of({ correlationId: 'from-around' });

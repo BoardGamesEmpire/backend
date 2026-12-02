@@ -1,10 +1,10 @@
 import type { Actor } from '@bge/actor-context';
 import { AuditContextModule, AuditContextService, SystemActorScope } from '@bge/actor-context';
-import { PluginCategory } from '@bge/database';
+import { PluginActivityCounter, PluginCategory } from '@bge/database';
 import type { RoutedPlugin } from '@bge/gateway-registry';
 import { GatewayRoutingRefusedError } from '@bge/gateway-registry';
-import type { LoadedPlugin } from '@bge/plugin';
-import { PluginInstanceRegistry } from '@bge/plugin';
+import type { LoadedPlugin, PluginActivitySample } from '@bge/plugin';
+import { PluginActivityRecorder, PluginInstanceRegistry } from '@bge/plugin';
 import type { DataGatewayDriver, GatewayInboundEvent } from '@boardgamesempire/gateway-driver-contract';
 import { DATA_GATEWAY_DRIVER_OPERATIONS } from '@boardgamesempire/gateway-driver-contract';
 import { InMemoryGatewayDriver } from '@boardgamesempire/gateway-driver-contract-testing';
@@ -13,6 +13,7 @@ import { Logger } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { ClsModule } from 'nestjs-cls';
 import { setTimeout as delay } from 'node:timers/promises';
+import type { Subscriber } from 'rxjs';
 import { concatMap, defer, firstValueFrom, lastValueFrom, map, Observable, of, take, throwError, toArray } from 'rxjs';
 import { PLUGIN_DRIVER_BUILD_TIMEOUT_MS, PluginDataGatewaySource } from './plugin-data-gateway.source';
 import { PluginDataGatewayBuildError, PluginDataGatewayBuildTimeoutError } from './plugin-host.errors';
@@ -85,6 +86,12 @@ const anotherCopyOfRxjs = (): typeof import('rxjs') => {
 const driverShape = (): Record<string, unknown> =>
   Object.fromEntries([...DATA_GATEWAY_DRIVER_OPERATIONS, 'dispose'].map((method) => [method, jest.fn()]));
 
+/** A sample the activity recorder was handed, and the actor in scope when it was: the recorder reads the consent unit from that actor. */
+interface Recorded {
+  readonly actor: Actor | null;
+  readonly sample: PluginActivitySample;
+}
+
 /** The plugin as a routing decision reads it from its row. */
 const routedPlugin = (overrides: Partial<RoutedPlugin> = {}): RoutedPlugin => ({
   id: PLUGIN_ID,
@@ -107,6 +114,8 @@ describe('PluginDataGatewaySource', () => {
   let plugins: PluginInstanceRegistry;
   let audit: AuditContextService;
   let system: SystemActorScope;
+  let recorded: Recorded[];
+  let record: jest.Mock<void, [PluginActivitySample]>;
 
   /** Runs `work` with the trigger as the actor in scope, as a request that reaches the plugin does. */
   const triggered = <T>(work: () => T): T => system.run(TRIGGER.reason, work);
@@ -143,9 +152,18 @@ describe('PluginDataGatewaySource', () => {
   };
 
   beforeEach(async () => {
+    recorded = [];
+    record = jest.fn((sample: PluginActivitySample) => {
+      recorded.push({ sample, actor: audit.getActor() });
+    });
+
     const module = await Test.createTestingModule({
       imports: [ClsModule.forRoot({ global: true, middleware: { mount: false } }), AuditContextModule],
-      providers: [PluginDataGatewaySource, PluginInstanceRegistry],
+      providers: [
+        PluginDataGatewaySource,
+        PluginInstanceRegistry,
+        { provide: PluginActivityRecorder, useValue: { record } },
+      ],
     }).compile();
 
     source = module.get(PluginDataGatewaySource);
@@ -983,6 +1001,279 @@ describe('PluginDataGatewaySource', () => {
       listening.unsubscribe();
 
       expect(stopped).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  // Each call a plugin's driver serves counts once, by its operation, with
+  // whether it failed and how long it took (#67). The recorder counts it
+  // against the consent unit of the plugin actor in scope when it records,
+  // so each call is recorded inside the plugin's actor scope however it
+  // ends. A DataGateway serves the whole server, so that unit is the
+  // plugin's Server-scope self, the one the recorder falls back to as well:
+  // only the actor seen at record time tells the two apart.
+  describe('counting each call the plugin serves', () => {
+    const FAILURE = new Error('The upstream is down');
+
+    /** The sample of one call of `operation`, timed. */
+    const driverCall = (operation: string, failed: boolean): PluginActivitySample => ({
+      pluginId: PLUGIN_ID,
+      slug: SLUG,
+      counter: PluginActivityCounter.DriverCall,
+      label: operation,
+      failed,
+      durationMs: expect.any(Number),
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('counts a searchGames call that completes once, by its name, not failed and timed, however many frames it answers (#67)', async () => {
+      const found = [
+        { externalId: '13', title: 'Catan' },
+        { externalId: '822', title: 'Carcassonne' },
+      ] as proto.GameSearchData[];
+      load(() => new InMemoryGatewayDriver({ searchResults: found }));
+      const driver = await source.build(GW, routedPlugin());
+
+      const frames = await triggered(() =>
+        lastValueFrom(driver.searchGames({ correlationId: 'c', query: 'ca' }).pipe(toArray())),
+      );
+
+      expect(frames).toHaveLength(3);
+      expect(recorded).toEqual([{ sample: driverCall('searchGames', false), actor: THE_PLUGIN_TRIGGERED }]);
+    });
+
+    it.each<[string, () => Observable<proto.GatewayPingResponse>]>([
+      [
+        'asynchronously',
+        () =>
+          defer(async () => {
+            await settle();
+
+            return PONG;
+          }),
+      ],
+      ['synchronously', () => of(PONG)],
+    ])('counts a call the plugin completes %s once it ends, as the plugin (#67)', async (_when, operation) => {
+      const driver = await driverWhosePing(operation);
+
+      await expect(triggered(() => lastValueFrom(driver.ping({ correlationId: 'c' })))).resolves.toBe(PONG);
+
+      expect(recorded).toEqual([{ sample: driverCall('ping', false), actor: THE_PLUGIN_TRIGGERED }]);
+    });
+
+    it.each<[string, () => unknown]>([
+      [
+        'fails asynchronously',
+        () =>
+          defer(async () => {
+            await settle();
+
+            throw FAILURE;
+          }),
+      ],
+      ['fails synchronously', () => throwError(() => FAILURE)],
+      ['rejects', () => Promise.reject(FAILURE)],
+      [
+        'throws',
+        () => {
+          throw FAILURE;
+        },
+      ],
+    ])(
+      "counts a call whose answer %s as failed, as the plugin, and hands the server the plugin's failure as it is (#67)",
+      async (_how, operation) => {
+        const driver = await driverWhosePing(operation);
+
+        await expect(triggered(() => lastValueFrom(driver.ping({ correlationId: 'c' })))).rejects.toBe(FAILURE);
+
+        expect(recorded).toEqual([{ sample: driverCall('ping', true), actor: THE_PLUGIN_TRIGGERED }]);
+      },
+    );
+
+    it('counts a call whose answer is no stream as failed (#67)', async () => {
+      const driver = await driverWhosePing(() => undefined);
+
+      await expect(lastValueFrom(driver.ping({ correlationId: 'c' }))).rejects.toBeInstanceOf(TypeError);
+
+      expect(recorded.map(({ sample }) => sample)).toEqual([driverCall('ping', true)]);
+    });
+
+    // A client that cancels its search ends the call: it counts, once, and
+    // as no failure of the plugin's.
+    it('counts a call the server stops listening to before it ends once, not failed, as the plugin with whoever stopped listening as trigger (#67)', async () => {
+      const driver = await driverWhosePing(() => new Observable(() => () => undefined));
+      const listening = triggered(() => driver.ping({ correlationId: 'c' }).subscribe());
+
+      expect(recorded).toEqual([]);
+
+      system.run('a-client-cancels-its-search', () => listening.unsubscribe());
+      listening.unsubscribe();
+
+      expect(recorded).toEqual([
+        {
+          sample: driverCall('ping', false),
+          actor: { ...THE_PLUGIN_TRIGGERED, trigger: { kind: 'system', reason: 'a-client-cancels-its-search' } },
+        },
+      ]);
+    });
+
+    it("counts a call an RxJS operator of the server's stops listening to inside next once, not failed, as the plugin (#67)", async () => {
+      const driver = await driverWhosePing(
+        () =>
+          new Observable<proto.GatewayPingResponse>((subscriber) => {
+            subscriber.next(PONG);
+            subscriber.next(PONG);
+          }),
+      );
+
+      await expect(triggered(() => lastValueFrom(driver.ping({ correlationId: 'c' }).pipe(take(1))))).resolves.toBe(
+        PONG,
+      );
+
+      expect(recorded).toEqual([{ sample: driverCall('ping', false), actor: THE_PLUGIN_TRIGGERED }]);
+    });
+
+    it('counts nothing until the server subscribes, then each subscription as a call of its own (#67)', async () => {
+      load(() => new InMemoryGatewayDriver());
+      const driver = await source.build(GW, routedPlugin());
+
+      const answer = driver.ping({ correlationId: 'c' });
+      expect(recorded).toEqual([]);
+
+      await lastValueFrom(answer);
+      await lastValueFrom(answer);
+
+      expect(recorded.map(({ sample }) => sample)).toEqual([driverCall('ping', false), driverCall('ping', false)]);
+    });
+
+    // The recorder never throws. Should it ever, the server's subscriber
+    // still gets exactly what the plugin answered.
+    it("hands the server the plugin's answer as it is when the recorder fails (#67)", async () => {
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      record.mockImplementation(() => {
+        throw new Error('The recorder failed');
+      });
+      const found = { externalId: '13', title: 'Catan' } as proto.GameSearchData;
+      const pluginDriver = new InMemoryGatewayDriver({ searchResults: [found] });
+      const stopped = jest.fn();
+      jest.spyOn(pluginDriver, 'ping').mockImplementation(() => throwError(() => FAILURE));
+      jest.spyOn(pluginDriver, 'fetchGame').mockImplementation(() => new Observable(() => stopped));
+      load(() => pluginDriver);
+      const driver = await source.build(GW, routedPlugin());
+
+      await expect(
+        lastValueFrom(driver.searchGames({ correlationId: 'c', query: 'catan' }).pipe(toArray())),
+      ).resolves.toEqual([
+        { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_RESULT, game: found },
+        { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE },
+      ]);
+      await expect(lastValueFrom(driver.ping({ correlationId: 'c' }))).rejects.toBe(FAILURE);
+      const listening = driver.fetchGame({ correlationId: 'c', externalId: '13' }).subscribe();
+      expect(() => listening.unsubscribe()).not.toThrow();
+      expect(stopped).toHaveBeenCalledTimes(1);
+      expect(record).toHaveBeenCalledTimes(3);
+    });
+
+    // The recorder catches everything it does, its logging included. One
+    // that throws has broken that, so it is logged, once: the regression
+    // shows, without a log line for every call it fails on.
+    it('logs a recorder that throws once, however many calls it fails on, and the calls still complete (#67)', async () => {
+      const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      const broken = new Error('The recorder failed');
+      record.mockImplementation(() => {
+        throw broken;
+      });
+      load(() => new InMemoryGatewayDriver());
+      const driver = await source.build(GW, routedPlugin());
+
+      await expect(lastValueFrom(driver.ping({ correlationId: 'one' }))).resolves.toMatchObject({
+        correlationId: 'one',
+      });
+      await expect(lastValueFrom(driver.ping({ correlationId: 'two' }))).resolves.toMatchObject({
+        correlationId: 'two',
+      });
+
+      expect(record).toHaveBeenCalledTimes(2);
+      expect(logged.mock.calls).toEqual([
+        [
+          'The plugin activity recorder threw, which it never should, so DataGateway calls go uncounted ' +
+            'while it does: Error: The recorder failed',
+          broken.stack,
+        ],
+      ]);
+    });
+
+    describe('timing', () => {
+      beforeEach(() => {
+        jest.useFakeTimers();
+      });
+
+      afterEach(() => {
+        jest.useRealTimers();
+      });
+
+      it('times a call from when the server subscribes to when it ends, not from when the operation is called (#67)', async () => {
+        const driver = await driverWhosePing(
+          () =>
+            new Observable<proto.GatewayPingResponse>((subscriber) => {
+              const answering = setTimeout(() => {
+                subscriber.next(PONG);
+                subscriber.complete();
+              }, 250);
+
+              return () => clearTimeout(answering);
+            }),
+        );
+        const answer = driver.ping({ correlationId: 'c' });
+        await jest.advanceTimersByTimeAsync(1_000);
+
+        const answered = lastValueFrom(answer);
+        await jest.advanceTimersByTimeAsync(250);
+
+        await expect(answered).resolves.toBe(PONG);
+        expect(recorded.map(({ sample }) => sample.durationMs)).toEqual([250]);
+      });
+
+      // What the server does once the answer has ended is the server's own
+      // work: the time stops where the plugin's answer ends.
+      it.each<[string, (subscriber: Subscriber<proto.GatewayPingResponse>) => void]>([
+        [
+          'completes',
+          (subscriber) => {
+            subscriber.next(PONG);
+            subscriber.complete();
+          },
+        ],
+        ['fails', (subscriber) => subscriber.error(FAILURE)],
+      ])(
+        "stops the time when the plugin's answer %s, leaving out the server's handling of its end (#67)",
+        async (_how, end) => {
+          const driver = await driverWhosePing(
+            () =>
+              new Observable<proto.GatewayPingResponse>((subscriber) => {
+                const ending = setTimeout(() => end(subscriber), 250);
+
+                return () => clearTimeout(ending);
+              }),
+          );
+          const handled = new Promise<void>((resolve) => {
+            // The server takes 100 ms over the answer's end.
+            const handleTheEnd = () => {
+              jest.advanceTimersByTime(100);
+              resolve();
+            };
+
+            driver.ping({ correlationId: 'c' }).subscribe({ complete: handleTheEnd, error: handleTheEnd });
+          });
+
+          await jest.advanceTimersByTimeAsync(250);
+          await handled;
+
+          expect(recorded.map(({ sample }) => sample.durationMs)).toEqual([250]);
+        },
+      );
     });
   });
 });
