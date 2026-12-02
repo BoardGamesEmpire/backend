@@ -162,6 +162,26 @@ describe('PluginUpdateService', () => {
   } as unknown as Permission;
 
   let rootDir: string;
+  /**
+   * Answers `pluginGrant.findMany` from `rows` by the read's scope type and
+   * scope ids, as the database would, so the staged read and the approval see
+   * the same rows (#1369).
+   */
+  const routeGrantsByScope = (rows: readonly PluginGrant[]): void => {
+    db.pluginGrant.findMany.mockImplementation(((args: {
+      where: { scopeId?: string | { in: string[] }; scopeType?: PluginGrantScope };
+    }) => {
+      const { scopeType, scopeId } = args.where;
+      const inScope = (rowScopeId: string): boolean =>
+        scopeId === undefined ||
+        (typeof scopeId === 'string' ? rowScopeId === scopeId : scopeId.in.includes(rowScopeId));
+
+      return Promise.resolve(
+        rows.filter((row) => (scopeType === undefined || row.scopeType === scopeType) && inScope(row.scopeId)),
+      );
+    }) as never);
+  };
+
   let db: MockDatabaseService;
   let authority: jest.Mocked<Pick<PluginGrantAuthorityService, 'isServerAdmin'>>;
   let analyzer: jest.Mocked<Pick<PluginStaticAnalysisService, 'analyze'>>;
@@ -2482,6 +2502,85 @@ describe('PluginUpdateService', () => {
       expect(householdReconsentEvents()).toEqual([]);
       expect(db.householdPlugin.updateMany).not.toHaveBeenCalled();
     });
+
+    /**
+     * An optional permission reaches the re-consent list only because its
+     * risk rose, so only a unit holding a Granted decision on it has anything
+     * to re-consent to. A unit that never decided it is asked nothing, where a
+     * required permission still asks every unit (#1369).
+     */
+    describe('a unit with no consent decision on a permission whose risk rose (#1369)', () => {
+      const calendarRisen = {
+        slug: 'calendar:read',
+        ...UNIT_BOUND_RULES.Household,
+        riskLevel: RiskLevel.Medium,
+      } as unknown as Permission;
+
+      const lowDecision = makeGrant({
+        id: 'grant-hh-1',
+        scopeType: PluginGrantScope.Household,
+        scopeId: 'household-1',
+        permissionSlug: 'calendar:read',
+        decidedRiskLevel: RiskLevel.Low,
+      });
+
+      /** Both manifests ask households for calendar:read; only the catalog risk moved. */
+      const stageRisenCalendar = (required: boolean): void => {
+        const permissions = {
+          ...activeManifest.permissions,
+          checks: [
+            ...activeManifest.permissions.checks,
+            {
+              slug: 'calendar:read',
+              required,
+              reason: { en: 'Schedules digests around events.' },
+              consentScope: 'household' as const,
+            },
+          ],
+        };
+        const householdActive = buildPluginManifest({ scope: 'household', permissions });
+
+        db.plugin.findUnique.mockResolvedValue(
+          pendingPlugin(nextManifest({ scope: 'household', permissions }), {
+            manifestJson: householdActive as unknown as Prisma.JsonValue,
+          }),
+        );
+        db.permission.findMany.mockResolvedValue([feedbackRead, calendarRisen]);
+        // Routed by the read's scope, as the database would answer it, so the
+        // staged read and the approval see the same rows.
+        routeGrantsByScope([makeGrant(), lowDecision]);
+        db.householdPlugin.findMany.mockResolvedValue([
+          makeUnit(),
+          makeUnit({ id: 'hp-2', householdId: 'household-2' }),
+        ]);
+      };
+
+      it('does not announce a household unit with no consent decision on an optional permission whose risk rose (#1369)', async () => {
+        stageRisenCalendar(false);
+
+        const description = await service.describePending('demo-sink');
+        const result = await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+
+        expect(result.reconsentHouseholdUnits).toEqual([
+          { householdId: 'household-1', outstanding: ['calendar:read'] },
+        ]);
+        expect(householdReconsentEvents()).toEqual([
+          expect.objectContaining({ subjectId: 'hp-1', outstandingPermissionSlugs: ['calendar:read'] }),
+        ]);
+        expect(description.unitCoverage.household).toEqual({ switchedOn: 2, covered: 1 });
+      });
+
+      it('still announces a unit with no decision on a required permission whose risk rose (#1369)', async () => {
+        stageRisenCalendar(true);
+
+        const result = await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+
+        expect(result.reconsentHouseholdUnits).toEqual([
+          { householdId: 'household-1', outstanding: ['calendar:read'] },
+          { householdId: 'household-2', outstanding: ['calendar:read'] },
+        ]);
+      });
+    });
   });
 
   /**
@@ -2689,6 +2788,57 @@ describe('PluginUpdateService', () => {
       expect(userReconsentEvents()).toEqual([
         expect.objectContaining({ subjectId: 'up-1', outstandingPermissionSlugs: ['read:user_digest'] }),
       ]);
+    });
+
+    it('does not announce a user with no consent decision on an optional permission whose risk rose (#1369)', async () => {
+      // Both manifests request the user check as optional; only the catalog
+      // risk moved. user-1 holds the Granted decision at Low, user-2 none.
+      const permissions = {
+        ...activeManifest.permissions,
+        checks: [
+          ...activeManifest.permissions.checks,
+          {
+            slug: 'read:user_digest',
+            required: false,
+            reason: { en: 'Reads the digest each member curated for themselves.' },
+            consentScope: 'user' as const,
+          },
+        ],
+      };
+      const activeWithUserCheck = buildPluginManifest({ permissions });
+      const next = nextManifest({ permissions });
+      db.plugin.findUnique.mockResolvedValue(
+        makePlugin({
+          manifestJson: activeWithUserCheck as unknown as Prisma.JsonValue,
+          pendingVersion: next.version,
+          pendingManifestJson: next as unknown as Prisma.JsonValue,
+          pendingSha256: 'f'.repeat(64),
+          pendingSince: new Date('2026-07-29T00:00:00Z'),
+          pendingStagingId: 'staging-a',
+        }),
+      );
+      db.permission.findMany.mockResolvedValue([
+        feedbackRead,
+        { slug: 'read:user_digest', ...UNIT_BOUND_RULES.User, riskLevel: RiskLevel.High } as unknown as Permission,
+      ]);
+      const lowDecision = makeGrant({
+        id: 'grant-u1',
+        scopeType: PluginGrantScope.User,
+        scopeId: 'user-1',
+        permissionSlug: 'read:user_digest',
+        decidedRiskLevel: RiskLevel.Low,
+      });
+      routeGrantsByScope([makeGrant(), lowDecision]);
+      db.userPlugin.findMany.mockResolvedValue([makeUserUnit(), makeUserUnit({ id: 'up-2', userId: 'user-2' })]);
+
+      const description = await service.describePending('demo-sink');
+      const result = await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+
+      expect(result.reconsentUserUnits).toEqual([{ userId: 'user-1', outstanding: ['read:user_digest'] }]);
+      expect(userReconsentEvents()).toEqual([
+        expect.objectContaining({ subjectId: 'up-1', outstandingPermissionSlugs: ['read:user_digest'] }),
+      ]);
+      expect(description.unitCoverage.user).toEqual({ switchedOn: 2, covered: 1 });
     });
   });
 
@@ -3410,19 +3560,7 @@ describe('PluginUpdateService', () => {
         db.permission.findMany.mockResolvedValue([feedbackRead, calendarRead]);
         // Routed by the read's scope, as the database would answer it, so the
         // read and the approval below see the same rows.
-        db.pluginGrant.findMany.mockImplementation(((args: {
-          where: { scopeId?: string | { in: string[] }; scopeType?: PluginGrantScope };
-        }) => {
-          const all = [makeGrant(), preConsent];
-          const { scopeType, scopeId } = args.where;
-          const inScope = (rowScopeId: string): boolean =>
-            scopeId === undefined ||
-            (typeof scopeId === 'string' ? rowScopeId === scopeId : scopeId.in.includes(rowScopeId));
-
-          return Promise.resolve(
-            all.filter((row) => (scopeType === undefined || row.scopeType === scopeType) && inScope(row.scopeId)),
-          );
-        }) as never);
+        routeGrantsByScope([makeGrant(), preConsent]);
         db.householdPlugin.findMany.mockResolvedValue([
           makeUnit(),
           makeUnit({ id: 'hp-2', householdId: 'household-2' }),

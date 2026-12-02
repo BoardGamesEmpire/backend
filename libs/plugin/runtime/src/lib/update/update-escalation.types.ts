@@ -104,7 +104,9 @@ export interface UpdateEscalationComparison {
    *
    * Named for re-consent rather than for `required` because risk escalation
    * qualifies regardless of the flag: consent given for a Low permission is
-   * not consent for the Critical one it became.
+   * not consent for the Critical one it became. An optional slug is owed
+   * only by units holding a `Granted` decision on it: a unit that never
+   * decided it has nothing to re-consent to (#1369).
    */
   readonly householdReconsentSlugs: readonly string[];
 
@@ -142,7 +144,8 @@ export interface UpdateEscalationComparison {
    * unit lacking a covering `Granted` row for all of these is told it owes
    * re-consent and keeps running on its existing grants (#1149). Users with
    * no unit enablement are unaffected — no row means not enabled, so there is
-   * nobody to tell.
+   * nobody to tell. As for households, an optional slug is owed only by
+   * users holding a `Granted` decision on it (#1369).
    */
   readonly userReconsentSlugs: readonly string[];
 }

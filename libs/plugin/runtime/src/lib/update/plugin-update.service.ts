@@ -2129,6 +2129,12 @@ export class PluginUpdateService {
     comparison: UpdateEscalationComparison,
   ): Promise<UnitsOwingReconsent> {
     const switchedOn = { pluginId, enabled: true };
+    // A re-consent slug the next manifest does not require is listed only
+    // because its risk rose, so only a unit holding a Granted decision on it owes it
+    // (#1369).
+    const requiredSlugs = new Set(
+      next.permissionChecks.filter((check) => check.required).map((check) => check.canonicalSlug),
+    );
     // decidedRiskLevel is load-bearing, not decoration: for a risk
     // escalation the Granted row EXISTS by definition — its stale risk is
     // what escalated — so treating presence as consent would silently skip
@@ -2162,6 +2168,7 @@ export class PluginUpdateService {
           scopeIdOf: (unit) => unit.householdId,
           granted,
           reconsentSlugs: comparison.householdReconsentSlugs,
+          requiredSlugs,
           coverage: this.coverageInputs(next, corePermissions, PluginGrantScope.Household),
         }),
       };
@@ -2195,6 +2202,7 @@ export class PluginUpdateService {
           scopeIdOf: (unit) => unit.userId,
           granted,
           reconsentSlugs: comparison.userReconsentSlugs,
+          requiredSlugs,
           coverage: this.coverageInputs(next, corePermissions, PluginGrantScope.User),
         }),
       };
@@ -2210,7 +2218,13 @@ export class PluginUpdateService {
    * outstanding unless the unit's Granted row still confers under
    * `decideConsentCheck`, the same rule the consent standing reads (#1149): a
    * unit that granted a new permission on the staged manifest ahead of time,
-   * at a covering risk, owes nothing.
+   * at a covering risk, owes nothing. The exception is a slug the next
+   * manifest does not require: it is listed only because its risk rose, so a
+   * unit holding no Granted decision on it has nothing to re-consent to and
+   * owes nothing (#1369). "Not required" stands in for "listed only through
+   * risk-escalated": `compareForEscalations` puts an optional slug in the
+   * re-consent lists only that way, so a new optional route there must
+   * revisit this rule (#1369).
    */
   private reconsentCandidates<TUnit>(args: {
     readonly coverage: ReadonlyMap<string, Omit<ConsentCheckDecisionInput, 'grant'>>;
@@ -2222,6 +2236,7 @@ export class PluginUpdateService {
     }[];
 
     readonly reconsentSlugs: readonly string[];
+    readonly requiredSlugs: ReadonlySet<string>;
     readonly scopeIdOf: (unit: TUnit) => string;
     readonly units: readonly TUnit[];
   }): ReconsentCandidate<TUnit>[] {
@@ -2239,6 +2254,11 @@ export class PluginUpdateService {
       const decided = decidedByUnit.get(args.scopeIdOf(unit)) ?? new Map<string, RiskLevel>();
       const outstanding = args.reconsentSlugs.filter((slug) => {
         const decidedRiskLevel = decided.get(slug);
+
+        if (decidedRiskLevel === undefined && !args.requiredSlugs.has(slug)) {
+          return false;
+        }
+
         // Every re-consent slug is a check of the next manifest, so the
         // inputs exist; a slug without them reads as no catalog row, which
         // confers nothing — the direction that announces rather than omits.
