@@ -1,3 +1,4 @@
+export * from './lib/activity/plugin-activity.buckets';
 export * from './lib/config/config-schema.errors';
 export * from './lib/config/plugin-config-events.service';
 export * from './lib/config/plugin-config-schema.service';

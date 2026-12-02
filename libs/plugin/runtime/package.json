@@ -10,6 +10,11 @@
       "import": "./src/index.ts",
       "default": "./src/index.ts"
     },
+    "./retention": {
+      "types": "./src/retention.ts",
+      "import": "./src/retention.ts",
+      "default": "./src/retention.ts"
+    },
     "./package.json": "./package.json"
   },
   "nx": {
