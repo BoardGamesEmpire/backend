@@ -1,5 +1,17 @@
 import type { PhrasingContent } from 'mdast';
 
+/** Parents whose children are phrasing. Converted HTML can hold blocks in them too. */
+export const PHRASING_PARENTS: ReadonlySet<string> = new Set([
+  'delete',
+  'emphasis',
+  'heading',
+  'link',
+  'linkReference',
+  'paragraph',
+  'strong',
+  'tableCell',
+]);
+
 // Each pattern for a run of spaces starts only where the run starts, by the
 // lookbehind. Without it, a long run with something other than a space after
 // it is tried again from each of its spaces, in time in the square of its

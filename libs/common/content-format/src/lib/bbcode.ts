@@ -20,6 +20,9 @@ const KNOWN_TAGS: ReadonlySet<string> = new Set(['b', 'i', 'u', 's', 'url', 'quo
  */
 const MAX_NESTING = 32;
 
+/** The Markdown a piece of phrasing is inside. */
+type Phrasing = 'delete' | 'emphasis' | 'link' | 'strong';
+
 interface BbElement {
   readonly attribute: string | undefined;
   readonly children: BbNode[];
@@ -229,7 +232,7 @@ function toFlow(nodes: readonly BbNode[]): BlockContent[] {
       // Its newlines split paragraphs, so they're left for toParagraphs.
       inline.push({ type: 'text', value: node.value });
     } else {
-      for (const phrasing of toPhrasing(node, false)) {
+      for (const phrasing of toPhrasing(node, new Set())) {
         inline.push(phrasing);
       }
     }
@@ -282,10 +285,11 @@ function toBlock(node: BbNode): BlockContent[] | undefined {
 
 /**
  * A node inside a paragraph. Inside a link, another link is only its text,
- * since Markdown can't nest them. A quote or list here, inside emphasis say,
+ * since Markdown can't nest them. So is bold inside bold, and the like,
+ * since it shows no differently. A quote or list here, inside emphasis say,
  * is reduced to its text on lines of its own, and its items on theirs.
  */
-function toPhrasing(node: BbNode, inLink: boolean): PhrasingContent[] {
+function toPhrasing(node: BbNode, within: ReadonlySet<Phrasing>): PhrasingContent[] {
   if (node.kind === 'text') {
     return withBreaks(node.value);
   }
@@ -294,20 +298,26 @@ function toPhrasing(node: BbNode, inLink: boolean): PhrasingContent[] {
     return [{ type: 'break' }];
   }
 
-  const children = (linked: boolean) => collapseBreaks(node.children.flatMap((child) => toPhrasing(child, linked)));
+  const children = (inside: ReadonlySet<Phrasing> = within) =>
+    collapseBreaks(node.children.flatMap((child) => toPhrasing(child, inside)));
+
+  const formatted = (type: 'delete' | 'emphasis' | 'strong') =>
+    within.has(type)
+      ? children()
+      : wrap(children(new Set(within).add(type)), (content) => ({ type, children: content }));
 
   switch (node.name) {
     case 'b': {
-      return wrap(children(inLink), (content) => ({ type: 'strong', children: content }));
+      return formatted('strong');
     }
 
     case 'i':
     case 'u': {
-      return wrap(children(inLink), (content) => ({ type: 'emphasis', children: content }));
+      return formatted('emphasis');
     }
 
     case 's': {
-      return wrap(children(inLink), (content) => ({ type: 'delete', children: content }));
+      return formatted('delete');
     }
 
     case 'code': {
@@ -316,12 +326,12 @@ function toPhrasing(node: BbNode, inLink: boolean): PhrasingContent[] {
     }
 
     case 'url': {
-      if (inLink) {
-        return children(true);
+      if (within.has('link')) {
+        return children();
       }
 
       const url = linkAddress(node.attribute ?? textOf(node));
-      const label = children(true);
+      const label = children(new Set(within).add('link'));
       return wrap(label.length > 0 ? label : [{ type: 'text', value: url }], (content) => ({
         type: 'link',
         url,
@@ -331,7 +341,7 @@ function toPhrasing(node: BbNode, inLink: boolean): PhrasingContent[] {
 
     default: {
       // quote and list
-      return [{ type: 'break' }, ...children(inLink), { type: 'break' }];
+      return [{ type: 'break' }, ...children(), { type: 'break' }];
     }
   }
 }

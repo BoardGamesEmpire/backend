@@ -20,8 +20,15 @@ export function plainTextToMarkdown(text: string): string {
   return serializeMarkdown(plainTextTree(text));
 }
 
+/**
+ * Plain text as a Markdown tree. Byte order marks it starts with are dropped,
+ * with the spaces and newlines among them, since they show as nothing and
+ * Markdown is read without the one it starts with.
+ */
 export function plainTextTree(text: string): Root {
-  return { type: 'root', children: toParagraphs([{ type: 'text', value: text }]) };
+  const value = text.replace(/^[ \t\r\n\uFEFF]+/, '');
+
+  return { type: 'root', children: toParagraphs([{ type: 'text', value }]) };
 }
 
 /**

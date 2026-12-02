@@ -433,7 +433,7 @@
     "not_found": "There's nothing to remove: no server admin has replaced the privacy policy in {languageTag}. Check the language tag.",
     "empty": "There is nothing left to show once unsafe content is removed. Write the policy as Markdown text.",
     "too_long": "Shorten the privacy policy to at most {max} characters and try again.",
-    "too_complex": "The privacy policy uses bold, italic or strikethrough too many times for its headings and lists to be kept. Use that formatting in fewer places and try again."
+    "too_complex": "This privacy policy is too complex for its headings and lists to be kept. Use less bold, italic and strikethrough, or fewer lists, quotes and footnotes inside each other. Taking out HTML, and links that aren't http, https or mailto, or making it shorter can help too."
   },
   "upstream_account": {
     "not_linkable": "You can't link a {upstream} account on this server right now. A server admin can allow it by turning on a DataGateway for {upstream}.",

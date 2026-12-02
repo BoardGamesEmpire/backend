@@ -1,4 +1,4 @@
-import { isTooCostlyToParse, sanitizeMarkdown } from '@bge/content-format';
+import { sanitizeMarkdown } from '@bge/content-format';
 import { PRIVACY_POLICY_MAX_LENGTH } from './privacy-policy.constants';
 
 /** Why a privacy policy's Markdown can't be kept (#934). */
@@ -15,10 +15,11 @@ export type PolicyMarkdownProblem = 'too-long' | 'too-complex' | 'empty';
  * UTF-16 code units is refused before it is sanitized: the sanitizer keeps
  * longer Markdown as plain text with its markup shown, and it could shrink
  * such text under the limit, to be kept with its headings and lists
- * flattened. For the same reason, Markdown the sanitizer would find too
- * costly to parse within the limit, with more runs of emphasis markers than
- * it parses, is refused too. The Markdown is then sanitized, and refused when
- * nothing but whitespace is left.
+ * flattened. For the same reason, Markdown within the limit that the
+ * sanitizer would keep as plain text is refused: what's too costly to parse,
+ * or to write out again with what's unsafe removed, which can come out longer
+ * than Markdown may be. Last, it is refused when nothing but whitespace is
+ * left.
  */
 export function sanitizePolicyMarkdown(markdown: string): { markdown: string } | { problem: PolicyMarkdownProblem } {
   const lf = markdown.replaceAll('\r\n', '\n');
@@ -26,11 +27,11 @@ export function sanitizePolicyMarkdown(markdown: string): { markdown: string } |
     return { problem: 'too-long' };
   }
 
-  if (isTooCostlyToParse(lf)) {
+  const sanitized = sanitizeMarkdown(lf, { orNull: true });
+  if (sanitized === null) {
     return { problem: 'too-complex' };
   }
 
-  const sanitized = sanitizeMarkdown(lf);
   if (sanitized.trim() === '') {
     return { problem: 'empty' };
   }

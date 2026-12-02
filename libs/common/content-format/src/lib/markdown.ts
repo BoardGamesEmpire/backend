@@ -1,9 +1,13 @@
-import type { Nodes, Parents, Root, Text } from 'mdast';
+import type { List, ListItem, Nodes, Parents, Root, Text } from 'mdast';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmFromMarkdown, gfmToMarkdown } from 'mdast-util-gfm';
 import type { Handle } from 'mdast-util-to-markdown';
-import { toMarkdown } from 'mdast-util-to-markdown';
+import { defaultHandlers, toMarkdown } from 'mdast-util-to-markdown';
 import { gfm } from 'micromark-extension-gfm';
+import { visit } from 'unist-util-visit';
+
+/** The highest number a numbered list item can have: Markdown allows nine digits. */
+const MAX_ITEM_NUMBER = 999_999_999;
 
 /**
  * Containers dropped when nothing is left in them. Written out empty, some
@@ -36,18 +40,25 @@ export function parseMarkdown(markdown: string): Root {
 /**
  * Writes the tree as Markdown, dropping containers left empty. Text is
  * escaped wherever Markdown would read it as syntax, so the output reads
- * back as the same tree.
+ * back as the same tree. A closing bracket in text is escaped too, though it
+ * would read as text without: the parser looks back from each one it meets
+ * for what it closes, and never meets an escaped one. So text costs no more
+ * to read back for the brackets in it, whatever the bounds in `cost.ts`.
  *
  * `*` for emphasis because `_` can't open or close inside a word, and a
- * converted `x[i]y[/i]z` needs it to. The serializer ends with a newline,
- * which a stored description doesn't need.
+ * converted `x[i]y[/i]z` needs it to. A table's cells aren't padded to line
+ * up, which would make each as long as its column's longest. The serializer
+ * ends with a newline, which a stored description doesn't need.
  */
 export function serializeMarkdown(tree: Root): string {
+  dropByteOrderMarks(tree);
+  dropEdgeBreaks(tree);
   dropEmpty(tree);
 
   const markdown = toMarkdown(tree, {
-    extensions: [gfmToMarkdown()],
-    handlers: { text },
+    extensions: [gfmToMarkdown({ tablePipeAlign: false })],
+    handlers: { listItem, text },
+    unsafe: [{ character: ']', inConstruct: 'phrasing' }],
     bullet: '-',
     emphasis: '*',
     strong: '*',
@@ -57,6 +68,42 @@ export function serializeMarkdown(tree: Root): string {
   });
 
   return markdown.endsWith('\n') ? markdown.slice(0, -1) : markdown;
+}
+
+/**
+ * The serializer's own list item handler, except that a numbered list whose
+ * numbers would pass nine digits gives every item the first one's number.
+ * The serializer counts up from where the list starts, and a number of ten
+ * digits isn't one to Markdown: `999999999. a` and then `1000000000. b`
+ * reads back as one item and a paragraph. Every other list counts up.
+ *
+ * A list that starts past nine digits, as HTML's `<ol start>` can, starts at
+ * the highest number instead, so it's still read as a list.
+ *
+ * The serializer reads the option as it writes each item's number, before
+ * the item's content, so a list nested in it sets its own.
+ */
+const listItem: Handle = (node: ListItem, parent, state, info) => {
+  const list = parent?.type === 'list' && parent.ordered ? parent : undefined;
+  const counted = state.options.incrementListMarker;
+  state.options.incrementListMarker = list === undefined || lastNumber(list) <= MAX_ITEM_NUMBER;
+
+  try {
+    const start = list?.start ?? 1;
+    return defaultHandlers.listItem(
+      node,
+      list && start > MAX_ITEM_NUMBER ? { ...list, start: MAX_ITEM_NUMBER } : parent,
+      state,
+      info,
+    );
+  } finally {
+    state.options.incrementListMarker = counted;
+  }
+};
+
+/** The number the serializer would give a numbered list's last item, counting up from its first. */
+function lastNumber({ children, start }: List): number {
+  return (start ?? 1) + children.length - 1;
 }
 
 /**
@@ -73,6 +120,57 @@ const text: Handle = (node: Text, parent, state, info) => {
 
   return state.safe(node.value, { ...info, afterNode: siblings[index + 1], beforeNode: siblings[index - 1] });
 };
+
+/**
+ * Drops the byte order marks a tree's text starts with, in place, and the
+ * spaces among them. Markdown is read without the one it starts with, so what
+ * follows would be read as starting a line, which it isn't escaped for.
+ */
+function dropByteOrderMarks(tree: Root): void {
+  for (let first = tree.children.at(0); first !== undefined; first = tree.children.at(0)) {
+    const nodes: Nodes[] = first.type === 'paragraph' || first.type === 'heading' ? first.children : tree.children;
+    const [node] = nodes;
+
+    if (node?.type !== 'text' && nodes.length > 0) {
+      return;
+    }
+
+    if (node?.type === 'text') {
+      node.value = node.value.replace(/^(?:[ \t\n]*\uFEFF)+[ \t\n]*/, '');
+      if (node.value !== '') {
+        return;
+      }
+    }
+
+    // What's left empty goes, and what comes after it is first.
+    (nodes.length > 0 ? nodes : tree.children).shift();
+  }
+}
+
+/**
+ * Drops the line breaks a paragraph starts or ends with, in place, and those
+ * the tree does: converted HTML holds its first run of text in the tree
+ * itself. A hard break needs text on its line before and after it: at a
+ * paragraph's end it's written as a stray backslash, and at its start as a
+ * blank line the source didn't show, as after a byte order mark that's been
+ * dropped.
+ */
+function dropEdgeBreaks(tree: Root): void {
+  visit(tree, (node) => {
+    if (node.type !== 'root' && node.type !== 'paragraph') {
+      return;
+    }
+
+    const { children } = node;
+    while (children.at(0)?.type === 'break') {
+      children.shift();
+    }
+
+    while (children.at(-1)?.type === 'break') {
+      children.pop();
+    }
+  });
+}
 
 /** Whether `node` is a container that's dropped for having nothing in it. */
 export function isEmptyContainer(node: Nodes): boolean {

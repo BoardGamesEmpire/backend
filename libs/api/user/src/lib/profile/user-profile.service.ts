@@ -94,8 +94,9 @@ export class UserProfileService {
 }
 
 /**
- * Sanitized as every stored description is (#714). A bio with nothing left
- * once sanitized is cleared. Only blank lines are cut from its start, since
+ * Sanitized as every stored description is (#714), and trimmed before it is,
+ * so that what's stored is what was sanitized. A bio with nothing left once
+ * sanitized is cleared. Only blank lines are cut from its start, since
  * leading spaces can be Markdown, such as an indented code block.
  */
 function sanitizedBio(bio: string | null): string | null {
@@ -103,6 +104,6 @@ function sanitizedBio(bio: string | null): string | null {
     return null;
   }
 
-  const sanitized = sanitizeMarkdown(bio);
-  return sanitized.trim() === '' ? null : sanitized.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd();
+  const sanitized = sanitizeMarkdown(bio.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd());
+  return sanitized.trim() === '' ? null : sanitized;
 }
