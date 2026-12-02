@@ -891,7 +891,35 @@ Last`);
     expect(reachable(once).urls.every((url) => /^(https?|mailto):/.test(url))).toBe(true);
   });
 
+  describe('numbered lists it writes out again', () => {
+    it.each([
+      ['counts up from where a list starts', '5. a <b>\n1. b\n1. c', '5. a\n6. b\n7. c'],
+      ['counts up to the highest number Markdown allows', '999999998. a <b>\n1. b', '999999998. a\n999999999. b'],
+      [
+        'gives every item the first number when the last would pass it',
+        '999999999. a <b>\n1. b',
+        '999999999. a\n999999999. b',
+      ],
+      [
+        'counts up in a list nested in one that would pass it',
+        '999999999. a <b>\n           1. x\n           1. y\n1. b',
+        '999999999. a\n           1. x\n           2. y\n999999999. b',
+      ],
+    ])('%s', (_, markdown, written) => {
+      expect(sanitizeMarkdown(markdown)).toBe(written);
+      expect(sanitizeMarkdown(markdown, { orNull: true })).toBe(written);
+    });
+  });
+
   describe('reading back what it wrote', () => {
+    /**
+     * A fence of code in a numbered list that starts at 2, in a list right
+     * after text. A list that starts at 2 can't interrupt a paragraph, so
+     * with the comment between them gone, what's written reads back as text,
+     * and what was in the fence is no longer code.
+     */
+    const inCodeAfterText = (line: string) => `- a\n  <!-- b -->\n  - 2. \`\`\`\n       ${line}\n       \`\`\``;
+
     it.each([
       ['a reference before a colon', '[a]<b>: u:x\n\n[a]: https://example.com'],
       ['an image reference before a colon', '![a]<b>\n\n[b]<b>: u:x\n\n[b]: https://example.com'],
@@ -900,26 +928,16 @@ Last`);
       ['a reference whose text starts like a footnote', 'a\n<b>[^a`]: ![c](u:x)`][b]\n\n[b]: https://example.com'],
       ['a label with a blank line', '<b>\n\n[a&#10;&#10;b &lt;i>]: https://example.com'],
       ['a title with a blank line', '<b>\n\n[a]: https://example.com "b&#10;&#10;c <i>"'],
-      ['HTML in code under a number with ten digits', '<b>\n\n999999999. a\n1. ```\n   <i>\n   ```'],
-      ['a link in code under a number with ten digits', '<b>\n\n999999999. a\n1. ```\n   [c](u:x)\n   ```'],
-      ['an image in code under a number with ten digits', '<b>\n\n999999999. a\n1. ```\n   ![c](u:x)\n   ```'],
-      ['an address in code under a number with ten digits', '<b>\n\n999999999. a\n1. ```\n   <ab:c>\n   ```'],
-      ['an address that holds another', '<b>\n\n999999999. a\n1. ```\n   <ab:https://example.com:99999>\n   ```'],
-      [
-        'a bare address in code',
-        '<b>\n\n999999999. a\n1. ```\n   [`https://example.com:99999`](https://example.com:99999)\n   ```',
-      ],
-      ['a bare address with other text', '<b>\n\n999999999. a\n1. ```\n   [c](https://example.com:99999)\n   ```'],
-      [
-        'a bare address with a title',
-        '<b>\n\n999999999. a\n1. ```\n   [https://example.com:99999](https://example.com:99999 "c")\n   ```',
-      ],
-      [
-        'a bare address and other text',
-        '<b>\n\n999999999. a\n1. ```\n   [https://example.com:99999*c*](https://example.com:99999)\n   ```',
-      ],
-      ['a definition in code under a number with ten digits', '<b>\n\n999999999. a\n1. ```\n\n   [c]: u:x\n   ```'],
-      ['code in a list right after text', '- a\n  <!-- b -->\n  - 2. ```\n       <i>\n       ```'],
+      ['HTML in code in a list right after text', inCodeAfterText('<i>')],
+      ['a link in code in a list right after text', inCodeAfterText('[c](u:x)')],
+      ['an image in code in a list right after text', inCodeAfterText('![c](u:x)')],
+      ['an address in code in a list right after text', inCodeAfterText('<ab:c>')],
+      ['an address that holds another', inCodeAfterText('<ab:https://example.com:99999>')],
+      ['a bare address in code', inCodeAfterText('[`https://example.com:99999`](https://example.com:99999)')],
+      ['a bare address with other text', inCodeAfterText('[c](https://example.com:99999)')],
+      ['a bare address with a title', inCodeAfterText('[https://example.com:99999](https://example.com:99999 "c")')],
+      ['a bare address and other text', inCodeAfterText('[https://example.com:99999*c*](https://example.com:99999)')],
+      ['a definition in code in a list right after text', inCodeAfterText('\n       [c]: u:x')],
     ])('keeps Markdown as plain text unless it reads back with nothing to remove: %s', (_, markdown) => {
       const sanitized = sanitizeMarkdown(markdown);
 

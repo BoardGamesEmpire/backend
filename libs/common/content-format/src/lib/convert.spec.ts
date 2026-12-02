@@ -349,9 +349,17 @@ Next`,
     });
   });
 
+  it('starts a list that HTML numbers past nine digits at the highest number Markdown allows', () => {
+    expect(convertToMarkdown('<ol start="99999999999"><li>a</li><li>b</li></ol>', ContentFormat.Html)).toBe(
+      '999999999. a\n999999999. b',
+    );
+  });
+
   describe('reading back what it wrote', () => {
     it('keeps HTML as plain text unless what it converts to reads back with nothing to remove', () => {
-      const html = '<ol start="999999999"><li>a</li><li><pre>&lt;i></pre></li></ol>';
+      // A list that starts at 2 can't interrupt a paragraph, so what's in
+      // the code is written where it reads back as raw HTML.
+      const html = '<ul><li>a<ul><li><ol start="2"><li><pre>&lt;i></pre></li></ol></li></ul></li></ul>';
 
       expect(convertToMarkdown(html, ContentFormat.Html)).toBe(plainTextToMarkdown(html));
       expect(shownText(convertToMarkdown(html, ContentFormat.Html))).toBe(html);

@@ -1,9 +1,12 @@
-import type { Nodes, Parents, Root, Text } from 'mdast';
+import type { List, ListItem, Nodes, Parents, Root, Text } from 'mdast';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmFromMarkdown, gfmToMarkdown } from 'mdast-util-gfm';
 import type { Handle } from 'mdast-util-to-markdown';
-import { toMarkdown } from 'mdast-util-to-markdown';
+import { defaultHandlers, toMarkdown } from 'mdast-util-to-markdown';
 import { gfm } from 'micromark-extension-gfm';
+
+/** The highest number a numbered list item can have: Markdown allows nine digits. */
+const MAX_ITEM_NUMBER = 999_999_999;
 
 /**
  * Containers dropped when nothing is left in them. Written out empty, some
@@ -52,7 +55,7 @@ export function serializeMarkdown(tree: Root): string {
 
   const markdown = toMarkdown(tree, {
     extensions: [gfmToMarkdown({ tablePipeAlign: false })],
-    handlers: { text },
+    handlers: { listItem, text },
     unsafe: [{ character: ']', inConstruct: 'phrasing' }],
     bullet: '-',
     emphasis: '*',
@@ -63,6 +66,42 @@ export function serializeMarkdown(tree: Root): string {
   });
 
   return markdown.endsWith('\n') ? markdown.slice(0, -1) : markdown;
+}
+
+/**
+ * The serializer's own list item handler, except that a numbered list whose
+ * numbers would pass nine digits gives every item the first one's number.
+ * The serializer counts up from where the list starts, and a number of ten
+ * digits isn't one to Markdown: `999999999. a` and then `1000000000. b`
+ * reads back as one item and a paragraph. Every other list counts up.
+ *
+ * A list that starts past nine digits, as HTML's `<ol start>` can, starts at
+ * the highest number instead, so it's still read as a list.
+ *
+ * The serializer reads the option as it writes each item's number, before
+ * the item's content, so a list nested in it sets its own.
+ */
+const listItem: Handle = (node: ListItem, parent, state, info) => {
+  const list = parent?.type === 'list' && parent.ordered ? parent : undefined;
+  const counted = state.options.incrementListMarker;
+  state.options.incrementListMarker = list === undefined || lastNumber(list) <= MAX_ITEM_NUMBER;
+
+  try {
+    const start = list?.start ?? 1;
+    return defaultHandlers.listItem(
+      node,
+      list && start > MAX_ITEM_NUMBER ? { ...list, start: MAX_ITEM_NUMBER } : parent,
+      state,
+      info,
+    );
+  } finally {
+    state.options.incrementListMarker = counted;
+  }
+};
+
+/** The number the serializer would give a numbered list's last item, counting up from its first. */
+function lastNumber({ children, start }: List): number {
+  return (start ?? 1) + children.length - 1;
 }
 
 /**
