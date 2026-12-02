@@ -189,6 +189,7 @@ export function createMockDatabaseService(): MockDatabaseService {
     platformGame: mockDelegate(),
     platformGatewayLink: mockDelegate(),
     plugin: mockDelegate(),
+    pluginActivityBucket: mockDelegate(),
     pluginArtifact: mockDelegate(),
     pluginConsentAct: mockDelegate(),
     pluginGrant: mockDelegate(),

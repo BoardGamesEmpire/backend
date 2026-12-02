@@ -40,10 +40,13 @@
       "path": "../../libs/queue/webhooks/tsconfig.lib.json"
     },
     {
+      "path": "../../libs/queue/mail/tsconfig.lib.json"
+    },
+    {
       "path": "../../libs/queue/feedback/tsconfig.lib.json"
     },
     {
-      "path": "../../libs/queue/mail/tsconfig.lib.json"
+      "path": "../../libs/plugin/runtime/tsconfig.lib.json"
     },
     {
       "path": "../../libs/api/media/tsconfig.lib.json"

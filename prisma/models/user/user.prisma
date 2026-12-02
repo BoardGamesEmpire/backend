@@ -46,6 +46,9 @@ model User {
   householdMember            HouseholdMember[]     @relation("HouseholdMemberships")
   webhookSubscriptions       WebhookSubscription[] @relation("WebhookSubscriptionsCreated")
 
+  /// What plugins did for this user's consent unit (#67); deleted with the user.
+  pluginActivity PluginActivityBucket[]
+
   preferences UserPreferences?
   profile     UserProfile?
 

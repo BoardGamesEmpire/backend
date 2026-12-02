@@ -262,9 +262,14 @@ export class PluginLifecycleService {
       // the plugin back switches it on, a consent act under the sha then
       // installed (#1328). Either way no unit is announced on its own: the
       // uninstall event names the units the reads above found on.
+      //
+      // The plugin's activity is history and goes the same way: kept by a
+      // plain uninstall, so a reinstall finds it, deleted with the unit rows
+      // under `purgeData` (#67).
       if (input.purgeData === true) {
         await tx.householdPlugin.deleteMany({ where: { pluginId: plugin.id } });
         await tx.userPlugin.deleteMany({ where: { pluginId: plugin.id } });
+        await tx.pluginActivityBucket.deleteMany({ where: { pluginId: plugin.id } });
       } else {
         await tx.householdPlugin.updateMany({
           where: { pluginId: plugin.id, enabled: true },
@@ -303,7 +308,7 @@ export class PluginLifecycleService {
 
     this.logger.log(
       `Uninstalled plugin '${plugin.slug}'@${plugin.version}: ${affectedUnits.length} enabled unit(s) affected` +
-        (input.purgeData === true ? ', unit config purged' : ''),
+        (input.purgeData === true ? ', unit config and plugin activity purged' : ''),
     );
 
     return { plugin: updated, affectedUnits };

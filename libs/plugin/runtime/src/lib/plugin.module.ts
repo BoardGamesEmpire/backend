@@ -1,6 +1,8 @@
 import { AuditContextModule } from '@bge/actor-context';
 import { DatabaseModule, PLUGIN_ACTIVE_MANIFEST_READER } from '@bge/database';
 import { Global, Module } from '@nestjs/common';
+import { PluginActivityRecorder } from './activity/plugin-activity.recorder';
+import { PluginActivityStore } from './activity/plugin-activity.store';
 import { PluginConfigEventsService } from './config/plugin-config-events.service';
 import { PluginConfigSchemaService } from './config/plugin-config-schema.service';
 import { PluginConfigService } from './config/plugin-config.service';
@@ -60,6 +62,8 @@ import { PluginUpdateService } from './update/plugin-update.service';
   providers: [
     { provide: PLUGIN_MODULE_IMPORTER, useClass: DynamicImportPluginModuleImporter },
     { provide: PLUGIN_ACTIVE_MANIFEST_READER, useClass: StoredActiveManifestReader },
+    PluginActivityRecorder,
+    PluginActivityStore,
     PluginConsentActService,
     PluginConsentCheckClassifier,
     PluginConsentPresentationService,
@@ -84,6 +88,9 @@ import { PluginUpdateService } from './update/plugin-update.service';
     PluginUpdateService,
   ],
   exports: [
+    // #67's activity recorder: the outbound HTTP, emit and driver call hooks
+    // report each sample to it. Its store stays internal.
+    PluginActivityRecorder,
     // #1150's consent act writer: switch-on, toggle and review, for the API
     // edges of household and user units.
     PluginConsentActService,

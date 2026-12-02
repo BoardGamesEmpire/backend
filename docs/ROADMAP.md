@@ -35,7 +35,7 @@ These two can land alongside whatever else is in flight; they're cross-cutting p
 ## Phase 5 — second wave plugins
 
 16. #66 NotificationChannel + Discord plugin. Higher value than further infrastructure work; reactive plugin pattern, simpler than media integrations.
-17. #67 Plugin activity dashboard. Now that two non-trivial plugins exist, observability of their behavior earns its keep.
+17. #67 Plugin activity: counts of what each plugin does, per consent unit. It builds on the hooks that exist today (the plugin HTTP client, the emit publisher and DataGateway driver calls), so it doesn't wait for the plugins above (#67's lock, 2026-12-01). Anomaly alerting, which needs real traffic for its baselines, moved to #1638.
 18. #74 CalendarSync category + first provider plugin. High user value once events are mature.
 
 ## Phase 6 — media integrations

@@ -28,6 +28,9 @@
       "path": "../../libs/plugin/artifacts"
     },
     {
+      "path": "../../libs/plugin/runtime"
+    },
+    {
       "path": "../../libs/plugin/manifest"
     },
     {

@@ -156,7 +156,12 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     // construction sees its stored value, not the empty default.
     this.configService.prime(plugin.slug, plugin.config);
 
-    const context = this.contextFactory.create({ pluginId: plugin.id, slug: plugin.slug, manifest });
+    const context = this.contextFactory.create({
+      pluginId: plugin.id,
+      slug: plugin.slug,
+      installedAt: plugin.installedAt,
+      manifest,
+    });
     // Boot loads have no consent unit to operate for — the plugin acts as
     // its Server-scope self until an invocation enters a unit scope (#60).
     const instance = await this.pluginActorScope.run(plugin.id, SERVER_PLUGIN_UNIT, 'plugin-boot-load', () =>

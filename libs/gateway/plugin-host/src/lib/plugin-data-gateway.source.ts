@@ -1,9 +1,14 @@
 import { PluginActorScope, SERVER_PLUGIN_UNIT } from '@bge/actor-context';
+import { PluginActivityCounter } from '@bge/database';
 import type { PluginDriverSource, RoutedPlugin } from '@bge/gateway-registry';
 import { GatewayRoutingRefusedError } from '@bge/gateway-registry';
 import type { LoadedPlugin } from '@bge/plugin';
-import { PluginInstanceRegistry } from '@bge/plugin';
-import type { DataGatewayDriver, DataGatewayDriverFactory } from '@boardgamesempire/gateway-driver-contract';
+import { PluginActivityRecorder, PluginInstanceRegistry } from '@bge/plugin';
+import type {
+  DataGatewayDriver,
+  DataGatewayDriverFactory,
+  DataGatewayDriverOperation,
+} from '@boardgamesempire/gateway-driver-contract';
 import {
   aroundDriverCalls,
   isDataGatewayDriver,
@@ -11,7 +16,7 @@ import {
 } from '@boardgamesempire/gateway-driver-contract';
 import { Injectable, Logger } from '@nestjs/common';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { from, Observable, Subject, takeUntil } from 'rxjs';
+import { defer, finalize, from, Observable, Subject, takeUntil, tap } from 'rxjs';
 import { PluginDataGatewayBuildError, PluginDataGatewayBuildTimeoutError } from './plugin-host.errors';
 
 /**
@@ -97,6 +102,61 @@ function callAsPlugin<T>(asPlugin: RunAsPlugin, call: () => Observable<T>): Obse
 }
 
 /**
+ * `call`'s answer, which hands `count` one call of the operation for each
+ * subscription (#67): once, when the answer completes or fails or the server
+ * stops listening, whichever comes first, and never per value. The call has
+ * failed only when the plugin's answer errors: a server that stops listening
+ * is no failure of the plugin's.
+ *
+ * The call is timed from its subscription, which is when the operation
+ * runs, to the plugin's answer completing or failing, before the server
+ * handles that end, or else to the server stopping listening. Each frame
+ * reaches the server's subscriber from inside the plugin's emit, so the
+ * server's synchronous work on each frame is in the time.
+ *
+ * {@link callAsPlugin} subscribes to it inside the plugin's actor scope, so
+ * the call is counted there however it ends: the plugin's answer completes
+ * or fails from inside that scope, and the server's unsubscribe reaches it
+ * as the plugin. The activity recorder counts it against that actor's
+ * consent unit.
+ *
+ * It only watches: the answer reaches the server as the plugin gave it.
+ */
+function countedCall<T>(
+  call: () => Observable<T>,
+  count: (failed: boolean, durationMs: number) => void,
+): Observable<T> {
+  return defer(() => {
+    const startedAt = performance.now();
+    let endedAt: number | undefined;
+    let failed = false;
+
+    // `defer`, so a throw from the operation, or an answer `from()` can't
+    // read, is the answer's error and counts as a failed call. `tap` runs
+    // before the end goes on to the server; `finalize` runs after, and for a
+    // server that stops listening inside a frame the plugin emits
+    // synchronously, only once the plugin's subscribe returns. Its
+    // `unsubscribe` runs as the server stops listening, so what the plugin
+    // does after that frame stays out of the time.
+    return defer(() => from(call())).pipe(
+      tap({
+        complete: () => {
+          endedAt = performance.now();
+        },
+        error: () => {
+          endedAt = performance.now();
+          failed = true;
+        },
+        unsubscribe: () => {
+          endedAt = performance.now();
+        },
+      }),
+      finalize(() => count(failed, (endedAt ?? performance.now()) - startedAt)),
+    );
+  });
+}
+
+/**
  * The plugin driver source of the process that loads data-gateway plugins,
  * the coordinator (#1083). It answers the gateway registry from this
  * process's own `PluginInstanceRegistry`: a plugin is loaded when a copy of
@@ -135,14 +195,21 @@ function callAsPlugin<T>(asPlugin: RunAsPlugin, call: () => Observable<T>): Obse
  *
  * A build always settles: the driver factory has
  * {@link PLUGIN_DRIVER_BUILD_TIMEOUT_MS} to hand over a driver.
+ *
+ * Each call a driver serves is counted for the plugin's activity, by its
+ * operation, with whether it failed and how long it took (#67).
  */
 @Injectable()
 export class PluginDataGatewaySource implements PluginDriverSource {
   private readonly logger = new Logger(PluginDataGatewaySource.name);
 
+  /** Whether a throw from the activity recorder has been logged: once per process (#67). */
+  private recorderThrowLogged = false;
+
   constructor(
     private readonly plugins: PluginInstanceRegistry,
     private readonly pluginActorScope: PluginActorScope,
+    private readonly activity: PluginActivityRecorder,
   ) {}
 
   /**
@@ -210,8 +277,14 @@ export class PluginDataGatewaySource implements PluginDriverSource {
     const served: DataGatewayDriver = {
       // Each operation's call, its answer's subscription and its teardown
       // run as the plugin, and the answer reaches the server's subscriber as
-      // whoever subscribed: both halves are `callAsPlugin`'s.
-      ...aroundDriverCalls(driver, <T>(call: () => Observable<T>) => callAsPlugin(asPlugin, call)),
+      // whoever subscribed: both halves are `callAsPlugin`'s. The call is
+      // counted inside the plugin's half, so the plugin actor is in scope
+      // when it is recorded (#67).
+      ...aroundDriverCalls(driver, <T>(operation: DataGatewayDriverOperation, call: () => Observable<T>) =>
+        callAsPlugin(asPlugin, () =>
+          countedCall(call, (failed, durationMs) => this.recordCall(plugin, operation, failed, durationMs)),
+        ),
+      ),
 
       // `aroundDriverCalls` passes `dispose` and `handleInbound` through as
       // they are, and the gateway registry disposes a driver from whatever
@@ -311,6 +384,49 @@ export class PluginDataGatewaySource implements PluginDriverSource {
         }`,
       ),
     );
+  }
+
+  /**
+   * Hands the activity recorder one call of the plugin driver's `operation`
+   * (#67). The recorder never throws, and this makes sure of it: it runs in
+   * the answer's `finalize`, where a throw would come out of the plugin's
+   * `complete` or the server's `unsubscribe` and break the call it counts.
+   *
+   * `record` catches everything it does, its own logging included, so a
+   * throw that reaches here is the recorder breaking that promise: a
+   * regression. It is logged the first time, with its stack, and not again,
+   * so a hot path doesn't flood the log. The calls it fails on go uncounted.
+   */
+  private recordCall(
+    plugin: RoutedPlugin,
+    operation: DataGatewayDriverOperation,
+    failed: boolean,
+    durationMs: number,
+  ): void {
+    try {
+      this.activity.record({
+        pluginId: plugin.id,
+        installedAt: plugin.installedAt,
+        slug: plugin.slug,
+        counter: PluginActivityCounter.DriverCall,
+        label: operation,
+        failed,
+        durationMs,
+      });
+    } catch (err) {
+      if (this.recorderThrowLogged) {
+        return;
+      }
+
+      this.recorderThrowLogged = true;
+
+      // The message and the stack apart: nestjs-pino drops an Error passed whole.
+      const cause = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+      this.logger.error(
+        `The plugin activity recorder threw, which it never should, so DataGateway calls go uncounted while it does: ${cause}`,
+        err instanceof Error ? err.stack : undefined,
+      );
+    }
   }
 
   /** The copy of the plugin this process loaded, when it is a copy of the install the row names. */

@@ -667,6 +667,36 @@ describe('PluginLifecycleService', () => {
       expect(db.userPlugin.deleteMany).toHaveBeenCalledWith({ where: { pluginId: 'plugin-1' } });
     });
 
+    // Plugin activity is history: a plain uninstall keeps it, so a reinstall
+    // finds it, and a purge takes it with the unit rows (#67).
+    it('keeps the plugin activity buckets on a plain uninstall (#67)', async () => {
+      await service.uninstall({ slug: 'demo-sink', actorId: 'admin-1' });
+
+      expect(db.pluginActivityBucket.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('purgeData: true deletes the plugin activity buckets in the uninstall transaction (#67)', async () => {
+      await service.uninstall({ slug: 'demo-sink', actorId: 'admin-1', purgeData: true });
+
+      expect(db.pluginActivityBucket.deleteMany).toHaveBeenCalledWith({ where: { pluginId: 'plugin-1' } });
+      // After the claim, inside the transaction: a lost uninstall race deletes nothing.
+      expect(db.plugin.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
+        db.pluginActivityBucket.deleteMany.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('a concurrent uninstall under purgeData deletes no plugin activity (#67)', async () => {
+      db.plugin.updateMany.mockResolvedValue({ count: 0 });
+      db.plugin.findUnique
+        .mockResolvedValueOnce(makePlugin({ enabled: true }))
+        .mockResolvedValueOnce(makePlugin({ uninstalledAt: new Date('2026-08-16T01:00:00Z') }));
+
+      await expect(service.uninstall({ slug: 'demo-sink', actorId: 'admin-1', purgeData: true })).rejects.toThrow(
+        PluginLifecycleTombstonedError,
+      );
+      expect(db.pluginActivityBucket.deleteMany).not.toHaveBeenCalled();
+    });
+
     it('switches every household and user unit enablement off, after reading the affected units, and keeps their configuration (#1328)', async () => {
       await service.uninstall({ slug: 'demo-sink', actorId: 'admin-1' });
 

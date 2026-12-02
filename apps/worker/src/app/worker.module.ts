@@ -6,6 +6,7 @@ import { GameImportConsumerModule } from '@bge/game-import';
 import { InviteExpirySweepModule } from '@bge/invites';
 import { MediaSweepModule } from '@bge/media';
 import { BullMQQueueDepthRecorderModule, createBullMQTelemetry, DbPoolMetricsRecorderModule } from '@bge/otel';
+import { PluginActivityRetentionModule } from '@bge/plugin/retention';
 import { FeedbackQueueConsumerModule } from '@bge/queue-feedback';
 import { MailQueueConsumerModule } from '@bge/queue-mail/consumer';
 import { WebhookQueueConsumerModule, WebhookQueueProducerModule } from '@bge/queue-webhooks';
@@ -103,6 +104,10 @@ import { baseLogger } from './lib/logger';
     // so the @Interval runs in exactly one process.
     AuditLogModule,
     AuditRetentionModule,
+
+    // Hourly delete of plugin activity buckets past their retention (#67).
+    // Worker-only, so the sweep runs once.
+    PluginActivityRetentionModule,
 
     // Periodic stamp of `Expired` on outstanding invites past their window
     // that nothing else stamped (#165). Worker-only for the same reason.

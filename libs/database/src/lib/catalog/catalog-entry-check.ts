@@ -2,7 +2,7 @@ import { PrismaError } from '@status/codes';
 import * as Mustache from 'mustache';
 import { stripVTControlCharacters } from 'node:util';
 import { PluginGrantScope, Prisma, SystemRole } from '../client';
-import { sqlStateOf } from '../utils/deadlock';
+import { driverAdapterCauseOf, sqlStateOfError } from '../utils/driver-error';
 import { hasBoundingConditions } from '../utils/permission-conditions';
 import type { TemplateDefect } from './catalog-guards';
 import {
@@ -363,13 +363,13 @@ function isVerdictOnCondition(error: unknown): error is Error {
 
   if (error instanceof Prisma.PrismaClientKnownRequestError) {
     if (error.code === UNMAPPED_DATABASE_ERROR) {
-      return isDataException(wrappedDriverCause(error));
+      return isDataException(error);
     }
 
     return !isInfrastructureCode(error.code);
   }
 
-  return error instanceof Error && error.name === 'DriverAdapterError' && isDataException(error.cause);
+  return error instanceof Error && error.name === 'DriverAdapterError' && isDataException(error);
 }
 
 /**
@@ -379,7 +379,7 @@ function isVerdictOnCondition(error: unknown): error is Error {
  */
 function reasonFor(error: Error): string {
   if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === UNMAPPED_DATABASE_ERROR) {
-    const original = wrappedDriverCause(error)?.['originalMessage'];
+    const original = driverAdapterCauseOf(error)?.['originalMessage'];
     if (typeof original === 'string' && original.length > 0) {
       return reasonLine(original);
     }
@@ -388,19 +388,9 @@ function reasonFor(error: Error): string {
   return reasonLine(error.message);
 }
 
-/** The driver adapter error's `cause` that Prisma keeps under `meta`. */
-function wrappedDriverCause(error: Prisma.PrismaClientKnownRequestError): Record<string, unknown> | undefined {
-  const driverAdapterError = error.meta?.['driverAdapterError'];
-  if (!isObject(driverAdapterError)) {
-    return undefined;
-  }
-
-  const cause = driverAdapterError['cause'];
-  return isObject(cause) ? cause : undefined;
-}
-
-function isDataException(cause: unknown): boolean {
-  return sqlStateOf(cause)?.startsWith(DATA_EXCEPTION_CLASS) ?? false;
+/** Whether a database error's SQLSTATE is in class 22, a data exception. */
+function isDataException(error: unknown): boolean {
+  return sqlStateOfError(error)?.startsWith(DATA_EXCEPTION_CLASS) ?? false;
 }
 
 /**

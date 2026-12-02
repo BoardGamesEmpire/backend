@@ -4,7 +4,7 @@ import { AuthType, DatabaseService, hasLivePluginLoad, PluginCategory, roleLoadi
 import type { PluginDriverSource, RoutedPlugin } from '@bge/gateway-registry';
 import { refusalFromCallError, RemoteGatewayDriverFactory } from '@bge/gateway-registry';
 import { BGE_GATEWAY_ID_HEADER } from '@bge/shared';
-import type { DataGatewayDriver } from '@boardgamesempire/gateway-driver-contract';
+import type { DataGatewayDriver, DataGatewayDriverOperation } from '@boardgamesempire/gateway-driver-contract';
 import { aroundDriverCalls } from '@boardgamesempire/gateway-driver-contract';
 import type { Interceptor, InterceptorOptions, NextCall } from '@grpc/grpc-js';
 import { InterceptingCall, status } from '@grpc/grpc-js';
@@ -140,10 +140,16 @@ export class PluginGatewayRelaySource implements PluginDriverSource {
     // call made with an actor is untouched. So whoever uses a driver reads the
     // actor after its `await`, or before the call, never inside an operator
     // downstream of the answer.
-    return aroundDriverCalls(driver, <T>(call: () => Observable<T>): Observable<T> =>
-      defer(() => (this.hasActor() ? call() : this.systemActorScope.runObservable(RELAY_REASON, call))).pipe(
-        catchError((err: unknown) => throwError(() => refusalFromCallError(gatewayId, err) ?? err)),
-      ),
+    //
+    // The operation's name goes unused: the coordinator counts each call
+    // where the plugin's driver serves it (#67), and counting here as well
+    // would count a relayed call twice.
+    return aroundDriverCalls(
+      driver,
+      <T>(_operation: DataGatewayDriverOperation, call: () => Observable<T>): Observable<T> =>
+        defer(() => (this.hasActor() ? call() : this.systemActorScope.runObservable(RELAY_REASON, call))).pipe(
+          catchError((err: unknown) => throwError(() => refusalFromCallError(gatewayId, err) ?? err)),
+        ),
     );
   }
 
