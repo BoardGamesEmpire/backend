@@ -13,6 +13,7 @@
   "isPartialDate": "{property} must be a year, a month or a day, written YYYY, YYYY-MM or YYYY-MM-DD, and the day must exist",
   "isCurrencyCode": "{property} must be a three-letter uppercase currency code, such as EUR",
   "isISO8601": "{property} must be a valid ISO 8601 date string",
+  "isInstant": "{property} must be a date, such as 2026-11-30, or a date and time with its time zone, such as 2026-11-30T10:00:00Z or 2026-11-30T10:00:00+01:00",
   "maxJsonBytes": "{property} exceeds the maximum serialized size of {constraints.0} UTF-8 bytes",
   "isDate": "{property} must be a Date instance",
   "isUrl": "{property} must be a URL address",

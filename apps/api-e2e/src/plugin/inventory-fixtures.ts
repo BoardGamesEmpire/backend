@@ -10,27 +10,39 @@ import { INVENTORY_STAGING_ID, pluginRowData, stagedUpdateColumns } from './plug
 export { INVENTORY_STAGING_ID };
 
 export interface InventoryPluginOptions {
-  /** Requested permissions the manifest asks for beside its own required server-scope `manage:digest`. */
+  /** Requested permissions the plugin manifest asks for beside its own required server-scope `manage:digest`. */
   readonly checks?: readonly Check[];
 
   /**
-   * The manifest's scope and config section. A household unit's dormancy is
-   * worked out from these, not from the row's `scope` column (#1151), so a
-   * test that reads a household unit's state sets them here. The row's
-   * `scope` follows the manifest's unless `row` names one.
+   * The plugin manifest's scope, config section and features. A household
+   * unit's dormancy is worked out from the first two, not from the row's
+   * `scope` column (#1151), so a test that reads a household unit's state
+   * sets them here. The row's `scope` follows the plugin manifest's unless
+   * `row` names one. `features` replaces the fixture's one feature,
+   * `weekly-digest`, for a test that binds checks to more (#67).
    */
-  readonly manifest?: { readonly config?: PluginManifest['config']; readonly scope?: PluginManifest['scope'] };
+  readonly manifest?: {
+    readonly config?: PluginManifest['config'];
+    readonly features?: PluginManifest['features'];
+    readonly scope?: PluginManifest['scope'];
+  };
 
   /** Columns written over the installed defaults: `uninstalledAt`, `scope`, and so on. */
   readonly row?: Record<string, unknown>;
+
+  /**
+   * The slug the plugin manifest and the row both carry. Left out, a fresh one. A
+   * suite names one only to test a route against a particular slug (#67).
+   */
+  readonly slug?: string;
 
   /** Stages an update to this version: the same manifest, pending approval. */
   readonly stagedVersion?: string;
 }
 
 /**
- * An installed plugin with a valid manifest, for the suites that send the
- * plugin routes real requests, which validate it.
+ * An installed plugin with a valid plugin manifest, for the suites that send
+ * the plugin routes real requests, which validate it.
  *
  * A distinct slug per plugin, because the list reads ENUMERATE: a suite-wide
  * fixture slug would let one test's rows appear in another's page. Tests
@@ -40,7 +52,7 @@ export const arrangeInventoryPlugin = async (
   prisma: PrismaClient,
   options: InventoryPluginOptions = {},
 ): Promise<Plugin> => {
-  const slug = `inv-${randomUUID().slice(0, 8)}`;
+  const slug = options.slug ?? `inv-${randomUUID().slice(0, 8)}`;
   const manifest = buildPluginManifest({
     slug,
     bgeCompat: '>=0.0.0',
