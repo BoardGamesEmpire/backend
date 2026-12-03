@@ -1,3 +1,4 @@
+import { validationCatalogKeys } from '@bge/testing';
 import { DECORATORS } from '@nestjs/swagger';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
@@ -39,6 +40,22 @@ describe('ClientRequestIdProperty (#252)', () => {
   // runs before the length check, so whitespace alone is blank too.
   it.each([[''], ['   '], ['k'.repeat(MAX_CLIENT_REQUEST_ID_LENGTH + 1)]])('rejects %p', async (clientRequestId) => {
     await expect(validated({ clientRequestId })).resolves.toMatchObject({ properties: ['clientRequestId'] });
+  });
+
+  // Postgres refuses a null character in a text column, so a key carrying one
+  // must answer 400 here rather than 500 from the database (#1654).
+  it('rejects a key containing a null character, as no database row can hold it (#1654)', async () => {
+    const dto = plainToInstance(CreateDto, { clientRequestId: 'a\u0000b' }, { enableImplicitConversion: true });
+    const errors = await validate(dto, { whitelist: true, forbidNonWhitelisted: true });
+
+    expect(validationCatalogKeys(errors)).toEqual({ 'clientRequestId.notContains': 'validation.noNullCharacter' });
+  });
+
+  it('still trims a padded key that carries no null character (#1654)', async () => {
+    const { dto, properties } = await validated({ clientRequestId: ' \t k \n' });
+
+    expect(properties).toEqual([]);
+    expect(dto.clientRequestId).toBe('k');
   });
 
   // The global pipe's implicit conversion would otherwise accept these as the
