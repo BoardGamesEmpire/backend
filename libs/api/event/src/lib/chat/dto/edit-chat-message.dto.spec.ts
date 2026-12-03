@@ -63,7 +63,8 @@ describe('EditChatMessageDto (#1545)', () => {
 
     expect(descriptionOf(EditChatMessageDto.prototype)).toBe(
       `${sent} A client prefilling a mention sends \`<@id|Name>\` using the names in \`mentions\`: the stored text ` +
-        'holds only `<@id>`, which becomes the text `@id` once that user can no longer read the event chat.',
+        'holds only `<@id>`, and an edit that sends it back is saved with the text `@id` in its place if that user ' +
+        'can no longer read the event chat.',
     );
   });
 });

@@ -70,7 +70,13 @@ interface NewMessage {
   readonly clientRequestId: string | undefined;
   readonly eventId: string;
   readonly occurrenceId: string | null;
-  readonly replyToId: string | null;
+
+  /**
+   * The message replied to, as the caller's ability reads it: by its id, in
+   * this event, within the ceiling. Null for no reply.
+   */
+  readonly replyTo: Prisma.EventChatMessageWhereInput | null;
+
   readonly text: PreparedText;
 }
 
@@ -138,6 +144,9 @@ export class ChatMessageService {
    * Markdown is parsed and rendered there too, with no lock held, except for a
    * second render by {@link textUnderLock}.
    *
+   * A reply is to a message the caller may read: one the ability hides is
+   * refused as one not in the chat.
+   *
    * A send announces nothing: the event of a message sent comes with its first
    * listeners (#1546, #1551).
    */
@@ -165,7 +174,7 @@ export class ChatMessageService {
           clientRequestId,
           eventId,
           occurrenceId: dto.occurrenceId ?? null,
-          replyToId: dto.replyToId ?? null,
+          replyTo: dto.replyToId == null ? null : this.readableMessage(eventId, dto.replyToId),
           text: await prepareText(this.db, eventId, dto.body),
         };
 
@@ -175,7 +184,7 @@ export class ChatMessageService {
       },
     });
 
-    const [message] = await toChatMessageDtos(this.db, eventId, [row]);
+    const [message] = await this.served(eventId, [row]);
 
     return message;
   }
@@ -196,7 +205,8 @@ export class ChatMessageService {
    * ability would answer 200 with an empty page, which a client takes for no
    * messages. So the ability is asked, for a message of this event, and a
    * reader it denies is refused 403 `EVENT_CHAT_READ_NOT_ALLOWED` before any
-   * message is read. A denial pinned to one message leaves it off the page.
+   * message is read. A denial pinned to one message leaves it off the page,
+   * and out of the replies to it ({@link served}).
    *
    * The `where` keeps the ability's ceiling even where it reads nothing, so
    * the check is not the only thing holding the read. The event is part of it
@@ -234,7 +244,7 @@ export class ChatMessageService {
     });
 
     return {
-      messages: await toChatMessageDtos(this.db, eventId, rows.slice(0, limit)),
+      messages: await this.served(eventId, rows.slice(0, limit)),
       pagination: { hasMore: rows.length > limit, limit },
     };
   }
@@ -308,11 +318,42 @@ export class ChatMessageService {
     return this.answer(eventId, messageId);
   }
 
-  /** The message as it stands now, as every reader of the chat is served it. */
+  /** The message as it stands now, as the caller is served it. */
   private async answer(eventId: string, id: string): Promise<ChatMessageDto> {
-    const [message] = await toChatMessageDtos(this.db, eventId, [await this.readMessage(id)]);
+    const [message] = await this.served(eventId, [await this.readMessage(id)]);
 
     return message;
+  }
+
+  /**
+   * Messages through the view, as the caller is served them: a message
+   * replied to that the request's ability doesn't read carries no text and no
+   * author, as its own place in the history would show nothing (#1545). The
+   * parents are read in one query, within the ceiling the history is held
+   * to, and only for rows that reply to anything.
+   */
+  private async served(eventId: string, rows: readonly ChatMessageRow[]): Promise<ChatMessageDto[]> {
+    const parentIds = [...new Set(rows.flatMap(({ replyTo }) => (replyTo === null ? [] : [replyTo.id])))];
+
+    if (parentIds.length === 0) {
+      return toChatMessageDtos(this.db, eventId, rows);
+    }
+
+    const readable = await this.db.eventChatMessage.findMany({
+      where: this.scopeComposer.compose(ResourceType.EventChatMessage, Action.read, {
+        eventId,
+        id: { in: parentIds },
+      }),
+      select: { id: true },
+    });
+    const read = new Set(readable.map(({ id }) => id));
+
+    return toChatMessageDtos(this.db, eventId, rows, new Set(parentIds.filter((id) => !read.has(id))));
+  }
+
+  /** The where a message is found by as the caller's ability reads it: by id, in this event, within the ceiling. */
+  private readableMessage(eventId: string, id: string): Prisma.EventChatMessageWhereInput {
+    return this.scopeComposer.compose(ResourceType.EventChatMessage, Action.read, { id, eventId });
   }
 
   /**
@@ -404,6 +445,13 @@ function areSameUsers(users: ReadonlySet<string>, others: ReadonlySet<string>): 
  * Writes a new chat message in the send's own transaction, and answers its id
  * (#1545). The post is judged again, from the access read under the locks.
  *
+ * A post refused there may be the duplicate of a send that committed after
+ * this one looked its key up: the cancel or host mute that refuses it waited
+ * on that send's locks, so its message is committed by now. A key that names
+ * a message answers that message, as a replay does, which needs reading only
+ * (ADR 0002). Only a refused post looks, so a send that may post asks nothing
+ * more.
+ *
  * `nextChatSequence`'s lock makes every other send to the event wait until
  * this transaction ends, so nothing comes after it but the two writes. The
  * message is never written before its number is taken.
@@ -412,10 +460,22 @@ async function writeMessage(tx: Prisma.TransactionClient, actor: Actor | null, m
   const { authorId, clientRequestId, eventId, text } = message;
 
   const reader = await lockChatReader(tx, actor, eventId);
+
+  if (!reader.post.allowed && clientRequestId !== undefined) {
+    const sent = await tx.eventChatMessage.findUnique({
+      where: { eventId_authorId_clientRequestId: { eventId, authorId, clientRequestId } },
+      select: { id: true },
+    });
+
+    if (sent !== null) {
+      return sent.id;
+    }
+  }
+
   assertMayPost(reader.post);
 
   const body = await textUnderLock(tx, eventId, text);
-  const replyToId = await replyTarget(tx, eventId, message.replyToId);
+  const replyToId = await replyTarget(tx, message.replyTo);
   const occurrenceTag = await occurrenceTagOf(tx, eventId, message.occurrenceId);
   const sequence = await nextChatSequence(tx, eventId);
 
@@ -432,19 +492,19 @@ async function writeMessage(tx: Prisma.TransactionClient, actor: Actor | null, m
 /**
  * The id of the message a new one replies to, once it is found in the event
  * chat. The event's id is part of the read, so a message of another event is
- * not found, and answers as one that was never there. A deleted message is
- * found: a reply to one is allowed, and carries none of its text.
+ * not found, and answers as one that was never there. So is one the caller's
+ * ability doesn't read, whose ceiling is part of the read too. A deleted
+ * message is found: a reply to one is allowed, and carries none of its text.
  */
 async function replyTarget(
   tx: Prisma.TransactionClient,
-  eventId: string,
-  replyToId: string | null,
+  replyTo: Prisma.EventChatMessageWhereInput | null,
 ): Promise<string | null> {
-  if (replyToId === null) {
+  if (replyTo === null) {
     return null;
   }
 
-  const target = await tx.eventChatMessage.findUnique({ where: { id: replyToId, eventId }, select: { id: true } });
+  const target = await tx.eventChatMessage.findFirst({ where: replyTo, select: { id: true } });
 
   if (target === null) {
     throw chatReplyNotFound();

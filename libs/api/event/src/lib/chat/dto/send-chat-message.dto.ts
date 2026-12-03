@@ -104,8 +104,8 @@ export class SendChatMessageDto {
   clientRequestId?: string | null;
 
   @ChatReferenceIdProperty(
-    'The id of the message this one replies to, which must be in the same event chat, or the answer is 400 ' +
-      '`EVENT_CHAT_REPLY_NOT_FOUND`. A deleted message can be replied to.',
+    'The id of the message this one replies to, which must be in the same event chat and one the caller may ' +
+      'read, or the answer is 400 `EVENT_CHAT_REPLY_NOT_FOUND`. A deleted message can be replied to.',
   )
   replyToId?: string | null;
 

@@ -296,12 +296,16 @@ describe('who an event chat admits (#1545)', () => {
     it('answers 401 to a caller with no credentials', async () => {
       const host = await actors.user();
       const { eventId, marker, messageId } = await arrangeChat(host);
+      // A delete leaves its row, so only the rows as they were show that the
+      // edit and the delete changed nothing.
+      const before = await storedMessages(eventId);
+      expect(before.map(({ body }) => body)).toContain(marker);
 
       const answers = Object.values(await answersOf({ headers: {} }, eventId, messageId));
 
       expect(answers.map(({ status }) => status)).toEqual([401, 401, 401, 401]);
       expect(answers.map(({ text }) => text).join('')).not.toContain(marker);
-      expect(await storedMessages(eventId)).toHaveLength(1);
+      expect(await storedMessages(eventId)).toEqual(before);
     });
   });
 
@@ -525,6 +529,55 @@ describe('who an event chat admits (#1545)', () => {
     const own = await chat.sent(denied, eventId, 'I can still post');
     await chat.edit(denied, eventId, own.id, 'I can still post, edited').expect(200);
     await chat.delete(denied, eventId, own.id).expect(200);
+  });
+
+  // A direct denial pinned to one message, which no route writes today,
+  // leaves it off the history page, and out of every reply to it on every
+  // route: a reply shows what it answers by its id and place alone (#1545,
+  // ADR 0009). A reply to it is refused as one to a message not there.
+  it('hides a message denied to an attendee directly from the replies to it, and refuses a reply to it', async () => {
+    const host = await actors.user();
+    const admin = await actors.admin();
+    const denied = await actors.user();
+    const attendee = await actors.user();
+    const { eventId, marker, messageId: deniedId } = await arrangeChat(host);
+    const reply = await chat.sent(host, eventId, { body: 'Replying', replyToId: deniedId });
+    // The read with no condition `expect`s above uses, pinned to the one
+    // message, before the user's first request.
+    const { id: permissionId } = await db.client.permission.findUniqueOrThrow({
+      where: { slug: 'read:event' },
+      select: { id: true },
+    });
+    await db.client.userPermission.create({
+      data: {
+        userId: denied.user.id,
+        permissionId,
+        resourceType: ResourceType.EventChatMessage,
+        resourceId: deniedId,
+        inverted: true,
+        grantedById: admin.user.id,
+      },
+    });
+    await inviteAndAccept(baseUrl, host, denied, eventId);
+    await inviteAndAccept(baseUrl, host, attendee, eventId);
+    const hidden = { id: deniedId, sequence: 1, body: null, author: null, deletedAt: null };
+
+    const page = await chat.page(denied, eventId);
+    expect(JSON.stringify(page)).not.toContain(marker);
+    expect(page.messages.map(({ id, replyTo }) => [id, replyTo])).toEqual([[reply.id, hidden]]);
+
+    // Control: a reply of theirs to a message they read shows its text.
+    const ownReply = await chat.sent(denied, eventId, { body: 'Mine, replying', replyToId: reply.id });
+    expect(ownReply.replyTo).toMatchObject({ id: reply.id, body: 'Replying' });
+
+    const refused = await chat.send(denied, eventId, { body: 'Replying to what I cannot read', replyToId: deniedId });
+    expectErrorEnvelope(refused, { status: 400, code: 'EVENT_CHAT_REPLY_NOT_FOUND' });
+    expect(refused.text).not.toContain(marker);
+
+    // Control: an attendee like them in every other way reads it, and the reply's view of it.
+    const shown = await chat.page(attendee, eventId);
+    expect(shown.messages.find(({ id }) => id === reply.id)?.replyTo).toMatchObject({ id: deniedId, body: marker });
+    await chat.sent(attendee, eventId, { body: 'Replying too', replyToId: deniedId });
   });
 
   // The routes that set a host mute are #1552's. This is what the chat makes

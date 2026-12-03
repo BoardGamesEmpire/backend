@@ -10,6 +10,7 @@ import {
   createMockAbilityService,
   createMockDatabaseService,
   createTestingModuleWithDb,
+  MOCK_RESOURCE_CONDITION,
   rawQueryText,
 } from '@bge/testing';
 import { Logger } from '@nestjs/common';
@@ -178,6 +179,12 @@ describe('ChatMessageService.send (#1545)', () => {
   /** What each lookup of the key answers, the last for every lookup after it. */
   let keyed: (ChatMessageRow | null)[];
 
+  /** What the key's lookup under the locks answers, which only a refused post asks. */
+  let keyedUnderLock: { id: string } | null;
+
+  /** The messages replied to that the caller's ability doesn't read. */
+  let unreadParents: Set<string>;
+
   /**
    * The message as the read after the commit finds it. Left undefined, it is
    * what the insert was given, as the database's row would be.
@@ -240,6 +247,8 @@ describe('ChatMessageService.send (#1545)', () => {
     readersUnderLock = [];
     attendees = [];
     keyed = [null];
+    keyedUnderLock = null;
+    unreadParents = new Set();
     written = undefined;
     emitter = { emit: jest.fn(), emitAsync: jest.fn() };
 
@@ -354,7 +363,19 @@ describe('ChatMessageService.send (#1545)', () => {
 
       return readersUnderLock;
     }) as never);
-    tx.eventChatMessage.findUnique.mockImplementation(step('tx: reply', { id: 'message-0' }));
+    tx.eventChatMessage.findUnique.mockImplementation((async () => {
+      order.push('tx: key');
+
+      return keyedUnderLock;
+    }) as never);
+    tx.eventChatMessage.findFirst.mockImplementation(step('tx: reply', { id: 'message-0' }));
+
+    // Which of the messages the answer replies to the caller reads.
+    db.eventChatMessage.findMany.mockImplementation((async ({ where }: { where: { id: { in: string[] } } }) => {
+      order.push('db: parents');
+
+      return where.id.in.filter((id) => !unreadParents.has(id)).map((id) => ({ id }));
+    }) as never);
     tx.eventOccurrence.findUnique.mockImplementation(
       step('tx: occurrence', { id: 'occurrence-1', label: 'Day 1', startDate: STARTS }),
     );
@@ -783,17 +804,49 @@ describe('ChatMessageService.send (#1545)', () => {
     });
 
     // The first read let the post through. The access read under the locks
-    // decides, before anyone is looked up for it.
+    // decides, before anyone is looked up for it but the key's message.
     it.each(POST_REFUSALS)(
       'refuses a post that %s refuses under the lock with 403 %s, writing nothing',
       async (_name, code, overrides) => {
         tx.eventAttendee.findFirst.mockImplementation(step('tx: access', facts(overrides)));
 
         await expect(send(everything)).rejects.toMatchObject(refusal(Http.Forbidden, code));
-        expect(order.slice(-2)).toEqual(['tx: access', 'transaction ends']);
+        expect(order.slice(-3)).toEqual(['tx: access', 'tx: key', 'transaction ends']);
         nothingWritten();
       },
     );
+
+    // Two sends with one key both missed the first lookup. The other committed,
+    // then a cancel or a host mute that waited on its locks committed, and this
+    // one reads the refusal under its own. The key names a message, so it
+    // answers that message as a replay would, which needs reading only.
+    it.each(POST_REFUSALS)(
+      'answers the message its key names when %s refuses the post under the lock, writing nothing',
+      async (_name, _code, overrides) => {
+        tx.eventAttendee.findFirst.mockImplementation(step('tx: access', facts(overrides)));
+        keyedUnderLock = { id: 'message-5' };
+        written = row({ id: 'message-5', sequence: 5, clientRequestId: 'key-1' });
+
+        await expect(send(everything)).resolves.toMatchObject({ id: 'message-5', sequence: 5 });
+        expect(order.slice(-4)).toEqual(['tx: access', 'tx: key', 'transaction ends', 'db: message']);
+        expect(tx.eventChatMessage.findUnique).toHaveBeenCalledWith({
+          where: {
+            eventId_authorId_clientRequestId: { eventId: 'event-1', authorId: 'user-1', clientRequestId: 'key-1' },
+          },
+          select: { id: true },
+        });
+        nothingWritten();
+      },
+    );
+
+    it('looks no key up under the lock for a post refused with no key', async () => {
+      tx.eventAttendee.findFirst.mockImplementation(step('tx: access', facts(POST_REFUSALS[0][2])));
+
+      await expect(send({ ...everything, clientRequestId: undefined })).rejects.toMatchObject(
+        refusal(Http.Forbidden, POST_REFUSALS[0][1]),
+      );
+      expect(order.slice(-2)).toEqual(['tx: access', 'transaction ends']);
+    });
 
     describe('mentions', () => {
       it('asks who of the mentioned reads the chat before the transaction, and again under its locks', async () => {
@@ -912,22 +965,23 @@ describe('ChatMessageService.send (#1545)', () => {
     });
 
     describe('a reply', () => {
-      // The event's id is in the where, so a message of another event is not
-      // found. Nothing leaves out a deleted one: a reply to a message deleted
-      // since is allowed (#1545).
-      it('looks its message up in this event, deleted or not', async () => {
+      // The event's id and the caller's ceiling are in the where, so neither
+      // a message of another event nor one the ability hides is found.
+      // Nothing leaves out a deleted one: a reply to a message deleted since
+      // is allowed (#1545).
+      it("looks its message up in this event, within the caller's ceiling, deleted or not", async () => {
         await send({ replyToId: 'message-0' });
 
-        expect(tx.eventChatMessage.findUnique).toHaveBeenCalledTimes(1);
-        expect(tx.eventChatMessage.findUnique).toHaveBeenCalledWith({
-          where: { id: 'message-0', eventId: 'event-1' },
+        expect(tx.eventChatMessage.findFirst).toHaveBeenCalledTimes(1);
+        expect(tx.eventChatMessage.findFirst).toHaveBeenCalledWith({
+          where: { id: 'message-0', eventId: 'event-1', AND: [MOCK_RESOURCE_CONDITION] },
           select: { id: true },
         });
         expect(insertedData()).toMatchObject({ replyToId: 'message-0' });
       });
 
-      it('refuses one to a message not in this event chat with 400 EVENT_CHAT_REPLY_NOT_FOUND', async () => {
-        tx.eventChatMessage.findUnique.mockImplementation(step('tx: reply', null));
+      it('refuses one to a message not in this event chat, or hidden from the caller, with 400 EVENT_CHAT_REPLY_NOT_FOUND', async () => {
+        tx.eventChatMessage.findFirst.mockImplementation(step('tx: reply', null));
 
         await expect(send({ replyToId: 'elsewhere' })).rejects.toMatchObject(
           refusal(Http.BadRequest, 'EVENT_CHAT_REPLY_NOT_FOUND'),
@@ -939,7 +993,7 @@ describe('ChatMessageService.send (#1545)', () => {
       it.each([[undefined], [null]])('looks nothing up for the reply %p, and stores none', async (replyToId) => {
         await send({ replyToId });
 
-        expect(tx.eventChatMessage.findUnique).not.toHaveBeenCalled();
+        expect(tx.eventChatMessage.findFirst).not.toHaveBeenCalled();
         expect(insertedData()).toMatchObject({ replyToId: null });
       });
     });
@@ -1151,6 +1205,48 @@ describe('ChatMessageService.send (#1545)', () => {
 
       expect(answer.replyTo).toEqual({ id: 'message-0', sequence: 3, body: null, author: null, deletedAt: DELETED });
       expect(JSON.stringify(answer)).not.toContain(TEXT);
+    });
+
+    it("carries the text and author of the message it replies to, read within the caller's ceiling", async () => {
+      written = row({
+        id: 'message-8',
+        sequence: 8,
+        body: 'a reply',
+        replyTo: { id: 'message-0', sequence: 3, body: TEXT, deletedAt: null, author: AUTHOR },
+      });
+
+      const answer = await send({ replyToId: 'message-0', body: 'a reply' });
+
+      expect(answer.replyTo).toMatchObject({ id: 'message-0', body: TEXT, author: { id: 'user-1' } });
+      expect(order.slice(-3)).toEqual(['transaction ends', 'db: message', 'db: parents']);
+      expect(db.eventChatMessage.findMany).toHaveBeenCalledWith({
+        where: { eventId: 'event-1', id: { in: ['message-0'] }, AND: [MOCK_RESOURCE_CONDITION] },
+        select: { id: true },
+      });
+    });
+
+    // The ability came to hide the message replied to after the reply was
+    // sent: the answer keeps its id and place, and none of its text or author.
+    it('carries no text and no author of a message it replies to that the caller does not read', async () => {
+      unreadParents = new Set(['message-0']);
+      written = row({
+        id: 'message-8',
+        sequence: 8,
+        body: 'a reply',
+        replyTo: { id: 'message-0', sequence: 3, body: TEXT, deletedAt: null, author: AUTHOR },
+      });
+
+      const answer = await send({ replyToId: 'message-0', body: 'a reply' });
+
+      expect(answer.replyTo).toEqual({ id: 'message-0', sequence: 3, body: null, author: null, deletedAt: null });
+      expect(JSON.stringify(answer)).not.toContain(TEXT);
+    });
+
+    it('reads no message replied to for an answer that replies to none', async () => {
+      await send();
+
+      expect(order).not.toContain('db: parents');
+      expect(db.eventChatMessage.findMany).not.toHaveBeenCalled();
     });
 
     // Only a hard delete of the event removes a message's row, and it takes the
@@ -1597,6 +1693,51 @@ describe('ChatMessageService.history (#1545)', () => {
       expect(order).toEqual(['access', 'can', 'ceiling', 'messages', 'names']);
       expect(db.eventAttendee.findMany).toHaveBeenCalledTimes(1);
     });
+
+    // A denial pinned to one message leaves it off the page, and out of every
+    // reply to it on the page too: the reply keeps its id and place, and none
+    // of its text or author (#1545). Its replies are read in one query,
+    // within the same ceiling as the page.
+    it('serves a message replied to that the ceiling hides with no text and no author', async () => {
+      const parent = (id: string, sequence: number) => ({ id, sequence, body: TEXT, deletedAt: null, author: AUTHOR });
+      found = [
+        row({ id: 'message-9', sequence: 9, replyTo: parent('message-2', 2) }),
+        row({ id: 'message-8', sequence: 8, replyTo: parent('message-1', 1) }),
+        row({ id: 'message-7', sequence: 7, replyTo: parent('message-2', 2) }),
+      ];
+      db.eventChatMessage.findMany
+        .mockImplementationOnce((async () => {
+          order.push('messages');
+
+          return found;
+        }) as never)
+        .mockImplementationOnce((async () => {
+          order.push('parents');
+
+          return [{ id: 'message-1' }];
+        }) as never);
+
+      const page = await history();
+
+      expect(page.messages.map(({ replyTo }) => replyTo)).toEqual([
+        { id: 'message-2', sequence: 2, body: null, author: null, deletedAt: null },
+        expect.objectContaining({ id: 'message-1', body: TEXT, author: expect.objectContaining({ id: 'user-1' }) }),
+        { id: 'message-2', sequence: 2, body: null, author: null, deletedAt: null },
+      ]);
+      expect(order).toEqual(['access', 'can', 'ceiling', 'messages', 'ceiling', 'parents']);
+      expect(db.eventChatMessage.findMany).toHaveBeenLastCalledWith({
+        where: { eventId: 'event-1', id: { in: ['message-2', 'message-1'] }, AND: [CEILING] },
+        select: { id: true },
+      });
+    });
+
+    it('reads no message replied to for a page that replies to none', async () => {
+      found = [row({ id: 'message-1', sequence: 1 })];
+
+      await history();
+
+      expect(db.eventChatMessage.findMany).toHaveBeenCalledTimes(1);
+    });
   });
 });
 
@@ -1958,6 +2099,23 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
       expect(db.eventChatMessage.findUnique).toHaveBeenLastCalledWith({
         where: { id: 'message-1' },
         select: CHAT_MESSAGE_SELECT,
+      });
+    });
+
+    // The answer holds the message replied to to the caller's ceiling, as the
+    // history does: one it hides keeps its id and place alone (#1545).
+    it('answers a reply with no text and no author of a message it answers that the caller does not read', async () => {
+      answered = row({ replyTo: { id: 'message-0', sequence: 3, body: TEXT, deletedAt: null, author: AUTHOR } });
+      db.eventChatMessage.findMany.mockResolvedValue([] as never);
+
+      const answer = await ask();
+
+      expect(answer).toMatchObject({
+        replyTo: { id: 'message-0', sequence: 3, body: null, author: null, deletedAt: null },
+      });
+      expect(db.eventChatMessage.findMany).toHaveBeenCalledWith({
+        where: { eventId: 'event-1', id: { in: ['message-0'] }, AND: [MOCK_RESOURCE_CONDITION] },
+        select: { id: true },
       });
     });
 

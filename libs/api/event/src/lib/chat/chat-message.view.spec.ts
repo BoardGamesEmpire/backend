@@ -214,6 +214,25 @@ describe('toChatMessageDtos (#1545)', () => {
 
       expect(message.replyTo).toMatchObject({ author: null, body: 'first' });
     });
+
+    // The caller found the reader may not read it: the reply still shows what
+    // it answers, by its id and place, and none of what it says or who said it.
+    it('has no body and no author when the caller names it unreadable, and keeps its place', async () => {
+      const rows = [
+        row({ replyTo: parent() }),
+        row({ id: 'message-2', sequence: 9, replyTo: parent({ id: 'message-1' }) }),
+      ];
+
+      const [hidden, shown] = await toChatMessageDtos(
+        db as unknown as Prisma.TransactionClient,
+        'event-1',
+        rows,
+        new Set(['message-0']),
+      );
+
+      expect(hidden.replyTo).toEqual({ id: 'message-0', sequence: 3, body: null, author: null, deletedAt: null });
+      expect(shown.replyTo).toMatchObject({ id: 'message-1', body: 'first', author: { id: 'bo' } });
+    });
   });
 
   describe('the author', () => {

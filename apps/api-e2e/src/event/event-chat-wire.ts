@@ -26,7 +26,7 @@ const chatAuthorWireSchema = z
   })
   .readonly();
 
-/** The message another one replies to, with no text once it is deleted. */
+/** The message another one replies to, with no text once it is deleted, nor where the caller may not read it. */
 const chatReplyToWireSchema = z
   .strictObject({
     author: chatAuthorWireSchema.nullable(),

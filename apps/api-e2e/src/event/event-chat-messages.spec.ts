@@ -471,19 +471,21 @@ describe('event chat messages (#1545)', () => {
 
     // Code is stored as sent and names nobody, so no answer may list as
     // mentioned a user whose id it spells, one who can't read the chat least
-    // of all (#1545).
+    // of all (#1545). The block names a reader no text outside it does, so a
+    // mention read from it can't hide behind the one that is kept.
     it('mentions nobody whose id code spells, in the answer to the send or in the history', async () => {
       const host = await actors.user();
-      const [reader, declined] = await Promise.all([actors.user(), actors.user()]);
+      const [reader, declined, fenced] = await Promise.all([actors.user(), actors.user(), actors.user()]);
       const eventId = await createdEventId(host);
       await inviteAndAccept(baseUrl, host, reader, eventId);
+      await inviteAndAccept(baseUrl, host, fenced, eventId);
       const { attendeeId: declinedId } = await inviteAndAccept(baseUrl, host, declined, eventId);
       await db.client.eventAttendee.update({
         where: { id: declinedId },
         data: { status: EventParticipationStatus.NotAttending },
       });
 
-      const text = `Ping \`<@${declined.user.id}>\` and <@${reader.user.id}>\n\n\`\`\`\n<@${reader.user.id}>\n\`\`\``;
+      const text = `Ping \`<@${declined.user.id}>\` and <@${reader.user.id}>\n\n\`\`\`\n<@${fenced.user.id}>\n\`\`\``;
 
       const sent = await chat.sent(host, eventId, text);
       expect((await storedMessage(sent.id)).body).toBe(text);

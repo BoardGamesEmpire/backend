@@ -33,14 +33,15 @@ export class ChatReplyToDto {
     nullable: true,
     description:
       "The replied-to message's text, as Markdown. The users its `<@id>`s name may not be in `mentions`. Null once " +
-      'that message is deleted.',
+      'that message is deleted, or where the caller may not read it.',
   })
   body!: string | null;
 
   @ApiProperty({
     type: ChatAuthorDto,
     nullable: true,
-    description: 'Who wrote the replied-to message, or null once their account is deleted.',
+    description:
+      'Who wrote the replied-to message, or null once their account is deleted, or where the caller may not read it.',
   })
   author!: ChatAuthorDto | null;
 

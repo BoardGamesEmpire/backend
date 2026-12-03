@@ -9,7 +9,8 @@ import { ChatMessageBodyProperty } from './send-chat-message.dto';
 export class EditChatMessageDto {
   @ChatMessageBodyProperty(
     'A client prefilling a mention sends `<@id|Name>` using the names in `mentions`: the stored text holds only ' +
-      '`<@id>`, which becomes the text `@id` once that user can no longer read the event chat.',
+      '`<@id>`, and an edit that sends it back is saved with the text `@id` in its place if that user can no ' +
+      'longer read the event chat.',
   )
   body!: string;
 }
