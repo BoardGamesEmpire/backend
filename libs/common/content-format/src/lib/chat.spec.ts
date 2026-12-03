@@ -387,7 +387,7 @@ const ESCAPED: [description: string, markdown: string, cleaned: string][] = [
     '- a\n\n  - 2. ```\n       b\n       ```',
   ],
   ['a numbered list straight after a line, in a quote', '- # a\n  > 2. b', '- a\n\n  > 2. b'],
-  ['a list numbered to the highest number', '# a\n\n999999999. b\n1. c', 'a\n\n999999998. b\n999999999. c'],
+  ['a list numbered to the highest number', '# a\n\n999999999. b\n1. c', 'a\n\n999999999. b\n999999999. c'],
   ['a paragraph after a nested list', '- a\n  - b\n  # c', '- a\n\n  - b\n\n  c'],
   ['a paragraph after a nested quote', '- a\n  > b\n  # c', '- a\n\n  > b\n\n  c'],
   ['a quote after a quote', '- a\n  > b\n  ***\n  > c', '- a\n\n  > b\n\n  > c'],

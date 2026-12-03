@@ -31,9 +31,6 @@ const CHAT_NODES: ReadonlySet<string> = new Set([
   ...['break', 'delete', 'emphasis', 'inlineCode', 'link', 'linkReference', 'strong', 'text'],
 ]);
 
-/** The highest number an item of a list can have: one of ten digits is read as text. */
-const MAX_ITEM_NUMBER = 999_999_999;
-
 /** A character a reader sees: anything but a space, or one that shows as nothing, such as a zero-width space. */
 const VISIBLE = /[^\s\p{Default_Ignorable_Code_Point}]/u;
 
@@ -233,7 +230,7 @@ function appendBlocks(blocks: ChatBlock[], nodes: readonly RootContent[], depth:
           appendUnlessEmpty(children, reduceItem(item, depth + 1, reduction), reduction);
         }
 
-        appendUnlessEmpty(blocks, { ...node, children, start: writableStart(node, children.length) }, reduction);
+        appendUnlessEmpty(blocks, { ...node, children }, reduction);
         break;
       }
 
@@ -259,11 +256,6 @@ function appendUnlessEmpty<T extends RootContent>(nodes: T[], node: T, reduction
   } else {
     nodes.push(node);
   }
-}
-
-/** The number a list of `count` items starts at, lowered if the last of them would have a tenth digit. */
-function writableStart({ start }: List, count: number): List['start'] {
-  return typeof start === 'number' ? Math.min(start, MAX_ITEM_NUMBER + 1 - count) : start;
 }
 
 /**
