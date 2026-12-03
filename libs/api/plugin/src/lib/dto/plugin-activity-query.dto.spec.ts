@@ -25,7 +25,9 @@ describe('PluginActivityQueryDto (#67)', () => {
   // Each of these passes a loose ISO 8601 check, or looks like a date, but
   // reads as no one instant: the read would compare against NaN and query
   // with an invalid date, or, for a time with no zone, read it in the
-  // server's own time zone while buckets are UTC-aligned.
+  // server's own time zone while buckets are UTC-aligned. The validator takes
+  // any whitespace between the date and the time, so a zoneless time after a
+  // space, tab, line break or no-break space is refused as well.
   it.each([
     'yesterday',
     '2026-02-30T00:00:00Z',
@@ -34,6 +36,10 @@ describe('PluginActivityQueryDto (#67)', () => {
     '',
     '2026-11-30T10:00',
     '2026-11-30T10:00:00.000',
+    '2026-11-30 10:00',
+    '2026-11-30\t10:00',
+    '2026-11-30\n10:00:00',
+    '2026-11-30\u00a010:00',
   ])('refuses %p as a range end, with the instant message', async (value) => {
     const errors = await validate(toDto({ from: value, to: value }));
 

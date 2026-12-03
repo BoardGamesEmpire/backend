@@ -6,8 +6,11 @@ import type { ValidationOptions, ValidatorConstraintInterface } from 'class-vali
 import { IsEnum, isISO8601, IsOptional, registerDecorator, ValidatorConstraint } from 'class-validator';
 import { PLUGIN_ACTIVITY_MAX_AGE_DAYS } from '../plugin-activity.openapi';
 
-/** A time part after the date: ISO 8601's `T`, or the space the validator also takes in its place. */
-const TIME_PART = /[Tt ]/;
+/**
+ * A time part after the date: ISO 8601's `T`, or any whitespace, which the
+ * validator also takes in its place, a tab or a line break included (#67).
+ */
+const TIME_PART = /[Tt\s]/;
 
 /** A time zone ending the value: `Z`, or an offset written `+hh:mm` or `-hh:mm`. */
 const ZONE_SUFFIX = /(?:[Zz]|[+-]\d{2}:\d{2})$/;
