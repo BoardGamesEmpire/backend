@@ -863,34 +863,44 @@ describe('consent acts (#1150)', () => {
   describe('one lifecycle row per act (#1153)', () => {
     /**
      * Every lifecycle row at the household's unit, oldest first, once the
-     * listener has had its chance to write what the acts so far emitted. The
-     * listener writes each row after the response, so the server admin
-     * switches the plugin off as a marker and its row is awaited: a row for an
-     * earlier act was emitted, and its insert started, before the marker's.
-     * Started is not finished: the listener writes each row on its own, with
-     * nothing ordering the commits, so a row whose insert is still running
-     * when the marker's commits goes uncounted. A miss can only let a count
-     * pass that should fail, never fail one that should pass, so this catches
-     * an extra row in practice without proving there is none (#1153).
+     * listener has written a row for each act the test expects. The listener
+     * writes each row after the response, with nothing ordering the commits,
+     * so the helper waits for every expected act's row rather than trusting
+     * any one row to mean the others landed. The server admin also switches
+     * the plugin off as a marker and its row is awaited: a row an earlier
+     * act emitted beyond the expected ones started its insert before the
+     * marker's, so it is very likely counted. That catches an extra row in
+     * practice without proving there is none (#1153).
      */
-    const settledHouseholdRows = async (pluginId: string, slug: string, householdId: string) => {
+    const settledHouseholdRows = async (
+      pluginId: string,
+      slug: string,
+      householdId: string,
+      expectedActIds: readonly string[],
+    ) => {
       const admin = await actors.admin();
 
       await request(baseUrl).post(`/api/plugins/${slug}/disable`).set(admin.headers).send({}).expect(200);
-      await pollUntil(
-        async () =>
-          (await db.client.pluginLifecycleEvent.count({
-            where: { pluginId, event: PluginLifecycleEventType.UnitSwitchedOff },
-          })) > 0
-            ? true
-            : undefined,
-        { description: `the server switch-off lifecycle row for '${slug}'`, timeoutMs: 5_000 },
-      );
 
-      return db.client.pluginLifecycleEvent.findMany({
-        where: { pluginId, scopeId: householdId },
-        orderBy: { occurredAt: 'asc' },
-      });
+      return pollUntil(
+        async () => {
+          const marked =
+            (await db.client.pluginLifecycleEvent.count({
+              where: { pluginId, event: PluginLifecycleEventType.UnitSwitchedOff },
+            })) > 0;
+          const rows = await db.client.pluginLifecycleEvent.findMany({
+            where: { pluginId, scopeId: householdId },
+            orderBy: { occurredAt: 'asc' },
+          });
+          const written = new Set(rows.map((row) => (row.payload as { actId?: unknown }).actId));
+
+          return marked && expectedActIds.every((actId) => written.has(actId)) ? rows : undefined;
+        },
+        {
+          description: `a lifecycle row for each expected act and the server switch-off for '${slug}'`,
+          timeoutMs: 5_000,
+        },
+      );
     };
 
     it('a switch-on, a toggle and a review that refuses a required permission leave one row each, naming its act and nothing else (#1153)', async () => {
@@ -927,7 +937,11 @@ describe('consent acts (#1150)', () => {
 
       expect(reviewed.body).toMatchObject({ changed: true, switchedOff: true });
 
-      const rows = await settledHouseholdRows(plugin.id, plugin.slug, householdId);
+      const rows = await settledHouseholdRows(plugin.id, plugin.slug, householdId, [
+        switchedOn.body.act.id,
+        toggled.body.act.id,
+        reviewed.body.act.id,
+      ]);
 
       // No consent decision, switch or configuration row besides them.
       expect(rows.map((row) => row.event)).toEqual([
@@ -1005,7 +1019,10 @@ describe('consent acts (#1150)', () => {
 
       expect(second.body).toMatchObject({ changed: true, unit: { enabled: true } });
 
-      const rows = await settledHouseholdRows(plugin.id, plugin.slug, householdId);
+      const rows = await settledHouseholdRows(plugin.id, plugin.slug, householdId, [
+        first.body.act.id,
+        second.body.act.id,
+      ]);
 
       expect(rows.map((row) => row.event)).toEqual([
         PluginLifecycleEventType.UnitSwitchedOn,

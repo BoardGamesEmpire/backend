@@ -16,8 +16,10 @@
  * left a switched-on unit owing nothing, and a unit gets one of the two,
  * never both.
  *
- * Every consent act leaves one lifecycle event naming it (#1153), whichever
- * consent unit it was made for: `plugin.unit_switched_on` when the act
+ * Every consent act leaves one lifecycle event naming it (#1153). Install's
+ * act rides `plugin.installed` and update approval's `plugin.update_approved`;
+ * a switch-on, toggle or review, whichever consent unit it was made for, is
+ * `plugin.unit_switched_on` when the act
  * switched the unit on, otherwise `plugin.consent_refused` when it refused
  * any permission, otherwise `plugin.consent_given`. A switch no act caused
  * is `plugin.unit_switched_on` or `plugin.unit_switched_off`, at every scope,

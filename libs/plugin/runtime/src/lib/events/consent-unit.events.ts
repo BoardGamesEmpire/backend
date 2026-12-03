@@ -15,7 +15,9 @@ import type {
  * read the same on the timeline; the scope rides `unit`, not the class or
  * the routing key.
  *
- * Every consent act emits exactly one of these, naming the act, and nothing
+ * Every switch-on, toggle and review emits exactly one of these, naming the
+ * act; install's and update approval's acts ride `PluginInstalledEvent` and
+ * `PluginUpdateApprovedEvent` instead. Either way an act emits nothing
  * else for its consent decisions, switches or configuration write: the act's
  * outcome rides the event, and each decision's own history stays on the act
  * and on the decision's `actId`.
