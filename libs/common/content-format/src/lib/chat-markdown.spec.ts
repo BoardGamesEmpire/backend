@@ -62,7 +62,7 @@ function tokensInText(stored: string): string[] {
   };
 
   return textsUnder(parseMarkdown(stored)).flatMap((text) =>
-    Array.from(text.matchAll(/<@[A-Za-z0-9]{1,64}(?:\|[^<>|\n]{1,100})?>/g), ([token]) => token),
+    Array.from(text.matchAll(/<@[A-Za-z0-9]{1,64}(?:\|[^<>|\r\n]{1,100})?>/g), ([token]) => token),
   );
 }
 
@@ -158,6 +158,7 @@ const STARTED = [
   '<@y|aa <@b cc>',
   '[a](https://x.com "<@bob|x")>',
   '[a](https://x.com "<@bob|a&#10;&#10;b>")',
+  '[a](https://x.com "<@bob|a&#13;b>")',
 ];
 
 /**
@@ -227,6 +228,7 @@ const SPELLED: [markdown: string, rendered: string][] = [
   ['<&#64;ana>', '<@ana>'],
   [String.raw`__b__ <@ana\>`, '**b** <@ana>'],
   ['&lt;@ana> `<@ana>`', '<@ana> `<@ana>`'],
+  ['&lt;@ana&gt; <@ana>', '<@ana> <@ana>'],
 ];
 
 /** Text nested as tokens are, which holds none, at 4,000 characters. */
@@ -394,6 +396,13 @@ describe('prepareChatMarkdown (#1545)', () => {
   it('writes a link whose text becomes its own address so that it reads back as a link, not a token', () => {
     expect(render('[<@bob|bob>](mailto:@bob)')).toBe('[@bob](mailto:@bob)');
     expect(render('[@bob](mailto:@bob)')).toBe('[@bob](mailto:@bob)');
+  });
+
+  it('keeps a mention after a scheme with no address after it, which no link reads on into', () => {
+    expect(render('https://<@ana>')).toBe('https://<@ana>');
+    expect(render('<div>see https://<@ana|A> or www.<@ana></div>')).toBe(
+      String.raw`see https\://<@ana> or www\.<@ana>`,
+    );
   });
 
   it.each(AS_SENT)('stores %j exactly as sent', (markdown) => {

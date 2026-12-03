@@ -10,7 +10,7 @@ import { holdsUnsafe } from './sanitize';
 const ID = '[A-Za-z0-9]{1,64}';
 
 /** The name a token gives its user, which is what's left of a token that isn't kept. */
-const LABEL = String.raw`[^<>|\n]{1,100}`;
+const LABEL = String.raw`[^<>|\r\n]{1,100}`;
 
 /** A token as it's sent: `<@id>`, or `<@id|label>`. */
 const TOKEN = new RegExp(String.raw`<@(${ID})(?:\|${LABEL})?>`, 'g');
@@ -32,13 +32,15 @@ const MARK = /[<>]/g;
 
 /**
  * How a web address starts where Markdown makes a link of a bare one, however
- * it's escaped, after the character before it. After a letter or a digit none
- * starts, as in `awww...`.
+ * it's escaped, after the character before it: its scheme or `www.`, and
+ * something after that besides the `<` of a token. After a letter or a digit
+ * none starts, as in `awww...`, and a scheme alone, as in `https://<@ana>`, is
+ * no link to read on into a token.
  */
-const ADDRESS_START = /(?<=[^\da-z])(?:https?:\/\/|www\.)/i;
+const ADDRESS_START = /(?<=[^\da-z])(?:https?:\/\/|www\.)[^\s<]/i;
 
 /** As much text as an address can start in but for its last character, with the character before it. */
-const ADDRESS_START_LENGTH = 'https://'.length;
+const ADDRESS_START_LENGTH = 'https://a'.length;
 
 /** What a bare web address is read on to, through any `<`. A line end is one too, but text is resolved a line at a time. */
 const ADDRESS_ENDS = [' ', '\t'];
@@ -124,8 +126,8 @@ export function prepareChatMarkdown(markdown: string): ChatMarkdown {
   const mentionIds = namedIn(tree);
   const named: ReadonlySet<string> = new Set(mentionIds);
 
-  // A read finds mentions by pattern, so sent text is stored only if it spells each of them, and nobody else.
-  const isStorableAsSent = spelled !== null && areSameIds(spelled, mentionIds);
+  // A read finds mentions by pattern, so sent text is stored only if it spells each of them, every time, and nobody else.
+  const isStorableAsSent = spelled !== null && areSameMentions(spelled, tokensIn(tree));
 
   return {
     mentionIds,
@@ -237,15 +239,20 @@ function withinStack<T>(read: () => T): T | null {
 
 /** The ids of the users a tree's text names, each once, in order. */
 function namedIn(tree: Root): string[] {
-  const ids = new Set<string>();
+  return [...new Set(tokensIn(tree))];
+}
+
+/** The id of each token in a tree's text, in order, as often as it's there. */
+function tokensIn(tree: Root): string[] {
+  const ids: string[] = [];
 
   visit(tree, 'text', ({ value }) => {
     for (const [, id] of value.matchAll(TOKEN)) {
-      ids.add(id);
+      ids.push(id);
     }
   });
 
-  return [...ids];
+  return ids;
 }
 
 /**
@@ -452,6 +459,13 @@ function readsAsChat(markdown: string, keep: Keep, kept: readonly string[]): boo
   cleanChatTree(tree);
 
   return !resolveMentions(tree, keep) && areSameIds(namedIn(tree), kept);
+}
+
+/** Whether two lists name the same users as often as each other, in whatever order. */
+function areSameMentions(ids: readonly string[], others: readonly string[]): boolean {
+  const sorted = (list: readonly string[]): string => JSON.stringify([...list].sort());
+
+  return ids.length === others.length && sorted(ids) === sorted(others);
 }
 
 /** Whether two lists name the same users, however often and in whatever order. */
