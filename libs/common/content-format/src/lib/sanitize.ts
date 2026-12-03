@@ -98,7 +98,7 @@ export function writeSanitized(tree: Root): string | null {
  * written. An XMPP address spelled `xmpp\:a@example.com` would read as text
  * and a `mailto:` link instead, but neither writer spells it that way.
  */
-function holdsUnsafe(tree: Root): boolean {
+export function holdsUnsafe(tree: Root): boolean {
   let unsafe = false;
 
   visit(tree, (node) => {
@@ -263,7 +263,7 @@ function htmlBlockContent(html: string): RootContent[] {
 }
 
 /** Blocks, with each run of phrasing among them made a paragraph. */
-function asBlocks(nodes: readonly RootContent[]): RootContent[] {
+export function asBlocks(nodes: readonly RootContent[]): RootContent[] {
   const blocks: RootContent[] = [];
   let run: PhrasingContent[] = [];
 
@@ -294,6 +294,6 @@ function unwrap(node: Parents, unsafeIds: ReadonlySet<string>): RootContent[] {
   return node.children;
 }
 
-function altText(alt: string | null | undefined): PhrasingContent[] {
+export function altText(alt: string | null | undefined): PhrasingContent[] {
   return alt ? [{ type: 'text', value: alt }] : [];
 }

@@ -562,6 +562,10 @@ _Avoid_: event messages, group chat
 **Chat message**:
 One message in an event chat. When it is deleted, a placeholder stays in its place and its text is erased.
 
+**Mention**:
+A chat message's naming of a user by `<@id>`, kept only for a user who can read the chat.
+_Avoid_: tag (that is the occurrence tag)
+
 **Occurrence tag**:
 The occurrence a chat message was sent from, set automatically. It never controls who can read the message.
 

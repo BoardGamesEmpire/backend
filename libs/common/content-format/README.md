@@ -16,6 +16,31 @@ The coordinator's `FetchGame` still relays a DataGateway's game as it sent it, s
 
 Text that fails to convert, such as markup nested thousands deep, is read as plain text instead, so converting never fails an import or a search.
 
+## Chat messages
+
+An event chat's messages are Markdown too, held to less than a description: bold, italics, strikethrough, links, line breaks, inline and block code, and lists and quotes nested at most 4 deep (#1545). That's what a message needs, and a screen reader still gets its lists, quotes and code. Everything else is reduced to its text: a heading becomes a paragraph, a table a paragraph for each row, and a task list's boxes go. An image leaves its alt text, since showing one would tell whoever sent it who read the message, and when.
+
+Raw HTML is stripped, as from a description, so a tag goes and the text around it stays: `<sigh>` alone renders as nothing, and `List<String>` as `List`; write `\<` to keep one. A link definition no link or image refers to, such as `[1]: Catan` on a line of its own, is kept as the text it was typed as, and so is a message of markers alone, such as `4.`, `-` or `---`, which as Markdown would show nothing.
+
+A message names a user with a token: `<@id>`, or `<@id|label>` to say what to show where the user can't be named.
+
+- `prepareChatMarkdown(markdown)` reads a message once. Its `mentionIds` are the users the text names, so the caller can look up who of them can read the chat. Its `render(readers)` gives the text to store, with a mention of a reader as `<@id>`, without its label, and any other token as text: `@label`, or `@id`. A message that shows nothing renders as nothing.
+- `storedMentionIds(body)` lists the ids that stored text names, by pattern alone, so reading a message never parses Markdown. It finds one in code too.
+
+For a client that writes tokens:
+
+- An id is 1 to 64 letters (`A` to `Z`, `a` to `z`) and digits.
+- A label is 1 to 100 UTF-16 code units, none of them `<`, `>`, `|` or a line end, not even as a character reference. It's counted once Markdown is read, so `\*` counts as one.
+- A token is read in the text a message shows, so a label holding Markdown, as in `<@ana|*Star*>`, isn't a token: it stays as written, and names nobody. Escape Markdown punctuation in a label, as in `<@ana|\*Star\*>`.
+- A label holding a web or email address can't be escaped, since Markdown makes a link of one however it's escaped, so it too leaves the token as written. Send no label for a name that holds one.
+- A label is written as plain text whatever it holds, without the spaces at its ends, and one of only spaces counts as no label: the id is shown instead.
+
+Only text names users. A token in code stays as it is, and one in a link's title or a Markdown image's alt text becomes text. An image in a block of raw HTML is read as the block's text, so a token in its `alt` can name a user. Text that only starts as a token does, such as `<@ab` with no `>`, stays as written.
+
+A mention isn't kept straight after text that, written out, reads as a bare web address running on into it. Typed as Markdown, a bare address ends at the `<`, so `see https://x.com/a<@ana>` keeps its mention. Text from elsewhere can run on: a block of HTML's, a link definition's kept as text, a message's read as plain text, or a label or a stripped tag that completes an address, as in `w<b></b>ww.x.com<@ana>`.
+
+A message with nothing to change is stored exactly as sent. Any other is written out again and read back, and kept as plain text, with no mention in it, when it doesn't read back as what a message may hold, or stored as nothing when even that is over the bounds. The bounds under Cost hold here too: a message over them is read as plain text, which can still name users, and one that would be written over them is kept as plain text.
+
 ## Cost
 
 Converting HTML, BBCode or Markdown takes time that grows faster than its length, and it runs inside a request, an import or a search stream. So these are kept as plain text:
