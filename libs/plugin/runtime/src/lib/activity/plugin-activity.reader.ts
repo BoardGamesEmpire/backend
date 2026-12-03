@@ -172,6 +172,13 @@ interface SeriesBuilder {
  */
 @Injectable()
 export class PluginActivityReader {
+  /**
+   * How many plugins' feature states the snapshot resolves at once (#67).
+   * The snapshot is not paged and each resolution runs reads of its own, so
+   * batches keep a large install from asking for all of them together.
+   */
+  static readonly FEATURE_STATE_BATCH_SIZE = 10;
+
   private readonly logger = new Logger(PluginActivityReader.name);
 
   constructor(
@@ -210,7 +217,7 @@ export class PluginActivityReader {
         },
         _sum: { count: true, errors: true },
       }),
-      Promise.all(plugins.map((plugin) => this.serverFeatureStandingOf(plugin))),
+      this.serverFeatureStandingsOf(plugins),
     ]);
 
     const totals = new Map<string, PluginActivityDayTotal>();
@@ -240,6 +247,22 @@ export class PluginActivityReader {
         };
       })
       .sort((a, b) => compareCodeUnits(a.plugin.slug, b.plugin.slug));
+  }
+
+  /**
+   * Each plugin's standing on the Server unit, in the order given, resolved
+   * {@link PluginActivityReader.FEATURE_STATE_BATCH_SIZE} at a time (#67).
+   */
+  private async serverFeatureStandingsOf(plugins: readonly PluginActivityPlugin[]): Promise<ServerFeatureStanding[]> {
+    const standings: ServerFeatureStanding[] = [];
+
+    for (let start = 0; start < plugins.length; start += PluginActivityReader.FEATURE_STATE_BATCH_SIZE) {
+      const batch = plugins.slice(start, start + PluginActivityReader.FEATURE_STATE_BATCH_SIZE);
+
+      standings.push(...(await Promise.all(batch.map((plugin) => this.serverFeatureStandingOf(plugin)))));
+    }
+
+    return standings;
   }
 
   /**

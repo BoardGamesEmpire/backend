@@ -559,6 +559,36 @@ describe('PluginActivityReader (#67)', () => {
       warn.mockRestore();
     });
 
+    // The snapshot is not paged, so every plugin's feature state is resolved
+    // on one read, each with reads of its own. Batches keep a large install
+    // from asking for all of them at once (#67).
+    it('resolves feature states in batches, never more at once than the batch size (#67)', async () => {
+      const { FEATURE_STATE_BATCH_SIZE } = PluginActivityReader;
+      const plugins = Array.from({ length: FEATURE_STATE_BATCH_SIZE * 2 + 3 }, (_, index) => ({
+        id: `plugin-${String(index).padStart(2, '0')}`,
+        slug: `slug-${String(index).padStart(2, '0')}`,
+      }));
+      const lastId = plugins[plugins.length - 1].id;
+      db.plugin.findMany.mockResolvedValue(plugins as never);
+      let inFlight = 0;
+      let mostInFlight = 0;
+      resolveForUnit.mockImplementation(async (pluginId) => {
+        inFlight += 1;
+        mostInFlight = Math.max(mostInFlight, inFlight);
+        await new Promise((resolve) => setImmediate(resolve));
+        inFlight -= 1;
+
+        return unitState(pluginId, pluginId === lastId ? [feature({ state: 'disabled', reason: 'denied' })] : []);
+      });
+
+      const snapshot = await reader.snapshot(ceiling, now);
+
+      expect(mostInFlight).toBe(FEATURE_STATE_BATCH_SIZE);
+      expect(resolveForUnit).toHaveBeenCalledTimes(plugins.length);
+      // Each standing still lands on its own plugin across batches.
+      expect(snapshot.filter((entry) => entry.degraded).map((entry) => entry.plugin.id)).toEqual([lastId]);
+    });
+
     it('fails the snapshot on any other feature-state error', async () => {
       resolveForUnit.mockRejectedValue(new Error('connection lost'));
 
