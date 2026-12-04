@@ -5,6 +5,8 @@ export * from './consent-surface-query.dto';
 export * from './consent-surface.response';
 export * from './install-plugin.dto';
 export * from './list-plugins-query.dto';
+export * from './plugin-activity-query.dto';
+export * from './plugin-activity.response';
 export * from './plugin-artifact.response';
 export * from './plugin-inventory.response';
 export * from './plugin-update.response';

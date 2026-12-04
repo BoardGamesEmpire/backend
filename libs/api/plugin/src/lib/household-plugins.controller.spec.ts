@@ -1,11 +1,20 @@
 import type { AuditContextService } from '@bge/actor-context';
 import type { DatabaseService } from '@bge/database';
-import { Action, PluginGrantStatus, ResourceType, RiskLevel } from '@bge/database';
+import {
+  Action,
+  PluginActivityCounter,
+  PluginActivityResolution,
+  PluginGrantStatus,
+  ResourceType,
+  RiskLevel,
+} from '@bge/database';
 import { HouseholdLivenessGuard } from '@bge/household';
 import type { SupportedLocalesService } from '@bge/i18n';
 import type { AbilityService, AppAbility } from '@bge/permissions';
 import { CHECK_POLICIES_KEY, PoliciesGuard, ScopeComposer } from '@bge/permissions';
 import type {
+  PluginActivityReader,
+  PluginActivityReport,
   PluginConsentActService,
   PluginConsentPresentation,
   PluginConsentPresentationService,
@@ -25,6 +34,7 @@ import { ClsServiceManager } from 'nestjs-cls';
 import 'reflect-metadata';
 import type { Observable } from 'rxjs';
 import { firstValueFrom } from 'rxjs';
+import { pluginActivityQueryOf } from './dto';
 import { HouseholdPluginsController } from './household-plugins.controller';
 
 const PRESENTATION = {
@@ -95,6 +105,19 @@ const FEATURE_STATE = {
   },
   features: [],
 } as unknown as PluginFeatureUnitState;
+const ACTIVITY_REPORT: PluginActivityReport = {
+  plugin: { id: 'plugin-1', slug: 'demo-sink' },
+  from: new Date('2026-11-30T00:00:00Z'),
+  to: new Date('2026-12-01T00:00:00Z'),
+  resolution: PluginActivityResolution.Minute,
+  series: [
+    {
+      counter: PluginActivityCounter.OutboundCall,
+      label: 'api.example.com',
+      points: [{ at: new Date('2026-11-30T12:00:00Z'), count: 3, errors: 1, durationMsSum: 120 }],
+    },
+  ],
+};
 
 describe('HouseholdPluginsController (delegation + household instance gate)', () => {
   let controller: HouseholdPluginsController;
@@ -105,6 +128,7 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
   let units: jest.Mocked<Pick<PluginUnitLifecycleService, 'disableHousehold' | 'updateHouseholdConfig'>>;
   let featureState: jest.Mocked<Pick<PluginFeatureStateService, 'resolveForUnitBySlug'>>;
   let inventory: jest.Mocked<Pick<PluginInventoryService, 'listForHousehold'>>;
+  let activity: jest.Mocked<Pick<PluginActivityReader, 'readBySlug'>>;
   let auditContext: jest.Mocked<Pick<AuditContextService, 'getLocale'>>;
   let abilityService: MockAbilityService;
   let householdCount: jest.Mock;
@@ -127,6 +151,7 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
     };
     featureState = { resolveForUnitBySlug: jest.fn().mockResolvedValue(FEATURE_STATE) };
     inventory = { listForHousehold: jest.fn().mockResolvedValue(INVENTORY_PAGE as never) };
+    activity = { readBySlug: jest.fn().mockResolvedValue(ACTIVITY_REPORT) };
     auditContext = { getLocale: jest.fn().mockReturnValue(null) };
     abilityService = createMockAbilityService();
     // The reads' liveness probe; every household here is live unless a test
@@ -146,6 +171,7 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
       { household: { count: householdCount } } as unknown as DatabaseService,
       scopeComposer,
       { getSupportedTags: () => ['en', 'de'] } as unknown as SupportedLocalesService,
+      activity as never,
     );
   });
 
@@ -377,6 +403,40 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
   });
 
   /**
+   * A household admin reads their own household's activity only (#67): the
+   * reader filters the buckets to the unit it is handed, so the route
+   * household is the only one that can appear.
+   */
+  describe("the household's own plugin activity (#67)", () => {
+    it('reads the route household as the unit with the mapped query, and wraps the report', async () => {
+      const query = { from: '2026-11-30T00:00:00Z', counter: PluginActivityCounter.Emit };
+
+      const result = await firstValueFrom(controller.activity('hh-1', 'demo-sink', query));
+
+      expect(activity.readBySlug).toHaveBeenCalledWith(
+        'demo-sink',
+        { kind: 'unit', unit: { scopeType: 'Household', householdId: 'hh-1' } },
+        pluginActivityQueryOf(query),
+      );
+      expect(result).toEqual({ activity: ACTIVITY_REPORT });
+    });
+
+    // Counts show what the plugin did for the household, which is the admin's
+    // business, not every member's: manage, as the switch and config are.
+    it("checks manage on THIS household's plugins before the reader is asked", () => {
+      abilityService.assertCurrentActorCan.mockImplementation(() => {
+        throw new ForbiddenException();
+      });
+
+      expect(() => controller.activity('hh-other', 'demo-sink', {})).toThrow(ForbiddenException);
+      expect(abilityService.assertCurrentActorCan).toHaveBeenCalledWith(Action.manage, ResourceType.HouseholdPlugin, {
+        householdId: 'hh-other',
+      });
+      expect(activity.readBySlug).not.toHaveBeenCalled();
+    });
+  });
+
+  /**
    * The household INSTANCE gate: the `manage:plugin:household` /
    * `read:plugin:household` seeds render one conditioned rule per
    * membership, so the type-level PoliciesGuard check admits an admin of
@@ -553,6 +613,11 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
         call: (householdId: string): Observable<unknown> => controller.featureStates(householdId, 'demo-sink'),
         service: () => featureState.resolveForUnitBySlug,
       },
+      {
+        route: 'activity',
+        call: (householdId: string): Observable<unknown> => controller.activity(householdId, 'demo-sink', {}),
+        service: () => activity.readBySlug,
+      },
     ];
 
     it.each(reads)(
@@ -628,6 +693,7 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
       'disable',
       'updateConfig',
       'featureStates',
+      'activity',
     ])('probes the route household on %s, and answers 404 when it is gone', async (handler) => {
       const count = jest.fn().mockResolvedValue(0);
       const guard = new HouseholdLivenessGuard(
@@ -676,6 +742,7 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
       ['reviewConsent', Action.manage],
       ['disable', Action.manage],
       ['updateConfig', Action.manage],
+      ['activity', Action.manage],
     ] as const)('%s gates on %s:HouseholdPlugin', (handler, action) => {
       const handlers = policiesFor(handler);
       expect(handlers).toHaveLength(1);
@@ -710,12 +777,13 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
       ['disable', ':slug/disable', RequestMethod.POST],
       ['updateConfig', ':slug/config', RequestMethod.PATCH],
       ['featureStates', ':slug/features', RequestMethod.GET],
+      ['activity', ':slug/activity', RequestMethod.GET],
     ] as const)('binds %s to %s', (handler, path, method) => {
       expect(Reflect.getMetadata('path', HouseholdPluginsController.prototype[handler])).toBe(path);
       expect(Reflect.getMetadata('method', HouseholdPluginsController.prototype[handler])).toBe(method);
     });
 
-    it('registers exactly the consent and unit-enablement routes, with no per-permission grant route (#1150)', () => {
+    it('registers exactly the consent, unit-enablement and activity routes, with no per-permission grant route (#1150, #67)', () => {
       const handlers = Object.getOwnPropertyNames(HouseholdPluginsController.prototype).filter(
         (name) =>
           name !== 'constructor' &&
@@ -731,6 +799,7 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
         'disable',
         'updateConfig',
         'featureStates',
+        'activity',
       ]);
     });
   });

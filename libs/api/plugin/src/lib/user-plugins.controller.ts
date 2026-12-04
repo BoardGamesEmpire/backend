@@ -5,6 +5,7 @@ import { SupportedLocalesService, t } from '@bge/i18n';
 import { CheckPolicies, PoliciesGuard, ScopeComposer } from '@bge/permissions';
 import type { ConsentActAnswer, ConsentActInput } from '@bge/plugin';
 import {
+  PluginActivityReader,
   PluginConsentActService,
   PluginConsentPresentationService,
   PluginFeatureStateService,
@@ -23,21 +24,26 @@ import {
   ConsentActResponseDto,
   ConsentSurfaceQueryDto,
   ConsentSurfaceResponseDto,
+  PluginActivityQueryDto,
+  pluginActivityQueryOf,
+  PluginActivityReadResponseDto,
   PluginUnitInventoryEntryDto,
   ReviewConsentDto,
   SwitchOnUserPluginDto,
   ToggleConsentDto,
 } from './dto';
 import { PluginExceptionFilter } from './filters/plugin-exception.filter';
+import { PLUGIN_ACTIVITY_RANGE_DESCRIPTION, PLUGIN_ACTIVITY_RANGE_REFUSED_RESPONSE } from './plugin-activity.openapi';
 
 const PaginatedUserPluginsResponse = PaginatedResponseDto(PluginUnitInventoryEntryDto, 'plugins');
 
 /**
  * User-scope plugin consent (#59 Phase C4, #322): each user's own consent
  * acts (#1150) and the consent surface they answer. #323 adds the unit
- * enable/disable endpoints to this class. Self-addressed under `/users/me`
- * per D-AX — the acting user from CLS is BOTH the decider and the consent
- * unit, so no one else's unit is addressable. No permission seed exists for
+ * enable/disable endpoints to this class, and #67 the read of the plugin
+ * activity counted for your own account. Self-addressed under `/users/me`
+ * (#322): the acting user from CLS is BOTH the decider and the consent unit,
+ * so no one else's unit is addressable. No permission seed exists for
  * deciding on this axis (#59's C4 seeded only the server and household pairs).
  * The list is the one read with a seed: it composes the caller's ceiling on
  * `Plugin`, which every user holds through `read:plugin:installed`, so it
@@ -45,9 +51,9 @@ const PaginatedUserPluginsResponse = PaginatedResponseDto(PluginUnitInventoryEnt
  *
  * With no seed for the rest, PoliciesGuard has nothing to clamp an API key's
  * floor on — so the gate here is the actor KIND, on every route, the list's
- * too: user-scope consent is "decided by the
- * user themself" (#225's predicate taken literally), and an API key is an
- * agent acting AS its owner, not the owner. Without this, a key minted with
+ * too: user-scope consent is "decided by the user themself" (#225's predicate
+ * taken literally), and an API key is an agent acting AS its owner, not the
+ * owner. Without this, a key minted with
  * any unrelated scope could record consent to third-party code and create
  * the owner's enablement anchor — authority the key was never scoped to.
  */
@@ -65,6 +71,7 @@ export class UserPluginsController {
     private readonly auditContext: AuditContextService,
     private readonly scopeComposer: ScopeComposer,
     private readonly supportedLocales: SupportedLocalesService,
+    private readonly activityReader: PluginActivityReader,
   ) {}
 
   // ─── Installed-plugin inventory for the acting user (#354) ────────────────
@@ -299,6 +306,36 @@ export class UserPluginsController {
 
     return from(this.featureState.resolveForUnitBySlug(slug, unit, this.auditContext.getLocale() ?? undefined)).pipe(
       map((featureState) => ({ featureState })),
+    );
+  }
+
+  @ApiOperation({
+    summary: "One plugin's activity for your own account",
+    description:
+      'What the plugin did for you over a range: its outbound calls by declared host, the events it emitted, ' +
+      'its DataGateway driver calls, and what was refused, as bucketed counts with errors and summed durations. ' +
+      "Only your own counts: never the Server unit's, a household's or another user's. Any plugin scope is " +
+      `read, since you can switch on any plugin for yourself. ${PLUGIN_ACTIVITY_RANGE_DESCRIPTION}`,
+  })
+  @ApiResponse({ status: Http.Ok, type: PluginActivityReadResponseDto })
+  @ApiResponse(PLUGIN_ACTIVITY_RANGE_REFUSED_RESPONSE)
+  @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
+  @ApiResponse({
+    status: Http.Forbidden,
+    description: "Not a session user: API keys can't read a user's own plugin activity",
+  })
+  @ApiResponse({
+    status: Http.NotFound,
+    description: 'No plugin with this slug: never installed, or uninstalled with none of your activity left',
+  })
+  // Must stay out of the response cache: counts flushed since the last read
+  // must be visible on the next one (#67).
+  @Get(':slug/activity')
+  activity(@Param('slug') slug: string, @Query() query: PluginActivityQueryDto) {
+    const unit: UserPluginUnit = { scopeType: 'User', userId: this.selfUserId() };
+
+    return from(this.activityReader.readBySlug(slug, { kind: 'unit', unit }, pluginActivityQueryOf(query))).pipe(
+      map((activity) => ({ activity })),
     );
   }
 

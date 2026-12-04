@@ -3,6 +3,7 @@ import { DatabaseService } from '@bge/database';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
 import {
   MODULE_OPTIONS_TOKEN,
+  PluginActivityReader,
   PluginConsentActService,
   PluginConsentPresentationService,
   PluginDirectoryResolverService,
@@ -48,6 +49,7 @@ import { PluginsController } from './plugins.controller';
     { provide: PluginUnitLifecycleService, useValue: {} },
     { provide: PluginFeatureStateService, useValue: {} },
     { provide: PluginInventoryService, useValue: {} },
+    { provide: PluginActivityReader, useValue: {} },
     // The install ingress (#1094): the receiver and the installer need the
     // runtime's install seams and its module options, and the receiver the
     // outbound download.
@@ -69,6 +71,7 @@ import { PluginsController } from './plugins.controller';
     PluginUnitLifecycleService,
     PluginFeatureStateService,
     PluginInventoryService,
+    PluginActivityReader,
     PluginInstallerService,
     PluginDirectoryResolverService,
     PluginGrantAuthorityService,

@@ -1,8 +1,10 @@
 import { AuditContextService, SERVER_PLUGIN_UNIT } from '@bge/actor-context';
 import { Action, ResourceType, roleLoading } from '@bge/database';
 import { SupportedLocalesService, t } from '@bge/i18n';
-import { AbilityService, CheckPolicies, PoliciesGuard, ScopeComposer, Unscoped } from '@bge/permissions';
+import { AbilityService, CheckPolicies, PoliciesGuard, ScopeComposer } from '@bge/permissions';
 import {
+  PluginActivityNotFoundError,
+  PluginActivityReader,
   PluginConsentPresentationNotFoundError,
   PluginConsentPresentationService,
   PluginFeatureStateNotFoundError,
@@ -32,6 +34,9 @@ import {
   ApprovePluginUpdateDto,
   ApprovePluginUpdateResponseDto,
   ListPluginsQueryDto,
+  PluginActivityQueryDto,
+  pluginActivityQueryOf,
+  PluginActivityReadResponseDto,
   PluginInventoryDetailResponseDto,
   PluginInventoryEntryDto,
   RejectPluginUpdateDto,
@@ -45,25 +50,10 @@ import {
   UpdatePluginConfigDto,
 } from './dto';
 import { PluginExceptionFilter } from './filters/plugin-exception.filter';
-import { canReadServerPlugins, SERVER_PLUGIN_COLUMN } from './policies/read-server-plugins.policy';
+import { PLUGIN_ACTIVITY_RANGE_DESCRIPTION, PLUGIN_ACTIVITY_RANGE_REFUSED_RESPONSE } from './plugin-activity.openapi';
+import { canReadServerPlugins, SERVER_PLUGIN_COLUMN, serverPluginCeiling } from './policies/read-server-plugins.policy';
 
 const PaginatedPluginsResponse = PaginatedResponseDto(PluginInventoryEntryDto, 'plugins');
-
-/**
- * The server list's set is every installed plugin, so it names no scope of
- * its own. The reason is a claim about the catalog, checked beside the
- * controller's spec: a reach that is neither of these two would make it false.
- *
- * Its ceiling is built from the rules that read {@link SERVER_PLUGIN_COLUMN},
- * the column its gate asks about. A caller can pass the gate on one rule and
- * hold `read:plugin:installed` beside it: a key with `read:plugin` pinned to
- * one plugin, say. Built from every rule, the ceiling would admit every
- * plugin's server columns through the grant the gate refuses.
- */
-export const SERVER_PLUGIN_LIST_SCOPE = Unscoped(
-  'every installed plugin: the roles past the column gate read every row, and the one fixed filter, ' +
-    "read:plugin:installed, is every user's and leaves out the column the gate and the ceiling ask about",
-);
 
 /**
  * Server-level plugin lifecycle (#59 Phase C4, #320): the admin's
@@ -106,6 +96,7 @@ export class PluginsController {
     private readonly scopeComposer: ScopeComposer,
     private readonly supportedLocales: SupportedLocalesService,
     private readonly stager: PluginArtifactStager,
+    private readonly activityReader: PluginActivityReader,
   ) {}
 
   // ─── Installed-plugin inventory (#354) ────────────────────────────────────
@@ -129,15 +120,10 @@ export class PluginsController {
   @Get()
   list(@Query() query: ListPluginsQueryDto) {
     return from(
-      this.inventory.listForServer(
-        query,
-        () =>
-          this.scopeComposer.compose(ResourceType.Plugin, Action.read, SERVER_PLUGIN_LIST_SCOPE, SERVER_PLUGIN_COLUMN),
-        {
-          includeUninstalled: query.includeUninstalled,
-          locale: this.auditContext.getLocale() ?? undefined,
-        },
-      ),
+      this.inventory.listForServer(query, serverPluginCeiling(this.scopeComposer), {
+        includeUninstalled: query.includeUninstalled,
+        locale: this.auditContext.getLocale() ?? undefined,
+      }),
     ).pipe(map((page) => paginated('plugins', page, query, ResourceType.Plugin)));
   }
 
@@ -605,6 +591,33 @@ export class PluginsController {
         this.featureState.resolveForUnitBySlug(slug, SERVER_PLUGIN_UNIT, this.auditContext.getLocale() ?? undefined),
       ),
     ).pipe(map((featureState) => ({ featureState })));
+  }
+
+  // ─── Plugin activity (#67): the server view ───────────────────────────────
+
+  @ApiOperation({
+    summary: "One plugin's activity, totalled per kind of consent unit",
+    description:
+      'What the plugin did over a range: its outbound calls by declared host, the events it emitted, its ' +
+      'DataGateway driver calls, and what was refused, as bucketed counts with errors and summed durations. ' +
+      'Each series totals one kind of consent unit (Server, Household, User) and never names a household or ' +
+      `user. ${PLUGIN_ACTIVITY_RANGE_DESCRIPTION}`,
+  })
+  @ApiResponse({ status: Http.Ok, type: PluginActivityReadResponseDto })
+  @ApiResponse(PLUGIN_ACTIVITY_RANGE_REFUSED_RESPONSE)
+  @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
+  @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
+  @ApiResponse({ status: Http.NotFound, description: "No plugin with this slug, or outside the actor's ceiling" })
+  @CheckPolicies(canReadServerPlugins)
+  // Must stay out of the response cache: counts flushed since the last read
+  // must be visible on the next one (#67).
+  @Get(':slug/activity')
+  activity(@Param('slug') slug: string, @Query() query: PluginActivityQueryDto) {
+    return from(
+      this.assertUnderCeiling(slug, Action.read, PluginActivityNotFoundError).then(() =>
+        this.activityReader.readBySlug(slug, { kind: 'server' }, pluginActivityQueryOf(query)),
+      ),
+    ).pipe(map((activity) => ({ activity })));
   }
 
   // ─── Single installed plugin (#354) ───────────────────────────────────────

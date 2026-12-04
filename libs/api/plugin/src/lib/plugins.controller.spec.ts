@@ -4,7 +4,10 @@ import {
   Action,
   deriveReadCeilings,
   PERMISSION_CATALOG,
+  PluginActivityCounter,
+  PluginActivityResolution,
   PluginCategory,
+  PluginGrantScope,
   PluginGrantStatus,
   ResourceType,
   RiskLevel,
@@ -14,6 +17,8 @@ import type { SupportedLocalesService } from '@bge/i18n';
 import type { AppAbility } from '@bge/permissions';
 import { CHECK_POLICIES_KEY, ScopeComposer } from '@bge/permissions';
 import type {
+  PluginActivityReader,
+  PluginActivityReport,
   PluginConsentPresentation,
   PluginConsentPresentationService,
   PluginFeatureStateService,
@@ -25,6 +30,7 @@ import type {
   UpdateEscalationComparison,
 } from '@bge/plugin';
 import {
+  PluginActivityNotFoundError,
   PluginConsentActLocaleError,
   PluginConsentPresentationNotFoundError,
   PluginFeatureStateNotFoundError,
@@ -44,8 +50,9 @@ import { ClsServiceManager } from 'nestjs-cls';
 import 'reflect-metadata';
 import type { Observable } from 'rxjs';
 import { firstValueFrom } from 'rxjs';
-import { PluginsController, SERVER_PLUGIN_LIST_SCOPE } from './plugins.controller';
-import { SERVER_PLUGIN_COLUMN } from './policies/read-server-plugins.policy';
+import { pluginActivityQueryOf } from './dto';
+import { PluginsController } from './plugins.controller';
+import { SERVER_PLUGIN_COLUMN, SERVER_PLUGIN_LIST_SCOPE } from './policies/read-server-plugins.policy';
 
 const PLUGIN = { id: 'plugin-1', slug: 'demo-sink', enabled: true } as never;
 const AFFECTED_UNITS = [{ scopeType: 'Household', householdId: 'hh-1' }] as never[];
@@ -148,6 +155,20 @@ const FEATURE_STATE = {
     },
   ],
 } as unknown as PluginFeatureUnitState;
+const ACTIVITY_REPORT: PluginActivityReport = {
+  plugin: { id: 'plugin-1', slug: 'demo-sink' },
+  from: new Date('2026-11-30T00:00:00Z'),
+  to: new Date('2026-12-01T00:00:00Z'),
+  resolution: PluginActivityResolution.Minute,
+  series: [
+    {
+      counter: PluginActivityCounter.OutboundCall,
+      label: 'api.example.com',
+      scopeType: PluginGrantScope.Household,
+      points: [{ at: new Date('2026-11-30T12:00:00Z'), count: 3, errors: 1, durationMsSum: 120 }],
+    },
+  ],
+};
 
 describe('PluginsController (delegation)', () => {
   let controller: PluginsController;
@@ -158,6 +179,7 @@ describe('PluginsController (delegation)', () => {
     Pick<PluginConsentPresentationService, 'presentPendingFromRow' | 'presentForUnitBySlug'>
   >;
   let featureState: jest.Mocked<Pick<PluginFeatureStateService, 'resolveForUnitBySlug'>>;
+  let activity: jest.Mocked<Pick<PluginActivityReader, 'readBySlug'>>;
   let inventory: jest.Mocked<Pick<PluginInventoryService, 'listForServer' | 'getBySlug' | 'existsUnderCeiling'>>;
   let serverConsentActs: jest.Mocked<Pick<PluginServerConsentActService, 'toggle' | 'review'>>;
   let auditContext: jest.Mocked<Pick<AuditContextService, 'getLocale'>>;
@@ -195,6 +217,13 @@ describe('PluginsController (delegation)', () => {
       call: (): Observable<unknown> => controller.featureStates('demo-sink'),
       service: () => featureState.resolveForUnitBySlug,
       notFound: PluginFeatureStateNotFoundError,
+      slugField: 'pluginSlug',
+    },
+    {
+      route: 'activity',
+      call: (): Observable<unknown> => controller.activity('demo-sink', {}),
+      service: () => activity.readBySlug,
+      notFound: PluginActivityNotFoundError,
       slugField: 'pluginSlug',
     },
   ];
@@ -302,6 +331,7 @@ describe('PluginsController (delegation)', () => {
       presentForUnitBySlug: jest.fn().mockResolvedValue(ACTIVE_PRESENTATION),
     };
     featureState = { resolveForUnitBySlug: jest.fn().mockResolvedValue(FEATURE_STATE) };
+    activity = { readBySlug: jest.fn().mockResolvedValue(ACTIVITY_REPORT) };
     inventory = {
       listForServer: jest.fn().mockResolvedValue(INVENTORY_PAGE as never),
       getBySlug: jest.fn().mockResolvedValue(DETAIL),
@@ -330,6 +360,7 @@ describe('PluginsController (delegation)', () => {
       scopeComposer,
       { getSupportedTags: () => ['en', 'de'] } as unknown as SupportedLocalesService,
       stager as never,
+      activity as never,
     );
   });
 
@@ -824,6 +855,17 @@ describe('PluginsController (delegation)', () => {
     });
   });
 
+  describe("a plugin's activity on the server view (#67)", () => {
+    it('reads the server view with the mapped query, totalling each kind of consent unit and naming none', async () => {
+      const query = { from: '2026-11-30T00:00:00Z', counter: PluginActivityCounter.Refusal };
+
+      const result = await firstValueFrom(controller.activity('demo-sink', query));
+
+      expect(activity.readBySlug).toHaveBeenCalledWith('demo-sink', { kind: 'server' }, pluginActivityQueryOf(query));
+      expect(result).toEqual({ activity: ACTIVITY_REPORT });
+    });
+  });
+
   describe('installed-plugin inventory (#354)', () => {
     const query = (overrides: Record<string, unknown> = {}) =>
       ({ page: 1, limit: 25, skip: 0, pageSize: 25, ...overrides }) as never;
@@ -1012,7 +1054,7 @@ describe('PluginsController (delegation)', () => {
 
     // A bare `can(read, Plugin)` would pass every user's identity-column grant,
     // so each server read asks about a column that grant leaves out.
-    it.each(['list', 'getBySlug', 'featureStates', 'consentPresentation', 'pendingUpdate'] as const)(
+    it.each(['list', 'getBySlug', 'featureStates', 'consentPresentation', 'pendingUpdate', 'activity'] as const)(
       '%s gates on read:Plugin for the server-only installedAt column',
       (handler) => {
         const handlers = policiesFor(handler);
@@ -1082,6 +1124,7 @@ describe('PluginsController (delegation)', () => {
       ['rejectUpdate', ':slug/update/reject', RequestMethod.POST],
       ['pendingUpdate', ':slug/update/pending', RequestMethod.GET],
       ['featureStates', ':slug/features', RequestMethod.GET],
+      ['activity', ':slug/activity', RequestMethod.GET],
       ['getBySlug', ':slug', RequestMethod.GET],
     ] as const)('binds %s to %s', (handler, path, method) => {
       expect(Reflect.getMetadata('path', PluginsController.prototype[handler])).toBe(path);
@@ -1109,6 +1152,7 @@ describe('PluginsController (delegation)', () => {
         'rejectUpdate',
         'pendingUpdate',
         'featureStates',
+        'activity',
         // Last, and it must stay last: a one-segment `:slug` declared ahead
         // of a one-segment literal route would shadow it.
         'getBySlug',
@@ -1129,7 +1173,7 @@ describe('PluginsController (delegation)', () => {
         .sort();
 
       expect(slugRoutes).toEqual([...reads, ...writes].map(({ route }) => route).sort());
-      expect(slugRoutes).toHaveLength(13);
+      expect(slugRoutes).toHaveLength(14);
     });
   });
 });

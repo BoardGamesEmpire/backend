@@ -11,6 +11,7 @@ import { SupportedLocalesService, t } from '@bge/i18n';
 import { AbilityService, CheckPolicies, PoliciesGuard, ScopeComposer } from '@bge/permissions';
 import type { ConsentActAnswer, ConsentActInput } from '@bge/plugin';
 import {
+  PluginActivityReader,
   PluginConsentActService,
   PluginConsentPresentationService,
   PluginFeatureStateService,
@@ -41,6 +42,9 @@ import {
   ConsentActResponseDto,
   ConsentSurfaceQueryDto,
   ConsentSurfaceResponseDto,
+  PluginActivityQueryDto,
+  pluginActivityQueryOf,
+  PluginActivityReadResponseDto,
   PluginHouseholdInventoryEntryDto,
   ReviewConsentDto,
   SwitchOnHouseholdPluginDto,
@@ -48,6 +52,7 @@ import {
   UpdatePluginConfigDto,
 } from './dto';
 import { PluginExceptionFilter } from './filters/plugin-exception.filter';
+import { PLUGIN_ACTIVITY_RANGE_DESCRIPTION, PLUGIN_ACTIVITY_RANGE_REFUSED_RESPONSE } from './plugin-activity.openapi';
 
 const PaginatedHouseholdPluginsResponse = PaginatedResponseDto(PluginHouseholdInventoryEntryDto, 'plugins');
 
@@ -55,9 +60,9 @@ const PaginatedHouseholdPluginsResponse = PaginatedResponseDto(PluginHouseholdIn
  * Household-scope plugin consent (#59 Phase C4, #322): the household
  * admin's consent acts (#1150) and the consent surface they answer. #323
  * adds the unit enable/disable/config endpoints to this class. Nested under
- * the household per D-AX; plugins stay slug-addressed.
+ * the household (#322); plugins stay slug-addressed.
  *
- * Guard layering (D-AZ): the coarse CASL gate carries an INSTANCE check on
+ * Guard layering (#322): the coarse CASL gate carries an INSTANCE check on
  * the route's household — the `manage:plugin:household` /
  * `read:plugin:household` seeds are conditioned on membership
  * (`{{ householdId }}` renders one rule per membership), so a type-level
@@ -76,10 +81,14 @@ const PaginatedHouseholdPluginsResponse = PaginatedResponseDto(PluginHouseholdIn
  * takes no lock; the writes re-check under the household's share lock inside
  * their transactions (#548), and the exception filter answers that re-check's
  * refusal by the guard's rule, so losing the race tells no one more than the
- * guard would. The reads (the list, the consent surface and the feature
- * states) have no write to re-check in, so each checks liveness itself for an
- * actor the guard let through, after its instance check, and answers 403
- * (#790).
+ * guard would. The reads (the list, the consent surface, the feature states
+ * and the activity) have no write to re-check in, so each checks liveness
+ * itself for an actor the guard let through, after its instance check, and
+ * answers 403 (#790).
+ *
+ * The activity read (#67) is the household's own counts alone, and is gated
+ * on `manage` like the writes: what a plugin did for the household is the
+ * business of its owners and household admins.
  */
 @ApiBearerAuth()
 @ApiSecurity('api_key')
@@ -100,6 +109,7 @@ export class HouseholdPluginsController {
     private readonly db: DatabaseService,
     private readonly scopeComposer: ScopeComposer,
     private readonly supportedLocales: SupportedLocalesService,
+    private readonly activityReader: PluginActivityReader,
   ) {}
 
   // ─── Installed-plugin inventory for this household (#354) ─────────────────
@@ -136,9 +146,10 @@ export class HouseholdPluginsController {
   // these rows, and must be visible on the re-read.
   @Get()
   list(@Param('householdId') householdId: string, @Query() query: DefaultPaginationQueryDto) {
-    // The instance half of the D-AZ gate. This read has no service seam to
-    // re-verify authority, so without it a type-level `can()` would serve one
-    // household's enablement states to another household's admin.
+    // The instance half of the household gate (#322). This read has no
+    // service seam to re-verify authority, so without it a type-level `can()`
+    // would serve one household's enablement states to another household's
+    // admin.
     this.abilityService.assertCurrentActorCan(Action.read, ResourceType.HouseholdPlugin, { householdId });
 
     return from(this.listInventory(householdId, query)).pipe(
@@ -453,6 +464,55 @@ export class HouseholdPluginsController {
         this.featureState.resolveForUnitBySlug(slug, unit, this.auditContext.getLocale() ?? undefined),
       ),
     ).pipe(map((featureState) => ({ featureState })));
+  }
+
+  @ApiOperation({
+    summary: "One plugin's activity for this household",
+    description:
+      'What the plugin did for this household over a range: its outbound calls by declared host, the events it ' +
+      'emitted, its DataGateway driver calls, and what was refused, as bucketed counts with errors and summed ' +
+      "durations. Only this household's own counts: never the Server unit's, another household's or a user's. " +
+      PLUGIN_ACTIVITY_RANGE_DESCRIPTION,
+  })
+  @ApiParam({ name: 'householdId', type: String })
+  @ApiResponse({ status: Http.Ok, type: PluginActivityReadResponseDto })
+  @ApiResponse(PLUGIN_ACTIVITY_RANGE_REFUSED_RESPONSE)
+  @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
+  @ApiResponse({ status: Http.Forbidden, description: 'Not an owner/admin of this household' })
+  @ApiResponse({
+    status: Http.NotFound,
+    description:
+      'Household not found or deleted, or no plugin with this slug: never installed, or uninstalled with none of ' +
+      "this household's activity left",
+  })
+  @ApiResponse({
+    status: Http.UnprocessableEntity,
+    description: 'PLUGIN_UNIT_SCOPE: the plugin is server-scoped, so this household has no activity of its own there',
+  })
+  // Counts show what the plugin did for the household, which is the business
+  // of its owners and household admins, so the gate is the switch's and the
+  // config's: manage (#67).
+  @CheckPolicies((ability) => ability.can(Action.manage, ResourceType.HouseholdPlugin))
+  // Must stay out of the response cache: counts flushed since the last read
+  // must be visible on the next one (#67).
+  @Get(':slug/activity')
+  activity(
+    @Param('householdId') householdId: string,
+    @Param('slug') slug: string,
+    @Query() query: PluginActivityQueryDto,
+  ) {
+    // The instance check: the `manage:plugin:household` seed renders one rule
+    // per membership, so without it an admin of any household would read
+    // this one's counts (#67).
+    this.abilityService.assertCurrentActorCan(Action.manage, ResourceType.HouseholdPlugin, { householdId });
+
+    const unit: HouseholdPluginUnit = { scopeType: 'Household', householdId };
+
+    return from(
+      this.assertLiveForUnguardedActor(householdId).then(() =>
+        this.activityReader.readBySlug(slug, { kind: 'unit', unit }, pluginActivityQueryOf(query)),
+      ),
+    ).pipe(map((activity) => ({ activity })));
   }
 
   /**

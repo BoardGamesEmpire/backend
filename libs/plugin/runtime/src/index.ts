@@ -1,4 +1,6 @@
 export * from './lib/activity/plugin-activity.buckets';
+export * from './lib/activity/plugin-activity.errors';
+export * from './lib/activity/plugin-activity.reader';
 export * from './lib/activity/plugin-activity.recorder';
 export * from './lib/activity/plugin-activity.types';
 export * from './lib/config/config-schema.errors';

@@ -10,7 +10,10 @@ import {
   translateException,
 } from '@bge/i18n';
 import { AbilityService } from '@bge/permissions';
+import type { PluginActivityRangeRefusal } from '@bge/plugin';
 import {
+  PluginActivityNotFoundError,
+  PluginActivityRangeError,
   PluginConfigSchemaUnusableError,
   PluginConfigValidationError,
   PluginConsentActAnswerError,
@@ -139,6 +142,14 @@ const ARCHIVE_RULE_COPY: Readonly<Record<PluginArchiveRule, I18nPath>> = {
 };
 
 const ARCHIVE_ENTRY_FIELD_MAX_LENGTH = 200;
+
+/** One message per reason a plugin activity range is refused, so the copy says what to change (#67). */
+const ACTIVITY_RANGE_COPY: Readonly<Record<PluginActivityRangeRefusal, I18nPath>> = {
+  from_after_to: 'errors.plugin.activity_range_from_after_to',
+  from_too_old: 'errors.plugin.activity_range_from_too_old',
+  span_too_long: 'errors.plugin.activity_range_span_too_long',
+  to_in_future: 'errors.plugin.activity_range_to_in_future',
+};
 
 const LINK_REFUSAL_COPY: Readonly<Record<PluginArtifactLinkRefusal, I18nPath>> = {
   'invalid-link': 'errors.plugin.artifact_link_refused_invalid_link',
@@ -348,6 +359,14 @@ function buildRenderers(): RendererMap {
   renders(PluginInventoryNotFoundError, (exception) => ({
     status: Http.NotFound,
     message: t('errors.plugin.inventory_not_found', { slug: exception.pluginSlug }),
+    fields: { slug: exception.pluginSlug },
+  }));
+
+  // Only a slug with no row at all: an uninstalled plugin's history is still
+  // read, so there is no 410 beside this one (#67).
+  renders(PluginActivityNotFoundError, (exception) => ({
+    status: Http.NotFound,
+    message: t('errors.plugin.activity_not_found', { slug: exception.pluginSlug }),
     fields: { slug: exception.pluginSlug },
   }));
 
@@ -625,6 +644,14 @@ function buildRenderers(): RendererMap {
     status: Http.UnprocessableEntity,
     message: t('errors.plugin.config_invalid', { slug: exception.slug }),
     fields: { slug: exception.slug, issues: exception.issues },
+  }));
+
+  // ─── 400 — a plugin activity range the read can't serve (#67) ────────────
+
+  renders(PluginActivityRangeError, (exception) => ({
+    status: Http.BadRequest,
+    message: t(ACTIVITY_RANGE_COPY[exception.reason]),
+    fields: { reason: exception.reason },
   }));
 
   // ─── 500 — corrupted server state (never a caller error; logged loud) ────
