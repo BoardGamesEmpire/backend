@@ -1,7 +1,7 @@
 import type { AddressInfo, Socket } from 'node:net';
 import { createServer } from 'node:net';
 import { Pool } from 'pg';
-import { databasePoolConfig } from './pool-config';
+import { connectionStringParams, databasePoolConfig } from './pool-config';
 import { isDatabaseUnavailableError } from './utils/database-unavailable';
 
 describe('databasePoolConfig (#1442)', () => {
@@ -133,5 +133,15 @@ describe('databasePoolConfig (#1442)', () => {
       await pool.end().catch(() => undefined);
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+});
+
+describe('connectionStringParams (#1442)', () => {
+  it('reads the params of a socket-form URL, which new URL refuses', () => {
+    expect(connectionStringParams('postgres://u:p@/db?host=/var/run/postgresql&schema=bge').get('schema')).toBe('bge');
+  });
+
+  it('reads no params after a #, as node-postgres does', () => {
+    expect([...connectionStringParams('postgres://u:p@h/db#x?schema=bge').keys()]).toEqual([]);
   });
 });

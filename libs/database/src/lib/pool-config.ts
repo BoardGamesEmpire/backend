@@ -60,6 +60,16 @@ export function databasePoolConfig(connectionString: string, processEnv: NodeJS.
   };
 }
 
+/**
+ * The query params of a connection string, for every form node-postgres
+ * accepts. `new URL` refuses the socket form
+ * (`postgres://u:p@/db?host=/var/run/postgresql`), and its error carries the
+ * whole string, password included, into the crash output (#1442).
+ */
+export function connectionStringParams(connectionString: string): URLSearchParams {
+  return new URLSearchParams(splitAtQuery(connectionString).query);
+}
+
 /** A connection string cut around its query. */
 interface ConnectionStringParts {
   /** The `#` and what follows it, or empty. */

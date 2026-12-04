@@ -1,7 +1,7 @@
 import { PrismaPg } from '@prisma/adapter-pg';
 import { Pool } from 'pg';
 import { PrismaClient } from './client';
-import { databasePoolConfig } from './pool-config';
+import { connectionStringParams, databasePoolConfig } from './pool-config';
 
 export interface StandaloneClient {
   /** Disconnects the client and ends the pool: Prisma's `$disconnect()` does not close an app-owned pool. */
@@ -22,7 +22,7 @@ export interface StandaloneClient {
  * its own construction.
  */
 export function openStandaloneClient(databaseUrl: string): StandaloneClient {
-  const schema = new URL(databaseUrl).searchParams.get('schema') ?? undefined;
+  const schema = connectionStringParams(databaseUrl).get('schema') ?? undefined;
   const pool = new Pool(databasePoolConfig(databaseUrl));
   const prisma = new PrismaClient({ adapter: new PrismaPg(pool, { schema }) });
 

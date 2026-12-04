@@ -47,4 +47,12 @@ describe('openStandaloneClient', () => {
       expect.objectContaining({ connectionTimeoutMillis: DATABASE_CONNECT_TIMEOUT_MS }),
     );
   });
+
+  it('reads the schema from a socket-form URL, which new URL refuses (#1442)', () => {
+    const { Pool } = jest.requireMock<{ Pool: jest.Mock }>('pg');
+    Pool.mockImplementation(() => ({ end: jest.fn() }));
+    jest.mocked(PrismaClient).mockImplementation(() => ({}) as unknown as PrismaClient);
+
+    expect(openStandaloneClient('postgres://u:p@/db?host=/var/run/postgresql&schema=bge').schema).toBe('bge');
+  });
 });

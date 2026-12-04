@@ -4,6 +4,7 @@ import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { TestingModule } from '@nestjs/testing';
 import { Test } from '@nestjs/testing';
+import { PrismaPg } from '@prisma/adapter-pg';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { get } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -155,6 +156,17 @@ describe('DatabaseService', () => {
     expect(getPool(service).config).toEqual(
       expect.objectContaining({ connectionTimeoutMillis: DATABASE_CONNECT_TIMEOUT_MS }),
     );
+  });
+
+  it('reads the schema from a socket-form URL, which new URL refuses (#1442)', () => {
+    const config = {
+      get: () => undefined,
+      getOrThrow: () => 'postgres://u:p@/db?host=/var/run/postgresql&schema=bge',
+    } as unknown as ConfigService;
+
+    new DatabaseService(config);
+
+    expect(PrismaPg).toHaveBeenLastCalledWith(expect.anything(), { schema: 'bge' });
   });
 
   describe('onModuleInit', () => {
