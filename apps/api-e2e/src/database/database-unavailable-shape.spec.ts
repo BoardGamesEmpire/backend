@@ -1,4 +1,4 @@
-import { isDatabaseUnavailableError, Prisma, PrismaClient } from '@bge/database';
+import { databasePoolConfig, isDatabaseUnavailableError, Prisma, PrismaClient } from '@bge/database';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { lookup } from 'node:dns/promises';
 import type { Server, Socket } from 'node:net';
@@ -118,9 +118,13 @@ describe('the shape of a database outage', () => {
     }
   };
 
-  /** A client of its own whose pool also takes `config`, for what a URL can't say. */
+  /**
+   * A client of its own whose pool also takes `config`, for what a URL can't
+   * say. It starts from the pool config the server uses, so the cases meet
+   * the driver as production does (#1442).
+   */
   const withPool = async (config: PoolConfig, run: (client: PrismaClient) => Promise<void>): Promise<void> => {
-    const pool = new Pool({ connectionString: requireDatabaseUrl(), ...config });
+    const pool = new Pool({ ...databasePoolConfig(requireDatabaseUrl()), ...config });
     pool.on('error', () => undefined);
     const client = new PrismaClient({ adapter: new PrismaPg(pool) });
 

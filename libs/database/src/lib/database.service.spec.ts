@@ -41,6 +41,8 @@ jest.mock('@prisma/adapter-pg', () => ({
 // any real handles and lets us assert pool lifecycle + gauge reads.
 jest.mock('pg', () => {
   class MockPool {
+    constructor(public readonly config: unknown) {}
+
     public totalCount = 7;
     public idleCount = 2;
     public waitingCount = 1;
@@ -51,6 +53,7 @@ jest.mock('pg', () => {
 });
 
 interface MockPoolInstance {
+  config: unknown;
   end: jest.Mock<Promise<void>, []>;
   idleCount: number;
   options: { max: number };
@@ -139,6 +142,12 @@ describe('DatabaseService', () => {
 
   it('should be defined', () => {
     expect(service).toBeDefined();
+  });
+
+  it("pins the pool's database session to UTC (#1442)", () => {
+    expect(getPool(service).config).toEqual(
+      expect.objectContaining({ options: expect.stringMatching(/-c TimeZone=UTC$/) }),
+    );
   });
 
   describe('onModuleInit', () => {

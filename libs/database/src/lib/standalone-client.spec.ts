@@ -22,4 +22,16 @@ describe('openStandaloneClient', () => {
     await expect(client.close()).rejects.toThrow('engine already gone');
     expect(end).toHaveBeenCalledTimes(1);
   });
+
+  it("pins the pool's database session to UTC (#1442)", () => {
+    const { Pool } = jest.requireMock<{ Pool: jest.Mock }>('pg');
+    Pool.mockImplementation(() => ({ end: jest.fn() }));
+    jest.mocked(PrismaClient).mockImplementation(() => ({}) as unknown as PrismaClient);
+
+    openStandaloneClient('postgresql://u:p@localhost:5432/db?schema=bge');
+
+    expect(Pool).toHaveBeenLastCalledWith(
+      expect.objectContaining({ options: expect.stringMatching(/-c TimeZone=UTC$/) }),
+    );
+  });
 });

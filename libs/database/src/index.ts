@@ -6,5 +6,6 @@ export * from './lib/database.module';
 export * from './lib/database.service';
 export * from './lib/event-status';
 export * from './lib/migrations';
+export * from './lib/pool-config';
 export * from './lib/standalone-client';
 export * from './lib/utils';
