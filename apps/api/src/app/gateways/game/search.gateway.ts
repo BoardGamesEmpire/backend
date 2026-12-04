@@ -382,8 +382,9 @@ export class GameSearchGateway extends AuthenticatedGateway implements OnGateway
    * always connected here, and the cluster adapter delivers a broadcast only
    * after publishing it to Redis, by which time `completeSearch` has left the
    * room, so a search that finishes quickly would arrive empty.
-   * Connection-state recovery replays none of these frames, and a search could
-   * not resume from them anyway: a disconnect cancels every search.
+   * Nothing replays these frames: connection state recovery is off
+   * server-wide (ADR 0007, #1536), so a reconnect is a new socket with no
+   * search running, and a disconnect cancels every search.
    */
   private emit<T>(client: Socket, correlationId: string, event: string, payload: T): void {
     this.server.to(this.searchRoom(client, correlationId)).local.emit(event, payload);
