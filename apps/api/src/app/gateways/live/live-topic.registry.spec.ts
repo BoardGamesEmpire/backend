@@ -1,0 +1,174 @@
+import type { LiveAuthorization, LiveTopicType } from '@bge/live';
+import { RegisterLiveTopicType } from '@bge/live';
+import { Injectable, Scope } from '@nestjs/common';
+import { DiscoveryModule } from '@nestjs/core';
+import { Test } from '@nestjs/testing';
+import { LiveTopicRegistry } from './live-topic.registry';
+
+const allowed: LiveAuthorization<null> = { allowed: true, state: null };
+
+@Injectable()
+@RegisterLiveTopicType()
+class ChatType implements LiveTopicType<{ id: string }, null> {
+  readonly affectedBy = [];
+  readonly name: string = 'chat';
+
+  authorize(): Promise<LiveAuthorization<null>> {
+    return Promise.resolve(allowed);
+  }
+
+  parse(topic: string): { id: string } | null {
+    return topic.startsWith('chat:') ? { id: topic.slice('chat:'.length) } : null;
+  }
+}
+
+@Injectable()
+@RegisterLiveTopicType()
+class PollType implements LiveTopicType<{ id: string }, null> {
+  readonly affectedBy = [];
+  readonly name: string = 'poll';
+
+  authorize(): Promise<LiveAuthorization<null>> {
+    return Promise.resolve(allowed);
+  }
+
+  parse(topic: string): { id: string } | null {
+    return topic.startsWith('poll:') ? { id: topic.slice('poll:'.length) } : null;
+  }
+}
+
+@Injectable()
+@RegisterLiveTopicType()
+class SameNameType extends PollType {
+  override parse(topic: string): { id: string } | null {
+    return topic.startsWith('other:') ? { id: topic } : null;
+  }
+}
+
+@Injectable()
+@RegisterLiveTopicType()
+class GreedyChatType extends ChatType {
+  override readonly name = 'greedy-chat';
+}
+
+/** Not decorated, and not derived from a decorated class: discovery must ignore it even though it is a provider. */
+@Injectable()
+class UnmarkedType implements LiveTopicType<object, null> {
+  readonly affectedBy = [];
+  readonly name: string = 'unmarked';
+
+  authorize(): Promise<LiveAuthorization<null>> {
+    return Promise.resolve(allowed);
+  }
+
+  parse(topic: string): object | null {
+    return topic.startsWith('unmarked:') ? {} : null;
+  }
+}
+
+@Injectable({ scope: Scope.REQUEST })
+@RegisterLiveTopicType()
+class RequestScopedType extends UnmarkedType {
+  override readonly name = 'request-scoped';
+}
+
+/** Marked but with no `parse`: the marker alone doesn't make a provider a live topic type (#1533). */
+@Injectable()
+@RegisterLiveTopicType()
+class NoParseType {
+  readonly affectedBy = [];
+  readonly name = 'no-parse';
+
+  authorize(): Promise<LiveAuthorization<null>> {
+    return Promise.resolve(allowed);
+  }
+}
+
+@Injectable()
+@RegisterLiveTopicType()
+class EmptyNameType extends ChatType {
+  override readonly name = '';
+}
+
+@Injectable()
+@RegisterLiveTopicType()
+class NumericAffectedByType {
+  readonly affectedBy = [42];
+  readonly name = 'numeric-affected-by';
+
+  authorize(): Promise<LiveAuthorization<null>> {
+    return Promise.resolve(allowed);
+  }
+
+  parse(): null {
+    return null;
+  }
+}
+
+async function boot(...types: Array<new () => object>) {
+  const module = await Test.createTestingModule({
+    imports: [DiscoveryModule],
+    providers: [LiveTopicRegistry, ...types],
+  }).compile();
+  const registry = module.get(LiveTopicRegistry);
+
+  return { module, registry };
+}
+
+describe('LiveTopicRegistry (#1533)', () => {
+  it('finds every registered live topic type at boot', async () => {
+    const { module, registry } = await boot(ChatType, PollType, UnmarkedType);
+
+    registry.onModuleInit();
+
+    expect(registry.resolve('chat:1')?.type).toBe(module.get(ChatType));
+    expect(registry.resolve('poll:1')?.type).toBe(module.get(PollType));
+    expect(registry.resolve('unmarked:1')).toBeNull();
+  });
+
+  it('refuses to start when two live topic types share a name', async () => {
+    const { registry } = await boot(PollType, SameNameType);
+
+    expect(() => registry.onModuleInit()).toThrow(/poll/);
+  });
+
+  it('resolves a live topic to the one type that parses it', async () => {
+    const { module, registry } = await boot(ChatType, PollType);
+    registry.onModuleInit();
+
+    const resolved = registry.resolve('chat:abc');
+
+    expect(resolved?.type).toBe(module.get(ChatType));
+    expect(resolved?.params).toEqual({ id: 'abc' });
+  });
+
+  it('resolves a live topic no type parses to null', async () => {
+    const { registry } = await boot(ChatType, PollType);
+    registry.onModuleInit();
+
+    expect(registry.resolve('nothing:1')).toBeNull();
+  });
+
+  it('throws when two types parse the same live topic, naming both', async () => {
+    const { registry } = await boot(ChatType, GreedyChatType);
+    registry.onModuleInit();
+
+    expect(() => registry.resolve('chat:1')).toThrow(/chat.*greedy-chat|greedy-chat.*chat/);
+  });
+
+  it('refuses to start when a live topic type is request-scoped, naming it', async () => {
+    const { registry } = await boot(ChatType, RequestScopedType);
+
+    expect(() => registry.onModuleInit()).toThrow(/RequestScopedType.*singleton/);
+  });
+
+  it.each([
+    ['has no parse', NoParseType],
+    ['has an empty name', EmptyNameType],
+    ['has an affectedBy that is not all strings', NumericAffectedByType],
+  ])('refuses to start when a marked provider %s, naming it (#1533)', async (_shape, type) => {
+    const { registry } = await boot(ChatType, type);
+
+    expect(() => registry.onModuleInit()).toThrow(new RegExp(`${type.name}.*not a live topic type`));
+  });
+});

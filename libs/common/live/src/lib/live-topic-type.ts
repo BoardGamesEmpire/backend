@@ -34,5 +34,9 @@ export interface LiveTopicType<Params = unknown, State = unknown> {
   parse(topic: string): Params | null;
 }
 
-/** Marks a provider as a live topic type, so the live namespace finds it at boot by discovery (#1533). */
+/**
+ * Marks a provider as a live topic type, so the live namespace finds it at boot by discovery (#1533).
+ * Nest's discovery metadata is inherited, so providing a subclass of a registered type registers the subclass too,
+ * and a live topic type must be a singleton (default-scoped) provider.
+ */
 export const RegisterLiveTopicType = DiscoveryService.createDecorator<void>();
