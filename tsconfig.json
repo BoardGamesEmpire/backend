@@ -151,6 +151,9 @@
       "path": "./libs/common/invites"
     },
     {
+      "path": "./libs/common/live"
+    },
+    {
       "path": "./libs/api/quota"
     },
     {

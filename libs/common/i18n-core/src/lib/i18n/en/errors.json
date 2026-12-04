@@ -592,5 +592,10 @@
     "permission_retired": "The permission '{slug}' is retired, so giving it to a role would do nothing. Revive the permission first, then give it to the role",
     "permission_not_grantable": "The permission '{slug}' belongs to a plugin, so which roles hold it can't be changed here",
     "role_not_judgeable": "The role '{name}' isn't one this version of the server can check permissions for, so it can't be given a permission. You can still take permissions away from it"
+  },
+  "live_topic": {
+    "not_found": "This live topic can't be found.",
+    "invalid": "This isn't a live topic the server offers.",
+    "limit_reached": "One connection can follow at most {max} live topics. Stop following one before adding another."
   }
 }
