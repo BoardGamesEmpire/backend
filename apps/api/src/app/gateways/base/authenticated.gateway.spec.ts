@@ -54,6 +54,7 @@ const connection = ({
       headers: { ...(acceptLanguage && { 'accept-language': acceptLanguage }), ...headers },
     },
     data: {},
+    join: jest.fn(),
     onAny: jest.fn(),
   }) as unknown as Socket;
 
@@ -71,7 +72,7 @@ const authServiceFor = (session: unknown, valid = true) =>
     isTrustedCookieRequest: jest.fn(async ({ origin }: { origin?: string }) => origin === TRUSTED_ORIGIN),
   }) as unknown as AuthService;
 
-const liveSession = { user: { id: 'user-1', isAnonymous: false }, session: {} };
+const liveSession = { user: { id: 'user-1', isAnonymous: false }, session: { id: 'session-1' } };
 
 describe('AuthenticatedGateway', () => {
   let resolve: jest.Mock;
@@ -229,7 +230,7 @@ describe('AuthenticatedGateway', () => {
 
   describe('the locale', () => {
     it("stores the connection's locale, from its user's preference and the handshake's Accept-Language", async () => {
-      const authService = authServiceFor({ user: { id: 'user-1', isAnonymous: false }, session: {} });
+      const authService = authServiceFor(liveSession);
       const { namespace, middleware } = fakeNamespace();
       const client = connection({ acceptLanguage: 'fr-CA,fr;q=0.9' });
 
@@ -243,7 +244,7 @@ describe('AuthenticatedGateway', () => {
     it('connects in the fallback locale when its locale cannot be resolved, and logs why', async () => {
       const warned = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
       resolve.mockRejectedValue(new Error('supported locales not loaded'));
-      const authService = authServiceFor({ user: { id: 'user-1', isAnonymous: false }, session: {} });
+      const authService = authServiceFor(liveSession);
       const { namespace, middleware } = fakeNamespace();
       const client = connection();
 
@@ -336,6 +337,22 @@ describe('AuthenticatedGateway', () => {
         expect(resolve).toHaveBeenCalledWith({ acceptLanguage: 'fr' });
       },
     );
+
+    // The rooms are joined past the last refusal, so a socket the handshake
+    // turns away is never in its user's or its session's room (#1533).
+    it('joins no room for a session it refuses (#1533)', async () => {
+      const authService = authServiceFor({
+        user: { id: 'target-1' },
+        session: { id: 'session-1', impersonatedBy: 'admin-1' },
+      });
+      const { namespace, middleware } = fakeNamespace();
+      const client = connection();
+
+      new TestGateway(authService, frameScope, translator).afterInit(namespace);
+
+      expect(await handshake(middleware, client)).toBeInstanceOf(WsConnectionRefusal);
+      expect(client.join).not.toHaveBeenCalled();
+    });
 
     it("carries a structured exception's code beside its rendered message, as over HTTP (#640)", async () => {
       const { namespace, middleware } = fakeNamespace();
