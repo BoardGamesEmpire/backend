@@ -11,8 +11,19 @@ import type { PoolConfig } from 'pg';
 export const DATABASE_SESSION_TIME_ZONE = 'UTC';
 
 /**
+ * How long a pool waits for a connection before it gives up. A new connection
+ * the server accepts but never answers fails once this passes, where it would
+ * otherwise hang the request with no end. pg-pool applies the same limit to a
+ * request waiting for a free connection when every one is held, so a request
+ * queued this long fails too. Both errors count as a database outage and
+ * answer 503 `DATABASE_UNAVAILABLE` (#447).
+ */
+export const DATABASE_CONNECT_TIMEOUT_MS = 10_000;
+
+/**
  * The `pg` pool config for a database URL, with its database session pinned to
- * {@link DATABASE_SESSION_TIME_ZONE}. Build every pool with it (#1442).
+ * {@link DATABASE_SESSION_TIME_ZONE} and a connect bounded by
+ * {@link DATABASE_CONNECT_TIMEOUT_MS}. Build every pool with it (#1442, #447).
  *
  * The pin travels as a startup option (`-c TimeZone=UTC`), so a pooler that
  * applies startup options per client (PgBouncer 1.20 and later) honours it.
@@ -45,6 +56,7 @@ export function databasePoolConfig(connectionString: string, processEnv: NodeJS.
   return {
     connectionString: hasUrlOptions ? joinAtQuery(head, params, fragment) : connectionString,
     options: `${inherited} -c TimeZone=${DATABASE_SESSION_TIME_ZONE}`.trim(),
+    connectionTimeoutMillis: DATABASE_CONNECT_TIMEOUT_MS,
   };
 }
 

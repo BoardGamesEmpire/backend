@@ -1,4 +1,8 @@
+import type { AddressInfo, Socket } from 'node:net';
+import { createServer } from 'node:net';
+import { Pool } from 'pg';
 import { databasePoolConfig } from './pool-config';
+import { isDatabaseUnavailableError } from './utils/database-unavailable';
 
 describe('databasePoolConfig (#1442)', () => {
   it('pins the database session to UTC', () => {
@@ -81,5 +85,53 @@ describe('databasePoolConfig (#1442)', () => {
     expect(databasePoolConfig('postgres://u:p@h/db?options=-c%20search_path%3Dx', {}).connectionString).toBe(
       'postgres://u:p@h/db',
     );
+  });
+
+  it('bounds a connect at 10 seconds (#447)', () => {
+    expect(databasePoolConfig('postgres://u:p@h/db', {}).connectionTimeoutMillis).toBe(10_000);
+  });
+
+  // A server that accepts the connection and never answers, as a database that
+  // hangs instead of refusing does. The bound is shortened so the case stays
+  // quick; the error is the one the 10 s bound raises (#447).
+  it('rejects a connect the server never answers once the bound passes, as an outage (#447)', async () => {
+    const held: Socket[] = [];
+    const server = createServer((socket) => held.push(socket));
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const { port } = server.address() as AddressInfo;
+    const pool = new Pool({
+      ...databasePoolConfig(`postgres://u:p@127.0.0.1:${port}/db`, {}),
+      connectionTimeoutMillis: 200,
+    });
+
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const started = Date.now();
+      // Raced against a timer so a connect that never rejects fails the case
+      // here, and the cleanup below still runs.
+      const neverTimedOut = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('the connect never timed out')), 2_000);
+      });
+      const error = await Promise.race([
+        pool.connect().then(
+          () => {
+            throw new Error('expected the connect to reject');
+          },
+          (rejection: unknown) => rejection,
+        ),
+        neverTimedOut,
+      ]);
+
+      expect(Date.now() - started).toBeLessThan(2_000);
+      expect((error as Error).message).toBe('Connection terminated due to connection timeout');
+      expect(isDatabaseUnavailableError(error)).toBe(true);
+    } finally {
+      clearTimeout(timer);
+      // A pending connect ends only when its socket does, and end() waits for
+      // it, so a failed assertion would otherwise hang the case.
+      held.forEach((socket) => socket.destroy());
+      await pool.end().catch(() => undefined);
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });

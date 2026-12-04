@@ -32,7 +32,12 @@ import { createTestDatabase, requireDatabaseUrl } from '../support/test-db';
  *   driver error under `meta`;
  * - a server that accepts the connection and never answers → P2028, "Unable
  *   to start a transaction in the given time", for an interactive transaction
- *   once `maxWait` passes (the pool has no connect timeout, #447);
+ *   once `maxWait` passes; for a plain read, once the pool's
+ *   `connectionTimeoutMillis` passes → a plain `Error`, "Connection terminated
+ *   due to connection timeout", no code (#447);
+ * - a read queued behind a pool whose every connection is held, once
+ *   `connectionTimeoutMillis` passes → a plain `Error`, "timeout exceeded when
+ *   trying to connect", no code (#447);
  * - a server that resets the connection before answering → P1017, cause kind
  *   `ConnectionClosed`; one that closes it cleanly → a plain `Error`,
  *   "Connection terminated unexpectedly", no code;
@@ -70,6 +75,18 @@ const describePayload = (error: unknown): string => inspect(error, { depth: null
 /** Rendered as a string so a failure prints the payload it couldn't classify. */
 const classified = (error: unknown): string =>
   isDatabaseUnavailableError(error) ? 'classified' : `unclassified: ${describePayload(error)}`;
+
+/**
+ * A plain `Error` with this exact message and no code, as pg-pool raises its
+ * connect timeouts, that still classifies as an outage (#447).
+ */
+const expectCodelessError = (error: unknown, message: string): void => {
+  expect(error).not.toBeInstanceOf(Prisma.PrismaClientKnownRequestError);
+  expect((error as Error).name).toBe('Error');
+  expect((error as Error).message).toBe(message);
+  expect((error as { code?: unknown }).code).toBeUndefined();
+  expect(classified(error)).toBe('classified');
+};
 
 const rejectionOf = (pending: Promise<unknown>): Promise<unknown> =>
   pending.then(
@@ -310,6 +327,55 @@ describe('the shape of a database outage', () => {
       held.forEach((socket) => socket.destroy());
       await close(server);
     }
+  });
+
+  it('a server that never answers the connect fails a plain read once connectionTimeoutMillis passes (#447)', async () => {
+    const held: Socket[] = [];
+    const server = createServer((socket) => held.push(socket));
+    const port = await listen(server);
+    const silent = new URL(requireDatabaseUrl());
+    silent.hostname = '127.0.0.1';
+    silent.port = String(port);
+
+    try {
+      // The pools run with a 10 s bound; a shorter one keeps the case quick
+      // and raises the same error.
+      await withPool({ connectionString: silent.toString(), connectionTimeoutMillis: 250 }, async (client) => {
+        try {
+          const error = await rejectionOf(client.user.count());
+
+          expectCodelessError(error, 'Connection terminated due to connection timeout');
+        } finally {
+          // As in the P2028 case: destroyed before withPool ends the pool, so
+          // a failed assertion fails the case rather than hanging it (#447).
+          held.forEach((socket) => socket.destroy());
+        }
+      });
+    } finally {
+      held.forEach((socket) => socket.destroy());
+      await close(server);
+    }
+  });
+
+  it('a read queued behind a full pool fails once connectionTimeoutMillis passes (#447)', async () => {
+    await withPool({ max: 1, connectionTimeoutMillis: 250 }, async (client) => {
+      // The transaction holds the pool's only connection for a second, so the
+      // read waits in the pool's queue until the bound passes.
+      const holding = gate();
+      const holder = client.$transaction(async (tx) => {
+        holding.open();
+        await tx.$executeRaw`SELECT pg_sleep(1)`;
+      });
+
+      try {
+        await holding.promise;
+        const error = await rejectionOf(client.user.count());
+
+        expectCodelessError(error, 'timeout exceeded when trying to connect');
+      } finally {
+        await holder;
+      }
+    });
   });
 
   // Both servers read the startup message before they hang up. A socket closed

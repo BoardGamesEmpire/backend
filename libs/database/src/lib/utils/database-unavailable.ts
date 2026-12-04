@@ -41,10 +41,11 @@ const UNMAPPED_SOCKET_CODES: ReadonlySet<string> = new Set([
  * the interactive transaction API, and the rest (a transaction that expired,
  * was already closed or isn't known) are the code's own slowness or misuse.
  * This one says no connection came within `maxWait`: a database that hangs
- * instead of refusing (the pool has no connect timeout, #447), or a pool every
- * request already holds. Either way, trying again later may work. Prisma
- * raises it with an empty `meta`, so its text is all that tells it apart
- * (#1172).
+ * instead of refusing, or a pool every request already holds. Prisma's
+ * `maxWait` (2 s by default) passes before the pool's own 10 s connect bound
+ * (#447), so a transaction reports the hang this way. Either way, trying
+ * again later may work. Prisma raises it with an empty `meta`, so its text is
+ * all that tells it apart (#1172).
  */
 const TRANSACTION_START_TIMEOUT = 'Unable to start a transaction in the given time.';
 
@@ -68,6 +69,13 @@ const CODELESS_DRIVER_MESSAGES: ReadonlySet<string> = new Set([
   'Connection terminated unexpectedly',
   // A statement on a client whose connection already failed.
   'Client has encountered a connection error and is not queryable',
+  // pg-pool: a new connection the server never answered within
+  // `connectionTimeoutMillis` (#447).
+  'Connection terminated due to connection timeout',
+  // pg-pool: no connection came free within `connectionTimeoutMillis`, every
+  // one being held. A request queued that long answers 503 rather than
+  // waiting on (#447).
+  'timeout exceeded when trying to connect',
 ]);
 
 /**
@@ -88,7 +96,12 @@ const CODELESS_DRIVER_MESSAGES: ReadonlySet<string> = new Set([
  * - a host with no route, or a resolver that's down → a Prisma error whose
  *   `code` is Node's (`EHOSTUNREACH`, `EAI_AGAIN`), nothing under `meta`;
  * - a server that accepts the connection and never answers → P2028 for an
- *   interactive transaction, once `maxWait` passes;
+ *   interactive transaction, once `maxWait` passes; for any other statement,
+ *   once the pool's `connectionTimeoutMillis` passes → a plain `Error`,
+ *   "Connection terminated due to connection timeout", no code (#447);
+ * - a statement queued behind a pool whose every connection is held, once
+ *   `connectionTimeoutMillis` passes → a plain `Error`, "timeout exceeded
+ *   when trying to connect", no code (#447);
  * - the backend ended mid-statement (`pg_terminate_backend`, a fast shutdown)
  *   → P2039 for a model statement, P2010 for a raw one, SQLSTATE 57P01 under
  *   `meta.driverAdapterError`;

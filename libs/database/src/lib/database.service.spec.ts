@@ -8,6 +8,7 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { get } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { DatabaseService } from './database.service';
+import { DATABASE_CONNECT_TIMEOUT_MS } from './pool-config';
 
 jest.mock('./client', () => {
   class MockPrismaClient {
@@ -147,6 +148,12 @@ describe('DatabaseService', () => {
   it("pins the pool's database session to UTC (#1442)", () => {
     expect(getPool(service).config).toEqual(
       expect.objectContaining({ options: expect.stringMatching(/-c TimeZone=UTC$/) }),
+    );
+  });
+
+  it("bounds the pool's connect at 10 seconds (#447)", () => {
+    expect(getPool(service).config).toEqual(
+      expect.objectContaining({ connectionTimeoutMillis: DATABASE_CONNECT_TIMEOUT_MS }),
     );
   });
 

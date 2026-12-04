@@ -504,3 +504,19 @@ export function connectionTerminated(): Error {
 export function connectionNotQueryable(): Error {
   return codelessDriverError('Client has encountered a connection error and is not queryable');
 }
+
+/**
+ * A connect the server never answered, ended by the pool's connect bound
+ * (`connectionTimeoutMillis`) as pg-pool raises it (#447).
+ */
+export function connectTimedOut(): Error {
+  return codelessDriverError('Connection terminated due to connection timeout');
+}
+
+/**
+ * A read that waited for a free connection behind a full pool past the pool's
+ * connect bound (#447).
+ */
+export function poolWaitTimedOut(): Error {
+  return codelessDriverError('timeout exceeded when trying to connect');
+}
