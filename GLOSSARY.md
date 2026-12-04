@@ -570,11 +570,11 @@ _Avoid_: tag (that is the occurrence tag)
 The occurrence a chat message was sent from, set automatically. It never controls who can read the message.
 
 **Live topic**:
-Planned: what a client subscribes to on the live namespace to receive changes as they happen, such as an event chat's new messages. It is not a domain event: it carries changes out to clients, where a domain event is announced within the server.
+What a client subscribes to on the live namespace to receive changes as they happen, such as an event chat's new messages. It is not a domain event: it carries changes out to clients, where a domain event is announced within the server.
 _Avoid_: topic on its own (that is an inbound stream entry); domain event; gateway (it also names WebSocket endpoints and DataGateways)
 
 **Live namespace**:
-Planned: the single WebSocket namespace through which a client subscribes to every live topic. Game search keeps a namespace of its own.
+The single WebSocket namespace through which a client subscribes to every live topic. Game search keeps a namespace of its own.
 _Avoid_: gateway on its own (it also names WebSocket endpoints and DataGateways)
 
 **Host mute**:
