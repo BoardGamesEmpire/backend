@@ -14,7 +14,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { PluginConfigService } from '../config/plugin-config.service';
 import type { PluginContextFactory } from '../context/plugin-context.factory';
-import { PluginDisabledEvent, PluginLoadFailedEvent } from '../events/plugin.events';
+import { PluginUnitSwitchedOffEvent } from '../events/consent-unit.events';
+import { PluginLoadFailedEvent } from '../events/plugin.events';
 import type { PluginModuleOptions } from '../plugin-module.options';
 import { buildPluginModuleOptions } from '../testing/plugin-module-options.fixture';
 import type { PluginDirectoryResolverService } from './plugin-directory-resolver.service';
@@ -89,6 +90,8 @@ describe('PluginLoaderService', () => {
     // realpath so importer-path assertions survive a symlinked tmpdir
     workDir = await realpath(await mkdtemp(join(tmpdir(), 'bge-loader-')));
     db = createMockDatabaseService();
+    db.$transaction.mockImplementation((cb) => cb(db));
+    db.plugin.updateMany.mockResolvedValue({ count: 1 });
     db.plugin.update.mockResolvedValue(makePluginRow({ enabled: false, loadFailed: true }));
     directories = { resolve: jest.fn() } as unknown as jest.Mocked<Pick<PluginDirectoryResolverService, 'resolve'>>;
     importer = { importModule: jest.fn() };
@@ -429,7 +432,7 @@ describe('PluginLoaderService', () => {
   });
 
   describe('quarantine on load failure', () => {
-    it('force-disables in the DB, records the error, emits LoadFailed + Disabled, and continues to the next plugin', async () => {
+    it('force-disables in the DB, records the error, emits LoadFailed then UnitSwitchedOff, and continues to the next plugin (#1153)', async () => {
       const broken = makePluginRow({ id: 'plugin-broken', slug: 'broken-sink' });
       const healthy = makePluginRow({ id: 'plugin-ok', slug: 'healthy-sink' });
       db.plugin.findMany.mockResolvedValue([broken, healthy]);
@@ -444,15 +447,34 @@ describe('PluginLoaderService', () => {
 
       await loader.loadAllEnabled();
 
+      expect(db.plugin.updateMany).toHaveBeenCalledWith({
+        where: { id: 'plugin-broken', installedSha256: 'a'.repeat(64), enabled: true },
+        data: { enabled: false },
+      });
       expect(db.plugin.update).toHaveBeenCalledWith({
         where: { id: 'plugin-broken', installedSha256: 'a'.repeat(64) },
-        data: { enabled: false, loadFailed: true, loadError: 'import exploded' },
+        data: { loadFailed: true, loadError: 'import exploded' },
         select: { id: true, slug: true, enabled: true, loadFailed: true, loadError: true },
       });
       expect(emitter.emit).toHaveBeenCalledWith(PluginEvent.LoadFailed, expect.any(PluginLoadFailedEvent));
-      expect(emitter.emit).toHaveBeenCalledWith(PluginEvent.Disabled, expect.any(PluginDisabledEvent));
+      expect(emitter.emit).toHaveBeenCalledWith(PluginEvent.UnitSwitchedOff, expect.any(PluginUnitSwitchedOffEvent));
+      expect(emitter.emit.mock.calls.map(([name]) => name)).toEqual([
+        PluginEvent.LoadFailed,
+        PluginEvent.UnitSwitchedOff,
+      ]);
       expect(registry.has('broken-sink')).toBe(false);
       expect(registry.isEnabled('healthy-sink')).toBe(true);
+    });
+
+    it('records the load failure but no switch-off when the row was already off, a switch the loader did not make (#1153)', async () => {
+      const row = makePluginRow({ id: 'plugin-off', slug: 'off-sink' });
+      db.plugin.findMany.mockResolvedValue([row]);
+      directories.resolve.mockRejectedValue(new Error('directory missing'));
+      db.plugin.updateMany.mockResolvedValue({ count: 0 });
+
+      await loader.loadAllEnabled();
+
+      expect(emitter.emit.mock.calls.map(([name]) => name)).toEqual([PluginEvent.LoadFailed]);
     });
 
     it('leaves a plugin whose row has moved on to another checksum enabled, and emits nothing (#1094)', async () => {
@@ -524,15 +546,15 @@ describe('PluginLoaderService', () => {
       expect(configService.evict).toHaveBeenCalledWith(row.slug);
     });
 
-    it('carries the enablement flip in the Disabled event snapshots', async () => {
+    it('carries the enablement flip in the UnitSwitchedOff event snapshots (#1153)', async () => {
       const row = makePluginRow();
       db.plugin.findMany.mockResolvedValue([row]);
       directories.resolve.mockRejectedValue(new Error('directory missing'));
 
       await loader.loadAllEnabled();
 
-      const disabledCall = emitter.emit.mock.calls.find(([name]) => name === PluginEvent.Disabled);
-      const event = disabledCall?.[1] as PluginDisabledEvent;
+      const disabledCall = emitter.emit.mock.calls.find(([name]) => name === PluginEvent.UnitSwitchedOff);
+      const event = disabledCall?.[1] as PluginUnitSwitchedOffEvent;
 
       expect(event.before).toEqual(expect.objectContaining({ enabled: true }));
       expect(event.after).toEqual(expect.objectContaining({ enabled: false }));
@@ -663,7 +685,6 @@ describe('PluginLoaderService', () => {
       expect(db.plugin.update).toHaveBeenCalledWith(
         expect.objectContaining({
           data: {
-            enabled: false,
             loadFailed: true,
             loadError: expect.stringContaining('the product has no send method'),
           },
@@ -690,7 +711,7 @@ describe('PluginLoaderService', () => {
 
       expect(db.plugin.update).toHaveBeenCalledWith(
         expect.objectContaining({
-          data: { enabled: false, loadFailed: true, loadError: 'check exploded' },
+          data: { loadFailed: true, loadError: 'check exploded' },
         }),
       );
       expect(registry.has(row.slug)).toBe(false);

@@ -31,23 +31,28 @@ import { createId } from '@paralleldrive/cuid2';
 import { readFile } from 'node:fs/promises';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import { retainedServerConfig } from '../config/retained-server-config';
-import type { WrittenDecision } from '../consent/consent-decision-events';
-import { emitDecisionEvents } from '../consent/consent-decision-events';
 import { PluginConsentActStaleError } from '../consent/plugin-consent-act.errors';
 import type { ShownRisk } from '../consent/plugin-consent-act.types';
 import type { ConsentCheckDecisionInput } from '../consent/plugin-consent-check-classifier.service';
 import { consentCatalogFlags, decideConsentCheck } from '../consent/plugin-consent-check-classifier.service';
 import { planServerAcceptance, planServerApproval, staleShownRisks } from '../consent/server-acceptance';
 import { writeConsentAct } from '../consent/write-consent-act';
-import { grantSnapshot, householdSwitchSnapshot, userSwitchSnapshot } from '../events/plugin-event-snapshots';
-import type { GrantedPermissionRecord, PluginProvenance } from '../events/plugin.events';
+import { householdSwitchSnapshot, userSwitchSnapshot } from '../events/plugin-event-snapshots';
+import type {
+  ActivatedRelease,
+  ChangedDecisionRecord,
+  DeletedPreConsentRecord,
+  GrantedPermissionRecord,
+  PluginProvenance,
+} from '../events/plugin.events';
 import {
   HouseholdPluginReconsentRequestedEvent,
-  PluginGrantRevokedEvent,
+  HouseholdPluginUpdatedEvent,
   PluginUpdateApprovedEvent,
   PluginUpdatePendingEvent,
   PluginUpdateRejectedEvent,
   UserPluginReconsentRequestedEvent,
+  UserPluginUpdatedEvent,
 } from '../events/plugin.events';
 import { PluginGrantAuthorityService } from '../grants/plugin-grant-authority.service';
 import {
@@ -300,8 +305,9 @@ export interface PluginUpdateApproveResult {
   readonly plugin: Plugin;
 
   /**
-   * Enabled units that do not cover every re-consent slug of their scope
-   * under the new manifest, per axis (#321, #1149). Nothing was written to
+   * Enabled units that owe consent under the new manifest, per consent scope
+   * (#321, #1149), whichever update first asked for what they owe (#1153).
+   * Nothing was written to
    * them: each keeps running on exactly the grants it gave, the ability
    * denies what it has not granted, and its consent standing reports review
    * pending until it answers. The server admin who approved needs this
@@ -501,12 +507,18 @@ interface ReconsentCandidate<TUnit> {
 }
 
 /**
- * One scope's switched-on units, and those of them that owe re-consent
- * (#1336). `switchedOn` is null when the scope owes nothing, so no unit was
- * read and none was counted.
+ * One scope's switched-on units, split into those that owe re-consent and
+ * those that owe nothing (#1336, #1153). A unit is in one list or neither,
+ * never both. `switchedOn` is null when no unit was read: the next manifest
+ * asks that scope for no permission, so no unit of it owes anything, and the
+ * caller did not ask for the units that owe nothing.
  */
 interface ScopeReconsent<TUnit> {
   readonly owing: ReconsentCandidate<TUnit>[];
+
+  /** The switched-on units that owe nothing; always empty unless the caller asked for them (`readSettled`). */
+  readonly settled: TUnit[];
+
   readonly switchedOn: number | null;
 }
 
@@ -514,6 +526,27 @@ interface ScopeReconsent<TUnit> {
 interface UnitsOwingReconsent {
   readonly household: ScopeReconsent<HouseholdPlugin>;
   readonly user: ScopeReconsent<UserPlugin>;
+}
+
+/**
+ * The permissions `next` asks one unit consent scope to decide, in manifest
+ * order: every slug a unit of that scope can owe under it (#1153).
+ */
+function slugsCheckedAt(next: PluginManifestValidationResult, consentScope: 'household' | 'user'): string[] {
+  return next.permissionChecks
+    .filter((check) => check.consentScope === consentScope)
+    .map((check) => check.canonicalSlug);
+}
+
+/**
+ * The switched-on units of one scope that `owing` does not name (#1153). The
+ * candidates hold the very unit objects read, so a unit is told it owes or
+ * told it owes nothing, never both.
+ */
+function unitsOwingNothing<TUnit>(units: readonly TUnit[], owing: readonly ReconsentCandidate<TUnit>[]): TUnit[] {
+  const owingUnits = new Set(owing.map((candidate) => candidate.unit));
+
+  return units.filter((unit) => !owingUnits.has(unit));
 }
 
 /**
@@ -538,12 +571,11 @@ interface ActivationInput {
    * `stage()` path, which activates without approval: nothing server-gated,
    * so no server admin consented to anything and no act is recorded. That
    * path still reads the Server unit's decisions under the claim, and a
-   * denial there of a permission `next` requires sends the update back to
-   * `stage()` to be staged.
+   * durable denial there of a permission `next` requires sends the update
+   * back to `stage()` to be staged.
    */
   readonly approval?: ActivationApproval;
 
-  readonly comparison: UpdateEscalationComparison;
   readonly corePermissions: ReadonlyMap<string, Permission>;
   readonly initiatedAt: Date;
   readonly next: PluginManifestValidationResult;
@@ -572,13 +604,13 @@ interface ActivationOutcome {
   readonly act: PluginConsentAct | null;
 
   /**
-   * The accepted decisions that changed a row that already stood: a denial
-   * the approval overturned, or a grant it re-stamped at today's risk. Each
-   * gets its grant event, which carries the row as it stood before; a
-   * decision written where none stood is announced by the approval's own
-   * event (#1336).
+   * The accepted decisions that changed a row that already stood: a durable
+   * denial the approval overturned, or a grant it re-stamped at today's
+   * risk, each as the row stood and as the approval left it. They ride the
+   * approval's own event and announce nothing on their own (#1153); a
+   * decision written where none stood is in `acceptedChecks` only (#1336).
    */
-  readonly changedDecisions: readonly WrittenDecision[];
+  readonly changedDecisions: readonly ChangedDecisionRecord[];
 
   readonly plugin: Plugin;
 
@@ -596,6 +628,16 @@ interface ActivationOutcome {
    * `Plugin.config` unchecked.
    */
   readonly retainedConfigReset: boolean;
+
+  /**
+   * Switched-on household units that owe nothing under the activated
+   * manifest — told after commit that the update landed, never written
+   * (#1153). Disjoint from `reconsentHouseholdUnits`.
+   */
+  readonly updatedHouseholdUnits: readonly HouseholdPlugin[];
+
+  /** The user-scope mirror (#1153). */
+  readonly updatedUserUnits: readonly UserPlugin[];
 }
 
 /**
@@ -637,12 +679,14 @@ interface ActivationOutcome {
  * pre-consents given to that staging.
  *
  * Activation never stops a household's or user's plugin over consent
- * (#1149). An enabled unit that does not cover its scope's re-consent slugs
- * is told it owes re-consent and keeps running on its existing grants: the
- * ability denies what it has not granted, and its consent standing reports
- * review pending until it answers. Household and user units are judged
- * alike (#225). Users with no unit enablement are untouched: no row means
- * not enabled, so there is nobody to tell.
+ * (#1149). An enabled unit that owes consent under the new manifest,
+ * whichever update first asked for it (#1153), is told it owes re-consent
+ * and keeps running on its existing grants: the ability denies what it has
+ * not granted, and its consent standing reports review pending until it
+ * answers. An enabled unit that owes nothing is told
+ * the update landed (#1153); no unit is told both. Household and user units
+ * are judged alike (#225). Users with no unit enablement are untouched: no
+ * row means not enabled, so there is nobody to tell.
  */
 @Injectable()
 export class PluginUpdateService {
@@ -727,7 +771,6 @@ export class PluginUpdateService {
         active,
         next,
         provenance,
-        comparison,
         corePermissions,
         actorId: input.initiatorId,
         initiatedAt,
@@ -759,11 +802,12 @@ export class PluginUpdateService {
       }
 
       // A server admin denied a permission this update requires after the
-      // comparison above was read, and activation found the denial under its
-      // claim and rolled back (#1336). The update is staged for approval, with
-      // the comparison as it now stands for the pending event. Whatever that
-      // second comparison says, it is staged: an update staged that needed no
-      // approval is harmless, and a loop back to activation is not.
+      // comparison above was read, and activation found the durable denial
+      // under its claim and rolled back (#1336). The update is staged for
+      // approval, with the comparison as it now stands for the pending event.
+      // Whatever that second comparison says, it is staged: an update staged
+      // that needed no approval is harmless, and a loop back to activation is
+      // not.
       ({ comparison } = await this.compare(plugin, active, next, corePermissions));
     }
 
@@ -964,7 +1008,6 @@ export class PluginUpdateService {
       active,
       next,
       provenance,
-      comparison,
       corePermissions,
       actorId: input.approverId,
       initiatedAt,
@@ -1047,9 +1090,12 @@ export class PluginUpdateService {
 
     const { active, next, corePermissions, comparison } = await this.resolvePendingUpdate(plugin);
     const changes = await this.changesFrom(plugin, active, next, comparison);
-    const owing = await this.unitsOwingReconsent(this.db, plugin.id, next, corePermissions, comparison);
-    // A scope that owes nothing had its units neither read nor counted, and
-    // every one of them covers the staged update.
+    // The count needs no unit that owes nothing, only how many there are.
+    const owing = await this.unitsOwingReconsent(this.db, plugin.id, next, corePermissions, {
+      readSettled: false,
+    });
+    // A scope the staged update asks for no permission had its units neither
+    // read nor counted, and every one of them covers the staged update.
     const switchedOn = { pluginId: plugin.id, enabled: true };
     const household = owing.household.switchedOn ?? (await this.db.householdPlugin.count({ where: switchedOn }));
     const user = owing.user.switchedOn ?? (await this.db.userPlugin.count({ where: switchedOn }));
@@ -1211,7 +1257,8 @@ export class PluginUpdateService {
       // in flight either committed first, and its decisions are read here,
       // or waits for this transaction and is then refused: its sha is no
       // longer the staged one. Read before the delete, because the
-      // revocation events are the only durable record of what went.
+      // rejection's lifecycle event lists them, and is the only durable
+      // record of what went (#1153).
       const stagingActs = await tx.pluginConsentAct.findMany({
         where: {
           pluginId: plugin.id,
@@ -1227,8 +1274,11 @@ export class PluginUpdateService {
         return { rejected, preConsents: [] };
       }
 
+      // In a fixed order, by consent unit and then permission, so the list the
+      // lifecycle event records does not follow how the database returns rows.
       const preConsents = await tx.pluginGrant.findMany({
         where: { pluginId: plugin.id, actId: { in: stagingActs.map((act) => act.id) } },
+        orderBy: [{ scopeType: 'asc' }, { scopeId: 'asc' }, { permissionSlug: 'asc' }],
       });
 
       if (preConsents.length > 0) {
@@ -1238,26 +1288,31 @@ export class PluginUpdateService {
       return { rejected, preConsents };
     });
 
-    // Removing the staged artifact's directory, once no living row names it,
-    // is the plugin artifact sweep's job (#1094, #224); this service never
-    // touches the filesystem beyond reading manifests (#59).
+    // One lifecycle event for the rejection, listing every pre-consent it
+    // deleted with the unit and the act that gave it (#1153): nobody in those
+    // units did anything, so no unit gets a row and no decision announces
+    // itself. Removing the staged artifact's directory, once no living row
+    // names it, is the plugin artifact sweep's job (#1094, #224); this
+    // service never touches the filesystem beyond reading manifests (#59).
+    const deletedPreConsents: DeletedPreConsentRecord[] = preConsents.map((grant) => ({
+      scopeType: grant.scopeType,
+      // A lifecycle row writes the Server unit's sentinel as null.
+      scopeId: grant.scopeId === SERVER_SCOPE_SENTINEL ? null : grant.scopeId,
+      permissionSlug: grant.permissionSlug,
+      status: grant.status,
+      decidedRiskLevel: grant.decidedRiskLevel,
+      actId: grant.actId,
+    }));
+
     this.emitter.emit(
       PluginUpdateRejectedEvent.eventName,
-      new PluginUpdateRejectedEvent(this.stagingSnapshot(plugin), this.stagingSnapshot(rejected), initiatedAt),
+      new PluginUpdateRejectedEvent(
+        this.stagingSnapshot(plugin),
+        this.stagingSnapshot(rejected),
+        deletedPreConsents,
+        initiatedAt,
+      ),
     );
-
-    for (const grant of preConsents) {
-      this.emitter.emit(
-        PluginGrantRevokedEvent.eventName,
-        new PluginGrantRevokedEvent(
-          grantSnapshot(grant),
-          'staged-update-rejected',
-          // The pre-consent was given to the staged manifest, not the active one.
-          { manifestVersion: stagedVersion, actId: grant.actId },
-          initiatedAt,
-        ),
-      );
-    }
 
     this.logger.log(
       `Plugin '${plugin.slug}' pending update ${stagedVersion} rejected and cleared, ` +
@@ -1706,15 +1761,15 @@ export class PluginUpdateService {
    * diff (insert added rows at Low, delete the rows of removed declares),
    * record an approval's `UpdateApprove` consent act and the server-scope
    * consent decisions it grants (#1336), work out which enabled household AND
-   * user units do not cover their scope's re-consent slugs (#225) — a read,
-   * never a write to their rows (#1149) — and set `restartRequired`. It
-   * deletes no consent decision: one the new manifest does not request at
-   * its scope is kept and confers nothing (#1152). Events, the re-consent
-   * announcements among them, are collected inside and emitted by the caller
-   * AFTER commit.
+   * user units owe consent under the new manifest (#225, #1153) and which
+   * owe nothing — a read, never a write to their rows (#1149) — and
+   * set `restartRequired`. It deletes no consent decision: one the new
+   * manifest does not request at its scope is kept and confers nothing
+   * (#1152). Events, the announcements to units among them, are collected
+   * inside and emitted by the caller AFTER commit.
    */
   private async activateInTransaction(input: ActivationInput): Promise<ActivationOutcome> {
-    const { plugin, active, next, provenance, comparison, corePermissions, actorId, initiatedAt, approval } = input;
+    const { plugin, active, next, provenance, corePermissions, actorId, initiatedAt, approval } = input;
 
     // Outside the transaction: none of it reads the database.
     const correlationId = approval === undefined ? null : (this.auditContext.getCorrelationId() ?? null);
@@ -1871,7 +1926,7 @@ export class PluginUpdateService {
       // The Server unit's decisions as they stand under the claim, read on
       // both paths (#1336). The caller decided from the comparison's read,
       // taken before this transaction opened, and a server consent act can
-      // land in between. Without an approval, a denial on a server-scope
+      // land in between. Without an approval, a durable denial on a server-scope
       // permission the next manifest requires means the update needs one: the
       // signal rolls this transaction back and `stage()` stages the update
       // instead. With an approval, the approval's rule is applied to these
@@ -1947,7 +2002,7 @@ export class PluginUpdateService {
       // shares.
       let act: PluginConsentAct | null = null;
       const acceptedGrants: PluginGrant[] = [];
-      const changedDecisions: WrittenDecision[] = [];
+      const changedDecisions: ChangedDecisionRecord[] = [];
 
       if (approval !== undefined) {
         const acceptance = planServerAcceptance({
@@ -1981,21 +2036,35 @@ export class PluginUpdateService {
 
         act = written.act;
         acceptedGrants.push(...written.rows);
-        // A decision the approval writes fresh is announced by
-        // `plugin.update_approved`, so only a row that stood before is
-        // announced as a decision change.
-        changedDecisions.push(...written.changed.filter(({ before }) => before !== null));
+
+        // A decision the approval writes fresh is listed among its granted
+        // permissions, so only a row that stood before is listed as a change,
+        // as it stood and as the approval left it (#1153).
+        for (const { before, after } of written.changed) {
+          if (before === null) {
+            continue;
+          }
+
+          changedDecisions.push({
+            permissionSlug: after.permissionSlug,
+            before: { status: before.status, decidedRiskLevel: before.decidedRiskLevel },
+            after: { status: after.status, decidedRiskLevel: after.decidedRiskLevel },
+          });
+        }
       }
 
       const updated = await tx.plugin.findUniqueOrThrow({ where: { id: plugin.id } });
 
-      // Who owes re-consent is worked out here and announced after commit;
-      // nothing is written to any unit enablement (#1149). A unit that has
-      // not answered keeps running on the grants it gave, and its consent
-      // standing is worked out when read, so there is no state here to keep
-      // current — and no lock on the enablement to take. The approval
-      // surface counts its covered units with the same method (#1336).
-      const owing = await this.unitsOwingReconsent(tx, plugin.id, next, corePermissions, comparison);
+      // Who owes re-consent, and which switched-on units owe nothing, is
+      // worked out here and announced after commit; nothing is written to any
+      // unit enablement (#1149, #1153). A unit that has not answered keeps
+      // running on the grants it gave, and its consent standing is worked out
+      // when read, so there is no state here to keep current — and no lock on
+      // the enablement to take. The approval surface counts its covered units
+      // with the same method (#1336).
+      const owing = await this.unitsOwingReconsent(tx, plugin.id, next, corePermissions, {
+        readSettled: true,
+      });
 
       return {
         plugin: updated,
@@ -2005,6 +2074,8 @@ export class PluginUpdateService {
         act,
         reconsentHouseholdUnits: owing.household.owing,
         reconsentUserUnits: owing.user.owing,
+        updatedHouseholdUnits: owing.household.settled,
+        updatedUserUnits: owing.user.settled,
         retainedConfigReset: retainedConfig.reset,
       };
     });
@@ -2035,6 +2106,10 @@ export class PluginUpdateService {
       }),
     }));
 
+    // The approval's one lifecycle event (#1153). A decision it changed on a
+    // row that already stood, a durable denial overturned above all, rides this event
+    // as it stood and as the approval left it, and announces nothing on its
+    // own: one consent act, one event.
     this.emitter.emit(
       PluginUpdateApprovedEvent.eventName,
       new PluginUpdateApprovedEvent(
@@ -2042,35 +2117,31 @@ export class PluginUpdateService {
         this.stagingSnapshot(outcome.plugin),
         provenance,
         grantedPermissions,
+        outcome.changedDecisions,
         outcome.retainedConfigReset,
         outcome.act?.id ?? null,
         initiatedAt,
       ),
     );
 
-    // A decision the approval changed on a row that already stood, a denial
-    // overturned above all, is a decision change like any server consent
-    // act's, and announces itself the same way (#1336). Only an approval
-    // writes decisions, so there is an act whenever there is one to announce.
-    if (outcome.act !== null) {
-      emitDecisionEvents(
-        this.emitter,
-        outcome.changedDecisions,
-        { manifestVersion: next.manifest.version, actId: outcome.act.id },
-        initiatedAt,
-      );
-    }
+    // Every per-unit event below names the release, slug included, so the
+    // lifecycle listener writes each unit's row without a read of its own.
+    const release: ActivatedRelease = { manifestVersion: next.manifest.version, pluginSlug: before.slug };
 
-    // One announcement per unit that owes re-consent (#1149): the durable,
-    // notifiable record that a household admin or user has a review pending.
-    // The unit enablement did not change, so each event carries one snapshot.
+    // One announcement per unit that owes re-consent under the activated
+    // manifest (#1149, #1153): the durable, notifiable record that a household
+    // admin or user has a review pending. What it owes is read from its
+    // consent decisions after activation, so a permission an earlier update
+    // asked for and the unit never answered is named again, and so is an
+    // optional grant whose risk rose (#1369). The unit enablement did not
+    // change, so each event carries one snapshot.
     for (const candidate of outcome.reconsentHouseholdUnits) {
       this.emitter.emit(
         HouseholdPluginReconsentRequestedEvent.eventName,
         new HouseholdPluginReconsentRequestedEvent(
           householdSwitchSnapshot(candidate.unit),
           candidate.outstanding,
-          next.manifest.version,
+          release,
           initiatedAt,
         ),
       );
@@ -2082,9 +2153,28 @@ export class PluginUpdateService {
         new UserPluginReconsentRequestedEvent(
           userSwitchSnapshot(candidate.unit),
           candidate.outstanding,
-          next.manifest.version,
+          release,
           initiatedAt,
         ),
+      );
+    }
+
+    // And one per switched-on unit that owes nothing (#1153): its consent
+    // decisions cover every permission the activated manifest requires of it
+    // and every optional one it consented to, whichever update first asked for
+    // it, so the unit now runs the activated version as it stands. A
+    // unit is in these lists or in the re-consent lists above, never both.
+    for (const unit of outcome.updatedHouseholdUnits) {
+      this.emitter.emit(
+        HouseholdPluginUpdatedEvent.eventName,
+        new HouseholdPluginUpdatedEvent(householdSwitchSnapshot(unit), release, initiatedAt),
+      );
+    }
+
+    for (const unit of outcome.updatedUserUnits) {
+      this.emitter.emit(
+        UserPluginUpdatedEvent.eventName,
+        new UserPluginUpdatedEvent(userSwitchSnapshot(unit), release, initiatedAt),
       );
     }
   }
@@ -2094,9 +2184,27 @@ export class PluginUpdateService {
    * each scope has switched on. Activation calls it inside its transaction to
    * announce re-consent, and the staged-update read calls it outside one to
    * count the units already covered, so the two cannot disagree (#1336).
-   * Whether a Granted row still covers is `decideConsentCheck`, the rule the
-   * consent standing and the consent surface read, so a unit the standing
-   * reads as owing is a unit counted as owing here (#1149).
+   *
+   * What a unit owes is read from its consent decisions under `next`, not
+   * only from what this update changed (#1153): every permission `next` asks
+   * of the unit's scope is a candidate, so a unit that never answered a
+   * permission an earlier update required still owes it after a later
+   * release that asks nothing new. A unit owes every required permission
+   * whose decision does not confer, and every optional one it granted whose
+   * decision no longer covers (#1369). Whether a Granted row still covers is
+   * `decideConsentCheck`, the rule the consent standing and the consent
+   * surface read, so every required permission the standing lists as
+   * outstanding is owed here (#1149). A stale optional grant is owed here as
+   * well, though the standing lists it under `optionalOff` as `risk_raised`,
+   * not under `outstanding`: the unit is asked to review it, while its state
+   * does not read `review_pending`, because nothing it requires is missing.
+   * The update's own re-consent slugs need no separate place: the comparison
+   * lists a slug for a scope only where `next` checks it at that scope, so
+   * they are always among the candidates.
+   *
+   * With `readSettled`, it also returns each scope's switched-on units that
+   * owe nothing, the ones activation tells the update landed (#1153). A unit
+   * is in `owing` or in `settled`, never both. Without it, `settled` is empty.
    *
    * Switched-on units only, whether or not they can currently run. A
    * switched-off unit accepts the whole required set afresh when it switches
@@ -2112,12 +2220,12 @@ export class PluginUpdateService {
    * enablement never appear: no row means not enabled, so there is nobody to
    * tell (#225).
    *
-   * A scope with no re-consent slugs owes nothing, so its units are neither
-   * read nor counted here: activation holds the plugin row `FOR UPDATE` and
-   * has no use for the count, so the staged-update read counts them itself.
-   * Fixed query count regardless of how many units run the plugin: at most
-   * one unit read and one grant read per scope. A per-unit loop put
-   * activation's duration on the number of installs, and exceeding the
+   * A scope `next` asks for no permission owes nothing, so no decision of its
+   * units is read, and without `readSettled` its units are neither read nor
+   * counted: the staged-update read counts them itself. Fixed query count
+   * regardless of how many units run the plugin: at most one unit read and
+   * one consent decision read per scope. A per-unit loop put activation's
+   * duration on the number of installs, and exceeding the
    * interactive-transaction timeout would roll back the whole update —
    * failing an activation because the plugin was POPULAR.
    */
@@ -2126,9 +2234,14 @@ export class PluginUpdateService {
     pluginId: string,
     next: PluginManifestValidationResult,
     corePermissions: ReadonlyMap<string, Permission>,
-    comparison: UpdateEscalationComparison,
+    options: { readonly readSettled: boolean },
   ): Promise<UnitsOwingReconsent> {
     const switchedOn = { pluginId, enabled: true };
+    // An optional permission is owed only by a unit holding a Granted
+    // decision on it that no longer covers (#1369).
+    const requiredSlugs = new Set(
+      next.permissionChecks.filter((check) => check.required).map((check) => check.canonicalSlug),
+    );
     // decidedRiskLevel is load-bearing, not decoration: for a risk
     // escalation the Granted row EXISTS by definition — its stale risk is
     // what escalated — so treating presence as consent would silently skip
@@ -2136,13 +2249,16 @@ export class PluginUpdateService {
     const grantedSelect = { scopeId: true, permissionSlug: true, decidedRiskLevel: true } as const;
 
     let household: ScopeReconsent<HouseholdPlugin>;
+    const householdSlugs = slugsCheckedAt(next, 'household');
 
-    if (comparison.householdReconsentSlugs.length === 0) {
-      household = { switchedOn: null, owing: [] };
+    if (householdSlugs.length === 0 && !options.readSettled) {
+      household = { switchedOn: null, owing: [], settled: [] };
     } else {
       const units = await client.householdPlugin.findMany({ where: switchedOn });
+      // With no permission asked of households, no unit owes anything and no
+      // decision is read.
       const granted =
-        units.length === 0
+        units.length === 0 || householdSlugs.length === 0
           ? []
           : await client.pluginGrant.findMany({
               where: {
@@ -2150,32 +2266,36 @@ export class PluginUpdateService {
                 scopeType: PluginGrantScope.Household,
                 scopeId: { in: units.map((unit) => unit.householdId) },
                 status: PluginGrantStatus.Granted,
-                permissionSlug: { in: [...comparison.householdReconsentSlugs] },
+                permissionSlug: { in: [...householdSlugs] },
               },
               select: grantedSelect,
             });
+      const owing = this.reconsentCandidates({
+        units,
+        scopeIdOf: (unit) => unit.householdId,
+        granted,
+        candidateSlugs: householdSlugs,
+        requiredSlugs,
+        coverage: this.coverageInputs(next, corePermissions, PluginGrantScope.Household),
+      });
 
       household = {
         switchedOn: units.length,
-        owing: this.reconsentCandidates({
-          units,
-          scopeIdOf: (unit) => unit.householdId,
-          granted,
-          reconsentSlugs: comparison.householdReconsentSlugs,
-          coverage: this.coverageInputs(next, corePermissions, PluginGrantScope.Household),
-        }),
+        owing,
+        settled: options.readSettled ? unitsOwingNothing(units, owing) : [],
       };
     }
 
     // The user-scope mirror (#225): identical shape against `UserPlugin`.
     let user: ScopeReconsent<UserPlugin>;
+    const userSlugs = slugsCheckedAt(next, 'user');
 
-    if (comparison.userReconsentSlugs.length === 0) {
-      user = { switchedOn: null, owing: [] };
+    if (userSlugs.length === 0 && !options.readSettled) {
+      user = { switchedOn: null, owing: [], settled: [] };
     } else {
       const units = await client.userPlugin.findMany({ where: switchedOn });
       const granted =
-        units.length === 0
+        units.length === 0 || userSlugs.length === 0
           ? []
           : await client.pluginGrant.findMany({
               where: {
@@ -2183,20 +2303,23 @@ export class PluginUpdateService {
                 scopeType: PluginGrantScope.User,
                 scopeId: { in: units.map((unit) => unit.userId) },
                 status: PluginGrantStatus.Granted,
-                permissionSlug: { in: [...comparison.userReconsentSlugs] },
+                permissionSlug: { in: [...userSlugs] },
               },
               select: grantedSelect,
             });
+      const owing = this.reconsentCandidates({
+        units,
+        scopeIdOf: (unit) => unit.userId,
+        granted,
+        candidateSlugs: userSlugs,
+        requiredSlugs,
+        coverage: this.coverageInputs(next, corePermissions, PluginGrantScope.User),
+      });
 
       user = {
         switchedOn: units.length,
-        owing: this.reconsentCandidates({
-          units,
-          scopeIdOf: (unit) => unit.userId,
-          granted,
-          reconsentSlugs: comparison.userReconsentSlugs,
-          coverage: this.coverageInputs(next, corePermissions, PluginGrantScope.User),
-        }),
+        owing,
+        settled: options.readSettled ? unitsOwingNothing(units, owing) : [],
       };
     }
 
@@ -2206,13 +2329,18 @@ export class PluginUpdateService {
   /**
    * Which units of one scope owe re-consent under `next` — a pure function,
    * shared by the household and user halves of {@link unitsOwingReconsent}
-   * so the covering predicate cannot drift between scopes. A slug is
-   * outstanding unless the unit's Granted row still confers under
+   * so the covering predicate cannot drift between scopes. A candidate slug
+   * is outstanding unless the unit's Granted row still confers under
    * `decideConsentCheck`, the same rule the consent standing reads (#1149): a
    * unit that granted a new permission on the staged manifest ahead of time,
-   * at a covering risk, owes nothing.
+   * at a covering risk, owes nothing. The exception is a slug the next
+   * manifest does not require: a unit holding no Granted decision on it
+   * switched it off or never chose it, which the standing reads as optional
+   * and off rather than owed, so only a unit whose Granted decision no longer
+   * covers owes it (#1369).
    */
   private reconsentCandidates<TUnit>(args: {
+    readonly candidateSlugs: readonly string[];
     readonly coverage: ReadonlyMap<string, Omit<ConsentCheckDecisionInput, 'grant'>>;
 
     readonly granted: readonly {
@@ -2221,7 +2349,7 @@ export class PluginUpdateService {
       readonly scopeId: string;
     }[];
 
-    readonly reconsentSlugs: readonly string[];
+    readonly requiredSlugs: ReadonlySet<string>;
     readonly scopeIdOf: (unit: TUnit) => string;
     readonly units: readonly TUnit[];
   }): ReconsentCandidate<TUnit>[] {
@@ -2237,9 +2365,14 @@ export class PluginUpdateService {
 
     for (const unit of args.units) {
       const decided = decidedByUnit.get(args.scopeIdOf(unit)) ?? new Map<string, RiskLevel>();
-      const outstanding = args.reconsentSlugs.filter((slug) => {
+      const outstanding = args.candidateSlugs.filter((slug) => {
         const decidedRiskLevel = decided.get(slug);
-        // Every re-consent slug is a check of the next manifest, so the
+
+        if (decidedRiskLevel === undefined && !args.requiredSlugs.has(slug)) {
+          return false;
+        }
+
+        // Every candidate slug is a check of the next manifest, so the
         // inputs exist; a slug without them reads as no catalog row, which
         // confers nothing — the direction that announces rather than omits.
         const inputs = args.coverage.get(slug) ?? NO_CATALOG_ROW;

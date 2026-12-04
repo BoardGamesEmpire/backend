@@ -10,9 +10,26 @@
  * (or `subject`), not on the routing key.
  *
  * `plugin.re_consent_requested` is likewise shared by a household and a user
- * class (#1149): it announces that an activation left a unit without
- * consent for the new manifest's re-consent slugs, and changes no unit
- * enablement.
+ * class (#1149): it announces that an activation left a unit owing consent
+ * under the new manifest, whichever update first asked for it (#1153), and
+ * changes no unit enablement. `plugin.updated` is shared the same way (#1153): the activation
+ * left a switched-on unit owing nothing, and a unit gets one of the two,
+ * never both.
+ *
+ * Every consent act leaves one lifecycle event naming it (#1153). Install's
+ * act rides `plugin.installed` and update approval's `plugin.update_approved`;
+ * a switch-on, toggle or review, whichever consent unit it was made for, is
+ * `plugin.unit_switched_on` when the act
+ * switched the unit on, otherwise `plugin.consent_refused` when it refused
+ * any permission, otherwise `plugin.consent_given`. A switch no act caused
+ * is `plugin.unit_switched_on` or `plugin.unit_switched_off`, at every scope,
+ * the server's included; the scope rides the event, not the routing key.
+ *
+ * Every kind records a cause, never a stored state (#1153). No kind
+ * announces a consent decision on its own: a decision rides the act that
+ * made it, an update approval's changed decisions ride `plugin.update_approved`,
+ * and the pre-consents a rejected staged update deleted ride
+ * `plugin.update_rejected`.
  *
  * No event announces dormancy. Whether a household's unit can run is worked
  * out when read, from the active manifest's scope and the unit's retained
@@ -20,8 +37,6 @@
  */
 export enum PluginEvent {
   Installed = 'plugin.installed',
-  Enabled = 'plugin.enabled',
-  Disabled = 'plugin.disabled',
   Uninstalled = 'plugin.uninstalled',
   ConfigUpdated = 'plugin.config_updated',
   UpdateCheckCompleted = 'plugin.update_check_completed',
@@ -29,10 +44,12 @@ export enum PluginEvent {
   UpdateApproved = 'plugin.update_approved',
   UpdateRejected = 'plugin.update_rejected',
   LoadFailed = 'plugin.load_failed',
-  GrantCreated = 'plugin.grant_created',
-  GrantRejected = 'plugin.grant_rejected',
-  GrantRevoked = 'plugin.grant_revoked',
   ReconsentRequested = 'plugin.re_consent_requested',
+  ConsentGiven = 'plugin.consent_given',
+  ConsentRefused = 'plugin.consent_refused',
+  UnitSwitchedOn = 'plugin.unit_switched_on',
+  UnitSwitchedOff = 'plugin.unit_switched_off',
+  Updated = 'plugin.updated',
 }
 
 /**

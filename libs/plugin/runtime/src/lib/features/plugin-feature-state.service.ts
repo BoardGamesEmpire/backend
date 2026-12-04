@@ -12,8 +12,9 @@ import { resolveLocalizedString } from '@boardgamesempire/plugin-manifest';
 import { Inject, Injectable } from '@nestjs/common';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import { unitConsumesConsentScope } from '../consent/consent-classification.types';
+import { latestConsentActs } from '../consent/latest-consent-acts';
 import { PluginConsentStandingService } from '../consent/plugin-consent-standing.service';
-import type { ConsentOutstandingCheck, PluginConsentStanding } from '../consent/plugin-consent-standing.types';
+import type { ConsentOutstandingCheck, PluginConsentStandingReport } from '../consent/plugin-consent-standing.types';
 import { activeManifestOf } from '../manifest/active-manifest';
 import { revalidateStoredManifest } from '../manifest/stored-manifest';
 import type { PluginModuleOptions } from '../plugin-module.options';
@@ -72,8 +73,11 @@ export interface PluginFeatureState {
 }
 
 export interface PluginFeatureUnitState {
-  /** Required permissions the unit still owes and optional ones switched off. */
-  readonly consent: PluginConsentStanding;
+  /**
+   * Required permissions the unit still owes and optional ones switched off,
+   * and when the unit last recorded a consent act for the plugin (#1153).
+   */
+  readonly consent: PluginConsentStandingReport;
 
   /**
    * What keeps the unit from running apart from the two switches, its own
@@ -278,7 +282,15 @@ export class PluginFeatureStateService {
     const [plugin, unitState] = await Promise.all([
       this.db.plugin.findUnique({
         where: { id: pluginId },
-        select: { id: true, slug: true, version: true, enabled: true, uninstalledAt: true, manifestJson: true },
+        select: {
+          id: true,
+          slug: true,
+          version: true,
+          enabled: true,
+          uninstalledAt: true,
+          installedAt: true,
+          manifestJson: true,
+        },
       }),
       loadPluginUnitEnablement(this.db, pluginId, unit),
     ]);
@@ -286,6 +298,11 @@ export class PluginFeatureStateService {
     if (!plugin) {
       return null;
     }
+
+    // After the plugin read, not beside it: an act from before the current
+    // install stands behind nothing and is left out by the install time
+    // (#1153).
+    const lastActAt = (await latestConsentActs(this.db, unit, [plugin])).get(pluginId) ?? null;
 
     // Tombstoned plugins short-circuit BEFORE manifest re-validation: their
     // grants and catalog rows are purged, there is nothing to derive,
@@ -299,7 +316,9 @@ export class PluginFeatureStateService {
         state: 'off',
         // Nothing is worked out for an uninstalled plugin (#1151).
         dormancy: null,
-        consent: { outstanding: [], optionalOff: [] },
+        // Acts survive an uninstall, so the last install's latest one is still
+        // reported (#1153).
+        consent: { outstanding: [], optionalOff: [], lastActAt },
         features: [],
       };
     }
@@ -376,7 +395,7 @@ export class PluginFeatureStateService {
       serverEnabled: plugin.enabled,
       state,
       dormancy,
-      consent,
+      consent: { ...consent, lastActAt },
       features,
     };
   }

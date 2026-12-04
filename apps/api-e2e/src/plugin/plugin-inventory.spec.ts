@@ -9,6 +9,7 @@ import { mintApiKey, mintApiKeyWithArrangedScopes } from '../support/api-key';
 import { requireBaseUrl } from '../support/e2e-env';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
+import { readConsentSurface, sendSwitchOn, switchOnBody } from './consent-act-fixtures';
 import { arrangeInventoryPlugin } from './inventory-fixtures';
 import type { Check } from './manifest-checks';
 import { FIXTURE_ACT_ID } from './plugin-row-fixtures';
@@ -232,6 +233,8 @@ describe('installed-plugin inventory (#354)', () => {
             expect.objectContaining({ slug: POLICY_REQUIRED.slug, kind: 'risk_raised', riskLevel: RiskLevel.Medium }),
           ],
           optionalOff: [],
+          // Both consent decisions are arranged on the rows, so no consent act exists (#1153).
+          lastActAt: null,
         },
       });
 
@@ -259,7 +262,8 @@ describe('installed-plugin inventory (#354)', () => {
       expect(entryFor(response.body, broken.slug)?.['unit']).toEqual({
         state: 'unavailable',
         dormancy: 'unavailable',
-        consent: { outstanding: [], optionalOff: [] },
+        // An act is a recorded cause, so it would still show here; none is arranged (#1153).
+        consent: { outstanding: [], optionalOff: [], lastActAt: null },
       });
       // The sound row's required manage:digest was never decided, so it owes
       // that and nothing else: the broken row takes nothing from it.
@@ -547,6 +551,50 @@ describe('installed-plugin inventory (#354)', () => {
       // Dormancy is reported through `unit.state` and `unit.dormancy`, never
       // as a stored reason (#1149, #1151).
       expect(entryFor(response.body, plugin.slug)).not.toHaveProperty('dormantReason');
+    });
+
+    it("reports the decidedAt of the household's latest consent act as unit.consent.lastActAt, null before any (#1153)", async () => {
+      const owner = await actors.user();
+      const fixture = await actors.householdWithMembers({ owner });
+      const unit = { householdId: fixture.household.id };
+      const required: Check = {
+        slug: 'read:game:public',
+        required: true,
+        reason: { en: 'Lists the public games the household digest features.' },
+        consentScope: 'household',
+        feature: 'weekly-digest',
+      };
+      const plugin = await arrangeInventoryPlugin(db.client, { manifest: { scope: 'household' }, checks: [required] });
+
+      // The server's own decision on its declared permission, so only the
+      // household's act decides what its unit reads.
+      await seedServerDecision(plugin.id, `plugin|${plugin.slug}|manage:digest`, RiskLevel.Low);
+
+      const before = await listHousehold(owner, fixture.household.id, '?limit=100').expect(200);
+
+      expect(entryFor(before.body, plugin.slug)).toMatchObject({ unit: { consent: { lastActAt: null } } });
+
+      const surface = await readConsentSurface(baseUrl, owner, unit, plugin.slug);
+
+      await sendSwitchOn(
+        baseUrl,
+        owner,
+        unit,
+        plugin.slug,
+        switchOnBody(surface, { [required.slug]: PluginGrantStatus.Granted }),
+      ).expect(200);
+
+      const acts = await db.client.pluginConsentAct.findMany({
+        where: { pluginId: plugin.id, scopeType: PluginGrantScope.Household, scopeId: fixture.household.id },
+      });
+
+      expect(acts).toHaveLength(1);
+
+      const after = await listHousehold(owner, fixture.household.id, '?limit=100').expect(200);
+
+      expect(entryFor(after.body, plugin.slug)).toMatchObject({
+        unit: { consent: { lastActAt: acts[0].decidedAt.toISOString() } },
+      });
     });
 
     /**

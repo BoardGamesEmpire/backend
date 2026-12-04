@@ -15,8 +15,10 @@ import type { PluginManifestValidationResult } from '@boardgamesempire/plugin-ma
 import { resolveLocalizedString } from '@boardgamesempire/plugin-manifest';
 import { Inject, Injectable } from '@nestjs/common';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
+import type { LatestConsentActPlugin } from '../consent/latest-consent-acts';
+import { latestConsentActs } from '../consent/latest-consent-acts';
 import { PluginConsentStandingService } from '../consent/plugin-consent-standing.service';
-import type { PluginConsentStanding } from '../consent/plugin-consent-standing.types';
+import type { PluginConsentStanding, PluginConsentStandingReport } from '../consent/plugin-consent-standing.types';
 import type { PluginProvenance } from '../events/plugin.events';
 import { PluginDirectoryLayoutError } from '../loader/loader.errors';
 import { restartProcessRoles } from '../loader/process-role';
@@ -220,9 +222,11 @@ export interface PluginInventoryServerUnitState {
   /**
    * What the server still owes the plugin for the manifest's server-scope
    * requested permissions. Empty for a row whose manifest cannot be read,
-   * since nothing manifest-derived about it can be trusted.
+   * since nothing manifest-derived about it can be trusted. `lastActAt` is a
+   * recorded cause, not worked out from the manifest, so it is reported for
+   * every row, an unreadable or uninstalled one included (#1153).
    */
-  readonly consent: PluginConsentStanding;
+  readonly consent: PluginConsentStandingReport;
 
   /**
    * `unavailable` when the stored manifest cannot be read, `null` for every
@@ -252,8 +256,10 @@ export interface PluginInventoryUnitState {
    * What this unit still owes the plugin, for the manifest's checks the unit
    * consumes. Empty for a row whose manifest cannot be read, since nothing
    * manifest-derived about it can be trusted ({@link PluginInventoryIdentity.manifestUnreadable}).
+   * `lastActAt` is still reported: an act is a recorded cause, not something
+   * worked out from the manifest (#1153).
    */
-  readonly consent: PluginConsentStanding;
+  readonly consent: PluginConsentStandingReport;
 
   /**
    * What keeps the unit from running apart from the two switches, its own
@@ -368,8 +374,12 @@ const SERVER_SELECT = {
   pendingStagingId: true,
 } satisfies Prisma.PluginSelect;
 
-/** `enabled` only, surfaced as `serverEnabled` — no provenance, no staging. */
-const UNIT_SELECT = { ...IDENTITY_SELECT, enabled: true } satisfies Prisma.PluginSelect;
+/**
+ * `enabled`, surfaced as `serverEnabled` — no provenance, no staging.
+ * `installedAt` is read only to leave out a consent act from an earlier
+ * install (#1153) and never reaches a unit response.
+ */
+const UNIT_SELECT = { ...IDENTITY_SELECT, enabled: true, installedAt: true } satisfies Prisma.PluginSelect;
 
 /**
  * The user axis holds a switch and nothing else: consent standing is worked
@@ -462,7 +472,14 @@ export class PluginInventoryService {
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
 
-    return { rows: await Promise.all(rows.map((row) => this.toEntry(row, options.locale))), total };
+    // One read for the whole page, after the page itself: the acts are keyed
+    // by plugin id and add no row to it (#1153).
+    const lastActs = await latestConsentActs(this.db, SERVER_PLUGIN_UNIT, rows);
+
+    return {
+      rows: await Promise.all(rows.map((row) => this.toEntry(row, lastActs.get(row.id) ?? null, options.locale))),
+      total,
+    };
   }
 
   /**
@@ -553,6 +570,7 @@ export class PluginInventoryService {
     );
 
     const unit: PluginUnit = { scopeType: 'Household', householdId };
+    const lastActs = await latestConsentActs(this.db, unit, rows);
 
     return {
       rows: await Promise.all(
@@ -561,7 +579,14 @@ export class PluginInventoryService {
           // most one row, so the first element is the whole answer.
           const unitRow: HouseholdUnitStateRow | undefined = row.householdPlugins[0];
 
-          return this.toUnitInventoryEntry(row, unitRow, unit, retainedConfigOf(unitRow), options.locale);
+          return this.toUnitInventoryEntry(
+            row,
+            unitRow,
+            unit,
+            retainedConfigOf(unitRow),
+            lastActs.get(row.id) ?? null,
+            options.locale,
+          );
         }),
       ),
       total,
@@ -615,6 +640,7 @@ export class PluginInventoryService {
     );
 
     const unit: PluginUnit = { scopeType: 'User', userId };
+    const lastActs = await latestConsentActs(this.db, unit, rows);
 
     return {
       rows: await Promise.all(
@@ -622,7 +648,7 @@ export class PluginInventoryService {
           const unitRow: UserUnitStateRow | undefined = row.userPlugins[0];
 
           // The rule never judges a user's configuration (#228).
-          return this.toUnitInventoryEntry(row, unitRow, unit, null, options.locale);
+          return this.toUnitInventoryEntry(row, unitRow, unit, null, lastActs.get(row.id) ?? null, options.locale);
         }),
       ),
       total,
@@ -670,7 +696,7 @@ export class PluginInventoryService {
     return {
       ...this.identityOf(row),
       ...this.serverColumns(row),
-      unit: await this.serverUnitStateOf(row, validated, locale),
+      unit: await this.serverUnitStateOf(row, validated, await this.serverLastActAt(row), locale),
       displayName: resolveText(validated.manifest.displayName),
       description: resolveText(validated.manifest.description),
       manifestUnreadable: false,
@@ -810,15 +836,20 @@ export class PluginInventoryService {
     };
   }
 
-  private async toEntry(row: ServerRow, locale?: string): Promise<PluginInventoryEntry> {
+  private async toEntry(row: ServerRow, lastActAt: Date | null, locale?: string): Promise<PluginInventoryEntry> {
     const validated = this.validatedOrNull(row);
 
     return {
       ...this.identityOf(row),
       ...this.serverColumns(row),
       ...this.localize(validated, locale),
-      unit: await this.serverUnitStateOf(row, validated, locale),
+      unit: await this.serverUnitStateOf(row, validated, lastActAt, locale),
     };
+  }
+
+  /** The Server unit's latest consent act for one plugin since its install: the single-row read behind `getBySlug`. */
+  private async serverLastActAt(plugin: LatestConsentActPlugin): Promise<Date | null> {
+    return (await latestConsentActs(this.db, SERVER_PLUGIN_UNIT, [plugin])).get(plugin.id) ?? null;
   }
 
   /**
@@ -832,10 +863,13 @@ export class PluginInventoryService {
   private async serverUnitStateOf(
     row: ServerRow,
     validated: PluginManifestValidationResult | null,
+    lastActAt: Date | null,
     locale?: string,
   ): Promise<PluginInventoryServerUnitState> {
     if (row.uninstalledAt !== null) {
-      return { state: 'off', dormancy: null, consent: { outstanding: [], optionalOff: [] } };
+      // Acts survive an uninstall, so the last install's latest one is still
+      // reported (#1153).
+      return { state: 'off', dormancy: null, consent: { outstanding: [], optionalOff: [], lastActAt } };
     }
 
     // The rule judges no configuration for the Server unit (#697).
@@ -845,6 +879,7 @@ export class PluginInventoryService {
       SERVER_PLUGIN_UNIT,
       { anchored: true, enabled: row.enabled, serverEnabled: row.enabled },
       null,
+      lastActAt,
       locale,
     );
   }
@@ -874,6 +909,7 @@ export class PluginInventoryService {
     unitRow: { readonly enabled: boolean } | undefined,
     unit: PluginUnit,
     retainedConfig: unknown,
+    lastActAt: Date | null,
     locale?: string,
   ): Promise<PluginUnitInventoryEntry> {
     const validated = this.validatedOrNull(row);
@@ -888,6 +924,7 @@ export class PluginInventoryService {
       unit,
       { anchored, enabled, serverEnabled: row.enabled },
       retainedConfig,
+      lastActAt,
       locale,
     );
 
@@ -904,7 +941,8 @@ export class PluginInventoryService {
    * manifest the row already re-validated, for every inventory read: the
    * household and user rows and the Server unit alike (#1149, #1151, #1336).
    * A manifest that cannot be read reads dormancy `unavailable` and owes
-   * nothing, since nothing manifest-derived about it can be trusted.
+   * nothing, since nothing manifest-derived about it can be trusted; its
+   * `lastActAt` still stands, as a recorded cause (#1153).
    */
   private async unitStandingOf(
     pluginId: string,
@@ -912,6 +950,7 @@ export class PluginInventoryService {
     unit: PluginUnit,
     switches: { readonly anchored: boolean; readonly enabled: boolean; readonly serverEnabled: boolean },
     retainedConfig: unknown,
+    lastActAt: Date | null,
     locale?: string,
   ): Promise<Pick<PluginInventoryUnitState, 'state' | 'dormancy' | 'consent'>> {
     const dormancy = derivePluginUnitDormancy({
@@ -920,15 +959,15 @@ export class PluginInventoryService {
       manifest: validated === null ? null : activeManifestOf(validated, this.configSchema),
       retainedConfig,
     });
-    const consent: PluginConsentStanding =
+    const standing: PluginConsentStanding =
       validated === null
         ? { outstanding: [], optionalOff: [] }
         : await this.standing.resolve(pluginId, unit, validated.permissionChecks, locale);
 
     return {
-      state: derivePluginUnitState({ ...switches, dormancy, outstandingCount: consent.outstanding.length }),
+      state: derivePluginUnitState({ ...switches, dormancy, outstandingCount: standing.outstanding.length }),
       dormancy,
-      consent,
+      consent: { ...standing, lastActAt },
     };
   }
 

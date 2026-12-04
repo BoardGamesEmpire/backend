@@ -696,7 +696,7 @@ describe('validatePluginManifest', () => {
         },
       });
 
-    it.each(['installed', 'load-failed', 'grant-created', 'config-updated'])(
+    it.each(['installed', 'load-failed', 'consent-given', 'config-updated'])(
       "rejects the reserved slug '%s' with the offending path and ONLY the reservation issue",
       (slug) => {
         const error = expectRejection(manifestWithSlug(slug), ManifestErrorCode.SLUG_RESERVED);

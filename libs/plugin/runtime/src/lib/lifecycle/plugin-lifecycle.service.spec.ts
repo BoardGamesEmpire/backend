@@ -9,8 +9,8 @@ import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
 import { Logger } from '@nestjs/common';
 import { PluginConfigValidationError } from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
-import type { PluginDisabledEvent } from '../events/plugin.events';
-import { PluginConfigUpdatedEvent, PluginEnabledEvent, PluginUninstalledEvent } from '../events/plugin.events';
+import { PluginUnitSwitchedOffEvent, PluginUnitSwitchedOnEvent } from '../events/consent-unit.events';
+import { PluginConfigUpdatedEvent, PluginUninstalledEvent } from '../events/plugin.events';
 import type { PluginGrantAuthorityService } from '../grants/plugin-grant-authority.service';
 import type { PluginInstanceRegistry } from '../loader/plugin-instance-registry';
 import type { ClaimedPluginRow } from '../manifest/manifest-move';
@@ -170,7 +170,7 @@ describe('PluginLifecycleService', () => {
   });
 
   describe('enable / disable', () => {
-    it('enable writes the flag under a not-already-enabled guard and emits PluginEnabledEvent', async () => {
+    it('enable writes the flag under a not-already-enabled guard and emits PluginUnitSwitchedOnEvent for the server unit (#1153)', async () => {
       db.plugin.findUnique.mockResolvedValue(makePlugin({ enabled: false }));
       db.plugin.findUniqueOrThrow.mockResolvedValue(makePlugin({ enabled: true }));
 
@@ -182,22 +182,26 @@ describe('PluginLifecycleService', () => {
         data: { enabled: true },
       });
 
-      const event = emittedEvent<PluginEnabledEvent>(PluginEvent.Enabled);
-      expect(event).toBeInstanceOf(PluginEnabledEvent);
-      expect(event.before.enabled).toBe(false);
-      expect(event.after.enabled).toBe(true);
+      const event = emittedEvent<PluginUnitSwitchedOnEvent>(PluginEvent.UnitSwitchedOn);
+      expect(event).toBeInstanceOf(PluginUnitSwitchedOnEvent);
+      expect(event.unit).toEqual({ scopeType: 'Server', pluginId: 'plugin-1', pluginSlug: 'demo-sink' });
+      expect(event.act).toBeNull();
+      expect(event.before).toEqual(expect.objectContaining({ enabled: false }));
+      expect(event.after).toEqual(expect.objectContaining({ enabled: true }));
     });
 
-    it('disable writes the flag and emits PluginDisabledEvent', async () => {
+    it('disable writes the flag and emits PluginUnitSwitchedOffEvent for the server unit (#1153)', async () => {
       db.plugin.findUnique.mockResolvedValue(makePlugin({ enabled: true }));
       db.plugin.findUniqueOrThrow.mockResolvedValue(makePlugin({ enabled: false }));
 
       const result = await service.disable({ slug: 'demo-sink', actorId: 'admin-1' });
 
       expect(result.enabled).toBe(false);
-      const event = emittedEvent<PluginDisabledEvent>(PluginEvent.Disabled);
-      expect(event.before.enabled).toBe(true);
-      expect(event.after.enabled).toBe(false);
+      const event = emittedEvent<PluginUnitSwitchedOffEvent>(PluginEvent.UnitSwitchedOff);
+      expect(event).toBeInstanceOf(PluginUnitSwitchedOffEvent);
+      expect(event.unit).toEqual({ scopeType: 'Server', pluginId: 'plugin-1', pluginSlug: 'demo-sink' });
+      expect(event.before).toEqual(expect.objectContaining({ enabled: true }));
+      expect(event.after).toEqual(expect.objectContaining({ enabled: false }));
     });
 
     it('enable is idempotent: state already matches → no write, no event', async () => {
@@ -778,7 +782,7 @@ describe('PluginLifecycleService', () => {
       expect(event.before).toEqual({ id: 'plugin-1', slug: 'demo-sink', version: '1.2.0' });
     });
 
-    it('emits only the uninstalled event — the force-disable rides it, not a second disabled event', async () => {
+    it('emits only the uninstalled event — the forced switch-off rides it, not a second switch-off event (#1153)', async () => {
       await service.uninstall({ slug: 'demo-sink', actorId: 'admin-1' });
 
       expect(emitter.emit).toHaveBeenCalledTimes(1);

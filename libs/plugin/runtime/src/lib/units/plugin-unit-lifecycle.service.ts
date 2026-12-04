@@ -6,12 +6,9 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PluginConfigValidationError } from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import { isSameConfigDocument } from '../config/same-config-document';
+import { PluginUnitSwitchedOffEvent } from '../events/consent-unit.events';
 import { householdSwitchSnapshot, userSwitchSnapshot } from '../events/plugin-event-snapshots';
-import {
-  HouseholdPluginConfigUpdatedEvent,
-  HouseholdPluginDisabledEvent,
-  UserPluginDisabledEvent,
-} from '../events/plugin.events';
+import { HouseholdPluginConfigUpdatedEvent } from '../events/plugin.events';
 import { PluginGrantAuthorityService } from '../grants/plugin-grant-authority.service';
 import type { ClaimedPluginRow, ManifestSnapshot } from '../manifest/manifest-move';
 import { bindManifest, classifyManifestMove } from '../manifest/manifest-move';
@@ -103,8 +100,8 @@ type LivingPluginRef = Pick<Plugin, 'id' | 'slug' | 'scope'>;
  * found. Two switch-offs sent at once can both find the unit on, so both
  * write and both announce it, and a config event's `before` can be a
  * document another write has since replaced: the unit ends as a sequence of
- * the same requests would leave it, and the events are the ones #1153
- * replaces (#1152).
+ * the same requests would leave it. The overlap is an accepted race
+ * (#1432, #1152).
  */
 @Injectable()
 export class PluginUnitLifecycleService {
@@ -151,10 +148,13 @@ export class PluginUnitLifecycleService {
 
     if (outcome.before !== null) {
       this.emitter.emit(
-        HouseholdPluginDisabledEvent.eventName,
-        new HouseholdPluginDisabledEvent(
-          householdSwitchSnapshot(outcome.before),
-          householdSwitchSnapshot(outcome.row),
+        PluginUnitSwitchedOffEvent.eventName,
+        new PluginUnitSwitchedOffEvent(
+          {
+            scopeType: 'Household',
+            before: householdSwitchSnapshot(outcome.before),
+            after: householdSwitchSnapshot(outcome.row),
+          },
           initiatedAt,
         ),
       );
@@ -246,8 +246,15 @@ export class PluginUnitLifecycleService {
 
     if (outcome.before !== null) {
       this.emitter.emit(
-        UserPluginDisabledEvent.eventName,
-        new UserPluginDisabledEvent(userSwitchSnapshot(outcome.before), userSwitchSnapshot(outcome.row), initiatedAt),
+        PluginUnitSwitchedOffEvent.eventName,
+        new PluginUnitSwitchedOffEvent(
+          {
+            scopeType: 'User',
+            before: userSwitchSnapshot(outcome.before),
+            after: userSwitchSnapshot(outcome.row),
+          },
+          initiatedAt,
+        ),
       );
     }
 

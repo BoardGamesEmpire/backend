@@ -8,9 +8,10 @@
 /// unit's included: `actId` names the PluginConsentAct that holds what the
 /// person was shown and which manifest it came from, so the row keeps only
 /// the decision.
-/// Decision changes UPDATE the row in place and emit
-/// plugin.grant_created / plugin.grant_rejected lifecycle events; ability
-/// resolution (#60 PluginAbilityFactory) intersects Granted rows only.
+/// Decision changes UPDATE the row in place; the act that made them leaves
+/// one lifecycle event listing them, and no decision gets an event of its
+/// own (#1153). Ability resolution (#60 PluginAbilityFactory) intersects
+/// Granted rows only.
 model PluginGrant {
   id String @id @default(cuid(2))
 

@@ -95,16 +95,19 @@ export interface UpdateEscalationComparison {
   readonly escalations: readonly UpdateEscalation[];
 
   /**
-   * Household-scope slugs a unit must decide again: newly required, promoted
-   * to required, risk-escalated above the risk the unit consented under, or
-   * newly moved to household consent. On activation every enabled household
-   * unit lacking a covering `Granted` row for all of these is told it owes
-   * re-consent and keeps running on its existing grants; its answer stamps
-   * the decision at today's risk (#59, #1149).
+   * Household-scope slugs this update asks a unit to decide again: newly
+   * required, promoted to required, risk-escalated above the risk the unit
+   * consented under, or newly moved to household consent. A unit's answer
+   * stamps the decision at today's risk (#59, #1149). Activation asks each
+   * switched-on unit for everything it owes under the next manifest, which
+   * takes in these and any permission an earlier update asked for that the
+   * unit never answered (#1153); it keeps running on its existing grants.
    *
    * Named for re-consent rather than for `required` because risk escalation
    * qualifies regardless of the flag: consent given for a Low permission is
-   * not consent for the Critical one it became.
+   * not consent for the Critical one it became. An optional slug is owed
+   * only by units holding a `Granted` decision on it: a unit that never
+   * decided it has nothing to re-consent to (#1369).
    */
   readonly householdReconsentSlugs: readonly string[];
 
@@ -138,11 +141,13 @@ export interface UpdateEscalationComparison {
    * User-scope slugs a user must decide again — the exact user-scope mirror
    * of `householdReconsentSlugs` (#225): newly required, promoted to
    * required, risk-escalated above the risk the user consented under, or
-   * newly moved to user consent. On activation every enabled `UserPlugin`
-   * unit lacking a covering `Granted` row for all of these is told it owes
-   * re-consent and keeps running on its existing grants (#1149). Users with
-   * no unit enablement are unaffected — no row means not enabled, so there is
-   * nobody to tell.
+   * newly moved to user consent. As for households, activation asks each
+   * switched-on `UserPlugin` unit for everything it owes under the next
+   * manifest, these among it (#1149, #1153), and it keeps running on its
+   * existing grants. Users with no unit enablement are unaffected — no row
+   * means not enabled, so there is nobody to tell. As for households, an
+   * optional slug is owed only by users holding a `Granted` decision on it
+   * (#1369).
    */
   readonly userReconsentSlugs: readonly string[];
 }

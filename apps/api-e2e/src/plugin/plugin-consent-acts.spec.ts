@@ -512,9 +512,9 @@ describe('consent acts (#1150)', () => {
       expect(await actsAt(plugin.id, PluginGrantScope.User, user.user.id)).toEqual([]);
     });
 
-    it('switching a plugin on again over decisions that already stand records an act, and its lifecycle row names it (#1150)', async () => {
-      // The decisions change nothing here, so no consent decision event
-      // carries the act id. The unit's own switch event has to.
+    it('switching a plugin on again over decisions that already stand records an act, and its one switch-on lifecycle row names it (#1150, #1153)', async () => {
+      // The decisions change nothing here, but the act is still recorded, and
+      // its one lifecycle row names it.
       const { owner, householdId, unit } = await household();
       const plugin = await arrangePlugin([MANAGE_DIGEST_CHECK, HOUSEHOLD_REQUIRED]);
       const surface = await readConsentSurface(baseUrl, owner, unit, plugin.slug);
@@ -534,13 +534,22 @@ describe('consent acts (#1150)', () => {
         async () =>
           (
             await db.client.pluginLifecycleEvent.findMany({
-              where: { pluginId: plugin.id, event: PluginLifecycleEventType.Enabled, scopeId: householdId },
+              where: { pluginId: plugin.id, event: PluginLifecycleEventType.UnitSwitchedOn, scopeId: householdId },
             })
           ).find((event) => (event.payload as { actId?: unknown } | null)?.actId === actId),
-        { description: `the re-switch-on's enabled lifecycle row for '${plugin.slug}'`, timeoutMs: 5_000 },
+        { description: `the re-switch-on's switched-on lifecycle row for '${plugin.slug}'`, timeoutMs: 5_000 },
       );
 
-      expect(row).toMatchObject({ scopeType: PluginGrantScope.Household, manifestVersion: '1.2.0' });
+      expect(row).toMatchObject({
+        scopeType: PluginGrantScope.Household,
+        manifestVersion: '1.2.0',
+        payload: {
+          actId,
+          actKind: PluginConsentActKind.SwitchOn,
+          granted: [{ permissionSlug: HOUSEHOLD_REQUIRED.slug, decidedRiskLevel: RiskLevel.Low }],
+          refused: [],
+        },
+      });
     });
 
     it('a switch-on sent twice changes nothing the second time (#1150)', async () => {
@@ -851,6 +860,192 @@ describe('consent acts (#1150)', () => {
     });
   });
 
+  describe('one lifecycle row per act (#1153)', () => {
+    /**
+     * Every lifecycle row at the household's unit, oldest first, once the
+     * listener has written a row for each act the test expects. The listener
+     * writes each row after the response, with nothing ordering the commits,
+     * so the helper waits for every expected act's row rather than trusting
+     * any one row to mean the others landed. The server admin also switches
+     * the plugin off as a marker and its row is awaited: a row an earlier
+     * act emitted beyond the expected ones started its insert before the
+     * marker's, so it is very likely counted. That catches an extra row in
+     * practice without proving there is none (#1153).
+     */
+    const settledHouseholdRows = async (
+      pluginId: string,
+      slug: string,
+      householdId: string,
+      expectedActIds: readonly string[],
+    ) => {
+      const admin = await actors.admin();
+
+      await request(baseUrl).post(`/api/plugins/${slug}/disable`).set(admin.headers).send({}).expect(200);
+
+      return pollUntil(
+        async () => {
+          const marked =
+            (await db.client.pluginLifecycleEvent.count({
+              where: { pluginId, event: PluginLifecycleEventType.UnitSwitchedOff },
+            })) > 0;
+          const rows = await db.client.pluginLifecycleEvent.findMany({
+            where: { pluginId, scopeId: householdId },
+            orderBy: { occurredAt: 'asc' },
+          });
+          const written = new Set(rows.map((row) => (row.payload as { actId?: unknown }).actId));
+
+          return marked && expectedActIds.every((actId) => written.has(actId)) ? rows : undefined;
+        },
+        {
+          description: `a lifecycle row for each expected act and the server switch-off for '${slug}'`,
+          timeoutMs: 5_000,
+        },
+      );
+    };
+
+    it('a switch-on, a toggle and a review that refuses a required permission leave one row each, naming its act and nothing else (#1153)', async () => {
+      const { owner, householdId, unit } = await household();
+      const plugin = await arrangePlugin([MANAGE_DIGEST_CHECK, HOUSEHOLD_OPTIONAL]);
+      const surface = await readConsentSurface(baseUrl, owner, unit, plugin.slug);
+
+      const switchedOn = await sendSwitchOn(baseUrl, owner, unit, plugin.slug, switchOnBody(surface)).expect(200);
+      const toggled = await sendToggle(
+        baseUrl,
+        owner,
+        unit,
+        plugin.slug,
+        toggleBody(surface, HOUSEHOLD_OPTIONAL.slug, PluginGrantStatus.Granted),
+      ).expect(200);
+
+      // What an activation leaves behind, arranged on the row: a manifest
+      // that requires a household permission nobody has answered yet.
+      const next = manifestWith('1.3.0', [MANAGE_DIGEST_CHECK, HOUSEHOLD_OPTIONAL, HOUSEHOLD_REQUIRED]);
+      await db.client.plugin.update({
+        where: { id: plugin.id },
+        data: { version: next.version, manifestJson: next as never, installedSha256: 'c'.repeat(64) },
+      });
+
+      const reviewed = await sendReview(
+        baseUrl,
+        owner,
+        unit,
+        plugin.slug,
+        reviewBody(await readConsentSurface(baseUrl, owner, unit, plugin.slug), {
+          [HOUSEHOLD_REQUIRED.slug]: PluginGrantStatus.Denied,
+        }),
+      ).expect(200);
+
+      expect(reviewed.body).toMatchObject({ changed: true, switchedOff: true });
+
+      const rows = await settledHouseholdRows(plugin.id, plugin.slug, householdId, [
+        switchedOn.body.act.id,
+        toggled.body.act.id,
+        reviewed.body.act.id,
+      ]);
+
+      // No consent decision, switch or configuration row besides them.
+      expect(rows.map((row) => row.event)).toEqual([
+        PluginLifecycleEventType.UnitSwitchedOn,
+        PluginLifecycleEventType.ConsentGiven,
+        PluginLifecycleEventType.ConsentRefused,
+      ]);
+      expect(rows.map((row) => (row.payload as { actId?: unknown }).actId)).toEqual([
+        switchedOn.body.act.id,
+        toggled.body.act.id,
+        reviewed.body.act.id,
+      ]);
+      expect(rows.every((row) => row.scopeType === PluginGrantScope.Household)).toBe(true);
+
+      const [switchOnRow, toggleRow, reviewRow] = rows;
+
+      expect(switchOnRow).toMatchObject({
+        manifestVersion: '1.2.0',
+        payload: {
+          actKind: PluginConsentActKind.SwitchOn,
+          granted: [],
+          refused: [],
+          requiredSetRefused: false,
+          switchedOff: false,
+          configWritten: false,
+        },
+      });
+      expect(toggleRow).toMatchObject({
+        manifestVersion: '1.2.0',
+        payload: {
+          actKind: PluginConsentActKind.Toggle,
+          granted: [{ permissionSlug: HOUSEHOLD_OPTIONAL.slug, decidedRiskLevel: RiskLevel.Low }],
+          refused: [],
+          requiredSetRefused: false,
+          switchedOff: false,
+        },
+      });
+      expect(reviewRow).toMatchObject({
+        manifestVersion: '1.3.0',
+        payload: {
+          actKind: PluginConsentActKind.Review,
+          granted: [],
+          refused: [{ permissionSlug: HOUSEHOLD_REQUIRED.slug, decidedRiskLevel: RiskLevel.Low }],
+          requiredSetRefused: true,
+          switchedOff: true,
+          configWritten: false,
+        },
+      });
+    });
+
+    it('a switch-on over a unit already on that sends a new document is one consent-given row that wrote the configuration, with no configuration row (#1153)', async () => {
+      const { owner, householdId, unit } = await household();
+      const checks = [MANAGE_DIGEST_CHECK, HOUSEHOLD_REQUIRED];
+      const active = manifestWith('1.2.0', checks);
+      const plugin = await arrangePlugin(checks, {
+        manifestJson: {
+          ...active,
+          config: {
+            schema: { type: 'object', properties: { webhookUrl: { type: 'string' } } },
+            requiresHouseholdConfig: false,
+          },
+        },
+      });
+      const surface = await readConsentSurface(baseUrl, owner, unit, plugin.slug);
+      const body = switchOnBody(surface, { [HOUSEHOLD_REQUIRED.slug]: PluginGrantStatus.Granted });
+
+      const first = await sendSwitchOn(baseUrl, owner, unit, plugin.slug, {
+        ...body,
+        config: { webhookUrl: 'https://example.test/first' },
+      }).expect(200);
+      const second = await sendSwitchOn(baseUrl, owner, unit, plugin.slug, {
+        ...body,
+        config: { webhookUrl: 'https://example.test/second' },
+      }).expect(200);
+
+      expect(second.body).toMatchObject({ changed: true, unit: { enabled: true } });
+
+      const rows = await settledHouseholdRows(plugin.id, plugin.slug, householdId, [
+        first.body.act.id,
+        second.body.act.id,
+      ]);
+
+      expect(rows.map((row) => row.event)).toEqual([
+        PluginLifecycleEventType.UnitSwitchedOn,
+        PluginLifecycleEventType.ConsentGiven,
+      ]);
+      expect(rows[0]).toMatchObject({ payload: { actId: first.body.act.id, configWritten: true } });
+      expect(rows[1]).toMatchObject({
+        payload: {
+          actId: second.body.act.id,
+          actKind: PluginConsentActKind.SwitchOn,
+          granted: [{ permissionSlug: HOUSEHOLD_REQUIRED.slug, decidedRiskLevel: RiskLevel.Low }],
+          refused: [],
+          configWritten: true,
+        },
+      });
+      expect(
+        await db.client.pluginLifecycleEvent.count({
+          where: { pluginId: plugin.id, event: PluginLifecycleEventType.ConfigUpdated },
+        }),
+      ).toBe(0);
+    });
+  });
+
   describe('pre-consent to a staged update', () => {
     it('a review against the staged sha is accepted while the update is staged, confers nothing until activation, and leaves nothing to ask after it (#1150)', async () => {
       const admin = await actors.admin();
@@ -1056,31 +1251,41 @@ describe('consent acts (#1150)', () => {
       expect(inForce).toMatchObject({ status: PluginGrantStatus.Granted });
       expect(await actsAt(plugin.id, PluginGrantScope.Household, householdId)).toHaveLength(2);
 
-      // The lifecycle listener writes after the response. The poll returns on
-      // the first revocation row, so it shows the pre-consent's revocation
-      // and its fields, not that no other decision was revoked.
-      const revoked = await pollUntil(
+      // The lifecycle listener writes after the response. The rejection's one
+      // row lists what it deleted, by consent unit (#1153): the pre-consent
+      // alone, and not the decision in force.
+      const preConsent = decisionsBefore.find((decision) => decision.permissionSlug === HOUSEHOLD_REQUIRED.slug);
+      const rejected = await pollUntil(
         async () => {
           const rows = await db.client.pluginLifecycleEvent.findMany({
-            where: { pluginId: plugin.id, event: PluginLifecycleEventType.GrantRevoked },
+            where: { pluginId: plugin.id, event: PluginLifecycleEventType.UpdateRejected },
           });
 
           return rows.length > 0 ? rows : undefined;
         },
-        { description: `the pre-consent's revocation lifecycle row for '${plugin.slug}'`, timeoutMs: 5_000 },
+        { description: `the rejection's lifecycle row for '${plugin.slug}'`, timeoutMs: 5_000 },
       );
 
-      expect(revoked).toEqual([
+      expect(rejected).toEqual([
         expect.objectContaining({
-          scopeId: householdId,
-          manifestVersion: '1.3.0',
-          payload: expect.objectContaining({
-            permissionSlug: HOUSEHOLD_REQUIRED.slug,
-            reason: 'staged-update-rejected',
-            // The deleted row named the review that pre-consented; the
-            // lifecycle row is the only place that link survives.
-            actId: reviewed.body.act.id,
-          }),
+          // The plugin's row: nobody in the household did anything.
+          scopeType: null,
+          scopeId: null,
+          payload: {
+            stagingId: INVENTORY_STAGING_ID,
+            deletedPreConsents: [
+              {
+                scopeType: PluginGrantScope.Household,
+                scopeId: householdId,
+                permissionSlug: HOUSEHOLD_REQUIRED.slug,
+                status: PluginGrantStatus.Granted,
+                decidedRiskLevel: preConsent?.decidedRiskLevel,
+                // The deleted row named the review that pre-consented; the
+                // lifecycle row is the only place that link survives.
+                actId: reviewed.body.act.id,
+              },
+            ],
+          },
         }),
       ]);
 
@@ -1314,20 +1519,33 @@ describe('consent acts (#1150)', () => {
 
       expect(await decisionsAt(plugin.id, PluginGrantScope.Household, householdId)).toEqual([given]);
 
-      // The listener writes after the response: wait for Q's revocation row,
-      // then read every revocation row of the plugin.
-      const revocations = () =>
-        db.client.pluginLifecycleEvent.findMany({
-          where: { pluginId: plugin.id, event: PluginLifecycleEventType.GrantRevoked },
-        });
+      // The listener writes after the response: wait for the rejection's row,
+      // the plugin's only one, which lists Q alone among what it deleted
+      // (#1153); P's decision, given under A, is not on it.
+      const rejected = await pollUntil(
+        async () => {
+          const rows = await db.client.pluginLifecycleEvent.findMany({
+            where: { pluginId: plugin.id, event: PluginLifecycleEventType.UpdateRejected },
+          });
 
-      await pollUntil(async () => ((await revocations()).length > 0 ? true : undefined), {
-        description: `the pre-consent's revocation lifecycle row for '${plugin.slug}'`,
-        timeoutMs: 5_000,
-      });
-      expect(await revocations()).toEqual([
+          return rows.length > 0 ? rows : undefined;
+        },
+        { description: `the rejection's lifecycle row for '${plugin.slug}'`, timeoutMs: 5_000 },
+      );
+
+      expect(rejected).toEqual([
         expect.objectContaining({
-          payload: expect.objectContaining({ permissionSlug: Q.slug, reason: 'staged-update-rejected' }),
+          payload: {
+            stagingId: THIRD_STAGING_ID,
+            deletedPreConsents: [
+              expect.objectContaining({
+                scopeType: PluginGrantScope.Household,
+                scopeId: householdId,
+                permissionSlug: Q.slug,
+                actId: reviewed.body.act.id,
+              }),
+            ],
+          },
         }),
       ]);
     });

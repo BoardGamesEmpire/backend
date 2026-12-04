@@ -1,7 +1,12 @@
 import type { PluginConsentAct, PluginConsentActKind, PluginGrant, PluginGrantScope, Prisma } from '@bge/database';
-import type { WrittenDecision } from './consent-decision-events';
 import { decisionStands } from './consent-decision-stands';
 import type { ConsentActDecision, ConsentActPresentation } from './plugin-consent-act.types';
+
+/** A consent decision a consent act wrote, with the row it replaced. */
+export interface WrittenDecision {
+  readonly after: PluginGrant;
+  readonly before: PluginGrant | null;
+}
 
 export interface ConsentActWrite {
   readonly actorId: string;
@@ -41,7 +46,7 @@ export interface WrittenConsentAct {
   /** The decisions whose row changed (`decisionStands` false), a fresh row included: `before` is null there. */
   readonly changed: readonly WrittenDecision[];
 
-  /** Every decision's row after the write, in `decisions` order. */
+  /** Every decision's row after the write, in `decisions` order: what a consent act's lifecycle event lists (#1153). */
   readonly rows: readonly PluginGrant[];
 }
 
@@ -49,7 +54,7 @@ export interface WrittenConsentAct {
  * Records one consent act and the consent decisions it carries (#1152): the
  * household and user act, the server act, install and update approval all
  * write through here. It takes no lock and emits no event: each caller claims
- * the plugin row before calling it and announces what changed after its
+ * the plugin row before calling it and announces the act after its
  * transaction commits.
  *
  * Every decision it is handed is written, one that already stands included,

@@ -791,12 +791,11 @@ export class PluginInstallerService {
 
   /**
    * Post-commit, matching the commit-then-emit discipline everywhere else.
-   * The installed event carries the full grant summary; per-grant
-   * `plugin.grant_created` events are deliberately NOT emitted for the seed:
-   * it creates every row, so no decision stood before it for a grant event to
-   * carry, and the seeded rows' provenance (including `decidedRiskLevel`)
-   * already lives on the rows themselves and in this event's payload, with
-   * the act that recorded them (#1336).
+   * The install's consent act is recorded by this one event, which carries
+   * the full summary of the consent decisions it seeded: no decision gets an
+   * event of its own (#1153). The seeded rows' provenance (including
+   * `decidedRiskLevel`) lives on the rows themselves and in this event's
+   * payload, with the act that recorded them (#1336).
    */
   private emitInstalled(
     plugin: Plugin,

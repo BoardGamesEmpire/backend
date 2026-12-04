@@ -15,7 +15,7 @@ import type { MockDatabaseService } from '@bge/testing';
 import { createMockDatabaseService, rawQueryText } from '@bge/testing';
 import type { PluginManifest } from '@boardgamesempire/plugin-manifest';
 import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
-import { PluginGrantCreatedEvent, PluginGrantRejectedEvent } from '../events/plugin.events';
+import { PluginConsentGivenEvent, PluginConsentRefusedEvent } from '../events/consent-unit.events';
 import type { PluginGrantAuthorityService } from '../grants/plugin-grant-authority.service';
 import { PluginLifecycleAuthorityError } from '../lifecycle/lifecycle.errors';
 import { buildPluginModuleOptions } from '../testing/plugin-module-options.fixture';
@@ -486,7 +486,11 @@ describe('PluginServerConsentActService', () => {
   });
 
   describe('after the commit', () => {
-    it('announces each decision whose row changed with the act, and none that stood (#1336)', async () => {
+    /** The Server unit's ref and its plugin row as a consent-unit event carries them (#1153). */
+    const SERVER_REF = { scopeType: 'Server', pluginId: 'plugin-1', pluginSlug: 'demo-sink' } as const;
+    const serverSnapshot = (enabled: boolean) => ({ id: 'plugin-1', slug: 'demo-sink', enabled });
+
+    it('announces the act as one consent-given event listing every decision it wrote, the unchanged one included (#1153)', async () => {
       arrangeCatalogRisk(OPTIONAL, RiskLevel.High);
       standing = [
         serverRow(OPTIONAL, PluginGrantStatus.Granted, RiskLevel.Low),
@@ -497,28 +501,67 @@ describe('PluginServerConsentActService', () => {
         input({ answers: [granted(OPTIONAL, RiskLevel.High), granted(SECOND_OPTIONAL)] }),
       );
 
-      // Both rows are written, so each names the act that last set it; only
-      // the one whose risk moved is announced.
+      // Both rows are written, so each names the act that last set it, and
+      // the act's one event lists both; no event per consent decision.
       expect(db.pluginGrant.upsert).toHaveBeenCalledTimes(2);
       expect(result.changed).toBe(true);
       expect(emitted()).toHaveLength(1);
 
       const [{ name, event }] = emitted();
-      expect(name).toBe(PluginGrantCreatedEvent.eventName);
-      expect(event).toBeInstanceOf(PluginGrantCreatedEvent);
-      expect(event.context).toEqual({ manifestVersion: '1.2.0', actId: 'act-1' });
-      expect(event.before).toEqual(expect.objectContaining({ decidedRiskLevel: RiskLevel.Low }));
-      expect(event.after).toEqual(expect.objectContaining({ decidedRiskLevel: RiskLevel.High }));
+      expect(name).toBe(PluginConsentGivenEvent.eventName);
+      expect(event).toBeInstanceOf(PluginConsentGivenEvent);
+      expect(event.unit).toEqual(SERVER_REF);
+      // An act never moves the Server switch, so the plugin row is the same
+      // snapshot either side.
+      expect(event.before).toEqual(serverSnapshot(true));
+      expect(event.after).toEqual(serverSnapshot(true));
+      expect(event.act).toEqual({
+        actId: 'act-1',
+        actKind: 'Review',
+        manifestVersion: '1.2.0',
+        granted: [
+          { permissionSlug: OPTIONAL, decidedRiskLevel: RiskLevel.High },
+          { permissionSlug: SECOND_OPTIONAL, decidedRiskLevel: RiskLevel.Low },
+        ],
+        refused: [],
+        requiredSetRefused: false,
+        switchedOff: false,
+        configWritten: false,
+      });
     });
 
-    it('announces a refusal as a rejection, with no before for a decision made for the first time (#1336)', async () => {
+    it('announces a toggle that refuses as one consent-refused event at the Server unit (#1153)', async () => {
       await service.toggle(input({ answers: [denied(OPTIONAL)] }));
 
+      expect(emitted()).toHaveLength(1);
+
       const [{ name, event }] = emitted();
-      expect(name).toBe(PluginGrantRejectedEvent.eventName);
-      expect(event.before).toBeNull();
-      expect(event.after).toEqual(expect.objectContaining({ status: PluginGrantStatus.Denied }));
-      expect(event.context).toEqual({ manifestVersion: '1.2.0', actId: 'act-1' });
+      expect(name).toBe(PluginConsentRefusedEvent.eventName);
+      expect(event).toBeInstanceOf(PluginConsentRefusedEvent);
+      expect(event.unit).toEqual(SERVER_REF);
+      expect(event.before).toEqual(serverSnapshot(true));
+      expect(event.after).toEqual(event.before);
+      expect(event.act).toEqual(
+        expect.objectContaining({
+          actId: 'act-1',
+          actKind: 'Toggle',
+          granted: [],
+          refused: [{ permissionSlug: OPTIONAL, decidedRiskLevel: RiskLevel.Low }],
+          requiredSetRefused: false,
+          switchedOff: false,
+        }),
+      );
+    });
+
+    it('snapshots the Server switch as it reads it, off included (#1153)', async () => {
+      arrangePlugin({ enabled: false });
+
+      await service.toggle(input({ answers: [granted(OPTIONAL)] }));
+
+      const [{ event }] = emitted();
+      expect(event).toBeInstanceOf(PluginConsentGivenEvent);
+      expect(event.before).toEqual(serverSnapshot(false));
+      expect(event.after).toEqual(serverSnapshot(false));
     });
   });
 

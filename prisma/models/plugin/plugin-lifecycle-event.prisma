@@ -32,13 +32,19 @@ model PluginLifecycleEvent {
   /// Manifest version in effect for the event, when applicable.
   manifestVersion String? @map("manifest_version")
 
-  /// Consent-unit coordinates for grant/unit events; null otherwise.
+  /// Consent-unit coordinates for an event about one consent unit (a
+  /// consent act, a switch, a household configuration write, re-consent,
+  /// an update that left the unit owing nothing): Server with a null
+  /// scopeId for the server's own unit (#1153); null otherwise.
   /// scopeId here MAY be null (unlike PluginGrant) — no uniqueness rides it.
   scopeType PluginGrantScope? @map("scope_type")
   scopeId   String?           @map("scope_id")
 
   /// Event-specific context: provenance + grants + audit findings on
-  /// Installed, error detail on LoadFailed, the escalating slugs on ReconsentRequested…
+  /// Installed, the consent act and its decisions on ConsentGiven,
+  /// ConsentRefused and UnitSwitchedOn, the deleted pre-consents on
+  /// UpdateRejected, error detail on LoadFailed, the escalating slugs on
+  /// ReconsentRequested…
   payload Json @default("{}")
 
   /// Mutation completion time (event construction) — UIs sort by this.
