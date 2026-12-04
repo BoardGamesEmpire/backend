@@ -47,7 +47,8 @@ model EventChatMessage {
 
   // Client-supplied key, as Event.clientRequestId is for POST /events: a
   // repeat send with the same key returns the original message instead of
-  // posting a second one (#1543).
+  // posting a second one (#1543). It is scoped to the author in one event
+  // chat, so the same key sent to another event is another send (#1545).
   clientRequestId String? @map("client_request_id")
 
   reactions EventChatReaction[]
@@ -60,9 +61,15 @@ model EventChatMessage {
   @@unique([eventId, sequence])
   // The target of the reply key above (#1543).
   @@unique([eventId, id])
-  // Per author, never global, as on events. NULLs are distinct, so unkeyed
-  // sends are unaffected.
-  @@unique([authorId, clientRequestId], map: "event_chat_message_author_client_request_id_unique")
+  // Per author and per event chat, never global (#1545). A key scoped to the
+  // author alone would let a send to one event meet another event's message
+  // and answer with it, which the sender may no longer read. NULLs are
+  // distinct, so unkeyed sends, and the keys of deleted accounts, are
+  // unaffected.
+  @@unique([eventId, authorId, clientRequestId], map: "event_chat_message_event_author_client_request_id_unique")
+  // The key above leads on the event, so it cannot serve a lookup by author,
+  // as the author's account deletion needs (#1545).
+  @@index([authorId])
   @@index([occurrenceId])
   // Serves the NO ACTION reply key, checked for every message an event's
   // delete removes, and a client reading a message's replies (#1543).

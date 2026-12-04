@@ -150,9 +150,25 @@ export function prepareChatMarkdown(markdown: string): ChatMarkdown {
   };
 }
 
-/** Ids in stored text, by pattern alone: a read never parses Markdown. */
+/**
+ * The ids of the users stored text mentions, each once, in order: those it
+ * spells as `<@id>` outside code, as a send kept them (#1545). Code spells a
+ * mention of nobody, so text with `<@id>` in it is parsed to find its code,
+ * and other text isn't parsed at all.
+ *
+ * What a send stores was read back this way before it was stored, so it is
+ * within the bound on what is parsed, and these are its mentions exactly.
+ * Text over the bound, or deeper than the tree code can recurse, names
+ * nobody.
+ */
 export function storedMentionIds(body: string): readonly string[] {
-  return [...new Set(Array.from(body.matchAll(STORED), ([, id]) => id))];
+  if (!body.match(STORED)) {
+    return [];
+  }
+
+  const ids = isTooCostlyToParse(body) ? null : withinStack(() => storedOutsideCode(body, codeIn(parseMarkdown(body))));
+
+  return [...new Set(ids)];
 }
 
 function readMessage(markdown: string): Message {

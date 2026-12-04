@@ -25,7 +25,7 @@ Raw HTML is stripped, as from a description, so a tag goes and the text around i
 A message names a user with a token: `<@id>`, or `<@id|label>` to say what to show where the user can't be named.
 
 - `prepareChatMarkdown(markdown)` reads a message once. Its `mentionIds` are the users the text names, so the caller can look up who of them can read the chat. Its `render(readers)` gives the text to store, with a mention of a reader as `<@id>`, without its label, and any other token as text: `@label`, or `@id`. A message that shows nothing renders as nothing.
-- `storedMentionIds(body)` lists the ids that stored text names, by pattern alone, so reading a message never parses Markdown. It finds one in code too.
+- `storedMentionIds(body)` lists the users that stored text mentions: the ids it spells as `<@id>` outside code. Only text that spells one is parsed, to find its code, so reading a message that mentions nobody parses nothing.
 
 For a client that writes tokens:
 

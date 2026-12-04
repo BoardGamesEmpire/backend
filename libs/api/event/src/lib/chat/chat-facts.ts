@@ -21,10 +21,36 @@ export const CHAT_POST_SLUG = 'create:event_chat_message' satisfies PermissionSl
  */
 export const CHAT_MODERATE_SLUG = 'delete:event_chat_message' satisfies PermissionSlug;
 
-const CHAT_GRANT_SLUGS: readonly string[] = [CHAT_READ_SLUG, CHAT_POST_SLUG, CHAT_MODERATE_SLUG];
+/**
+ * The permission an event role needs for its attendee to delete their own chat
+ * messages (#1543). It stands apart from posting, so an author under a
+ * host mute or in a read-only chat can still take back what they wrote (#1545).
+ */
+export const CHAT_DELETE_OWN_SLUG = 'delete:event_chat_message:own' satisfies PermissionSlug;
 
-/** Which of the chat's permissions an attendee's event role holds (#1543). */
+/**
+ * The permission an event role needs for its attendee to edit their own chat
+ * messages (#1543). An edit also needs the right to post (#1545).
+ */
+export const CHAT_EDIT_OWN_SLUG = 'update:event_chat_message:own' satisfies PermissionSlug;
+
+const CHAT_GRANT_SLUGS: readonly string[] = [
+  CHAT_READ_SLUG,
+  CHAT_POST_SLUG,
+  CHAT_MODERATE_SLUG,
+  CHAT_DELETE_OWN_SLUG,
+  CHAT_EDIT_OWN_SLUG,
+];
+
+/**
+ * Which of the chat's permissions an attendee's event role holds (#1543).
+ * The two own-message grants are read separately from `moderate`, because a
+ * role may hold them without moderating, and the Owner can take either from a
+ * role on its own (#772, #1545).
+ */
 export interface ChatGrants {
+  readonly deleteOwn: boolean;
+  readonly editOwn: boolean;
   readonly moderate: boolean;
   readonly post: boolean;
   readonly read: boolean;
@@ -36,6 +62,8 @@ export function chatGrantsOf(slugs: readonly string[]): ChatGrants {
     read: slugs.includes(CHAT_READ_SLUG),
     post: slugs.includes(CHAT_POST_SLUG),
     moderate: slugs.includes(CHAT_MODERATE_SLUG),
+    deleteOwn: slugs.includes(CHAT_DELETE_OWN_SLUG),
+    editOwn: slugs.includes(CHAT_EDIT_OWN_SLUG),
   };
 }
 
@@ -68,7 +96,8 @@ export interface ChatFacts {
   readonly status: EventParticipationStatus;
 }
 
-const CHAT_FACTS_SELECT = {
+/** What {@link toChatFacts} maps: an attendee row's columns and the relations access is decided from. */
+export const CHAT_FACTS_SELECT = {
   id: true,
   status: true,
   role: {
@@ -99,6 +128,35 @@ const CHAT_FACTS_SELECT = {
   chatState: { select: { hostMutedAt: true, hostMutedUntil: true } },
 } as const satisfies Prisma.EventAttendeeSelect;
 
+/** An attendee row as {@link CHAT_FACTS_SELECT} reads it. */
+type ChatFactsRow = Prisma.EventAttendeeGetPayload<{ select: typeof CHAT_FACTS_SELECT }>;
+
+/**
+ * The attendee rows on an event that chat access may be decided from: none a
+ * host has removed (#551), and none while the event isn't live, being
+ * soft-deleted or in a soft-deleted household (#992). Stated once, so the read
+ * of one user's facts and the read of many users' (`chatReaders`, #1545) leave
+ * out the same rows.
+ */
+export function chatAttendeesWhere(eventId: string) {
+  return { eventId, ...NOT_REMOVED, event: { is: liveEventWhere() } } satisfies Prisma.EventAttendeeWhereInput;
+}
+
+/** The {@link ChatFacts} an attendee row gives (#1543). */
+export function toChatFacts(row: ChatFactsRow): ChatFacts {
+  return {
+    attendeeId: row.id,
+    status: row.status,
+    role: row.role?.role.name ?? null,
+    grants: chatGrantsOf(row.role?.role.permissions.map(({ permission }) => permission.slug) ?? []),
+    cancelledAt: row.event.cancelledAt,
+    archivedAt: row.event.archivedAt,
+    policy: row.event.policy,
+    hostMutedAt: row.chatState?.hostMutedAt ?? null,
+    hostMutedUntil: row.chatState?.hostMutedUntil ?? null,
+  };
+}
+
 /**
  * Reads {@link ChatFacts} for a user on an event (#1543). Null when the event
  * isn't live, being soft-deleted or in a soft-deleted household (#992), or the
@@ -121,23 +179,9 @@ export async function loadChatFacts(
   eventId: string,
 ): Promise<ChatFacts | null> {
   const row = await db.eventAttendee.findFirst({
-    where: { eventId, userId, ...NOT_REMOVED, event: { is: liveEventWhere() } },
+    where: { userId, ...chatAttendeesWhere(eventId) },
     select: CHAT_FACTS_SELECT,
   });
 
-  if (!row) {
-    return null;
-  }
-
-  return {
-    attendeeId: row.id,
-    status: row.status,
-    role: row.role?.role.name ?? null,
-    grants: chatGrantsOf(row.role?.role.permissions.map(({ permission }) => permission.slug) ?? []),
-    cancelledAt: row.event.cancelledAt,
-    archivedAt: row.event.archivedAt,
-    policy: row.event.policy,
-    hostMutedAt: row.chatState?.hostMutedAt ?? null,
-    hostMutedUntil: row.chatState?.hostMutedUntil ?? null,
-  };
+  return row ? toChatFacts(row) : null;
 }

@@ -10,12 +10,19 @@ import { loadChatFacts } from './chat-facts';
 export type ChatReadRefusal =
   'EVENT_CHAT_USER_REQUIRED' | 'EVENT_CHAT_NOT_FOUND' | 'EVENT_CHAT_OFF' | 'EVENT_CHAT_READ_NOT_ALLOWED';
 
-/** Why a user who reads an event chat can't post in it, as a stable code (#1543). */
-export type ChatPostRefusal = 'EVENT_CHAT_READ_ONLY' | 'EVENT_CHAT_POST_NOT_ALLOWED' | 'EVENT_CHAT_MUTED';
+/**
+ * Why a user who reads an event chat can't post in it, or edit their own
+ * message, as a stable code (#1543, #1545). A post is never refused
+ * `EVENT_CHAT_EDIT_NOT_ALLOWED`; only an edit is.
+ */
+export type ChatPostRefusal =
+  'EVENT_CHAT_READ_ONLY' | 'EVENT_CHAT_POST_NOT_ALLOWED' | 'EVENT_CHAT_MUTED' | 'EVENT_CHAT_EDIT_NOT_ALLOWED';
 
 /**
- * Whether a reader may post (#1543). A refusal carries the end of the host
- * mute behind it, null when it has none or isn't a host mute.
+ * Whether a reader may post, or edit their own message (#1543, #1545). An
+ * edit asks what a post does, and the edit-own grant too. A refusal carries
+ * the end of the host mute behind it, null when it has none or isn't a host
+ * mute.
  */
 export type ChatPost =
   | { readonly allowed: true }
@@ -24,12 +31,26 @@ export type ChatPost =
 /**
  * One user's access to one event chat (#1543). A reader's `attendeeId` is the
  * attendee row they read and post as, and `moderates` says whether their event
- * role may remove anyone's message there, as a host, co-host and event
+ * role may delete anyone's message there, as a host, co-host and event
  * moderator's may.
+ *
+ * A reader's own messages follow the grants of their event role (#1545).
+ * `mayDeleteOwn` is the delete-own grant alone: an author under a host mute,
+ * or in a cancelled or archived event, can still delete what they wrote.
+ * `edit` is `post` where the role holds the edit-own grant, so an edit meets
+ * every refusal a post does, and is refused `EVENT_CHAT_EDIT_NOT_ALLOWED`,
+ * ahead of them, where it doesn't, a host, co-host or event moderator included.
  */
 export type ChatAccess =
   | { readonly canRead: false; readonly refusal: ChatReadRefusal }
-  | { readonly attendeeId: string; readonly canRead: true; readonly moderates: boolean; readonly post: ChatPost };
+  | {
+      readonly attendeeId: string;
+      readonly canRead: true;
+      readonly edit: ChatPost;
+      readonly mayDeleteOwn: boolean;
+      readonly moderates: boolean;
+      readonly post: ChatPost;
+    };
 
 /** The schema's defaults, which an event with no policy row reads as (#1544). */
 export const DEFAULT_CHAT_POLICY: ChatPolicy = {
@@ -57,7 +78,7 @@ function isHostMuted(facts: ChatFacts, now: Date): boolean {
 
 /**
  * Why an attendee can't read, or null when they can. Their event role must
- * hold the chat's read (#1543). Past that, a moderator always reads (#1544).
+ * hold the chat's read (#1543). Past that, whoever moderates the chat always reads (#1544).
  * For anyone else, with the chat off it is hidden from them, and its messages
  * are kept (#1544).
  */
@@ -137,11 +158,17 @@ export function decideChatAccess(facts: ChatFacts | null, now: Date): ChatAccess
     return { canRead: false, refusal };
   }
 
+  const post = decidePost(facts, policy, now);
+
   return {
     canRead: true,
     attendeeId: facts.attendeeId,
     moderates: facts.grants.moderate,
-    post: decidePost(facts, policy, now),
+    mayDeleteOwn: facts.grants.deleteOwn,
+    post,
+    // Without the edit grant, the edit is refused for that first, whatever
+    // else would refuse the post, and names no host mute's end (#1545).
+    edit: facts.grants.editOwn ? post : refusePost('EVENT_CHAT_EDIT_NOT_ALLOWED'),
   };
 }
 

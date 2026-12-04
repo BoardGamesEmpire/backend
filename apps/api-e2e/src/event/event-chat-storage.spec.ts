@@ -35,8 +35,9 @@ interface ArrangedMessage {
  * a reply stays inside its event chat, a deleted account leaves its messages
  * without a name, and a removed occurrence leaves its tag's snapshot.
  *
- * Messages are written with raw inserts. The send route doesn't exist yet,
- * and these are the database's guarantees, which hold whatever writes the row.
+ * Messages are written with raw inserts rather than sent. These are the
+ * database's guarantees, which hold whatever writes the row; what the chat's
+ * routes do is `event-chat-messages.spec.ts` (#1545).
  * Events and occurrences are made through their routes, as the other event
  * specs make them.
  */
@@ -250,17 +251,60 @@ describe('event chat storage (#1543)', () => {
     expect(await counterOf(eventId)).toBeUndefined();
   });
 
-  // Each author is a fresh account that shares nothing: it owns only what
-  // signing up gives it (sessions, its sign-in method, profile, preferences,
-  // role and wishlist), all of which cascade, and it created neither event.
-  // So nothing but the chat's own keys decides the delete (#1277).
-  //
-  // Two authors, because the client request key is per author across every
-  // event: one author can't hold the same key in two events. What is under
-  // test is that once both are deleted, their null-author rows share it.
-  it('keeps a message and nulls its author when the account is deleted', async () => {
+  // The client request id is per author and per event chat (#1545): one
+  // author can hold the same id in two events, and a second message with it
+  // in one event is refused by the unique.
+  it('lets one author hold a client request id in two events, and refuses a second message with it in one', async () => {
+    const host = await actors.user();
+    const author = await actors.user();
+    const [eventA, eventB] = await Promise.all([createdEventId(host), createdEventId(host)]);
+    const clientRequestId = `send-${randomUUID()}`;
+
+    await withBarrier(async ({ holder }) => {
+      await insertMessage(holder, { eventId: eventA, authorId: author.user.id, sequence: 1, clientRequestId });
+
+      // The control: the same id in another event chat is a different send.
+      await insertMessage(holder, { eventId: eventB, authorId: author.user.id, sequence: 1, clientRequestId });
+
+      await expect(
+        insertMessage(holder, { eventId: eventA, authorId: author.user.id, sequence: 2, clientRequestId }),
+      ).rejects.toMatchObject({
+        code: '23505',
+        constraint: 'event_chat_message_event_author_client_request_id_unique',
+      });
+    });
+
+    expect(await db.client.eventChatMessage.count({ where: { eventId: eventA } })).toBe(1);
+    expect(await db.client.eventChatMessage.count({ where: { eventId: eventB } })).toBe(1);
+  });
+
+  it('keeps one client request id apart between authors in an event, and unkeyed sends apart from each other', async () => {
     const host = await actors.user();
     const [first, second] = await Promise.all([actors.user(), actors.user()]);
+    const eventId = await createdEventId(host);
+    const clientRequestId = `send-${randomUUID()}`;
+
+    await withBarrier(async ({ holder }) => {
+      await insertMessage(holder, { eventId, authorId: first.user.id, sequence: 1, clientRequestId });
+      await insertMessage(holder, { eventId, authorId: second.user.id, sequence: 2, clientRequestId });
+      await insertMessage(holder, { eventId, authorId: first.user.id, sequence: 3 });
+      await insertMessage(holder, { eventId, authorId: first.user.id, sequence: 4 });
+    });
+
+    expect(await db.client.eventChatMessage.count({ where: { eventId } })).toBe(4);
+  });
+
+  // The author is a fresh account: it owns only what signing up gives it
+  // (sessions, its sign-in method, profile, preferences, role and wishlist), all
+  // of which cascade, and it created neither event.
+  // So nothing but the chat's own keys decides the delete (#1277).
+  //
+  // The author holds the same client request id in two events, which the
+  // per-event unique allows (#1545). What is under test is that once the
+  // account is deleted, the null-author rows keep the id and block no one.
+  it('keeps a message and nulls its author when the account is deleted', async () => {
+    const host = await actors.user();
+    const author = await actors.user();
     const [eventA, eventB] = await Promise.all([createdEventId(host), createdEventId(host)]);
     const clientRequestId = `send-${randomUUID()}`;
 
@@ -269,12 +313,11 @@ describe('event chat storage (#1543)', () => {
         holder.query<{ id: string }>('DELETE FROM users WHERE id = $1 RETURNING id', [userId]);
 
       const messages = [
-        await insertMessage(holder, { eventId: eventA, authorId: first.user.id, sequence: 1, clientRequestId }),
-        await insertMessage(holder, { eventId: eventB, authorId: second.user.id, sequence: 1, clientRequestId }),
+        await insertMessage(holder, { eventId: eventA, authorId: author.user.id, sequence: 1, clientRequestId }),
+        await insertMessage(holder, { eventId: eventB, authorId: author.user.id, sequence: 1, clientRequestId }),
       ];
 
-      await expect(deleteUser(first.user.id)).resolves.toEqual([{ id: first.user.id }]);
-      await expect(deleteUser(second.user.id)).resolves.toEqual([{ id: second.user.id }]);
+      await expect(deleteUser(author.user.id)).resolves.toEqual([{ id: author.user.id }]);
 
       const kept = await db.client.eventChatMessage.findMany({
         where: { id: { in: messages } },
@@ -283,8 +326,8 @@ describe('event chat storage (#1543)', () => {
       });
       expect(kept).toEqual([...messages].sort().map((id) => ({ id, authorId: null, clientRequestId })));
 
-      // Null authors are distinct under the per-author key, so an orphaned
-      // key blocks no one.
+      // Null authors are distinct under the per-event, per-author key, so an
+      // orphaned id blocks no one.
       await expect(
         insertMessage(holder, { eventId: eventA, authorId: null, sequence: 2, clientRequestId }),
       ).resolves.toEqual(expect.any(String));

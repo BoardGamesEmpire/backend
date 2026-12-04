@@ -65,6 +65,9 @@ CREATE TABLE "event_chat_states" (
 );
 
 -- CreateIndex
+CREATE INDEX "event_chat_messages_author_id_idx" ON "event_chat_messages"("author_id");
+
+-- CreateIndex
 CREATE INDEX "event_chat_messages_occurrence_id_idx" ON "event_chat_messages"("occurrence_id");
 
 -- CreateIndex
@@ -77,7 +80,7 @@ CREATE UNIQUE INDEX "event_chat_messages_event_id_sequence_key" ON "event_chat_m
 CREATE UNIQUE INDEX "event_chat_messages_event_id_id_key" ON "event_chat_messages"("event_id", "id");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "event_chat_message_author_client_request_id_unique" ON "event_chat_messages"("author_id", "client_request_id");
+CREATE UNIQUE INDEX "event_chat_message_event_author_client_request_id_unique" ON "event_chat_messages"("event_id", "author_id", "client_request_id");
 
 -- CreateIndex
 CREATE INDEX "event_chat_reactions_user_id_idx" ON "event_chat_reactions"("user_id");

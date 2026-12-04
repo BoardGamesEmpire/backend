@@ -505,7 +505,7 @@ export class AbilityFactory {
    * - it is expired (defense-in-depth — the loader already excludes expired rows,
    *   but a cached graph may outlive a row's `expiresAt`), or
    * - it is an allow on an attendance-only resource type, which only an event
-   *   role grants (#1543). A denial on one is still applied.
+   *   role grants (#1543). A denial on one still builds its rule.
    *
    * The CASL subject is the row's `resourceType`. When a `resourceId` is present the
    * rule is pinned to that instance via `{ ...rendered, id: resourceId }`; otherwise
@@ -575,8 +575,10 @@ export class AbilityFactory {
  * And no event role can hold a grant on `all` to widen it: the guards refuse
  * an unconditioned grant on an event role and one whose conditions don't name
  * `{{ eventId }}` (#458), and the check's probe refuses any condition on `all`
- * (#772). Direct permissions come last: a denial still applies, and an allow
- * on one of these types builds no rule ({@link buildsDirectPermissionRule}).
+ * (#772). Direct permissions come last: an allow on one of these types
+ * builds no rule ({@link buildsDirectPermissionRule}), and a denial builds its
+ * own, which denies nothing where its condition names the event, as the chat
+ * permissions' do.
  *
  * A plugin's ability and an API key's call it after every allow, so neither
  * reaches these types at all. The system actor's ability never calls it:
