@@ -141,6 +141,33 @@ describe('validatePluginManifest', () => {
       expectRejection(manifest({ version: 'one.two' }), ManifestErrorCode.VERSION_INVALID);
     });
 
+    it.each([
+      ['v1.2.0', "'v1.2.0' must be written as '1.2.0'"],
+      [' 1.2.0 ', "' 1.2.0 ' must be written as '1.2.0'"],
+      [
+        '1.2.0+build.7',
+        "'1.2.0+build.7' must be written as '1.2.0': build metadata doesn't tell versions apart, so bump a prerelease instead, such as '1.2.1-dev.1'",
+      ],
+      [
+        '1.2.0-beta.1+build.7',
+        "'1.2.0-beta.1+build.7' must be written as '1.2.0-beta.1': build metadata doesn't tell versions apart, so bump a prerelease instead, such as '1.2.0-beta.2'",
+      ],
+    ])('refuses %p, which semver reads but writes differently, naming the form to write (#318)', (version, message) => {
+      const error = expectRejection(manifest({ version }), ManifestErrorCode.VERSION_NOT_CANONICAL);
+
+      expect(error.issues).toContainEqual({ code: ManifestErrorCode.VERSION_NOT_CANONICAL, message, path: 'version' });
+    });
+
+    it('reports a version semver cannot read once, as VERSION_INVALID only (#318)', () => {
+      const error = expectRejection(manifest({ version: 'one.two' }), ManifestErrorCode.VERSION_INVALID);
+
+      expect(error.issues.map((issue) => issue.code)).not.toContain(ManifestErrorCode.VERSION_NOT_CANONICAL);
+    });
+
+    it('accepts a prerelease version as written (#318)', () => {
+      expect(() => validatePluginManifest(manifest({ version: '1.3.0-beta.2' }), options)).not.toThrow();
+    });
+
     it('rejects an invalid bgeCompat range', () => {
       expectRejection(manifest({ bgeCompat: '>=not-a-version' }), ManifestErrorCode.BGE_COMPAT_INVALID_RANGE);
     });

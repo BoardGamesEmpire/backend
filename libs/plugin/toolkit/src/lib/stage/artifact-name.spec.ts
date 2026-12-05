@@ -10,9 +10,12 @@ describe('artifactNameFor (#1093)', () => {
     expect(artifactNameFor(manifest({ slug: 'demo-sink', version: '1.2.0' }))).toBe('demo-sink-1.2.0');
   });
 
-  it('writes the version as semver does, so validate and build agree on the name', () => {
-    expect(artifactNameFor(manifest({ slug: 'demo-sink', version: 'v1.2.0' }))).toBe('demo-sink-1.2.0');
-  });
+  it.each(['v1.2.0', '1.2.0+build.7'])(
+    'falls back to package for %p, which the validator refuses as not canonical, so it is reported once (#318)',
+    (version) => {
+      expect(artifactNameFor(manifest({ slug: 'demo-sink', version }))).toBe(FALLBACK_ARTIFACT_NAME);
+    },
+  );
 
   it.each<[string, string]>([
     ['a slug the server refuses', manifest({ slug: '../evil', version: '1.2.0' })],
