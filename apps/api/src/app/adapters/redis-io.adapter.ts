@@ -37,15 +37,6 @@ export class RedisIoAdapter extends IoAdapter {
       // Socket.IO would answer its client files ahead of `allowRequest`, which
       // runs only for a handshake, and no client of this server loads them (#977).
       serveClient: false,
-      connectionStateRecovery: {
-        // Make configurable?
-        maxDisconnectionDuration: 2 * 60 * 1000,
-        // Gateways authenticate in namespace middleware, which also installs
-        // each frame's actor scope (#427). A recovered connection that skipped
-        // it would be accepted without its session being checked, and every
-        // frame it sent would then be refused for running outside a scope.
-        skipMiddlewares: false,
-      },
     };
 
     // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Nest declares a full ServerOptions here but hands it to socket.io's `new Server()`, which takes a Partial; so do the gateways' own options

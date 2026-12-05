@@ -68,8 +68,7 @@ export function connectionCredential(
  * It looks up the credential the connection authenticated with, read from the
  * handshake again for every frame. The handshake cannot change while the
  * socket is open, so no frame can be checked against any other session. It is
- * never kept on `client.data`, which socket.io hands to the adapter when a
- * connection drops in a way it can recover.
+ * never kept on `client.data`.
  *
  * The refusal carries the copy the handshake gives the same session. Its 401
  * ends the connection (`WsErrorFilter`).
