@@ -1,6 +1,6 @@
 import type { AddressInfo, Socket } from 'node:net';
 import { createServer } from 'node:net';
-import { Pool } from 'pg';
+import { Client, Pool } from 'pg';
 import { connectionStringParams, databasePoolConfig } from './pool-config';
 import { isDatabaseUnavailableError } from './utils/database-unavailable';
 
@@ -77,7 +77,26 @@ describe('databasePoolConfig (#1442)', () => {
   it('moves the options out of a socket-form URL', () => {
     const config = databasePoolConfig('postgres://u:p@/db?host=/var/run/postgresql&options=-c%20search_path%3Dx', {});
 
-    expect(config.connectionString).toBe('postgres://u:p@/db?host=%2Fvar%2Frun%2Fpostgresql');
+    expect(config.connectionString).toBe('postgres://u:p@/db?host=/var/run/postgresql');
+    expect(config.options).toBe('-c search_path=x -c TimeZone=UTC');
+  });
+
+  // node-postgres runs encodeURI over a string that holds a raw space, so a
+  // param re-encoded as %2F would reach it as the literal text, not a path.
+  it('keeps every other param as written, so the driver still reads a socket host', () => {
+    const config = databasePoolConfig(
+      'postgres://u:p q@localhost/db?host=/var/run/postgresql&options=-c%20search_path%3Dx&application_name=a:b',
+      {},
+    );
+
+    expect(config.connectionString).toBe('postgres://u:p q@localhost/db?host=/var/run/postgresql&application_name=a:b');
+    expect(new Client(config).host).toBe('/var/run/postgresql');
+  });
+
+  it('removes an options param whose name is percent-encoded, as node-postgres reads it', () => {
+    const config = databasePoolConfig('postgres://u:p@h/db?option%73=-c%20search_path%3Dx&schema=public', {});
+
+    expect(config.connectionString).toBe('postgres://u:p@h/db?schema=public');
     expect(config.options).toBe('-c search_path=x -c TimeZone=UTC');
   });
 

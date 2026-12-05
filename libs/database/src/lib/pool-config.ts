@@ -1,7 +1,7 @@
 import type { PoolConfig } from 'pg';
 
 /**
- * The time zone every database session runs in. `@prisma/adapter-pg` writes a
+ * The time zone every pool's database session runs in. `@prisma/adapter-pg` writes a
  * timestamp's UTC wall-clock with no offset and relabels the offsets it reads
  * back as `+00:00` (`formatDateTime`, `normalize_timestamptz`), so it is only
  * correct on a UTC database session. Without a pin the database session takes
@@ -37,7 +37,11 @@ export const DATABASE_CONNECT_TIMEOUT_MS = 10_000;
  * an empty one falls through to `PGOPTIONS`.
  *
  * A URL without `options` comes back unchanged; otherwise only `options` (every
- * occurrence, even an empty one) is removed from it. Only the query is parsed,
+ * occurrence, even an empty one) is removed from it, and every other param
+ * keeps its exact text. Re-encoding them would change what node-postgres
+ * reads: when the string holds a raw space it runs `encodeURI` over the whole
+ * string, so a `host=%2Fvar%2Frun%2Fpostgresql` written back by
+ * `URLSearchParams` stops being a socket path. Only the query is parsed,
  * so every connection string node-postgres accepts works, the socket form
  * (`postgres://u:p@/db?host=/var/run/postgresql`) included, which `new URL`
  * refuses. Nothing here throws, so no error carries the string, and its
@@ -49,12 +53,8 @@ export function databasePoolConfig(connectionString: string, processEnv: NodeJS.
   const hasUrlOptions = params.has('options');
   const inherited = params.getAll('options').at(-1) || processEnv['PGOPTIONS'] || '';
 
-  if (hasUrlOptions) {
-    params.delete('options');
-  }
-
   return {
-    connectionString: hasUrlOptions ? joinAtQuery(head, params, fragment) : connectionString,
+    connectionString: hasUrlOptions ? joinAtQuery(head, withoutOptions(query), fragment) : connectionString,
     options: `${inherited} -c TimeZone=${DATABASE_SESSION_TIME_ZONE}`.trim(),
     connectionTimeoutMillis: DATABASE_CONNECT_TIMEOUT_MS,
   };
@@ -101,9 +101,19 @@ function splitAtQuery(connectionString: string): ConnectionStringParts {
   return { fragment, head: beforeFragment.slice(0, queryAt), query: beforeFragment.slice(queryAt + 1) };
 }
 
-/** Joins what {@link splitAtQuery} cut, with `params` as the query, and no `?` when it is empty. */
-function joinAtQuery(head: string, params: URLSearchParams, fragment: string): string {
-  const query = params.toString();
+/**
+ * The query with every `options` param taken out and every other one left as
+ * written. Each `&`-separated piece is decoded alone, so `option%73` counts as
+ * `options`, as it does for node-postgres.
+ */
+function withoutOptions(query: string): string {
+  return query
+    .split('&')
+    .filter((piece) => !new URLSearchParams(piece).has('options'))
+    .join('&');
+}
 
+/** Joins what {@link splitAtQuery} cut, with `query` in place of the original, and no `?` when it is empty. */
+function joinAtQuery(head: string, query: string, fragment: string): string {
   return query === '' ? `${head}${fragment}` : `${head}?${query}${fragment}`;
 }
