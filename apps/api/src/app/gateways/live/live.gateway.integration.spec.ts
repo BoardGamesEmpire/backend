@@ -417,6 +417,41 @@ describe('LiveGateway (over a real socket) (#1533)', () => {
     return { answered: answered.then(() => delay(20)), release: () => release(), spy, started };
   };
 
+  /**
+   * Holds the next frame in `WsSessionGuard`, which looks the session up on
+   * every frame, until `release` is called. `started` resolves once it is
+   * held. The frames after it pass, so they can reach their handlers first.
+   */
+  const holdNextSessionLookup = () => {
+    let release: () => void = () => undefined;
+    let markStarted: () => void = () => undefined;
+    const started = new Promise<void>((resolve) => (markStarted = resolve));
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const auth = app.get(AuthService);
+    const lookup = auth.getSessionFromHeaders.bind(auth);
+
+    jest.spyOn(auth, 'getSessionFromHeaders').mockImplementationOnce(async (...args) => {
+      markStarted();
+      await gate;
+
+      return lookup(...args);
+    });
+
+    return { release: () => release(), started };
+  };
+
+  /**
+   * Whether the gateway has dropped a `frame` overtaken by a later frame about
+   * the same live topic. Such a frame is never answered, so the log is the
+   * only sign it was handled.
+   */
+  const overtakenLog = () => {
+    const debug = jest.spyOn(Logger.prototype, 'debug');
+
+    return (frame: 'subscribe' | 'unsubscribe'): boolean =>
+      debug.mock.calls.some(([message]) => String(message).startsWith(`Live ${frame} overtaken by a later frame`));
+  };
+
   describe('wiring (#1533)', () => {
     // A feature lib's provider injects the token and nothing else, so LiveModule
     // must be global for it to resolve at all (#1533).
@@ -811,6 +846,78 @@ describe('LiveGateway (over a real socket) (#1533)', () => {
       publisher.publish(topic, 'note:changed', { body: 'milk' });
       await sentinel(socket, OWNER);
       expect(frames.map(({ event }) => event)).toEqual(['sentinel']);
+    });
+
+    // Every frame's guards await, so a frame can reach its handler after one
+    // the socket sent later. The order that counts is the order the socket
+    // sent them, however long each frame's guards took (#1533).
+    describe('frames whose guards finish out of order (#1533)', () => {
+      it('never joins on a subscribe held in a guard while a later unsubscribe of the same live topic was handled (#1533)', async () => {
+        const overtaken = overtakenLog();
+        const socket = await connectedAs(OWNER);
+        const topic = noteTopic(OWNER, 'groceries');
+        const frames = framesOf(socket);
+        const authorize = jest.spyOn(note, 'authorize');
+        const held = holdNextSessionLookup();
+
+        socket.emit(LiveEvents.Subscribe, { correlationId: randomUUID(), topic });
+        await held.started;
+
+        // The unsubscribe is never answered, so its leave shows it was handled.
+        const serverSocket = namespace.sockets.get(String(socket.id));
+        const leave = jest.spyOn(serverSocket as NonNullable<typeof serverSocket>, 'leave');
+        socket.emit(LiveEvents.Unsubscribe, { topic });
+        await until(() => leave.mock.calls.some(([room]) => room === liveTopicRoom(topic)));
+        held.release();
+        await until(() => overtaken('subscribe'));
+
+        expect(authorize).not.toHaveBeenCalled();
+        expect(membersOf(topic)).toEqual([]);
+        publisher.publish(topic, 'note:changed', { body: 'milk' });
+        await sentinel(socket, OWNER);
+        expect(frames.map(({ event }) => event)).toEqual(['sentinel']);
+      });
+
+      it('keeps a later subscribe in the room when an unsubscribe of the same live topic sent before it was held in a guard (#1533)', async () => {
+        const overtaken = overtakenLog();
+        const socket = await connectedAs(OWNER);
+        const topic = noteTopic(OWNER, 'groceries');
+        const held = holdNextSessionLookup();
+
+        socket.emit(LiveEvents.Unsubscribe, { topic });
+        await held.started;
+        const frames = framesOf(socket);
+        await subscribed(socket, topic);
+        held.release();
+        await until(() => overtaken('unsubscribe'));
+
+        expect(membersOf(topic)).toEqual([socket.id]);
+        publisher.publish(topic, 'note:changed', { body: 'milk' });
+        await sentinel(socket, OWNER);
+        expect(frames.map(({ event }) => event)).toEqual([LiveEvents.Subscribed, 'note:changed', 'sentinel']);
+      });
+
+      it('never answers a subscribe held in a guard while a later subscribe to the same live topic was answered (#1533)', async () => {
+        const overtaken = overtakenLog();
+        const socket = await connectedAs(OWNER);
+        const topic = noteTopic(OWNER, 'groceries');
+        const frames = framesOf(socket);
+        const authorize = jest.spyOn(note, 'authorize');
+        const held = holdNextSessionLookup();
+        const older = { correlationId: randomUUID(), topic };
+
+        socket.emit(LiveEvents.Subscribe, older);
+        await held.started;
+        await subscribed(socket, topic);
+        held.release();
+        await until(() => overtaken('subscribe'));
+
+        expect(authorize).toHaveBeenCalledTimes(1);
+        expect(membersOf(topic)).toEqual([socket.id]);
+        await sentinel(socket, OWNER);
+        expect(frames.map(({ event }) => event)).toEqual([LiveEvents.Subscribed, 'sentinel']);
+        expect(frames.filter(({ args }) => JSON.stringify(args).includes(older.correlationId))).toEqual([]);
+      });
     });
   });
 
