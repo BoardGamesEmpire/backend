@@ -6,6 +6,7 @@ import { databaseUnreachable } from '@bge/database/testing';
 import {
   ClsLocaleResolver,
   CodedHttpException,
+  DatabaseUnavailableException,
   FALLBACK_LOCALE,
   I18N_CATALOG_DIR,
   I18nConfigModule,
@@ -747,6 +748,20 @@ describe('LiveGateway (over a real socket) (#1533)', () => {
           [
             expect.stringMatching(/overtaken.*: a bug in the type$/),
             expect.stringMatching(/^Error: a bug in the type\n\s+at /),
+          ],
+        ],
+      ],
+      // An HTTP exception is a refusal only below 500: a 5xx is an outage the
+      // type answered, which is as unreported as a bug once overtaken (#1533).
+      [
+        'thrown as a 5xx HTTP exception',
+        async (): Promise<LiveAuthorization<NoteState>> => {
+          throw new DatabaseUnavailableException(new Error('connection refused'));
+        },
+        [
+          [
+            expect.stringMatching(/overtaken.*: errors\.database\.unavailable$/),
+            expect.stringMatching(/^DatabaseUnavailableException: errors\.database\.unavailable\n\s+at /),
           ],
         ],
       ],

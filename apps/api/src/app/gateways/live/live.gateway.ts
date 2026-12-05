@@ -13,6 +13,7 @@ import type { BaseClientData } from '@bge/shared';
 import { HttpException, Logger, UsePipes } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { ConnectedSocket, MessageBody, SubscribeMessage, WebSocketGateway } from '@nestjs/websockets';
+import { Http } from '@status/codes';
 import type { Namespace, Socket } from 'socket.io';
 import { AuthenticatedGateway } from '../base/authenticated.gateway';
 import { WsFrameScope } from '../base/ws-frame-scope';
@@ -256,16 +257,16 @@ export class LiveGateway extends AuthenticatedGateway {
   }
 
   /**
-   * Logs the failure of a subscribe a later frame overtook. A refusal is
-   * expected, so it stays at debug. Anything else, such as a bug or a
-   * database outage, is logged as an error, since the client is never told
-   * of it and nothing else would report it (#1533). It uses Nest's
-   * `(message, stack)` form, with the error's message in the first argument:
-   * nestjs-pino drops an Error passed whole, and drops any argument after the
-   * message other than the stack.
+   * Logs the failure of a subscribe a later frame overtook. A refusal, an
+   * HTTP exception below 500, is expected, so it stays at debug. Anything
+   * else, such as a bug or an outage, is logged as an error, a 5xx HTTP
+   * exception included, since the client is never told of it and nothing else
+   * would report it (#1533). It uses Nest's `(message, stack)` form, with the
+   * error's message in the first argument: nestjs-pino drops an Error passed
+   * whole, and drops any argument after the message other than the stack.
    */
   private logOvertakenFailure(client: Socket, topic: string, error: unknown): void {
-    if (error instanceof HttpException) {
+    if (error instanceof HttpException && error.getStatus() < Http.InternalServerError) {
       this.logger.debug(`Live subscribe refusal overtaken by a later frame: socketId=${client.id} topic=${topic}`);
 
       return;
