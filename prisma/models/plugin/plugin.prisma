@@ -13,7 +13,9 @@ model Plugin {
   /// plugin per server; updates replace in place via the pending_* columns).
   slug String @unique
 
-  /// Currently ACTIVE manifest version (semver).
+  /// Currently ACTIVE manifest version, in canonical semver form (#318). Order
+  /// versions with compareVersions from @boardgamesempire/plugin-manifest,
+  /// never with orderBy: Postgres orders '1.10.0' before '1.9.0'.
   version String
 
   category PluginCategory
@@ -60,8 +62,9 @@ model Plugin {
   updateCheckEnabled Boolean   @default(false) @map("update_check_enabled")
   lastUpdateCheckAt  DateTime? @map("last_update_check_at") @db.Timestamptz(3)
 
-  /// Latest release surfaced by the update check under the effective
-  /// channel floor (#84), plus its channel and any security advisory text.
+  /// Latest release surfaced by the update check on the enabled release
+  /// channels (#84), plus its channel and any security advisory text. Order
+  /// versions with compareVersions, never with orderBy (#318).
   latestKnownVersion String? @map("latest_known_version")
   latestKnownChannel String? @map("latest_known_channel")
   securityAdvisory   String? @map("security_advisory")
@@ -70,7 +73,8 @@ model Plugin {
   /// active. Cleared on approve (columns promote) or reject (discarded).
   /// The five columns are set and cleared as one set; the migration's
   /// `plugins_staged_update_all_or_nothing` CHECK refuses a row with only
-  /// some of them (#357).
+  /// some of them (#357). Ordered like version: compareVersions, never
+  /// orderBy (#318).
   pendingVersion      String?   @map("pending_version")
   pendingManifestJson Json?     @map("pending_manifest_json")
   pendingSha256       String?   @map("pending_sha256")

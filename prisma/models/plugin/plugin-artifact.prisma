@@ -19,7 +19,8 @@ model PluginArtifact {
   /// Manifest slug of the plugin the artifact carries.
   slug String
 
-  /// Manifest version (semver) of the plugin the artifact carries.
+  /// Manifest version (canonical semver, #318) of the plugin the artifact
+  /// carries. Order with compareVersions, never orderBy.
   version String
 
   /// Size of the archive as received, before extraction.
