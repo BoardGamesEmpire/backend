@@ -1,3 +1,4 @@
+import { LiveEvents } from '@bge/live';
 import { WsErrorEvents } from '@bge/shared';
 import type { Actors } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
@@ -8,8 +9,19 @@ import { nextEvent } from '../support/socket';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
 
-/** Every WebSocket namespace the API serves, so each is held to the same reconnect rule. */
-const NAMESPACES = ['games/search'];
+/**
+ * Every WebSocket namespace the API serves, so each is held to the same
+ * reconnect rule, and a frame that makes that namespace answer the socket once
+ * before the drop (see the spec). `live` answers a malformed subscribe on
+ * `exception`.
+ */
+const NAMESPACES = [
+  { namespace: 'games/search', provoke: { event: 'search:start', payload: { correlationId: 'not-a-uuid' } } },
+  {
+    namespace: 'live',
+    provoke: { event: LiveEvents.Subscribe, payload: { topic: 'chess:1', correlationId: 'not-a-uuid' } },
+  },
+];
 
 /**
  * What a socket gets back when its transport drops and it reconnects (#1536).
@@ -21,7 +33,6 @@ const NAMESPACES = ['games/search'];
  */
 describe('WebSocket reconnect', () => {
   const baseUrl = requireBaseUrl(process.env);
-  const SEARCH_START = 'search:start';
 
   let db: TestDatabase;
   let actors: Actors;
@@ -42,9 +53,9 @@ describe('WebSocket reconnect', () => {
     await db.close();
   });
 
-  it.each(NAMESPACES)(
+  it.each(NAMESPACES.map(({ namespace, provoke }) => [namespace, provoke] as const))(
     '%s: a socket whose transport drops comes back with nothing recovered (#1536)',
-    async (namespace) => {
+    async (namespace, provoke) => {
       const { credentials } = await actors.user();
       const socket = io(`${baseUrl}/${namespace}`, {
         forceNew: true,
@@ -59,10 +70,10 @@ describe('WebSocket reconnect', () => {
 
       // socket.io restores a session only from an offset the client received on
       // a packet that went through the adapter's broadcast path, so have the
-      // server answer this socket once before the drop. A malformed frame is
-      // answered on `exception`.
+      // server answer this socket once before the drop. Each namespace has a
+      // frame it refuses on `exception`.
       const answered = nextEvent(socket, WsErrorEvents.Exception);
-      socket.emit(SEARCH_START, { correlationId: 'not-a-uuid' });
+      socket.emit(provoke.event, provoke.payload);
       await answered;
 
       const idBefore = socket.id;

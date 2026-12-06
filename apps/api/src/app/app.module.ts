@@ -64,6 +64,7 @@ import { API_CACHE_NAMESPACE, configModuleOptions } from './configuration';
 import { WsFrameScope } from './gateways/base/ws-frame-scope';
 import { WsTranslator } from './gateways/base/ws-translator';
 import { GameSearchGateway } from './gateways/game/search.gateway';
+import { LiveModule } from './gateways/live/live.module';
 import { UnreadablePathMiddleware } from './http/unreadable-path.middleware';
 import { TransactionDeadlockInterceptor } from './interceptors/transaction-deadlock.interceptor';
 import { UserAwareCacheInterceptor } from './interceptors/user-aware-cache.interceptor';
@@ -222,6 +223,9 @@ import { apiPluginModuleOptions } from './plugin-module.options';
     HouseholdModule,
     LanguageModule,
     ListModule,
+    // The live namespace (#1533). Global, so a feature module injects
+    // LIVE_PUBLISHER knowing only @bge/live.
+    LiveModule,
     MediaModule,
     MetricsModule,
     NotificationsModule,

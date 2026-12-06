@@ -14,7 +14,7 @@ const buildSession = (overrides: {
       isAnonymous: overrides.isAnonymous ?? false,
     },
     session: {
-      id: 'sess-1',
+      id: 'session-1',
       userId: overrides.userId ?? 'user-1',
       expiresAt: new Date(Date.now() + 60_000),
       impersonatedBy: overrides.impersonatedBy ?? null,
@@ -36,9 +36,16 @@ describe('buildWsClientData', () => {
 
     expect(accept(outcome)).toEqual({
       userId: 'user-42',
+      sessionId: 'session-1',
       actor: { kind: 'user', userId: 'user-42' },
       correlationId: expect.stringMatching(CORRELATION_UUID),
     });
+  });
+
+  it("carries the session id, so the session's sockets can be reached as one (#1533)", () => {
+    const outcome = buildWsClientData(buildSession({}), {});
+
+    expect(accept(outcome).sessionId).toBe('session-1');
   });
 
   it('handles undefined isAnonymous as non-anonymous (anonymous plugin disabled)', () => {

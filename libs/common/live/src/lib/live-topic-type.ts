@@ -1,0 +1,42 @@
+import type { Actor } from '@bge/actor-context';
+import type { CodedHttpException } from '@bge/i18n';
+import { DiscoveryService } from '@nestjs/core';
+
+/** Who subscribes: their actor and the session and user their socket belongs to (#1533). */
+export interface LiveSubscriber {
+  readonly actor: Actor;
+  readonly sessionId: string;
+  readonly userId: string;
+}
+
+/** Why a subscriber is refused: 'not-found' is the plain not-found answer, an exception is sent as it is (#1533). */
+export type LiveRefusal = 'not-found' | CodedHttpException;
+
+/** A live topic type's verdict on a subscriber: allowed with the state to send, or refused (#1533). */
+export type LiveAuthorization<State> =
+  { readonly allowed: true; readonly state: State } | { readonly allowed: false; readonly refusal: LiveRefusal };
+
+/**
+ * One kind of live topic, such as an event chat. It parses the live topic
+ * strings it owns and decides, as the subscriber, whether they may follow one
+ * (#1533).
+ */
+export interface LiveTopicType<Params = unknown, State = unknown> {
+  /** Domain event names that may change `authorize`'s answer; read from #1534. */
+  readonly affectedBy: readonly string[];
+
+  authorize(subscriber: LiveSubscriber, params: Params): Promise<LiveAuthorization<State>>;
+
+  /** Unique across registered types; boot refuses a duplicate. */
+  readonly name: string;
+
+  /** Params when `topic` is this type's, else null. Never throws. */
+  parse(topic: string): Params | null;
+}
+
+/**
+ * Marks a provider as a live topic type, so the live namespace finds it at boot by discovery (#1533).
+ * Nest's discovery metadata is inherited, so providing a subclass of a registered type registers the subclass too,
+ * and a live topic type must be a singleton (default-scoped) provider.
+ */
+export const RegisterLiveTopicType = DiscoveryService.createDecorator<void>();

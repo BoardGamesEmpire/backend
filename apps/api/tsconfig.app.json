@@ -44,6 +44,9 @@
       "path": "../../libs/common/shared/tsconfig.lib.json"
     },
     {
+      "path": "../../libs/common/live/tsconfig.lib.json"
+    },
+    {
       "path": "../../libs/common/testing/tsconfig.lib.json"
     },
     {

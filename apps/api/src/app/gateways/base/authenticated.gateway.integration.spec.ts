@@ -14,6 +14,7 @@ import {
   i18nValidationMessage,
   LocaleResolutionService,
 } from '@bge/i18n';
+import { sessionRoom, userRoom } from '@bge/live';
 import type { UserWithRoles } from '@bge/permissions';
 import {
   AbilityService,
@@ -29,7 +30,7 @@ import type { INestApplication } from '@nestjs/common';
 import { Logger, Module, UsePipes } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { ThrottlerModule, ThrottlerStorageService } from '@nestjs/throttler';
-import { MessageBody, SubscribeMessage, WebSocketGateway } from '@nestjs/websockets';
+import { MessageBody, SubscribeMessage, WebSocketGateway, WebSocketServer } from '@nestjs/websockets';
 import { IsString } from 'class-validator';
 import { ClsModule } from 'nestjs-cls';
 import { I18nModule, I18nService } from 'nestjs-i18n';
@@ -38,6 +39,7 @@ import type { IncomingHttpHeaders } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Observable } from 'rxjs';
+import type { Namespace } from 'socket.io';
 import type { Socket as ClientSocket } from 'socket.io-client';
 import { io } from 'socket.io-client';
 import { createThrottlers } from '../../lib/throttlers';
@@ -54,8 +56,23 @@ const USER_B = 'user-b';
 const USER_WITHOUT_READ = 'user-without-read';
 const USER_WITHOUT_ROLE_GRAPH = 'user-without-role-graph';
 
+/** Connected only by the room tests, so no other test's closing socket is still in its rooms. */
+const USER_WITH_TWO_SESSIONS = 'user-with-two-sessions';
+
 /** Each token authenticates as the user of the same name; one fails its lookup. */
 const OUTAGE_TOKEN = 'token-outage';
+
+/**
+ * The bearer token of one of `userId`'s sessions. A user's sessions are told
+ * apart by name, after a `~`, and a token without one is the user's first.
+ */
+const tokenOf = (userId: string, session?: string): string => `token-${userId}${session ? `~${session}` : ''}`;
+
+/**
+ * The id of one of `userId`'s sessions, which shares nothing with its token,
+ * so a room named by the token can't pass for one named by the id (#1533).
+ */
+const sessionIdOf = (userId: string, session = 'first'): string => `sid-${userId}-${session}`;
 
 /**
  * How many frames one user may send one handler in the throttle window. Low
@@ -124,8 +141,9 @@ const scopeOf = (userId: string) => ({
 /**
  * A session lookup that can be held open, so a client's first frame reaches
  * the server while its connection is still being authenticated. Each bearer
- * token names the user of the same name, and a user's session is gone once
- * it is in `endedSessions`.
+ * token names the user of the same name, and which of their sessions
+ * ({@link tokenOf}), and a user's sessions are gone once the user is in
+ * `endedSessions`.
  */
 class GatedAuthService {
   private gate: Promise<void> = Promise.resolve();
@@ -158,14 +176,14 @@ class GatedAuthService {
       throw new Error('connect ECONNREFUSED redis:6379');
     }
 
-    const userId = token?.replace(/^token-/, '');
+    const [userId, session] = token?.replace(/^token-/, '').split('~') ?? [];
     if (!userId || this.endedSessions.has(userId)) {
       return null;
     }
 
     return {
       user: { id: userId, isAnonymous: false },
-      session: { expiresAt: new Date(Date.now() + 60_000) },
+      session: { id: sessionIdOf(userId, session), expiresAt: new Date(Date.now() + 60_000) },
     };
   }
 
@@ -222,6 +240,10 @@ class MarkedDto {
 @WebSocketGateway({ namespace: 'marked' })
 class MarkedGateway extends AuthenticatedGateway {
   protected readonly logger = new Logger(MarkedGateway.name);
+
+  /** Its namespace, through which a test reaches the server and every other namespace. */
+  @WebSocketServer()
+  readonly namespace!: Namespace;
 
   @UsePipes(new WsValidationPipe())
   @SubscribeMessage('mark')
@@ -411,21 +433,25 @@ describe('AuthenticatedGateway (over a real socket)', () => {
   });
 
   /**
-   * A socket authenticating as `userId`, not yet connected. `headers` go on
-   * its handshake beside the token.
+   * A socket authenticating as `userId` on `namespace`, not yet connected, with
+   * the token of the user's `session` (their first if none is named).
+   * `headers` go on its handshake beside the token.
    */
   const socketAs = (
     userId: string,
     namespace = 'games/search',
-    acceptLanguage?: string,
-    headers: Record<string, string> = {},
+    {
+      acceptLanguage,
+      headers = {},
+      session,
+    }: { acceptLanguage?: string; headers?: Record<string, string>; session?: string } = {},
   ): ClientSocket => {
     const socket = io(`${baseUrl}/${namespace}`, {
       autoConnect: false,
       forceNew: true,
       reconnection: false,
       transports: ['websocket'],
-      auth: { token: `token-${userId}` },
+      auth: { token: tokenOf(userId, session) },
       extraHeaders: { ...(acceptLanguage && { 'accept-language': acceptLanguage }), ...headers },
     });
     sockets.push(socket);
@@ -519,6 +545,51 @@ describe('AuthenticatedGateway (over a real socket)', () => {
       expect(queryLocalGames.mock.calls.map(([, scope]) => scope)).toEqual([scopeOf(USER_A)]);
       expect(coordinatorSaw).toEqual([userActor(USER_A)]);
       expect(filterSaw).toEqual([userActor(USER_A)]);
+    });
+  });
+
+  describe('the rooms a connection joins', () => {
+    /** The ids of the server's sockets in `room` on `namespace`, sorted. */
+    const socketIdsIn = async (namespace: string, room: string): Promise<string[]> => {
+      const members = await app.get(MarkedGateway).namespace.server.of(namespace).in(room).fetchSockets();
+
+      return members.map(({ id }) => id).sort();
+    };
+
+    it("joins each connection to its user's and its session's rooms, on every namespace (#1533)", async () => {
+      // games/search is a real gateway, which shows the rooms aren't the live
+      // namespace's alone.
+      for (const namespace of ['marked', 'games/search']) {
+        const [first, second] = await Promise.all([
+          connected(socketAs(USER_WITH_TWO_SESSIONS, namespace)),
+          connected(socketAs(USER_WITH_TWO_SESSIONS, namespace, { session: 'second' })),
+        ]);
+
+        expect(await socketIdsIn(`/${namespace}`, userRoom(USER_WITH_TWO_SESSIONS))).toEqual(
+          [first.id, second.id].sort(),
+        );
+        expect(await socketIdsIn(`/${namespace}`, sessionRoom(sessionIdOf(USER_WITH_TWO_SESSIONS)))).toEqual([
+          first.id,
+        ]);
+        expect(await socketIdsIn(`/${namespace}`, sessionRoom(sessionIdOf(USER_WITH_TWO_SESSIONS, 'second')))).toEqual([
+          second.id,
+        ]);
+      }
+    });
+
+    /**
+     * Room names travel through the adapter's Redis stream, so a room named by
+     * the token would hand a live credential to whatever reads it (#1533).
+     */
+    it('never names a room by the session token (#1533)', async () => {
+      const socket = await connected(socketAs(USER_WITH_TWO_SESSIONS, 'marked'));
+      const [joined] = await app.get(MarkedGateway).namespace.in(String(socket.id)).fetchSockets();
+      const rooms = [...joined.rooms];
+
+      expect(rooms.sort()).toEqual(
+        [socket.id, userRoom(USER_WITH_TWO_SESSIONS), sessionRoom(sessionIdOf(USER_WITH_TWO_SESSIONS))].sort(),
+      );
+      expect(rooms.filter((room) => room.includes(tokenOf(USER_WITH_TWO_SESSIONS)))).toEqual([]);
     });
   });
 
@@ -685,7 +756,7 @@ describe('AuthenticatedGateway (over a real socket)', () => {
     const theirSession = { authorization: `Bearer token-${USER_B}`, cookie: `bge_auth_.session_token=token-${USER_B}` };
 
     it("is its connection's, whatever session its handshake headers name", async () => {
-      const socket = await connected(socketAs(USER_A, 'games/search', undefined, theirSession));
+      const socket = await connected(socketAs(USER_A, 'games/search', { headers: theirSession }));
       endedSessions.add(USER_B);
       const frame = searchStart();
       const outcome = searchOutcome(socket, frame.correlationId);
@@ -703,7 +774,7 @@ describe('AuthenticatedGateway (over a real socket)', () => {
     });
 
     it('refuses a frame once its own session ends, though its handshake headers name a live one', async () => {
-      const socket = await connected(socketAs(USER_A, 'games/search', undefined, theirSession));
+      const socket = await connected(socketAs(USER_A, 'games/search', { headers: theirSession }));
       endedSessions.add(USER_A);
       const told = new Promise<WsErrorPayload>((resolve) => socket.once(WsErrorEvents.AuthError, resolve));
 
@@ -869,7 +940,7 @@ describe('AuthenticatedGateway (over a real socket)', () => {
 
     it("translates a frame's copy in the locale its handshake resolved, from its user and Accept-Language", async () => {
       const translate = jest.spyOn(i18n, 'translate');
-      const socket = await connected(socketAs(USER_A, 'marked', 'fr-CA,fr;q=0.9'));
+      const socket = await connected(socketAs(USER_A, 'marked', { acceptLanguage: 'fr-CA,fr;q=0.9' }));
       const refused = refusalOf(socket);
 
       socket.emit('mark', { query: 42 });

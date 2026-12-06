@@ -2,6 +2,7 @@ import { AuthService } from '@bge/auth';
 import { describeDatabaseError } from '@bge/database';
 import type { I18nMessage, I18nPath } from '@bge/i18n';
 import { asDatabaseUnavailable, isI18nMessage, t } from '@bge/i18n';
+import { sessionRoom, userRoom } from '@bge/live';
 import { PoliciesGuard } from '@bge/permissions';
 import type { BaseClientData } from '@bge/shared';
 import type { WsRefusalReason } from '@bge/utils';
@@ -169,6 +170,14 @@ export abstract class AuthenticatedGateway implements OnGatewayInit, OnGatewayCo
 
     const locale = await this.translator.localeOf(client, outcome.data.userId);
     client.data = { ...outcome.data, locale } satisfies BaseClientData;
+
+    // Every namespace's sockets join their user's and their session's rooms,
+    // so a change to either reaches each of them, whatever namespace it is on
+    // (#1533). Joined here, past every refusal and before the connection is
+    // accepted, so a socket is in both before its first frame. The session's
+    // room is named by its id, never its token, which the adapter would carry
+    // through Redis.
+    await client.join([userRoom(outcome.data.userId), sessionRoom(outcome.data.sessionId)]);
     this.frameScope.bind(client);
 
     client.onAny((event, ...args) => {

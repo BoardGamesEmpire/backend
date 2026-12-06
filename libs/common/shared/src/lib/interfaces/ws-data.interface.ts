@@ -23,5 +23,13 @@ export interface BaseClientData {
    */
   readonly locale: string;
 
+  /**
+   * The id of the session the connection authenticated with, which names the
+   * room of that session's sockets, so ending the session can reach them
+   * (#1533). Never its token: room names travel through the adapter's Redis
+   * stream.
+   */
+  readonly sessionId: string;
+
   readonly userId: string;
 }
