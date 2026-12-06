@@ -1,0 +1,87 @@
+import type { Prisma } from '@bge/database';
+import type { PluginManifestValidationResult } from '@boardgamesempire/plugin-manifest';
+import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
+import { PluginConfigSchemaUnusableError } from '../config/config-schema.errors';
+import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
+import { activeManifestOf } from '../manifest/active-manifest';
+import { assertServerSettingsAdmitSwitchOn } from './server-settings-gate';
+import { PluginServerSettingsRequiredError } from './unit.errors';
+
+describe("the server's settings gate (#697)", () => {
+  const requiringSchema = {
+    type: 'object',
+    properties: { webhookUrl: { type: 'string' } },
+    required: ['webhookUrl'],
+  };
+
+  /** The re-validated active manifest a switch-on hands the gate. */
+  const validatedWith = (schema: Record<string, unknown>): PluginManifestValidationResult => ({
+    manifest: buildPluginManifest({ scope: 'household', config: { schema, requiresHouseholdConfig: false } }),
+    permissionChecks: [],
+    declaredPermissions: [],
+    externalPermissionChecks: [],
+    warnings: [],
+  });
+
+  let configSchema: PluginConfigSchemaService;
+
+  beforeEach(() => {
+    configSchema = new PluginConfigSchemaService();
+  });
+
+  const gate = (schema: Record<string, unknown>, serverConfig: unknown) => () =>
+    assertServerSettingsAdmitSwitchOn(configSchema, validatedWith(schema), serverConfig as Prisma.JsonValue);
+
+  it('admits a switch-on while the server document conforms', () => {
+    expect(gate(requiringSchema, { webhookUrl: 'https://server.test' })).not.toThrow();
+    expect(gate({}, {})).not.toThrow();
+  });
+
+  it('refuses a switch-on while the active schema rejects the server document, naming the plugin', () => {
+    for (const serverConfig of [{}, { webhookUrl: 42 }]) {
+      expect(gate(requiringSchema, serverConfig)).toThrow(
+        expect.objectContaining({ constructor: PluginServerSettingsRequiredError, pluginSlug: 'demo-sink' }),
+      );
+    }
+  });
+
+  it('refuses a server document that is not an object, however permissive the schema', () => {
+    // A Json column admits them, and the rule rejects every one (#1151).
+    for (const serverConfig of [[], null, 'text', 7]) {
+      expect(gate({}, serverConfig)).toThrow(PluginServerSettingsRequiredError);
+    }
+  });
+
+  it("refuses a schema that cannot be used as unusable, with the compiler's reason, whatever the document", () => {
+    for (const serverConfig of [{}, { webhookUrl: 42 }]) {
+      const switchOn = gate({ type: 'no-such-type' }, serverConfig);
+
+      expect(switchOn).toThrow(PluginConfigSchemaUnusableError);
+      expect(switchOn).not.toThrow(PluginServerSettingsRequiredError);
+      // The compiler's own reason, not the fallback sentence.
+      expect(switchOn).not.toThrow('the config schema cannot be used');
+    }
+  });
+
+  /**
+   * The read and the gate judge the server's document through one rule, so
+   * they cannot disagree: the gate refuses exactly the documents the read
+   * makes every household and user unit `unavailable` over.
+   */
+  it.each<[string, unknown]>([
+    ['{}', {}],
+    ['{ webhookUrl: 42 }', { webhookUrl: 42 }],
+    ["{ webhookUrl: 'https://x.test' }", { webhookUrl: 'https://x.test' }],
+    ['[]', []],
+    ['null', null],
+  ])('agrees with the rule about the server document %s', (_name, serverConfig) => {
+    const verdict = activeManifestOf(validatedWith(requiringSchema), configSchema).judgeConfig(serverConfig);
+
+    if (verdict === 'conforms') {
+      expect(gate(requiringSchema, serverConfig)).not.toThrow();
+    } else {
+      expect(verdict).toBe('rejected');
+      expect(gate(requiringSchema, serverConfig)).toThrow(PluginServerSettingsRequiredError);
+    }
+  });
+});

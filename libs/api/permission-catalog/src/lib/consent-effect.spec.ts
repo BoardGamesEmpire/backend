@@ -110,7 +110,14 @@ describe('loadConsentDecisionsInForce (#772)', () => {
     scopeId: '',
     decidedRiskLevel: RiskLevel.Low,
     status: PluginGrantStatus.Granted,
-    plugin: { slug: 'tabletop-sync', version: '1.0.0', manifestJson: {}, enabled: true, uninstalledAt: null },
+    plugin: {
+      slug: 'tabletop-sync',
+      version: '1.0.0',
+      manifestJson: {},
+      enabled: true,
+      uninstalledAt: null,
+      config: {},
+    },
     ...overrides,
   });
 
@@ -319,5 +326,89 @@ describe('loadConsentDecisionsInForce (#772)', () => {
     ] as never);
 
     await expect(inForce()).resolves.toEqual([]);
+  });
+
+  /**
+   * The server's settings (`Plugin.config`) are judged for every unit, as the
+   * ability read judges them (#697): while the active schema rejects them, or
+   * cannot be used, no decision of the plugin confers anything at any scope,
+   * so none is in force for an edit to take away.
+   */
+  describe("the server's settings (#697)", () => {
+    const REJECTED = { webhookUrl: 42 };
+
+    /** One decision at each scope, the household's and the user's units switched on and holding conforming documents. */
+    const everyScope = (
+      pluginId: string,
+      plugin: Record<string, unknown>,
+      decidedRiskLevel: RiskLevel = RiskLevel.Low,
+    ) => [
+      stored({ pluginId, plugin, decidedRiskLevel }),
+      stored({ pluginId, plugin, decidedRiskLevel, scopeType: PluginGrantScope.Household, scopeId: 'h1' }),
+      stored({ pluginId, plugin, decidedRiskLevel, scopeType: PluginGrantScope.User, scopeId: 'u1' }),
+    ];
+
+    /** A reading that requests the slug at every scope, its schema judging as `judgeConfig` does. */
+    const judging = (judgeConfig: (document: unknown) => string) => {
+      const reading = requestedAt(...Object.values(PluginGrantScope));
+
+      return { ...reading, manifest: { ...reading.manifest, judgeConfig } };
+    };
+
+    beforeEach(() => {
+      db.householdPlugin.findMany.mockResolvedValue(
+        ['plugin-1', 'plugin-2'].map((pluginId) => ({
+          householdId: 'h1',
+          pluginId,
+          enabled: true,
+          config: {},
+        })) as never,
+      );
+      db.userPlugin.findMany.mockResolvedValue(
+        ['plugin-1', 'plugin-2'].map((pluginId) => ({ userId: 'u1', pluginId, enabled: true })) as never,
+      );
+    });
+
+    it('counts no decision as affected while the server document fails (#697)', async () => {
+      const judgeConfig = jest.fn((document: unknown) => (document === REJECTED ? 'rejected' : 'conforms'));
+      reader.read.mockReturnValue(judging(judgeConfig));
+      // The control: a second plugin whose server document conforms keeps all
+      // three. Its decisions are told apart by their risk level, since a
+      // decision in force carries no plugin id.
+      db.pluginGrant.findMany.mockResolvedValue([
+        ...everyScope('plugin-1', { ...stored().plugin, config: REJECTED }),
+        ...everyScope('plugin-2', { ...stored().plugin, slug: 'other-plugin' }, RiskLevel.High),
+      ] as never);
+
+      const kept = await inForce();
+
+      expect(kept).toEqual(
+        [PluginGrantScope.Server, PluginGrantScope.Household, PluginGrantScope.User].map((scopeType) => ({
+          scopeType,
+          decidedRiskLevel: RiskLevel.High,
+          status: PluginGrantStatus.Granted,
+        })),
+      );
+      expect(judgeConfig).toHaveBeenCalledWith(REJECTED);
+    });
+
+    it('counts no decision as affected under a config schema that cannot be used, at any scope (#697)', async () => {
+      reader.read.mockReturnValue(judging(() => 'schema-unusable'));
+      db.pluginGrant.findMany.mockResolvedValue(everyScope('plugin-1', stored().plugin) as never);
+
+      await expect(inForce()).resolves.toEqual([]);
+    });
+
+    it("reads each plugin's server document with its decisions, in the one decision query", async () => {
+      db.pluginGrant.findMany.mockResolvedValue([]);
+
+      await inForce();
+
+      expect(db.pluginGrant.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          select: expect.objectContaining({ plugin: { select: expect.objectContaining({ config: true }) } }),
+        }),
+      );
+    });
   });
 });

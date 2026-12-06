@@ -82,15 +82,17 @@ export interface PluginFeatureUnitState {
   /**
    * What keeps the unit from running apart from the two switches, its own
    * and the Server switch (#1151): `unavailable` when the server cannot run it
-   * for this unit whatever its settings say, `needs_configuration` when the
-   * household's settings do not fit the active schema, `null` when nothing
-   * does. Worked out on every read from the active manifest and the unit's
-   * document, and reported whether or not the unit is switched on, so a
-   * client can say what a switch-on would meet. It leaves one refusal out:
-   * a first switch-on the manifest requires a document for
-   * (`requiresHouseholdConfig`) is refused when it brings none, whatever the
-   * rule says about `{}`. `null` for an uninstalled plugin, for which nothing
-   * is worked out.
+   * for this unit whatever its settings say (for a household or user unit,
+   * that includes server settings that do not fit the active schema, #697),
+   * `needs_configuration` when the unit's own settings do not fit it (the
+   * household's, or the server's for the Server unit), `null` when nothing
+   * does. Worked out on every read from the active manifest, the server's
+   * settings and a household's document, and reported whether or not the
+   * unit is switched on, so a client can say what a switch-on would meet. It
+   * leaves one refusal out: a first switch-on the manifest requires a
+   * document for (`requiresHouseholdConfig`) is refused when it brings none,
+   * whatever the rule says about `{}`. `null` for an uninstalled plugin, for
+   * which nothing is worked out.
    */
   readonly dormancy: PluginUnitDormancy | null;
 
@@ -290,6 +292,9 @@ export class PluginFeatureStateService {
           uninstalledAt: true,
           installedAt: true,
           manifestJson: true,
+          // The server's settings, which the dormancy rule judges for every
+          // unit (#697). Judged here, never served.
+          config: true,
         },
       }),
       loadPluginUnitEnablement(this.db, pluginId, unit),
@@ -328,18 +333,29 @@ export class PluginFeatureStateService {
       this.options,
       (pluginSlug, detail, issues) => new PluginFeatureStateManifestError(pluginSlug, detail, issues),
     );
-    // Worked out on this read from the active manifest and the unit's
-    // document, never stored (#1151). `revalidateStoredManifest` above threw
-    // for an unreadable manifest, so the rule always receives one here.
-    const dormancy = derivePluginUnitDormancy({
-      scopeType: unit.scopeType,
-      manifest: activeManifestOf(validated, this.configSchema),
-      retainedConfig: unitState.retainedConfig,
-    });
-    // Dormancy is an independent component of the predicate: the household's
-    // switch survives a scope narrowing or a schema tightening, so a unit can
-    // be switched on and still serve nothing. Consent is deliberately absent
-    // (#1149).
+    // Worked out on this read from the active manifest, the server's settings
+    // and, for a household, the unit's own document; never stored (#1151,
+    // #697). `revalidateStoredManifest` above threw for an unreadable
+    // manifest, so the rule always receives one here. The input is built from
+    // the scope type, never from `retainedConfig === null`: a household's
+    // stored JSON null is a document the rule rejects.
+    const manifest = activeManifestOf(validated, this.configSchema);
+    // No secret store yet: #581 adds the names each part holds.
+    const server = { document: plugin.config, secrets: new Set<string>() };
+    const dormancy = derivePluginUnitDormancy(
+      unit.scopeType === 'Household'
+        ? {
+            scopeType: unit.scopeType,
+            manifest,
+            server,
+            unit: { document: unitState.retainedConfig, secrets: new Set<string>() },
+          }
+        : { scopeType: unit.scopeType, manifest, server, unit: null },
+    );
+    // Dormancy is an independent component of the predicate: a unit's switch
+    // survives a scope narrowing, a schema tightening or a server settings
+    // change, so a unit can be switched on and still serve nothing. Consent
+    // is deliberately absent (#1149).
     const served = plugin.enabled && isPluginUnitServed(unitState, dormancy);
 
     const { standing: consent, refusedSlugs } = await this.standing.resolveDetailed(

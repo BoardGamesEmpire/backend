@@ -6,9 +6,9 @@ import type { PluginUnitCoordinates } from './plugin-grant.constants';
  * A unit's enablement state for one plugin, components preserved (feature
  * state reports them separately).
  *
- * Dormancy is not a component: it is worked out from the active manifest and
- * `retainedConfig` by {@link derivePluginUnitDormancy} (#1151), which the
- * caller runs with the manifest it reads.
+ * Dormancy is not a component: it is worked out from the active manifest, the
+ * server's document and `retainedConfig` by {@link derivePluginUnitDormancy}
+ * (#1151, #697), which the caller runs with the manifest it reads.
  *
  * Consent is not a component either: a unit that still owes a required
  * permission keeps serving on the grants it gave, and the ability denies what
@@ -22,11 +22,13 @@ export interface PluginUnitEnablement {
   readonly enabled: boolean;
 
   /**
-   * The document {@link derivePluginUnitDormancy} judges (#1151): a household
-   * unit enablement's `config` exactly as stored (a stored JSON `null`
-   * included, which the rule rejects), and `{}` for a household with no unit
-   * enablement. `null` for Server and User units, whose configuration the
-   * rule never judges.
+   * The unit's own document, which {@link derivePluginUnitDormancy} judges as
+   * `unit.document` (#1151): a household unit enablement's `config` exactly as
+   * stored (a stored JSON `null` included, which the rule rejects), and `{}`
+   * for a household with no unit enablement. `null` for Server and User
+   * units, which hold no document of their own here: the server's document is
+   * `Plugin.config`, which the rule judges for every unit (#697), and
+   * per-user settings belong to #228.
    */
   readonly retainedConfig: Prisma.JsonValue | null;
 }
@@ -36,44 +38,102 @@ export const PLUGIN_UNIT_DORMANCY_CODES = ['unavailable', 'needs_configuration']
 export type PluginUnitDormancy = (typeof PLUGIN_UNIT_DORMANCY_CODES)[number];
 
 /**
+ * The settings one part of a plugin holds, as the dormancy rule reads them
+ * (#697): the document exactly as stored, and the names of the plugin secrets
+ * that part holds. `secrets` is empty until the secret store is wired in
+ * (#581); the rule takes it now so no caller changes shape again.
+ */
+export interface PluginHeldSettings {
+  readonly document: unknown;
+  readonly secrets: ReadonlySet<string>;
+}
+
+/**
+ * What {@link derivePluginUnitDormancy} reads. The type is keyed on `scopeType`
+ * so a Household unit always carries its own settings: build `unit` from the
+ * scope type, never from `retainedConfig === null`, since a household's stored
+ * JSON `null` is a document the rule must reject, not an absent one (#697).
+ * Per-user settings (#228) will widen the User arm to carry settings.
+ */
+export type PluginUnitDormancyInput = {
+  /** `null` when the stored manifest cannot be read. */
+  readonly manifest: PluginActiveManifest | null;
+
+  /** The server's settings: `Plugin.config` as stored. Judged for every scope. */
+  readonly server: PluginHeldSettings;
+} & (
+  | {
+      readonly scopeType: 'Household';
+
+      /** The household's settings, its document `{}` when it has no unit enablement. */
+      readonly unit: PluginHeldSettings;
+    }
+  | {
+      readonly scopeType: 'Server' | 'User';
+
+      /** Server and User units hold no document of their own here (#228 adds the User's). */
+      readonly unit: null;
+    }
+);
+
+/**
  * Whether a unit is dormant, worked out from the active manifest and the
- * unit's retained document rather than stored (#1151): `'unavailable'` when
- * the unit cannot run whatever its document says, `'needs_configuration'`
- * when a household's document is what the schema rejects, `null` otherwise.
+ * settings the unit depends on rather than stored (#1151, #697):
+ * `'unavailable'` when the unit cannot run whatever its settings say,
+ * `'needs_configuration'` when the settings that are the unit's own are what
+ * the schema rejects, `null` otherwise.
  *
  * - Any unit is `'unavailable'` when the stored manifest cannot be read.
- * - Server and User units are never judged on configuration: the server axis
- *   has no unit enablement (#697), and per-user configuration belongs to #228.
- * - A household unit is `'unavailable'` when the manifest has no household
- *   surface, tested before the document so a server-scope plugin's schema is
- *   never compiled for a household, and when the config schema cannot be used.
+ * - The server's document (`Plugin.config`) is judged for every unit, since
+ *   every unit runs on it. When the schema cannot be used, every unit is
+ *   `'unavailable'`. When the schema rejects it, the Server unit reads
+ *   `'needs_configuration'`, because the document is its own, and every
+ *   Household and User unit reads `'unavailable'`: the operator has to fix it,
+ *   and the household cannot.
+ * - A User unit is judged on nothing more: per-user settings belong to #228.
+ * - A Household unit is `'unavailable'` when the manifest has no household
+ *   surface, tested before the household's document so a server-scope
+ *   plugin's household document is never judged, and then reads
+ *   `'needs_configuration'` when its own document is what the schema rejects.
  *
  * Pure, and in this lib so every reader of "served" calls the same rule: the
  * reader side cannot import the runtime, which supplies the manifest through
  * {@link PluginActiveManifest}.
  */
-export function derivePluginUnitDormancy(input: {
-  /** `null` when the stored manifest cannot be read. */
-  readonly manifest: PluginActiveManifest | null;
+export function derivePluginUnitDormancy(input: PluginUnitDormancyInput): PluginUnitDormancy | null {
+  const { manifest, scopeType, server } = input;
 
-  /** A household unit's document, `{}` when it has no unit enablement. Ignored for Server and User units. */
-  readonly retainedConfig: unknown;
+  if (manifest === null) {
+    return 'unavailable';
+  }
 
-  readonly scopeType: PluginUnitCoordinates['scopeType'];
-}): PluginUnitDormancy | null {
-  const { scopeType, manifest, retainedConfig } = input;
+  const serverVerdict = manifest.judgeConfig(server.document);
 
-  switch (scopeType) {
+  switch (serverVerdict) {
+    case 'schema-unusable':
+      return 'unavailable';
+
+    case 'rejected':
+      return scopeType === 'Server' ? 'needs_configuration' : 'unavailable';
+
+    case 'conforms':
+      break;
+
+    default:
+      throw new RangeError(`Unhandled plugin config verdict for the server document: ${JSON.stringify(serverVerdict)}`);
+  }
+
+  switch (input.scopeType) {
     case 'Server':
     case 'User':
-      return manifest === null ? 'unavailable' : null;
+      return null;
 
     case 'Household': {
-      if (manifest === null || !manifest.householdSurface) {
+      if (!manifest.householdSurface) {
         return 'unavailable';
       }
 
-      const verdict = manifest.judgeConfig(retainedConfig);
+      const verdict = manifest.judgeConfig(input.unit.document);
 
       switch (verdict) {
         case 'schema-unusable':
@@ -94,7 +154,7 @@ export function derivePluginUnitDormancy(input: {
 
 /**
  * The document a household unit holds, which {@link derivePluginUnitDormancy}
- * judges as `retainedConfig` (#1151): the unit enablement's `config` exactly
+ * judges as `unit.document` (#1151): the unit enablement's `config` exactly
  * as stored, and `{}` when the household has no unit enablement, since a new
  * one is created holding `{}`.
  *
@@ -175,7 +235,7 @@ export async function loadPluginUnitEnablement(
         select: { enabled: true },
       });
 
-      // Per-user configuration belongs to #228, so the rule judges no document here.
+      // Per-user settings belong to #228, so the rule judges no document here.
       return {
         anchored: row !== null,
         enabled: row?.enabled ?? false,

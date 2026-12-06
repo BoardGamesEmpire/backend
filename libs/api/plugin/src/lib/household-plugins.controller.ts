@@ -235,8 +235,10 @@ export class HouseholdPluginsController {
     description:
       'PLUGIN_CONSENT_ACT_STALE: the plugin or a permission risk changed since the consent surface was read; ' +
       'read it again and answer again. PLUGIN_CONSENT_ACT_UNGRANTABLE: a required permission cannot be granted ' +
-      'here, which only a server admin can fix. PLUGIN_UNIT_CONFIG_REQUIRED: no config was sent, and the ' +
-      "configuration the unit would hold (its retained one, or an empty one) does not fit the manifest's " +
+      'here, which only a server admin can fix. PLUGIN_SERVER_SETTINGS_REQUIRED: the server settings do not fit ' +
+      "the active manifest's config.schema, so the plugin runs for no one until a server admin saves settings " +
+      'that fit it; refused whether or not config was sent. PLUGIN_UNIT_CONFIG_REQUIRED: no config was sent, ' +
+      "and the configuration the unit would hold (its retained one, or an empty one) does not fit the manifest's " +
       'config.schema, or this is a first switch-on of a plugin that sets requiresHouseholdConfig ' +
       '(issues[] names what to fix, and is empty in that last case).',
   })

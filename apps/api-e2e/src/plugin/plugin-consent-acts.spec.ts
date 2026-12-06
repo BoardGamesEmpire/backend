@@ -609,6 +609,10 @@ describe('consent acts (#1150)', () => {
             requiresHouseholdConfig: false,
           },
         },
+        // One schema judges the server's settings and the household's (#697,
+        // until #581 gives each its own), so the server's conform: the
+        // household's document is what this test judges.
+        config: { webhookUrl: 'https://server.example.test/hook' },
       });
       const surface = await readConsentSurface(baseUrl, owner, unit, plugin.slug);
       const body = switchOnBody(surface, { [HOUSEHOLD_REQUIRED.slug]: PluginGrantStatus.Granted });
@@ -629,6 +633,66 @@ describe('consent acts (#1150)', () => {
 
       await sendSwitchOn(baseUrl, owner, unit, plugin.slug, { ...body, config }).expect(200);
       expect(await householdUnit(householdId, plugin.id)).toMatchObject({ enabled: true, config });
+    });
+
+    /**
+     * The rule judges the server's settings for every unit, and reads every
+     * household and user unit unavailable while the active schema rejects
+     * them (#697). A switch-on would leave its unit switched on and serving
+     * nothing, so it is refused before anything is written, with or without a
+     * document: no document a household sends cures the server's settings.
+     */
+    describe("while the server's settings fail the active schema (#697)", () => {
+      /** A plugin whose schema requires webhookUrl, with server settings `{}` that lack it. */
+      const arrangeUnsettled = (checks: readonly Check[]) =>
+        arrangePlugin(checks, {
+          manifestJson: {
+            ...manifestWith('1.2.0', checks),
+            config: {
+              schema: { type: 'object', properties: { webhookUrl: { type: 'string' } }, required: ['webhookUrl'] },
+              requiresHouseholdConfig: false,
+            },
+          },
+          config: {},
+        });
+
+      it('refuses a household switch-on with PLUGIN_SERVER_SETTINGS_REQUIRED, with or without a document (#697)', async () => {
+        const { owner, householdId, unit } = await household();
+        const plugin = await arrangeUnsettled([MANAGE_DIGEST_CHECK, HOUSEHOLD_REQUIRED]);
+        const surface = await readConsentSurface(baseUrl, owner, unit, plugin.slug);
+        const body = switchOnBody(surface, { [HOUSEHOLD_REQUIRED.slug]: PluginGrantStatus.Granted });
+
+        for (const sent of [body, { ...body, config: { webhookUrl: 'https://household.example.test/hook' } }]) {
+          const refused = await sendSwitchOn(baseUrl, owner, unit, plugin.slug, sent).expect(409);
+
+          expect(refused.body).toMatchObject({ code: 'PLUGIN_SERVER_SETTINGS_REQUIRED', slug: plugin.slug });
+        }
+
+        await expectNothingWritten(plugin.id, householdId);
+      });
+
+      it("refuses a user's switch-on with PLUGIN_SERVER_SETTINGS_REQUIRED (#697)", async () => {
+        const user = await actors.user();
+        const plugin = await arrangeUnsettled([MANAGE_DIGEST_CHECK, USER_REQUIRED]);
+        const surface = await readConsentSurface(baseUrl, user, 'me', plugin.slug);
+
+        const refused = await sendSwitchOn(
+          baseUrl,
+          user,
+          'me',
+          plugin.slug,
+          switchOnBody(surface, { [USER_REQUIRED.slug]: PluginGrantStatus.Granted }),
+        ).expect(409);
+
+        expect(refused.body).toMatchObject({ code: 'PLUGIN_SERVER_SETTINGS_REQUIRED', slug: plugin.slug });
+        expect(await actsAt(plugin.id, PluginGrantScope.User, user.user.id)).toEqual([]);
+        expect(await decisionsAt(plugin.id, PluginGrantScope.User, user.user.id)).toEqual([]);
+        expect(
+          await db.client.userPlugin.findUnique({
+            where: { userId_pluginId: { userId: user.user.id, pluginId: plugin.id } },
+          }),
+        ).toBeNull();
+      });
     });
   });
 

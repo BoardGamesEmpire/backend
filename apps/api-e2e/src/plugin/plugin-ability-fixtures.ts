@@ -42,7 +42,7 @@ function judgeConfig(schema: Record<string, unknown>, document: unknown): Plugin
     return 'schema-unusable';
   }
 
-  // A household's document is a plain object or nothing the schema accepts.
+  // A document is a plain object or nothing the schema accepts.
   if (typeof document !== 'object' || document === null || Array.isArray(document)) {
     return 'rejected';
   }

@@ -30,12 +30,13 @@ export interface PluginGrantSnapshot {
   /**
    * The serving predicate at resolution time: the plugin is enabled and not
    * uninstalled, AND the unit's enablement (Household/User scopes) exists and
-   * is switched on, AND, for a Household unit, the dormancy rule
-   * (`derivePluginUnitDormancy`, #1151) finds no dormancy in it, worked out
-   * from the active manifest and the household's retained configuration.
-   * Server units need only the plugin-level half. Consent is not part of it
-   * (#1149): a unit still owing a required permission stays servable, and
-   * `corePermissions` simply omits the slug it has not granted.
+   * is switched on, AND the dormancy rule (`derivePluginUnitDormancy`, #1151)
+   * finds no dormancy in the unit, worked out from the active manifest and the
+   * server's settings (`Plugin.config`, judged for every unit, #697), and for
+   * a Household unit the household's retained document too. A Server unit
+   * has no unit enablement, so the switch half is the plugin's own. Consent
+   * is not part of it (#1149): a unit still owing a required permission stays
+   * servable, and `corePermissions` simply omits the slug it has not granted.
    */
   readonly servable: boolean;
 

@@ -229,13 +229,17 @@ export interface PluginInventoryServerUnitState {
   readonly consent: PluginConsentStandingReport;
 
   /**
-   * `unavailable` when the stored manifest cannot be read, `null` for every
-   * other row: the dormancy rule judges no configuration for the Server unit,
-   * which holds no document of its own (#697).
+   * `unavailable` when the stored manifest cannot be read or its settings
+   * schema cannot be used, `needs_configuration` when the server's settings
+   * (`Plugin.config`) do not fit the active schema (#697), and `null`
+   * otherwise and for an uninstalled plugin.
    */
   readonly dormancy: PluginUnitDormancy | null;
 
-  /** `off`, `on`, `review_pending` or `unavailable`, as the feature-state read reports for the Server unit. */
+  /**
+   * `off`, `on`, `review_pending`, `needs_configuration` or `unavailable`, as
+   * the feature-state read reports for the Server unit.
+   */
   readonly state: PluginUnitStateCode;
 }
 
@@ -350,6 +354,12 @@ const IDENTITY_SELECT = {
   // manifest's own version and would be toothless without it.
   version: true,
   manifestJson: true,
+  // The server's settings, which the dormancy rule judges for every unit
+  // (#697), so every read that reports a unit's dormancy needs them, the unit
+  // reads included. Selected for the rule alone and never copied into a
+  // response: the server's settings are a server admin's to read, and every
+  // mapper here builds its fields one by one, so none can carry them.
+  config: true,
 } satisfies Prisma.PluginSelect;
 
 /**
@@ -383,8 +393,8 @@ const UNIT_SELECT = { ...IDENTITY_SELECT, enabled: true, installedAt: true } sat
 
 /**
  * The user axis holds a switch and nothing else: consent standing is worked
- * out when read (#1149), and the dormancy rule never judges a user's
- * configuration (#225, #228).
+ * out when read (#1149), and a user holds no settings of its own yet, so the
+ * dormancy rule judges only the server's for it (#697, #228).
  */
 const USER_UNIT_STATE_SELECT = { enabled: true } as const satisfies Prisma.UserPluginSelect;
 
@@ -488,6 +498,10 @@ export class PluginInventoryService {
    * that still re-validates. A plugin whose plugin manifest no longer validates
    * is left out rather than degraded, because the ability path refuses it too,
    * so it is not running; one bad row never takes out the rest of the list.
+   * So is one whose server settings the active schema cannot use or rejects
+   * (#697): the dormancy rule finds its Server unit dormant and every other
+   * unit `unavailable`, so it serves no unit until a server admin saves
+   * settings that conform.
    *
    * A failed load is checked apart from the switch. The loader quarantines a
    * plugin by switching it off and marking the failure, and an admin who
@@ -514,7 +528,7 @@ export class PluginInventoryService {
     return rows.flatMap((row) => {
       const validated = this.validatedOrNull(row);
 
-      return validated === null
+      return validated === null || this.dormancyOf(row, validated, SERVER_PLUGIN_UNIT, null) !== null
         ? []
         : [{ slug: row.slug, category: row.category, displayName: resolveText(validated.manifest.displayName) }];
     });
@@ -531,8 +545,8 @@ export class PluginInventoryService {
    * Each row reports `unit.state`, `unit.dormancy` and `unit.consent` (#1149,
    * #1151): the household's switch from its unit enablement, and the dormancy
    * and consent standing worked out from the row's own manifest on this read,
-   * the dormancy judging the household's document, one classification per
-   * listed plugin.
+   * the dormancy judging the server's settings and then the household's
+   * document (#697), one classification per listed plugin.
    */
   async listForHousehold(
     householdId: string,
@@ -610,9 +624,11 @@ export class PluginInventoryService {
    * #381 weighs is the enumeration alone.
    *
    * Each row reports `unit.state`, `unit.dormancy` and `unit.consent` (#1149,
-   * #1151). The dormancy rule never judges a user's configuration and admits
-   * a user at any plugin scope, so a user row reads dormancy `null` unless its
-   * manifest cannot be read. A row with no unit enablement, or a switched-off
+   * #1151). The dormancy rule admits a user at any plugin scope and judges
+   * only the server's settings for one, since a user holds none of its own
+   * yet (#228), so a user row reads dormancy `null` unless its manifest cannot
+   * be read, or the server's settings fail the active schema, which reads
+   * `unavailable` (#697). A row with no unit enablement, or a switched-off
    * one, reads `off`, and any other reads `review_pending` while a required
    * user-scope permission is owed or an optional one the user granted has a
    * risk that rose (#1661).
@@ -648,7 +664,7 @@ export class PluginInventoryService {
         rows.map((row) => {
           const unitRow: UserUnitStateRow | undefined = row.userPlugins[0];
 
-          // The rule never judges a user's configuration (#228).
+          // A user holds no settings of its own yet (#228).
           return this.toUnitInventoryEntry(row, unitRow, unit, null, lastActs.get(row.id) ?? null, options.locale);
         }),
       ),
@@ -873,9 +889,10 @@ export class PluginInventoryService {
       return { state: 'off', dormancy: null, consent: { outstanding: [], optionalOff: [], lastActAt } };
     }
 
-    // The rule judges no configuration for the Server unit (#697).
+    // The Server unit holds no document but the server's, which the rule
+    // judges from the row (#697).
     return this.unitStandingOf(
-      row.id,
+      row,
       validated,
       SERVER_PLUGIN_UNIT,
       { anchored: true, enabled: row.enabled, serverEnabled: row.enabled },
@@ -901,30 +918,31 @@ export class PluginInventoryService {
    * own row `unavailable`; the rest of the page is unaffected. The per-row
    * classification is accepted for now; caching is deferred.
    *
-   * `retainedConfig` is the document the rule judges: the household's, `{}`
-   * when it has no unit enablement, and `null` for a user, whose
-   * configuration the rule never judges.
+   * `householdDocument` is the household's document the rule judges after
+   * the server's settings, `{}` when it has no unit enablement; `null` for a
+   * user, whose settings are #228's and are not read.
    */
   private async toUnitInventoryEntry(
     row: UnitRow,
     unitRow: { readonly enabled: boolean } | undefined,
     unit: PluginUnit,
-    retainedConfig: unknown,
+    householdDocument: Prisma.JsonValue,
     lastActAt: Date | null,
     locale?: string,
   ): Promise<PluginUnitInventoryEntry> {
     const validated = this.validatedOrNull(row);
     // A missing unit enablement reads `anchored: false`, not a disabled unit.
-    // Built field by field: the household's document is selected for the
-    // dormancy rule and must never reach a response (#1151).
+    // Built field by field: the household's document and the server's
+    // settings are selected for the dormancy rule and must never reach a
+    // response (#1151, #697).
     const anchored = unitRow !== undefined;
     const enabled = unitRow?.enabled ?? false;
     const standing = await this.unitStandingOf(
-      row.id,
+      row,
       validated,
       unit,
       { anchored, enabled, serverEnabled: row.enabled },
-      retainedConfig,
+      householdDocument,
       lastActAt,
       locale,
     );
@@ -944,32 +962,61 @@ export class PluginInventoryService {
    * A manifest that cannot be read reads dormancy `unavailable` and owes
    * nothing, since nothing manifest-derived about it can be trusted; its
    * `lastActAt` still stands, as a recorded cause (#1153).
+   *
+   * `householdDocument` is read for a Household unit alone; see
+   * {@link dormancyOf}.
    */
   private async unitStandingOf(
-    pluginId: string,
+    row: Pick<IdentityRow, 'id' | 'config'>,
     validated: PluginManifestValidationResult | null,
     unit: PluginUnit,
     switches: { readonly anchored: boolean; readonly enabled: boolean; readonly serverEnabled: boolean },
-    retainedConfig: unknown,
+    householdDocument: Prisma.JsonValue,
     lastActAt: Date | null,
     locale?: string,
   ): Promise<Pick<PluginInventoryUnitState, 'state' | 'dormancy' | 'consent'>> {
-    const dormancy = derivePluginUnitDormancy({
-      scopeType: unit.scopeType,
-      // The rule reads a manifest that cannot be read as `unavailable`.
-      manifest: validated === null ? null : activeManifestOf(validated, this.configSchema),
-      retainedConfig,
-    });
+    const dormancy = this.dormancyOf(row, validated, unit, householdDocument);
     const standing: PluginConsentStanding =
       validated === null
         ? { outstanding: [], optionalOff: [] }
-        : await this.standing.resolve(pluginId, unit, validated.permissionChecks, locale);
+        : await this.standing.resolve(row.id, unit, validated.permissionChecks, locale);
 
     return {
       state: derivePluginUnitState({ ...switches, dormancy, standing }),
       dormancy,
       consent: { ...standing, lastActAt },
     };
+  }
+
+  /**
+   * One unit's dormancy, worked out by the rule from the row's re-validated
+   * manifest (`null` when it cannot be read, which the rule reads as
+   * `unavailable`) and the server's settings (`Plugin.config`, judged for
+   * every unit, #697). `householdDocument` is the household's own document,
+   * read for a Household unit alone: the input is built from the scope type,
+   * never from the document, since a household's stored JSON null is a
+   * document the rule rejects.
+   */
+  private dormancyOf(
+    row: Pick<IdentityRow, 'config'>,
+    validated: PluginManifestValidationResult | null,
+    unit: PluginUnit,
+    householdDocument: Prisma.JsonValue,
+  ): PluginUnitDormancy | null {
+    const manifest = validated === null ? null : activeManifestOf(validated, this.configSchema);
+    // No secret store yet: #581 adds the names each part holds.
+    const server = { document: row.config, secrets: new Set<string>() };
+
+    return derivePluginUnitDormancy(
+      unit.scopeType === 'Household'
+        ? {
+            scopeType: unit.scopeType,
+            manifest,
+            server,
+            unit: { document: householdDocument, secrets: new Set<string>() },
+          }
+        : { scopeType: unit.scopeType, manifest, server, unit: null },
+    );
   }
 
   private textResolver(locale?: string) {

@@ -5,7 +5,7 @@ import { PluginConfigSchemaUnusableError } from '../config/config-schema.errors'
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import { activeManifestOf } from '../manifest/active-manifest';
 import { assertHeldConfigSatisfiesGate } from './household-config-gate';
-import { PluginUnitConfigRequiredError, PluginUnitScopeError } from './unit.errors';
+import { PluginServerSettingsRequiredError, PluginUnitConfigRequiredError, PluginUnitScopeError } from './unit.errors';
 
 describe('household config gate', () => {
   const plugin = { slug: 'demo-sink', version: '1.2.0' };
@@ -59,10 +59,22 @@ describe('household config gate', () => {
     configSchema = new PluginConfigSchemaService();
   });
 
+  /**
+   * The server's document (`Plugin.config`) the gate is handed unless a test
+   * says otherwise. It conforms to every usable schema below, so the
+   * household's own document is what those tests judge (#697).
+   */
+  const CONFORMING_SERVER_DOCUMENT = { webhookUrl: 'https://server.test' };
+
   const gate =
-    (existing: HouseholdPlugin | null, activeConfig: ActiveConfig = {}, scope: 'household' | 'server' = 'household') =>
+    (
+      existing: HouseholdPlugin | null,
+      activeConfig: ActiveConfig = {},
+      scope: 'household' | 'server' = 'household',
+      serverConfig: Prisma.JsonValue = CONFORMING_SERVER_DOCUMENT,
+    ) =>
     () =>
-      assertHeldConfigSatisfiesGate(configSchema, validatedWith(activeConfig, scope), existing);
+      assertHeldConfigSatisfiesGate(configSchema, validatedWith(activeConfig, scope), existing, serverConfig);
 
   const violations = (keyword: string) =>
     expect.objectContaining({
@@ -132,10 +144,10 @@ describe('household config gate', () => {
     expect(switchOn).not.toThrow(PluginUnitConfigRequiredError);
   });
 
-  it('refuses a manifest with no household surface as a scope refusal, without judging the document (#1151)', () => {
+  it("refuses a manifest with no household surface as a scope refusal, without judging the household's document (#1151, #697)", () => {
     // The rule reads such a unit `unavailable` before it looks at the
-    // document, so no schema is compiled and no document is validated.
-    const assertUsable = jest.spyOn(configSchema, 'assertUsable');
+    // household's document. It judges the server's first (#697), and the
+    // schema here cannot be used, so no document is validated at all.
     const validate = jest.spyOn(configSchema, 'validate');
 
     for (const existing of [null, makeHouseholdRow({ enabled: true, config: { webhookUrl: 42 } })]) {
@@ -144,8 +156,70 @@ describe('household config gate', () => {
       );
     }
 
-    expect(assertUsable).not.toHaveBeenCalled();
     expect(validate).not.toHaveBeenCalled();
+  });
+
+  /**
+   * The rule judges the server's document (`Plugin.config`) for every unit,
+   * and reads every household unit `unavailable` while the active schema
+   * rejects it (#697). A switch-on would leave the unit switched on in that
+   * state, so the gate refuses it, third in order: after the scope and an
+   * unusable schema, which outrank it as they do in the read, and before
+   * anything about the household's own document.
+   */
+  describe("the server's settings (#697)", () => {
+    /** `requiringSchema` requires webhookUrl, so `{}` is a server document it rejects. */
+    const REJECTED_SERVER_DOCUMENT = {};
+
+    const serverRefusal = expect.objectContaining({
+      constructor: PluginServerSettingsRequiredError,
+      pluginSlug: 'demo-sink',
+    });
+
+    it('refuses a switch-on while the server document fails, before the household document is judged (#697)', () => {
+      const validate = jest.spyOn(configSchema, 'validate');
+
+      for (const existing of [
+        null,
+        makeHouseholdRow({ config: { webhookUrl: 'https://retained.test' } }),
+        makeHouseholdRow({ enabled: true, config: { webhookUrl: 42 } }),
+      ]) {
+        for (const requiresHouseholdConfig of [false, true]) {
+          expect(gate(existing, { requiresHouseholdConfig }, 'household', REJECTED_SERVER_DOCUMENT)).toThrow(
+            serverRefusal,
+          );
+        }
+      }
+
+      // Only the server's document was judged.
+      expect(validate.mock.calls.every(([input]) => input.config === REJECTED_SERVER_DOCUMENT)).toBe(true);
+    });
+
+    it('refuses a server document that is not an object, however permissive the schema (#697)', () => {
+      for (const serverConfig of [[], null, 'text', 7]) {
+        expect(gate(null, { schema: {} }, 'household', serverConfig as Prisma.JsonValue)).toThrow(serverRefusal);
+      }
+    });
+
+    it('refuses a manifest with no household surface as a scope refusal first (#697)', () => {
+      expect(gate(null, {}, 'server', REJECTED_SERVER_DOCUMENT)).toThrow(
+        expect.objectContaining({ constructor: PluginUnitScopeError }),
+      );
+    });
+
+    it('refuses a schema that cannot be used as unusable, not as server settings required (#697)', () => {
+      const switchOn = gate(null, { schema: unusableSchema }, 'household', REJECTED_SERVER_DOCUMENT);
+
+      expect(switchOn).toThrow(PluginConfigSchemaUnusableError);
+      expect(switchOn).not.toThrow(PluginServerSettingsRequiredError);
+    });
+
+    it('lets the household document decide once the server document conforms (#697)', () => {
+      const retained = makeHouseholdRow({ config: { webhookUrl: 42 } });
+
+      expect(gate(retained, {}, 'household', { webhookUrl: 'https://fixed.test' })).toThrow(violations('type'));
+      expect(gate(makeHouseholdRow({ config: { webhookUrl: 'https://retained.test' } }))).not.toThrow();
+    });
   });
 
   /**

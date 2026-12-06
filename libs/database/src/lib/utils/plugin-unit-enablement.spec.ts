@@ -1,4 +1,5 @@
 import type { PluginActiveManifest, PluginConfigVerdict } from './plugin-active-manifest-reader';
+import type { PluginHeldSettings } from './plugin-unit-enablement';
 import {
   derivePluginUnitDormancy,
   isPluginServing,
@@ -107,7 +108,7 @@ describe('loadPluginUnitEnablement', () => {
       );
     });
 
-    it('returns null for Server and User units, whose configuration the rule never judges', async () => {
+    it('returns null for Server and User units, which hold no document of their own here (#697, #228)', async () => {
       db.userPlugin.findUnique.mockResolvedValue({ enabled: true });
 
       await expect(loadPluginUnitEnablement(client, 'plg_1', { scopeType: 'Server' })).resolves.toEqual(
@@ -138,45 +139,57 @@ describe('retainedConfigOf (#1151)', () => {
   });
 });
 
-describe('derivePluginUnitDormancy (#1151)', () => {
+describe('derivePluginUnitDormancy (#1151, #697)', () => {
+  const empty = (): PluginHeldSettings => ({ document: {}, secrets: new Set<string>() });
+
+  /**
+   * A manifest whose `judgeConfig` answers from a map keyed by document
+   * identity, so one test can hold a rejected server document beside a
+   * conforming household one. A document the map does not hold conforms.
+   */
   const manifestJudging = (
-    verdict: PluginConfigVerdict,
+    verdicts: ReadonlyMap<unknown, PluginConfigVerdict> = new Map(),
     householdSurface = true,
   ): PluginActiveManifest & { judgeConfig: jest.Mock<PluginConfigVerdict, [unknown]> } => ({
     requested: [],
     householdSurface,
-    judgeConfig: jest.fn<PluginConfigVerdict, [unknown]>().mockReturnValue(verdict),
+    judgeConfig: jest.fn<PluginConfigVerdict, [unknown]>((document) => verdicts.get(document) ?? 'conforms'),
   });
 
-  it.each(['Server', 'Household', 'User'] as const)(
-    'reads unavailable for a %s unit when the stored manifest cannot be read',
-    (scopeType) => {
-      expect(derivePluginUnitDormancy({ scopeType, manifest: null, retainedConfig: {} })).toBe('unavailable');
-    },
-  );
+  const holding = (document: unknown): PluginHeldSettings => ({ document, secrets: new Set<string>() });
+
+  it('reads unavailable for every unit when the stored manifest cannot be read', () => {
+    const server = empty();
+
+    expect(derivePluginUnitDormancy({ manifest: null, scopeType: 'Server', server, unit: null })).toBe('unavailable');
+    expect(derivePluginUnitDormancy({ manifest: null, scopeType: 'User', server, unit: null })).toBe('unavailable');
+    expect(derivePluginUnitDormancy({ manifest: null, scopeType: 'Household', server, unit: empty() })).toBe(
+      'unavailable',
+    );
+  });
 
   it('reads unavailable for a household when the manifest has no household surface', () => {
-    const manifest = manifestJudging('conforms', false);
+    const server = empty();
+    const manifest = manifestJudging(new Map(), false);
 
-    expect(derivePluginUnitDormancy({ scopeType: 'Household', manifest, retainedConfig: {} })).toBe('unavailable');
-    // A server-scope plugin's schema is never compiled for a household.
-    expect(manifest.judgeConfig).not.toHaveBeenCalled();
+    expect(derivePluginUnitDormancy({ manifest, scopeType: 'Household', server, unit: empty() })).toBe('unavailable');
+    // Only the server's document is judged: a server-scope plugin's schema is never compiled for a household's.
+    expect(manifest.judgeConfig).toHaveBeenCalledTimes(1);
+    expect(manifest.judgeConfig.mock.calls[0][0]).toBe(server.document);
   });
 
   it('reads unavailable for a household when the config schema cannot be used', () => {
-    expect(
-      derivePluginUnitDormancy({
-        scopeType: 'Household',
-        manifest: manifestJudging('schema-unusable'),
-        retainedConfig: {},
-      }),
-    ).toBe('unavailable');
+    const unit = holding({ webhookUrl: 'https://x.test' });
+    const manifest = manifestJudging(new Map([[unit.document, 'schema-unusable']]));
+
+    expect(derivePluginUnitDormancy({ manifest, scopeType: 'Household', server: empty(), unit })).toBe('unavailable');
   });
 
   it('reads needs_configuration for a household whose document the schema rejects', () => {
-    const manifest = manifestJudging('rejected');
+    const unit = holding({ webhookUrl: 42 });
+    const manifest = manifestJudging(new Map([[unit.document, 'rejected']]));
 
-    expect(derivePluginUnitDormancy({ scopeType: 'Household', manifest, retainedConfig: { webhookUrl: 42 } })).toBe(
+    expect(derivePluginUnitDormancy({ manifest, scopeType: 'Household', server: empty(), unit })).toBe(
       'needs_configuration',
     );
     expect(manifest.judgeConfig).toHaveBeenCalledWith({ webhookUrl: 42 });
@@ -184,24 +197,85 @@ describe('derivePluginUnitDormancy (#1151)', () => {
 
   it('reads null for a household whose document conforms', () => {
     expect(
-      derivePluginUnitDormancy({ scopeType: 'Household', manifest: manifestJudging('conforms'), retainedConfig: {} }),
+      derivePluginUnitDormancy({
+        manifest: manifestJudging(),
+        scopeType: 'Household',
+        server: empty(),
+        unit: empty(),
+      }),
     ).toBeNull();
   });
 
-  it("never judges a Server or User unit's configuration (#697, #228)", () => {
-    const manifest = manifestJudging('rejected', false);
+  it('a conforming server document leaves the household branch as it was (#1151)', () => {
+    const server = holding({});
+    const unit = holding({ webhookUrl: 'https://x.test' });
+    const manifest = manifestJudging();
 
-    expect(derivePluginUnitDormancy({ scopeType: 'Server', manifest, retainedConfig: null })).toBeNull();
-    expect(derivePluginUnitDormancy({ scopeType: 'User', manifest, retainedConfig: null })).toBeNull();
-    expect(manifest.judgeConfig).not.toHaveBeenCalled();
+    expect(derivePluginUnitDormancy({ manifest, scopeType: 'Server', server, unit: null })).toBeNull();
+    expect(derivePluginUnitDormancy({ manifest, scopeType: 'User', server, unit: null })).toBeNull();
+    expect(derivePluginUnitDormancy({ manifest, scopeType: 'Household', server, unit })).toBeNull();
+    // The server's document is judged first for every scope, then the household's own.
+    const judged = manifest.judgeConfig.mock.calls.map(([document]) => document);
+
+    expect(judged).toEqual([server.document, server.document, server.document, unit.document]);
+    expect(judged[0]).toBe(server.document);
+    expect(judged[3]).toBe(unit.document);
+  });
+
+  it('a Server unit whose document the schema rejects needs configuration (#697)', () => {
+    const server = holding({ apiBase: 42 });
+    const manifest = manifestJudging(new Map([[server.document, 'rejected']]));
+
+    expect(derivePluginUnitDormancy({ manifest, scopeType: 'Server', server, unit: null })).toBe('needs_configuration');
+  });
+
+  it('every household and user unit is unavailable while the server document is rejected (#697)', () => {
+    const server = holding({ apiBase: 42 });
+    const unit = holding({ webhookUrl: 'https://x.test' });
+    const manifest = manifestJudging(new Map([[server.document, 'rejected']]));
+
+    expect(derivePluginUnitDormancy({ manifest, scopeType: 'Household', server, unit })).toBe('unavailable');
+    expect(derivePluginUnitDormancy({ manifest, scopeType: 'User', server, unit: null })).toBe('unavailable');
+  });
+
+  it('an unusable schema makes every unit unavailable, the Server unit included (#697)', () => {
+    const server = holding({});
+    const manifest = manifestJudging(new Map([[server.document, 'schema-unusable']]));
+
+    expect(derivePluginUnitDormancy({ manifest, scopeType: 'Server', server, unit: null })).toBe('unavailable');
+    expect(derivePluginUnitDormancy({ manifest, scopeType: 'User', server, unit: null })).toBe('unavailable');
+    expect(derivePluginUnitDormancy({ manifest, scopeType: 'Household', server, unit: empty() })).toBe('unavailable');
+  });
+
+  it("the server's verdict wins over the household's: both rejected reads unavailable, not needs_configuration (#697)", () => {
+    const server = holding({ apiBase: 42 });
+    const unit = holding({ webhookUrl: 42 });
+    const manifest = manifestJudging(
+      new Map<unknown, PluginConfigVerdict>([
+        [server.document, 'rejected'],
+        [unit.document, 'rejected'],
+      ]),
+    );
+
+    expect(derivePluginUnitDormancy({ manifest, scopeType: 'Household', server, unit })).toBe('unavailable');
+  });
+
+  it('a household whose stored document is JSON null reads needs_configuration when the server conforms (#1151)', () => {
+    const unit = holding(null);
+    const manifest = manifestJudging(new Map([[unit.document, 'rejected']]));
+
+    expect(derivePluginUnitDormancy({ manifest, scopeType: 'Household', server: empty(), unit })).toBe(
+      'needs_configuration',
+    );
   });
 
   it('fails loud on a scope type outside the union', () => {
     expect(() =>
       derivePluginUnitDormancy({
+        manifest: manifestJudging(),
         scopeType: 'Galaxy' as never,
-        manifest: manifestJudging('conforms'),
-        retainedConfig: {},
+        server: empty(),
+        unit: null,
       }),
     ).toThrow(RangeError);
   });

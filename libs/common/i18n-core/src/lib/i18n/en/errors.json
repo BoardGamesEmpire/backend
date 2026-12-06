@@ -550,6 +550,7 @@
     "unit_scope": "Plugin '{slug}' is {scope}-scoped and has no per-household enablement",
     "unit_not_enrolled": "Plugin '{slug}' has no enablement record for this unit",
     "unit_config_required": "Plugin '{slug}' requires household configuration before it can be enabled — supply a config document with the enable request",
+    "server_settings_required": "Plugin '{slug}' can't be switched on until a server admin saves settings its current version accepts",
     "unit_plugin_changed": "Plugin '{slug}' changed while your request was in flight — retry to act on the current version",
     "feature_state_not_found": "Plugin '{slug}' is not installed",
     "feature_state_tombstoned": "Plugin '{slug}' was uninstalled and has no feature state",

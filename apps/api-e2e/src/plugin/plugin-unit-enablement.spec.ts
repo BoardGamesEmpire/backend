@@ -96,6 +96,11 @@ describe('plugin unit enablement + feature state (#323)', () => {
         scope: manifest.scope === 'server' ? PluginScope.Server : PluginScope.Household,
         manifestJson: manifest as never,
         enabled: true,
+        // The server's settings, which the dormancy rule judges for every unit
+        // (#697). One schema judges them and the household's until #581 gives
+        // each its own, so they conform to CONFIG_SCHEMA too, and only the
+        // household's document decides what these tests judge.
+        config: { webhookUrl: 'https://server.example.test/hook' },
         ...rowOverrides,
       }),
     });
