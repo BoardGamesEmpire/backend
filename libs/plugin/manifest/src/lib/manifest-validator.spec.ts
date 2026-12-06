@@ -790,9 +790,12 @@ describe('validatePluginManifest', () => {
         ManifestErrorCode.SECRET_NAME_DUPLICATE,
         'config.server.secrets[1].name',
       ],
-      ...['constructor', 'toString', 'valueOf', 'hasOwnProperty', 'isPrototypeOf'].map(
+      // `constructor` and `prototype` are two of the three names Nest's
+      // ValidationPipe strips from every body, and the rest are inherited
+      // members a secret name must not shadow (#581).
+      ...['constructor', 'prototype', 'toString', 'valueOf', 'hasOwnProperty', 'isPrototypeOf'].map(
         (name): [string, PluginManifestOverrides['config'], ManifestErrorCode, string] => [
-          `the name '${name}', which every object inherits`,
+          `the reserved name '${name}'`,
           { server: { schema: { type: 'object' }, secrets: [secret(name)] } },
           ManifestErrorCode.SECRET_NAME_RESERVED,
           'config.server.secrets[0].name',
@@ -829,6 +832,46 @@ describe('validatePluginManifest', () => {
         expect(error.issues).toEqual([expect.objectContaining({ code, path })]);
       },
     );
+
+    it.each(['constructor', 'prototype', '__proto__'])(
+      "refuses the settings property '%s', which no request could set, in any part (#581)",
+      (name) => {
+        // JSON.parse, because a literal `__proto__` key would set a prototype.
+        const schema = JSON.parse(
+          `{"type":"object","properties":{"${name}":{"type":"string"},"ok":{"type":"string"}}}`,
+        );
+        const error = expectRejection(
+          manifest({
+            scope: 'household',
+            config: {
+              household: { required: false, schema, secrets: [] },
+              server: { schema, secrets: [] },
+            },
+          }),
+          ManifestErrorCode.SETTING_NAME_RESERVED,
+        );
+
+        expect(error.issues).toEqual([
+          expect.objectContaining({
+            code: ManifestErrorCode.SETTING_NAME_RESERVED,
+            path: `config.household.schema.properties.${name}`,
+            message: expect.stringContaining('could never be set'),
+          }),
+          expect.objectContaining({
+            code: ManifestErrorCode.SETTING_NAME_RESERVED,
+            path: `config.server.schema.properties.${name}`,
+          }),
+        ]);
+      },
+    );
+
+    it('accepts the inherited method names as settings properties: only the three the server strips are reserved (#581)', () => {
+      const schema = { type: 'object', properties: { toString: { type: 'string' }, valueOf: { type: 'string' } } };
+
+      expect(() =>
+        validatePluginManifest(manifest({ config: { server: { schema, secrets: [] } } }), options),
+      ).not.toThrow();
+    });
 
     it('lets the same secret name appear in two parts: a name is unique within its part (#581)', () => {
       const result = validatePluginManifest(

@@ -101,6 +101,9 @@ const formatIssuePath = (segments: ReadonlyArray<PropertyKey>): string => {
   return path === '' ? '<root>' : path;
 };
 
+/** The names Nest's ValidationPipe removes from every request body, so no request could set a secret named one (#581). */
+const RESERVED_SECRET_NAMES: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
+
 /** The settings parts a manifest declares, in a fixed order, so issues list the same way every time (#581). */
 const declaredSettingsParts = (
   manifest: PluginManifest,
@@ -328,6 +331,23 @@ export const validatePluginManifest = (
   // A name is unique within its part only: each part's secrets belong to a
   // different kind of consent unit, so the same name in two parts never meets.
   for (const { part, settings } of declaredSettingsParts(manifest)) {
+    // The same three names, for the same reason, as a property of the
+    // settings document: no request could set one, so a `required` one could
+    // never be satisfied (#581). Only the top-level `properties` are read,
+    // as for a secret's shadowing below. A nested property of that name is
+    // equally unreachable (Nest strips them at every depth) but the schema is
+    // opaque past its top level, so it is not judged here.
+    for (const name of RESERVED_SECRET_NAMES) {
+      if (schemaHasProperty(settings.schema, name)) {
+        push(
+          ManifestErrorCode.SETTING_NAME_RESERVED,
+          `config.${part}.schema.properties.${name}`,
+          `'${name}' is a reserved name: the server removes 'constructor', '__proto__' and 'prototype' from ` +
+            'every request, so a setting by that name could never be set; choose another name',
+        );
+      }
+    }
+
     settings.secrets.forEach((secret, index) => {
       const path = `config.${part}.secrets[${index}].name`;
 
@@ -339,14 +359,16 @@ export const validatePluginManifest = (
         );
       }
 
-      // The request body's conversion drops a key every object inherits
-      // (constructor, toString, valueOf, ...), so a secret named after one
-      // could never be set (#581).
-      if (secret.name in Object.prototype) {
+      // Nest's ValidationPipe strips `constructor`, `__proto__` and `prototype`
+      // from every request body, so a secret with one of those names could
+      // never be set. Names an object inherits stay reserved too, so a secret
+      // name can't shadow an object member (#581).
+      if (RESERVED_SECRET_NAMES.has(secret.name) || secret.name in Object.prototype) {
         push(
           ManifestErrorCode.SECRET_NAME_RESERVED,
           path,
-          `'${secret.name}' is a name every JavaScript object already has, so no request could set it; ` +
+          `'${secret.name}' is a reserved name: the server removes 'constructor', '__proto__' and 'prototype' from ` +
+            'every request, and a name every JavaScript object already has could shadow one of its members; ' +
             'choose another name',
         );
       }

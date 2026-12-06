@@ -18,7 +18,7 @@ import {
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
-import { PLUGIN_SECRETS_BODY_DESCRIPTION } from './update-plugin-config.dto';
+import { AsSent, PLUGIN_SECRETS_BODY_DESCRIPTION } from './update-plugin-config.dto';
 
 /**
  * The most answers one consent act carries (#1150). The plugin manifest
@@ -147,6 +147,7 @@ export class SwitchOnHouseholdPluginDto extends SwitchOnPluginDto {
   })
   // ValidateIf, not @IsOptional: @IsOptional also lets null through, and the
   // service treats "present" as `!== undefined`, so only absence skips.
+  @AsSent()
   @ValidateIf((dto: SwitchOnHouseholdPluginDto) => dto.config !== undefined)
   @IsObject({ message: i18nValidationMessage('validation.isObject') })
   config?: Record<string, unknown>;
@@ -161,6 +162,7 @@ export class SwitchOnHouseholdPluginDto extends SwitchOnPluginDto {
   })
   // As config: only absence skips. The values are left to the service, which
   // names each refused secret in the 422's issues (#581).
+  @AsSent()
   @ValidateIf((dto: SwitchOnHouseholdPluginDto) => dto.secrets !== undefined)
   @IsObject({ message: i18nValidationMessage('validation.isObject') })
   secrets?: Readonly<Record<string, unknown>>;

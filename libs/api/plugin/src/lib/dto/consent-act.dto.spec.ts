@@ -1,4 +1,5 @@
 import { PluginGrantStatus, RiskLevel } from '@bge/database';
+import { ValidationPipe } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import {
@@ -78,6 +79,38 @@ describe('consent act bodies (#1150)', () => {
 
     await expect(validate(dto)).resolves.toEqual([]);
     expect(dto.secrets).toEqual(secrets);
+  });
+
+  describe('a household switch-on keeps config and secrets exactly as sent (#581)', () => {
+    // The global pipe's own options (apps/api/src/main.ts), run end to end: its
+    // class-transformer pass drops a key named after an `Object.prototype`
+    // method, so a stored document could differ from the one sent. Nest's own
+    // pipe also deletes `constructor`, `prototype` and `__proto__` keys from
+    // the body before this DTO sees it, which nothing on the DTO can undo.
+    const pipe = new ValidationPipe({
+      forbidNonWhitelisted: true,
+      transform: true,
+      whitelist: true,
+      transformOptions: { enableImplicitConversion: true },
+    });
+
+    const throughPipe = (extra: string): Promise<SwitchOnHouseholdPluginDto> =>
+      pipe.transform(JSON.parse(`{"manifestSha256":"${SHA}","answers":[],${extra}}`), {
+        type: 'body',
+        metatype: SwitchOnHouseholdPluginDto,
+      });
+
+    it('keeps a config key, nested ones included, named after an Object.prototype method', async () => {
+      const dto = await throughPipe('"config":{"toString":1,"a":{"valueOf":2}}');
+
+      expect(dto.config).toEqual({ toString: 1, a: { valueOf: 2 } });
+    });
+
+    it('keeps a secrets key named after an Object.prototype method, so the service can refuse it as undeclared', async () => {
+      const dto = await throughPipe('"secrets":{"hasOwnProperty":"x"}');
+
+      expect(dto.secrets).toEqual({ hasOwnProperty: 'x' });
+    });
   });
 
   it('a review refuses an empty answers list', async () => {
