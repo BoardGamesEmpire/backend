@@ -405,11 +405,11 @@ export class PluginConsentActService {
       //
       // The household's secrets are judged as this act leaves them: the names
       // the claim read, plus each the act sets, less each it clears (#581).
-      // So a switch-on that brings the missing required secret is admitted,
-      // and one that clears a required secret is refused before it writes.
-      // An accepted window: the household settings PATCH also holds the
-      // household row only FOR SHARE, so its clear can commit mid-act. That
-      // leaves the state a switch-on and then the clear would leave (#581).
+      // So a switch-on that brings the missing required secret is admitted.
+      // A clear of a required secret never gets here: validation refused it
+      // before the transaction, on this act and on the household settings
+      // PATCH alike, so no write that commits mid-act can take away a secret
+      // this gate counted (#581).
       if (household && kind === 'SwitchOn') {
         assertHeldConfigSatisfiesGate(
           this.configSchema,

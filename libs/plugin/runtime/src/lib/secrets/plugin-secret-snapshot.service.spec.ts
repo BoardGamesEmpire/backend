@@ -308,22 +308,22 @@ describe('PluginSecretSnapshotService (#581)', () => {
   // A refresh that started before the slug was evicted and primed again read
   // the plugin the earlier load knew; it must not touch the new load's
   // snapshot (#581).
-  it('a refresh in flight across an evict and a new prime does not drop the new snapshot on a tombstone (#581)', async () => {
+  it('a refresh in flight across an evict and a new prime does not drop the new snapshot on reading the plugin uninstalled (#581)', async () => {
     store('token', 'tok-0123456789');
     await snapshots.prime({ slug: SLUG, pluginId: PLUGIN_ID, manifest: manifestDeclaring('token') });
 
     let releaseStale: () => void = () => undefined;
-    const tombstoned = { ...row, uninstalledAt: new Date('2026-12-05T12:00:00.000Z') };
+    const uninstalled = { ...row, uninstalledAt: new Date('2026-12-05T12:00:00.000Z') };
     db.plugin.findUnique.mockImplementationOnce(
       (() =>
         new Promise((resolve) => {
-          releaseStale = () => resolve(tombstoned);
+          releaseStale = () => resolve(uninstalled);
         })) as never,
     );
     const stale = snapshots.refresh(SLUG);
     await flush();
     snapshots.evict(SLUG);
-    // The new prime is still reading when the stale tombstone lands.
+    // The new prime is still reading when the stale read of the uninstalled row lands.
     let releasePrime: () => void = () => undefined;
     db.pluginSecret.findMany.mockImplementationOnce((async (args: SecretRead) => {
       await new Promise<void>((resolve) => {

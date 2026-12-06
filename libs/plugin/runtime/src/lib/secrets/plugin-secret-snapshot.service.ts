@@ -151,7 +151,7 @@ export class PluginSecretSnapshotService implements OnModuleInit {
         select: { id: true, slug: true, version: true, manifestJson: true, uninstalledAt: true },
       });
 
-      // Uninstall deletes the plugin's secrets and tombstones its row (#320),
+      // Uninstall deletes the plugin's secrets and marks its row uninstalled (#320),
       // and its code can use no credential, so either end drops the snapshot.
       if (row === null || row.uninstalledAt !== null) {
         if (this.isNewest(slug, refresh)) {

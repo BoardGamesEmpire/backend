@@ -30,8 +30,8 @@ export function sentSecretChanges(sent: Readonly<Record<string, unknown>> | unde
  * The names of the secrets a unit holds once `changes` are written over the
  * names it holds now (#581): a sent value sets its name, `null` clears it.
  * A switch-on's gate judges these, so one that brings the missing required
- * secret is admitted and one that clears a required secret is refused, before
- * anything is written.
+ * secret is admitted before anything is written. A clear of a required
+ * secret never reaches the gate: `validateChanges` refuses it first.
  */
 export function secretNamesAfter(held: ReadonlySet<string>, changes: PluginSecretChanges | null): ReadonlySet<string> {
   if (changes === null) {

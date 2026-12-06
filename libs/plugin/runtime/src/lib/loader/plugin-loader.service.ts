@@ -41,6 +41,9 @@ import { PluginLoadRecorder } from './plugin-load-recorder.service';
 import type { PluginModuleImporter } from './plugin-module-importer';
 import { PLUGIN_MODULE_IMPORTER } from './plugin-module-importer';
 
+/** A stored manifest re-validated, or why it failed. */
+type ManifestReading = { readonly validated: PluginManifestValidationResult } | { readonly error: unknown };
+
 /**
  * The boot path (#59 Phase B): loads every ENABLED plugin row of the
  * categories this process names (#1083), constructs its context, invokes its
@@ -136,13 +139,7 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     // that fails re-validation is kept as its failure and quarantined in
     // turn below, as it always has been.
     const readings = toLoad.map((plugin) => ({ plugin, reading: this.readManifest(plugin) }));
-    const serverSecrets = await loadJudgedSecretNames(this.db, {
-      plugins: readings.map(({ plugin, reading }) => ({
-        id: plugin.id,
-        manifest: 'validated' in reading ? activeManifestOf(reading.validated, this.configSchema) : null,
-      })),
-      units: [SERVER_PLUGIN_UNIT],
-    });
+    const serverSecrets = await this.readServerSecretNames(readings);
 
     for (const { plugin, reading } of readings) {
       // A manifest that fails re-validation quarantines, as it always has.
@@ -154,7 +151,14 @@ export class PluginLoaderService implements OnApplicationBootstrap {
 
       try {
         const { validated } = reading;
-        const settingsFault = this.serverSettingsFault(plugin, validated, serverSecrets);
+        const settingsFault =
+          serverSecrets === null
+            ? this.unreadSecretsFault(plugin, validated)
+            : this.serverSettingsFault(
+                plugin,
+                validated,
+                serverSecrets.of(SERVER_PLUGIN_UNIT, plugin.id).serverSecrets,
+              );
 
         if (settingsFault !== null) {
           this.logger.warn(
@@ -173,10 +177,51 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     await this.warmOtherCategories();
   }
 
+  /**
+   * The names of the server secrets set, for every plugin whose active
+   * `server` part requires one (#581), or null when the read fails. One
+   * failed query is not every plugin's fault: a plugin that requires no
+   * server secret loads without the names, and one that requires them is
+   * skipped until a restart can read them. Not quarantined, since nothing is
+   * wrong with the plugin itself.
+   */
+  private async readServerSecretNames(
+    readings: readonly { readonly plugin: Plugin; readonly reading: ManifestReading }[],
+  ): Promise<JudgedSecretNames | null> {
+    try {
+      return await loadJudgedSecretNames(this.db, {
+        plugins: readings.map(({ plugin, reading }) => ({
+          id: plugin.id,
+          manifest: 'validated' in reading ? activeManifestOf(reading.validated, this.configSchema) : null,
+        })),
+        units: [SERVER_PLUGIN_UNIT],
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.logger.warn(
+        `Couldn't read the server secrets set, so plugins that require one are not loaded until a restart: ${message}`,
+      );
+
+      return null;
+    }
+  }
+
+  /**
+   * Why a plugin is skipped when the boot couldn't read the server secrets
+   * set (#581): only a plugin whose active `server` part requires one needs
+   * them. The rest are judged on their document alone, which is all the rule
+   * asks of them.
+   */
+  private unreadSecretsFault(plugin: Plugin, validated: PluginManifestValidationResult): string | null {
+    if (activeManifestOf(validated, this.configSchema).requiresSecrets.server) {
+      return "the server secrets it requires couldn't be read to judge its settings. The next restart judges them again";
+    }
+
+    return this.serverSettingsFault(plugin, validated, new Set<string>());
+  }
+
   /** The plugin's stored manifest re-validated, or why it failed, which the boot quarantines it for. */
-  private readManifest(
-    plugin: Plugin,
-  ): { readonly validated: PluginManifestValidationResult } | { readonly error: unknown } {
+  private readManifest(plugin: Plugin): ManifestReading {
     try {
       return { validated: this.validateManifest(plugin) };
     } catch (error) {
@@ -255,9 +300,8 @@ export class PluginLoaderService implements OnApplicationBootstrap {
   private serverSettingsFault(
     plugin: Plugin,
     validated: PluginManifestValidationResult,
-    secretNames: JudgedSecretNames,
+    serverSecrets: ReadonlySet<string>,
   ): string | null {
-    const { serverSecrets } = secretNames.of(SERVER_PLUGIN_UNIT, plugin.id);
     const dormancy = serverUnitDormancyOf(this.configSchema, validated, plugin.config, serverSecrets);
 
     if (dormancy === null) {

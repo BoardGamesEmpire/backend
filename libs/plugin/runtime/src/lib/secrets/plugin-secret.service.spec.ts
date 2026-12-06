@@ -334,6 +334,7 @@ describe('PluginSecretService (#581)', () => {
       ['a number', { apiKey: 51_234 }, 'apiKey', 'secret-not-string', '51234'],
       ['an object', { apiKey: { value: 'hunter2' } }, 'apiKey', 'secret-not-string', 'hunter2'],
       ['an empty string', { apiKey: '' }, 'apiKey', 'secret-empty', null],
+      ['a clear of a required secret', { apiKey: null }, 'apiKey', 'secret-required-clear', null],
       [
         `a value over ${PLUGIN_SECRET_MAX_LENGTH} characters`,
         { apiKey: tooLong },

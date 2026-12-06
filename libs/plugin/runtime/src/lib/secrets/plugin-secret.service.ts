@@ -25,8 +25,8 @@ export interface PluginSecretReveal {
 
 /**
  * The plugin secrets a settings write sends, once `validateChanges` has
- * passed them (#581): a string sets a secret, `null` clears it, and a name
- * left out is unchanged.
+ * passed them (#581): a string sets a secret, `null` clears one the part
+ * does not require, and a name left out is unchanged.
  */
 export type PluginSecretChanges = Readonly<Record<string, string | null>>;
 
@@ -96,20 +96,24 @@ export class PluginSecretService {
    *
    * A string sets a secret, `null` clears it, and a name left out is
    * unchanged. A name the part doesn't declare is refused, a clear included:
-   * a withheld secret is not the caller's to touch. A value is a non-empty
-   * string of at most `PLUGIN_SECRET_MAX_LENGTH` characters. Messages name
-   * the secret, never the value.
+   * a withheld secret is not the caller's to touch. A secret the part
+   * declares `required` can be replaced but not cleared, as a schema's
+   * required property can't be left out of the document that replaces it: a
+   * write never takes away what the unit needs to be served. A value is a
+   * non-empty string of at most `PLUGIN_SECRET_MAX_LENGTH` characters.
+   * Messages name the secret, never the value.
    */
   validateChanges(
     slug: string,
     declared: readonly PluginSecretDeclaration[],
     changes: Readonly<Record<string, unknown>>,
   ): readonly PluginConfigIssue[] {
-    const declaredNames = new Set(declared.map((secret) => secret.name));
+    const declarations = new Map(declared.map((secret) => [secret.name, secret]));
     const issues: PluginConfigIssue[] = [];
 
     for (const [name, value] of Object.entries(changes)) {
-      const keyword = declaredNames.has(name) ? valueIssueOf(value) : 'secret-undeclared';
+      const declaration = declarations.get(name);
+      const keyword = declaration === undefined ? 'secret-undeclared' : valueIssueOf(value, declaration.required);
       if (keyword !== null) {
         issues.push(pluginSecretIssue(slug, name, keyword));
       }
@@ -350,10 +354,13 @@ export function assertSecretValueSent(name: string, value: unknown): asserts val
   }
 }
 
-/** What is wrong with a declared secret's sent value, or null for a valid value or a clear. */
-function valueIssueOf(value: unknown): PluginSecretIssueKeyword | null {
+/**
+ * What is wrong with a declared secret's sent value, or null for a valid
+ * value or a clear of a secret the part does not require.
+ */
+function valueIssueOf(value: unknown, required: boolean): PluginSecretIssueKeyword | null {
   if (value === null) {
-    return null;
+    return required ? 'secret-required-clear' : null;
   }
 
   if (typeof value !== 'string') {

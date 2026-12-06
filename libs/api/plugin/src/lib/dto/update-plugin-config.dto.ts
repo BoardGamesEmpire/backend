@@ -20,9 +20,10 @@ export const SENT_SECRET_ISSUE_KEYWORDS_TEXT = ((keywords: readonly string[]): s
 /** Swagger's description of a sent secrets map, shared by every body that takes one (#581). */
 export const PLUGIN_SECRETS_BODY_DESCRIPTION =
   'Plugin secrets by name, for the names the settings part declares: a string sets one (a non-empty string of at ' +
-  `most ${PLUGIN_SECRET_MAX_LENGTH} characters), null clears it, and a name left out is unchanged. A value is ` +
-  'stored encrypted and never returned; responses list each declared secret with whether it is set and since ' +
-  'when. A 422 names each refused secret in issues[] by the path secrets.<name>, with the keyword ' +
+  `most ${PLUGIN_SECRET_MAX_LENGTH} characters), null clears it, and a name left out is unchanged. A secret the ` +
+  'part declares required can be replaced but not cleared. A value is stored encrypted and never returned; ' +
+  'responses list each declared secret with whether it is set and since when. A 422 names each refused secret ' +
+  'in issues[] by the path secrets.<name>, with the keyword ' +
   `${SENT_SECRET_ISSUE_KEYWORDS_TEXT}.`;
 
 /** A settings write that sends nothing to write is refused: one of `config` and `secrets` must be sent (#581). */

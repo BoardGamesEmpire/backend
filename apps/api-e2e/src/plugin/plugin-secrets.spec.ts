@@ -192,6 +192,25 @@ describe('plugin secrets over HTTP (#581)', () => {
     expect(await db.client.pluginSecret.count({ where: { pluginId: arranged.plugin.id } })).toBe(0);
   });
 
+  // A settings write can replace a required secret but never take it away:
+  // a 200 that cleared it would leave the unit unable to serve (#581).
+  it('a clear of a required secret is a 422 with secret-required-clear, and the secret stays set (#581)', async () => {
+    const arranged = await arrange();
+    await switchOnHousehold(arranged, 200, { secrets: { token: secretValue() } });
+
+    const response = await patchHouseholdSettings(arranged, { secrets: { token: null } }).expect(422);
+
+    expect(response.body.code).toBe('PLUGIN_CONFIG_VALIDATION');
+    expect(response.body.issues).toEqual([
+      expect.objectContaining({ path: 'secrets.token', keyword: 'secret-required-clear' }),
+    ]);
+    expect(
+      await db.client.pluginSecret.count({
+        where: { pluginId: arranged.plugin.id, householdId: arranged.householdId, name: 'token' },
+      }),
+    ).toBe(1);
+  });
+
   it('a body with neither config nor secrets is a 400 (#581)', async () => {
     const arranged = await arrange();
 

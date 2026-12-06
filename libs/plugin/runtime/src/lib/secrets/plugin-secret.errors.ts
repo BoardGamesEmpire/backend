@@ -13,6 +13,7 @@ export const PLUGIN_SECRET_ISSUE_KEYWORDS = [
   'secret-empty',
   'secret-not-string',
   'secret-required',
+  'secret-required-clear',
   'secret-too-long',
   'secret-undeclared',
 ] as const;
@@ -59,6 +60,8 @@ function secretIssueMessage(slug: string, name: string, keyword: PluginSecretIss
       return `Secret '${name}' of plugin '${slug}' must be a string, or null to clear it`;
     case 'secret-required':
       return `Secret '${name}' of plugin '${slug}' is required and isn't set`;
+    case 'secret-required-clear':
+      return `Secret '${name}' of plugin '${slug}' is required and can't be cleared; send a new value to replace it`;
     case 'secret-too-long':
       return `Secret '${name}' of plugin '${slug}' must be at most ${PLUGIN_SECRET_MAX_LENGTH} characters`;
     case 'secret-undeclared':

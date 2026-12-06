@@ -141,10 +141,10 @@ export class PluginLifecycleListener implements OnModuleInit, OnApplicationShutd
       await this.configEvents.publish({ slug: payload.after.slug });
     }
 
-    // Uninstall rides the same channel: the refresh it triggers finds a
-    // tombstone and drops the snapshots, which is how processes other than
-    // the one that served the request stop holding a removed plugin's config
-    // and decrypted secrets (#581).
+    // Uninstall rides the same channel: the refresh it triggers finds the
+    // plugin uninstalled and drops the snapshots, which is how processes
+    // other than the one that served the request stop holding an uninstalled
+    // plugin's config and decrypted secrets (#581).
     if (payload instanceof PluginUninstalledEvent) {
       await this.configEvents.publish({ slug: payload.before.slug });
     }

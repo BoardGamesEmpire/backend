@@ -898,6 +898,35 @@ describe('PluginLoaderService', () => {
       warn.mockRestore();
     });
 
+    // One failed query is not every plugin's fault: before #581 nothing read
+    // here could stop the boot, and a plugin that needs no secret still loads.
+    it("skips only the plugins that require a server secret when the names can't be read, quarantining none (#581)", async () => {
+      const requiring = makePluginRow({ id: 'plugin-requiring', slug: 'requiring-sink', config: {} });
+      const plain = makePluginRow({ id: 'plugin-plain', slug: 'plain-sink', config: {} });
+      db.plugin.findMany.mockResolvedValue([requiring, plain]);
+      db.pluginSecret.findMany.mockRejectedValue(new Error('canceling statement due to statement timeout'));
+      validateMock
+        .mockReturnValueOnce({
+          ...validatedWith({}),
+          manifest: {
+            ...manifest,
+            config: { server: { schema: {}, secrets: [{ name: 'token', label: { en: 'Token' }, required: true }] } },
+          } as PluginManifest,
+        })
+        .mockReturnValueOnce(validatedWith({}));
+      directories.resolve.mockImplementation(async (slug: string) => scaffoldDirectory(slug));
+      importer.importModule.mockResolvedValue({ default: jest.fn().mockReturnValue({}) });
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+
+      await expect(loader.loadAllEnabled()).resolves.toBeUndefined();
+
+      expectNothingLoadedOrQuarantined('requiring-sink');
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('statement timeout'));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("'requiring-sink'"));
+      expect(registry.isEnabled('plain-sink')).toBe(true);
+      warn.mockRestore();
+    });
+
     it('reads no secret names at boot when no plugin requires a server secret (#581)', async () => {
       const row = makePluginRow({ config: { webhookUrl: 'https://x.test' } });
       db.plugin.findMany.mockResolvedValue([row]);

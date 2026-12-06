@@ -1203,16 +1203,17 @@ describe('PluginConsentActService', () => {
         ]);
       });
 
-      it('a switch-on that clears a required secret is refused: the gate judges the names it clears (#581)', async () => {
+      it('a switch-on that clears a required secret is refused with a 422 before any lock (#581)', async () => {
         rows = [householdSecret('token')];
         householdRow = makeHouseholdRow({ enabled: false });
 
         await expect(service.switchOn({ ...householdSwitchOn, secrets: { token: null } })).rejects.toEqual(
           expect.objectContaining({
-            constructor: PluginUnitConfigRequiredError,
-            issues: [expect.objectContaining({ keyword: 'secret-required', path: 'secrets.token' })],
+            constructor: PluginConfigValidationError,
+            issues: [expect.objectContaining({ keyword: 'secret-required-clear', path: 'secrets.token' })],
           }),
         );
+        expect(db.$transaction).not.toHaveBeenCalled();
         expectNothingWritten();
         expect(db.pluginSecret.deleteMany).not.toHaveBeenCalled();
         expect(emitter.emit).not.toHaveBeenCalled();
