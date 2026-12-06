@@ -23,4 +23,5 @@ export * from './share-conditions';
 export * from './share-snapshot';
 export * from './share-subject';
 export * from './upstream-sync';
+export * from './user-key-share-lock';
 export * from './wishlist';

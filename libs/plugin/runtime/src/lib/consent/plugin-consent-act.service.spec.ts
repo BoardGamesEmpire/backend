@@ -290,6 +290,11 @@ describe('PluginConsentActService', () => {
         return Promise.resolve([{ id: 'hh-1' }]);
       }
 
+      if (sql.includes('FROM users')) {
+        order.push('user lock');
+        return Promise.resolve([{ id: 'user-1' }]);
+      }
+
       if (sql.includes('FROM plugins')) {
         order.push('plugin claim');
         return Promise.resolve([claim]);
@@ -561,7 +566,17 @@ describe('PluginConsentActService', () => {
         answers: [granted(USER_OPTIONAL)],
       });
 
-      expect(order).toEqual(['plugin claim', 'unit read', 'standing read', 'act', `grant:${USER_OPTIONAL}`, 'unit']);
+      // The user row first, as a household's act takes the household row, so
+      // the user's account deletion can't deadlock with the act (#228).
+      expect(order).toEqual([
+        'user lock',
+        'plugin claim',
+        'unit read',
+        'standing read',
+        'act',
+        `grant:${USER_OPTIONAL}`,
+        'unit',
+      ]);
       // A new unit enablement holds `{}`, as a household's does (#228).
       expect(db.userPlugin.upsert).toHaveBeenCalledWith({
         where: { userId_pluginId: { userId: 'user-1', pluginId: 'plugin-1' } },
@@ -739,6 +754,7 @@ describe('PluginConsentActService', () => {
         });
 
         expect(order).toEqual([
+          'user lock',
           'plugin claim',
           'unit read',
           'standing read',

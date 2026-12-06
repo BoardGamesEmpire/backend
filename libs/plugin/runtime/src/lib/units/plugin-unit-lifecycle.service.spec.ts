@@ -123,6 +123,7 @@ describe('PluginUnitLifecycleService', () => {
 
   const HOUSEHOLD_LOCK = /FROM households h .* FOR SHARE/;
   const PLUGIN_ROW = /FROM plugins WHERE id = \? FOR SHARE/;
+  const USER_LOCK = /FROM users u .* FOR KEY SHARE/;
 
   /** The household share lock finds no live row: the household is missing or soft-deleted. */
   const householdGone = () =>
@@ -1139,10 +1140,13 @@ describe('PluginUnitLifecycleService', () => {
       expect(JSON.stringify(rows)).not.toContain('not-theirs');
     });
 
-    // No household is involved, so the transaction takes the plugin row, then
-    // the user's unit enablement, then the secrets in name order: the order
-    // the user's switch-on takes them in (#228).
-    it('takes the plugin row, then the unit enablement, then writes the document before the secrets (#228)', async () => {
+    // No household is involved: the transaction takes the user row, then the
+    // plugin row, then the user's unit enablement, then the secrets in name
+    // order, the order the user's switch-on takes them in (#228). The user
+    // row comes first because the secret insert takes it through its foreign
+    // key, and the user's account deletion takes it before it cascades to the
+    // unit enablement: taken after the unit enablement, the two deadlock.
+    it('takes the user row, the plugin row, then the unit enablement, then writes the document before the secrets (#228)', async () => {
       db.userPlugin.update.mockResolvedValue(makeUserRow({ config: { digestDay: 'monday' } }));
 
       await service.updateUserConfig({
@@ -1152,10 +1156,12 @@ describe('PluginUnitLifecycleService', () => {
       });
 
       expect(rawCallIndex(HOUSEHOLD_LOCK)).toBe(-1);
+      const userOrder = db.$queryRaw.mock.invocationCallOrder[rawCallIndex(USER_LOCK)];
       const pluginOrder = db.$queryRaw.mock.invocationCallOrder[rawCallIndex(PLUGIN_ROW)];
       const unitOrder = db.userPlugin.findUnique.mock.invocationCallOrder[0];
       const documentOrder = db.userPlugin.update.mock.invocationCallOrder[0];
       const secretOrder = db.pluginSecret.upsert.mock.invocationCallOrder[0];
+      expect(userOrder).toBeLessThan(pluginOrder);
       expect(pluginOrder).toBeLessThan(unitOrder);
       expect(unitOrder).toBeLessThan(documentOrder);
       expect(documentOrder).toBeLessThan(secretOrder);

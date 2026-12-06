@@ -1,5 +1,5 @@
 import type { HouseholdPlugin, Plugin, PluginScope, PluginUnitCoordinates, UserPlugin } from '@bge/database';
-import { DatabaseService, lockLiveHousehold, Prisma } from '@bge/database';
+import { DatabaseService, lockLiveHousehold, lockUserKeyShare, Prisma } from '@bge/database';
 import type { PluginManifestValidationResult } from '@boardgamesempire/plugin-manifest';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
@@ -154,15 +154,18 @@ type LivingPluginRef = Pick<Plugin, 'id' | 'slug' | 'scope' | 'version' | 'manif
  * refuses a unit that has none. One hardening rides these writes (from the
  * #322/PR #359 review rounds, recorded on #59):
  *
- * - **The household row, then the plugin row**: every transaction here
+ * - **The household or user row, then the plugin row**: every transaction here
  *   opens the same way (`openHouseholdUnit` / `openUserUnit`). A household
  *   transaction takes the household row's share lock first (#548), so a
  *   soft-deleted household refuses the write; then the plugin row under
  *   `FOR SHARE`; then the write to the unit enablement itself, which locks
  *   only that row; then the household's plugin secrets a settings write
- *   sends, in name order (#581). A user's transaction has no household row
- *   to take, so it opens on the plugin row, then its unit enablement, then
- *   the user's plugin secrets in name order (#228). That is the order a
+ *   sends, in name order (#581). A user's transaction opens on the user
+ *   row instead, `FOR KEY SHARE`: the lock its secret inserts take through
+ *   their foreign key, taken first so an account deletion, which locks the
+ *   user row and then cascades, can't hold it while this write holds the
+ *   unit enablement. Then the plugin row, its unit enablement, and the
+ *   user's plugin secrets in name order (#228). That is the order a
  *   consent act takes them in too, with its consent decisions between the
  *   plugin row and the unit enablement and a switch-on's secrets last, so no
  *   two of these writers can each hold a row the other waits on.
@@ -497,11 +500,14 @@ export class PluginUnitLifecycleService {
   }
 
   /**
-   * The user-scope twin of {@link openHouseholdUnit}: the plugin row's share
-   * lock, then a plain read of the unit enablement. No household row and no
-   * scope assertion: `UserPlugin` is a real surface at every plugin scope
-   * (#225), so there is no re-scoping that invalidates a user's unit.
-   * `expected` is the settings write's, as for a household (#228).
+   * The user-scope twin of {@link openHouseholdUnit}: the user row's key
+   * share lock, the plugin row's share lock, then a plain read of the unit
+   * enablement. The user row comes first, as the household row does for a
+   * household, so an account deletion that commits mid-write waits or is
+   * waited on rather than deadlocking with a secret insert (#228). No scope
+   * assertion: `UserPlugin` is a real surface at every plugin scope (#225),
+   * so there is no re-scoping that invalidates a user's unit. `expected` is
+   * the settings write's, as for a household (#228).
    */
   private async openUserUnit(
     tx: Prisma.TransactionClient,
@@ -509,6 +515,7 @@ export class PluginUnitLifecycleService {
     userId: string,
     options: { readonly expected?: ManifestSnapshot } = {},
   ): Promise<UserPlugin | null> {
+    await lockUserKeyShare(tx, userId);
     await this.assertStillLiving(tx, plugin, options.expected);
 
     return tx.userPlugin.findUnique({

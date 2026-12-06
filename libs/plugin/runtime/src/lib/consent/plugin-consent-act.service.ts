@@ -14,6 +14,7 @@ import {
   DatabaseService,
   loadJudgedSecretNames,
   lockLiveHousehold,
+  lockUserKeyShare,
   PluginConsentActKind,
   PluginGrantScope,
 } from '@bge/database';
@@ -186,12 +187,12 @@ type ActOutcome =
  * decisions it carries and the unit enablement, and the act's one lifecycle
  * event goes out after it commits (#1153).
  *
- * Its transaction takes, in this order: the household row, shared (#548); the
- * plugin row, shared, on the sha the act names; the consent decisions, in
- * permission order; the unit enablement; then the household's or user's
- * plugin secrets a switch-on sends, in name order (#581, #228). A user's act
- * takes no household row. Two acts on one unit are not ordered
- * against each other (#1152). Each judges against the rows it reads and writes
+ * Its transaction takes, in this order: the household row, shared (#548),
+ * or for a user's act the user row, key-shared (#228); the plugin row,
+ * shared, on the sha the act names; the consent decisions, in permission
+ * order; the unit enablement; then the household's or user's plugin secrets
+ * a switch-on sends, in name order (#581, #228). Two acts on one unit are not
+ * ordered against each other (#1152). Each judges against the rows it reads and writes
  * by upsert, so the later write wins on each permission, the later switch-on
  * updates the unit enablement the earlier one created, and both acts stay on
  * record. The sha the claim compares is what keeps an act from landing on a
@@ -327,9 +328,17 @@ export class PluginConsentActService {
 
     const runAct = async (tx: Prisma.TransactionClient): Promise<ActOutcome> => {
       // The household row first, shared (#548): the admin check above took
-      // no lock, so a soft-delete can commit in between.
-      if (household && !(await lockLiveHousehold(tx, unit.householdId))) {
-        throw new PluginUnitHouseholdNotFoundError(unit.householdId);
+      // no lock, so a soft-delete can commit in between. A user's act takes
+      // the user row first instead, under the lock its unit enablement and
+      // secret inserts take through their foreign keys, so the user's account
+      // deletion, which locks that row and then cascades to both, waits or is
+      // waited on and never deadlocks with the act (#228).
+      if (household) {
+        if (!(await lockLiveHousehold(tx, unit.householdId))) {
+          throw new PluginUnitHouseholdNotFoundError(unit.householdId);
+        }
+      } else {
+        await lockUserKeyShare(tx, unit.userId);
       }
 
       // The plugin row next, shared. It must be held before the first grant
