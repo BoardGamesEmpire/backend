@@ -412,7 +412,7 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
     expect(disabled.unit).not.toHaveProperty('secrets');
   });
 
-  it('disable and config PATCH delegate to the unit writer for the route household', async () => {
+  it('disable and settings PATCH delegate to the unit writer for the route household', async () => {
     const disabled = await firstValueFrom(controller.disable('hh-1', 'demo-sink'));
     expect(units.disableHousehold).toHaveBeenCalledWith({
       slug: 'demo-sink',

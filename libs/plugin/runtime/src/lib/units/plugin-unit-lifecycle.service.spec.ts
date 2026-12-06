@@ -10,7 +10,7 @@ import { Logger } from '@nestjs/common';
 import { PluginConfigValidationError, PluginSettingsUndeclaredError } from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import { PluginUnitSwitchedOffEvent } from '../events/consent-unit.events';
-import { HouseholdPluginConfigUpdatedEvent } from '../events/plugin.events';
+import { HouseholdPluginConfigUpdatedEvent, UserPluginConfigUpdatedEvent } from '../events/plugin.events';
 import type { PluginGrantAuthorityService } from '../grants/plugin-grant-authority.service';
 import { PluginSecretService } from '../secrets/plugin-secret.service';
 import { buildPluginModuleOptions } from '../testing/plugin-module-options.fixture';
@@ -193,7 +193,7 @@ describe('PluginUnitLifecycleService', () => {
 
   // The household's switch-on is a consent act now, in PluginConsentActService
   // (#1150). The unit transaction it used to exercise here is the one the
-  // config PATCH and disable still open, so the guards are pinned through them.
+  // settings PATCH and disable still open, so the guards are pinned through them.
   describe('the household unit transaction', () => {
     const configInput = { ...enableInput, config: { webhookUrl: 'https://x' } };
 
@@ -513,10 +513,10 @@ describe('PluginUnitLifecycleService', () => {
      * A household unit enablement on a plugin re-scoped to server reads
      * `unavailable`, on the household admin's screen with that state, and
      * switching it off is the one operation that can act on it, so this path
-     * does not require the household surface the config PATCH does (#369,
+     * does not require the household surface the settings PATCH does (#369,
      * #1151).
      */
-    it('switches off a household unit on a plugin re-scoped to server, writing only the switch, where config PATCH refuses (#1151)', async () => {
+    it('switches off a household unit on a plugin re-scoped to server, writing only the switch, where the settings PATCH refuses (#1151)', async () => {
       db.plugin.findUnique.mockResolvedValue(makePlugin({ scope: PluginScope.Server }));
       db.$queryRaw.mockResolvedValue([livingRow({ scope: PluginScope.Server })] as never);
       const before = makeHouseholdRow();
@@ -968,7 +968,7 @@ describe('PluginUnitLifecycleService', () => {
     const WRITERS = [
       { name: 'disable', write: () => service.disableHousehold(enableInput) },
       {
-        name: 'config PATCH',
+        name: 'settings PATCH',
         write: () => service.updateHouseholdConfig({ ...enableInput, config: { webhookUrl: 'https://z' } }),
       },
     ];
@@ -996,6 +996,330 @@ describe('PluginUnitLifecycleService', () => {
       await expect(service.disableHousehold(enableInput)).rejects.toMatchObject({
         name: 'PluginUnitHouseholdNotFoundError',
         householdId: 'hh-1',
+      });
+    });
+  });
+
+  /**
+   * A user's own settings (#228): the household's settings write and read,
+   * for the one unit a user acts for. The plugin is household-scoped and its
+   * manifest declares a user part with a required `personalToken` secret:
+   * a user's unit is a surface at every plugin scope (#225).
+   */
+  describe('user settings (#228)', () => {
+    const TOKEN = 'user-token-the-value-itself';
+    const STORED_AT = new Date('2026-12-01T09:00:00.000Z');
+    const WRITTEN_AT = new Date('2026-12-05T10:00:00.000Z');
+    const USER_SCHEMA = { type: 'object', properties: { digestDay: { type: 'string' } } };
+    const userInput = { slug: 'demo-sink', userId: 'user-1', actorId: 'user-1' };
+
+    /**
+     * A user-scope check: a manifest with a user part must request one, or no
+     * user could switch the plugin on to hold user settings (#581).
+     */
+    const USER_CHECK = {
+      slug: 'read:public_content',
+      required: false,
+      reason: { en: 'Shows public content excerpts inside your digest.' },
+      consentScope: 'user',
+    } as const;
+
+    /** A manifest at `scope` with a user-scope check and the given settings parts. */
+    const userScopedManifest = (scope: 'household' | 'server', config: PluginSettingsOverrides): PluginManifest => {
+      const manifest = scope === 'household' ? householdManifest(config) : buildPluginManifest({ scope, config });
+
+      return {
+        ...manifest,
+        permissions: { ...manifest.permissions, checks: [...manifest.permissions.checks, USER_CHECK] },
+      };
+    };
+
+    /** The household manifest, with a user part unless `user` replaces it. */
+    const withUserPart = (user: PluginSettingsOverrides['user'] = undefined, replace = false) =>
+      makePlugin({
+        manifestJson: userScopedManifest('household', {
+          user: replace
+            ? user
+            : {
+                schema: USER_SCHEMA,
+                required: false,
+                secrets: [
+                  { name: 'personalToken', label: 'Personal token', required: true },
+                  { name: 'calendarKey', label: 'Calendar key', required: false },
+                ],
+              },
+        }) as unknown as Prisma.JsonValue,
+      });
+
+    let rows: { name: string; scopeId: string; updatedAt: Date }[];
+
+    beforeEach(() => {
+      rows = [];
+      db.plugin.findUnique.mockResolvedValue(withUserPart());
+      db.userPlugin.findUnique.mockResolvedValue(makeUserRow({ config: { digestDay: 'friday' } }));
+      db.pluginSecret.findMany.mockImplementation((({ where }: { where: { name: { in: string[] } } }) =>
+        Promise.resolve(
+          rows.filter((row) => where.name.in.includes(row.name)).map(({ name, updatedAt }) => ({ name, updatedAt })),
+        )) as never);
+      db.pluginSecret.upsert.mockImplementation((({ create }: { create: { name: string; scopeId: string } }) => {
+        rows = [
+          ...rows.filter((row) => row.name !== create.name),
+          { name: create.name, scopeId: create.scopeId, updatedAt: WRITTEN_AT },
+        ];
+
+        return Promise.resolve({ name: create.name });
+      }) as never);
+      db.pluginSecret.deleteMany.mockImplementation((({ where }: { where: { name: string } }) => {
+        const before = rows.length;
+        rows = rows.filter((row) => row.name !== where.name);
+
+        return Promise.resolve({ count: before - rows.length });
+      }) as never);
+    });
+
+    it('a user writes their own settings and secrets; another user is refused (#228)', async () => {
+      rows = [{ name: 'calendarKey', scopeId: 'user-1', updatedAt: STORED_AT }];
+
+      // Another user acting on this user's unit is refused before anything is
+      // read under a lock or written.
+      await expect(
+        service.updateUserConfig({ ...userInput, actorId: 'user-2', secrets: { personalToken: 'not-theirs' } }),
+      ).rejects.toEqual(expect.objectContaining({ constructor: PluginUnitAuthorityError, actorId: 'user-2' }));
+      expect(db.$transaction).not.toHaveBeenCalled();
+      expect(db.pluginSecret.upsert).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
+
+      const before = makeUserRow({ config: { digestDay: 'friday' } });
+      db.userPlugin.findUnique.mockResolvedValue(before);
+      db.userPlugin.update.mockResolvedValue({ ...before, config: { digestDay: 'monday' } });
+
+      const result = await service.updateUserConfig({
+        ...userInput,
+        config: { digestDay: 'monday' },
+        secrets: { personalToken: TOKEN },
+      });
+
+      expect(db.userPlugin.findUnique).toHaveBeenCalledWith({
+        where: { userId_pluginId: { userId: 'user-1', pluginId: 'plugin-1' } },
+      });
+      expect(db.userPlugin.update).toHaveBeenCalledWith({
+        where: { id: 'up-1' },
+        data: { config: { digestDay: 'monday' } },
+      });
+      // The secret is the user's own, stored under their unit.
+      expect(rows).toEqual([
+        { name: 'calendarKey', scopeId: 'user-1', updatedAt: STORED_AT },
+        { name: 'personalToken', scopeId: 'user-1', updatedAt: WRITTEN_AT },
+      ]);
+      expect(result).toEqual({
+        unit: { ...before, config: { digestDay: 'monday' } },
+        secrets: [
+          { name: 'personalToken', set: true, updatedAt: WRITTEN_AT },
+          { name: 'calendarKey', set: true, updatedAt: STORED_AT },
+        ],
+      });
+
+      const [{ name, event }] = emittedEvents();
+      const unit = { id: 'up-1', userId: 'user-1', pluginId: 'plugin-1' };
+      expect(name).toBe(PluginEvent.ConfigUpdated);
+      expect(event).toBeInstanceOf(UserPluginConfigUpdatedEvent);
+      // Names and times, never a value, and none of the row's other columns.
+      expect(event.before).toStrictEqual({
+        ...unit,
+        config: { digestDay: 'friday' },
+        secrets: { calendarKey: STORED_AT.toISOString() },
+      });
+      expect(event.after).toStrictEqual({
+        ...unit,
+        config: { digestDay: 'monday' },
+        secrets: { personalToken: WRITTEN_AT.toISOString(), calendarKey: STORED_AT.toISOString() },
+      });
+      expect(JSON.stringify(event)).not.toContain(TOKEN);
+      expect(JSON.stringify(result)).not.toContain(TOKEN);
+      expect(JSON.stringify(rows)).not.toContain('not-theirs');
+    });
+
+    // No household is involved, so the transaction takes the plugin row, then
+    // the user's unit enablement, then the secrets in name order: the order
+    // the user's switch-on takes them in (#228).
+    it('takes the plugin row, then the unit enablement, then writes the document before the secrets (#228)', async () => {
+      db.userPlugin.update.mockResolvedValue(makeUserRow({ config: { digestDay: 'monday' } }));
+
+      await service.updateUserConfig({
+        ...userInput,
+        config: { digestDay: 'monday' },
+        secrets: { personalToken: TOKEN },
+      });
+
+      expect(rawCallIndex(HOUSEHOLD_LOCK)).toBe(-1);
+      const pluginOrder = db.$queryRaw.mock.invocationCallOrder[rawCallIndex(PLUGIN_ROW)];
+      const unitOrder = db.userPlugin.findUnique.mock.invocationCallOrder[0];
+      const documentOrder = db.userPlugin.update.mock.invocationCallOrder[0];
+      const secretOrder = db.pluginSecret.upsert.mock.invocationCallOrder[0];
+      expect(pluginOrder).toBeLessThan(unitOrder);
+      expect(unitOrder).toBeLessThan(documentOrder);
+      expect(documentOrder).toBeLessThan(secretOrder);
+    });
+
+    it('refuses the write when the manifest moved after the document was judged (#368, #228)', async () => {
+      db.$queryRaw.mockResolvedValue([livingRow({ manifest_matches: false, version: '1.3.0' })] as never);
+
+      await expect(service.updateUserConfig({ ...userInput, config: { digestDay: 'monday' } })).rejects.toBeInstanceOf(
+        PluginUnitPluginChangedError,
+      );
+      expect(db.userPlugin.update).not.toHaveBeenCalled();
+      expect(db.pluginSecret.upsert).not.toHaveBeenCalled();
+    });
+
+    it('a request that changes nothing writes and emits nothing (#903, #228)', async () => {
+      const result = await service.updateUserConfig({
+        ...userInput,
+        config: { digestDay: 'friday' },
+        secrets: { calendarKey: null },
+      });
+
+      expect(db.userPlugin.update).not.toHaveBeenCalled();
+      expect(db.pluginSecret.upsert).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
+      expect(result.secrets).toEqual([
+        { name: 'personalToken', set: false, updatedAt: null },
+        { name: 'calendarKey', set: false, updatedAt: null },
+      ]);
+    });
+
+    it("refuses the document's and the secrets' issues together in one 422, before any transaction (#228)", async () => {
+      const refused = service.updateUserConfig({
+        ...userInput,
+        config: { digestDay: 42 },
+        secrets: { personalToken: 'x'.repeat(4097), token: 'k' },
+      });
+
+      await expect(refused).rejects.toBeInstanceOf(PluginConfigValidationError);
+      const { issues } = (await refused.catch((error: unknown) => error)) as PluginConfigValidationError;
+      expect(issues.map(({ path, keyword }) => [path, keyword])).toEqual([
+        ['/digestDay', 'type'],
+        ['secrets.personalToken', 'secret-too-long'],
+        ['secrets.token', 'secret-undeclared'],
+      ]);
+      expect(db.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('refuses a plugin whose manifest has no user part, before any transaction (#228)', async () => {
+      db.plugin.findUnique.mockResolvedValue(withUserPart(undefined, true));
+
+      await expect(service.updateUserConfig({ ...userInput, config: { digestDay: 'monday' } })).rejects.toEqual(
+        expect.objectContaining({ constructor: PluginSettingsUndeclaredError, slug: 'demo-sink', part: 'user' }),
+      );
+      expect(db.$transaction).not.toHaveBeenCalled();
+    });
+
+    it("404s a user who never switched the plugin on, writing no secret: the switch-on is the unit's only creator (#1150, #228)", async () => {
+      db.userPlugin.findUnique.mockResolvedValue(null);
+
+      await expect(service.updateUserConfig({ ...userInput, secrets: { personalToken: TOKEN } })).rejects.toEqual(
+        expect.objectContaining({ constructor: PluginUnitNotEnrolledError, scopeType: 'User' }),
+      );
+      expect(db.pluginSecret.upsert).not.toHaveBeenCalled();
+    });
+
+    it('accepts a server-scope plugin: a user unit is a surface at every plugin scope (#225, #228)', async () => {
+      db.plugin.findUnique.mockResolvedValue(
+        makePlugin({
+          scope: PluginScope.Server,
+          manifestJson: userScopedManifest('server', {
+            user: { schema: USER_SCHEMA, required: false },
+          }) as unknown as Prisma.JsonValue,
+        }),
+      );
+      db.$queryRaw.mockResolvedValue([livingRow({ scope: PluginScope.Server })] as never);
+      db.userPlugin.update.mockResolvedValue(makeUserRow({ config: { digestDay: 'monday' } }));
+
+      await expect(service.updateUserConfig({ ...userInput, config: { digestDay: 'monday' } })).resolves.toEqual(
+        expect.objectContaining({ unit: expect.objectContaining({ config: { digestDay: 'monday' } }) }),
+      );
+    });
+
+    describe('readUserSettings (#228)', () => {
+      const readInput = { slug: 'demo-sink', userId: 'user-1', actorId: 'user-1' };
+
+      it("reads the user part's schema, required, the user's document and each declared secret, never a value", async () => {
+        db.pluginSecret.findMany.mockResolvedValue([{ name: 'personalToken', updatedAt: STORED_AT }] as never);
+
+        const settings = await service.readUserSettings(readInput);
+
+        expect(settings).toEqual({
+          schema: USER_SCHEMA,
+          required: false,
+          config: { digestDay: 'friday' },
+          secrets: [
+            {
+              name: 'personalToken',
+              label: 'Personal token',
+              description: null,
+              required: true,
+              set: true,
+              updatedAt: STORED_AT,
+            },
+            {
+              name: 'calendarKey',
+              label: 'Calendar key',
+              description: null,
+              required: false,
+              set: false,
+              updatedAt: null,
+            },
+          ],
+        });
+        expect(db.userPlugin.findUnique).toHaveBeenCalledWith({
+          where: { userId_pluginId: { userId: 'user-1', pluginId: 'plugin-1' } },
+        });
+        expect(db.pluginSecret.findMany).toHaveBeenCalledWith(
+          expect.objectContaining({
+            select: { name: true, updatedAt: true },
+            where: expect.objectContaining({ pluginId: 'plugin-1', scopeId: 'user-1' }),
+          }),
+        );
+        expect(db.$transaction).not.toHaveBeenCalled();
+        expect(db.$queryRaw).not.toHaveBeenCalled();
+      });
+
+      it('reads a user with no unit enablement as an empty document and every secret unset', async () => {
+        db.userPlugin.findUnique.mockResolvedValue(null);
+
+        await expect(service.readUserSettings(readInput)).resolves.toEqual(
+          expect.objectContaining({
+            config: {},
+            secrets: [
+              expect.objectContaining({ name: 'personalToken', set: false, updatedAt: null }),
+              expect.objectContaining({ name: 'calendarKey', set: false, updatedAt: null }),
+            ],
+          }),
+        );
+      });
+
+      it('refuses a plugin whose manifest has no user part, as the write does', async () => {
+        db.plugin.findUnique.mockResolvedValue(withUserPart(undefined, true));
+
+        await expect(service.readUserSettings(readInput)).rejects.toEqual(
+          expect.objectContaining({ constructor: PluginSettingsUndeclaredError, part: 'user' }),
+        );
+        expect(db.userPlugin.findUnique).not.toHaveBeenCalled();
+      });
+
+      it("refuses another user's read of this user's settings, before the unit or its secrets are read (#228)", async () => {
+        await expect(service.readUserSettings({ ...readInput, actorId: 'user-2' })).rejects.toEqual(
+          expect.objectContaining({ constructor: PluginUnitAuthorityError, actorId: 'user-2' }),
+        );
+        expect(db.userPlugin.findUnique).not.toHaveBeenCalled();
+        expect(db.pluginSecret.findMany).not.toHaveBeenCalled();
+      });
+
+      it('404s an unknown slug and 410s an uninstalled plugin', async () => {
+        db.plugin.findUnique.mockResolvedValue(null);
+        await expect(service.readUserSettings(readInput)).rejects.toBeInstanceOf(PluginUnitPluginNotFoundError);
+
+        db.plugin.findUnique.mockResolvedValue(makePlugin({ uninstalledAt: new Date(5) }));
+        await expect(service.readUserSettings(readInput)).rejects.toBeInstanceOf(PluginUnitPluginTombstonedError);
       });
     });
   });

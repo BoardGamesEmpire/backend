@@ -1561,19 +1561,51 @@ describe('PermissionsService', () => {
         expect(reader.read).not.toHaveBeenCalled();
       });
 
-      it.each<[string, PluginUnit]>([
-        ['user', USER_UNIT],
-        ['server', { scopeType: 'Server' }],
-      ])("judges the server's document and nothing else for a %s unit (#697)", async (_label, unit) => {
+      it("judges the server's document and nothing else for the Server unit (#697)", async () => {
         grantRows([]);
         const judgeSettings = manifestJudging('conforms');
 
-        const snapshot = await service.getPluginGrantSnapshot('plugin-1', unit);
+        const snapshot = await service.getPluginGrantSnapshot('plugin-1', { scopeType: 'Server' });
 
         expect(snapshot).toMatchObject({ servable: true });
         // Read even with no decision to bound: the rule needs the schema.
         expect(reader.read).toHaveBeenCalledTimes(1);
         expect(judged(judgeSettings)).toEqual([['server', SERVER_DOCUMENT]]);
+      });
+
+      // A user's own settings are judged by the user part, as a household's
+      // are by the household part (#228).
+      it("judges the server's document, then the user's own by the user part, for a user unit (#228)", async () => {
+        db.userPlugin.findUnique.mockResolvedValue({ enabled: true, config: { digestDay: 'monday' } } as never);
+        grantRows([]);
+        const judgeSettings = manifestJudging('conforms');
+
+        const snapshot = await service.getPluginGrantSnapshot('plugin-1', USER_UNIT);
+
+        expect(snapshot).toMatchObject({ servable: true });
+        expect(judged(judgeSettings)).toEqual([
+          ['server', SERVER_DOCUMENT],
+          ['user', { digestDay: 'monday' }],
+        ]);
+      });
+
+      it('confers nothing for a user whose own settings the user part rejects, whatever the household surface (#225, #228)', async () => {
+        db.userPlugin.findUnique.mockResolvedValue({ enabled: true, config: { digestDay: 42 } } as never);
+        db.pluginGrant.findMany.mockResolvedValue([
+          grantRow('update:profile', RiskLevel.Low, PluginGrantScope.User),
+        ] as never);
+        db.permission.findMany.mockResolvedValue([
+          makePermission({ slug: 'update:profile', ...UNIT_BOUND_RULES.User }),
+        ] as never);
+        manifestJudging('rejected', {
+          householdSurface: false,
+          requested: [{ slug: 'update:profile', scopeType: PluginGrantScope.User }],
+        });
+
+        const snapshot = await service.getPluginGrantSnapshot('plugin-1', USER_UNIT);
+
+        expect(snapshot).toMatchObject({ servable: false, corePermissions: [], ownGrantSlugs: [] });
+        expect(db.pluginGrant.findMany).not.toHaveBeenCalled();
       });
     });
 

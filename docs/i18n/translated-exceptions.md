@@ -321,7 +321,8 @@ The plugin routes answer the runtime's errors through `PluginExceptionFilter`
 a status, a catalog key and its fields. The code is the class's `name` in
 upper snake case (`PluginSettingsUndeclaredError` is
 `PLUGIN_SETTINGS_UNDECLARED`), and a spec fails when an error `@bge/plugin`
-exports has no mapping. The codes plugin settings and secrets add (#581):
+exports has no mapping. The codes plugin settings and secrets add or change
+(#581, #228):
 
 | Code                              | Status | Catalog keys                                                                                                | Fields                               |
 | --------------------------------- | ------ | ----------------------------------------------------------------------------------------------------------- | ------------------------------------ |

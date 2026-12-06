@@ -57,61 +57,93 @@ describe('consent act bodies (#1150)', () => {
     await expect(invalidProperties(SwitchOnUserPluginDto, { manifestSha256: SHA })).resolves.toEqual(['answers']);
   });
 
-  it('a household switch-on refuses a config that is not an object', async () => {
-    await expect(
-      invalidProperties(SwitchOnHouseholdPluginDto, { manifestSha256: SHA, answers: [], config: null }),
-    ).resolves.toEqual(['config']);
+  // A user's switch-on carries their own settings as a household's does (#228).
+  const SWITCH_ON_BODIES = [
+    ['household', SwitchOnHouseholdPluginDto],
+    ['user', SwitchOnUserPluginDto],
+  ] as const;
+
+  // Each switch-on describes its own unit's part in Swagger, though both share
+  // the decorators (#228).
+  it.each([
+    ['household', SwitchOnHouseholdPluginDto, 'config.household', 'Household plugin secrets'],
+    ['user', SwitchOnUserPluginDto, 'config.user', 'Your plugin secrets'],
+  ] as const)('a %s switch-on describes its own settings part in Swagger (#228)', (_unit, Dto, part, secrets) => {
+    const described = (property: string): { description: string; required: boolean } =>
+      Reflect.getMetadata('swagger/apiModelProperties', Dto.prototype, property);
+
+    expect(described('config')).toEqual(expect.objectContaining({ required: false }));
+    expect(described('config').description).toContain(part);
+    expect(described('secrets').description.startsWith(secrets)).toBe(true);
   });
 
-  it('a household switch-on refuses a secrets map that is not an object (#581)', async () => {
-    await expect(
-      invalidProperties(SwitchOnHouseholdPluginDto, { manifestSha256: SHA, answers: [], secrets: null }),
-    ).resolves.toEqual(['secrets']);
-  });
+  it.each(SWITCH_ON_BODIES)(
+    'a %s switch-on refuses a config that is not an object (#581, #228)',
+    async (_unit, Dto) => {
+      await expect(invalidProperties(Dto, { manifestSha256: SHA, answers: [], config: null })).resolves.toEqual([
+        'config',
+      ]);
+    },
+  );
 
-  it("a household switch-on leaves each secret's value to the service: a number passes validation unconverted, for the service to refuse (#581)", async () => {
-    const secrets = { apiKey: 5, token: null };
-    const dto = plainToInstance(
-      SwitchOnHouseholdPluginDto,
-      { manifestSha256: SHA, answers: [], secrets },
-      { enableImplicitConversion: true },
-    );
+  it.each(SWITCH_ON_BODIES)(
+    'a %s switch-on refuses a secrets map that is not an object (#581, #228)',
+    async (_unit, Dto) => {
+      await expect(invalidProperties(Dto, { manifestSha256: SHA, answers: [], secrets: null })).resolves.toEqual([
+        'secrets',
+      ]);
+    },
+  );
 
-    await expect(validate(dto)).resolves.toEqual([]);
-    expect(dto.secrets).toEqual(secrets);
-  });
+  it.each(SWITCH_ON_BODIES)(
+    "a %s switch-on leaves each secret's value to the service: a number passes validation unconverted, for the service to refuse (#581, #228)",
+    async (_unit, Dto) => {
+      const secrets = { apiKey: 5, token: null };
+      const dto = plainToInstance(
+        Dto,
+        { manifestSha256: SHA, answers: [], secrets },
+        { enableImplicitConversion: true },
+      );
 
-  describe('a household switch-on keeps config and secrets exactly as sent (#581)', () => {
-    // The global pipe's own options (apps/api/src/main.ts), run end to end: its
-    // class-transformer pass drops a key named after an `Object.prototype`
-    // method, so a stored document could differ from the one sent. Nest's own
-    // pipe also deletes `constructor`, `prototype` and `__proto__` keys from
-    // the body before this DTO sees it, which nothing on the DTO can undo.
-    const pipe = new ValidationPipe({
-      forbidNonWhitelisted: true,
-      transform: true,
-      whitelist: true,
-      transformOptions: { enableImplicitConversion: true },
-    });
+      await expect(validate(dto)).resolves.toEqual([]);
+      expect(dto.secrets).toEqual(secrets);
+    },
+  );
 
-    const throughPipe = (extra: string): Promise<SwitchOnHouseholdPluginDto> =>
-      pipe.transform(JSON.parse(`{"manifestSha256":"${SHA}","answers":[],${extra}}`), {
-        type: 'body',
-        metatype: SwitchOnHouseholdPluginDto,
+  describe.each(SWITCH_ON_BODIES)(
+    'a %s switch-on keeps config and secrets exactly as sent (#581, #228)',
+    (_unit, Dto) => {
+      // The global pipe's own options (apps/api/src/main.ts), run end to end: its
+      // class-transformer pass drops a key named after an `Object.prototype`
+      // method, so a stored document could differ from the one sent. Nest's own
+      // pipe also deletes `constructor`, `prototype` and `__proto__` keys from
+      // the body before this DTO sees it, which nothing on the DTO can undo.
+      const pipe = new ValidationPipe({
+        forbidNonWhitelisted: true,
+        transform: true,
+        whitelist: true,
+        transformOptions: { enableImplicitConversion: true },
       });
 
-    it('keeps a config key, nested ones included, named after an Object.prototype method', async () => {
-      const dto = await throughPipe('"config":{"toString":1,"a":{"valueOf":2}}');
+      const throughPipe = (extra: string): Promise<SwitchOnHouseholdPluginDto | SwitchOnUserPluginDto> =>
+        pipe.transform(JSON.parse(`{"manifestSha256":"${SHA}","answers":[],${extra}}`), {
+          type: 'body',
+          metatype: Dto,
+        });
 
-      expect(dto.config).toEqual({ toString: 1, a: { valueOf: 2 } });
-    });
+      it('keeps a config key, nested ones included, named after an Object.prototype method', async () => {
+        const dto = await throughPipe('"config":{"toString":1,"a":{"valueOf":2}}');
 
-    it('keeps a secrets key named after an Object.prototype method, so the service can refuse it as undeclared', async () => {
-      const dto = await throughPipe('"secrets":{"hasOwnProperty":"x"}');
+        expect(dto.config).toEqual({ toString: 1, a: { valueOf: 2 } });
+      });
 
-      expect(dto.secrets).toEqual({ hasOwnProperty: 'x' });
-    });
-  });
+      it('keeps a secrets key named after an Object.prototype method, so the service can refuse it as undeclared', async () => {
+        const dto = await throughPipe('"secrets":{"hasOwnProperty":"x"}');
+
+        expect(dto.secrets).toEqual({ hasOwnProperty: 'x' });
+      });
+    },
+  );
 
   it('a review refuses an empty answers list', async () => {
     await expect(invalidProperties(ReviewConsentDto, { manifestSha256: SHA, answers: [] })).resolves.toEqual([

@@ -98,11 +98,14 @@ export interface JudgedPlugin {
 
 /** The secret names `pluginUnitDormancyOf` takes for one unit of one plugin (#581). */
 export interface JudgedSecretSets {
-  /** The household's own names; empty for a Server or User unit, which hold none here, and where no secret is required. */
+  /** The household's own names; empty for any other unit, and where the household part requires no secret. */
   readonly householdSecrets: ReadonlySet<string>;
 
   /** The Server unit's names, judged for every unit; empty where the server part requires no secret. */
   readonly serverSecrets: ReadonlySet<string>;
+
+  /** The user's own names; empty for any other unit, and where the user part requires no secret (#228). */
+  readonly userSecrets: ReadonlySet<string>;
 }
 
 /** The secret names {@link loadJudgedSecretNames} read, for each unit and plugin it was given. */
@@ -122,9 +125,9 @@ export interface JudgedSecretNames {
  * Settings conform only when every required secret is set, and only required
  * secrets count, so only a plugin whose active manifest requires one in a
  * part the units are judged by is read: the server part for every unit, the
- * household part for a household. A list of plugins that require none costs
- * no query, and every other answers an empty set without one. A User unit
- * judges only the server's part until #228 gives it settings of its own.
+ * household part for a household, the user part for a user (#228). A list of
+ * plugins that require none costs no query, and every other answers an empty
+ * set without one.
  */
 export async function loadJudgedSecretNames(
   db: Pick<Prisma.TransactionClient, 'pluginSecret'>,
@@ -134,9 +137,15 @@ export async function loadJudgedSecretNames(
   const requires = (manifest: PluginActiveManifest | null, part: PluginSettingsPart): boolean =>
     manifest?.requiresSecrets[part] === true;
   const judgesHousehold = input.units.some((unit) => unit.scopeType === 'Household');
+  const judgesUser = input.units.some((unit) => unit.scopeType === 'User');
   const names = await loadSetSecretNames(db, {
     pluginIds: input.plugins
-      .filter(({ manifest }) => requires(manifest, 'server') || (judgesHousehold && requires(manifest, 'household')))
+      .filter(
+        ({ manifest }) =>
+          requires(manifest, 'server') ||
+          (judgesHousehold && requires(manifest, 'household')) ||
+          (judgesUser && requires(manifest, 'user')),
+      )
       .map(({ id }) => id),
     units: [SERVER_UNIT, ...input.units],
   });
@@ -155,6 +164,8 @@ export async function loadJudgedSecretNames(
           unit.scopeType === 'Household' && requires(manifest, 'household')
             ? names.of(unit, pluginId)
             : NO_SECRET_NAMES,
+        userSecrets:
+          unit.scopeType === 'User' && requires(manifest, 'user') ? names.of(unit, pluginId) : NO_SECRET_NAMES,
       };
     },
   };

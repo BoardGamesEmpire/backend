@@ -35,6 +35,7 @@ import {
   PluginUpdateCheckCompletedEvent,
   PluginUpdatePendingEvent,
   PluginUpdateRejectedEvent,
+  UserPluginConfigUpdatedEvent,
   UserPluginReconsentRequestedEvent,
   UserPluginUpdatedEvent,
 } from '../events/plugin.events';
@@ -530,6 +531,42 @@ describe('PluginLifecycleListener', () => {
           payload: { actId: null },
         }),
       );
+    });
+
+    // A user's settings write is the user's twin of the household's: a row
+    // at User scope with no act, and no reload, since the plugin reads a
+    // unit's settings when it runs for that unit (#228).
+    it('UserPluginConfigUpdatedEvent writes a User lifecycle row and publishes no reload (#228)', async () => {
+      db.plugin.findUnique.mockResolvedValue({ slug: 'demo-sink' } as Plugin);
+
+      emitter.emit(
+        PluginEvent.ConfigUpdated,
+        new UserPluginConfigUpdatedEvent(
+          { id: 'up-1', userId: 'user-1', pluginId: 'plugin-1', config: {}, secrets: {} },
+          {
+            id: 'up-1',
+            userId: 'user-1',
+            pluginId: 'plugin-1',
+            config: { digestDay: 'monday' },
+            secrets: { personalToken: '2026-12-05T10:00:00.000Z' },
+          },
+          initiatedAt,
+        ),
+      );
+      await flush();
+
+      expect(db.pluginLifecycleEvent.create).toHaveBeenCalledTimes(1);
+      expect(createdRow()).toEqual(
+        expect.objectContaining({
+          event: PluginLifecycleEventType.ConfigUpdated,
+          pluginId: 'plugin-1',
+          scopeType: PluginGrantScope.User,
+          scopeId: 'user-1',
+          manifestVersion: null,
+          payload: { actId: null },
+        }),
+      );
+      expect(configEvents.publish).not.toHaveBeenCalled();
     });
 
     it('persists a ReconsentRequested row with the outstanding slugs and manifest version (#1149)', async () => {

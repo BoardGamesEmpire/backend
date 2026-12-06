@@ -21,8 +21,8 @@ export class PluginSecretFieldDto extends PluginSecretStatusDto implements Plugi
 /**
  * The answer to a settings read (#581): what a settings form needs to draw
  * itself, fill itself in and show which plugin secrets are set. A household
- * admin never receives the plugin manifest, so the read carries the part's
- * schema and secret declarations itself.
+ * admin or a user never receives the plugin manifest, so the read carries the
+ * part's schema and secret declarations itself (#228).
  */
 export class PluginSettingsResponseDto implements PluginSettingsRead {
   @ApiProperty({
@@ -34,8 +34,8 @@ export class PluginSettingsResponseDto implements PluginSettingsRead {
 
   @ApiPropertyOptional({
     description:
-      "Household settings only: true when a household's first switch-on must bring a settings document. " +
-      "Absent for the server's settings, which a server admin writes apart from any switch.",
+      "A household's or a user's settings only: true when the unit's first switch-on must bring a settings " +
+      "document. Absent for the server's settings, which a server admin writes apart from any switch.",
   })
   required?: boolean;
 
@@ -43,8 +43,8 @@ export class PluginSettingsResponseDto implements PluginSettingsRead {
     type: 'object',
     additionalProperties: true,
     description:
-      'The stored settings document. An empty object when nothing is stored: a household that has not switched ' +
-      'the plugin on reads an empty document.',
+      'The stored settings document. An empty object when nothing is stored: a household or a user that has not ' +
+      'switched the plugin on reads an empty document.',
   })
   config!: Record<string, unknown>;
 

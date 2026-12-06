@@ -2,6 +2,7 @@ import { PluginGrantStatus, RiskLevel } from '@bge/database';
 import { i18nValidationMessage } from '@bge/i18n';
 import type { ConsentActAnswer } from '@bge/plugin';
 import { TransformAsSent } from '@bge/shared';
+import { applyDecorators } from '@nestjs/common';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
@@ -127,8 +128,60 @@ abstract class SwitchOnPluginDto extends ConsentActBodyDto {
   answers!: ConsentAnswerDto[];
 }
 
-/** Switching a plugin on for your own unit (#1150): the answers cover the permissions you decide at user scope. */
-export class SwitchOnUserPluginDto extends SwitchOnPluginDto {}
+/**
+ * A switch-on's settings document, a household's and a user's alike (#581,
+ * #228), described for its unit. ValidateIf, not @IsOptional: @IsOptional
+ * also lets null through, and the service treats "present" as
+ * `!== undefined`, so only absence skips. Each switch-on DTO declares its own
+ * field with this, so each carries its own Swagger text and no inherited
+ * field is decorated twice.
+ */
+function SwitchOnSettingsDocument(description: string): PropertyDecorator {
+  return applyDecorators(
+    ApiPropertyOptional({ description, type: 'object', additionalProperties: true }),
+    TransformAsSent(),
+    ValidateIf((dto: { readonly config?: unknown }) => dto.config !== undefined),
+    IsObject({ message: i18nValidationMessage('validation.isObject') }),
+  );
+}
+
+/**
+ * A switch-on's plugin secrets, a household's and a user's alike (#581,
+ * #228), described for its unit. As the document: only absence skips. The
+ * values are left to the service, which names each refused secret in the
+ * 422's issues.
+ */
+function SwitchOnSecrets(description: string): PropertyDecorator {
+  return applyDecorators(
+    ApiPropertyOptional({ description, type: 'object', additionalProperties: { type: 'string', nullable: true } }),
+    TransformAsSent(),
+    ValidateIf((dto: { readonly secrets?: unknown }) => dto.secrets !== undefined),
+    IsObject({ message: i18nValidationMessage('validation.isObject') }),
+  );
+}
+
+/**
+ * Switching a plugin on for your own unit (#1150): the answers cover the
+ * permissions you decide at user scope. With optional inline settings, your
+ * document and your plugin secrets, nested as a household's are (#228).
+ */
+export class SwitchOnUserPluginDto extends SwitchOnPluginDto {
+  @SwitchOnSettingsDocument(
+    "Your settings written with the switch-on, validated against the manifest's config.user schema (422 on a " +
+      'violation, or when the manifest has no user part). A first switch-on to a plugin whose config.user is ' +
+      'required must send it: without it the switch-on is refused with 409 PLUGIN_UNIT_CONFIG_REQUIRED and ' +
+      'documentRequired true, and secrets sent without it do not stand in for it. Otherwise the settings you ' +
+      'keep must fit that schema (409 with issues[] when they do not).',
+  )
+  config?: Record<string, unknown>;
+
+  @SwitchOnSecrets(
+    `Your plugin secrets written with the switch-on (422 when the manifest has no user part). ` +
+      `${PLUGIN_SECRETS_BODY_DESCRIPTION} A required user secret that is not set, and not sent, refuses the ` +
+      'switch-on with 409 PLUGIN_UNIT_CONFIG_REQUIRED, whose issues[] name it with the keyword secret-required.',
+  )
+  secrets?: Readonly<Record<string, unknown>>;
+}
 
 /**
  * Switching a plugin on for a household (#1150), with optional inline
@@ -138,34 +191,20 @@ export class SwitchOnUserPluginDto extends SwitchOnPluginDto {}
  * plugin's own keys must never collide with this body's.
  */
 export class SwitchOnHouseholdPluginDto extends SwitchOnPluginDto {
-  @ApiPropertyOptional({
-    description:
-      "Household settings written with the switch-on, validated against the manifest's config.household schema " +
-      '(422 on a violation, or when the manifest has no household part). Needed when that part is required and ' +
-      'no valid settings are kept (409 otherwise).',
-    type: 'object',
-    additionalProperties: true,
-  })
-  // ValidateIf, not @IsOptional: @IsOptional also lets null through, and the
-  // service treats "present" as `!== undefined`, so only absence skips.
-  @TransformAsSent()
-  @ValidateIf((dto: SwitchOnHouseholdPluginDto) => dto.config !== undefined)
-  @IsObject({ message: i18nValidationMessage('validation.isObject') })
+  @SwitchOnSettingsDocument(
+    "Household settings written with the switch-on, validated against the manifest's config.household schema " +
+      '(422 on a violation, or when the manifest has no household part). A first switch-on to a plugin whose ' +
+      'config.household is required must send it: without it the switch-on is refused with 409 ' +
+      'PLUGIN_UNIT_CONFIG_REQUIRED and documentRequired true, and secrets sent without it do not stand in for ' +
+      'it. Otherwise the settings the household keeps must fit that schema (409 with issues[] when they do not).',
+  )
   config?: Record<string, unknown>;
 
-  @ApiPropertyOptional({
-    description:
-      `Household plugin secrets written with the switch-on (422 when the manifest has no household part). ` +
+  @SwitchOnSecrets(
+    `Household plugin secrets written with the switch-on (422 when the manifest has no household part). ` +
       `${PLUGIN_SECRETS_BODY_DESCRIPTION} A required household secret that is not set, and not sent, refuses the ` +
       'switch-on with 409 PLUGIN_UNIT_CONFIG_REQUIRED, whose issues[] name it with the keyword secret-required.',
-    type: 'object',
-    additionalProperties: { type: 'string', nullable: true },
-  })
-  // As config: only absence skips. The values are left to the service, which
-  // names each refused secret in the 422's issues (#581).
-  @TransformAsSent()
-  @ValidateIf((dto: SwitchOnHouseholdPluginDto) => dto.secrets !== undefined)
-  @IsObject({ message: i18nValidationMessage('validation.isObject') })
+  )
   secrets?: Readonly<Record<string, unknown>>;
 }
 

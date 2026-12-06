@@ -351,9 +351,22 @@ describe('PluginConsentActService', () => {
       order.push('unit read');
       return Promise.resolve(userRow);
     }) as never);
-    db.userPlugin.upsert.mockImplementation((({ create }: { create: Partial<UserPlugin> }) => {
+    db.userPlugin.upsert.mockImplementation((({
+      create,
+      update,
+    }: {
+      create: Partial<UserPlugin>;
+      update: Partial<UserPlugin>;
+    }) => {
       order.push('unit');
-      return Promise.resolve(userRow === null ? makeUserRow(create) : { ...userRow, enabled: true });
+
+      if (userRow === null) {
+        return Promise.resolve(makeUserRow(create));
+      }
+
+      // Prisma leaves a column whose value is `undefined` as it is.
+      const written = Object.fromEntries(Object.entries(update).filter(([, value]) => value !== undefined));
+      return Promise.resolve({ ...userRow, ...written });
     }) as never);
     db.userPlugin.update.mockImplementation((({ data }: { data: Partial<UserPlugin> }) => {
       order.push('unit');
@@ -549,10 +562,11 @@ describe('PluginConsentActService', () => {
       });
 
       expect(order).toEqual(['plugin claim', 'unit read', 'standing read', 'act', `grant:${USER_OPTIONAL}`, 'unit']);
+      // A new unit enablement holds `{}`, as a household's does (#228).
       expect(db.userPlugin.upsert).toHaveBeenCalledWith({
         where: { userId_pluginId: { userId: 'user-1', pluginId: 'plugin-1' } },
-        create: { userId: 'user-1', pluginId: 'plugin-1', enabled: true },
-        update: { enabled: true },
+        create: { userId: 'user-1', pluginId: 'plugin-1', enabled: true, config: {} },
+        update: { enabled: true, config: undefined },
       });
       expect(db.pluginGrant.upsert).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -617,6 +631,245 @@ describe('PluginConsentActService', () => {
       ).rejects.toBeInstanceOf(PluginUnitAuthorityError);
       expect(db.$transaction).not.toHaveBeenCalled();
       expectNothingWritten();
+    });
+
+    /**
+     * A user's own settings at switch-on (#228): the household's switch-on
+     * settings, for the one unit a user acts for. The manifest adds a user
+     * part typing digestDay as a string, with a required `personalToken`
+     * secret where a test says so.
+     */
+    describe("a user's settings at switch-on (#228)", () => {
+      const TOKEN = 'user-token-the-value-itself';
+      const WRITTEN_AT = new Date('2026-12-05T10:00:00.000Z');
+      const USER_SCHEMA = { type: 'object', properties: { digestDay: { type: 'string' } } };
+
+      const userSwitchOn: SwitchOnInput = {
+        slug: 'demo-sink',
+        unit: USER_UNIT,
+        actorId: 'user-1',
+        manifestSha256: ACTIVE_SHA,
+        answers: [granted(USER_OPTIONAL)],
+      };
+
+      /** The household manifest with a user part. */
+      const withUserPart = (user: PluginSettingsOverrides['user']) =>
+        makePlugin({ manifestJson: householdManifest({ user }) as unknown as Prisma.JsonValue });
+
+      let secretRows: { name: string; scopeId: string; scopeType: PluginGrantScope; updatedAt: Date }[];
+
+      beforeEach(() => {
+        secretRows = [];
+        db.pluginSecret.findMany.mockImplementation((({
+          where,
+        }: {
+          where: {
+            name?: { in: string[] };
+            OR?: { scopeId: string; scopeType: PluginGrantScope }[];
+            scopeId?: string;
+          };
+        }) =>
+          Promise.resolve(
+            secretRows.filter(
+              (row) =>
+                (where.scopeId === undefined || row.scopeId === where.scopeId) &&
+                (where.OR === undefined ||
+                  where.OR.some((unit) => unit.scopeType === row.scopeType && unit.scopeId === row.scopeId)) &&
+                (where.name === undefined || where.name.in.includes(row.name)),
+            ),
+          )) as never);
+        db.pluginSecret.upsert.mockImplementation((({
+          create,
+        }: {
+          create: { name: string; scopeId: string; scopeType: PluginGrantScope };
+        }) => {
+          order.push(`secret:${create.name}`);
+          secretRows = [
+            ...secretRows.filter((row) => row.name !== create.name),
+            { name: create.name, scopeType: create.scopeType, scopeId: create.scopeId, updatedAt: WRITTEN_AT },
+          ];
+
+          return Promise.resolve({ name: create.name });
+        }) as never);
+      });
+
+      it('a first user switch-on is refused without a document when the user part is required (#228)', async () => {
+        db.plugin.findUnique.mockResolvedValue(
+          withUserPart({
+            schema: USER_SCHEMA,
+            required: true,
+            secrets: [{ name: 'personalToken', label: 'Personal token', required: true }],
+          }),
+        );
+        const documentRequired = expect.objectContaining({
+          constructor: PluginUnitConfigRequiredError,
+          pluginSlug: 'demo-sink',
+          issues: [],
+          documentRequired: true,
+        });
+
+        await expect(service.switchOn(userSwitchOn)).rejects.toEqual(documentRequired);
+        // A secret sent without the document does not stand in for it.
+        await expect(service.switchOn({ ...userSwitchOn, secrets: { personalToken: TOKEN } })).rejects.toEqual(
+          documentRequired,
+        );
+        expectNothingWritten();
+        expect(db.pluginSecret.upsert).not.toHaveBeenCalled();
+        expect(emitter.emit).not.toHaveBeenCalled();
+
+        // With the document and the secret, the first switch-on is admitted.
+        await expect(
+          service.switchOn({ ...userSwitchOn, config: { digestDay: 'monday' }, secrets: { personalToken: TOKEN } }),
+        ).resolves.toEqual(expect.objectContaining({ changed: true }));
+      });
+
+      it("writes the user's document with the unit enablement, then the secrets, and the event names them without values (#228)", async () => {
+        db.plugin.findUnique.mockResolvedValue(
+          withUserPart({
+            schema: USER_SCHEMA,
+            required: false,
+            secrets: [{ name: 'personalToken', label: 'Personal token', required: true }],
+          }),
+        );
+
+        const result = await service.switchOn({
+          ...userSwitchOn,
+          config: { digestDay: 'monday' },
+          secrets: { personalToken: TOKEN },
+        });
+
+        expect(order).toEqual([
+          'plugin claim',
+          'unit read',
+          'standing read',
+          'act',
+          `grant:${USER_OPTIONAL}`,
+          'unit',
+          'secret:personalToken',
+        ]);
+        expect(db.userPlugin.upsert).toHaveBeenCalledWith(
+          expect.objectContaining({
+            create: { userId: 'user-1', pluginId: 'plugin-1', enabled: true, config: { digestDay: 'monday' } },
+          }),
+        );
+        expect(secretRows).toEqual([
+          { name: 'personalToken', scopeType: PluginGrantScope.User, scopeId: 'user-1', updatedAt: WRITTEN_AT },
+        ]);
+        expect(result.secrets).toEqual([{ name: 'personalToken', set: true, updatedAt: WRITTEN_AT }]);
+
+        const [{ event }] = emitted();
+        expect(event).toBeInstanceOf(PluginUnitSwitchedOnEvent);
+        expect(event.before).toBeNull();
+        expect(event.after).toEqual({
+          id: 'up-1',
+          userId: 'user-1',
+          pluginId: 'plugin-1',
+          enabled: true,
+          config: { digestDay: 'monday' },
+          secrets: { personalToken: WRITTEN_AT.toISOString() },
+        });
+        expect(event.act).toEqual(expect.objectContaining({ configWritten: true }));
+        expect(JSON.stringify(event)).not.toContain(TOKEN);
+        expect(JSON.stringify(result)).not.toContain(TOKEN);
+      });
+
+      it("refuses a switch-on over a user's retained document the user part rejects, listing a missing required secret beside it (#228)", async () => {
+        db.plugin.findUnique.mockResolvedValue(
+          withUserPart({
+            schema: USER_SCHEMA,
+            required: false,
+            secrets: [{ name: 'personalToken', label: 'Personal token', required: true }],
+          }),
+        );
+        userRow = makeUserRow({ enabled: false, config: { digestDay: 42 } });
+
+        await expect(service.switchOn(userSwitchOn)).rejects.toEqual(
+          expect.objectContaining({
+            constructor: PluginUnitConfigRequiredError,
+            documentRequired: false,
+            issues: [
+              expect.objectContaining({ keyword: 'type', path: '/digestDay' }),
+              expect.objectContaining({ keyword: 'secret-required', path: 'secrets.personalToken' }),
+            ],
+          }),
+        );
+        expectNothingWritten();
+      });
+
+      it("refuses a user switch-on's document and secrets issues together in one 422, before any lock (#228)", async () => {
+        db.plugin.findUnique.mockResolvedValue(withUserPart({ schema: USER_SCHEMA, required: false }));
+
+        const refused = service.switchOn({ ...userSwitchOn, config: { digestDay: 42 }, secrets: { token: 'k' } });
+
+        await expect(refused).rejects.toBeInstanceOf(PluginConfigValidationError);
+        const { issues } = (await refused.catch((error: unknown) => error)) as PluginConfigValidationError;
+        expect(issues.map(({ path, keyword }) => [path, keyword])).toEqual([
+          ['/digestDay', 'type'],
+          ['secrets.token', 'secret-undeclared'],
+        ]);
+        expect(db.$transaction).not.toHaveBeenCalled();
+      });
+
+      it('refuses settings sent to a plugin whose manifest has no user part, before any lock (#228)', async () => {
+        await expect(service.switchOn({ ...userSwitchOn, config: { digestDay: 'monday' } })).rejects.toEqual(
+          expect.objectContaining({ constructor: PluginSettingsUndeclaredError, slug: 'demo-sink', part: 'user' }),
+        );
+        expect(db.$transaction).not.toHaveBeenCalled();
+        expectNothingWritten();
+      });
+
+      it('refuses a user switch-on under a user part schema that cannot be used, before any lock (#228)', async () => {
+        db.plugin.findUnique.mockResolvedValue(withUserPart({ schema: { type: 'no-such-type' }, required: false }));
+
+        await expect(service.switchOn(userSwitchOn)).rejects.toBeInstanceOf(PluginConfigSchemaUnusableError);
+        expect(db.$transaction).not.toHaveBeenCalled();
+        expect(order).toEqual([]);
+      });
+
+      it('a user switch-on resent with the stored document over a unit already on changes nothing (#903, #228)', async () => {
+        db.plugin.findUnique.mockResolvedValue(withUserPart({ schema: USER_SCHEMA, required: false }));
+        userRow = makeUserRow({ config: { digestDay: 'monday' } });
+        standing = [
+          standingGrant(USER_OPTIONAL, PluginGrantStatus.Granted, {
+            scopeType: PluginGrantScope.User,
+            scopeId: 'user-1',
+          }),
+        ];
+
+        const result = await service.switchOn({ ...userSwitchOn, config: { digestDay: 'monday' } });
+
+        expect(result).toEqual(expect.objectContaining({ act: null, changed: false, unit: userRow }));
+        expectNothingWritten();
+        expect(emitter.emit).not.toHaveBeenCalled();
+      });
+
+      // The household's twin: the user's switch-on, as the household's, writes
+      // no unit enablement for a unit already on that is sent no document
+      // (#1150, #228).
+      it('a user switch-on over a unit already in service changes the decisions, not the unit enablement (#1150, #228)', async () => {
+        db.plugin.findUnique.mockResolvedValue(withUserPart({ schema: USER_SCHEMA, required: false }));
+        userRow = makeUserRow({ config: { digestDay: 'monday' } });
+        standing = [
+          standingGrant(USER_OPTIONAL, PluginGrantStatus.Denied, {
+            scopeType: PluginGrantScope.User,
+            scopeId: 'user-1',
+          }),
+        ];
+
+        const result = await service.switchOn(userSwitchOn);
+
+        expect(db.pluginConsentAct.create).toHaveBeenCalledTimes(1);
+        expect(db.pluginGrant.upsert).toHaveBeenCalledTimes(1);
+        expect(db.userPlugin.upsert).not.toHaveBeenCalled();
+        expect(db.userPlugin.update).not.toHaveBeenCalled();
+        expect(result).toEqual(expect.objectContaining({ changed: true, switchedOff: false, unit: userRow }));
+        expect(emitted().map(({ event }) => event.constructor)).toEqual([PluginConsentGivenEvent]);
+
+        // No document was written, so the snapshots carry the switch alone.
+        const [{ event }] = emitted();
+        expect(event.after).toEqual(event.before);
+        expect(event.after).not.toHaveProperty('config');
+      });
     });
 
     it('a switch-on sent again after it succeeded changes nothing: no act, no decision write, no event (#1150)', async () => {

@@ -313,8 +313,8 @@ describe('loadConsentDecisionsInForce (#772)', () => {
     const user = (userId: string) => stored({ scopeType: PluginGrantScope.User, scopeId: userId });
     db.pluginGrant.findMany.mockResolvedValue(['served', 'disabled', 'no-row'].map(user) as never);
     db.userPlugin.findMany.mockResolvedValue([
-      { userId: 'served', pluginId: 'plugin-1', enabled: true },
-      { userId: 'disabled', pluginId: 'plugin-1', enabled: false },
+      { userId: 'served', pluginId: 'plugin-1', enabled: true, config: {} },
+      { userId: 'disabled', pluginId: 'plugin-1', enabled: false, config: {} },
     ] as never);
 
     const kept = await inForce();
@@ -372,8 +372,88 @@ describe('loadConsentDecisionsInForce (#772)', () => {
         })) as never,
       );
       db.userPlugin.findMany.mockResolvedValue(
-        ['plugin-1', 'plugin-2'].map((pluginId) => ({ userId: 'u1', pluginId, enabled: true })) as never,
+        ['plugin-1', 'plugin-2'].map((pluginId) => ({ userId: 'u1', pluginId, enabled: true, config: {} })) as never,
       );
+    });
+
+    // A user's own settings are judged by the user part, as the ability read
+    // judges them, and read with the unit enablement in the same query (#228).
+    it("counts a user decision in force only while the user's own document fits the user part (#228)", async () => {
+      const judgeSettings = jest.fn((part: PluginSettingsPart, held: PluginHeldSettings) =>
+        part === 'user' && held.document === REJECTED ? 'rejected' : 'conforms',
+      );
+      reader.read.mockReturnValue(judging(judgeSettings));
+      db.userPlugin.findMany.mockResolvedValue([
+        { userId: 'u1', pluginId: 'plugin-1', enabled: true, config: REJECTED },
+        { userId: 'u1', pluginId: 'plugin-2', enabled: true, config: {} },
+      ] as never);
+      db.pluginGrant.findMany.mockResolvedValue([
+        ...everyScope('plugin-1', stored().plugin),
+        ...everyScope('plugin-2', { ...stored().plugin, slug: 'other-plugin' }, RiskLevel.High),
+      ] as never);
+
+      const kept = await inForce();
+
+      expect(kept).toEqual([
+        ...[PluginGrantScope.Server, PluginGrantScope.Household].map((scopeType) => ({
+          scopeType,
+          decidedRiskLevel: RiskLevel.Low,
+          status: PluginGrantStatus.Granted,
+        })),
+        ...[PluginGrantScope.Server, PluginGrantScope.Household, PluginGrantScope.User].map((scopeType) => ({
+          scopeType,
+          decidedRiskLevel: RiskLevel.High,
+          status: PluginGrantStatus.Granted,
+        })),
+      ]);
+      expect(db.userPlugin.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ select: { userId: true, pluginId: true, enabled: true, config: true } }),
+      );
+      expect(judgeSettings).toHaveBeenCalledWith('user', expect.objectContaining({ document: REJECTED }));
+    });
+
+    it("reads a user's own secret names only for a plugin whose user part requires one (#228)", async () => {
+      // plugin-1's user part requires `personalToken`, which u1 has set.
+      // plugin-2 requires none, so no secret of it is read.
+      reader.read.mockImplementation(({ slug }: { slug: string }) => {
+        const reading = requestedAt(...Object.values(PluginGrantScope));
+        const requiring = slug === 'tabletop-sync';
+
+        return {
+          ...reading,
+          manifest: {
+            ...reading.manifest,
+            requiresSecrets: { household: false, server: false, user: requiring },
+            judgeSettings: (part: PluginSettingsPart, held: PluginHeldSettings) =>
+              !requiring || part !== 'user' || held.secrets.has('personalToken') ? 'conforms' : 'rejected',
+          },
+        };
+      });
+      db.pluginSecret.findMany.mockResolvedValue([
+        { pluginId: 'plugin-1', scopeType: PluginGrantScope.User, scopeId: 'u1', name: 'personalToken' },
+      ] as never);
+      db.pluginGrant.findMany.mockResolvedValue([
+        ...everyScope('plugin-1', stored().plugin),
+        ...everyScope('plugin-2', { ...stored().plugin, slug: 'other-plugin' }, RiskLevel.High),
+      ] as never);
+
+      const kept = await inForce();
+
+      expect(kept).toHaveLength(6);
+      expect(db.pluginSecret.findMany).toHaveBeenCalledTimes(1);
+      expect(db.pluginSecret.findMany).toHaveBeenCalledWith({
+        // The one query names every unit counted; only plugin-1 requires a
+        // secret in a part they are judged by.
+        where: {
+          pluginId: { in: ['plugin-1'] },
+          OR: [
+            { scopeType: PluginGrantScope.Server, scopeId: '' },
+            { scopeType: PluginGrantScope.Household, scopeId: 'h1' },
+            { scopeType: PluginGrantScope.User, scopeId: 'u1' },
+          ],
+        },
+        select: { pluginId: true, scopeType: true, scopeId: true, name: true },
+      });
     });
 
     it('counts no decision as affected while the server document fails (#697)', async () => {
@@ -421,8 +501,12 @@ describe('loadConsentDecisionsInForce (#772)', () => {
           manifest: {
             ...reading.manifest,
             requiresSecrets: { household: requiring, server: requiring, user: false },
+            // The user part requires no secret, so a user's unit is judged
+            // as conforming on its own part (#228).
             judgeSettings: (part: PluginSettingsPart, held: PluginHeldSettings) =>
-              !requiring || held.secrets.has(part === 'server' ? 'token' : 'apiKey') ? 'conforms' : 'rejected',
+              !requiring || part === 'user' || held.secrets.has(part === 'server' ? 'token' : 'apiKey')
+                ? 'conforms'
+                : 'rejected',
           },
         };
       });
@@ -452,6 +536,7 @@ describe('loadConsentDecisionsInForce (#772)', () => {
           OR: [
             { scopeType: PluginGrantScope.Server, scopeId: '' },
             { scopeType: PluginGrantScope.Household, scopeId: 'h1' },
+            { scopeType: PluginGrantScope.User, scopeId: 'u1' },
           ],
         },
         select: { pluginId: true, scopeType: true, scopeId: true, name: true },

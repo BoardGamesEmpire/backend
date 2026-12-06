@@ -36,9 +36,10 @@ import type { PluginSecretChangeResult, PluginSecretStatus } from '../secrets/pl
 import { changedSecretNames, PluginSecretService } from '../secrets/plugin-secret.service';
 import { secretNamesAfter, sentSecretChanges } from '../secrets/sent-secrets';
 import { assertHouseholdAdmin } from '../units/household-admin-assertion';
-import { assertHeldConfigSatisfiesGate } from '../units/household-config-gate';
 import { assertHouseholdSurface, loadLivingPlugin } from '../units/living-plugin';
 import { assertServerSettingsAdmitSwitchOn } from '../units/server-settings-gate';
+import type { UnitSettingsPart } from '../units/unit-settings-gate';
+import { assertHeldSettingsSatisfyGate } from '../units/unit-settings-gate';
 import {
   PluginUnitAuthorityError,
   PluginUnitHouseholdNotFoundError,
@@ -72,14 +73,18 @@ export interface ConsentActInput {
 }
 
 export interface SwitchOnInput extends ConsentActInput {
-  /** Household units only. Validated against the active `config.household` schema and written with the switch-on. */
+  /**
+   * The unit's settings document. Validated against the active manifest's
+   * part for the unit, `config.household` or `config.user` (#228), and
+   * written with the switch-on.
+   */
   readonly config?: Record<string, unknown>;
 
   /**
-   * Household units only (#581). The household's plugin secrets, by name: a
-   * string sets one, `null` clears it, and a name left out is unchanged.
-   * Validated against the active `config.household` part's declarations and
-   * written with the switch-on.
+   * The unit's plugin secrets, by name (#581, #228): a string sets one,
+   * `null` clears it, and a name left out is unchanged. Validated against the
+   * declarations of the active manifest's part for the unit and written with
+   * the switch-on.
    */
   readonly secrets?: Readonly<Record<string, unknown>>;
 }
@@ -110,7 +115,11 @@ export interface ConsentActResult {
 type UnitEnablement = HouseholdPlugin | UserPlugin;
 
 /** What an act that switches no unit on judges no secrets with. */
-const NO_SECRET_SETS: JudgedSecretSets = { householdSecrets: new Set<string>(), serverSecrets: new Set<string>() };
+const NO_SECRET_SETS: JudgedSecretSets = {
+  householdSecrets: new Set<string>(),
+  serverSecrets: new Set<string>(),
+  userSecrets: new Set<string>(),
+};
 
 /** The manifest the act's sha names, as the request first read it. */
 interface NamedManifest {
@@ -132,7 +141,7 @@ interface ConsentActClaimRow {
   readonly uninstalled_at: Date | null;
 }
 
-/** A household's set plugin secrets by name and time, before and after the act wrote the ones it sent (#581). */
+/** A unit's set plugin secrets by name and time, before and after the act wrote the ones it sent (#581, #228). */
 type SecretTimesWritten = Pick<PluginSecretChangeResult, 'after' | 'before'>;
 
 /** What a written act did to its unit enablement besides leaving it as `unit`. */
@@ -140,7 +149,7 @@ interface UnitEffects {
   readonly configWritten: boolean;
 
   /**
-   * The household's secret change the act wrote (#581): the names it
+   * The unit's secret change the act wrote (#581, #228): the names it
    * changed, their times before and after, and the status after. Null when
    * the act wrote none: it sent none, or only clears of secrets that are not
    * set.
@@ -176,8 +185,9 @@ type ActOutcome =
  *
  * Its transaction takes, in this order: the household row, shared (#548); the
  * plugin row, shared, on the sha the act names; the consent decisions, in
- * permission order; the unit enablement; then the household's plugin secrets
- * a switch-on sends, in name order (#581). Two acts on one unit are not ordered
+ * permission order; the unit enablement; then the household's or user's
+ * plugin secrets a switch-on sends, in name order (#581, #228). A user's act
+ * takes no household row. Two acts on one unit are not ordered
  * against each other (#1152). Each judges against the rows it reads and writes
  * by upsert, so the later write wins on each permission, the later switch-on
  * updates the unit enablement the earlier one created, and both acts stay on
@@ -227,8 +237,10 @@ export class PluginConsentActService {
     const household = unit.scopeType === 'Household';
     const scopeType = household ? PluginGrantScope.Household : PluginGrantScope.User;
     const scopeId = household ? unit.householdId : unit.userId;
-    const config = household && kind === 'SwitchOn' ? input.config : undefined;
-    const sentSecrets = household && kind === 'SwitchOn' ? input.secrets : undefined;
+    // The settings part the unit's own settings are judged by (#228).
+    const part: UnitSettingsPart = household ? 'household' : 'user';
+    const config = kind === 'SwitchOn' ? input.config : undefined;
+    const sentSecrets = kind === 'SwitchOn' ? input.secrets : undefined;
 
     // The plugin is read once per request, before the transaction (#361). The
     // claim inside it compares the sha this read named with the row it locks,
@@ -257,14 +269,14 @@ export class PluginConsentActService {
     }
 
     // Settings, a document or secrets, sent to a plugin whose active manifest
-    // has no household part are refused: no household holds settings for it
-    // (#581). Checked after the surface, so a plugin with no household
-    // switch-on at all is refused as one. A switch-on that sends none passes:
-    // there is nothing to judge.
-    const householdTarget =
+    // has no part for the unit are refused: no household or user holds
+    // settings for it (#581, #228). Checked after the surface, so a plugin
+    // with no household switch-on at all is refused as one. A switch-on that
+    // sends none passes: there is nothing to judge.
+    const settingsTarget =
       config === undefined && sentSecrets === undefined
         ? null
-        : writableSettingsSchemaTargetOf(named.active.manifest, 'household');
+        : writableSettingsSchemaTargetOf(named.active.manifest, part);
 
     if (kind === 'SwitchOn') {
       // The rule judges the server's settings for every unit, and reads every
@@ -287,32 +299,29 @@ export class PluginConsentActService {
 
       assertServerSettingsAdmitSwitchOn(this.configSchema, named.active, plugin.config, serverSecrets);
 
-      // A household part whose schema cannot be used reads every household
-      // unit `unavailable` whatever it holds, so it is refused here too,
+      // A household or user part whose schema cannot be used reads every
+      // such unit `unavailable` whatever it holds, so it is refused here too,
       // before any lock, after the server's settings as the gate orders them
-      // (#1151, #581). Compiling both parts' schemas here leaves the gates
-      // inside the transaction nothing to compile while the locks are held.
-      const householdSchema = household ? settingsSchemaTargetOf(named.active.manifest, 'household') : null;
+      // (#1151, #581, #228). Compiling both parts' schemas here leaves the
+      // gates inside the transaction nothing to compile while the locks are
+      // held.
+      const unitSchema = settingsSchemaTargetOf(named.active.manifest, part);
 
-      if (householdSchema !== null) {
-        this.configSchema.assertUsable(householdSchema);
+      if (unitSchema !== null) {
+        this.configSchema.assertUsable(unitSchema);
       }
     }
 
-    // A supplied document is judged against the ACTIVE household part's
-    // schema, and supplied secrets against its declarations, before the
+    // A supplied document is judged against the ACTIVE manifest's part for
+    // the unit, and supplied secrets against its declarations, before the
     // transaction, so either refusal comes before any lock is taken, in one
-    // 422 listing both (#323, #581).
-    if (householdTarget !== null) {
+    // 422 listing both (#323, #581, #228).
+    if (settingsTarget !== null) {
       const issues = [
-        ...(config === undefined ? [] : this.configSchema.validate({ ...householdTarget, config })),
+        ...(config === undefined ? [] : this.configSchema.validate({ ...settingsTarget, config })),
         ...(sentSecrets === undefined
           ? []
-          : this.secretStore.validateChanges(
-              plugin.slug,
-              declaredSecretsOf(named.active.manifest, 'household'),
-              sentSecrets,
-            )),
+          : this.secretStore.validateChanges(plugin.slug, declaredSecretsOf(named.active.manifest, part), sentSecrets)),
       ];
 
       if (issues.length > 0) {
@@ -390,34 +399,34 @@ export class PluginConsentActService {
           ? undefined
           : config;
 
-      // A household switch-on asks the dormancy rule, with the active
-      // manifest, about the settings it would leave the unit holding: the
-      // document it sends, else the retained one, or `{}` for a new unit
-      // enablement, with the plugin secrets set for the household. The gate
+      // A household's or user's switch-on asks the dormancy rule, with the
+      // active manifest, about the settings it would leave the unit holding:
+      // the document it sends, else the retained one, or `{}` for a new unit
+      // enablement, with the plugin secrets set for the unit. The gate
       // refuses whatever the rule finds dormant. Asked here, before the
       // answer that changes nothing and before any write, so a unit the read
       // would call dormant is refused rather than answered or half-recorded,
-      // whether or not it is already switched on (#323, #1151). A sent
+      // whether or not it is already switched on (#323, #1151, #228). A sent
       // document passed its schema before the transaction, so only a missing
       // required secret can refuse it here (#581). The server's settings were
       // judged before the transaction and in the claim; the gate is handed
       // them so it asks the rule what the read asks (#697).
       //
-      // The household's secrets are judged as this act leaves them: the names
-      // the claim read, plus each the act sets, less each it clears (#581).
-      // So a switch-on that brings the missing required secret is admitted.
-      // A clear of a required secret never gets here: validation refused it
-      // before the transaction, on this act and on the household settings
-      // PATCH alike, so no write that commits mid-act can take away a secret
-      // this gate counted (#581).
-      if (household && kind === 'SwitchOn') {
-        assertHeldConfigSatisfiesGate(
+      // The unit's secrets are judged as this act leaves them: the names the
+      // claim read, plus each the act sets, less each it clears (#581). So a
+      // switch-on that brings the missing required secret is admitted. A
+      // clear of a required secret never gets here: validation refused it
+      // before the transaction, on this act and on the settings PATCH alike,
+      // so no write that commits mid-act can take away a secret this gate
+      // counted (#581, #228).
+      if (kind === 'SwitchOn') {
+        assertHeldSettingsSatisfyGate(
           this.configSchema,
           named.active,
+          part,
           {
-            // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- a household unit reads from the household table, and TypeScript can't relate readUnitEnablement's result to the household flag (#1321)
-            existing: unitBefore as HouseholdPlugin | null,
-            secrets: secretNamesAfter(secrets.householdSecrets, secretChanges),
+            existing: unitBefore,
+            secrets: secretNamesAfter(household ? secrets.householdSecrets : secrets.userSecrets, secretChanges),
             supplied: configToWrite,
           },
           plugin.config,
@@ -436,18 +445,18 @@ export class PluginConsentActService {
       const standingBySlug = new Map(standingRows.map((row) => [row.permissionSlug, row]));
       const stand = decisionsStand(plan.decisions, standingBySlug);
 
-      // The household's secrets as the act finds them, read only when it
-      // sends some: what its event's before-snapshot names, and whether what
-      // it sends changes anything, judged by the rule the write applies
-      // (#581). Judged here, before the act is written, because the secrets
-      // are written last, after the unit enablement, in the lock order the
-      // household settings PATCH takes too.
-      const householdSecrets = {
-        declared: declaredSecretsOf(named.active.manifest, 'household'),
+      // The unit's secrets as the act finds them, read only when it sends
+      // some: what its event's before-snapshot names, and whether what it
+      // sends changes anything, judged by the rule the write applies (#581).
+      // Judged here, before the act is written, because the secrets are
+      // written last, after the unit enablement, in the lock order the
+      // unit's settings PATCH takes too (#228).
+      const unitSecrets = {
+        declared: declaredSecretsOf(named.active.manifest, part),
         pluginId: plugin.id,
         unit,
       };
-      const secretsBefore = secretChanges === null ? null : await this.secretStore.timestamps(tx, householdSecrets);
+      const secretsBefore = secretChanges === null ? null : await this.secretStore.timestamps(tx, unitSecrets);
       const secretsChange =
         secretChanges !== null && secretsBefore !== null && changedSecretNames(secretChanges, secretsBefore).length > 0;
 
@@ -551,54 +560,26 @@ export class PluginConsentActService {
         return writtenOutcome(switchedOff, { switchedOff: true });
       }
 
-      if (household) {
-        // A unit already switched on, with no document supplied, needs no
-        // write: the gate above has judged the document it holds.
-        const written =
-          unitBefore !== null && unitBefore.enabled && configToWrite === undefined
-            ? unitBefore
-            : // By upsert, one statement, whether or not this act read a unit
-              // enablement: a first switch-on racing this one can insert the
-              // row after this act's read, and the later write then updates
-              // it rather than colliding with it (#1152). A new unit
-              // enablement holds the supplied document or `{}`;
-              // `configToWrite` undefined leaves a retained document as it
-              // is, since Prisma writes no column whose value is undefined.
-              await tx.householdPlugin.upsert({
-                where: { householdId_pluginId: { householdId: unit.householdId, pluginId: plugin.id } },
-                create: {
-                  householdId: unit.householdId,
-                  pluginId: plugin.id,
-                  enabled: true,
-                  // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma's InputJsonValue can't take Record<string, unknown>; the document is JSON the plugin's config schema has checked (#1321)
-                  config: (configToWrite ?? {}) as Prisma.InputJsonValue,
-                },
-                // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma's InputJsonValue can't take Record<string, unknown>; the document is JSON the plugin's config schema has checked (#1321)
-                update: { enabled: true, config: configToWrite as Prisma.InputJsonValue | undefined },
-              });
+      // A unit already switched on, with no document supplied, needs no
+      // write: the gate above has judged the document it holds.
+      const written =
+        unitBefore !== null && unitBefore.enabled && configToWrite === undefined
+          ? unitBefore
+          : await this.switchUnitOn(tx, unit, plugin.id, configToWrite);
 
-        // The household's secrets last, after the unit enablement, as the
-        // household settings PATCH writes them after its own (#581). The
-        // times read above are the change's before, not read again.
-        const secretChange =
-          secretChanges !== null && secretsBefore !== null && secretsChange
-            ? await this.secretStore.applyChanges(tx, {
-                ...householdSecrets,
-                changes: secretChanges,
-                before: secretsBefore,
-              })
-            : null;
+      // The unit's secrets last, after the unit enablement, as its settings
+      // PATCH writes them after its own (#581, #228). The times read above
+      // are the change's before, not read again.
+      const secretChange =
+        secretChanges !== null && secretsBefore !== null && secretsChange
+          ? await this.secretStore.applyChanges(tx, {
+              ...unitSecrets,
+              changes: secretChanges,
+              before: secretsBefore,
+            })
+          : null;
 
-        return writtenOutcome(written, { configWritten: configToWrite !== undefined, secretChange });
-      }
-
-      const written = await tx.userPlugin.upsert({
-        where: { userId_pluginId: { userId: unit.userId, pluginId: plugin.id } },
-        create: { userId: unit.userId, pluginId: plugin.id, enabled: true },
-        update: { enabled: true },
-      });
-
-      return writtenOutcome(written);
+      return writtenOutcome(written, { configWritten: configToWrite !== undefined, secretChange });
     };
 
     // The unit's secret status is read in the act's transaction, so nothing
@@ -672,7 +653,7 @@ export class PluginConsentActService {
    * document, and the names of the plugin secrets set for the Server unit,
    * read in this transaction, so a secret cleared since the read before the
    * transaction is seen (#581). The names set for the unit are read in the
-   * same query and returned for the household's gate. Nothing is read where
+   * same query and returned for the unit's gate (#228). Nothing is read where
    * the active manifest requires no secret, and nothing for an act that
    * switches no unit on.
    */
@@ -759,8 +740,8 @@ export class PluginConsentActService {
 
   /**
    * The plugin secret names judging `unit` under the active manifest reads
-   * (#581): the Server unit's, and a household's own, each only where its
-   * part requires a secret, in one query or none.
+   * (#581): the Server unit's, and a household's or user's own, each only
+   * where its part requires a secret, in one query or none (#228).
    */
   private async secretNamesOf(
     db: Pick<Prisma.TransactionClient, 'pluginSecret'>,
@@ -822,6 +803,38 @@ export class PluginConsentActService {
     await assertHouseholdAdmin(this.authority, actorId, unit.householdId);
   }
 
+  /**
+   * Switches the unit on, writing the document the switch-on sends. By
+   * upsert, one statement, whether or not this act read a unit enablement: a
+   * first switch-on racing this one can insert the row after this act's
+   * read, and the later write then updates it rather than colliding with it
+   * (#1152). A new unit enablement holds the supplied document or `{}`;
+   * `config` undefined leaves a retained document as it is, since Prisma
+   * writes no column whose value is undefined. A household's and a user's
+   * alike (#228).
+   */
+  private switchUnitOn(
+    tx: Prisma.TransactionClient,
+    unit: ConsentActUnit,
+    pluginId: string,
+    config: Record<string, unknown> | undefined,
+  ): Promise<UnitEnablement> {
+    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma's InputJsonValue can't take Record<string, unknown>; the document is JSON the plugin's config schema has checked (#1321)
+    const document = config as Prisma.InputJsonValue | undefined;
+
+    return unit.scopeType === 'Household'
+      ? tx.householdPlugin.upsert({
+          where: { householdId_pluginId: { householdId: unit.householdId, pluginId } },
+          create: { householdId: unit.householdId, pluginId, enabled: true, config: document ?? {} },
+          update: { enabled: true, config: document },
+        })
+      : tx.userPlugin.upsert({
+          where: { userId_pluginId: { userId: unit.userId, pluginId } },
+          create: { userId: unit.userId, pluginId, enabled: true, config: document ?? {} },
+          update: { enabled: true, config: document },
+        });
+  }
+
   private readUnitEnablement(
     tx: Prisma.TransactionClient,
     unit: ConsentActUnit,
@@ -870,31 +883,34 @@ export class PluginConsentActService {
 /**
  * The unit enablement before and after an act, both from the same unit's
  * rows, so the scope the event names and the snapshots it carries agree.
- * When the act wrote a household's configuration, both snapshots carry the
- * document as well: the act's event is the only audit row for that write,
- * and a diff of the switch alone would record nothing of it (#1153). When it
- * changed the household's plugin secrets, both carry their names and times
- * too, never their values (#581).
+ * When the act wrote a household's or user's settings document, both
+ * snapshots carry the document as well: the act's event is the only audit
+ * row for that write, and a diff of the switch alone would record nothing of
+ * it (#1153, #228). When it changed the unit's plugin secrets, both carry
+ * their names and times too, never their values (#581).
  */
 function unitChange(
   before: UnitEnablement | null,
   after: UnitEnablement,
   effects: { readonly configWritten: boolean; readonly secretsWritten: SecretTimesWritten | null },
 ): ConsentUnitChange {
+  const { configWritten, secretsWritten } = effects;
+  const settings = (row: UnitEnablement, secrets: PluginSecretTimestamps | undefined) => ({
+    ...(configWritten ? { config: row.config } : {}),
+    ...(secrets === undefined ? {} : { secrets }),
+  });
+
   if (isHouseholdEnablement(after)) {
-    const { configWritten, secretsWritten } = effects;
     // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- before is the same unit enablement as after, read before the act, but TypeScript narrows only after (#1321)
     const householdBefore = before as HouseholdPlugin | null;
-    const snapshot = (row: HouseholdPlugin, secrets: PluginSecretTimestamps | undefined) => ({
-      ...householdSwitchSnapshot(row),
-      ...(configWritten ? { config: row.config } : {}),
-      ...(secrets === undefined ? {} : { secrets }),
-    });
 
     return {
       scopeType: 'Household',
-      before: householdBefore === null ? null : snapshot(householdBefore, secretsWritten?.before),
-      after: snapshot(after, secretsWritten?.after),
+      before:
+        householdBefore === null
+          ? null
+          : { ...householdSwitchSnapshot(householdBefore), ...settings(householdBefore, secretsWritten?.before) },
+      after: { ...householdSwitchSnapshot(after), ...settings(after, secretsWritten?.after) },
     };
   }
 
@@ -903,8 +919,11 @@ function unitChange(
 
   return {
     scopeType: 'User',
-    before: userBefore === null ? null : userSwitchSnapshot(userBefore),
-    after: userSwitchSnapshot(after),
+    before:
+      userBefore === null
+        ? null
+        : { ...userSwitchSnapshot(userBefore), ...settings(userBefore, secretsWritten?.before) },
+    after: { ...userSwitchSnapshot(after), ...settings(after, secretsWritten?.after) },
   };
 }
 

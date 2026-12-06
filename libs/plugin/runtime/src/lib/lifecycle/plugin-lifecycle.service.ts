@@ -471,7 +471,7 @@ export class PluginLifecycleService {
 
     this.logger.log(
       `Uninstalled plugin '${plugin.slug}'@${plugin.version}: ${affectedUnits.length} enabled unit(s) affected` +
-        (input.purgeData === true ? ', unit config, server settings and plugin activity purged' : ''),
+        (input.purgeData === true ? ', unit settings, server settings and plugin activity purged' : ''),
     );
 
     return { plugin: updated, affectedUnits };

@@ -70,8 +70,8 @@ export class PluginUnitPluginTombstonedError extends Error {
  * scope has no household surface is dormant, worked out when read (#1151):
  * the unit enablement survives, so a re-scope back restores the household's
  * settings, and nothing serves it meanwhile. This error is what keeps the two
- * write paths that would have to invent a surface — enable and config PATCH —
- * from acting on such a unit.
+ * write paths that would have to invent a surface — enable and the settings
+ * PATCH — from acting on such a unit.
  *
  * DISABLE is deliberately exempt (#369). A dormant unit is on the household
  * admin's screen with its dormancy reported, and refusing the only operation
@@ -97,7 +97,7 @@ export class PluginUnitScopeError extends Error {
  * No unit enablement exists for the addressed unit: the household or user
  * never switched the plugin on. The switch-on is a consent act and the only
  * creator of both unit enablements (#1150), so the unit lifecycle's
- * switch-off and config writes operate on existing rows and 404 otherwise.
+ * switch-off and settings writes operate on existing rows and 404 otherwise.
  */
 export class PluginUnitNotEnrolledError extends Error {
   override readonly name = 'PluginUnitNotEnrolledError';
@@ -111,18 +111,19 @@ export class PluginUnitNotEnrolledError extends Error {
 }
 
 /**
- * The switch-on config gate (#323, #1151): a household switch-on that
- * supplies no configuration is refused when the document the unit would hold
- * (its retained one, or an empty one for a household with no unit
- * enablement) fails the active `config.household` part's schema, whether or
- * not that part sets `required`, or a required household plugin secret is not
+ * The switch-on settings gate (#323, #1151, #228): a household's or a user's
+ * switch-on is refused when the settings the unit would hold (the document it
+ * sends, its retained one, or `{}`) fail the schema of the active manifest's
+ * part for the unit, `config.household` or `config.user`, whether or not that
+ * part sets `required`, or a required plugin secret of the unit would not be
  * set (#581). `issues` lists the violations, so the client's schema-driven
  * form can render what to fix without a second request.
  *
  * `documentRequired` marks the other refusal: a first switch-on that brings
- * no settings document where the household part is `required` (#581). No
- * secret stands in for the document, so its `issues` is empty and its copy
- * asks for the document itself.
+ * no settings document where the unit's part is `required` (#581). No secret
+ * stands in for the document, so its `issues` is empty and its copy asks for
+ * the document itself. The copy names no household, so it reads true for a
+ * user's unit too.
  */
 export class PluginUnitConfigRequiredError extends Error {
   override readonly name = 'PluginUnitConfigRequiredError';
@@ -134,8 +135,8 @@ export class PluginUnitConfigRequiredError extends Error {
   ) {
     super(
       documentRequired
-        ? `Plugin '${pluginSlug}' needs a settings document on a household's first switch-on`
-        : `Plugin '${pluginSlug}' needs settings or secrets for this household before it can be switched on`,
+        ? `Plugin '${pluginSlug}' needs a settings document the first time it is switched on`
+        : `Plugin '${pluginSlug}' needs settings or secrets before it can be switched on`,
     );
   }
 }

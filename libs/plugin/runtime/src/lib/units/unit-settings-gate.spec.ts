@@ -1,13 +1,13 @@
-import type { HouseholdPlugin, Prisma } from '@bge/database';
+import type { HouseholdPlugin, Prisma, UserPlugin } from '@bge/database';
 import type { PluginManifestValidationResult, PluginSecretDeclaration } from '@boardgamesempire/plugin-manifest';
 import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
 import { PluginConfigSchemaUnusableError } from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import { activeManifestOf } from '../manifest/active-manifest';
-import { assertHeldConfigSatisfiesGate } from './household-config-gate';
+import { assertHeldSettingsSatisfyGate } from './unit-settings-gate';
 import { PluginServerSettingsRequiredError, PluginUnitConfigRequiredError, PluginUnitScopeError } from './unit.errors';
 
-describe('household config gate', () => {
+describe('unit settings gate', () => {
   const plugin = { slug: 'demo-sink', version: '1.2.0' };
   /** Fails ajv's meta-schema, so it cannot compile. */
   const unusableSchema = { type: 'no-such-type' };
@@ -50,6 +50,13 @@ describe('household config gate', () => {
 
     /** The `server` part's plugin secrets; none when left out (#581). */
     readonly serverSecrets?: readonly PluginSecretDeclaration[];
+
+    /** The `user` part; left out of the manifest when left out here (#228). */
+    readonly user?: {
+      readonly required?: boolean;
+      readonly schema?: Record<string, unknown>;
+      readonly secrets?: readonly PluginSecretDeclaration[];
+    };
   }
 
   /** The re-validated active manifest a consent act hands the gate. */
@@ -74,6 +81,14 @@ describe('household config gate', () => {
                 secrets: [...(activeConfig.householdSecrets ?? [])],
               }
             : undefined,
+        user:
+          activeConfig.user === undefined
+            ? undefined
+            : {
+                schema: activeConfig.user.schema ?? requiringSchema,
+                required: activeConfig.user.required ?? false,
+                secrets: [...(activeConfig.user.secrets ?? [])],
+              },
       },
     }),
     permissionChecks: [],
@@ -111,9 +126,10 @@ describe('household config gate', () => {
       held: Held = {},
     ) =>
     () =>
-      assertHeldConfigSatisfiesGate(
+      assertHeldSettingsSatisfyGate(
         configSchema,
         validatedWith(activeConfig, scope),
+        'household',
         { existing, secrets: new Set(held.householdSecrets), supplied: held.supplied },
         serverConfig,
         new Set(held.serverSecrets),
@@ -466,6 +482,117 @@ describe('household config gate', () => {
         expect(verdict).toBe('conforms');
         expect(switchOn).not.toThrow();
       }
+    });
+  });
+
+  /**
+   * A user's own settings (#228): the gate a user's switch-on asks, by the
+   * `user` part, in the household's order with no surface to check, since a
+   * user's unit is a surface at every plugin scope (#225).
+   */
+  describe("a user's settings (#228)", () => {
+    const makeUserRow = (overrides: Partial<UserPlugin> = {}): UserPlugin => ({
+      id: 'up-1',
+      userId: 'user-1',
+      pluginId: 'plugin-1',
+      enabled: false,
+      config: {},
+      createdAt: new Date(0),
+      updatedAt: new Date(0),
+      ...overrides,
+    });
+
+    interface UserHeld {
+      readonly serverSecrets?: readonly string[];
+      readonly supplied?: Record<string, unknown>;
+      readonly userSecrets?: readonly string[];
+    }
+
+    const userGate =
+      (
+        existing: UserPlugin | null,
+        activeConfig: ActiveConfig,
+        scope: 'household' | 'server' = 'household',
+        held: UserHeld = {},
+        serverConfig: Prisma.JsonValue = CONFORMING_SERVER_DOCUMENT,
+      ) =>
+      () =>
+        assertHeldSettingsSatisfyGate(
+          configSchema,
+          validatedWith(activeConfig, scope),
+          'user',
+          { existing, secrets: new Set(held.userSecrets), supplied: held.supplied },
+          serverConfig,
+          new Set(held.serverSecrets),
+        );
+
+    it('refuses a first switch-on with no document when the user part is required, and secrets do not stand in (#228)', () => {
+      const required: ActiveConfig = {
+        user: { schema: {}, required: true, secrets: [requiredSecret('personalToken')] },
+      };
+      const documentRequired = expect.objectContaining({
+        constructor: PluginUnitConfigRequiredError,
+        issues: [],
+        documentRequired: true,
+      });
+
+      expect(userGate(null, required)).toThrow(documentRequired);
+      expect(userGate(null, required, 'household', { userSecrets: ['personalToken'] })).toThrow(documentRequired);
+      expect(
+        userGate(null, required, 'household', { userSecrets: ['personalToken'], supplied: { digestDay: 'monday' } }),
+      ).not.toThrow();
+      // A user who holds a unit enablement already holds a document.
+      expect(userGate(makeUserRow(), required, 'household', { userSecrets: ['personalToken'] })).not.toThrow();
+    });
+
+    it("judges the user's document by the user part, never by the household's (#228)", () => {
+      const parts: ActiveConfig = { schema: {}, user: { schema: requiringSchema } };
+
+      expect(userGate(makeUserRow({ config: { webhookUrl: 42 } }), parts)).toThrow(violations('type'));
+      expect(userGate(null, parts)).toThrow(violations('required'));
+      expect(userGate(makeUserRow({ config: { webhookUrl: 'https://x.test' } }), parts)).not.toThrow();
+    });
+
+    it("lists a missing required user secret beside the schema violations, and no other unit's names stand in (#228)", () => {
+      const parts: ActiveConfig = {
+        householdSecrets: [requiredSecret('personalToken')],
+        user: { secrets: [requiredSecret('personalToken')] },
+      };
+      const retained = makeUserRow({ config: { webhookUrl: 42 } });
+
+      expect(userGate(retained, parts)).toThrow(
+        expect.objectContaining({
+          constructor: PluginUnitConfigRequiredError,
+          issues: [
+            expect.objectContaining({ keyword: 'type', path: '/webhookUrl' }),
+            expect.objectContaining({ keyword: 'secret-required', path: 'secrets.personalToken' }),
+          ],
+        }),
+      );
+      const conforming = makeUserRow({ config: { webhookUrl: 'https://x.test' } });
+      expect(userGate(conforming, parts, 'household', { serverSecrets: ['personalToken'] })).toThrow(
+        PluginUnitConfigRequiredError,
+      );
+      expect(userGate(conforming, parts, 'household', { userSecrets: ['personalToken'] })).not.toThrow();
+    });
+
+    it('refuses an unusable user part schema as unusable, and the server settings first (#228, #697)', () => {
+      expect(userGate(makeUserRow(), { user: { schema: unusableSchema } })).toThrow(PluginConfigSchemaUnusableError);
+      expect(
+        userGate(makeUserRow(), { serverSchema: requiringSchema, user: { schema: {} } }, 'household', {}, {}),
+      ).toThrow(expect.objectContaining({ constructor: PluginServerSettingsRequiredError, pluginSlug: 'demo-sink' }));
+    });
+
+    it("judges a user's settings under a server-scope manifest, which a household could not switch on (#225, #228)", () => {
+      const parts: ActiveConfig = { user: { schema: requiringSchema } };
+
+      expect(userGate(makeUserRow({ config: { webhookUrl: 'https://x.test' } }), parts, 'server')).not.toThrow();
+      expect(userGate(makeUserRow({ config: {} }), parts, 'server')).toThrow(violations('required'));
+    });
+
+    it('lets a switch-on that sends no settings through when the manifest has no user part (#228)', () => {
+      expect(userGate(null, {})).not.toThrow();
+      expect(userGate(makeUserRow({ config: { anything: 42 } }), {})).not.toThrow();
     });
   });
 });

@@ -76,10 +76,10 @@ function confers(permission: ConsentEffectColumns, decision: ConsentDecision): b
  *   (`pluginUnitDormancyOf`, #1151) finds no dormancy in it, judged from the
  *   active manifest and the server's settings (`Plugin.config` as stored and
  *   the Server unit's plugin secrets, judged at every scope, #697, #581), and
- *   for a household the unit enablement's `config` as stored and its own
- *   secrets too. A household or user unit also needs its unit enablement to
- *   exist and be switched on (`isPluginUnitServed`). A server decision has no
- *   unit enablement, so the rule alone decides it.
+ *   for a household or a user the unit enablement's `config` as stored and
+ *   its own secrets too (#228). A household or user unit also needs its unit
+ *   enablement to exist and be switched on (`isPluginUnitServed`). A server
+ *   decision has no unit enablement, so the rule alone decides it.
  * - The plugin's active manifest, re-validated by the runtime's reader,
  *   requests the permission at the decision's scope (`requestedByManifest`).
  *   A manifest that fails re-validation rejects the plugin's whole ability, so
@@ -173,8 +173,9 @@ interface BoundManifest {
  * The units among `decisions` that serve the decision's plugin. `boundOf`
  * answers the active manifest and the server's settings of every plugin among
  * `decisions`; the dormancy rule judges every unit by them, and each household
- * unit enablement's own document too. A plugin it has no answer for reads as
- * unavailable, as an unreadable manifest does in the rule.
+ * or user unit enablement's own document too (#228). A plugin it has no
+ * answer for reads as unavailable, as an unreadable manifest does in the
+ * rule.
  *
  * The plugin secret names the rule also judges are read for every unit named
  * in one query, and only for the plugins whose active manifest requires a
@@ -192,17 +193,15 @@ async function loadServedUnits(
   const secretNames = await loadSecretNamesJudged(db, decisions, boundOf);
 
   /**
-   * The rule for one unit of `pluginId`: a Server or User unit, which holds no
-   * settings of its own here (per-user settings are #228), or a household unit
-   * holding `householdDocument` exactly as stored.
+   * The rule for one unit of `pluginId`: the Server unit, which holds no
+   * settings of its own, or a household's or user's unit holding `document`
+   * exactly as stored (#228).
    */
   const dormancyOf = (
     pluginId: string,
     unit:
-      | Exclude<PluginUnitCoordinates, { readonly scopeType: 'Household' }>
-      | (Extract<PluginUnitCoordinates, { readonly scopeType: 'Household' }> & {
-          readonly householdDocument: Prisma.JsonValue;
-        }),
+      | Extract<PluginUnitCoordinates, { readonly scopeType: 'Server' }>
+      | (Exclude<PluginUnitCoordinates, { readonly scopeType: 'Server' }> & { readonly document: Prisma.JsonValue }),
   ): PluginUnitDormancy | null => {
     const bound = boundOf(pluginId);
 
@@ -211,18 +210,16 @@ async function loadServedUnits(
     }
 
     const { manifest, serverDocument } = bound;
-    const { serverSecrets, householdSecrets } = secretNames.of(unit, pluginId);
+    const judged = { manifest, serverDocument, ...secretNames.of(unit, pluginId) };
 
-    return unit.scopeType === 'Household'
-      ? pluginUnitDormancyOf({
-          scopeType: 'Household',
-          manifest,
-          serverDocument,
-          serverSecrets,
-          householdDocument: unit.householdDocument,
-          householdSecrets,
-        })
-      : pluginUnitDormancyOf({ scopeType: unit.scopeType, manifest, serverDocument, serverSecrets });
+    switch (unit.scopeType) {
+      case 'Household':
+        return pluginUnitDormancyOf({ ...judged, scopeType: 'Household', householdDocument: unit.document });
+      case 'User':
+        return pluginUnitDormancyOf({ ...judged, scopeType: 'User', userDocument: unit.document });
+      default:
+        return pluginUnitDormancyOf({ ...judged, scopeType: 'Server' });
+    }
   };
 
   // A Server unit has no unit enablement: the plugin's own switch, which the
@@ -255,7 +252,7 @@ async function loadServedUnits(
 
       // Each row is a stored unit enablement, so its `config` is the document
       // the rule judges as stored, a JSON `null` included (#1151).
-      const unit = { scopeType: 'Household', householdId: row.householdId, householdDocument: row.config } as const;
+      const unit = { scopeType: 'Household', householdId: row.householdId, document: row.config } as const;
 
       if (isPluginUnitServed(row, dormancyOf(row.pluginId, unit))) {
         served.add(key);
@@ -269,12 +266,14 @@ async function loadServedUnits(
         userId: { in: [...new Set(users.map(({ scopeId }) => scopeId))] },
         pluginId: { in: [...new Set(users.map(({ pluginId }) => pluginId))] },
       },
-      select: { userId: true, pluginId: true, enabled: true },
+      select: { userId: true, pluginId: true, enabled: true, config: true },
     });
     for (const row of rows) {
-      // A user unit holds no settings of its own yet (#228), so the rule
-      // judges only the server's for it, as the ability read does (#697).
-      if (isPluginUnitServed(row, dormancyOf(row.pluginId, { scopeType: 'User', userId: row.userId }))) {
+      // The user's own document is judged by the user part as stored, as the
+      // ability read judges it (#228).
+      const unit = { scopeType: 'User', userId: row.userId, document: row.config } as const;
+
+      if (isPluginUnitServed(row, dormancyOf(row.pluginId, unit))) {
         served.add(unitKey(PluginGrantScope.User, row.userId, row.pluginId));
       }
     }
@@ -290,10 +289,9 @@ function unitKey(scopeType: PluginGrantScope, scopeId: string, pluginId: string)
 
 /**
  * The plugin secret names judging the units `decisions` name reads (#581):
- * the Server unit's and each named household's, for every plugin whose
- * manifest re-validated, in one query, which reads only the plugins that
- * require a secret, and runs not at all when none does. User units judge only
- * the server's part until #228.
+ * the Server unit's and each named household's and user's (#228), for every
+ * plugin whose manifest re-validated, in one query, which reads only the
+ * plugins that require a secret, and runs not at all when none does.
  */
 function loadSecretNamesJudged(
   db: Pick<Prisma.TransactionClient, 'pluginSecret'>,
@@ -301,9 +299,8 @@ function loadSecretNamesJudged(
   boundOf: (pluginId: string) => BoundManifest | null | undefined,
 ): Promise<JudgedSecretNames> {
   const pluginIds = [...new Set(decisions.map(({ pluginId }) => pluginId))];
-  const householdIds = new Set(
-    decisions.filter(({ scopeType }) => scopeType === PluginGrantScope.Household).map(({ scopeId }) => scopeId),
-  );
+  const idsAt = (scope: PluginGrantScope) =>
+    new Set(decisions.filter(({ scopeType }) => scopeType === scope).map(({ scopeId }) => scopeId));
 
   return loadJudgedSecretNames(db, {
     plugins: pluginIds.flatMap((id) => {
@@ -313,7 +310,11 @@ function loadSecretNamesJudged(
     }),
     units: [
       { scopeType: 'Server' },
-      ...[...householdIds].map((householdId): PluginUnitCoordinates => ({ scopeType: 'Household', householdId })),
+      ...[...idsAt(PluginGrantScope.Household)].map((householdId): PluginUnitCoordinates => ({
+        scopeType: 'Household',
+        householdId,
+      })),
+      ...[...idsAt(PluginGrantScope.User)].map((userId): PluginUnitCoordinates => ({ scopeType: 'User', userId })),
     ],
   });
 }

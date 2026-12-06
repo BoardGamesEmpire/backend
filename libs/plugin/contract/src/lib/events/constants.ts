@@ -3,9 +3,10 @@
  * EventEmitter2 routing keys; classes in runtime carry them as
  * `static readonly eventName` per the emit-site convention (#57).
  *
- * NOTE: `plugin.config_updated` is intentionally shared by TWO classes —
- * `PluginConfigUpdatedEvent` (server-scope `Plugin.config`) and
- * `HouseholdPluginConfigUpdatedEvent` (per-household `HouseholdPlugin.config`).
+ * NOTE: `plugin.config_updated` is intentionally shared by THREE classes —
+ * `PluginConfigUpdatedEvent` (server-scope `Plugin.config`),
+ * `HouseholdPluginConfigUpdatedEvent` (per-household `HouseholdPlugin.config`)
+ * and `UserPluginConfigUpdatedEvent` (per-user `UserPlugin.config`, #228).
  * Listeners that care about the distinction discriminate on `instanceof`
  * (or `subject`), not on the routing key.
  *

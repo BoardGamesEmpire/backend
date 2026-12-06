@@ -192,7 +192,7 @@ export class HouseholdUnitEnablementResponseDto {
   unit!: HouseholdUnitEnablementDto;
 }
 
-/** A user's unit enablement as a switch-off left it, its user secrets listed. */
+/** A user's unit enablement as a switch-off or a settings write left it, its user secrets listed (#228). */
 export class UserUnitEnablementDto implements UserPlugin {
   @ApiProperty()
   id!: string;
@@ -219,7 +219,7 @@ export class UserUnitEnablementDto implements UserPlugin {
   updatedAt!: Date;
 }
 
-/** The answer to a user's switch-off of their own unit. */
+/** The answer to a user's switch-off of their own unit, or to a write of their own settings (#228). */
 export class UserUnitEnablementResponseDto {
   @ApiProperty({ description: 'Plain-language confirmation, localized' })
   message!: string;

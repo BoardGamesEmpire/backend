@@ -10,6 +10,7 @@ import {
 } from '@bge/database';
 import type { MockDatabaseService } from '@bge/testing';
 import { batchTransactionCall, createMockDatabaseService, UNIT_BOUND_RULES } from '@bge/testing';
+import type { PluginSettingsOverrides } from '@boardgamesempire/plugin-manifest';
 import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import { PluginConsentCheckClassifier } from '../consent/plugin-consent-check-classifier.service';
@@ -56,8 +57,8 @@ describe('PluginInventoryService', () => {
   ];
 
   /** The baseline manifest plus the unit-scope checks a household or user can owe. */
-  const manifestWithUnitChecks = () => {
-    const withChecks = buildPluginManifest({ scope: 'household', config: householdSettings });
+  const manifestWithUnitChecks = (config: PluginSettingsOverrides = householdSettings) => {
+    const withChecks = buildPluginManifest({ scope: 'household', config });
     withChecks.permissions.checks = [
       ...withChecks.permissions.checks,
       {
@@ -1247,7 +1248,7 @@ describe('PluginInventoryService', () => {
       ]);
     });
 
-    it('selects only enabled from the user row and carries no dormancy (#1149)', async () => {
+    it("selects the user's switch and document from the user row, the document for the rule alone (#1149, #228)", async () => {
       db.plugin.findMany.mockResolvedValue([] as never);
       db.plugin.count.mockResolvedValue(0 as never);
 
@@ -1256,10 +1257,33 @@ describe('PluginInventoryService', () => {
       expect(db.plugin.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
           select: expect.objectContaining({
-            userPlugins: { where: { userId: 'user-1' }, select: { enabled: true } },
+            userPlugins: { where: { userId: 'user-1' }, select: { enabled: true, config: true } },
           }),
         }),
       );
+    });
+
+    // A user's own settings are judged by the user part, as a household's are
+    // by the household part, and the document never reaches the row (#228).
+    it('a switched-on user whose document the user part rejects reads needs_configuration, and the row carries no document (#228)', async () => {
+      const withUserPart = manifestWithUnitChecks({
+        ...householdSettings,
+        user: { schema: WEBHOOK_SCHEMA, required: false },
+      });
+      db.plugin.findMany.mockResolvedValue([
+        userRow({ manifestJson: withUserPart }, [{ enabled: true, config: { webhookUrl: 42 } }]),
+        userRow({ id: 'plugin-2', manifestJson: withUserPart }, [
+          { enabled: true, config: { webhookUrl: 'https://hooks.example.test/digest' } },
+        ]),
+      ] as never);
+      db.plugin.count.mockResolvedValue(2 as never);
+
+      const { rows } = await service.listForUser('user-1', { skip: 0, pageSize: 25 }, unitCeiling);
+
+      expect(rows.map((entry) => entry.unit.dormancy)).toEqual(['needs_configuration', null]);
+      expect(rows[0].unit.state).toBe('needs_configuration');
+      expect(JSON.stringify(rows)).not.toContain('hooks.example.test');
+      expect(rows[0].unit).not.toHaveProperty('config');
     });
 
     it('an anchored user row carries its own enablement state (#1149)', async () => {

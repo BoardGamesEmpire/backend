@@ -271,13 +271,14 @@ export interface PluginInventoryUnitState {
    * and the Server switch (#1151): `unavailable` when the server cannot run
    * it for this unit whatever its settings say (the stored manifest cannot be
    * read, the manifest has no surface at the unit's scope, or its config
-   * schema cannot be used), `needs_configuration` when the household's
-   * settings do not fit the active schema, `null` when nothing does. Worked
-   * out on every read from the active manifest and the unit's document, and
-   * reported whether or not the unit is switched on, so a client can say what
-   * a switch-on would meet. It leaves one refusal out: a first switch-on the
-   * manifest requires settings for (`config.household.required`) is refused
-   * when it brings none, whatever the rule says about `{}`.
+   * schema cannot be used), `needs_configuration` when the household's or
+   * user's settings do not fit the active schema (#228), `null` when nothing
+   * does. Worked out on every read from the active manifest and the unit's
+   * document, and reported whether or not the unit is switched on, so a
+   * client can say what a switch-on would meet. It leaves one refusal out: a
+   * first switch-on the manifest requires settings for
+   * (`config.household.required` or `config.user.required`) is refused when
+   * it brings none, whatever the rule says about `{}`.
    */
   readonly dormancy: PluginUnitDormancy | null;
 
@@ -393,16 +394,17 @@ const SERVER_SELECT = {
 const UNIT_SELECT = { ...IDENTITY_SELECT, enabled: true, installedAt: true } satisfies Prisma.PluginSelect;
 
 /**
- * The user axis holds a switch and nothing else: consent standing is worked
- * out when read (#1149), and a user holds no settings of its own yet, so the
- * dormancy rule judges only the server's for it (#697, #228).
+ * The user axis holds a switch and the user's own document, which the
+ * dormancy rule judges against the active user part (#228); consent standing
+ * is worked out when read (#1149). `config` is selected for the rule alone
+ * and never reaches a response, as for a household.
  */
-const USER_UNIT_STATE_SELECT = { enabled: true } as const satisfies Prisma.UserPluginSelect;
+const USER_UNIT_STATE_SELECT = { enabled: true, config: true } as const satisfies Prisma.UserPluginSelect;
 
 /**
  * The household axis adds its document, which the dormancy rule judges
  * against the active schema (#1151). `config` is selected for that alone and
- * never reaches a response: a household's settings belong to the config
+ * never reaches a response: a household's settings belong to the settings
  * routes, and {@link PluginInventoryService.toUnitInventoryEntry} builds the
  * unit state field by field so it cannot carry them.
  */
@@ -643,10 +645,11 @@ export class PluginInventoryService {
    *
    * Each row reports `unit.state`, `unit.dormancy` and `unit.consent` (#1149,
    * #1151). The dormancy rule admits a user at any plugin scope and judges
-   * only the server's settings for one, since a user holds none of its own
-   * yet (#228), so a user row reads dormancy `null` unless its manifest cannot
-   * be read, or the server's settings fail the active schema, which reads
-   * `unavailable` (#697). A row with no unit enablement, or a switched-off
+   * the server's settings, then the user's own document and secrets by the
+   * user part (#697, #228): a manifest that cannot be read, settings of the
+   * server the active schema rejects, or a schema that cannot be used reads
+   * `unavailable`, and a user's own settings the user part rejects read
+   * `needs_configuration`. A row with no unit enablement, or a switched-off
    * one, reads `off`, and any other reads `review_pending` while a required
    * user-scope permission is owed or an optional one the user granted has a
    * risk that rose (#1661).
@@ -683,12 +686,11 @@ export class PluginInventoryService {
         judged.map((entry) => {
           const unitRow: UserUnitStateRow | undefined = entry.row.userPlugins[0];
 
-          // A user holds no settings of its own yet (#228).
           return this.toUnitInventoryEntry(
             entry,
             unitRow,
             unit,
-            null,
+            retainedConfigOf(unitRow),
             lastActs.get(entry.row.id) ?? null,
             options.locale,
           );
@@ -977,30 +979,29 @@ export class PluginInventoryService {
    * own row `unavailable`; the rest of the page is unaffected. The per-row
    * classification is accepted for now; caching is deferred.
    *
-   * `householdDocument` is the household's document the rule judges after
-   * the server's settings, `{}` when it has no unit enablement; `null` for a
-   * user, whose settings are #228's and are not read.
+   * `unitDocument` is the household's or user's document the rule judges
+   * after the server's settings, `{}` when it has no unit enablement (#228).
    */
   private async toUnitInventoryEntry(
     judged: JudgedRow<UnitRow>,
     unitRow: { readonly enabled: boolean } | undefined,
     unit: PluginUnit,
-    householdDocument: Prisma.JsonValue,
+    unitDocument: Prisma.JsonValue,
     lastActAt: Date | null,
     locale?: string,
   ): Promise<PluginUnitInventoryEntry> {
     const { row, validated } = judged;
     // A missing unit enablement reads `anchored: false`, not a disabled unit.
-    // Built field by field: the household's document and the server's
-    // settings are selected for the dormancy rule and must never reach a
-    // response (#1151, #697).
+    // Built field by field: the unit's document and the server's settings
+    // are selected for the dormancy rule and must never reach a response
+    // (#1151, #697, #228).
     const anchored = unitRow !== undefined;
     const enabled = unitRow?.enabled ?? false;
     const standing = await this.unitStandingOf(
       judged,
       unit,
       { anchored, enabled, serverEnabled: row.enabled },
-      householdDocument,
+      unitDocument,
       lastActAt,
       locale,
     );
@@ -1021,19 +1022,19 @@ export class PluginInventoryService {
    * nothing, since nothing manifest-derived about it can be trusted; its
    * `lastActAt` still stands, as a recorded cause (#1153).
    *
-   * `householdDocument` is read for a Household unit alone; see
+   * `unitDocument` is read for a Household or User unit alone; see
    * {@link dormancyOf}.
    */
   private async unitStandingOf(
     judged: JudgedRow<Pick<IdentityRow, 'id' | 'config'>>,
     unit: PluginUnit,
     switches: { readonly anchored: boolean; readonly enabled: boolean; readonly serverEnabled: boolean },
-    householdDocument: Prisma.JsonValue,
+    unitDocument: Prisma.JsonValue,
     lastActAt: Date | null,
     locale?: string,
   ): Promise<Pick<PluginInventoryUnitState, 'state' | 'dormancy' | 'consent'>> {
     const { row, validated } = judged;
-    const dormancy = this.dormancyOf(judged, unit, householdDocument);
+    const dormancy = this.dormancyOf(judged, unit, unitDocument);
     const standing: PluginConsentStanding =
       validated === null
         ? { outstanding: [], optionalOff: [] }
@@ -1051,13 +1052,13 @@ export class PluginInventoryService {
    * manifest (`null` when it cannot be read, which the rule reads as
    * `unavailable`) and the server's settings (`Plugin.config` and the Server
    * unit's plugin secrets, judged for every unit, #697, #581).
-   * `householdDocument` and the household's secret names are read for a
-   * Household unit alone.
+   * `unitDocument` and the unit's own secret names are read for a Household
+   * or User unit alone, each by its own settings part (#228).
    */
   private dormancyOf(
     judged: JudgedRow<Pick<IdentityRow, 'config'>>,
     unit: PluginUnit,
-    householdDocument: Prisma.JsonValue,
+    unitDocument: Prisma.JsonValue,
   ): PluginUnitDormancy | null {
     const { row, manifest, secrets } = judged;
 
@@ -1066,8 +1067,10 @@ export class PluginInventoryService {
       manifest,
       serverDocument: row.config,
       serverSecrets: secrets.serverSecrets,
-      householdDocument,
+      householdDocument: unitDocument,
       householdSecrets: secrets.householdSecrets,
+      userDocument: unitDocument,
+      userSecrets: secrets.userSecrets,
     });
   }
 

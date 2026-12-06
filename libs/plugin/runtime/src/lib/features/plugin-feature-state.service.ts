@@ -86,14 +86,15 @@ export interface PluginFeatureUnitState {
    * for this unit whatever its settings say (for a household or user unit,
    * that includes server settings that do not fit the active schema, #697),
    * `needs_configuration` when the unit's own settings do not fit it (the
-   * household's, or the server's for the Server unit), `null` when nothing
-   * does. Worked out on every read from the active manifest, the server's
-   * settings and a household's document, and reported whether or not the
-   * unit is switched on, so a client can say what a switch-on would meet. It
-   * leaves one refusal out: a first switch-on the manifest requires settings
-   * for (`config.household.required`) is refused when it brings none,
-   * whatever the rule says about `{}`. `null` for an uninstalled plugin, for
-   * which nothing is worked out.
+   * household's, the user's (#228), or the server's for the Server unit),
+   * `null` when nothing does. Worked out on every read from the active
+   * manifest, the server's settings and a household's or user's document,
+   * and reported whether or not the unit is switched on, so a client can say
+   * what a switch-on would meet. It leaves one refusal out: a first
+   * switch-on the manifest requires settings for (`config.household.required`
+   * or `config.user.required`) is refused when it brings none, whatever the
+   * rule says about `{}`. `null` for an uninstalled plugin, for which nothing
+   * is worked out.
    */
   readonly dormancy: PluginUnitDormancy | null;
 
@@ -335,10 +336,11 @@ export class PluginFeatureStateService {
       (pluginSlug, detail, issues) => new PluginFeatureStateManifestError(pluginSlug, detail, issues),
     );
     // Worked out on this read from the active manifest, the server's settings
-    // and, for a household, the unit's own document; never stored (#1151,
-    // #697). `revalidateStoredManifest` above threw for an unreadable
-    // manifest, so the rule always receives one here. The plugin secrets set
-    // count too, and are read only where the manifest requires one (#581).
+    // and, for a household or a user, the unit's own document; never stored
+    // (#1151, #697, #228). `revalidateStoredManifest` above threw for an
+    // unreadable manifest, so the rule always receives one here. The plugin
+    // secrets set count too, and are read only where the manifest requires
+    // one (#581).
     const manifest = activeManifestOf(validated, this.configSchema);
     const secrets = (
       await loadJudgedSecretNames(this.db, { plugins: [{ id: plugin.id, manifest }], units: [unit] })
@@ -350,6 +352,8 @@ export class PluginFeatureStateService {
       serverSecrets: secrets.serverSecrets,
       householdDocument: unitState.retainedConfig,
       householdSecrets: secrets.householdSecrets,
+      userDocument: unitState.retainedConfig,
+      userSecrets: secrets.userSecrets,
     });
     // Dormancy is an independent component of the predicate: a unit's switch
     // survives a scope narrowing, a schema tightening or a server settings

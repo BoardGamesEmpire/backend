@@ -520,19 +520,21 @@ function buildRenderers(): RendererMap {
     fields: { slug: exception.slug, stagingId: exception.stagingId },
   }));
 
-  // The switch-on settings gate (#323, #1151, #581): a household switch-on
-  // that supplies no settings is refused when the document the unit would
-  // hold (its retained one, or an empty one for a household with no unit
-  // enablement) fails the active `config.household` schema, whether or not
-  // that part is `required`. Curable state conflict, not a validation error —
-  // the request itself was well-formed; `issues` lists the violations so the
-  // client's schema-driven form renders what to fix without a second
-  // request, and is empty only for a first switch-on the manifest requires
-  // settings for.
+  // The switch-on settings gate (#323, #1151, #581, #228): a household's or a
+  // user's switch-on is refused when the document the unit would hold (the
+  // one it sends, its retained one, or an empty one for a unit with no unit
+  // enablement) fails the schema of the active manifest's part for the unit,
+  // `config.household` or `config.user`, whether or not that part is
+  // `required`, or when a required plugin secret of the unit would not be
+  // set. Curable state conflict, not a validation error — the request itself
+  // was well-formed; `issues` lists the document's violations and a
+  // `secret-required` issue for each missing secret, so the client's
+  // schema-driven form renders what to fix without a second request.
+  //
   // `documentRequired` tells a first switch-on that brought no settings
-  // document, where the household part is required, from settings that do
-  // not fit: no secret can stand in for the document, so its copy asks for the
-  // document itself (#581).
+  // document, where the unit's part is required, from settings that do not
+  // fit: its `issues` is empty, and since no secret can stand in for the
+  // document, its copy asks for the document itself (#581).
   renders(PluginUnitConfigRequiredError, (exception) => ({
     status: Http.Conflict,
     message: t(

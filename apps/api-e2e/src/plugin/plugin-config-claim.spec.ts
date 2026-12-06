@@ -7,7 +7,7 @@ import { createTestDatabase } from '../support/test-db';
 import { arrangePlugin, SERVER_GRANT_INSERT } from './lock-fixtures';
 
 /**
- * The server config PATCH's claim on the `plugins` row (#578), run against
+ * The server settings PATCH's claim on the `plugins` row (#578), run against
  * Postgres.
  *
  * `updateConfig` validates the submitted document against the plugin manifest
@@ -37,7 +37,7 @@ import { arrangePlugin, SERVER_GRANT_INSERT } from './lock-fixtures';
  *    `FOR KEY SHARE`, which `FOR NO KEY UPDATE` allows and `FOR UPDATE` would
  *    not. A control shows `FOR UPDATE` holding it.
  */
-describe('the server config PATCH claims the plugin row (FOR NO KEY UPDATE, #578)', () => {
+describe('the server settings PATCH claims the plugin row (FOR NO KEY UPDATE, #578)', () => {
   /** The files the two lifted statements ship in. */
   const LIFECYCLE_SERVICE = 'libs/plugin/runtime/src/lib/lifecycle/plugin-lifecycle.service.ts';
   const UPDATE_SERVICE = 'libs/plugin/runtime/src/lib/update/plugin-update.service.ts';
@@ -226,7 +226,7 @@ describe('the server config PATCH claims the plugin row (FOR NO KEY UPDATE, #578
       const pending = waiter.issue<ClaimedRow>(
         configClaim.text,
         [JSON.stringify(stored.manifestJson), plugin.pluginId],
-        "the server config PATCH's claim",
+        "the server settings PATCH's claim",
       );
 
       await expectBlocked(barrier, pending);

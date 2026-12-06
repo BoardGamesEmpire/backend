@@ -628,9 +628,10 @@ export class PermissionsService {
    *   read. Past them, every unit is served when the dormancy rule
    *   (`derivePluginUnitDormancy`, #1151) finds no dormancy in it, worked out
    *   from the active manifest and the server's settings (`Plugin.config`,
-   *   #697), and for a Household unit the household's retained document too;
-   *   an unreadable stored manifest rejects the ability, and a process with
-   *   no manifest reader serves no unit. Consent is not part of "served"
+   *   #697), and for a Household or User unit the unit's own retained
+   *   document and secrets too (#581, #228); an unreadable stored manifest
+   *   rejects the ability, and a process with no manifest reader serves no
+   *   unit. Consent is not part of "served"
    *   (#1149; removes #1061, #1063): a unit that still owes a required
    *   permission stays servable, and the intersection of `Granted` rows
    *   below is what denies the ungranted slug. Whether a unit has consented
@@ -967,10 +968,11 @@ export class PermissionsService {
    * (#225): a unit is served when the dormancy rule finds no dormancy in it
    * (#1151). The rule judges the server's settings (`Plugin.config` and the
    * Server unit's plugin secrets) against the active manifest for every unit
-   * (#697, #581), and a Household unit's own retained document and secrets
-   * too; per-user settings belong to #228. The feature-state derivation and
-   * the permission catalog's count of the consent decisions an edit affects
-   * run the same rule, so the three cannot disagree on what "served" means.
+   * (#697, #581), and a Household or User unit's own retained document and
+   * secrets too, each by its own settings part (#228). The feature-state
+   * derivation and the permission catalog's count of the consent decisions
+   * an edit affects run the same rule, so the three cannot disagree on what
+   * "served" means.
    *
    * Dormancy is independent of the switch: a unit's switch survives a scope
    * narrowing, a schema tightening or a server settings change, so a
@@ -995,6 +997,8 @@ export class PermissionsService {
       serverSecrets: secrets.serverSecrets,
       householdDocument: unitEnablement.retainedConfig,
       householdSecrets: secrets.householdSecrets,
+      userDocument: unitEnablement.retainedConfig,
+      userSecrets: secrets.userSecrets,
     });
 
     return isPluginUnitServed(unitEnablement, dormancy);

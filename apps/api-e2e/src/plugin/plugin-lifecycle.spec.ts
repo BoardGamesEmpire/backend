@@ -11,7 +11,7 @@ import { createTestDatabase } from '../support/test-db';
 import { FIXTURE_ACT_ID, pluginRowData, stagedUpdateColumns } from './plugin-row-fixtures';
 
 /**
- * The wire half of #320: enable/disable, server config PATCH, and uninstall
+ * The wire half of #320: enable/disable, server settings PATCH, and uninstall
  * asserted as PERSISTED STATE and as what a subsequent request can see —
  * the tombstone answering 410, the purge being real rows gone, the
  * lifecycle table carrying the affected units — none of which a mocked
@@ -163,7 +163,7 @@ describe('plugin lifecycle (server-level)', () => {
     });
   });
 
-  describe('server config PATCH', () => {
+  describe('server settings PATCH', () => {
     it('persists a schema-valid payload', async () => {
       const admin = await actors.admin();
       const plugin = await arrangePlugin();
@@ -272,7 +272,7 @@ describe('plugin lifecycle (server-level)', () => {
       ]);
     });
 
-    it('purgeData: true deletes the retained unit config rows', async () => {
+    it('purgeData: true deletes the retained unit settings rows', async () => {
       const admin = await actors.admin();
       const plugin = await arrangePlugin();
       await db.client.userPlugin.create({ data: { userId: admin.user.id, pluginId: plugin.id, enabled: true } });
