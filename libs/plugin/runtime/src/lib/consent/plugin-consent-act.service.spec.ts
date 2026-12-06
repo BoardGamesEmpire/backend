@@ -13,7 +13,7 @@ import type { MockDatabaseService } from '@bge/testing';
 import { createMockDatabaseService, rawQueryText } from '@bge/testing';
 import type { PluginManifest } from '@boardgamesempire/plugin-manifest';
 import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
-import { PluginConfigSchemaUnusableError } from '../config/config-schema.errors';
+import { PluginConfigSchemaUnusableError, PluginConfigValidationError } from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import {
   PluginConsentGivenEvent,
@@ -802,6 +802,20 @@ describe('PluginConsentActService', () => {
         expect(update).toEqual({ enabled: true });
         expect(emitted().map(({ event }) => event.constructor)).toEqual([PluginUnitSwitchedOnEvent]);
         expect(emitted()[0].event.act).toEqual(expect.objectContaining({ configWritten: false }));
+      });
+
+      it('refuses a supplied document the active schema rejects before any lock is taken, naming each issue (#323, #697)', async () => {
+        // The server's settings conform here, so the household's document is
+        // what is judged, and it is judged before the transaction opens.
+        await expect(service.switchOn({ ...householdSwitchOn, config: { webhookUrl: 42 } })).rejects.toEqual(
+          expect.objectContaining({
+            constructor: PluginConfigValidationError,
+            issues: [expect.objectContaining({ keyword: 'type', path: '/webhookUrl' })],
+          }),
+        );
+        expect(db.$transaction).not.toHaveBeenCalled();
+        expect(order).toEqual([]);
+        expectNothingWritten();
       });
 
       it('switches on with a supplied document and writes only the switch and the document (#1151)', async () => {

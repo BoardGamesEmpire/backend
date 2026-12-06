@@ -851,6 +851,66 @@ describe('PluginLoaderService', () => {
       warn.mockRestore();
     });
 
+    it('names a rejected setting by its path, not as the root (#697)', async () => {
+      const row = makePluginRow({ config: { webhookUrl: 42 } });
+      db.plugin.findMany.mockResolvedValue([row]);
+      validateMock.mockReturnValue(validatedWith(requiringSchema));
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+
+      await loader.loadAllEnabled();
+
+      expectNothingLoadedOrQuarantined(row.slug);
+      const [logged] = warn.mock.calls[0];
+      expect(logged).toEqual(expect.stringContaining('/webhookUrl: '));
+      expect(logged).not.toEqual(expect.stringContaining('<root>'));
+      warn.mockRestore();
+    });
+
+    it('says what the rule read when the schema names no issue, should the two ever disagree (#697)', async () => {
+      const row = makePluginRow({ config: {} });
+      db.plugin.findMany.mockResolvedValue([row]);
+      validateMock.mockReturnValue(validatedWith(requiringSchema));
+      // The rule's judgement finds an issue, the reason's second look finds none.
+      jest
+        .spyOn(configSchema, 'validate')
+        .mockReturnValueOnce([{ path: '', keyword: 'required', message: 'is required' }])
+        .mockReturnValueOnce([]);
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+
+      await loader.loadAllEnabled();
+
+      expectNothingLoadedOrQuarantined(row.slug);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          "reads its Server unit as 'needs_configuration', though its settings schema reports no issue",
+        ),
+      );
+      warn.mockRestore();
+    });
+
+    it('quarantines a plugin when working out why its settings are refused fails unexpectedly (#697)', async () => {
+      // Only a settings fault skips: any other failure is a failed load, as a
+      // manifest that fails re-validation is.
+      const row = makePluginRow({ config: {} });
+      db.plugin.findMany.mockResolvedValue([row]);
+      validateMock.mockReturnValue(validatedWith(requiringSchema));
+      jest
+        .spyOn(configSchema, 'validate')
+        .mockReturnValueOnce([{ path: '', keyword: 'required', message: 'is required' }])
+        .mockImplementationOnce(() => {
+          throw new Error('validator broke');
+        });
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+
+      await loader.loadAllEnabled();
+
+      expect(registry.has(row.slug)).toBe(false);
+      expect(db.plugin.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ loadFailed: true, loadError: 'validator broke' }) }),
+      );
+      error.mockRestore();
+    });
+
     it('loads a plugin whose server document conforms (#697)', async () => {
       const row = makePluginRow({ config: { webhookUrl: 'https://x.test' } });
       db.plugin.findMany.mockResolvedValue([row]);
@@ -930,6 +990,18 @@ describe('PluginLoaderService', () => {
         expect(error).not.toHaveBeenCalled();
         warn.mockRestore();
         error.mockRestore();
+      });
+
+      it('logs a failed read of their plugins and finishes the boot, which costs only the head start (#697)', async () => {
+        db.plugin.findMany.mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('connection reset'));
+        const warm = jest.spyOn(configSchema, 'warm');
+        const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+
+        await expect(gatewayOnly().loadAllEnabled()).resolves.toBeUndefined();
+
+        expect(warm).not.toHaveBeenCalled();
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('connection reset'));
+        warn.mockRestore();
       });
 
       it('reads no other plugins when this process loads every category (#697)', async () => {

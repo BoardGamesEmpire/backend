@@ -4,7 +4,11 @@ import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
 import { PluginConfigSchemaUnusableError } from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import { activeManifestOf } from '../manifest/active-manifest';
-import { assertServerSettingsAdmitSwitchOn, serverUnitDormancyOf } from './server-settings-gate';
+import {
+  assertServerSettingsAdmitSwitchOn,
+  serverUnitDormancyOf,
+  throwConfigSchemaUnusable,
+} from './server-settings-gate';
 import { PluginServerSettingsRequiredError } from './unit.errors';
 
 describe("the server's settings gate (#697)", () => {
@@ -93,5 +97,29 @@ describe("the server's settings gate (#697)", () => {
       expect(verdict).toBe('rejected');
       expect(gate(requiringSchema, serverConfig)).toThrow(PluginServerSettingsRequiredError);
     }
+  });
+
+  describe('throwConfigSchemaUnusable (#697)', () => {
+    it("throws the compiler's reason for a schema that cannot be used (#697)", () => {
+      expect(() => throwConfigSchemaUnusable(configSchema, validatedWith({ type: 'no-such-type' }))).toThrow(
+        expect.objectContaining({
+          constructor: PluginConfigSchemaUnusableError,
+          slug: 'demo-sink',
+          // The compiler's own reason, not the fallback sentence.
+          detail: expect.not.stringContaining('the config schema cannot be used'),
+        }),
+      );
+    });
+
+    it('still throws the unusable error when the schema compiles after all, so a gate that calls it never admits (#697)', () => {
+      // The fallback a gate reaches only if the rule found the schema unusable
+      // and establishing it again did not: the caller is refused all the same.
+      expect(() => throwConfigSchemaUnusable(configSchema, validatedWith(requiringSchema))).toThrow(
+        expect.objectContaining({
+          constructor: PluginConfigSchemaUnusableError,
+          detail: 'the config schema cannot be used',
+        }),
+      );
+    });
   });
 });

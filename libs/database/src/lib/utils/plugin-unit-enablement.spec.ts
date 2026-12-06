@@ -270,6 +270,19 @@ describe('derivePluginUnitDormancy (#1151, #697)', () => {
     );
   });
 
+  it("fails loud on a verdict outside the union for the server's document, rather than read the unit as served (#697)", () => {
+    const server = holding({});
+    const manifest = manifestJudging(new Map([[server.document, 'maybe' as never]]));
+
+    for (const scopeType of ['Server', 'User'] as const) {
+      expect(() => derivePluginUnitDormancy({ manifest, scopeType, server, unit: null })).toThrow(RangeError);
+    }
+
+    expect(() => derivePluginUnitDormancy({ manifest, scopeType: 'Household', server, unit: empty() })).toThrow(
+      RangeError,
+    );
+  });
+
   it('fails loud on a scope type outside the union', () => {
     expect(() =>
       derivePluginUnitDormancy({
