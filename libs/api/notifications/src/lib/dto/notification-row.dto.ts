@@ -95,7 +95,7 @@ export class DataGatewayNotificationTargetDto implements TargetOf<'dataGateway'>
 
 /**
  * A pluginConsent target takes one of two shapes, told apart by `consentScope`: a
- * household unit's carries the household, a user unit's carries none (#1645).
+ * household unit's target carries the household, a user unit's carries none (#1645).
  * OpenAPI maps a `kind` to one model, so this is one model with the household
  * left optional; the spec checks that each shape fits it.
  */
