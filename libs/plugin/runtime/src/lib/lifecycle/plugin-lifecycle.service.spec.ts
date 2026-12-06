@@ -72,12 +72,13 @@ describe('PluginLifecycleService', () => {
    * unmoved plugin manifest is the ordinary case (#578).
    */
   const claimedRow = (
-    overrides: Partial<ClaimedPluginRow & { config: Prisma.JsonValue }> = {},
-  ): ClaimedPluginRow & { config: Prisma.JsonValue } => ({
+    overrides: Partial<ClaimedPluginRow & { config: Prisma.JsonValue; enabled: boolean }> = {},
+  ): ClaimedPluginRow & { config: Prisma.JsonValue; enabled: boolean } => ({
     uninstalled_at: null,
     version: '1.2.0',
     installed_at: new Date(0),
     config: {},
+    enabled: false,
     manifest_matches: true,
     ...overrides,
   });
@@ -440,6 +441,72 @@ describe('PluginLifecycleService', () => {
       expect(db.plugin.findUniqueOrThrow).toHaveBeenCalledWith({ where: { id: 'plugin-1' } });
     });
 
+    /**
+     * Server settings the active schema rejects keep the plugin from loading,
+     * so an enabled plugin can be switched on and still not run. The write
+     * that cures them is what can bring it back, and only a restart loads it:
+     * the write says so on the row (#697).
+     */
+    describe('restart required after a settings write (#697)', () => {
+      const cure = { webhookUrl: 'https://cured.example.test' };
+
+      it('a conforming settings write sets restart required when the plugin is enabled and not loaded (#697)', async () => {
+        registry.has.mockReturnValue(false);
+        db.plugin.findUnique.mockResolvedValue(makePlugin({ enabled: true, config: { webhookUrl: 42 } }));
+        db.$queryRaw.mockResolvedValue([claimedRow({ enabled: true, config: { webhookUrl: 42 } })] as never);
+
+        await service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', config: cure });
+
+        expect(db.plugin.update).toHaveBeenCalledWith({
+          where: { id: 'plugin-1' },
+          data: { config: cure, restartRequired: true },
+        });
+      });
+
+      it('a settings write leaves restart required alone when the plugin is loaded (#697)', async () => {
+        registry.has.mockReturnValue(true);
+        db.plugin.findUnique.mockResolvedValue(makePlugin({ enabled: true }));
+        db.$queryRaw.mockResolvedValue([claimedRow({ enabled: true })] as never);
+
+        await service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', config: cure });
+
+        expect(db.plugin.update).toHaveBeenCalledWith({ where: { id: 'plugin-1' }, data: { config: cure } });
+      });
+
+      it('a settings write on a switched-off plugin asks for no restart: switching it on decides that (#697)', async () => {
+        registry.has.mockReturnValue(false);
+        db.plugin.findUnique.mockResolvedValue(makePlugin({ enabled: false }));
+
+        await service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', config: cure });
+
+        expect(db.plugin.update).toHaveBeenCalledWith({ where: { id: 'plugin-1' }, data: { config: cure } });
+        expect(registry.has).not.toHaveBeenCalled();
+      });
+
+      it('asks for no restart when the plugin was switched off while the write waited for the row (#697)', async () => {
+        // The pre-transaction read saw it on; the claim sees what a concurrent
+        // switch-off committed, and a switched-off plugin owes no restart.
+        registry.has.mockReturnValue(false);
+        db.plugin.findUnique.mockResolvedValue(makePlugin({ enabled: true }));
+        db.$queryRaw.mockResolvedValue([claimedRow({ enabled: false })] as never);
+
+        await service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', config: cure });
+
+        expect(db.plugin.update).toHaveBeenCalledWith({ where: { id: 'plugin-1' }, data: { config: cure } });
+      });
+
+      it('a document equal to the stored one asks for no restart either: it writes nothing (#697, #903)', async () => {
+        registry.has.mockReturnValue(false);
+        db.plugin.findUnique.mockResolvedValue(makePlugin({ enabled: true, config: cure }));
+        db.$queryRaw.mockResolvedValue([claimedRow({ enabled: true, config: cure })] as never);
+        db.plugin.findUniqueOrThrow.mockResolvedValue(makePlugin({ enabled: true, config: cure }));
+
+        await service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', config: cure });
+
+        expect(db.plugin.update).not.toHaveBeenCalled();
+      });
+    });
+
     describe('the plugin-row claim (#578)', () => {
       it('claims the plugin row FOR NO KEY UPDATE, comparing the plugin manifest it validated against, before the write', async () => {
         db.plugin.findUnique.mockResolvedValue(makePlugin());
@@ -449,7 +516,7 @@ describe('PluginLifecycleService', () => {
 
         const [strings, ...values] = db.$queryRaw.mock.calls[0] as unknown as [TemplateStringsArray, ...unknown[]];
         expect(rawQueryText(strings)).toBe(
-          'SELECT uninstalled_at, version, installed_at, config, manifest_json = ?::jsonb AS manifest_matches ' +
+          'SELECT uninstalled_at, version, installed_at, config, enabled, manifest_json = ?::jsonb AS manifest_matches ' +
             'FROM plugins WHERE id = ? FOR NO KEY UPDATE',
         );
         expect(values).toEqual([JSON.stringify(activeManifest), 'plugin-1']);

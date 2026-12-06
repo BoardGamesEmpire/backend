@@ -257,7 +257,9 @@ export class PluginRowDto implements Plugin {
   pendingRegistrySlug!: string | null;
 
   @ApiProperty({
-    description: 'True when the server has recorded a version its running processes have not loaded yet',
+    description:
+      'True when the server has recorded a change, such as a new active version or a plugin switched on while ' +
+      'not loaded, that it will act on only after its next restart',
   })
   restartRequired!: boolean;
 

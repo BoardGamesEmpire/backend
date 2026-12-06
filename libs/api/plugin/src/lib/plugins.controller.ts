@@ -284,9 +284,9 @@ export class PluginsController {
     description:
       "Validates the payload against the manifest's config.schema (422 with issues[] on violation), persists it, " +
       'and triggers the config hot-reload. The document the plugin already holds, in any key order, changes ' +
-      'nothing: it is not written and triggers no reload (#903). Last-writer-wins between two writes; a plugin ' +
-      'manifest replaced ' +
-      'mid-request is refused with 409.',
+      'nothing: it is not written and triggers no reload (#903). When the plugin is switched on but not loaded ' +
+      'where its category runs, the write also sets restartRequired, and the plugin loads at the next restart ' +
+      '(#697). Last-writer-wins between two writes; a plugin manifest replaced mid-request is refused with 409.',
   })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })

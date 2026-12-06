@@ -57,17 +57,18 @@ describe('the server config PATCH claims the plugin row (FOR NO KEY UPDATE, #578
   });
 
   /**
-   * Activation's read of `config`, the first lock its transaction takes on the
-   * plugin row, lifted rather than stood in for. It reads `category` beside
-   * it, which decides whether the plugin's DataGateway row follows the update
-   * (#1083). Anchored on the declaration the statement is assigned to, for the
-   * reason the config claim above is: a second raw statement added to the file
-   * is then a named failure rather than a lift that follows whichever comes
+   * Activation's claim of the plugin row, the first lock its transaction
+   * takes, lifted rather than stood in for. It reads `category`, which decides
+   * whether the plugin's DataGateway row follows the update (#1083), and no
+   * settings: activation leaves the server's document as it was (#697).
+   * Anchored on the declaration the statement is assigned to, for the reason
+   * the config claim above is: a second raw statement added to the file is
+   * then a named failure rather than a lift that follows whichever comes
    * first.
    */
-  const activationConfigClaim = readShippedSql(UPDATE_SERVICE, ['plugin.id'], {
+  const activationClaim = readShippedSql(UPDATE_SERVICE, ['plugin.id'], {
     after: 'const [current] = await tx.$queryRaw',
-    matching: /SELECT config, category FROM plugins/,
+    matching: /SELECT category FROM plugins/,
   });
 
   /**
@@ -203,7 +204,7 @@ describe('the server config PATCH claims the plugin row (FOR NO KEY UPDATE, #578
     });
   });
 
-  it("waits for activation's config claim, then reads what activation wrote", async () => {
+  it("waits for activation's claim, then reads what activation wrote", async () => {
     // The window #578 reported. The PATCH reaches the row while activation
     // holds it, and activation then replaces the plugin manifest. A claim that
     // did not wait would compare against the old document and pass; one that
@@ -219,7 +220,7 @@ describe('the server config PATCH claims the plugin row (FOR NO KEY UPDATE, #578
       const { holder, waiter } = barrier;
 
       await holder.begin();
-      await expect(holder.query(activationConfigClaim.text, [plugin.pluginId])).resolves.toHaveLength(1);
+      await expect(holder.query(activationClaim.text, [plugin.pluginId])).resolves.toHaveLength(1);
 
       await waiter.begin();
       const pending = waiter.issue<ClaimedRow>(

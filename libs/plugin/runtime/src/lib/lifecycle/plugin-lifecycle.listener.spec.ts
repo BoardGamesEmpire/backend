@@ -202,8 +202,7 @@ describe('PluginLifecycleListener', () => {
       expect(Object.keys(payload.provenance).sort()).toEqual(['registrySlug', 'sha256', 'url']);
     });
 
-    /** D-CN on #59/#370: the reset flag rides the same payload the seeded grants already do. */
-    it('persists an UpdateApproved row carrying granted permissions, the decisions it changed, the retained-config reset flag and the act (#1336, #1153)', async () => {
+    it('persists an UpdateApproved row carrying granted permissions, the decisions it changed and the act (#1336, #1153)', async () => {
       const event = new PluginUpdateApprovedEvent(
         { id: 'plugin-1', slug: 'demo-sink', version: '1.2.0', pendingVersion: '1.3.0', pendingStagingId: 'staging-1' },
         { id: 'plugin-1', slug: 'demo-sink', version: '1.3.0', pendingVersion: null, pendingStagingId: null },
@@ -216,7 +215,6 @@ describe('PluginLifecycleListener', () => {
             after: { status: PluginGrantStatus.Granted, decidedRiskLevel: RiskLevel.Low },
           },
         ],
-        true,
         'act-approve',
         initiatedAt,
       );
@@ -242,7 +240,6 @@ describe('PluginLifecycleListener', () => {
                 after: { status: PluginGrantStatus.Granted, decidedRiskLevel: RiskLevel.Low },
               },
             ],
-            retainedConfigReset: true,
             actId: 'act-approve',
           }),
         }),
@@ -264,7 +261,6 @@ describe('PluginLifecycleListener', () => {
           stagedProvenance,
           [],
           [],
-          false,
           null,
           initiatedAt,
         ),
@@ -291,7 +287,6 @@ describe('PluginLifecycleListener', () => {
           stagedProvenance,
           [],
           [],
-          false,
           'act-approve',
           initiatedAt,
         ),

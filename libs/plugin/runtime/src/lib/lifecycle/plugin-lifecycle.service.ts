@@ -125,6 +125,16 @@ export class PluginLifecycleService {
       throw new PluginConfigValidationError(plugin.slug, issues);
     }
 
+    // Server settings the active schema rejects keep an enabled plugin from
+    // loading, and only a restart loads it once a write like this one cures
+    // them. So a write to an enabled plugin with no loaded instance where its
+    // category runs says a restart is required (#697). Asked before the
+    // transaction because the answer may read load records; the claim below
+    // re-checks the switch under the row lock, since a switch-off committing
+    // in between leaves nothing to restart. A loaded plugin takes the new
+    // settings through the reload channel and needs no restart.
+    const awaitsLoad = plugin.enabled && !(await this.isLoaded(plugin));
+
     // Last-writer-wins still holds between PATCHes: no version precondition,
     // matching the system-settings PATCH. What it does not hold across is a
     // plugin manifest replacement: the document above was validated against
@@ -144,11 +154,12 @@ export class PluginLifecycleService {
     // of its own. It also reads `config`, so the event's before-snapshot is
     // the document this write replaced, not the one the pre-transaction read
     // saw: a PATCH queued behind another reports the change from that one's
-    // document.
+    // document. It reads `enabled` for the restart above: the server switch's
+    // writes wait on this lock, so the value holds until commit.
     const { before, updated, changed } = await this.db.$transaction(async (tx) => {
       const rows = await tx.$queryRaw<
-        (ClaimedPluginRow & { config: Prisma.JsonValue })[]
-      >`SELECT uninstalled_at, version, installed_at, config, manifest_json = ${bindManifest(plugin.manifestJson)}::jsonb AS manifest_matches
+        (ClaimedPluginRow & { config: Prisma.JsonValue; enabled: boolean })[]
+      >`SELECT uninstalled_at, version, installed_at, config, enabled, manifest_json = ${bindManifest(plugin.manifestJson)}::jsonb AS manifest_matches
         FROM plugins WHERE id = ${plugin.id} FOR NO KEY UPDATE`;
       const row = rows[0];
 
@@ -178,8 +189,11 @@ export class PluginLifecycleService {
 
       const written = await tx.plugin.update({
         where: { id: plugin.id },
-        // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma's InputJsonValue can't take Record<string, unknown>; the document is JSON the plugin's config schema has checked (#1321)
-        data: { config: input.config as Prisma.InputJsonValue },
+        data: {
+          // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma's InputJsonValue can't take Record<string, unknown>; the document is JSON the plugin's config schema has checked (#1321)
+          config: input.config as Prisma.InputJsonValue,
+          ...(awaitsLoad && row.enabled ? { restartRequired: true } : {}),
+        },
       });
 
       return { before: row.config, updated: written, changed: true };
