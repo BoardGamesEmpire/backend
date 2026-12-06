@@ -1,11 +1,13 @@
 import type { Plugin } from '@bge/database';
-import { PluginGrantScope, PluginGrantStatus, PluginLifecycleEventType, RiskLevel } from '@bge/database';
+import { PluginGrantScope, PluginGrantStatus, PluginLifecycleEventType, ResourceType, RiskLevel } from '@bge/database';
 import { PluginConfigUpdatedEvent, PluginUnitSwitchedOnEvent } from '@bge/plugin';
 import type { Actors, SessionActor } from '@bge/testing-e2e';
 import { createActors, pollUntil } from '@bge/testing-e2e';
 import type { PluginManifest } from '@boardgamesempire/plugin-manifest';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
+import type { Caller } from '../support/api-key';
+import { mintApiKey } from '../support/api-key';
 import { requireBaseUrl } from '../support/e2e-env';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
@@ -108,14 +110,13 @@ describe("a user's plugin settings over HTTP (#228)", () => {
     return sendSwitchOn(baseUrl, arranged.user, 'me', arranged.plugin.slug, { ...body, ...extra }).expect(status);
   };
 
-  const patchSettings = (arranged: Arranged, body: Record<string, unknown>) =>
-    request(baseUrl)
-      .patch(`${USER_PLUGINS_PATH}/${arranged.plugin.slug}/settings`)
-      .set(arranged.user.headers)
-      .send(body);
+  /** The settings PATCH as `caller`: the arranged user unless another is named. */
+  const patchSettings = (arranged: Arranged, body: Record<string, unknown>, caller: Caller = arranged.user) =>
+    request(baseUrl).patch(`${USER_PLUGINS_PATH}/${arranged.plugin.slug}/settings`).set(caller.headers).send(body);
 
-  const readSettings = (arranged: Arranged) =>
-    request(baseUrl).get(`${USER_PLUGINS_PATH}/${arranged.plugin.slug}/settings`).set(arranged.user.headers);
+  /** The settings read as `caller`: the arranged user unless another is named. */
+  const readSettings = (arranged: Arranged, caller: Caller = arranged.user) =>
+    request(baseUrl).get(`${USER_PLUGINS_PATH}/${arranged.plugin.slug}/settings`).set(caller.headers);
 
   /** The user's own unit as their plugin list reads it. */
   const userUnit = async (arranged: Arranged) => {
@@ -340,5 +341,57 @@ describe("a user's plugin settings over HTTP (#228)", () => {
     const undeclaredRead = await readSettings(noUserPart).expect(422);
     expect(undeclaredWrite.body).toEqual(expect.objectContaining({ code: 'PLUGIN_SETTINGS_UNDECLARED', part: 'user' }));
     expect(undeclaredRead.body).toEqual(expect.objectContaining({ code: 'PLUGIN_SETTINGS_UNDECLARED', part: 'user' }));
+  });
+
+  // An API key acts for its owner but is not the owner, whatever its scope,
+  // and a user's settings are read and written by that user alone (#228).
+  // The owner's session is the control.
+  it("refuses an API key on its owner's settings, read or write (#228)", async () => {
+    const arranged = await arrange();
+    await switchOn(arranged, 200, { config: { digestDay: 'monday' }, secrets: { personalToken: secretValue() } });
+    const key = await mintApiKey(baseUrl, db.client, arranged.user, {
+      slugs: ['read:plugin:installed'],
+      resourceType: ResourceType.Plugin,
+    });
+    const before = await readSettings(arranged).expect(200);
+
+    await readSettings(arranged, key).expect(403);
+    await patchSettings(
+      arranged,
+      { config: { digestDay: 'friday' }, secrets: { calendarKey: secretValue() } },
+      key,
+    ).expect(403);
+
+    expect((await readSettings(arranged).expect(200)).body).toEqual(before.body);
+  });
+
+  // `/users/me` addresses the caller's own unit and no other: a second
+  // user's write lands on their own unit, never on the first user's (#228).
+  it("a second user's settings write never touches the first user's settings or secret status (#228)", async () => {
+    const first = await arrange();
+    await switchOn(first, 200, { config: { digestDay: 'monday' }, secrets: { personalToken: secretValue() } });
+    const firstBefore = await readSettings(first).expect(200);
+    const second: Arranged = { plugin: first.plugin, user: await actors.user() };
+
+    await switchOn(second, 200, { config: { digestDay: 'sunday' }, secrets: { personalToken: secretValue() } });
+    await patchSettings(second, {
+      config: { digestDay: 'saturday' },
+      secrets: { personalToken: secretValue(), calendarKey: secretValue() },
+    }).expect(200);
+
+    // The second user reads their own write, and the first user still reads theirs untouched.
+    expect((await readSettings(second).expect(200)).body).toEqual(
+      expect.objectContaining({ config: { digestDay: 'saturday' } }),
+    );
+    expect((await readSettings(first).expect(200)).body).toEqual(firstBefore.body);
+    expect(firstBefore.body).toEqual(
+      expect.objectContaining({
+        config: { digestDay: 'monday' },
+        secrets: [
+          expect.objectContaining({ name: 'personalToken', set: true }),
+          expect.objectContaining({ name: 'calendarKey', set: false, updatedAt: null }),
+        ],
+      }),
+    );
   });
 });

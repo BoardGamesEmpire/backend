@@ -11,12 +11,18 @@ import { describeManifestMove } from '../manifest/manifest-move';
  * consent act errors.
  */
 
-/** The actor is not an owner/admin member of the anchoring household. */
+/**
+ * The actor may not act on the addressed unit: not an owner or admin of the
+ * household, or not the user whose own unit it is (#228).
+ */
 export class PluginUnitAuthorityError extends Error {
   override readonly name = 'PluginUnitAuthorityError';
 
   constructor(public readonly actorId: string) {
-    super(`Actor '${actorId}' lacks authority: managing a household's plugin enablement requires a household admin`);
+    super(
+      `Actor '${actorId}' lacks authority: a household's plugins are managed by its owners and admins, ` +
+        "and a user's by that user alone",
+    );
   }
 }
 
@@ -106,7 +112,9 @@ export class PluginUnitNotEnrolledError extends Error {
     public readonly pluginSlug: string,
     public readonly scopeType: 'Household' | 'User',
   ) {
-    super(`Plugin '${pluginSlug}' has no ${scopeType.toLowerCase()} enablement row for this unit`);
+    super(
+      `Plugin '${pluginSlug}' has no unit enablement for this ${scopeType.toLowerCase()}: it was never switched on`,
+    );
   }
 }
 

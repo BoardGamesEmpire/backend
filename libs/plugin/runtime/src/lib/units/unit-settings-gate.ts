@@ -89,11 +89,12 @@ export function assertHeldSettingsSatisfyGate(
     supplied === undefined ? retainedConfigOf(existing) : (supplied as Prisma.JsonObject);
   const activeManifest = activeManifestOf(active, configSchema);
   const judged = { manifest: activeManifest, serverDocument: serverConfig, serverSecrets };
-  const dormancy = pluginUnitDormancyOf(
-    part === 'household'
-      ? { ...judged, scopeType: 'Household', householdDocument: document, householdSecrets: secrets }
-      : { ...judged, scopeType: 'User', userDocument: document, userSecrets: secrets },
-  );
+  const dormancy = pluginUnitDormancyOf({
+    ...judged,
+    scopeType: part === 'household' ? 'Household' : 'User',
+    unitDocument: document,
+    unitSecrets: secrets,
+  });
 
   if (dormancy === 'unavailable') {
     // Built as `assertHouseholdSurface` builds it from the plugin's `scope`

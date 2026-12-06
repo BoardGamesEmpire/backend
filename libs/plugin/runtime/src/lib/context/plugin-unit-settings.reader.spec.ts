@@ -63,7 +63,7 @@ const CHANNEL_SCHEMA = {
 /**
  * A household-scope manifest with all three parts: the server requires its
  * `apiKey` secret, the household part declares `token` (required) and `extra`,
- * and the user part declares `personalToken`.
+ * and the user part declares `personalToken` (required).
  */
 const MANIFEST: PluginManifest = buildPluginManifest({
   slug: SLUG,
@@ -75,7 +75,7 @@ const MANIFEST: PluginManifest = buildPluginManifest({
       {
         slug: 'manage:digest',
         required: true,
-        reason: { en: 'Stores and manages the digest configuration it owns.' },
+        reason: { en: 'Stores and manages the digests it owns.' },
         consentScope: 'household',
       },
       {
@@ -102,7 +102,7 @@ const MANIFEST: PluginManifest = buildPluginManifest({
     user: {
       schema: CHANNEL_SCHEMA,
       required: false,
-      secrets: [{ name: 'personalToken', label: 'Personal token', required: false }],
+      secrets: [{ name: 'personalToken', label: 'Personal token', required: true }],
     },
   },
 });
@@ -182,6 +182,14 @@ describe('PluginUnitSettingsReader (#581, #228)', () => {
     store(HOUSEHOLD, 'token', 'the-households-token');
     store(HOUSEHOLD, 'extra', 'the-households-extra');
     actor = actingFor(HOUSEHOLD);
+  };
+
+  /** A served user: the server conforms and the user is switched on with conforming settings (#228). */
+  const serveUser = (): void => {
+    store(SERVER_PLUGIN_UNIT, 'apiKey', 'the-servers-key');
+    userRow = { enabled: true, config: { channel: 'my-dm' } };
+    store(USER, 'personalToken', 'the-users-token');
+    actor = actingFor(USER);
   };
 
   beforeEach(() => {
@@ -320,6 +328,46 @@ describe('PluginUnitSettingsReader (#581, #228)', () => {
       await expect(secrets).rejects.toThrow(PluginUnitNotServedError);
     },
   );
+
+  it.each<[string, () => void]>([
+    [
+      'switched off',
+      () => {
+        userRow = { enabled: false, config: { channel: 'my-dm' } };
+      },
+    ],
+    [
+      'never switched on',
+      () => {
+        userRow = null;
+      },
+    ],
+    [
+      'holding a document the user part rejects',
+      () => {
+        // The user's document lacks `channel`, which the user part requires.
+        userRow = { enabled: true, config: {} };
+      },
+    ],
+    [
+      'missing a required user secret',
+      () => {
+        stored = stored.filter((secret) => secret.name !== 'personalToken');
+      },
+    ],
+  ])('refuses a user who is %s with PluginUnitNotServedError, never {} (#228)', async (_state, arrange) => {
+    serveUser();
+    // The served user reads their own settings first, so the refusal below is the arrangement's.
+    await expect(reader.config(SLUG, PLUGIN_ID)).resolves.toEqual({ channel: 'my-dm' });
+    arrange();
+
+    const config = reader.config(SLUG, PLUGIN_ID);
+    const secrets = reader.secrets(SLUG, PLUGIN_ID);
+
+    await expect(config).rejects.toThrow(PluginUnitNotServedError);
+    await expect(config).rejects.toMatchObject({ code: 'PLUGIN_UNIT_NOT_SERVED', pluginSlug: SLUG, scopeType: 'User' });
+    await expect(secrets).rejects.toThrow(PluginUnitNotServedError);
+  });
 
   it('answers {} for a served household whose kind the manifest has no settings part for, withholding a retained document (#581)', async () => {
     serveHousehold();

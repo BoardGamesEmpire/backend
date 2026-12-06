@@ -4,12 +4,12 @@ import type { Plugin } from '@bge/database';
 import { DatabaseService, hasLivePluginLoad, Prisma, roleLoading } from '@bge/database';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { PluginConfigValidationError, PluginSettingsUndeclaredError } from '../config/config-schema.errors';
+import { PluginSettingsUndeclaredError } from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import type { PluginSettingsRead } from '../config/plugin-settings-read';
 import { settingsReadOf } from '../config/plugin-settings-read';
 import { isSameConfigDocument } from '../config/same-config-document';
-import { declaredSecretsOf, writableSettingsSchemaTargetOf } from '../config/settings-part';
+import { assertSentSettingsValid, declaredSecretsOf, writableSettingsPartOf } from '../config/settings-part';
 import { PluginUnitSwitchedOffEvent, PluginUnitSwitchedOnEvent } from '../events/consent-unit.events';
 import { PluginConfigUpdatedEvent, PluginUninstalledEvent } from '../events/plugin.events';
 import { PluginGrantAuthorityService } from '../grants/plugin-grant-authority.service';
@@ -151,25 +151,10 @@ export class PluginLifecycleService {
     // The server's settings are judged by the manifest's `server` part; a
     // manifest without one has no server settings, document or secrets, to
     // write (#581).
-    const target = writableSettingsSchemaTargetOf(validated.manifest, 'server');
-    const secretRead = {
-      declared: declaredSecretsOf(validated.manifest, 'server'),
-      pluginId: plugin.id,
-      unit: SERVER_PLUGIN_UNIT,
-    };
+    const settingsPart = writableSettingsPartOf(validated.manifest, 'server');
+    const secretRead = { declared: settingsPart.declared, pluginId: plugin.id, unit: SERVER_PLUGIN_UNIT };
 
-    // The document's issues and the secrets' are refused together, so a form
-    // that sends both hears about everything at once.
-    const issues = [
-      ...(input.config === undefined ? [] : this.configSchema.validate({ ...target, config: input.config })),
-      ...(input.secrets === undefined
-        ? []
-        : this.secrets.validateChanges(plugin.slug, secretRead.declared, input.secrets)),
-    ];
-
-    if (issues.length > 0) {
-      throw new PluginConfigValidationError(plugin.slug, issues);
-    }
+    assertSentSettingsValid(this.configSchema, this.secrets, settingsPart, input);
 
     const secretChanges = sentSecretChanges(input.secrets);
 

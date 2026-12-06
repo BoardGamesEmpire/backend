@@ -3,12 +3,13 @@ import { DatabaseService, lockLiveHousehold, Prisma } from '@bge/database';
 import type { PluginManifestValidationResult } from '@boardgamesempire/plugin-manifest';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { PluginConfigValidationError, PluginSettingsUndeclaredError } from '../config/config-schema.errors';
+import { PluginSettingsUndeclaredError } from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import type { PluginSettingsRead } from '../config/plugin-settings-read';
 import { settingsReadOf } from '../config/plugin-settings-read';
 import { isSameConfigDocument } from '../config/same-config-document';
-import { declaredSecretsOf, writableSettingsSchemaTargetOf } from '../config/settings-part';
+import type { SentSettings } from '../config/settings-part';
+import { assertSentSettingsValid, declaredSecretsOf, writableSettingsPartOf } from '../config/settings-part';
 import { PluginUnitSwitchedOffEvent } from '../events/consent-unit.events';
 import { householdSwitchSnapshot, userSwitchSnapshot } from '../events/plugin-event-snapshots';
 import type {
@@ -77,8 +78,10 @@ export interface UserUnitActionInput {
   readonly slug: string;
 
   /**
-   * The acting user — the API edge enforces the user-actor kind; a user's own
-   * unit is addressed only by that user.
+   * The user whose own unit is addressed. A switch-off takes them as the
+   * acting user, as the API edge enforces with the user-actor kind; a
+   * settings read or write names the acting user apart, as `actorId`, and
+   * refuses any other.
    */
   readonly userId: string;
 }
@@ -201,6 +204,62 @@ type LivingPluginRef = Pick<Plugin, 'id' | 'slug' | 'scope' | 'version' | 'manif
 export class PluginUnitLifecycleService {
   private readonly logger = new Logger(PluginUnitLifecycleService.name);
 
+  /** A household's settings, read and written by its owners and admins (#581). */
+  private readonly householdSettings: UnitSettingsKind<
+    HouseholdUnitActionInput,
+    HouseholdPlugin,
+    HouseholdPluginConfigSnapshot
+  > = {
+    announce: (before, after, initiatedAt) =>
+      this.emitter.emit(
+        HouseholdPluginConfigUpdatedEvent.eventName,
+        new HouseholdPluginConfigUpdatedEvent(before, after, initiatedAt),
+      ),
+    authorize: async (plugin, { actorId, householdId }) => {
+      assertHouseholdSurface(plugin.slug, plugin.scope);
+      await assertHouseholdAdmin(this.authority, actorId, householdId);
+    },
+    coordinates: ({ householdId }) => ({ scopeType: 'Household', householdId }),
+    // The household row, the plugin row, the unit enablement when the
+    // document changes, then the secrets, in name order: the order a
+    // household switch-on takes them, which writes its unit enablement
+    // before its secrets, so the two wait on each other rather than
+    // deadlock (#581).
+    open: (tx, plugin, { householdId }) => this.openHouseholdUnit(tx, plugin, householdId, { expected: plugin }),
+    part: 'household',
+    read: (pluginId, { householdId }) =>
+      this.db.householdPlugin.findUnique({ where: { householdId_pluginId: { householdId, pluginId } } }),
+    scopeType: 'Household',
+    snapshot: householdConfigSnapshot,
+    update: (tx, row, config) => tx.householdPlugin.update({ where: { id: row.id }, data: { config } }),
+  };
+
+  /** A user's own settings, read and written by that user alone (#228). */
+  private readonly userSettings: UnitSettingsKind<UserSettingsActor, UserPlugin, UserPluginConfigSnapshot> = {
+    announce: (before, after, initiatedAt) =>
+      this.emitter.emit(
+        UserPluginConfigUpdatedEvent.eventName,
+        new UserPluginConfigUpdatedEvent(before, after, initiatedAt),
+      ),
+    authorize: async (_plugin, { actorId, userId }) => {
+      if (actorId !== userId) {
+        throw new PluginUnitAuthorityError(actorId);
+      }
+    },
+    coordinates: ({ userId }) => ({ scopeType: 'User', userId }),
+    // The plugin row, the unit enablement when the document changes, then
+    // the secrets, in name order: the order a user's switch-on takes them,
+    // which writes its unit enablement before its secrets, so the two wait
+    // on each other rather than deadlock (#228). No household row is taken:
+    // a user's unit belongs to no household.
+    open: (tx, plugin, { userId }) => this.openUserUnit(tx, plugin, userId, { expected: plugin }),
+    part: 'user',
+    read: (pluginId, { userId }) => this.db.userPlugin.findUnique({ where: { userId_pluginId: { userId, pluginId } } }),
+    scopeType: 'User',
+    snapshot: userConfigSnapshot,
+    update: (tx, row, config) => tx.userPlugin.update({ where: { id: row.id }, data: { config } }),
+  };
+
   constructor(
     private readonly db: DatabaseService,
     private readonly authority: PluginGrantAuthorityService,
@@ -280,48 +339,7 @@ export class PluginUnitLifecycleService {
    * household secret's status.
    */
   async updateHouseholdConfig(input: HouseholdUnitConfigInput): Promise<HouseholdUnitConfigResult> {
-    const initiatedAt = new Date();
-    const plugin = await loadLivingPlugin(this.db, input.slug);
-    assertHouseholdSurface(plugin.slug, plugin.scope);
-    await assertHouseholdAdmin(this.authority, input.actorId, input.householdId);
-
-    const { secretRead, secretChanges } = this.judgeSettingsWrite(
-      plugin,
-      'household',
-      { scopeType: 'Household', householdId: input.householdId },
-      input,
-    );
-
-    // The transaction takes the household row, the plugin row, the unit
-    // enablement when the document changes, then the secrets, in name order:
-    // the order a household switch-on takes them, which writes its unit
-    // enablement before its secrets, so the two wait on each other rather
-    // than deadlock (#581).
-    const outcome = await this.db.$transaction(async (tx) => {
-      const existing = await this.openHouseholdUnit(tx, plugin, input.householdId, { expected: plugin });
-
-      if (existing === null) {
-        throw new PluginUnitNotEnrolledError(plugin.slug, 'Household');
-      }
-
-      return this.writeUnitSettings(tx, {
-        existing,
-        config: input.config,
-        secretRead,
-        secretChanges,
-        updateDocument: (config) => tx.householdPlugin.update({ where: { id: existing.id }, data: { config } }),
-        snapshot: householdConfigSnapshot,
-      });
-    });
-
-    if (outcome.changed) {
-      this.emitter.emit(
-        HouseholdPluginConfigUpdatedEvent.eventName,
-        new HouseholdPluginConfigUpdatedEvent(outcome.before, outcome.after, initiatedAt),
-      );
-    }
-
-    return { unit: outcome.row, secrets: outcome.status };
+    return this.writeSettings(this.householdSettings, input);
   }
 
   /**
@@ -341,27 +359,7 @@ export class PluginUnitLifecycleService {
    * reads is seen whole or not at all, as for any two reads.
    */
   async readHouseholdSettings(input: HouseholdSettingsReadInput): Promise<PluginSettingsRead> {
-    const plugin = await loadLivingPlugin(this.db, input.slug);
-    assertHouseholdSurface(plugin.slug, plugin.scope);
-    await assertHouseholdAdmin(this.authority, input.actorId, input.householdId);
-
-    const part = this.revalidate(plugin).manifest.config.household;
-
-    if (part === undefined) {
-      throw new PluginSettingsUndeclaredError(plugin.slug, 'household');
-    }
-
-    const unit: PluginUnitCoordinates = { scopeType: 'Household', householdId: input.householdId };
-    const row = await this.db.householdPlugin.findUnique({
-      where: { householdId_pluginId: { householdId: input.householdId, pluginId: plugin.id } },
-    });
-
-    const status = await this.secrets.status(this.db, { declared: part.secrets, pluginId: plugin.id, unit });
-
-    return settingsReadOf(part, row?.config, status, {
-      locale: input.locale ?? this.options.defaultLocale,
-      defaultLocale: this.options.defaultLocale,
-    });
+    return this.readSettings(this.householdSettings, input);
   }
 
   /**
@@ -376,50 +374,7 @@ export class PluginUnitLifecycleService {
    * unit enablement and each declared user secret's status.
    */
   async updateUserConfig(input: UserUnitConfigInput): Promise<UserUnitConfigResult> {
-    const initiatedAt = new Date();
-    const plugin = await loadLivingPlugin(this.db, input.slug);
-
-    if (input.actorId !== input.userId) {
-      throw new PluginUnitAuthorityError(input.actorId);
-    }
-
-    const { secretRead, secretChanges } = this.judgeSettingsWrite(
-      plugin,
-      'user',
-      { scopeType: 'User', userId: input.userId },
-      input,
-    );
-
-    // The transaction takes the plugin row, the unit enablement when the
-    // document changes, then the secrets, in name order: the order a user's
-    // switch-on takes them, which writes its unit enablement before its
-    // secrets, so the two wait on each other rather than deadlock (#228). No
-    // household row is taken: a user's unit belongs to no household.
-    const outcome = await this.db.$transaction(async (tx) => {
-      const existing = await this.openUserUnit(tx, plugin, input.userId, { expected: plugin });
-
-      if (existing === null) {
-        throw new PluginUnitNotEnrolledError(plugin.slug, 'User');
-      }
-
-      return this.writeUnitSettings(tx, {
-        existing,
-        config: input.config,
-        secretRead,
-        secretChanges,
-        updateDocument: (config) => tx.userPlugin.update({ where: { id: existing.id }, data: { config } }),
-        snapshot: userConfigSnapshot,
-      });
-    });
-
-    if (outcome.changed) {
-      this.emitter.emit(
-        UserPluginConfigUpdatedEvent.eventName,
-        new UserPluginConfigUpdatedEvent(outcome.before, outcome.after, initiatedAt),
-      );
-    }
-
-    return { unit: outcome.row, secrets: outcome.status };
+    return this.writeSettings(this.userSettings, input);
   }
 
   /**
@@ -432,29 +387,7 @@ export class PluginUnitLifecycleService {
    * document and every secret unset. Takes no lock: it writes nothing.
    */
   async readUserSettings(input: UserSettingsReadInput): Promise<PluginSettingsRead> {
-    const plugin = await loadLivingPlugin(this.db, input.slug);
-
-    if (input.actorId !== input.userId) {
-      throw new PluginUnitAuthorityError(input.actorId);
-    }
-
-    const part = this.revalidate(plugin).manifest.config.user;
-
-    if (part === undefined) {
-      throw new PluginSettingsUndeclaredError(plugin.slug, 'user');
-    }
-
-    const unit: PluginUnitCoordinates = { scopeType: 'User', userId: input.userId };
-    const row = await this.db.userPlugin.findUnique({
-      where: { userId_pluginId: { userId: input.userId, pluginId: plugin.id } },
-    });
-
-    const status = await this.secrets.status(this.db, { declared: part.secrets, pluginId: plugin.id, unit });
-
-    return settingsReadOf(part, row?.config, status, {
-      locale: input.locale ?? this.options.defaultLocale,
-      defaultLocale: this.options.defaultLocale,
-    });
+    return this.readSettings(this.userSettings, input);
   }
 
   /**
@@ -688,73 +621,121 @@ export class PluginUnitLifecycleService {
   }
 
   /**
-   * A household's or a user's settings write, in its transaction, once its
-   * unit enablement is open (#581, #228): the document when it changed, then
-   * the secrets, the order a switch-on writes them in. The document it holds,
-   * sent again, is no change, and neither is a clear of a secret that isn't
-   * set; a sent value always writes (#903). A write that changes nothing
-   * answers `changed: false` and its caller announces nothing; otherwise the
-   * snapshots before and after come from the same transaction as the write,
-   * and one read after it answers the response's status too.
+   * A household's or a user's settings write (#581, #228): the plugin found
+   * and the actor authorized, the sent settings judged before the
+   * transaction, then, once the transaction has opened on the unit
+   * enablement, the document when it changed, then the secrets, the order a
+   * switch-on writes them in. A unit with no unit enablement is refused: its
+   * switch-on creates it (#1150).
+   *
+   * The document it holds, sent again, is no change, and neither is a clear
+   * of a secret that isn't set; a sent value always writes (#903). A write
+   * that changes nothing announces nothing; otherwise the snapshots before
+   * and after come from the same transaction as the write, and one read after
+   * it answers the response's status too.
    */
-  private async writeUnitSettings<Row extends { readonly config: Prisma.JsonValue }, Snapshot>(
-    tx: Prisma.TransactionClient,
-    write: {
-      readonly config: Record<string, unknown> | undefined;
-      readonly existing: Row;
-      readonly secretChanges: PluginSecretChanges | null;
-      readonly secretRead: SecretReadInput;
-      readonly snapshot: (row: Row, secrets: PluginSecretTimestamps) => Snapshot;
-      readonly updateDocument: (config: Prisma.InputJsonValue) => Promise<Row>;
-    },
-  ): Promise<UnitSettingsWritten<Row, Snapshot>> {
-    const { config, existing, snapshot } = write;
-    const documentChanged = config !== undefined && !isSameConfigDocument(existing.config, config);
-    const row = documentChanged
-      ? // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma's InputJsonValue can't take Record<string, unknown>; the document is JSON the plugin's config schema has checked (#1321)
-        await write.updateDocument(config as Prisma.InputJsonValue)
-      : existing;
-    const secretChange = await this.secrets.applyChanges(tx, { ...write.secretRead, changes: write.secretChanges });
+  private async writeSettings<
+    Who extends { readonly slug: string },
+    Row extends { readonly config: Prisma.JsonValue },
+    Snapshot,
+  >(
+    kind: UnitSettingsKind<Who, Row, Snapshot>,
+    input: SentSettings & Who,
+  ): Promise<{ readonly secrets: readonly PluginSecretStatus[]; readonly unit: Row }> {
+    const initiatedAt = new Date();
+    const plugin = await loadLivingPlugin(this.db, input.slug);
+    await kind.authorize(plugin, input);
 
-    if (!documentChanged && secretChange.changedNames.length === 0) {
-      return { changed: false, row: existing, status: secretChange.status };
+    const { secretRead, secretChanges } = this.judgeSettingsWrite(plugin, kind.part, kind.coordinates(input), input);
+
+    const outcome = await this.db.$transaction(async (tx): Promise<UnitSettingsWritten<Row, Snapshot>> => {
+      const existing = await kind.open(tx, plugin, input);
+
+      if (existing === null) {
+        throw new PluginUnitNotEnrolledError(plugin.slug, kind.scopeType);
+      }
+
+      const { config } = input;
+      const documentChanged = config !== undefined && !isSameConfigDocument(existing.config, config);
+      const row = documentChanged
+        ? // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma's InputJsonValue can't take Record<string, unknown>; the document is JSON the plugin's config schema has checked (#1321)
+          await kind.update(tx, existing, config as Prisma.InputJsonValue)
+        : existing;
+      const secretChange = await this.secrets.applyChanges(tx, { ...secretRead, changes: secretChanges });
+
+      if (!documentChanged && secretChange.changedNames.length === 0) {
+        return { changed: false, row: existing, status: secretChange.status };
+      }
+
+      return {
+        changed: true,
+        before: kind.snapshot(existing, secretChange.before),
+        after: kind.snapshot(row, secretChange.after),
+        row,
+        status: secretChange.status,
+      };
+    });
+
+    if (outcome.changed) {
+      kind.announce(outcome.before, outcome.after, initiatedAt);
     }
 
-    return {
-      changed: true,
-      before: snapshot(existing, secretChange.before),
-      after: snapshot(row, secretChange.after),
-      row,
-      status: secretChange.status,
-    };
+    return { unit: outcome.row, secrets: outcome.status };
+  }
+
+  /**
+   * A household's or a user's settings read (#581, #228), asking what the
+   * write asks, in its order: a plugin that is installed, an actor the kind
+   * admits, and a manifest with the kind's part, since a plugin without one
+   * has no settings of that kind to show.
+   */
+  private async readSettings<
+    Who extends { readonly slug: string },
+    Row extends { readonly config: Prisma.JsonValue },
+    Snapshot,
+  >(
+    kind: UnitSettingsKind<Who, Row, Snapshot>,
+    input: Who & { readonly locale?: string },
+  ): Promise<PluginSettingsRead> {
+    const plugin = await loadLivingPlugin(this.db, input.slug);
+    await kind.authorize(plugin, input);
+
+    const part = this.revalidate(plugin).manifest.config[kind.part];
+
+    if (part === undefined) {
+      throw new PluginSettingsUndeclaredError(plugin.slug, kind.part);
+    }
+
+    const row = await kind.read(plugin.id, input);
+    const status = await this.secrets.status(this.db, {
+      declared: part.secrets,
+      pluginId: plugin.id,
+      unit: kind.coordinates(input),
+    });
+
+    return settingsReadOf(part, row?.config, status, {
+      locale: input.locale ?? this.options.defaultLocale,
+      defaultLocale: this.options.defaultLocale,
+    });
   }
 
   /**
    * Judges a household's or a user's settings write before its transaction
    * (#581, #228): the ACTIVE manifest's part for the unit must exist, and the
-   * document's issues and the secrets' are refused together in one 422, so a
-   * form that sends both hears about everything at once. Answers the unit's
+   * sent settings must pass it (`assertSentSettingsValid`). Answers the unit's
    * secret declarations and the changes the write sends.
    */
   private judgeSettingsWrite(
     plugin: Plugin,
     part: UnitSettingsPart,
     unit: PluginUnitCoordinates,
-    sent: { readonly config?: Record<string, unknown>; readonly secrets?: Readonly<Record<string, unknown>> },
+    sent: SentSettings,
   ): { readonly secretChanges: PluginSecretChanges | null; readonly secretRead: SecretReadInput } {
-    const validated = this.revalidate(plugin);
-    const target = writableSettingsSchemaTargetOf(validated.manifest, part);
-    const secretRead = { declared: declaredSecretsOf(validated.manifest, part), pluginId: plugin.id, unit };
-    const issues = [
-      ...(sent.config === undefined ? [] : this.configSchema.validate({ ...target, config: sent.config })),
-      ...(sent.secrets === undefined
-        ? []
-        : this.secrets.validateChanges(plugin.slug, secretRead.declared, sent.secrets)),
-    ];
+    const settingsPart = writableSettingsPartOf(this.revalidate(plugin).manifest, part);
 
-    if (issues.length > 0) {
-      throw new PluginConfigValidationError(plugin.slug, issues);
-    }
+    assertSentSettingsValid(this.configSchema, this.secrets, settingsPart, sent);
+
+    const secretRead = { declared: settingsPart.declared, pluginId: plugin.id, unit };
 
     return { secretRead, secretChanges: sentSecretChanges(sent.secrets) };
   }
@@ -766,6 +747,39 @@ export class PluginUnitLifecycleService {
       (pluginSlug, detail, issues) => new PluginUnitManifestError(pluginSlug, detail, issues),
     );
   }
+}
+
+/** Who reads or writes a user's own settings: the acting user and the user whose unit it is, who must agree (#228). */
+type UserSettingsActor = Pick<UserUnitConfigInput, 'actorId' | 'slug' | 'userId'>;
+
+/**
+ * What tells a household's settings from a user's (#581, #228): the part
+ * they are judged by, who may read and write them, the unit enablement and
+ * how a write's transaction opens on it, and the event a change announces.
+ * The settings write and read are one frame each over it.
+ */
+interface UnitSettingsKind<Who, Row extends { readonly config: Prisma.JsonValue }, Snapshot> {
+  /** Announces a write that changed something, after it committed. */
+  announce(before: Snapshot, after: Snapshot, initiatedAt: Date): void;
+
+  /** Refuses an actor who may not read or write the unit's settings, before anything is judged. */
+  authorize(plugin: Plugin, who: Who): Promise<void>;
+
+  coordinates(who: Who): PluginUnitCoordinates;
+
+  /** Opens a write's transaction on the unit enablement, in the lock order the kind's switch-on takes; `null` when it has none. */
+  open(tx: Prisma.TransactionClient, plugin: Plugin, who: Who): Promise<Row | null>;
+
+  readonly part: UnitSettingsPart;
+
+  /** The unit enablement as it stands, read with no lock; `null` when it has none. */
+  read(pluginId: string, who: Who): Promise<Row | null>;
+
+  /** Names the kind in the refusal of a unit with no unit enablement. */
+  readonly scopeType: 'Household' | 'User';
+
+  snapshot(row: Row, secrets: PluginSecretTimestamps): Snapshot;
+  update(tx: Prisma.TransactionClient, row: Row, config: Prisma.InputJsonValue): Promise<Row>;
 }
 
 /**

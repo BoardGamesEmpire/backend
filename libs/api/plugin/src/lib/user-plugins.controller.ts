@@ -45,7 +45,7 @@ const PaginatedUserPluginsResponse = PaginatedResponseDto(PluginUnitInventoryEnt
  * User-scope plugin consent (#59 Phase C4, #322): each user's own consent
  * acts (#1150) and the consent surface they answer. #323 adds the unit
  * enable/disable endpoints to this class, #67 the read of the plugin
- * activity counted for your own account, and #228 the write and read of
+ * activity counted for you, and #228 the write and read of
  * your own plugin settings. Self-addressed under `/users/me`
  * (#322): the acting user from CLS is BOTH the decider and the consent unit,
  * so no one else's unit is addressable. No permission seed exists for
@@ -121,7 +121,7 @@ export class UserPluginsController {
   }
 
   @ApiOperation({
-    summary: "Present the consent surface for your own unit: the active manifest's, or a staged update's",
+    summary: "Present your own consent surface: the active manifest's, or a staged update's",
     description:
       'Your consent surface: every requested permission, with your own decision state per permission — ' +
       "server-consented ones show the server's concrete state (one addressable decider), household-consented " +
@@ -308,7 +308,7 @@ export class UserPluginsController {
   }
 
   @ApiOperation({
-    summary: 'Disable your own unit for this plugin',
+    summary: 'Switch this plugin off for yourself',
     description:
       'Flips your own switch off. Your consent decisions keep their records, and re-enabling restores exactly ' +
       'the state you left. The response lists each plugin secret the plugin declares for you with whether it is ' +
@@ -423,7 +423,7 @@ export class UserPluginsController {
   }
 
   @ApiOperation({
-    summary: 'Per-feature activation state for your own unit (#60)',
+    summary: 'Per-feature activation state for you (#60)',
     description:
       'Why a feature is or is not running for you: per-feature active|disabled with a denied|pending ' +
       'reason paired with the blocking permission slugs, plus the unit-level served, the unit state code, its ' +
@@ -445,7 +445,7 @@ export class UserPluginsController {
   }
 
   @ApiOperation({
-    summary: "One plugin's activity for your own account",
+    summary: "One plugin's activity for you",
     description:
       'What the plugin did for you over a range: its outbound calls by declared host, the events it emitted, ' +
       'its DataGateway driver calls, and what was refused, as bucketed counts with errors and summed durations. ' +

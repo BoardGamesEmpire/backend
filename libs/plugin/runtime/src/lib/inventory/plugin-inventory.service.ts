@@ -394,7 +394,7 @@ const SERVER_SELECT = {
 const UNIT_SELECT = { ...IDENTITY_SELECT, enabled: true, installedAt: true } satisfies Prisma.PluginSelect;
 
 /**
- * The user axis holds a switch and the user's own document, which the
+ * A user's unit enablement holds a switch and the user's own document, which the
  * dormancy rule judges against the active user part (#228); consent standing
  * is worked out when read (#1149). `config` is selected for the rule alone
  * and never reaches a response, as for a household.
@@ -402,7 +402,7 @@ const UNIT_SELECT = { ...IDENTITY_SELECT, enabled: true, installedAt: true } sat
 const USER_UNIT_STATE_SELECT = { enabled: true, config: true } as const satisfies Prisma.UserPluginSelect;
 
 /**
- * The household axis adds its document, which the dormancy rule judges
+ * A household's unit enablement holds its document too, which the dormancy rule judges
  * against the active schema (#1151). `config` is selected for that alone and
  * never reaches a response: a household's settings belong to the settings
  * routes, and {@link PluginInventoryService.toUnitInventoryEntry} builds the
@@ -1067,10 +1067,8 @@ export class PluginInventoryService {
       manifest,
       serverDocument: row.config,
       serverSecrets: secrets.serverSecrets,
-      householdDocument: unitDocument,
-      householdSecrets: secrets.householdSecrets,
-      userDocument: unitDocument,
-      userSecrets: secrets.userSecrets,
+      unitDocument,
+      unitSecrets: secrets.unitSecrets,
     });
   }
 

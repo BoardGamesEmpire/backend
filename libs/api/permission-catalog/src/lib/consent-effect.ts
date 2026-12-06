@@ -212,14 +212,9 @@ async function loadServedUnits(
     const { manifest, serverDocument } = bound;
     const judged = { manifest, serverDocument, ...secretNames.of(unit, pluginId) };
 
-    switch (unit.scopeType) {
-      case 'Household':
-        return pluginUnitDormancyOf({ ...judged, scopeType: 'Household', householdDocument: unit.document });
-      case 'User':
-        return pluginUnitDormancyOf({ ...judged, scopeType: 'User', userDocument: unit.document });
-      default:
-        return pluginUnitDormancyOf({ ...judged, scopeType: 'Server' });
-    }
+    return unit.scopeType === 'Server'
+      ? pluginUnitDormancyOf({ ...judged, scopeType: 'Server' })
+      : pluginUnitDormancyOf({ ...judged, scopeType: unit.scopeType, unitDocument: unit.document });
   };
 
   // A Server unit has no unit enablement: the plugin's own switch, which the

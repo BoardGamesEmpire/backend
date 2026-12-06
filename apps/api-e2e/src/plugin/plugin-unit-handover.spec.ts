@@ -7,7 +7,7 @@ import {
   PluginUnitSettingsReader,
   buildPluginModuleOptions,
 } from '@bge/plugin';
-import { EncryptionService, ServicesModule } from '@bge/services';
+import { ServicesModule } from '@bge/services';
 import type { Actors, SessionActor } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
 import { WORKSPACE_ROOT } from '@bge/testing-e2e/child-process';
@@ -47,7 +47,11 @@ import { FIXTURE_ACT_ID } from './plugin-row-fixtures';
 describe('a plugin reads the settings and secrets of the unit it acts for (#228)', () => {
   const baseUrl = requireBaseUrl(process.env);
 
-  /** The api's own default key under `NODE_ENV=test`, used when neither the environment nor `.env` sets one. */
+  /**
+   * The api's own default key under `NODE_ENV=test`, used when neither the
+   * environment nor `.env` sets one: `defaultsFor.test` of `encryption_key`
+   * in apps/api/src/app/configuration/system.config.ts.
+   */
   const TEST_ENCRYPTION_KEY = 'test-secret';
 
   /** REQUIRED at user scope. An allowlisted public read, which a user-scope consent may hold (#591). */
@@ -92,6 +96,9 @@ describe('a plugin reads the settings and secrets of the unit it acts for (#228)
           isGlobal: true,
           envFilePath: path.join(WORKSPACE_ROOT, '.env'),
           load: [
+            // An empty DATA_ENCRYPTION_KEY in the environment while `.env` holds a
+            // key falls to the test default here, since `.env` never replaces a
+            // variable already set: unset it rather than empty it.
             registerAs('system', () => ({
               encryption_key: process.env['DATA_ENCRYPTION_KEY'] || TEST_ENCRYPTION_KEY,
             })),
@@ -103,11 +110,7 @@ describe('a plugin reads the settings and secrets of the unit it acts for (#228)
       ],
       providers: [
         PluginConfigSchemaService,
-        {
-          provide: PluginSecretService,
-          inject: [EncryptionService],
-          useFactory: (encryption: EncryptionService) => new PluginSecretService(encryption),
-        },
+        PluginSecretService,
         {
           provide: PluginUnitSettingsReader,
           inject: [DatabaseService, AuditContextService, PluginConfigSchemaService, PluginSecretService],
@@ -271,7 +274,21 @@ describe('a plugin reads the settings and secrets of the unit it acts for (#228)
 
     // The household's settings and secret are retained for its next switch-on,
     // and the plugin is still refused them: never handed an empty record.
-    expect(await db.client.pluginSecret.count({ where: { pluginId: arranged.plugin.id } })).toBe(1);
+    expect(
+      await db.client.householdPlugin.findUnique({
+        where: { householdId_pluginId: { householdId: arranged.householdId, pluginId: arranged.plugin.id } },
+        select: { config: true },
+      }),
+    ).toEqual({ config: { channel: 'family' } });
+    expect(
+      await db.client.pluginSecret.count({
+        where: {
+          pluginId: arranged.plugin.id,
+          scopeType: PluginGrantScope.Household,
+          scopeId: arranged.householdId,
+        },
+      }),
+    ).toBe(1);
     const refused = await readAs(arranged, household).catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(PluginUnitNotServedError);
     expect(refused).toEqual(
@@ -286,5 +303,34 @@ describe('a plugin reads the settings and secrets of the unit it acts for (#228)
         reader.secrets(arranged.plugin.slug, arranged.plugin.id),
       ),
     ).rejects.toMatchObject({ code: 'PLUGIN_UNIT_NOT_SERVED', scopeType: 'Household' });
+  });
+
+  it('a plugin acting for a user who switched it off is refused (#228)', async () => {
+    const arranged = await arrange();
+    const token = secretValue();
+    const user = { scopeType: 'User', userId: arranged.owner.user.id } as const;
+
+    await switchOnUser(arranged, { config: { digestDay: 'monday' }, secrets: { personalToken: token } });
+
+    // Served while it is on.
+    expect((await readAs(arranged, user)).secrets).toEqual({ personalToken: token });
+
+    await request(baseUrl)
+      .post(`/api/users/me/plugins/${arranged.plugin.slug}/disable`)
+      .set(arranged.owner.headers)
+      .send({})
+      .expect(200);
+
+    // Retained for the user's next switch-on, and refused to the plugin.
+    const refused = await readAs(arranged, user).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(PluginUnitNotServedError);
+    expect(refused).toEqual(
+      expect.objectContaining({ code: 'PLUGIN_UNIT_NOT_SERVED', pluginSlug: arranged.plugin.slug, scopeType: 'User' }),
+    );
+    await expect(
+      scope.run(arranged.plugin.id, user, 'plugin-unit-handover-e2e', () =>
+        reader.config(arranged.plugin.slug, arranged.plugin.id),
+      ),
+    ).rejects.toMatchObject({ code: 'PLUGIN_UNIT_NOT_SERVED', scopeType: 'User' });
   });
 });

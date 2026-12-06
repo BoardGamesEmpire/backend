@@ -20,10 +20,14 @@ import {
 import type { PluginManifestValidationResult } from '@boardgamesempire/plugin-manifest';
 import { Inject, Injectable } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { PluginConfigValidationError } from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import { isSameConfigDocument } from '../config/same-config-document';
-import { declaredSecretsOf, settingsSchemaTargetOf, writableSettingsSchemaTargetOf } from '../config/settings-part';
+import {
+  assertSentSettingsValid,
+  declaredSecretsOf,
+  settingsSchemaTargetOf,
+  writableSettingsPartOf,
+} from '../config/settings-part';
 import type { ConsentUnitChange } from '../events/consent-unit.events';
 import { householdSwitchSnapshot, userSwitchSnapshot } from '../events/plugin-event-snapshots';
 import type { PluginSecretTimestamps } from '../events/plugin.events';
@@ -116,9 +120,8 @@ type UnitEnablement = HouseholdPlugin | UserPlugin;
 
 /** What an act that switches no unit on judges no secrets with. */
 const NO_SECRET_SETS: JudgedSecretSets = {
-  householdSecrets: new Set<string>(),
   serverSecrets: new Set<string>(),
-  userSecrets: new Set<string>(),
+  unitSecrets: new Set<string>(),
 };
 
 /** The manifest the act's sha names, as the request first read it. */
@@ -273,10 +276,8 @@ export class PluginConsentActService {
     // settings for it (#581, #228). Checked after the surface, so a plugin
     // with no household switch-on at all is refused as one. A switch-on that
     // sends none passes: there is nothing to judge.
-    const settingsTarget =
-      config === undefined && sentSecrets === undefined
-        ? null
-        : writableSettingsSchemaTargetOf(named.active.manifest, part);
+    const sentSettingsPart =
+      config === undefined && sentSecrets === undefined ? null : writableSettingsPartOf(named.active.manifest, part);
 
     if (kind === 'SwitchOn') {
       // The rule judges the server's settings for every unit, and reads every
@@ -316,17 +317,8 @@ export class PluginConsentActService {
     // the unit, and supplied secrets against its declarations, before the
     // transaction, so either refusal comes before any lock is taken, in one
     // 422 listing both (#323, #581, #228).
-    if (settingsTarget !== null) {
-      const issues = [
-        ...(config === undefined ? [] : this.configSchema.validate({ ...settingsTarget, config })),
-        ...(sentSecrets === undefined
-          ? []
-          : this.secretStore.validateChanges(plugin.slug, declaredSecretsOf(named.active.manifest, part), sentSecrets)),
-      ];
-
-      if (issues.length > 0) {
-        throw new PluginConfigValidationError(plugin.slug, issues);
-      }
+    if (sentSettingsPart !== null) {
+      assertSentSettingsValid(this.configSchema, this.secretStore, sentSettingsPart, { config, secrets: sentSecrets });
     }
 
     const secretChanges = sentSecretChanges(sentSecrets);
@@ -426,7 +418,7 @@ export class PluginConsentActService {
           part,
           {
             existing: unitBefore,
-            secrets: secretNamesAfter(household ? secrets.householdSecrets : secrets.userSecrets, secretChanges),
+            secrets: secretNamesAfter(secrets.unitSecrets, secretChanges),
             supplied: configToWrite,
           },
           plugin.config,

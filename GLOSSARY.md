@@ -1355,6 +1355,10 @@ _Avoid_: kill switch, server-level switch; enabled on its own
 What keeps a plugin unit from running apart from the two switches, its own and the Server switch, until something is fixed. It is worked out each time it is read, from the plugin's active version, the server's settings and plugin secrets and the unit's own, and never stored. `unavailable` means the server cannot run the plugin for this unit: its stored manifest cannot be read, this version has no surface at the unit's scope, its settings schema cannot be used, or, for a household or user unit, the server's settings or plugin secrets do not fit this version. `needs_configuration` means the unit's own settings do not fit this version's schema, or one of its required plugin secrets is not set, and supplying settings that fit, or the missing secret, cures it: for the Server unit that is the server's settings and plugin secrets, and while they do not fit, every household and user unit reads `unavailable` until a server admin fixes them; for a household or user unit it is that unit's own settings and plugin secrets. Nobody chooses it; switching a plugin off on purpose is disabling it.
 _Avoid_: dormant for consent given ahead of an update (say pre-consent)
 
+**Served**:
+A plugin unit the server runs the plugin for: the plugin is enabled and installed, the unit is switched on, and the unit is not dormant. It is what the plugin's permissions take effect under, and the state a plugin reading the settings and plugin secrets of the unit it acts for needs; otherwise that read is refused with `PLUGIN_UNIT_NOT_SERVED`, never answered with empty settings.
+_Avoid_: active or live for a unit as a whole (a feature is active)
+
 **Restart required**:
 A change the server has recorded but will act on only after its next restart, such as a new active version, a plugin switched on while not loaded, a write of settings or plugin secrets to a switched-on plugin that is not loaded, or an uninstall. The server names the process role to restart.
 _Avoid_: pending restart, hot reload

@@ -1,7 +1,7 @@
 import type { PluginUnitView } from './plugin-actor-view.js';
 
 /** The kinds of consent unit a plugin can act for, as the actor view names them. */
-export type PluginUnitScopeType = PluginUnitView['scopeType'];
+export type PluginUnitKind = PluginUnitView['scopeType'];
 
 /**
  * Thrown into plugin code by `context.config.unit()` and
@@ -26,11 +26,11 @@ export class PluginUnitNotServedError extends Error {
 
   constructor(
     readonly pluginSlug: string,
-    readonly scopeType: PluginUnitScopeType | null,
+    readonly scopeType: PluginUnitKind | null,
   ) {
     super(
       scopeType === null
-        ? `Plugin '${pluginSlug}' is not acting for a consent unit of its own, so it has no unit settings to read`
+        ? `Plugin '${pluginSlug}' has no settings to read: it is not acting for a consent unit of its own`
         : `Plugin '${pluginSlug}' is not served for the ${scopeType} consent unit it is acting for`,
     );
   }

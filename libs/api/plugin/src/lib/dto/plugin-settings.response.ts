@@ -34,8 +34,8 @@ export class PluginSettingsResponseDto implements PluginSettingsRead {
 
   @ApiPropertyOptional({
     description:
-      "A household's or a user's settings only: true when the unit's first switch-on must bring a settings " +
-      "document. Absent for the server's settings, which a server admin writes apart from any switch.",
+      "A household's or a user's settings only: true when the household's or user's first switch-on must bring " +
+      "a settings document. Absent for the server's settings, which a server admin writes apart from any switch.",
   })
   required?: boolean;
 

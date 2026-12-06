@@ -1,16 +1,9 @@
 import type { HouseholdPluginUnit, PluginUnit, UserPluginUnit } from '@bge/actor-context';
 import { AuditContextService } from '@bge/actor-context';
 import type { PluginActiveManifest, Prisma } from '@bge/database';
-import {
-  DatabaseService,
-  isPluginServing,
-  isPluginUnitServed,
-  loadJudgedSecretNames,
-  loadPluginUnitEnablement,
-  pluginUnitDormancyOf,
-} from '@bge/database';
+import { DatabaseService, isPluginServing, judgePluginUnitServed, loadPluginUnitEnablement } from '@bge/database';
 import { PluginUnitNotServedError } from '@boardgamesempire/plugin-contract';
-import type { PluginManifest, PluginSettingsPart } from '@boardgamesempire/plugin-manifest';
+import type { PluginManifest } from '@boardgamesempire/plugin-manifest';
 import { isPlainJsonObject } from '@boardgamesempire/plugin-manifest';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
@@ -23,6 +16,7 @@ import { MODULE_OPTIONS_TOKEN } from '../plugin-module.options';
 import { PluginSecretSnapshotService } from '../secrets/plugin-secret-snapshot.service';
 import { PluginSecretService } from '../secrets/plugin-secret.service';
 import { createUndecryptableSecretLog } from '../secrets/undecryptable-secret-log';
+import type { UnitSettingsPart } from '../units/unit-settings-gate';
 
 const EMPTY_SETTINGS: Readonly<Record<string, unknown>> = Object.freeze({});
 
@@ -37,7 +31,7 @@ interface ServedOwnUnit {
   /** The active manifest, re-validated on this read. */
   readonly manifest: PluginManifest;
 
-  readonly part: Extract<PluginSettingsPart, 'household' | 'user'>;
+  readonly part: UnitSettingsPart;
   readonly unit: HouseholdPluginUnit | UserPluginUnit;
 }
 
@@ -53,14 +47,13 @@ type ServedUnit = { readonly scopeType: 'Server' } | ({ readonly scopeType: 'Hou
  * outside an actor scope, or under another actor (a user, or another
  * plugin), has no unit of this plugin's to read and is refused.
  *
- * "Served" is the ability read's judgement (`PermissionsService`'s
- * `getPluginGrantSnapshot` and `isUnitServed`), built from the same shared
- * pieces: the plugin is enabled and installed (`isPluginServing`), the unit
- * is switched on, and `pluginUnitDormancyOf` finds no dormancy in the
- * server's settings or the unit's own, with the plugin secrets set counted
- * where the active manifest requires one (`loadJudgedSecretNames`). So
- * plugin code is never handed settings for a unit the ability would not
- * serve (#390, #1151).
+ * "Served" is the ability read's judgement: `judgePluginUnitServed`, which
+ * `PermissionsService.getPluginGrantSnapshot` asks too. The plugin is
+ * enabled and installed, the unit is switched on, and the dormancy rule
+ * finds nothing in the server's settings or the unit's own, with the plugin
+ * secrets set counted where the active manifest requires one. So plugin code
+ * is never handed settings for a unit the ability would not serve (#390,
+ * #1151).
  *
  * Nothing is cached: every call reads the plugin row, its manifest, the unit
  * enablement and the secrets again, so a settings write, a rotation or a
@@ -184,31 +177,20 @@ export class PluginUnitSettingsReader {
     }
 
     const validated = this.readManifest(plugin);
-    const activeManifest: PluginActiveManifest | null =
-      validated === null ? null : activeManifestOf(validated, this.configSchema);
-    // Read only where the active manifest requires a secret in a part the
-    // unit is judged by (#581).
-    const secrets = (
-      await loadJudgedSecretNames(this.db, { plugins: [{ id: plugin.id, manifest: activeManifest }], units: [unit] })
-    ).of(unit, plugin.id);
-    // An unreadable manifest reaches the rule as `null`, which it judges
-    // unavailable for every unit.
-    const dormancy = pluginUnitDormancyOf({
-      scopeType: unit.scopeType,
-      manifest: activeManifest,
-      serverDocument: plugin.config,
-      serverSecrets: secrets.serverSecrets,
-      householdDocument: unitEnablement.retainedConfig,
-      householdSecrets: secrets.householdSecrets,
-      userDocument: unitEnablement.retainedConfig,
-      userSecrets: secrets.userSecrets,
-    });
 
-    if (validated === null || !isPluginUnitServed(unitEnablement, dormancy)) {
+    // An unreadable manifest serves no unit; it is refused here rather than
+    // judged, as the ability read refuses it.
+    if (validated === null) {
       throw notServed();
     }
 
-    return ownUnitOf(unit, validated.manifest, unitEnablement.retainedConfig);
+    const manifest: PluginActiveManifest = activeManifestOf(validated, this.configSchema);
+
+    if (!(await judgePluginUnitServed(this.db, { manifest, plugin, unit, unitEnablement }))) {
+      throw notServed();
+    }
+
+    return servedUnitOf(unit, validated.manifest, unitEnablement.retainedConfig);
   }
 
   /**
@@ -243,7 +225,7 @@ export class PluginUnitSettingsReader {
       if (this.warnedInvalid.get(plugin.slug) !== error.message) {
         this.warnedInvalid.set(plugin.slug, error.message);
         this.logger.warn(
-          `Plugin '${plugin.slug}': its stored manifest fails re-validation, so no unit settings are handed ` +
+          `Plugin '${plugin.slug}': its stored manifest fails re-validation, so no settings are handed ` +
             `to it: ${error.message}`,
         );
       }
@@ -254,7 +236,7 @@ export class PluginUnitSettingsReader {
 }
 
 /** The served unit as the readers take it: the Server unit, or a household or user with its own part and document. */
-function ownUnitOf(unit: PluginUnit, manifest: PluginManifest, document: Prisma.JsonValue | null): ServedUnit {
+function servedUnitOf(unit: PluginUnit, manifest: PluginManifest, document: Prisma.JsonValue | null): ServedUnit {
   switch (unit.scopeType) {
     case 'Server':
       return { scopeType: 'Server' };

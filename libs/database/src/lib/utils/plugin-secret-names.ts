@@ -98,14 +98,15 @@ export interface JudgedPlugin {
 
 /** The secret names `pluginUnitDormancyOf` takes for one unit of one plugin (#581). */
 export interface JudgedSecretSets {
-  /** The household's own names; empty for any other unit, and where the household part requires no secret. */
-  readonly householdSecrets: ReadonlySet<string>;
-
   /** The Server unit's names, judged for every unit; empty where the server part requires no secret. */
   readonly serverSecrets: ReadonlySet<string>;
 
-  /** The user's own names; empty for any other unit, and where the user part requires no secret (#228). */
-  readonly userSecrets: ReadonlySet<string>;
+  /**
+   * A household's or user's own names, judged by its own part; empty for the
+   * Server unit, whose names are `serverSecrets`, and where the unit's part
+   * requires no secret (#228).
+   */
+  readonly unitSecrets: ReadonlySet<string>;
 }
 
 /** The secret names {@link loadJudgedSecretNames} read, for each unit and plugin it was given. */
@@ -158,15 +159,26 @@ export async function loadJudgedSecretNames(
         throw new RangeError(`Plugin secret names were not loaded for plugin '${pluginId}'`);
       }
 
+      const unitPart = unitPartOf(unit);
+
       return {
         serverSecrets: requires(manifest, 'server') ? names.of(SERVER_UNIT, pluginId) : NO_SECRET_NAMES,
-        householdSecrets:
-          unit.scopeType === 'Household' && requires(manifest, 'household')
-            ? names.of(unit, pluginId)
-            : NO_SECRET_NAMES,
-        userSecrets:
-          unit.scopeType === 'User' && requires(manifest, 'user') ? names.of(unit, pluginId) : NO_SECRET_NAMES,
+        unitSecrets: unitPart !== null && requires(manifest, unitPart) ? names.of(unit, pluginId) : NO_SECRET_NAMES,
       };
     },
   };
+}
+
+/** The settings part a unit's own settings are judged by; `null` for the Server unit, whose settings are the server's. */
+function unitPartOf(unit: PluginUnitCoordinates): Exclude<PluginSettingsPart, 'server'> | null {
+  switch (unit.scopeType) {
+    case 'Household':
+      return 'household';
+
+    case 'User':
+      return 'user';
+
+    default:
+      return null;
+  }
 }

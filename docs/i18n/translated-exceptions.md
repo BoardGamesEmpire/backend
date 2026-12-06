@@ -336,6 +336,18 @@ document's in `issues[]`, at the path `secrets.<name>` with a `secret-*`
 keyword. Each issue's `message` stays English, as the schema issues beside it
 do; the keyword and the path are what a client localizes from.
 
+### Errors thrown into plugin code
+
+Some errors never reach the API: they are thrown into plugin code, which
+catches them by their stable `code`. They carry no catalog key and no
+translation, since no client renders them. `PluginUnitNotServedError`
+(`PLUGIN_UNIT_NOT_SERVED`, #228) is thrown by `context.config.unit()` and
+`context.secrets.unit()` when the unit the plugin acts for is not served.
+`context.http` rejects a refused outbound request with
+`PLUGIN_OUTBOUND_DOMAIN_NOT_DECLARED`,
+`PLUGIN_OUTBOUND_DOMAINS_CONFIGURED_UNSUPPORTED` or the outbound HTTP
+service's own code. Their codes are upper snake case, as the API's are.
+
 ### Copy that cannot render
 
 A catalog entry whose template string-format rejects makes the translation

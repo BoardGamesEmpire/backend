@@ -76,10 +76,10 @@ Plugin code reads them through its context (#581, #228):
   unit the plugin is acting for is not served: a server admin switched the
   plugin off or uninstalled it, the household or user switched it off or
   never switched it on, or its settings or the server's need configuration.
-  Its `code` is the stable `PLUGIN_UNIT_NOT_SERVED`, and its `scopeType`
-  names the kind of unit (`Server`, `Household` or `User`). They reject the
-  same way when called outside the plugin's own actor scope, where there is
-  no unit to name and `scopeType` is `null`.
+  Its `code` is the stable `PLUGIN_UNIT_NOT_SERVED`, and its `scopeType`, a
+  `PluginUnitKind`, names the kind of unit (`Server`, `Household` or `User`).
+  They reject the same way when called outside the plugin's own actor scope,
+  where there is no unit to name and `scopeType` is `null`.
 
 A secret that no longer decrypts is left out of the record, so check that a
 secret is there before using it.

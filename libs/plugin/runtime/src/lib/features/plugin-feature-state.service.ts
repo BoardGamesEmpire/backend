@@ -350,10 +350,8 @@ export class PluginFeatureStateService {
       manifest,
       serverDocument: plugin.config,
       serverSecrets: secrets.serverSecrets,
-      householdDocument: unitState.retainedConfig,
-      householdSecrets: secrets.householdSecrets,
-      userDocument: unitState.retainedConfig,
-      userSecrets: secrets.userSecrets,
+      unitDocument: unitState.retainedConfig,
+      unitSecrets: secrets.unitSecrets,
     });
     // Dormancy is an independent component of the predicate: a unit's switch
     // survives a scope narrowing, a schema tightening or a server settings

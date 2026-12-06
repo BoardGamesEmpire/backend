@@ -161,7 +161,7 @@ function SwitchOnSecrets(description: string): PropertyDecorator {
 }
 
 /**
- * Switching a plugin on for your own unit (#1150): the answers cover the
+ * Switching a plugin on for yourself (#1150): the answers cover the
  * permissions you decide at user scope. With optional inline settings, your
  * document and your plugin secrets, nested as a household's are (#228).
  */

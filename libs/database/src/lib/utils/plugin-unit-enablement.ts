@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from '../client';
 import type { PluginActiveManifest, PluginConfigVerdict, PluginHeldSettings } from './plugin-active-manifest-reader';
 import type { PluginUnitCoordinates } from './plugin-grant.constants';
+import { loadJudgedSecretNames } from './plugin-secret-names';
 
 /**
  * A unit's enablement state for one plugin, components preserved (feature
@@ -160,14 +161,14 @@ function dormancyOfOwnSettings(verdict: PluginConfigVerdict): PluginUnitDormancy
 
 /**
  * The stored settings {@link pluginUnitDormancyOf} hands the dormancy rule:
- * each part's document and the names of the plugin secrets set for it.
- * Keyed on `scopeType` so a Household or User unit always names its own
- * document, the one {@link retainedConfigOf} reads, a stored JSON `null`
- * included, and its own secret names (#228). Each arm ignores the other
- * kinds' documents and names, so a caller holding any scope type passes its
- * `retainedConfig` as both the household's and the user's document, with the
- * sets `loadJudgedSecretNames` answered, and the builder judges the one that
- * is the unit's own.
+ * the server's document and the names of the plugin secrets set for it, and,
+ * for a household or user unit, that unit's own (#581, #228). Keyed on
+ * `scopeType` so a Household or User unit always names its own document, the
+ * one {@link retainedConfigOf} reads, a stored JSON `null` included, and its
+ * own secret names: the rule picks the settings part from `scopeType`. A
+ * caller holding any scope type passes its `retainedConfig` and the
+ * `unitSecrets` that `loadJudgedSecretNames` answered; the Server arm ignores
+ * them.
  *
  * The secret names are required, never defaulted, so a caller that forgets
  * them fails to compile rather than judging every required secret missing
@@ -185,49 +186,22 @@ export type PluginUnitDocuments = {
   readonly serverSecrets: ReadonlySet<string>;
 } & (
   | {
-      /** The household's own document, as {@link retainedConfigOf} reads it. */
-      readonly householdDocument: Prisma.JsonValue;
+      readonly scopeType: 'Household' | 'User';
 
-      /** The names of the plugin secrets set for the household (#581). */
-      readonly householdSecrets: ReadonlySet<string>;
+      /** The household's or user's own document, as {@link retainedConfigOf} reads it (#228). */
+      readonly unitDocument: Prisma.JsonValue;
 
-      readonly scopeType: 'Household';
-
-      /** Ignored: a household's unit is judged by its own settings. */
-      readonly userDocument?: Prisma.JsonValue;
-
-      /** Ignored, as `userDocument` is. */
-      readonly userSecrets?: ReadonlySet<string>;
+      /** The names of the plugin secrets set for the household or user (#581, #228). */
+      readonly unitSecrets: ReadonlySet<string>;
     }
   | {
-      /** Ignored: a user's unit is judged by its own settings. */
-      readonly householdDocument?: Prisma.JsonValue;
-
-      /** Ignored, as `householdDocument` is. */
-      readonly householdSecrets?: ReadonlySet<string>;
-
-      readonly scopeType: 'User';
-
-      /** The user's own document, as {@link retainedConfigOf} reads it (#228). */
-      readonly userDocument: Prisma.JsonValue;
-
-      /** The names of the plugin secrets set for the user (#228). */
-      readonly userSecrets: ReadonlySet<string>;
-    }
-  | {
-      /** Ignored: the Server unit holds no document of its own here. */
-      readonly householdDocument?: Prisma.JsonValue;
-
-      /** Ignored, as `householdDocument` is. */
-      readonly householdSecrets?: ReadonlySet<string>;
-
       readonly scopeType: 'Server';
 
-      /** Ignored, as `householdDocument` is. */
-      readonly userDocument?: Prisma.JsonValue;
+      /** Ignored: the Server unit's settings are the server's. */
+      readonly unitDocument?: Prisma.JsonValue;
 
-      /** Ignored, as `householdDocument` is. */
-      readonly userSecrets?: ReadonlySet<string>;
+      /** Ignored, as `unitDocument` is. */
+      readonly unitSecrets?: ReadonlySet<string>;
     }
 );
 
@@ -244,26 +218,17 @@ export function pluginUnitDormancyOf(documents: PluginUnitDocuments): PluginUnit
   const { manifest } = documents;
   const server: PluginHeldSettings = { document: documents.serverDocument, secrets: documents.serverSecrets };
 
-  switch (documents.scopeType) {
-    case 'Household':
-      return derivePluginUnitDormancy({
-        scopeType: 'Household',
-        manifest,
-        server,
-        unit: { document: documents.householdDocument, secrets: documents.householdSecrets },
-      });
-
-    case 'User':
-      return derivePluginUnitDormancy({
-        scopeType: 'User',
-        manifest,
-        server,
-        unit: { document: documents.userDocument, secrets: documents.userSecrets },
-      });
-
-    default:
-      return derivePluginUnitDormancy({ scopeType: documents.scopeType, manifest, server, unit: null });
+  if (documents.scopeType === 'Server') {
+    return derivePluginUnitDormancy({ scopeType: 'Server', manifest, server, unit: null });
   }
+
+  // A scope type outside the union reaches the rule, which throws for it.
+  return derivePluginUnitDormancy({
+    scopeType: documents.scopeType,
+    manifest,
+    server,
+    unit: { document: documents.unitDocument, secrets: documents.unitSecrets },
+  });
 }
 
 /**
@@ -303,6 +268,66 @@ export function isPluginUnitServed(
   dormancy: PluginUnitDormancy | null,
 ): boolean {
   return state.enabled && dormancy === null;
+}
+
+/** What {@link judgePluginUnitServed} judges: the plugin, its active manifest, and one unit's enablement. */
+export interface PluginUnitServedInput {
+  /** The active manifest as the caller read it; `null` when it cannot be read, which serves no unit. */
+  readonly manifest: PluginActiveManifest | null;
+
+  /** The plugin row: its switch, whether it is uninstalled, and the server's settings, judged for every unit. */
+  readonly plugin: {
+    readonly config: Prisma.JsonValue;
+    readonly enabled: boolean;
+    readonly id: string;
+    readonly uninstalledAt: Date | null;
+  };
+
+  readonly unit: PluginUnitCoordinates;
+
+  /** The unit's enablement, as {@link loadPluginUnitEnablement} reads it. */
+  readonly unitEnablement: PluginUnitEnablement;
+}
+
+/**
+ * Whether a unit of a plugin is served (#225, #1151, #581, #228): the plugin
+ * is enabled and installed ({@link isPluginServing}), the unit is switched
+ * on, and the dormancy rule finds nothing in the server's settings or the
+ * unit's own, with the plugin secrets set counted where the active manifest
+ * requires one. The ability read (`PermissionsService`) and the settings
+ * plugin code reads through `unit()` both ask it here, so plugin code is
+ * never handed settings for a unit the ability would not serve.
+ *
+ * Each caller reads the manifest itself, since one warns where it cannot and
+ * the other refuses. The secret names are read only where the manifest
+ * requires a secret in a part the unit is judged by, so a plugin that
+ * requires none costs no query, and nothing is read for a plugin or unit
+ * that is switched off.
+ */
+export async function judgePluginUnitServed(
+  db: Pick<Prisma.TransactionClient, 'pluginSecret'>,
+  input: PluginUnitServedInput,
+): Promise<boolean> {
+  const { manifest, plugin, unit, unitEnablement } = input;
+
+  if (!isPluginServing(plugin) || !unitEnablement.enabled) {
+    return false;
+  }
+
+  const secrets = (await loadJudgedSecretNames(db, { plugins: [{ id: plugin.id, manifest }], units: [unit] })).of(
+    unit,
+    plugin.id,
+  );
+  const dormancy = pluginUnitDormancyOf({
+    scopeType: unit.scopeType,
+    manifest,
+    serverDocument: plugin.config,
+    serverSecrets: secrets.serverSecrets,
+    unitDocument: unitEnablement.retainedConfig,
+    unitSecrets: secrets.unitSecrets,
+  });
+
+  return isPluginUnitServed(unitEnablement, dormancy);
 }
 
 /**
