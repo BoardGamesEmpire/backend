@@ -19,10 +19,13 @@
       "path": "../../libs/api/game-import"
     },
     {
-      "path": "../../libs/api/friendship"
+      "path": "../../libs/common/env"
     },
     {
-      "path": "../../libs/common/env"
+      "path": "../../libs/plugin/contract"
+    },
+    {
+      "path": "../../libs/common/actor-context"
     },
     {
       "path": "../../libs/plugin/artifacts"
@@ -34,25 +37,22 @@
       "path": "../../libs/plugin/manifest"
     },
     {
-      "path": "../../libs/common/i18n"
-    },
-    {
-      "path": "../../libs/common/notifications"
-    },
-    {
       "path": "../../libs/common/webhooks"
-    },
-    {
-      "path": "../../libs/queue/actor-context"
     },
     {
       "path": "../../libs/common/services"
     },
     {
+      "path": "../../libs/queue/actor-context"
+    },
+    {
+      "path": "../../libs/api/friendship"
+    },
+    {
       "path": "../../libs/queue/feedback"
     },
     {
-      "path": "../../libs/queue/mail"
+      "path": "../../libs/common/notifications"
     },
     {
       "path": "../../libs/common/redis"
@@ -64,7 +64,13 @@
       "path": "../../libs/common/permissions"
     },
     {
+      "path": "../../libs/queue/mail"
+    },
+    {
       "path": "../../libs/api/auth"
+    },
+    {
+      "path": "../../libs/common/i18n"
     },
     {
       "path": "../../libs/common/testing-e2e"
