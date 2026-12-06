@@ -14,6 +14,24 @@ import type { NotificationMessageDto, NotificationRowDto, UnreadNotificationRowD
 
 type TargetDto = NonNullable<UnreadNotificationRowDto['target']>;
 
+/** The target kind whose shapes share one model. */
+type SharedModel = 'pluginConsent';
+
+/** Every key of any member of a union. */
+type KeysOf<U> = U extends unknown ? keyof U : never;
+
+/** The type a key has across the members of a union that have it. */
+type ValueOf<U, K extends PropertyKey> = U extends unknown ? (K extends keyof U ? U[K] : never) : never;
+
+/**
+ * The members of a union as one shape: a key every member has is required, and
+ * a key only some have is optional (#1645).
+ */
+type Merged<U> = Flat<Pick<U, keyof U> & { [K in Exclude<KeysOf<U>, keyof U>]?: ValueOf<U, K> }>;
+
+/** An object type as plain fields, whatever it is built from. */
+type Flat<T> = { [K in keyof T]: T[K] };
+
 /** True only for the same type, optional members included. */
 type Same<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 
@@ -47,6 +65,11 @@ const TARGETS: Record<NotificationTarget['kind'], { model: string; optional: str
   },
   importBatch: { model: 'ImportBatchNotificationTargetDto', required: ['batchId'], optional: [] },
   dataGateway: { model: 'DataGatewayNotificationTargetDto', required: ['gatewayId'], optional: [] },
+  pluginConsent: {
+    model: 'PluginConsentNotificationTargetDto',
+    required: ['pluginSlug', 'consentScope'],
+    optional: ['householdId'],
+  },
 };
 
 const refTo = (model: string) => `#/components/schemas/${model}`;
@@ -161,11 +184,11 @@ describe('the OpenAPI notification row (#1608)', () => {
     expect(properties?.['read']).toMatchObject({ type: 'boolean' });
   });
 
-  it.each(ROW_MODELS)('documents the target of a %s as one of the seven, told apart by kind', (name) => {
+  it.each(ROW_MODELS)('documents the target of a %s as one of the eight, told apart by kind', (name) => {
     const models = Object.entries(TARGETS).map(([kind, { model }]) => [kind, refTo(model)] as const);
     const { properties } = schema(name);
 
-    expect(models).toHaveLength(7);
+    expect(models).toHaveLength(8);
     expect(properties?.['target']).toEqual({
       description: expect.any(String),
       oneOf: models.map(([, $ref]) => ({ $ref })),
@@ -208,9 +231,23 @@ describe('the notification row models against the rows the api returns (#1608)',
   });
 
   it('has the fields of each target kind, optional where the target leaves them out', () => {
-    const fields: Same<ByKind<TargetDto>, ByKind<NotificationTarget>> = true;
+    const fields: Same<Omit<ByKind<TargetDto>, SharedModel>, Omit<ByKind<NotificationTarget>, SharedModel>> = true;
 
     expect(fields).toBe(true);
+  });
+
+  // A household unit's target and a user unit's share one model, whose
+  // household is optional (#1645). The model has exactly the fields of the two
+  // shapes together, a field optional where either shape leaves it out, and
+  // the consent scopes of the two, and each shape fits it.
+  it('has one model for both shapes of a plugin consent target, and each shape fits it', () => {
+    type Model = ByKind<TargetDto>['pluginConsent'];
+    type Shapes = ByKind<NotificationTarget>['pluginConsent'];
+    const fields: Same<Flat<Model>, Merged<Shapes>> = true;
+    const consentScope: Same<Model['consentScope'], Shapes['consentScope']> = true;
+    const fits: [Shapes] extends [Model] ? true : false = true;
+
+    expect([fields, consentScope, fits]).toEqual([true, true, true]);
   });
 
   // The markers are text by the time the response leaves the api.

@@ -614,7 +614,8 @@ export class PluginInventoryService {
    * a user at any plugin scope, so a user row reads dormancy `null` unless its
    * manifest cannot be read. A row with no unit enablement, or a switched-off
    * one, reads `off`, and any other reads `review_pending` while a required
-   * user-scope check is owed.
+   * user-scope permission is owed or an optional one the user granted has a
+   * risk that rose (#1661).
    */
   async listForUser(
     userId: string,
@@ -965,7 +966,7 @@ export class PluginInventoryService {
         : await this.standing.resolve(pluginId, unit, validated.permissionChecks, locale);
 
     return {
-      state: derivePluginUnitState({ ...switches, dormancy, outstandingCount: standing.outstanding.length }),
+      state: derivePluginUnitState({ ...switches, dormancy, standing }),
       dormancy,
       consent: { ...standing, lastActAt },
     };

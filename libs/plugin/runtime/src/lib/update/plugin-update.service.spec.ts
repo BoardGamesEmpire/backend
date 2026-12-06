@@ -11,6 +11,7 @@ import {
   RiskLevel,
 } from '@bge/database';
 import { deadlock, uniqueViolation, uniqueViolationWithoutMeta } from '@bge/database/testing';
+import type { NotificationsService } from '@bge/notifications-service';
 import type { MockDatabaseService } from '@bge/testing';
 import { createMockDatabaseService, UNIT_BOUND_RULES } from '@bge/testing';
 import type { StaticAnalysisFinding, StaticAnalysisReport } from '@boardgamesempire/plugin-analysis';
@@ -37,6 +38,7 @@ import type { PluginGrantAuthorityService } from '../grants/plugin-grant-authori
 import type { PluginStaticAnalysisService } from '../install/plugin-static-analysis.service';
 import { PluginDirectoryLayoutError } from '../loader/loader.errors';
 import type { PluginDirectoryResolverService } from '../loader/plugin-directory-resolver.service';
+import { PluginConsentNotifier } from '../notifications/plugin-consent-notifier.service';
 import { buildPluginModuleOptions } from '../testing/plugin-module-options.fixture';
 import type { PluginUpdateStageInput } from './plugin-update.service';
 import { PluginUpdateService } from './plugin-update.service';
@@ -216,6 +218,7 @@ describe('PluginUpdateService', () => {
   let directories: { confirm: jest.Mock };
   let emitter: { emit: jest.Mock };
   let auditContext: { getCorrelationId: jest.Mock };
+  let consentNotifier: jest.Mocked<Pick<PluginConsentNotifier, 'notifyActivated' | 'notifyStaged'>>;
   let service: PluginUpdateService;
   /** The row the plugin-config lock (D-CN) answers with — defaults to an empty retained config. */
   let setPluginConfigLock: (config: unknown) => void;
@@ -262,6 +265,22 @@ describe('PluginUpdateService', () => {
     }) as never);
   };
 
+  /** The service over this case's mocks, telling consent units through `notifier`. */
+  const buildService = (notifier: PluginConsentNotifier): PluginUpdateService =>
+    new PluginUpdateService(
+      db as never,
+      authority as unknown as PluginGrantAuthorityService,
+      analyzer as unknown as PluginStaticAnalysisService,
+      new PluginConfigSchemaService(),
+      emitter as never,
+      options,
+      // The resolver's own spec covers the layout; here it confirms whatever
+      // directory the case hands over.
+      directories as unknown as PluginDirectoryResolverService,
+      auditContext as unknown as AuditContextService,
+      notifier,
+    );
+
   beforeAll(() => {
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
@@ -276,18 +295,11 @@ describe('PluginUpdateService', () => {
     directories = { confirm: jest.fn((dir: PluginArtifactDirectory) => Promise.resolve(dir)) };
     emitter = { emit: jest.fn() };
     auditContext = { getCorrelationId: jest.fn().mockReturnValue('corr-1') };
-    service = new PluginUpdateService(
-      db as never,
-      authority as unknown as PluginGrantAuthorityService,
-      analyzer as unknown as PluginStaticAnalysisService,
-      new PluginConfigSchemaService(),
-      emitter as never,
-      options,
-      // The resolver's own spec covers the layout; here it confirms whatever
-      // directory the case hands over.
-      directories as unknown as PluginDirectoryResolverService,
-      auditContext as unknown as AuditContextService,
-    );
+    consentNotifier = {
+      notifyStaged: jest.fn().mockResolvedValue(undefined),
+      notifyActivated: jest.fn().mockResolvedValue(undefined),
+    };
+    service = buildService(consentNotifier as unknown as PluginConsentNotifier);
 
     db.plugin.findUnique.mockResolvedValue(makePlugin());
     db.plugin.findUniqueOrThrow.mockResolvedValue(makePlugin());
@@ -3199,6 +3211,249 @@ describe('PluginUpdateService', () => {
         expect.objectContaining({ subjectId: 'up-1', outstandingPermissionSlugs: ['read:user_digest'] }),
       ]);
       expect(description.unitCoverage.user).toEqual({ switchedOn: 2, covered: 1 });
+    });
+  });
+
+  /**
+   * Staging and activation tell the people of each switched-on consent unit
+   * what the update asks of it, through the batched notifier, after the commit
+   * (#1645). The notifier is stubbed here; its own spec covers who it writes to.
+   */
+  describe('consent notifications (#1645)', () => {
+    const makeUserUnit = (overrides: Partial<UserPlugin> = {}): UserPlugin => ({
+      id: 'up-1',
+      userId: 'user-1',
+      pluginId: 'plugin-1',
+      enabled: true,
+      config: {},
+      createdAt: new Date(0),
+      updatedAt: new Date(0),
+      ...overrides,
+    });
+
+    const households = [
+      makeUnit(),
+      makeUnit({ id: 'hp-2', householdId: 'household-2' }),
+      makeUnit({ id: 'hp-3', householdId: 'household-3', enabled: false }),
+    ];
+    const users = [
+      makeUserUnit(),
+      makeUserUnit({ id: 'up-2', userId: 'user-2', enabled: false }),
+      makeUserUnit({ id: 'up-3', userId: 'user-3' }),
+    ];
+
+    /**
+     * v1.3.0 asks every household for calendar:read and every user for
+     * read:user_digest, both required. The display name lists German first,
+     * so a name not resolved in the server's default locale would show.
+     */
+    const consentManifest = (overrides: Parameters<typeof buildPluginManifest>[0] = {}): PluginManifest =>
+      nextManifest({
+        scope: 'household',
+        displayName: { de: 'Digest-Versender', en: 'Digest Sender' },
+        permissions: {
+          ...activeManifest.permissions,
+          checks: [
+            ...activeManifest.permissions.checks,
+            {
+              slug: 'calendar:read',
+              required: true,
+              reason: { en: 'Schedules digests around events.' },
+              consentScope: 'household' as const,
+            },
+            {
+              slug: 'read:user_digest',
+              required: true,
+              reason: { en: 'Reads the digest each member curated for themselves.' },
+              consentScope: 'user' as const,
+            },
+          ],
+        },
+        ...overrides,
+      });
+
+    /** A core-model write server-gates, so staging this manifest waits for approval. */
+    const gatedConsentManifest = (): PluginManifest =>
+      consentManifest({ storage: { ...activeManifest.storage, writesCore: ['GameNight'] } });
+
+    /** The plugin row with `next` staged, as `approve()` and the staged-update read load it. */
+    const stagedPlugin = (next: PluginManifest): Plugin =>
+      makePlugin({
+        pendingVersion: next.version,
+        pendingManifestJson: next as unknown as Prisma.JsonValue,
+        pendingSha256: 'f'.repeat(64),
+        pendingSince: new Date('2026-07-29T00:00:00Z'),
+        pendingStagingId: 'staging-a',
+      });
+
+    const ref = { pluginSlug: 'demo-sink', pluginName: 'Digest Sender', version: '1.3.0' };
+
+    /** The notifier is called without being awaited, so its calls land after the caller resolves. */
+    const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+    beforeEach(() => {
+      // The mocks honour the `enabled` filter the way the database would, so
+      // a switched-off unit is left out by the read, not by the assertion.
+      db.householdPlugin.findMany.mockImplementation(((args: { where?: { enabled?: boolean } }) =>
+        Promise.resolve(
+          households.filter((unit) => args.where?.enabled === undefined || unit.enabled === args.where.enabled),
+        )) as never);
+      db.userPlugin.findMany.mockImplementation(((args: { where?: { enabled?: boolean } }) =>
+        Promise.resolve(
+          users.filter((unit) => args.where?.enabled === undefined || unit.enabled === args.where.enabled),
+        )) as never);
+      db.permission.findMany.mockResolvedValue([
+        feedbackRead,
+        { slug: 'calendar:read', ...UNIT_BOUND_RULES.Household, riskLevel: RiskLevel.Medium } as unknown as Permission,
+        { slug: 'read:user_digest', ...UNIT_BOUND_RULES.User, riskLevel: RiskLevel.Low } as unknown as Permission,
+      ]);
+      // household-2 and user-3 consented ahead of time at covering risks;
+      // household-1 and user-1 never answered.
+      routeGrantsByScope([
+        makeGrant(),
+        makeGrant({ id: 'grant-2', permissionSlug: 'plugin|demo-sink|manage:digest', decidedRiskLevel: RiskLevel.Low }),
+        makeGrant({
+          id: 'grant-hh-2',
+          scopeType: PluginGrantScope.Household,
+          scopeId: 'household-2',
+          permissionSlug: 'calendar:read',
+          decidedRiskLevel: RiskLevel.Medium,
+        }),
+        makeGrant({
+          id: 'grant-u-3',
+          scopeType: PluginGrantScope.User,
+          scopeId: 'user-3',
+          permissionSlug: 'read:user_digest',
+          decidedRiskLevel: RiskLevel.Low,
+        }),
+      ]);
+    });
+
+    it('a staged update tells the units that would owe re-consent, by the rule the staged-update count uses (#1645)', async () => {
+      await writeManifest(gatedConsentManifest());
+
+      const result = await service.stage(input());
+      await settle();
+
+      expect(result.activated).toBe(false);
+      expect(consentNotifier.notifyStaged).toHaveBeenCalledTimes(1);
+      expect(consentNotifier.notifyStaged).toHaveBeenCalledWith(ref, {
+        household: [{ householdId: 'household-1', permissionSlugs: ['calendar:read'] }],
+        user: [{ userId: 'user-1', permissionSlugs: ['read:user_digest'] }],
+      });
+      expect(consentNotifier.notifyActivated).not.toHaveBeenCalled();
+
+      // The approval surface's count reads the same units as owing, so the
+      // people told and the count shown to the server admin cannot disagree.
+      db.plugin.findUnique.mockResolvedValue(stagedPlugin(gatedConsentManifest()));
+      const description = await service.describePending('demo-sink');
+      expect(description.unitCoverage).toEqual({
+        household: { switchedOn: 2, covered: 1 },
+        user: { switchedOn: 2, covered: 1 },
+      });
+    });
+
+    it('an update that activates at once tells no unit it was staged (#1645)', async () => {
+      // Nothing escalates, so the update activates as it is staged.
+      await writeManifest(nextManifest());
+
+      const result = await service.stage(input());
+      await settle();
+
+      expect(result.activated).toBe(true);
+      expect(consentNotifier.notifyStaged).not.toHaveBeenCalled();
+      expect(consentNotifier.notifyActivated).toHaveBeenCalledTimes(1);
+    });
+
+    it('activation tells owing units review is pending and settled units the update landed (#1645)', async () => {
+      db.plugin.findUnique.mockResolvedValue(stagedPlugin(consentManifest()));
+
+      const result = await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+      await settle();
+
+      expect(consentNotifier.notifyActivated).toHaveBeenCalledTimes(1);
+      expect(consentNotifier.notifyActivated).toHaveBeenCalledWith(
+        ref,
+        {
+          household: [{ householdId: 'household-1', permissionSlugs: ['calendar:read'] }],
+          user: [{ userId: 'user-1', permissionSlugs: ['read:user_digest'] }],
+        },
+        { householdIds: ['household-2'], userIds: ['user-3'] },
+      );
+      // The same units the approval reports and the per-unit events announce.
+      expect(result.reconsentHouseholdUnits).toEqual([{ householdId: 'household-1', outstanding: ['calendar:read'] }]);
+      expect(result.reconsentUserUnits).toEqual([{ userId: 'user-1', outstanding: ['read:user_digest'] }]);
+      expect(householdUpdatedEvents().map((event) => event.subjectId)).toEqual(['hp-2']);
+      expect(userUpdatedEvents().map((event) => event.subjectId)).toEqual(['up-3']);
+      expect(consentNotifier.notifyStaged).not.toHaveBeenCalled();
+    });
+
+    it('activation stands when the notifications write fails, and the failure is logged (#1645)', async () => {
+      // A real notifier over this spec's database mock, whose writes fail.
+      // The activation has committed by then, so approve() resolves, and the
+      // notifier logs each failed write rather than rejecting into it.
+      const createMany = jest.fn().mockRejectedValue(new Error('notifications write refused'));
+      service = buildService(new PluginConsentNotifier(db as never, { createMany } as unknown as NotificationsService));
+      db.householdMember.findMany.mockResolvedValue([
+        { userId: 'owner-1', householdId: 'household-1', household: { name: 'Home' } },
+        { userId: 'owner-2', householdId: 'household-2', household: { name: 'Club' } },
+      ] as never);
+      db.plugin.findUnique.mockResolvedValue(stagedPlugin(consentManifest()));
+      jest.mocked(Logger.prototype.error).mockClear();
+
+      const result = await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+      await settle();
+
+      expect(result.reconsentHouseholdUnits).toEqual([{ householdId: 'household-1', outstanding: ['calendar:read'] }]);
+      // Review pending first, then update activated: each write fails on its own.
+      expect(createMany).toHaveBeenCalledTimes(2);
+      expect(Logger.prototype.error).toHaveBeenCalledTimes(2);
+      expect(Logger.prototype.error).toHaveBeenCalledWith(
+        expect.stringMatching(/review-pending.*demo-sink.*notifications write refused/),
+        expect.stringContaining('Error: notifications write refused'),
+      );
+      expect(Logger.prototype.error).toHaveBeenCalledWith(
+        expect.stringMatching(/update-activated.*demo-sink.*notifications write refused/),
+        expect.stringContaining('Error: notifications write refused'),
+      );
+    });
+
+    it('a failure to work out who to tell at staging still stages the update (#1645)', async () => {
+      // The staged path reads unit enablements only after the commit, for
+      // the notification; the staging must not depend on that read.
+      db.householdPlugin.findMany.mockRejectedValue(new Error('connection reset'));
+      await writeManifest(gatedConsentManifest());
+
+      const result = await service.stage(input());
+      await settle();
+
+      expect(result.activated).toBe(false);
+      expect(db.plugin.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ pendingVersion: '1.3.0' }) }),
+      );
+      expect(consentNotifier.notifyStaged).not.toHaveBeenCalled();
+      // nestjs-pino drops an Error argument, so the message and stack go as text.
+      expect(Logger.prototype.error).toHaveBeenCalledWith(
+        expect.stringContaining('connection reset'),
+        expect.stringContaining('Error: connection reset'),
+      );
+    });
+
+    it('a failure at staging that is not an Error is logged once, and the staging stands (#1645)', async () => {
+      // A null-prototype value has no toString, so String() on it throws. The
+      // call is not awaited, so a catch that throws would be a rejection with
+      // no handler.
+      db.householdPlugin.findMany.mockRejectedValue(Object.create(null));
+      await writeManifest(gatedConsentManifest());
+      jest.mocked(Logger.prototype.error).mockClear();
+
+      const result = await service.stage(input());
+      await settle();
+
+      expect(result.activated).toBe(false);
+      expect(consentNotifier.notifyStaged).not.toHaveBeenCalled();
+      expect(Logger.prototype.error).toHaveBeenCalledTimes(1);
+      expect(Logger.prototype.error).toHaveBeenCalledWith(expect.stringContaining('[Object: null prototype] {}'));
     });
   });
 

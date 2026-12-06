@@ -42,6 +42,15 @@ const AUTO_DISABLED = {
   lastError: 'connect ECONNREFUSED 127.0.0.1:50051',
   lastFailureAt: '2026-11-28T11:00:00.000Z',
 };
+const PLUGIN_REF = { pluginName: 'Demo Sink', pluginSlug: 'demo-sink', version: '2.0.0' };
+const PLUGIN_HOUSEHOLD = { ...HOUSEHOLD, consentScope: 'household' } as const;
+const PLUGIN_HOUSEHOLD_TARGET = {
+  kind: 'pluginConsent',
+  pluginSlug: 'demo-sink',
+  consentScope: 'household',
+  householdId: 'household-1',
+} as const;
+const PLUGIN_USER_TARGET = { kind: 'pluginConsent', pluginSlug: 'demo-sink', consentScope: 'user' } as const;
 const OCCURRENCE = { ...EVENT, occurrenceId: 'occurrence-1', occurrenceLabel: 'Session 2' };
 const NOMINATION = {
   eventId: 'event-1',
@@ -893,5 +902,107 @@ export const DESCRIBE_CASES: readonly AnyDescribeCase[] = [
       },
     },
     text: { title: 'Your username is sam-2, because sam was taken', body: 'A server admin can change it' },
+  },
+  {
+    type: NotificationType.PluginUpdateStaged,
+    name: 'a household unit',
+    payload: { ...PLUGIN_REF, ...PLUGIN_HOUSEHOLD, permissionSlugs: ['storage.read'] },
+    expected: {
+      message: {
+        title: t('notifications.plugin_update_staged.title_household', {
+          pluginName: 'Demo Sink',
+          householdName: 'The Meeples',
+        }),
+        body: t('notifications.plugin_update_staged.body', { version: '2.0.0' }),
+      },
+      target: PLUGIN_HOUSEHOLD_TARGET,
+    },
+    text: {
+      title: 'An update to Demo Sink asks The Meeples for permissions',
+      body: "Version 2.0.0 is waiting for a server admin's approval. You can answer now, without waiting for it.",
+    },
+  },
+  {
+    type: NotificationType.PluginUpdateStaged,
+    name: 'a user unit',
+    payload: { ...PLUGIN_REF, consentScope: 'user', permissionSlugs: ['storage.read'] },
+    expected: {
+      message: {
+        title: t('notifications.plugin_update_staged.title_user', { pluginName: 'Demo Sink' }),
+        body: t('notifications.plugin_update_staged.body', { version: '2.0.0' }),
+      },
+      target: PLUGIN_USER_TARGET,
+    },
+    text: {
+      title: 'An update to Demo Sink asks you for permissions',
+      body: "Version 2.0.0 is waiting for a server admin's approval. You can answer now, without waiting for it.",
+    },
+  },
+  {
+    type: NotificationType.PluginUpdateActivated,
+    name: 'a household unit',
+    payload: { ...PLUGIN_REF, ...PLUGIN_HOUSEHOLD },
+    expected: {
+      message: {
+        title: t('notifications.plugin_update_activated.title_household', {
+          pluginName: 'Demo Sink',
+          householdName: 'The Meeples',
+        }),
+        body: t('notifications.plugin_update_activated.body', { version: '2.0.0' }),
+      },
+      target: PLUGIN_HOUSEHOLD_TARGET,
+    },
+    text: {
+      title: 'Demo Sink was updated for The Meeples',
+      body: 'Version 2.0.0 has no permissions waiting for an answer.',
+    },
+  },
+  {
+    type: NotificationType.PluginUpdateActivated,
+    name: 'a user unit',
+    payload: { ...PLUGIN_REF, consentScope: 'user' },
+    expected: {
+      message: {
+        title: t('notifications.plugin_update_activated.title_user', { pluginName: 'Demo Sink' }),
+        body: t('notifications.plugin_update_activated.body', { version: '2.0.0' }),
+      },
+      target: PLUGIN_USER_TARGET,
+    },
+    text: { title: 'Demo Sink was updated', body: 'Version 2.0.0 has no permissions waiting for an answer.' },
+  },
+  {
+    type: NotificationType.PluginReviewPending,
+    name: 'a household unit',
+    payload: { ...PLUGIN_REF, ...PLUGIN_HOUSEHOLD, permissionSlugs: ['storage.read'] },
+    expected: {
+      message: {
+        title: t('notifications.plugin_review_pending.title_household', {
+          pluginName: 'Demo Sink',
+          householdName: 'The Meeples',
+        }),
+        body: t('notifications.plugin_review_pending.body', { version: '2.0.0' }),
+      },
+      target: PLUGIN_HOUSEHOLD_TARGET,
+    },
+    text: {
+      title: 'Demo Sink needs a review for The Meeples',
+      body: 'Version 2.0.0 has permissions waiting for an answer. Until they are answered, it uses only what was agreed.',
+    },
+  },
+  {
+    type: NotificationType.PluginReviewPending,
+    name: 'a user unit',
+    payload: { ...PLUGIN_REF, consentScope: 'user', permissionSlugs: ['storage.read'] },
+    expected: {
+      message: {
+        title: t('notifications.plugin_review_pending.title_user', { pluginName: 'Demo Sink' }),
+        body: t('notifications.plugin_review_pending.body', { version: '2.0.0' }),
+      },
+      target: PLUGIN_USER_TARGET,
+    },
+    text: {
+      title: 'Demo Sink needs your review',
+      body: 'Version 2.0.0 has permissions waiting for an answer. Until they are answered, it uses only what was agreed.',
+    },
   },
 ];

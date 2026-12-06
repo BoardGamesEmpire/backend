@@ -93,8 +93,39 @@ export class DataGatewayNotificationTargetDto implements TargetOf<'dataGateway'>
   gatewayId!: string;
 }
 
+/**
+ * A pluginConsent target takes one of two shapes, told apart by `consentScope`: a
+ * household unit's target carries the household, a user unit's carries none (#1645).
+ * OpenAPI maps a `kind` to one model, so this is one model with the household
+ * left optional; the spec checks that each shape fits it.
+ */
+export class PluginConsentNotificationTargetDto {
+  @ApiProperty({ enum: ['pluginConsent'], description: "Opens a plugin's consent surface for one consent unit." })
+  kind!: 'pluginConsent';
+
+  @ApiProperty({ description: 'The plugin, by its slug.' })
+  pluginSlug!: string;
+
+  @ApiProperty({
+    enum: ['household', 'user'],
+    description: "Whose consent it is: a household's, or the reader's own.",
+  })
+  consentScope!: 'household' | 'user';
+
+  @ApiPropertyOptional({
+    description:
+      'The household whose consent it is. Present exactly when `consentScope` is `household`; left out when it is `user`.',
+  })
+  householdId?: string;
+}
+
+/** The model of a target kind: the target's own type, except for the one whose shapes share a model. */
+type ModelOf<Kind extends NotificationTarget['kind']> = Kind extends 'pluginConsent'
+  ? PluginConsentNotificationTargetDto
+  : TargetOf<Kind>;
+
 /** Every kind of target and its model. A kind missing here, or one too many, fails `tsc`. */
-const TARGET_MODELS: { readonly [K in NotificationTarget['kind']]: new () => TargetOf<K> } = {
+const TARGET_MODELS: { readonly [K in NotificationTarget['kind']]: new () => ModelOf<K> } = {
   game: GameNotificationTargetDto,
   event: EventNotificationTargetDto,
   household: HouseholdNotificationTargetDto,
@@ -102,6 +133,7 @@ const TARGET_MODELS: { readonly [K in NotificationTarget['kind']]: new () => Tar
   receivedInvite: ReceivedInviteNotificationTargetDto,
   importBatch: ImportBatchNotificationTargetDto,
   dataGateway: DataGatewayNotificationTargetDto,
+  pluginConsent: PluginConsentNotificationTargetDto,
 };
 
 /** A notification as the unread list returns it. */
@@ -138,7 +170,8 @@ export class UnreadNotificationRowDto {
     | HouseholdInvitesNotificationTargetDto
     | ReceivedInviteNotificationTargetDto
     | ImportBatchNotificationTargetDto
-    | DataGatewayNotificationTargetDto;
+    | DataGatewayNotificationTargetDto
+    | PluginConsentNotificationTargetDto;
 
   @ApiProperty({ description: 'Whether the reader has marked it read.' })
   read!: boolean;

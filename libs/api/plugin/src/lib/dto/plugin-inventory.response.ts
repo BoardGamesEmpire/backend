@@ -132,32 +132,34 @@ export class PluginInventoryIdentityDto implements PluginInventoryIdentity {
 }
 
 export class ConsentOutstandingCheckDto implements ConsentOutstandingCheck {
-  @ApiProperty({ description: 'The permission slug of the check' })
+  @ApiProperty({ description: 'The slug of the requested permission' })
   slug!: string;
 
   @ApiProperty({
     enum: CONSENT_OUTSTANDING_KINDS,
     enumName: 'ConsentOutstandingKind',
     description:
-      'Why the check confers nothing yet. These are stable codes a client can announce or rephrase. ' +
+      'Why the consent decision confers nothing yet. These are stable codes a client can announce or rephrase. ' +
       'never_asked: no decision has been made. refused: a durable denial was recorded. risk_raised: the earlier ' +
       'consent no longer covers the permission, whose risk has risen since. outstanding_elsewhere: only another ' +
-      'scope can answer it, such as a server admin for a server-consented check seen from a household or user.',
+      'scope can answer it, such as a server admin for a server-consented permission seen from a household or user.',
   })
   kind!: ConsentOutstandingKind;
 
   @ApiProperty({
     description:
-      'True for a permission the plugin says it cannot work without: while such a check is outstanding the unit ' +
+      'True for a permission the plugin says it cannot work without: while such a permission is outstanding the unit ' +
       'reads review_pending and keeps running on the grants it gave, with the ability denying what was not ' +
-      'granted. False for an optional check, which only switches its feature off.',
+      'granted. False for an optional permission, which switches its feature off; it holds the unit in ' +
+      'review_pending only when kind is risk_raised, stale consent on an optional permission.',
   })
   required!: boolean;
 
   @ApiProperty({
     type: String,
     nullable: true,
-    description: 'The manifest feature name the check belongs to; null for a check that covers the whole plugin',
+    description:
+      'The manifest feature name the permission belongs to; null for a permission that covers the whole plugin',
   })
   feature!: string | null;
 
@@ -179,14 +181,18 @@ export class PluginConsentStandingDto implements PluginConsentStandingReport {
   @ApiProperty({
     type: [ConsentOutstandingCheckDto],
     description:
-      'Required checks that confer nothing yet. While any remain, the unit state is review_pending: the unit ' +
-      'keeps its unit enablement and consent standing is worked out on every read, never stored (#1149).',
+      'Required permissions that confer nothing yet. While any remain, the unit state is review_pending: the unit ' +
+      'keeps its unit enablement and consent standing is worked out on every read, never stored (#1149). ' +
+      'An optional permission whose risk has risen is listed under optionalOff, and holds the unit in review_pending too.',
   })
   outstanding!: ConsentOutstandingCheckDto[];
 
   @ApiProperty({
     type: [ConsentOutstandingCheckDto],
-    description: 'Optional checks that confer nothing yet. Each switches its feature off without holding the unit.',
+    description:
+      'Optional permissions that confer nothing yet. Each switches its feature off. One of kind risk_raised, a ' +
+      'granted permission whose risk has since risen, also holds the unit in review_pending, since the unit is ' +
+      'asked to re-consent to it; a refused or never-chosen one does not (#1661).',
   })
   optionalOff!: ConsentOutstandingCheckDto[];
 
@@ -215,9 +221,10 @@ class ServerUnitStateDto implements PluginInventoryServerUnitState {
       'GET /plugins/:slug/features reports for the Server unit. off: the Server switch is off, or the plugin is ' +
       'uninstalled; while the Server switch is off the unit reads off, even when the stored manifest cannot be ' +
       'read. on: running with every server-scope permission the plugin asks for. review_pending: running ' +
-      'on what was agreed while required server-scope permissions are outstanding, see consent; a server admin ' +
-      'answers them with a review. unavailable: switched on, but the stored manifest cannot be read. Worked out on ' +
-      'every read, never stored.',
+      'on what was agreed while required server-scope permissions are outstanding, or an optional one the server ' +
+      'granted has a risk that rose, see consent; a server admin answers them with a review, and can also ' +
+      'refuse the optional one with a toggle. unavailable: switched on, but the stored manifest cannot be ' +
+      'read. Worked out on every read, never stored.',
   })
   state!: PluginUnitStateCode;
 
@@ -301,8 +308,9 @@ class UnitStateDto implements PluginInventoryUnitState {
     description:
       'The unit state, a stable code a client can announce or rephrase. off: no unit enablement, or it is switched ' +
       'off. on: running with everything the plugin asks for. review_pending: running on what was agreed while ' +
-      'required checks are outstanding, see consent; it can list only outstanding_elsewhere entries, a ' +
-      'server-scope permission a server admin must answer, and a client renders that as waiting on the server ' +
+      'required permissions are outstanding, or an optional permission the unit granted has a risk that rose, see ' +
+      'consent. A unit can read review_pending with an outstanding list of only outstanding_elsewhere entries, a ' +
+      'server-scope permission a server admin must answer; a client renders that as waiting on the server ' +
       'admin, not as a prompt the household or user can accept. ' +
       'needs_configuration: switched on, but the settings do not fit the active schema; supplying a conforming ' +
       'document heals it. unavailable: switched on, but the server cannot run it for this unit, because the ' +

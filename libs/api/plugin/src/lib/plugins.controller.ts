@@ -420,7 +420,7 @@ export class PluginsController {
       'stands. It applies the declares[] catalog diff, and reports the household and user units owing a fresh decision per axis on the ' +
       'response (reconsentHouseholdUnits, reconsentUserUnits). Those units keep whatever they were running: one ' +
       'owing a required permission reads review_pending until its owner decides, and one owing only a risk-raised ' +
-      'optional permission has that feature off (#1149). Activation is DB-side — the running instance keeps the prior code until the ' +
+      'optional permission has that feature off and reads review_pending too (#1149, #1661). Activation is DB-side — the running instance keeps the prior code until the ' +
       'next restart (restartRequired). Enforcement of the confirmation sets stays in the service; the 409 ' +
       'challenge bodies carry the prompt inputs to re-submit verbatim. The body names the staging it answers with ' +
       'the stagingId the staged-update read reported (#357).',

@@ -527,6 +527,45 @@ describe('PluginFeatureStateService', () => {
       ]);
     });
 
+    it('a Granted optional row at a risk the catalog has since raised reads review_pending and lists it under optionalOff (#1661)', async () => {
+      db.permission.findMany.mockResolvedValue([
+        riskRow('feedback:read'),
+        riskRow('create:notification', RiskLevel.High),
+        riskRow('update:calendar'),
+        riskRow('read:public_content'),
+      ] as never);
+
+      const result = await service.resolveForUnit('plg_1', HOUSEHOLD_UNIT);
+
+      // Activation asks the unit to re-consent to it (#1369), so the state
+      // agrees: the plugin keeps running on the grants it has.
+      expect(result).toMatchObject({ served: true, state: 'review_pending' });
+      expect(result?.consent.outstanding).toEqual([]);
+      expect(result?.consent.optionalOff).toEqual([
+        expect.objectContaining({ slug: 'create:notification', kind: 'risk_raised', required: false }),
+      ]);
+    });
+
+    it('stale consent on a server-scope optional permission reads on from a household and lists outstanding_elsewhere: only the server can answer it (#1661)', async () => {
+      db.permission.findMany.mockResolvedValue([
+        riskRow('feedback:read', RiskLevel.High),
+        riskRow('create:notification'),
+        riskRow('update:calendar'),
+        riskRow('read:public_content'),
+      ] as never);
+
+      const result = await service.resolveForUnit('plg_1', HOUSEHOLD_UNIT);
+
+      // The standing asks who owns the permission first, so the kind is not
+      // risk_raised here and the rule that holds a unit in review does not
+      // reach a household for a grant it does not own.
+      expect(result).toMatchObject({ served: true, state: 'on' });
+      expect(result?.consent.outstanding).toEqual([]);
+      expect(result?.consent.optionalOff).toEqual([
+        expect.objectContaining({ slug: 'feedback:read', kind: 'outstanding_elsewhere', required: false }),
+      ]);
+    });
+
     it('a server-consented required check with a raised risk reads outstanding_elsewhere from a household (#1149)', async () => {
       // Seen from a household, a server-consented check is the server admin's
       // to answer, so the unit is told the cure lies elsewhere.

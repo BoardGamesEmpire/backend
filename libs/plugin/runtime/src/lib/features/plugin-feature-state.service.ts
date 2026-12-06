@@ -356,7 +356,7 @@ export class PluginFeatureStateService {
       enabled: unit.scopeType === 'Server' ? plugin.enabled : unitState.enabled,
       serverEnabled: plugin.enabled,
       dormancy,
-      outstandingCount: consent.outstanding.length,
+      standing: consent,
     });
 
     const featureBound = validated.permissionChecks.filter((check) => check.feature !== undefined);

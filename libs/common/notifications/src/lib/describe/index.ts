@@ -6,6 +6,7 @@ import { GAME_DESCRIBERS } from './game';
 import { HOUSEHOLD_DESCRIBERS } from './household';
 import type { NotificationDescribers, NotificationDescription } from './notification-description';
 import { describeAs } from './notification-description';
+import { PLUGIN_DESCRIBERS } from './plugin';
 import { SERVER_DESCRIBERS } from './server';
 
 export type {
@@ -20,6 +21,7 @@ export const NOTIFICATION_DESCRIBERS: NotificationDescribers = {
   ...EVENT_DESCRIBERS,
   ...GAME_DESCRIBERS,
   ...HOUSEHOLD_DESCRIBERS,
+  ...PLUGIN_DESCRIBERS,
   ...SERVER_DESCRIBERS,
 };
 

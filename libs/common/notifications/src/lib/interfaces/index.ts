@@ -331,6 +331,35 @@ export interface UsernameVariantAssignedPayload {
 }
 
 /**
+ * The consent unit a plugin consent notification is about (#1645). A user unit
+ * is always the recipient's own, so it names no one.
+ */
+export type PluginConsentUnitPayload =
+  { consentScope: 'household'; householdId: string; householdName: string } | { consentScope: 'user' };
+
+/**
+ * The plugin and the version a consent notification is about (#1645).
+ * `pluginName` is its display name in the server's default locale, worked out
+ * when the notification is sent.
+ */
+export interface PluginConsentRefPayload {
+  pluginName: string;
+  pluginSlug: string;
+  version: string;
+}
+
+/** An activation asked a consent unit for nothing; sent to the unit's people (#1645). */
+export type PluginUpdateActivatedPayload = PluginConsentRefPayload & PluginConsentUnitPayload;
+
+/**
+ * A staged update would ask a consent unit for permissions, or an activation
+ * left the unit in review pending; sent to the unit's people (#1645).
+ * `permissionSlugs` is what the unit would owe or owes, in manifest order. The
+ * message names none: the consent surface shows each in plain language.
+ */
+export type PluginConsentOwedPayload = PluginUpdateActivatedPayload & { permissionSlugs: string[] };
+
+/**
  * The outcome of the test email an admin asked for (#654), sent to that admin
  * alone. `code` is the stable failure code, `null` when the mail went; `message`
  * is the plain-language outcome as a `t()` marker, which `I18nResponseInterceptor`
@@ -393,6 +422,9 @@ export type NotificationPayloadMap = {
   [NotificationType.MailTestResult]: MailTestResultPayload;
   [NotificationType.MediaContributionReclaimExpired]: MediaContributionReclaimExpiredPayload;
   [NotificationType.MediaContributionRejected]: MediaContributionRejectedPayload;
+  [NotificationType.PluginReviewPending]: PluginConsentOwedPayload;
+  [NotificationType.PluginUpdateActivated]: PluginUpdateActivatedPayload;
+  [NotificationType.PluginUpdateStaged]: PluginConsentOwedPayload;
   [NotificationType.UsernameVariantAssigned]: UsernameVariantAssignedPayload;
   [NotificationType.WatchedExpansionImported]: WatchedExpansionImportedPayload;
 };

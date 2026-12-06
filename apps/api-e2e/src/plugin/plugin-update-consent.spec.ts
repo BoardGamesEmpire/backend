@@ -1,11 +1,13 @@
 import type { Plugin } from '@bge/database';
 import {
+  NotificationType,
   PluginConsentActKind,
   PluginGrantScope,
   PluginGrantStatus,
   PluginLifecycleEventType,
   PluginScope,
   RiskLevel,
+  SystemRole,
 } from '@bge/database';
 import type { Actors, SessionActor } from '@bge/testing-e2e';
 import { createActors, pollUntil } from '@bge/testing-e2e';
@@ -13,6 +15,7 @@ import type { PluginManifest } from '@boardgamesempire/plugin-manifest';
 import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
+import { notificationPage } from '../notification/notification-wire';
 import { restoreShippedCatalog } from '../permission-catalog/shipped-catalog';
 import { deferredRequest } from '../support/deferred-request';
 import { requireBaseUrl } from '../support/e2e-env';
@@ -702,6 +705,226 @@ describe('plugin update consent (approve/reject/pending)', () => {
           }),
         ]),
       );
+    });
+
+    it('activation sends review pending to owing units and update activated to settled ones, never both, and nothing to switched-off units (#1645)', async () => {
+      // Households and users alike: one switched-on unit that owes the new
+      // required permission, one that answered it ahead of time, and one
+      // switched off. Rosters are arranged before anyone sends a request:
+      // the API caches each user's ability on first use (#256).
+      const admin = await actors.admin();
+      const [ownerA, adminA, memberA, ownerB, ownerC, userOwing, userSettled, userOff] = await Promise.all(
+        Array.from({ length: 8 }, () => actors.user()),
+      );
+      const [{ household: owing }, { household: settled }, { household: off }] = await Promise.all([
+        actors.householdWithMembers({
+          owner: ownerA,
+          members: [
+            { actor: adminA, role: SystemRole.HouseholdAdmin },
+            { actor: memberA, role: SystemRole.HouseholdMember },
+          ],
+        }),
+        actors.householdWithMembers({ owner: ownerB }),
+        actors.householdWithMembers({ owner: ownerC }),
+      ]);
+      const { plugin } = await arrangeStagedPlugin(
+        [MANAGE_DIGEST_CHECK, HOUSEHOLD_CHECK, USER_SCOPE_CHECK],
+        undefined,
+        {
+          scope: 'household',
+        },
+      );
+
+      await db.client.householdPlugin.createMany({
+        data: [
+          { householdId: owing.id, pluginId: plugin.id, enabled: true, config: {} },
+          { householdId: settled.id, pluginId: plugin.id, enabled: true, config: {} },
+          { householdId: off.id, pluginId: plugin.id, enabled: false, config: {} },
+        ],
+      });
+      await db.client.userPlugin.createMany({
+        data: [
+          { userId: userOwing.user.id, pluginId: plugin.id, enabled: true },
+          { userId: userSettled.user.id, pluginId: plugin.id, enabled: true },
+          { userId: userOff.user.id, pluginId: plugin.id, enabled: false },
+        ],
+      });
+      await arrangeHouseholdGrant(plugin, settled.id);
+      await db.client.pluginGrant.create({
+        data: {
+          pluginId: plugin.id,
+          scopeType: PluginGrantScope.User,
+          scopeId: userSettled.user.id,
+          permissionSlug: USER_SCOPE_CHECK.slug,
+          status: PluginGrantStatus.Granted,
+          actId: FIXTURE_ACT_ID,
+          decidedAt: new Date(),
+          decidedRiskLevel: RiskLevel.Low,
+        },
+      });
+
+      const response = await approve(admin, plugin.slug).expect(200);
+
+      expect(response.body.reconsentHouseholdUnits).toEqual([
+        { householdId: owing.id, outstanding: [HOUSEHOLD_CHECK.slug] },
+      ]);
+      expect(response.body.reconsentUserUnits).toEqual([
+        { userId: userOwing.user.id, outstanding: [USER_SCOPE_CHECK.slug] },
+      ]);
+
+      // The notifier writes after the response: wait for every row this
+      // activation is known to send, then read every consent row of everyone,
+      // so the people who must hear nothing are checked after the rest landed.
+      const told = [ownerA, adminA, ownerB, userOwing, userSettled].map((actor) => actor.user.id);
+      const everyone = [ownerA, adminA, memberA, ownerB, ownerC, userOwing, userSettled, userOff].map(
+        (actor) => actor.user.id,
+      );
+      const consentTypes = [
+        NotificationType.PluginReviewPending,
+        NotificationType.PluginUpdateActivated,
+        NotificationType.PluginUpdateStaged,
+      ];
+      const consentRows = (userIds: readonly string[]) =>
+        db.client.notification.findMany({ where: { type: { in: consentTypes }, userId: { in: [...userIds] } } });
+
+      await pollUntil(
+        async () => {
+          const rows = await consentRows(told);
+
+          return new Set(rows.map((row) => row.userId)).size === told.length ? rows : undefined;
+        },
+        {
+          description: `a consent notification for each switched-on unit's people of '${plugin.slug}'`,
+          timeoutMs: 5_000,
+        },
+      );
+
+      const rows = await consentRows(everyone);
+
+      // Exactly one each: review pending where the unit owes, update activated
+      // where it owes nothing, never both, and nothing for the household's
+      // member or for either switched-off unit.
+      expect(rows.map((row) => [row.userId, row.type]).sort()).toEqual(
+        [
+          [ownerA.user.id, NotificationType.PluginReviewPending],
+          [adminA.user.id, NotificationType.PluginReviewPending],
+          [userOwing.user.id, NotificationType.PluginReviewPending],
+          [ownerB.user.id, NotificationType.PluginUpdateActivated],
+          [userSettled.user.id, NotificationType.PluginUpdateActivated],
+        ].sort(),
+      );
+
+      // Read back as each recipient reads it: a translated title and body,
+      // and a target that opens the unit's consent surface.
+      const readAs = async (actor: SessionActor) =>
+        notificationPage(
+          await request(baseUrl).get('/api/notifications').set(actor.headers).expect(200),
+          'GET /api/notifications',
+        ).notifications;
+
+      expect(await readAs(adminA)).toEqual([
+        expect.objectContaining({
+          type: NotificationType.PluginReviewPending,
+          message: {
+            title: `Demo Sink needs a review for ${owing.name}`,
+            body: expect.stringContaining('1.3.0'),
+          },
+          target: { kind: 'pluginConsent', pluginSlug: plugin.slug, consentScope: 'household', householdId: owing.id },
+        }),
+      ]);
+      expect(await readAs(userSettled)).toEqual([
+        expect.objectContaining({
+          type: NotificationType.PluginUpdateActivated,
+          message: { title: 'Demo Sink was updated', body: expect.stringContaining('1.3.0') },
+          target: { kind: 'pluginConsent', pluginSlug: plugin.slug, consentScope: 'user' },
+        }),
+      ]);
+    });
+
+    it('stale consent on an optional permission reads review_pending on the inventory after activation, and its unit gets review pending (#1661)', async () => {
+      // The household granted an optional permission at Low, and the Owner
+      // has since raised it: the grant no longer covers. The unit state reads
+      // review_pending, as the re-consent activation sends, so the
+      // notification and the inventory agree.
+      const HOUSEHOLD_OPTIONAL_CHECK: Check = { ...HOUSEHOLD_CHECK, required: false };
+      const admin = await actors.admin();
+      const catalogOwner = await actors.owner();
+      const [owner, settledUser] = await Promise.all([actors.user(), actors.user()]);
+      const { household } = await actors.householdWithMembers({ owner });
+      const checks = [MANAGE_DIGEST_CHECK, HOUSEHOLD_OPTIONAL_CHECK];
+      const { plugin } = await arrangeStagedPlugin(checks, undefined, { scope: 'household', activeChecks: checks });
+      await arrangeServerDecisions(plugin);
+      await arrangeHouseholdGrant(plugin, household.id);
+      await db.client.householdPlugin.create({
+        data: { householdId: household.id, pluginId: plugin.id, enabled: true, config: {} },
+      });
+      // A switched-on user unit the update asks nothing of, so activation
+      // writes an update-activated row, which the end of the case waits for.
+      await db.client.userPlugin.create({ data: { userId: settledUser.user.id, pluginId: plugin.id, enabled: true } });
+
+      // The control: while the grant covers, the household reads on.
+      expect(await householdUnitState(owner, household.id, plugin.slug)).toMatchObject({ state: 'on' });
+
+      try {
+        await request(baseUrl)
+          .patch(`/api/permission-catalog/permissions/${HOUSEHOLD_OPTIONAL_CHECK.slug}`)
+          .set(catalogOwner.headers)
+          .send({ riskLevel: RiskLevel.Medium })
+          .expect(200);
+
+        const response = await approve(admin, plugin.slug).expect(200);
+
+        expect(response.body.reconsentHouseholdUnits).toEqual([
+          { householdId: household.id, outstanding: [HOUSEHOLD_OPTIONAL_CHECK.slug] },
+        ]);
+        // The permission stays listed as optional and off for a raised risk;
+        // the state is what changes (#1661).
+        expect(await householdUnitState(owner, household.id, plugin.slug)).toMatchObject({
+          state: 'review_pending',
+          consent: {
+            outstanding: [],
+            optionalOff: [expect.objectContaining({ slug: HOUSEHOLD_OPTIONAL_CHECK.slug, kind: 'risk_raised' })],
+          },
+        });
+
+        const [reviewPending] = await pollUntil(
+          async () => {
+            const found = await db.client.notification.findMany({
+              where: { type: NotificationType.PluginReviewPending, userId: owner.user.id },
+            });
+
+            return found.length > 0 ? found : undefined;
+          },
+          { description: `the review-pending notification for '${plugin.slug}'`, timeoutMs: 5_000 },
+        );
+
+        expect(reviewPending.payload).toMatchObject({
+          consentScope: 'household',
+          householdId: household.id,
+          permissionSlugs: [HOUSEHOLD_OPTIONAL_CHECK.slug],
+        });
+        // The unit owes, so it is not also told the update landed. The
+        // notifier writes update activated after review pending, so wait for
+        // the settled unit's row first: the count below then runs after that
+        // write, not before it.
+        await pollUntil(
+          async () => {
+            const found = await db.client.notification.findMany({
+              where: { type: NotificationType.PluginUpdateActivated, userId: settledUser.user.id },
+            });
+
+            return found.length > 0 ? found : undefined;
+          },
+          { description: `the update-activated notification for '${plugin.slug}'`, timeoutMs: 5_000 },
+        );
+        expect(
+          await db.client.notification.count({
+            where: { type: NotificationType.PluginUpdateActivated, userId: owner.user.id },
+          }),
+        ).toBe(0);
+      } finally {
+        await restoreShippedCatalog(db.client);
+      }
     });
 
     it('re-writes a risk-escalated required server decision at today’s risk, under the approval’s act (#1336)', async () => {

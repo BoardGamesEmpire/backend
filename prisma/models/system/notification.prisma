@@ -172,5 +172,22 @@ enum NotificationType {
    */
   UsernameVariantAssigned
 
+  /**
+   * Plugin consent notifications (#1645), each sent to the consent unit's
+   * people: a household unit's household owners and household admins, a user
+   * unit's own user. The server unit is never notified.
+   * PluginUpdateStaged: a staged update asks the unit for permissions it
+   * doesn't hold. Sent while the update waits for a server admin.
+   * PluginUpdateActivated: an activation asked the unit for nothing.
+   * PluginReviewPending: an activation left the unit in review pending, with
+   * permissions waiting for an answer.
+   * Payload of the first and third: { pluginName, pluginSlug, version, scope,
+   * householdId?, householdName?, permissionSlugs }; of the second, the same
+   * without permissionSlugs.
+   */
+  PluginUpdateStaged
+  PluginUpdateActivated
+  PluginReviewPending
+
   @@map("notification_types")
 }

@@ -1,16 +1,33 @@
 import { PLUGIN_UNIT_DORMANCY_CODES } from '@bge/database';
+import type { ConsentOutstandingCheck } from '../consent/plugin-consent-standing.types';
 import type { PluginUnitStateCode } from './plugin-unit-state';
 import { derivePluginUnitState, PLUGIN_UNIT_STATE_CODES } from './plugin-unit-state';
 
 describe('derivePluginUnitState (#1149)', () => {
   type Input = Parameters<typeof derivePluginUnitState>[0];
 
+  const check = (overrides: Partial<ConsentOutstandingCheck> = {}): ConsentOutstandingCheck => ({
+    feature: null,
+    kind: 'never_asked',
+    reason: 'The plugin asks for this',
+    required: true,
+    riskLevel: 'Low',
+    slug: 'update:calendar',
+    ...overrides,
+  });
+
+  // `n` required permissions the unit owes.
+  const owing = (n: number): Input['standing'] => ({
+    outstanding: Array.from({ length: n }, (_, index) => check({ slug: `update:calendar-${index}` })),
+    optionalOff: [],
+  });
+
   const base: Input = {
     anchored: true,
     enabled: true,
     serverEnabled: true,
     dormancy: null,
-    outstandingCount: 0,
+    standing: owing(0),
   };
 
   // Precedence, strongest first (#1149): off, unavailable,
@@ -25,7 +42,7 @@ describe('derivePluginUnitState (#1149)', () => {
         enabled: false,
         serverEnabled: false,
         dormancy: 'unavailable',
-        outstandingCount: 3,
+        standing: owing(3),
       },
       'off',
     ],
@@ -36,7 +53,7 @@ describe('derivePluginUnitState (#1149)', () => {
     ],
     [
       'dormancy unavailable outranks outstanding consent (#1151)',
-      { ...base, dormancy: 'unavailable', outstandingCount: 1 },
+      { ...base, dormancy: 'unavailable', standing: owing(1) },
       'unavailable',
     ],
     [
@@ -51,11 +68,41 @@ describe('derivePluginUnitState (#1149)', () => {
     ],
     [
       'a non-conforming configuration reads needs_configuration even with consent outstanding',
-      { ...base, dormancy: 'needs_configuration', outstandingCount: 1 },
+      { ...base, dormancy: 'needs_configuration', standing: owing(1) },
       'needs_configuration',
     ],
-    ['an outstanding required permission reads review_pending', { ...base, outstandingCount: 1 }, 'review_pending'],
+    ['an outstanding required permission reads review_pending', { ...base, standing: owing(1) }, 'review_pending'],
     ['an enabled, conforming, fully consented unit reads on', base, 'on'],
+    [
+      'stale consent on an optional permission reads review_pending: the unit is asked to re-consent to it (#1661)',
+      {
+        ...base,
+        standing: { outstanding: [], optionalOff: [check({ kind: 'risk_raised', required: false })] },
+      },
+      'review_pending',
+    ],
+    [
+      'an optional permission refused or never chosen reads on: nothing is owed, only its feature is off (#1661)',
+      {
+        ...base,
+        standing: {
+          outstanding: [],
+          optionalOff: [
+            check({ kind: 'refused', required: false }),
+            check({ kind: 'never_asked', required: false, slug: 'create:notification' }),
+          ],
+        },
+      },
+      'on',
+    ],
+    [
+      'stale consent on an optional permission the server owns, seen from a household, reads on: only the server can answer it (#1661)',
+      {
+        ...base,
+        standing: { outstanding: [], optionalOff: [check({ kind: 'outstanding_elsewhere', required: false })] },
+      },
+      'on',
+    ],
   ])('%s', (_label, input, expected) => {
     expect(derivePluginUnitState(input)).toBe(expected);
   });

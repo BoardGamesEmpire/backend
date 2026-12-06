@@ -1322,7 +1322,7 @@ Retyping each Critical-risk permission that an install or update gives server co
 _Avoid_: second factor, typed confirmation
 
 **Unit enablement**:
-A household's or user's own participation in a plugin: their on/off choice and their settings. A household creates it by switching the plugin on; a user creates theirs the same way, for a plugin that asks something of users. A client receives one of five state codes for a unit: `off` (not switched on, or no unit enablement), `on` (running with everything the plugin asks for), `review_pending` (running on what was agreed while a required permission is outstanding), `needs_configuration` (switched on but its settings no longer fit the plugin) and `unavailable` (switched on, but the server cannot run it for this unit: the server switch is off, the stored manifest cannot be read, this version has no surface at the unit's scope, or its settings schema cannot be used). Beside the state code, a client receives the unit's dormancy, whether or not the unit is switched on.
+A household's or user's own participation in a plugin: their on/off choice and their settings. A household creates it by switching the plugin on; a user creates theirs the same way, for a plugin that asks something of users. A client receives one of five state codes for a unit: `off` (not switched on, or no unit enablement), `on` (running with everything the plugin asks for), `review_pending` (running on what was agreed while a required permission is outstanding or a granted optional one's risk rose), `needs_configuration` (switched on but its settings no longer fit the plugin) and `unavailable` (switched on, but the server cannot run it for this unit: the server switch is off, the stored manifest cannot be read, this version has no surface at the unit's scope, or its settings schema cannot be used). Beside the state code, a client receives the unit's dormancy, whether or not the unit is switched on.
 _Avoid_: enablement row, anchor, enrolled, unit row
 
 **Re-consent**:
@@ -1330,7 +1330,7 @@ A fresh answer a unit owes because an update made a permission newly required fo
 _Avoid_: reconsent, re-prompt
 
 **Review pending**:
-The state of a unit that is switched on and running while its consent standing lists a required permission; the plugin runs on the grants it has.
+The state of a unit that is switched on and running while its consent standing lists a required permission as outstanding, or an optional permission it granted has a risk that rose. The outstanding permission can be the unit's own to answer, when it owes re-consent, or a server admin's, when the unit is waiting on the server. The plugin runs on the grants it has.
 _Avoid_: suspension, suspended, suspended for consent, disabled, auto-disabled
 
 **Pre-consent**:

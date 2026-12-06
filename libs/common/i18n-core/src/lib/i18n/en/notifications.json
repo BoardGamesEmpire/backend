@@ -154,5 +154,20 @@
     "title": "Your username is {username}, because {requestedUsername} was taken",
     "body_changeable": "You can change your username",
     "body_ask_admin": "A server admin can change it"
+  },
+  "plugin_update_staged": {
+    "title_household": "An update to {pluginName} asks {householdName} for permissions",
+    "title_user": "An update to {pluginName} asks you for permissions",
+    "body": "Version {version} is waiting for a server admin's approval. You can answer now, without waiting for it."
+  },
+  "plugin_update_activated": {
+    "title_household": "{pluginName} was updated for {householdName}",
+    "title_user": "{pluginName} was updated",
+    "body": "Version {version} has no permissions waiting for an answer."
+  },
+  "plugin_review_pending": {
+    "title_household": "{pluginName} needs a review for {householdName}",
+    "title_user": "{pluginName} needs your review",
+    "body": "Version {version} has permissions waiting for an answer. Until they are answered, it uses only what was agreed."
   }
 }

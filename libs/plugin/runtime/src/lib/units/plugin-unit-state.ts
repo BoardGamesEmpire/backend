@@ -1,4 +1,5 @@
 import type { PluginUnitDormancy } from '@bge/database';
+import type { PluginConsentStanding } from '../consent/plugin-consent-standing.types';
 
 /**
  * The five stable codes a client receives for a plugin's state at one
@@ -32,12 +33,19 @@ const STATE_OF_DORMANCY: { readonly [D in PluginUnitDormancy]: D & PluginUnitSta
  * anyone while it is off; the ability path refuses an unreadable manifest,
  * PR #1155 review). A dormancy of `needs_configuration` follows, cured by
  * supplying a conforming document; neither is hidden behind consent the unit
- * could give and still not be served. Outstanding required permissions read
- * `review_pending`; only then `on`.
+ * could give and still not be served. A unit whose consent standing holds it
+ * in review reads `review_pending`; only then `on`.
  *
- * `outstandingCount` counts required permissions only — a refused optional
- * permission switches its feature off but never holds the unit in review
- * (#1149).
+ * The standing holds the unit in review when a required permission is
+ * outstanding, whether the unit owes it or a server admin must answer it
+ * (`outstanding_elsewhere`), or when an optional permission it granted has a
+ * risk that has since risen (`risk_raised`): activation asks it to re-consent
+ * to that one too, so the state agrees with what it was told (#1661). An
+ * optional permission the unit refused or never chose only switches its
+ * feature off, and an optional one the server owns is not the unit's to
+ * answer, so neither holds it in review (#1149). The Server unit is read by
+ * the same rule: stale consent on an optional server-scope permission holds it
+ * in review too.
  */
 export function derivePluginUnitState(input: {
   readonly anchored: boolean;
@@ -46,10 +54,12 @@ export function derivePluginUnitState(input: {
   readonly dormancy: PluginUnitDormancy | null;
 
   readonly enabled: boolean;
-  readonly outstandingCount: number;
 
   /** The plugin's server switch, under which the unit's own switch sits. */
   readonly serverEnabled: boolean;
+
+  /** The unit's consent standing, which the caller already holds from the same read. */
+  readonly standing: Pick<PluginConsentStanding, 'outstanding' | 'optionalOff'>;
 }): PluginUnitStateCode {
   if (!input.anchored || !input.enabled) {
     return 'off';
@@ -63,5 +73,8 @@ export function derivePluginUnitState(input: {
     return STATE_OF_DORMANCY[input.dormancy];
   }
 
-  return input.outstandingCount > 0 ? 'review_pending' : 'on';
+  const owesRequired = input.standing.outstanding.length > 0;
+  const owesStaleOptional = input.standing.optionalOff.some((check) => check.kind === 'risk_raised');
+
+  return owesRequired || owesStaleOptional ? 'review_pending' : 'on';
 }
