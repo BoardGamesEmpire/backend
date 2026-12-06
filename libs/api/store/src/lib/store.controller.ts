@@ -44,13 +44,13 @@ export class StoreController {
   constructor(private readonly stores: StoreService) {}
 
   /**
-   * The store list is installation data with no permissioned resource behind
-   * it, like `GET /languages`, so it is open to anyone, signed in or not, and
+   * The store list is server data with no permissioned resource behind it,
+   * like `GET /languages`, so it is open to anyone, signed in or not, and
    * declares no list scope: it isn't a paginated envelope, which is what a
    * scope declaration guards.
    *
-   * Never cached. An admin's rename or retirement must show on the next read,
-   * and the table is a handful of rows.
+   * Never cached. A server admin's rename or retirement must show on the next
+   * read, and the table is a handful of rows.
    */
   @ApiOperation({
     summary: 'List stores',
@@ -99,7 +99,7 @@ export class StoreController {
   @ApiSecurity('api_key')
   @ApiParam(STORE_ID_PARAM)
   @ApiOkResponse({ type: StoreResponseDto, description: 'The store as it now stands: `{ store }`.' })
-  @ApiResponse({ status: Http.BadRequest, description: `No field sent; ${INVALID_FIELDS}` })
+  @ApiResponse({ status: Http.BadRequest, description: `No field sent (code NOTHING_TO_UPDATE); ${INVALID_FIELDS}` })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
   @ApiResponse({ status: Http.NotFound, description: NOT_FOUND })

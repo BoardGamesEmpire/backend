@@ -1,9 +1,10 @@
 import type { Logger } from '@nestjs/common';
 import type { PrismaClient } from '../client';
+import { Prisma } from '../client';
 
 /**
  * The stores the server ships (#933). A key is fixed and never changes: it is
- * how a later sync finds the store whatever an admin renamed it.
+ * how a later sync finds the store whatever a server admin renamed it.
  */
 export const SEEDED_STORES: readonly { readonly key: string; readonly name: string; readonly siteUrl: string }[] = [
   { key: 'steam', name: 'Steam', siteUrl: 'https://store.steampowered.com/' },
@@ -21,11 +22,16 @@ export const SEEDED_STORES: readonly { readonly key: string; readonly name: stri
  * Seeds the shipped stores, creating only the ones whose key is missing.
  *
  * Unlike the game lengths, which every start writes back to the shipped
- * values, a store never gets an update here: an admin's rename, address
- * change or retirement of a seeded store must survive a restart (#933).
+ * values, a seeded store already keyed is never touched: a server admin's
+ * rename, address change or retirement of it must survive a restart (#933).
+ *
  * `skipDuplicates` also skips a store the `lower(name)` index refuses because
- * an admin already took the name for a store of their own; that one stays
- * absent, and the log names it.
+ * a server admin already added a store under that name. A sync finds its
+ * store by key (#936 looks up `steam`), so the key must exist on every server,
+ * and the store a server admin added under that name is that store: the key
+ * is given to it, when it has none, and nothing else of it changes. The match
+ * is `lower(name)` equality, exactly what the index compares. A name a store
+ * with another key holds leaves the key missing, and the log says so.
  */
 export async function storesSeed(prisma: PrismaClient, logger: Logger) {
   const { count } = await prisma.store.createMany({ data: [...SEEDED_STORES], skipDuplicates: true });
@@ -45,11 +51,37 @@ export async function storesSeed(prisma: PrismaClient, logger: Logger) {
       })
     ).map(({ key }) => key),
   );
-  const skipped = SEEDED_STORES.filter(({ key }) => !present.has(key)).map(({ key }) => key);
+  const missing = SEEDED_STORES.filter(({ key }) => !present.has(key));
 
   logger.log(`Seeded ${count} new stores, kept the ${present.size - count} already there`);
 
-  if (skipped.length > 0) {
-    logger.warn(`Skipped seeded stores whose name another store already holds: ${skipped.join(', ')}`);
+  const given: string[] = [];
+  const leftOut: string[] = [];
+  for (const { key, name } of missing) {
+    // Raw SQL so the match is the index's own lower(name) equality, not the
+    // ILIKE Prisma's case-insensitive mode sends.
+    const changed = await prisma.$executeRaw(
+      Prisma.sql`UPDATE stores SET key = ${key} WHERE key IS NULL AND lower(name) = lower(${name})`,
+    );
+    (changed > 0 ? given : leftOut).push(key);
+  }
+
+  if (given.length > 0) {
+    logger.log(`Gave seeded keys to the stores a server admin added under their names: ${given.join(', ')}`);
+  }
+
+  if (leftOut.length === 0) {
+    return;
+  }
+
+  // Another server process booting at the same time may have given the key
+  // first; only a key still missing is worth a warning.
+  const nowPresent = new Set(
+    (await prisma.store.findMany({ where: { key: { in: leftOut } }, select: { key: true } })).map(({ key }) => key),
+  );
+  const stillMissing = leftOut.filter((key) => !nowPresent.has(key));
+
+  if (stillMissing.length > 0) {
+    logger.warn(`Left out seeded stores whose name a store with another key holds: ${stillMissing.join(', ')}`);
   }
 }

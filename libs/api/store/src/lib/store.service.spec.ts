@@ -1,8 +1,8 @@
 import { ResourceType } from '@bge/database';
 import { uniqueViolation } from '@bge/database/testing';
 import type { MockDatabaseService } from '@bge/testing';
-import { createTestingModuleWithDb, rawQueryText } from '@bge/testing';
-import { BadRequestException, HttpStatus } from '@nestjs/common';
+import { createMockDatabaseService, createTestingModuleWithDb, rawQueryText } from '@bge/testing';
+import { HttpStatus } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { plainToInstance } from 'class-transformer';
 import { ListStoresQueryDto } from './dto/list-stores.query.dto';
@@ -96,7 +96,7 @@ describe('StoreService', () => {
     });
   });
 
-  describe('admin writes', () => {
+  describe('server admin writes', () => {
     /** A store as a write reads and returns it: the events' snapshot. */
     const snapshot = (overrides: Partial<StoreSnapshot> = {}): StoreSnapshot => ({
       id: 'store-1',
@@ -120,10 +120,17 @@ describe('StoreService', () => {
 
     let steps: string[];
 
+    /**
+     * The client a transaction's callback receives: a mock of its own, so a
+     * spec can tell a write inside the transaction from one on the root client,
+     * which would escape the row lock and the commit (#933).
+     */
+    let tx: MockDatabaseService;
+
     /** The stored row, and the row an update leaves, as the mock database answers them. */
     function givenStored(stored: StoreSnapshot | null): void {
-      db.store.findUnique.mockResolvedValue(stored as never);
-      db.store.update.mockImplementation((async ({ data }: { data: Partial<StoreSnapshot> }) => {
+      tx.store.findUnique.mockResolvedValue(stored as never);
+      tx.store.update.mockImplementation((async ({ data }: { data: Partial<StoreSnapshot> }) => {
         steps.push('update');
 
         return { ...stored, ...data };
@@ -140,20 +147,47 @@ describe('StoreService', () => {
 
     beforeEach(() => {
       steps = [];
-      // Runs the callback against the mock and logs the commit, so a spec can
-      // place the emit after it.
+      tx = createMockDatabaseService();
+      // Runs the callback against the transaction's own mock and logs the
+      // commit, so a spec can place the emit after it.
       db.$transaction.mockImplementation((async (operations: unknown) => {
-        const result = await (operations as (tx: MockDatabaseService) => Promise<unknown>)(db);
+        const result = await (operations as (client: MockDatabaseService) => Promise<unknown>)(tx);
         steps.push('commit');
 
         return result;
       }) as never);
-      db.$queryRaw.mockImplementation((async () => {
+      tx.$queryRaw.mockImplementation((async () => {
         steps.push('lock');
 
         return [{ id: 'store-1' }];
       }) as never);
       emitter.emit.mockImplementation(() => steps.push('emit'));
+    });
+
+    // A lock or write on the root client would run outside the transaction:
+    // the lock would end before the write, and two server admins' writes
+    // would no longer take turns (#933).
+    it('locks, reads and writes a store on the transaction, never on the root client (#933)', async () => {
+      const writes: Array<[string, () => Promise<unknown>]> = [
+        ['update', () => service.update('store-1', { name: 'Humble' })],
+        ['retire', () => service.retire('store-1')],
+        ['restore', () => service.restore('store-1')],
+      ];
+
+      for (const [label, write] of writes) {
+        givenStored(snapshot({ retiredAt: label === 'restore' ? NOW : null }));
+        tx.$queryRaw.mockClear();
+        tx.store.update.mockClear();
+
+        await write();
+
+        expect([label, rawQueryText(tx.$queryRaw.mock.calls[0]?.[0])]).toEqual([label, STORE_LOCK]);
+        expect([label, tx.store.update.mock.calls.length]).toEqual([label, 1]);
+      }
+
+      expect(db.$queryRaw).not.toHaveBeenCalled();
+      expect(db.store.findUnique).not.toHaveBeenCalled();
+      expect(db.store.update).not.toHaveBeenCalled();
     });
 
     describe('create', () => {
@@ -204,7 +238,7 @@ describe('StoreService', () => {
         expect(emitter.emit).not.toHaveBeenCalled();
       });
 
-      // The name's is the only unique an admin write can break: the key is
+      // The name's is the only unique a server admin write can break: the key is
       // never written by one, and the id is generated (#933).
       it('answers STORE_NAME_TAKEN for a unique violation that names no constraint (#933)', async () => {
         db.store.create.mockRejectedValue(uniqueViolation({ omitMeta: true }));
@@ -229,14 +263,14 @@ describe('StoreService', () => {
     });
 
     describe('update', () => {
-      it('refuses an edit that names no field, before reading anything (#933)', async () => {
+      // Coded, so a client can tell it from a field that failed validation (#933).
+      it('refuses an edit that names no field with NOTHING_TO_UPDATE, before reading anything (#933)', async () => {
         for (const patch of [{}, { name: undefined, siteUrl: undefined }]) {
-          await expect(service.update('store-1', patch)).rejects.toThrow(BadRequestException);
+          await expect(service.update('store-1', patch)).rejects.toMatchObject(
+            refusal(HttpStatus.BAD_REQUEST, 'NOTHING_TO_UPDATE', 'common.at_least_one_field'),
+          );
         }
 
-        await expect(service.update('store-1', {})).rejects.toMatchObject({
-          response: expect.objectContaining({ key: 'common.at_least_one_field' }),
-        });
         expect(db.$transaction).not.toHaveBeenCalled();
       });
 
@@ -246,7 +280,7 @@ describe('StoreService', () => {
         await expect(service.update('missing', { name: 'Renamed' })).rejects.toMatchObject(
           refusal(HttpStatus.NOT_FOUND, 'STORE_NOT_FOUND', 'errors.store.not_found', { id: 'missing' }),
         );
-        expect(db.store.update).not.toHaveBeenCalled();
+        expect(tx.store.update).not.toHaveBeenCalled();
         expect(emitter.emit).not.toHaveBeenCalled();
       });
 
@@ -257,14 +291,17 @@ describe('StoreService', () => {
         const after = await service.update('store-1', { name: 'Humble' });
 
         expect(after).toEqual({ ...before, name: 'Humble' });
-        expect(rawQueryText(db.$queryRaw.mock.calls[0][0])).toBe(STORE_LOCK);
-        expect((db.$queryRaw.mock.calls[0][0] as { values: unknown[] }).values).toEqual(['store-1']);
-        expect(db.store.update).toHaveBeenCalledWith({
+        expect(rawQueryText(tx.$queryRaw.mock.calls[0][0])).toBe(STORE_LOCK);
+        expect((tx.$queryRaw.mock.calls[0][0] as { values: unknown[] }).values).toEqual(['store-1']);
+        expect(tx.store.update).toHaveBeenCalledWith({
           where: { id: 'store-1' },
           data: { name: 'Humble' },
           select: { id: true, name: true, retiredAt: true, siteUrl: true },
         });
         expect(steps).toEqual(['lock', 'update', 'commit', 'emit']);
+        expect(db.$queryRaw).not.toHaveBeenCalled();
+        expect(db.store.findUnique).not.toHaveBeenCalled();
+        expect(db.store.update).not.toHaveBeenCalled();
 
         const { name, event } = emitted();
         expect(name).toBe(StoreEvents.Updated);
@@ -282,7 +319,7 @@ describe('StoreService', () => {
         givenStored(snapshot());
 
         await expect(service.update('store-1', { siteUrl: null })).resolves.toMatchObject({ siteUrl: null });
-        expect(db.store.update).toHaveBeenCalledWith(expect.objectContaining({ data: { siteUrl: null } }));
+        expect(tx.store.update).toHaveBeenCalledWith(expect.objectContaining({ data: { siteUrl: null } }));
       });
 
       // As a retried write is (ADR 0002): the store is already as asked, so
@@ -295,7 +332,7 @@ describe('StoreService', () => {
         await expect(service.update('store-1', { name: stored.name, siteUrl: stored.siteUrl })).resolves.toEqual(
           stored,
         );
-        expect(db.store.update).not.toHaveBeenCalled();
+        expect(tx.store.update).not.toHaveBeenCalled();
         expect(emitter.emit).not.toHaveBeenCalled();
       });
 
@@ -309,7 +346,7 @@ describe('StoreService', () => {
 
       it('answers STORE_NAME_TAKEN, and announces nothing, for a rename onto another store’s name (#933)', async () => {
         givenStored(snapshot({ name: 'GOG' }));
-        db.store.update.mockRejectedValue(uniqueViolation({ index: 'stores_name_lower_key' }));
+        tx.store.update.mockRejectedValue(uniqueViolation({ index: 'stores_name_lower_key' }));
 
         await expect(service.update('store-1', { name: 'STEAM' })).rejects.toMatchObject(
           refusal(HttpStatus.CONFLICT, 'STORE_NAME_TAKEN', 'errors.store.name_taken', { name: 'STEAM' }),
@@ -329,7 +366,7 @@ describe('StoreService', () => {
         expect(after.retiredAt).toBeInstanceOf(Date);
         expect(after.retiredAt?.getTime()).toBeGreaterThanOrEqual(start);
         expect(after.retiredAt?.getTime()).toBeLessThanOrEqual(Date.now());
-        expect(db.store.update).toHaveBeenCalledWith(
+        expect(tx.store.update).toHaveBeenCalledWith(
           expect.objectContaining({ where: { id: 'store-1' }, data: { retiredAt: after.retiredAt } }),
         );
         expect(steps).toEqual(['lock', 'update', 'commit', 'emit']);
@@ -353,7 +390,7 @@ describe('StoreService', () => {
         givenStored(stored);
 
         await expect(service.retire('store-1')).resolves.toEqual(stored);
-        expect(db.store.update).not.toHaveBeenCalled();
+        expect(tx.store.update).not.toHaveBeenCalled();
         expect(emitter.emit).not.toHaveBeenCalled();
       });
 
@@ -372,7 +409,7 @@ describe('StoreService', () => {
         givenStored(before);
 
         await expect(service.restore('store-1')).resolves.toEqual({ ...before, retiredAt: null });
-        expect(db.store.update).toHaveBeenCalledWith(expect.objectContaining({ data: { retiredAt: null } }));
+        expect(tx.store.update).toHaveBeenCalledWith(expect.objectContaining({ data: { retiredAt: null } }));
         expect(steps).toEqual(['lock', 'update', 'commit', 'emit']);
 
         const { name, event } = emitted();
@@ -392,7 +429,7 @@ describe('StoreService', () => {
         givenStored(stored);
 
         await expect(service.restore('store-1')).resolves.toEqual(stored);
-        expect(db.store.update).not.toHaveBeenCalled();
+        expect(tx.store.update).not.toHaveBeenCalled();
         expect(emitter.emit).not.toHaveBeenCalled();
       });
 

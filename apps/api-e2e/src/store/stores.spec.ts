@@ -115,11 +115,11 @@ describe('stores (#933)', () => {
     await request(baseUrl).get(PATH).query({ includeArchived: 'true' }).expect(400);
   });
 
-  it('an admin adds, renames, retires and brings back a store, and each write is audited (#933)', async () => {
+  it('a server admin adds, renames, retires and brings back a store, and each write is audited (#933)', async () => {
     const admin = await actors.admin();
     const as = writes(admin.headers);
 
-    // The name is trimmed; an added store has no key, which only a seeded one has.
+    // The name is trimmed; an added store has no key; only the seed gives keys.
     const added = storeOf(
       await as.add({ name: '  Humble Store ', siteUrl: 'https://www.humblebundle.com/store' }).expect(201),
     );
@@ -139,6 +139,12 @@ describe('stores (#933)', () => {
     // Sending the values it already has changes nothing, and is not audited.
     expect(storeOf(await as.edit(added.id, { name: 'Humble Bundle' }).expect(200))).toEqual(renamed);
 
+    // Bringing back a store that isn't retired changes nothing, and is not
+    // audited. It is sent before the last real write, so the poll below,
+    // which waits for that write's entry, would see a wrongly written extra
+    // `store.restored` too.
+    expect(storeOf(await as.bringBack(added.id).expect(200))).toEqual(renamed);
+
     const retired = storeOf(await as.retire(added.id).expect(200));
     expect(retired.retiredAt).toEqual(expect.any(String));
     expect((await listStores()).map(({ id }) => id)).not.toContain(added.id);
@@ -149,7 +155,6 @@ describe('stores (#933)', () => {
     const broughtBack = storeOf(await as.bringBack(added.id).expect(200));
     expect(broughtBack).toEqual(renamed);
     expect((await listStores()).map(({ id }) => id)).toContain(added.id);
-    expect(storeOf(await as.bringBack(added.id).expect(200))).toEqual(renamed);
 
     const entries = await auditEntriesOnceThereAre(added.id, [
       'store.created',
@@ -159,7 +164,8 @@ describe('stores (#933)', () => {
     ]);
     const byAdmin = { actorUserId: admin.user.id, subject: ResourceType.Store, subjectId: added.id };
 
-    // One entry per change: the edit that changed nothing and both retries add none.
+    // One entry per change: the edit and the bring-back that changed nothing,
+    // and the retried retirement, add none.
     expect(entries).toEqual([
       expect.objectContaining({
         ...byAdmin,
@@ -188,6 +194,33 @@ describe('stores (#933)', () => {
     ]);
   });
 
+  // The Owner holds `create:store` through `manage:all`, not through the
+  // grants server admins hold, so this proves that path too (#933).
+  it('the Owner may add a store (#933)', async () => {
+    const owner = await actors.owner();
+
+    const added = storeOf(await writes(owner.headers).add({ name: 'Humble Store' }).expect(201));
+
+    expect(added).toEqual({ id: expect.any(String), name: 'Humble Store', retiredAt: null, siteUrl: null });
+    expect((await listStores()).map(({ id }) => id)).toContain(added.id);
+  });
+
+  // A store is retired, never deleted, so there is no delete route: the
+  // request answers 404 even for a server admin, and the store stays (#933).
+  it('has no route that deletes a store: DELETE /stores/:id answers 404 for a server admin (#933)', async () => {
+    const admin = await actors.admin();
+    const steamId = await seededId('steam');
+
+    await request(baseUrl).delete(`${PATH}/${steamId}`).set(admin.headers).expect(404);
+
+    await expect(db.client.store.findUnique({ where: { id: steamId } })).resolves.toMatchObject({
+      key: 'steam',
+      name: 'Steam',
+      retiredAt: null,
+    });
+    expect((await listStores()).map(({ name }) => name)).toEqual(SEEDED_NAMES_A_TO_Z);
+  });
+
   // A unique index on lower(name) keeps names apart; Prisma can't model it,
   // so its violation must still be read as a coded 409, never a 500 (#933).
   it("refuses a name that differs from a store's only in case, on add and on rename (#933)", async () => {
@@ -214,7 +247,7 @@ describe('stores (#933)', () => {
     });
     expectErrorEnvelope(await as.retire('no-such-store'), { status: 404, code: 'STORE_NOT_FOUND' });
     expectErrorEnvelope(await as.bringBack('no-such-store'), { status: 404, code: 'STORE_NOT_FOUND' });
-    await as.edit(await seededId('steam'), {}).expect(400);
+    expectErrorEnvelope(await as.edit(await seededId('steam'), {}), { status: 400, code: 'NOTHING_TO_UPDATE' });
   });
 
   it('a user without the grant gets 403 on every write (#933)', async () => {

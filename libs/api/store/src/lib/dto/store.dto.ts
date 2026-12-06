@@ -17,8 +17,8 @@ export class StoreDto {
     format: 'date-time',
     nullable: true,
     description:
-      'When an admin retired the store, in ISO 8601, or null while it can be chosen. A retired store can no ' +
-      'longer be newly chosen for a copy.',
+      'When a server admin retired the store, in ISO 8601, or null while it can be chosen. A retired store can ' +
+      'no longer be newly chosen for a copy.',
   })
   retiredAt!: Date | null;
 

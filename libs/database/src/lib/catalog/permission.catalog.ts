@@ -960,7 +960,7 @@ export const PERMISSION_CATALOG = [
   }),
 
   // --- Store ---
-  // Unconditioned because a store is install-wide reference data, with no
+  // Unconditioned because a store is server-wide reference data, with no
   // household or event to bind to. No read slug: the store list is open to
   // anyone, signed in or not. No delete slug: a store is retired, never
   // deleted, so a copy that names one keeps it (#933).

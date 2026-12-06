@@ -1,12 +1,11 @@
 import type { MutationEvent } from '@bge/actor-context';
 import { constraintIdentity, DatabaseService, identifiesConstraint, Prisma } from '@bge/database';
-import { t } from '@bge/i18n';
 import { pickDefined } from '@bge/shared';
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import type { ListStoresQueryDto } from './dto/list-stores.query.dto';
 import type { StoreDto } from './dto/store.dto';
-import { storeNameTaken, storeNotFound } from './store.errors';
+import { nothingToUpdate, storeNameTaken, storeNotFound } from './store.errors';
 import type { StoreEvents, StoreSnapshot } from './store.events';
 import { StoreCreatedEvent, StoreRestoredEvent, StoreRetiredEvent, StoreUpdatedEvent } from './store.events';
 
@@ -69,7 +68,7 @@ export class StoreService {
    * The stores, A to Z by name ignoring case, and by id between two names
    * that compare equal, so the list reads the same every time (#933). The sort
    * runs here, not in the query: Prisma can't order by `lower(name)`, and the
-   * list is a handful of admin-curated rows, so it isn't paged.
+   * list is a handful of rows server admins curate, so it isn't paged.
    *
    * Retired stores are left out unless `includeRetired` asks for them.
    */
@@ -108,9 +107,10 @@ export class StoreService {
 
   /**
    * Renames a store, or changes or clears its site address (#933). An edit
-   * must name at least one field. A new name must differ from every other
-   * store's ignoring case (409 `STORE_NAME_TAKEN`); a store may take its own
-   * name in other capitals. An unknown id answers 404 `STORE_NOT_FOUND`.
+   * must name at least one field (400 `NOTHING_TO_UPDATE`). A new name must
+   * differ from every other store's ignoring case (409 `STORE_NAME_TAKEN`); a
+   * store may take its own name in other capitals. An unknown id answers 404
+   * `STORE_NOT_FOUND`.
    *
    * An edit whose every field already has the value sent changes nothing: it
    * writes nothing, announces nothing, and answers the store as it stands, as
@@ -120,7 +120,7 @@ export class StoreService {
   async update(id: string, patch: UpdateStoreInput): Promise<StoreDto> {
     const changes = pickDefined(patch);
     if (Object.keys(changes).length === 0) {
-      throw new BadRequestException(t('common.at_least_one_field'));
+      throw nothingToUpdate();
     }
 
     const initiatedAt = new Date();
@@ -220,10 +220,10 @@ export class StoreService {
 /**
  * A write's failure, as a server admin should hear it (#933). A unique
  * violation of the name's index is `STORE_NAME_TAKEN`, and so is one whose
- * constraint can't be named: the name's is the only unique an admin write can
- * break, since no admin write sets a key and the id is generated. The index
- * is known by its name, never by a target that lists `name`, which an
- * expression index doesn't report. Anything else is answered as it is.
+ * constraint can't be named: the name's is the only unique a server admin
+ * write can break, since none sets a key and the id is generated. The index is
+ * known by its name, never by a target that lists `name`, which an expression
+ * index doesn't report. Anything else is answered as it is.
  */
 function nameClashOr(error: unknown, name: string): unknown {
   const identity = constraintIdentity(error);

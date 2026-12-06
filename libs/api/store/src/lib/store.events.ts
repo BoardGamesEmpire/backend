@@ -1,6 +1,8 @@
 import { MutationEvent } from '@bge/actor-context';
-import type { Store } from '@bge/database';
+import type { Prisma } from '@bge/database';
 import { ResourceType } from '@bge/database';
+// Type-only, so the service's runtime import of these events makes no cycle.
+import type { STORE_SELECT } from './store.service';
 
 /**
  * Domain mutation events for stores (#933), one for each server admin write.
@@ -14,9 +16,10 @@ import { ResourceType } from '@bge/database';
 /**
  * A store as its mutation events carry it: what every reader sees of it. The
  * fixed key a seeded store carries stays out, as it does on the wire, and the
- * audit row's own times cover `createdAt` and `updatedAt`.
+ * audit row's own times cover `createdAt` and `updatedAt`. It is the row
+ * `STORE_SELECT` reads, so the fields are named in one place.
  */
-export type StoreSnapshot = Pick<Store, 'id' | 'name' | 'retiredAt' | 'siteUrl'>;
+export type StoreSnapshot = Prisma.StoreGetPayload<{ select: typeof STORE_SELECT }>;
 
 /**
  * EventEmitter2 names for stores: the INTERNAL domain-event names (audit and

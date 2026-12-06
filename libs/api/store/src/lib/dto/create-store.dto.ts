@@ -47,7 +47,7 @@ export function StoreSiteUrlRules(): PropertyDecorator {
   );
 }
 
-/** A store a server admin adds (#933). A store an admin adds has no fixed key. */
+/** A store a server admin adds (#933). It is added without a key: the seed gives the keys. */
 export class CreateStoreDto implements CreateStoreInput {
   @ApiProperty({
     description:

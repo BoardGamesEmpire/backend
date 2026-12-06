@@ -13,11 +13,12 @@ model Store {
   siteUrl String? @map("site_url")
 
   // A fixed key for a seeded store, such as `steam`. It never changes, and a
-  // sync finds its store by it. A store an admin adds has none.
+  // sync finds its store by it. A store a server admin adds has none, unless
+  // a later seeded store has its name and the seed gives it that key.
   key String? @unique
 
-  // When an admin retired the store. A retired store can't be newly chosen
-  // for a copy, and the store list leaves it out unless asked.
+  // When a server admin retired the store. A retired store can't be newly
+  // chosen for a copy, and the store list leaves it out unless asked.
   retiredAt DateTime? @map("retired_at") @db.Timestamptz(3)
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)

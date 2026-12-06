@@ -5,15 +5,15 @@ import { IsBoolean, IsOptional } from 'class-validator';
 
 /**
  * Query contract for `GET /stores`: whether to list retired stores too (#933).
- * A retired store is left out by default, and stays readable wherever a copy
- * already names it.
+ * A retired store is left out by default; a server admin managing the list
+ * asks for it.
  */
 export class ListStoresQueryDto {
   @ApiPropertyOptional({
     default: false,
     description:
-      'Include retired stores. A retired store can no longer be chosen for a copy, but one a copy already ' +
-      'names stays visible, so a client that edits such a copy asks for them.',
+      'Include retired stores too, for a server admin managing the list. A retired store can’t be chosen for ' +
+      'a copy.',
   })
   @IsOptional()
   @IsBoolean({ message: i18nValidationMessage('validation.isBoolean') })

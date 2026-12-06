@@ -79,7 +79,7 @@ describe('runSeeds against Postgres', () => {
     expect(calls[0]?.rolePermissions.create).toEqual([{ roleName: 'User', permissionSlug: 'read:game' }]);
   });
 
-  it("keeps an admin's rename, address change and retirement of a seeded store across a re-seed (#933)", async () => {
+  it("keeps a server admin's rename, address change and retirement of a seeded store across a re-seed (#933)", async () => {
     const retiredAt = new Date('2026-12-01T00:00:00.000Z');
     await db.client.store.update({
       where: { key: 'steam' },
@@ -97,14 +97,25 @@ describe('runSeeds against Postgres', () => {
     expect(await db.client.store.count({ where: { key: { not: null } } })).toBe(SEEDED_STORES.length);
   });
 
-  it('leaves a seeded store out, and says so, when an admin already took its name (#933)', async () => {
+  // A sync finds its store by key (#936 looks up `steam`), so the key must
+  // exist on every server; the store a server admin added under the seeded
+  // name, ignoring case, is that store. It gets the key and nothing else.
+  it('gives a seeded key to the store a server admin already added under its name, and keeps that store as it is (#933)', async () => {
     await db.client.store.update({ where: { key: 'steam' }, data: { key: null, name: 'Valve Store' } });
-    await db.client.store.create({ data: { name: 'steam' } });
+    const added = await db.client.store.create({
+      data: { name: 'steam', siteUrl: 'https://steam.example/' },
+    });
     const logger = recordingLogger();
 
     await runSeeds(db.client, logger);
 
-    expect(await db.client.store.count({ where: { key: 'steam' } })).toBe(0);
-    expect(logger.lines.join('\n')).toMatch(/skipped.*steam/i);
+    const keyed = await db.client.store.findUniqueOrThrow({ where: { key: 'steam' } });
+    expect(keyed.id).toBe(added.id);
+    expect(keyed.name).toBe('steam');
+    expect(keyed.siteUrl).toBe('https://steam.example/');
+    expect(keyed.retiredAt).toBeNull();
+    expect(await db.client.store.findFirstOrThrow({ where: { name: 'Valve Store' } })).toMatchObject({ key: null });
+    expect(await db.client.store.count({ where: { key: { not: null } } })).toBe(SEEDED_STORES.length);
+    expect(logger.lines.join('\n')).toMatch(/gave .*steam/i);
   });
 });

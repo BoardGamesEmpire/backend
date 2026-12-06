@@ -18,11 +18,11 @@ export interface TableRef {
  * Keep this list in lockstep with the seed set — a table seeded once per
  * run but truncated per test would fail every spec after the first.
  *
- * `stores` is the one seeded table that is NOT here (#933). The seed only
- * creates, and admins and specs rename and retire stores, so preserving the
- * table would carry one spec's edit into the next. The sweep truncates it and
- * {@link resetDatabase} seeds it again, so every test starts with the shipped
- * stores and nothing else.
+ * `stores` is the one seeded table that is NOT here (#933). The seed never
+ * rewrites a seeded store, and server admins and specs rename and retire
+ * stores, so preserving the table would carry one spec's edit into the next.
+ * The sweep truncates it and {@link resetDatabase} seeds it again, so every
+ * test starts with the shipped stores and nothing else.
  */
 export const PRESERVED_TABLE_NAMES: readonly string[] = [
   '_prisma_migrations',
