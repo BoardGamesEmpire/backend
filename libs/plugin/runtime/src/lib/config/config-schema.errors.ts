@@ -12,7 +12,12 @@ import type { PluginSettingsPart } from '@boardgamesempire/plugin-manifest';
  * corruption the caller cannot touch.
  */
 
-/** One schema violation in a submitted config payload. `path` is a JSON pointer into the payload, '' for the root. */
+/**
+ * One issue with submitted settings. For a schema violation, `path` is a JSON
+ * pointer into the document, '' for the root. For a plugin secret, it is
+ * `secrets.<name>` and the keyword starts with `secret-` (#581): no JSON
+ * pointer can equal it, since a pointer starts with `/` or is empty.
+ */
 export interface PluginConfigIssue {
   readonly keyword: string;
   readonly message: string;

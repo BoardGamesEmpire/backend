@@ -34,6 +34,8 @@ model Household {
   members              HouseholdMember[]
   mediaShares          MediaShare[]
   pluginActivity       PluginActivityBucket[]
+  /// The plugin secrets held for this household's consent unit (#581); deleted with the household.
+  pluginSecrets        PluginSecret[]
   ruleVariants         RuleVariant[]
   settings             HouseholdSettings?
   webhookSubscriptions WebhookSubscription[]

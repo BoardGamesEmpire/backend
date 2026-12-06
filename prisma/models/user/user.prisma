@@ -49,6 +49,9 @@ model User {
   /// What plugins did for this user's consent unit (#67); deleted with the user.
   pluginActivity PluginActivityBucket[]
 
+  /// The plugin secrets held for this user's consent unit (#581); deleted with the user.
+  pluginSecrets PluginSecret[]
+
   preferences UserPreferences?
   profile     UserProfile?
 

@@ -30,6 +30,7 @@
     "@bge/otel": "^0.0.1",
     "@bge/redis": "^0.0.1",
     "@bge/secure-http": "^0.0.1",
+    "@bge/services": "^0.0.1",
     "@boardgamesempire/plugin-analysis": "^0.0.1",
     "@boardgamesempire/plugin-contract": "^0.0.1",
     "@boardgamesempire/plugin-manifest": "^0.0.1",

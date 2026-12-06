@@ -1,5 +1,6 @@
 import { PLUGIN_ACTIVE_MANIFEST_READER } from '@bge/database';
 import { NotificationsServiceModule } from '@bge/notifications-service';
+import { ServicesModule } from '@bge/services';
 import { GLOBAL_MODULE_METADATA, MODULE_METADATA } from '@nestjs/common/constants.js';
 import { PluginActivityReader } from './activity/plugin-activity.reader';
 import { PluginActivityRecorder } from './activity/plugin-activity.recorder';
@@ -12,6 +13,7 @@ import { StoredActiveManifestReader } from './manifest/stored-active-manifest.re
 import { PluginConsentNotifier } from './notifications/plugin-consent-notifier.service';
 import { MODULE_OPTIONS_TOKEN } from './plugin-module.options';
 import { PluginModule } from './plugin.module';
+import { PluginSecretService } from './secrets/plugin-secret.service';
 
 /**
  * The permissions lib injects the active-manifest reader optionally, so a
@@ -86,5 +88,17 @@ describe('PluginModule wiring for consent notifications (#1645)', () => {
     expect(Reflect.getMetadata(MODULE_METADATA.IMPORTS, PluginModule)).toContain(NotificationsServiceModule);
     expect(Reflect.getMetadata(MODULE_METADATA.PROVIDERS, PluginModule)).toContain(PluginConsentNotifier);
     expect(Reflect.getMetadata(MODULE_METADATA.EXPORTS, PluginModule)).not.toContain(PluginConsentNotifier);
+  });
+});
+
+/**
+ * The plugin secret store encrypts with `EncryptionService`, which only
+ * `ServicesModule` provides, and that module isn't global: a runtime that
+ * didn't import it would fail boot in every host (#581).
+ */
+describe('PluginModule wiring for plugin secrets (#581)', () => {
+  it('imports the module that provides EncryptionService, and provides the secret store', () => {
+    expect(Reflect.getMetadata(MODULE_METADATA.IMPORTS, PluginModule)).toContain(ServicesModule);
+    expect(Reflect.getMetadata(MODULE_METADATA.PROVIDERS, PluginModule)).toContain(PluginSecretService);
   });
 });

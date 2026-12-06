@@ -71,6 +71,8 @@ export * from './lib/plugin-module.options';
 export * from './lib/plugin.module';
 export * from './lib/plugins-root.config';
 export * from './lib/registry/plugin-category.map';
+export * from './lib/secrets/plugin-secret.errors';
+export * from './lib/secrets/plugin-secret.service';
 export * from './lib/testing/plugin-module-options.fixture';
 export * from './lib/units/plugin-unit-lifecycle.service';
 export * from './lib/units/plugin-unit-state';

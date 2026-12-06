@@ -5,12 +5,14 @@ import Joi from 'joi';
 import coordinatorConfig, { coordinatorConfigValidationSchema } from './coordinator.config';
 import redisQueueConfig, { redisQueueConfigValidationSchema } from './redis-queue.config';
 import redisConfig, { redisConfigValidationSchema } from './redis.config';
+import systemConfig, { systemConfigValidationSchema } from './system.config';
 
 export const configuration = {
   coordinator: coordinatorConfig,
   plugins: pluginsConfig,
   redisQueue: redisQueueConfig,
   redis: redisConfig,
+  system: systemConfig,
 };
 
 export const configurationValidationSchema = Joi.object({
@@ -18,6 +20,7 @@ export const configurationValidationSchema = Joi.object({
   ...pluginsConfigValidationSchema,
   ...redisQueueConfigValidationSchema,
   ...redisConfigValidationSchema,
+  ...systemConfigValidationSchema,
   // Only the environments `@bge/env` knows: under any other name, no
   // per-environment default applies (#290).
   NODE_ENV: Joi.string().valid(...environments),

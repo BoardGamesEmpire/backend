@@ -128,8 +128,7 @@ services:
     environment:
       <<: *bge-environment
       BGE_ROLES: worker
-      # The api's key: the worker decrypts what the api encrypted. No other
-      # role reads it.
+      # The api's key: the worker decrypts what the api encrypted.
       DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:-}
     volumes:
       - media:/var/lib/bge/media
@@ -152,6 +151,9 @@ services:
       BGE_ROLES: coordinator
       COORDINATOR_GRPC_HOST: 0.0.0.0
       COORDINATOR_GRPC_PORT: '50052'
+      # The api's key: the data-gateway plugins loaded here read the plugin
+      # secrets the api encrypted (#581).
+      DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:-}
     # It loads the data-gateway plugins the api installs, from the api's
     # plugins root: the same volume at the same path, which is PLUGINS_ROOT's
     # production default in both (#1083). Read-only: the api's install,
