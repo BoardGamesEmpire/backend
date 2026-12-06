@@ -18,3 +18,6 @@ export type StoreWire = z.infer<typeof storeWireSchema>;
 
 /** The body of `GET /stores`. */
 export const listStoresWireSchema = z.object({ stores: z.array(storeWireSchema) }).strict();
+
+/** The body every store write answers. */
+export const storeResponseWireSchema = z.object({ store: storeWireSchema }).strict();

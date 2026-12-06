@@ -1,0 +1,85 @@
+import { plainToInstance } from 'class-transformer';
+import type { ValidationError } from 'class-validator';
+import { validate } from 'class-validator';
+import { CreateStoreDto, STORE_NAME_MAX_LENGTH, STORE_SITE_URL_MAX_LENGTH } from './create-store.dto';
+
+/**
+ * Transforms and validates a body as the global pipe does (apps/api/src/main.ts):
+ * implicit conversion on, unknown keys refused (#933).
+ */
+async function check(body: Record<string, unknown>): Promise<{ dto: CreateStoreDto; errors: ValidationError[] }> {
+  const dto = plainToInstance(CreateStoreDto, body, { enableImplicitConversion: true });
+  const errors = await validate(dto, { whitelist: true, forbidNonWhitelisted: true });
+
+  return { dto, errors };
+}
+
+const failed = (errors: ValidationError[]): string[] => errors.map(({ property }) => property);
+
+/** An https address exactly `length` characters long. */
+const urlOfLength = (length: number): string => {
+  const prefix = 'https://store.example/';
+
+  return prefix + 'a'.repeat(length - prefix.length);
+};
+
+describe('CreateStoreDto (#933)', () => {
+  it('trims the name, and keeps an https site address', async () => {
+    const { dto, errors } = await check({ name: '  Humble Store ', siteUrl: 'https://www.humblebundle.com/store' });
+
+    expect(errors).toEqual([]);
+    expect(dto).toEqual({ name: 'Humble Store', siteUrl: 'https://www.humblebundle.com/store' });
+  });
+
+  it('takes a store with no site address, left out or null (#933)', async () => {
+    expect((await check({ name: 'Humble Store' })).errors).toEqual([]);
+    expect((await check({ name: 'Humble Store', siteUrl: null })).errors).toEqual([]);
+  });
+
+  // Trimmed before the length check, so spaces neither make a name nor push
+  // one over the limit (#933).
+  it('refuses a missing name, one of only spaces, and one over the limit once trimmed', async () => {
+    expect(failed((await check({})).errors)).toEqual(['name']);
+    expect(failed((await check({ name: '   ' })).errors)).toEqual(['name']);
+    expect(failed((await check({ name: 'a'.repeat(STORE_NAME_MAX_LENGTH + 1) })).errors)).toEqual(['name']);
+    expect((await check({ name: ` ${'a'.repeat(STORE_NAME_MAX_LENGTH)} ` })).errors).toEqual([]);
+  });
+
+  // Read as sent: implicit conversion would turn 5 into '5' and let it pass.
+  it('refuses a name that is not a string', async () => {
+    expect(failed((await check({ name: 5 })).errors)).toEqual(['name']);
+  });
+
+  // The server never fetches the address, but a reader follows it, so only
+  // https is taken (#933).
+  it.each([
+    ['plain http', 'http://store.example/'],
+    ['no scheme', 'store.example/games'],
+    ['another scheme', 'ftp://store.example/'],
+    ['not an address', 'a store'],
+    ['a number', 5],
+  ])('refuses a site address that is %s', async (_, siteUrl) => {
+    expect(failed((await check({ name: 'Humble Store', siteUrl })).errors)).toEqual(['siteUrl']);
+  });
+
+  // The anonymous store list shows the address, and the server never fetches
+  // it, so it never needs a user name or password in it (#933).
+  it('refuses a site address that carries a user name or password', async () => {
+    for (const siteUrl of ['https://user:pass@example.com', 'https://user@example.com/store']) {
+      expect(failed((await check({ name: 'Humble Store', siteUrl })).errors)).toEqual(['siteUrl']);
+    }
+  });
+
+  it(`refuses a site address longer than ${STORE_SITE_URL_MAX_LENGTH} characters`, async () => {
+    expect((await check({ name: 'S', siteUrl: urlOfLength(STORE_SITE_URL_MAX_LENGTH) })).errors).toEqual([]);
+    expect(failed((await check({ name: 'S', siteUrl: urlOfLength(STORE_SITE_URL_MAX_LENGTH + 1) })).errors)).toEqual([
+      'siteUrl',
+    ]);
+  });
+
+  // The key is how the server finds the stores it seeds; nobody sends one.
+  it('refuses a key, or any other unknown field', async () => {
+    expect(failed((await check({ name: 'S', key: 'humble' })).errors)).toEqual(['key']);
+    expect(failed((await check({ name: 'S', retiredAt: null })).errors)).toEqual(['retiredAt']);
+  });
+});

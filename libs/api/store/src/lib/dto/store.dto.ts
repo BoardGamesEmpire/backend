@@ -36,3 +36,9 @@ export class ListStoresResponseDto {
   @ApiProperty({ type: () => [StoreDto], description: 'The stores, A to Z by name, ignoring case.' })
   stores!: StoreDto[];
 }
+
+/** The body every store write answers: the store as it now stands (#933). */
+export class StoreResponseDto {
+  @ApiProperty({ type: () => StoreDto })
+  store!: StoreDto;
+}

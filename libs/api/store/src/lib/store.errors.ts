@@ -9,3 +9,12 @@ import { Http } from '@status/codes';
 export function storeNotFound(id: string): CodedHttpException {
   return new CodedHttpException(Http.NotFound, 'STORE_NOT_FOUND', t('errors.store.not_found', { id }));
 }
+
+/**
+ * The refusal for a name another store already has, compared ignoring case,
+ * on an add or a rename (#933). `name` is the name sent, so the message
+ * repeats what the admin typed.
+ */
+export function storeNameTaken(name: string): CodedHttpException {
+  return new CodedHttpException(Http.Conflict, 'STORE_NAME_TAKEN', t('errors.store.name_taken', { name }));
+}

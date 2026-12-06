@@ -716,7 +716,7 @@ What a game is played on: tabletop, or hardware such as PC, PlayStation 5 or Xbo
 _Avoid_: platform for a store
 
 **Store**:
-Where a digital copy of a game is sold, such as Steam or the PlayStation Store. A store is never a platform: Catan bought on Steam is a game on PC, Mac or Linux, not a Steam game.
+Where a digital copy of a game is sold, such as Steam or the PlayStation Store. A store is never a platform: Catan bought on Steam is a game on PC, Mac or Linux, not a Steam game. A store is retired, never deleted: a retired store can't be chosen for a copy, and the copies that name it keep it.
 _Avoid_: storefront, shop
 
 **Platform game**:
