@@ -5,6 +5,7 @@ import {
   isPluginServing,
   isPluginUnitServed,
   loadPluginUnitEnablement,
+  pluginUnitDormancyOf,
   retainedConfigOf,
 } from './plugin-unit-enablement';
 
@@ -158,7 +159,7 @@ describe('derivePluginUnitDormancy (#1151, #697)', () => {
 
   const holding = (document: unknown): PluginHeldSettings => ({ document, secrets: new Set<string>() });
 
-  it('reads unavailable for every unit when the stored manifest cannot be read', () => {
+  it('reads unavailable for every unit when the stored manifest cannot be read (#1151, #697)', () => {
     const server = empty();
 
     expect(derivePluginUnitDormancy({ manifest: null, scopeType: 'Server', server, unit: null })).toBe('unavailable');
@@ -277,6 +278,61 @@ describe('derivePluginUnitDormancy (#1151, #697)', () => {
         server: empty(),
         unit: null,
       }),
+    ).toThrow(RangeError);
+  });
+});
+
+describe('pluginUnitDormancyOf (#697)', () => {
+  /** A manifest that rejects the documents it is given and accepts every other. */
+  const manifestRejecting = (
+    ...rejected: unknown[]
+  ): PluginActiveManifest & { judgeConfig: jest.Mock<PluginConfigVerdict, [unknown]> } => ({
+    requested: [],
+    householdSurface: true,
+    judgeConfig: jest.fn<PluginConfigVerdict, [unknown]>((document) =>
+      rejected.includes(document) ? 'rejected' : 'conforms',
+    ),
+  });
+
+  it("judges a Household unit's own document, a stored JSON null included, never reading it as absent (#697)", () => {
+    const manifest = manifestRejecting(null);
+
+    expect(
+      pluginUnitDormancyOf({ scopeType: 'Household', manifest, serverDocument: {}, householdDocument: null }),
+    ).toBe('needs_configuration');
+    expect(manifest.judgeConfig.mock.calls.map(([document]) => document)).toEqual([{}, null]);
+  });
+
+  it('judges the server document for every scope (#697)', () => {
+    const serverDocument = { apiBase: 42 };
+    const manifest = manifestRejecting(serverDocument);
+
+    expect(pluginUnitDormancyOf({ scopeType: 'Server', manifest, serverDocument })).toBe('needs_configuration');
+    expect(pluginUnitDormancyOf({ scopeType: 'User', manifest, serverDocument })).toBe('unavailable');
+    expect(pluginUnitDormancyOf({ scopeType: 'Household', manifest, serverDocument, householdDocument: {} })).toBe(
+      'unavailable',
+    );
+  });
+
+  it('ignores a household document passed for a Server or User unit, which hold none of their own (#697, #228)', () => {
+    const householdDocument = { webhookUrl: 42 };
+    const manifest = manifestRejecting(householdDocument);
+
+    expect(pluginUnitDormancyOf({ scopeType: 'Server', manifest, serverDocument: {}, householdDocument })).toBeNull();
+    expect(pluginUnitDormancyOf({ scopeType: 'User', manifest, serverDocument: {}, householdDocument })).toBeNull();
+    expect(manifest.judgeConfig).not.toHaveBeenCalledWith(householdDocument);
+  });
+
+  it('reads unavailable for every unit when the stored manifest cannot be read (#1151)', () => {
+    expect(pluginUnitDormancyOf({ scopeType: 'Server', manifest: null, serverDocument: {} })).toBe('unavailable');
+    expect(
+      pluginUnitDormancyOf({ scopeType: 'Household', manifest: null, serverDocument: {}, householdDocument: {} }),
+    ).toBe('unavailable');
+  });
+
+  it('fails loud on a scope type outside the union', () => {
+    expect(() =>
+      pluginUnitDormancyOf({ scopeType: 'Galaxy' as never, manifest: manifestRejecting(), serverDocument: {} }),
     ).toThrow(RangeError);
   });
 });

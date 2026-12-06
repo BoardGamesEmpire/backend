@@ -120,9 +120,7 @@ describe('household config gate', () => {
       expect(gate(notAnObject(config), { schema: {} })).toThrow(
         expect.objectContaining({
           constructor: PluginUnitConfigRequiredError,
-          issues: [
-            expect.objectContaining({ keyword: 'type', message: 'retained configuration is not a JSON object' }),
-          ],
+          issues: [expect.objectContaining({ keyword: 'type', message: 'the stored settings are not a JSON object' })],
         }),
       );
     }

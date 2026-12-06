@@ -88,8 +88,8 @@ export type PluginUnitDormancyInput = {
  *   every unit runs on it. When the schema cannot be used, every unit is
  *   `'unavailable'`. When the schema rejects it, the Server unit reads
  *   `'needs_configuration'`, because the document is its own, and every
- *   Household and User unit reads `'unavailable'`: the operator has to fix it,
- *   and the household cannot.
+ *   Household and User unit reads `'unavailable'`: a server admin has to fix
+ *   it, and the household cannot.
  * - A User unit is judged on nothing more: per-user settings belong to #228.
  * - A Household unit is `'unavailable'` when the manifest has no household
  *   surface, tested before the household's document so a server-scope
@@ -150,6 +150,57 @@ export function derivePluginUnitDormancy(input: PluginUnitDormancyInput): Plugin
     default:
       throw new RangeError(`Unhandled plugin unit scope type: ${JSON.stringify(scopeType)}`);
   }
+}
+
+/**
+ * The stored documents {@link pluginUnitDormancyOf} hands the dormancy rule.
+ * Keyed on `scopeType` so a Household unit always names its own document: the
+ * one {@link retainedConfigOf} reads, a stored JSON `null` included. A Server
+ * or User unit may pass one (`retainedConfig`, which is `null` for them) and
+ * the builder ignores it, so a caller holding any scope type passes its
+ * `retainedConfig` as it is.
+ */
+export type PluginUnitDocuments = {
+  /** `null` when the stored manifest cannot be read. */
+  readonly manifest: PluginActiveManifest | null;
+
+  /** `Plugin.config` as stored, judged for every scope. */
+  readonly serverDocument: unknown;
+} & (
+  | {
+      /** The household's own document, as {@link retainedConfigOf} reads it. */
+      readonly householdDocument: unknown;
+
+      readonly scopeType: 'Household';
+    }
+  | {
+      /** Ignored: Server and User units hold no document of their own here (#228 adds the User's). */
+      readonly householdDocument?: unknown;
+
+      readonly scopeType: 'Server' | 'User';
+    }
+);
+
+/**
+ * One unit's dormancy from its stored documents (#697): the one place every
+ * reader of "served", the switch-on gates and the plugin loader build the
+ * rule's input, so they cannot build it differently.
+ *
+ * The input is built from `scopeType`, never from the household document: a
+ * household's stored JSON `null` is a document the rule rejects, not an
+ * absent one.
+ *
+ * No secret store yet: every part holds no plugin secrets here, and #581
+ * adds the names each part holds, in this builder alone.
+ */
+export function pluginUnitDormancyOf(documents: PluginUnitDocuments): PluginUnitDormancy | null {
+  const { manifest, serverDocument } = documents;
+  const held = (document: unknown): PluginHeldSettings => ({ document, secrets: new Set<string>() });
+  const server = held(serverDocument);
+
+  return documents.scopeType === 'Household'
+    ? derivePluginUnitDormancy({ scopeType: 'Household', manifest, server, unit: held(documents.householdDocument) })
+    : derivePluginUnitDormancy({ scopeType: documents.scopeType, manifest, server, unit: null });
 }
 
 /**

@@ -1,15 +1,14 @@
 import type { HouseholdPlugin, Prisma } from '@bge/database';
-import { derivePluginUnitDormancy, retainedConfigOf } from '@bge/database';
+import { pluginUnitDormancyOf, retainedConfigOf } from '@bge/database';
 import type { PluginManifestValidationResult } from '@boardgamesempire/plugin-manifest';
-import { PluginConfigSchemaUnusableError } from '../config/config-schema.errors';
 import type { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import { MANIFEST_SCOPE_TO_PRISMA } from '../install/manifest-enum.maps';
 import { activeManifestOf, configDocumentIssues } from '../manifest/active-manifest';
-import { assertServerSettingsAdmitSwitchOn } from './server-settings-gate';
+import { assertServerSettingsAdmitSwitchOn, throwConfigSchemaUnusable } from './server-settings-gate';
 import { PluginUnitConfigRequiredError, PluginUnitScopeError } from './unit.errors';
 
 /**
- * The household configuration gate (#323, #1151, #697). A household unit's
+ * The household settings gate (#323, #1151, #697). A household unit's
  * dormancy is worked out when read, by `derivePluginUnitDormancy`, from the
  * active manifest, the server's settings and the document its unit enablement
  * holds. A consent act's switch-on that supplies no document asks the same
@@ -29,8 +28,8 @@ import { PluginUnitConfigRequiredError, PluginUnitScopeError } from './unit.erro
  * 1. No household surface in the manifest: PluginUnitScopeError.
  * 2. A config schema that cannot be used: PluginConfigSchemaUnusableError.
  * 3. A server document the schema rejects: PluginServerSettingsRequiredError.
- *    The first three read `unavailable`, which no household configuration
- *    cures; the second and third are `assertServerSettingsAdmitSwitchOn`'s,
+ *    The first three read `unavailable`, which no household settings cure;
+ *    the second and third are `assertServerSettingsAdmitSwitchOn`'s,
  *    which every switch-on path asks.
  * 4. A first switch-on the manifest requires a document for
  *    (`requiresHouseholdConfig`): PluginUnitConfigRequiredError with no
@@ -45,15 +44,13 @@ export function assertHeldConfigSatisfiesGate(
   serverConfig: Prisma.JsonValue,
 ): void {
   const { manifest } = active;
-  const target = { slug: manifest.slug, version: manifest.version, schema: manifest.config.schema };
   const retainedConfig = retainedConfigOf(existing);
   const activeManifest = activeManifestOf(active, configSchema);
-  // No secret store yet: #581 adds the names each part holds.
-  const dormancy = derivePluginUnitDormancy({
+  const dormancy = pluginUnitDormancyOf({
     scopeType: 'Household',
     manifest: activeManifest,
-    server: { document: serverConfig, secrets: new Set<string>() },
-    unit: { document: retainedConfig, secrets: new Set<string>() },
+    serverDocument: serverConfig,
+    householdDocument: retainedConfig,
   });
 
   if (dormancy === 'unavailable') {
@@ -68,12 +65,10 @@ export function assertHeldConfigSatisfiesGate(
     // whichever it is.
     assertServerSettingsAdmitSwitchOn(configSchema, active, serverConfig);
 
-    // The rule judged the household's own document under a schema that
-    // cannot be used; establishing it again throws the typed error with the
-    // compiler's reason.
-    configSchema.assertUsable(target);
-
-    throw new PluginConfigSchemaUnusableError(manifest.slug, manifest.version, 'the config schema cannot be used');
+    // Defensive fallback, not expected to run: an unusable schema does not
+    // depend on the document, and the server's gate above judged the server's
+    // document under the same schema, so it has already thrown.
+    throwConfigSchemaUnusable(configSchema, active);
   }
 
   if (existing === null && manifest.config.requiresHouseholdConfig) {
@@ -81,6 +76,8 @@ export function assertHeldConfigSatisfiesGate(
   }
 
   if (dormancy === 'needs_configuration') {
+    const target = { slug: manifest.slug, version: manifest.version, schema: manifest.config.schema };
+
     throw new PluginUnitConfigRequiredError(manifest.slug, configDocumentIssues(configSchema, target, retainedConfig));
   }
 

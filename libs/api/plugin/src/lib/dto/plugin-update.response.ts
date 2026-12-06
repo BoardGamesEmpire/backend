@@ -372,7 +372,7 @@ export class ApprovePluginUpdateResponseDto {
   @ApiProperty({
     enum: PLUGIN_PROCESS_ROLES,
     isArray: true,
-    description: 'The process roles to restart so the new version loads',
+    description: "The process roles to restart so the new version loads, once the server's settings fit it",
   })
   restartProcessRoles!: PluginProcessRole[];
 
@@ -394,7 +394,8 @@ export class StagePluginUpdateResponseDto {
   @ApiProperty({
     description:
       'Plain-language confirmation, localized: the update is staged and waits for approval, or it is activated ' +
-      'and loads when the named process role restarts, or the version is already active',
+      "and loads when the named process role restarts, once the server's settings fit it, or the version is " +
+      'already active',
   })
   message!: string;
 

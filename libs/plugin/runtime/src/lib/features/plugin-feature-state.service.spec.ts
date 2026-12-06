@@ -713,7 +713,7 @@ describe('PluginFeatureStateService', () => {
       expect(result).toMatchObject({ served: true, dormancy: null });
     });
 
-    it('never reads dormant on the user axis over its scope — user consent is legal at any plugin scope (#225)', async () => {
+    it("a user unit never reads dormant over the plugin's scope while the server's settings fit — user consent is legal at any plugin scope (#225, #697)", async () => {
       const result = await service.resolveForUnit('plg_1', USER_UNIT);
 
       // The default grants cover every check a user unit consumes.
@@ -768,7 +768,7 @@ describe('PluginFeatureStateService', () => {
         expect(result).toMatchObject({ served: true, dormancy: null });
       });
 
-      it("selects the server's document with the plugin row", async () => {
+      it("selects the server's document with the plugin row (#697)", async () => {
         await service.resolveForUnit('plg_1', SERVER_UNIT);
 
         expect(db.plugin.findUnique).toHaveBeenCalledWith(

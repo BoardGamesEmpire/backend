@@ -1,5 +1,5 @@
 import type { PluginUnitDormancy, Prisma } from '@bge/database';
-import { derivePluginUnitDormancy } from '@bge/database';
+import { pluginUnitDormancyOf } from '@bge/database';
 import type { PluginManifestValidationResult } from '@boardgamesempire/plugin-manifest';
 import { PluginConfigSchemaUnusableError } from '../config/config-schema.errors';
 import type { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
@@ -10,25 +10,37 @@ import { PluginServerSettingsRequiredError } from './unit.errors';
  * The Server unit's dormancy under the active manifest (#697): the dormancy
  * rule asked about the server's settings alone. The switch-on gate below and
  * the plugin loader both ask it here, so they judge one document the way
- * every reader of "served" does, and a change to what the server's settings
- * are (the plugin secrets #581 adds) is made in one place. `secrets` are the
- * names of the plugin secrets the server part holds.
+ * every reader of "served" does.
  *
  * The manifest here has been read, so `unavailable` means a schema that
  * cannot be used, and `needs_configuration` a document the schema rejects.
  */
-export function serverUnitDormancy(
+export function serverUnitDormancyOf(
   configSchema: PluginConfigSchemaService,
   active: PluginManifestValidationResult,
-  document: unknown,
-  secrets: ReadonlySet<string>,
+  serverConfig: Prisma.JsonValue,
 ): PluginUnitDormancy | null {
-  return derivePluginUnitDormancy({
+  return pluginUnitDormancyOf({
     scopeType: 'Server',
     manifest: activeManifestOf(active, configSchema),
-    server: { document, secrets },
-    unit: null,
+    serverDocument: serverConfig,
   });
+}
+
+/**
+ * Throws PluginConfigSchemaUnusableError for an active schema the dormancy
+ * rule found unusable. Establishing the schema again throws the typed error
+ * with the compiler's reason. The throw after it is a defensive fallback for
+ * a rule that found another cause; neither gate expects to reach it.
+ */
+export function throwConfigSchemaUnusable(
+  configSchema: PluginConfigSchemaService,
+  active: PluginManifestValidationResult,
+): never {
+  const { manifest } = active;
+  configSchema.assertUsable({ slug: manifest.slug, version: manifest.version, schema: manifest.config.schema });
+
+  throw new PluginConfigSchemaUnusableError(manifest.slug, manifest.version, 'the config schema cannot be used');
 }
 
 /**
@@ -53,24 +65,17 @@ export function assertServerSettingsAdmitSwitchOn(
   active: PluginManifestValidationResult,
   serverConfig: Prisma.JsonValue,
 ): void {
-  const { manifest } = active;
-  // No secret store yet: #581 adds the names the server part holds.
-  const dormancy = serverUnitDormancy(configSchema, active, serverConfig, new Set<string>());
+  const dormancy = serverUnitDormancyOf(configSchema, active, serverConfig);
 
   switch (dormancy) {
     case null:
       return;
 
     case 'unavailable':
-      // Establishing the schema again throws the typed error with the
-      // compiler's reason; the fallback only covers a rule that found
-      // another cause.
-      configSchema.assertUsable({ slug: manifest.slug, version: manifest.version, schema: manifest.config.schema });
-
-      throw new PluginConfigSchemaUnusableError(manifest.slug, manifest.version, 'the config schema cannot be used');
+      return throwConfigSchemaUnusable(configSchema, active);
 
     case 'needs_configuration':
-      throw new PluginServerSettingsRequiredError(manifest.slug);
+      throw new PluginServerSettingsRequiredError(active.manifest.slug);
 
     default:
       // A new dormancy value fails to compile here until the gate decides how

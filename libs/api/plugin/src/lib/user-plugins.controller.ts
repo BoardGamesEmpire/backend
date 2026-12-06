@@ -86,8 +86,8 @@ export class UserPluginsController {
       'unit state code and `unit.consent` the consent standing behind it. `unit.dormancy` is null unless the ' +
       "plugin's stored manifest cannot be read, its settings schema cannot be used, or the server settings do not " +
       'fit the active schema, when it is unavailable and only a server admin can bring it back. Carries no ' +
-      'version, provenance or install history, and never tombstones: this surface exists to decide your own participation, not to ' +
-      'inspect the server.',
+      'version, provenance or install history, and never lists an uninstalled plugin: this surface exists to ' +
+      'decide your own participation, not to inspect the server.',
   })
   @ApiResponse({ status: Http.Ok, type: PaginatedUserPluginsResponse })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
@@ -181,6 +181,12 @@ export class UserPluginsController {
       '(refusedSlugs). PLUGIN_CONSENT_ACT_ANSWER: an answer does not match what the plugin asks for (rule and ' +
       'permissionSlugs say which). PLUGIN_CONSENT_ACT_LOCALE: locale is not one this server supports. Also a ' +
       'body that fails validation.',
+  })
+  @ApiResponse({
+    status: Http.InternalServerError,
+    description:
+      "PLUGIN_CONFIG_SCHEMA_UNUSABLE: the active manifest's config.schema cannot be used, so the plugin runs for " +
+      'no one until a version whose schema can be used is installed; a server admin must investigate (#697).',
   })
   @HttpCode(Http.Ok)
   @Post(':slug/enable')

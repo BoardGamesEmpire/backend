@@ -29,7 +29,10 @@ import { FIXTURE_ACT_ID, stagedUpdateColumns } from './plugin-row-fixtures';
  * What these cannot show: that a restart neither loads the plugin nor marks it
  * load-failed. The api process loads at boot, before a spec arranges its
  * rows, so that criterion is pinned where a loader runs, in
- * `apps/gateway-coordinator-e2e`.
+ * `apps/gateway-coordinator-e2e`. Two more are pinned in unit specs, since no
+ * plugin is loaded here: that a settings write to a loaded plugin records no
+ * restart (`plugin-lifecycle.service.spec.ts`), and that a reinstall keeps the
+ * server's document (`plugin-installer.service.spec.ts`).
  */
 describe('server settings the active version rejects (#697)', () => {
   const baseUrl = requireBaseUrl(process.env);
@@ -204,7 +207,7 @@ describe('server settings the active version rejects (#697)', () => {
 
   const reload = (arranged: Arranged) => db.client.plugin.findUniqueOrThrow({ where: { id: arranged.plugin.id } });
 
-  it('activation keeps Plugin.config, and the Server unit reads needs_configuration', async () => {
+  it('activation keeps Plugin.config, and the Server unit reads needs_configuration (#697)', async () => {
     // The document a server holds under a schema that admits anything, which
     // the version about to be activated rejects.
     const arranged = await arrange({}, { schema: ADMITTING_SCHEMA });
@@ -236,7 +239,7 @@ describe('server settings the active version rejects (#697)', () => {
     await expectServerSettingsRejected(arranged);
   });
 
-  it('every household and user unit reads unavailable with dormancy unavailable, and confers no ability', async () => {
+  it('every household and user unit reads unavailable with dormancy unavailable, and confers no ability (#697)', async () => {
     const arranged = await arrange(CONFORMING);
     const households = () => db.client.householdPlugin.findMany({ where: { pluginId: arranged.plugin.id } });
     const users = () => db.client.userPlugin.findMany({ where: { pluginId: arranged.plugin.id } });
@@ -254,7 +257,7 @@ describe('server settings the active version rejects (#697)', () => {
     expect(await users()).toEqual(userRows);
   });
 
-  it('a conforming settings write cures it and sets restart required when the plugin is not loaded', async () => {
+  it('a conforming settings write cures it and sets restart required when the plugin is not loaded (#697)', async () => {
     const arranged = await arrange({});
 
     await expectServerSettingsRejected(arranged);
@@ -267,13 +270,15 @@ describe('server settings the active version rejects (#697)', () => {
 
     await patchSettings(arranged, CONFORMING).expect(200);
 
+    // No plugin is loaded in api-e2e (no artifact, no load record), so the
+    // cure to a switched-on plugin records a restart.
     const row = await reload(arranged);
     expect(row.config).toEqual(CONFORMING);
     expect(row.restartRequired).toBe(true);
     await expectServing(arranged);
   });
 
-  it('a conforming settings write to a plugin that is switched off sets no restart required', async () => {
+  it('a conforming settings write to a plugin that is switched off sets no restart required (#697)', async () => {
     const arranged = await arrange({}, { enabled: false });
 
     await patchSettings(arranged, CONFORMING).expect(200);
@@ -283,7 +288,7 @@ describe('server settings the active version rejects (#697)', () => {
     expect(row.restartRequired).toBe(false);
   });
 
-  it('the Server switch can be flipped in either state', async () => {
+  it('the Server switch can be flipped in either state (#697)', async () => {
     const arranged = await arrange({});
 
     // While the settings fail: off and on again, each refused by nothing. The
@@ -307,7 +312,7 @@ describe('server settings the active version rejects (#697)', () => {
     expect(await serverUnit(arranged)).toMatchObject({ state: 'on', dormancy: null });
   });
 
-  it('under a settings schema that cannot be used, every unit reads unavailable', async () => {
+  it('under a settings schema that cannot be used, every unit reads unavailable (#697)', async () => {
     // Settings the usable schema would accept, so it is the schema alone that
     // fails them, and no write can cure it.
     const arranged = await arrange(CONFORMING, { schema: UNUSABLE_SCHEMA });

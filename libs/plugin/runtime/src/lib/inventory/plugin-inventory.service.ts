@@ -3,10 +3,10 @@ import { SERVER_PLUGIN_UNIT } from '@bge/actor-context';
 import type { PluginProcessRole, PluginUnitDormancy } from '@bge/database';
 import {
   DatabaseService,
-  derivePluginUnitDormancy,
   PluginCategory,
   PluginExecutionMode,
   PluginScope,
+  pluginUnitDormancyOf,
   Prisma,
   retainedConfigOf,
 } from '@bge/database';
@@ -993,9 +993,7 @@ export class PluginInventoryService {
    * manifest (`null` when it cannot be read, which the rule reads as
    * `unavailable`) and the server's settings (`Plugin.config`, judged for
    * every unit, #697). `householdDocument` is the household's own document,
-   * read for a Household unit alone: the input is built from the scope type,
-   * never from the document, since a household's stored JSON null is a
-   * document the rule rejects.
+   * read for a Household unit alone.
    */
   private dormancyOf(
     row: Pick<IdentityRow, 'config'>,
@@ -1003,20 +1001,12 @@ export class PluginInventoryService {
     unit: PluginUnit,
     householdDocument: Prisma.JsonValue,
   ): PluginUnitDormancy | null {
-    const manifest = validated === null ? null : activeManifestOf(validated, this.configSchema);
-    // No secret store yet: #581 adds the names each part holds.
-    const server = { document: row.config, secrets: new Set<string>() };
-
-    return derivePluginUnitDormancy(
-      unit.scopeType === 'Household'
-        ? {
-            scopeType: unit.scopeType,
-            manifest,
-            server,
-            unit: { document: householdDocument, secrets: new Set<string>() },
-          }
-        : { scopeType: unit.scopeType, manifest, server, unit: null },
-    );
+    return pluginUnitDormancyOf({
+      scopeType: unit.scopeType,
+      manifest: validated === null ? null : activeManifestOf(validated, this.configSchema),
+      serverDocument: row.config,
+      householdDocument,
+    });
   }
 
   private textResolver(locale?: string) {

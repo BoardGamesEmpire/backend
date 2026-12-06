@@ -37,10 +37,9 @@ export interface PluginConfigValidationInput {
  * stale validator there would misjudge the retained settings: a document the
  * new schema accepts would be read as needs_configuration. The digest makes
  * the key follow the document, so no eviction call site has to remember to
- * fire. The key space
- * stays bounded by the distinct schemas a process actually sees. Each
- * compilation gets a fresh Ajv instance so one plugin's `$id`/`$ref`
- * registrations can never collide with another's.
+ * fire. The key space stays bounded by the distinct schemas a process
+ * actually sees. Each compilation gets a fresh Ajv instance so one plugin's
+ * `$id`/`$ref` registrations can never collide with another's.
  *
  * A schema that cannot be used is remembered under the same key, with the
  * compiler's reason (#1151). A unit's dormancy is worked out from the schema
@@ -62,7 +61,7 @@ export class PluginConfigSchemaService {
    * generates code on compile, and paying that while holding a row lock puts
    * CPU time inside the lock window for no reason. Deliberately silent on an
    * unusable schema — what that means belongs to whoever validates (a read
-   * reports the unit unavailable; a config write raises it to the operator),
+   * reports the unit unavailable; a config write raises it to a server admin),
    * and this is only an optimisation.
    */
   warm(input: Omit<PluginConfigValidationInput, 'config'>): void {

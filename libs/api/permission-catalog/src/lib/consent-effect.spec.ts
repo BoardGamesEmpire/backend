@@ -399,7 +399,7 @@ describe('loadConsentDecisionsInForce (#772)', () => {
       await expect(inForce()).resolves.toEqual([]);
     });
 
-    it("reads each plugin's server document with its decisions, in the one decision query", async () => {
+    it("reads each plugin's server document with its decisions, in the one decision query (#697)", async () => {
       db.pluginGrant.findMany.mockResolvedValue([]);
 
       await inForce();

@@ -1645,7 +1645,7 @@ describe('PermissionsService', () => {
         expect(failure).toMatchObject({ reason: 'invalid-stored-manifest' });
       });
 
-      it("selects the server's document with the plugin row", async () => {
+      it("selects the server's document with the plugin row (#697)", async () => {
         await service.getPluginGrantSnapshot('plugin-1', { scopeType: 'Server' });
 
         expect(db.plugin.findUnique).toHaveBeenCalledWith(

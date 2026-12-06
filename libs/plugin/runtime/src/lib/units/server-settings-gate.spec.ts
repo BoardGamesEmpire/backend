@@ -4,7 +4,7 @@ import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
 import { PluginConfigSchemaUnusableError } from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import { activeManifestOf } from '../manifest/active-manifest';
-import { assertServerSettingsAdmitSwitchOn, serverUnitDormancy } from './server-settings-gate';
+import { assertServerSettingsAdmitSwitchOn, serverUnitDormancyOf } from './server-settings-gate';
 import { PluginServerSettingsRequiredError } from './unit.errors';
 
 describe("the server's settings gate (#697)", () => {
@@ -34,7 +34,7 @@ describe("the server's settings gate (#697)", () => {
 
   it("reads the Server unit's dormancy from the server's settings alone (#697)", () => {
     const dormancy = (schema: Record<string, unknown>, document: unknown) =>
-      serverUnitDormancy(configSchema, validatedWith(schema), document, new Set<string>());
+      serverUnitDormancyOf(configSchema, validatedWith(schema), document as Prisma.JsonValue);
 
     expect(dormancy(requiringSchema, { webhookUrl: 'https://server.test' })).toBeNull();
     expect(dormancy(requiringSchema, {})).toBe('needs_configuration');
@@ -42,12 +42,12 @@ describe("the server's settings gate (#697)", () => {
     expect(dormancy({ type: 'no-such-type' }, {})).toBe('unavailable');
   });
 
-  it('admits a switch-on while the server document conforms', () => {
+  it('admits a switch-on while the server document conforms (#697)', () => {
     expect(gate(requiringSchema, { webhookUrl: 'https://server.test' })).not.toThrow();
     expect(gate({}, {})).not.toThrow();
   });
 
-  it('refuses a switch-on while the active schema rejects the server document, naming the plugin', () => {
+  it('refuses a switch-on while the active schema rejects the server document, naming the plugin (#697)', () => {
     for (const serverConfig of [{}, { webhookUrl: 42 }]) {
       expect(gate(requiringSchema, serverConfig)).toThrow(
         expect.objectContaining({ constructor: PluginServerSettingsRequiredError, pluginSlug: 'demo-sink' }),
@@ -55,14 +55,14 @@ describe("the server's settings gate (#697)", () => {
     }
   });
 
-  it('refuses a server document that is not an object, however permissive the schema', () => {
+  it('refuses a server document that is not an object, however permissive the schema (#697)', () => {
     // A Json column admits them, and the rule rejects every one (#1151).
     for (const serverConfig of [[], null, 'text', 7]) {
       expect(gate({}, serverConfig)).toThrow(PluginServerSettingsRequiredError);
     }
   });
 
-  it("refuses a schema that cannot be used as unusable, with the compiler's reason, whatever the document", () => {
+  it("refuses a schema that cannot be used as unusable, with the compiler's reason, whatever the document (#697)", () => {
     for (const serverConfig of [{}, { webhookUrl: 42 }]) {
       const switchOn = gate({ type: 'no-such-type' }, serverConfig);
 
@@ -84,7 +84,7 @@ describe("the server's settings gate (#697)", () => {
     ["{ webhookUrl: 'https://x.test' }", { webhookUrl: 'https://x.test' }],
     ['[]', []],
     ['null', null],
-  ])('agrees with the rule about the server document %s', (_name, serverConfig) => {
+  ])('agrees with the rule about the server document %s (#697)', (_name, serverConfig) => {
     const verdict = activeManifestOf(validatedWith(requiringSchema), configSchema).judgeConfig(serverConfig);
 
     if (verdict === 'conforms') {

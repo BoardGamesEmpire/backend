@@ -394,7 +394,7 @@ describe('DataGatewayController', () => {
     afterEach(() => jest.restoreAllMocks());
 
     it.each(routes)(
-      "tells the admin to switch the plugin on when its plugin isn't served (#1083): %s",
+      "tells the server admin to switch the plugin on when its plugin isn't served (#1083): %s",
       async (_route, answer) => {
         coordinator.reinterviewGateway.mockReturnValue(
           of({ success: false, error: 'raw detail', refusalReason: 'plugin_not_served' }),
@@ -409,7 +409,7 @@ describe('DataGatewayController', () => {
     );
 
     it.each(routes)(
-      "tells the admin how to get its plugin loaded when it isn't (#1083, #697): %s",
+      "tells the server admin how to get its plugin loaded when it isn't (#1083, #697): %s",
       async (_route, answer) => {
         coordinator.reinterviewGateway.mockReturnValue(
           of({ success: false, error: 'raw detail', refusalReason: 'plugin_not_loaded' }),

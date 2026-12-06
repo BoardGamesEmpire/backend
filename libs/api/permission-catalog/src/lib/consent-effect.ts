@@ -3,18 +3,17 @@ import type {
   PluginActiveManifest,
   PluginActiveManifestReader,
   PluginGrant,
-  PluginHeldSettings,
   PluginUnitDormancy,
   Prisma,
   RiskLevel,
 } from '@bge/database';
 import {
-  derivePluginUnitDormancy,
   isPluginServing,
   isPluginUnitServed,
   judgeConsentDecision,
   PluginGrantScope,
   PluginGrantStatus,
+  pluginUnitDormancyOf,
   requestedByManifest,
 } from '@bge/database';
 
@@ -130,8 +129,7 @@ export async function loadConsentDecisionsInForce(
         ? {
             manifest: result.manifest,
             requested: requestedByManifest(result.manifest.requested),
-            // No secret store yet: #581 adds the names the server part holds.
-            server: { document: config, secrets: new Set<string>() },
+            serverDocument: config,
           }
         : null;
       boundByPlugin.set(decision.pluginId, bound);
@@ -161,7 +159,7 @@ export async function loadConsentDecisionsInForce(
 interface BoundManifest {
   readonly manifest: PluginActiveManifest;
   readonly requested: ReturnType<typeof requestedByManifest>;
-  readonly server: PluginHeldSettings;
+  readonly serverDocument: Prisma.JsonValue;
 }
 
 /**
@@ -196,15 +194,15 @@ async function loadServedUnits(
       return 'unavailable';
     }
 
-    const { manifest, server } = bound;
+    const { manifest, serverDocument } = bound;
 
     return typeof unit === 'string'
-      ? derivePluginUnitDormancy({ scopeType: unit, manifest, server, unit: null })
-      : derivePluginUnitDormancy({
+      ? pluginUnitDormancyOf({ scopeType: unit, manifest, serverDocument })
+      : pluginUnitDormancyOf({
           scopeType: 'Household',
           manifest,
-          server,
-          unit: { document: unit.householdDocument, secrets: new Set<string>() },
+          serverDocument,
+          householdDocument: unit.householdDocument,
         });
   };
 

@@ -219,10 +219,12 @@ export class PluginConsentActService {
       // lock, on `Plugin.config` as this read found it, so the common refusal
       // costs no transaction, and judged again on the locked row's document
       // in the claim below. This read can be stale: an activation moves the
-      // sha the claim checks and is refused there, but an uninstall with
-      // purge and a reinstall of the same artifact (#581) resets the document
-      // without moving it. A server settings write validates against the
-      // active schema, so it can only leave a document that conforms.
+      // sha the claim checks and is refused there. A writer to come will
+      // change the document without moving it: the uninstall purge #581 adds,
+      // then a reinstall of the same artifact. The claim judges the locked
+      // row's own document, so it covers that too. A server settings write
+      // validates against the active schema, so it can only leave a document
+      // that conforms.
       // Compiling the schema here also leaves the gates inside the
       // transaction nothing to compile while the locks are held (#1151).
       assertServerSettingsAdmitSwitchOn(this.configSchema, named.active, plugin.config);
@@ -267,7 +269,7 @@ export class PluginConsentActService {
         manifestSha256: input.manifestSha256,
         installedSha256: plugin.installedSha256,
         householdSurface: household && kind === 'SwitchOn',
-        serverSettings: kind === 'SwitchOn' ? named.active : null,
+        serverSettingsManifest: kind === 'SwitchOn' ? named.active : null,
       });
 
       // The catalog and the unit's decisions are read under the claim,
@@ -521,7 +523,7 @@ export class PluginConsentActService {
        * on the locked row's document (#697); null for an act that switches no
        * unit on.
        */
-      readonly serverSettings: PluginManifestValidationResult | null;
+      readonly serverSettingsManifest: PluginManifestValidationResult | null;
 
       readonly source: ConsentManifestSource;
     },
@@ -552,8 +554,8 @@ export class PluginConsentActService {
       assertHouseholdSurface(pluginSlug, row.scope);
     }
 
-    if (expected.serverSettings !== null) {
-      assertServerSettingsAdmitSwitchOn(this.configSchema, expected.serverSettings, row.config);
+    if (expected.serverSettingsManifest !== null) {
+      assertServerSettingsAdmitSwitchOn(this.configSchema, expected.serverSettingsManifest, row.config);
     }
 
     if (expected.source === 'active') {

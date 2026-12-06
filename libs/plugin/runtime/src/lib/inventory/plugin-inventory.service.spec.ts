@@ -534,7 +534,7 @@ describe('PluginInventoryService', () => {
         expect(rows[0].unit).toMatchObject({ state: 'off', dormancy: 'needs_configuration' });
       });
 
-      it("selects the server's document for the rule", async () => {
+      it("selects the server's document for the rule (#697)", async () => {
         db.plugin.findMany.mockResolvedValue([] as never);
         db.plugin.count.mockResolvedValue(0 as never);
 
@@ -1355,7 +1355,7 @@ describe('PluginInventoryService', () => {
     it.each([
       ['household', () => service.listForHousehold('hh-1', { skip: 0, pageSize: 25 }, unitCeiling)],
       ['user', () => service.listForUser('user-1', { skip: 0, pageSize: 25 }, unitCeiling)],
-    ] as const)('the %s read filters tombstones unconditionally — there is no flag to pass', async (_axis, read) => {
+    ] as const)('the %s read filters tombstones unconditionally — there is no flag to pass', async (_scope, read) => {
       db.plugin.findMany.mockResolvedValue([] as never);
       db.plugin.count.mockResolvedValue(0 as never);
 
@@ -1395,7 +1395,7 @@ describe('PluginInventoryService', () => {
       ],
     ] as const)(
       "the %s read selects the server's document for the rule and never serves it (#697)",
-      async (_axis, read) => {
+      async (_scope, read) => {
         db.plugin.count.mockResolvedValue(1 as never);
 
         const { rows } = await read();

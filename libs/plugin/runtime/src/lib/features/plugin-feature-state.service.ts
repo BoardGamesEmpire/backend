@@ -3,10 +3,10 @@ import { assertPluginUnit } from '@bge/actor-context';
 import type { PluginUnitDormancy } from '@bge/database';
 import {
   DatabaseService,
-  derivePluginUnitDormancy,
   isPluginUnitServed,
   loadPluginUnitEnablement,
   PluginScope,
+  pluginUnitDormancyOf,
 } from '@bge/database';
 import { resolveLocalizedString } from '@boardgamesempire/plugin-manifest';
 import { Inject, Injectable } from '@nestjs/common';
@@ -336,22 +336,13 @@ export class PluginFeatureStateService {
     // Worked out on this read from the active manifest, the server's settings
     // and, for a household, the unit's own document; never stored (#1151,
     // #697). `revalidateStoredManifest` above threw for an unreadable
-    // manifest, so the rule always receives one here. The input is built from
-    // the scope type, never from `retainedConfig === null`: a household's
-    // stored JSON null is a document the rule rejects.
-    const manifest = activeManifestOf(validated, this.configSchema);
-    // No secret store yet: #581 adds the names each part holds.
-    const server = { document: plugin.config, secrets: new Set<string>() };
-    const dormancy = derivePluginUnitDormancy(
-      unit.scopeType === 'Household'
-        ? {
-            scopeType: unit.scopeType,
-            manifest,
-            server,
-            unit: { document: unitState.retainedConfig, secrets: new Set<string>() },
-          }
-        : { scopeType: unit.scopeType, manifest, server, unit: null },
-    );
+    // manifest, so the rule always receives one here.
+    const dormancy = pluginUnitDormancyOf({
+      scopeType: unit.scopeType,
+      manifest: activeManifestOf(validated, this.configSchema),
+      serverDocument: plugin.config,
+      householdDocument: unitState.retainedConfig,
+    });
     // Dormancy is an independent component of the predicate: a unit's switch
     // survives a scope narrowing, a schema tightening or a server settings
     // change, so a unit can be switched on and still serve nothing. Consent

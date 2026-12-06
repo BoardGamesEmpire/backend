@@ -9,7 +9,6 @@ import type {
 import {
   CONSENT_UNIT_BINDING_REFUSAL,
   DatabaseService,
-  derivePluginUnitDormancy,
   grantScopeCoordinatesForUnit,
   isPluginServing,
   isPluginUnitServed,
@@ -19,6 +18,7 @@ import {
   PLUGIN_ACTIVE_MANIFEST_READER,
   PluginGrantScope,
   PluginGrantStatus,
+  pluginUnitDormancyOf,
   Prisma,
   requestedByManifest,
   riskCovers,
@@ -978,20 +978,12 @@ export class PermissionsService {
     manifest: PluginActiveManifest,
     serverConfig: Prisma.JsonValue,
   ): boolean {
-    // No secret store yet: #581 adds the names each part holds.
-    const server = { document: serverConfig, secrets: new Set<string>() };
-    // Built from the scope type, never from `retainedConfig === null`: a
-    // household's stored JSON null is a document the rule rejects.
-    const dormancy = derivePluginUnitDormancy(
-      unit.scopeType === 'Household'
-        ? {
-            scopeType: unit.scopeType,
-            manifest,
-            server,
-            unit: { document: unitEnablement.retainedConfig, secrets: new Set<string>() },
-          }
-        : { scopeType: unit.scopeType, manifest, server, unit: null },
-    );
+    const dormancy = pluginUnitDormancyOf({
+      scopeType: unit.scopeType,
+      manifest,
+      serverDocument: serverConfig,
+      householdDocument: unitEnablement.retainedConfig,
+    });
 
     return isPluginUnitServed(unitEnablement, dormancy);
   }

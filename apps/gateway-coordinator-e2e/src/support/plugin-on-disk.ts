@@ -203,14 +203,14 @@ export function storedManifest(placed: PlacedPlugin): Prisma.InputJsonValue {
  * The installing server admin is a `User` row written directly: the
  * DataGateway row names its creator by a foreign key.
  *
- * `config` is the server's settings, `Plugin.config`, as a server admin's
- * settings write leaves them (#697). Left out, the row takes the column's
- * default, `{}`, as an install does.
+ * `overrides.config` is the server's settings, `Plugin.config`, as a server
+ * admin's settings write leaves them (#697). Left out, the row takes the
+ * column's default, `{}`, as an install does.
  */
 export async function seedPluginRows(
   db: PrismaClient,
   placed: PlacedPlugin,
-  rows: { readonly config?: Prisma.InputJsonValue } = {},
+  overrides: { readonly config?: Prisma.InputJsonValue } = {},
 ): Promise<SeededPlugin> {
   const manifest = validatedManifest(placed);
 
@@ -235,7 +235,7 @@ export async function seedPluginRows(
       installedAt,
       enabled: true,
       restartRequired: true,
-      ...(rows.config === undefined ? {} : { config: rows.config }),
+      ...(overrides.config === undefined ? {} : { config: overrides.config }),
     },
     select: { id: true },
   });

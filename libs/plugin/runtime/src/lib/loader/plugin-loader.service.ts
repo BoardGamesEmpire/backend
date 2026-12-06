@@ -18,7 +18,7 @@ import { PluginLoadFailedEvent } from '../events/plugin.events';
 import { configDocumentIssues } from '../manifest/active-manifest';
 import type { PluginModuleOptions } from '../plugin-module.options';
 import { MODULE_OPTIONS_TOKEN } from '../plugin-module.options';
-import { serverUnitDormancy } from '../units/server-settings-gate';
+import { serverUnitDormancyOf } from '../units/server-settings-gate';
 import type { PluginPackageDescriptor } from './entrypoint-resolver';
 import { assertResolvedEntrypointContained, resolvePluginEntrypoint } from './entrypoint-resolver';
 import {
@@ -141,11 +141,13 @@ export class PluginLoaderService implements OnApplicationBootstrap {
 
   /**
    * Compiles the active settings schema of every switched-on plugin this
-   * process does not load (#697). The readers here judge those plugins'
-   * settings all the same: the permission catalog counts every serving
-   * plugin's decisions under its edit lock, data-gateway plugins in the api
+   * process does not load (#697). In the api the readers judge those
+   * plugins' settings all the same: the permission catalog counts every
+   * serving plugin's decisions under its edit lock, data-gateway plugins
    * included, and without this the first count after a restart would pay
-   * each schema's compile inside that lock.
+   * each schema's compile inside that lock. The gateway coordinator runs no
+   * catalog and pays the warm for plugins only the api judges: bounded, and
+   * once per boot.
    *
    * Only a warm: nothing is judged, loaded or quarantined, since another
    * process owns these plugins and answers for them. A manifest that fails
@@ -205,8 +207,7 @@ export class PluginLoaderService implements OnApplicationBootstrap {
    * compiled schema the rule just used, so it costs no second compile.
    */
   private serverSettingsFault(plugin: Plugin, validated: PluginManifestValidationResult): string | null {
-    // No secret store yet: #581 adds the names the server part holds.
-    const dormancy = serverUnitDormancy(this.configSchema, validated, plugin.config, new Set<string>());
+    const dormancy = serverUnitDormancyOf(this.configSchema, validated, plugin.config);
 
     if (dormancy === null) {
       return null;
