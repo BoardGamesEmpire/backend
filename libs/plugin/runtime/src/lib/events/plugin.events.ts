@@ -232,7 +232,12 @@ export class PluginUpdateCheckCompletedEvent extends MutationEvent<Plugin> {
   constructor(
     before: PluginUpdateCheckSnapshot,
     after: PluginUpdateCheckSnapshot,
-    /** True when the surfaced version is newer than the installed one under the effective channel floor. */
+    /**
+     * True when the surfaced version is newer than the installed one, on the
+     * enabled release channels. Nothing raises this event yet: the update
+     * check (#1099) is to decide it with isNewerVersion, never a string
+     * comparison (#318).
+     */
     public readonly updateAvailable: boolean,
     initiatedAt: Date,
   ) {

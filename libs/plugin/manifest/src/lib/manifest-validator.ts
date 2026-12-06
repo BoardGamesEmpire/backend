@@ -1,4 +1,4 @@
-import { satisfies, valid, validRange } from 'semver';
+import { inc, prerelease, satisfies, valid, validRange } from 'semver';
 import {
   CRON_FIELD_PATTERN,
   DEFAULT_MIN_REASON_LENGTH,
@@ -24,6 +24,7 @@ import type {
   PluginManifestValidationResult,
 } from './manifest.types.js';
 import { expandPluginPermissionSlug, PLUGIN_PERMISSION_DELIMITER } from './plugin-permission-slug.js';
+import { isCanonicalVersion } from './version-order.js';
 
 export interface ManifestValidationOptions {
   /**
@@ -142,6 +143,32 @@ const isTrivialReason = (text: string, minLength: number): boolean => {
 };
 
 /**
+ * The prerelease bump to suggest in place of build metadata. It must rank
+ * above the version the author rebuilt, or the update check never offers it
+ * (#318): '1.2.0' suggests '1.2.1-dev.1', not '1.2.0-dev.1', which ranks
+ * below 1.2.0; '1.2.0-beta.1' suggests '1.2.0-beta.2'.
+ *
+ * `inc` can step a patch past Number.MAX_SAFE_INTEGER into a version `valid`
+ * refuses, so a suggestion that isn't itself canonical gives null and the
+ * hint names no example.
+ */
+const nextPrereleaseOf = (canonicalVersion: string): string | null => {
+  const next =
+    prerelease(canonicalVersion) === null
+      ? inc(canonicalVersion, 'prepatch', 'dev', '1')
+      : inc(canonicalVersion, 'prerelease');
+
+  return next !== null && isCanonicalVersion(next) ? next : null;
+};
+
+const buildMetadataHintFor = (canonicalVersion: string): string => {
+  const suggestion = nextPrereleaseOf(canonicalVersion);
+  const example = suggestion === null ? '' : `, such as '${suggestion}'`;
+
+  return `: build metadata doesn't tell versions apart, so bump a prerelease instead${example}`;
+};
+
+/**
  * Full manifest validation: structural (zod) pass mapped to `SCHEMA_INVALID`
  * issues, then the semantic second pass covering #59 install-validation
  * steps 2–9 plus the Phase A audit rules (scope coherence, slug
@@ -190,8 +217,20 @@ export const validatePluginManifest = (
   };
 
   // ── version / bgeCompat ────────────────────────────────────────────
-  if (valid(manifest.version) === null) {
+  const canonicalVersion = valid(manifest.version);
+
+  if (canonicalVersion === null) {
     push(ManifestErrorCode.VERSION_INVALID, 'version', `'${manifest.version}' is not a valid semver version`);
+  } else if (!isCanonicalVersion(manifest.version)) {
+    // Writing the version in the form semver prints makes string equality
+    // semver equality, which the update path's `===` checks rely on (#318).
+    const buildMetadataHint = manifest.version.includes('+') ? buildMetadataHintFor(canonicalVersion) : '';
+
+    push(
+      ManifestErrorCode.VERSION_NOT_CANONICAL,
+      'version',
+      `'${manifest.version}' must be written as '${canonicalVersion}'${buildMetadataHint}`,
+    );
   }
 
   if (validRange(manifest.bgeCompat) === null) {

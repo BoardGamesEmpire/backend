@@ -78,6 +78,7 @@ const FIXTURES: readonly [string, PluginFixtureOptions, readonly string[]][] = [
     { manifest: { network: { outboundDomains: ['HTTP://example.com'] }, version: 'not-a-version' } },
     ['OUTBOUND_DOMAIN_INVALID', 'VERSION_INVALID'],
   ],
+  ['a version written with a v prefix', { manifest: { version: 'v1.2.0' } }, ['VERSION_NOT_CANONICAL']],
   [
     'a plugin-administration permission requested as a core permission',
     {

@@ -43,6 +43,7 @@ export enum ManifestErrorCode {
   TOPIC_NAME_DUPLICATE = 'TOPIC_NAME_DUPLICATE',
   UPDATE_CHECK_URL_INVALID = 'UPDATE_CHECK_URL_INVALID',
   VERSION_INVALID = 'VERSION_INVALID',
+  VERSION_NOT_CANONICAL = 'VERSION_NOT_CANONICAL',
 }
 
 /** Non-fatal author guidance surfaced by `bge-plugin validate` (#84). */
