@@ -11,6 +11,7 @@ import {
   RiskLevel,
 } from '@bge/database';
 import { deadlock, uniqueViolation, uniqueViolationWithoutMeta } from '@bge/database/testing';
+import type { NotificationsService } from '@bge/notifications-service';
 import type { MockDatabaseService } from '@bge/testing';
 import { createMockDatabaseService, UNIT_BOUND_RULES } from '@bge/testing';
 import type { StaticAnalysisFinding, StaticAnalysisReport } from '@boardgamesempire/plugin-analysis';
@@ -37,7 +38,7 @@ import type { PluginGrantAuthorityService } from '../grants/plugin-grant-authori
 import type { PluginStaticAnalysisService } from '../install/plugin-static-analysis.service';
 import { PluginDirectoryLayoutError } from '../loader/loader.errors';
 import type { PluginDirectoryResolverService } from '../loader/plugin-directory-resolver.service';
-import type { PluginConsentNotifier } from '../notifications/plugin-consent-notifier.service';
+import { PluginConsentNotifier } from '../notifications/plugin-consent-notifier.service';
 import { buildPluginModuleOptions } from '../testing/plugin-module-options.fixture';
 import type { PluginUpdateStageInput } from './plugin-update.service';
 import { PluginUpdateService } from './plugin-update.service';
@@ -264,6 +265,22 @@ describe('PluginUpdateService', () => {
     }) as never);
   };
 
+  /** The service over this case's mocks, telling consent units through `notifier`. */
+  const buildService = (notifier: PluginConsentNotifier): PluginUpdateService =>
+    new PluginUpdateService(
+      db as never,
+      authority as unknown as PluginGrantAuthorityService,
+      analyzer as unknown as PluginStaticAnalysisService,
+      new PluginConfigSchemaService(),
+      emitter as never,
+      options,
+      // The resolver's own spec covers the layout; here it confirms whatever
+      // directory the case hands over.
+      directories as unknown as PluginDirectoryResolverService,
+      auditContext as unknown as AuditContextService,
+      notifier,
+    );
+
   beforeAll(() => {
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
@@ -282,19 +299,7 @@ describe('PluginUpdateService', () => {
       notifyStaged: jest.fn().mockResolvedValue(undefined),
       notifyActivated: jest.fn().mockResolvedValue(undefined),
     };
-    service = new PluginUpdateService(
-      db as never,
-      authority as unknown as PluginGrantAuthorityService,
-      analyzer as unknown as PluginStaticAnalysisService,
-      new PluginConfigSchemaService(),
-      emitter as never,
-      options,
-      // The resolver's own spec covers the layout; here it confirms whatever
-      // directory the case hands over.
-      directories as unknown as PluginDirectoryResolverService,
-      auditContext as unknown as AuditContextService,
-      consentNotifier as unknown as PluginConsentNotifier,
-    );
+    service = buildService(consentNotifier as unknown as PluginConsentNotifier);
 
     db.plugin.findUnique.mockResolvedValue(makePlugin());
     db.plugin.findUniqueOrThrow.mockResolvedValue(makePlugin());
@@ -3281,7 +3286,7 @@ describe('PluginUpdateService', () => {
         pendingStagingId: 'staging-a',
       });
 
-    const release = { pluginSlug: 'demo-sink', pluginName: 'Digest Sender', version: '1.3.0' };
+    const ref = { pluginSlug: 'demo-sink', pluginName: 'Digest Sender', version: '1.3.0' };
 
     /** The notifier is called without being awaited, so its calls land after the caller resolves. */
     const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
@@ -3332,7 +3337,7 @@ describe('PluginUpdateService', () => {
 
       expect(result.activated).toBe(false);
       expect(consentNotifier.notifyStaged).toHaveBeenCalledTimes(1);
-      expect(consentNotifier.notifyStaged).toHaveBeenCalledWith(release, {
+      expect(consentNotifier.notifyStaged).toHaveBeenCalledWith(ref, {
         household: [{ householdId: 'household-1', permissionSlugs: ['calendar:read'] }],
         user: [{ userId: 'user-1', permissionSlugs: ['read:user_digest'] }],
       });
@@ -3368,7 +3373,7 @@ describe('PluginUpdateService', () => {
 
       expect(consentNotifier.notifyActivated).toHaveBeenCalledTimes(1);
       expect(consentNotifier.notifyActivated).toHaveBeenCalledWith(
-        release,
+        ref,
         {
           household: [{ householdId: 'household-1', permissionSlugs: ['calendar:read'] }],
           user: [{ userId: 'user-1', permissionSlugs: ['read:user_digest'] }],
@@ -3381,6 +3386,36 @@ describe('PluginUpdateService', () => {
       expect(householdUpdatedEvents().map((event) => event.subjectId)).toEqual(['hp-2']);
       expect(userUpdatedEvents().map((event) => event.subjectId)).toEqual(['up-3']);
       expect(consentNotifier.notifyStaged).not.toHaveBeenCalled();
+    });
+
+    it('activation stands when the notifications write fails, and the failure is logged (#1645)', async () => {
+      // A real notifier over this spec's database mock, whose writes fail.
+      // The activation has committed by then, so approve() resolves, and the
+      // notifier logs each failed write rather than rejecting into it.
+      const createMany = jest.fn().mockRejectedValue(new Error('notifications write refused'));
+      service = buildService(new PluginConsentNotifier(db as never, { createMany } as unknown as NotificationsService));
+      db.householdMember.findMany.mockResolvedValue([
+        { userId: 'owner-1', householdId: 'household-1', household: { name: 'Home' } },
+        { userId: 'owner-2', householdId: 'household-2', household: { name: 'Club' } },
+      ] as never);
+      db.plugin.findUnique.mockResolvedValue(stagedPlugin(consentManifest()));
+      jest.mocked(Logger.prototype.error).mockClear();
+
+      const result = await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+      await settle();
+
+      expect(result.reconsentHouseholdUnits).toEqual([{ householdId: 'household-1', outstanding: ['calendar:read'] }]);
+      // Review pending first, then update activated: each write fails on its own.
+      expect(createMany).toHaveBeenCalledTimes(2);
+      expect(Logger.prototype.error).toHaveBeenCalledTimes(2);
+      expect(Logger.prototype.error).toHaveBeenCalledWith(
+        expect.stringMatching(/review-pending.*demo-sink.*notifications write refused/),
+        expect.stringContaining('Error: notifications write refused'),
+      );
+      expect(Logger.prototype.error).toHaveBeenCalledWith(
+        expect.stringMatching(/update-activated.*demo-sink.*notifications write refused/),
+        expect.stringContaining('Error: notifications write refused'),
+      );
     });
 
     it('a failure to work out who to tell at staging still stages the update (#1645)', async () => {
@@ -3402,6 +3437,23 @@ describe('PluginUpdateService', () => {
         expect.stringContaining('connection reset'),
         expect.stringContaining('Error: connection reset'),
       );
+    });
+
+    it('a failure at staging that is not an Error is logged once, and the staging stands (#1645)', async () => {
+      // A null-prototype value has no toString, so String() on it throws. The
+      // call is not awaited, so a catch that throws would be a rejection with
+      // no handler.
+      db.householdPlugin.findMany.mockRejectedValue(Object.create(null));
+      await writeManifest(gatedConsentManifest());
+      jest.mocked(Logger.prototype.error).mockClear();
+
+      const result = await service.stage(input());
+      await settle();
+
+      expect(result.activated).toBe(false);
+      expect(consentNotifier.notifyStaged).not.toHaveBeenCalled();
+      expect(Logger.prototype.error).toHaveBeenCalledTimes(1);
+      expect(Logger.prototype.error).toHaveBeenCalledWith(expect.stringContaining('[Object: null prototype] {}'));
     });
   });
 

@@ -150,8 +150,8 @@ export class ConsentOutstandingCheckDto implements ConsentOutstandingCheck {
     description:
       'True for a permission the plugin says it cannot work without: while such a check is outstanding the unit ' +
       'reads review_pending and keeps running on the grants it gave, with the ability denying what was not ' +
-      'granted. False for an optional check, which switches its feature off; it holds the unit in ' +
-      'review_pending only when kind is risk_raised, an optional grant whose risk has since risen.',
+      'granted. False for an optional permission, which switches its feature off; it holds the unit in ' +
+      'review_pending only when kind is risk_raised, stale consent on an optional permission.',
   })
   required!: boolean;
 
@@ -182,14 +182,14 @@ export class PluginConsentStandingDto implements PluginConsentStandingReport {
     description:
       'Required checks that confer nothing yet. While any remain, the unit state is review_pending: the unit ' +
       'keeps its unit enablement and consent standing is worked out on every read, never stored (#1149). ' +
-      'An optional check whose risk has risen is listed under optionalOff, and holds the unit in review_pending too.',
+      'An optional permission whose risk has risen is listed under optionalOff, and holds the unit in review_pending too.',
   })
   outstanding!: ConsentOutstandingCheckDto[];
 
   @ApiProperty({
     type: [ConsentOutstandingCheckDto],
     description:
-      'Optional checks that confer nothing yet. Each switches its feature off. One of kind risk_raised, a ' +
+      'Optional permissions that confer nothing yet. Each switches its feature off. One of kind risk_raised, a ' +
       'granted permission whose risk has since risen, also holds the unit in review_pending, since the unit is ' +
       'asked to re-consent to it; a refused or never-chosen one does not (#1661).',
   })

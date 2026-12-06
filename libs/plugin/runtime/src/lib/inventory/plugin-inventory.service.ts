@@ -614,8 +614,8 @@ export class PluginInventoryService {
    * a user at any plugin scope, so a user row reads dormancy `null` unless its
    * manifest cannot be read. A row with no unit enablement, or a switched-off
    * one, reads `off`, and any other reads `review_pending` while a required
-   * user-scope check is owed or an optional one the user granted has a risk
-   * that rose (#1661).
+   * user-scope permission is owed or an optional one the user granted has a
+   * risk that rose (#1661).
    */
   async listForUser(
     userId: string,

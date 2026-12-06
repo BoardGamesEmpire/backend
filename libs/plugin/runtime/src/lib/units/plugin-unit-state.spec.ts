@@ -74,7 +74,7 @@ describe('derivePluginUnitState (#1149)', () => {
     ['an outstanding required permission reads review_pending', { ...base, standing: owing(1) }, 'review_pending'],
     ['an enabled, conforming, fully consented unit reads on', base, 'on'],
     [
-      'a stale optional grant reads review_pending: the unit is asked to re-consent to it (#1661)',
+      'stale consent on an optional permission reads review_pending: the unit is asked to re-consent to it (#1661)',
       {
         ...base,
         standing: { outstanding: [], optionalOff: [check({ kind: 'risk_raised', required: false })] },
@@ -96,7 +96,7 @@ describe('derivePluginUnitState (#1149)', () => {
       'on',
     ],
     [
-      'a stale optional grant the server owns, seen from a household, reads on: only the server can answer it (#1661)',
+      'stale consent on an optional permission the server owns, seen from a household, reads on: only the server can answer it (#1661)',
       {
         ...base,
         standing: { outstanding: [], optionalOff: [check({ kind: 'outstanding_elsewhere', required: false })] },

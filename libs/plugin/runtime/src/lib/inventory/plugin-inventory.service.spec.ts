@@ -392,7 +392,7 @@ describe('PluginInventoryService', () => {
         ]);
       });
 
-      it('a stale optional server-scope grant reads review_pending and still lists the permission under optionalOff as risk_raised (#1661)', async () => {
+      it('stale consent on an optional server-scope permission reads review_pending and still lists the permission under optionalOff as risk_raised (#1661)', async () => {
         // feedback:read is optional and was granted at Low; the catalog has since
         // raised it. Activation asks the unit to re-consent, so the state agrees.
         db.permission.findMany.mockResolvedValue([{ slug: 'feedback:read', riskLevel: RiskLevel.High }] as never);

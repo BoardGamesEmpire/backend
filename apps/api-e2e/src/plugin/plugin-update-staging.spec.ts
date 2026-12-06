@@ -634,10 +634,10 @@ describe('staging a plugin update from a plugin artifact (#1096)', () => {
       consentScope: 'user',
     };
 
-    /** The next version waits for approval (its new server check) and asks `check` of each unit. */
-    const askingOfUnits = (check: Check, scope: PluginManifest['scope'] = 'server'): PluginManifestOverrides => ({
+    /** The next version waits for approval (its new server-scope permission) and asks `permission` of each unit. */
+    const askingOfUnits = (permission: Check, scope: PluginManifest['scope'] = 'server'): PluginManifestOverrides => ({
       scope,
-      permissions: { declares: ['manage:digest'], checks: [MANAGE_DIGEST_CHECK, NEW_SERVER_CHECK, check] },
+      permissions: { declares: ['manage:digest'], checks: [MANAGE_DIGEST_CHECK, NEW_SERVER_CHECK, permission] },
     });
 
     const stagedNotifications = (userIds: readonly string[]) =>
@@ -730,6 +730,58 @@ describe('staging a plugin update from a plugin artifact (#1096)', () => {
           permissionSlugs: [HOUSEHOLD_CHECK.slug],
         });
       }
+    });
+
+    it('a staged update tells the household owners and admins of a live household that would owe re-consent, and no one of a deleted household (#1645)', async () => {
+      // Both households have the plugin switched on and would owe. One is
+      // soft-deleted before the staging: its unit enablement and its members'
+      // rows survive the soft delete, but it runs no plugin, so nobody is told.
+      const admin = await actors.admin();
+      const [ownerLive, adminLive, ownerDeleted, adminDeleted] = await Promise.all([
+        actors.user(),
+        actors.user(),
+        actors.user(),
+        actors.user(),
+      ]);
+      const [{ household: live }, { household: deleted }] = await Promise.all([
+        actors.householdWithMembers({
+          owner: ownerLive,
+          members: [{ actor: adminLive, role: SystemRole.HouseholdAdmin }],
+        }),
+        actors.householdWithMembers({
+          owner: ownerDeleted,
+          members: [{ actor: adminDeleted, role: SystemRole.HouseholdAdmin }],
+        }),
+      ]);
+      const first = await installFirstVersion(admin, { scope: 'household' });
+      const { id: pluginId } = await pluginRow(first.slug);
+
+      await db.client.householdPlugin.createMany({
+        data: [
+          { householdId: live.id, pluginId, enabled: true, config: {} },
+          { householdId: deleted.id, pluginId, enabled: true, config: {} },
+        ],
+      });
+      await db.client.household.update({ where: { id: deleted.id }, data: { deletedAt: new Date() } });
+
+      const next = await nextVersion(first, askingOfUnits(HOUSEHOLD_CHECK, 'household'));
+      await upload(admin, next).expect(200);
+      const staged = await stage(admin, first.slug, { sha256: next.sha256 }).expect(200);
+
+      expect(staged.body.activated).toBe(false);
+
+      // The live household's rows land first; the deleted household's people
+      // are read once they have, so their check cannot pass by running early.
+      const rows = await settledStagedNotifications(
+        [ownerLive.user.id, adminLive.user.id],
+        [ownerLive, adminLive, ownerDeleted, adminDeleted].map((actor) => actor.user.id),
+      );
+
+      expect(rows.map((row) => row.userId).sort()).toEqual([ownerLive.user.id, adminLive.user.id].sort());
+      expect(rows.map((row) => row.payload)).toEqual([
+        expect.objectContaining({ householdId: live.id }),
+        expect.objectContaining({ householdId: live.id }),
+      ]);
     });
 
     it('a staged update notifies a user whose switched-on unit would owe re-consent, and no switched-off unit (#1645)', async () => {

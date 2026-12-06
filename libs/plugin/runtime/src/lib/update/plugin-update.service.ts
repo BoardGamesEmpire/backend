@@ -10,6 +10,7 @@ import {
   RiskLevel,
   SERVER_SCOPE_SENTINEL,
 } from '@bge/database';
+import type { PluginConsentRefPayload } from '@bge/notifications-service';
 import type { StaticAnalysisReport } from '@boardgamesempire/plugin-analysis';
 import { gatingFindings } from '@boardgamesempire/plugin-analysis';
 import type { PluginArtifactDirectory } from '@boardgamesempire/plugin-contract';
@@ -73,11 +74,12 @@ import {
 import { PluginStaticAnalysisService } from '../install/plugin-static-analysis.service';
 import { PluginDirectoryLayoutError } from '../loader/loader.errors';
 import { PluginDirectoryResolverService } from '../loader/plugin-directory-resolver.service';
-import type { ConsentNoticeRelease, UnitsOwingNotice } from '../notifications/plugin-consent-notifier.service';
+import type { UnitsOwingNotice } from '../notifications/plugin-consent-notifier.service';
 import { PluginConsentNotifier } from '../notifications/plugin-consent-notifier.service';
 import type { PluginModuleOptions } from '../plugin-module.options';
 import { MODULE_OPTIONS_TOKEN } from '../plugin-module.options';
 import { MANIFEST_CATEGORY_TO_PRISMA } from '../registry/plugin-category.map';
+import { logFailure } from '../util/log-failure';
 import { compareForEscalations, deniedRequiredServerSlugs } from './escalation-comparator';
 import { CLEARED_STAGED_UPDATE } from './staged-update.columns';
 import type { ManifestComparisonView, UpdateEscalationComparison } from './update-escalation.types';
@@ -2206,8 +2208,11 @@ export class PluginUpdateService {
     // pending to each unit that owes re-consent, update activated to each one
     // that owes nothing. Not awaited: the activation has committed, and a
     // notification failure never fails it. The notifier never rejects.
+    // consentRef needs no guard here, unlike at staging: `next` was validated
+    // with the default locale, which guarantees a display name in it, as the
+    // permission reasons resolved above rely on.
     void this.consentNotifier.notifyActivated(
-      this.consentRelease(next, before.slug),
+      this.consentRef(next, before.slug),
       unitsOwingNotice(outcome.reconsentHouseholdUnits, outcome.reconsentUserUnits),
       {
         householdIds: outcome.updatedHouseholdUnits.map((unit) => unit.householdId),
@@ -2217,12 +2222,12 @@ export class PluginUpdateService {
   }
 
   /**
-   * The release a consent notification names (#1645). The plugin is named by
-   * its display name in the server's default locale, resolved now, as
-   * activation resolves a permission's reason: a notification's message is
-   * worked out without its reader's locale.
+   * The plugin and version a consent notification names (#1645). The plugin
+   * is named by its display name in the server's default locale, resolved
+   * now, as activation resolves a permission's reason: a notification's
+   * message is worked out without its reader's locale.
    */
-  private consentRelease(next: PluginManifestValidationResult, slug: string): ConsentNoticeRelease {
+  private consentRef(next: PluginManifestValidationResult, slug: string): PluginConsentRefPayload {
     return {
       pluginSlug: slug,
       pluginName: resolveLocalizedString(next.manifest.displayName, {
@@ -2249,26 +2254,21 @@ export class PluginUpdateService {
     corePermissions: ReadonlyMap<string, Permission>,
   ): Promise<void> {
     let owing: UnitsOwingReconsent;
-    let release: ConsentNoticeRelease;
+    let ref: PluginConsentRefPayload;
 
     try {
       owing = await this.unitsOwingReconsent(this.db, plugin.id, next, corePermissions, { readSettled: false });
-      release = this.consentRelease(next, plugin.slug);
+      ref = this.consentRef(next, plugin.slug);
     } catch (err) {
-      // nestjs-pino drops an Error passed as an argument, so its message and
-      // stack go as text.
-      const message = `Failed to work out which consent units to tell that ${plugin.slug} ${next.manifest.version} is staged: `;
-
-      if (err instanceof Error) {
-        this.logger.error(message + err.message, err.stack);
-      } else {
-        this.logger.error(message + String(err));
-      }
-
+      logFailure(
+        this.logger,
+        `Failed to work out which consent units to tell that ${plugin.slug} ${next.manifest.version} is staged: `,
+        err,
+      );
       return;
     }
 
-    await this.consentNotifier.notifyStaged(release, unitsOwingNotice(owing.household.owing, owing.user.owing));
+    await this.consentNotifier.notifyStaged(ref, unitsOwingNotice(owing.household.owing, owing.user.owing));
   }
 
   /**
@@ -2286,11 +2286,11 @@ export class PluginUpdateService {
    * decision no longer covers because its risk rose (#1369, #1661). Whether a
    * Granted row still covers is `decideConsentCheck`, the rule the consent
    * standing and the consent surface read, so every required permission the
-   * standing lists as outstanding is owed here (#1149). A stale optional
-   * grant is owed here as well, though the standing lists it under
-   * `optionalOff` as `risk_raised`, not under `outstanding`: the unit is asked
-   * to review it, and its state reads `review_pending` for the same reason, so
-   * the two agree (#1661).
+   * standing lists as outstanding is owed here (#1149). Stale consent on an
+   * optional permission is owed here as well, though the standing lists it
+   * under `optionalOff` as `risk_raised`, not under `outstanding`: the unit is
+   * asked to review it, and its state reads `review_pending` for the same
+   * reason, so the two agree (#1661).
    * That holds because loading the update refuses a manifest with a
    * wildcard-subject, attendance-only or unbound core permission, so a Granted
    * optional decision that no longer covers can only be one whose risk rose

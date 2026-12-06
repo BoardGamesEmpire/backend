@@ -42,8 +42,8 @@ const STATE_OF_DORMANCY: { readonly [D in PluginUnitDormancy]: D & PluginUnitSta
  * state agrees with what it was told (#1661). An optional permission the unit
  * refused or never chose only switches its feature off, and one the server
  * owns (`outstanding_elsewhere`) is not the unit's to answer, so neither holds
- * it in review (#1149). The Server unit is read by the same rule: a stale
- * optional server-scope grant holds it in review too.
+ * it in review (#1149). The Server unit is read by the same rule: stale
+ * consent on an optional server-scope permission holds it in review too.
  */
 export function derivePluginUnitState(input: {
   readonly anchored: boolean;

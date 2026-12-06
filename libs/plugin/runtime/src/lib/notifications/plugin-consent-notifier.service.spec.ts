@@ -1,12 +1,12 @@
 import { NotificationType, SystemRole } from '@bge/database';
-import type { NotificationsService } from '@bge/notifications-service';
+import type { NotificationsService, PluginConsentRefPayload } from '@bge/notifications-service';
 import type { MockDatabaseService } from '@bge/testing';
 import { createMockDatabaseService } from '@bge/testing';
 import { Logger } from '@nestjs/common';
-import type { ConsentNoticeRelease, UnitsOwingNotice, UnitsSettledNotice } from './plugin-consent-notifier.service';
+import type { UnitsOwingNotice, UnitsSettledNotice } from './plugin-consent-notifier.service';
 import { CONSENT_NOTIFICATION_CHUNK, PluginConsentNotifier } from './plugin-consent-notifier.service';
 
-const release: ConsentNoticeRelease = { pluginName: 'Sample Plugin', pluginSlug: 'sample', version: '2.0.0' };
+const ref: PluginConsentRefPayload = { pluginName: 'Sample Plugin', pluginSlug: 'sample', version: '2.0.0' };
 
 const NOTHING_OWED: UnitsOwingNotice = { household: [], user: [] };
 const NOTHING_SETTLED: UnitsSettledNotice = { householdIds: [], userIds: [] };
@@ -51,7 +51,7 @@ describe('PluginConsentNotifier (#1645)', () => {
   it('tells each household owner and household admin of an owing household, and the user of an owing user unit (#1645)', async () => {
     members = [member('owner-1', 'h1', 'Home'), member('admin-1', 'h1', 'Home')];
 
-    await notifier.notifyStaged(release, {
+    await notifier.notifyStaged(ref, {
       household: [{ householdId: 'h1', permissionSlugs: ['games.read', 'plays.write'] }],
       user: [{ userId: 'u9', permissionSlugs: ['collections.read'] }],
     });
@@ -85,7 +85,7 @@ describe('PluginConsentNotifier (#1645)', () => {
   });
 
   it('reads only household owners and household admins of live households (#1645)', async () => {
-    await notifier.notifyStaged(release, {
+    await notifier.notifyStaged(ref, {
       household: [
         { householdId: 'h1', permissionSlugs: ['games.read'] },
         { householdId: 'h2', permissionSlugs: ['games.read'] },
@@ -107,7 +107,7 @@ describe('PluginConsentNotifier (#1645)', () => {
   it('gives a household admin of two households one notification for each (#1645)', async () => {
     members = [member('admin-1', 'h1', 'Home'), member('admin-1', 'h2', 'Club')];
 
-    await notifier.notifyStaged(release, {
+    await notifier.notifyStaged(ref, {
       household: [
         { householdId: 'h1', permissionSlugs: ['games.read'] },
         { householdId: 'h2', permissionSlugs: ['plays.write'] },
@@ -134,7 +134,7 @@ describe('PluginConsentNotifier (#1645)', () => {
   it('gives a household admin of two households who also has a user unit three notifications, one per unit (#1645)', async () => {
     members = [member('admin-1', 'h1', 'Home'), member('admin-1', 'h2', 'Club')];
 
-    await notifier.notifyStaged(release, {
+    await notifier.notifyStaged(ref, {
       household: [
         { householdId: 'h1', permissionSlugs: ['games.read'] },
         { householdId: 'h2', permissionSlugs: ['plays.write'] },
@@ -163,7 +163,7 @@ describe('PluginConsentNotifier (#1645)', () => {
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
 
     await notifier.notifyActivated(
-      release,
+      ref,
       {
         household: [{ householdId: 'h1', permissionSlugs: ['games.read'] }],
         user: [{ userId: 'u1', permissionSlugs: ['plays.write'] }],
@@ -176,7 +176,6 @@ describe('PluginConsentNotifier (#1645)', () => {
     expect(db.householdMember.findMany).toHaveBeenCalledTimes(1);
     expect(createMany).toHaveBeenCalledTimes(2);
 
-    const ref = { pluginSlug: 'sample', pluginName: 'Sample Plugin', version: '2.0.0' };
     expect(createMany.mock.calls[0][0]).toEqual([
       {
         userId: 'admin-1',
@@ -212,7 +211,7 @@ describe('PluginConsentNotifier (#1645)', () => {
     members = [member('admin-1', 'h1', 'Home')];
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
 
-    await notifier.notifyStaged(release, {
+    await notifier.notifyStaged(ref, {
       household: [
         { householdId: 'h1', permissionSlugs: ['games.read'] },
         { householdId: 'h1', permissionSlugs: ['games.read'] },
@@ -233,7 +232,7 @@ describe('PluginConsentNotifier (#1645)', () => {
     // One admin per household, so every read chunk's recipients must reach the rows.
     members = householdIds.map((householdId) => member(`a-${householdId}`, householdId));
 
-    await notifier.notifyStaged(release, {
+    await notifier.notifyStaged(ref, {
       household: householdIds.map((householdId) => ({ householdId, permissionSlugs: ['games.read'] })),
       user: userIds.map((userId) => ({ userId, permissionSlugs: ['games.read'] })),
     });
@@ -255,8 +254,8 @@ describe('PluginConsentNotifier (#1645)', () => {
   });
 
   it('sends nothing and reads nothing when no unit is listed (#1645)', async () => {
-    await notifier.notifyStaged(release, NOTHING_OWED);
-    await notifier.notifyActivated(release, NOTHING_OWED, NOTHING_SETTLED);
+    await notifier.notifyStaged(ref, NOTHING_OWED);
+    await notifier.notifyActivated(ref, NOTHING_OWED, NOTHING_SETTLED);
 
     expect(db.householdMember.findMany).not.toHaveBeenCalled();
     expect(createMany).not.toHaveBeenCalled();
@@ -268,7 +267,7 @@ describe('PluginConsentNotifier (#1645)', () => {
     const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
 
     await expect(
-      notifier.notifyStaged(release, { household: [], user: [{ userId: 'u1', permissionSlugs: ['games.read'] }] }),
+      notifier.notifyStaged(ref, { household: [], user: [{ userId: 'u1', permissionSlugs: ['games.read'] }] }),
     ).resolves.toBeUndefined();
 
     expect(error).toHaveBeenCalledWith(expect.stringContaining('sample'), failure.stack);
@@ -282,7 +281,7 @@ describe('PluginConsentNotifier (#1645)', () => {
 
     await expect(
       notifier.notifyActivated(
-        release,
+        ref,
         { household: [], user: [{ userId: 'u1', permissionSlugs: ['games.read'] }] },
         { householdIds: [], userIds: ['u2'] },
       ),
@@ -302,7 +301,7 @@ describe('PluginConsentNotifier (#1645)', () => {
     const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
 
     await expect(
-      notifier.notifyStaged(release, { household: [{ householdId: 'h1', permissionSlugs: ['games.read'] }], user: [] }),
+      notifier.notifyStaged(ref, { household: [{ householdId: 'h1', permissionSlugs: ['games.read'] }], user: [] }),
     ).resolves.toBeUndefined();
 
     expect(error).toHaveBeenCalledWith(expect.stringContaining('sample'));
@@ -313,7 +312,7 @@ describe('PluginConsentNotifier (#1645)', () => {
     const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
 
     await expect(
-      notifier.notifyActivated(release, NOTHING_OWED, { householdIds: ['h1'], userIds: [] }),
+      notifier.notifyActivated(ref, NOTHING_OWED, { householdIds: ['h1'], userIds: [] }),
     ).resolves.toBeUndefined();
 
     expect(error).toHaveBeenCalledWith(expect.stringMatching(/sample.*connection reset/));

@@ -546,7 +546,7 @@ describe('PluginFeatureStateService', () => {
       ]);
     });
 
-    it('a server-scope optional grant whose risk rose reads on from a household and lists outstanding_elsewhere: only the server can answer it (#1661)', async () => {
+    it('stale consent on a server-scope optional permission reads on from a household and lists outstanding_elsewhere: only the server can answer it (#1661)', async () => {
       db.permission.findMany.mockResolvedValue([
         riskRow('feedback:read', RiskLevel.High),
         riskRow('create:notification'),
@@ -556,7 +556,7 @@ describe('PluginFeatureStateService', () => {
 
       const result = await service.resolveForUnit('plg_1', HOUSEHOLD_UNIT);
 
-      // The standing asks who owns the check first, so the kind is not
+      // The standing asks who owns the permission first, so the kind is not
       // risk_raised here and the rule that holds a unit in review does not
       // reach a household for a grant it does not own.
       expect(result).toMatchObject({ served: true, state: 'on' });

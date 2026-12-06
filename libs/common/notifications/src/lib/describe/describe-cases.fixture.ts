@@ -919,7 +919,7 @@ export const DESCRIBE_CASES: readonly AnyDescribeCase[] = [
     },
     text: {
       title: 'An update to Demo Sink asks The Meeples for permissions',
-      body: 'Version 2.0.0 is waiting for a server admin. You can answer now, before it is approved or rejected.',
+      body: "Version 2.0.0 is waiting for a server admin's approval. You can answer now, without waiting for it.",
     },
   },
   {
@@ -935,7 +935,7 @@ export const DESCRIBE_CASES: readonly AnyDescribeCase[] = [
     },
     text: {
       title: 'An update to Demo Sink asks you for permissions',
-      body: 'Version 2.0.0 is waiting for a server admin. You can answer now, before it is approved or rejected.',
+      body: "Version 2.0.0 is waiting for a server admin's approval. You can answer now, without waiting for it.",
     },
   },
   {
@@ -952,7 +952,10 @@ export const DESCRIBE_CASES: readonly AnyDescribeCase[] = [
       },
       target: PLUGIN_HOUSEHOLD_TARGET,
     },
-    text: { title: 'Demo Sink was updated for The Meeples', body: 'Version 2.0.0 needs no new permissions.' },
+    text: {
+      title: 'Demo Sink was updated for The Meeples',
+      body: 'Version 2.0.0 has no permissions waiting for an answer.',
+    },
   },
   {
     type: NotificationType.PluginUpdateActivated,
@@ -965,7 +968,7 @@ export const DESCRIBE_CASES: readonly AnyDescribeCase[] = [
       },
       target: PLUGIN_USER_TARGET,
     },
-    text: { title: 'Demo Sink was updated', body: 'Version 2.0.0 needs no new permissions.' },
+    text: { title: 'Demo Sink was updated', body: 'Version 2.0.0 has no permissions waiting for an answer.' },
   },
   {
     type: NotificationType.PluginReviewPending,
@@ -982,7 +985,7 @@ export const DESCRIBE_CASES: readonly AnyDescribeCase[] = [
       target: PLUGIN_HOUSEHOLD_TARGET,
     },
     text: {
-      title: "Demo Sink needs The Meeples's review",
+      title: 'Demo Sink needs a review for The Meeples',
       body: 'Version 2.0.0 keeps running on what was agreed. Some permissions are waiting for an answer.',
     },
   },

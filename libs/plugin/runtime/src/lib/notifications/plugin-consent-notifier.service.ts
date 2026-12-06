@@ -1,9 +1,14 @@
 import { DatabaseService, NotificationType, SystemRole } from '@bge/database';
-import type { CreateNotificationInput } from '@bge/notifications-service';
+import type {
+  CreateNotificationInput,
+  NotificationPayloadMap,
+  PluginConsentRefPayload,
+  PluginConsentUnitPayload,
+} from '@bge/notifications-service';
 import { NotificationsService } from '@bge/notifications-service';
 import { Injectable, Logger } from '@nestjs/common';
-import { inspect } from 'node:util';
 import { chunk } from '../util/chunk';
+import { logFailure } from '../util/log-failure';
 
 /**
  * How many household ids one member read names, and how many rows one
@@ -11,15 +16,6 @@ import { chunk } from '../util/chunk';
  * server, so neither the read's id list nor the insert grows with it.
  */
 export const CONSENT_NOTIFICATION_CHUNK = 1_000;
-
-/** The plugin and the version a consent notification is about (#1645). */
-export interface ConsentNoticeRelease {
-  /** Its display name in the server's default locale, worked out by the caller. */
-  readonly pluginName: string;
-
-  readonly pluginSlug: string;
-  readonly version: string;
-}
 
 /** A household consent unit and the permissions it would owe or owes, in manifest order (#1645). */
 export interface HouseholdUnitOwing {
@@ -57,11 +53,20 @@ interface HouseholdRecipient {
   readonly userId: string;
 }
 
+/** Household and user units in the shape one row builder reads them. */
+interface ConsentUnits<H extends { readonly householdId: string }, U extends { readonly userId: string }> {
+  readonly household: readonly H[];
+  readonly user: readonly U[];
+}
+
 /**
  * The people a household unit's notification goes to: its household owners
  * and household admins, who answer for its consent (#1645).
  */
 const HOUSEHOLD_CONSENT_ROLES: readonly SystemRole[] = [SystemRole.HouseholdOwner, SystemRole.HouseholdAdmin];
+
+/** Staging tells only the units that would owe: none is settled. */
+const NONE_SETTLED: UnitsSettledNotice = { householdIds: [], userIds: [] };
 
 /**
  * Tells the people of each consent unit what a plugin update asks of it
@@ -75,11 +80,11 @@ const HOUSEHOLD_CONSENT_ROLES: readonly SystemRole[] = [SystemRole.HouseholdOwne
  * server admins stage and approve the update themselves.
  *
  * The callers list each unit once, and on activation no unit as both owing and
- * settled: staging and activation build the lists from unique unit rows, and
- * split them in two. The notifier still drops a repeated entry, and a settled
- * entry that also owes, so the rule of one notification per person per unit,
- * and never both notices, holds whatever it's given. It warns when it drops
- * one, because that is a caller bug.
+ * settled: staging and activation build the lists from unique unit
+ * enablements, and split them in two. The notifier still keeps only the first
+ * entry for each unit, owing before settled, so the rule of one notification
+ * per person per unit, and never both notices, holds whatever it's given. It
+ * warns when it drops one, because that is a caller bug.
  *
  * Batched rather than one listener per unit event: the household owners and
  * household admins of every household concerned are read in chunks of
@@ -103,19 +108,18 @@ export class PluginConsentNotifier {
   ) {}
 
   /** PluginUpdateStaged to the people of each owing unit. Never rejects. */
-  async notifyStaged(release: ConsentNoticeRelease, owing: UnitsOwingNotice): Promise<void> {
+  async notifyStaged(ref: PluginConsentRefPayload, owing: UnitsOwingNotice): Promise<void> {
     try {
-      const { units, dropped } = distinctOwing(owing);
-      this.warnDropped(release, dropped);
-
+      const units = this.distinctUnits(ref, owing, NONE_SETTLED).owing;
       const recipients = await this.householdRecipients(units.household.map((unit) => unit.householdId));
+
       await this.write(
-        release,
+        ref,
         'staged-update',
-        this.owedRows(NotificationType.PluginUpdateStaged, release, units, recipients),
+        this.owedRows(NotificationType.PluginUpdateStaged, ref, units, recipients),
       );
     } catch (err) {
-      this.logFailure(`Failed to tell the consent units that ${describe(release)} is staged: `, err);
+      logFailure(this.logger, `Failed to tell the consent units that ${refLabel(ref)} is staged: `, err);
     }
   }
 
@@ -125,29 +129,27 @@ export class PluginConsentNotifier {
    * that it owes, so no unit hears both. Never rejects.
    */
   async notifyActivated(
-    release: ConsentNoticeRelease,
+    ref: PluginConsentRefPayload,
     owing: UnitsOwingNotice,
     settled: UnitsSettledNotice,
   ): Promise<void> {
     try {
-      const { units, dropped: droppedOwing } = distinctOwing(owing);
-      const { units: settledUnits, dropped: droppedSettled } = distinctSettled(settled, units);
-      this.warnDropped(release, droppedOwing + droppedSettled);
+      const units = this.distinctUnits(ref, owing, settled);
 
       // One read for both lists, which share no household by now.
       const recipients = await this.householdRecipients([
-        ...units.household.map((unit) => unit.householdId),
-        ...settledUnits.householdIds,
+        ...units.owing.household.map((unit) => unit.householdId),
+        ...units.settled.householdIds,
       ]);
 
       await this.write(
-        release,
+        ref,
         'review-pending',
-        this.owedRows(NotificationType.PluginReviewPending, release, units, recipients),
+        this.owedRows(NotificationType.PluginReviewPending, ref, units.owing, recipients),
       );
-      await this.write(release, 'update-activated', this.activatedRows(release, settledUnits, recipients));
+      await this.write(ref, 'update-activated', this.activatedRows(ref, units.settled, recipients));
     } catch (err) {
-      this.logFailure(`Failed to tell the consent units that ${describe(release)} was activated: `, err);
+      logFailure(this.logger, `Failed to tell the consent units that ${refLabel(ref)} was activated: `, err);
     }
   }
 
@@ -182,63 +184,32 @@ export class PluginConsentNotifier {
   /** One row per person per owing unit, each listing what that unit owes. */
   private owedRows(
     type: ConsentOwedType,
-    release: ConsentNoticeRelease,
+    ref: PluginConsentRefPayload,
     owing: UnitsOwingNotice,
     recipients: ReadonlyMap<string, readonly HouseholdRecipient[]>,
   ): CreateNotificationInput<ConsentOwedType>[] {
-    const rows: CreateNotificationInput<ConsentOwedType>[] = [];
-
-    for (const unit of owing.household) {
-      for (const { userId, householdName } of recipients.get(unit.householdId) ?? []) {
-        rows.push({
-          userId,
-          type,
-          payload: {
-            ...releaseRef(release),
-            scope: 'household',
-            householdId: unit.householdId,
-            householdName,
-            permissionSlugs: [...unit.permissionSlugs],
-          },
-        });
-      }
-    }
-
-    for (const unit of owing.user) {
-      rows.push({
-        userId: unit.userId,
-        type,
-        payload: { ...releaseRef(release), scope: 'user', permissionSlugs: [...unit.permissionSlugs] },
-      });
-    }
-
-    return rows;
+    return unitRows(type, owing, recipients, (unit, where) => ({
+      ...ref,
+      ...where,
+      permissionSlugs: [...unit.permissionSlugs],
+    }));
   }
 
   /** One row per person per settled unit. */
   private activatedRows(
-    release: ConsentNoticeRelease,
+    ref: PluginConsentRefPayload,
     settled: UnitsSettledNotice,
     recipients: ReadonlyMap<string, readonly HouseholdRecipient[]>,
   ): CreateNotificationInput<typeof NotificationType.PluginUpdateActivated>[] {
-    const type = NotificationType.PluginUpdateActivated;
-    const rows: CreateNotificationInput<typeof type>[] = [];
+    const units = {
+      household: settled.householdIds.map((householdId) => ({ householdId })),
+      user: settled.userIds.map((userId) => ({ userId })),
+    };
 
-    for (const householdId of settled.householdIds) {
-      for (const { userId, householdName } of recipients.get(householdId) ?? []) {
-        rows.push({
-          userId,
-          type,
-          payload: { ...releaseRef(release), scope: 'household', householdId, householdName },
-        });
-      }
-    }
-
-    for (const userId of settled.userIds) {
-      rows.push({ userId, type, payload: { ...releaseRef(release), scope: 'user' } });
-    }
-
-    return rows;
+    return unitRows(NotificationType.PluginUpdateActivated, units, recipients, (_unit, where) => ({
+      ...ref,
+      ...where,
+    }));
   }
 
   /**
@@ -247,7 +218,7 @@ export class PluginConsentNotifier {
    * notice's write still runs.
    */
   private async write<T extends NotificationType>(
-    release: ConsentNoticeRelease,
+    ref: PluginConsentRefPayload,
     kind: ConsentNoticeKind,
     rows: CreateNotificationInput<T>[],
   ): Promise<void> {
@@ -259,91 +230,108 @@ export class PluginConsentNotifier {
         written += part.length;
       }
     } catch (err) {
-      this.logFailure(
-        `Failed to write the ${kind} notifications for ${describe(release)} after ${written} of ${rows.length}: `,
+      logFailure(
+        this.logger,
+        `Failed to write the ${kind} notifications for ${refLabel(ref)} after ${written} of ${rows.length}: `,
         err,
       );
       return;
     }
 
     if (written > 0) {
-      this.logger.log(`Wrote ${written} ${kind} notifications for ${describe(release)}`);
-    }
-  }
-
-  /** A caller listed a unit twice, or as both owing and settled: the notifier dropped the extra entries. */
-  private warnDropped(release: ConsentNoticeRelease, dropped: number): void {
-    if (dropped > 0) {
-      this.logger.warn(
-        `Dropped ${dropped} consent unit entries for ${describe(release)} that were repeated or listed as both owing and settled; the callers list each unit once (#1645)`,
-      );
+      this.logger.log(`Wrote ${written} ${kind} notifications for ${refLabel(ref)}`);
     }
   }
 
   /**
-   * nestjs-pino drops an Error passed as an argument, so its message and
-   * stack go as text. Anything else is shown with `inspect`, which never
-   * throws, unlike `String` on an object with no `toString`.
+   * The first entry for each unit, owing before settled, so a unit that owes
+   * is never also told it owes nothing. A dropped entry is a caller bug, so
+   * it warns once with how many.
    */
-  private logFailure(message: string, err: unknown): void {
-    if (err instanceof Error) {
-      this.logger.error(message + err.message, err.stack);
-      return;
+  private distinctUnits(
+    ref: PluginConsentRefPayload,
+    owing: UnitsOwingNotice,
+    settled: UnitsSettledNotice,
+  ): { readonly owing: UnitsOwingNotice; readonly settled: UnitsSettledNotice } {
+    const households = firstSeen<string>();
+    const users = firstSeen<string>();
+    const units = {
+      owing: {
+        household: owing.household.filter((unit) => households(unit.householdId)),
+        user: owing.user.filter((unit) => users(unit.userId)),
+      },
+      settled: {
+        householdIds: settled.householdIds.filter(households),
+        userIds: settled.userIds.filter(users),
+      },
+    };
+    const dropped = entryCount(owing, settled) - entryCount(units.owing, units.settled);
+
+    if (dropped > 0) {
+      this.logger.warn(
+        `Dropped ${dropped} consent unit entries for ${refLabel(ref)} that were repeated or listed as both owing and settled; the callers list each unit once (#1645)`,
+      );
     }
 
-    this.logger.error(message + inspect(err));
+    return units;
   }
 }
 
-/** The plugin and version as a log line names them. */
-function describe(release: ConsentNoticeRelease): string {
-  return `${release.pluginSlug} ${release.version}`;
-}
-
-/** The fields every plugin consent payload carries about the release. */
-function releaseRef(release: ConsentNoticeRelease): { pluginName: string; pluginSlug: string; version: string } {
-  return { pluginName: release.pluginName, pluginSlug: release.pluginSlug, version: release.version };
-}
-
-/** The owing units with each listed once, the first entry kept, and how many entries were dropped. */
-function distinctOwing(owing: UnitsOwingNotice): { readonly dropped: number; readonly units: UnitsOwingNotice } {
-  const household = uniqueBy(owing.household, (unit) => unit.householdId);
-  const user = uniqueBy(owing.user, (unit) => unit.userId);
-  const dropped = owing.household.length - household.length + owing.user.length - user.length;
-
-  return { dropped, units: { household, user } };
-}
-
 /**
- * The settled units with each listed once and none that also owes, and how
- * many entries were dropped. A unit that owes is told so, never also that it
- * owes nothing.
+ * One row per person per unit, household units first: each household unit's
+ * household owners and household admins, then each user unit's user. Only
+ * the payload differs between the notices, so `payloadOf` builds it from the
+ * unit and the scope fields every consent payload carries.
  */
-function distinctSettled(
-  settled: UnitsSettledNotice,
-  owing: UnitsOwingNotice,
-): { readonly dropped: number; readonly units: UnitsSettledNotice } {
-  const owingHouseholds = new Set(owing.household.map((unit) => unit.householdId));
-  const owingUsers = new Set(owing.user.map((unit) => unit.userId));
-  const householdIds = [...new Set(settled.householdIds)].filter((householdId) => !owingHouseholds.has(householdId));
-  const userIds = [...new Set(settled.userIds)].filter((userId) => !owingUsers.has(userId));
-  const dropped = settled.householdIds.length - householdIds.length + settled.userIds.length - userIds.length;
+function unitRows<
+  T extends NotificationType,
+  H extends { readonly householdId: string },
+  U extends { readonly userId: string },
+>(
+  type: T,
+  units: ConsentUnits<H, U>,
+  recipients: ReadonlyMap<string, readonly HouseholdRecipient[]>,
+  payloadOf: (unit: H | U, where: PluginConsentUnitPayload) => NotificationPayloadMap[T],
+): CreateNotificationInput<T>[] {
+  const rows: CreateNotificationInput<T>[] = [];
 
-  return { dropped, units: { householdIds, userIds } };
+  for (const unit of units.household) {
+    for (const { userId, householdName } of recipients.get(unit.householdId) ?? []) {
+      rows.push({
+        userId,
+        type,
+        payload: payloadOf(unit, { scope: 'household', householdId: unit.householdId, householdName }),
+      });
+    }
+  }
+
+  for (const unit of units.user) {
+    rows.push({ userId: unit.userId, type, payload: payloadOf(unit, { scope: 'user' }) });
+  }
+
+  return rows;
 }
 
-/** The first entry for each key, in order. */
-function uniqueBy<T>(items: readonly T[], key: (item: T) => string): T[] {
-  const seen = new Set<string>();
+/** The plugin and version as a log line names them. */
+function refLabel(ref: PluginConsentRefPayload): string {
+  return `${ref.pluginSlug} ${ref.version}`;
+}
 
-  return items.filter((item) => {
-    const id = key(item);
+/** A filter that keeps an id the first time it sees it. */
+function firstSeen<T>(): (id: T) => boolean {
+  const seen = new Set<T>();
 
+  return (id) => {
     if (seen.has(id)) {
       return false;
     }
 
     seen.add(id);
     return true;
-  });
+  };
+}
+
+/** How many unit entries the two lists hold. */
+function entryCount(owing: UnitsOwingNotice, settled: UnitsSettledNotice): number {
+  return owing.household.length + owing.user.length + settled.householdIds.length + settled.userIds.length;
 }
