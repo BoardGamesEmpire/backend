@@ -248,6 +248,40 @@ describe('PluginSecretSnapshotService (#581)', () => {
     expect(snapshots.snapshotFor(SLUG)).toEqual({ token: 'tok-0123456789' });
   });
 
+  // The stored manifest is re-validated on every refresh. Activation validates
+  // before it writes, so a row that fails here is corrupted server state, and
+  // the loaded plugin runs under the manifest it loaded with. The snapshot is
+  // kept, and stays primed, so repairing the row heals it on the next message.
+  it('keeps the last snapshot when the stored manifest fails re-validation, and heals once it validates (#581)', async () => {
+    store('token', 'tok-0123456789');
+    await snapshots.prime({ slug: SLUG, pluginId: PLUGIN_ID, manifest: manifestDeclaring('token') });
+    const valid = row.manifestJson;
+    row = { ...row, manifestJson: { not: 'a manifest' } };
+
+    await reload();
+
+    expect(snapshots.snapshotFor(SLUG)).toEqual({ token: 'tok-0123456789' });
+    expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('keeping the ones it has'));
+    expect(errorLog).not.toHaveBeenCalledWith(expect.stringContaining('tok-0123456789'));
+
+    store('token', 'tok-rotated-9876');
+    row = { ...row, manifestJson: valid };
+    await reload();
+
+    expect(snapshots.snapshotFor(SLUG)).toEqual({ token: 'tok-rotated-9876' });
+  });
+
+  it('keeps the last snapshot when the stored manifest names another plugin (#581)', async () => {
+    store('token', 'tok-0123456789');
+    await snapshots.prime({ slug: SLUG, pluginId: PLUGIN_ID, manifest: manifestDeclaring('token') });
+    row = { ...row, slug: 'another-plugin' };
+
+    await reload();
+
+    expect(snapshots.snapshotFor(SLUG)).toEqual({ token: 'tok-0123456789' });
+    expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('keeping the ones it has'));
+  });
+
   it('serves the frozen empty record to a plugin whose secrets could not be read at load (#581)', async () => {
     db.pluginSecret.findMany.mockRejectedValueOnce(new Error('database down'));
 
@@ -259,6 +293,37 @@ describe('PluginSecretSnapshotService (#581)', () => {
     store('token', 'tok-0123456789');
     await reload();
     expect(snapshots.snapshotFor(SLUG)).toEqual({ token: 'tok-0123456789' });
+  });
+
+  it('logs a failed refresh that rejects with something other than an Error, and keeps the snapshot (#581)', async () => {
+    store('token', 'tok-0123456789');
+    await snapshots.prime({ slug: SLUG, pluginId: PLUGIN_ID, manifest: manifestDeclaring('token') });
+
+    db.plugin.findUnique.mockRejectedValueOnce('database down');
+    await snapshots.refresh(SLUG);
+
+    expect(snapshots.snapshotFor(SLUG)).toEqual({ token: 'tok-0123456789' });
+    expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('keeping the ones it has: database down'));
+  });
+
+  it('logs a failed load-time read that rejects with something other than an Error (#581)', async () => {
+    db.pluginSecret.findMany.mockRejectedValueOnce('database down');
+
+    await snapshots.prime({ slug: SLUG, pluginId: PLUGIN_ID, manifest: manifestDeclaring('token') });
+
+    expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('until the next reload: database down'));
+  });
+
+  it('drops the snapshot of a plugin whose row is gone, and says so (#581)', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    store('token', 'tok-0123456789');
+    await snapshots.prime({ slug: SLUG, pluginId: PLUGIN_ID, manifest: manifestDeclaring('token') });
+
+    db.plugin.findUnique.mockResolvedValueOnce(null as never);
+    await snapshots.refresh(SLUG);
+
+    expect(snapshots.snapshotFor(SLUG)).toEqual({});
+    expect(warn).toHaveBeenCalledWith(`Plugin '${SLUG}' is gone: dropped its secrets`);
   });
 
   it('drops an evicted snapshot, and a refresh in flight does not bring it back (#581)', async () => {

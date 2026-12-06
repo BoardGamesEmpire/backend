@@ -22,6 +22,18 @@ describe('secretStatusAfterCommit (#581)', () => {
     expect(error.mock.calls[0][0]).toContain('connection lost');
   });
 
+  it('logs a read that rejects with something other than an Error, without a stack (#581)', async () => {
+    const error = jest.spyOn(logger, 'error').mockImplementation(() => undefined);
+
+    await expect(
+      secretStatusAfterCommit(logger, 'demo-sink', () => Promise.reject('connection lost')),
+    ).resolves.toBeNull();
+
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error.mock.calls[0][0]).toContain('connection lost');
+    expect(error.mock.calls[0][1]).toBeUndefined();
+  });
+
   it('answers null for a read that throws before it returns a promise', async () => {
     jest.spyOn(logger, 'error').mockImplementation(() => undefined);
 

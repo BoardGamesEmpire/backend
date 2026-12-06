@@ -198,6 +198,22 @@ describe('PluginSecretService (#581)', () => {
       expect(table.delegate.findMany).toHaveBeenCalledTimes(1);
     });
 
+    it("answers a caller's times before for no changes too, and reads only the status (#581)", async () => {
+      const before = { webhookUrl: '2026-12-01T00:00:00.000Z' };
+
+      const result = await service.applyChanges(db, {
+        declared,
+        pluginId: 'plugin-1',
+        unit: HOUSEHOLD,
+        changes: null,
+        before,
+      });
+
+      expect(result.before).toBe(before);
+      expect(result.changedNames).toEqual([]);
+      expect(table.delegate.findMany).toHaveBeenCalledTimes(1);
+    });
+
     it('answers no changed name for a clear of a secret that is not set (#581)', async () => {
       const result = await service.applyChanges(db, {
         declared,
@@ -307,6 +323,15 @@ describe('PluginSecretService (#581)', () => {
       expect(text).not.toContain(value);
       expect(text).not.toContain(ciphertext);
       expect((failure as Error).cause).toBeUndefined();
+    });
+
+    it('lets any other failure of the write through as it was, for the transaction to roll back (#581)', async () => {
+      const failure = new Error('connection reset');
+      table.delegate.upsert.mockRejectedValueOnce(failure);
+
+      await expect(
+        service.write(db, { pluginId: 'plugin-1', unit: SERVER, changes: { apiKey: 'sk-live-0123456789' } }),
+      ).rejects.toBe(failure);
     });
 
     // `validateChanges` refuses these first, so this is a caller bug; the

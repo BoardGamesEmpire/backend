@@ -927,6 +927,27 @@ describe('PluginLoaderService', () => {
       warn.mockRestore();
     });
 
+    it('names a failed secret-names read that rejects with something other than an Error (#581)', async () => {
+      const requiring = makePluginRow({ id: 'plugin-requiring', slug: 'requiring-sink', config: {} });
+      db.plugin.findMany.mockResolvedValue([requiring]);
+      db.pluginSecret.findMany.mockRejectedValue('connection reset');
+      validateMock.mockReturnValueOnce({
+        ...validatedWith({}),
+        manifest: {
+          ...manifest,
+          config: { server: { schema: {}, secrets: [{ name: 'token', label: { en: 'Token' }, required: true }] } },
+        } as PluginManifest,
+      });
+      directories.resolve.mockImplementation(async (slug: string) => scaffoldDirectory(slug));
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+
+      await expect(loader.loadAllEnabled()).resolves.toBeUndefined();
+
+      expectNothingLoadedOrQuarantined('requiring-sink');
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('connection reset'));
+      warn.mockRestore();
+    });
+
     it('reads no secret names at boot when no plugin requires a server secret (#581)', async () => {
       const row = makePluginRow({ config: { webhookUrl: 'https://x.test' } });
       db.plugin.findMany.mockResolvedValue([row]);

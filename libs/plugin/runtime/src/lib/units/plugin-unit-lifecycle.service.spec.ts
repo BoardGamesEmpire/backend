@@ -852,6 +852,26 @@ describe('PluginUnitLifecycleService', () => {
       );
     });
 
+    it("reads a secret's label in the reader's own language when the request carries one (#581)", async () => {
+      db.plugin.findUnique.mockResolvedValue(
+        makePlugin({
+          manifestJson: householdManifest({
+            household: {
+              schema: SCHEMA,
+              required: false,
+              secrets: [{ name: 'token', label: { en: 'Token', de: 'Zugangsschlüssel' }, required: false }],
+            },
+          }) as unknown as Prisma.JsonValue,
+        }),
+      );
+      db.householdPlugin.findUnique.mockResolvedValue(makeHouseholdRow());
+      db.pluginSecret.findMany.mockResolvedValue([]);
+
+      const settings = await service.readHouseholdSettings({ ...enableInput, locale: 'de' });
+
+      expect(settings.secrets).toEqual([expect.objectContaining({ name: 'token', label: 'Zugangsschlüssel' })]);
+    });
+
     it('reads a household with no unit enablement as an empty document and every secret unset', async () => {
       db.plugin.findUnique.mockResolvedValue(withHouseholdSecret());
       db.householdPlugin.findUnique.mockResolvedValue(null);
