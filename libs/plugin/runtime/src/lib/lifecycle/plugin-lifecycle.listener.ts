@@ -84,9 +84,10 @@ interface LifecycleRowIdentity {
  * a rotation needs no publish of its own (#581). An update's activation
  * publishes too, since the new manifest decides which secrets are handed
  * over. Household and user settings updates do not publish (#228):
- * server-scope snapshots are unaffected, and serving a household's or a
- * user's settings is a per-request concern owned by the category context
- * wrappers.
+ * server-scope snapshots are unaffected, and a household's or a user's
+ * settings and secrets are read from the database on every
+ * `context.config.unit()` and `context.secrets.unit()` call, so nothing
+ * reloads.
  *
  * The handler never throws into the emitter — a provenance failure must not
  * break the domain operation that produced the event.

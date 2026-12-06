@@ -63,6 +63,27 @@ A credential belongs in `secrets`, never in a schema: a Discord webhook URL is
 one. A settings document is recorded whole in the audit log and in events, and
 a secret's value is recorded nowhere.
 
+Plugin code reads them through its context (#581, #228):
+
+- `context.config.current()` and `context.secrets.current()` return the
+  server's settings and secrets.
+- `context.config.unit()` and `context.secrets.unit()` return those of the
+  household or user the plugin is acting for, read again on every call. For
+  the Server unit they return what `current()` does. A household or user
+  whose kind has no part in `config` holds no settings there, and gets `{}`.
+- They reject with `PluginUnitNotServedError` from
+  `@boardgamesempire/plugin-contract`, never with empty settings, when the
+  unit the plugin is acting for is not served: a server admin switched the
+  plugin off or uninstalled it, the household or user switched it off or
+  never switched it on, or its settings or the server's need configuration.
+  Its `code` is the stable `PLUGIN_UNIT_NOT_SERVED`, and its `scopeType`
+  names the kind of unit (`Server`, `Household` or `User`). They reject the
+  same way when called outside the plugin's own actor scope, where there is
+  no unit to name and `scopeType` is `null`.
+
+A secret that no longer decrypts is left out of the record, so check that a
+secret is there before using it.
+
 ### Reserved names
 
 Some names can never be used, and validation refuses a manifest that uses

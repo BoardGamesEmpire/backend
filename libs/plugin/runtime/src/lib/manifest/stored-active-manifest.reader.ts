@@ -1,12 +1,11 @@
 import type { PluginActiveManifestReader, PluginActiveManifestReading } from '@bge/database';
-import type { ManifestIssue } from '@boardgamesempire/plugin-manifest';
 import { Inject, Injectable } from '@nestjs/common';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import type { PluginModuleOptions } from '../plugin-module.options';
 import { MODULE_OPTIONS_TOKEN } from '../plugin-module.options';
 import { activeManifestOf } from './active-manifest';
 import type { StoredManifestRow } from './stored-manifest';
-import { revalidateStoredManifest } from './stored-manifest';
+import { describeInvalidStoredManifest, revalidateStoredManifest } from './stored-manifest';
 
 /** What this reader's `invalid` factory throws, so the catch below takes only its own failure. */
 class StoredManifestInvalidError extends Error {
@@ -14,14 +13,6 @@ class StoredManifestInvalidError extends Error {
     super(detail);
   }
 }
-
-/**
- * The issues when validation produced them, the helper's own sentence
- * otherwise (a slug or version mismatch). The rejection already says the
- * stored manifest failed re-validation, so the detail does not repeat it.
- */
-const describeInvalid = (detail: string, issues?: readonly ManifestIssue[]): string =>
-  issues && issues.length > 0 ? issues.map((issue) => `${issue.path} ${issue.message}`).join('; ') : detail;
 
 /**
  * The runtime's side of the active-manifest port (#577, #1151): the
@@ -44,7 +35,7 @@ export class StoredActiveManifestReader implements PluginActiveManifestReader {
       const validated = revalidateStoredManifest(
         row,
         this.options,
-        (_pluginSlug, detail, issues) => new StoredManifestInvalidError(describeInvalid(detail, issues)),
+        (_pluginSlug, detail, issues) => new StoredManifestInvalidError(describeInvalidStoredManifest(detail, issues)),
       );
 
       return { valid: true, manifest: activeManifestOf(validated, this.configSchema) };

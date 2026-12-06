@@ -12,6 +12,7 @@ import type { PluginActivityRecorder } from '../activity/plugin-activity.recorde
 import type { PluginConfigEventsService, PluginConfigReloadHandler } from '../config/plugin-config-events.service';
 import { PluginConfigService } from '../config/plugin-config.service';
 import { PluginContextFactory } from '../context/plugin-context.factory';
+import type { PluginUnitSettingsReader } from '../context/plugin-unit-settings.reader';
 import { buildPluginModuleOptions } from '../testing/plugin-module-options.fixture';
 import { PluginSecretSnapshotService } from './plugin-secret-snapshot.service';
 import { PluginSecretService } from './plugin-secret.service';
@@ -89,6 +90,7 @@ describe('PluginSecretSnapshotService (#581)', () => {
       { getActor: jest.fn().mockReturnValue(null) } as unknown as AuditContextService,
       { request: jest.fn() } as unknown as SecureHttpService,
       { record: jest.fn() } as unknown as PluginActivityRecorder,
+      {} as PluginUnitSettingsReader,
     ).create({ pluginId: PLUGIN_ID, slug: SLUG, installedAt: new Date(), manifest });
 
   beforeEach(async () => {
