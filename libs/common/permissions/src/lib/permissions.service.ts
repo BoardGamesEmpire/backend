@@ -1,6 +1,7 @@
 import type { PluginUnit } from '@bge/actor-context';
 import type {
   ConsentDecisionVerdict,
+  JudgedSecretSets,
   PluginActiveManifest,
   PluginActiveManifestReader,
   PluginUnitEnablement,
@@ -14,6 +15,7 @@ import {
   isPluginUnitServed,
   isWildcardSubject,
   judgeConsentDecision,
+  loadJudgedSecretNames,
   loadPluginUnitEnablement,
   PLUGIN_ACTIVE_MANIFEST_READER,
   PluginGrantScope,
@@ -730,7 +732,14 @@ export class PermissionsService {
       return notServable;
     }
 
-    if (!this.isUnitServed(unit, unitEnablement, activeManifest, plugin.config)) {
+    // The plugin secrets set for the unit and the server count toward
+    // conformance only where the active manifest requires one, so a plugin
+    // that requires none costs no query here (#581).
+    const secrets = (
+      await loadJudgedSecretNames(this.db, { plugins: [{ id: plugin.id, manifest: activeManifest }], units: [unit] })
+    ).of(unit, plugin.id);
+
+    if (!this.isUnitServed(unit, unitEnablement, activeManifest, plugin.config, secrets)) {
       return notServable;
     }
 
@@ -955,13 +964,13 @@ export class PermissionsService {
 
   /**
    * The unit half of the serving predicate, for a unit that is switched on
-   * (#225): a unit is served when `derivePluginUnitDormancy` finds no
-   * dormancy in it (#1151). The rule judges the server's settings
-   * (`Plugin.config`) against the active manifest for every unit (#697), and
-   * a Household unit's own retained document too; per-user settings belong
-   * to #228. The feature-state derivation and the permission catalog's count
-   * of the consent decisions an edit affects run the same rule, so the three
-   * cannot disagree on what "served" means.
+   * (#225): a unit is served when the dormancy rule finds no dormancy in it
+   * (#1151). The rule judges the server's settings (`Plugin.config` and the
+   * Server unit's plugin secrets) against the active manifest for every unit
+   * (#697, #581), and a Household unit's own retained document and secrets
+   * too; per-user settings belong to #228. The feature-state derivation and
+   * the permission catalog's count of the consent decisions an edit affects
+   * run the same rule, so the three cannot disagree on what "served" means.
    *
    * Dormancy is independent of the switch: a unit's switch survives a scope
    * narrowing, a schema tightening or a server settings change, so a
@@ -977,12 +986,15 @@ export class PermissionsService {
     unitEnablement: PluginUnitEnablement,
     manifest: PluginActiveManifest,
     serverConfig: Prisma.JsonValue,
+    secrets: JudgedSecretSets,
   ): boolean {
     const dormancy = pluginUnitDormancyOf({
       scopeType: unit.scopeType,
       manifest,
       serverDocument: serverConfig,
+      serverSecrets: secrets.serverSecrets,
       householdDocument: unitEnablement.retainedConfig,
+      householdSecrets: secrets.householdSecrets,
     });
 
     return isPluginUnitServed(unitEnablement, dormancy);

@@ -178,6 +178,7 @@ describe('PermissionCatalogService (#772)', () => {
         householdSurface: true,
         judgeSettings: () => 'conforms',
         parts: { household: true, server: true, user: true },
+        requiresSecrets: { household: false, server: false, user: false },
       },
     });
 

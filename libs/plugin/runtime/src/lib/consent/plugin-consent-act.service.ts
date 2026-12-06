@@ -1,14 +1,22 @@
 import { AuditContextService } from '@bge/actor-context';
 import type {
   HouseholdPlugin,
+  JudgedSecretSets,
   Plugin,
   PluginConsentAct,
   PluginGrant,
   PluginScope,
+  PluginUnitCoordinates,
   Prisma,
   UserPlugin,
 } from '@bge/database';
-import { DatabaseService, lockLiveHousehold, PluginConsentActKind, PluginGrantScope } from '@bge/database';
+import {
+  DatabaseService,
+  loadJudgedSecretNames,
+  lockLiveHousehold,
+  PluginConsentActKind,
+  PluginGrantScope,
+} from '@bge/database';
 import type { PluginManifestValidationResult } from '@boardgamesempire/plugin-manifest';
 import { Inject, Injectable } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
@@ -19,6 +27,7 @@ import { settingsSchemaTargetOf, writableSettingsSchemaTargetOf } from '../confi
 import type { ConsentUnitChange } from '../events/consent-unit.events';
 import { householdSwitchSnapshot, userSwitchSnapshot } from '../events/plugin-event-snapshots';
 import { PluginGrantAuthorityService } from '../grants/plugin-grant-authority.service';
+import { activeManifestOf } from '../manifest/active-manifest';
 import { revalidateStoredManifest } from '../manifest/stored-manifest';
 import type { PluginModuleOptions } from '../plugin-module.options';
 import { MODULE_OPTIONS_TOKEN } from '../plugin-module.options';
@@ -80,6 +89,9 @@ export interface ConsentActResult {
 }
 
 type UnitEnablement = HouseholdPlugin | UserPlugin;
+
+/** What an act that switches no unit on judges no secrets with. */
+const NO_SECRET_SETS: JudgedSecretSets = { householdSecrets: new Set<string>(), serverSecrets: new Set<string>() };
 
 /** The manifest the act's sha names, as the request first read it. */
 interface NamedManifest {
@@ -230,8 +242,13 @@ export class PluginConsentActService {
       // the uninstall purge #581 adds, then a reinstall of the same artifact.
       // The claim judges the locked row's own document, so it covers that
       // too. A server settings write validates against the active `server`
-      // part's schema, so it can only leave a document that conforms.
-      assertServerSettingsAdmitSwitchOn(this.configSchema, named.active, plugin.config);
+      // part's schema, so it can only leave a document that conforms. The
+      // server's required secrets are judged with it (#581): their names are
+      // read here only when the active `server` part requires one, and read
+      // again in the claim, where a secret cleared since is seen.
+      const { serverSecrets } = await this.secretNamesOf(this.db, plugin.id, named.active, { scopeType: 'Server' });
+
+      assertServerSettingsAdmitSwitchOn(this.configSchema, named.active, plugin.config, serverSecrets);
 
       // A household part whose schema cannot be used reads every household
       // unit `unavailable` whatever it holds, so it is refused here too,
@@ -274,12 +291,13 @@ export class PluginConsentActService {
       // surface named, so nothing judged below can be judged against a
       // manifest that has since moved (#361, #1150), and returns the staging
       // a staged review answers, which the act records (#1152).
-      const stagingId = await this.claimPluginForAct(tx, plugin.id, plugin.slug, {
+      const { stagingId, secrets } = await this.claimPluginForAct(tx, plugin.id, plugin.slug, {
         source: named.source,
         manifestSha256: input.manifestSha256,
         installedSha256: plugin.installedSha256,
         householdSurface: household && kind === 'SwitchOn',
         serverSettingsManifest: kind === 'SwitchOn' ? named.active : null,
+        unit,
       });
 
       // The catalog and the unit's decisions are read under the claim,
@@ -324,23 +342,30 @@ export class PluginConsentActService {
           ? undefined
           : config;
 
-      // A household switch-on that supplies no document asks the dormancy
-      // rule, with the active manifest, about the document it would leave
-      // the unit holding: the retained one, or `{}` for a new unit
-      // enablement. The gate refuses whatever the rule finds dormant. Asked
-      // here, before the answer that changes nothing and before any write,
-      // so a unit the read would call dormant is refused rather than
-      // answered or half-recorded, whether or not it is already switched on
-      // (#323, #1151). A supplied document was judged before the transaction,
-      // and so were the server's settings, which the gate is handed so it
-      // asks the rule what the read asks (#697).
-      if (household && kind === 'SwitchOn' && configToWrite === undefined) {
+      // A household switch-on asks the dormancy rule, with the active
+      // manifest, about the settings it would leave the unit holding: the
+      // document it sends, else the retained one, or `{}` for a new unit
+      // enablement, with the plugin secrets set for the household. The gate
+      // refuses whatever the rule finds dormant. Asked here, before the
+      // answer that changes nothing and before any write, so a unit the read
+      // would call dormant is refused rather than answered or half-recorded,
+      // whether or not it is already switched on (#323, #1151). A sent
+      // document passed its schema before the transaction, so only a missing
+      // required secret can refuse it here (#581). The server's settings were
+      // judged before the transaction and in the claim; the gate is handed
+      // them so it asks the rule what the read asks (#697).
+      if (household && kind === 'SwitchOn') {
         assertHeldConfigSatisfiesGate(
           this.configSchema,
           named.active,
-          // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- a household unit reads from the household table, and TypeScript can't relate readUnitEnablement's result to the household flag (#1321)
-          unitBefore as HouseholdPlugin | null,
+          {
+            // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- a household unit reads from the household table, and TypeScript can't relate readUnitEnablement's result to the household flag (#1321)
+            existing: unitBefore as HouseholdPlugin | null,
+            secrets: secrets.householdSecrets,
+            supplied: configToWrite,
+          },
           plugin.config,
+          secrets.serverSecrets,
         );
       }
 
@@ -514,6 +539,14 @@ export class PluginConsentActService {
    * an act on the active manifest. A rejection deletes the consent decisions
    * whose act names its staging, so a staged review that named none could
    * never be cleared away (#1152).
+   *
+   * A switch-on also judges the server's settings on the locked row: its
+   * document, and the names of the plugin secrets set for the Server unit,
+   * read in this transaction, so a secret cleared since the read before the
+   * transaction is seen (#581). The names set for the unit are read in the
+   * same query and returned for the household's gate. Nothing is read where
+   * the active manifest requires no secret, and nothing for an act that
+   * switches no unit on.
    */
   private async claimPluginForAct(
     tx: Prisma.TransactionClient,
@@ -536,8 +569,11 @@ export class PluginConsentActService {
       readonly serverSettingsManifest: PluginManifestValidationResult | null;
 
       readonly source: ConsentManifestSource;
+
+      /** The unit the act is for, whose secret names a switch-on reads beside the server's. */
+      readonly unit: ConsentActUnit;
     },
-  ): Promise<string | null> {
+  ): Promise<{ readonly secrets: JudgedSecretSets; readonly stagingId: string | null }> {
     const rows = await tx.$queryRaw<ConsentActClaimRow[]>`SELECT uninstalled_at, scope, installed_sha256,
         pending_sha256, pending_staging_id, config
         FROM plugins WHERE id = ${pluginId} FOR SHARE`;
@@ -564,12 +600,22 @@ export class PluginConsentActService {
       assertHouseholdSurface(pluginSlug, row.scope);
     }
 
+    const secrets =
+      expected.serverSettingsManifest === null
+        ? NO_SECRET_SETS
+        : await this.secretNamesOf(tx, pluginId, expected.serverSettingsManifest, expected.unit);
+
     if (expected.serverSettingsManifest !== null) {
-      assertServerSettingsAdmitSwitchOn(this.configSchema, expected.serverSettingsManifest, row.config);
+      assertServerSettingsAdmitSwitchOn(
+        this.configSchema,
+        expected.serverSettingsManifest,
+        row.config,
+        secrets.serverSecrets,
+      );
     }
 
     if (expected.source === 'active') {
-      return null;
+      return { stagingId: null, secrets };
     }
 
     // The database keeps the staged columns all set or all null
@@ -580,7 +626,26 @@ export class PluginConsentActService {
       throw new PluginConsentActStaleError(pluginSlug, 'manifest');
     }
 
-    return row.pending_staging_id;
+    return { stagingId: row.pending_staging_id, secrets };
+  }
+
+  /**
+   * The plugin secret names judging `unit` under the active manifest reads
+   * (#581): the Server unit's, and a household's own, each only where its
+   * part requires a secret, in one query or none.
+   */
+  private async secretNamesOf(
+    db: Pick<Prisma.TransactionClient, 'pluginSecret'>,
+    pluginId: string,
+    active: PluginManifestValidationResult,
+    unit: PluginUnitCoordinates,
+  ): Promise<JudgedSecretSets> {
+    const names = await loadJudgedSecretNames(db, {
+      plugins: [{ id: pluginId, manifest: activeManifestOf(active, this.configSchema) }],
+      units: [unit],
+    });
+
+    return names.of(unit, pluginId);
   }
 
   /**

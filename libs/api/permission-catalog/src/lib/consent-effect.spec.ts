@@ -128,6 +128,7 @@ describe('loadConsentDecisionsInForce (#772)', () => {
       householdSurface: true,
       judgeSettings: () => 'conforms',
       parts: { household: true, server: true, user: true },
+      requiresSecrets: { household: false, server: false, user: false },
     },
   });
 
@@ -405,6 +406,114 @@ describe('loadConsentDecisionsInForce (#772)', () => {
       db.pluginGrant.findMany.mockResolvedValue(everyScope('plugin-1', stored().plugin) as never);
 
       await expect(inForce()).resolves.toEqual([]);
+    });
+
+    it('counts a decision in force only while the secrets its units require are set, in one more query (#581)', async () => {
+      // plugin-1's server part requires `token`, which is set, and its
+      // household part `apiKey`, which h1 lacks. plugin-2 requires none, so
+      // no secret of it is read.
+      reader.read.mockImplementation(({ slug }: { slug: string }) => {
+        const reading = requestedAt(...Object.values(PluginGrantScope));
+        const requiring = slug === 'tabletop-sync';
+
+        return {
+          ...reading,
+          manifest: {
+            ...reading.manifest,
+            requiresSecrets: { household: requiring, server: requiring, user: false },
+            judgeSettings: (part: PluginSettingsPart, held: PluginHeldSettings) =>
+              !requiring || held.secrets.has(part === 'server' ? 'token' : 'apiKey') ? 'conforms' : 'rejected',
+          },
+        };
+      });
+      db.pluginSecret.findMany.mockResolvedValue([
+        { pluginId: 'plugin-1', scopeType: PluginGrantScope.Server, scopeId: '', name: 'token' },
+      ] as never);
+      db.pluginGrant.findMany.mockResolvedValue([
+        ...everyScope('plugin-1', stored().plugin),
+        ...everyScope('plugin-2', { ...stored().plugin, slug: 'other-plugin' }, RiskLevel.High),
+      ] as never);
+
+      const kept = await inForce();
+
+      expect(kept).toEqual([
+        { scopeType: PluginGrantScope.Server, decidedRiskLevel: RiskLevel.Low, status: PluginGrantStatus.Granted },
+        { scopeType: PluginGrantScope.User, decidedRiskLevel: RiskLevel.Low, status: PluginGrantStatus.Granted },
+        ...[PluginGrantScope.Server, PluginGrantScope.Household, PluginGrantScope.User].map((scopeType) => ({
+          scopeType,
+          decidedRiskLevel: RiskLevel.High,
+          status: PluginGrantStatus.Granted,
+        })),
+      ]);
+      expect(db.pluginSecret.findMany).toHaveBeenCalledTimes(1);
+      expect(db.pluginSecret.findMany).toHaveBeenCalledWith({
+        where: {
+          pluginId: { in: ['plugin-1'] },
+          OR: [
+            { scopeType: PluginGrantScope.Server, scopeId: '' },
+            { scopeType: PluginGrantScope.Household, scopeId: 'h1' },
+          ],
+        },
+        select: { pluginId: true, scopeType: true, scopeId: true, name: true },
+      });
+    });
+
+    it('counts only the household decision whose own secrets hold the required one, from one names query for both (#581)', async () => {
+      // Both households have a switched-on unit of plugin-1, whose household
+      // part requires `apiKey`. Only h1 holds it; the server holds a secret of
+      // the same name, which must not stand in for h2's. The two decisions are
+      // told apart by risk level, since a decision in force carries no id.
+      reader.read.mockImplementation(() => {
+        const reading = requestedAt(...Object.values(PluginGrantScope));
+
+        return {
+          ...reading,
+          manifest: {
+            ...reading.manifest,
+            requiresSecrets: { household: true, server: false, user: false },
+            judgeSettings: (part: PluginSettingsPart, held: PluginHeldSettings) =>
+              part === 'household' && !held.secrets.has('apiKey') ? 'rejected' : 'conforms',
+          },
+        };
+      });
+      db.householdPlugin.findMany.mockResolvedValue(
+        ['h1', 'h2'].map((householdId) => ({ householdId, pluginId: 'plugin-1', enabled: true, config: {} })) as never,
+      );
+      db.pluginSecret.findMany.mockResolvedValue([
+        { pluginId: 'plugin-1', scopeType: PluginGrantScope.Server, scopeId: '', name: 'apiKey' },
+        { pluginId: 'plugin-1', scopeType: PluginGrantScope.Household, scopeId: 'h1', name: 'apiKey' },
+      ] as never);
+      db.pluginGrant.findMany.mockResolvedValue([
+        stored({ scopeType: PluginGrantScope.Household, scopeId: 'h1', decidedRiskLevel: RiskLevel.Medium }),
+        stored({ scopeType: PluginGrantScope.Household, scopeId: 'h2', decidedRiskLevel: RiskLevel.High }),
+      ] as never);
+
+      await expect(inForce()).resolves.toEqual([
+        {
+          scopeType: PluginGrantScope.Household,
+          decidedRiskLevel: RiskLevel.Medium,
+          status: PluginGrantStatus.Granted,
+        },
+      ]);
+      expect(db.pluginSecret.findMany).toHaveBeenCalledTimes(1);
+      expect(db.pluginSecret.findMany).toHaveBeenCalledWith({
+        where: {
+          pluginId: { in: ['plugin-1'] },
+          OR: [
+            { scopeType: PluginGrantScope.Server, scopeId: '' },
+            { scopeType: PluginGrantScope.Household, scopeId: 'h1' },
+            { scopeType: PluginGrantScope.Household, scopeId: 'h2' },
+          ],
+        },
+        select: { pluginId: true, scopeType: true, scopeId: true, name: true },
+      });
+    });
+
+    it('reads no secret names when no plugin counted requires a secret (#581)', async () => {
+      db.pluginGrant.findMany.mockResolvedValue(everyScope('plugin-1', stored().plugin) as never);
+
+      await expect(inForce()).resolves.toHaveLength(3);
+      expect(db.pluginSecret.findMany).not.toHaveBeenCalled();
     });
 
     it("reads each plugin's server document with its decisions, in the one decision query (#697)", async () => {

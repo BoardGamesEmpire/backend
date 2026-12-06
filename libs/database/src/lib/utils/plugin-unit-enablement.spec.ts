@@ -164,6 +164,7 @@ describe('derivePluginUnitDormancy (#1151, #697)', () => {
     requested: [],
     householdSurface,
     parts: { household: true, server: true, user: false },
+    requiresSecrets: { household: false, server: false, user: false },
     judgeSettings: jest.fn<PluginConfigVerdict, [PluginSettingsPart, PluginHeldSettings]>(
       (_part, held) => verdicts.get(held.document) ?? 'conforms',
     ),
@@ -320,16 +321,83 @@ describe('pluginUnitDormancyOf (#697)', () => {
     requested: [],
     householdSurface: true,
     parts: { household: true, server: true, user: false },
+    requiresSecrets: { household: false, server: false, user: false },
     judgeSettings: jest.fn<PluginConfigVerdict, [PluginSettingsPart, PluginHeldSettings]>((_part, held) =>
       rejected.includes(held.document) ? 'rejected' : 'conforms',
     ),
+  });
+
+  /** No plugin secret set: what a caller passes for a part that requires none (#581). */
+  const NONE: ReadonlySet<string> = new Set<string>();
+
+  /**
+   * A manifest whose server part requires the secret `token` and whose
+   * household part requires `apiKey`, judging as the runtime's
+   * `judgeSettings` does: a part conforms only while its required secret is
+   * among the names held (#581).
+   */
+  const manifestRequiringSecrets = (): JudgingManifest => ({
+    requested: [],
+    householdSurface: true,
+    parts: { household: true, server: true, user: false },
+    requiresSecrets: { household: true, server: true, user: false },
+    judgeSettings: jest.fn<PluginConfigVerdict, [PluginSettingsPart, PluginHeldSettings]>((part, held) =>
+      held.secrets.has(part === 'server' ? 'token' : 'apiKey') ? 'conforms' : 'rejected',
+    ),
+  });
+
+  it('a Server unit missing a required secret needs configuration, and no unit is served (#581)', () => {
+    const manifest = manifestRequiringSecrets();
+    const household = { manifest, serverDocument: {}, householdDocument: {}, householdSecrets: new Set(['apiKey']) };
+
+    expect(pluginUnitDormancyOf({ scopeType: 'Server', manifest, serverDocument: {}, serverSecrets: NONE })).toBe(
+      'needs_configuration',
+    );
+    expect(pluginUnitDormancyOf({ scopeType: 'User', manifest, serverDocument: {}, serverSecrets: NONE })).toBe(
+      'unavailable',
+    );
+    expect(pluginUnitDormancyOf({ scopeType: 'Household', ...household, serverSecrets: NONE })).toBe('unavailable');
+
+    // Setting the secret is the whole cure: the documents are unchanged.
+    const serverSecrets = new Set(['token']);
+
+    expect(pluginUnitDormancyOf({ scopeType: 'Server', manifest, serverDocument: {}, serverSecrets })).toBeNull();
+    expect(pluginUnitDormancyOf({ scopeType: 'User', manifest, serverDocument: {}, serverSecrets })).toBeNull();
+    expect(pluginUnitDormancyOf({ scopeType: 'Household', ...household, serverSecrets })).toBeNull();
+  });
+
+  it('a household missing a required household secret needs configuration (#581)', () => {
+    const manifest = manifestRequiringSecrets();
+    const serverSecrets = new Set(['token']);
+    const dormancyHolding = (householdSecrets: ReadonlySet<string>) =>
+      pluginUnitDormancyOf({
+        scopeType: 'Household',
+        manifest,
+        serverDocument: {},
+        serverSecrets,
+        householdDocument: {},
+        householdSecrets,
+      });
+
+    expect(dormancyHolding(NONE)).toBe('needs_configuration');
+    // The server's names never stand in for the household's own.
+    expect(dormancyHolding(new Set(['token']))).toBe('needs_configuration');
+    expect(dormancyHolding(new Set(['apiKey']))).toBeNull();
+    expect(manifest.judgeSettings.mock.calls.at(-1)?.[1]).toEqual({ document: {}, secrets: new Set(['apiKey']) });
   });
 
   it("judges a Household unit's own document, a stored JSON null included, never reading it as absent (#697)", () => {
     const manifest = manifestRejecting(null);
 
     expect(
-      pluginUnitDormancyOf({ scopeType: 'Household', manifest, serverDocument: {}, householdDocument: null }),
+      pluginUnitDormancyOf({
+        scopeType: 'Household',
+        manifest,
+        serverDocument: {},
+        serverSecrets: NONE,
+        householdDocument: null,
+        householdSecrets: NONE,
+      }),
     ).toBe('needs_configuration');
     expect(manifest.judgeSettings.mock.calls.map(([part, held]) => [part, held.document])).toEqual([
       ['server', {}],
@@ -341,32 +409,59 @@ describe('pluginUnitDormancyOf (#697)', () => {
     const serverDocument = { apiBase: 42 };
     const manifest = manifestRejecting(serverDocument);
 
-    expect(pluginUnitDormancyOf({ scopeType: 'Server', manifest, serverDocument })).toBe('needs_configuration');
-    expect(pluginUnitDormancyOf({ scopeType: 'User', manifest, serverDocument })).toBe('unavailable');
-    expect(pluginUnitDormancyOf({ scopeType: 'Household', manifest, serverDocument, householdDocument: {} })).toBe(
-      'unavailable',
+    const serverSecrets = NONE;
+
+    expect(pluginUnitDormancyOf({ scopeType: 'Server', manifest, serverDocument, serverSecrets })).toBe(
+      'needs_configuration',
     );
+    expect(pluginUnitDormancyOf({ scopeType: 'User', manifest, serverDocument, serverSecrets })).toBe('unavailable');
+    expect(
+      pluginUnitDormancyOf({
+        scopeType: 'Household',
+        manifest,
+        serverDocument,
+        serverSecrets,
+        householdDocument: {},
+        householdSecrets: NONE,
+      }),
+    ).toBe('unavailable');
   });
 
   it('ignores a household document passed for a Server or User unit, which hold none of their own (#697, #228)', () => {
     const householdDocument = { webhookUrl: 42 };
     const manifest = manifestRejecting(householdDocument);
 
-    expect(pluginUnitDormancyOf({ scopeType: 'Server', manifest, serverDocument: {}, householdDocument })).toBeNull();
-    expect(pluginUnitDormancyOf({ scopeType: 'User', manifest, serverDocument: {}, householdDocument })).toBeNull();
+    const ignored = { manifest, serverDocument: {}, serverSecrets: NONE, householdDocument };
+
+    expect(pluginUnitDormancyOf({ scopeType: 'Server', ...ignored })).toBeNull();
+    expect(pluginUnitDormancyOf({ scopeType: 'User', ...ignored })).toBeNull();
     expect(manifest.judgeSettings.mock.calls.map(([, held]) => held.document)).not.toContain(householdDocument);
   });
 
   it('reads unavailable for every unit when the stored manifest cannot be read (#1151)', () => {
-    expect(pluginUnitDormancyOf({ scopeType: 'Server', manifest: null, serverDocument: {} })).toBe('unavailable');
+    expect(pluginUnitDormancyOf({ scopeType: 'Server', manifest: null, serverDocument: {}, serverSecrets: NONE })).toBe(
+      'unavailable',
+    );
     expect(
-      pluginUnitDormancyOf({ scopeType: 'Household', manifest: null, serverDocument: {}, householdDocument: {} }),
+      pluginUnitDormancyOf({
+        scopeType: 'Household',
+        manifest: null,
+        serverDocument: {},
+        serverSecrets: NONE,
+        householdDocument: {},
+        householdSecrets: NONE,
+      }),
     ).toBe('unavailable');
   });
 
-  it('fails loud on a scope type outside the union', () => {
+  it('fails loud on a scope type outside the union (#697)', () => {
     expect(() =>
-      pluginUnitDormancyOf({ scopeType: 'Galaxy' as never, manifest: manifestRejecting(), serverDocument: {} }),
+      pluginUnitDormancyOf({
+        scopeType: 'Galaxy' as never,
+        manifest: manifestRejecting(),
+        serverDocument: {},
+        serverSecrets: NONE,
+      }),
     ).toThrow(RangeError);
   });
 });

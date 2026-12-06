@@ -1019,6 +1019,84 @@ describe('PluginConsentActService', () => {
       });
     });
 
+    describe('plugin secrets (#581)', () => {
+      const secret = (name: string) => ({ name, label: { en: name }, required: true });
+      const serverRefusal = expect.objectContaining({
+        constructor: PluginServerSettingsRequiredError,
+        pluginSlug: 'demo-sink',
+      });
+
+      /** The secret names the store answers, one answer per read, in order; each read is recorded. */
+      const setNamesRead = (
+        ...answers: { name: string; pluginId: string; scopeId: string; scopeType: PluginGrantScope }[][]
+      ) => {
+        for (const answer of answers) {
+          db.pluginSecret.findMany.mockImplementationOnce((() => {
+            order.push('secret names');
+            return Promise.resolve(answer);
+          }) as never);
+        }
+      };
+
+      const withSecrets = (config: PluginSettingsOverrides) =>
+        makePlugin({ manifestJson: householdManifest(config) as unknown as Prisma.JsonValue });
+
+      it('judges the server secrets again inside the transaction, so one cleared mid-switch-on is seen (#581)', async () => {
+        db.plugin.findUnique.mockResolvedValue(
+          withSecrets({ server: { schema: WEBHOOK_SCHEMA, secrets: [secret('token')] } }),
+        );
+        householdRow = makeHouseholdRow({ enabled: false, config: {} });
+        const token = { pluginId: 'plugin-1', scopeType: PluginGrantScope.Server, scopeId: '', name: 'token' };
+        // Set when the request first reads it, cleared by the time the claim does.
+        setNamesRead([token], []);
+
+        await expect(service.switchOn(householdSwitchOn)).rejects.toEqual(serverRefusal);
+        expect(order).toEqual(['secret names', 'household lock', 'plugin claim', 'secret names']);
+        expectNothingWritten();
+        expect(emitter.emit).not.toHaveBeenCalled();
+      });
+
+      it('refuses a switch-on before any lock while a required server secret is not set (#581)', async () => {
+        db.plugin.findUnique.mockResolvedValue(
+          withSecrets({ server: { schema: WEBHOOK_SCHEMA, secrets: [secret('token')] } }),
+        );
+        setNamesRead([]);
+
+        await expect(service.switchOn(householdSwitchOn)).rejects.toEqual(serverRefusal);
+        expect(db.$transaction).not.toHaveBeenCalled();
+      });
+
+      it('a household missing a required household secret needs configuration, whether or not the switch-on sends a document (#581)', async () => {
+        db.plugin.findUnique.mockResolvedValue(
+          withSecrets({ household: { schema: WEBHOOK_SCHEMA, required: false, secrets: [secret('apiKey')] } }),
+        );
+        const missing = expect.objectContaining({
+          constructor: PluginUnitConfigRequiredError,
+          issues: [expect.objectContaining({ keyword: 'secret-required', path: 'secrets.apiKey' })],
+        });
+        setNamesRead([], []);
+
+        await expect(service.switchOn(householdSwitchOn)).rejects.toEqual(missing);
+        await expect(
+          service.switchOn({ ...householdSwitchOn, config: { webhookUrl: 'https://sent.test' } }),
+        ).rejects.toEqual(missing);
+        // The server part requires none, so the only reads are the claim's, of the household's names.
+        expect(order.filter((step) => step === 'secret names')).toHaveLength(2);
+        expectNothingWritten();
+
+        setNamesRead([
+          { pluginId: 'plugin-1', scopeType: PluginGrantScope.Household, scopeId: 'hh-1', name: 'apiKey' },
+        ]);
+
+        await expect(service.switchOn(householdSwitchOn)).resolves.toEqual(expect.objectContaining({ changed: true }));
+      });
+
+      it('reads no secret names for a plugin that requires none (#581)', async () => {
+        await expect(service.switchOn(householdSwitchOn)).resolves.toEqual(expect.objectContaining({ changed: true }));
+        expect(db.pluginSecret.findMany).not.toHaveBeenCalled();
+      });
+    });
+
     it('a first household switch-on with config writes it with the unit enablement and records it on the one switch-on event (#1150, #1153)', async () => {
       await service.switchOn({ ...householdSwitchOn, config: { webhookUrl: 'https://example.com' } });
 

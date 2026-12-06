@@ -2,15 +2,17 @@ import { PLUGIN_SECRET_MAX_LENGTH } from '@boardgamesempire/plugin-manifest';
 import type { PluginConfigIssue } from '../config/config-schema.errors';
 
 /**
- * How a sent plugin secret is refused (#581). A refused secret is not an
- * error class of its own: its issues join the settings document's in one
- * `PluginConfigValidationError`, so a form that sends settings and secrets
- * together gets one 422 with every issue. These keywords tell a secret's
- * issue apart from a schema keyword.
+ * How a plugin secret is refused (#581). A refused secret is not an error
+ * class of its own: a sent secret's issues join the settings document's in
+ * one `PluginConfigValidationError`, so a form that sends settings and
+ * secrets together gets one 422 with every issue, and a required secret that
+ * isn't set joins the schema violations a switch-on gate lists. These
+ * keywords tell a secret's issue apart from a schema keyword.
  */
 export const PLUGIN_SECRET_ISSUE_KEYWORDS = [
   'secret-empty',
   'secret-not-string',
+  'secret-required',
   'secret-too-long',
   'secret-undeclared',
 ] as const;
@@ -55,6 +57,8 @@ function secretIssueMessage(slug: string, name: string, keyword: PluginSecretIss
       return `Secret '${name}' of plugin '${slug}' can't be empty; send null to clear it`;
     case 'secret-not-string':
       return `Secret '${name}' of plugin '${slug}' must be a string, or null to clear it`;
+    case 'secret-required':
+      return `Secret '${name}' of plugin '${slug}' is required and isn't set`;
     case 'secret-too-long':
       return `Secret '${name}' of plugin '${slug}' must be at most ${PLUGIN_SECRET_MAX_LENGTH} characters`;
     case 'secret-undeclared':

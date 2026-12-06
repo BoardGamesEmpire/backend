@@ -10,23 +10,29 @@ import { PluginServerSettingsRequiredError } from './unit.errors';
 /**
  * The Server unit's dormancy under the active manifest (#697): the dormancy
  * rule asked about the server's settings alone. The switch-on gate below and
- * the plugin loader both ask it here, so they judge one document the way
- * every reader of "served" does.
+ * the plugin loader both ask it here, so they judge the server's settings
+ * the way every reader of "served" does.
  *
  * The manifest here has been read, so `unavailable` means a `server` part
  * schema that cannot be used, and `needs_configuration` a document that
- * schema rejects. A manifest with no `server` part has no server settings to
- * fail (#581).
+ * schema rejects or a required server secret that isn't set (#581). A
+ * manifest with no `server` part has no server settings to fail.
+ *
+ * `serverSecrets` are the names set for the Server unit. A caller whose
+ * active `server` part requires no secret passes an empty set without
+ * reading them.
  */
 export function serverUnitDormancyOf(
   configSchema: PluginConfigSchemaService,
   active: PluginManifestValidationResult,
   serverConfig: Prisma.JsonValue,
+  serverSecrets: ReadonlySet<string>,
 ): PluginUnitDormancy | null {
   return pluginUnitDormancyOf({
     scopeType: 'Server',
     manifest: activeManifestOf(active, configSchema),
     serverDocument: serverConfig,
+    serverSecrets,
   });
 }
 
@@ -65,20 +71,21 @@ export function throwConfigSchemaUnusable(
  * would leave its unit switched on in a state the read calls dormant.
  *
  * Asked through the rule for the Server unit, so the gate and the read cannot
- * disagree about one document, and because the Server unit's dormancy tells
- * the two causes apart: `unavailable` is a schema that cannot be used, since
- * the manifest here has been read, and `needs_configuration` is the server's
- * document the schema rejects. The first throws
- * PluginConfigSchemaUnusableError with the compiler's reason, the second
- * PluginServerSettingsRequiredError. Neither is anything a household admin or
- * a user can cure.
+ * disagree about the server's settings, and because the Server unit's
+ * dormancy tells the two causes apart: `unavailable` is a schema that cannot
+ * be used, since the manifest here has been read, and `needs_configuration`
+ * is the server's document the schema rejects, or a required server secret
+ * that isn't set (#581). The first throws PluginConfigSchemaUnusableError
+ * with the compiler's reason, the second PluginServerSettingsRequiredError.
+ * Neither is anything a household admin or a user can cure.
  */
 export function assertServerSettingsAdmitSwitchOn(
   configSchema: PluginConfigSchemaService,
   active: PluginManifestValidationResult,
   serverConfig: Prisma.JsonValue,
+  serverSecrets: ReadonlySet<string>,
 ): void {
-  const dormancy = serverUnitDormancyOf(configSchema, active, serverConfig);
+  const dormancy = serverUnitDormancyOf(configSchema, active, serverConfig, serverSecrets);
 
   switch (dormancy) {
     case null:

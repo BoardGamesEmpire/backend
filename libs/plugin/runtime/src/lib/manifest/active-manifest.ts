@@ -9,11 +9,14 @@ import { PluginScope } from '@bge/database';
 import type {
   PluginConsentScopeValue,
   PluginManifestValidationResult,
+  PluginServerSettings,
   PluginSettingsPart,
+  PluginUnitSettings,
 } from '@boardgamesempire/plugin-manifest';
 import { isPlainJsonObject } from '@boardgamesempire/plugin-manifest';
 import type { PluginConfigIssue } from '../config/config-schema.errors';
 import { PluginConfigSchemaUnusableError } from '../config/config-schema.errors';
+import { missingSecretIssues } from '../config/missing-secret-issues';
 import type { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import type { PluginSettingsSchemaTarget } from '../config/settings-part';
 import { settingsSchemaTargetOf } from '../config/settings-part';
@@ -84,12 +87,13 @@ export function requestedPermissionsOf(
  * Built here because only the runtime can re-validate a manifest and compile
  * its settings schemas; the readers that consume it cannot import the runtime.
  *
- * `judgeSettings` is {@link configDocumentIssues} as a verdict, under the
- * schema of the part it is asked about (#581): an unusable schema answers
- * `'schema-unusable'` whatever the document is, since it says nothing about
- * the document, and the rule reads it as `unavailable`, which outranks
- * `needs_configuration`. A part the manifest leaves out has no settings to
- * fail, so it answers `'conforms'`. Required secrets are not judged yet.
+ * `judgeSettings` is {@link configDocumentIssues} and {@link missingSecretIssues}
+ * as a verdict, under the part it is asked about (#581): an unusable schema
+ * answers `'schema-unusable'` whatever the settings are, since it says
+ * nothing about them, and the rule reads it as `unavailable`, which outranks
+ * `needs_configuration`. Otherwise a document the schema rejects, or a
+ * required secret missing from the names held, is `'rejected'`. A part the
+ * manifest leaves out has no settings to fail, so it answers `'conforms'`.
  */
 export function activeManifestOf(
   validated: PluginManifestValidationResult,
@@ -110,6 +114,11 @@ export function activeManifestOf(
       server: targets.server !== null,
       user: targets.user !== null,
     },
+    requiresSecrets: {
+      household: requiresSecret(manifest.config.household),
+      server: requiresSecret(manifest.config.server),
+      user: requiresSecret(manifest.config.user),
+    },
     judgeSettings(part: PluginSettingsPart, held: PluginHeldSettings): PluginConfigVerdict {
       const target = targets[part];
 
@@ -118,7 +127,13 @@ export function activeManifestOf(
       }
 
       try {
-        return configDocumentIssues(configSchema, target, held.document).length === 0 ? 'conforms' : 'rejected';
+        // The schema's verdict first: an unusable schema outranks a missing
+        // secret, since it says nothing about the settings at all.
+        const documentConforms = configDocumentIssues(configSchema, target, held.document).length === 0;
+
+        return documentConforms && missingSecretIssues(manifest.slug, manifest.config[part], held).length === 0
+          ? 'conforms'
+          : 'rejected';
       } catch (error) {
         if (error instanceof PluginConfigSchemaUnusableError) {
           return 'schema-unusable';
@@ -128,4 +143,9 @@ export function activeManifestOf(
       }
     },
   };
+}
+
+/** Whether a settings part declares a secret it requires (#581); a part left out declares none. */
+function requiresSecret(settings: PluginServerSettings | PluginUnitSettings | undefined): boolean {
+  return settings?.secrets.some((secret) => secret.required) ?? false;
 }

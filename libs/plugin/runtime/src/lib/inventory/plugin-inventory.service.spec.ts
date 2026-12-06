@@ -1068,6 +1068,47 @@ describe('PluginInventoryService', () => {
       expect(rows[0].unit).toMatchObject({ state: 'needs_configuration', dormancy: 'needs_configuration' });
     });
 
+    it('a household missing a required household secret needs configuration, read for the whole page in one query (#581)', async () => {
+      const requiringSecret = buildPluginManifest({
+        scope: 'household',
+        config: {
+          ...householdSettings,
+          household: {
+            schema: WEBHOOK_SCHEMA,
+            required: false,
+            secrets: [{ name: 'apiKey', label: { en: 'API key' }, required: true }],
+          },
+        },
+      });
+      db.plugin.findMany.mockResolvedValue([
+        householdRow({ id: 'plugin-1', manifestJson: requiringSecret }, [{ enabled: true, config: {} }]),
+        householdRow({ id: 'plugin-2' }, [{ enabled: true, config: {} }]),
+        householdRow({ id: 'plugin-3', manifestJson: requiringSecret }, [{ enabled: true, config: {} }]),
+      ] as never);
+      db.plugin.count.mockResolvedValue(3 as never);
+      db.pluginSecret.findMany.mockResolvedValue([
+        { pluginId: 'plugin-3', scopeType: PluginGrantScope.Household, scopeId: 'hh-1', name: 'apiKey' },
+      ] as never);
+
+      const { rows } = await service.listForHousehold('hh-1', { skip: 0, pageSize: 25 }, unitCeiling);
+
+      expect(rows.map((entry) => entry.unit.dormancy)).toEqual(['needs_configuration', null, null]);
+      // One read for the page, of only the plugins that require a secret.
+      expect(db.pluginSecret.findMany).toHaveBeenCalledTimes(1);
+      expect(db.pluginSecret.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ pluginId: { in: ['plugin-1', 'plugin-3'] } }) }),
+      );
+    });
+
+    it('reads no secret names for a page whose plugins require none (#581)', async () => {
+      db.plugin.findMany.mockResolvedValue([householdRow({}, [{ enabled: true, config: {} }])] as never);
+      db.plugin.count.mockResolvedValue(1 as never);
+
+      await service.listForHousehold('hh-1', { skip: 0, pageSize: 25 }, unitCeiling);
+
+      expect(db.pluginSecret.findMany).not.toHaveBeenCalled();
+    });
+
     it('reports off with dormancy needs_configuration for a household that never switched on, when {} fails the schema (#1151)', async () => {
       db.plugin.findMany.mockResolvedValue([householdRow({ manifestJson: requiringManifest() })] as never);
       db.plugin.count.mockResolvedValue(1 as never);

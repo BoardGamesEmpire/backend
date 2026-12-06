@@ -1,5 +1,5 @@
 import type { HouseholdPlugin, Prisma } from '@bge/database';
-import type { PluginManifestValidationResult } from '@boardgamesempire/plugin-manifest';
+import type { PluginManifestValidationResult, PluginSecretDeclaration } from '@boardgamesempire/plugin-manifest';
 import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
 import { PluginConfigSchemaUnusableError } from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
@@ -30,6 +30,9 @@ describe('household config gate', () => {
 
   /** The active manifest's settings parts (#581). */
   interface ActiveConfig {
+    /** The `household` part's plugin secrets; none when left out (#581). */
+    readonly householdSecrets?: readonly PluginSecretDeclaration[];
+
     /** Leaves the `household` part out of a household-scope manifest. */
     readonly noHouseholdPart?: boolean;
 
@@ -41,6 +44,9 @@ describe('household config gate', () => {
 
     /** The `server` part's schema; a permissive one when left out, so the household's document is what a test judges. */
     readonly serverSchema?: Record<string, unknown>;
+
+    /** The `server` part's plugin secrets; none when left out (#581). */
+    readonly serverSecrets?: readonly PluginSecretDeclaration[];
   }
 
   /** The re-validated active manifest a consent act hands the gate. */
@@ -53,10 +59,17 @@ describe('household config gate', () => {
       version: plugin.version,
       scope,
       config: {
-        server: { schema: activeConfig.serverSchema ?? { type: 'object' } },
+        server: {
+          schema: activeConfig.serverSchema ?? { type: 'object' },
+          secrets: [...(activeConfig.serverSecrets ?? [])],
+        },
         household:
           scope === 'household' && activeConfig.noHouseholdPart !== true
-            ? { schema: activeConfig.schema ?? requiringSchema, required: activeConfig.required ?? false }
+            ? {
+                schema: activeConfig.schema ?? requiringSchema,
+                required: activeConfig.required ?? false,
+                secrets: [...(activeConfig.householdSecrets ?? [])],
+              }
             : undefined,
       },
     }),
@@ -79,15 +92,31 @@ describe('household config gate', () => {
    */
   const CONFORMING_SERVER_DOCUMENT = {};
 
+  /** What else the switch-on holds (#581): the secret names set for each unit, and a document it sends. */
+  interface Held {
+    readonly householdSecrets?: readonly string[];
+    readonly serverSecrets?: readonly string[];
+    readonly supplied?: Record<string, unknown>;
+  }
+
   const gate =
     (
       existing: HouseholdPlugin | null,
       activeConfig: ActiveConfig = {},
       scope: 'household' | 'server' = 'household',
       serverConfig: Prisma.JsonValue = CONFORMING_SERVER_DOCUMENT,
+      held: Held = {},
     ) =>
     () =>
-      assertHeldConfigSatisfiesGate(configSchema, validatedWith(activeConfig, scope), existing, serverConfig);
+      assertHeldConfigSatisfiesGate(
+        configSchema,
+        validatedWith(activeConfig, scope),
+        { existing, secrets: new Set(held.householdSecrets), supplied: held.supplied },
+        serverConfig,
+        new Set(held.serverSecrets),
+      );
+
+  const requiredSecret = (name: string): PluginSecretDeclaration => ({ name, label: { en: name }, required: true });
 
   const violations = (keyword: string) =>
     expect.objectContaining({
@@ -195,6 +224,84 @@ describe('household config gate', () => {
 
       // Only the server's document was judged.
       expect(validate.mock.calls.every(([input]) => input.config === CONFORMING_SERVER_DOCUMENT)).toBe(true);
+    });
+  });
+
+  describe('plugin secrets (#581)', () => {
+    const withApiKey: ActiveConfig = { householdSecrets: [requiredSecret('apiKey')] };
+
+    it('the switch-on gate lists a missing required secret beside schema violations (#581)', () => {
+      const retained = makeHouseholdRow({ config: { webhookUrl: 42 } });
+
+      expect(gate(retained, withApiKey)).toThrow(
+        expect.objectContaining({
+          constructor: PluginUnitConfigRequiredError,
+          issues: [
+            expect.objectContaining({ keyword: 'type', path: '/webhookUrl' }),
+            expect.objectContaining({ keyword: 'secret-required', path: 'secrets.apiKey' }),
+          ],
+        }),
+      );
+    });
+
+    it('a household missing a required household secret needs configuration (#581)', () => {
+      const conforming = makeHouseholdRow({ config: { webhookUrl: 'https://retained.test' } });
+
+      expect(gate(conforming, withApiKey)).toThrow(
+        expect.objectContaining({
+          constructor: PluginUnitConfigRequiredError,
+          issues: [expect.objectContaining({ keyword: 'secret-required', path: 'secrets.apiKey' })],
+        }),
+      );
+      // The server's names are no answer for the household's.
+      expect(gate(conforming, withApiKey, 'household', {}, { serverSecrets: ['apiKey'] })).toThrow(
+        PluginUnitConfigRequiredError,
+      );
+      expect(gate(conforming, withApiKey, 'household', {}, { householdSecrets: ['apiKey'] })).not.toThrow();
+    });
+
+    it('judges a document the switch-on sends with the secrets the household holds (#581)', () => {
+      const supplied = { webhookUrl: 'https://sent.test' };
+
+      // A document sent is no cure for a missing secret, and a first
+      // switch-on that sends one is not refused for sending none.
+      expect(gate(null, { ...withApiKey, required: true }, 'household', {}, { supplied })).toThrow(
+        expect.objectContaining({
+          constructor: PluginUnitConfigRequiredError,
+          issues: [expect.objectContaining({ keyword: 'secret-required', path: 'secrets.apiKey' })],
+        }),
+      );
+      expect(
+        gate(null, { ...withApiKey, required: true }, 'household', {}, { supplied, householdSecrets: ['apiKey'] }),
+      ).not.toThrow();
+      // The document sent is judged, not the one it replaces.
+      expect(
+        gate(
+          makeHouseholdRow({ config: { webhookUrl: 42 } }),
+          withApiKey,
+          'household',
+          {},
+          {
+            supplied,
+            householdSecrets: ['apiKey'],
+          },
+        ),
+      ).not.toThrow();
+    });
+
+    it('refuses a switch-on while a required server secret is not set, before the household is judged (#581)', () => {
+      const parts: ActiveConfig = { ...withApiKey, serverSecrets: [requiredSecret('token')] };
+      const conforming = makeHouseholdRow({ config: { webhookUrl: 'https://retained.test' } });
+
+      expect(gate(conforming, parts)).toThrow(
+        expect.objectContaining({ constructor: PluginServerSettingsRequiredError, pluginSlug: 'demo-sink' }),
+      );
+      expect(gate(conforming, parts, 'household', {}, { serverSecrets: ['token'] })).toThrow(
+        PluginUnitConfigRequiredError,
+      );
+      expect(
+        gate(conforming, parts, 'household', {}, { serverSecrets: ['token'], householdSecrets: ['apiKey'] }),
+      ).not.toThrow();
     });
   });
 

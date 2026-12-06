@@ -4,6 +4,7 @@ import type { PluginUnitDormancy } from '@bge/database';
 import {
   DatabaseService,
   isPluginUnitServed,
+  loadJudgedSecretNames,
   loadPluginUnitEnablement,
   PluginScope,
   pluginUnitDormancyOf,
@@ -336,12 +337,19 @@ export class PluginFeatureStateService {
     // Worked out on this read from the active manifest, the server's settings
     // and, for a household, the unit's own document; never stored (#1151,
     // #697). `revalidateStoredManifest` above threw for an unreadable
-    // manifest, so the rule always receives one here.
+    // manifest, so the rule always receives one here. The plugin secrets set
+    // count too, and are read only where the manifest requires one (#581).
+    const manifest = activeManifestOf(validated, this.configSchema);
+    const secrets = (
+      await loadJudgedSecretNames(this.db, { plugins: [{ id: plugin.id, manifest }], units: [unit] })
+    ).of(unit, plugin.id);
     const dormancy = pluginUnitDormancyOf({
       scopeType: unit.scopeType,
-      manifest: activeManifestOf(validated, this.configSchema),
+      manifest,
       serverDocument: plugin.config,
+      serverSecrets: secrets.serverSecrets,
       householdDocument: unitState.retainedConfig,
+      householdSecrets: secrets.householdSecrets,
     });
     // Dormancy is an independent component of the predicate: a unit's switch
     // survives a scope narrowing, a schema tightening or a server settings

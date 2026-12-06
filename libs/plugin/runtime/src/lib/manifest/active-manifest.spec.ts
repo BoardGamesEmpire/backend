@@ -183,6 +183,72 @@ describe('activeManifestOf (#1151)', () => {
       expect(manifest.judgeSettings('household', held({ child: {} }))).toBe('conforms');
     });
 
+    describe('plugin secrets (#581)', () => {
+      const secret = (name: string, required: boolean) => ({ name, label: { en: name }, required });
+      const holding = (document: unknown, ...secrets: string[]) => ({ document, secrets: new Set(secrets) });
+
+      /** Server settings that require `token`, beside an optional `webhookUrl`, and household settings that require `apiKey`. */
+      const withSecrets = () =>
+        activeManifest({
+          scope: 'household',
+          config: {
+            server: { schema: {}, secrets: [secret('token', true), secret('webhookUrl', false)] },
+            household: { schema: webhookSchema, required: false, secrets: [secret('apiKey', true)] },
+          },
+        });
+
+      it('a Server unit missing a required secret needs configuration, and no unit is served (#581)', () => {
+        const manifest = withSecrets();
+
+        expect(manifest.judgeSettings('server', holding({}))).toBe('rejected');
+        // An optional secret neither cures nor fails anything.
+        expect(manifest.judgeSettings('server', holding({}, 'webhookUrl'))).toBe('rejected');
+        expect(manifest.judgeSettings('server', holding({}, 'token'))).toBe('conforms');
+      });
+
+      it('a household missing a required household secret needs configuration (#581)', () => {
+        const manifest = withSecrets();
+        const document = { webhookUrl: 'https://x.test' };
+
+        expect(manifest.judgeSettings('household', holding(document))).toBe('rejected');
+        // The server's secret is no answer for the household's.
+        expect(manifest.judgeSettings('household', holding(document, 'token'))).toBe('rejected');
+        expect(manifest.judgeSettings('household', holding(document, 'apiKey'))).toBe('conforms');
+        // A set secret does not cure a document the schema rejects.
+        expect(manifest.judgeSettings('household', holding({}, 'apiKey'))).toBe('rejected');
+      });
+
+      it('a secret no part declares counts for nothing (#581)', () => {
+        const manifest = withSecrets();
+
+        // A name the manifest stopped declaring is kept but withheld: it
+        // neither cures a required secret nor fails anything.
+        expect(manifest.judgeSettings('server', holding({}, 'token', 'retired'))).toBe('conforms');
+        expect(manifest.judgeSettings('server', holding({}, 'retired'))).toBe('rejected');
+        expect(householdUnder({}).judgeSettings('household', holding({}, 'retired'))).toBe('conforms');
+      });
+
+      it('ranks an unusable schema above a missing secret: nothing is learned about the settings (#581)', () => {
+        const manifest = activeManifest({
+          scope: 'household',
+          config: {
+            household: { schema: { type: 'no-such-type' }, required: false, secrets: [secret('apiKey', true)] },
+          },
+        });
+
+        expect(manifest.judgeSettings('household', holding({}))).toBe('schema-unusable');
+      });
+
+      it('says which parts require a secret, so a reader reads set names only for those (#581)', () => {
+        expect(withSecrets().requiresSecrets).toEqual({ household: true, server: true, user: false });
+        // An optional secret is never read for conformance.
+        expect(
+          activeManifest({ config: { server: { schema: {}, secrets: [secret('webhookUrl', false)] } } })
+            .requiresSecrets,
+        ).toEqual({ household: false, server: false, user: false });
+      });
+    });
+
     it('rethrows an error from the validator that is not about the schema', () => {
       const manifest = householdUnder({});
       jest.spyOn(configSchema, 'validate').mockImplementation(() => {

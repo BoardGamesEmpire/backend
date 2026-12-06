@@ -7,8 +7,10 @@ import type { PluginUnitCoordinates } from './plugin-grant.constants';
  * state reports them separately).
  *
  * Dormancy is not a component: it is worked out from the active manifest, the
- * server's document and `retainedConfig` by {@link derivePluginUnitDormancy}
- * (#1151, #697), which the caller runs with the manifest it reads.
+ * server's settings and `retainedConfig` by {@link pluginUnitDormancyOf}
+ * (#1151, #697), which the caller runs with the manifest it reads. The plugin
+ * secrets the rule also judges are read apart, by `loadJudgedSecretNames`,
+ * once the manifest says which parts require any (#581).
  *
  * Consent is not a component either: a unit that still owes a required
  * permission keeps serving on the grants it gave, and the ability denies what
@@ -22,8 +24,8 @@ export interface PluginUnitEnablement {
   readonly enabled: boolean;
 
   /**
-   * The unit's own document, which {@link derivePluginUnitDormancy} judges as
-   * `unit.document` (#1151): a household unit enablement's `config` exactly as
+   * The unit's own document, which {@link pluginUnitDormancyOf} judges as the
+   * household's document (#1151): a household unit enablement's `config` exactly as
    * stored (a stored JSON `null` included, which the rule rejects), and `{}`
    * for a household with no unit enablement. `null` for Server and User
    * units, which hold no document of their own here: the server's document is
@@ -70,8 +72,9 @@ export type PluginUnitDormancyInput = {
  * settings the unit depends on rather than stored (#1151, #697):
  * `'unavailable'` when the unit cannot run whatever its settings say,
  * `'needs_configuration'` when the settings that are the unit's own are what
- * their part's schema rejects, `null` otherwise. Each part is judged by its
- * own schema, and a part the manifest leaves out judges as conforming (#581).
+ * their part rejects, `null` otherwise. Each part judges its own document and
+ * its own required plugin secrets (#581), and a part the manifest leaves out
+ * judges as conforming.
  *
  * - Any unit is `'unavailable'` when the stored manifest cannot be read.
  * - The server's settings (`Plugin.config`) are judged by the `server` part
@@ -144,59 +147,77 @@ export function derivePluginUnitDormancy(input: PluginUnitDormancyInput): Plugin
 }
 
 /**
- * The stored documents {@link pluginUnitDormancyOf} hands the dormancy rule.
- * Keyed on `scopeType` so a Household unit always names its own document: the
- * one {@link retainedConfigOf} reads, a stored JSON `null` included. A Server
- * or User unit may pass one (`retainedConfig`, which is `null` for them) and
- * the builder ignores it, so a caller holding any scope type passes its
+ * The stored settings {@link pluginUnitDormancyOf} hands the dormancy rule:
+ * each part's document and the names of the plugin secrets set for it.
+ * Keyed on `scopeType` so a Household unit always names its own document,
+ * the one {@link retainedConfigOf} reads, a stored JSON `null` included, and
+ * its own secret names. A Server or User unit may pass a household document
+ * (`retainedConfig`, which is `null` for them) or secret names, and the
+ * builder ignores both, so a caller holding any scope type passes its
  * `retainedConfig` as it is.
+ *
+ * The secret names are required, never defaulted, so a caller that forgets
+ * them fails to compile rather than judging every required secret missing
+ * (#581). A caller passes an empty set without reading where the active
+ * manifest's part requires no secret (`loadJudgedSecretNames` does both).
  */
 export type PluginUnitDocuments = {
   /** `null` when the stored manifest cannot be read. */
   readonly manifest: PluginActiveManifest | null;
 
   /** `Plugin.config` as stored, judged for every scope. */
-  readonly serverDocument: unknown;
+  readonly serverDocument: Prisma.JsonValue;
+
+  /** The names of the plugin secrets set for the Server unit, judged for every scope (#581). */
+  readonly serverSecrets: ReadonlySet<string>;
 } & (
   | {
       /** The household's own document, as {@link retainedConfigOf} reads it. */
-      readonly householdDocument: unknown;
+      readonly householdDocument: Prisma.JsonValue;
+
+      /** The names of the plugin secrets set for the household (#581). */
+      readonly householdSecrets: ReadonlySet<string>;
 
       readonly scopeType: 'Household';
     }
   | {
       /** Ignored: Server and User units hold no document of their own here (#228 adds the User's). */
-      readonly householdDocument?: unknown;
+      readonly householdDocument?: Prisma.JsonValue;
+
+      /** Ignored, as `householdDocument` is. */
+      readonly householdSecrets?: ReadonlySet<string>;
 
       readonly scopeType: 'Server' | 'User';
     }
 );
 
 /**
- * One unit's dormancy from its stored documents (#697): the one place every
- * reader of "served", the switch-on gates and the plugin loader build the
- * rule's input, so they cannot build it differently.
+ * One unit's dormancy from its stored settings (#697, #581): the one place
+ * every reader of "served", the switch-on gates and the plugin loader build
+ * the rule's input, so they cannot build it differently. The callers supply
+ * the documents and the secret names they read.
  *
  * The input is built from `scopeType`, never from the household document: a
  * household's stored JSON `null` is a document the rule rejects, not an
  * absent one.
- *
- * No secret store yet: every part holds no plugin secrets here, and #581
- * adds the names each part holds, in this builder alone.
  */
 export function pluginUnitDormancyOf(documents: PluginUnitDocuments): PluginUnitDormancy | null {
-  const { manifest, serverDocument } = documents;
-  const held = (document: unknown): PluginHeldSettings => ({ document, secrets: new Set<string>() });
-  const server = held(serverDocument);
+  const { manifest } = documents;
+  const server: PluginHeldSettings = { document: documents.serverDocument, secrets: documents.serverSecrets };
 
   return documents.scopeType === 'Household'
-    ? derivePluginUnitDormancy({ scopeType: 'Household', manifest, server, unit: held(documents.householdDocument) })
+    ? derivePluginUnitDormancy({
+        scopeType: 'Household',
+        manifest,
+        server,
+        unit: { document: documents.householdDocument, secrets: documents.householdSecrets },
+      })
     : derivePluginUnitDormancy({ scopeType: documents.scopeType, manifest, server, unit: null });
 }
 
 /**
- * The document a household unit holds, which {@link derivePluginUnitDormancy}
- * judges as `unit.document` (#1151): the unit enablement's `config` exactly
+ * The document a household unit holds, which {@link pluginUnitDormancyOf}
+ * judges as the household's document (#1151): the unit enablement's `config` exactly
  * as stored, and `{}` when the household has no unit enablement, since a new
  * one is created holding `{}`.
  *
@@ -220,7 +241,7 @@ export function isPluginServing(plugin: { readonly enabled: boolean; readonly un
 
 /**
  * The unit half of the serving predicate collapsed to a boolean: the unit is
- * switched on and {@link derivePluginUnitDormancy} finds no dormancy in it
+ * switched on and {@link pluginUnitDormancyOf} finds no dormancy in it
  * (#1151). Dormancy is independent of the switch: a household's switch
  * survives a scope narrowing or a schema tightening, so a switched-on unit can
  * still serve nothing. Consent is not a component (#1149). Shared for the
@@ -246,7 +267,7 @@ export function isPluginUnitServed(
  * reason `grantScopeCoordinatesForUnit` lives here: the two surfaces must
  * agree on what "served" means, and the reader side cannot import the
  * runtime. Callers work out the unit's dormancy with
- * {@link derivePluginUnitDormancy} and collapse both to a boolean with
+ * {@link pluginUnitDormancyOf} and collapse both to a boolean with
  * {@link isPluginUnitServed}, or report the components separately.
  */
 export async function loadPluginUnitEnablement(

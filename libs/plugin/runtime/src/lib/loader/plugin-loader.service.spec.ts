@@ -1,6 +1,6 @@
 import type { PluginActorScope, SystemActorScope } from '@bge/actor-context';
 import type { DatabaseService, Plugin } from '@bge/database';
-import { PluginCategory, PluginScope, Prisma } from '@bge/database';
+import { PluginCategory, PluginGrantScope, PluginScope, Prisma } from '@bge/database';
 import type { MockDatabaseService } from '@bge/testing';
 import { createMockDatabaseService } from '@bge/testing';
 import type { PluginArtifactDirectory, PluginContext } from '@boardgamesempire/plugin-contract';
@@ -818,6 +818,54 @@ describe('PluginLoaderService', () => {
       // Skipped, not stopped: the boot goes on to the next plugin.
       expect(registry.isEnabled('healthy-sink')).toBe(true);
       warn.mockRestore();
+    });
+
+    it('the loader skips a plugin missing a required server secret (#581)', async () => {
+      const missing = makePluginRow({ id: 'plugin-missing', slug: 'missing-sink', config: {} });
+      const holding = makePluginRow({ id: 'plugin-holding', slug: 'holding-sink', config: {} });
+      db.plugin.findMany.mockResolvedValue([missing, holding]);
+      db.pluginSecret.findMany.mockResolvedValue([
+        { pluginId: 'plugin-holding', scopeType: PluginGrantScope.Server, scopeId: '', name: 'token' },
+      ] as never);
+      validateMock.mockReturnValue({
+        ...validatedWith({}),
+        manifest: {
+          ...manifest,
+          config: { server: { schema: {}, secrets: [{ name: 'token', label: { en: 'Token' }, required: true }] } },
+        } as PluginManifest,
+      });
+      directories.resolve.mockImplementation(async (slug: string) => scaffoldDirectory(slug));
+      importer.importModule.mockResolvedValue({ default: jest.fn().mockReturnValue({}) });
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+
+      await loader.loadAllEnabled();
+
+      expectNothingLoadedOrQuarantined('missing-sink');
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("'missing-sink'"));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('secrets.token'));
+      expect(registry.isEnabled('holding-sink')).toBe(true);
+      // One read of the names for every plugin the boot judges, never of a value.
+      expect(db.pluginSecret.findMany).toHaveBeenCalledTimes(1);
+      expect(db.pluginSecret.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ pluginId: { in: ['plugin-missing', 'plugin-holding'] } }),
+          select: { pluginId: true, scopeType: true, scopeId: true, name: true },
+        }),
+      );
+      warn.mockRestore();
+    });
+
+    it('reads no secret names at boot when no plugin requires a server secret (#581)', async () => {
+      const row = makePluginRow({ config: { webhookUrl: 'https://x.test' } });
+      db.plugin.findMany.mockResolvedValue([row]);
+      validateMock.mockReturnValue(validatedWith(requiringSchema));
+      directories.resolve.mockResolvedValue(await scaffoldDirectory(row.slug));
+      importer.importModule.mockResolvedValue({ default: jest.fn().mockReturnValue({}) });
+
+      await loader.loadAllEnabled();
+
+      expect(registry.isEnabled(row.slug)).toBe(true);
+      expect(db.pluginSecret.findMany).not.toHaveBeenCalled();
     });
 
     it('skips a plugin whose server document is not an object, however permissive the schema (#697)', async () => {

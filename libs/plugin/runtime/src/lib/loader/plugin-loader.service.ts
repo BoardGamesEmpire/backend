@@ -1,6 +1,11 @@
 import { PluginActorScope, SERVER_PLUGIN_UNIT, SystemActorScope } from '@bge/actor-context';
-import type { Plugin } from '@bge/database';
-import { DatabaseService, isPrismaDependentRecordNotFoundError, PluginCategory } from '@bge/database';
+import type { JudgedSecretNames, Plugin } from '@bge/database';
+import {
+  DatabaseService,
+  isPrismaDependentRecordNotFoundError,
+  loadJudgedSecretNames,
+  PluginCategory,
+} from '@bge/database';
 import type { PluginArtifactSha256, PluginFactory } from '@boardgamesempire/plugin-contract';
 import { parsePluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import type { PluginManifest, PluginManifestValidationResult } from '@boardgamesempire/plugin-manifest';
@@ -10,13 +15,14 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { readFile } from 'node:fs/promises';
 import type { PluginConfigIssue } from '../config/config-schema.errors';
 import { PluginConfigSchemaUnusableError } from '../config/config-schema.errors';
+import { missingSecretIssues } from '../config/missing-secret-issues';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import { PluginConfigService } from '../config/plugin-config.service';
 import { settingsSchemaTargetOf, warmSettingsSchemas } from '../config/settings-part';
 import { PluginContextFactory } from '../context/plugin-context.factory';
 import { PluginUnitSwitchedOffEvent } from '../events/consent-unit.events';
 import { PluginLoadFailedEvent } from '../events/plugin.events';
-import { configDocumentIssues } from '../manifest/active-manifest';
+import { activeManifestOf, configDocumentIssues } from '../manifest/active-manifest';
 import type { PluginModuleOptions } from '../plugin-module.options';
 import { MODULE_OPTIONS_TOKEN } from '../plugin-module.options';
 import { serverUnitDormancyOf } from '../units/server-settings-gate';
@@ -63,11 +69,12 @@ import { PLUGIN_MODULE_IMPORTER } from './plugin-module-importer';
  * instead of loading with unchecked shape.
  *
  * A plugin whose server settings (`Plugin.config`) its active settings
- * schema rejects, or whose schema cannot be used, is SKIPPED, not
- * quarantined (#697): every reader of "served" calls it unserved, so it
- * must not run either, and nothing about it failed. A server admin's
- * settings write cures it, and the next restart loads it; a quarantine
- * would switch it off and make that admin switch it on again as well.
+ * schema rejects, whose schema cannot be used, or that lacks a required
+ * server secret (#581), is SKIPPED, not quarantined (#697): every reader of
+ * "served" calls it unserved, so it must not run either, and nothing about
+ * it failed. A server admin's settings write cures it, and the next restart
+ * loads it; a quarantine would switch it off and make that admin switch it
+ * on again as well.
  */
 @Injectable()
 export class PluginLoaderService implements OnApplicationBootstrap {
@@ -111,17 +118,41 @@ export class PluginLoaderService implements OnApplicationBootstrap {
 
     this.logger.log(`Loading ${plugins.length} enabled plugin(s)`);
 
-    for (const plugin of plugins) {
+    const toLoad = plugins.filter((plugin) => {
       if (this.registry.has(plugin.slug)) {
         this.logger.debug(`Plugin '${plugin.slug}' is already loaded — skipping`);
+
+        return false;
+      }
+
+      return true;
+    });
+
+    // Every manifest is read before any plugin loads, so the names of the
+    // server secrets set are read once for every plugin whose active `server`
+    // part requires one, and not at all when none does (#581). A manifest
+    // that fails re-validation is kept as its failure and quarantined in
+    // turn below, as it always has been.
+    const readings = toLoad.map((plugin) => ({ plugin, reading: this.readManifest(plugin) }));
+    const serverSecrets = await loadJudgedSecretNames(this.db, {
+      plugins: readings.map(({ plugin, reading }) => ({
+        id: plugin.id,
+        manifest: 'validated' in reading ? activeManifestOf(reading.validated, this.configSchema) : null,
+      })),
+      units: [SERVER_PLUGIN_UNIT],
+    });
+
+    for (const { plugin, reading } of readings) {
+      // A manifest that fails re-validation quarantines, as it always has.
+      // Only the settings check below skips.
+      if ('error' in reading) {
+        await this.quarantine(plugin, reading.error);
         continue;
       }
 
       try {
-        // Inside the try: a manifest that fails re-validation quarantines,
-        // as it always has. Only the settings check below skips.
-        const validated = this.validateManifest(plugin);
-        const settingsFault = this.serverSettingsFault(plugin, validated);
+        const { validated } = reading;
+        const settingsFault = this.serverSettingsFault(plugin, validated, serverSecrets);
 
         if (settingsFault !== null) {
           this.logger.warn(
@@ -138,6 +169,17 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     }
 
     await this.warmOtherCategories();
+  }
+
+  /** The plugin's stored manifest re-validated, or why it failed, which the boot quarantines it for. */
+  private readManifest(
+    plugin: Plugin,
+  ): { readonly validated: PluginManifestValidationResult } | { readonly error: unknown } {
+    try {
+      return { validated: this.validateManifest(plugin) };
+    } catch (error) {
+      return { error };
+    }
   }
 
   /**
@@ -196,8 +238,9 @@ export class PluginLoaderService implements OnApplicationBootstrap {
    * Why the server's settings keep the plugin from loading, or `null` when
    * they don't (#697). Asked of the dormancy rule for the Server unit, as
    * every reader of "served" asks it, so the loader and the readers cannot
-   * disagree about one document: the rule also rejects a document that is
-   * not an object, which the schema alone may accept.
+   * disagree about the server's settings: the rule also rejects a document
+   * that is not an object, which the schema alone may accept, and settings
+   * missing a required server secret (#581).
    *
    * Judging the document compiles the active schema, so the boot pays the
    * first compile of each plugin this process loads; {@link warmOtherCategories}
@@ -207,8 +250,13 @@ export class PluginLoaderService implements OnApplicationBootstrap {
    * The reason is worked out only for a plugin the rule refuses, from the
    * compiled schema the rule just used, so it costs no second compile.
    */
-  private serverSettingsFault(plugin: Plugin, validated: PluginManifestValidationResult): string | null {
-    const dormancy = serverUnitDormancyOf(this.configSchema, validated, plugin.config);
+  private serverSettingsFault(
+    plugin: Plugin,
+    validated: PluginManifestValidationResult,
+    secretNames: JudgedSecretNames,
+  ): string | null {
+    const { serverSecrets } = secretNames.of(SERVER_PLUGIN_UNIT, plugin.id);
+    const dormancy = serverUnitDormancyOf(this.configSchema, validated, plugin.config, serverSecrets);
 
     if (dormancy === null) {
       return null;
@@ -221,7 +269,13 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     let issues: readonly PluginConfigIssue[];
 
     try {
-      issues = target === null ? [] : configDocumentIssues(this.configSchema, target, plugin.config);
+      issues =
+        target === null
+          ? []
+          : [
+              ...configDocumentIssues(this.configSchema, target, plugin.config),
+              ...missingSecretIssues(plugin.slug, validated.manifest.config.server, { secrets: serverSecrets }),
+            ];
     } catch (err) {
       if (err instanceof PluginConfigSchemaUnusableError) {
         return (
@@ -242,8 +296,8 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     const named = issues.map((issue) => `${issue.path === '' ? '<root>' : issue.path}: ${issue.message}`).join('; ');
 
     return (
-      `its settings schema rejects the server's settings (${named}). ` +
-      'A server admin saves settings it accepts, and the next restart loads it'
+      `the server's settings don't satisfy its current version (${named}). ` +
+      'A server admin saves settings it accepts, with every secret it requires, and the next restart loads it'
     );
   }
 

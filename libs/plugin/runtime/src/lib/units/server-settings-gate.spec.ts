@@ -40,12 +40,15 @@ describe("the server's settings gate (#697)", () => {
     configSchema = new PluginConfigSchemaService();
   });
 
+  /** No plugin secret set for the Server unit (#581). */
+  const NONE: ReadonlySet<string> = new Set<string>();
+
   const gate = (schema: Record<string, unknown>, serverConfig: unknown) => () =>
-    assertServerSettingsAdmitSwitchOn(configSchema, validatedWith(schema), serverConfig as Prisma.JsonValue);
+    assertServerSettingsAdmitSwitchOn(configSchema, validatedWith(schema), serverConfig as Prisma.JsonValue, NONE);
 
   it("reads the Server unit's dormancy from the server's settings alone (#697)", () => {
     const dormancy = (schema: Record<string, unknown>, document: unknown) =>
-      serverUnitDormancyOf(configSchema, validatedWith(schema), document as Prisma.JsonValue);
+      serverUnitDormancyOf(configSchema, validatedWith(schema), document as Prisma.JsonValue, NONE);
 
     expect(dormancy(requiringSchema, { webhookUrl: 'https://server.test' })).toBeNull();
     expect(dormancy(requiringSchema, {})).toBe('needs_configuration');
@@ -91,11 +94,27 @@ describe("the server's settings gate (#697)", () => {
     };
 
     for (const serverConfig of [{}, { anything: 42 }, null, []]) {
-      expect(serverUnitDormancyOf(configSchema, noServerPart, serverConfig as Prisma.JsonValue)).toBeNull();
+      expect(serverUnitDormancyOf(configSchema, noServerPart, serverConfig as Prisma.JsonValue, NONE)).toBeNull();
       expect(() =>
-        assertServerSettingsAdmitSwitchOn(configSchema, noServerPart, serverConfig as Prisma.JsonValue),
+        assertServerSettingsAdmitSwitchOn(configSchema, noServerPart, serverConfig as Prisma.JsonValue, NONE),
       ).not.toThrow();
     }
+  });
+
+  it('refuses a switch-on while a required server secret is not set, and admits it once set (#581)', () => {
+    const requiringToken: PluginManifestValidationResult = {
+      ...validatedWith({}),
+      manifest: buildPluginManifest({
+        scope: 'household',
+        config: { server: { schema: {}, secrets: [{ name: 'token', label: { en: 'Token' }, required: true }] } },
+      }),
+    };
+
+    expect(serverUnitDormancyOf(configSchema, requiringToken, {}, NONE)).toBe('needs_configuration');
+    expect(() => assertServerSettingsAdmitSwitchOn(configSchema, requiringToken, {}, NONE)).toThrow(
+      expect.objectContaining({ constructor: PluginServerSettingsRequiredError, pluginSlug: 'demo-sink' }),
+    );
+    expect(() => assertServerSettingsAdmitSwitchOn(configSchema, requiringToken, {}, new Set(['token']))).not.toThrow();
   });
 
   /**

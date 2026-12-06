@@ -63,6 +63,9 @@ type FakeFlushClient = ReturnType<typeof fakeFlushClient>;
 /** A manifest that declares every settings part (#581). */
 const EVERY_PART = { household: true, server: true, user: true } as const;
 
+/** A manifest none of whose parts requires a plugin secret, so no secret name is read (#581). */
+const NO_REQUIRED_SECRETS = { household: false, server: false, user: false } as const;
+
 /** A settings judge, as the active manifest gives one (#581). */
 type SettingsJudge = jest.Mock<PluginConfigVerdict, [PluginSettingsPart, PluginHeldSettings]>;
 
@@ -74,7 +77,13 @@ type SettingsJudge = jest.Mock<PluginConfigVerdict, [PluginSettingsPart, PluginH
 function activeManifestReading(requested: readonly PluginRequestedPermission[]): PluginActiveManifestReading {
   return {
     valid: true,
-    manifest: { requested, householdSurface: true, judgeSettings: () => 'conforms', parts: EVERY_PART },
+    manifest: {
+      requested,
+      householdSurface: true,
+      judgeSettings: () => 'conforms',
+      parts: EVERY_PART,
+      requiresSecrets: NO_REQUIRED_SECRETS,
+    },
   };
 }
 
@@ -941,7 +950,13 @@ describe('PermissionsService', () => {
           { enabled: true, config: {} },
           {
             valid: true,
-            manifest: { requested: [], householdSurface: false, judgeSettings: () => 'conforms', parts: EVERY_PART },
+            manifest: {
+              requested: [],
+              householdSurface: false,
+              judgeSettings: () => 'conforms',
+              parts: EVERY_PART,
+              requiresSecrets: NO_REQUIRED_SECRETS,
+            },
           },
         ],
         [
@@ -955,6 +970,7 @@ describe('PermissionsService', () => {
               // The server's settings conform, so the household's own are what read dormant.
               judgeSettings: (part) => (part === 'server' ? 'conforms' : 'rejected'),
               parts: EVERY_PART,
+              requiresSecrets: NO_REQUIRED_SECRETS,
             },
           },
         ],
@@ -1385,7 +1401,13 @@ describe('PermissionsService', () => {
         );
         reader.read.mockReturnValue({
           valid: true,
-          manifest: { requested, householdSurface, judgeSettings, parts: EVERY_PART },
+          manifest: {
+            requested,
+            householdSurface,
+            judgeSettings,
+            parts: EVERY_PART,
+            requiresSecrets: NO_REQUIRED_SECRETS,
+          },
         });
 
         return judgeSettings;
@@ -1595,6 +1617,7 @@ describe('PermissionsService', () => {
             householdSurface: true,
             judgeSettings,
             parts: EVERY_PART,
+            requiresSecrets: NO_REQUIRED_SECRETS,
           },
         });
 
@@ -1619,6 +1642,117 @@ describe('PermissionsService', () => {
           ['server', REJECTED_SERVER_DOCUMENT],
           ['server', REJECTED_SERVER_DOCUMENT],
         ]);
+      });
+
+      it('a Server unit missing a required secret needs configuration, and no unit is served (#581)', async () => {
+        db.plugin.findUnique.mockResolvedValue(pluginRow({ config: {} }) as never);
+        decisionAtEveryScope();
+        // The server part requires the secret `token`, judged as the
+        // runtime's `judgeSettings` judges it: present among the names held.
+        const judgeSettings: SettingsJudge = jest.fn<PluginConfigVerdict, [PluginSettingsPart, PluginHeldSettings]>(
+          (part, held) => (part === 'server' && !held.secrets.has('token') ? 'rejected' : 'conforms'),
+        );
+        reader.read.mockReturnValue({
+          valid: true,
+          manifest: {
+            requested: [{ slug: 'read:game', scopeType: PluginGrantScope.Server }],
+            householdSurface: true,
+            judgeSettings,
+            parts: EVERY_PART,
+            requiresSecrets: { household: false, server: true, user: false },
+          },
+        });
+        db.pluginSecret.findMany.mockResolvedValue([] as never);
+
+        for (const unit of [{ scopeType: 'Server' } as const, HOUSEHOLD_UNIT, USER_UNIT]) {
+          const snapshot = await service.getPluginGrantSnapshot('plugin-1', unit);
+
+          expect(snapshot).toMatchObject({ servable: false, corePermissions: [], ownGrantSlugs: [] });
+        }
+
+        expect(db.pluginGrant.findMany).not.toHaveBeenCalled();
+        // One read of the set names per resolution, selecting no ciphertext.
+        expect(db.pluginSecret.findMany).toHaveBeenCalledTimes(3);
+        expect(db.pluginSecret.findMany).toHaveBeenCalledWith(
+          expect.objectContaining({ select: { pluginId: true, scopeType: true, scopeId: true, name: true } }),
+        );
+
+        // Setting the secret is the whole cure.
+        db.pluginSecret.findMany.mockResolvedValue([
+          { pluginId: 'plugin-1', scopeType: PluginGrantScope.Server, scopeId: SERVER_SCOPE_SENTINEL, name: 'token' },
+        ] as never);
+        db.pluginGrant.findMany.mockResolvedValue([
+          grantRow('read:game', RiskLevel.Low, PluginGrantScope.Server),
+        ] as never);
+        db.permission.findMany.mockResolvedValue([makePermission({ slug: 'read:game' })] as never);
+
+        await expect(service.getPluginGrantSnapshot('plugin-1', { scopeType: 'Server' })).resolves.toMatchObject({
+          servable: true,
+        });
+      });
+
+      it("a household unit is served only while the household's own secrets hold the required one (#581)", async () => {
+        db.plugin.findUnique.mockResolvedValue(pluginRow({ config: {} }) as never);
+        db.pluginGrant.findMany.mockResolvedValue([
+          grantRow('update:calendar', RiskLevel.Low, PluginGrantScope.Household),
+        ] as never);
+        db.permission.findMany.mockResolvedValue([
+          makePermission({ slug: 'update:calendar', ...UNIT_BOUND_RULES.Household }),
+        ] as never);
+        // The household part requires the secret `apiKey`; the server part
+        // requires none.
+        const judgeSettings: SettingsJudge = jest.fn<PluginConfigVerdict, [PluginSettingsPart, PluginHeldSettings]>(
+          (part, held) => (part === 'household' && !held.secrets.has('apiKey') ? 'rejected' : 'conforms'),
+        );
+        reader.read.mockReturnValue({
+          valid: true,
+          manifest: {
+            requested: [{ slug: 'update:calendar', scopeType: PluginGrantScope.Household }],
+            householdSurface: true,
+            judgeSettings,
+            parts: EVERY_PART,
+            requiresSecrets: { household: true, server: false, user: false },
+          },
+        });
+        const serverApiKey = {
+          pluginId: 'plugin-1',
+          scopeType: PluginGrantScope.Server,
+          scopeId: SERVER_SCOPE_SENTINEL,
+          name: 'apiKey',
+        };
+        const householdApiKey = { ...serverApiKey, scopeType: PluginGrantScope.Household, scopeId: 'hh-1' };
+
+        // The server holds a secret of the same name, which must not stand in
+        // for the household's: the household's set lacks it.
+        db.pluginSecret.findMany.mockResolvedValue([serverApiKey] as never);
+
+        await expect(service.getPluginGrantSnapshot('plugin-1', HOUSEHOLD_UNIT)).resolves.toMatchObject({
+          servable: false,
+          corePermissions: [],
+        });
+        expect(judgeSettings).toHaveBeenCalledWith('household', expect.objectContaining({ secrets: new Set() }));
+
+        // Setting the secret on the household is the whole cure.
+        db.pluginSecret.findMany.mockResolvedValue([serverApiKey, householdApiKey] as never);
+
+        const snapshot = await service.getPluginGrantSnapshot('plugin-1', HOUSEHOLD_UNIT);
+
+        expect(snapshot).toMatchObject({ servable: true });
+        expect(snapshot?.corePermissions.map((permission) => permission.slug)).toEqual(['update:calendar']);
+        expect(judgeSettings).toHaveBeenLastCalledWith(
+          'household',
+          expect.objectContaining({ secrets: new Set(['apiKey']) }),
+        );
+      });
+
+      it('reads no secret names for a plugin whose active manifest requires none (#581)', async () => {
+        decisionAtEveryScope();
+
+        for (const unit of [{ scopeType: 'Server' } as const, HOUSEHOLD_UNIT, USER_UNIT]) {
+          await service.getPluginGrantSnapshot('plugin-1', unit);
+        }
+
+        expect(db.pluginSecret.findMany).not.toHaveBeenCalled();
       });
 
       it('a Server unit is served again once its document conforms (#697)', async () => {
@@ -1657,6 +1791,7 @@ describe('PermissionsService', () => {
             householdSurface: true,
             judgeSettings: () => 'schema-unusable',
             parts: EVERY_PART,
+            requiresSecrets: NO_REQUIRED_SECRETS,
           },
         });
 

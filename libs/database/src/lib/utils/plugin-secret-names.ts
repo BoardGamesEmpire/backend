@@ -1,4 +1,5 @@
 import type { Prisma } from '../client';
+import type { PluginActiveManifest, PluginSettingsPart } from './plugin-active-manifest-reader';
 import type { PluginScopeCoordinates, PluginUnitCoordinates } from './plugin-grant.constants';
 import { scopeCoordinatesOfUnit } from './plugin-grant.constants';
 
@@ -6,6 +7,11 @@ import { scopeCoordinatesOfUnit } from './plugin-grant.constants';
  * The names of the plugin secrets set for each (consent unit, plugin) pair a
  * caller asked about (#581). Answers an empty set for a pair asked about with
  * nothing set.
+ *
+ * A caller may leave out a plugin whose active manifest requires no secret in
+ * the part it judges, and then passes that plugin an empty set itself without
+ * asking `of`, which would throw and fail a whole list over one plugin;
+ * {@link loadJudgedSecretNames} keeps to that.
  */
 export interface SetSecretNames {
   /**
@@ -74,6 +80,82 @@ export async function loadSetSecretNames(
       }
 
       return set;
+    },
+  };
+}
+
+/** The Server unit, whose plugin secrets every unit's judgment reads. */
+const SERVER_UNIT: PluginUnitCoordinates = { scopeType: 'Server' };
+
+/** No plugin secret read: what a part that requires none is judged holding (#581). */
+const NO_SECRET_NAMES: ReadonlySet<string> = new Set<string>();
+
+/** A plugin a reader judges, with its active manifest: `null` when the stored manifest cannot be read. */
+export interface JudgedPlugin {
+  readonly id: string;
+  readonly manifest: PluginActiveManifest | null;
+}
+
+/** The secret names `pluginUnitDormancyOf` takes for one unit of one plugin (#581). */
+export interface JudgedSecretSets {
+  /** The household's own names; empty for a Server or User unit, which hold none here, and where no secret is required. */
+  readonly householdSecrets: ReadonlySet<string>;
+
+  /** The Server unit's names, judged for every unit; empty where the server part requires no secret. */
+  readonly serverSecrets: ReadonlySet<string>;
+}
+
+/** The secret names {@link loadJudgedSecretNames} read, for each unit and plugin it was given. */
+export interface JudgedSecretNames {
+  /**
+   * The sets the dormancy builder takes for the plugin in the unit. Throws a
+   * `RangeError` for a plugin it was not given, or for a unit it did not read
+   * when the plugin requires a secret there.
+   */
+  of(unit: PluginUnitCoordinates, pluginId: string): JudgedSecretSets;
+}
+
+/**
+ * The plugin secret names a reader needs to judge `units` of `plugins`, in at
+ * most one query (#581).
+ *
+ * Settings conform only when every required secret is set, and only required
+ * secrets count, so only a plugin whose active manifest requires one in a
+ * part the units are judged by is read: the server part for every unit, the
+ * household part for a household. A list of plugins that require none costs
+ * no query, and every other answers an empty set without one. A User unit
+ * judges only the server's part until #228 gives it settings of its own.
+ */
+export async function loadJudgedSecretNames(
+  db: Pick<Prisma.TransactionClient, 'pluginSecret'>,
+  input: { readonly plugins: readonly JudgedPlugin[]; readonly units: readonly PluginUnitCoordinates[] },
+): Promise<JudgedSecretNames> {
+  const manifests = new Map(input.plugins.map(({ id, manifest }) => [id, manifest]));
+  const requires = (manifest: PluginActiveManifest | null, part: PluginSettingsPart): boolean =>
+    manifest?.requiresSecrets[part] === true;
+  const judgesHousehold = input.units.some((unit) => unit.scopeType === 'Household');
+  const names = await loadSetSecretNames(db, {
+    pluginIds: input.plugins
+      .filter(({ manifest }) => requires(manifest, 'server') || (judgesHousehold && requires(manifest, 'household')))
+      .map(({ id }) => id),
+    units: [SERVER_UNIT, ...input.units],
+  });
+
+  return {
+    of: (unit, pluginId) => {
+      const manifest = manifests.get(pluginId);
+
+      if (manifest === undefined) {
+        throw new RangeError(`Plugin secret names were not loaded for plugin '${pluginId}'`);
+      }
+
+      return {
+        serverSecrets: requires(manifest, 'server') ? names.of(SERVER_UNIT, pluginId) : NO_SECRET_NAMES,
+        householdSecrets:
+          unit.scopeType === 'Household' && requires(manifest, 'household')
+            ? names.of(unit, pluginId)
+            : NO_SECRET_NAMES,
+      };
     },
   };
 }

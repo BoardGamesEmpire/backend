@@ -54,6 +54,10 @@ function judgeDocument(schema: Record<string, unknown>, document: unknown): Plug
   }
 }
 
+/** Whether a settings part declares a secret it requires (#581). */
+const requiresSecret = (settings: { readonly secrets: readonly { readonly required: boolean }[] } | undefined) =>
+  settings?.secrets.some((secret) => secret.required) ?? false;
+
 /**
  * The runtime's active-manifest reader, as a spec can build it: the stored
  * manifest validated again, each requested permission at its decision scope
@@ -82,16 +86,30 @@ const activeManifestReader: PluginActiveManifestReader = {
             scopeType: GRANT_SCOPE[check.consentScope],
           })),
           householdSurface: manifest.scope !== 'server',
-          // A part the manifest leaves out has no settings to fail (#581).
+          // A part the manifest leaves out has no settings to fail. One that
+          // declares a required secret the unit doesn't hold rejects its
+          // settings, once the schema has said it can be used (#581).
           judgeSettings: (part, held) => {
             const settings = manifest.config[part];
 
-            return settings === undefined ? 'conforms' : judgeDocument(settings.schema, held.document);
+            if (settings === undefined) {
+              return 'conforms';
+            }
+
+            const verdict = judgeDocument(settings.schema, held.document);
+            const secretMissing = settings.secrets.some((secret) => secret.required && !held.secrets.has(secret.name));
+
+            return verdict === 'conforms' && secretMissing ? 'rejected' : verdict;
           },
           parts: {
             household: manifest.config.household !== undefined,
             server: manifest.config.server !== undefined,
             user: manifest.config.user !== undefined,
+          },
+          requiresSecrets: {
+            household: requiresSecret(manifest.config.household),
+            server: requiresSecret(manifest.config.server),
+            user: requiresSecret(manifest.config.user),
           },
         },
       };
