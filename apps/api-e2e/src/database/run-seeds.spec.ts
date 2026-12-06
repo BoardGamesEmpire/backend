@@ -1,6 +1,6 @@
 import type { ReconcilePlan } from '@bge/database';
 import { CATALOG_MANIFEST, reconcileCatalog, SystemRole } from '@bge/database';
-import { runSeeds, SEEDERS } from '@bge/database/seeds';
+import { runSeeds, SEEDED_STORES, SEEDERS } from '@bge/database/seeds';
 import type { Logger } from '@nestjs/common';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
@@ -77,5 +77,34 @@ describe('runSeeds against Postgres', () => {
     expect(restored.reconcile.invalidated).toBe(true);
     expect(calls).toHaveLength(1);
     expect(calls[0]?.rolePermissions.create).toEqual([{ roleName: 'User', permissionSlug: 'read:game' }]);
+  });
+
+  it("keeps an admin's rename, address change and retirement of a seeded store across a re-seed (#933)", async () => {
+    const retiredAt = new Date('2026-12-01T00:00:00.000Z');
+    await db.client.store.update({
+      where: { key: 'steam' },
+      data: { name: 'Steam (PC)', siteUrl: 'https://store.steampowered.com/about/' },
+    });
+    await db.client.store.update({ where: { key: 'gog' }, data: { retiredAt } });
+
+    await runSeeds(db.client, recordingLogger());
+
+    const steam = await db.client.store.findUniqueOrThrow({ where: { key: 'steam' } });
+    const gog = await db.client.store.findUniqueOrThrow({ where: { key: 'gog' } });
+    expect(steam.name).toBe('Steam (PC)');
+    expect(steam.siteUrl).toBe('https://store.steampowered.com/about/');
+    expect(gog.retiredAt).toEqual(retiredAt);
+    expect(await db.client.store.count({ where: { key: { not: null } } })).toBe(SEEDED_STORES.length);
+  });
+
+  it('leaves a seeded store out, and says so, when an admin already took its name (#933)', async () => {
+    await db.client.store.update({ where: { key: 'steam' }, data: { key: null, name: 'Valve Store' } });
+    await db.client.store.create({ data: { name: 'steam' } });
+    const logger = recordingLogger();
+
+    await runSeeds(db.client, logger);
+
+    expect(await db.client.store.count({ where: { key: 'steam' } })).toBe(0);
+    expect(logger.lines.join('\n')).toMatch(/skipped.*steam/i);
   });
 });

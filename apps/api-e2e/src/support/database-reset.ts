@@ -1,4 +1,6 @@
 import type { PrismaClient } from '@bge/database';
+import { storesSeed } from '@bge/database/seeds';
+import type { Logger } from '@nestjs/common';
 
 /** One row of `pg_tables`, as returned by {@link listUserTables}. */
 export interface TableRef {
@@ -15,6 +17,12 @@ export interface TableRef {
  *
  * Keep this list in lockstep with the seed set — a table seeded once per
  * run but truncated per test would fail every spec after the first.
+ *
+ * `stores` is the one seeded table that is NOT here (#933). The seed only
+ * creates, and admins and specs rename and retire stores, so preserving the
+ * table would carry one spec's edit into the next. The sweep truncates it and
+ * {@link resetDatabase} seeds it again, so every test starts with the shipped
+ * stores and nothing else.
  */
 export const PRESERVED_TABLE_NAMES: readonly string[] = [
   '_prisma_migrations',
@@ -41,6 +49,16 @@ export const PRESERVED_TABLE_NAMES: readonly string[] = [
  * `_prisma_migrations`.
  */
 export const PRESERVED_MAY_BE_EMPTY_TABLE_NAMES: readonly string[] = ['data_migrations'];
+
+/** The reset seeds before every test; its log lines would only bury the spec's own. */
+const SILENT_LOGGER = {
+  log: () => undefined,
+  debug: () => undefined,
+  warn: () => undefined,
+  error: () => undefined,
+  verbose: () => undefined,
+  fatal: () => undefined,
+} as unknown as Logger;
 
 const PRESERVED = new Set([...PRESERVED_TABLE_NAMES, ...PRESERVED_MAY_BE_EMPTY_TABLE_NAMES]);
 const MUST_BE_POPULATED = new Set(PRESERVED_TABLE_NAMES);
@@ -108,7 +126,9 @@ async function listUserTables(db: PrismaClient, schema: string): Promise<TableRe
  * except {@link PRESERVED_TABLE_NAMES} and
  * {@link PRESERVED_MAY_BE_EMPTY_TABLE_NAMES} in a single
  * `TRUNCATE ... RESTART IDENTITY CASCADE` statement, then verifies the
- * seeded tables and the schema ledger are still populated.
+ * seeded tables and the schema ledger are still populated. Last, it seeds
+ * the stores again, which the sweep truncated, so each test starts with the
+ * shipped stores as they ship (#933).
  *
  * The verification exists because `CASCADE` follows foreign keys: today no
  * preserved table references a mutable one (verified against the schema at
@@ -144,6 +164,9 @@ export async function resetDatabase(db: PrismaClient, schema: string): Promise<v
   }
 
   await assertPreservedTablesIntact(db, all);
+
+  // The sweep truncated `stores`; put the shipped ones back.
+  await storesSeed(db, SILENT_LOGGER);
 }
 
 export async function assertPreservedTablesIntact(db: PrismaClient, all: readonly TableRef[]): Promise<void> {

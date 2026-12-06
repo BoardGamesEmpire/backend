@@ -30,6 +30,16 @@ describe('database-reset (pure logic)', () => {
     });
   });
 
+  describe('stores', () => {
+    it("are swept and seeded again by every reset, never preserved, so one spec's rename or retirement stays its own (#933)", () => {
+      expect(PRESERVED_TABLE_NAMES).not.toContain('stores');
+      expect(PRESERVED_MAY_BE_EMPTY_TABLE_NAMES).not.toContain('stores');
+      expect(tablesToTruncate([table('public', 'stores'), table('public', 'roles')])).toEqual([
+        table('public', 'stores'),
+      ]);
+    });
+  });
+
   describe('PRESERVED_MAY_BE_EMPTY_TABLE_NAMES', () => {
     it('keeps the data-migration ledger out of the sweep without requiring it to hold a row', () => {
       expect(PRESERVED_MAY_BE_EMPTY_TABLE_NAMES).toEqual(['data_migrations']);

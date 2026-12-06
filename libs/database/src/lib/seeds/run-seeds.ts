@@ -6,19 +6,23 @@ import { languagesSeed } from './languages.seed';
 import { platformsSeed } from './platforms.seed';
 import { rolesAndPermissionsSeed } from './roles-permissions.seed';
 import { safeHttpPolicySeed } from './safe-http-policy.seed';
+import { storesSeed } from './stores.seed';
 import { systemSettingsSeed } from './system-settings.seed';
 
 export type Seeder = (prisma: PrismaClient, logger: Logger) => Promise<void>;
 
 /**
- * The reference-data seeds, in application order. Every one is an idempotent
- * upsert and may re-run freely. The catalog reconcile is not among them: it is
- * `runSeeds`'s last phase, with a result and a port of its own.
+ * The reference-data seeds, in application order. Every one is idempotent and
+ * may re-run freely. Most upsert; the stores seed only creates a missing key
+ * (#933), so an admin's edit to a seeded store survives a restart. The catalog
+ * reconcile is not among them: it is `runSeeds`'s last phase, with a result
+ * and a port of its own.
  */
 export const SEEDERS: readonly Seeder[] = [
   gameLengthsSeed,
   languagesSeed,
   platformsSeed,
+  storesSeed,
   safeHttpPolicySeed,
   systemSettingsSeed,
 ];
