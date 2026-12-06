@@ -50,6 +50,7 @@ import {
   PluginLifecyclePluginChangedError,
   PluginLifecycleTombstonedError,
   PluginReinstallConflictError,
+  PluginServerSettingsRequiredError,
   PluginStaticAnalysisUnavailableError,
   PluginUnitAuthorityError,
   PluginUnitConfigRequiredError,
@@ -521,6 +522,17 @@ function buildRenderers(): RendererMap {
     status: Http.Conflict,
     message: t('errors.plugin.unit_config_required', { slug: exception.pluginSlug }),
     fields: { slug: exception.pluginSlug, issues: exception.issues },
+  }));
+
+  // A switch-on refused while the server's settings fail the active schema
+  // (#697): the rule reads every household and user unit `unavailable` then,
+  // so a switch-on would leave its unit switched on and serving nothing.
+  // Curable state conflict, as above, but only a server admin can cure it, so
+  // the body names the plugin and nothing a household or user could send.
+  renders(PluginServerSettingsRequiredError, (exception) => ({
+    status: Http.Conflict,
+    message: t('errors.plugin.server_settings_required', { slug: exception.pluginSlug }),
+    fields: { slug: exception.pluginSlug },
   }));
 
   renders(PluginUnitPluginChangedError, manifestMoveConflict('errors.plugin.unit_plugin_changed'));

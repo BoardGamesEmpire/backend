@@ -215,10 +215,10 @@ export class HouseholdPluginsController {
       '(POST …/consent/review) against the manifest=staged consent surface. Every required permission must be Granted; optional ones may be ' +
       'answered either way or left for later. manifestSha256 names the consent surface the answers were read ' +
       "from. Optional config is validated against the manifest's config.schema and written with the switch-on. " +
-      'Without config, the configuration the unit would hold (its retained one, or an empty one for a first ' +
+      'Without config, the settings the unit would hold (its retained document, or an empty one for a first ' +
       "switch-on) must fit the manifest's config.schema, with or without requiresHouseholdConfig. Switching on " +
       'again without config, when nothing would change, answers changed: false; a unit already on whose ' +
-      'retained configuration no longer fits the plugin is answered 409 with the violations instead. A ' +
+      'retained settings no longer fit the plugin is answered 409 with the violations instead. A ' +
       'switch-on that sends config always records a consent act and writes the config.',
   })
   @ApiParam({ name: 'householdId', type: String })
@@ -235,8 +235,10 @@ export class HouseholdPluginsController {
     description:
       'PLUGIN_CONSENT_ACT_STALE: the plugin or a permission risk changed since the consent surface was read; ' +
       'read it again and answer again. PLUGIN_CONSENT_ACT_UNGRANTABLE: a required permission cannot be granted ' +
-      'here, which only a server admin can fix. PLUGIN_UNIT_CONFIG_REQUIRED: no config was sent, and the ' +
-      "configuration the unit would hold (its retained one, or an empty one) does not fit the manifest's " +
+      'here, which only a server admin can fix. PLUGIN_SERVER_SETTINGS_REQUIRED: the server settings do not fit ' +
+      "the active manifest's config.schema, so the plugin runs for no one until a server admin saves settings " +
+      'that fit it; refused whether or not config was sent. PLUGIN_UNIT_CONFIG_REQUIRED: no config was sent, ' +
+      "and the settings the unit would hold (its retained document, or an empty one) do not fit the manifest's " +
       'config.schema, or this is a first switch-on of a plugin that sets requiresHouseholdConfig ' +
       '(issues[] names what to fix, and is empty in that last case).',
   })
@@ -248,6 +250,12 @@ export class HouseholdPluginsController {
       "permissionSlugs say which). PLUGIN_CONFIG_VALIDATION: config does not match the plugin's schema. " +
       'PLUGIN_UNIT_SCOPE: the plugin cannot be switched on per household. PLUGIN_CONSENT_ACT_LOCALE: locale is ' +
       'not one this server supports. Also a body that fails validation.',
+  })
+  @ApiResponse({
+    status: Http.InternalServerError,
+    description:
+      "PLUGIN_CONFIG_SCHEMA_UNUSABLE: the active manifest's config.schema cannot be used, so the plugin runs for " +
+      'no one until a version whose schema can be used is installed; a server admin must investigate (#697).',
   })
   @CheckPolicies((ability) => ability.can(Action.manage, ResourceType.HouseholdPlugin))
   @HttpCode(Http.Ok)

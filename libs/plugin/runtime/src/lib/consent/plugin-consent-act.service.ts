@@ -24,6 +24,7 @@ import { MODULE_OPTIONS_TOKEN } from '../plugin-module.options';
 import { assertHouseholdAdmin } from '../units/household-admin-assertion';
 import { assertHeldConfigSatisfiesGate } from '../units/household-config-gate';
 import { assertHouseholdSurface, loadLivingPlugin } from '../units/living-plugin';
+import { assertServerSettingsAdmitSwitchOn } from '../units/server-settings-gate';
 import {
   PluginUnitAuthorityError,
   PluginUnitHouseholdNotFoundError,
@@ -91,6 +92,7 @@ interface NamedManifest {
 
 /** The columns `claimPluginForAct` reads under the plugin row's share lock. */
 interface ConsentActClaimRow {
+  readonly config: Prisma.JsonValue;
   readonly installed_sha256: string;
   readonly pending_sha256: string | null;
   readonly pending_staging_id: string | null;
@@ -207,26 +209,40 @@ export class PluginConsentActService {
 
     if (household && kind === 'SwitchOn') {
       assertHouseholdSurface(plugin.slug, plugin.scope);
+    }
 
-      // A supplied document is judged against the ACTIVE schema before the
-      // transaction, so an invalid one is refused before any lock is taken
-      // (#323). Otherwise the schema is established usable and compiled
-      // here: an unusable one is refused before any lock, and the config gate
-      // inside the transaction, which asks the rule about the document the
-      // unit would hold, compiles nothing while the locks are held (#1151).
-      if (config !== undefined) {
-        const issues = this.configSchema.validate({
-          slug: plugin.slug,
-          version: plugin.version,
-          schema: activeConfig.schema,
-          config,
-        });
+    if (kind === 'SwitchOn') {
+      // The rule judges the server's settings for every unit, and reads every
+      // household and user unit `unavailable` while the active schema cannot
+      // be used or rejects them, so every switch-on is refused while either
+      // holds, with or without a document (#697). Judged here before any
+      // lock, on `Plugin.config` as this read found it, so the common refusal
+      // costs no transaction, and judged again on the locked row's document
+      // in the claim below. This read can be stale: an activation moves the
+      // sha the claim checks and is refused there. A writer to come will
+      // change the document without moving it: the uninstall purge #581 adds,
+      // then a reinstall of the same artifact. The claim judges the locked
+      // row's own document, so it covers that too. A server settings write
+      // validates against the active schema, so it can only leave a document
+      // that conforms.
+      // Compiling the schema here also leaves the gates inside the
+      // transaction nothing to compile while the locks are held (#1151).
+      assertServerSettingsAdmitSwitchOn(this.configSchema, named.active, plugin.config);
+    }
 
-        if (issues.length > 0) {
-          throw new PluginConfigValidationError(plugin.slug, issues);
-        }
-      } else {
-        this.configSchema.assertUsable({ slug: plugin.slug, version: plugin.version, schema: activeConfig.schema });
+    // A supplied document is judged against the ACTIVE schema before the
+    // transaction, so an invalid one is refused before any lock is taken
+    // (#323).
+    if (config !== undefined) {
+      const issues = this.configSchema.validate({
+        slug: plugin.slug,
+        version: plugin.version,
+        schema: activeConfig.schema,
+        config,
+      });
+
+      if (issues.length > 0) {
+        throw new PluginConfigValidationError(plugin.slug, issues);
       }
     }
 
@@ -253,6 +269,7 @@ export class PluginConsentActService {
         manifestSha256: input.manifestSha256,
         installedSha256: plugin.installedSha256,
         householdSurface: household && kind === 'SwitchOn',
+        serverSettingsManifest: kind === 'SwitchOn' ? named.active : null,
       });
 
       // The catalog and the unit's decisions are read under the claim,
@@ -304,10 +321,17 @@ export class PluginConsentActService {
       // here, before the answer that changes nothing and before any write,
       // so a unit the read would call dormant is refused rather than
       // answered or half-recorded, whether or not it is already switched on
-      // (#323, #1151). A supplied document was judged before the transaction.
+      // (#323, #1151). A supplied document was judged before the transaction,
+      // and so were the server's settings, which the gate is handed so it
+      // asks the rule what the read asks (#697).
       if (household && kind === 'SwitchOn' && configToWrite === undefined) {
-        // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- a household unit reads from the household table, and TypeScript can't relate readUnitEnablement's result to the household flag (#1321)
-        assertHeldConfigSatisfiesGate(this.configSchema, named.active, unitBefore as HouseholdPlugin | null);
+        assertHeldConfigSatisfiesGate(
+          this.configSchema,
+          named.active,
+          // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- a household unit reads from the household table, and TypeScript can't relate readUnitEnablement's result to the household flag (#1321)
+          unitBefore as HouseholdPlugin | null,
+          plugin.config,
+        );
       }
 
       const standingRows = await tx.pluginGrant.findMany({
@@ -493,11 +517,19 @@ export class PluginConsentActService {
       readonly installedSha256: string;
 
       readonly manifestSha256: string;
+
+      /**
+       * The active manifest a switch-on judges the server's settings against,
+       * on the locked row's document (#697); null for an act that switches no
+       * unit on.
+       */
+      readonly serverSettingsManifest: PluginManifestValidationResult | null;
+
       readonly source: ConsentManifestSource;
     },
   ): Promise<string | null> {
     const rows = await tx.$queryRaw<ConsentActClaimRow[]>`SELECT uninstalled_at, scope, installed_sha256,
-        pending_sha256, pending_staging_id
+        pending_sha256, pending_staging_id, config
         FROM plugins WHERE id = ${pluginId} FOR SHARE`;
     const row = rows[0];
 
@@ -520,6 +552,10 @@ export class PluginConsentActService {
 
     if (expected.householdSurface) {
       assertHouseholdSurface(pluginSlug, row.scope);
+    }
+
+    if (expected.serverSettingsManifest !== null) {
+      assertServerSettingsAdmitSwitchOn(this.configSchema, expected.serverSettingsManifest, row.config);
     }
 
     if (expected.source === 'active') {

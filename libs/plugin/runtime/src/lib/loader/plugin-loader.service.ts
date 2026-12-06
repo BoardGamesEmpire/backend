@@ -1,19 +1,24 @@
 import { PluginActorScope, SERVER_PLUGIN_UNIT, SystemActorScope } from '@bge/actor-context';
 import type { Plugin } from '@bge/database';
-import { DatabaseService, isPrismaDependentRecordNotFoundError } from '@bge/database';
+import { DatabaseService, isPrismaDependentRecordNotFoundError, PluginCategory } from '@bge/database';
 import type { PluginArtifactSha256, PluginFactory } from '@boardgamesempire/plugin-contract';
 import { parsePluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
-import type { PluginManifest } from '@boardgamesempire/plugin-manifest';
+import type { PluginManifest, PluginManifestValidationResult } from '@boardgamesempire/plugin-manifest';
 import { isPlainJsonObject, validatePluginManifest } from '@boardgamesempire/plugin-manifest';
 import { Inject, Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { readFile } from 'node:fs/promises';
+import type { PluginConfigIssue } from '../config/config-schema.errors';
+import { PluginConfigSchemaUnusableError } from '../config/config-schema.errors';
+import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import { PluginConfigService } from '../config/plugin-config.service';
 import { PluginContextFactory } from '../context/plugin-context.factory';
 import { PluginUnitSwitchedOffEvent } from '../events/consent-unit.events';
 import { PluginLoadFailedEvent } from '../events/plugin.events';
+import { configDocumentIssues } from '../manifest/active-manifest';
 import type { PluginModuleOptions } from '../plugin-module.options';
 import { MODULE_OPTIONS_TOKEN } from '../plugin-module.options';
+import { serverUnitDormancyOf } from '../units/server-settings-gate';
 import type { PluginPackageDescriptor } from './entrypoint-resolver';
 import { assertResolvedEntrypointContained, resolvePluginEntrypoint } from './entrypoint-resolver';
 import {
@@ -55,6 +60,13 @@ import { PLUGIN_MODULE_IMPORTER } from './plugin-module-importer';
  * load: the row was validated at install time, but the loader trusts the
  * validator, not the storage — a hand-edited or drifted row quarantines
  * instead of loading with unchecked shape.
+ *
+ * A plugin whose server settings (`Plugin.config`) its active settings
+ * schema rejects, or whose schema cannot be used, is SKIPPED, not
+ * quarantined (#697): every reader of "served" calls it unserved, so it
+ * must not run either, and nothing about it failed. A server admin's
+ * settings write cures it, and the next restart loads it; a quarantine
+ * would switch it off and make that admin switch it on again as well.
  */
 @Injectable()
 export class PluginLoaderService implements OnApplicationBootstrap {
@@ -67,6 +79,7 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     private readonly contextFactory: PluginContextFactory,
     private readonly registry: PluginInstanceRegistry,
     private readonly configService: PluginConfigService,
+    private readonly configSchema: PluginConfigSchemaService,
     private readonly emitter: EventEmitter2,
     private readonly systemActorScope: SystemActorScope,
     private readonly pluginActorScope: PluginActorScope,
@@ -104,17 +117,134 @@ export class PluginLoaderService implements OnApplicationBootstrap {
       }
 
       try {
-        await this.loadOne(plugin);
+        // Inside the try: a manifest that fails re-validation quarantines,
+        // as it always has. Only the settings check below skips.
+        const validated = this.validateManifest(plugin);
+        const settingsFault = this.serverSettingsFault(plugin, validated);
+
+        if (settingsFault !== null) {
+          this.logger.warn(
+            `Plugin '${plugin.slug}' v${plugin.version} is switched on but not loaded: ${settingsFault}`,
+          );
+          continue;
+        }
+
+        await this.loadOne(plugin, validated.manifest);
         this.logger.log(`Loaded plugin '${plugin.slug}' v${plugin.version} (${plugin.category})`);
       } catch (err) {
         await this.quarantine(plugin, err);
       }
     }
+
+    await this.warmOtherCategories();
   }
 
-  private async loadOne(plugin: Plugin): Promise<void> {
-    const manifest = this.validateManifest(plugin);
+  /**
+   * Compiles the active settings schema of every switched-on plugin this
+   * process does not load (#697). In the api the readers judge those
+   * plugins' settings all the same: the permission catalog counts every
+   * serving plugin's decisions under its edit lock, data-gateway plugins
+   * included, and without this the first count after a restart would pay
+   * each schema's compile inside that lock. The gateway coordinator runs no
+   * catalog and pays the warm for plugins only the api judges: bounded, and
+   * once per boot.
+   *
+   * Only a warm: nothing is judged, loaded or quarantined, since another
+   * process owns these plugins and answers for them. A manifest that fails
+   * re-validation is skipped as quietly, for the same reason: the readers
+   * cannot read it either, so they have no schema to compile. A failed read
+   * is logged and costs only the head start.
+   */
+  private async warmOtherCategories(): Promise<void> {
+    const loaded = new Set<PluginCategory>(this.options.loadCategories);
+    const others = Object.values(PluginCategory).filter((category) => !loaded.has(category));
 
+    if (others.length === 0) {
+      return;
+    }
+
+    let plugins: Pick<Plugin, 'manifestJson' | 'slug'>[];
+
+    try {
+      plugins = await this.db.plugin.findMany({
+        where: { enabled: true, uninstalledAt: null, category: { in: others } },
+        select: { slug: true, manifestJson: true },
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.logger.warn(`Couldn't read other processes' plugins to compile their settings schemas: ${message}`);
+
+      return;
+    }
+
+    for (const plugin of plugins) {
+      let manifest: PluginManifest;
+
+      try {
+        ({ manifest } = this.validateManifest(plugin));
+      } catch {
+        this.logger.debug(`Plugin '${plugin.slug}' has a stored manifest that fails re-validation; not warmed`);
+        continue;
+      }
+
+      this.configSchema.warm({ slug: manifest.slug, version: manifest.version, schema: manifest.config.schema });
+    }
+  }
+
+  /**
+   * Why the server's settings keep the plugin from loading, or `null` when
+   * they don't (#697). Asked of the dormancy rule for the Server unit, as
+   * every reader of "served" asks it, so the loader and the readers cannot
+   * disagree about one document: the rule also rejects a document that is
+   * not an object, which the schema alone may accept.
+   *
+   * Judging the document compiles the active schema, so the boot pays the
+   * first compile of each plugin this process loads; {@link warmOtherCategories}
+   * pays it for the rest. Either way the first reader after a restart does
+   * not pay it inside the permission catalog's lock window.
+   *
+   * The reason is worked out only for a plugin the rule refuses, from the
+   * compiled schema the rule just used, so it costs no second compile.
+   */
+  private serverSettingsFault(plugin: Plugin, validated: PluginManifestValidationResult): string | null {
+    const dormancy = serverUnitDormancyOf(this.configSchema, validated, plugin.config);
+
+    if (dormancy === null) {
+      return null;
+    }
+
+    const { manifest } = validated;
+    const target = { slug: manifest.slug, version: manifest.version, schema: manifest.config.schema };
+    let issues: readonly PluginConfigIssue[];
+
+    try {
+      issues = configDocumentIssues(this.configSchema, target, plugin.config);
+    } catch (err) {
+      if (err instanceof PluginConfigSchemaUnusableError) {
+        return (
+          `its settings schema cannot be used (${err.detail}). ` +
+          'An update to a version whose settings schema can be used cures it, and the next restart loads it'
+        );
+      }
+
+      throw err;
+    }
+
+    // The rule refused, but the schema names nothing: said plainly rather
+    // than as an empty list, should the rule ever refuse on more than issues.
+    if (issues.length === 0) {
+      return `the dormancy rule reads its Server unit as '${dormancy}', though its settings schema reports no issue`;
+    }
+
+    const named = issues.map((issue) => `${issue.path === '' ? '<root>' : issue.path}: ${issue.message}`).join('; ');
+
+    return (
+      `its settings schema rejects the server's settings (${named}). ` +
+      'A server admin saves settings it accepts, and the next restart loads it'
+    );
+  }
+
+  private async loadOne(plugin: Plugin, manifest: PluginManifest): Promise<void> {
     // Recorded before anything is read from the directory, resolving it
     // included (#1094). Recorded after the import, a sweep could remove it
     // mid-load, as when an update is approved during a rolling restart and
@@ -263,13 +393,11 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     }
   }
 
-  private validateManifest(plugin: Plugin): PluginManifest {
-    const result = validatePluginManifest(plugin.manifestJson, {
+  private validateManifest(plugin: Pick<Plugin, 'manifestJson'>): PluginManifestValidationResult {
+    return validatePluginManifest(plugin.manifestJson, {
       bgeVersion: this.options.bgeVersion,
       defaultLocale: this.options.defaultLocale,
     });
-
-    return result.manifest;
   }
 
   private async readPackageDescriptor(slug: string, packageJsonPath: string): Promise<PluginPackageDescriptor> {

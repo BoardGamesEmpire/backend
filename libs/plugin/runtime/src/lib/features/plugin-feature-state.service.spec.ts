@@ -113,6 +113,7 @@ describe('PluginFeatureStateService', () => {
 
   const pluginRow = (
     overrides: Partial<{
+      config: unknown;
       enabled: boolean;
       installedAt: Date;
       manifestJson: unknown;
@@ -128,6 +129,9 @@ describe('PluginFeatureStateService', () => {
     installedAt: new Date('2026-07-01T00:00:00.000Z'),
     uninstalledAt: null,
     manifestJson: manifest,
+    // The server's document conforms to the manifest's schema, so no unit is
+    // dormant over it unless a test arranges that (#697).
+    config: {},
     ...overrides,
   });
 
@@ -709,11 +713,68 @@ describe('PluginFeatureStateService', () => {
       expect(result).toMatchObject({ served: true, dormancy: null });
     });
 
-    it('never reads dormant on the user axis — user consent is legal at any plugin scope (#225)', async () => {
+    it("a user unit never reads dormant over the plugin's scope while the server's settings fit — user consent is legal at any plugin scope (#225, #697)", async () => {
       const result = await service.resolveForUnit('plg_1', USER_UNIT);
 
       // The default grants cover every check a user unit consumes.
       expect(result?.state).toBe('on');
+    });
+
+    /**
+     * The server's settings (`Plugin.config`) are judged for every unit, since
+     * every unit runs on them (#697). The schema types webhookUrl as a
+     * string, so `{ webhookUrl: 42 }` is a server document it rejects.
+     */
+    describe("the server's settings (#697)", () => {
+      beforeEach(() => {
+        db.plugin.findUnique.mockResolvedValue(pluginRow({ config: { webhookUrl: 42 } }) as never);
+      });
+
+      it('the Server unit reads needs_configuration for state and dormancy, with served false (#697)', async () => {
+        const result = await service.resolveForUnit('plg_1', SERVER_UNIT);
+
+        expect(result).toMatchObject({
+          served: false,
+          state: 'needs_configuration',
+          dormancy: 'needs_configuration',
+        });
+      });
+
+      it.each<[string, PluginUnit]>([
+        ['a household', HOUSEHOLD_UNIT],
+        ['a user', USER_UNIT],
+      ])(
+        '%s unit reads unavailable for state and dormancy, with served false: only a server admin can cure it (#697)',
+        async (_label, unit) => {
+          const result = await service.resolveForUnit('plg_1', unit);
+
+          expect(result).toMatchObject({ served: false, state: 'unavailable', dormancy: 'unavailable' });
+        },
+      );
+
+      it("outranks the household's own document: a household holding a rejected one still reads unavailable (#697)", async () => {
+        db.householdPlugin.findUnique.mockResolvedValue({ enabled: true, config: { webhookUrl: 42 } } as never);
+
+        const result = await service.resolveForUnit('plg_1', HOUSEHOLD_UNIT);
+
+        expect(result).toMatchObject({ served: false, state: 'unavailable', dormancy: 'unavailable' });
+      });
+
+      it('the Server unit is served again once its document conforms (#697)', async () => {
+        db.plugin.findUnique.mockResolvedValue(pluginRow({ config: { webhookUrl: 'https://fixed.test' } }) as never);
+
+        const result = await service.resolveForUnit('plg_1', SERVER_UNIT);
+
+        expect(result).toMatchObject({ served: true, dormancy: null });
+      });
+
+      it("selects the server's document with the plugin row (#697)", async () => {
+        await service.resolveForUnit('plg_1', SERVER_UNIT);
+
+        expect(db.plugin.findUnique).toHaveBeenCalledWith(
+          expect.objectContaining({ select: expect.objectContaining({ config: true }) }),
+        );
+      });
     });
 
     it('is not served when the plugin is disabled', async () => {

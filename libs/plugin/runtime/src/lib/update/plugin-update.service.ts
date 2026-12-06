@@ -31,7 +31,6 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { createId } from '@paralleldrive/cuid2';
 import { readFile } from 'node:fs/promises';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
-import { retainedServerConfig } from '../config/retained-server-config';
 import { PluginConsentActStaleError } from '../consent/plugin-consent-act.errors';
 import type { ShownRisk } from '../consent/plugin-consent-act.types';
 import type { ConsentCheckDecisionInput } from '../consent/plugin-consent-check-classifier.service';
@@ -641,15 +640,6 @@ interface ActivationOutcome {
 
   /** The user-scope mirror (#225). */
   readonly reconsentUserUnits: readonly ReconsentCandidate<UserPlugin>[];
-
-  /**
-   * Server config found invalid under the manifest this activation is
-   * promoting and reset to `{}` (D-CN on #59/#370) — the same rule a
-   * reinstall-over-tombstone applies via `retainedServerConfig`, ridden along
-   * here so activation is not the one manifest-replacing path that leaves
-   * `Plugin.config` unchecked.
-   */
-  readonly retainedConfigReset: boolean;
 
   /**
    * Switched-on household units that owe nothing under the activated
@@ -1768,10 +1758,10 @@ export class PluginUpdateService {
   private async activate(input: ActivationInput): Promise<ActivationOutcome> {
     const { next } = input;
 
-    // Compiled here rather than inside the transaction: the retained server
-    // config validation below runs holding the claimed row, and ajv's codegen
-    // has no business inside that window (mirrors `install()`'s own warm
-    // call).
+    // Compiled here, outside the transaction: the first read of the plugin
+    // after activation judges the settings against this schema, often inside
+    // a lock window where ajv's codegen has no business (#697; mirrors
+    // `install()`'s own warm call).
     this.configSchema.warm({
       slug: next.manifest.slug,
       version: next.manifest.version,
@@ -1802,32 +1792,26 @@ export class PluginUpdateService {
     const riskOf = this.riskOf(next, corePermissions);
 
     return this.db.$transaction(async (tx) => {
-      // Row-LOCKED, not a plain read (D-CN). `PluginLifecycleService.updateConfig`
-      // is a plain UPDATE with no version precondition ("last-writer-wins by
-      // decision") targeting the same living-row state (`uninstalledAt: null`)
-      // the claim below does. An unlocked read here could snapshot `config`
-      // right before that PATCH commits, and the write below would then
-      // silently overwrite the admin's fresh document with the stale one —
-      // worse than ordinary last-writer-wins, since the write that "wins"
-      // was never the actual last writer's intent. `FOR UPDATE` makes the two
-      // mutually exclusive: the PATCH's UPDATE either commits before this
-      // SELECT (and is read here) or blocks until this transaction commits
-      // (and lands after activation). The same lock is what orders every
-      // writer of a server-scope consent decision behind this transaction:
-      // each claims this row `FOR SHARE` first (#398, #1336). Raw SQL because
-      // Prisma's query API cannot express FOR UPDATE; unqualified table name
-      // so the search_path (per-worker test schemas) resolves it. Placed
-      // first in the transaction, ahead of the grant rows the approval
-      // writes: every writer of consent decisions takes the plugin row
-      // before them.
-      const [current] = await tx.$queryRaw<{ category: PluginCategory; config: Prisma.JsonValue }[]>`
-        SELECT config, category FROM plugins WHERE id = ${plugin.id} FOR UPDATE`;
+      // Row-LOCKED, not a plain read. This lock orders every writer of a
+      // server-scope consent decision behind this transaction: each claims
+      // this row `FOR SHARE` first (#398, #1336). It also orders a server
+      // settings PATCH, whose claim takes `FOR NO KEY UPDATE`: the PATCH
+      // either commits first, or waits, finds the manifest promoted here and
+      // refuses, so no document is stored after being judged against a
+      // schema that was replaced under it (#578). Activation writes no
+      // settings: the server's document stays as it was, and one the new
+      // schema rejects is read as the Server unit needing settings (#697).
+      // Raw SQL because Prisma's query API cannot express FOR UPDATE;
+      // unqualified table name so the search_path (per-worker test schemas)
+      // resolves it. Placed first in the transaction, ahead of the grant
+      // rows the approval writes: every writer of consent decisions takes
+      // the plugin row before them.
+      const [current] = await tx.$queryRaw<{ category: PluginCategory }[]>`
+        SELECT category FROM plugins WHERE id = ${plugin.id} FOR UPDATE`;
 
       if (current === undefined) {
         throw new Error(`Plugin '${plugin.slug}' row vanished mid-activation`);
       }
-
-      const retainedConfig = retainedServerConfig(this.configSchema, next.manifest, current.config);
 
       // The claim runs FIRST, guarded on the tombstone AND on the exact
       // pending state this activation was computed from. The tombstone half
@@ -1880,11 +1864,6 @@ export class PluginUpdateService {
           scope: MANIFEST_SCOPE_TO_PRISMA[next.manifest.scope],
           // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma's InputJsonValue can't take the manifest type, whose config.schema is Record<string, unknown>; the manifest is the validated JSON document (#1321)
           manifestJson: next.manifest as Prisma.InputJsonValue,
-          // D-CN: rides the same reset-on-mismatch rule reinstall applies,
-          // so activation is not the one manifest-replacing path that leaves
-          // a stale server config in force.
-          // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma's InputJsonValue can't take Record<string, unknown>; the document is JSON the plugin's config schema has checked (#1321)
-          config: retainedConfig.config as Prisma.InputJsonValue,
           // Activation switches which artifact directory the row names, and
           // nothing on disk moves: the loader finds the new code by this
           // checksum on the next boot (#224). The link and registry follow it,
@@ -2102,7 +2081,6 @@ export class PluginUpdateService {
         reconsentUserUnits: owing.user.owing,
         updatedHouseholdUnits: owing.household.settled,
         updatedUserUnits: owing.user.settled,
-        retainedConfigReset: retainedConfig.reset,
       };
     });
   }
@@ -2144,7 +2122,6 @@ export class PluginUpdateService {
         provenance,
         grantedPermissions,
         outcome.changedDecisions,
-        outcome.retainedConfigReset,
         outcome.act?.id ?? null,
         initiatedAt,
       ),

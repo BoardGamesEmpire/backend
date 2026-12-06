@@ -84,9 +84,10 @@ export class UserPluginsController {
       'false until you switch the plugin on, which creates your unit enablement — which is why an empty enablement ' +
       'history shows a populated list of not-yet-enabled plugins rather than nothing. `unit.state` is the stable ' +
       'unit state code and `unit.consent` the consent standing behind it. `unit.dormancy` is null unless the ' +
-      "plugin's stored manifest cannot be read, when it is unavailable. Carries no version, provenance or " +
-      'install history, and never tombstones: this surface exists to decide your own participation, not to ' +
-      'inspect the server.',
+      "plugin's stored manifest cannot be read, its settings schema cannot be used, or the server settings do not " +
+      'fit the active schema, when it is unavailable and only a server admin can bring it back. Carries no ' +
+      'version, provenance or install history, and never lists an uninstalled plugin: this surface exists to ' +
+      'decide your own participation, not to inspect the server.',
   })
   @ApiResponse({ status: Http.Ok, type: PaginatedUserPluginsResponse })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
@@ -169,7 +170,9 @@ export class UserPluginsController {
     description:
       'PLUGIN_CONSENT_ACT_STALE: the plugin or a permission risk changed since the consent surface was read; ' +
       'read it again and answer again. PLUGIN_CONSENT_ACT_UNGRANTABLE: a required permission cannot be granted ' +
-      'here, which only a server admin can fix.',
+      'here, which only a server admin can fix. PLUGIN_SERVER_SETTINGS_REQUIRED: the server settings do not fit ' +
+      "the active manifest's config.schema, so the plugin runs for no one until a server admin saves settings " +
+      'that fit it.',
   })
   @ApiResponse({
     status: Http.UnprocessableEntity,
@@ -178,6 +181,12 @@ export class UserPluginsController {
       '(refusedSlugs). PLUGIN_CONSENT_ACT_ANSWER: an answer does not match what the plugin asks for (rule and ' +
       'permissionSlugs say which). PLUGIN_CONSENT_ACT_LOCALE: locale is not one this server supports. Also a ' +
       'body that fails validation.',
+  })
+  @ApiResponse({
+    status: Http.InternalServerError,
+    description:
+      "PLUGIN_CONFIG_SCHEMA_UNUSABLE: the active manifest's config.schema cannot be used, so the plugin runs for " +
+      'no one until a version whose schema can be used is installed; a server admin must investigate (#697).',
   })
   @HttpCode(Http.Ok)
   @Post(':slug/enable')

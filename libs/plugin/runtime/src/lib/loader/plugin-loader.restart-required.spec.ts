@@ -11,6 +11,7 @@ import type { EventEmitter2 } from '@nestjs/event-emitter';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import type { PluginConfigService } from '../config/plugin-config.service';
 import type { PluginContextFactory } from '../context/plugin-context.factory';
 import { PluginLoadFailedEvent } from '../events/plugin.events';
@@ -34,7 +35,14 @@ jest.mock('@boardgamesempire/plugin-manifest', () => ({
  * broader load/quarantine matrix lives in `plugin-loader.service.spec.ts`.
  */
 describe('PluginLoaderService — restart-required and tombstones', () => {
-  const manifest = { events: { subscribes: [], emits: [] } } as unknown as PluginManifest;
+  // The fields the boot check of the server's settings reads (#697).
+  const manifest = {
+    slug: 'demo-sink',
+    version: '1.3.0',
+    scope: 'server',
+    config: { schema: { type: 'object' }, requiresHouseholdConfig: false },
+    events: { subscribes: [], emits: [] },
+  } as unknown as PluginManifest;
   const options = buildPluginModuleOptions();
 
   let workDir: string;
@@ -120,6 +128,7 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
       contextFactory as unknown as PluginContextFactory,
       registry,
       configService as unknown as PluginConfigService,
+      new PluginConfigSchemaService(),
       emitter as unknown as EventEmitter2,
       systemActorScope as unknown as SystemActorScope,
       pluginActorScope as unknown as PluginActorScope,

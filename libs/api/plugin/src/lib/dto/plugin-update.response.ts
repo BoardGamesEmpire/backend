@@ -257,7 +257,9 @@ export class PluginRowDto implements Plugin {
   pendingRegistrySlug!: string | null;
 
   @ApiProperty({
-    description: 'True when the server has recorded a version its running processes have not loaded yet',
+    description:
+      'True when the server has recorded a change, such as a new active version or a plugin switched on while ' +
+      'not loaded, that it will act on only after its next restart',
   })
   restartRequired!: boolean;
 
@@ -370,7 +372,7 @@ export class ApprovePluginUpdateResponseDto {
   @ApiProperty({
     enum: PLUGIN_PROCESS_ROLES,
     isArray: true,
-    description: 'The process roles to restart so the new version loads',
+    description: "The process roles to restart so the new version loads, once the server's settings fit it",
   })
   restartProcessRoles!: PluginProcessRole[];
 
@@ -392,7 +394,8 @@ export class StagePluginUpdateResponseDto {
   @ApiProperty({
     description:
       'Plain-language confirmation, localized: the update is staged and waits for approval, or it is activated ' +
-      'and loads when the named process role restarts, or the version is already active',
+      "and loads when the named process role restarts, once the server's settings fit it, or the version is " +
+      'already active',
   })
   message!: string;
 

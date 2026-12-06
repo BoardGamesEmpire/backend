@@ -1097,22 +1097,18 @@ describe('PluginInstallerService', () => {
         }
       });
 
-      it('carries retained server config forward when it still satisfies the new schema', async () => {
-        await service.install(input());
-
-        const update = db.plugin.updateMany.mock.calls[0][0] as { data: Record<string, unknown> };
-        expect(update.data['config']).toEqual({ webhookUrl: 'https://retained.example.test' });
-        expect(installedEvent().retainedConfigReset).toBe(false);
-      });
-
-      it('resets schema-invalid retained config to {} and records the reset on the event', async () => {
+      /**
+       * The server's document is kept whether or not the new schema admits
+       * it. One it rejects is read as the Server unit needing settings, worked
+       * out when read, until a server admin saves settings that fit (#697).
+       */
+      it('a reinstall over an uninstalled plugin keeps its server document (#697)', async () => {
         db.plugin.findUnique.mockResolvedValue(tombstoned({ config: { webhookUrl: 42 } }));
 
         await service.install(input());
 
         const update = db.plugin.updateMany.mock.calls[0][0] as { data: Record<string, unknown> };
-        expect(update.data['config']).toEqual({});
-        expect(installedEvent().retainedConfigReset).toBe(true);
+        expect(update.data).not.toHaveProperty('config');
       });
 
       it('writes the default execution mode explicitly when the manifest carries no hint — an update cannot lean on the column default', async () => {
@@ -1141,14 +1137,6 @@ describe('PluginInstallerService', () => {
         expect(failure).toBeInstanceOf(PluginReinstallConflictError);
         expect(failure).toBeInstanceOf(PluginInstallConflictError);
         expect((failure as Error).name).toBe('PluginReinstallConflictError');
-      });
-
-      it('a fresh install reports no reset — the flag is reinstall provenance only', async () => {
-        db.plugin.findUnique.mockResolvedValue(null);
-
-        await service.install(input());
-
-        expect(installedEvent().retainedConfigReset).toBe(false);
       });
 
       it('never deletes or rewrites the retained household/user config — reinstall is what the tombstone preserved it for', async () => {

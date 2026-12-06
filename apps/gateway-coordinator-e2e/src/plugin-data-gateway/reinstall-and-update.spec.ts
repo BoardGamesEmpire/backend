@@ -98,7 +98,7 @@ describe("a plugin DataGateway across its plugin's reinstall and update", () => 
       expect(refused.coordinator).toEqual([
         expect.objectContaining({
           status: 'RESULT_STATUS_UNAVAILABLE',
-          message: `DataGateway ${plugin.gatewayId}'s plugin isn't loaded: restart the coordinator`,
+          message: `DataGateway ${plugin.gatewayId}'s plugin isn't loaded: if its server settings need attention, save them, or update the plugin if they can't be saved; then restart the coordinator`,
         }),
       ]);
       expect(refused.gateway).toMatchObject({ code: status.FAILED_PRECONDITION });

@@ -131,6 +131,25 @@ export class PluginUnitConfigRequiredError extends Error {
 }
 
 /**
+ * A switch-on refused while the server's settings (`Plugin.config`) fail the
+ * active schema (#697). The dormancy rule judges the server's document for
+ * every unit, and reads every household and user unit `unavailable` while the
+ * schema rejects it, so a switch-on would leave its unit switched on in a
+ * state the read calls dormant. Refused for a household and a user alike,
+ * whether or not the switch-on sends a document: no document a household
+ * sends cures it, and only a server admin's settings write does.
+ */
+export class PluginServerSettingsRequiredError extends Error {
+  override readonly name = 'PluginServerSettingsRequiredError';
+
+  constructor(public readonly pluginSlug: string) {
+    super(
+      `Plugin '${pluginSlug}' can't be switched on until a server admin saves settings its current version accepts`,
+    );
+  }
+}
+
+/**
  * The plugin's active manifest was replaced between this request's
  * pre-transaction read and the plugin row's `FOR SHARE` lock, so every
  * manifest-derived judgment the request already made — the config schema it

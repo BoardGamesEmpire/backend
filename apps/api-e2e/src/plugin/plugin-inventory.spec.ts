@@ -613,6 +613,10 @@ describe('installed-plugin inventory (#354)', () => {
       const serverScoped = await arrangeInventoryPlugin(db.client);
       const rejectedConfig = await arrangeInventoryPlugin(db.client, {
         manifest: { scope: 'household', config: { schema: REQUIRING_SCHEMA, requiresHouseholdConfig: false } },
+        // One schema judges the server's settings and the household's (#697,
+        // until #581 gives each its own), so the server's conform: the
+        // household's document is the cause this arranges.
+        row: { config: { webhookUrl: 'https://server.example.test/hook' } },
       });
 
       await db.client.householdPlugin.create({ data: { householdId, pluginId: serverScoped.id, enabled } });

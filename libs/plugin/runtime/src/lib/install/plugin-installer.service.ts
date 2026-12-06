@@ -28,7 +28,6 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { readFile } from 'node:fs/promises';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
-import { retainedServerConfig } from '../config/retained-server-config';
 import { PluginConsentActStaleError } from '../consent/plugin-consent-act.errors';
 import type { ShownRisk } from '../consent/plugin-consent-act.types';
 import { planServerAcceptance, staleShownRisks } from '../consent/server-acceptance';
@@ -277,9 +276,9 @@ export class PluginInstallerService {
       input.acknowledgeForbiddenImports ?? [],
     );
 
-    // Compiled here rather than inside `persist`: the reinstall branch
-    // validates retained config against this schema while holding the row
-    // lock, and ajv's codegen has no business inside that window.
+    // Compiled here, outside any transaction: the first read of the plugin
+    // after the install judges the settings against this schema, often inside
+    // a lock window where ajv's codegen has no business (#697).
     this.configSchema.warm({
       slug: validated.manifest.slug,
       version: validated.manifest.version,
@@ -296,26 +295,22 @@ export class PluginInstallerService {
       input.locale ?? this.options.defaultLocale,
     );
 
-    const { retainedConfigReset, ...persistedResult } = persisted;
-
     this.emitInstalled(
       persisted.plugin,
       provenance,
       serverChecks,
       analysis,
       acknowledgedForbiddenImports,
-      retainedConfigReset,
       persisted.act.id,
       initiatedAt,
     );
     this.logger.log(
       `Installed plugin '${persisted.plugin.slug}'@${persisted.plugin.version}: ` +
         `${persisted.declaredPermissions.length} declared permission(s), ` +
-        `${persisted.seededGrants.length} server consent decision(s) written under act ${persisted.act.id}` +
-        (retainedConfigReset ? '; retained server config was schema-invalid and reset' : ''),
+        `${persisted.seededGrants.length} server consent decision(s) written under act ${persisted.act.id}`,
     );
 
-    return { ...persistedResult, analysis, warnings: validated.warnings, acknowledgedForbiddenImports };
+    return { ...persisted, analysis, warnings: validated.warnings, acknowledgedForbiddenImports };
   }
 
   /**
@@ -576,11 +571,7 @@ export class PluginInstallerService {
     corePermissions: ReadonlyMap<string, Permission>,
     initiatedAt: Date,
     locale: string,
-  ): Promise<
-    Pick<PluginInstallResult, 'plugin' | 'declaredPermissions' | 'act' | 'seededGrants'> & {
-      retainedConfigReset: boolean;
-    }
-  > {
+  ): Promise<Pick<PluginInstallResult, 'plugin' | 'declaredPermissions' | 'act' | 'seededGrants'>> {
     const manifest = validated.manifest;
     const correlationId = this.auditContext.getCorrelationId() ?? null;
     // Installing grants every server-scope requested permission of the
@@ -597,7 +588,7 @@ export class PluginInstallerService {
     return this.db.$transaction(async (tx) => {
       const existing = await tx.plugin.findUnique({
         where: { slug: manifest.slug },
-        select: { id: true, uninstalledAt: true, config: true },
+        select: { id: true, uninstalledAt: true },
       });
 
       // A LIVING row conflicts — updates are the C3 flow. A tombstone does
@@ -642,7 +633,6 @@ export class PluginInstallerService {
       };
 
       let plugin: Plugin;
-      let retainedConfigReset = false;
 
       if (existing === null) {
         plugin = await tx.plugin.create({
@@ -656,9 +646,6 @@ export class PluginInstallerService {
           },
         });
       } else {
-        const retained = retainedServerConfig(this.configSchema, manifest, existing.config);
-        retainedConfigReset = retained.reset;
-
         // Reinstall clears the tombstone in place. Consent starts from zero
         // (the uninstall purge emptied the catalog; re-seeded below), the
         // Server switch starts OFF like any fresh install, every unit
@@ -666,6 +653,12 @@ export class PluginInstallerService {
         // (#1328), and the running process may still hold the pre-uninstall
         // module — restartRequired says so until the loader's success path
         // clears it.
+        //
+        // `config` is not written: the server's settings stay as the
+        // uninstall kept them, whether or not the new schema admits them. A
+        // document it rejects is read as the Server unit needing settings, so
+        // the plugin serves nobody until a server admin saves settings that
+        // fit (#697).
         //
         // Guarded on the tombstone STILL being present, the way the unique
         // slug index guards a fresh install: two concurrent reinstalls both
@@ -689,8 +682,6 @@ export class PluginInstallerService {
             restartRequired: true,
             loadFailed: false,
             loadError: null,
-            // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma's InputJsonValue can't take Record<string, unknown>; the document is JSON the plugin's config schema has checked (#1321)
-            config: retained.config as Prisma.InputJsonValue,
             // Stale signals about the uninstalled version.
             latestKnownVersion: null,
             latestKnownChannel: null,
@@ -766,7 +757,7 @@ export class PluginInstallerService {
         correlationId,
       });
 
-      return { plugin, declaredPermissions, act, seededGrants, retainedConfigReset };
+      return { plugin, declaredPermissions, act, seededGrants };
     });
   }
 
@@ -803,7 +794,6 @@ export class PluginInstallerService {
     serverChecks: readonly NormalizedPermissionRequest[],
     analysis: StaticAnalysisReport,
     acknowledgedForbiddenImports: readonly string[],
-    retainedConfigReset: boolean,
     actId: string,
     initiatedAt: Date,
   ): void {
@@ -837,7 +827,6 @@ export class PluginInstallerService {
         // filtered down to look clean.
         staticAnalysis: analysis.findings,
         acknowledgedForbiddenImports,
-        retainedConfigReset,
         actId,
       },
       initiatedAt,

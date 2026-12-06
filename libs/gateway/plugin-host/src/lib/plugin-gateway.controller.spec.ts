@@ -202,7 +202,8 @@ describe('PluginGatewayController', () => {
     expect(refusal).toBeInstanceOf(RpcException);
     expect((refusal as RpcException).getError()).toEqual({
       code: status.FAILED_PRECONDITION,
-      message: "DataGateway acme's plugin isn't loaded: restart the coordinator",
+      message:
+        "DataGateway acme's plugin isn't loaded: if its server settings need attention, save them, or update the plugin if they can't be saved; then restart the coordinator",
       metadata: expect.any(Metadata),
     });
     expect(driver.searchGames).not.toHaveBeenCalled();

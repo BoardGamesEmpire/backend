@@ -13,7 +13,7 @@ import type { MockDatabaseService } from '@bge/testing';
 import { createMockDatabaseService, rawQueryText } from '@bge/testing';
 import type { PluginManifest } from '@boardgamesempire/plugin-manifest';
 import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
-import { PluginConfigSchemaUnusableError } from '../config/config-schema.errors';
+import { PluginConfigSchemaUnusableError, PluginConfigValidationError } from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import {
   PluginConsentGivenEvent,
@@ -23,7 +23,11 @@ import {
 import { HouseholdPluginConfigUpdatedEvent } from '../events/plugin.events';
 import type { PluginGrantAuthorityService } from '../grants/plugin-grant-authority.service';
 import { buildPluginModuleOptions } from '../testing/plugin-module-options.fixture';
-import { PluginUnitAuthorityError, PluginUnitConfigRequiredError } from '../units/unit.errors';
+import {
+  PluginServerSettingsRequiredError,
+  PluginUnitAuthorityError,
+  PluginUnitConfigRequiredError,
+} from '../units/unit.errors';
 import type { ConsentCheckClassification } from './consent-classification.types';
 import {
   PluginConsentActNoUserScopeError,
@@ -139,6 +143,7 @@ describe('PluginConsentActService', () => {
     });
 
   interface ClaimRow {
+    readonly config: Prisma.JsonValue;
     readonly installed_sha256: string;
     readonly pending_sha256: string | null;
     readonly pending_staging_id: string | null;
@@ -147,6 +152,7 @@ describe('PluginConsentActService', () => {
   }
 
   const claimRow = (overrides: Partial<ClaimRow> = {}): ClaimRow => ({
+    config: {},
     uninstalled_at: null,
     scope: PluginScope.Household,
     installed_sha256: ACTIVE_SHA,
@@ -691,17 +697,27 @@ describe('PluginConsentActService', () => {
      * manifest requires configuration (#1151).
      */
     describe('the document a household unit would hold (#1151)', () => {
-      /** A schema `{}` and `{ webhookUrl: 42 }` both fail; the manifest does not require configuration. */
+      /**
+       * A schema `{}` and `{ webhookUrl: 42 }` both fail; the manifest does not
+       * require configuration. One schema judges the server's document and the
+       * household's (#697, until #581 gives each its own), so the server's
+       * conforms here: these tests are about the household's.
+       */
       const schemaRequiringWebhook = () =>
         makePlugin({
           manifestJson: householdManifest({
             schema: { type: 'object', properties: { webhookUrl: { type: 'string' } }, required: ['webhookUrl'] },
             requiresHouseholdConfig: false,
           }) as unknown as Prisma.JsonValue,
+          config: { webhookUrl: 'https://server.test' },
         });
 
       beforeEach(() => {
-        db.plugin.findUnique.mockResolvedValue(schemaRequiringWebhook());
+        const plugin = schemaRequiringWebhook();
+
+        db.plugin.findUnique.mockResolvedValue(plugin);
+        // The claim's locked read holds the same server document.
+        claim = claimRow({ config: plugin.config });
         standing = [
           standingGrant(REQUIRED, PluginGrantStatus.Granted),
           standingGrant(OPTIONAL, PluginGrantStatus.Granted),
@@ -788,6 +804,20 @@ describe('PluginConsentActService', () => {
         expect(emitted()[0].event.act).toEqual(expect.objectContaining({ configWritten: false }));
       });
 
+      it('refuses a supplied document the active schema rejects before any lock is taken, naming each issue (#323, #697)', async () => {
+        // The server's settings conform here, so the household's document is
+        // what is judged, and it is judged before the transaction opens.
+        await expect(service.switchOn({ ...householdSwitchOn, config: { webhookUrl: 42 } })).rejects.toEqual(
+          expect.objectContaining({
+            constructor: PluginConfigValidationError,
+            issues: [expect.objectContaining({ keyword: 'type', path: '/webhookUrl' })],
+          }),
+        );
+        expect(db.$transaction).not.toHaveBeenCalled();
+        expect(order).toEqual([]);
+        expectNothingWritten();
+      });
+
       it('switches on with a supplied document and writes only the switch and the document (#1151)', async () => {
         householdRow = makeHouseholdRow({ enabled: false, config: { webhookUrl: 42 } });
 
@@ -830,6 +860,124 @@ describe('PluginConsentActService', () => {
         expect(emitted()[0].event.after).toEqual(
           expect.objectContaining({ enabled: true, config: { webhookUrl: 'https://new.test' } }),
         );
+      });
+    });
+
+    /**
+     * The rule judges the server's settings (`Plugin.config`) for every unit,
+     * and reads every household and user unit `unavailable` while the active
+     * schema rejects them (#697). A switch-on would leave its unit switched on
+     * in that state, so every switch-on path refuses it, with or without a
+     * document, before any lock is taken.
+     */
+    describe("the server's settings (#697)", () => {
+      /** The household manifest's schema types webhookUrl as a string, so 42 is a server document it rejects. */
+      const REJECTED_SERVER_DOCUMENT = { webhookUrl: 42 };
+
+      const userSwitchOn: SwitchOnInput = {
+        slug: 'demo-sink',
+        unit: USER_UNIT,
+        actorId: 'user-1',
+        manifestSha256: ACTIVE_SHA,
+        answers: [granted(USER_OPTIONAL)],
+      };
+
+      const serverRefusal = expect.objectContaining({
+        constructor: PluginServerSettingsRequiredError,
+        pluginSlug: 'demo-sink',
+      });
+
+      beforeEach(() => {
+        db.plugin.findUnique.mockResolvedValue(makePlugin({ config: REJECTED_SERVER_DOCUMENT }));
+      });
+
+      it('refuses a user switch-on while the server document fails (#697)', async () => {
+        await expect(service.switchOn(userSwitchOn)).rejects.toEqual(serverRefusal);
+        expect(db.$transaction).not.toHaveBeenCalled();
+        expectNothingWritten();
+        expect(emitter.emit).not.toHaveBeenCalled();
+      });
+
+      it('refuses a household switch-on that sends no document while the server document fails (#697)', async () => {
+        householdRow = makeHouseholdRow({ enabled: false, config: { webhookUrl: 'https://retained.test' } });
+
+        await expect(service.switchOn(householdSwitchOn)).rejects.toEqual(serverRefusal);
+        expect(db.$transaction).not.toHaveBeenCalled();
+        expectNothingWritten();
+      });
+
+      it('refuses a household switch-on that sends a conforming document while the server document fails (#697)', async () => {
+        // The household's document is not what reads dormant, so no document
+        // it sends can cure it: only a server admin's settings write can.
+        await expect(
+          service.switchOn({ ...householdSwitchOn, config: { webhookUrl: 'https://new.test' } }),
+        ).rejects.toEqual(serverRefusal);
+        expect(db.$transaction).not.toHaveBeenCalled();
+        expectNothingWritten();
+      });
+
+      it('refuses a switch-on of a unit already on, whose decisions already stand, so the server check precedes the nothing-changed return (#697)', async () => {
+        householdRow = makeHouseholdRow({ enabled: true });
+        standing = [
+          standingGrant(REQUIRED, PluginGrantStatus.Granted),
+          standingGrant(OPTIONAL, PluginGrantStatus.Granted),
+        ];
+
+        await expect(service.switchOn(householdSwitchOn)).rejects.toEqual(serverRefusal);
+        expectNothingWritten();
+        expect(emitter.emit).not.toHaveBeenCalled();
+      });
+
+      it("refuses on the locked plugin row's settings when the earlier read still conformed, as after an uninstall with purge and a reinstall of the same artifact (#697, #581)", async () => {
+        // The sha the claim compares does not move across that pair, so the
+        // document the claim reads under its lock is the one that counts.
+        db.plugin.findUnique.mockResolvedValue(makePlugin({ config: { webhookUrl: 'https://fixed.test' } }));
+        claim = claimRow({ config: REJECTED_SERVER_DOCUMENT });
+        householdRow = makeHouseholdRow({ enabled: true });
+        standing = [
+          standingGrant(REQUIRED, PluginGrantStatus.Granted),
+          standingGrant(OPTIONAL, PluginGrantStatus.Granted),
+        ];
+
+        await expect(service.switchOn(householdSwitchOn)).rejects.toEqual(serverRefusal);
+        expect(order).toEqual(['household lock', 'plugin claim']);
+        expectNothingWritten();
+        expect(emitter.emit).not.toHaveBeenCalled();
+
+        await expect(service.switchOn(userSwitchOn)).rejects.toEqual(serverRefusal);
+        expectNothingWritten();
+      });
+
+      it("refuses before judging a supplied document, so a rejected one still hears about the server's settings (#697)", async () => {
+        await expect(service.switchOn({ ...householdSwitchOn, config: { webhookUrl: 7 } })).rejects.toEqual(
+          serverRefusal,
+        );
+      });
+
+      it('refuses a user switch-on under a settings schema that cannot be used (#697)', async () => {
+        // The read calls a user unit `unavailable` under such a schema too, so
+        // a user switch-on is refused as a household's is.
+        db.plugin.findUnique.mockResolvedValue(
+          makePlugin({
+            manifestJson: householdManifest({ schema: { type: 'no-such-type' } }) as unknown as Prisma.JsonValue,
+          }),
+        );
+
+        await expect(service.switchOn(userSwitchOn)).rejects.toBeInstanceOf(PluginConfigSchemaUnusableError);
+        expect(db.$transaction).not.toHaveBeenCalled();
+      });
+
+      it('lets a toggle through, which switches no unit on, as it does for a household document that fails (#697)', async () => {
+        householdRow = makeHouseholdRow({ enabled: true });
+
+        await expect(service.toggle(householdToggle)).resolves.toEqual(expect.objectContaining({ changed: true }));
+      });
+
+      it('switches on once the server document conforms (#697)', async () => {
+        db.plugin.findUnique.mockResolvedValue(makePlugin({ config: { webhookUrl: 'https://fixed.test' } }));
+
+        await expect(service.switchOn(userSwitchOn)).resolves.toEqual(expect.objectContaining({ changed: true }));
+        await expect(service.switchOn(householdSwitchOn)).resolves.toEqual(expect.objectContaining({ changed: true }));
       });
     });
 

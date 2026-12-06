@@ -9,7 +9,6 @@ import type {
 import {
   CONSENT_UNIT_BINDING_REFUSAL,
   DatabaseService,
-  derivePluginUnitDormancy,
   grantScopeCoordinatesForUnit,
   isPluginServing,
   isPluginUnitServed,
@@ -19,6 +18,7 @@ import {
   PLUGIN_ACTIVE_MANIFEST_READER,
   PluginGrantScope,
   PluginGrantStatus,
+  pluginUnitDormancyOf,
   Prisma,
   requestedByManifest,
   riskCovers,
@@ -623,11 +623,12 @@ export class PermissionsService {
    * - **Serving predicate.** `servable` is false when the plugin is disabled
    *   or uninstalled, or (Household/User units) when the unit's enablement
    *   is missing or switched off; those refusals come before the manifest is
-   *   read. A switched-on Household unit is served when the dormancy rule
+   *   read. Past them, every unit is served when the dormancy rule
    *   (`derivePluginUnitDormancy`, #1151) finds no dormancy in it, worked out
-   *   from the active manifest and the household's retained configuration;
+   *   from the active manifest and the server's settings (`Plugin.config`,
+   *   #697), and for a Household unit the household's retained document too;
    *   an unreadable stored manifest rejects the ability, and a process with
-   *   no manifest reader serves no household. Consent is not part of "served"
+   *   no manifest reader serves no unit. Consent is not part of "served"
    *   (#1149; removes #1061, #1063): a unit that still owes a required
    *   permission stays servable, and the intersection of `Granted` rows
    *   below is what denies the ungranted slug. Whether a unit has consented
@@ -657,8 +658,9 @@ export class PermissionsService {
    *   a staged update's requested permission (#1150), which confers once
    *   that update is activated, or a decision on a permission a later
    *   manifest dropped. The manifest is re-validated, never trusted; one
-   *   that fails rejects the whole ability. It is read once per resolution,
-   *   and the dormancy rule and this bound share that reading.
+   *   that fails rejects the whole ability. It is read once per resolution
+   *   of a switched-on unit, and the dormancy rule and this bound share that
+   *   reading.
    *
    * On a core permission, the wildcard, unit-binding and risk checks are
    * `judgeConsentDecision`'s, which the permission catalog's count of the
@@ -685,7 +687,17 @@ export class PermissionsService {
     const [plugin, unitEnablement] = await Promise.all([
       this.db.plugin.findUnique({
         where: { id: pluginId },
-        select: { id: true, slug: true, version: true, manifestJson: true, enabled: true, uninstalledAt: true },
+        select: {
+          id: true,
+          slug: true,
+          version: true,
+          manifestJson: true,
+          enabled: true,
+          uninstalledAt: true,
+          // The server's settings, which the dormancy rule judges for every
+          // unit (#697).
+          config: true,
+        },
       }),
       loadPluginUnitEnablement(this.db, pluginId, unit),
     ]);
@@ -703,14 +715,22 @@ export class PermissionsService {
       return notServable;
     }
 
-    // One reading of the stored manifest per resolution. A household's is
-    // taken here, because the dormancy rule judges the unit by it, and the
-    // manifest bound below uses the same one. A Server or User unit's is taken
-    // at the bound, once the unit is known to hold consent decisions. A local,
+    // One reading of the stored manifest per resolution, taken for every unit
+    // because the dormancy rule judges the server's settings by it for every
+    // unit (#697), and the manifest bound below uses the same one. A local,
     // never a field, so the next resolution reads the manifest again.
-    const householdManifest = unit.scopeType === 'Household' ? this.readActiveManifest(plugin, unit) : undefined;
+    const activeManifest = this.readActiveManifest(plugin, unit);
 
-    if (!this.isUnitServed(plugin.id, unit, unitEnablement, householdManifest ?? null)) {
+    if (activeManifest === null) {
+      this.logger.warn(
+        `Plugin ${plugin.id}: this process registers no reader for its active manifest, so it cannot work out ` +
+          `whether ${describeUnit(unit)} can run the plugin; not serving it (#1151, #697)`,
+      );
+
+      return notServable;
+    }
+
+    if (!this.isUnitServed(unit, unitEnablement, activeManifest, plugin.config)) {
       return notServable;
     }
 
@@ -764,9 +784,6 @@ export class PermissionsService {
       }
     }
 
-    // A household that is served holds its manifest already: with no reader
-    // it was refused above, so `null` here is a Server or User unit's.
-    const activeManifest = householdManifest ?? this.readActiveManifest(plugin, unit);
     const requestedGrants = this.grantsRequestedByActiveManifest(plugin.id, activeManifest, grants);
     const ownSlugs = new Set(requestedGrants.map((grant) => grant.permissionSlug).filter(isPluginPermissionSlug));
     const coreSlugs = requestedGrants.map((grant) => grant.permissionSlug).filter((slug) => !ownSlugs.has(slug));
@@ -910,23 +927,13 @@ export class PermissionsService {
   /**
    * The snapshot's manifest bound (#577): keeps only the decisions whose
    * permission the plugin's active manifest requests at that decision's
-   * scope, and keeps nothing when no reader is registered (`manifest` is
-   * `null`).
+   * scope. A process with no reader never reaches it: it serves no unit.
    */
   private grantsRequestedByActiveManifest<TGrant extends { permissionSlug: string; scopeType: PluginGrantScope }>(
     pluginId: string,
-    manifest: PluginActiveManifest | null,
+    manifest: PluginActiveManifest,
     grants: readonly TGrant[],
   ): TGrant[] {
-    if (manifest === null) {
-      this.logger.warn(
-        `Plugin ${pluginId} holds consent decisions, but this process registers no reader for its active ` +
-          'manifest; conferring nothing (#577)',
-      );
-
-      return [];
-    }
-
     const requested = requestedByManifest(manifest.requested);
 
     return grants.filter((grant) => {
@@ -948,21 +955,17 @@ export class PermissionsService {
 
   /**
    * The unit half of the serving predicate, for a unit that is switched on
-   * (#225): a Household unit is served when `derivePluginUnitDormancy` finds
-   * no dormancy in it, worked out from the active manifest and the household's
-   * retained configuration (#1151). The feature-state derivation and the
-   * permission catalog's count of the consent decisions an edit affects run
-   * the same rule, so the three cannot disagree on what "served" means.
+   * (#225): a unit is served when `derivePluginUnitDormancy` finds no
+   * dormancy in it (#1151). The rule judges the server's settings
+   * (`Plugin.config`) against the active manifest for every unit (#697), and
+   * a Household unit's own retained document too; per-user settings belong
+   * to #228. The feature-state derivation and the permission catalog's count
+   * of the consent decisions an edit affects run the same rule, so the three
+   * cannot disagree on what "served" means.
    *
-   * Dormancy is independent of the switch: a household's switch survives a
-   * scope narrowing or a schema tightening, so a switched-on household can
-   * still serve nothing. A process with no manifest reader cannot work out
-   * whether a household can run the plugin, so it serves no household.
-   *
-   * Server and User units are not judged on configuration: the server axis has
-   * no unit enablement (#697), and per-user configuration belongs to #228.
-   * Their manifest is read only when they hold consent decisions, for the
-   * manifest bound, so `householdManifest` is `null` for them.
+   * Dormancy is independent of the switch: a unit's switch survives a scope
+   * narrowing, a schema tightening or a server settings change, so a
+   * switched-on unit can still serve nothing.
    *
    * Consent is deliberately absent (#1149; removes #1061, #1063): an unmet
    * required permission is the ability's to deny, grant by grant, not a reason
@@ -970,28 +973,16 @@ export class PermissionsService {
    * whether a unit has consented.
    */
   private isUnitServed(
-    pluginId: string,
     unit: PluginUnit,
     unitEnablement: PluginUnitEnablement,
-    householdManifest: PluginActiveManifest | null,
+    manifest: PluginActiveManifest,
+    serverConfig: Prisma.JsonValue,
   ): boolean {
-    if (unit.scopeType !== 'Household') {
-      return isPluginUnitServed(unitEnablement, null);
-    }
-
-    if (householdManifest === null) {
-      this.logger.warn(
-        `Plugin ${pluginId}: this process registers no reader for its active manifest, so it cannot work out ` +
-          `whether household ${unit.householdId} can run the plugin; not serving it (#1151)`,
-      );
-
-      return false;
-    }
-
-    const dormancy = derivePluginUnitDormancy({
+    const dormancy = pluginUnitDormancyOf({
       scopeType: unit.scopeType,
-      manifest: householdManifest,
-      retainedConfig: unitEnablement.retainedConfig,
+      manifest,
+      serverDocument: serverConfig,
+      householdDocument: unitEnablement.retainedConfig,
     });
 
     return isPluginUnitServed(unitEnablement, dormancy);
@@ -1017,5 +1008,22 @@ export class PermissionsService {
         },
       },
     } satisfies Prisma.ApikeyInclude;
+  }
+}
+
+/** The unit a serving refusal names in its log line. */
+function describeUnit(unit: PluginUnit): string {
+  switch (unit.scopeType) {
+    case 'Household':
+      return `household ${unit.householdId}`;
+
+    case 'User':
+      return `user ${unit.userId}`;
+
+    case 'Server':
+      return 'the Server unit';
+
+    default:
+      return JSON.stringify(unit satisfies never);
   }
 }

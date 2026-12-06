@@ -155,7 +155,7 @@ describe('plugin update consent (approve/reject/pending)', () => {
       /** The ACTIVE row's retained config, pre-activation. Defaults to `{}`. */
       readonly activeConfig?: Record<string, unknown>;
 
-      /** Merged onto the pending manifest's `config` section (D-CN, #370). */
+      /** Merged onto the pending manifest's `config` section (#370, #697). */
       readonly pendingConfig?: Partial<PluginManifest['config']>;
 
       /** The PENDING manifest's scope, for a re-scope (#1151). Defaults to `scope`. */
@@ -298,6 +298,13 @@ describe('plugin update consent (approve/reject/pending)', () => {
     return response.body.plugins.find((entry: { slug: string }) => entry.slug === slug)?.unit;
   };
 
+  /** The Server unit's state as the server inventory reports it to a server admin (#697). */
+  const serverUnitState = async (actor: SessionActor, slug: string) => {
+    const response = await request(baseUrl).get(`${PLUGINS_PATH}/${slug}`).set(actor.headers).expect(200);
+
+    return response.body.plugin.unit;
+  };
+
   const patchHouseholdConfig = (actor: SessionActor, householdId: string, slug: string, config: unknown) =>
     request(baseUrl).patch(`/api/households/${householdId}/plugins/${slug}/config`).set(actor.headers).send({ config });
 
@@ -429,46 +436,62 @@ describe('plugin update consent (approve/reject/pending)', () => {
     });
 
     /**
-     * D-CN on #59/#370: activation rides the same retained-config rule a
-     * reinstall-over-tombstone applies — the reinstall half has no HTTP
-     * ingress to drive over the wire (#84's), but approve() does, so this is
-     * where the rule gets a real-Postgres round-trip.
+     * Activation leaves the server's document as it was, whether or not the
+     * staged schema admits it (#697). One it rejects is read as the Server
+     * unit needing settings, worked out when read, and a conforming settings
+     * write is the whole cure. The reinstall half has no HTTP ingress to drive
+     * over the wire (#84's), but approve() does, so this is where the rule
+     * gets a real-Postgres round-trip.
      */
-    it('resets retained server config to {} when the pending manifest schema no longer admits it (D-CN)', async () => {
+    it('keeps a server document the staged schema rejects, and the Server unit reads needs_configuration until a conforming settings write (#697)', async () => {
       const admin = await actors.admin();
       const { plugin } = await arrangeStagedPlugin([MANAGE_DIGEST_CHECK], undefined, {
         activeConfig: { webhookUrl: 42 },
-        pendingConfig: {
-          schema: { type: 'object', properties: { webhookUrl: { type: 'string' } }, required: ['webhookUrl'] },
-        },
+        pendingConfig: { schema: REQUIRING_SCHEMA },
       });
+      // The Server unit owes no consent, so its settings are all that can
+      // keep it from reading on.
+      await arrangeServerDecisions(plugin);
 
       const response = await approve(admin, plugin.slug).expect(200);
 
-      expect(response.body.plugin.config).toEqual({});
+      expect(response.body.plugin.config).toEqual({ webhookUrl: 42 });
 
       const row = await db.client.plugin.findUniqueOrThrow({ where: { id: plugin.id } });
-      expect(row.config).toEqual({});
+      expect(row.config).toEqual({ webhookUrl: 42 });
 
-      const rows = await awaitLifecycleRow(plugin, PluginLifecycleEventType.UpdateApproved);
-      expect(rows[0]?.payload).toEqual(expect.objectContaining({ retainedConfigReset: true }));
+      expect(await serverUnitState(admin, plugin.slug)).toMatchObject({
+        state: 'needs_configuration',
+        dormancy: 'needs_configuration',
+      });
+
+      // Activation set the flag; clear it so the assertion below pins the
+      // settings write's own effect: the plugin is switched on, and the api
+      // process does not load it, so the cure records a restart (#697).
+      await db.client.plugin.update({ where: { id: plugin.id }, data: { restartRequired: false } });
+
+      const cure = await request(baseUrl)
+        .patch(`${PLUGINS_PATH}/${plugin.slug}/config`)
+        .set(admin.headers)
+        .send({ config: { webhookUrl: 'https://cured.example.test' } })
+        .expect(200);
+
+      expect(cure.body.plugin.restartRequired).toBe(true);
+      expect(await serverUnitState(admin, plugin.slug)).toMatchObject({ state: 'on', dormancy: null });
     });
 
-    it('carries retained server config forward when it still satisfies the new schema', async () => {
+    it('keeps a server document the staged schema admits, and the Server unit reads on (#697)', async () => {
       const admin = await actors.admin();
       const { plugin } = await arrangeStagedPlugin([MANAGE_DIGEST_CHECK], undefined, {
         activeConfig: { webhookUrl: 'https://retained.example.test' },
-        pendingConfig: {
-          schema: { type: 'object', properties: { webhookUrl: { type: 'string' } }, required: ['webhookUrl'] },
-        },
+        pendingConfig: { schema: REQUIRING_SCHEMA },
       });
+      await arrangeServerDecisions(plugin);
 
       const response = await approve(admin, plugin.slug).expect(200);
 
       expect(response.body.plugin.config).toEqual({ webhookUrl: 'https://retained.example.test' });
-
-      const rows = await awaitLifecycleRow(plugin, PluginLifecycleEventType.UpdateApproved);
-      expect(rows[0]?.payload).toEqual(expect.objectContaining({ retainedConfigReset: false }));
+      expect(await serverUnitState(admin, plugin.slug)).toMatchObject({ state: 'on', dormancy: null });
     });
 
     /**
@@ -487,6 +510,11 @@ describe('plugin update consent (approve/reject/pending)', () => {
         scope: 'household',
         activeChecks: checks,
         pendingConfig: { schema: REQUIRING_SCHEMA },
+        // One schema judges the server's settings and the household's (#697,
+        // until #581 gives each its own), so the server's satisfy the staged
+        // schema too and the activation carries them forward: the
+        // household's document is what this test tightens the schema over.
+        activeConfig: { webhookUrl: 'https://server.example.test/hook' },
       });
       await arrangeServerDecisions(plugin);
       await arrangeHouseholdGrant(plugin, household.id);
@@ -588,6 +616,9 @@ describe('plugin update consent (approve/reject/pending)', () => {
           scope: 'household',
           activeChecks: [MANAGE_DIGEST_CHECK, NEW_SERVER_CHECK],
           pendingConfig: { schema: REQUIRING_SCHEMA },
+          // The server's settings satisfy the staged schema, so the
+          // household's document is what the activation leaves failing (#697).
+          activeConfig: { webhookUrl: 'https://server.example.test/hook' },
         },
       );
       await db.client.householdPlugin.create({

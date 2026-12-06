@@ -34,12 +34,12 @@ export interface PluginConfigValidationInput {
  * Compiled validators are cached by `slug:version:<schema digest>`. Version
  * alone looks like enough — updates change the version — but uninstall +
  * reinstall legitimately brings a NEW document under the OLD version, and a
- * stale validator there is silent data loss: retained config the new schema
- * accepts would be rejected and reset. The digest makes the key follow the
- * document, so no eviction call site has to remember to fire. The key space
- * stays bounded by the distinct schemas a process actually sees. Each
- * compilation gets a fresh Ajv instance so one plugin's `$id`/`$ref`
- * registrations can never collide with another's.
+ * stale validator there would misjudge the retained settings: a document the
+ * new schema accepts would be read as needs_configuration. The digest makes
+ * the key follow the document, so no eviction call site has to remember to
+ * fire. The key space stays bounded by the distinct schemas a process
+ * actually sees. Each compilation gets a fresh Ajv instance so one plugin's
+ * `$id`/`$ref` registrations can never collide with another's.
  *
  * A schema that cannot be used is remembered under the same key, with the
  * compiler's reason (#1151). A unit's dormancy is worked out from the schema
@@ -60,9 +60,9 @@ export class PluginConfigSchemaService {
    * it. Callers that validate inside a transaction use this first: ajv
    * generates code on compile, and paying that while holding a row lock puts
    * CPU time inside the lock window for no reason. Deliberately silent on an
-   * unusable schema — what that means belongs to whoever validates (a
-   * reinstall resets the retained config; a config write raises it to the
-   * operator), and this is only an optimisation.
+   * unusable schema — what that means belongs to whoever validates (a read
+   * reports the unit unavailable; a config write raises it to a server admin),
+   * and this is only an optimisation.
    */
   warm(input: Omit<PluginConfigValidationInput, 'config'>): void {
     try {

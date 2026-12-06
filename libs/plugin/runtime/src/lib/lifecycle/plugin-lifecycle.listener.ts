@@ -207,9 +207,6 @@ export class PluginLifecycleListener implements OnModuleInit, OnApplicationShutd
           // ones, is a question asked of this table directly — not one to
           // reconstruct from which findings can coexist with an install.
           acknowledgedForbiddenImports: event.acknowledgedForbiddenImports,
-          // Whether a reinstall dropped retained server config as
-          // schema-invalid — same "asked of this table directly" contract.
-          retainedConfigReset: event.retainedConfigReset,
           // The InstallAccept act that holds what the server admin was shown (#1336).
           actId: event.actId,
         },
@@ -329,10 +326,6 @@ export class PluginLifecycleListener implements OnModuleInit, OnApplicationShutd
           // denial overturned or a risk re-stamped, as they stood and as it
           // left them (#1153).
           changedDecisions: event.changedDecisions,
-          // Whether activation dropped retained server config as
-          // schema-invalid under the manifest just promoted (D-CN) — same
-          // "asked of this table directly" contract as install's field.
-          retainedConfigReset: event.retainedConfigReset,
           // The UpdateApprove act; null when nothing needed approval (#1336).
           actId: event.actId,
         },

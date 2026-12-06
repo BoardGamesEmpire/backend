@@ -23,6 +23,7 @@ import {
   PluginInstallUnknownCorePermissionError,
   PluginLifecyclePluginChangedError,
   PluginReinstallConflictError,
+  PluginServerSettingsRequiredError,
   PluginStaticAnalysisUnavailableError,
   PluginUnitAuthorityError,
   PluginUnitConfigRequiredError,
@@ -517,6 +518,18 @@ describe('PluginExceptionFilter', () => {
       expect(body()['message']).toBe('t:errors.plugin.unit_config_required');
       expect(body()['slug']).toBe('sample');
       expect(body()['issues']).toEqual([CONFIG_ISSUE]);
+    });
+
+    // A switch-on refused while the server's settings fail the active schema
+    // (#697): curable state, but only a server admin can cure it, so the body
+    // names the plugin and nothing the household or user could send.
+    it("maps the server's settings refusal to 409 with its own code and copy (#697)", () => {
+      filter.catch(new PluginServerSettingsRequiredError('sample'), host);
+
+      expect(rendered().getStatus()).toBe(Http.Conflict);
+      expect(body()['code']).toBe('PLUGIN_SERVER_SETTINGS_REQUIRED');
+      expect(body()['message']).toBe('t:errors.plugin.server_settings_required');
+      expect(body()['slug']).toBe('sample');
     });
 
     it('the config gate renders an EMPTY issues[] rather than omitting it when nothing was retained', () => {

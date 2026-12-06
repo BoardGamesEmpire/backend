@@ -223,8 +223,10 @@ class ServerUnitStateDto implements PluginInventoryServerUnitState {
       'read. on: running with every server-scope permission the plugin asks for. review_pending: running ' +
       'on what was agreed while required server-scope permissions are outstanding, or an optional one the server ' +
       'granted has a risk that rose, see consent; a server admin answers them with a review, and can also ' +
-      'refuse the optional one with a toggle. unavailable: switched on, but the stored manifest cannot be ' +
-      'read. Worked out on every read, never stored.',
+      'refuse the optional one with a toggle. needs_configuration: switched on, but the server settings do not ' +
+      'fit the active schema; a server admin saving settings that fit it heals it. unavailable: switched on, but ' +
+      'the stored manifest cannot be read or its settings schema cannot be used. Worked out on every read, never ' +
+      'stored.',
   })
   state!: PluginUnitStateCode;
 
@@ -233,9 +235,12 @@ class ServerUnitStateDto implements PluginInventoryServerUnitState {
     enumName: 'PluginUnitDormancy',
     nullable: true,
     description:
-      'unavailable when the stored manifest cannot be read (manifestUnreadable true); null for every other row. ' +
-      'The Server unit holds no settings document of its own (#697), so no configuration is judged for it and it ' +
-      'never reads needs_configuration. Null for an uninstalled plugin. Worked out on every read, never stored.',
+      'What keeps the Server unit from running apart from the Server switch. unavailable: the stored manifest ' +
+      'cannot be read (manifestUnreadable true), or its settings schema cannot be used. needs_configuration: the ' +
+      'server settings do not fit the active schema; a server admin saving settings that fit it heals it, and ' +
+      'until then every household and user unit reads unavailable too. null: nothing stands in the way, and for ' +
+      'an uninstalled plugin. Present whether or not the plugin is switched on. Worked out on every read, never ' +
+      'stored.',
   })
   dormancy!: PluginUnitDormancy | null;
 
@@ -264,7 +269,11 @@ export class PluginInventoryEntryDto extends PluginInventoryIdentityDto implemen
   })
   uninstalledAt!: Date | null;
 
-  @ApiProperty({ description: 'An update activated in the DB while the process still runs the prior code' })
+  @ApiProperty({
+    description:
+      'True when the server has recorded a change, such as a new active version or a plugin switched on while ' +
+      'not loaded, that it will act on only after its next restart',
+  })
   restartRequired!: boolean;
 
   @ApiProperty({
@@ -330,8 +339,9 @@ class UnitStateDto implements PluginInventoryUnitState {
       'configuration must bring a document, even where an empty one fits the schema, and is refused with ' +
       'PLUGIN_UNIT_CONFIG_REQUIRED and no issues when it brings none. ' +
       'unavailable: the server cannot run it for this unit, because the stored manifest cannot be read ' +
-      "(manifestUnreadable true), this version has no surface at the unit's scope, or its settings schema " +
-      'cannot be used; only a server admin restores it. ' +
+      "(manifestUnreadable true), this version has no surface at the unit's scope, its settings schema " +
+      'cannot be used, or the server settings do not fit the active schema; only a server admin restores it, ' +
+      'and a switch-on meanwhile is refused (PLUGIN_SERVER_SETTINGS_REQUIRED for the server settings). ' +
       'needs_configuration: the household settings do not fit the active schema; supplying a conforming ' +
       'document heals it. null: nothing stands in the way. Worked out on every read, never stored.',
   })

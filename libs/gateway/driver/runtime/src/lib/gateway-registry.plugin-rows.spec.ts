@@ -159,7 +159,7 @@ describe("The gateway registry and a plugin DataGateway's row (#1083)", () => {
     await expect(unsourced.resolve(GW, Search)).rejects.toMatchObject({
       name: GatewayRoutingRefusedError.name,
       reason: 'plugin_not_loaded',
-      message: `DataGateway ${GW}'s plugin isn't loaded: restart the coordinator`,
+      message: `DataGateway ${GW}'s plugin isn't loaded: if its server settings need attention, save them, or update the plugin if they can't be saved; then restart the coordinator`,
     });
   });
 

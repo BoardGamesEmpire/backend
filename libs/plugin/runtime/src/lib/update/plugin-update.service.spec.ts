@@ -220,8 +220,6 @@ describe('PluginUpdateService', () => {
   let auditContext: { getCorrelationId: jest.Mock };
   let consentNotifier: jest.Mocked<Pick<PluginConsentNotifier, 'notifyActivated' | 'notifyStaged'>>;
   let service: PluginUpdateService;
-  /** The row the plugin-config lock (D-CN) answers with — defaults to an empty retained config. */
-  let setPluginConfigLock: (config: unknown) => void;
   /** The category that locked read finds on the plugin's row (#1083). Defaults to the fixture plugin's. */
   let setLockedCategory: (category: PluginCategory) => void;
 
@@ -329,33 +327,26 @@ describe('PluginUpdateService', () => {
 
     db.$transaction.mockImplementation((cb) => cb(db));
 
-    // Routes `$queryRaw` by table name: the plugin-config lock (D-CN)
-    // answers with `pluginConfigLockRow` (settable per test, defaults to an
-    // empty retained config). Activation takes no raw lock on the grants
-    // table (#1336), so any other raw query is a failure.
-    let pluginConfigLockRow: { category: PluginCategory; config: unknown } = {
-      config: {},
-      category: PluginCategory.FeedbackSink,
-    };
-
-    setPluginConfigLock = (config) => {
-      pluginConfigLockRow = { ...pluginConfigLockRow, config };
-    };
+    // Routes `$queryRaw` by table name: activation's lock on the plugin row
+    // answers with `pluginRowLock` (its category settable per test).
+    // Activation takes no raw lock on the grants table (#1336), so any other
+    // raw query is a failure.
+    let pluginRowLock: { category: PluginCategory } = { category: PluginCategory.FeedbackSink };
 
     setLockedCategory = (category) => {
-      pluginConfigLockRow = { ...pluginConfigLockRow, category };
+      pluginRowLock = { category };
     };
 
     db.$queryRaw.mockImplementation(((strings: TemplateStringsArray) => {
       const sql = strings.join('');
 
       if (sql.includes('FROM plugins')) {
-        return Promise.resolve([pluginConfigLockRow]);
+        return Promise.resolve([pluginRowLock]);
       }
 
-      // A third raw query landing here by default would get the config
-      // lock's row shape regardless of what it actually asked for, and the
-      // test driving it would pass or fail for the wrong reason.
+      // A second raw query landing here by default would get the plugin row
+      // lock's shape regardless of what it actually asked for, and the test
+      // driving it would pass or fail for the wrong reason.
       throw new Error(`Unrouted $queryRaw in test: ${sql}`);
     }) as never);
   });
@@ -2062,79 +2053,32 @@ describe('PluginUpdateService', () => {
     });
 
     /**
-     * Activation applies the retained-config rule a reinstall of an
-     * uninstalled plugin applies via `retainedServerConfig` (#370), so neither
-     * manifest-replacing path leaves `Plugin.config` unchecked. The household axis needs no such
-     * rule: a household unit's retained document is judged against the active
-     * schema when read (#1151).
+     * Activation leaves the server's document as it was. One the new schema
+     * rejects is read as the Server unit needing settings, worked out when
+     * read, until a server admin saves settings that fit; a household unit's
+     * document is judged the same way (#697, #1151).
      */
-    describe('server config retained-value rule (D-CN)', () => {
-      const activateWith = async (manifest: PluginManifest, existingConfig: Prisma.JsonValue): Promise<void> => {
-        db.plugin.findUnique.mockResolvedValue(pendingPlugin(manifest));
-        // The locked, in-transaction read the claim's write depends on — NOT
-        // the pre-transaction `plugin.findUnique` load, which a concurrent
-        // config PATCH could have already moved past.
-        setPluginConfigLock(existingConfig);
-
-        await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
-      };
-
-      it('carries retained server config forward when it still satisfies the new schema', async () => {
-        await activateWith(nextManifest(), { webhookUrl: 'https://retained.example.test' });
-
-        expect(db.plugin.updateMany).toHaveBeenCalledWith(
-          expect.objectContaining({
-            data: expect.objectContaining({ config: { webhookUrl: 'https://retained.example.test' } }),
-          }),
-        );
-        expect(emitter.emit).toHaveBeenCalledWith(
-          PluginUpdateApprovedEvent.eventName,
-          expect.objectContaining({ retainedConfigReset: false }),
-        );
-      });
-
-      it('resets schema-invalid retained config to {} and records the reset on the event', async () => {
-        await activateWith(
+    it('activation leaves Plugin.config as it was, even when the new schema rejects it (#697)', async () => {
+      db.plugin.findUnique.mockResolvedValue(
+        pendingPlugin(
           nextManifest({
             config: {
               schema: { type: 'object', properties: { webhookUrl: { type: 'string' } }, required: ['webhookUrl'] },
               requiresHouseholdConfig: false,
             },
           }),
-          { webhookUrl: 42 },
-        );
+          { config: { webhookUrl: 42 } },
+        ),
+      );
 
-        expect(db.plugin.updateMany).toHaveBeenCalledWith(
-          expect.objectContaining({ data: expect.objectContaining({ config: {} }) }),
-        );
-        expect(emitter.emit).toHaveBeenCalledWith(
-          PluginUpdateApprovedEvent.eventName,
-          expect.objectContaining({ retainedConfigReset: true }),
-        );
-      });
+      await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
 
-      it('resets a non-object retained value the same way a fresh tombstone-less config would', async () => {
-        await activateWith(nextManifest(), 'not-an-object' as unknown as Prisma.JsonValue);
-
-        expect(db.plugin.updateMany).toHaveBeenCalledWith(
-          expect.objectContaining({ data: expect.objectContaining({ config: {} }) }),
-        );
-      });
-
-      it('reads the config fresh inside the transaction rather than the caller-loaded plugin, so a concurrent server config PATCH is not clobbered', async () => {
-        // The pre-transaction load sees a stale value; only the tx-local
-        // locked read below is what the write must be computed from.
-        db.plugin.findUnique.mockResolvedValue(pendingPlugin(nextManifest(), { config: { webhookUrl: 'stale' } }));
-        setPluginConfigLock({ webhookUrl: 'https://fresh.example.test' });
-
-        await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
-
-        expect(db.plugin.updateMany).toHaveBeenCalledWith(
-          expect.objectContaining({
-            data: expect.objectContaining({ config: { webhookUrl: 'https://fresh.example.test' } }),
-          }),
-        );
-      });
+      // The activation claim is the write that promotes the staged manifest.
+      const claim = (db.plugin.updateMany.mock.calls as [{ data: Record<string, unknown> }][])
+        .map(([args]) => args.data)
+        .find((data) => data['manifestJson'] !== undefined);
+      expect(claim).toBeDefined();
+      expect(claim).not.toHaveProperty('config');
     });
 
     /**

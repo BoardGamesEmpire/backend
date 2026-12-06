@@ -87,8 +87,14 @@ describe('PluginInventoryService', () => {
     pendingSha256: null,
     pendingStagingId: null,
     manifestJson: manifest,
+    // The server's document conforms to the fixture's schema, so no unit is
+    // dormant over it unless a test arranges that (#697).
+    config: {},
     ...overrides,
   });
+
+  /** A server document the fixture's schema rejects: it types webhookUrl as a string (#697). */
+  const REJECTED_SERVER_DOCUMENT = { webhookUrl: 42 };
 
   /**
    * Stands in for the caller's permission ceiling. Distinct from any scope a
@@ -499,6 +505,45 @@ describe('PluginInventoryService', () => {
 
         expect(Object.keys(rows[0].unit).sort()).toEqual(['consent', 'dormancy', 'state']);
       });
+
+      it("reads needs_configuration for state and dormancy while the server's document fails the active schema, and the rest of the page is unaffected (#697)", async () => {
+        // Both rows carry the fixture manifest, whose slug the re-validation
+        // cross-checks, so they differ by id and settings alone.
+        db.plugin.findMany.mockResolvedValue([
+          row({ id: 'plugin-2', config: REJECTED_SERVER_DOCUMENT }),
+          row(),
+        ] as never);
+        db.plugin.count.mockResolvedValue(2 as never);
+
+        const { rows } = await service.listForServer({ skip: 0, pageSize: 25 }, serverCeiling);
+
+        expect(rows[0].unit).toMatchObject({ state: 'needs_configuration', dormancy: 'needs_configuration' });
+        expect(rows[1].unit).toMatchObject({ state: 'on', dormancy: null });
+        // The server's document is judged, never served: the row carries no settings.
+        expect(rows[0]).not.toHaveProperty('config');
+      });
+
+      it('reads off while the Server switch is off, whatever its document says (#697)', async () => {
+        db.plugin.findMany.mockResolvedValue([row({ enabled: false, config: REJECTED_SERVER_DOCUMENT })] as never);
+        db.plugin.count.mockResolvedValue(1 as never);
+
+        const { rows } = await service.listForServer({ skip: 0, pageSize: 25 }, serverCeiling);
+
+        // `off` outranks dormancy in the state; the dormancy still says what
+        // switching it on would meet.
+        expect(rows[0].unit).toMatchObject({ state: 'off', dormancy: 'needs_configuration' });
+      });
+
+      it("selects the server's document for the rule (#697)", async () => {
+        db.plugin.findMany.mockResolvedValue([] as never);
+        db.plugin.count.mockResolvedValue(0 as never);
+
+        await service.listForServer({ skip: 0, pageSize: 25 }, serverCeiling);
+
+        expect(db.plugin.findMany).toHaveBeenCalledWith(
+          expect.objectContaining({ select: expect.objectContaining({ config: true }) }),
+        );
+      });
     });
   });
 
@@ -539,6 +584,28 @@ describe('PluginInventoryService', () => {
     it('leaves out a plugin whose stored plugin manifest no longer validates, and still returns the rest', async () => {
       db.plugin.findMany.mockResolvedValue([
         row({ id: 'plugin-2', slug: 'broken', manifestJson: { nonsense: true } }),
+        row(),
+      ] as never);
+
+      await expect(service.listRunningOnServer()).resolves.toEqual([expect.objectContaining({ slug: 'demo-sink' })]);
+    });
+
+    it('leaves out a plugin whose server settings the active schema rejects, which serves no unit (#697)', async () => {
+      // The loader does not judge the server's settings, so `loadFailed` does
+      // not keep such a plugin off the list: the rule does. Both rows carry
+      // the fixture manifest, whose slug the re-validation cross-checks, so
+      // one listed entry means exactly one was left out.
+      db.plugin.findMany.mockResolvedValue([row({ id: 'plugin-2', config: REJECTED_SERVER_DOCUMENT }), row()] as never);
+
+      await expect(service.listRunningOnServer()).resolves.toEqual([expect.objectContaining({ slug: 'demo-sink' })]);
+    });
+
+    it('leaves out a plugin whose settings schema cannot be used (#697)', async () => {
+      db.plugin.findMany.mockResolvedValue([
+        row({
+          id: 'plugin-2',
+          manifestJson: { ...manifest, config: { ...manifest.config, schema: { type: 'no-such-type' } } },
+        }),
         row(),
       ] as never);
 
@@ -619,6 +686,17 @@ describe('PluginInventoryService', () => {
           lastActAt: null,
         },
       });
+    });
+
+    it("the Server unit reads needs_configuration while the server's document fails, and the detail never serves it (#697)", async () => {
+      db.plugin.findUnique.mockResolvedValue(
+        row({ executionMode: PluginExecutionMode.InProcess, config: REJECTED_SERVER_DOCUMENT }) as never,
+      );
+
+      const detail = await service.getBySlug('demo-sink');
+
+      expect(detail.unit).toMatchObject({ state: 'needs_configuration', dormancy: 'needs_configuration' });
+      expect(detail).not.toHaveProperty('config');
     });
   });
 
@@ -976,7 +1054,12 @@ describe('PluginInventoryService', () => {
     });
 
     it('reports off with dormancy needs_configuration for a household that never switched on, when {} fails the schema (#1151)', async () => {
-      db.plugin.findMany.mockResolvedValue([householdRow({ manifestJson: requiringManifest() })] as never);
+      // One schema judges the server's document and the household's (#697,
+      // until #581 gives each its own), so the server's must conform for the
+      // household's own document to be what the row reports.
+      db.plugin.findMany.mockResolvedValue([
+        householdRow({ manifestJson: requiringManifest(), config: { webhookUrl: 'https://server.test' } }),
+      ] as never);
       db.plugin.count.mockResolvedValue(1 as never);
 
       const { rows } = await service.listForHousehold('hh-1', { skip: 0, pageSize: 25 }, unitCeiling);
@@ -1023,6 +1106,27 @@ describe('PluginInventoryService', () => {
       const { rows } = await service.listForHousehold('hh-1', { skip: 0, pageSize: 25 }, unitCeiling);
 
       expect(rows[0].unit).toMatchObject({ anchored: false, state: 'off', dormancy: 'unavailable' });
+    });
+
+    it("a household row reads unavailable for state and dormancy while the server's document fails, whatever its own holds (#697)", async () => {
+      db.plugin.findMany.mockResolvedValue([
+        householdRow({ config: REJECTED_SERVER_DOCUMENT }, [
+          { enabled: true, config: { webhookUrl: 'https://x.test' } },
+        ]),
+        householdRow({ id: 'plugin-2', config: REJECTED_SERVER_DOCUMENT }, [
+          { enabled: true, config: { webhookUrl: 42 } },
+        ]),
+      ] as never);
+      db.plugin.count.mockResolvedValue(2 as never);
+
+      const { rows } = await service.listForHousehold('hh-1', { skip: 0, pageSize: 25 }, unitCeiling);
+
+      // Only a server admin can cure it, so the household's own document,
+      // conforming or not, is not what the row reports.
+      for (const entry of rows) {
+        expect(entry.manifestUnreadable).toBe(false);
+        expect(entry.unit).toMatchObject({ enabled: true, state: 'unavailable', dormancy: 'unavailable' });
+      }
     });
   });
 
@@ -1150,6 +1254,17 @@ describe('PluginInventoryService', () => {
       expect(rows[0].unit).toMatchObject({ state: 'on', dormancy: null });
     });
 
+    it("a switched-on user row reads unavailable for state and dormancy while the server's document fails (#697)", async () => {
+      db.plugin.findMany.mockResolvedValue([
+        userRow({ config: REJECTED_SERVER_DOCUMENT }, [{ enabled: true }]),
+      ] as never);
+      db.plugin.count.mockResolvedValue(1 as never);
+
+      const { rows } = await service.listForUser('user-1', { skip: 0, pageSize: 25 }, unitCeiling);
+
+      expect(rows[0].unit).toMatchObject({ enabled: true, state: 'unavailable', dormancy: 'unavailable' });
+    });
+
     it('a user row whose manifest cannot be read reads dormancy unavailable and keeps its marker (#1151)', async () => {
       db.plugin.findMany.mockResolvedValue([
         userRow({ manifestJson: { nonsense: true } }, [{ enabled: true }]),
@@ -1240,7 +1355,7 @@ describe('PluginInventoryService', () => {
     it.each([
       ['household', () => service.listForHousehold('hh-1', { skip: 0, pageSize: 25 }, unitCeiling)],
       ['user', () => service.listForUser('user-1', { skip: 0, pageSize: 25 }, unitCeiling)],
-    ] as const)('the %s read filters tombstones unconditionally — there is no flag to pass', async (_axis, read) => {
+    ] as const)('the %s read filters tombstones unconditionally — there is no flag to pass', async (_scope, read) => {
       db.plugin.findMany.mockResolvedValue([] as never);
       db.plugin.count.mockResolvedValue(0 as never);
 
@@ -1253,6 +1368,46 @@ describe('PluginInventoryService', () => {
       expect(where?.AND).toEqual(expect.arrayContaining([expect.objectContaining({ uninstalledAt: null })]));
       expect(db.plugin.count).toHaveBeenCalledWith({ where });
     });
+
+    it.each([
+      [
+        'household',
+        () => {
+          db.plugin.findMany.mockResolvedValue([
+            {
+              ...row({ scope: PluginScope.Household, config: { webhookUrl: 'https://hooks.example/server-secret' } }),
+              householdPlugins: [],
+            },
+          ] as never);
+
+          return service.listForHousehold('hh-1', { skip: 0, pageSize: 25 }, unitCeiling);
+        },
+      ],
+      [
+        'user',
+        () => {
+          db.plugin.findMany.mockResolvedValue([
+            { ...row({ config: { webhookUrl: 'https://hooks.example/server-secret' } }), userPlugins: [] },
+          ] as never);
+
+          return service.listForUser('user-1', { skip: 0, pageSize: 25 }, unitCeiling);
+        },
+      ],
+    ] as const)(
+      "the %s read selects the server's document for the rule and never serves it (#697)",
+      async (_scope, read) => {
+        db.plugin.count.mockResolvedValue(1 as never);
+
+        const { rows } = await read();
+
+        // Selected: the rule judges the server's settings for every unit.
+        const select = db.plugin.findMany.mock.calls[0]?.[0]?.select as Record<string, unknown>;
+        expect(select).toHaveProperty('config', true);
+        // Never served: the server's settings belong to the server admin.
+        expect(rows[0]).not.toHaveProperty('config');
+        expect(JSON.stringify(rows[0])).not.toContain('server-secret');
+      },
+    );
 
     it('the server read still carries them — the split narrows the unit reads, not this one', async () => {
       db.plugin.findMany.mockResolvedValue([row()] as never);

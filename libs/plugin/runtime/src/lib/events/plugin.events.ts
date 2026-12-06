@@ -109,15 +109,6 @@ export interface PluginInstallAuditContext {
   /** Ingress provenance — context for the lifecycle table, not row state. */
   readonly provenance: PluginProvenance;
 
-  /**
-   * A reinstall over a tombstone found the retained server config invalid
-   * under the NEW manifest's `config.schema` and reset it to `{}` —
-   * "did my old settings survive the reinstall" is answered here, not
-   * reconstructed from row state. Always false on a fresh install; optional
-   * so pre-reinstall construction sites need no churn.
-   */
-  readonly retainedConfigReset?: boolean;
-
   /** Everything static analysis reported: warnings, deep-scan advisories, and any overridden forbidden imports. */
   readonly staticAnalysis: readonly StaticAnalysisFinding[];
 }
@@ -133,7 +124,6 @@ export class PluginInstalledEvent extends MutationEvent<Plugin> {
   readonly auditFindings: readonly NpmAuditFinding[] | null;
   readonly staticAnalysis: readonly StaticAnalysisFinding[];
   readonly acknowledgedForbiddenImports: readonly string[];
-  readonly retainedConfigReset: boolean;
   readonly actId: string;
 
   constructor(after: PluginInstalledSnapshot, context: PluginInstallAuditContext, initiatedAt: Date) {
@@ -144,7 +134,6 @@ export class PluginInstalledEvent extends MutationEvent<Plugin> {
     this.auditFindings = context.auditFindings;
     this.staticAnalysis = context.staticAnalysis;
     this.acknowledgedForbiddenImports = context.acknowledgedForbiddenImports;
-    this.retainedConfigReset = context.retainedConfigReset ?? false;
     this.actId = context.actId;
   }
 }
@@ -352,14 +341,6 @@ export class PluginUpdateApprovedEvent extends MutationEvent<Plugin> {
      * it stood, is listed in `grantedPermissions` only.
      */
     public readonly changedDecisions: readonly ChangedDecisionRecord[],
-    /**
-     * Activation found the retained server config invalid under the NEW
-     * manifest's `config.schema` and reset it to `{}` (D-CN) — the same
-     * "did my old settings survive" question `PluginInstalledEvent`
-     * answers for a reinstall, ridden along here so activation is not the
-     * one manifest-replacing path that leaves it unanswered.
-     */
-    public readonly retainedConfigReset: boolean,
     /**
      * The approval's `UpdateApprove` consent act (#1336), so the lifecycle row
      * names the act that holds what the server admin was shown. Null when an
