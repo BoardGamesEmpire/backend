@@ -22,7 +22,7 @@ export class UpdateStoreDto implements UpdateStoreInput {
     minLength: 1,
     maxLength: STORE_NAME_MAX_LENGTH,
   })
-  // A store always has a name, so `null` is refused, not skipped.
+  // A store always has a name, so `null` is refused, not skipped (#933).
   @ValidateIf((_, value) => value !== undefined)
   @StoreNameRules()
   name?: string;

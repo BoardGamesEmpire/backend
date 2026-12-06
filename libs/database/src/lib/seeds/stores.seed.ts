@@ -30,8 +30,11 @@ export const SEEDED_STORES: readonly { readonly key: string; readonly name: stri
  * store by key (#936 looks up `steam`), so the key must exist on every server,
  * and the store a server admin added under that name is that store: the key
  * is given to it, when it has none, and nothing else of it changes. The match
- * is `lower(name)` equality, exactly what the index compares. A name a store
- * with another key holds leaves the key missing, and the log says so.
+ * is `lower(name)` equality, exactly what the index compares. A retired
+ * namesake gets the key too and stays retired: it is that store, and the
+ * retirement is the server admin's, which a restart never undoes, as with a
+ * seeded store a server admin retired. A name a store with another key holds
+ * leaves the key missing, and the log says so.
  */
 export async function storesSeed(prisma: PrismaClient, logger: Logger) {
   const { count } = await prisma.store.createMany({ data: [...SEEDED_STORES], skipDuplicates: true });
@@ -55,13 +58,16 @@ export async function storesSeed(prisma: PrismaClient, logger: Logger) {
 
   logger.log(`Seeded ${count} new stores, kept the ${present.size - count} already there`);
 
+  // Stamped with the app's clock, as Prisma's `@updatedAt` is: the raw write
+  // skips it (#933).
+  const updatedAt = new Date();
   const given: string[] = [];
   const leftOut: string[] = [];
   for (const { key, name } of missing) {
     // Raw SQL so the match is the index's own lower(name) equality, not the
-    // ILIKE Prisma's case-insensitive mode sends.
+    // ILIKE Prisma's case-insensitive mode sends (#933).
     const changed = await prisma.$executeRaw(
-      Prisma.sql`UPDATE stores SET key = ${key} WHERE key IS NULL AND lower(name) = lower(${name})`,
+      Prisma.sql`UPDATE stores SET key = ${key}, updated_at = ${updatedAt} WHERE key IS NULL AND lower(name) = lower(${name})`,
     );
     (changed > 0 ? given : leftOut).push(key);
   }

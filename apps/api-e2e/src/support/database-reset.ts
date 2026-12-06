@@ -50,7 +50,7 @@ export const PRESERVED_TABLE_NAMES: readonly string[] = [
  */
 export const PRESERVED_MAY_BE_EMPTY_TABLE_NAMES: readonly string[] = ['data_migrations'];
 
-/** The reset seeds before every test; its log lines would only bury the spec's own. */
+/** The reset seeds before every test; its log lines would only bury the spec's own (#933). */
 const SILENT_LOGGER = {
   log: () => undefined,
   debug: () => undefined,
@@ -165,7 +165,7 @@ export async function resetDatabase(db: PrismaClient, schema: string): Promise<v
 
   await assertPreservedTablesIntact(db, all);
 
-  // The sweep truncated `stores`; put the shipped ones back.
+  // The sweep truncated `stores`; put the shipped ones back (#933).
   await storesSeed(db, SILENT_LOGGER);
 }
 

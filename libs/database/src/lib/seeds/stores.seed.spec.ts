@@ -19,7 +19,9 @@ function fakeClient(options: { created?: number; named?: readonly string[]; pres
     .fn()
     .mockResolvedValue((options.present ?? SEEDED_STORES.map((store) => store.key)).map((key) => ({ key })));
   const named = new Set(options.named ?? []);
-  const executeRaw = jest.fn(async (query: Prisma.Sql) => (named.has(String(query.values[1])) ? 1 : 0));
+  const executeRaw = jest.fn(async (query: Prisma.Sql) =>
+    query.values.some((value) => named.has(String(value))) ? 1 : 0,
+  );
   const update = jest.fn();
   const updateMany = jest.fn();
   const upsert = jest.fn();
@@ -100,8 +102,10 @@ describe('storesSeed', () => {
 
     expect(executeRaw).toHaveBeenCalledTimes(1);
     const [query] = executeRaw.mock.calls[0];
-    expect(sqlOf(query)).toBe('UPDATE stores SET key = ? WHERE key IS NULL AND lower(name) = lower(?)');
-    expect(query.values).toEqual(['steam', 'Steam']);
+    // No retired_at filter: a retired namesake gets the key and stays retired.
+    // updated_at is set because the raw write skips Prisma's @updatedAt (#933).
+    expect(sqlOf(query)).toBe('UPDATE stores SET key = ?, updated_at = ? WHERE key IS NULL AND lower(name) = lower(?)');
+    expect(query.values).toEqual(['steam', expect.any(Date), 'Steam']);
     expect(update).not.toHaveBeenCalled();
     expect(updateMany).not.toHaveBeenCalled();
     expect(upsert).not.toHaveBeenCalled();

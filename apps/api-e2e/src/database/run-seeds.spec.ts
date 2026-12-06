@@ -114,8 +114,26 @@ describe('runSeeds against Postgres', () => {
     expect(keyed.name).toBe('steam');
     expect(keyed.siteUrl).toBe('https://steam.example/');
     expect(keyed.retiredAt).toBeNull();
+    // The raw write skips Prisma's @updatedAt, so the seed stamps it (#933).
+    expect(keyed.updatedAt.getTime()).toBeGreaterThan(added.updatedAt.getTime());
     expect(await db.client.store.findFirstOrThrow({ where: { name: 'Valve Store' } })).toMatchObject({ key: null });
     expect(await db.client.store.count({ where: { key: { not: null } } })).toBe(SEEDED_STORES.length);
     expect(logger.lines.join('\n')).toMatch(/gave .*steam/i);
+  });
+
+  // A retired namesake is still that store, and its retirement is the server
+  // admin's: it gets the key and stays retired, as a seeded store a server
+  // admin retired does. A sync finding a retired store by key is a state it
+  // meets either way (#933).
+  it('gives a seeded key to a retired store under its name and leaves it retired (#933)', async () => {
+    await db.client.store.update({ where: { key: 'steam' }, data: { key: null, name: 'Valve Store' } });
+    const retiredAt = new Date('2026-12-01T00:00:00.000Z');
+    const added = await db.client.store.create({ data: { name: 'Steam', retiredAt } });
+
+    await runSeeds(db.client, recordingLogger());
+
+    const keyed = await db.client.store.findUniqueOrThrow({ where: { key: 'steam' } });
+    expect(keyed.id).toBe(added.id);
+    expect(keyed.retiredAt).toEqual(retiredAt);
   });
 });

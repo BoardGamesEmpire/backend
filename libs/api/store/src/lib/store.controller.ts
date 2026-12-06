@@ -49,14 +49,17 @@ export class StoreController {
    * declares no list scope: it isn't a paginated envelope, which is what a
    * scope declaration guards.
    *
-   * Never cached. A server admin's rename or retirement must show on the next
-   * read, and the table is a handful of rows.
+   * Not marked `@CacheResponse()`, so the server never caches it: a server
+   * admin's rename or retirement must show on the next read, and the table is
+   * a handful of rows (#933). It sends no `Cache-Control`, like the API's other
+   * plain reads; with a strong ETag and no `Last-Modified`, a browser has
+   * nothing to cache it heuristically by.
    */
   @ApiOperation({
     summary: 'List stores',
     description:
       'Needs no sign-in. A to Z by name, ignoring case. Retired stores are left out unless ' +
-      '`?includeRetired=true`. Not paginated: the list is short and curated by server admins.',
+      '`?includeRetired=true`, which also needs no sign-in. Not paginated: the list is short and curated by server admins.',
   })
   @ApiOkResponse({ type: ListStoresResponseDto })
   @ApiResponse({ status: Http.BadRequest, description: 'An unknown query parameter' })
