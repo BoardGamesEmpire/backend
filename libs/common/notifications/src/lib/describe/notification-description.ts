@@ -10,7 +10,9 @@ export type NotificationTarget =
   | { householdId: string; inviteId: string; kind: 'householdInvites' }
   | { eventId?: string; householdId?: string; inviteId: string; kind: 'receivedInvite' }
   | { batchId: string; kind: 'importBatch' }
-  | { gatewayId: string; kind: 'dataGateway' };
+  | { gatewayId: string; kind: 'dataGateway' }
+  | { householdId: string; kind: 'pluginConsent'; pluginSlug: string; scope: 'household' }
+  | { kind: 'pluginConsent'; pluginSlug: string; scope: 'user' };
 
 /** What a notification says, in plain text. */
 export interface NotificationMessage {

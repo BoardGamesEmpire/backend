@@ -11,6 +11,7 @@ import type {
   ImportFailedPayload,
   MailTestResultPayload,
   NominationOutcomePayload,
+  PluginConsentOwedPayload,
   UsernameVariantAssignedPayload,
 } from '../interfaces';
 import { DESCRIBE_CASES } from './describe-cases.fixture';
@@ -209,6 +210,52 @@ describe('describeNotification (#1608)', () => {
         expect(() => describeNotification(NotificationType.UsernameVariantAssigned, payload)).toThrow(TypeError);
       },
     );
+
+    // `scope` picks between a household's title and a user's, so a row without
+    // one it knows must not be shown either (#1645).
+    it.each([
+      NotificationType.PluginUpdateStaged,
+      NotificationType.PluginUpdateActivated,
+      NotificationType.PluginReviewPending,
+    ])('%s: refuses a plugin consent payload whose scope is neither household nor user (#1645)', (type) => {
+      const payload: PluginConsentOwedPayload = JSON.parse(
+        '{"pluginName":"Demo Sink","pluginSlug":"demo-sink","version":"2.0.0","scope":"server","permissionSlugs":[]}',
+      );
+
+      expect(() => describeNotification(type, payload)).toThrow(
+        /^A notification's payload has no scope its message can be worked out from$/,
+      );
+    });
+
+    // `householdName` doesn't pick between statements: its absence fails the
+    // completeness check, as for any other title argument (#1645).
+    it.each([
+      NotificationType.PluginUpdateStaged,
+      NotificationType.PluginUpdateActivated,
+      NotificationType.PluginReviewPending,
+    ])('%s: refuses a household plugin consent payload with no householdName (#1645)', (type) => {
+      const payload: PluginConsentOwedPayload = JSON.parse(
+        '{"pluginName":"Demo Sink","pluginSlug":"demo-sink","version":"2.0.0","scope":"household",' +
+          '"householdId":"household-1","permissionSlugs":[]}',
+      );
+
+      expect(() => describeNotification(type, payload)).toThrow(
+        /^A notification of type Plugin\w+ has a payload lacking something its message or target needs$/,
+      );
+    });
+
+    it.each([
+      NotificationType.PluginUpdateStaged,
+      NotificationType.PluginUpdateActivated,
+      NotificationType.PluginReviewPending,
+    ])('%s: refuses a household plugin consent payload with no householdId (#1645)', (type) => {
+      const payload: PluginConsentOwedPayload = JSON.parse(
+        '{"pluginName":"Demo Sink","pluginSlug":"demo-sink","version":"2.0.0","scope":"household",' +
+          '"householdName":"The Meeples","permissionSlugs":[]}',
+      );
+
+      expect(() => describeNotification(type, payload)).toThrow(TypeError);
+    });
 
     it.each(['', ',"inviteeName":null', ',"inviteeEmail":null'])(
       'throws for an invite awaiting approval with %j for its invitee, which does not say it names nobody',
