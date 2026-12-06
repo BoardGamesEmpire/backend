@@ -1,0 +1,20 @@
+import { z } from 'zod';
+
+/**
+ * A store as the wire shows it (#933). Strict, so a `key` (internal to the
+ * server) or any other field that leaks onto the wire fails the parse instead
+ * of passing unseen.
+ */
+export const storeWireSchema = z
+  .object({
+    id: z.string().min(1),
+    name: z.string().min(1),
+    retiredAt: z.string().datetime().nullable(),
+    siteUrl: z.string().url().nullable(),
+  })
+  .strict();
+
+export type StoreWire = z.infer<typeof storeWireSchema>;
+
+/** The body of `GET /stores`. */
+export const listStoresWireSchema = z.object({ stores: z.array(storeWireSchema) }).strict();

@@ -206,6 +206,7 @@ export function createMockDatabaseService(): MockDatabaseService {
     safeHttpPolicy: mockDelegate(),
     session: mockDelegate(),
     sessionPlayer: mockDelegate(),
+    store: mockDelegate(),
     systemSetting: mockDelegate(),
     upstreamAccount: mockDelegate(),
     user: mockDelegate(),
