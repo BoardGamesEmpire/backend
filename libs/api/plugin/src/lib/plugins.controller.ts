@@ -42,6 +42,8 @@ import {
   PluginInventoryDetailResponseDto,
   PluginInventoryEntryDto,
   PluginRowResponseDto,
+  PluginSettingsResponseDto,
+  PluginUninstallResponseDto,
   RejectPluginUpdateDto,
   ReviewConsentDto,
   serverConsentActResponse,
@@ -63,7 +65,7 @@ const PaginatedPluginsResponse = PaginatedResponseDto(PluginInventoryEntryDto, '
  * enable/disable switch, the server config write, and uninstall. Plugins
  * are addressed by slug at the HTTP edge; toggles are POST verb sub-paths
  * per house style, and uninstall is a POST rather than a DELETE because the
- * resource tombstones (410 afterward) instead of disappearing — and
+ * resource stays as an uninstalled plugin (410 afterward) instead of disappearing — and
  * `purgeData` belongs in a body, which DELETE should not carry.
  *
  * The coarse `manage:plugin` CASL gate lives here; the service seam
@@ -110,7 +112,7 @@ export class PluginsController {
       "The plugin management screen's first read, and the only plugin read that answers before a slug is known: " +
       'installed set, server enablement, restart-required and staged-update state, and where each plugin ' +
       'artifact came from. Paginated per #230 — `?page=` (1-based) and `?limit=`, with a `pagination` ' +
-      'envelope. Tombstoned plugins are excluded unless `?includeUninstalled=true`. A plugin whose stored ' +
+      'envelope. Uninstalled plugins are excluded unless `?includeUninstalled=true`. A plugin whose stored ' +
       'manifest cannot be read is still listed, marked `manifestUnreadable` with its localized fields null, ' +
       'rather than failing the page.',
   })
@@ -142,7 +144,7 @@ export class PluginsController {
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
   @ApiResponse({ status: Http.NotFound, description: "Plugin not installed, or outside the actor's ceiling" })
-  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled (tombstoned)' })
+  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled' })
   @CheckPolicies(canReadServerPlugins)
   // Must stay out of the response cache: it exists to be read right before a
   // consent act, and the act's writes must be visible on the re-read.
@@ -255,7 +257,7 @@ export class PluginsController {
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
   @ApiResponse({ status: Http.NotFound, description: "Plugin not installed, or outside the actor's ceiling" })
-  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled (tombstoned)' })
+  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled' })
   @CheckPolicies((ability) => ability.can(Action.manage, ResourceType.Plugin))
   @HttpCode(Http.Ok)
   @Post(':slug/enable')
@@ -272,7 +274,7 @@ export class PluginsController {
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
   @ApiResponse({ status: Http.NotFound, description: "Plugin not installed, or outside the actor's ceiling" })
-  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled (tombstoned)' })
+  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled' })
   @CheckPolicies((ability) => ability.can(Action.manage, ResourceType.Plugin))
   @HttpCode(Http.Ok)
   @Post(':slug/disable')
@@ -307,7 +309,7 @@ export class PluginsController {
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
   @ApiResponse({ status: Http.NotFound, description: "Plugin not installed, or outside the actor's ceiling" })
-  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled (tombstoned)' })
+  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled' })
   @ApiResponse({
     status: Http.UnprocessableEntity,
     description:
@@ -347,7 +349,37 @@ export class PluginsController {
   }
 
   @ApiOperation({
-    summary: 'Uninstall a plugin (tombstone)',
+    summary: "Read the server's plugin settings",
+    description:
+      "The server's settings as they stand: the stored document (config) and each plugin secret the active plugin " +
+      'manifest declares for the server, with whether it is set and since when (secrets), never a value (#581). ' +
+      'What a server admin needs to fill the settings form in and to see which secrets are set; the schema is not ' +
+      'returned, since the client has the plugin manifest. Gated as the settings write is, because the document is ' +
+      'the settings a server admin writes.',
+  })
+  @ApiOkResponse({ type: PluginSettingsResponseDto })
+  @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
+  @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
+  @ApiResponse({ status: Http.NotFound, description: "Plugin not installed, or outside the actor's ceiling" })
+  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled' })
+  @ApiResponse({
+    status: Http.UnprocessableEntity,
+    description: 'PLUGIN_SETTINGS_PART_MISSING: the plugin has no server settings to read (#581).',
+  })
+  @CheckPolicies((ability) => ability.can(Action.manage, ResourceType.Plugin))
+  // Must stay out of the response cache: read straight after the write that
+  // changes it, which must be visible on the re-read.
+  @Get(':slug/settings')
+  readSettings(@Param('slug') slug: string) {
+    return from(
+      this.assertUnderCeiling(slug, Action.manage, PluginLifecycleNotFoundError).then(() =>
+        this.lifecycle.readServerSettings(slug, this.abilityService.getActingUserId()),
+      ),
+    );
+  }
+
+  @ApiOperation({
+    summary: 'Uninstall a plugin',
     description:
       'Purges all consent (grants and the declared-permission catalog — reinstall is fresh consent), retains the row; ' +
       "retains the server's settings and unit settings unless purgeData is true (which resets the server's settings " +
@@ -357,6 +389,7 @@ export class PluginsController {
       'unit is switched off, so each is switched on again after a reinstall. The loaded module keeps running ' +
       'until restart but is no longer served; restartRequired records that.',
   })
+  @ApiOkResponse({ type: PluginUninstallResponseDto })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
   @ApiResponse({ status: Http.NotFound, description: "Plugin not installed, or outside the actor's ceiling" })
@@ -465,7 +498,7 @@ export class PluginsController {
       "response). It grants every server-scope permission the new manifest requires, at today's risk, a denied " +
       'one included: approving a version that requires a permission consents to it. It also grants each optional ' +
       'server-scope permission the Server unit has not decided, and leaves an optional decision that exists as it ' +
-      'stands. It applies the declares[] catalog diff, and reports the household and user units owing a fresh decision per axis on the ' +
+      'stands. It applies the declares[] catalog diff, and reports the household and user units owing a fresh decision for each scope on the ' +
       'response (reconsentHouseholdUnits, reconsentUserUnits). Those units keep whatever they were running: one ' +
       'owing a required permission reads review_pending until its owner decides, and one owing only a risk-raised ' +
       'optional permission has that feature off and reads review_pending too (#1149, #1661). Activation is DB-side — the running instance keeps the prior code until the ' +
@@ -558,7 +591,7 @@ export class PluginsController {
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
   @ApiResponse({ status: Http.NotFound, description: "Plugin not installed, or outside the actor's ceiling" })
-  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled (tombstoned)' })
+  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled' })
   @ApiResponse({
     status: Http.Conflict,
     description:
@@ -599,7 +632,7 @@ export class PluginsController {
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
   @ApiResponse({ status: Http.NotFound, description: "Plugin not installed, or outside the actor's ceiling" })
-  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled (tombstoned)' })
+  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled' })
   @ApiResponse({ status: Http.Conflict, description: 'No pending update is staged' })
   @ApiResponse({
     status: Http.UnprocessableEntity,
@@ -615,7 +648,7 @@ export class PluginsController {
     return from(this.loadPendingPresentation(slug));
   }
 
-  // ─── Per-feature activation state (#354): the D-BX server axis ───────────
+  // ─── Per-feature activation state (#354): for the Server unit ───────────
 
   @ApiOperation({
     summary: 'Per-feature activation state for the Server unit (#60)',
@@ -628,7 +661,7 @@ export class PluginsController {
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
   @ApiResponse({ status: Http.NotFound, description: "Plugin not installed, or outside the actor's ceiling" })
-  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled (tombstoned)' })
+  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled' })
   @CheckPolicies(canReadServerPlugins)
   // Must stay out of the response cache: consent decisions must be visible on
   // the next read (#60).
@@ -636,7 +669,7 @@ export class PluginsController {
   featureStates(@Param('slug') slug: string) {
     // The slug is resolved under the actor's ceiling first, as on every slug
     // route (#789). Past that there is no plugin-scope refusal to make here,
-    // unlike the household axis: the household-viewpoint-on-server-scope rule
+    // unlike a household: the household-viewpoint-on-server-scope rule
     // is `scope === Server && unit.scopeType === 'Household'`, so a Server
     // unit passes it at any plugin scope. For a slug under the ceiling, the
     // 404/410 pair and the guards that bracket the derivation come from the
@@ -687,7 +720,7 @@ export class PluginsController {
     summary: 'One installed plugin, with its manifest detail',
     description:
       'The list entry plus what a page has no room for: the effective execution mode and the localized ' +
-      'features[] the plugin declares. A tombstoned plugin is 410 here unconditionally — the ' +
+      'features[] the plugin declares. An uninstalled plugin is 410 here unconditionally — the ' +
       '`includeUninstalled` flag is a LIST filter and has no counterpart on this route, because a flag able to ' +
       'turn a 410 into a 200 would make one route report two statuses for identical state. Unlike the list, a ' +
       'stored manifest that cannot be read is a 500: the unreadable row is the entire response, and there is ' +
@@ -697,7 +730,7 @@ export class PluginsController {
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
   @ApiResponse({ status: Http.NotFound, description: "Plugin not installed, or outside the actor's ceiling" })
-  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled (tombstoned)' })
+  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled' })
   @CheckPolicies(canReadServerPlugins)
   @Get(':slug')
   getBySlug(@Param('slug') slug: string) {

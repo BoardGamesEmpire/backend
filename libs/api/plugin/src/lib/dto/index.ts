@@ -10,6 +10,7 @@ export * from './plugin-activity.response';
 export * from './plugin-artifact.response';
 export * from './plugin-inventory.response';
 export * from './plugin-secret-status.response';
+export * from './plugin-settings.response';
 export * from './plugin-update.response';
 export * from './plugin-write.response';
 export * from './post-plugin-artifact.dto';

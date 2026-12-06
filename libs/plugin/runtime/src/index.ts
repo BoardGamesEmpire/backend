@@ -8,6 +8,7 @@ export * from './lib/config/plugin-config-events.service';
 export * from './lib/config/plugin-config-schema.service';
 export * from './lib/config/plugin-config.constants';
 export * from './lib/config/plugin-config.service';
+export * from './lib/config/plugin-settings-read';
 export * from './lib/consent/artifact-check-presentation';
 export * from './lib/consent/consent-act-plan';
 export * from './lib/consent/consent-classification.types';

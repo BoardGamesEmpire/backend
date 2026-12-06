@@ -939,6 +939,105 @@ describe('PluginLifecycleService', () => {
     });
   });
 
+  describe('readServerSettings (#581)', () => {
+    const STORED_AT = new Date('2026-12-01T09:00:00.000Z');
+    const VALUE = 'sk-live-the-value-itself';
+
+    /** The server part declares a `retries` setting and two secrets, one of them required. */
+    const withSecrets = buildPluginManifest({
+      config: {
+        server: {
+          schema: { type: 'object', properties: { retries: { type: 'number' } } },
+          secrets: [
+            { name: 'apiKey', label: 'API key', required: true },
+            { name: 'webhookUrl', label: 'Webhook URL', required: false },
+          ],
+        },
+      },
+    });
+
+    const withSecretsRow = (overrides: Partial<Plugin> = {}) =>
+      makePlugin({ manifestJson: withSecrets as unknown as Prisma.JsonValue, config: { retries: 3 }, ...overrides });
+
+    it('reads the stored document and each declared secret in declaration order, set or not, never a value', async () => {
+      db.plugin.findUnique.mockResolvedValue(withSecretsRow());
+      db.pluginSecret.findMany.mockResolvedValue([{ name: 'webhookUrl', updatedAt: STORED_AT }] as never);
+
+      const settings = await service.readServerSettings('demo-sink', 'admin-1');
+
+      expect(settings).toEqual({
+        config: { retries: 3 },
+        secrets: [
+          { name: 'apiKey', set: false, updatedAt: null },
+          { name: 'webhookUrl', set: true, updatedAt: STORED_AT },
+        ],
+      });
+      expect(JSON.stringify(settings)).not.toContain(VALUE);
+      // The status read never selects the ciphertext column (#581).
+      expect(db.pluginSecret.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ select: { name: true, updatedAt: true } }),
+      );
+    });
+
+    it('requires a server admin before reading anything', async () => {
+      authority.isServerAdmin.mockResolvedValue(false);
+
+      await expect(service.readServerSettings('demo-sink', 'intruder')).rejects.toThrow(PluginLifecycleAuthorityError);
+      expect(db.plugin.findUnique).not.toHaveBeenCalled();
+      expect(db.pluginSecret.findMany).not.toHaveBeenCalled();
+    });
+
+    it('refuses an unknown slug as not installed', async () => {
+      db.plugin.findUnique.mockResolvedValue(null);
+
+      await expect(service.readServerSettings('ghost', 'admin-1')).rejects.toThrow(PluginLifecycleNotFoundError);
+    });
+
+    it('refuses an uninstalled plugin, as the write does', async () => {
+      db.plugin.findUnique.mockResolvedValue(withSecretsRow({ uninstalledAt: new Date('2026-08-01T00:00:00Z') }));
+
+      await expect(service.readServerSettings('demo-sink', 'admin-1')).rejects.toThrow(PluginLifecycleTombstonedError);
+      expect(db.pluginSecret.findMany).not.toHaveBeenCalled();
+    });
+
+    it('refuses a plugin whose manifest has no server part: it has no server settings to read', async () => {
+      db.plugin.findUnique.mockResolvedValue(
+        makePlugin({
+          manifestJson: buildPluginManifest({ config: { server: undefined } }) as unknown as Prisma.JsonValue,
+        }),
+      );
+
+      await expect(service.readServerSettings('demo-sink', 'admin-1')).rejects.toEqual(
+        expect.objectContaining({ constructor: PluginSettingsPartMissingError, part: 'server' }),
+      );
+    });
+
+    it('runs no secrets query for a server part that declares no secret', async () => {
+      db.plugin.findUnique.mockResolvedValue(makePlugin({ config: { webhookUrl: 'https://x.test' } }));
+
+      await expect(service.readServerSettings('demo-sink', 'admin-1')).resolves.toEqual({
+        config: { webhookUrl: 'https://x.test' },
+        secrets: [],
+      });
+      expect(db.pluginSecret.findMany).not.toHaveBeenCalled();
+    });
+
+    it('treats an unreadable stored manifest as corrupted server state', async () => {
+      db.plugin.findUnique.mockResolvedValue(makePlugin({ manifestJson: { not: 'a manifest' } }));
+
+      await expect(service.readServerSettings('demo-sink', 'admin-1')).rejects.toThrow(PluginLifecycleManifestError);
+    });
+
+    it('reads a stored document that is not an object as an empty one', async () => {
+      db.plugin.findUnique.mockResolvedValue(withSecretsRow({ config: null }));
+      db.pluginSecret.findMany.mockResolvedValue([]);
+
+      await expect(service.readServerSettings('demo-sink', 'admin-1')).resolves.toEqual(
+        expect.objectContaining({ config: {} }),
+      );
+    });
+  });
+
   describe('uninstall', () => {
     beforeEach(() => {
       db.plugin.findUnique.mockResolvedValue(makePlugin({ enabled: true }));

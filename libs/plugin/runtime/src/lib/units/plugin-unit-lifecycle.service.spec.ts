@@ -792,6 +792,143 @@ describe('PluginUnitLifecycleService', () => {
     });
   });
 
+  describe('readHouseholdSettings (#581)', () => {
+    const STORED_AT = new Date('2026-12-01T09:00:00.000Z');
+    const TOKEN = 'hh-token-the-value-itself';
+
+    /** The household part declares a `webhookUrl` setting and a required `token` secret. */
+    const withHouseholdSecret = () =>
+      makePlugin({
+        manifestJson: householdManifest({
+          household: {
+            schema: { type: 'object', properties: { webhookUrl: { type: 'string' } } },
+            required: false,
+            secrets: [
+              { name: 'token', label: 'Token', required: true },
+              { name: 'signingKey', label: 'Signing key', required: false },
+            ],
+          },
+        }) as unknown as Prisma.JsonValue,
+      });
+
+    it('reads the unit document and each declared secret in declaration order, never a value', async () => {
+      db.plugin.findUnique.mockResolvedValue(withHouseholdSecret());
+      db.householdPlugin.findUnique.mockResolvedValue(makeHouseholdRow({ config: { webhookUrl: 'https://z' } }));
+      db.pluginSecret.findMany.mockResolvedValue([{ name: 'token', updatedAt: STORED_AT }] as never);
+
+      const settings = await service.readHouseholdSettings(enableInput);
+
+      expect(settings).toEqual({
+        config: { webhookUrl: 'https://z' },
+        secrets: [
+          { name: 'token', set: true, updatedAt: STORED_AT },
+          { name: 'signingKey', set: false, updatedAt: null },
+        ],
+      });
+      expect(JSON.stringify(settings)).not.toContain(TOKEN);
+      expect(db.householdPlugin.findUnique).toHaveBeenCalledWith({
+        where: { householdId_pluginId: { householdId: 'hh-1', pluginId: 'plugin-1' } },
+      });
+      // The status read never selects the ciphertext column, and asks for this household's rows (#581).
+      expect(db.pluginSecret.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          select: { name: true, updatedAt: true },
+          where: expect.objectContaining({ pluginId: 'plugin-1', scopeId: 'hh-1' }),
+        }),
+      );
+    });
+
+    it('reads a household with no unit enablement as an empty document and every secret unset', async () => {
+      db.plugin.findUnique.mockResolvedValue(withHouseholdSecret());
+      db.householdPlugin.findUnique.mockResolvedValue(null);
+      db.pluginSecret.findMany.mockResolvedValue([]);
+
+      await expect(service.readHouseholdSettings(enableInput)).resolves.toEqual({
+        config: {},
+        secrets: [
+          { name: 'token', set: false, updatedAt: null },
+          { name: 'signingKey', set: false, updatedAt: null },
+        ],
+      });
+    });
+
+    it('reads a switched-off unit: the settings are kept while it is off', async () => {
+      db.householdPlugin.findUnique.mockResolvedValue(
+        makeHouseholdRow({ config: { webhookUrl: 'https://kept' }, enabled: false }),
+      );
+
+      await expect(service.readHouseholdSettings(enableInput)).resolves.toEqual({
+        config: { webhookUrl: 'https://kept' },
+        secrets: [],
+      });
+    });
+
+    it('runs no secrets query for a household part that declares none', async () => {
+      db.householdPlugin.findUnique.mockResolvedValue(makeHouseholdRow());
+
+      await service.readHouseholdSettings(enableInput);
+
+      expect(db.pluginSecret.findMany).not.toHaveBeenCalled();
+    });
+
+    it('takes no lock and opens no transaction: a read', async () => {
+      db.householdPlugin.findUnique.mockResolvedValue(makeHouseholdRow());
+
+      await service.readHouseholdSettings(enableInput);
+
+      expect(db.$transaction).not.toHaveBeenCalled();
+      expect(db.$queryRaw).not.toHaveBeenCalled();
+    });
+
+    it('refuses a non-admin of the household before reading its settings', async () => {
+      authority.householdAdminStanding.mockResolvedValue('none');
+
+      await expect(service.readHouseholdSettings(enableInput)).rejects.toBeInstanceOf(PluginUnitAuthorityError);
+      expect(authority.householdAdminStanding).toHaveBeenCalledWith('admin-1', 'hh-1');
+      expect(db.householdPlugin.findUnique).not.toHaveBeenCalled();
+      expect(db.pluginSecret.findMany).not.toHaveBeenCalled();
+    });
+
+    it("answers the household's own admin as gone, not as refused, once it has been deleted", async () => {
+      authority.householdAdminStanding.mockResolvedValue('deleted');
+
+      await expect(service.readHouseholdSettings(enableInput)).rejects.toBeInstanceOf(PluginUnitHouseholdNotFoundError);
+    });
+
+    it('404s an unknown slug and 410s an uninstalled plugin', async () => {
+      db.plugin.findUnique.mockResolvedValue(null);
+      await expect(service.readHouseholdSettings(enableInput)).rejects.toBeInstanceOf(PluginUnitPluginNotFoundError);
+
+      db.plugin.findUnique.mockResolvedValue(makePlugin({ uninstalledAt: new Date(5) }));
+      await expect(service.readHouseholdSettings(enableInput)).rejects.toBeInstanceOf(PluginUnitPluginTombstonedError);
+    });
+
+    it('refuses a server-scope plugin: it has no household surface', async () => {
+      db.plugin.findUnique.mockResolvedValue(makePlugin({ scope: PluginScope.Server }));
+
+      await expect(service.readHouseholdSettings(enableInput)).rejects.toBeInstanceOf(PluginUnitScopeError);
+    });
+
+    it('refuses a plugin whose manifest has no household part, as the write does: it has no household settings', async () => {
+      db.plugin.findUnique.mockResolvedValue(
+        makePlugin({ manifestJson: householdManifest({ household: undefined }) as unknown as Prisma.JsonValue }),
+      );
+
+      await expect(service.readHouseholdSettings(enableInput)).rejects.toEqual(
+        expect.objectContaining({ constructor: PluginSettingsPartMissingError, slug: 'demo-sink', part: 'household' }),
+      );
+      expect(db.householdPlugin.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('reads a stored document that is not an object as an empty one', async () => {
+      db.householdPlugin.findUnique.mockResolvedValue(makeHouseholdRow({ config: null as never }));
+
+      await expect(service.readHouseholdSettings(enableInput)).resolves.toEqual(
+        expect.objectContaining({ config: {} }),
+      );
+    });
+  });
+
   describe('a household soft-deleted while the write is in flight (#548)', () => {
     const WRITERS = [
       { name: 'disable', write: () => service.disableHousehold(enableInput) },

@@ -120,10 +120,10 @@ export class PluginConfigSchemaService {
 
     // The digest answers as the compile does: `JSON.stringify` throws on a
     // document ajv cannot compile either (a circular one blows ajv's stack),
-    // and both answers belong to the operator as the same typed "this stored
-    // schema is unusable", not as a bare TypeError surfacing an unclassified
-    // 500. Such a document has no key to be remembered under; none can come
-    // out of a JSON column.
+    // and both are a server admin's to fix, answered as the same typed "this
+    // stored schema is unusable", not as a bare TypeError surfacing an
+    // unclassified 500. Such a document has no key to be remembered under;
+    // none can come out of a JSON column.
     try {
       key = `${slug}:${version}:${digest(schema)}`;
     } catch (err) {
@@ -163,7 +163,7 @@ export class PluginConfigSchemaService {
 const UNCHECKABLE_PAYLOAD: PluginConfigIssue = {
   path: '',
   keyword: 'uncheckable',
-  message: 'the configuration could not be checked against the schema',
+  message: 'the settings could not be checked against the schema',
 };
 
 const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));

@@ -2281,7 +2281,7 @@ export class PluginUpdateService {
    * switched-off unit accepts the whole required set afresh when it switches
    * on again, so the announcement would tell it nothing it is not asked then.
    * A switched-on unit that cannot run under this manifest (its scope has no
-   * household surface, or its retained configuration fails the schema) is
+   * household surface, or its retained settings fail the schema) is
    * still switched on: whether it can run is worked out when read (#1151), it
    * is asked nothing when that is cured, and it would otherwise read
    * review_pending without ever having been told. Nothing is judged at

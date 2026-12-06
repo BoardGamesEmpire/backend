@@ -1227,6 +1227,10 @@ What a running process writes about a plugin it loaded: which install, from whic
 The deliberately narrow set of server services a plugin is handed: logging, its own settings, emitting its declared events, a read-only view of who triggered it, and an HTTP client held to its plugin manifest's outbound domains. It is the only way a plugin is meant to reach the server; nothing stops a plugin importing the server's internals directly, which is why such code is a forbidden import.
 _Avoid_: capability surface, DI scope
 
+**Plugin secret**:
+A credential a plugin's settings need, such as an API key or a webhook link, declared in the plugin manifest for the server, a household or a user. It is stored encrypted, apart from the settings document, and never shown again: a response says only whether it is set and since when. It is deleted when the plugin is uninstalled.
+_Avoid_: password, token on its own, credential setting
+
 **Forbidden import**:
 Code in a plugin that reaches for the server's internals or for raw network or database access, found by a scan at install. A hit blocks the install unless whoever installs it accepts that exact import on the record, since the scan is a check for honest authors, not a sandbox.
 _Avoid_: sandbox, security scan
@@ -1322,7 +1326,7 @@ Retyping each Critical-risk permission that an install or update gives server co
 _Avoid_: second factor, typed confirmation
 
 **Unit enablement**:
-A household's or user's own participation in a plugin: their on/off choice and their settings. A household creates it by switching the plugin on; a user creates theirs the same way, for a plugin that asks something of users. A client receives one of five state codes for a unit: `off` (not switched on, or no unit enablement), `on` (running with everything the plugin asks for), `review_pending` (running on what was agreed while a required permission is outstanding or a granted optional one's risk rose), `needs_configuration` (switched on but its own settings no longer fit the plugin: the server's settings for the Server unit, a household's for a household unit) and `unavailable` (switched on, but the server cannot run it for this unit: the server switch is off, the stored manifest cannot be read, this version has no surface at the unit's scope, its settings schema cannot be used, or, for a household or user unit, the server's settings do not fit this version). Beside the state code, a client receives the unit's dormancy, whether or not the unit is switched on.
+A household's or user's own participation in a plugin: their on/off choice and their settings. A household creates it by switching the plugin on; a user creates theirs the same way, for a plugin that asks something of users. A client receives one of five state codes for a unit: `off` (not switched on, or no unit enablement), `on` (running with everything the plugin asks for), `review_pending` (running on what was agreed while a required permission is outstanding or a granted optional one's risk rose), `needs_configuration` (switched on but its own settings or plugin secrets no longer fit the plugin: the server's for the Server unit, a household's for a household unit; a required plugin secret that is not set counts as not fitting) and `unavailable` (switched on, but the server cannot run it for this unit: the server switch is off, the stored manifest cannot be read, this version has no surface at the unit's scope, its settings schema cannot be used, or, for a household or user unit, the server's settings or plugin secrets do not fit this version). Beside the state code, a client receives the unit's dormancy, whether or not the unit is switched on.
 _Avoid_: enablement row, anchor, enrolled, unit row
 
 **Re-consent**:
@@ -1344,15 +1348,15 @@ The on/off control for a plugin across the whole server. Nothing runs for anyone
 _Avoid_: kill switch, server-level switch; enabled on its own
 
 **Dormancy**:
-What keeps a plugin unit from running apart from the two switches, its own and the Server switch, until something is fixed. It is worked out each time it is read, from the plugin's active version, the server's settings and the unit's own settings, and never stored. `unavailable` means the server cannot run the plugin for this unit: its stored manifest cannot be read, this version has no surface at the unit's scope, its settings schema cannot be used, or, for a household or user unit, the server's settings do not fit this version. `needs_configuration` means the unit's own settings do not fit this version's schema, and supplying settings that fit cures it: for the Server unit that is the server's settings, and while they do not fit, every household and user unit reads `unavailable` until a server admin fixes them; for a household unit it is the household's settings. Nobody chooses it; switching a plugin off on purpose is disabling it.
+What keeps a plugin unit from running apart from the two switches, its own and the Server switch, until something is fixed. It is worked out each time it is read, from the plugin's active version, the server's settings and plugin secrets and the unit's own, and never stored. `unavailable` means the server cannot run the plugin for this unit: its stored manifest cannot be read, this version has no surface at the unit's scope, its settings schema cannot be used, or, for a household or user unit, the server's settings or plugin secrets do not fit this version. `needs_configuration` means the unit's own settings do not fit this version's schema, or one of its required plugin secrets is not set, and supplying settings that fit, or the missing secret, cures it: for the Server unit that is the server's settings and plugin secrets, and while they do not fit, every household and user unit reads `unavailable` until a server admin fixes them; for a household unit it is the household's settings and plugin secrets. Nobody chooses it; switching a plugin off on purpose is disabling it.
 _Avoid_: dormant for consent given ahead of an update (say pre-consent)
 
 **Restart required**:
-A change the server has recorded but will act on only after its next restart, such as a new active version, a plugin switched on while not loaded, a settings write to a switched-on plugin that is not loaded, or an uninstall. The server names the process role to restart.
+A change the server has recorded but will act on only after its next restart, such as a new active version, a plugin switched on while not loaded, a write of settings or plugin secrets to a switched-on plugin that is not loaded, or an uninstall. The server names the process role to restart.
 _Avoid_: pending restart, hot reload
 
 **Uninstalled plugin**:
-What remains when a plugin is uninstalled: every consent is discarded and every unit is switched off, so a reinstall starts afresh and each unit is switched on again by whoever decides for it, while unit settings are kept, unless purged, so a reinstall restores them.
+What remains when a plugin is uninstalled: every consent is discarded and every unit is switched off, so a reinstall starts afresh and each unit is switched on again by whoever decides for it. Plugin secrets are deleted, so a reinstall needs each required one entered again, while the server's and units' settings are kept, unless purged, so a reinstall restores them.
 _Avoid_: tombstone, deleted, removed
 
 **Lifecycle event**:

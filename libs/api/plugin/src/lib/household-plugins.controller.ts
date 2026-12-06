@@ -55,6 +55,7 @@ import {
   pluginActivityQueryOf,
   PluginActivityReadResponseDto,
   PluginHouseholdInventoryEntryDto,
+  PluginSettingsResponseDto,
   ReviewConsentDto,
   SwitchOnHouseholdPluginDto,
   ToggleConsentDto,
@@ -90,14 +91,15 @@ const PaginatedHouseholdPluginsResponse = PaginatedResponseDto(PluginHouseholdIn
  * takes no lock; the writes re-check under the household's share lock inside
  * their transactions (#548), and the exception filter answers that re-check's
  * refusal by the guard's rule, so losing the race tells no one more than the
- * guard would. The reads (the list, the consent surface, the feature states
- * and the activity) have no write to re-check in, so each checks liveness
+ * guard would. The reads (the list, the consent surface, the feature states,
+ * the activity and the settings) have no write to re-check in, so each checks liveness
  * itself for an actor the guard let through, after its instance check, and
  * answers 403 (#790).
  *
  * The activity read (#67) is the household's own counts alone, and is gated
  * on `manage` like the writes: what a plugin did for the household is the
- * business of its owners and household admins.
+ * business of its owners and household admins. So is the settings read
+ * (#581), which shows the settings and secret status those admins write.
  */
 @ApiBearerAuth()
 @ApiSecurity('api_key')
@@ -126,14 +128,14 @@ export class HouseholdPluginsController {
   @ApiOperation({
     summary: 'List the plugins this household can enable, with its own enablement state',
     description:
-      "Driven from the installed set, not from this household's enablement rows: every plugin the household axis " +
-      'admits appears, with `unit.anchored` false where no row exists yet — so a household that has enabled ' +
+      "Driven from the installed set, not from this household's enablement rows: every plugin that admits households " +
+      'appears, with `unit.anchored` false where no row exists yet — so a household that has enabled ' +
       'nothing still sees what it could enable. A plugin whose scope no longer admits household enablement but ' +
       'for which this household still holds a unit enablement is listed too, with `unit.dormancy` unavailable — a ' +
       'retained unit enablement that serves nothing is exactly what a household admin needs to see. ' +
       "`unit.dormancy` says what stands in the way apart from the two switches, the unit's own and the Server " +
       'switch, whether or not the unit is switched on: unavailable means only a server admin can bring it back, ' +
-      'needs_configuration that a conforming configuration would. A switched-on unit also reads unavailable ' +
+      'needs_configuration that conforming settings would. A switched-on unit also reads unavailable ' +
       'while `serverEnabled` is false. Uninstalled plugins never ' +
       'appear — there is no path to participate in one again — and unlike `GET /plugins` this route accepts no ' +
       'flag to admit them.',
@@ -185,7 +187,7 @@ export class HouseholdPluginsController {
     status: Http.NotFound,
     description: 'Household not found or deleted, plugin not installed, or (manifest=staged) no update waiting',
   })
-  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled (tombstoned)' })
+  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled' })
   @CheckPolicies((ability) => ability.can(Action.read, ResourceType.HouseholdPlugin))
   // Must stay out of the response cache: read right before a consent act,
   // whose writes must be visible on the re-read (#1150).
@@ -405,7 +407,7 @@ export class HouseholdPluginsController {
     status: Http.NotFound,
     description: 'Household not found or deleted, plugin not installed, or never enabled for this household',
   })
-  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled (tombstoned)' })
+  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled' })
   @CheckPolicies((ability) => ability.can(Action.manage, ResourceType.HouseholdPlugin))
   @HttpCode(Http.Ok)
   @Post(':slug/disable')
@@ -449,7 +451,7 @@ export class HouseholdPluginsController {
     status: Http.NotFound,
     description: 'Household not found or deleted, plugin not installed, or never enabled for this household',
   })
-  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled (tombstoned)' })
+  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled' })
   @ApiResponse({
     status: Http.UnprocessableEntity,
     description:
@@ -495,6 +497,48 @@ export class HouseholdPluginsController {
   }
 
   @ApiOperation({
+    summary: "Read this household's plugin settings",
+    description:
+      "This household's settings as they stand: the unit's stored document (config) and each plugin secret the " +
+      'active plugin manifest declares for households, with whether it is set and since when (secrets), never a ' +
+      'value (#581). A household that has not switched the plugin on reads an empty document and every secret ' +
+      'not set; a unit that is switched off reads what it kept. The schema is not returned, since the client has ' +
+      'the plugin manifest. Gated as the settings write is: the household owners and admins.',
+  })
+  @ApiParam({ name: 'householdId', type: String })
+  @ApiOkResponse({ type: PluginSettingsResponseDto })
+  @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
+  @ApiResponse({ status: Http.Forbidden, description: 'Not an owner/admin of this household' })
+  @ApiResponse({ status: Http.NotFound, description: 'Household not found or deleted, or plugin not installed' })
+  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled' })
+  @ApiResponse({
+    status: Http.UnprocessableEntity,
+    description:
+      'PLUGIN_UNIT_SCOPE: the plugin is server-scoped and has no household surface. ' +
+      'PLUGIN_SETTINGS_PART_MISSING: the plugin has no household settings to read (#581).',
+  })
+  @CheckPolicies((ability) => ability.can(Action.manage, ResourceType.HouseholdPlugin))
+  // Must stay out of the response cache: read straight after the write that
+  // changes it, which must be visible on the re-read.
+  @Get(':slug/settings')
+  readSettings(@Param('householdId') householdId: string, @Param('slug') slug: string) {
+    // The instance check, as the settings write makes it: the
+    // `manage:plugin:household` seed renders one rule per membership, so
+    // without it an admin of any household would read this one's settings (#581).
+    this.abilityService.assertCurrentActorCan(Action.manage, ResourceType.HouseholdPlugin, { householdId });
+
+    return from(
+      this.assertLiveForUnguardedActor(householdId).then(() =>
+        this.units.readHouseholdSettings({
+          slug,
+          householdId,
+          actorId: this.abilityService.getActingUserId(),
+        }),
+      ),
+    );
+  }
+
+  @ApiOperation({
     summary: "Per-feature activation state for this household's unit (#60)",
     description:
       'Why a feature is or is not running here: per-feature active|disabled with a denied|pending ' +
@@ -507,7 +551,7 @@ export class HouseholdPluginsController {
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Not a member with read access to this household' })
   @ApiResponse({ status: Http.NotFound, description: 'Household not found or deleted, or plugin not installed' })
-  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled (tombstoned)' })
+  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled' })
   @ApiResponse({
     status: Http.UnprocessableEntity,
     description: 'The plugin is server-scoped: this household has no enablement surface to report on',

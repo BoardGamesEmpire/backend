@@ -62,12 +62,12 @@ export class PluginConfigSchemaUnusableError extends Error {
 }
 
 /**
- * Settings were written for a kind of consent unit the active manifest
- * declares no settings part for (#581): a server settings write to a plugin
- * with no `config.server`, or a household's to one with no
+ * Settings were written or read for a kind of consent unit the active
+ * manifest declares no settings part for (#581): a server settings write or
+ * read for a plugin with no `config.server`, or a household's for one with no
  * `config.household`. A plugin with no household switch-on at all is refused
- * earlier, by `PluginUnitScopeError`. Nothing a caller sends can make the
- * write valid, so it is refused before any lock.
+ * earlier, by `PluginUnitScopeError`. Nothing a caller sends can make a write
+ * valid, and a read has nothing to show, so both are refused before any lock.
  */
 export class PluginSettingsPartMissingError extends Error {
   override readonly name = 'PluginSettingsPartMissingError';

@@ -3,8 +3,10 @@ import type { Plugin, PluginUnitCoordinates } from '@bge/database';
 import { DatabaseService, hasLivePluginLoad, Prisma, roleLoading } from '@bge/database';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { PluginConfigValidationError } from '../config/config-schema.errors';
+import { PluginConfigValidationError, PluginSettingsPartMissingError } from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
+import type { PluginSettingsRead } from '../config/plugin-settings-read';
+import { settingsDocumentOf } from '../config/plugin-settings-read';
 import { isSameConfigDocument } from '../config/same-config-document';
 import { writableSettingsSchemaTargetOf } from '../config/settings-part';
 import { PluginUnitSwitchedOffEvent, PluginUnitSwitchedOnEvent } from '../events/consent-unit.events';
@@ -296,6 +298,39 @@ export class PluginLifecycleService {
     }
 
     return { plugin: outcome.updated, secrets: outcome.status };
+  }
+
+  /**
+   * The server's settings as they stand: the stored document, and each
+   * declared server secret's status, never a value (#581). Asks what the
+   * write asks: a server admin, a plugin that is installed, and a manifest
+   * with a server part, since a plugin without one has no server settings to
+   * show. Takes no lock: a read of two tables sees a write that lands between
+   * them as either whole or not at all, the way any two reads do.
+   */
+  async readServerSettings(slug: string, actorId: string): Promise<PluginSettingsRead> {
+    await this.assertServerAdmin(actorId);
+    const plugin = await this.loadLiving(slug);
+
+    const validated = revalidateStoredManifest(
+      plugin,
+      this.options,
+      (pluginSlug, detail, issues) => new PluginLifecycleManifestError(pluginSlug, detail, issues),
+    );
+    const part = validated.manifest.config.server;
+
+    if (part === undefined) {
+      throw new PluginSettingsPartMissingError(plugin.slug, 'server');
+    }
+
+    return {
+      config: settingsDocumentOf(plugin.config),
+      secrets: await this.secrets.status(this.db, {
+        declared: part.secrets ?? [],
+        pluginId: plugin.id,
+        unit: SERVER_UNIT,
+      }),
+    };
   }
 
   /**

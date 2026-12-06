@@ -127,7 +127,9 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
   let presentation: jest.Mocked<
     Pick<PluginConsentPresentationService, 'presentForUnitBySlug' | 'presentStagedForUnitBySlug'>
   >;
-  let units: jest.Mocked<Pick<PluginUnitLifecycleService, 'disableHousehold' | 'updateHouseholdConfig'>>;
+  let units: jest.Mocked<
+    Pick<PluginUnitLifecycleService, 'disableHousehold' | 'updateHouseholdConfig' | 'readHouseholdSettings'>
+  >;
   let featureState: jest.Mocked<Pick<PluginFeatureStateService, 'resolveForUnitBySlug'>>;
   let inventory: jest.Mocked<Pick<PluginInventoryService, 'listForHousehold'>>;
   let activity: jest.Mocked<Pick<PluginActivityReader, 'readBySlug'>>;
@@ -150,6 +152,7 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
     units = {
       disableHousehold: jest.fn().mockResolvedValue({ unit: UNIT_ROW, secrets: UNIT_SECRETS }),
       updateHouseholdConfig: jest.fn().mockResolvedValue({ unit: UNIT_ROW, secrets: UNIT_SECRETS }),
+      readHouseholdSettings: jest.fn().mockResolvedValue({ config: { digestDay: 'monday' }, secrets: UNIT_SECRETS }),
     };
     featureState = { resolveForUnitBySlug: jest.fn().mockResolvedValue(FEATURE_STATE) };
     inventory = { listForHousehold: jest.fn().mockResolvedValue(INVENTORY_PAGE as never) };
@@ -432,6 +435,31 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
     expect(JSON.stringify(result)).not.toContain('household-token');
   });
 
+  it("readSettings reads the route household's settings for the acting user and lists no value (#581)", async () => {
+    const result = await firstValueFrom(controller.readSettings('hh-1', 'demo-sink'));
+
+    expect(units.readHouseholdSettings).toHaveBeenCalledWith({
+      slug: 'demo-sink',
+      householdId: 'hh-1',
+      actorId: MOCK_ACTING_USER_ID,
+    });
+    expect(result).toEqual({ config: { digestDay: 'monday' }, secrets: UNIT_SECRETS });
+    expect(Object.keys(result.secrets[0] ?? {}).sort()).toEqual(['name', 'set', 'updatedAt']);
+  });
+
+  it('readSettings checks manage on THIS household before the service is asked (#581)', () => {
+    abilityService.assertCurrentActorCan.mockImplementation(() => {
+      throw new ForbiddenException();
+    });
+
+    expect(() => controller.readSettings('hh-other', 'demo-sink')).toThrow(ForbiddenException);
+
+    expect(abilityService.assertCurrentActorCan).toHaveBeenCalledWith(Action.manage, ResourceType.HouseholdPlugin, {
+      householdId: 'hh-other',
+    });
+    expect(units.readHouseholdSettings).not.toHaveBeenCalled();
+  });
+
   it('featureStates renders the route household as the unit, locale from CLS', async () => {
     auditContext.getLocale.mockReturnValue('de');
 
@@ -661,6 +689,11 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
         call: (householdId: string): Observable<unknown> => controller.activity(householdId, 'demo-sink', {}),
         service: () => activity.readBySlug,
       },
+      {
+        route: 'readSettings',
+        call: (householdId: string): Observable<unknown> => controller.readSettings(householdId, 'demo-sink'),
+        service: () => units.readHouseholdSettings,
+      },
     ];
 
     it.each(reads)(
@@ -785,6 +818,7 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
       ['reviewConsent', Action.manage],
       ['disable', Action.manage],
       ['updateConfig', Action.manage],
+      ['readSettings', Action.manage],
       ['activity', Action.manage],
     ] as const)('%s gates on %s:HouseholdPlugin', (handler, action) => {
       const handlers = policiesFor(handler);
@@ -819,6 +853,7 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
       ['reviewConsent', ':slug/consent/review', RequestMethod.POST],
       ['disable', ':slug/disable', RequestMethod.POST],
       ['updateConfig', ':slug/config', RequestMethod.PATCH],
+      ['readSettings', ':slug/settings', RequestMethod.GET],
       ['featureStates', ':slug/features', RequestMethod.GET],
       ['activity', ':slug/activity', RequestMethod.GET],
     ] as const)('binds %s to %s', (handler, path, method) => {
@@ -841,6 +876,7 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
         'reviewConsent',
         'disable',
         'updateConfig',
+        'readSettings',
         'featureStates',
         'activity',
       ]);

@@ -1429,7 +1429,7 @@ describe('PermissionsService', () => {
         return [{ slug: 'update:calendar', scopeType: PluginGrantScope.Household }] as const;
       };
 
-      it('confers nothing for a household whose retained configuration the active schema rejects', async () => {
+      it('confers nothing for a household whose retained settings the active schema rejects', async () => {
         db.householdPlugin.findUnique.mockResolvedValue({ enabled: true, config: { webhookUrl: 42 } } as never);
         const judgeSettings = manifestJudging('rejected', { requested: householdDecision() });
 

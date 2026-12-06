@@ -3,8 +3,10 @@ import { DatabaseService, lockLiveHousehold, Prisma } from '@bge/database';
 import type { PluginManifestValidationResult } from '@boardgamesempire/plugin-manifest';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { PluginConfigValidationError } from '../config/config-schema.errors';
+import { PluginConfigValidationError, PluginSettingsPartMissingError } from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
+import type { PluginSettingsRead } from '../config/plugin-settings-read';
+import { settingsDocumentOf } from '../config/plugin-settings-read';
 import { isSameConfigDocument } from '../config/same-config-document';
 import { writableSettingsSchemaTargetOf } from '../config/settings-part';
 import { PluginUnitSwitchedOffEvent } from '../events/consent-unit.events';
@@ -61,7 +63,7 @@ export interface HouseholdUnitConfigResult {
 export interface UserUnitActionInput {
   readonly slug: string;
 
-  /** The acting user — the API edge enforces the user-actor kind; this axis is self-addressed only. */
+  /** The acting user — the API edge enforces the user-actor kind; a user's own unit is addressed only by that user. */
   readonly userId: string;
 }
 
@@ -304,6 +306,41 @@ export class PluginUnitLifecycleService {
     }
 
     return { unit: outcome.row, secrets: outcome.status };
+  }
+
+  /**
+   * A household's plugin settings as they stand: the unit's document and each
+   * declared household secret's status, never a value (#581). Asks what the
+   * write asks, in its order: a plugin that is installed, a household surface,
+   * an owner or admin of the household, and a manifest with a household part,
+   * since a plugin without one has no household settings to show.
+   *
+   * A household with no unit enablement reads an empty document and every
+   * secret unset: nothing is stored, and the unit's switch-on, which creates
+   * it, is not this read's business. A unit that is switched off reads what it
+   * kept. Takes no lock: it writes nothing, and a write landing between its two
+   * reads is seen whole or not at all, as for any two reads.
+   */
+  async readHouseholdSettings(input: HouseholdUnitActionInput): Promise<PluginSettingsRead> {
+    const plugin = await loadLivingPlugin(this.db, input.slug);
+    assertHouseholdSurface(plugin.slug, plugin.scope);
+    await assertHouseholdAdmin(this.authority, input.actorId, input.householdId);
+
+    const part = this.revalidate(plugin).manifest.config.household;
+
+    if (part === undefined) {
+      throw new PluginSettingsPartMissingError(plugin.slug, 'household');
+    }
+
+    const unit: PluginUnitCoordinates = { scopeType: 'Household', householdId: input.householdId };
+    const row = await this.db.householdPlugin.findUnique({
+      where: { householdId_pluginId: { householdId: input.householdId, pluginId: plugin.id } },
+    });
+
+    return {
+      config: settingsDocumentOf(row?.config),
+      secrets: await this.secrets.status(this.db, { declared: part.secrets ?? [], pluginId: plugin.id, unit }),
+    };
   }
 
   /**

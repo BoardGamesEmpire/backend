@@ -521,8 +521,8 @@ describe('PluginExceptionFilter', () => {
       expect(body()['issues']).toEqual([CONFIG_ISSUE]);
     });
 
-    // A switch-on refused while the server's settings fail the active schema
-    // (#697): curable state, but only a server admin can cure it, so the body
+    // A switch-on refused while the server's settings fail the active schema,
+    // or a required plugin secret is not set (#697, #581): curable state, but only a server admin can cure it, so the body
     // names the plugin and nothing the household or user could send.
     it("maps the server's settings refusal to 409 with its own code and copy (#697)", () => {
       filter.catch(new PluginServerSettingsRequiredError('sample'), host);

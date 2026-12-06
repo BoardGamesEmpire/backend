@@ -84,10 +84,13 @@ describe('plugin secrets over HTTP (#581)', () => {
   }
 
   /** A household-scope plugin, its server consent given, whose household has not switched it on yet. */
-  const arrange = async (config: PluginManifest['config'] = SETTINGS): Promise<Arranged> => {
+  const arrange = async (
+    config: PluginManifest['config'] = SETTINGS,
+    members: Parameters<Actors['householdWithMembers']>[0]['members'] = [],
+  ): Promise<Arranged> => {
     const admin = await actors.admin();
     const owner = await actors.user();
-    const { household } = await actors.householdWithMembers({ owner });
+    const { household } = await actors.householdWithMembers({ owner, members });
     const plugin = await arrangeInventoryPlugin(db.client, {
       checks: [HOUSEHOLD_CHECK],
       manifest: { scope: 'household', config },
@@ -451,5 +454,115 @@ describe('plugin secrets over HTTP (#581)', () => {
 
     expect(response.body.code).toBe('PLUGIN_SETTINGS_PART_MISSING');
     expect(await db.client.pluginSecret.count({ where: { pluginId: arranged.plugin.id } })).toBe(0);
+  });
+
+  describe('the settings reads (#581)', () => {
+    const readServerSettings = (arranged: Arranged, as: SessionActor = arranged.admin) =>
+      request(baseUrl).get(`${PLUGINS_PATH}/${arranged.plugin.slug}/settings`).set(as.headers);
+
+    const readHouseholdSettings = (arranged: Arranged, as: SessionActor = arranged.owner, householdId?: string) =>
+      request(baseUrl)
+        .get(`/api/households/${householdId ?? arranged.householdId}/plugins/${arranged.plugin.slug}/settings`)
+        .set(as.headers);
+
+    it('GET settings returns the document and secret status, never a value (#581)', async () => {
+      const arranged = await arrange();
+      const apiKey = secretValue();
+      const token = secretValue();
+      await patchServerSettings(arranged, { config: { retries: 2 }, secrets: { apiKey } }).expect(200);
+      await switchOnHousehold(arranged, 200, { secrets: { token } });
+      await patchHouseholdSettings(arranged, { config: { digestDay: 'monday' } }).expect(200);
+
+      const server = await readServerSettings(arranged).expect(200);
+      const household = await readHouseholdSettings(arranged).expect(200);
+
+      expect(server.body).toEqual({
+        config: { retries: 2 },
+        secrets: [
+          { name: 'apiKey', set: true, updatedAt: ISO_TIME },
+          { name: 'webhookUrl', set: false, updatedAt: null },
+        ],
+      });
+      expect(household.body).toEqual({
+        config: { digestDay: 'monday' },
+        secrets: [{ name: 'token', set: true, updatedAt: ISO_TIME }],
+      });
+      expect(JSON.stringify(server.body)).not.toContain(apiKey);
+      expect(JSON.stringify(household.body)).not.toContain(token);
+    });
+
+    it('the household read keeps answering what a switched-off unit kept, and an empty document before any switch-on (#581)', async () => {
+      const arranged = await arrange();
+
+      const before = await readHouseholdSettings(arranged).expect(200);
+      expect(before.body).toEqual({ config: {}, secrets: [{ name: 'token', set: false, updatedAt: null }] });
+
+      await switchOnHousehold(arranged, 200, { config: { digestDay: 'friday' }, secrets: { token: secretValue() } });
+      await request(baseUrl)
+        .post(`/api/households/${arranged.householdId}/plugins/${arranged.plugin.slug}/disable`)
+        .set(arranged.owner.headers)
+        .send({})
+        .expect(200);
+
+      const after = await readHouseholdSettings(arranged).expect(200);
+      expect(after.body).toEqual({
+        config: { digestDay: 'friday' },
+        secrets: [{ name: 'token', set: true, updatedAt: ISO_TIME }],
+      });
+    });
+
+    it('a household admin of another household is refused (#581)', async () => {
+      const arranged = await arrange();
+      const otherOwner = await actors.user();
+      const { household: other } = await actors.householdWithMembers({ owner: otherOwner });
+      await switchOnHousehold(arranged, 200, { secrets: { token: secretValue() } });
+
+      // The other household's owner manages plugins there, and reads nothing here.
+      await readHouseholdSettings(arranged, otherOwner).expect(403);
+      await readHouseholdSettings(arranged, otherOwner, other.id).expect(200);
+    });
+
+    it('a member who is not a household admin is refused (#581)', async () => {
+      const member = await actors.user();
+      const arranged = await arrange(SETTINGS, [{ actor: member, role: 'HouseholdMember' }]);
+
+      await readHouseholdSettings(arranged, member).expect(403);
+    });
+
+    it('a user who is not a server admin is refused the server read (#581)', async () => {
+      const arranged = await arrange();
+
+      await readServerSettings(arranged, arranged.owner).expect(403);
+    });
+
+    it('an unknown plugin is a 404 and an uninstalled one a 410, as the write answers (#581)', async () => {
+      const arranged = await arrange();
+
+      await request(baseUrl).get(`${PLUGINS_PATH}/no-such-plugin/settings`).set(arranged.admin.headers).expect(404);
+      await request(baseUrl)
+        .get(`/api/households/${arranged.householdId}/plugins/no-such-plugin/settings`)
+        .set(arranged.owner.headers)
+        .expect(404);
+
+      await request(baseUrl)
+        .post(`${PLUGINS_PATH}/${arranged.plugin.slug}/uninstall`)
+        .set(arranged.admin.headers)
+        .send({})
+        .expect(200);
+
+      await readServerSettings(arranged).expect(410);
+      await readHouseholdSettings(arranged).expect(410);
+    });
+
+    it('a plugin whose manifest leaves a settings part out is a 422 for that part, as the write answers (#581)', async () => {
+      const arranged = await arrange({ server: SETTINGS.server });
+      const noServer = await arrange({ household: SETTINGS.household, server: undefined });
+
+      const household = await readHouseholdSettings(arranged).expect(422);
+      const server = await readServerSettings(noServer).expect(422);
+
+      expect(household.body.code).toBe('PLUGIN_SETTINGS_PART_MISSING');
+      expect(server.body.code).toBe('PLUGIN_SETTINGS_PART_MISSING');
+    });
   });
 });

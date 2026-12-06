@@ -79,7 +79,7 @@ export class PluginUnitPluginTombstonedError extends Error {
  * disabling records an intent about a unit enablement that already exists
  * rather than creating one.
  *
- * The user axis is NOT covered by this rule: `UserPlugin` is a real
+ * A user's unit is NOT covered by this rule: `UserPlugin` is a real
  * surface at any plugin scope (#225), so this error never describes it.
  */
 export class PluginUnitScopeError extends Error {
@@ -115,7 +115,8 @@ export class PluginUnitNotEnrolledError extends Error {
  * supplies no configuration is refused when the document the unit would hold
  * (its retained one, or an empty one for a household with no unit
  * enablement) fails the active `config.household` part's schema, whether or
- * not that part sets `required` (#581). `issues` lists the violations, so
+ * not that part sets `required`, or a required household plugin secret is not
+ * set (#581). `issues` lists the violations, so
  * the client's schema-driven form can render what to fix without a second
  * request; it is empty only for a first switch-on the manifest requires
  * settings for.
@@ -127,13 +128,14 @@ export class PluginUnitConfigRequiredError extends Error {
     public readonly pluginSlug: string,
     public readonly issues: readonly PluginConfigIssue[],
   ) {
-    super(`Plugin '${pluginSlug}' requires household configuration before it can be enabled`);
+    super(`Plugin '${pluginSlug}' needs settings or secrets for this household before it can be switched on`);
   }
 }
 
 /**
  * A switch-on refused while the server's settings (`Plugin.config`) fail the
- * active `config.server` part's schema (#697, #581). The dormancy rule
+ * active `config.server` part's schema, or a required server plugin secret is
+ * not set (#697, #581). The dormancy rule
  * judges the server's document for every unit, and reads every household and
  * user unit `unavailable` while the schema rejects it, so a switch-on would
  * leave its unit switched on in a state the read calls dormant. Refused for a
@@ -146,7 +148,7 @@ export class PluginServerSettingsRequiredError extends Error {
 
   constructor(public readonly pluginSlug: string) {
     super(
-      `Plugin '${pluginSlug}' can't be switched on until a server admin saves settings its current version accepts`,
+      `Plugin '${pluginSlug}' can't be switched on until a server admin saves the settings or secrets its current version needs`,
     );
   }
 }

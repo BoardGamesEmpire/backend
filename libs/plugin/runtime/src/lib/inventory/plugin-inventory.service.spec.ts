@@ -1406,19 +1406,22 @@ describe('PluginInventoryService', () => {
     it.each([
       ['household', () => service.listForHousehold('hh-1', { skip: 0, pageSize: 25 }, unitCeiling)],
       ['user', () => service.listForUser('user-1', { skip: 0, pageSize: 25 }, unitCeiling)],
-    ] as const)('the %s read filters tombstones unconditionally — there is no flag to pass', async (_scope, read) => {
-      db.plugin.findMany.mockResolvedValue([] as never);
-      db.plugin.count.mockResolvedValue(0 as never);
+    ] as const)(
+      'the %s read filters uninstalled plugins unconditionally — there is no flag to pass',
+      async (_scope, read) => {
+        db.plugin.findMany.mockResolvedValue([] as never);
+        db.plugin.count.mockResolvedValue(0 as never);
 
-      await read();
+        await read();
 
-      // Inside the scope the list names, which it keeps beside the ceiling, so
-      // no ceiling can drop it.
-      expect(unitCeiling.mock.calls[0]?.[0]).toMatchObject({ uninstalledAt: null });
-      const where = db.plugin.findMany.mock.calls[0]?.[0]?.where;
-      expect(where?.AND).toEqual(expect.arrayContaining([expect.objectContaining({ uninstalledAt: null })]));
-      expect(db.plugin.count).toHaveBeenCalledWith({ where });
-    });
+        // Inside the scope the list names, which it keeps beside the ceiling, so
+        // no ceiling can drop it.
+        expect(unitCeiling.mock.calls[0]?.[0]).toMatchObject({ uninstalledAt: null });
+        const where = db.plugin.findMany.mock.calls[0]?.[0]?.where;
+        expect(where?.AND).toEqual(expect.arrayContaining([expect.objectContaining({ uninstalledAt: null })]));
+        expect(db.plugin.count).toHaveBeenCalledWith({ where });
+      },
+    );
 
     it.each([
       [
