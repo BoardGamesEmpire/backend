@@ -17,13 +17,13 @@ import {
   PluginConsentActKind,
   PluginGrantScope,
 } from '@bge/database';
-import type { PluginManifestValidationResult, PluginSecretDeclaration } from '@boardgamesempire/plugin-manifest';
+import type { PluginManifestValidationResult } from '@boardgamesempire/plugin-manifest';
 import { Inject, Injectable } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PluginConfigValidationError } from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import { isSameConfigDocument } from '../config/same-config-document';
-import { settingsSchemaTargetOf, writableSettingsSchemaTargetOf } from '../config/settings-part';
+import { declaredSecretsOf, settingsSchemaTargetOf, writableSettingsSchemaTargetOf } from '../config/settings-part';
 import type { ConsentUnitChange } from '../events/consent-unit.events';
 import { householdSwitchSnapshot, userSwitchSnapshot } from '../events/plugin-event-snapshots';
 import type { PluginSecretTimestamps } from '../events/plugin.events';
@@ -32,10 +32,9 @@ import { activeManifestOf } from '../manifest/active-manifest';
 import { revalidateStoredManifest } from '../manifest/stored-manifest';
 import type { PluginModuleOptions } from '../plugin-module.options';
 import { MODULE_OPTIONS_TOKEN } from '../plugin-module.options';
-import type { PluginSecretStatus } from '../secrets/plugin-secret.service';
-import { PluginSecretService } from '../secrets/plugin-secret.service';
-import type { PluginSecretChanges } from '../secrets/sent-secrets';
-import { secretNamesAfter, secretTimestampsOf, sentSecretChanges } from '../secrets/sent-secrets';
+import type { PluginSecretChangeResult, PluginSecretStatus } from '../secrets/plugin-secret.service';
+import { changedSecretNames, PluginSecretService } from '../secrets/plugin-secret.service';
+import { secretNamesAfter, sentSecretChanges } from '../secrets/sent-secrets';
 import { assertHouseholdAdmin } from '../units/household-admin-assertion';
 import { assertHeldConfigSatisfiesGate } from '../units/household-config-gate';
 import { assertHouseholdSurface, loadLivingPlugin } from '../units/living-plugin';
@@ -134,22 +133,19 @@ interface ConsentActClaimRow {
 }
 
 /** A household's set plugin secrets by name and time, before and after the act wrote the ones it sent (#581). */
-interface SecretTimesWritten {
-  readonly after: PluginSecretTimestamps;
-  readonly before: PluginSecretTimestamps;
-}
+type SecretTimesWritten = Pick<PluginSecretChangeResult, 'after' | 'before'>;
 
 /** What a written act did to its unit enablement besides leaving it as `unit`. */
 interface UnitEffects {
   readonly configWritten: boolean;
 
   /**
-   * The household's set secrets by name and time before the act changed
-   * them (#581). Null when the act changed no secret: it sent none, or only
-   * clears of secrets that are not set. The times after come from the status
-   * read that ends the act's transaction.
+   * The household's secret change the act wrote (#581): the names it
+   * changed, their times before and after, and the status after. Null when
+   * the act wrote none: it sent none, or only clears of secrets that are not
+   * set.
    */
-  readonly secretsBefore: PluginSecretTimestamps | null;
+  readonly secretChange: PluginSecretChangeResult | null;
 
   readonly switchedOff: boolean;
 }
@@ -312,7 +308,11 @@ export class PluginConsentActService {
         ...(config === undefined ? [] : this.configSchema.validate({ ...householdTarget, config })),
         ...(sentSecrets === undefined
           ? []
-          : this.secretStore.validateChanges(plugin.slug, householdSecretsDeclared(named.active), sentSecrets)),
+          : this.secretStore.validateChanges(
+              plugin.slug,
+              declaredSecretsOf(named.active.manifest, 'household'),
+              sentSecrets,
+            )),
       ];
 
       if (issues.length > 0) {
@@ -438,17 +438,18 @@ export class PluginConsentActService {
 
       // The household's secrets as the act finds them, read only when it
       // sends some: what its event's before-snapshot names, and whether what
-      // it sends changes anything (#581).
-      const secretsBefore =
-        secretChanges === null
-          ? null
-          : await this.secretStore.timestamps(tx, {
-              declared: householdSecretsDeclared(named.active),
-              pluginId: plugin.id,
-              unit,
-            });
+      // it sends changes anything, judged by the rule the write applies
+      // (#581). Judged here, before the act is written, because the secrets
+      // are written last, after the unit enablement, in the lock order the
+      // household settings PATCH takes too.
+      const householdSecrets = {
+        declared: declaredSecretsOf(named.active.manifest, 'household'),
+        pluginId: plugin.id,
+        unit,
+      };
+      const secretsBefore = secretChanges === null ? null : await this.secretStore.timestamps(tx, householdSecrets);
       const secretsChange =
-        secretChanges !== null && secretsBefore !== null && changesSecrets(secretChanges, secretsBefore);
+        secretChanges !== null && secretsBefore !== null && changedSecretNames(secretChanges, secretsBefore).length > 0;
 
       if (kind === 'SwitchOn') {
         // A sent value always writes, so a switch-on that sends one is never
@@ -531,7 +532,7 @@ export class PluginConsentActService {
         unit: unitAfter,
         switchedOff: effects.switchedOff ?? false,
         configWritten: effects.configWritten ?? false,
-        secretsBefore: effects.secretsBefore ?? null,
+        secretChange: effects.secretChange ?? null,
       });
 
       if (kind !== 'SwitchOn') {
@@ -577,15 +578,18 @@ export class PluginConsentActService {
               });
 
         // The household's secrets last, after the unit enablement, as the
-        // household settings PATCH writes them after its own (#581).
-        if (secretChanges !== null && secretsChange) {
-          await this.secretStore.write(tx, { changes: secretChanges, pluginId: plugin.id, unit });
-        }
+        // household settings PATCH writes them after its own (#581). The
+        // times read above are the change's before, not read again.
+        const secretChange =
+          secretChanges !== null && secretsBefore !== null && secretsChange
+            ? await this.secretStore.applyChanges(tx, {
+                ...householdSecrets,
+                changes: secretChanges,
+                before: secretsBefore,
+              })
+            : null;
 
-        return writtenOutcome(written, {
-          configWritten: configToWrite !== undefined,
-          secretsBefore: secretsChange ? secretsBefore : null,
-        });
+        return writtenOutcome(written, { configWritten: configToWrite !== undefined, secretChange });
       }
 
       const written = await tx.userPlugin.upsert({
@@ -599,12 +603,16 @@ export class PluginConsentActService {
 
     // The unit's secret status is read in the act's transaction, so nothing
     // awaited sits between the commit and the act's event: a read that fails
-    // rolls the act back whole (#581). The same read gives the event the
-    // times after the act's secret writes.
+    // rolls the act back whole (#581). An act that wrote secrets has that
+    // read already, from its secret change, which gave the event its times.
     const { outcome, secretStatus } = await this.db.$transaction(async (tx) => {
       const acted = await runAct(tx);
+      const written = acted.changed ? acted.secretChange : null;
 
-      return { outcome: acted, secretStatus: await this.unitSecretStatus(tx, plugin.id, named.active, unit) };
+      return {
+        outcome: acted,
+        secretStatus: written?.status ?? (await this.unitSecretStatus(tx, plugin.id, named.active, unit)),
+      };
     });
 
     if (!outcome.changed) {
@@ -617,7 +625,7 @@ export class PluginConsentActService {
       };
     }
 
-    this.emitActEvent(outcome, secretStatus, initiatedAt);
+    this.emitActEvent(outcome, initiatedAt);
 
     return {
       act: outcome.act,
@@ -639,9 +647,9 @@ export class PluginConsentActService {
     active: PluginManifestValidationResult,
     unit: ConsentActUnit,
   ): Promise<readonly PluginSecretStatus[]> {
-    const part = unit.scopeType === 'Household' ? active.manifest.config.household : active.manifest.config.user;
+    const declared = declaredSecretsOf(active.manifest, unit.scopeType === 'Household' ? 'household' : 'user');
 
-    return this.secretStore.status(tx, { declared: part?.secrets ?? [], pluginId, unit });
+    return this.secretStore.status(tx, { declared, pluginId, unit });
   }
 
   /**
@@ -834,16 +842,11 @@ export class PluginConsentActService {
    * unit already on, with no document supplied or the one it holds (#903),
    * answers `changed: false`, writes nothing and announces nothing.
    */
-  private emitActEvent(
-    outcome: Extract<ActOutcome, { changed: true }>,
-    secretStatus: readonly PluginSecretStatus[],
-    initiatedAt: Date,
-  ): void {
+  private emitActEvent(outcome: Extract<ActOutcome, { changed: true }>, initiatedAt: Date): void {
     const { act, rows, unitBefore, unit } = outcome;
+    // What the write changed decides, not what was judged before it.
     const secretsWritten =
-      outcome.secretsBefore === null
-        ? null
-        : { before: outcome.secretsBefore, after: secretTimestampsOf(secretStatus) };
+      outcome.secretChange !== null && outcome.secretChange.changedNames.length > 0 ? outcome.secretChange : null;
 
     emitConsentActEvent(
       this.emitter,
@@ -907,18 +910,4 @@ function unitChange(
 
 function isHouseholdEnablement(row: UnitEnablement): row is HouseholdPlugin {
   return 'householdId' in row;
-}
-
-/** The plugin secrets the active manifest's household part declares; none without the part (#581). */
-function householdSecretsDeclared(active: PluginManifestValidationResult): readonly PluginSecretDeclaration[] {
-  return active.manifest.config.household?.secrets ?? [];
-}
-
-/**
- * Whether writing `changes` over the secrets set now changes any (#581): a
- * sent value always writes, a fresh time if nothing else; a clear changes
- * only a secret that is set.
- */
-function changesSecrets(changes: PluginSecretChanges, setNow: PluginSecretTimestamps): boolean {
-  return Object.entries(changes).some(([name, value]) => value !== null || Object.hasOwn(setNow, name));
 }

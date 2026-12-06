@@ -51,7 +51,7 @@ import {
   PluginLifecycleTombstonedError,
   PluginReinstallConflictError,
   PluginServerSettingsRequiredError,
-  PluginSettingsPartMissingError,
+  PluginSettingsUndeclaredError,
   PluginStaticAnalysisUnavailableError,
   PluginUnitAuthorityError,
   PluginUnitConfigRequiredError,
@@ -153,11 +153,14 @@ const ACTIVITY_RANGE_COPY: Readonly<Record<PluginActivityRangeRefusal, I18nPath>
   to_in_future: 'errors.plugin.activity_range_to_in_future',
 };
 
-/** One message per settings part, so the copy names the part in the reader's language, not as an English token (#581). */
-const SETTINGS_PART_MISSING_COPY: Readonly<Record<PluginSettingsPart, I18nPath>> = {
-  household: 'errors.plugin.settings_part_missing_household',
-  server: 'errors.plugin.settings_part_missing_server',
-  user: 'errors.plugin.settings_part_missing_user',
+/**
+ * One message per settings part, so the copy names the part in the reader's
+ * language, not as an English token (#581).
+ */
+const SETTINGS_UNDECLARED_COPY: Readonly<Record<PluginSettingsPart, I18nPath>> = {
+  household: 'errors.plugin.settings_undeclared_household',
+  server: 'errors.plugin.settings_undeclared_server',
+  user: 'errors.plugin.settings_undeclared_user',
 };
 
 const LINK_REFUSAL_COPY: Readonly<Record<PluginArtifactLinkRefusal, I18nPath>> = {
@@ -526,10 +529,17 @@ function buildRenderers(): RendererMap {
   // client's schema-driven form renders what to fix without a second
   // request, and is empty only for a first switch-on the manifest requires
   // settings for.
+  // `documentRequired` tells a first switch-on that brought no settings
+  // document, where the household part is required, from settings that do
+  // not fit: no secret can stand in for the document, so its copy asks for the
+  // document itself (#581).
   renders(PluginUnitConfigRequiredError, (exception) => ({
     status: Http.Conflict,
-    message: t('errors.plugin.unit_config_required', { slug: exception.pluginSlug }),
-    fields: { slug: exception.pluginSlug, issues: exception.issues },
+    message: t(
+      exception.documentRequired ? 'errors.plugin.unit_config_document_required' : 'errors.plugin.unit_config_required',
+      { slug: exception.pluginSlug },
+    ),
+    fields: { slug: exception.pluginSlug, issues: exception.issues, documentRequired: exception.documentRequired },
   }));
 
   // A switch-on refused while the server's settings fail the active schema
@@ -660,12 +670,13 @@ function buildRenderers(): RendererMap {
     fields: { slug: exception.pluginSlug, scope: exception.scope },
   }));
 
-  // Settings written for a kind of consent unit the manifest has no part for
-  // (#581): nothing the caller could send makes the write valid. The scope
-  // refusal above runs first, for a plugin with no household surface at all.
-  renders(PluginSettingsPartMissingError, (exception) => ({
+  // Settings written or read for a kind of consent unit the manifest has no
+  // part for (#581): nothing the caller could send makes the write valid, and
+  // a read has nothing to show. The scope refusal above runs first, for a
+  // plugin with no household surface at all.
+  renders(PluginSettingsUndeclaredError, (exception) => ({
     status: Http.UnprocessableEntity,
-    message: t(SETTINGS_PART_MISSING_COPY[exception.part], { slug: exception.slug }),
+    message: t(SETTINGS_UNDECLARED_COPY[exception.part], { slug: exception.slug }),
     fields: { slug: exception.slug, part: exception.part },
   }));
 

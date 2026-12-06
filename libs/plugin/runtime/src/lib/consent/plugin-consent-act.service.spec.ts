@@ -17,7 +17,7 @@ import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
 import {
   PluginConfigSchemaUnusableError,
   PluginConfigValidationError,
-  PluginSettingsPartMissingError,
+  PluginSettingsUndeclaredError,
 } from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import {
@@ -690,7 +690,7 @@ describe('PluginConsentActService', () => {
           service.switchOn({ ...householdSwitchOn, config: { webhookUrl: 'https://example.test/hook' } }),
         ).rejects.toEqual(
           expect.objectContaining({
-            constructor: PluginSettingsPartMissingError,
+            constructor: PluginSettingsUndeclaredError,
             slug: 'demo-sink',
             part: 'household',
           }),
@@ -701,7 +701,7 @@ describe('PluginConsentActService', () => {
 
       it('refuses a household switch-on that sends secrets, before any lock: no household holds secrets for it', async () => {
         await expect(service.switchOn({ ...householdSwitchOn, secrets: { token: 'k' } })).rejects.toEqual(
-          expect.objectContaining({ constructor: PluginSettingsPartMissingError, part: 'household' }),
+          expect.objectContaining({ constructor: PluginSettingsUndeclaredError, part: 'household' }),
         );
         expect(db.$transaction).not.toHaveBeenCalled();
         expectNothingWritten();

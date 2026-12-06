@@ -1231,6 +1231,10 @@ _Avoid_: capability surface, DI scope
 A credential a plugin's settings need, such as an API key or a webhook link, declared in the plugin manifest for the server, a household or a user. It is stored encrypted, apart from the settings document, and never shown again: a response says only whether it is set and since when. It is deleted when the plugin is uninstalled.
 _Avoid_: password, token on its own, credential setting
 
+**Settings part**:
+The settings a plugin manifest declares for one kind of consent unit: the server's, a household's or a user's. Each part has its own schema, its own plugin secrets and its own settings document for each unit of that kind. A plugin with no part for a kind of unit has no settings there, and a write or read of them is refused as undeclared.
+_Avoid_: config section, settings block
+
 **Forbidden import**:
 Code in a plugin that reaches for the server's internals or for raw network or database access, found by a scan at install. A hit blocks the install unless whoever installs it accepts that exact import on the record, since the scan is a check for honest authors, not a sandbox.
 _Avoid_: sandbox, security scan

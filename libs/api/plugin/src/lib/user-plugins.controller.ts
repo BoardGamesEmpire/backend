@@ -31,7 +31,7 @@ import {
   ReviewConsentDto,
   SwitchOnUserPluginDto,
   ToggleConsentDto,
-  UserPluginUnitResponseDto,
+  UserUnitEnablementResponseDto,
 } from './dto';
 import { PluginExceptionFilter } from './filters/plugin-exception.filter';
 import { PLUGIN_ACTIVITY_RANGE_DESCRIPTION, PLUGIN_ACTIVITY_RANGE_REFUSED_RESPONSE } from './plugin-activity.openapi';
@@ -287,7 +287,7 @@ export class UserPluginsController {
       'the state you left. The response lists each plugin secret the plugin declares for you with whether it is ' +
       'set and since when (unit.secrets), never a value (#581).',
   })
-  @ApiOkResponse({ type: UserPluginUnitResponseDto })
+  @ApiOkResponse({ type: UserUnitEnablementResponseDto })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Not a session user (API keys cannot act as a user here)' })
   @ApiResponse({ status: Http.NotFound, description: 'Plugin not installed, or no enablement anchor exists' })

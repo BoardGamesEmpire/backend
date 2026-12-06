@@ -49,7 +49,7 @@ describe('settings keys named like Object.prototype methods (#581)', () => {
 
   const patch = ({ admin, plugin }: Arranged, body: string) =>
     request(baseUrl)
-      .patch(`/api/plugins/${plugin.slug}/config`)
+      .patch(`/api/plugins/${plugin.slug}/settings`)
       .set(admin.headers)
       .set('Content-Type', 'application/json')
       .send(body);

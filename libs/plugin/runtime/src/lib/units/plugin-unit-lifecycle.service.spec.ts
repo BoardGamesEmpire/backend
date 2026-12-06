@@ -7,7 +7,7 @@ import { PluginEvent } from '@boardgamesempire/plugin-contract';
 import type { PluginManifest, PluginSettingsOverrides } from '@boardgamesempire/plugin-manifest';
 import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
 import { Logger } from '@nestjs/common';
-import { PluginConfigValidationError, PluginSettingsPartMissingError } from '../config/config-schema.errors';
+import { PluginConfigValidationError, PluginSettingsUndeclaredError } from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import { PluginUnitSwitchedOffEvent } from '../events/consent-unit.events';
 import { HouseholdPluginConfigUpdatedEvent } from '../events/plugin.events';
@@ -598,7 +598,7 @@ describe('PluginUnitLifecycleService', () => {
       await expect(
         service.updateHouseholdConfig({ ...enableInput, config: { webhookUrl: 'https://z' } }),
       ).rejects.toEqual(
-        expect.objectContaining({ constructor: PluginSettingsPartMissingError, slug: 'demo-sink', part: 'household' }),
+        expect.objectContaining({ constructor: PluginSettingsUndeclaredError, slug: 'demo-sink', part: 'household' }),
       );
       expect(db.$transaction).not.toHaveBeenCalled();
     });
@@ -748,7 +748,7 @@ describe('PluginUnitLifecycleService', () => {
         );
 
         await expect(service.updateHouseholdConfig({ ...enableInput, secrets: { token: TOKEN } })).rejects.toEqual(
-          expect.objectContaining({ constructor: PluginSettingsPartMissingError, part: 'household' }),
+          expect.objectContaining({ constructor: PluginSettingsUndeclaredError, part: 'household' }),
         );
         expect(db.$transaction).not.toHaveBeenCalled();
       });
@@ -796,13 +796,15 @@ describe('PluginUnitLifecycleService', () => {
     const STORED_AT = new Date('2026-12-01T09:00:00.000Z');
     const TOKEN = 'hh-token-the-value-itself';
 
+    const SCHEMA = { type: 'object', properties: { webhookUrl: { type: 'string' } } };
+
     /** The household part declares a `webhookUrl` setting and a required `token` secret. */
     const withHouseholdSecret = () =>
       makePlugin({
         manifestJson: householdManifest({
           household: {
-            schema: { type: 'object', properties: { webhookUrl: { type: 'string' } } },
-            required: false,
+            schema: SCHEMA,
+            required: true,
             secrets: [
               { name: 'token', label: 'Token', required: true },
               { name: 'signingKey', label: 'Signing key', required: false },
@@ -811,7 +813,10 @@ describe('PluginUnitLifecycleService', () => {
         }) as unknown as Prisma.JsonValue,
       });
 
-    it('reads the unit document and each declared secret in declaration order, never a value', async () => {
+    // A household admin never receives the plugin manifest, so the read
+    // carries the part's schema, its `required` and each secret's
+    // declaration: everything the form is drawn from (#581).
+    it('reads the schema, required, the unit document and each declared secret in order, never a value', async () => {
       db.plugin.findUnique.mockResolvedValue(withHouseholdSecret());
       db.householdPlugin.findUnique.mockResolvedValue(makeHouseholdRow({ config: { webhookUrl: 'https://z' } }));
       db.pluginSecret.findMany.mockResolvedValue([{ name: 'token', updatedAt: STORED_AT }] as never);
@@ -819,10 +824,19 @@ describe('PluginUnitLifecycleService', () => {
       const settings = await service.readHouseholdSettings(enableInput);
 
       expect(settings).toEqual({
+        schema: SCHEMA,
+        required: true,
         config: { webhookUrl: 'https://z' },
         secrets: [
-          { name: 'token', set: true, updatedAt: STORED_AT },
-          { name: 'signingKey', set: false, updatedAt: null },
+          { name: 'token', label: 'Token', description: null, required: true, set: true, updatedAt: STORED_AT },
+          {
+            name: 'signingKey',
+            label: 'Signing key',
+            description: null,
+            required: false,
+            set: false,
+            updatedAt: null,
+          },
         ],
       });
       expect(JSON.stringify(settings)).not.toContain(TOKEN);
@@ -843,13 +857,15 @@ describe('PluginUnitLifecycleService', () => {
       db.householdPlugin.findUnique.mockResolvedValue(null);
       db.pluginSecret.findMany.mockResolvedValue([]);
 
-      await expect(service.readHouseholdSettings(enableInput)).resolves.toEqual({
-        config: {},
-        secrets: [
-          { name: 'token', set: false, updatedAt: null },
-          { name: 'signingKey', set: false, updatedAt: null },
-        ],
-      });
+      await expect(service.readHouseholdSettings(enableInput)).resolves.toEqual(
+        expect.objectContaining({
+          config: {},
+          secrets: [
+            expect.objectContaining({ name: 'token', set: false, updatedAt: null }),
+            expect.objectContaining({ name: 'signingKey', set: false, updatedAt: null }),
+          ],
+        }),
+      );
     });
 
     it('reads a switched-off unit: the settings are kept while it is off', async () => {
@@ -857,10 +873,9 @@ describe('PluginUnitLifecycleService', () => {
         makeHouseholdRow({ config: { webhookUrl: 'https://kept' }, enabled: false }),
       );
 
-      await expect(service.readHouseholdSettings(enableInput)).resolves.toEqual({
-        config: { webhookUrl: 'https://kept' },
-        secrets: [],
-      });
+      await expect(service.readHouseholdSettings(enableInput)).resolves.toEqual(
+        expect.objectContaining({ config: { webhookUrl: 'https://kept' }, secrets: [] }),
+      );
     });
 
     it('runs no secrets query for a household part that declares none', async () => {
@@ -915,7 +930,7 @@ describe('PluginUnitLifecycleService', () => {
       );
 
       await expect(service.readHouseholdSettings(enableInput)).rejects.toEqual(
-        expect.objectContaining({ constructor: PluginSettingsPartMissingError, slug: 'demo-sink', part: 'household' }),
+        expect.objectContaining({ constructor: PluginSettingsUndeclaredError, slug: 'demo-sink', part: 'household' }),
       );
       expect(db.householdPlugin.findUnique).not.toHaveBeenCalled();
     });

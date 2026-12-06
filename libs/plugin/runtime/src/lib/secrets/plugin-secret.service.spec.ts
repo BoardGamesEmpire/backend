@@ -4,7 +4,7 @@ import { EncryptionService } from '@bge/services';
 import type { PluginSecretDeclaration } from '@boardgamesempire/plugin-manifest';
 import { PLUGIN_SECRET_MAX_LENGTH } from '@boardgamesempire/plugin-manifest';
 import { Logger } from '@nestjs/common';
-import { PluginSecretService } from './plugin-secret.service';
+import { changedSecretNames, PluginSecretService, secretTimestampsOf } from './plugin-secret.service';
 
 /** One `plugin_secrets` row as the fake table holds it. */
 interface SecretRow {
@@ -144,6 +144,71 @@ describe('PluginSecretService (#581)', () => {
 
   afterEach(() => {
     errorLog.mockRestore();
+  });
+
+  // The one secret change every settings writer runs inside its transaction
+  // (#581): the server and household PATCHes and the household switch-on.
+  describe('applyChanges', () => {
+    it('answers the names it changed, the times before and after, and the status after (#581)', async () => {
+      await service.write(db, { pluginId: 'plugin-1', unit: HOUSEHOLD, changes: { webhookUrl: 'old' } });
+      clock = new Date('2026-12-05T11:00:00.000Z');
+
+      const result = await service.applyChanges(db, {
+        declared,
+        pluginId: 'plugin-1',
+        unit: HOUSEHOLD,
+        changes: { apiKey: 'k-1', webhookUrl: null },
+      });
+
+      expect(result.changedNames).toEqual(['apiKey', 'webhookUrl']);
+      expect(result.before).toEqual({ webhookUrl: '2026-12-05T10:00:00.000Z' });
+      expect(result.after).toEqual({ apiKey: '2026-12-05T11:00:00.000Z' });
+      expect(result.status).toEqual([
+        { name: 'apiKey', set: true, updatedAt: new Date('2026-12-05T11:00:00.000Z') },
+        { name: 'webhookUrl', set: false, updatedAt: null },
+      ]);
+    });
+
+    it('writes nothing for no changes, and answers one read as both before and after (#581)', async () => {
+      await service.write(db, { pluginId: 'plugin-1', unit: SERVER, changes: { apiKey: 'a' } });
+      table.delegate.findMany.mockClear();
+
+      const result = await service.applyChanges(db, { declared, pluginId: 'plugin-1', unit: SERVER, changes: null });
+
+      expect(result.changedNames).toEqual([]);
+      expect(result.before).toEqual({ apiKey: '2026-12-05T10:00:00.000Z' });
+      expect(result.after).toEqual(result.before);
+      expect(table.delegate.findMany).toHaveBeenCalledTimes(1);
+      expect(table.delegate.upsert).toHaveBeenCalledTimes(1);
+      expect(table.delegate.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('takes the times before from a caller that already read them, and reads only the status (#581)', async () => {
+      const before = { webhookUrl: '2026-12-01T00:00:00.000Z' };
+
+      const result = await service.applyChanges(db, {
+        declared,
+        pluginId: 'plugin-1',
+        unit: HOUSEHOLD,
+        changes: { apiKey: 'k-1' },
+        before,
+      });
+
+      expect(result.before).toBe(before);
+      expect(table.delegate.findMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('answers no changed name for a clear of a secret that is not set (#581)', async () => {
+      const result = await service.applyChanges(db, {
+        declared,
+        pluginId: 'plugin-1',
+        unit: SERVER,
+        changes: { apiKey: null },
+      });
+
+      expect(result.changedNames).toEqual([]);
+      expect(result.before).toEqual(result.after);
+    });
   });
 
   describe('write', () => {
@@ -425,5 +490,31 @@ describe('PluginSecretService (#581)', () => {
 
       expect(table.rows.map((row) => row.pluginId)).toEqual(['plugin-2']);
     });
+  });
+});
+
+describe('secretTimestampsOf (#581)', () => {
+  it("names each set secret with its ISO time and leaves an unset one out, so a write's status and its event agree from one read", () => {
+    expect(
+      secretTimestampsOf([
+        { name: 'apiKey', set: true, updatedAt: new Date('2026-12-05T10:00:00.000Z') },
+        { name: 'webhookUrl', set: false, updatedAt: null },
+      ]),
+    ).toEqual({ apiKey: '2026-12-05T10:00:00.000Z' });
+  });
+});
+
+describe('changedSecretNames (#581)', () => {
+  it('counts every sent value, set or not, and a clear only of a secret that is set, in write order', () => {
+    expect(
+      changedSecretNames(
+        { webhookUrl: 'https://hook.test', apiKey: 'k-again', token: null, stale: null },
+        { apiKey: '2026-12-05T10:00:00.000Z', token: '2026-12-05T10:00:00.000Z' },
+      ),
+    ).toEqual(['apiKey', 'token', 'webhookUrl']);
+  });
+
+  it('answers none for clears of secrets that are not set', () => {
+    expect(changedSecretNames({ apiKey: null }, {})).toEqual([]);
   });
 });

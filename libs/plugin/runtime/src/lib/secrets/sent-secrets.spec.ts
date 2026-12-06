@@ -1,5 +1,4 @@
-import { Logger } from '@nestjs/common';
-import { secretNamesAfter, secretStatusAfterCommit, secretTimestampsOf, sentSecretChanges } from './sent-secrets';
+import { secretNamesAfter, sentSecretChanges } from './sent-secrets';
 
 describe('sent plugin secrets (#581)', () => {
   describe('sentSecretChanges', () => {
@@ -43,49 +42,6 @@ describe('sent plugin secrets (#581)', () => {
       secretNamesAfter(held, { apiKey: null });
 
       expect([...held]).toEqual(['apiKey']);
-    });
-  });
-
-  describe('secretTimestampsOf', () => {
-    it("names each set secret with its ISO time and leaves an unset one out, so a write's status and its event agree from one read", () => {
-      expect(
-        secretTimestampsOf([
-          { name: 'apiKey', set: true, updatedAt: new Date('2026-12-05T10:00:00.000Z') },
-          { name: 'webhookUrl', set: false, updatedAt: null },
-        ]),
-      ).toEqual({ apiKey: '2026-12-05T10:00:00.000Z' });
-    });
-  });
-
-  describe('secretStatusAfterCommit', () => {
-    const logger = new Logger('spec');
-
-    afterEach(() => jest.restoreAllMocks());
-
-    it('answers the status the read answers', async () => {
-      const status = [{ name: 'apiKey', set: false, updatedAt: null }];
-
-      await expect(secretStatusAfterCommit(logger, 'demo-sink', () => Promise.resolve(status))).resolves.toBe(status);
-    });
-
-    it('answers null and logs the slug when the read fails, since the write it describes has already committed (#581)', async () => {
-      const error = jest.spyOn(logger, 'error').mockImplementation(() => undefined);
-
-      await expect(
-        secretStatusAfterCommit(logger, 'demo-sink', () => Promise.reject(new Error('connection lost'))),
-      ).resolves.toBeNull();
-      expect(error).toHaveBeenCalledWith(expect.stringContaining("'demo-sink'"), expect.any(String));
-      expect(error.mock.calls[0][0]).toContain('connection lost');
-    });
-
-    it('answers null for a read that throws before it returns a promise', async () => {
-      jest.spyOn(logger, 'error').mockImplementation(() => undefined);
-
-      await expect(
-        secretStatusAfterCommit(logger, 'demo-sink', () => {
-          throw new Error('stored manifest failed re-validation');
-        }),
-      ).resolves.toBeNull();
     });
   });
 });

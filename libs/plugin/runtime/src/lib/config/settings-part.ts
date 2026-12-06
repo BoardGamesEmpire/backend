@@ -1,6 +1,6 @@
-import type { PluginManifest, PluginSettingsPart } from '@boardgamesempire/plugin-manifest';
+import type { PluginManifest, PluginSecretDeclaration, PluginSettingsPart } from '@boardgamesempire/plugin-manifest';
 import { PLUGIN_SETTINGS_PARTS } from '@boardgamesempire/plugin-manifest';
-import { PluginSettingsPartMissingError } from './config-schema.errors';
+import { PluginSettingsUndeclaredError } from './config-schema.errors';
 import type { PluginConfigSchemaService, PluginConfigValidationInput } from './plugin-config-schema.service';
 
 /** What `PluginConfigSchemaService` compiles for one settings part: the plugin, its version, the part's schema. */
@@ -23,7 +23,7 @@ export function settingsSchemaTargetOf(
 /**
  * The schema target a settings write validates against (#581). A write to a
  * part the manifest leaves out is refused with
- * `PluginSettingsPartMissingError`: that kind of consent unit has no settings,
+ * `PluginSettingsUndeclaredError`: that kind of consent unit has no settings,
  * so nothing it sends could be valid.
  */
 export function writableSettingsSchemaTargetOf(
@@ -33,10 +33,23 @@ export function writableSettingsSchemaTargetOf(
   const target = settingsSchemaTargetOf(manifest, part);
 
   if (target === null) {
-    throw new PluginSettingsPartMissingError(manifest.slug, part);
+    throw new PluginSettingsUndeclaredError(manifest.slug, part);
   }
 
   return target;
+}
+
+/**
+ * The plugin secrets one settings part of the manifest declares, in its
+ * order (#581); none when the manifest leaves that part out. Every reader
+ * and writer of a unit's secrets names them here, so each lists, writes and
+ * reveals exactly the part's declarations.
+ */
+export function declaredSecretsOf(
+  manifest: PluginManifest,
+  part: PluginSettingsPart,
+): readonly PluginSecretDeclaration[] {
+  return manifest.config[part]?.secrets ?? [];
 }
 
 /**

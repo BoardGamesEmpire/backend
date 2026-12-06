@@ -9,9 +9,8 @@ import { PluginScope } from '@bge/database';
 import type {
   PluginConsentScopeValue,
   PluginManifestValidationResult,
-  PluginServerSettings,
   PluginSettingsPart,
-  PluginUnitSettings,
+  PluginSettingsPartBase,
 } from '@boardgamesempire/plugin-manifest';
 import { isPlainJsonObject } from '@boardgamesempire/plugin-manifest';
 import type { PluginConfigIssue } from '../config/config-schema.errors';
@@ -146,6 +145,6 @@ export function activeManifestOf(
 }
 
 /** Whether a settings part declares a secret it requires (#581); a part left out declares none. */
-function requiresSecret(settings: PluginServerSettings | PluginUnitSettings | undefined): boolean {
+function requiresSecret(settings: PluginSettingsPartBase | undefined): boolean {
   return settings?.secrets.some((secret) => secret.required) ?? false;
 }

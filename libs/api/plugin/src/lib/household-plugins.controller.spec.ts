@@ -52,6 +52,13 @@ const STAGED_PRESENTATION = {
 const UNIT_ROW = { id: 'hp-1', householdId: 'hh-1', pluginId: 'plugin-1', enabled: true } as never;
 // The household secrets' status as the services answer it (#581): names and times, no value.
 const UNIT_SECRETS = [{ name: 'token', set: true, updatedAt: new Date('2026-12-01T00:00:00Z') }];
+/** A household settings read: the part's schema, `required` and each secret's declaration beside its status (#581). */
+const HOUSEHOLD_SETTINGS = {
+  schema: { type: 'object', properties: { digestDay: { type: 'string' } } },
+  required: true,
+  config: { digestDay: 'monday' },
+  secrets: UNIT_SECRETS.map((secret) => ({ ...secret, label: 'Token', description: null, required: true })),
+};
 const SHA = 'a'.repeat(64);
 const ANSWER = { permissionSlug: 'update:calendar', status: PluginGrantStatus.Granted, riskLevel: RiskLevel.Medium };
 const DECIDED_AT = new Date('2026-11-14T00:00:00Z');
@@ -152,7 +159,7 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
     units = {
       disableHousehold: jest.fn().mockResolvedValue({ unit: UNIT_ROW, secrets: UNIT_SECRETS }),
       updateHouseholdConfig: jest.fn().mockResolvedValue({ unit: UNIT_ROW, secrets: UNIT_SECRETS }),
-      readHouseholdSettings: jest.fn().mockResolvedValue({ config: { digestDay: 'monday' }, secrets: UNIT_SECRETS }),
+      readHouseholdSettings: jest.fn().mockResolvedValue(HOUSEHOLD_SETTINGS),
     };
     featureState = { resolveForUnitBySlug: jest.fn().mockResolvedValue(FEATURE_STATE) };
     inventory = { listForHousehold: jest.fn().mockResolvedValue(INVENTORY_PAGE as never) };
@@ -436,15 +443,25 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
   });
 
   it("readSettings reads the route household's settings for the acting user and lists no value (#581)", async () => {
+    auditContext.getLocale.mockReturnValue('de');
+
     const result = await firstValueFrom(controller.readSettings('hh-1', 'demo-sink'));
 
     expect(units.readHouseholdSettings).toHaveBeenCalledWith({
       slug: 'demo-sink',
       householdId: 'hh-1',
       actorId: MOCK_ACTING_USER_ID,
+      locale: 'de',
     });
-    expect(result).toEqual({ config: { digestDay: 'monday' }, secrets: UNIT_SECRETS });
-    expect(Object.keys(result.secrets[0] ?? {}).sort()).toEqual(['name', 'set', 'updatedAt']);
+    expect(result).toEqual(HOUSEHOLD_SETTINGS);
+    expect(Object.keys(result.secrets[0] ?? {}).sort()).toEqual([
+      'description',
+      'label',
+      'name',
+      'required',
+      'set',
+      'updatedAt',
+    ]);
   });
 
   it('readSettings checks manage on THIS household before the service is asked (#581)', () => {
@@ -852,7 +869,7 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
       ['toggleConsent', ':slug/consent/toggle', RequestMethod.POST],
       ['reviewConsent', ':slug/consent/review', RequestMethod.POST],
       ['disable', ':slug/disable', RequestMethod.POST],
-      ['updateConfig', ':slug/config', RequestMethod.PATCH],
+      ['updateConfig', ':slug/settings', RequestMethod.PATCH],
       ['readSettings', ':slug/settings', RequestMethod.GET],
       ['featureStates', ':slug/features', RequestMethod.GET],
       ['activity', ':slug/activity', RequestMethod.GET],

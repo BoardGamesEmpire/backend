@@ -1,5 +1,5 @@
 import type { PluginHeldSettings } from '@bge/database';
-import type { PluginServerSettings, PluginUnitSettings } from '@boardgamesempire/plugin-manifest';
+import type { PluginSettingsPartBase } from '@boardgamesempire/plugin-manifest';
 import { pluginSecretIssue } from '../secrets/plugin-secret.errors';
 import type { PluginConfigIssue } from './config-schema.errors';
 
@@ -17,7 +17,7 @@ import type { PluginConfigIssue } from './config-schema.errors';
  */
 export function missingSecretIssues(
   slug: string,
-  part: PluginServerSettings | PluginUnitSettings | undefined,
+  part: PluginSettingsPartBase | undefined,
   held: Pick<PluginHeldSettings, 'secrets'>,
 ): readonly PluginConfigIssue[] {
   return (part?.secrets ?? [])

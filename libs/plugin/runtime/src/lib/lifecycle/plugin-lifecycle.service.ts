@@ -1,14 +1,15 @@
 import type { PluginUnit } from '@bge/actor-context';
-import type { Plugin, PluginUnitCoordinates } from '@bge/database';
+import { SERVER_PLUGIN_UNIT } from '@bge/actor-context';
+import type { Plugin } from '@bge/database';
 import { DatabaseService, hasLivePluginLoad, Prisma, roleLoading } from '@bge/database';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { PluginConfigValidationError, PluginSettingsPartMissingError } from '../config/config-schema.errors';
+import { PluginConfigValidationError, PluginSettingsUndeclaredError } from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import type { PluginSettingsRead } from '../config/plugin-settings-read';
-import { settingsDocumentOf } from '../config/plugin-settings-read';
+import { settingsReadOf } from '../config/plugin-settings-read';
 import { isSameConfigDocument } from '../config/same-config-document';
-import { writableSettingsSchemaTargetOf } from '../config/settings-part';
+import { declaredSecretsOf, writableSettingsSchemaTargetOf } from '../config/settings-part';
 import { PluginUnitSwitchedOffEvent, PluginUnitSwitchedOnEvent } from '../events/consent-unit.events';
 import { PluginConfigUpdatedEvent, PluginUninstalledEvent } from '../events/plugin.events';
 import { PluginGrantAuthorityService } from '../grants/plugin-grant-authority.service';
@@ -21,7 +22,8 @@ import type { PluginModuleOptions } from '../plugin-module.options';
 import { MODULE_OPTIONS_TOKEN } from '../plugin-module.options';
 import type { PluginSecretStatus } from '../secrets/plugin-secret.service';
 import { PluginSecretService } from '../secrets/plugin-secret.service';
-import { secretStatusAfterCommit, secretTimestampsOf, sentSecretChanges } from '../secrets/sent-secrets';
+import { secretStatusAfterCommit } from '../secrets/secret-status-after-commit';
+import { sentSecretChanges } from '../secrets/sent-secrets';
 import { CLEARED_STAGED_UPDATE } from '../update/staged-update.columns';
 import {
   PluginLifecycleAuthorityError,
@@ -59,14 +61,11 @@ export interface PluginConfigWriteResult {
   readonly secrets: readonly PluginSecretStatus[];
 }
 
-/** The Server unit, whose plugin secrets the server settings write reads and writes (#581). */
-const SERVER_UNIT: PluginUnitCoordinates = { scopeType: 'Server' };
-
 export interface PluginUninstallInput extends PluginLifecycleActionInput {
   /**
-   * Also reset the server's settings and delete retained household/user
-   * config rows; default false — the tombstone exists to preserve them for a
-   * reinstall. Plugin secrets are deleted either way (#581).
+   * Also reset the server's settings and delete each household's and user's
+   * unit enablement with its settings; default false: an uninstalled plugin
+   * keeps them for a reinstall. Plugin secrets are deleted either way (#581).
    */
   readonly purgeData?: boolean;
 }
@@ -98,7 +97,7 @@ export interface PluginUninstallResult {
  * Uninstall (tombstone, not delete): purges every `PluginGrant` (durable
  * denials included — reinstall is fresh consent) and the `PluginPermission`
  * catalog and every plugin secret, retains the row and, by default, the
- * server's settings and the unit config rows; switches every
+ * server's settings and each unit's settings; switches every
  * household and user unit enablement off, so a reinstall finds each unit off
  * and switching one on again is a consent act (#1328); clears any staged
  * update (once cleared, no row names the staged artifact's directory,
@@ -154,9 +153,9 @@ export class PluginLifecycleService {
     // write (#581).
     const target = writableSettingsSchemaTargetOf(validated.manifest, 'server');
     const secretRead = {
-      declared: validated.manifest.config.server?.secrets ?? [],
+      declared: declaredSecretsOf(validated.manifest, 'server'),
       pluginId: plugin.id,
-      unit: SERVER_UNIT,
+      unit: SERVER_PLUGIN_UNIT,
     };
 
     // The document's issues and the secrets' are refused together, so a form
@@ -238,21 +237,17 @@ export class PluginLifecycleService {
       const documentChanged = input.config !== undefined && !isSameConfigDocument(row.config, input.config);
 
       // A sent value always writes, so it is always a change; a clear of a
-      // secret that isn't set is none. The times before the write are what
-      // the event's before-snapshot names (#581).
-      const secretsBefore = secretChanges === null ? null : await this.secrets.timestamps(tx, secretRead);
-      const secretsWritten =
-        secretChanges === null
-          ? []
-          : await this.secrets.write(tx, { changes: secretChanges, pluginId: plugin.id, unit: SERVER_UNIT });
+      // secret that isn't set is none. One read after the write answers the
+      // response's status and the event's after-snapshot (#581).
+      const secretChange = await this.secrets.applyChanges(tx, { ...secretRead, changes: secretChanges });
 
       // A write that changes nothing writes nothing more, announces nothing,
       // and answers the row as it stands (#903).
-      if (!documentChanged && secretsWritten.length === 0) {
+      if (!documentChanged && secretChange.changedNames.length === 0) {
         return {
           changed: false as const,
           updated: await tx.plugin.findUniqueOrThrow({ where: { id: plugin.id } }),
-          status: await this.secrets.status(tx, secretRead),
+          status: secretChange.status,
         };
       }
 
@@ -268,16 +263,13 @@ export class PluginLifecycleService {
               },
             })
           : await tx.plugin.findUniqueOrThrow({ where: { id: plugin.id } });
-      // One read answers the response's status and the event's after-snapshot.
-      const status = await this.secrets.status(tx, secretRead);
-      const secretsAfter = secretTimestampsOf(status);
 
       return {
         changed: true as const,
-        before: { config: row.config, secrets: secretsBefore ?? secretsAfter },
-        secretsAfter,
+        before: { config: row.config, secrets: secretChange.before },
+        secretsAfter: secretChange.after,
         updated,
-        status,
+        status: secretChange.status,
       };
     });
 
@@ -301,14 +293,16 @@ export class PluginLifecycleService {
   }
 
   /**
-   * The server's settings as they stand: the stored document, and each
-   * declared server secret's status, never a value (#581). Asks what the
-   * write asks: a server admin, a plugin that is installed, and a manifest
-   * with a server part, since a plugin without one has no server settings to
-   * show. Takes no lock: a read of two tables sees a write that lands between
-   * them as either whole or not at all, the way any two reads do.
+   * The server's settings as they stand, with what a form needs to show
+   * them: the server part's schema, the stored document, and each declared
+   * server secret's label, in `locale`, and status, never a value (#581).
+   * Asks what the write asks: a server admin, a plugin that is installed, and
+   * a manifest with a server part, since a plugin without one has no server
+   * settings to show. Takes no lock: a read of two tables sees a write that
+   * lands between them as either whole or not at all, the way any two reads
+   * do.
    */
-  async readServerSettings(slug: string, actorId: string): Promise<PluginSettingsRead> {
+  async readServerSettings(slug: string, actorId: string, locale?: string): Promise<PluginSettingsRead> {
     await this.assertServerAdmin(actorId);
     const plugin = await this.loadLiving(slug);
 
@@ -320,17 +314,19 @@ export class PluginLifecycleService {
     const part = validated.manifest.config.server;
 
     if (part === undefined) {
-      throw new PluginSettingsPartMissingError(plugin.slug, 'server');
+      throw new PluginSettingsUndeclaredError(plugin.slug, 'server');
     }
 
-    return {
-      config: settingsDocumentOf(plugin.config),
-      secrets: await this.secrets.status(this.db, {
-        declared: part.secrets ?? [],
-        pluginId: plugin.id,
-        unit: SERVER_UNIT,
-      }),
-    };
+    const status = await this.secrets.status(this.db, {
+      declared: part.secrets,
+      pluginId: plugin.id,
+      unit: SERVER_PLUGIN_UNIT,
+    });
+
+    return settingsReadOf(part, plugin.config, status, {
+      locale: locale ?? this.options.defaultLocale,
+      defaultLocale: this.options.defaultLocale,
+    });
   }
 
   /**
@@ -354,9 +350,9 @@ export class PluginLifecycleService {
       );
 
       return this.secrets.status(this.db, {
-        declared: validated.manifest.config.server?.secrets ?? [],
+        declared: declaredSecretsOf(validated.manifest, 'server'),
         pluginId: plugin.id,
-        unit: SERVER_UNIT,
+        unit: SERVER_PLUGIN_UNIT,
       });
     });
   }

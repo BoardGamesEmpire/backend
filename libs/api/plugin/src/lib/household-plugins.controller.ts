@@ -50,13 +50,14 @@ import {
   ConsentActResponseDto,
   ConsentSurfaceQueryDto,
   ConsentSurfaceResponseDto,
-  HouseholdPluginUnitResponseDto,
+  HouseholdUnitEnablementResponseDto,
   PluginActivityQueryDto,
   pluginActivityQueryOf,
   PluginActivityReadResponseDto,
   PluginHouseholdInventoryEntryDto,
   PluginSettingsResponseDto,
   ReviewConsentDto,
+  SENT_SECRET_ISSUE_KEYWORDS_TEXT,
   SwitchOnHouseholdPluginDto,
   ToggleConsentDto,
   UpdatePluginConfigDto,
@@ -128,8 +129,8 @@ export class HouseholdPluginsController {
   @ApiOperation({
     summary: 'List the plugins this household can enable, with its own enablement state',
     description:
-      "Driven from the installed set, not from this household's enablement rows: every plugin that admits households " +
-      'appears, with `unit.anchored` false where no row exists yet — so a household that has enabled ' +
+      "Driven from the installed set, not from this household's unit enablements: every plugin that admits " +
+      'households appears, with `unit.anchored` false where no row exists yet — so a household that has enabled ' +
       'nothing still sees what it could enable. A plugin whose scope no longer admits household enablement but ' +
       'for which this household still holds a unit enablement is listed too, with `unit.dormancy` unavailable — a ' +
       'retained unit enablement that serves nothing is exactly what a household admin needs to see. ' +
@@ -251,12 +252,14 @@ export class HouseholdPluginsController {
       'PLUGIN_CONSENT_ACT_STALE: the plugin or a permission risk changed since the consent surface was read; ' +
       'read it again and answer again. PLUGIN_CONSENT_ACT_UNGRANTABLE: a required permission cannot be granted ' +
       'here, which only a server admin can fix. PLUGIN_SERVER_SETTINGS_REQUIRED: the server settings do not fit ' +
-      "the active manifest's config.server schema, so the plugin runs for no one until a server admin saves " +
-      'settings that fit it; refused whether or not config was sent. PLUGIN_UNIT_CONFIG_REQUIRED: no config was ' +
-      "sent, and the settings the unit would hold (its retained document, or an empty one) do not fit the manifest's " +
-      'config.household schema; or a required household secret would not be set (issues[] names it by the path ' +
-      'secrets.<name> with the keyword secret-required); or this is a first switch-on and that part is required ' +
-      '(issues[] names what to fix, and is empty in that last case).',
+      "the active manifest's config.server schema, or a required server secret is not set, so the plugin runs for " +
+      'no one until a server admin saves what it needs; refused whether or not config was sent. ' +
+      'PLUGIN_UNIT_CONFIG_REQUIRED: no config was sent, and the settings the unit would hold (its retained ' +
+      "document, or an empty one) do not fit the manifest's config.household schema; or a required household " +
+      'secret would not be set (issues[] names it by the path secrets.<name> with the keyword secret-required). ' +
+      'issues[] names what to fix, and documentRequired is false. Also this code, with documentRequired true and ' +
+      'an empty issues[]: a first switch-on sent no config while config.household is required. Secrets sent ' +
+      'without a document do not stand in for it.',
   })
   @ApiResponse({
     status: Http.UnprocessableEntity,
@@ -266,7 +269,7 @@ export class HouseholdPluginsController {
       "permissionSlugs say which). PLUGIN_CONFIG_VALIDATION: config does not match the plugin's household " +
       'settings schema, or a sent secret is refused; issues[] names every violation of both together, a ' +
       "document's by its JSON pointer and a secret's by the path secrets.<name> with the keyword " +
-      'secret-undeclared, secret-not-string, secret-empty or secret-too-long. PLUGIN_SETTINGS_PART_MISSING: ' +
+      `${SENT_SECRET_ISSUE_KEYWORDS_TEXT}. PLUGIN_SETTINGS_UNDECLARED: ` +
       'config or secrets were sent, but the plugin has no household settings. ' +
       'PLUGIN_UNIT_SCOPE: the plugin cannot be switched on per household. PLUGIN_CONSENT_ACT_LOCALE: locale is ' +
       'not one this server supports. Also a body that fails validation.',
@@ -400,7 +403,7 @@ export class HouseholdPluginsController {
       'with whether it is set and since when (unit.secrets), never a value (#581).',
   })
   @ApiParam({ name: 'householdId', type: String })
-  @ApiOkResponse({ type: HouseholdPluginUnitResponseDto })
+  @ApiOkResponse({ type: HouseholdUnitEnablementResponseDto })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Not an owner/admin of this household' })
   @ApiResponse({
@@ -440,7 +443,7 @@ export class HouseholdPluginsController {
       'update or reinstall.',
   })
   @ApiParam({ name: 'householdId', type: String })
-  @ApiOkResponse({ type: HouseholdPluginUnitResponseDto })
+  @ApiOkResponse({ type: HouseholdUnitEnablementResponseDto })
   @ApiResponse({
     status: Http.BadRequest,
     description: 'A body that sends neither config nor secrets, or fails validation',
@@ -457,10 +460,9 @@ export class HouseholdPluginsController {
     description:
       'PLUGIN_CONFIG_VALIDATION: the settings document does not fit the household settings schema, or a sent ' +
       "secret is refused; issues[] names every violation of both together, a document's by its JSON pointer " +
-      "and a secret's by the path secrets.<name> with the keyword secret-undeclared, secret-not-string, " +
-      'secret-empty or secret-too-long. ' +
+      `and a secret's by the path secrets.<name> with the keyword ${SENT_SECRET_ISSUE_KEYWORDS_TEXT}. ` +
       'PLUGIN_UNIT_SCOPE: the plugin is server-scoped and has no household surface. ' +
-      'PLUGIN_SETTINGS_PART_MISSING: the plugin has no household settings, so neither a document nor a secret ' +
+      'PLUGIN_SETTINGS_UNDECLARED: the plugin has no household settings, so neither a document nor a secret ' +
       'can be written (#581).',
   })
   @ApiResponse({
@@ -470,7 +472,7 @@ export class HouseholdPluginsController {
       'new version — so the document was judged against the old schema',
   })
   @CheckPolicies((ability) => ability.can(Action.manage, ResourceType.HouseholdPlugin))
-  @Patch(':slug/config')
+  @Patch(':slug/settings')
   updateConfig(
     @Param('householdId') householdId: string,
     @Param('slug') slug: string,
@@ -499,11 +501,13 @@ export class HouseholdPluginsController {
   @ApiOperation({
     summary: "Read this household's plugin settings",
     description:
-      "This household's settings as they stand: the unit's stored document (config) and each plugin secret the " +
-      'active plugin manifest declares for households, with whether it is set and since when (secrets), never a ' +
-      'value (#581). A household that has not switched the plugin on reads an empty document and every secret ' +
-      'not set; a unit that is switched off reads what it kept. The schema is not returned, since the client has ' +
-      'the plugin manifest. Gated as the settings write is: the household owners and admins.',
+      "This household's settings as they stand, with what a settings form needs to draw itself, since a household " +
+      "admin never receives the plugin manifest: the household part's JSON Schema (schema), whether a first " +
+      "switch-on must bring a document (required), the unit's stored document (config), and each plugin secret " +
+      "the active plugin manifest declares for households, with its label and description in the request's " +
+      'language, whether it is required, and whether it is set and since when (secrets), never a value (#581). ' +
+      'A household that has not switched the plugin on reads an empty document and every secret not set; a unit ' +
+      'that is switched off reads what it kept. Gated as the settings write is: the household owners and admins.',
   })
   @ApiParam({ name: 'householdId', type: String })
   @ApiOkResponse({ type: PluginSettingsResponseDto })
@@ -515,7 +519,7 @@ export class HouseholdPluginsController {
     status: Http.UnprocessableEntity,
     description:
       'PLUGIN_UNIT_SCOPE: the plugin is server-scoped and has no household surface. ' +
-      'PLUGIN_SETTINGS_PART_MISSING: the plugin has no household settings to read (#581).',
+      'PLUGIN_SETTINGS_UNDECLARED: the plugin has no household settings to read (#581).',
   })
   @CheckPolicies((ability) => ability.can(Action.manage, ResourceType.HouseholdPlugin))
   // Must stay out of the response cache: read straight after the write that
@@ -533,6 +537,7 @@ export class HouseholdPluginsController {
           slug,
           householdId,
           actorId: this.abilityService.getActingUserId(),
+          locale: this.auditContext.getLocale() ?? undefined,
         }),
       ),
     );

@@ -42,7 +42,10 @@ describe('household config gate', () => {
     /** The `household` part's schema; `requiringSchema` when left out. */
     readonly schema?: Record<string, unknown>;
 
-    /** The `server` part's schema; a permissive one when left out, so the household's document is what a test judges. */
+    /**
+     * The `server` part's schema; a permissive one when left out, so the
+     * household's document is what a test judges.
+     */
     readonly serverSchema?: Record<string, unknown>;
 
     /** The `server` part's plugin secrets; none when left out (#581). */
@@ -128,7 +131,32 @@ describe('household config gate', () => {
   it('refuses a first switch-on with no document when the manifest requires one (#323)', () => {
     const requiring = gate(null, { schema: {}, required: true });
 
-    expect(requiring).toThrow(expect.objectContaining({ constructor: PluginUnitConfigRequiredError, issues: [] }));
+    expect(requiring).toThrow(
+      expect.objectContaining({ constructor: PluginUnitConfigRequiredError, issues: [], documentRequired: true }),
+    );
+  });
+
+  // A required household part asks for a document on a first switch-on, and
+  // the secrets a switch-on sends don't stand in for it, so the refusal says
+  // a document is what is missing rather than listing nothing to fix (#581).
+  it('refuses a first switch-on that sends only secrets to a required part as needing a document (#581)', () => {
+    const secretsOnly = gate(
+      null,
+      { schema: {}, required: true, householdSecrets: [requiredSecret('token')] },
+      'household',
+      CONFORMING_SERVER_DOCUMENT,
+      { householdSecrets: ['token'] },
+    );
+
+    expect(secretsOnly).toThrow(
+      expect.objectContaining({ constructor: PluginUnitConfigRequiredError, issues: [], documentRequired: true }),
+    );
+  });
+
+  it('marks a refusal of settings that do not fit as not about a missing document (#581)', () => {
+    expect(gate(null, { required: false })).toThrow(
+      expect.objectContaining({ constructor: PluginUnitConfigRequiredError, documentRequired: false }),
+    );
   });
 
   it('refuses a first switch-on when {} fails the schema, whether or not the manifest requires settings (#1151)', () => {

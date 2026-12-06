@@ -69,8 +69,8 @@ export class PluginConfigSchemaUnusableError extends Error {
  * earlier, by `PluginUnitScopeError`. Nothing a caller sends can make a write
  * valid, and a read has nothing to show, so both are refused before any lock.
  */
-export class PluginSettingsPartMissingError extends Error {
-  override readonly name = 'PluginSettingsPartMissingError';
+export class PluginSettingsUndeclaredError extends Error {
+  override readonly name = 'PluginSettingsUndeclaredError';
 
   constructor(
     public readonly slug: string,

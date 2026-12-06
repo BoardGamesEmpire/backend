@@ -60,7 +60,7 @@ export const pluginScheduleSchema = z.strictObject({
 });
 
 /**
- * A plugin secret one settings part declares (#581): a credential the host
+ * A plugin secret one settings part declares (#581): a credential the server
  * stores encrypted, apart from the settings document, and never shows again.
  * The name's grammar, its uniqueness within the part and its clash with the
  * part's schema properties are semantic, each with its own rejection code.
@@ -73,7 +73,12 @@ export const pluginSecretDeclarationSchema = z.strictObject({
   required: z.boolean(),
 });
 
-/** The server's settings part (#581): no `required`, since the server has no switch-on to gate. */
+/**
+ * The server's settings part (#581). No `required`: the Server switch takes
+ * no settings document, since a server admin writes the server's settings on
+ * their own, and the schema's own required properties and the part's required
+ * secrets decide whether they fit.
+ */
 export const pluginServerSettingsSchema = z.strictObject({
   /** JSON Schema document for this part's settings; validated as an object, not interpreted here. */
   schema: z.record(z.string(), z.unknown()),

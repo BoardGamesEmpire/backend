@@ -8,7 +8,7 @@ import { createMockDatabaseService, rawQueryText } from '@bge/testing';
 import { PluginEvent } from '@boardgamesempire/plugin-contract';
 import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
 import { Logger } from '@nestjs/common';
-import { PluginConfigValidationError, PluginSettingsPartMissingError } from '../config/config-schema.errors';
+import { PluginConfigValidationError, PluginSettingsUndeclaredError } from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import { PluginUnitSwitchedOffEvent, PluginUnitSwitchedOnEvent } from '../events/consent-unit.events';
 import { PluginConfigUpdatedEvent, PluginUninstalledEvent } from '../events/plugin.events';
@@ -801,7 +801,7 @@ describe('PluginLifecycleService', () => {
 
         await expect(
           service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', secrets: { apiKey: API_KEY } }),
-        ).rejects.toEqual(expect.objectContaining({ constructor: PluginSettingsPartMissingError, part: 'server' }));
+        ).rejects.toEqual(expect.objectContaining({ constructor: PluginSettingsUndeclaredError, part: 'server' }));
         expect(db.$transaction).not.toHaveBeenCalled();
       });
 
@@ -915,7 +915,7 @@ describe('PluginLifecycleService', () => {
 
       await expect(
         service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', config: { webhookUrl: 'https://x.test' } }),
-      ).rejects.toEqual(expect.objectContaining({ constructor: PluginSettingsPartMissingError, part: 'server' }));
+      ).rejects.toEqual(expect.objectContaining({ constructor: PluginSettingsUndeclaredError, part: 'server' }));
       expect(db.$transaction).not.toHaveBeenCalled();
       expect(db.plugin.update).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
@@ -943,14 +943,16 @@ describe('PluginLifecycleService', () => {
     const STORED_AT = new Date('2026-12-01T09:00:00.000Z');
     const VALUE = 'sk-live-the-value-itself';
 
+    const SCHEMA = { type: 'object', properties: { retries: { type: 'number' } } };
+
     /** The server part declares a `retries` setting and two secrets, one of them required. */
     const withSecrets = buildPluginManifest({
       config: {
         server: {
-          schema: { type: 'object', properties: { retries: { type: 'number' } } },
+          schema: SCHEMA,
           secrets: [
-            { name: 'apiKey', label: 'API key', required: true },
-            { name: 'webhookUrl', label: 'Webhook URL', required: false },
+            { name: 'apiKey', label: { en: 'API key', de: 'API-Schlüssel' }, required: true },
+            { name: 'webhookUrl', label: 'Webhook URL', description: 'Where events go', required: false },
           ],
         },
       },
@@ -959,24 +961,47 @@ describe('PluginLifecycleService', () => {
     const withSecretsRow = (overrides: Partial<Plugin> = {}) =>
       makePlugin({ manifestJson: withSecrets as unknown as Prisma.JsonValue, config: { retries: 3 }, ...overrides });
 
-    it('reads the stored document and each declared secret in declaration order, set or not, never a value', async () => {
+    // A form is drawn from the read alone: the part's schema, and each
+    // secret's declaration beside its status (#581).
+    it('reads the schema, the stored document and each declared secret in declaration order, never a value', async () => {
       db.plugin.findUnique.mockResolvedValue(withSecretsRow());
       db.pluginSecret.findMany.mockResolvedValue([{ name: 'webhookUrl', updatedAt: STORED_AT }] as never);
 
       const settings = await service.readServerSettings('demo-sink', 'admin-1');
 
       expect(settings).toEqual({
+        schema: SCHEMA,
         config: { retries: 3 },
         secrets: [
-          { name: 'apiKey', set: false, updatedAt: null },
-          { name: 'webhookUrl', set: true, updatedAt: STORED_AT },
+          { name: 'apiKey', label: 'API key', description: null, required: true, set: false, updatedAt: null },
+          {
+            name: 'webhookUrl',
+            label: 'Webhook URL',
+            description: 'Where events go',
+            required: false,
+            set: true,
+            updatedAt: STORED_AT,
+          },
         ],
       });
+      // The Server switch takes no settings document, so the server part has no `required` (#581).
+      expect(settings).not.toHaveProperty('required');
       expect(JSON.stringify(settings)).not.toContain(VALUE);
       // The status read never selects the ciphertext column (#581).
       expect(db.pluginSecret.findMany).toHaveBeenCalledWith(
         expect.objectContaining({ select: { name: true, updatedAt: true } }),
       );
+    });
+
+    it("labels each secret in the reader's language, falling back to the server's default (#581)", async () => {
+      db.plugin.findUnique.mockResolvedValue(withSecretsRow());
+      db.pluginSecret.findMany.mockResolvedValue([]);
+
+      const german = await service.readServerSettings('demo-sink', 'admin-1', 'de');
+      const french = await service.readServerSettings('demo-sink', 'admin-1', 'fr');
+
+      expect(german.secrets.map((secret) => secret.label)).toEqual(['API-Schlüssel', 'Webhook URL']);
+      expect(french.secrets.map((secret) => secret.label)).toEqual(['API key', 'Webhook URL']);
     });
 
     it('requires a server admin before reading anything', async () => {
@@ -1008,17 +1033,16 @@ describe('PluginLifecycleService', () => {
       );
 
       await expect(service.readServerSettings('demo-sink', 'admin-1')).rejects.toEqual(
-        expect.objectContaining({ constructor: PluginSettingsPartMissingError, part: 'server' }),
+        expect.objectContaining({ constructor: PluginSettingsUndeclaredError, part: 'server' }),
       );
     });
 
     it('runs no secrets query for a server part that declares no secret', async () => {
       db.plugin.findUnique.mockResolvedValue(makePlugin({ config: { webhookUrl: 'https://x.test' } }));
 
-      await expect(service.readServerSettings('demo-sink', 'admin-1')).resolves.toEqual({
-        config: { webhookUrl: 'https://x.test' },
-        secrets: [],
-      });
+      await expect(service.readServerSettings('demo-sink', 'admin-1')).resolves.toEqual(
+        expect.objectContaining({ config: { webhookUrl: 'https://x.test' }, secrets: [] }),
+      );
       expect(db.pluginSecret.findMany).not.toHaveBeenCalled();
     });
 

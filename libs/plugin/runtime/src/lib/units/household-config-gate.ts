@@ -58,7 +58,8 @@ export interface HouseholdSwitchOnSettings {
  *    PluginConfigSchemaUnusableError, also `unavailable`.
  * 5. A first switch-on that sends no document when the manifest requires
  *    settings (`config.household.required`): PluginUnitConfigRequiredError
- *    with no issues, whatever the rule says about `{}`.
+ *    with `documentRequired` and no issues, whatever the rule says about
+ *    `{}`. Secrets sent without a document don't satisfy it (#581).
  * 6. `needs_configuration`: PluginUnitConfigRequiredError with the schema's
  *    violations, then a `secret-required` issue for each required secret the
  *    household lacks, so a form shows both at once. A document the switch-on
@@ -109,7 +110,7 @@ export function assertHeldConfigSatisfiesGate(
   }
 
   if (existing === null && supplied === undefined && manifest.config.household?.required === true) {
-    throw new PluginUnitConfigRequiredError(manifest.slug, []);
+    throw new PluginUnitConfigRequiredError(manifest.slug, [], true);
   }
 
   if (dormancy === 'needs_configuration') {

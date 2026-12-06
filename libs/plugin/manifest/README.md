@@ -62,3 +62,21 @@ set needs configuration.
 A credential belongs in `secrets`, never in a schema: a Discord webhook URL is
 one. A settings document is recorded whole in the audit log and in events, and
 a secret's value is recorded nowhere.
+
+### Reserved names
+
+Some names can never be used, and validation refuses a manifest that uses
+them:
+
+- A setting, a top-level property of a part's `schema`, may not be named
+  `constructor`, `__proto__` or `prototype` (`SETTING_NAME_RESERVED`). The
+  server removes keys with those names from every request body before
+  anything reads it, so a setting by one of them could never be written, and
+  a document that requires one could never fit.
+- A secret may not take those three names either, nor any name every
+  JavaScript object inherits, such as `toString`, `valueOf` or
+  `hasOwnProperty` (`SECRET_NAME_RESERVED`). The first three could never be
+  sent, for the same reason; an inherited name would shadow a member of the
+  object that holds a plugin's secrets.
+- A secret may not share its name with a property of the same part's schema
+  (`SECRET_NAME_SHADOWS_SETTING`): a value belongs in one or the other.

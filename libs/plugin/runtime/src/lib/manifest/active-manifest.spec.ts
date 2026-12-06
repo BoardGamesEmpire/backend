@@ -187,7 +187,10 @@ describe('activeManifestOf (#1151)', () => {
       const secret = (name: string, required: boolean) => ({ name, label: { en: name }, required });
       const holding = (document: unknown, ...secrets: string[]) => ({ document, secrets: new Set(secrets) });
 
-      /** Server settings that require `token`, beside an optional `webhookUrl`, and household settings that require `apiKey`. */
+      /**
+       * Server settings that require `token`, beside an optional `webhookUrl`,
+       * and household settings that require `apiKey`.
+       */
       const withSecrets = () =>
         activeManifest({
           scope: 'household',

@@ -203,7 +203,7 @@ describe('server settings the active version rejects (#697)', () => {
 
   const patchSettings = (arranged: Arranged, config: unknown) =>
     request(baseUrl)
-      .patch(`${PLUGINS_PATH}/${arranged.plugin.slug}/config`)
+      .patch(`${PLUGINS_PATH}/${arranged.plugin.slug}/settings`)
       .set(arranged.admin.headers)
       .send({ config });
 

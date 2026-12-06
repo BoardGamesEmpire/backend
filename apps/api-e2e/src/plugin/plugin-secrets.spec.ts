@@ -47,8 +47,8 @@ describe('plugin secrets over HTTP (#581)', () => {
     server: {
       schema: { type: 'object', properties: { retries: { type: 'number' } } },
       secrets: [
-        { name: 'apiKey', label: 'API key', required: false },
-        { name: 'webhookUrl', label: 'Webhook URL', required: false },
+        { name: 'apiKey', label: { en: 'API key', de: 'API-Schlüssel' }, required: false },
+        { name: 'webhookUrl', label: 'Webhook URL', description: 'Where events are sent', required: false },
       ],
     },
     household: {
@@ -112,11 +112,11 @@ describe('plugin secrets over HTTP (#581)', () => {
   };
 
   const patchServerSettings = (arranged: Arranged, body: Record<string, unknown>) =>
-    request(baseUrl).patch(`${PLUGINS_PATH}/${arranged.plugin.slug}/config`).set(arranged.admin.headers).send(body);
+    request(baseUrl).patch(`${PLUGINS_PATH}/${arranged.plugin.slug}/settings`).set(arranged.admin.headers).send(body);
 
   const patchHouseholdSettings = (arranged: Arranged, body: Record<string, unknown>) =>
     request(baseUrl)
-      .patch(`/api/households/${arranged.householdId}/plugins/${arranged.plugin.slug}/config`)
+      .patch(`/api/households/${arranged.householdId}/plugins/${arranged.plugin.slug}/settings`)
       .set(arranged.owner.headers)
       .send(body);
 
@@ -452,8 +452,29 @@ describe('plugin secrets over HTTP (#581)', () => {
 
     const response = await patchServerSettings(arranged, { secrets: { apiKey: secretValue() } }).expect(422);
 
-    expect(response.body.code).toBe('PLUGIN_SETTINGS_PART_MISSING');
+    expect(response.body.code).toBe('PLUGIN_SETTINGS_UNDECLARED');
     expect(await db.client.pluginSecret.count({ where: { pluginId: arranged.plugin.id } })).toBe(0);
+  });
+
+  // A required household part asks a first switch-on for a settings document,
+  // and secrets sent without one don't stand in for it (#581). The refusal
+  // says so, rather than answering an empty list of things to fix.
+  it('a first switch-on that sends only secrets to a required household part is refused as needing a document (#581)', async () => {
+    const household = SETTINGS.household;
+
+    if (household === undefined) {
+      throw new Error('SETTINGS declares a household part');
+    }
+
+    const arranged = await arrange({ server: SETTINGS.server, household: { ...household, required: true } });
+
+    const refused = await switchOnHousehold(arranged, 409, { secrets: { token: secretValue() } });
+
+    expect(refused.body).toMatchObject({ code: 'PLUGIN_UNIT_CONFIG_REQUIRED', documentRequired: true, issues: [] });
+    expect(await db.client.pluginSecret.count({ where: { pluginId: arranged.plugin.id } })).toBe(0);
+
+    // The control: the same switch-on bringing a document is admitted.
+    await switchOnHousehold(arranged, 200, { config: {}, secrets: { token: secretValue() } });
   });
 
   describe('the settings reads (#581)', () => {
@@ -465,7 +486,10 @@ describe('plugin secrets over HTTP (#581)', () => {
         .get(`/api/households/${householdId ?? arranged.householdId}/plugins/${arranged.plugin.slug}/settings`)
         .set(as.headers);
 
-    it('GET settings returns the document and secret status, never a value (#581)', async () => {
+    // A household admin never receives the plugin manifest, so the read
+    // carries what a settings form is drawn from: the part's schema, its
+    // `required`, and each secret's declaration beside its status (#581).
+    it('GET settings returns the schema, the document and each secret with its status, never a value (#581)', async () => {
       const arranged = await arrange();
       const apiKey = secretValue();
       const token = secretValue();
@@ -477,25 +501,47 @@ describe('plugin secrets over HTTP (#581)', () => {
       const household = await readHouseholdSettings(arranged).expect(200);
 
       expect(server.body).toEqual({
+        schema: SETTINGS.server?.schema,
         config: { retries: 2 },
         secrets: [
-          { name: 'apiKey', set: true, updatedAt: ISO_TIME },
-          { name: 'webhookUrl', set: false, updatedAt: null },
+          { name: 'apiKey', label: 'API key', description: null, required: false, set: true, updatedAt: ISO_TIME },
+          {
+            name: 'webhookUrl',
+            label: 'Webhook URL',
+            description: 'Where events are sent',
+            required: false,
+            set: false,
+            updatedAt: null,
+          },
         ],
       });
       expect(household.body).toEqual({
+        schema: SETTINGS.household?.schema,
+        required: false,
         config: { digestDay: 'monday' },
-        secrets: [{ name: 'token', set: true, updatedAt: ISO_TIME }],
+        secrets: [{ name: 'token', label: 'Token', description: null, required: true, set: true, updatedAt: ISO_TIME }],
       });
       expect(JSON.stringify(server.body)).not.toContain(apiKey);
       expect(JSON.stringify(household.body)).not.toContain(token);
+    });
+
+    // The e2e server ships `en` alone, so no request reaches the read with
+    // `de` though the manifest has a German label; the service spec proves a
+    // supported locale picks it. What e2e pins is that an unsupported tag
+    // falls back to the default label rather than failing or emptying it.
+    it('labels each secret in the default language for a locale the server does not ship (#581)', async () => {
+      const arranged = await arrange();
+
+      const read = await readServerSettings(arranged).set('Accept-Language', 'de').expect(200);
+
+      expect(read.body.secrets.map((secret: { label: string }) => secret.label)).toEqual(['API key', 'Webhook URL']);
     });
 
     it('the household read keeps answering what a switched-off unit kept, and an empty document before any switch-on (#581)', async () => {
       const arranged = await arrange();
 
       const before = await readHouseholdSettings(arranged).expect(200);
-      expect(before.body).toEqual({ config: {}, secrets: [{ name: 'token', set: false, updatedAt: null }] });
+      expect(before.body).toMatchObject({ config: {}, secrets: [{ name: 'token', set: false, updatedAt: null }] });
 
       await switchOnHousehold(arranged, 200, { config: { digestDay: 'friday' }, secrets: { token: secretValue() } });
       await request(baseUrl)
@@ -505,7 +551,7 @@ describe('plugin secrets over HTTP (#581)', () => {
         .expect(200);
 
       const after = await readHouseholdSettings(arranged).expect(200);
-      expect(after.body).toEqual({
+      expect(after.body).toMatchObject({
         config: { digestDay: 'friday' },
         secrets: [{ name: 'token', set: true, updatedAt: ISO_TIME }],
       });
@@ -561,8 +607,8 @@ describe('plugin secrets over HTTP (#581)', () => {
       const household = await readHouseholdSettings(arranged).expect(422);
       const server = await readServerSettings(noServer).expect(422);
 
-      expect(household.body.code).toBe('PLUGIN_SETTINGS_PART_MISSING');
-      expect(server.body.code).toBe('PLUGIN_SETTINGS_PART_MISSING');
+      expect(household.body.code).toBe('PLUGIN_SETTINGS_UNDECLARED');
+      expect(server.body.code).toBe('PLUGIN_SETTINGS_UNDECLARED');
     });
   });
 });

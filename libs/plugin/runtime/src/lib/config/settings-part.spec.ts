@@ -1,7 +1,12 @@
 import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
-import { PluginSettingsPartMissingError } from './config-schema.errors';
+import { PluginSettingsUndeclaredError } from './config-schema.errors';
 import { PluginConfigSchemaService } from './plugin-config-schema.service';
-import { settingsSchemaTargetOf, warmSettingsSchemas, writableSettingsSchemaTargetOf } from './settings-part';
+import {
+  declaredSecretsOf,
+  settingsSchemaTargetOf,
+  warmSettingsSchemas,
+  writableSettingsSchemaTargetOf,
+} from './settings-part';
 
 describe('settings parts (#581)', () => {
   const serverSchema = { type: 'object', properties: { region: { type: 'string' } } };
@@ -28,10 +33,27 @@ describe('settings parts (#581)', () => {
     expect(settingsSchemaTargetOf(manifest, 'user')).toBeNull();
   });
 
+  it("lists a part's declared secrets in its order, and none for a part the manifest leaves out", () => {
+    const withSecrets = buildPluginManifest({
+      config: {
+        server: {
+          schema: serverSchema,
+          secrets: [
+            { name: 'webhookUrl', label: 'Webhook', required: false },
+            { name: 'apiKey', label: 'API key', required: true },
+          ],
+        },
+      },
+    });
+
+    expect(declaredSecretsOf(withSecrets, 'server').map((secret) => secret.name)).toEqual(['webhookUrl', 'apiKey']);
+    expect(declaredSecretsOf(withSecrets, 'household')).toEqual([]);
+  });
+
   it('refuses a write to a part the manifest leaves out, naming the plugin and the part', () => {
     expect(() => writableSettingsSchemaTargetOf(manifest, 'user')).toThrow(
       expect.objectContaining({
-        constructor: PluginSettingsPartMissingError,
+        constructor: PluginSettingsUndeclaredError,
         slug: 'demo-sink',
         part: 'user',
         message: "Plugin 'demo-sink' has no user settings",

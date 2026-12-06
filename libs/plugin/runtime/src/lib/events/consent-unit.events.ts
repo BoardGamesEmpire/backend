@@ -36,7 +36,7 @@ export type ConsentUnitRef =
 
 /**
  * A household's unit enablement as a consent-unit event carries it: its
- * switch, plus its configuration document when the act wrote one, and its
+ * switch, plus its settings document when the act wrote one, and its
  * plugin secrets by name and time when the act changed any (#581), never their
  * values. An act's write announces no settings event of its own, so this is
  * the only record of what it replaced and what it wrote (#1153).

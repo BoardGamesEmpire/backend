@@ -163,7 +163,7 @@ describe('plugin unit enablement + feature state (#323)', () => {
       .send({});
   const patchHouseholdConfig = (actor: SessionActor, householdId: string, slug: string, config: unknown) =>
     request(baseUrl)
-      .patch(hhPath(householdId, slug, 'config'))
+      .patch(hhPath(householdId, slug, 'settings'))
       .set(actor.headers)
       .send({ config });
   const readHouseholdFeatures = (actor: SessionActor, householdId: string, slug: string) =>
@@ -346,7 +346,7 @@ describe('plugin unit enablement + feature state (#323)', () => {
 
       const refused = await enableHousehold(owner, household.id, plugin.slug, { config }).expect(422);
       expect(refused.body).toMatchObject({
-        code: 'PLUGIN_SETTINGS_PART_MISSING',
+        code: 'PLUGIN_SETTINGS_UNDECLARED',
         slug: plugin.slug,
         part: 'household',
       });
@@ -356,7 +356,7 @@ describe('plugin unit enablement + feature state (#323)', () => {
       // settings is accepted, and the PATCH is refused as the switch-on was.
       await enableHousehold(owner, household.id, plugin.slug).expect(200);
       const patched = await patchHouseholdConfig(owner, household.id, plugin.slug, config).expect(422);
-      expect(patched.body).toMatchObject({ code: 'PLUGIN_SETTINGS_PART_MISSING', part: 'household' });
+      expect(patched.body).toMatchObject({ code: 'PLUGIN_SETTINGS_UNDECLARED', part: 'household' });
       expect(await unitRow(household.id, plugin.id)).toMatchObject({ enabled: true, config: {} });
     });
 
@@ -368,6 +368,8 @@ describe('plugin unit enablement + feature state (#323)', () => {
       const refused = await enableHousehold(owner, household.id, plugin.slug).expect(409);
       expect(refused.body.code).toBe('PLUGIN_UNIT_CONFIG_REQUIRED');
       expect(refused.body.issues).toEqual([]);
+      // The refusal says a document is what is missing (#581).
+      expect(refused.body.documentRequired).toBe(true);
       expect(await unitRow(household.id, plugin.id)).toBeNull();
 
       const enabled = await enableHousehold(owner, household.id, plugin.slug, {

@@ -26,7 +26,7 @@ import type {
   NormalizedPermissionRequest,
   PluginManifest,
   PluginManifestValidationResult,
-  PluginServerSettings,
+  PluginSettingsPartBase,
 } from './manifest.types.js';
 import { expandPluginPermissionSlug, PLUGIN_PERMISSION_DELIMITER } from './plugin-permission-slug.js';
 import { isCanonicalVersion } from './version-order.js';
@@ -101,13 +101,16 @@ const formatIssuePath = (segments: ReadonlyArray<PropertyKey>): string => {
   return path === '' ? '<root>' : path;
 };
 
-/** The names Nest's ValidationPipe removes from every request body, so no request could set a secret named one (#581). */
+/**
+ * The names Nest's ValidationPipe removes from every request body, so no
+ * request could set a secret named one (#581).
+ */
 const RESERVED_SECRET_NAMES: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
 
 /** The settings parts a manifest declares, in a fixed order, so issues list the same way every time (#581). */
 const declaredSettingsParts = (
   manifest: PluginManifest,
-): readonly { readonly part: PluginSettingsPart; readonly settings: PluginServerSettings }[] =>
+): readonly { readonly part: PluginSettingsPart; readonly settings: PluginSettingsPartBase }[] =>
   PLUGIN_SETTINGS_PARTS.flatMap((part) => {
     const settings = manifest.config[part];
 
@@ -375,7 +378,7 @@ export const validatePluginManifest = (
 
       if (schemaHasProperty(settings.schema, secret.name)) {
         push(
-          ManifestErrorCode.SECRET_NAME_SHADOWS_PROPERTY,
+          ManifestErrorCode.SECRET_NAME_SHADOWS_SETTING,
           path,
           `'${secret.name}' is also a property of the ${part} settings schema; a value belongs in one or the other`,
         );

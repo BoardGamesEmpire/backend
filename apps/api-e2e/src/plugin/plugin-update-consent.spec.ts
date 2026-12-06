@@ -306,7 +306,10 @@ describe('plugin update consent (approve/reject/pending)', () => {
   };
 
   const patchHouseholdConfig = (actor: SessionActor, householdId: string, slug: string, config: unknown) =>
-    request(baseUrl).patch(`/api/households/${householdId}/plugins/${slug}/config`).set(actor.headers).send({ config });
+    request(baseUrl)
+      .patch(`/api/households/${householdId}/plugins/${slug}/settings`)
+      .set(actor.headers)
+      .send({ config });
 
   /** Stages a further update on a plugin an earlier approval already updated: a new version, checksum and staging id. */
   const stageAnotherUpdate = (plugin: Plugin, manifest: PluginManifest, stagingId: string) =>
@@ -471,7 +474,7 @@ describe('plugin update consent (approve/reject/pending)', () => {
       await db.client.plugin.update({ where: { id: plugin.id }, data: { restartRequired: false } });
 
       const cure = await request(baseUrl)
-        .patch(`${PLUGINS_PATH}/${plugin.slug}/config`)
+        .patch(`${PLUGINS_PATH}/${plugin.slug}/settings`)
         .set(admin.headers)
         .send({ config: { webhookUrl: 'https://cured.example.test' } })
         .expect(200);

@@ -3,12 +3,12 @@ import { DatabaseService, lockLiveHousehold, Prisma } from '@bge/database';
 import type { PluginManifestValidationResult } from '@boardgamesempire/plugin-manifest';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { PluginConfigValidationError, PluginSettingsPartMissingError } from '../config/config-schema.errors';
+import { PluginConfigValidationError, PluginSettingsUndeclaredError } from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import type { PluginSettingsRead } from '../config/plugin-settings-read';
-import { settingsDocumentOf } from '../config/plugin-settings-read';
+import { settingsReadOf } from '../config/plugin-settings-read';
 import { isSameConfigDocument } from '../config/same-config-document';
-import { writableSettingsSchemaTargetOf } from '../config/settings-part';
+import { declaredSecretsOf, writableSettingsSchemaTargetOf } from '../config/settings-part';
 import { PluginUnitSwitchedOffEvent } from '../events/consent-unit.events';
 import { householdSwitchSnapshot, userSwitchSnapshot } from '../events/plugin-event-snapshots';
 import type { HouseholdPluginConfigSnapshot, PluginSecretTimestamps } from '../events/plugin.events';
@@ -21,7 +21,8 @@ import type { PluginModuleOptions } from '../plugin-module.options';
 import { MODULE_OPTIONS_TOKEN } from '../plugin-module.options';
 import type { PluginSecretStatus } from '../secrets/plugin-secret.service';
 import { PluginSecretService } from '../secrets/plugin-secret.service';
-import { secretStatusAfterCommit, secretTimestampsOf, sentSecretChanges } from '../secrets/sent-secrets';
+import { secretStatusAfterCommit } from '../secrets/secret-status-after-commit';
+import { sentSecretChanges } from '../secrets/sent-secrets';
 import { assertHouseholdAdmin } from './household-admin-assertion';
 import { assertHouseholdSurface, loadLivingPlugin } from './living-plugin';
 import {
@@ -54,6 +55,12 @@ export interface HouseholdUnitConfigInput extends HouseholdUnitActionInput {
   readonly secrets?: Readonly<Record<string, unknown>>;
 }
 
+/** A household's settings read (#581): the household and plugin, and the locale its labels are shown in. */
+export interface HouseholdSettingsReadInput extends HouseholdUnitActionInput {
+  /** The reader's locale; the server's default when left out. */
+  readonly locale?: string;
+}
+
 /** A household's settings after a write: its unit enablement, and each declared household secret's status. */
 export interface HouseholdUnitConfigResult {
   readonly secrets: readonly PluginSecretStatus[];
@@ -63,7 +70,10 @@ export interface HouseholdUnitConfigResult {
 export interface UserUnitActionInput {
   readonly slug: string;
 
-  /** The acting user — the API edge enforces the user-actor kind; a user's own unit is addressed only by that user. */
+  /**
+   * The acting user — the API edge enforces the user-actor kind; a user's own
+   * unit is addressed only by that user.
+   */
   readonly userId: string;
 }
 
@@ -204,7 +214,7 @@ export class PluginUnitLifecycleService {
       );
     }
 
-    const secrets = await this.secretStatusAfterCommit(plugin, 'household', {
+    const secrets = await this.unitSecretStatusAfterCommit(plugin, 'household', {
       scopeType: 'Household',
       householdId: input.householdId,
     });
@@ -232,7 +242,7 @@ export class PluginUnitLifecycleService {
     const validated = this.revalidate(plugin);
     const target = writableSettingsSchemaTargetOf(validated.manifest, 'household');
     const unit: PluginUnitCoordinates = { scopeType: 'Household', householdId: input.householdId };
-    const secretRead = { declared: validated.manifest.config.household?.secrets ?? [], pluginId: plugin.id, unit };
+    const secretRead = { declared: declaredSecretsOf(validated.manifest, 'household'), pluginId: plugin.id, unit };
 
     // The document's issues and the secrets' are refused together, so a form
     // that sends both hears about everything at once.
@@ -272,29 +282,21 @@ export class PluginUnitLifecycleService {
         : existing;
 
       // A sent value always writes, so it is always a change; a clear of a
-      // secret that isn't set is none. The times before the write are what
-      // the event's before-snapshot names (#581).
-      const secretsBefore = secretChanges === null ? null : await this.secrets.timestamps(tx, secretRead);
-      const secretsWritten =
-        secretChanges === null
-          ? []
-          : await this.secrets.write(tx, { changes: secretChanges, pluginId: plugin.id, unit });
+      // secret that isn't set is none. One read after the write answers the
+      // response's status and the event's after-snapshot (#581).
+      const secretChange = await this.secrets.applyChanges(tx, { ...secretRead, changes: secretChanges });
 
       // A write that changes nothing writes nothing and announces nothing (#903).
-      if (!documentChanged && secretsWritten.length === 0) {
-        return { changed: false as const, row: existing, status: await this.secrets.status(tx, secretRead) };
+      if (!documentChanged && secretChange.changedNames.length === 0) {
+        return { changed: false as const, row: existing, status: secretChange.status };
       }
-
-      // One read answers the response's status and the event's after-snapshot.
-      const status = await this.secrets.status(tx, secretRead);
-      const secretsAfter = secretTimestampsOf(status);
 
       return {
         changed: true as const,
-        before: householdConfigSnapshot(existing, secretsBefore ?? secretsAfter),
-        after: householdConfigSnapshot(row, secretsAfter),
+        before: householdConfigSnapshot(existing, secretChange.before),
+        after: householdConfigSnapshot(row, secretChange.after),
         row,
-        status,
+        status: secretChange.status,
       };
     });
 
@@ -309,8 +311,11 @@ export class PluginUnitLifecycleService {
   }
 
   /**
-   * A household's plugin settings as they stand: the unit's document and each
-   * declared household secret's status, never a value (#581). Asks what the
+   * A household's plugin settings as they stand, with what a form needs to
+   * show them: the household part's schema and `required`, the unit's
+   * document, and each declared household secret's label, in `locale`, and
+   * status, never a value (#581). A household admin never receives the
+   * plugin manifest, so the read carries them. Asks what the
    * write asks, in its order: a plugin that is installed, a household surface,
    * an owner or admin of the household, and a manifest with a household part,
    * since a plugin without one has no household settings to show.
@@ -321,7 +326,7 @@ export class PluginUnitLifecycleService {
    * kept. Takes no lock: it writes nothing, and a write landing between its two
    * reads is seen whole or not at all, as for any two reads.
    */
-  async readHouseholdSettings(input: HouseholdUnitActionInput): Promise<PluginSettingsRead> {
+  async readHouseholdSettings(input: HouseholdSettingsReadInput): Promise<PluginSettingsRead> {
     const plugin = await loadLivingPlugin(this.db, input.slug);
     assertHouseholdSurface(plugin.slug, plugin.scope);
     await assertHouseholdAdmin(this.authority, input.actorId, input.householdId);
@@ -329,7 +334,7 @@ export class PluginUnitLifecycleService {
     const part = this.revalidate(plugin).manifest.config.household;
 
     if (part === undefined) {
-      throw new PluginSettingsPartMissingError(plugin.slug, 'household');
+      throw new PluginSettingsUndeclaredError(plugin.slug, 'household');
     }
 
     const unit: PluginUnitCoordinates = { scopeType: 'Household', householdId: input.householdId };
@@ -337,10 +342,12 @@ export class PluginUnitLifecycleService {
       where: { householdId_pluginId: { householdId: input.householdId, pluginId: plugin.id } },
     });
 
-    return {
-      config: settingsDocumentOf(row?.config),
-      secrets: await this.secrets.status(this.db, { declared: part.secrets ?? [], pluginId: plugin.id, unit }),
-    };
+    const status = await this.secrets.status(this.db, { declared: part.secrets, pluginId: plugin.id, unit });
+
+    return settingsReadOf(part, row?.config, status, {
+      locale: input.locale ?? this.options.defaultLocale,
+      defaultLocale: this.options.defaultLocale,
+    });
   }
 
   /**
@@ -383,7 +390,10 @@ export class PluginUnitLifecycleService {
       );
     }
 
-    const secrets = await this.secretStatusAfterCommit(plugin, 'user', { scopeType: 'User', userId: input.userId });
+    const secrets = await this.unitSecretStatusAfterCommit(plugin, 'user', {
+      scopeType: 'User',
+      userId: input.userId,
+    });
 
     return { unit: outcome.row, secrets };
   }
@@ -553,14 +563,14 @@ export class PluginUnitLifecycleService {
    * re-validates included, answers null and is logged. No query runs where
    * the part declares none.
    */
-  private secretStatusAfterCommit(
+  private unitSecretStatusAfterCommit(
     plugin: LivingPluginRef,
     part: 'household' | 'user',
     unit: PluginUnitCoordinates,
   ): Promise<readonly PluginSecretStatus[] | null> {
     return secretStatusAfterCommit(this.logger, plugin.slug, () =>
       this.secrets.status(this.db, {
-        declared: this.revalidate(plugin).manifest.config[part]?.secrets ?? [],
+        declared: declaredSecretsOf(this.revalidate(plugin).manifest, part),
         pluginId: plugin.id,
         unit,
       }),

@@ -23,6 +23,13 @@ export type PluginSecretDeclaration = z.infer<typeof pluginSecretDeclarationSche
 export type PluginServerSettings = z.infer<typeof pluginServerSettingsSchema>;
 export type PluginUnitSettings = z.infer<typeof pluginUnitSettingsSchema>;
 
+/**
+ * What every settings part declares, whichever kind of consent unit it is
+ * for: its schema and its plugin secrets (#581). The server's part and a
+ * unit's part each extend it; only a unit's adds `required`.
+ */
+export type PluginSettingsPartBase = Pick<PluginServerSettings, 'schema' | 'secrets'>;
+
 /** A manifest's `config`: its settings parts, each present or not (#581). */
 export type PluginSettings = PluginManifest['config'];
 

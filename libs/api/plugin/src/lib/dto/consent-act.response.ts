@@ -43,7 +43,7 @@ class ConsentActUnitDto {
   @ApiProperty({ description: "The unit's own switch: true when the plugin is switched on here" })
   enabled!: boolean;
 
-  @ApiProperty({ type: 'object', additionalProperties: true, description: 'The unit configuration' })
+  @ApiProperty({ type: 'object', additionalProperties: true, description: "The unit's settings document" })
   config!: Record<string, unknown>;
 
   @ApiProperty({

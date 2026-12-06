@@ -116,10 +116,13 @@ export class PluginUnitNotEnrolledError extends Error {
  * (its retained one, or an empty one for a household with no unit
  * enablement) fails the active `config.household` part's schema, whether or
  * not that part sets `required`, or a required household plugin secret is not
- * set (#581). `issues` lists the violations, so
- * the client's schema-driven form can render what to fix without a second
- * request; it is empty only for a first switch-on the manifest requires
- * settings for.
+ * set (#581). `issues` lists the violations, so the client's schema-driven
+ * form can render what to fix without a second request.
+ *
+ * `documentRequired` marks the other refusal: a first switch-on that brings
+ * no settings document where the household part is `required` (#581). No
+ * secret stands in for the document, so its `issues` is empty and its copy
+ * asks for the document itself.
  */
 export class PluginUnitConfigRequiredError extends Error {
   override readonly name = 'PluginUnitConfigRequiredError';
@@ -127,8 +130,13 @@ export class PluginUnitConfigRequiredError extends Error {
   constructor(
     public readonly pluginSlug: string,
     public readonly issues: readonly PluginConfigIssue[],
+    public readonly documentRequired = false,
   ) {
-    super(`Plugin '${pluginSlug}' needs settings or secrets for this household before it can be switched on`);
+    super(
+      documentRequired
+        ? `Plugin '${pluginSlug}' needs a settings document on a household's first switch-on`
+        : `Plugin '${pluginSlug}' needs settings or secrets for this household before it can be switched on`,
+    );
   }
 }
 

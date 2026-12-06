@@ -5,6 +5,7 @@ import type { PluginSecretDeclaration } from '@boardgamesempire/plugin-manifest'
 import { PLUGIN_SECRET_MAX_LENGTH } from '@boardgamesempire/plugin-manifest';
 import { Injectable } from '@nestjs/common';
 import type { PluginConfigIssue } from '../config/config-schema.errors';
+import type { PluginSecretTimestamps } from '../events/plugin.events';
 import type { PluginSecretIssueKeyword } from './plugin-secret.errors';
 import { pluginSecretIssue } from './plugin-secret.errors';
 import type { UndecryptableSecret } from './undecryptable-secret-log';
@@ -22,14 +23,50 @@ export interface PluginSecretReveal {
   readonly values: Readonly<Record<string, string>>;
 }
 
+/**
+ * The plugin secrets a settings write sends, once `validateChanges` has
+ * passed them (#581): a string sets a secret, `null` clears it, and a name
+ * left out is unchanged.
+ */
+export type PluginSecretChanges = Readonly<Record<string, string | null>>;
+
+/**
+ * What one unit's secret change did, read inside the writer's transaction
+ * (#581): the names it changed, the set secrets' times before and after it,
+ * and each declared secret's status after it. The after times are derived
+ * from that status, so the response and the event agree from one read.
+ */
+export interface PluginSecretChangeResult {
+  readonly after: PluginSecretTimestamps;
+  readonly before: PluginSecretTimestamps;
+
+  /** Empty when the change wrote nothing: no changes were sent, or only clears of secrets that are not set. */
+  readonly changedNames: readonly string[];
+
+  readonly status: readonly PluginSecretStatus[];
+}
+
 /** A database handle a secret read runs on: the service itself, or the transaction a writer holds. */
 type SecretReader = DatabaseService | Prisma.TransactionClient;
 
 /** What a read names: the plugin, its consent unit, and the secrets the active manifest declares there. */
-interface SecretReadInput {
+export interface SecretReadInput {
   readonly declared: readonly PluginSecretDeclaration[];
   readonly pluginId: string;
   readonly unit: PluginUnitCoordinates;
+}
+
+/** One unit's secret change: what a read names, the validated changes, and the times before when already read. */
+export interface SecretChangeInput extends SecretReadInput {
+  /**
+   * The set secrets' times as the caller's transaction already read them,
+   * for a caller that had to judge the change before writing it (the
+   * household switch-on). Read here when left out.
+   */
+  readonly before?: PluginSecretTimestamps;
+
+  /** Null when the write sends no secret: nothing is written, and the before and after times are the same read. */
+  readonly changes: PluginSecretChanges | null;
 }
 
 /**
@@ -82,10 +119,33 @@ export class PluginSecretService {
   }
 
   /**
+   * One unit's secret change, in the caller's transaction, after the locks
+   * that transaction takes for the settings document (#581). Every settings
+   * writer runs it: the server and household settings PATCHes and the
+   * household switch-on. It reads the set secrets' times before the change
+   * (unless the caller already did), writes the changes, and reads the
+   * status after, so the writer's response and its event's snapshots come
+   * from the same transaction as the write.
+   */
+  async applyChanges(tx: Prisma.TransactionClient, input: SecretChangeInput): Promise<PluginSecretChangeResult> {
+    if (input.changes === null) {
+      const status = await this.status(tx, input);
+      const times = secretTimestampsOf(status);
+
+      return { after: times, before: input.before ?? times, changedNames: [], status };
+    }
+
+    const before = input.before ?? (await this.timestamps(tx, input));
+    const changedNames = await this.write(tx, { changes: input.changes, pluginId: input.pluginId, unit: input.unit });
+    const status = await this.status(tx, input);
+
+    return { after: secretTimestampsOf(status), before, changedNames, status };
+  }
+
+  /**
    * Applies validated changes for one unit, in the caller's transaction, and
-   * answers the names it changed. A sent value always writes, even one equal
-   * to what is stored: values are never decrypted to compare. A clear of a
-   * name that isn't set changes nothing.
+   * answers the names it changed, by the rule `changedSecretNames` states,
+   * judged at the rows: a clear counts only when it deletes one.
    *
    * Names are applied in sorted order, so two writers of one unit touch its
    * rows in the same order.
@@ -93,7 +153,7 @@ export class PluginSecretService {
   async write(
     tx: Prisma.TransactionClient,
     input: {
-      readonly changes: Readonly<Record<string, string | null>>;
+      readonly changes: PluginSecretChanges;
       readonly pluginId: string;
       readonly unit: PluginUnitCoordinates;
     },
@@ -102,12 +162,10 @@ export class PluginSecretService {
     const changed: string[] = [];
 
     for (const name of Object.keys(input.changes).sort()) {
-      const value = input.changes[name];
+      const value: unknown = input.changes[name];
       // Checked before `encrypt`, whose own TypeError would print the value.
       // `validateChanges` refuses these first; reaching here is a caller bug.
-      if (value !== null && typeof value !== 'string') {
-        throw new TypeError(`Plugin secret '${name}' of plugin '${input.pluginId}' was sent as a ${typeof value}`);
-      }
+      assertSecretValueSent(name, value);
 
       if (value === null) {
         const { count } = await tx.pluginSecret.deleteMany({
@@ -142,17 +200,8 @@ export class PluginSecretService {
    * Each set declared secret's name and ISO `updatedAt`, for the settings
    * events: a rotation shows as a changed time, and no value is carried.
    */
-  async timestamps(db: SecretReader, input: SecretReadInput): Promise<Readonly<Record<string, string>>> {
-    const times = await this.setTimes(db, input);
-    const stamps: Record<string, string> = {};
-    for (const { name } of input.declared) {
-      const updatedAt = times.get(name);
-      if (updatedAt !== undefined) {
-        stamps[name] = updatedAt.toISOString();
-      }
-    }
-
-    return stamps;
+  async timestamps(db: SecretReader, input: SecretReadInput): Promise<PluginSecretTimestamps> {
+    return secretTimestampsOf(await this.status(db, input));
   }
 
   /**
@@ -258,6 +307,46 @@ export class PluginSecretService {
     });
 
     return new Map(rows.map((row) => [row.name, row.updatedAt]));
+  }
+}
+
+/**
+ * The secrets a status names as set, each with its ISO `updatedAt`, in
+ * declaration order: the shape a settings event carries (#581).
+ */
+export function secretTimestampsOf(status: readonly PluginSecretStatus[]): PluginSecretTimestamps {
+  const stamps: Record<string, string> = {};
+  for (const { name, updatedAt } of status) {
+    if (updatedAt !== null) {
+      stamps[name] = updatedAt.toISOString();
+    }
+  }
+
+  return stamps;
+}
+
+/**
+ * The names writing `changes` over a unit's set secrets would change (#581),
+ * in the order `write` applies them. A sent value always changes its secret,
+ * even one equal to what is stored: values are never decrypted to compare. A
+ * clear changes only a secret that is set. A writer that must judge the
+ * change before it writes (the household switch-on) asks this; `write`
+ * answers by the same rule at the rows.
+ */
+export function changedSecretNames(changes: PluginSecretChanges, setNow: PluginSecretTimestamps): readonly string[] {
+  return Object.keys(changes)
+    .sort()
+    .filter((name) => changes[name] !== null || Object.hasOwn(setNow, name));
+}
+
+/**
+ * Throws for a sent secret value that is neither a string nor `null` (#581).
+ * Validation refuses such a value first, so reaching here is a caller's bug;
+ * the TypeError names the secret and never prints the value.
+ */
+export function assertSecretValueSent(name: string, value: unknown): asserts value is string | null {
+  if (value !== null && typeof value !== 'string') {
+    throw new TypeError(`Plugin secret '${name}' reached the write as a ${typeof value}, which validation refuses`);
   }
 }
 

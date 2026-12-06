@@ -38,7 +38,7 @@ model UserPlugin {
   enabled Boolean @default(true)
 
   /// Per-user plugin settings (the manifest's `config.user` part governs the
-  /// shape, #581). Ships with the anchor row but has no writer yet — the
+  /// shape, #581). Ships with the unit enablement but has no writer yet — the
   /// part's `required` gate, write path, and config-updated event are #228
   /// (#59 C4).
   config Json @default("{}")

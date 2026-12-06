@@ -1,4 +1,4 @@
-import type { PluginUnitCoordinates } from '@bge/database';
+import { SERVER_PLUGIN_UNIT } from '@bge/actor-context';
 import { DatabaseService } from '@bge/database';
 import type { PluginManifest } from '@boardgamesempire/plugin-manifest';
 import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
@@ -8,6 +8,7 @@ import {
   PLUGIN_CONFIG_REFRESH_INTERVAL_MS,
   PLUGIN_SECRET_REFRESH_INTERVAL_NAME,
 } from '../config/plugin-config.constants';
+import { declaredSecretsOf } from '../config/settings-part';
 import { revalidateStoredManifest } from '../manifest/stored-manifest';
 import type { PluginModuleOptions } from '../plugin-module.options';
 import { MODULE_OPTIONS_TOKEN } from '../plugin-module.options';
@@ -15,8 +16,6 @@ import { PluginSecretService } from './plugin-secret.service';
 import { createUndecryptableSecretLog } from './undecryptable-secret-log';
 
 const EMPTY_SECRETS: Readonly<Record<string, string>> = Object.freeze({});
-
-const SERVER_UNIT: PluginUnitCoordinates = { scopeType: 'Server' };
 
 /** What a snapshot is primed from: the plugin being loaded and the manifest it loads with. */
 export interface PluginSecretSnapshotPrime {
@@ -130,7 +129,7 @@ export class PluginSecretSnapshotService implements OnModuleInit {
     this.primedAt.delete(slug);
     // A reveal that names no undecryptable secret forgets the slug's, so an
     // evicted plugin leaves nothing behind in the log's memory.
-    this.logUndecryptable(slug, SERVER_UNIT, []);
+    this.logUndecryptable(slug, SERVER_PLUGIN_UNIT, []);
   }
 
   /** The current secrets of `slug`; the frozen empty record when none are primed. */
@@ -201,11 +200,11 @@ export class PluginSecretSnapshotService implements OnModuleInit {
     manifest: PluginManifest,
   ): Promise<Readonly<Record<string, string>>> {
     const { values, undecryptable } = await this.secrets.reveal(this.db, {
-      declared: manifest.config.server?.secrets ?? [],
+      declared: declaredSecretsOf(manifest, 'server'),
       pluginId,
-      unit: SERVER_UNIT,
+      unit: SERVER_PLUGIN_UNIT,
     });
-    this.logUndecryptable(slug, SERVER_UNIT, undecryptable);
+    this.logUndecryptable(slug, SERVER_PLUGIN_UNIT, undecryptable);
 
     return values;
   }

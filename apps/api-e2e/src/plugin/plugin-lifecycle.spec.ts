@@ -64,7 +64,7 @@ describe('plugin lifecycle (server-level)', () => {
     request(baseUrl).post(`${PLUGINS_PATH}${path}`).set(actor.headers).send(body);
 
   const patchConfig = (actor: SessionActor, slug: string, body: Record<string, unknown>) =>
-    request(baseUrl).patch(`${PLUGINS_PATH}/${slug}/config`).set(actor.headers).send(body);
+    request(baseUrl).patch(`${PLUGINS_PATH}/${slug}/settings`).set(actor.headers).send(body);
 
   describe('authorization', () => {
     it('refuses a non-admin at the policy gate', async () => {

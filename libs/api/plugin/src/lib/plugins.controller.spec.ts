@@ -62,6 +62,12 @@ const SERVER_SECRETS = [
   { name: 'webhookUrl', set: false, updatedAt: null },
 ];
 const AFFECTED_UNITS = [{ scopeType: 'Household', householdId: 'hh-1' }] as never[];
+/** A server settings read: the part's schema and each secret's declaration beside its status (#581). */
+const SERVER_SETTINGS = {
+  schema: { type: 'object', properties: { retries: { type: 'number' } } },
+  config: { retries: 3 },
+  secrets: SERVER_SECRETS.map((secret) => ({ ...secret, label: secret.name, description: null, required: false })),
+};
 
 const APPROVED_PLUGIN = {
   id: 'plugin-1',
@@ -321,7 +327,7 @@ describe('PluginsController (delegation)', () => {
       enable: jest.fn().mockResolvedValue(PLUGIN),
       disable: jest.fn().mockResolvedValue(PLUGIN),
       updateConfig: jest.fn().mockResolvedValue({ plugin: PLUGIN, secrets: SERVER_SECRETS }),
-      readServerSettings: jest.fn().mockResolvedValue({ config: { retries: 3 }, secrets: SERVER_SECRETS }),
+      readServerSettings: jest.fn().mockResolvedValue(SERVER_SETTINGS),
       uninstall: jest.fn().mockResolvedValue({ plugin: PLUGIN, affectedUnits: AFFECTED_UNITS }),
       serverSecretStatus: jest.fn().mockResolvedValue(SERVER_SECRETS),
     };
@@ -453,12 +459,21 @@ describe('PluginsController (delegation)', () => {
     expect(JSON.stringify(result)).not.toContain('the-value');
   });
 
-  it('readSettings answers the document and the secret status for the acting admin, never a value (#581)', async () => {
+  it("readSettings answers the read for the acting admin in the request's locale, never a value (#581)", async () => {
+    auditContext.getLocale.mockReturnValue('de');
+
     const result = await firstValueFrom(controller.readSettings('demo-sink'));
 
-    expect(lifecycle.readServerSettings).toHaveBeenCalledWith('demo-sink', MOCK_ACTING_USER_ID);
-    expect(result).toEqual({ config: { retries: 3 }, secrets: SERVER_SECRETS });
-    expect(Object.keys(result.secrets[0] ?? {}).sort()).toEqual(['name', 'set', 'updatedAt']);
+    expect(lifecycle.readServerSettings).toHaveBeenCalledWith('demo-sink', MOCK_ACTING_USER_ID, 'de');
+    expect(result).toEqual(SERVER_SETTINGS);
+    expect(Object.keys(result.secrets[0] ?? {}).sort()).toEqual([
+      'description',
+      'label',
+      'name',
+      'required',
+      'set',
+      'updatedAt',
+    ]);
   });
 
   it('uninstall forwards purgeData and surfaces the affected units beside the tombstoned row', async () => {
@@ -1196,7 +1211,7 @@ describe('PluginsController (delegation)', () => {
       ['reviewConsent', ':slug/consent/review', RequestMethod.POST],
       ['enable', ':slug/enable', RequestMethod.POST],
       ['disable', ':slug/disable', RequestMethod.POST],
-      ['updateConfig', ':slug/config', RequestMethod.PATCH],
+      ['updateConfig', ':slug/settings', RequestMethod.PATCH],
       ['readSettings', ':slug/settings', RequestMethod.GET],
       ['uninstall', ':slug/uninstall', RequestMethod.POST],
       ['stageUpdate', ':slug/update/stage', RequestMethod.POST],

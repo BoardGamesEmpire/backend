@@ -46,6 +46,7 @@ import {
   PluginUninstallResponseDto,
   RejectPluginUpdateDto,
   ReviewConsentDto,
+  SENT_SECRET_ISSUE_KEYWORDS_TEXT,
   serverConsentActResponse,
   ServerConsentActResponseDto,
   StagePluginUpdateDto,
@@ -315,9 +316,8 @@ export class PluginsController {
     description:
       'PLUGIN_CONFIG_VALIDATION: the settings document does not fit the server settings schema, or a sent ' +
       "secret is refused; issues[] names every violation of both together, a document's by its JSON pointer " +
-      "and a secret's by the path secrets.<name> with the keyword secret-undeclared, secret-not-string, " +
-      'secret-empty or secret-too-long. ' +
-      'PLUGIN_SETTINGS_PART_MISSING: the plugin has no server settings, so neither a document nor a secret can be ' +
+      `and a secret's by the path secrets.<name> with the keyword ${SENT_SECRET_ISSUE_KEYWORDS_TEXT}. ` +
+      'PLUGIN_SETTINGS_UNDECLARED: the plugin has no server settings, so neither a document nor a secret can be ' +
       'written (#581).',
   })
   @ApiResponse({
@@ -327,7 +327,7 @@ export class PluginsController {
       'new version — so the document was judged against the old schema; reload and retry',
   })
   @CheckPolicies((ability) => ability.can(Action.manage, ResourceType.Plugin))
-  @Patch(':slug/config')
+  @Patch(':slug/settings')
   updateConfig(@Param('slug') slug: string, @Body() dto: UpdatePluginConfigDto) {
     return from(
       this.assertUnderCeiling(slug, Action.manage, PluginLifecycleNotFoundError).then(() =>
@@ -351,11 +351,11 @@ export class PluginsController {
   @ApiOperation({
     summary: "Read the server's plugin settings",
     description:
-      "The server's settings as they stand: the stored document (config) and each plugin secret the active plugin " +
-      'manifest declares for the server, with whether it is set and since when (secrets), never a value (#581). ' +
-      'What a server admin needs to fill the settings form in and to see which secrets are set; the schema is not ' +
-      'returned, since the client has the plugin manifest. Gated as the settings write is, because the document is ' +
-      'the settings a server admin writes.',
+      "The server's settings as they stand, with what a settings form needs to draw itself: the server part's " +
+      'JSON Schema (schema), the stored document (config), and each plugin secret the active plugin manifest ' +
+      "declares for the server, with its label and description in the request's language, whether it is " +
+      'required, and whether it is set and since when (secrets), never a value (#581). Gated as the settings ' +
+      'write is, because the document is the settings a server admin writes.',
   })
   @ApiOkResponse({ type: PluginSettingsResponseDto })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
@@ -364,7 +364,7 @@ export class PluginsController {
   @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled' })
   @ApiResponse({
     status: Http.UnprocessableEntity,
-    description: 'PLUGIN_SETTINGS_PART_MISSING: the plugin has no server settings to read (#581).',
+    description: 'PLUGIN_SETTINGS_UNDECLARED: the plugin has no server settings to read (#581).',
   })
   @CheckPolicies((ability) => ability.can(Action.manage, ResourceType.Plugin))
   // Must stay out of the response cache: read straight after the write that
@@ -373,7 +373,11 @@ export class PluginsController {
   readSettings(@Param('slug') slug: string) {
     return from(
       this.assertUnderCeiling(slug, Action.manage, PluginLifecycleNotFoundError).then(() =>
-        this.lifecycle.readServerSettings(slug, this.abilityService.getActingUserId()),
+        this.lifecycle.readServerSettings(
+          slug,
+          this.abilityService.getActingUserId(),
+          this.auditContext.getLocale() ?? undefined,
+        ),
       ),
     );
   }

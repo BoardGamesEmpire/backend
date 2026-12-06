@@ -146,10 +146,10 @@ describe('household plugin routes for a missing or deleted household (#553)', ()
           .send({}),
     },
     {
-      name: 'PATCH config',
+      name: 'PATCH settings',
       send: (actor, id) =>
         request(baseUrl)
-          .patch(`${base(id)}/${plugin.slug}/config`)
+          .patch(`${base(id)}/${plugin.slug}/settings`)
           .set(actor.headers)
           .send({ config: {} }),
     },

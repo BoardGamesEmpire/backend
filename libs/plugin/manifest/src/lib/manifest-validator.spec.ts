@@ -809,7 +809,7 @@ describe('validatePluginManifest', () => {
             secrets: [secret('webhookUrl')],
           },
         },
-        ManifestErrorCode.SECRET_NAME_SHADOWS_PROPERTY,
+        ManifestErrorCode.SECRET_NAME_SHADOWS_SETTING,
         'config.server.secrets[0].name',
       ],
       [
@@ -821,7 +821,7 @@ describe('validatePluginManifest', () => {
             secrets: [secret('apiKey')],
           },
         },
-        ManifestErrorCode.SECRET_NAME_SHADOWS_PROPERTY,
+        ManifestErrorCode.SECRET_NAME_SHADOWS_SETTING,
         'config.household.secrets[0].name',
       ],
     ])(
