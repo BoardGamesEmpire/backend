@@ -61,7 +61,11 @@ export interface PluginConfigWriteResult {
 const SERVER_UNIT: PluginUnitCoordinates = { scopeType: 'Server' };
 
 export interface PluginUninstallInput extends PluginLifecycleActionInput {
-  /** Also delete retained household/user config rows; default false — the tombstone exists to preserve them for a reinstall. */
+  /**
+   * Also reset the server's settings and delete retained household/user
+   * config rows; default false — the tombstone exists to preserve them for a
+   * reinstall. Plugin secrets are deleted either way (#581).
+   */
   readonly purgeData?: boolean;
 }
 
@@ -91,7 +95,8 @@ export interface PluginUninstallResult {
  *
  * Uninstall (tombstone, not delete): purges every `PluginGrant` (durable
  * denials included — reinstall is fresh consent) and the `PluginPermission`
- * catalog, retains the row and, by default, unit config rows; switches every
+ * catalog and every plugin secret, retains the row and, by default, the
+ * server's settings and the unit config rows; switches every
  * household and user unit enablement off, so a reinstall finds each unit off
  * and switching one on again is a consent act (#1328); clears any staged
  * update (once cleared, no row names the staged artifact's directory,
@@ -334,6 +339,10 @@ export class PluginLifecycleService {
           uninstalledAt: initiatedAt,
           restartRequired: true,
           ...CLEARED_STAGED_UPDATE,
+          // The server's own settings are the plugin row's, so a purge
+          // resets them with the unit rows it deletes (#581). A plain
+          // uninstall keeps the document for a reinstall (#697).
+          ...(input.purgeData === true ? { config: {} } : {}),
         },
       });
 
@@ -397,6 +406,13 @@ export class PluginLifecycleService {
         });
       }
 
+      // An uninstalled plugin has no code that could use a credential, so
+      // every uninstall deletes its secrets, purge or not (#581). After the
+      // claim, which holds the plugin row, and after the unit rows are
+      // written, so a secret goes last in the lock order: an account deletion
+      // cascades `user_plugins` and then `plugin_secrets`, in that order too.
+      await this.secrets.deleteAllFor(tx, plugin.id);
+
       const row = await tx.plugin.findUniqueOrThrow({ where: { id: plugin.id } });
 
       const units: PluginUnit[] = [
@@ -424,7 +440,7 @@ export class PluginLifecycleService {
 
     this.logger.log(
       `Uninstalled plugin '${plugin.slug}'@${plugin.version}: ${affectedUnits.length} enabled unit(s) affected` +
-        (input.purgeData === true ? ', unit config and plugin activity purged' : ''),
+        (input.purgeData === true ? ', unit config, server settings and plugin activity purged' : ''),
     );
 
     return { plugin: updated, affectedUnits };

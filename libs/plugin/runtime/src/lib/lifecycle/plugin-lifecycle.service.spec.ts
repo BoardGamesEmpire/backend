@@ -974,6 +974,54 @@ describe('PluginLifecycleService', () => {
       expect(db.pluginPermission.deleteMany).toHaveBeenCalledWith({ where: { pluginId: 'plugin-1' } });
     });
 
+    it.each([
+      ['without purge', undefined],
+      ['with purge', true],
+    ])("every uninstall deletes the plugin's secrets at every unit, %s (#581)", async (_label, purgeData) => {
+      await service.uninstall({ slug: 'demo-sink', actorId: 'admin-1', purgeData });
+
+      // Every unit: the where names the plugin and no scope.
+      expect(db.pluginSecret.deleteMany).toHaveBeenCalledWith({ where: { pluginId: 'plugin-1' } });
+      // After the claim, inside the transaction: a lost uninstall race deletes nothing.
+      expect(db.plugin.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
+        db.pluginSecret.deleteMany.mock.invocationCallOrder[0],
+      );
+      // After the unit rows, so a secret is touched last, as an account
+      // deletion's cascade touches `user_plugins` before `plugin_secrets`.
+      const unitWrite = purgeData === true ? db.userPlugin.deleteMany : db.userPlugin.updateMany;
+      expect(unitWrite.mock.invocationCallOrder[0]).toBeLessThan(
+        db.pluginSecret.deleteMany.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('a concurrent uninstall deletes no secret (#581)', async () => {
+      db.plugin.updateMany.mockResolvedValue({ count: 0 });
+      db.plugin.findUnique
+        .mockResolvedValueOnce(makePlugin({ enabled: true }))
+        .mockResolvedValueOnce(makePlugin({ uninstalledAt: new Date('2026-08-16T01:00:00Z') }));
+
+      await expect(service.uninstall({ slug: 'demo-sink', actorId: 'admin-1' })).rejects.toThrow(
+        PluginLifecycleTombstonedError,
+      );
+      expect(db.pluginSecret.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('purge resets Plugin.config to an empty document (#581)', async () => {
+      await service.uninstall({ slug: 'demo-sink', actorId: 'admin-1', purgeData: true });
+
+      expect(db.plugin.updateMany).toHaveBeenCalledWith({
+        where: { id: 'plugin-1', uninstalledAt: null },
+        data: expect.objectContaining({ config: {}, uninstalledAt: expect.any(Date) }),
+      });
+    });
+
+    it('a plain uninstall keeps Plugin.config for a reinstall (#697)', async () => {
+      await service.uninstall({ slug: 'demo-sink', actorId: 'admin-1' });
+
+      const [{ data }] = db.plugin.updateMany.mock.calls[0] as [{ data: Record<string, unknown> }];
+      expect(data).not.toHaveProperty('config');
+    });
+
     it("uninstall disables the plugin's DataGateway row and keeps it (#1083)", async () => {
       db.plugin.findUnique.mockResolvedValue(makePlugin({ enabled: true, category: PluginCategory.DataGateway }));
       db.dataGateway.updateMany.mockResolvedValue({ count: 1 });

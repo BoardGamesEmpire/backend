@@ -349,9 +349,12 @@ export class PluginsController {
   @ApiOperation({
     summary: 'Uninstall a plugin (tombstone)',
     description:
-      'Purges all consent (grants and the declared-permission catalog — reinstall is fresh consent), retains the row ' +
-      'and unit configuration unless purgeData is true, and clears any staged update. Every household and user unit ' +
-      'is switched off, so each is switched on again after a reinstall. The loaded module keeps running ' +
+      'Purges all consent (grants and the declared-permission catalog — reinstall is fresh consent), retains the row; ' +
+      "retains the server's settings and unit settings unless purgeData is true (which resets the server's settings " +
+      "and deletes each household's and user's settings); and clears any staged update. Every uninstall deletes every " +
+      'plugin secret, with or without purgeData: a reinstalled plugin that requires one needs it entered again, and ' +
+      "the response's plugin.secrets lists each declared server secret as not set. Every household and user " +
+      'unit is switched off, so each is switched on again after a reinstall. The loaded module keeps running ' +
       'until restart but is no longer served; restartRequired records that.',
   })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
@@ -363,9 +366,17 @@ export class PluginsController {
   @Post(':slug/uninstall')
   uninstall(@Param('slug') slug: string, @Body() dto: UninstallPluginDto) {
     return from(
-      this.assertUnderCeiling(slug, Action.manage, PluginLifecycleNotFoundError).then(() =>
-        this.lifecycle.uninstall({ slug, actorId: this.abilityService.getActingUserId(), purgeData: dto.purgeData }),
-      ),
+      this.assertUnderCeiling(slug, Action.manage, PluginLifecycleNotFoundError)
+        .then(() =>
+          this.lifecycle.uninstall({ slug, actorId: this.abilityService.getActingUserId(), purgeData: dto.purgeData }),
+        )
+        // The row carries the settings document, so it lists the server
+        // secrets like every other row response. The uninstall has deleted
+        // them, so each reads as not set (#581).
+        .then(async ({ plugin, affectedUnits }) => ({
+          affectedUnits,
+          plugin: await this.withServerSecrets(plugin),
+        })),
     ).pipe(
       map(({ plugin, affectedUnits }) => ({
         message: t('success.plugin.uninstalled', { slug }),

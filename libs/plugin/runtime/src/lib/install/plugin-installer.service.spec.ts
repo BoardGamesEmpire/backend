@@ -138,6 +138,14 @@ describe('PluginInstallerService', () => {
 
   let rootDir: string;
   let db: MockDatabaseService;
+
+  /** No plugin secret row was written, deleted or upserted (#581). */
+  const expectNoSecretWrite = (): void => {
+    for (const write of ['create', 'createMany', 'delete', 'deleteMany', 'update', 'updateMany', 'upsert'] as const) {
+      expect(db.pluginSecret[write]).not.toHaveBeenCalled();
+    }
+  };
+
   let authority: jest.Mocked<Pick<PluginGrantAuthorityService, 'isServerAdmin'>>;
   let analyzer: jest.Mocked<Pick<PluginStaticAnalysisService, 'analyze'>>;
   let emitter: { emit: jest.Mock };
@@ -1137,6 +1145,12 @@ describe('PluginInstallerService', () => {
         expect(failure).toBeInstanceOf(PluginReinstallConflictError);
         expect(failure).toBeInstanceOf(PluginInstallConflictError);
         expect((failure as Error).name).toBe('PluginReinstallConflictError');
+      });
+
+      it('touches no plugin secret row: the uninstall already deleted them (#581)', async () => {
+        await service.install(input());
+
+        expectNoSecretWrite();
       });
 
       it('never deletes or rewrites the retained household/user config — reinstall is what the tombstone preserved it for', async () => {

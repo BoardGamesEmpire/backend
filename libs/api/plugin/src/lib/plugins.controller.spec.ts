@@ -448,9 +448,10 @@ describe('PluginsController (delegation)', () => {
       actorId: MOCK_ACTING_USER_ID,
       purgeData: true,
     });
+    // The row carries the secret status like every other row response (#581).
     expect(result).toEqual({
       message: expect.objectContaining({ key: 'success.plugin.uninstalled', args: { slug: 'demo-sink' } }),
-      plugin: PLUGIN,
+      plugin: { ...(PLUGIN as object), secrets: SERVER_SECRETS },
       affectedUnits: AFFECTED_UNITS,
     });
   });

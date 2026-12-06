@@ -326,6 +326,124 @@ describe('plugin secrets over HTTP (#581)', () => {
     }
   });
 
+  /**
+   * The plugin's stored manifest with its settings sections replaced: what a
+   * later version that declares other secrets leaves behind. It rewrites
+   * `manifestJson` directly, which stands in for an activation because no
+   * activation, install or update path touches `plugin_secrets` rows (the
+   * update and installer unit specs pin that).
+   */
+  const declareSettings = async (plugin: Plugin, config: PluginManifest['config']): Promise<void> => {
+    const stored = await db.client.plugin.findUniqueOrThrow({
+      where: { id: plugin.id },
+      select: { manifestJson: true },
+    });
+    await db.client.plugin.update({
+      where: { id: plugin.id },
+      data: { manifestJson: { ...(stored.manifestJson as Record<string, unknown>), config } as never },
+    });
+  };
+
+  const disableServer = (arranged: Arranged) =>
+    request(baseUrl).post(`${PLUGINS_PATH}/${arranged.plugin.slug}/disable`).set(arranged.admin.headers).send({});
+
+  const disableHousehold = (arranged: Arranged) =>
+    request(baseUrl)
+      .post(`/api/households/${arranged.householdId}/plugins/${arranged.plugin.slug}/disable`)
+      .set(arranged.owner.headers)
+      .send({});
+
+  const readFeatureState = (arranged: Arranged) =>
+    request(baseUrl)
+      .get(`/api/households/${arranged.householdId}/plugins/${arranged.plugin.slug}/features`)
+      .set(arranged.owner.headers)
+      .expect(200);
+
+  it('a secret the new version stops declaring is not listed or counted, and comes back when a later version declares it again (#581)', async () => {
+    const arranged = await arrange();
+    await patchServerSettings(arranged, { secrets: { apiKey: secretValue() } }).expect(200);
+    const switchedOn = await switchOnHousehold(arranged, 200, { secrets: { token: secretValue() } });
+    const tokenSetAt = switchedOn.body.unit.secrets[0].updatedAt;
+    const before = await disableServer(arranged).expect(200);
+    const apiKeyStatus = { name: 'apiKey', set: true, updatedAt: ISO_TIME };
+    expect(before.body.plugin.secrets).toEqual([apiKeyStatus, { name: 'webhookUrl', set: false, updatedAt: null }]);
+    const apiKeySetAt = before.body.plugin.secrets[0].updatedAt;
+
+    // A later version drops `apiKey` from the server part and requires a
+    // different household secret than the one stored.
+    await declareSettings(arranged.plugin, {
+      server: {
+        schema: SETTINGS.server?.schema ?? {},
+        secrets: [{ name: 'webhookUrl', label: 'Webhook URL', required: false }],
+      },
+      household: {
+        schema: SETTINGS.household?.schema ?? {},
+        required: false,
+        secrets: [{ name: 'otherToken', label: 'Other token', required: true }],
+      },
+    } as PluginManifest['config']);
+
+    const withheld = await disableServer(arranged).expect(200);
+    expect(withheld.body.plugin.secrets).toEqual([{ name: 'webhookUrl', set: false, updatedAt: null }]);
+    const householdWithheld = await disableHousehold(arranged).expect(200);
+    expect(householdWithheld.body.unit.secrets).toEqual([{ name: 'otherToken', set: false, updatedAt: null }]);
+    // The stored `token` does not satisfy the new requirement: it is not counted.
+    expect((await readFeatureState(arranged)).body.featureState).toMatchObject({ dormancy: 'needs_configuration' });
+    // Withheld, not deleted: the rows stay, and the withheld name is not the caller's to write.
+    expect(await db.client.pluginSecret.count({ where: { pluginId: arranged.plugin.id } })).toBe(2);
+    const refused = await patchServerSettings(arranged, { secrets: { apiKey: null } }).expect(422);
+    expect(refused.body.issues).toEqual([
+      expect.objectContaining({ path: 'secrets.apiKey', keyword: 'secret-undeclared' }),
+    ]);
+
+    // A version that declares both again finds them as they were left.
+    await declareSettings(arranged.plugin, SETTINGS);
+
+    const restored = await disableServer(arranged).expect(200);
+    expect(restored.body.plugin.secrets).toEqual([
+      { name: 'apiKey', set: true, updatedAt: apiKeySetAt },
+      { name: 'webhookUrl', set: false, updatedAt: null },
+    ]);
+    const householdRestored = await disableHousehold(arranged).expect(200);
+    expect(householdRestored.body.unit.secrets).toEqual([{ name: 'token', set: true, updatedAt: tokenSetAt }]);
+    expect((await readFeatureState(arranged)).body.featureState).toMatchObject({ dormancy: null });
+  });
+
+  it("every uninstall deletes the plugin's secrets, and a purge also resets the server's settings (#581)", async () => {
+    const plain = await arrange();
+    await patchServerSettings(plain, { config: { retries: 3 }, secrets: { apiKey: secretValue() } }).expect(200);
+    await switchOnHousehold(plain, 200, { secrets: { token: secretValue() } });
+    expect(await db.client.pluginSecret.count({ where: { pluginId: plain.plugin.id } })).toBe(2);
+
+    const uninstalled = await request(baseUrl)
+      .post(`${PLUGINS_PATH}/${plain.plugin.slug}/uninstall`)
+      .set(plain.admin.headers)
+      .send({})
+      .expect(200);
+
+    // Settings kept for a reinstall, secrets gone, and the response says so.
+    expect(await db.client.pluginSecret.count({ where: { pluginId: plain.plugin.id } })).toBe(0);
+    expect(uninstalled.body.plugin.config).toEqual({ retries: 3 });
+    expect(uninstalled.body.plugin.secrets).toEqual([
+      { name: 'apiKey', set: false, updatedAt: null },
+      { name: 'webhookUrl', set: false, updatedAt: null },
+    ]);
+
+    const purged = await arrange();
+    await patchServerSettings(purged, { config: { retries: 3 }, secrets: { apiKey: secretValue() } }).expect(200);
+    await switchOnHousehold(purged, 200, { secrets: { token: secretValue() } });
+
+    const purgedResponse = await request(baseUrl)
+      .post(`${PLUGINS_PATH}/${purged.plugin.slug}/uninstall`)
+      .set(purged.admin.headers)
+      .send({ purgeData: true })
+      .expect(200);
+
+    expect(await db.client.pluginSecret.count({ where: { pluginId: purged.plugin.id } })).toBe(0);
+    expect(purgedResponse.body.plugin.config).toEqual({});
+    expect(await db.client.householdPlugin.count({ where: { pluginId: purged.plugin.id } })).toBe(0);
+  });
+
   it('secrets sent to a settings part the plugin manifest leaves out are refused before anything is written (#581)', async () => {
     const arranged = await arrange({ server: undefined, household: SETTINGS.household });
 

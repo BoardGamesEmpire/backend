@@ -479,9 +479,12 @@ export class PluginUnitLifecycleService {
   }
 
   /**
-   * The narrow variant of `loadLivingPlugin`, for paths that never read the
-   * manifest (disable, the user's switch-off): fetching `manifestJson` and
-   * `pendingManifestJson` there is tens of KB of JSON per switch for nothing.
+   * The narrow variant of `loadLivingPlugin`, for paths that only need the
+   * plugin's identity (disable, the user's switch-off). The stored manifest
+   * is fetched, because the switch-off answers with its unit's secret status
+   * and that lists the names the manifest declares (#581); the pending
+   * manifest is not, so a switch never carries a staged update's tens of KB
+   * of JSON.
    */
   private async loadLivingRef(slug: string): Promise<LivingPluginRef> {
     const plugin = await this.db.plugin.findUnique({
