@@ -1,4 +1,5 @@
 import { PLUGIN_ACTIVE_MANIFEST_READER } from '@bge/database';
+import { NotificationsServiceModule } from '@bge/notifications-service';
 import { GLOBAL_MODULE_METADATA, MODULE_METADATA } from '@nestjs/common/constants.js';
 import { PluginActivityReader } from './activity/plugin-activity.reader';
 import { PluginActivityRecorder } from './activity/plugin-activity.recorder';
@@ -8,6 +9,7 @@ import { PluginServerConsentActService } from './consent/plugin-server-consent-a
 import { PluginGrantAuthorityService } from './grants/plugin-grant-authority.service';
 import { PluginDirectoryResolverService } from './loader/plugin-directory-resolver.service';
 import { StoredActiveManifestReader } from './manifest/stored-active-manifest.reader';
+import { PluginConsentNotifier } from './notifications/plugin-consent-notifier.service';
 import { MODULE_OPTIONS_TOKEN } from './plugin-module.options';
 import { PluginModule } from './plugin.module';
 
@@ -71,5 +73,18 @@ describe('PluginModule exports for plugin activity (#67)', () => {
   it('provides and exports the reader, for the HTTP edges that read activity', () => {
     expect(Reflect.getMetadata(MODULE_METADATA.PROVIDERS, PluginModule)).toContain(PluginActivityReader);
     expect(Reflect.getMetadata(MODULE_METADATA.EXPORTS, PluginModule)).toContain(PluginActivityReader);
+  });
+});
+
+/**
+ * Staging and activation tell each consent unit's people what an update asks
+ * of it through the notifier, which writes through the notifications lib's
+ * service; the notifier stays internal (#1645).
+ */
+describe('PluginModule wiring for consent notifications (#1645)', () => {
+  it('imports the notifications service module and provides the notifier without exporting it', () => {
+    expect(Reflect.getMetadata(MODULE_METADATA.IMPORTS, PluginModule)).toContain(NotificationsServiceModule);
+    expect(Reflect.getMetadata(MODULE_METADATA.PROVIDERS, PluginModule)).toContain(PluginConsentNotifier);
+    expect(Reflect.getMetadata(MODULE_METADATA.EXPORTS, PluginModule)).not.toContain(PluginConsentNotifier);
   });
 });

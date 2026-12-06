@@ -1,5 +1,6 @@
 import { AuditContextModule } from '@bge/actor-context';
 import { DatabaseModule, PLUGIN_ACTIVE_MANIFEST_READER } from '@bge/database';
+import { NotificationsServiceModule } from '@bge/notifications-service';
 import { Global, Module } from '@nestjs/common';
 import { PluginActivityReader } from './activity/plugin-activity.reader';
 import { PluginActivityRecorder } from './activity/plugin-activity.recorder';
@@ -26,6 +27,7 @@ import { PluginLoadRecorder } from './loader/plugin-load-recorder.service';
 import { PluginLoaderService } from './loader/plugin-loader.service';
 import { DynamicImportPluginModuleImporter, PLUGIN_MODULE_IMPORTER } from './loader/plugin-module-importer';
 import { StoredActiveManifestReader } from './manifest/stored-active-manifest.reader';
+import { PluginConsentNotifier } from './notifications/plugin-consent-notifier.service';
 import { ConfigurableModuleClass, MODULE_OPTIONS_TOKEN } from './plugin-module.options';
 import { PluginUnitLifecycleService } from './units/plugin-unit-lifecycle.service';
 import { PluginUpdateService } from './update/plugin-update.service';
@@ -59,7 +61,8 @@ import { PluginUpdateService } from './update/plugin-update.service';
  */
 @Global()
 @Module({
-  imports: [AuditContextModule, DatabaseModule],
+  // The notifications lib's writer, for the consent notifier's rows (#1645).
+  imports: [AuditContextModule, DatabaseModule, NotificationsServiceModule],
   providers: [
     { provide: PLUGIN_MODULE_IMPORTER, useClass: DynamicImportPluginModuleImporter },
     { provide: PLUGIN_ACTIVE_MANIFEST_READER, useClass: StoredActiveManifestReader },
@@ -68,6 +71,7 @@ import { PluginUpdateService } from './update/plugin-update.service';
     PluginActivityStore,
     PluginConsentActService,
     PluginConsentCheckClassifier,
+    PluginConsentNotifier,
     PluginConsentPresentationService,
     PluginConsentStandingService,
     PluginServerConsentActService,

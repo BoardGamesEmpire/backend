@@ -1,6 +1,7 @@
 import type { PluginActivityCounter, PluginActivityResolution, PluginGrantScope } from '@bge/database';
 import { DatabaseService, Prisma, sqlStateOfError } from '@bge/database';
 import { Injectable, Logger } from '@nestjs/common';
+import { chunk } from '../util/chunk';
 import type { PluginActivityBucketDelta } from './plugin-activity.accumulator';
 
 /** The most rows one statement carries (#67). A larger batch is written as several, in one transaction. */
@@ -261,16 +262,6 @@ function byPrimaryKey(left: PluginActivityBucketDelta, right: PluginActivityBuck
   }
 
   return 0;
-}
-
-function chunk<T>(items: readonly T[], size: number): T[][] {
-  const parts: T[][] = [];
-
-  for (let start = 0; start < items.length; start += size) {
-    parts.push(items.slice(start, start + size));
-  }
-
-  return parts;
 }
 
 function toColumns(rows: readonly PluginActivityBucketDelta[]): BucketColumns {
