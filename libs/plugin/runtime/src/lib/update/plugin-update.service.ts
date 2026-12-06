@@ -2191,13 +2191,18 @@ export class PluginUpdateService {
    * permission an earlier update required still owes it after a later
    * release that asks nothing new. A unit owes every required permission
    * whose decision does not confer, and every optional one it granted whose
-   * decision no longer covers (#1369). Whether a Granted row still covers is
-   * `decideConsentCheck`, the rule the consent standing and the consent
-   * surface read, so every required permission the standing lists as
-   * outstanding is owed here (#1149). A stale optional grant is owed here as
-   * well, though the standing lists it under `optionalOff` as `risk_raised`,
-   * not under `outstanding`: the unit is asked to review it, while its state
-   * does not read `review_pending`, because nothing it requires is missing.
+   * decision no longer covers because its risk rose (#1369, #1661). Whether a
+   * Granted row still covers is `decideConsentCheck`, the rule the consent
+   * standing and the consent surface read, so every required permission the
+   * standing lists as outstanding is owed here (#1149). A stale optional
+   * grant is owed here as well, though the standing lists it under
+   * `optionalOff` as `risk_raised`, not under `outstanding`: the unit is asked
+   * to review it, and its state reads `review_pending` for the same reason, so
+   * the two agree (#1661).
+   * That holds because loading the update refuses a manifest with a
+   * wildcard-subject, attendance-only or unbound core permission, so a Granted
+   * optional decision that no longer covers can only be one whose risk rose
+   * (the standing's `risk_raised`).
    * The update's own re-consent slugs need no separate place: the comparison
    * lists a slug for a scope only where `next` checks it at that scope, so
    * they are always among the candidates.

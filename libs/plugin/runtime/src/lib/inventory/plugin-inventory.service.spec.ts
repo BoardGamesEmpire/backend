@@ -392,6 +392,22 @@ describe('PluginInventoryService', () => {
         ]);
       });
 
+      it('a stale optional server-scope grant reads review_pending and still lists the permission under optionalOff as risk_raised (#1661)', async () => {
+        // feedback:read is optional and was granted at Low; the catalog has since
+        // raised it. Activation asks the unit to re-consent, so the state agrees.
+        db.permission.findMany.mockResolvedValue([{ slug: 'feedback:read', riskLevel: RiskLevel.High }] as never);
+        db.plugin.findMany.mockResolvedValue([row()] as never);
+        db.plugin.count.mockResolvedValue(1 as never);
+
+        const { rows } = await service.listForServer({ skip: 0, pageSize: 25 }, serverCeiling);
+
+        expect(rows[0].unit.state).toBe('review_pending');
+        expect(rows[0].unit.consent.outstanding).toEqual([]);
+        expect(rows[0].unit.consent.optionalOff).toEqual([
+          expect.objectContaining({ slug: 'feedback:read', kind: 'risk_raised', required: false }),
+        ]);
+      });
+
       it('reads off while the Server switch is off, since that switch is its own', async () => {
         db.plugin.findMany.mockResolvedValue([row({ enabled: false })] as never);
         db.plugin.count.mockResolvedValue(1 as never);
