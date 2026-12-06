@@ -25,6 +25,7 @@ import { PluginLoadFailedEvent } from '../events/plugin.events';
 import { activeManifestOf, configDocumentIssues } from '../manifest/active-manifest';
 import type { PluginModuleOptions } from '../plugin-module.options';
 import { MODULE_OPTIONS_TOKEN } from '../plugin-module.options';
+import { PluginSecretSnapshotService } from '../secrets/plugin-secret-snapshot.service';
 import { serverUnitDormancyOf } from '../units/server-settings-gate';
 import type { PluginPackageDescriptor } from './entrypoint-resolver';
 import { assertResolvedEntrypointContained, resolvePluginEntrypoint } from './entrypoint-resolver';
@@ -87,6 +88,7 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     private readonly contextFactory: PluginContextFactory,
     private readonly registry: PluginInstanceRegistry,
     private readonly configService: PluginConfigService,
+    private readonly secretSnapshots: PluginSecretSnapshotService,
     private readonly configSchema: PluginConfigSchemaService,
     private readonly emitter: EventEmitter2,
     private readonly systemActorScope: SystemActorScope,
@@ -340,9 +342,11 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     const module = await this.importer.importModule(realEntrypoint);
     const factory = this.extractFactory(plugin.slug, module);
 
-    // Prime BEFORE invoking the factory: a plugin reading config during
-    // construction sees its stored value, not the empty default.
+    // Prime BEFORE invoking the factory: a plugin reading config or a server
+    // secret during construction sees its stored value, not the empty
+    // default (#581).
     this.configService.prime(plugin.slug, plugin.config);
+    await this.secretSnapshots.prime({ slug: plugin.slug, pluginId: plugin.id, manifest });
 
     const context = this.contextFactory.create({
       pluginId: plugin.id,
@@ -504,9 +508,11 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     const message = err instanceof Error ? err.message : String(err);
     this.logger.error(`Plugin '${plugin.slug}' failed to load — quarantining: ${message}`);
 
-    // The snapshot may have been primed before the failure; a quarantined
-    // plugin must not keep serving config or ride the refresh backstop.
+    // The snapshots may have been primed before the failure; a quarantined
+    // plugin must not keep serving config, hold decrypted secrets (#581), or
+    // ride the refresh backstop.
     this.configService.evict(plugin.slug);
+    this.secretSnapshots.evict(plugin.slug);
 
     try {
       const initiatedAt = new Date();

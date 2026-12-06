@@ -931,6 +931,31 @@ describe('PluginLifecycleListener', () => {
       expect(configEvents.publish).toHaveBeenCalledWith({ slug: 'demo-sink' });
     });
 
+    // An activation replaces the manifest, and with it the server secrets
+    // the plugin is handed: a name it no longer declares is withheld, and a
+    // new one is delivered, without waiting for the backstop (#581). An
+    // update with nothing to consent to activates through the same event.
+    it.each([
+      ['an approved update', 'act-approve'],
+      ['an update activated without approval', null],
+    ])('publishes a reload when %s activates a new manifest (#581)', async (_case, actId) => {
+      emitter.emit(
+        PluginEvent.UpdateApproved,
+        new PluginUpdateApprovedEvent(
+          { id: 'plugin-1', slug: 'demo-sink', version: '1.2.0', pendingVersion: '1.3.0', pendingStagingId: 's-1' },
+          { id: 'plugin-1', slug: 'demo-sink', version: '1.3.0', pendingVersion: null, pendingStagingId: null },
+          stagedProvenance,
+          [],
+          [],
+          actId,
+          initiatedAt,
+        ),
+      );
+      await flush();
+
+      expect(configEvents.publish).toHaveBeenCalledWith({ slug: 'demo-sink' });
+    });
+
     it('does NOT publish for household-scope config updates sharing the routing key', async () => {
       const event = new HouseholdPluginConfigUpdatedEvent(
         { id: 'hp-1', householdId: 'household-1', pluginId: 'plugin-1', config: { a: 1 }, secrets: {} },

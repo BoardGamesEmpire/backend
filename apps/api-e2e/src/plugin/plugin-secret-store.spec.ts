@@ -177,9 +177,10 @@ describe('plugin secret store (#581)', () => {
     await expect(secrets.status(db.client, { pluginId: plugin.id, unit, declared })).resolves.toEqual([
       { name: 'apiKey', set: true, updatedAt: expect.any(Date) },
     ]);
-    await expect(
-      secrets.reveal(db.client, { pluginId: plugin.id, slug: plugin.slug, unit, declared }),
-    ).resolves.toEqual({ apiKey: value });
+    await expect(secrets.reveal(db.client, { pluginId: plugin.id, unit, declared })).resolves.toEqual({
+      values: { apiKey: value },
+      undecryptable: [],
+    });
 
     await expect(
       db.client.$transaction((tx) => secrets.write(tx, { pluginId: plugin.id, unit, changes: { apiKey: null } })),

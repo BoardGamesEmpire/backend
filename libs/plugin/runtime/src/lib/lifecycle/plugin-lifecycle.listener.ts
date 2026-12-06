@@ -78,9 +78,13 @@ interface LifecycleRowIdentity {
  * This listener additionally publishes the config-reload pub/sub message
  * when a SERVER-scope config update lands — publish-on-mutation with a
  * single publish site, so Phase C's admin surface commits + emits and gets
- * cross-process reload for free. Household config updates do not publish:
- * server-scope snapshots are unaffected, and per-household config serving
- * is a per-request concern owned by the category context wrappers.
+ * cross-process reload for free. The server's secrets snapshot refreshes on
+ * the same message, and a change to secrets alone emits the same event, so
+ * a rotation needs no publish of its own (#581). An update's activation
+ * publishes too, since the new manifest decides which secrets are handed
+ * over. Household config updates do not publish: server-scope snapshots are
+ * unaffected, and per-household config serving is a per-request concern
+ * owned by the category context wrappers.
  *
  * The handler never throws into the emitter — a provenance failure must not
  * break the domain operation that produced the event.
@@ -138,10 +142,20 @@ export class PluginLifecycleListener implements OnModuleInit, OnApplicationShutd
     }
 
     // Uninstall rides the same channel: the refresh it triggers finds a
-    // tombstone and drops the snapshot, which is how processes other than the
-    // one that served the request stop holding a removed plugin's config.
+    // tombstone and drops the snapshots, which is how processes other than
+    // the one that served the request stop holding a removed plugin's config
+    // and decrypted secrets (#581).
     if (payload instanceof PluginUninstalledEvent) {
       await this.configEvents.publish({ slug: payload.before.slug });
+    }
+
+    // An activation replaces the manifest, whose `config.server.secrets` is
+    // what the secrets snapshot reveals: a secret it stopped declaring is
+    // withheld, and one it added is handed over, without waiting for the
+    // backstop (#581). An update activated without approval emits this event
+    // too.
+    if (payload instanceof PluginUpdateApprovedEvent) {
+      await this.configEvents.publish({ slug: payload.after.slug });
     }
   }
 

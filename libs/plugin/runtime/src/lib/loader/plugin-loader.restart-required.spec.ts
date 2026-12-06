@@ -15,6 +15,7 @@ import { PluginConfigSchemaService } from '../config/plugin-config-schema.servic
 import type { PluginConfigService } from '../config/plugin-config.service';
 import type { PluginContextFactory } from '../context/plugin-context.factory';
 import { PluginLoadFailedEvent } from '../events/plugin.events';
+import type { PluginSecretSnapshotService } from '../secrets/plugin-secret-snapshot.service';
 import { buildPluginModuleOptions } from '../testing/plugin-module-options.fixture';
 import type { PluginDirectoryResolverService } from './plugin-directory-resolver.service';
 import { PluginInstanceRegistry } from './plugin-instance-registry';
@@ -117,6 +118,7 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
     };
     const contextFactory = { create: jest.fn().mockReturnValue(context) };
     const configService = { prime: jest.fn(), evict: jest.fn() };
+    const secretSnapshots = { prime: jest.fn().mockResolvedValue(undefined), evict: jest.fn() };
     const systemActorScope = { run: jest.fn(<T>(_reason: string, fn: () => T): T => fn()) };
     const pluginActorScope = {
       run: jest.fn(<T>(_pluginId: string, _unit: unknown, _reason: string, fn: () => T): T => fn()),
@@ -129,6 +131,7 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
       contextFactory as unknown as PluginContextFactory,
       registry,
       configService as unknown as PluginConfigService,
+      secretSnapshots as unknown as PluginSecretSnapshotService,
       new PluginConfigSchemaService(),
       emitter as unknown as EventEmitter2,
       systemActorScope as unknown as SystemActorScope,

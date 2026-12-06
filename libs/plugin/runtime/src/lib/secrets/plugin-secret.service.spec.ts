@@ -372,12 +372,15 @@ describe('PluginSecretService (#581)', () => {
     it('decrypts each set declared secret, and leaves a withheld one out (#581)', async () => {
       await service.write(db, { pluginId: 'plugin-1', unit: SERVER, changes: { apiKey: 'a-value', withheld: 'old' } });
 
-      await expect(
-        service.reveal(db, { pluginId: 'plugin-1', slug: 'discord-notify', unit: SERVER, declared }),
-      ).resolves.toEqual({ apiKey: 'a-value' });
+      await expect(service.reveal(db, { pluginId: 'plugin-1', unit: SERVER, declared })).resolves.toEqual({
+        values: { apiKey: 'a-value' },
+        undecryptable: [],
+      });
     });
 
-    it('reveal leaves out a secret that no longer decrypts and logs its name, not its value (#581)', async () => {
+    // The callers reveal on every reload and every plugin call, so they log
+    // once per secret and time; a log here would repeat on each (#581).
+    it('leaves out a secret that no longer decrypts and names it with its time, logging nothing of its own (#581)', async () => {
       // Written under the key the server had before, which it no longer holds.
       const earlierKey = new PluginSecretService(encryptionUnder('the-servers-earlier-key'));
       await earlierKey.write(db, {
@@ -385,41 +388,31 @@ describe('PluginSecretService (#581)', () => {
         unit: SERVER,
         changes: { webhookUrl: 'https://hooks/secret' },
       });
+      const writtenAt = clock;
+      clock = new Date('2026-12-05T11:00:00.000Z');
       await service.write(db, { pluginId: 'plugin-1', unit: SERVER, changes: { apiKey: 'a-value' } });
       const ciphertext = table.rows.find((row) => row.name === 'webhookUrl')?.ciphertext ?? '';
 
-      await expect(
-        service.reveal(db, { pluginId: 'plugin-1', slug: 'discord-notify', unit: SERVER, declared }),
-      ).resolves.toEqual({ apiKey: 'a-value' });
+      const revealed = await service.reveal(db, { pluginId: 'plugin-1', unit: SERVER, declared });
 
-      const logged = errorLog.mock.calls.map((call) => call.map(String).join(' '));
-      expect(logged).toContainEqual(expect.stringMatching(/discord-notify.*webhookUrl.*Server unit/));
-      // EncryptionService logs its own line too; neither may carry the value or the ciphertext.
-      for (const line of logged) {
-        expect(line).not.toContain('https://hooks/secret');
-        expect(line).not.toContain(ciphertext);
-        expect(line).not.toContain('a-value');
-      }
+      expect(revealed).toEqual({
+        values: { apiKey: 'a-value' },
+        undecryptable: [{ name: 'webhookUrl', updatedAt: writtenAt }],
+      });
+      expect(Object.isFrozen(revealed.values)).toBe(true);
+      expect(JSON.stringify(revealed)).not.toContain(ciphertext);
+      // Nothing is logged here, EncryptionService's own line included.
+      expect(errorLog).not.toHaveBeenCalled();
     });
 
     it('asks nothing of the database when nothing is declared (#581)', async () => {
-      await expect(
-        service.reveal(db, { pluginId: 'plugin-1', slug: 'discord-notify', unit: SERVER, declared: [] }),
-      ).resolves.toEqual({});
+      await expect(service.reveal(db, { pluginId: 'plugin-1', unit: SERVER, declared: [] })).resolves.toEqual({
+        values: {},
+        undecryptable: [],
+      });
 
       expect(table.delegate.findMany).not.toHaveBeenCalled();
     });
-  });
-
-  // The log names the unit, so the operator can tell who must enter it again.
-  it("names a household unit's id when its secret no longer decrypts (#581)", async () => {
-    const earlierKey = new PluginSecretService(encryptionUnder('the-servers-earlier-key'));
-    await earlierKey.write(db, { pluginId: 'plugin-1', unit: HOUSEHOLD, changes: { apiKey: 'old-value' } });
-
-    await service.reveal(db, { pluginId: 'plugin-1', slug: 'discord-notify', unit: HOUSEHOLD, declared });
-
-    const logged = errorLog.mock.calls.map((call) => call.map(String).join(' '));
-    expect(logged).toContainEqual(expect.stringMatching(/discord-notify.*apiKey.*Household unit 'household-1'/));
   });
 
   describe('deleteAllFor', () => {

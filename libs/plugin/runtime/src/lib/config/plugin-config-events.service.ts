@@ -24,17 +24,131 @@ export type PluginConfigReloadHandler = (event: PluginConfigReloadEvent) => void
  * on the prior snapshot until the interval backstop).
  *
  * ioredis subscribe mode blocks other commands on the same connection, so
- * `subscribe()` calls `.duplicate()` for a dedicated subscriber connection
- * owned by this service.
+ * the first `subscribe()` calls `.duplicate()` for a dedicated subscriber
+ * connection owned by this service. Every subscriber shares it: the server's
+ * settings snapshot and its secrets snapshot both refresh on this channel,
+ * each on its own (#581), and each message is handed to every subscriber.
+ * The connection closes when the last subscriber leaves.
  */
 @Injectable()
 export class PluginConfigEventsService implements OnModuleDestroy {
   private readonly logger = new Logger(PluginConfigEventsService.name);
+
+  /** One entry per `subscribe()` call, so the same handler subscribed twice leaves twice. */
+  private readonly subscribers = new Set<{ readonly handler: PluginConfigReloadHandler }>();
+
+  /** The subscription being set up, which subscribers arriving meanwhile wait on rather than open their own. */
+  private connecting?: Promise<void>;
+
   private subscriberConnection?: Redis;
 
   constructor(@Inject(CACHE_REDIS_CLIENT) private readonly redis: Redis) {}
 
   async onModuleDestroy(): Promise<void> {
+    this.subscribers.clear();
+    // A connection still being opened is closed once it is up, not left
+    // running; one that fails to open has nothing to close.
+    await this.connecting?.catch(() => undefined);
+    await this.closeConnection();
+  }
+
+  async publish(event: PluginConfigReloadEvent): Promise<void> {
+    try {
+      await this.redis.publish(PLUGIN_CONFIG_UPDATE_CHANNEL, JSON.stringify(event));
+      this.logger.debug(`Published config reload for plugin '${event.slug}'`);
+    } catch (err) {
+      this.logger.error(`Failed to publish config reload: ${err instanceof Error ? err.message : err}`);
+    }
+  }
+
+  /**
+   * Subscribe to config-reload events. The handler runs for every message
+   * including locally published ones; handlers must be idempotent. A
+   * handler that throws is logged and keeps no other subscriber from the
+   * message.
+   *
+   * Answers an unsubscribe for this subscriber alone; the last one to leave
+   * closes the connection. A subscribe whose connection fails rethrows and
+   * leaves nothing behind, so the caller may retry.
+   */
+  async subscribe(handler: PluginConfigReloadHandler): Promise<() => Promise<void>> {
+    const subscriber = { handler };
+    this.subscribers.add(subscriber);
+
+    try {
+      await this.connect();
+    } catch (err) {
+      this.subscribers.delete(subscriber);
+      throw err;
+    }
+
+    return async () => {
+      if (this.subscribers.delete(subscriber) && this.subscribers.size === 0) {
+        await this.closeConnection();
+      }
+    };
+  }
+
+  /** Opens the shared subscription, or waits for the one being opened. */
+  private async connect(): Promise<void> {
+    if (this.subscriberConnection) {
+      return;
+    }
+
+    this.connecting ??= this.openConnection().finally(() => {
+      this.connecting = undefined;
+    });
+
+    await this.connecting;
+  }
+
+  private async openConnection(): Promise<void> {
+    const connection = this.redis.duplicate();
+
+    // Attached BEFORE subscribing so no message can land in the window
+    // between the subscription taking effect and the listener existing.
+    connection.on('message', (channel: string, message: string) => {
+      if (channel !== PLUGIN_CONFIG_UPDATE_CHANNEL) {
+        return;
+      }
+
+      const event = this.decode(message);
+      if (!event) {
+        return;
+      }
+
+      for (const { handler } of [...this.subscribers]) {
+        void this.deliver(handler, event);
+      }
+    });
+
+    try {
+      await connection.subscribe(PLUGIN_CONFIG_UPDATE_CHANNEL);
+    } catch (err) {
+      // A failed subscribe must not leave the instance stuck: without this
+      // the field would stay set and every retry would report an active
+      // subscription that does not exist. Discard the dead connection and
+      // let the caller decide whether to retry.
+      await connection.quit().catch(() => undefined);
+      throw err;
+    }
+
+    // Only now is the subscription real — publish the field last.
+    this.subscriberConnection = connection;
+
+    this.logger.log(`Subscribed to ${PLUGIN_CONFIG_UPDATE_CHANNEL}`);
+  }
+
+  /** Runs one subscriber's handler, logging its failure so the others still get the message. */
+  private async deliver(handler: PluginConfigReloadHandler, event: PluginConfigReloadEvent): Promise<void> {
+    try {
+      await handler(event);
+    } catch (err) {
+      this.logger.error(`Failed to handle config reload message: ${err instanceof Error ? err.message : err}`);
+    }
+  }
+
+  private async closeConnection(): Promise<void> {
     const connection = this.subscriberConnection;
     if (!connection) {
       return;
@@ -55,69 +169,6 @@ export class PluginConfigEventsService implements OnModuleDestroy {
     } catch (err) {
       this.logger.warn(`Error closing subscriber connection: ${err instanceof Error ? err.message : err}`);
     }
-  }
-
-  async publish(event: PluginConfigReloadEvent): Promise<void> {
-    try {
-      await this.redis.publish(PLUGIN_CONFIG_UPDATE_CHANNEL, JSON.stringify(event));
-      this.logger.debug(`Published config reload for plugin '${event.slug}'`);
-    } catch (err) {
-      this.logger.error(`Failed to publish config reload: ${err instanceof Error ? err.message : err}`);
-    }
-  }
-
-  /**
-   * Subscribe to config-reload events. One subscription per service
-   * instance — calling twice throws. The handler runs for every message
-   * including locally published ones; handlers must be idempotent.
-   */
-  async subscribe(handler: PluginConfigReloadHandler): Promise<() => Promise<void>> {
-    if (this.subscriberConnection) {
-      throw new Error('PluginConfigEventsService already has an active subscription');
-    }
-
-    const connection = this.redis.duplicate();
-
-    // Attached BEFORE subscribing so no message can land in the window
-    // between the subscription taking effect and the listener existing.
-    connection.on('message', (channel: string, message: string) => {
-      if (channel !== PLUGIN_CONFIG_UPDATE_CHANNEL) {
-        return;
-      }
-
-      const event = this.decode(message);
-      if (!event) {
-        return;
-      }
-
-      void (async (): Promise<void> => {
-        try {
-          await handler(event);
-        } catch (err) {
-          this.logger.error(`Failed to handle config reload message: ${err instanceof Error ? err.message : err}`);
-        }
-      })();
-    });
-
-    try {
-      await connection.subscribe(PLUGIN_CONFIG_UPDATE_CHANNEL);
-    } catch (err) {
-      // A failed subscribe must not leave the instance stuck: without this
-      // the field would stay set and every retry would report an active
-      // subscription that does not exist. Discard the dead connection and
-      // let the caller decide whether to retry.
-      await connection.quit().catch(() => undefined);
-      throw err;
-    }
-
-    // Only now is the subscription real — publish the field last.
-    this.subscriberConnection = connection;
-
-    this.logger.log(`Subscribed to ${PLUGIN_CONFIG_UPDATE_CHANNEL}`);
-
-    return async () => {
-      await this.onModuleDestroy();
-    };
   }
 
   /**

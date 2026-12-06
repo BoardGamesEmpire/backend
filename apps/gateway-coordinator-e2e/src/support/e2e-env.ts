@@ -17,13 +17,17 @@ export const REDIS_IMAGE = 'redis:7-alpine';
  * The `NODE_ENV` the coordinator child runs under, the value CI runs the
  * suites with. Pinned, because `@bge/env` keys its defaults on it and a
  * developer's shell may hold anything.
- *
- * `DATA_ENCRYPTION_KEY` is one of those defaults: the coordinator needs it to
- * boot, since the plugin runtime decrypts plugin secrets (#581), and under
- * `test` it resolves to the key the api-e2e harness's api uses, unless the
- * shell or `.env` sets one for both.
  */
 export const COORDINATOR_NODE_ENV = 'test';
+
+/**
+ * The `DATA_ENCRYPTION_KEY` the coordinator child runs with. The plugin
+ * runtime it hosts decrypts plugin secrets with it (#581), and a spec seeds a
+ * secret encrypted under the same key. Pinned, as the Redis variables are, so
+ * a developer's shell or `.env` can't hand the child another key, which would
+ * leave every seeded secret undecryptable.
+ */
+export const COORDINATOR_DATA_ENCRYPTION_KEY = 'gateway-coordinator-e2e-encryption-key';
 
 /**
  * The coordinator's two Redis connections and the logical database each

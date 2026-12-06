@@ -16,7 +16,7 @@ import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import * as path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { COORDINATOR_NODE_ENV } from './e2e-env';
+import { COORDINATOR_DATA_ENCRYPTION_KEY, COORDINATOR_NODE_ENV } from './e2e-env';
 import { createTestDatabase } from './test-db';
 
 /**
@@ -410,6 +410,7 @@ function childLaunch(launch: CoordinatorLaunch, port: number): ChildLaunch {
       COORDINATOR_GRPC_PORT: String(port),
       PLUGINS_ROOT: launch.pluginsRoot(),
       NODE_ENV: COORDINATOR_NODE_ENV,
+      DATA_ENCRYPTION_KEY: COORDINATOR_DATA_ENCRYPTION_KEY,
       // `global-setup` sets it for the Prisma CLI. A server gives it to the
       // api alone, so the coordinator would warn that it holds one.
       DATABASE_MIGRATION_URL: '',

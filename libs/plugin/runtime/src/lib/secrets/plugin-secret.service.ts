@@ -3,16 +3,23 @@ import { Prisma, scopeCoordinatesOfUnit } from '@bge/database';
 import { EncryptionService } from '@bge/services';
 import type { PluginSecretDeclaration } from '@boardgamesempire/plugin-manifest';
 import { PLUGIN_SECRET_MAX_LENGTH } from '@boardgamesempire/plugin-manifest';
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import type { PluginConfigIssue } from '../config/config-schema.errors';
 import type { PluginSecretIssueKeyword } from './plugin-secret.errors';
 import { pluginSecretIssue } from './plugin-secret.errors';
+import type { UndecryptableSecret } from './undecryptable-secret-log';
 
 /** One declared secret as a response lists it: whether it is set, and since when. Never a value. */
 export interface PluginSecretStatus {
   readonly name: string;
   readonly set: boolean;
   readonly updatedAt: Date | null;
+}
+
+/** What `reveal` answers: the values it decrypted, and the set secrets it could not. */
+export interface PluginSecretReveal {
+  readonly undecryptable: readonly UndecryptableSecret[];
+  readonly values: Readonly<Record<string, string>>;
 }
 
 /** A database handle a secret read runs on: the service itself, or the transaction a writer holds. */
@@ -44,8 +51,6 @@ interface SecretReadInput {
  */
 @Injectable()
 export class PluginSecretService {
-  private readonly logger = new Logger(PluginSecretService.name);
-
   constructor(private readonly encryption: EncryptionService) {}
 
   /**
@@ -152,44 +157,42 @@ export class PluginSecretService {
 
   /**
    * The decrypted value of each set declared secret, for handing to plugin
-   * code and nowhere else. A secret that no longer decrypts (the server's
-   * `DATA_ENCRYPTION_KEY` changed, say) is left out and logged for the
-   * operator by plugin and name: never thrown into plugin code, and never
-   * logged with its value or ciphertext.
+   * code and nowhere else, as a frozen record.
+   *
+   * A secret that no longer decrypts (the server's `DATA_ENCRYPTION_KEY`
+   * changed, say) is left out of `values` and named in `undecryptable`, with
+   * the time it was set: never thrown into plugin code, and never carried
+   * with its value or ciphertext. The caller logs it: callers reveal on every
+   * reload and plugin call, so only they can log it once
+   * (`createUndecryptableSecretLog`), and this service holds no state. For
+   * the same reason it decrypts with `tryDecrypt`, which logs nothing, where
+   * `decrypt` would log each failure on every reveal.
    */
-  async reveal(
-    db: SecretReader,
-    input: SecretReadInput & { readonly slug: string },
-  ): Promise<Readonly<Record<string, string>>> {
+  async reveal(db: SecretReader, input: SecretReadInput): Promise<PluginSecretReveal> {
     const declaredNames = input.declared.map((secret) => secret.name);
     if (declaredNames.length === 0) {
-      return Object.freeze({});
+      return { values: Object.freeze({}), undecryptable: [] };
     }
 
     const { scopeType, scopeId } = scopeCoordinatesOfUnit(input.unit);
     const rows = await db.pluginSecret.findMany({
       where: { pluginId: input.pluginId, scopeType, scopeId, name: { in: declaredNames } },
-      select: { name: true, ciphertext: true },
+      select: { name: true, ciphertext: true, updatedAt: true },
     });
 
-    // The unit (a household or user id, never secret) tells the operator who
-    // must enter it again: a server admin, the household, or the user.
-    const unitName = scopeType === 'Server' ? 'the Server unit' : `the ${scopeType} unit '${scopeId}'`;
     const values: Record<string, string> = {};
+    const undecryptable: UndecryptableSecret[] = [];
     for (const row of rows) {
-      try {
-        values[row.name] = this.encryption.decrypt(row.ciphertext);
-      } catch {
-        // The thrown error says only that decryption failed; it is dropped so
-        // nothing downstream can log more than this line does.
-        this.logger.error(
-          `Plugin '${input.slug}' secret '${row.name}' for ${unitName} no longer decrypts, ` +
-            'so it is withheld from the plugin until it is entered again',
-        );
+      const value = this.encryption.tryDecrypt(row.ciphertext);
+      if (value === undefined) {
+        undecryptable.push({ name: row.name, updatedAt: row.updatedAt });
+        continue;
       }
+
+      values[row.name] = value;
     }
 
-    return Object.freeze(values);
+    return { values: Object.freeze(values), undecryptable };
   }
 
   /** Deletes every secret of the plugin, in every unit, in the caller's transaction: every uninstall does. */
