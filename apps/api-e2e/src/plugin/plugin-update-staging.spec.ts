@@ -1,5 +1,14 @@
 import type { Plugin } from '@bge/database';
-import { AuthType, PluginLifecycleEventType, ResourceType } from '@bge/database';
+import {
+  AuthType,
+  NotificationType,
+  PluginGrantScope,
+  PluginGrantStatus,
+  PluginLifecycleEventType,
+  ResourceType,
+  RiskLevel,
+  SystemRole,
+} from '@bge/database';
 import type { Actors, SessionActor } from '@bge/testing-e2e';
 import { createActors, pollUntil } from '@bge/testing-e2e';
 import type { PluginManifest, PluginManifestOverrides } from '@boardgamesempire/plugin-manifest';
@@ -14,6 +23,7 @@ import { createTestDatabase } from '../support/test-db';
 import { readStagedShownRisks } from './consent-act-fixtures';
 import type { BuiltArtifact } from './plugin-artifact-fixtures';
 import { artifactRoutes, buildArtifact, exists, freshPluginSlug, pluginsRoot } from './plugin-artifact-fixtures';
+import { FIXTURE_ACT_ID } from './plugin-row-fixtures';
 
 /**
  * Staging an update through the real routes (#1096): version 1.2.0 of a
@@ -78,8 +88,11 @@ describe('staging a plugin update from a plugin artifact (#1096)', () => {
     buildArtifact({ slug, manifest: { displayName: { en: `Staged ${slug}` }, ...manifest, version } });
 
   /** Version 1.2.0 of a fresh plugin, posted and installed through the artifact routes. */
-  const installFirstVersion = async (admin: SessionActor): Promise<BuiltArtifact> => {
-    const first = await versionOf(freshPluginSlug('staging'), '1.2.0');
+  const installFirstVersion = async (
+    admin: SessionActor,
+    manifest: PluginManifestOverrides = {},
+  ): Promise<BuiltArtifact> => {
+    const first = await versionOf(freshPluginSlug('staging'), '1.2.0', manifest);
 
     await upload(admin, first).expect(200);
     await install(admin, { sha256: first.sha256 }).expect(201);
@@ -591,5 +604,167 @@ describe('staging a plugin update from a plugin artifact (#1096)', () => {
     expect(other.body.plugin.pendingUpdate.stagingId).toBe(stagingId);
     expect(await pluginRow(first.slug)).toMatchObject({ pendingSha256: next.sha256, pendingStagingId: stagingId });
     expect(await settledLifecycleRows(admin, first.slug, PluginLifecycleEventType.UpdatePending)).toHaveLength(1);
+  });
+
+  /**
+   * A staged update tells the people of each switched-on consent unit that
+   * would owe re-consent if it were activated (#1645). The notifier writes
+   * after the staging response, so each case polls for the rows it expects
+   * and only then reads every row of the type: a person who must not be told
+   * is checked once the rows written beside theirs have landed, so the check
+   * cannot pass merely by running early.
+   *
+   * Rosters are arranged before any of their people sends a request: the API
+   * caches each user's ability on first use (#256).
+   */
+  describe('consent notifications (#1645)', () => {
+    /** REQUIRED of each household. An allowlisted public read (Low), which a household-scope consent may hold (#591). */
+    const HOUSEHOLD_CHECK: Check = {
+      slug: 'read:game:public',
+      required: true,
+      reason: { en: 'Lists the public games the household digest features.' },
+      consentScope: 'household',
+    };
+
+    /** REQUIRED of each user. An allowlisted public read (Low), which a user-scope consent may hold (#591). */
+    const USER_CHECK: Check = {
+      slug: 'read:game_collection:public',
+      required: true,
+      reason: { en: 'Shows public collections in each member’s digest.' },
+      consentScope: 'user',
+    };
+
+    /** The next version waits for approval (its new server check) and asks `check` of each unit. */
+    const askingOfUnits = (check: Check, scope: PluginManifest['scope'] = 'server'): PluginManifestOverrides => ({
+      scope,
+      permissions: { declares: ['manage:digest'], checks: [MANAGE_DIGEST_CHECK, NEW_SERVER_CHECK, check] },
+    });
+
+    const stagedNotifications = (userIds: readonly string[]) =>
+      db.client.notification.findMany({
+        where: { type: NotificationType.PluginUpdateStaged, userId: { in: [...userIds] } },
+      });
+
+    /** Waits until each of `expected` holds a staged-update row, then answers every such row `everyone` holds. */
+    const settledStagedNotifications = async (expected: readonly string[], everyone: readonly string[]) => {
+      await pollUntil(
+        async () => {
+          const rows = await stagedNotifications(expected);
+
+          return new Set(rows.map((row) => row.userId)).size === expected.length ? rows : undefined;
+        },
+        { description: `a staged-update notification for each of ${expected.join(', ')}`, timeoutMs: 5_000 },
+      );
+
+      return stagedNotifications(everyone);
+    };
+
+    it('a staged update notifies the household owners and admins of a household that would owe re-consent, once, and no member (#1645)', async () => {
+      const admin = await actors.admin();
+      const [ownerA, adminA, memberA, ownerB, ownerC] = await Promise.all([
+        actors.user(),
+        actors.user(),
+        actors.user(),
+        actors.user(),
+        actors.user(),
+      ]);
+      const [{ household: owing }, { household: covered }, { household: off }] = await Promise.all([
+        actors.householdWithMembers({
+          owner: ownerA,
+          members: [
+            { actor: adminA, role: SystemRole.HouseholdAdmin },
+            { actor: memberA, role: SystemRole.HouseholdMember },
+          ],
+        }),
+        actors.householdWithMembers({ owner: ownerB }),
+        actors.householdWithMembers({ owner: ownerC }),
+      ]);
+      const first = await installFirstVersion(admin, { scope: 'household' });
+      const { id: pluginId } = await pluginRow(first.slug);
+
+      await db.client.householdPlugin.createMany({
+        data: [
+          { householdId: owing.id, pluginId, enabled: true, config: {} },
+          { householdId: covered.id, pluginId, enabled: true, config: {} },
+          // Switched off: it accepts the whole required set when it switches on again.
+          { householdId: off.id, pluginId, enabled: false, config: {} },
+        ],
+      });
+      // The covered household answered the staged permission ahead of time, at its catalog risk.
+      await db.client.pluginGrant.create({
+        data: {
+          pluginId,
+          scopeType: PluginGrantScope.Household,
+          scopeId: covered.id,
+          permissionSlug: HOUSEHOLD_CHECK.slug,
+          status: PluginGrantStatus.Granted,
+          actId: FIXTURE_ACT_ID,
+          decidedAt: new Date(),
+          decidedRiskLevel: RiskLevel.Low,
+        },
+      });
+
+      const next = await nextVersion(first, askingOfUnits(HOUSEHOLD_CHECK, 'household'));
+      await upload(admin, next).expect(200);
+      const staged = await stage(admin, first.slug, { sha256: next.sha256 }).expect(200);
+
+      expect(staged.body.activated).toBe(false);
+
+      const rows = await settledStagedNotifications(
+        [ownerA.user.id, adminA.user.id],
+        [ownerA, adminA, memberA, ownerB, ownerC].map((actor) => actor.user.id),
+      );
+
+      // One each for the owing household's owner and admin; nothing for its
+      // member, the covered household or the switched-off one.
+      expect(rows.map((row) => row.userId).sort()).toEqual([ownerA.user.id, adminA.user.id].sort());
+
+      for (const row of rows) {
+        expect(row.payload).toEqual({
+          pluginSlug: first.slug,
+          pluginName: first.displayName,
+          version: '1.3.0',
+          scope: 'household',
+          householdId: owing.id,
+          householdName: owing.name,
+          permissionSlugs: [HOUSEHOLD_CHECK.slug],
+        });
+      }
+    });
+
+    it('a staged update notifies a user whose switched-on unit would owe re-consent, and no switched-off unit (#1645)', async () => {
+      const admin = await actors.admin();
+      const [userOn, userOff] = await Promise.all([actors.user(), actors.user()]);
+      const first = await installFirstVersion(admin);
+      const { id: pluginId } = await pluginRow(first.slug);
+
+      await db.client.userPlugin.createMany({
+        data: [
+          { userId: userOn.user.id, pluginId, enabled: true },
+          { userId: userOff.user.id, pluginId, enabled: false },
+        ],
+      });
+
+      const next = await nextVersion(first, askingOfUnits(USER_CHECK));
+      await upload(admin, next).expect(200);
+      const staged = await stage(admin, first.slug, { sha256: next.sha256 }).expect(200);
+
+      expect(staged.body.activated).toBe(false);
+
+      const rows = await settledStagedNotifications([userOn.user.id], [userOn.user.id, userOff.user.id]);
+
+      expect(rows).toEqual([
+        expect.objectContaining({
+          userId: userOn.user.id,
+          payload: {
+            pluginSlug: first.slug,
+            pluginName: first.displayName,
+            version: '1.3.0',
+            scope: 'user',
+            permissionSlugs: [USER_CHECK.slug],
+          },
+        }),
+      ]);
+    });
   });
 });

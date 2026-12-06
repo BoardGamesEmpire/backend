@@ -73,6 +73,8 @@ import {
 import { PluginStaticAnalysisService } from '../install/plugin-static-analysis.service';
 import { PluginDirectoryLayoutError } from '../loader/loader.errors';
 import { PluginDirectoryResolverService } from '../loader/plugin-directory-resolver.service';
+import type { ConsentNoticeRelease, UnitsOwingNotice } from '../notifications/plugin-consent-notifier.service';
+import { PluginConsentNotifier } from '../notifications/plugin-consent-notifier.service';
 import type { PluginModuleOptions } from '../plugin-module.options';
 import { MODULE_OPTIONS_TOKEN } from '../plugin-module.options';
 import { MANIFEST_CATEGORY_TO_PRISMA } from '../registry/plugin-category.map';
@@ -550,6 +552,24 @@ function unitsOwingNothing<TUnit>(units: readonly TUnit[], owing: readonly Recon
 }
 
 /**
+ * The owing units as the consent notifier names them (#1645): a household by
+ * its id and a user by theirs, each with the permissions it owes, in manifest
+ * order.
+ */
+function unitsOwingNotice(
+  household: readonly ReconsentCandidate<HouseholdPlugin>[],
+  user: readonly ReconsentCandidate<UserPlugin>[],
+): UnitsOwingNotice {
+  return {
+    household: household.map((candidate) => ({
+      householdId: candidate.unit.householdId,
+      permissionSlugs: candidate.outstanding,
+    })),
+    user: user.map((candidate) => ({ userId: candidate.unit.userId, permissionSlugs: candidate.outstanding })),
+  };
+}
+
+/**
  * What an approval brings to activation: the Critical confirmation it answers
  * and the locale its consent act records (#1336).
  */
@@ -701,6 +721,7 @@ export class PluginUpdateService {
     @Inject(MODULE_OPTIONS_TOKEN) private readonly options: PluginModuleOptions,
     private readonly directories: PluginDirectoryResolverService,
     private readonly auditContext: AuditContextService,
+    private readonly consentNotifier: PluginConsentNotifier,
   ) {}
 
   async stage(input: PluginUpdateStageInput): Promise<PluginUpdateStageResult> {
@@ -863,6 +884,9 @@ export class PluginUpdateService {
         initiatedAt,
       ),
     );
+    // Not awaited: the staging has committed, and a notification failure
+    // never fails it (#1645). announceStaging logs its own failure.
+    void this.announceStaging(staged, next, corePermissions);
     this.logger.log(
       `Plugin '${plugin.slug}' update ${plugin.version} → ${next.manifest.version} staged pending consent: ` +
         `${comparison.escalations.length} escalation(s)`,
@@ -2177,6 +2201,74 @@ export class PluginUpdateService {
         new UserPluginUpdatedEvent(userSwitchSnapshot(unit), release, initiatedAt),
       );
     }
+
+    // The same units the events above name, told in one batch (#1645): review
+    // pending to each unit that owes re-consent, update activated to each one
+    // that owes nothing. Not awaited: the activation has committed, and a
+    // notification failure never fails it. The notifier never rejects.
+    void this.consentNotifier.notifyActivated(
+      this.consentRelease(next, before.slug),
+      unitsOwingNotice(outcome.reconsentHouseholdUnits, outcome.reconsentUserUnits),
+      {
+        householdIds: outcome.updatedHouseholdUnits.map((unit) => unit.householdId),
+        userIds: outcome.updatedUserUnits.map((unit) => unit.userId),
+      },
+    );
+  }
+
+  /**
+   * The release a consent notification names (#1645). The plugin is named by
+   * its display name in the server's default locale, resolved now, as
+   * activation resolves a permission's reason: a notification's message is
+   * worked out without its reader's locale.
+   */
+  private consentRelease(next: PluginManifestValidationResult, slug: string): ConsentNoticeRelease {
+    return {
+      pluginSlug: slug,
+      pluginName: resolveLocalizedString(next.manifest.displayName, {
+        locale: this.options.defaultLocale,
+        defaultLocale: this.options.defaultLocale,
+      }),
+      version: next.manifest.version,
+    };
+  }
+
+  /**
+   * Tells the units that would owe re-consent if the staged update were
+   * activated (#1645), read by {@link unitsOwingReconsent}, the rule the
+   * staged-update read counts covered units by, so the people told and the
+   * count a server admin sees cannot disagree. A unit can answer ahead of
+   * activation.
+   *
+   * Called after the staging commits and never rejects: a failure to work
+   * out who to tell is logged, and the staging stands.
+   */
+  private async announceStaging(
+    plugin: Plugin,
+    next: PluginManifestValidationResult,
+    corePermissions: ReadonlyMap<string, Permission>,
+  ): Promise<void> {
+    let owing: UnitsOwingReconsent;
+    let release: ConsentNoticeRelease;
+
+    try {
+      owing = await this.unitsOwingReconsent(this.db, plugin.id, next, corePermissions, { readSettled: false });
+      release = this.consentRelease(next, plugin.slug);
+    } catch (err) {
+      // nestjs-pino drops an Error passed as an argument, so its message and
+      // stack go as text.
+      const message = `Failed to work out which consent units to tell that ${plugin.slug} ${next.manifest.version} is staged: `;
+
+      if (err instanceof Error) {
+        this.logger.error(message + err.message, err.stack);
+      } else {
+        this.logger.error(message + String(err));
+      }
+
+      return;
+    }
+
+    await this.consentNotifier.notifyStaged(release, unitsOwingNotice(owing.household.owing, owing.user.owing));
   }
 
   /**
