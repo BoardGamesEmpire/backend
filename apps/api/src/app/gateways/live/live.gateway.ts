@@ -134,9 +134,11 @@ export class LiveGateway extends AuthenticatedGateway {
    * A subscribe overtaken by a later frame about the same live topic neither
    * joins, leaves nor answers, whether its type allowed, refused or threw: the
    * later frame's outcome stands, as `LiveEvents.Subscribe` tells a client.
-   * Later means sent later. A subscribe that reaches its handler after a later
-   * frame was handled is overtaken before it starts, however long its guards
-   * took.
+   * Later means sent later, and overtaken means the later frame reached its
+   * handler first. A subscribe that reaches its handler after a later frame
+   * was handled is overtaken before it starts, however long its guards took.
+   * One whose type decides while the later frame is still in its guards acts
+   * on that and answers, and the later frame then does what it does.
    */
   @liveFrameThrottle()
   @UsePipes(liveFramePipe())
@@ -157,10 +159,11 @@ export class LiveGateway extends AuthenticatedGateway {
    * Leaves a live topic's room. A valid unsubscribe is never answered, and a
    * live topic the socket doesn't follow is ignored; one the pipe or a guard
    * refuses is answered on `exception`. It overtakes any subscribe to the same
-   * live topic sent before it and still in flight. One that reaches its
-   * handler after a later subscribe was handled does nothing, since that
-   * subscribe's outcome stands. The room is always a live topic's, so a
-   * client can't use this to leave its `user:` or `session:` room (#1533).
+   * live topic sent before it and still in flight when it is handled. One
+   * that reaches its handler after a later subscribe was handled does
+   * nothing, since that subscribe's outcome stands. The room is always a live
+   * topic's, so a client can't use this to leave its `user:` or `session:`
+   * room (#1533).
    */
   @liveFrameThrottle()
   @UsePipes(liveFramePipe())

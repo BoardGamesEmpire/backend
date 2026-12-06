@@ -2,9 +2,10 @@
 export enum LiveEvents {
   /**
    * Asks to follow a live topic, answered `topic:subscribed` or on `exception`, with the frame's correlation id. The
-   * latest frame a socket sent about a live topic decides it, whatever order the server finishes them in: a subscribe
-   * still pending when a later subscribe or unsubscribe of the same live topic arrives is never answered, so a client
-   * settles it by the later frame, and an unsubscribe never undoes a subscribe sent after it.
+   * latest frame a socket sent about a live topic decides it, whatever order the server finishes them in, and an
+   * unsubscribe never undoes a subscribe sent after it. A subscribe followed by a later subscribe or unsubscribe of the
+   * same live topic may never be answered, or may be answered before the later frame takes effect, so a client settles
+   * the live topic by its latest frame and ignores an answer to an earlier subscribe's correlation id.
    */
   Subscribe = 'subscribe',
   Unsubscribe = 'unsubscribe',
