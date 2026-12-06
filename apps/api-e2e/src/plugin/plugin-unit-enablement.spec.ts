@@ -78,6 +78,12 @@ describe('plugin unit enablement + feature state (#323)', () => {
     required: ['webhookUrl'],
   };
 
+  /** The household settings part these plugins carry unless a test replaces it: webhookUrl, if sent, is a string (#581). */
+  const HOUSEHOLD_SETTINGS = {
+    schema: { type: 'object', properties: { webhookUrl: { type: 'string' } } },
+    required: false,
+  };
+
   const arrangePlugin = async (
     manifestOverrides: Parameters<typeof buildPluginManifest>[0] = {},
     rowOverrides: Record<string, unknown> = {},
@@ -86,6 +92,8 @@ describe('plugin unit enablement + feature state (#323)', () => {
       scope: 'household',
       bgeCompat: '>=0.0.0',
       permissions: { checks: [MANAGE_DIGEST_CHECK, HOUSEHOLD_CHECK, USER_CHECK] },
+      // A server-scope manifest may not carry a household part (#581).
+      ...(manifestOverrides.scope === 'server' ? {} : { config: { household: HOUSEHOLD_SETTINGS } }),
       ...manifestOverrides,
     });
 
@@ -96,11 +104,6 @@ describe('plugin unit enablement + feature state (#323)', () => {
         scope: manifest.scope === 'server' ? PluginScope.Server : PluginScope.Household,
         manifestJson: manifest as never,
         enabled: true,
-        // The server's settings, which the dormancy rule judges for every unit
-        // (#697). One schema judges them and the household's until #581 gives
-        // each its own, so they conform to CONFIG_SCHEMA too, and only the
-        // household's document decides what these tests judge.
-        config: { webhookUrl: 'https://server.example.test/hook' },
         ...rowOverrides,
       }),
     });
@@ -160,7 +163,7 @@ describe('plugin unit enablement + feature state (#323)', () => {
       .send({});
   const patchHouseholdConfig = (actor: SessionActor, householdId: string, slug: string, config: unknown) =>
     request(baseUrl)
-      .patch(hhPath(householdId, slug, 'config'))
+      .patch(hhPath(householdId, slug, 'settings'))
       .set(actor.headers)
       .send({ config });
   const readHouseholdFeatures = (actor: SessionActor, householdId: string, slug: string) =>
@@ -333,7 +336,29 @@ describe('plugin unit enablement + feature state (#323)', () => {
   });
 
   describe('the household config gate', () => {
-    const requiringConfig = { config: { schema: CONFIG_SCHEMA, requiresHouseholdConfig: true } };
+    const requiringConfig = { config: { household: { schema: CONFIG_SCHEMA, required: true } } };
+
+    it('refuses settings for a plugin with no household settings part, on a switch-on and a PATCH, and switches on without them (#581)', async () => {
+      const owner = await actors.user();
+      const { household } = await actors.householdWithMembers({ owner });
+      const plugin = await arrangePlugin({ config: { household: undefined } });
+      const config = { webhookUrl: 'https://example.test/hook' };
+
+      const refused = await enableHousehold(owner, household.id, plugin.slug, { config }).expect(422);
+      expect(refused.body).toMatchObject({
+        code: 'PLUGIN_SETTINGS_UNDECLARED',
+        slug: plugin.slug,
+        part: 'household',
+      });
+      expect(await unitRow(household.id, plugin.id)).toBeNull();
+
+      // The control: with nothing to judge, the same switch-on without
+      // settings is accepted, and the PATCH is refused as the switch-on was.
+      await enableHousehold(owner, household.id, plugin.slug).expect(200);
+      const patched = await patchHouseholdConfig(owner, household.id, plugin.slug, config).expect(422);
+      expect(patched.body).toMatchObject({ code: 'PLUGIN_SETTINGS_UNDECLARED', part: 'household' });
+      expect(await unitRow(household.id, plugin.id)).toMatchObject({ enabled: true, config: {} });
+    });
 
     it('enable without config 409s with empty issues when nothing is retained; inline config satisfies the gate', async () => {
       const owner = await actors.user();
@@ -343,6 +368,8 @@ describe('plugin unit enablement + feature state (#323)', () => {
       const refused = await enableHousehold(owner, household.id, plugin.slug).expect(409);
       expect(refused.body.code).toBe('PLUGIN_UNIT_CONFIG_REQUIRED');
       expect(refused.body.issues).toEqual([]);
+      // The refusal says a document is what is missing (#581).
+      expect(refused.body.documentRequired).toBe(true);
       expect(await unitRow(household.id, plugin.id)).toBeNull();
 
       const enabled = await enableHousehold(owner, household.id, plugin.slug, {
@@ -612,7 +639,7 @@ describe('plugin unit enablement + feature state (#323)', () => {
       // the required household decision Granted, holding `{}`.
       const broken = await arrangePlugin({
         ...slugFields('demo-sink-broken'),
-        config: { schema: { type: 'no-such-type' }, requiresHouseholdConfig: false },
+        config: { household: { schema: { type: 'no-such-type' }, required: false } },
       });
       const usable = await arrangePlugin(slugFields('demo-sink-usable'));
 
@@ -643,9 +670,9 @@ describe('plugin unit enablement + feature state (#323)', () => {
     it('feature state carries the dormancy: needs_configuration while switched on, and still after a switch-off (#1151)', async () => {
       const owner = await actors.user();
       const { household } = await actors.householdWithMembers({ owner });
-      const plugin = await arrangePlugin({ config: { schema: CONFIG_SCHEMA, requiresHouseholdConfig: false } });
+      const plugin = await arrangePlugin({ config: { household: { schema: CONFIG_SCHEMA, required: false } } });
       await arrangeHouseholdDecision(household.id, plugin.id, HOUSEHOLD_CHECK.slug, PluginGrantStatus.Granted);
-      // A document the active schema rejects: `webhookUrl` must be a string.
+      // A document the active household part's schema rejects: `webhookUrl` must be a string.
       await db.client.householdPlugin.create({
         data: { householdId: household.id, pluginId: plugin.id, enabled: true, config: { webhookUrl: 42 } },
       });

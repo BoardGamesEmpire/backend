@@ -55,7 +55,19 @@ import { PluginsController } from './plugins.controller';
 import { SERVER_PLUGIN_COLUMN, SERVER_PLUGIN_LIST_SCOPE } from './policies/read-server-plugins.policy';
 
 const PLUGIN = { id: 'plugin-1', slug: 'demo-sink', enabled: true } as never;
+// The server secrets' status as the settings write and the update approval
+// answer it beside the row's document (#581): names and times, no value.
+const SERVER_SECRETS = [
+  { name: 'apiKey', set: true, updatedAt: new Date('2026-12-01T00:00:00Z') },
+  { name: 'webhookUrl', set: false, updatedAt: null },
+];
 const AFFECTED_UNITS = [{ scopeType: 'Household', householdId: 'hh-1' }] as never[];
+/** A server settings read: the part's schema and each secret's declaration beside its status (#581). */
+const SERVER_SETTINGS = {
+  schema: { type: 'object', properties: { retries: { type: 'number' } } },
+  config: { retries: 3 },
+  secrets: SERVER_SECRETS.map((secret) => ({ ...secret, label: secret.name, description: null, required: false })),
+};
 
 const APPROVED_PLUGIN = {
   id: 'plugin-1',
@@ -172,7 +184,12 @@ const ACTIVITY_REPORT: PluginActivityReport = {
 
 describe('PluginsController (delegation)', () => {
   let controller: PluginsController;
-  let lifecycle: jest.Mocked<Pick<PluginLifecycleService, 'enable' | 'disable' | 'updateConfig' | 'uninstall'>>;
+  let lifecycle: jest.Mocked<
+    Pick<
+      PluginLifecycleService,
+      'enable' | 'disable' | 'updateConfig' | 'readServerSettings' | 'uninstall' | 'serverSecretStatus'
+    >
+  >;
   let updates: jest.Mocked<Pick<PluginUpdateService, 'approve' | 'reject' | 'describePending'>>;
   let stager: jest.Mocked<Pick<PluginArtifactStager, 'stage'>>;
   let presentation: jest.Mocked<
@@ -265,6 +282,15 @@ describe('PluginsController (delegation)', () => {
       notFound: PluginLifecycleNotFoundError,
       slugField: 'slug',
     },
+    // A read, but gated and ceilinged as the settings write is: it shows what
+    // only a server admin who may manage the plugin may see (#581).
+    {
+      route: 'readSettings',
+      call: (): Observable<unknown> => controller.readSettings('demo-sink'),
+      service: () => lifecycle.readServerSettings,
+      notFound: PluginLifecycleNotFoundError,
+      slugField: 'slug',
+    },
     {
       route: 'uninstall',
       call: (): Observable<unknown> => controller.uninstall('demo-sink', {}),
@@ -300,8 +326,10 @@ describe('PluginsController (delegation)', () => {
     lifecycle = {
       enable: jest.fn().mockResolvedValue(PLUGIN),
       disable: jest.fn().mockResolvedValue(PLUGIN),
-      updateConfig: jest.fn().mockResolvedValue(PLUGIN),
+      updateConfig: jest.fn().mockResolvedValue({ plugin: PLUGIN, secrets: SERVER_SECRETS }),
+      readServerSettings: jest.fn().mockResolvedValue(SERVER_SETTINGS),
       uninstall: jest.fn().mockResolvedValue({ plugin: PLUGIN, affectedUnits: AFFECTED_UNITS }),
+      serverSecretStatus: jest.fn().mockResolvedValue(SERVER_SECRETS),
     };
     updates = {
       approve: jest.fn().mockResolvedValue({
@@ -372,8 +400,11 @@ describe('PluginsController (delegation)', () => {
     expect(lifecycle.enable).toHaveBeenCalledWith({ slug: 'demo-sink', actorId: MOCK_ACTING_USER_ID });
     expect(result).toEqual({
       message: expect.objectContaining({ key: 'success.plugin.enabled', args: { slug: 'demo-sink' } }),
-      plugin: PLUGIN,
+      // The row carries the settings document, so it lists the server
+      // secrets beside it (#581).
+      plugin: { ...(PLUGIN as object), secrets: SERVER_SECRETS },
     });
+    expect(lifecycle.serverSecretStatus).toHaveBeenCalledWith(PLUGIN);
   });
 
   it('disable forwards slug + actorId, wrapping with a success message', async () => {
@@ -382,8 +413,17 @@ describe('PluginsController (delegation)', () => {
     expect(lifecycle.disable).toHaveBeenCalledWith({ slug: 'demo-sink', actorId: MOCK_ACTING_USER_ID });
     expect(result).toEqual({
       message: expect.objectContaining({ key: 'success.plugin.disabled', args: { slug: 'demo-sink' } }),
-      plugin: PLUGIN,
+      plugin: { ...(PLUGIN as object), secrets: SERVER_SECRETS },
     });
+  });
+
+  it('a switch whose secret status could not be read after it committed answers the row without secrets, not an error (#581)', async () => {
+    lifecycle.serverSecretStatus.mockResolvedValueOnce(null);
+
+    const result = await firstValueFrom(controller.enable('demo-sink'));
+
+    expect(result.plugin).toEqual(PLUGIN);
+    expect(result.plugin).not.toHaveProperty('secrets');
   });
 
   it('updateConfig unwraps the DTO envelope — the service receives the config object itself', async () => {
@@ -391,11 +431,49 @@ describe('PluginsController (delegation)', () => {
 
     const result = await firstValueFrom(controller.updateConfig('demo-sink', { config }));
 
-    expect(lifecycle.updateConfig).toHaveBeenCalledWith({ slug: 'demo-sink', actorId: MOCK_ACTING_USER_ID, config });
+    expect(lifecycle.updateConfig).toHaveBeenCalledWith({
+      slug: 'demo-sink',
+      actorId: MOCK_ACTING_USER_ID,
+      config,
+      secrets: undefined,
+    });
     expect(result).toEqual({
       message: expect.objectContaining({ key: 'success.plugin.config_updated', args: { slug: 'demo-sink' } }),
-      plugin: PLUGIN,
+      plugin: { ...(PLUGIN as object), secrets: SERVER_SECRETS },
     });
+  });
+
+  it('updateConfig forwards the secrets as sent and lists their status inside the plugin, not beside it (#581)', async () => {
+    const secrets = { apiKey: 'the-value', webhookUrl: null };
+
+    const result = await firstValueFrom(controller.updateConfig('demo-sink', { secrets }));
+
+    expect(lifecycle.updateConfig).toHaveBeenCalledWith({
+      slug: 'demo-sink',
+      actorId: MOCK_ACTING_USER_ID,
+      config: undefined,
+      secrets,
+    });
+    expect(Object.keys(result)).toEqual(['message', 'plugin']);
+    expect(result.plugin.secrets).toEqual(SERVER_SECRETS);
+    expect(JSON.stringify(result)).not.toContain('the-value');
+  });
+
+  it("readSettings answers the read for the acting admin in the request's locale, never a value (#581)", async () => {
+    auditContext.getLocale.mockReturnValue('de');
+
+    const result = await firstValueFrom(controller.readSettings('demo-sink'));
+
+    expect(lifecycle.readServerSettings).toHaveBeenCalledWith('demo-sink', MOCK_ACTING_USER_ID, 'de');
+    expect(result).toEqual(SERVER_SETTINGS);
+    expect(Object.keys(result.secrets[0] ?? {}).sort()).toEqual([
+      'description',
+      'label',
+      'name',
+      'required',
+      'set',
+      'updatedAt',
+    ]);
   });
 
   it('uninstall forwards purgeData and surfaces the affected units beside the tombstoned row', async () => {
@@ -406,9 +484,10 @@ describe('PluginsController (delegation)', () => {
       actorId: MOCK_ACTING_USER_ID,
       purgeData: true,
     });
+    // The row carries the secret status like every other row response (#581).
     expect(result).toEqual({
       message: expect.objectContaining({ key: 'success.plugin.uninstalled', args: { slug: 'demo-sink' } }),
-      plugin: PLUGIN,
+      plugin: { ...(PLUGIN as object), secrets: SERVER_SECRETS },
       affectedUnits: AFFECTED_UNITS,
     });
   });
@@ -443,12 +522,15 @@ describe('PluginsController (delegation)', () => {
         confirmCriticalSlugs: ['user:impersonate'],
         locale: 'de',
       });
+      expect(lifecycle.serverSecretStatus).toHaveBeenCalledWith(APPROVED_PLUGIN);
       expect(result).toEqual({
         message: expect.objectContaining({
           key: 'success.plugin.update_approved',
           args: { slug: 'demo-sink', version: '1.3.0', processRole: 'api' },
         }),
-        plugin: APPROVED_PLUGIN,
+        // The row carries the settings document, so it lists the server
+        // secrets of the manifest the approval made active (#581).
+        plugin: { ...(APPROVED_PLUGIN as object), secrets: SERVER_SECRETS },
         comparison: COMPARISON,
         // The act's summary, not its stored presentation.
         act: { id: 'act-1', kind: 'UpdateApprove', decidedAt: new Date('2026-11-16T00:00:00Z') },
@@ -529,8 +611,19 @@ describe('PluginsController (delegation)', () => {
       });
       expect(result).toEqual({
         message: expect.objectContaining({ key: 'success.plugin.update_rejected', args: { slug: 'demo-sink' } }),
-        plugin: PLUGIN,
+        plugin: { ...(PLUGIN as object), secrets: SERVER_SECRETS },
       });
+    });
+
+    it('approveUpdate answers the activated row without secrets when their status could not be read after the commit (#581)', async () => {
+      lifecycle.serverSecretStatus.mockResolvedValueOnce(null);
+
+      const result = await firstValueFrom(
+        controller.approveUpdate('demo-sink', { stagingId: 'staging-a', shownRisks: SHOWN_RISKS }),
+      );
+
+      expect(result.plugin).toEqual(APPROVED_PLUGIN);
+      expect(result.restartRequired).toBe(true);
     });
 
     it('pendingUpdate presents from the SAME row the description loaded — one snapshot, locale from CLS', async () => {
@@ -1073,6 +1166,7 @@ describe('PluginsController (delegation)', () => {
       ['enable', Action.manage],
       ['disable', Action.manage],
       ['updateConfig', Action.manage],
+      ['readSettings', Action.manage],
       ['uninstall', Action.manage],
       ['stageUpdate', Action.manage],
       ['approveUpdate', Action.manage],
@@ -1117,7 +1211,8 @@ describe('PluginsController (delegation)', () => {
       ['reviewConsent', ':slug/consent/review', RequestMethod.POST],
       ['enable', ':slug/enable', RequestMethod.POST],
       ['disable', ':slug/disable', RequestMethod.POST],
-      ['updateConfig', ':slug/config', RequestMethod.PATCH],
+      ['updateConfig', ':slug/settings', RequestMethod.PATCH],
+      ['readSettings', ':slug/settings', RequestMethod.GET],
       ['uninstall', ':slug/uninstall', RequestMethod.POST],
       ['stageUpdate', ':slug/update/stage', RequestMethod.POST],
       ['approveUpdate', ':slug/update/approve', RequestMethod.POST],
@@ -1146,6 +1241,7 @@ describe('PluginsController (delegation)', () => {
         'enable',
         'disable',
         'updateConfig',
+        'readSettings',
         'uninstall',
         'stageUpdate',
         'approveUpdate',
@@ -1173,7 +1269,7 @@ describe('PluginsController (delegation)', () => {
         .sort();
 
       expect(slugRoutes).toEqual([...reads, ...writes].map(({ route }) => route).sort());
-      expect(slugRoutes).toHaveLength(14);
+      expect(slugRoutes).toHaveLength(15);
     });
   });
 });

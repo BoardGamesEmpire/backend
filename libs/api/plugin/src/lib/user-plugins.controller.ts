@@ -14,7 +14,7 @@ import {
 } from '@bge/plugin';
 import { DefaultPaginationQueryDto, paginated, PaginatedResponseDto } from '@bge/shared';
 import { Body, Controller, Get, HttpCode, Param, Post, Query, UseFilters, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Http } from '@status/codes';
 import { from } from 'rxjs';
 import { map } from 'rxjs/operators';
@@ -31,6 +31,7 @@ import {
   ReviewConsentDto,
   SwitchOnUserPluginDto,
   ToggleConsentDto,
+  UserUnitEnablementResponseDto,
 } from './dto';
 import { PluginExceptionFilter } from './filters/plugin-exception.filter';
 import { PLUGIN_ACTIVITY_RANGE_DESCRIPTION, PLUGIN_ACTIVITY_RANGE_REFUSED_RESPONSE } from './plugin-activity.openapi';
@@ -44,7 +45,7 @@ const PaginatedUserPluginsResponse = PaginatedResponseDto(PluginUnitInventoryEnt
  * activity counted for your own account. Self-addressed under `/users/me`
  * (#322): the acting user from CLS is BOTH the decider and the consent unit,
  * so no one else's unit is addressable. No permission seed exists for
- * deciding on this axis (#59's C4 seeded only the server and household pairs).
+ * deciding as a user (#59's C4 seeded only the server and household pairs).
  * The list is the one read with a seed: it composes the caller's ceiling on
  * `Plugin`, which every user holds through `read:plugin:installed`, so it
  * alone carries a policy gate.
@@ -79,8 +80,8 @@ export class UserPluginsController {
   @ApiOperation({
     summary: 'List the plugins you can enable, with your own enablement state',
     description:
-      'Every installed plugin, with no narrowing on the user axis: user-scope consent is legal at any plugin scope ' +
-      '(#225), so unlike the household axis there is no plugin you cannot be anchored on. `unit.anchored` is ' +
+      'Every installed plugin, with no narrowing for users: user-scope consent is legal at any plugin scope ' +
+      '(#225), so unlike a household there is no plugin you cannot be anchored on. `unit.anchored` is ' +
       'false until you switch the plugin on, which creates your unit enablement — which is why an empty enablement ' +
       'history shows a populated list of not-yet-enabled plugins rather than nothing. `unit.state` is the stable ' +
       'unit state code and `unit.consent` the consent standing behind it. `unit.dormancy` is null unless the ' +
@@ -126,7 +127,7 @@ export class UserPluginsController {
   @ApiResponse({ status: Http.Ok, type: ConsentSurfaceResponseDto })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.NotFound, description: 'Plugin not installed, or (manifest=staged) no update waiting' })
-  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled (tombstoned)' })
+  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled' })
   // Must stay out of the response cache: read right before a consent act,
   // whose writes must be visible on the re-read (#1150).
   @Get(':slug/consent')
@@ -171,8 +172,8 @@ export class UserPluginsController {
       'PLUGIN_CONSENT_ACT_STALE: the plugin or a permission risk changed since the consent surface was read; ' +
       'read it again and answer again. PLUGIN_CONSENT_ACT_UNGRANTABLE: a required permission cannot be granted ' +
       'here, which only a server admin can fix. PLUGIN_SERVER_SETTINGS_REQUIRED: the server settings do not fit ' +
-      "the active manifest's config.schema, so the plugin runs for no one until a server admin saves settings " +
-      'that fit it.',
+      "the active manifest's config.server schema, so the plugin runs for no one until a server admin saves " +
+      'settings that fit it.',
   })
   @ApiResponse({
     status: Http.UnprocessableEntity,
@@ -185,8 +186,9 @@ export class UserPluginsController {
   @ApiResponse({
     status: Http.InternalServerError,
     description:
-      "PLUGIN_CONFIG_SCHEMA_UNUSABLE: the active manifest's config.schema cannot be used, so the plugin runs for " +
-      'no one until a version whose schema can be used is installed; a server admin must investigate (#697).',
+      "PLUGIN_CONFIG_SCHEMA_UNUSABLE: the active manifest's config.server schema cannot be used, so the plugin " +
+      'runs for no one until a version whose schema can be used is installed; a server admin must investigate ' +
+      '(#697, #581).',
   })
   @HttpCode(Http.Ok)
   @Post(':slug/enable')
@@ -282,17 +284,24 @@ export class UserPluginsController {
     summary: 'Disable your own unit for this plugin',
     description:
       'Flips your own switch off. Your consent decisions keep their records, and re-enabling restores exactly ' +
-      'the state you left.',
+      'the state you left. The response lists each plugin secret the plugin declares for you with whether it is ' +
+      'set and since when (unit.secrets), never a value (#581).',
   })
+  @ApiOkResponse({ type: UserUnitEnablementResponseDto })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
-  @ApiResponse({ status: Http.Forbidden, description: 'Not a session user (API keys cannot exercise this axis)' })
+  @ApiResponse({ status: Http.Forbidden, description: 'Not a session user (API keys cannot act as a user here)' })
   @ApiResponse({ status: Http.NotFound, description: 'Plugin not installed, or no enablement anchor exists' })
-  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled (tombstoned)' })
+  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled' })
   @HttpCode(Http.Ok)
   @Post(':slug/disable')
   disable(@Param('slug') slug: string) {
     return from(this.units.disableUser({ slug, userId: this.selfUserId() })).pipe(
-      map((unit) => ({ message: t('success.plugin.disabled', { slug }), unit })),
+      map(({ unit, secrets }) => ({
+        message: t('success.plugin.disabled', { slug }),
+        // Read after the switch-off committed: a failed read leaves the list
+        // out rather than failing a switch-off that stands (#581).
+        unit: secrets === null ? unit : { ...unit, secrets },
+      })),
     );
   }
 
@@ -304,9 +313,9 @@ export class UserPluginsController {
       'dormancy and consent standing.',
   })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
-  @ApiResponse({ status: Http.Forbidden, description: 'Not a session user (API keys cannot exercise this axis)' })
+  @ApiResponse({ status: Http.Forbidden, description: 'Not a session user (API keys cannot act as a user here)' })
   @ApiResponse({ status: Http.NotFound, description: 'Plugin not installed' })
-  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled (tombstoned)' })
+  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled' })
   // Must stay out of the response cache: consent decisions must be visible on
   // the next read (#60).
   @Get(':slug/features')
@@ -350,7 +359,7 @@ export class UserPluginsController {
 
   /**
    * "The user themself", enforced: only a session-user actor may exercise
-   * this axis. An API key resolves to its OWNER's id everywhere else — here
+   * these routes. An API key resolves to its OWNER's id everywhere else — here
    * that would let a key of any scope consent on the owner's behalf, so the
    * kind check IS the missing ability floor (see the class doc).
    */

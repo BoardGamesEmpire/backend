@@ -1,4 +1,5 @@
 import { inc, prerelease, satisfies, valid, validRange } from 'semver';
+import type { PluginSettingsPart } from './constants.js';
 import {
   CRON_FIELD_PATTERN,
   DEFAULT_MIN_REASON_LENGTH,
@@ -7,6 +8,8 @@ import {
   isRequiredAtUnitConsentScope,
   LOW_EFFORT_REASON_PATTERN,
   OWN_TABLE_SUFFIX_PATTERN,
+  PLUGIN_SECRET_NAME_PATTERN,
+  PLUGIN_SETTINGS_PARTS,
   pluginEmitPrefix,
   pluginQueuePrefix,
   pluginTablePrefix,
@@ -14,6 +17,7 @@ import {
 } from './constants.js';
 import type { ManifestIssue, ManifestWarning } from './errors.js';
 import { ManifestErrorCode, ManifestWarningCode, PluginManifestValidationError } from './errors.js';
+import { isPlainJsonObject } from './is-plain-json-object.js';
 import type { LocalizedString } from './localized-string.js';
 import { canonicalizeLocale, isWellFormedBcp47 } from './localized-string.js';
 import { pluginManifestSchema } from './manifest.schema.js';
@@ -22,6 +26,7 @@ import type {
   NormalizedPermissionRequest,
   PluginManifest,
   PluginManifestValidationResult,
+  PluginSettingsPartBase,
 } from './manifest.types.js';
 import { expandPluginPermissionSlug, PLUGIN_PERMISSION_DELIMITER } from './plugin-permission-slug.js';
 import { isCanonicalVersion } from './version-order.js';
@@ -96,6 +101,35 @@ const formatIssuePath = (segments: ReadonlyArray<PropertyKey>): string => {
   return path === '' ? '<root>' : path;
 };
 
+/**
+ * The names Nest's ValidationPipe removes from every request body, so no
+ * request could set a secret named one (#581).
+ */
+const RESERVED_SECRET_NAMES: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
+
+/** The settings parts a manifest declares, in a fixed order, so issues list the same way every time (#581). */
+const declaredSettingsParts = (
+  manifest: PluginManifest,
+): readonly { readonly part: PluginSettingsPart; readonly settings: PluginSettingsPartBase }[] =>
+  PLUGIN_SETTINGS_PARTS.flatMap((part) => {
+    const settings = manifest.config[part];
+
+    return settings === undefined ? [] : [{ part, settings }];
+  });
+
+/**
+ * Whether a part's schema names `name` as one of its own properties. A
+ * secret by that name would leave a plugin two values under one key, one in
+ * the document and one in the secret store (#581). Only the top-level
+ * `properties` keyword is read: the schema is opaque here, and the document's
+ * top-level keys are what a plugin reads beside its secrets.
+ */
+const schemaHasProperty = (schema: Record<string, unknown>, name: string): boolean => {
+  const properties = schema['properties'];
+
+  return isPlainJsonObject(properties) && Object.hasOwn(properties, name);
+};
+
 interface LocalizedField {
   readonly path: string;
   readonly value: LocalizedString;
@@ -120,6 +154,17 @@ const collectLocalizedFields = (manifest: PluginManifest): readonly LocalizedFie
     fields.push({ path: `topics[${index}].displayName`, value: topic.displayName });
     fields.push({ path: `topics[${index}].description`, value: topic.description });
   });
+
+  for (const { part, settings } of declaredSettingsParts(manifest)) {
+    settings.secrets.forEach((secret, index) => {
+      const path = `config.${part}.secrets[${index}]`;
+      fields.push({ path: `${path}.label`, value: secret.label });
+
+      if (secret.description !== undefined) {
+        fields.push({ path: `${path}.description`, value: secret.description });
+      }
+    });
+  }
 
   return fields;
 };
@@ -264,11 +309,91 @@ export const validatePluginManifest = (
   // are deliberately EXEMPT: topic subscription is a per-user opt-in at the
   // topic runtime (#196), never a PluginGrant, so a household/user-scoped
   // topic on a server-scope plugin has no missing consent surface.
-  if (manifest.scope === 'server' && manifest.config.requiresHouseholdConfig) {
+  if (manifest.scope === 'server' && manifest.config.household !== undefined) {
     push(
       ManifestErrorCode.SCOPE_INCOHERENT,
-      'config.requiresHouseholdConfig',
-      'A server-scope plugin has no HouseholdPlugin enable/config surface to collect household configuration',
+      'config.household',
+      'A server-scope plugin has no household switch-on, so no household could hold household settings',
+    );
+  }
+
+  // A user switches a plugin on by accepting its user-scope requests, so a
+  // plugin that makes none has no user to hold user settings (#1150, #581).
+  if (
+    manifest.config.user !== undefined &&
+    !manifest.permissions.checks.some((check) => (check.consentScope ?? 'server') === 'user')
+  ) {
+    push(
+      ManifestErrorCode.SCOPE_INCOHERENT,
+      'config.user',
+      'No permission is requested at user scope, so no user can switch the plugin on to hold user settings',
+    );
+  }
+
+  // ── settings parts: secret names (#581) ───────────────────────────
+  // A name is unique within its part only: each part's secrets belong to a
+  // different kind of consent unit, so the same name in two parts never meets.
+  for (const { part, settings } of declaredSettingsParts(manifest)) {
+    // The same three names, for the same reason, as a property of the
+    // settings document: no request could set one, so a `required` one could
+    // never be satisfied (#581). Only the top-level `properties` are read,
+    // as for a secret's shadowing below. A nested property of that name is
+    // equally unreachable (Nest strips them at every depth) but the schema is
+    // opaque past its top level, so it is not judged here.
+    for (const name of RESERVED_SECRET_NAMES) {
+      if (schemaHasProperty(settings.schema, name)) {
+        push(
+          ManifestErrorCode.SETTING_NAME_RESERVED,
+          `config.${part}.schema.properties.${name}`,
+          `'${name}' is a reserved name: the server removes 'constructor', '__proto__' and 'prototype' from ` +
+            'every request, so a setting by that name could never be set; choose another name',
+        );
+      }
+    }
+
+    settings.secrets.forEach((secret, index) => {
+      const path = `config.${part}.secrets[${index}].name`;
+
+      if (!PLUGIN_SECRET_NAME_PATTERN.test(secret.name)) {
+        push(
+          ManifestErrorCode.SECRET_NAME_INVALID,
+          path,
+          `'${secret.name}' must be camelCase: a lowercase letter, then letters and digits`,
+        );
+      }
+
+      // Nest's ValidationPipe strips `constructor`, `__proto__` and `prototype`
+      // from every request body, so a secret with one of those names could
+      // never be set. Names an object inherits stay reserved too, so a secret
+      // name can't shadow an object member (#581).
+      if (RESERVED_SECRET_NAMES.has(secret.name) || secret.name in Object.prototype) {
+        push(
+          ManifestErrorCode.SECRET_NAME_RESERVED,
+          path,
+          `'${secret.name}' is a reserved name: the server removes 'constructor', '__proto__' and 'prototype' from ` +
+            'every request, and a name every JavaScript object already has could shadow one of its members; ' +
+            'choose another name',
+        );
+      }
+
+      if (schemaHasProperty(settings.schema, secret.name)) {
+        push(
+          ManifestErrorCode.SECRET_NAME_SHADOWS_SETTING,
+          path,
+          `'${secret.name}' is also a property of the ${part} settings schema; a value belongs in one or the other`,
+        );
+      }
+    });
+
+    eachDuplicate(
+      settings.secrets.map((secret) => secret.name),
+      (name, index) => {
+        push(
+          ManifestErrorCode.SECRET_NAME_DUPLICATE,
+          `config.${part}.secrets[${index}].name`,
+          `Secret '${name}' is declared more than once in the ${part} settings`,
+        );
+      },
     );
   }
 

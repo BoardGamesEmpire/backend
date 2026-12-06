@@ -106,8 +106,9 @@ export class PluginConfigService implements OnModuleInit {
   }
 
   /**
-   * `Plugin.config` is a Json column governed by the manifest's
-   * `config.schema` — an object in every legitimate state. A non-object
+   * `Plugin.config` is a Json column governed by the schema of the
+   * manifest's `config.server` part (#581) — an object in every legitimate
+   * state. A non-object
    * (hand-edited row, migration anomaly) is normalized to the empty
    * snapshot with a loud log rather than handing plugins a scalar where
    * they expect a record.

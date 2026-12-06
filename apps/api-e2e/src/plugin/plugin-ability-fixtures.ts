@@ -19,15 +19,15 @@ const GRANT_SCOPE: Readonly<Record<PluginConsentScopeValue, PluginGrantScope>> =
 };
 
 /**
- * A document judged against a manifest's `config.schema` the way the
- * runtime's `activeManifestOf` judges it (#1151). Restated here because this
+ * A document judged against one settings part's schema the way the runtime's
+ * `activeManifestOf` judges it (#1151, #581). Restated here because this
  * project does not depend on `@bge/plugin`: the same ajv build and options,
  * `ajv-formats` registered, an asynchronous schema refused, and the schema's
  * usability settled before the document's shape, so an unusable schema
  * answers `'schema-unusable'` whatever the document is, and a document the
  * validator throws on answers `'rejected'`.
  */
-function judgeConfig(schema: Record<string, unknown>, document: unknown): PluginConfigVerdict {
+function judgeDocument(schema: Record<string, unknown>, document: unknown): PluginConfigVerdict {
   let validate: ValidateFunction;
 
   try {
@@ -53,6 +53,10 @@ function judgeConfig(schema: Record<string, unknown>, document: unknown): Plugin
     return 'rejected';
   }
 }
+
+/** Whether a settings part declares a secret it requires (#581). */
+const requiresSecret = (settings: { readonly secrets: readonly { readonly required: boolean }[] } | undefined) =>
+  settings?.secrets.some((secret) => secret.required) ?? false;
 
 /**
  * The runtime's active-manifest reader, as a spec can build it: the stored
@@ -82,7 +86,31 @@ const activeManifestReader: PluginActiveManifestReader = {
             scopeType: GRANT_SCOPE[check.consentScope],
           })),
           householdSurface: manifest.scope !== 'server',
-          judgeConfig: (document) => judgeConfig(manifest.config.schema, document),
+          // A part the manifest leaves out has no settings to fail. One that
+          // declares a required secret the unit doesn't hold rejects its
+          // settings, once the schema has said it can be used (#581).
+          judgeSettings: (part, held) => {
+            const settings = manifest.config[part];
+
+            if (settings === undefined) {
+              return 'conforms';
+            }
+
+            const verdict = judgeDocument(settings.schema, held.document);
+            const secretMissing = settings.secrets.some((secret) => secret.required && !held.secrets.has(secret.name));
+
+            return verdict === 'conforms' && secretMissing ? 'rejected' : verdict;
+          },
+          parts: {
+            household: manifest.config.household !== undefined,
+            server: manifest.config.server !== undefined,
+            user: manifest.config.user !== undefined,
+          },
+          requiresSecrets: {
+            household: requiresSecret(manifest.config.household),
+            server: requiresSecret(manifest.config.server),
+            user: requiresSecret(manifest.config.user),
+          },
         },
       };
     } catch (error) {

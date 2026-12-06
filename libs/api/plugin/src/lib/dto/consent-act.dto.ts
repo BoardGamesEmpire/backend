@@ -1,6 +1,7 @@
 import { PluginGrantStatus, RiskLevel } from '@bge/database';
 import { i18nValidationMessage } from '@bge/i18n';
 import type { ConsentActAnswer } from '@bge/plugin';
+import { TransformAsSent } from '@bge/shared';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
@@ -18,6 +19,7 @@ import {
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
+import { PLUGIN_SECRETS_BODY_DESCRIPTION } from './update-plugin-config.dto';
 
 /**
  * The most answers one consent act carries (#1150). The plugin manifest
@@ -129,25 +131,42 @@ abstract class SwitchOnPluginDto extends ConsentActBodyDto {
 export class SwitchOnUserPluginDto extends SwitchOnPluginDto {}
 
 /**
- * Switching a plugin on for a household (#1150), with optional inline config.
- * Nested under one declared `config` property for the same reasons as the
- * config PATCH: the global pipe strips undeclared top-level properties, and
- * the plugin's own keys must never collide with this body's.
+ * Switching a plugin on for a household (#1150), with optional inline
+ * settings: the document and the household's plugin secrets (#581). Each is
+ * nested under one declared property for the same reasons as the settings
+ * PATCH: the global pipe strips undeclared top-level properties, and the
+ * plugin's own keys must never collide with this body's.
  */
 export class SwitchOnHouseholdPluginDto extends SwitchOnPluginDto {
   @ApiPropertyOptional({
     description:
-      "Household configuration written with the switch-on, validated against the manifest's config.schema " +
-      '(422 on a violation). Needed when the plugin requires household configuration and no valid one is kept ' +
-      '(409 otherwise).',
+      "Household settings written with the switch-on, validated against the manifest's config.household schema " +
+      '(422 on a violation, or when the manifest has no household part). Needed when that part is required and ' +
+      'no valid settings are kept (409 otherwise).',
     type: 'object',
     additionalProperties: true,
   })
   // ValidateIf, not @IsOptional: @IsOptional also lets null through, and the
   // service treats "present" as `!== undefined`, so only absence skips.
+  @TransformAsSent()
   @ValidateIf((dto: SwitchOnHouseholdPluginDto) => dto.config !== undefined)
   @IsObject({ message: i18nValidationMessage('validation.isObject') })
   config?: Record<string, unknown>;
+
+  @ApiPropertyOptional({
+    description:
+      `Household plugin secrets written with the switch-on (422 when the manifest has no household part). ` +
+      `${PLUGIN_SECRETS_BODY_DESCRIPTION} A required household secret that is not set, and not sent, refuses the ` +
+      'switch-on with 409 PLUGIN_UNIT_CONFIG_REQUIRED, whose issues[] name it with the keyword secret-required.',
+    type: 'object',
+    additionalProperties: { type: 'string', nullable: true },
+  })
+  // As config: only absence skips. The values are left to the service, which
+  // names each refused secret in the 422's issues (#581).
+  @TransformAsSent()
+  @ValidateIf((dto: SwitchOnHouseholdPluginDto) => dto.secrets !== undefined)
+  @IsObject({ message: i18nValidationMessage('validation.isObject') })
+  secrets?: Readonly<Record<string, unknown>>;
 }
 
 /**

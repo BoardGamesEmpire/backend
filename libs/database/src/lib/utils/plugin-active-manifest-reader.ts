@@ -19,16 +19,38 @@ export interface PluginRequestedPermission {
 }
 
 /**
- * How the active manifest's `config.schema` judges one document (#1151):
- * it conforms, the schema rejects it, or the schema itself cannot be used, in
- * which case nothing is learned about the document.
+ * The parts of a manifest's `config`, one for each kind of consent unit
+ * (#581). The same union as `PluginSettingsPart` in
+ * `@boardgamesempire/plugin-manifest`, restated because this lib does not
+ * depend on the manifest lib; the runtime builds {@link PluginActiveManifest}
+ * from the manifest's own parts, so the two meet there.
+ */
+export type PluginSettingsPart = 'household' | 'server' | 'user';
+
+/**
+ * The settings one part of a plugin holds for one consent unit, as the
+ * dormancy rule reads them (#697, #581): the document exactly as stored, and
+ * the names of the plugin secrets set for the unit. Only a required secret
+ * counts toward conformance, so a caller whose part declares none passes an
+ * empty set without reading the secret store
+ * ({@link PluginActiveManifest.requiresSecrets}).
+ */
+export interface PluginHeldSettings {
+  readonly document: unknown;
+  readonly secrets: ReadonlySet<string>;
+}
+
+/**
+ * How the active manifest's settings part judges one unit's settings (#1151,
+ * #581): they conform, the part's schema rejects them, or that schema itself
+ * cannot be used, in which case nothing is learned about the document.
  */
 export type PluginConfigVerdict = 'conforms' | 'rejected' | 'schema-unusable';
 
 /**
  * What the dormancy rule and the manifest bound need from one re-validated
  * active manifest (#577, #1151). The runtime builds it, because only the
- * runtime can re-validate a manifest and compile its schema; it is described
+ * runtime can re-validate a manifest and compile its schemas; it is described
  * here because the readers that consume it cannot import the runtime.
  */
 export interface PluginActiveManifest {
@@ -36,16 +58,33 @@ export interface PluginActiveManifest {
   readonly householdSurface: boolean;
 
   /**
-   * Judges a document against the manifest's `config.schema`. A schema that
-   * cannot be used is `'schema-unusable'` whatever the document is; otherwise
-   * a document that is not a plain object is `'rejected'`, and so is one the
-   * schema's validator cannot get through (a document nested deeper than a
-   * recursive schema can follow). Neither the document nor an unusable schema
-   * makes it throw, since both are answers, and every read of the unit asks.
+   * Judges one unit's settings against the named part (#581): the document
+   * against the part's schema, and the secrets against the part's required
+   * secrets, each of which must be among the names held. A name the part
+   * doesn't declare counts for nothing. A part the manifest leaves out judges
+   * every unit's settings `'conforms'`: nothing can be written there, so
+   * there is nothing for the unit to fail.
+   *
+   * A schema that cannot be used is `'schema-unusable'` whatever the document
+   * is; otherwise a document that is not a plain object is `'rejected'`, and
+   * so is one the schema's validator cannot get through (a document nested
+   * deeper than a recursive schema can follow), and so are settings missing a
+   * required secret. Neither the document nor an unusable schema makes it
+   * throw, since both are answers, and every read of the unit asks.
    */
-  judgeConfig(document: unknown): PluginConfigVerdict;
+  judgeSettings(part: PluginSettingsPart, held: PluginHeldSettings): PluginConfigVerdict;
+
+  /** Which settings parts the manifest declares (#581). */
+  readonly parts: Readonly<Record<PluginSettingsPart, boolean>>;
 
   readonly requested: readonly PluginRequestedPermission[];
+
+  /**
+   * Which settings parts declare a required plugin secret (#581). A reader
+   * reads set secret names only for these parts, so judging a plugin that
+   * requires none costs no secret query.
+   */
+  readonly requiresSecrets: Readonly<Record<PluginSettingsPart, boolean>>;
 }
 
 /** What the reader answers for one plugin row: the active manifest, or why its stored JSON cannot be read. */

@@ -21,6 +21,15 @@ export const REDIS_IMAGE = 'redis:7-alpine';
 export const COORDINATOR_NODE_ENV = 'test';
 
 /**
+ * The `DATA_ENCRYPTION_KEY` the coordinator child runs with. The plugin
+ * runtime it hosts decrypts plugin secrets with it (#581), and a spec seeds a
+ * secret encrypted under the same key. Pinned, as the Redis variables are, so
+ * a developer's shell or `.env` can't hand the child another key, which would
+ * leave every seeded secret undecryptable.
+ */
+export const COORDINATOR_DATA_ENCRYPTION_KEY = 'gateway-coordinator-e2e-encryption-key';
+
+/**
  * The coordinator's two Redis connections and the logical database each
  * uses, as `apps/gateway-coordinator/src/app/configuration` gives them to
  * `makeRedisConfig`. Pinned so a developer's `.env` can't move one.

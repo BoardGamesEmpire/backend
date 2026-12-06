@@ -166,9 +166,27 @@ export class PluginUninstalledEvent extends MutationEvent<Plugin> {
   }
 }
 
-type PluginConfigSnapshot = Readonly<Pick<Plugin, 'id' | 'slug' | 'config'>>;
+/**
+ * The plugin secrets set for one consent unit, as an event names them: each
+ * set secret's name with its ISO `updatedAt`, and never its value (#581). A
+ * rotation shows as a changed time, a clear as a name gone. Only the names the
+ * active manifest declares are listed.
+ */
+export type PluginSecretTimestamps = Readonly<Record<string, string>>;
 
-/** Server-scope plugin configuration changed (`Plugin.config`). Triggers the Phase B config pub/sub reload. */
+/**
+ * The server's settings as their event carries them: the document, which
+ * holds no secret, and the Server unit's secrets by name and time (#581).
+ */
+export type PluginConfigSnapshot = Readonly<
+  Pick<Plugin, 'id' | 'slug' | 'config'> & { secrets: PluginSecretTimestamps }
+>;
+
+/**
+ * The server's settings changed: the document (`Plugin.config`), its plugin
+ * secrets, or both (#581). A change to secrets alone emits this event too, so
+ * the reload channel still fires and every process reads the new secrets.
+ */
 export class PluginConfigUpdatedEvent extends MutationEvent<Plugin> {
   static readonly eventName = PluginEvent.ConfigUpdated;
   declare readonly before: PluginConfigSnapshot;
@@ -182,9 +200,20 @@ export class PluginConfigUpdatedEvent extends MutationEvent<Plugin> {
   }
 }
 
-type HouseholdPluginConfigSnapshot = Readonly<Pick<HouseholdPlugin, 'id' | 'householdId' | 'pluginId' | 'config'>>;
+/**
+ * A household's settings as their event carries them: the unit enablement's
+ * identity and document, and the household's secrets by name and time
+ * (#581). Its emitter builds exactly these fields, never a whole row.
+ */
+export type HouseholdPluginConfigSnapshot = Readonly<
+  Pick<HouseholdPlugin, 'id' | 'householdId' | 'pluginId' | 'config'> & { secrets: PluginSecretTimestamps }
+>;
 
-/** Per-household plugin configuration changed (`HouseholdPlugin.config`). Same routing key as the server-scope event. */
+/**
+ * A household's settings changed outside a consent act: its document
+ * (`HouseholdPlugin.config`), its plugin secrets, or both (#581). Same routing
+ * key as the server's settings event.
+ */
 export class HouseholdPluginConfigUpdatedEvent extends MutationEvent<HouseholdPlugin> {
   static readonly eventName = PluginEvent.ConfigUpdated;
   declare readonly before: HouseholdPluginConfigSnapshot;

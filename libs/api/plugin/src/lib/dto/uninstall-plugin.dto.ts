@@ -6,7 +6,7 @@ import { IsBoolean, IsOptional } from 'class-validator';
 export class UninstallPluginDto {
   @ApiPropertyOptional({
     description:
-      'Also delete retained household/user configuration rows. Defaults to false — the tombstone exists to preserve them for a reinstall.',
+      "Also reset the server's settings and delete the retained household and user settings rows. Defaults to false — an uninstalled plugin keeps them for a reinstall. Plugin secrets are deleted by every uninstall, whatever its value.",
     default: false,
   })
   // The global pipe's implicit conversion coerces with `Boolean(value)`, so a

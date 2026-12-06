@@ -15,6 +15,7 @@ import { PluginConfigSchemaService } from '../config/plugin-config-schema.servic
 import type { PluginConfigService } from '../config/plugin-config.service';
 import type { PluginContextFactory } from '../context/plugin-context.factory';
 import { PluginLoadFailedEvent } from '../events/plugin.events';
+import type { PluginSecretSnapshotService } from '../secrets/plugin-secret-snapshot.service';
 import { buildPluginModuleOptions } from '../testing/plugin-module-options.fixture';
 import type { PluginDirectoryResolverService } from './plugin-directory-resolver.service';
 import { PluginInstanceRegistry } from './plugin-instance-registry';
@@ -25,6 +26,7 @@ import type { PluginModuleImporter } from './plugin-module-importer';
 jest.mock('@boardgamesempire/plugin-manifest', () => ({
   validatePluginManifest: jest.fn(),
   isPlainJsonObject: jest.requireActual('@boardgamesempire/plugin-manifest').isPlainJsonObject,
+  PLUGIN_SETTINGS_PARTS: jest.requireActual('@boardgamesempire/plugin-manifest').PLUGIN_SETTINGS_PARTS,
   PLUGIN_SLUG_PATTERN: /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/,
 }));
 
@@ -40,7 +42,7 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
     slug: 'demo-sink',
     version: '1.3.0',
     scope: 'server',
-    config: { schema: { type: 'object' }, requiresHouseholdConfig: false },
+    config: { server: { schema: { type: 'object' }, secrets: [] } },
     events: { subscribes: [], emits: [] },
   } as unknown as PluginManifest;
   const options = buildPluginModuleOptions();
@@ -116,6 +118,7 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
     };
     const contextFactory = { create: jest.fn().mockReturnValue(context) };
     const configService = { prime: jest.fn(), evict: jest.fn() };
+    const secretSnapshots = { prime: jest.fn().mockResolvedValue(undefined), evict: jest.fn() };
     const systemActorScope = { run: jest.fn(<T>(_reason: string, fn: () => T): T => fn()) };
     const pluginActorScope = {
       run: jest.fn(<T>(_pluginId: string, _unit: unknown, _reason: string, fn: () => T): T => fn()),
@@ -128,6 +131,7 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
       contextFactory as unknown as PluginContextFactory,
       registry,
       configService as unknown as PluginConfigService,
+      secretSnapshots as unknown as PluginSecretSnapshotService,
       new PluginConfigSchemaService(),
       emitter as unknown as EventEmitter2,
       systemActorScope as unknown as SystemActorScope,

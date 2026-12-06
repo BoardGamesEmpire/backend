@@ -1,12 +1,9 @@
-import type { Plugin, PluginConsentAct, PluginGrant, PluginProcessRole, Prisma } from '@bge/database';
+import type { PluginConsentAct, PluginGrant, PluginProcessRole } from '@bge/database';
 import {
   PLUGIN_PROCESS_ROLES,
-  PluginCategory,
   PluginConsentActKind,
-  PluginExecutionMode,
   PluginGrantScope,
   PluginGrantStatus,
-  PluginScope,
   RiskLevel,
 } from '@bge/database';
 import type {
@@ -19,6 +16,7 @@ import type { PluginConsentScopeValue } from '@boardgamesempire/plugin-manifest'
 import { PLUGIN_CONSENT_SCOPES } from '@boardgamesempire/plugin-manifest';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { PluginInventoryDetailDto } from './plugin-inventory.response';
+import { PluginRowDto } from './plugin-write.response';
 
 /**
  * OpenAPI models for the staged update's routes: staging one from a plugin
@@ -143,134 +141,6 @@ export class UpdateComparisonDto implements UpdateEscalationComparison {
 
   @ApiProperty({ type: [String], description: 'Permission slugs each user must decide again' })
   userReconsentSlugs!: UpdateEscalationComparison['userReconsentSlugs'];
-}
-
-/** The plugin's row as the update approval left it: every column, as stored. */
-export class PluginRowDto implements Plugin {
-  @ApiProperty()
-  id!: string;
-
-  @ApiProperty({ description: 'Manifest slug, the install identity every plugin route addresses' })
-  slug!: string;
-
-  @ApiProperty({ description: 'The active version' })
-  version!: string;
-
-  @ApiProperty({ enum: PluginCategory, enumName: 'PluginCategory' })
-  category!: PluginCategory;
-
-  @ApiProperty({ enum: PluginScope, enumName: 'PluginScope' })
-  scope!: PluginScope;
-
-  @ApiProperty({ enum: PluginExecutionMode, enumName: 'PluginExecutionMode' })
-  executionMode!: PluginExecutionMode;
-
-  @ApiProperty({ description: "The plugin's Server switch; each unit's own switch sits beneath it" })
-  enabled!: boolean;
-
-  @ApiProperty({
-    type: String,
-    nullable: true,
-    description: 'The link the active plugin artifact was fetched from; null for an upload',
-  })
-  installedFromUrl!: string | null;
-
-  @ApiProperty({ description: 'SHA-256 of the active plugin artifact' })
-  installedSha256!: string;
-
-  @ApiProperty({
-    type: String,
-    nullable: true,
-    description: 'The registry source the active plugin artifact was discovered through',
-  })
-  registrySlug!: string | null;
-
-  @ApiProperty({ type: 'object', additionalProperties: true, description: 'The active plugin manifest, as validated' })
-  manifestJson!: Prisma.JsonValue;
-
-  @ApiProperty({ type: 'object', additionalProperties: true, description: "The plugin's server-scope settings" })
-  config!: Prisma.JsonValue;
-
-  @ApiProperty({ description: 'True when the plugin failed to load at the last start' })
-  loadFailed!: boolean;
-
-  @ApiProperty({ type: String, nullable: true, description: 'Why the plugin failed to load' })
-  loadError!: string | null;
-
-  @ApiProperty({ type: String, nullable: true, description: 'The server admin who installed the plugin' })
-  installedById!: string | null;
-
-  @ApiProperty({ type: Date })
-  installedAt!: Date;
-
-  @ApiProperty({ description: 'Whether the server looks for newer releases of the plugin' })
-  updateCheckEnabled!: boolean;
-
-  @ApiProperty({ type: Date, nullable: true })
-  lastUpdateCheckAt!: Date | null;
-
-  @ApiProperty({ type: String, nullable: true, description: 'The newest release the update check found' })
-  latestKnownVersion!: string | null;
-
-  @ApiProperty({ type: String, nullable: true, description: 'The release channel of that release' })
-  latestKnownChannel!: string | null;
-
-  @ApiProperty({ type: String, nullable: true, description: 'Security advisory text for that release' })
-  securityAdvisory!: string | null;
-
-  @ApiProperty({ type: String, nullable: true, description: 'The staged update’s version; null when none is staged' })
-  pendingVersion!: string | null;
-
-  @ApiProperty({
-    type: 'object',
-    additionalProperties: true,
-    nullable: true,
-    description: 'The staged update’s plugin manifest; null when none is staged',
-  })
-  pendingManifestJson!: Prisma.JsonValue | null;
-
-  @ApiProperty({ type: String, nullable: true, description: 'SHA-256 of the staged update’s plugin artifact' })
-  pendingSha256!: string | null;
-
-  @ApiProperty({ type: Date, nullable: true, description: 'When the update was staged' })
-  pendingSince!: Date | null;
-
-  @ApiProperty({
-    type: String,
-    nullable: true,
-    description: 'The staging an update approval or a rejection must name',
-  })
-  pendingStagingId!: string | null;
-
-  @ApiProperty({
-    type: String,
-    nullable: true,
-    description: 'The link the staged update’s plugin artifact was fetched from; null for an upload',
-  })
-  pendingFromUrl!: string | null;
-
-  @ApiProperty({
-    type: String,
-    nullable: true,
-    description: 'The registry source the staged update’s plugin artifact was discovered through',
-  })
-  pendingRegistrySlug!: string | null;
-
-  @ApiProperty({
-    description:
-      'True when the server has recorded a change, such as a new active version or a plugin switched on while ' +
-      'not loaded, that it will act on only after its next restart',
-  })
-  restartRequired!: boolean;
-
-  @ApiProperty({ type: Date, nullable: true, description: 'When the plugin was uninstalled; null while installed' })
-  uninstalledAt!: Date | null;
-
-  @ApiProperty({ type: Date })
-  createdAt!: Date;
-
-  @ApiProperty({ type: Date })
-  updatedAt!: Date;
 }
 
 /** One server-scope decision the update approval recorded. */

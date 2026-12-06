@@ -49,18 +49,42 @@ export class EncryptionService {
     }
 
     try {
-      const iv = Buffer.from(parts[0], 'hex');
-      const tag = Buffer.from(parts[1], 'hex');
-      const encrypted = Buffer.from(parts[2], 'hex');
-
-      const decipher = crypto.createDecipheriv(this.algorithm, this.key, iv);
-      decipher.setAuthTag(tag);
-
-      const decrypted = Buffer.concat([decipher.update(encrypted), decipher.final()]);
-      return decrypted.toString('utf8');
+      return this.decipher(parts);
     } catch (error) {
       this.logger.error('Decryption failed', error instanceof Error ? error.stack : String(error));
       throw new Error('Failed to decrypt data');
     }
+  }
+
+  /**
+   * Decrypts as {@link decrypt} does, but answers `undefined` for a value it
+   * cannot decrypt (a malformed value, or one encrypted under another key)
+   * and logs nothing. For a caller that decrypts the same values again and
+   * again and logs each failure once, with what it knows of the value: the
+   * plugin secret store reveals on every reload of a plugin's secrets
+   * (#581).
+   *
+   * @param encryptedText value to decrypt
+   * @returns decrypted plaintext, or `undefined` when it does not decrypt
+   */
+  tryDecrypt(encryptedText: string): string | undefined {
+    const parts = encryptedText.split(':');
+    if (parts.length !== 3) {
+      return undefined;
+    }
+
+    try {
+      return this.decipher(parts);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Reverses `encrypt` from its three hex parts; throws when the tag does not authenticate. */
+  private decipher([iv, tag, encrypted]: readonly string[]): string {
+    const decipher = crypto.createDecipheriv(this.algorithm, this.key, Buffer.from(iv, 'hex'));
+    decipher.setAuthTag(Buffer.from(tag, 'hex'));
+
+    return Buffer.concat([decipher.update(Buffer.from(encrypted, 'hex')), decipher.final()]).toString('utf8');
   }
 }

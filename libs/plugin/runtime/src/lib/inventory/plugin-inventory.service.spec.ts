@@ -28,7 +28,16 @@ import { PluginInventoryService } from './plugin-inventory.service';
 describe('PluginInventoryService', () => {
   const options = buildPluginModuleOptions();
 
-  const manifest = buildPluginManifest();
+  /** The schema both settings parts use in this spec: it types webhookUrl as a string (#581). */
+  const WEBHOOK_SCHEMA = { type: 'object', properties: { webhookUrl: { type: 'string' } } };
+
+  /** A household-scope plugin's settings parts: the server's and each household's, under `WEBHOOK_SCHEMA`. */
+  const householdSettings = {
+    server: { schema: WEBHOOK_SCHEMA },
+    household: { schema: WEBHOOK_SCHEMA, required: false },
+  };
+
+  const manifest = buildPluginManifest({ config: { server: { schema: WEBHOOK_SCHEMA } } });
   const INSTALLED_AT = new Date('2026-08-01T00:00:00Z');
   const FIRST_ACT_AT = new Date('2026-11-20T10:00:00.000Z');
   const SECOND_ACT_AT = new Date('2026-11-21T10:00:00.000Z');
@@ -48,7 +57,7 @@ describe('PluginInventoryService', () => {
 
   /** The baseline manifest plus the unit-scope checks a household or user can owe. */
   const manifestWithUnitChecks = () => {
-    const withChecks = buildPluginManifest({ scope: 'household' });
+    const withChecks = buildPluginManifest({ scope: 'household', config: householdSettings });
     withChecks.permissions.checks = [
       ...withChecks.permissions.checks,
       {
@@ -87,13 +96,13 @@ describe('PluginInventoryService', () => {
     pendingSha256: null,
     pendingStagingId: null,
     manifestJson: manifest,
-    // The server's document conforms to the fixture's schema, so no unit is
-    // dormant over it unless a test arranges that (#697).
+    // The server's document conforms to the server part's schema, so no unit
+    // is dormant over it unless a test arranges that (#697, #581).
     config: {},
     ...overrides,
   });
 
-  /** A server document the fixture's schema rejects: it types webhookUrl as a string (#697). */
+  /** A server document the server part's schema rejects: it types webhookUrl as a string (#697, #581). */
   const REJECTED_SERVER_DOCUMENT = { webhookUrl: 42 };
 
   /**
@@ -604,7 +613,7 @@ describe('PluginInventoryService', () => {
       db.plugin.findMany.mockResolvedValue([
         row({
           id: 'plugin-2',
-          manifestJson: { ...manifest, config: { ...manifest.config, schema: { type: 'no-such-type' } } },
+          manifestJson: buildPluginManifest({ config: { server: { schema: { type: 'no-such-type' } } } }),
         }),
         row(),
       ] as never);
@@ -763,17 +772,23 @@ describe('PluginInventoryService', () => {
      * household surface unless a test arranges otherwise.
      */
     const householdRow = (overrides: Record<string, unknown> = {}, unit: unknown[] = []) => ({
-      ...row({ scope: PluginScope.Household, manifestJson: buildPluginManifest({ scope: 'household' }), ...overrides }),
+      ...row({
+        scope: PluginScope.Household,
+        manifestJson: buildPluginManifest({ scope: 'household', config: householdSettings }),
+        ...overrides,
+      }),
       householdPlugins: unit,
     });
 
-    /** A household-scope manifest whose schema requires `webhookUrl`, so `{}` does not conform. */
-    const requiringManifest = () => {
-      const requiring = buildPluginManifest({ scope: 'household' });
-      requiring.config = { ...requiring.config, schema: { ...requiring.config.schema, required: ['webhookUrl'] } };
-
-      return requiring;
-    };
+    /** A household-scope manifest whose household part requires `webhookUrl`, so `{}` does not conform there. */
+    const requiringManifest = () =>
+      buildPluginManifest({
+        scope: 'household',
+        config: {
+          ...householdSettings,
+          household: { schema: { ...WEBHOOK_SCHEMA, required: ['webhookUrl'] }, required: false },
+        },
+      });
 
     it('is driven from the plugin table, admitting the household axis OR an existing row (D-CE, D-CF)', async () => {
       db.plugin.findMany.mockResolvedValue([] as never);
@@ -1053,13 +1068,49 @@ describe('PluginInventoryService', () => {
       expect(rows[0].unit).toMatchObject({ state: 'needs_configuration', dormancy: 'needs_configuration' });
     });
 
-    it('reports off with dormancy needs_configuration for a household that never switched on, when {} fails the schema (#1151)', async () => {
-      // One schema judges the server's document and the household's (#697,
-      // until #581 gives each its own), so the server's must conform for the
-      // household's own document to be what the row reports.
+    it('a household missing a required household secret needs configuration, read for the whole page in one query (#581)', async () => {
+      const requiringSecret = buildPluginManifest({
+        scope: 'household',
+        config: {
+          ...householdSettings,
+          household: {
+            schema: WEBHOOK_SCHEMA,
+            required: false,
+            secrets: [{ name: 'apiKey', label: { en: 'API key' }, required: true }],
+          },
+        },
+      });
       db.plugin.findMany.mockResolvedValue([
-        householdRow({ manifestJson: requiringManifest(), config: { webhookUrl: 'https://server.test' } }),
+        householdRow({ id: 'plugin-1', manifestJson: requiringSecret }, [{ enabled: true, config: {} }]),
+        householdRow({ id: 'plugin-2' }, [{ enabled: true, config: {} }]),
+        householdRow({ id: 'plugin-3', manifestJson: requiringSecret }, [{ enabled: true, config: {} }]),
       ] as never);
+      db.plugin.count.mockResolvedValue(3 as never);
+      db.pluginSecret.findMany.mockResolvedValue([
+        { pluginId: 'plugin-3', scopeType: PluginGrantScope.Household, scopeId: 'hh-1', name: 'apiKey' },
+      ] as never);
+
+      const { rows } = await service.listForHousehold('hh-1', { skip: 0, pageSize: 25 }, unitCeiling);
+
+      expect(rows.map((entry) => entry.unit.dormancy)).toEqual(['needs_configuration', null, null]);
+      // One read for the page, of only the plugins that require a secret.
+      expect(db.pluginSecret.findMany).toHaveBeenCalledTimes(1);
+      expect(db.pluginSecret.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ pluginId: { in: ['plugin-1', 'plugin-3'] } }) }),
+      );
+    });
+
+    it('reads no secret names for a page whose plugins require none (#581)', async () => {
+      db.plugin.findMany.mockResolvedValue([householdRow({}, [{ enabled: true, config: {} }])] as never);
+      db.plugin.count.mockResolvedValue(1 as never);
+
+      await service.listForHousehold('hh-1', { skip: 0, pageSize: 25 }, unitCeiling);
+
+      expect(db.pluginSecret.findMany).not.toHaveBeenCalled();
+    });
+
+    it('reports off with dormancy needs_configuration for a household that never switched on, when {} fails the schema (#1151)', async () => {
+      db.plugin.findMany.mockResolvedValue([householdRow({ manifestJson: requiringManifest() })] as never);
       db.plugin.count.mockResolvedValue(1 as never);
 
       const { rows } = await service.listForHousehold('hh-1', { skip: 0, pageSize: 25 }, unitCeiling);
@@ -1069,7 +1120,7 @@ describe('PluginInventoryService', () => {
       expect(rows[0].unit).toMatchObject({ anchored: false, state: 'off', dormancy: 'needs_configuration' });
     });
 
-    it('a config schema the server cannot use makes its own row unavailable and leaves the page to resolve (#1151)', async () => {
+    it('a household settings schema the server cannot use makes its own row unavailable and leaves the page to resolve (#1151, #581)', async () => {
       // A readable manifest of its own: the slug namespaces its events, tables
       // and queues, so those follow it.
       const unusable = buildPluginManifest({
@@ -1078,7 +1129,7 @@ describe('PluginInventoryService', () => {
         events: { emits: ['plugin.broken-schema.digest-sent'] },
         storage: { ownTables: ['plugin_broken_schema_digests'] },
         jobs: { queues: ['plugin.broken-schema.digest'] },
-        config: { schema: { type: 'no-such-type' } },
+        config: { ...householdSettings, household: { schema: { type: 'no-such-type' }, required: false } },
       });
       db.plugin.findMany.mockResolvedValue([
         householdRow({ id: 'plugin-2', slug: 'broken-schema', manifestJson: unusable }, [
@@ -1355,19 +1406,22 @@ describe('PluginInventoryService', () => {
     it.each([
       ['household', () => service.listForHousehold('hh-1', { skip: 0, pageSize: 25 }, unitCeiling)],
       ['user', () => service.listForUser('user-1', { skip: 0, pageSize: 25 }, unitCeiling)],
-    ] as const)('the %s read filters tombstones unconditionally — there is no flag to pass', async (_scope, read) => {
-      db.plugin.findMany.mockResolvedValue([] as never);
-      db.plugin.count.mockResolvedValue(0 as never);
+    ] as const)(
+      'the %s read filters uninstalled plugins unconditionally — there is no flag to pass',
+      async (_scope, read) => {
+        db.plugin.findMany.mockResolvedValue([] as never);
+        db.plugin.count.mockResolvedValue(0 as never);
 
-      await read();
+        await read();
 
-      // Inside the scope the list names, which it keeps beside the ceiling, so
-      // no ceiling can drop it.
-      expect(unitCeiling.mock.calls[0]?.[0]).toMatchObject({ uninstalledAt: null });
-      const where = db.plugin.findMany.mock.calls[0]?.[0]?.where;
-      expect(where?.AND).toEqual(expect.arrayContaining([expect.objectContaining({ uninstalledAt: null })]));
-      expect(db.plugin.count).toHaveBeenCalledWith({ where });
-    });
+        // Inside the scope the list names, which it keeps beside the ceiling, so
+        // no ceiling can drop it.
+        expect(unitCeiling.mock.calls[0]?.[0]).toMatchObject({ uninstalledAt: null });
+        const where = db.plugin.findMany.mock.calls[0]?.[0]?.where;
+        expect(where?.AND).toEqual(expect.arrayContaining([expect.objectContaining({ uninstalledAt: null })]));
+        expect(db.plugin.count).toHaveBeenCalledWith({ where });
+      },
+    );
 
     it.each([
       [

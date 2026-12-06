@@ -1,6 +1,6 @@
 import type { PluginActorScope, SystemActorScope } from '@bge/actor-context';
 import type { DatabaseService, Plugin } from '@bge/database';
-import { PluginCategory, PluginScope, Prisma } from '@bge/database';
+import { PluginCategory, PluginGrantScope, PluginScope, Prisma } from '@bge/database';
 import type { MockDatabaseService } from '@bge/testing';
 import { createMockDatabaseService } from '@bge/testing';
 import type { PluginArtifactDirectory, PluginContext } from '@boardgamesempire/plugin-contract';
@@ -18,6 +18,7 @@ import type { PluginContextFactory } from '../context/plugin-context.factory';
 import { PluginUnitSwitchedOffEvent } from '../events/consent-unit.events';
 import { PluginLoadFailedEvent } from '../events/plugin.events';
 import type { PluginModuleOptions } from '../plugin-module.options';
+import type { PluginSecretSnapshotService } from '../secrets/plugin-secret-snapshot.service';
 import { buildPluginModuleOptions } from '../testing/plugin-module-options.fixture';
 import type { PluginDirectoryResolverService } from './plugin-directory-resolver.service';
 import { PluginInstanceRegistry } from './plugin-instance-registry';
@@ -28,17 +29,19 @@ import type { PluginModuleImporter } from './plugin-module-importer';
 jest.mock('@boardgamesempire/plugin-manifest', () => ({
   validatePluginManifest: jest.fn(),
   isPlainJsonObject: jest.requireActual('@boardgamesempire/plugin-manifest').isPlainJsonObject,
+  PLUGIN_SETTINGS_PARTS: jest.requireActual('@boardgamesempire/plugin-manifest').PLUGIN_SETTINGS_PARTS,
   PLUGIN_SLUG_PATTERN: /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/,
 }));
 
 describe('PluginLoaderService', () => {
-  // The fields the boot check reads (#697): the schema the server's document
-  // is judged against, and the scope the rule asks about.
+  // The fields the boot check reads (#697): the server part whose schema the
+  // server's document is judged against (#581), and the scope the rule asks
+  // about.
   const manifest = {
     slug: 'demo-sink',
     version: '1.2.3',
     scope: 'server',
-    config: { schema: { type: 'object' }, requiresHouseholdConfig: false },
+    config: { server: { schema: { type: 'object' }, secrets: [] } },
     events: { subscribes: [], emits: [] },
   } as unknown as PluginManifest;
   const options = buildPluginModuleOptions({ bgeVersion: '0.1.0' });
@@ -50,6 +53,7 @@ describe('PluginLoaderService', () => {
   let contextFactory: jest.Mocked<Pick<PluginContextFactory, 'create'>>;
   let registry: PluginInstanceRegistry;
   let configService: jest.Mocked<Pick<PluginConfigService, 'prime' | 'evict'>>;
+  let secretSnapshots: jest.Mocked<Pick<PluginSecretSnapshotService, 'prime' | 'evict'>>;
   let configSchema: PluginConfigSchemaService;
   let emitter: jest.Mocked<Pick<EventEmitter2, 'emit'>>;
   let systemActorScope: jest.Mocked<Pick<SystemActorScope, 'run'>>;
@@ -112,6 +116,7 @@ describe('PluginLoaderService', () => {
     configService = { prime: jest.fn(), evict: jest.fn() } as unknown as jest.Mocked<
       Pick<PluginConfigService, 'prime' | 'evict'>
     >;
+    secretSnapshots = { prime: jest.fn().mockResolvedValue(undefined), evict: jest.fn() };
     configSchema = new PluginConfigSchemaService();
     emitter = { emit: jest.fn() } as unknown as jest.Mocked<Pick<EventEmitter2, 'emit'>>;
     systemActorScope = {
@@ -140,6 +145,7 @@ describe('PluginLoaderService', () => {
       contextFactory as unknown as PluginContextFactory,
       registry,
       configService as unknown as PluginConfigService,
+      secretSnapshots as unknown as PluginSecretSnapshotService,
       configSchema,
       emitter as unknown as EventEmitter2,
       systemActorScope as unknown as SystemActorScope,
@@ -228,6 +234,29 @@ describe('PluginLoaderService', () => {
 
       expect(configService.prime).toHaveBeenCalledWith(row.slug, row.config);
       expect(order).toEqual(['prime', 'factory']);
+    });
+
+    // A plugin reading a secret during construction sees it (#581).
+    it('primes the server secrets snapshot BEFORE invoking the factory, from the manifest it loads (#581)', async () => {
+      const order: string[] = [];
+      const row = makePluginRow();
+      db.plugin.findMany.mockResolvedValue([row]);
+      directories.resolve.mockResolvedValue(await scaffoldDirectory(row.slug));
+      secretSnapshots.prime.mockImplementation(async () => {
+        await Promise.resolve();
+        order.push('prime secrets');
+      });
+      importer.importModule.mockResolvedValue({
+        default: jest.fn(() => {
+          order.push('factory');
+          return {};
+        }),
+      });
+
+      await loader.loadAllEnabled();
+
+      expect(secretSnapshots.prime).toHaveBeenCalledWith({ slug: row.slug, pluginId: row.id, manifest });
+      expect(order).toEqual(['prime secrets', 'factory']);
     });
 
     it('invokes the factory inside a plugin-actor scope for the plugin being loaded', async () => {
@@ -558,6 +587,22 @@ describe('PluginLoaderService', () => {
       expect(configService.evict).toHaveBeenCalledWith(row.slug);
     });
 
+    it('evicts the primed secrets snapshot too, so a quarantined plugin holds no decrypted secret (#581)', async () => {
+      const row = makePluginRow();
+      db.plugin.findMany.mockResolvedValue([row]);
+      directories.resolve.mockResolvedValue(await scaffoldDirectory(row.slug));
+      importer.importModule.mockResolvedValue({
+        default: jest.fn(() => {
+          throw new Error('factory exploded');
+        }),
+      });
+
+      await loader.loadAllEnabled();
+
+      expect(secretSnapshots.prime).toHaveBeenCalledWith(expect.objectContaining({ slug: row.slug }));
+      expect(secretSnapshots.evict).toHaveBeenCalledWith(row.slug);
+    });
+
     it('carries the enablement flip in the UnitSwitchedOff event snapshots (#1153)', async () => {
       const row = makePluginRow();
       db.plugin.findMany.mockResolvedValue([row]);
@@ -774,9 +819,9 @@ describe('PluginLoaderService', () => {
       required: ['webhookUrl'],
     };
 
-    /** The re-validated manifest the loader reads from the row, with `schema` as its settings schema. */
+    /** The re-validated manifest the loader reads from the row, with `schema` as its server part's schema (#581). */
     const validatedWith = (schema: Record<string, unknown>): PluginManifestValidationResult => ({
-      manifest: { ...manifest, config: { schema, requiresHouseholdConfig: false } } as PluginManifest,
+      manifest: { ...manifest, config: { server: { schema, secrets: [] } } } as PluginManifest,
       permissionChecks: [],
       declaredPermissions: [],
       externalPermissionChecks: [],
@@ -816,6 +861,104 @@ describe('PluginLoaderService', () => {
       // Skipped, not stopped: the boot goes on to the next plugin.
       expect(registry.isEnabled('healthy-sink')).toBe(true);
       warn.mockRestore();
+    });
+
+    it('the loader skips a plugin missing a required server secret (#581)', async () => {
+      const missing = makePluginRow({ id: 'plugin-missing', slug: 'missing-sink', config: {} });
+      const holding = makePluginRow({ id: 'plugin-holding', slug: 'holding-sink', config: {} });
+      db.plugin.findMany.mockResolvedValue([missing, holding]);
+      db.pluginSecret.findMany.mockResolvedValue([
+        { pluginId: 'plugin-holding', scopeType: PluginGrantScope.Server, scopeId: '', name: 'token' },
+      ] as never);
+      validateMock.mockReturnValue({
+        ...validatedWith({}),
+        manifest: {
+          ...manifest,
+          config: { server: { schema: {}, secrets: [{ name: 'token', label: { en: 'Token' }, required: true }] } },
+        } as PluginManifest,
+      });
+      directories.resolve.mockImplementation(async (slug: string) => scaffoldDirectory(slug));
+      importer.importModule.mockResolvedValue({ default: jest.fn().mockReturnValue({}) });
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+
+      await loader.loadAllEnabled();
+
+      expectNothingLoadedOrQuarantined('missing-sink');
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("'missing-sink'"));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('secrets.token'));
+      expect(registry.isEnabled('holding-sink')).toBe(true);
+      // One read of the names for every plugin the boot judges, never of a value.
+      expect(db.pluginSecret.findMany).toHaveBeenCalledTimes(1);
+      expect(db.pluginSecret.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ pluginId: { in: ['plugin-missing', 'plugin-holding'] } }),
+          select: { pluginId: true, scopeType: true, scopeId: true, name: true },
+        }),
+      );
+      warn.mockRestore();
+    });
+
+    // One failed query is not every plugin's fault: before #581 nothing read
+    // here could stop the boot, and a plugin that needs no secret still loads.
+    it("skips only the plugins that require a server secret when the names can't be read, quarantining none (#581)", async () => {
+      const requiring = makePluginRow({ id: 'plugin-requiring', slug: 'requiring-sink', config: {} });
+      const plain = makePluginRow({ id: 'plugin-plain', slug: 'plain-sink', config: {} });
+      db.plugin.findMany.mockResolvedValue([requiring, plain]);
+      db.pluginSecret.findMany.mockRejectedValue(new Error('canceling statement due to statement timeout'));
+      validateMock
+        .mockReturnValueOnce({
+          ...validatedWith({}),
+          manifest: {
+            ...manifest,
+            config: { server: { schema: {}, secrets: [{ name: 'token', label: { en: 'Token' }, required: true }] } },
+          } as PluginManifest,
+        })
+        .mockReturnValueOnce(validatedWith({}));
+      directories.resolve.mockImplementation(async (slug: string) => scaffoldDirectory(slug));
+      importer.importModule.mockResolvedValue({ default: jest.fn().mockReturnValue({}) });
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+
+      await expect(loader.loadAllEnabled()).resolves.toBeUndefined();
+
+      expectNothingLoadedOrQuarantined('requiring-sink');
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('statement timeout'));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("'requiring-sink'"));
+      expect(registry.isEnabled('plain-sink')).toBe(true);
+      warn.mockRestore();
+    });
+
+    it('names a failed secret-names read that rejects with something other than an Error (#581)', async () => {
+      const requiring = makePluginRow({ id: 'plugin-requiring', slug: 'requiring-sink', config: {} });
+      db.plugin.findMany.mockResolvedValue([requiring]);
+      db.pluginSecret.findMany.mockRejectedValue('connection reset');
+      validateMock.mockReturnValueOnce({
+        ...validatedWith({}),
+        manifest: {
+          ...manifest,
+          config: { server: { schema: {}, secrets: [{ name: 'token', label: { en: 'Token' }, required: true }] } },
+        } as PluginManifest,
+      });
+      directories.resolve.mockImplementation(async (slug: string) => scaffoldDirectory(slug));
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+
+      await expect(loader.loadAllEnabled()).resolves.toBeUndefined();
+
+      expectNothingLoadedOrQuarantined('requiring-sink');
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('connection reset'));
+      warn.mockRestore();
+    });
+
+    it('reads no secret names at boot when no plugin requires a server secret (#581)', async () => {
+      const row = makePluginRow({ config: { webhookUrl: 'https://x.test' } });
+      db.plugin.findMany.mockResolvedValue([row]);
+      validateMock.mockReturnValue(validatedWith(requiringSchema));
+      directories.resolve.mockResolvedValue(await scaffoldDirectory(row.slug));
+      importer.importModule.mockResolvedValue({ default: jest.fn().mockReturnValue({}) });
+
+      await loader.loadAllEnabled();
+
+      expect(registry.isEnabled(row.slug)).toBe(true);
+      expect(db.pluginSecret.findMany).not.toHaveBeenCalled();
     });
 
     it('skips a plugin whose server document is not an object, however permissive the schema (#697)', async () => {
@@ -924,6 +1067,18 @@ describe('PluginLoaderService', () => {
       expect(recorder.markReady).toHaveBeenCalledWith(row.slug);
     });
 
+    it('loads a plugin whose manifest has no server part, whatever its document: there are no server settings to fail (#581)', async () => {
+      const row = makePluginRow({ config: ['not', 'an', 'object'] });
+      db.plugin.findMany.mockResolvedValue([row]);
+      validateMock.mockReturnValue({ ...validatedWith({}), manifest: { ...manifest, config: {} } as PluginManifest });
+      directories.resolve.mockResolvedValue(await scaffoldDirectory(row.slug));
+      importer.importModule.mockResolvedValue({ default: jest.fn().mockReturnValue({}) });
+
+      await loader.loadAllEnabled();
+
+      expect(registry.isEnabled(row.slug)).toBe(true);
+    });
+
     // The first reader after a restart would otherwise pay the compile inside
     // the permission catalog's lock window (#697).
     it('compiles the active settings schema at boot (#697)', async () => {
@@ -970,6 +1125,30 @@ describe('PluginLoaderService', () => {
         expectNothingLoadedOrQuarantined(other.slug);
         expect(warn).not.toHaveBeenCalled();
         warn.mockRestore();
+      });
+
+      it('compiles every settings part their manifests declare, each under its own schema (#581)', async () => {
+        const householdSchema = { type: 'object', properties: { channel: { type: 'string' } } };
+        db.plugin.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([makePluginRow()]);
+        validateMock.mockReturnValue({
+          ...validatedWith(requiringSchema),
+          manifest: {
+            ...manifest,
+            scope: 'household',
+            config: {
+              server: { schema: requiringSchema, secrets: [] },
+              household: { schema: householdSchema, secrets: [], required: false },
+            },
+          } as PluginManifest,
+        });
+        const warm = jest.spyOn(configSchema, 'warm');
+
+        await gatewayOnly().loadAllEnabled();
+
+        expect(warm.mock.calls).toEqual([
+          [{ slug: 'demo-sink', version: '1.2.3', schema: householdSchema }],
+          [{ slug: 'demo-sink', version: '1.2.3', schema: requiringSchema }],
+        ]);
       });
 
       it('skips one whose stored manifest fails re-validation, quietly (#697)', async () => {

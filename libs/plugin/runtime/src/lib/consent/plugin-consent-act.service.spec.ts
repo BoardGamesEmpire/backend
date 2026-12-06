@@ -9,11 +9,16 @@ import {
   RiskLevel,
 } from '@bge/database';
 import { deadlock } from '@bge/database/testing';
+import { EncryptionService } from '@bge/services';
 import type { MockDatabaseService } from '@bge/testing';
 import { createMockDatabaseService, rawQueryText } from '@bge/testing';
-import type { PluginManifest } from '@boardgamesempire/plugin-manifest';
+import type { PluginManifest, PluginSettingsOverrides } from '@boardgamesempire/plugin-manifest';
 import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
-import { PluginConfigSchemaUnusableError, PluginConfigValidationError } from '../config/config-schema.errors';
+import {
+  PluginConfigSchemaUnusableError,
+  PluginConfigValidationError,
+  PluginSettingsUndeclaredError,
+} from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import {
   PluginConsentGivenEvent,
@@ -22,6 +27,7 @@ import {
 } from '../events/consent-unit.events';
 import { HouseholdPluginConfigUpdatedEvent } from '../events/plugin.events';
 import type { PluginGrantAuthorityService } from '../grants/plugin-grant-authority.service';
+import { PluginSecretService } from '../secrets/plugin-secret.service';
 import { buildPluginModuleOptions } from '../testing/plugin-module-options.fixture';
 import {
   PluginServerSettingsRequiredError,
@@ -72,11 +78,15 @@ describe('PluginConsentActService', () => {
     },
   ];
 
-  const householdManifest = (config?: Partial<PluginManifest['config']>): PluginManifest =>
+  /** The schema both settings parts use unless a test says otherwise: it types webhookUrl as a string (#581). */
+  const WEBHOOK_SCHEMA = { type: 'object', properties: { webhookUrl: { type: 'string' } } };
+
+  /** A household-scope manifest with a `server` and a `household` part; `config` replaces the parts it names. */
+  const householdManifest = (config: PluginSettingsOverrides = {}): PluginManifest =>
     buildPluginManifest({
       scope: 'household',
       permissions: { declares: ['manage:digest'], checks: activeChecks },
-      config,
+      config: { server: { schema: WEBHOOK_SCHEMA }, household: { schema: WEBHOOK_SCHEMA, required: false }, ...config },
     });
 
   /** The staged update requests one household permission the active manifest does not. */
@@ -350,6 +360,9 @@ describe('PluginConsentActService', () => {
       return Promise.resolve({ ...(userRow as UserPlugin), ...data });
     }) as never);
 
+    // No plugin secret is set unless a test says otherwise.
+    db.pluginSecret.findMany.mockResolvedValue([]);
+
     classifier = { classify: jest.fn(pendingClassification) };
     authority = { householdAdminStanding: jest.fn().mockResolvedValue('admin') };
     emitter = { emit: jest.fn() };
@@ -359,6 +372,11 @@ describe('PluginConsentActService', () => {
       classifier as unknown as PluginConsentCheckClassifier,
       authority as unknown as PluginGrantAuthorityService,
       new PluginConfigSchemaService(),
+      new PluginSecretService(
+        new EncryptionService({ get: () => 'the-servers-own-key' } as unknown as ConstructorParameters<
+          typeof EncryptionService
+        >[0]),
+      ),
       { getCorrelationId: () => 'corr-1' } as unknown as AuditContextService,
       emitter as never,
       options,
@@ -610,7 +628,7 @@ describe('PluginConsentActService', () => {
 
       const result = await service.switchOn(householdSwitchOn);
 
-      expect(result).toEqual({ act: null, changed: false, unit: householdRow, switchedOff: false });
+      expect(result).toEqual({ act: null, changed: false, unit: householdRow, switchedOff: false, secrets: [] });
       expectNothingWritten();
       expect(order).toEqual(['household lock', 'plugin claim', 'unit read', 'standing read']);
       expect(emitter.emit).not.toHaveBeenCalled();
@@ -649,13 +667,51 @@ describe('PluginConsentActService', () => {
     it('a household switch-on without config is refused when the manifest requires one and none is retained (#1150)', async () => {
       db.plugin.findUnique.mockResolvedValue(
         makePlugin({
-          manifestJson: householdManifest({ requiresHouseholdConfig: true }) as unknown as Prisma.JsonValue,
+          manifestJson: householdManifest({
+            household: { schema: WEBHOOK_SCHEMA, required: true },
+          }) as unknown as Prisma.JsonValue,
         }),
       );
 
       await expect(service.switchOn(householdSwitchOn)).rejects.toBeInstanceOf(PluginUnitConfigRequiredError);
       expectNothingWritten();
       expect(emitter.emit).not.toHaveBeenCalled();
+    });
+
+    describe('a manifest with no household part (#581)', () => {
+      beforeEach(() => {
+        db.plugin.findUnique.mockResolvedValue(
+          makePlugin({ manifestJson: householdManifest({ household: undefined }) as unknown as Prisma.JsonValue }),
+        );
+      });
+
+      it('refuses a household switch-on that sends settings, before any lock: no household holds settings for it', async () => {
+        await expect(
+          service.switchOn({ ...householdSwitchOn, config: { webhookUrl: 'https://example.test/hook' } }),
+        ).rejects.toEqual(
+          expect.objectContaining({
+            constructor: PluginSettingsUndeclaredError,
+            slug: 'demo-sink',
+            part: 'household',
+          }),
+        );
+        expect(db.$transaction).not.toHaveBeenCalled();
+        expectNothingWritten();
+      });
+
+      it('refuses a household switch-on that sends secrets, before any lock: no household holds secrets for it', async () => {
+        await expect(service.switchOn({ ...householdSwitchOn, secrets: { token: 'k' } })).rejects.toEqual(
+          expect.objectContaining({ constructor: PluginSettingsUndeclaredError, part: 'household' }),
+        );
+        expect(db.$transaction).not.toHaveBeenCalled();
+        expectNothingWritten();
+      });
+
+      it('switches on a household that sends none, whatever its retained document: there is nothing to judge', async () => {
+        householdRow = makeHouseholdRow({ enabled: false, config: { anything: 42 } });
+
+        await expect(service.switchOn(householdSwitchOn)).resolves.toEqual(expect.objectContaining({ changed: true }));
+      });
     });
 
     it('a household switch-on over a unit already in service changes the decisions, not the unit enablement (#1150)', async () => {
@@ -698,18 +754,14 @@ describe('PluginConsentActService', () => {
      */
     describe('the document a household unit would hold (#1151)', () => {
       /**
-       * A schema `{}` and `{ webhookUrl: 42 }` both fail; the manifest does not
-       * require configuration. One schema judges the server's document and the
-       * household's (#697, until #581 gives each its own), so the server's
-       * conforms here: these tests are about the household's.
+       * A household part `{}` and `{ webhookUrl: 42 }` both fail; the manifest
+       * does not require settings. The server's `{}` conforms to its own part.
        */
       const schemaRequiringWebhook = () =>
         makePlugin({
           manifestJson: householdManifest({
-            schema: { type: 'object', properties: { webhookUrl: { type: 'string' } }, required: ['webhookUrl'] },
-            requiresHouseholdConfig: false,
+            household: { schema: { ...WEBHOOK_SCHEMA, required: ['webhookUrl'] }, required: false },
           }) as unknown as Prisma.JsonValue,
-          config: { webhookUrl: 'https://server.test' },
         });
 
       beforeEach(() => {
@@ -751,12 +803,14 @@ describe('PluginConsentActService', () => {
         expectNothingWritten();
       });
 
-      it('refuses a switch-on with no document under a schema that cannot be used before any lock is taken (#1151)', async () => {
-        // The read calls such a unit `unavailable`, and no configuration
-        // cures it, so the act refuses it before the transaction opens.
+      it('refuses a switch-on with no document under a household schema that cannot be used before any lock is taken (#1151, #581)', async () => {
+        // The read calls such a unit `unavailable`, and no settings cure it,
+        // so the act refuses it before the transaction opens.
         db.plugin.findUnique.mockResolvedValue(
           makePlugin({
-            manifestJson: householdManifest({ schema: { type: 'no-such-type' } }) as unknown as Prisma.JsonValue,
+            manifestJson: householdManifest({
+              household: { schema: { type: 'no-such-type' }, required: false },
+            }) as unknown as Prisma.JsonValue,
           }),
         );
         householdRow = makeHouseholdRow({ enabled: true, config: { webhookUrl: 'https://retained.test' } });
@@ -772,7 +826,7 @@ describe('PluginConsentActService', () => {
 
         const result = await service.switchOn(householdSwitchOn);
 
-        expect(result).toEqual({ act: null, changed: false, unit: householdRow, switchedOff: false });
+        expect(result).toEqual({ act: null, changed: false, unit: householdRow, switchedOff: false, secrets: [] });
         expectNothingWritten();
         expect(emitter.emit).not.toHaveBeenCalled();
       });
@@ -784,7 +838,7 @@ describe('PluginConsentActService', () => {
 
         const result = await service.switchOn({ ...householdSwitchOn, config: { webhookUrl: 'https://same.test' } });
 
-        expect(result).toEqual({ act: null, changed: false, unit: householdRow, switchedOff: false });
+        expect(result).toEqual({ act: null, changed: false, unit: householdRow, switchedOff: false, secrets: [] });
         expectNothingWritten();
         expect(emitter.emit).not.toHaveBeenCalled();
       });
@@ -871,7 +925,7 @@ describe('PluginConsentActService', () => {
      * document, before any lock is taken.
      */
     describe("the server's settings (#697)", () => {
-      /** The household manifest's schema types webhookUrl as a string, so 42 is a server document it rejects. */
+      /** The household manifest's server part types webhookUrl as a string, so 42 is a server document it rejects. */
       const REJECTED_SERVER_DOCUMENT = { webhookUrl: 42 };
 
       const userSwitchOn: SwitchOnInput = {
@@ -954,12 +1008,14 @@ describe('PluginConsentActService', () => {
         );
       });
 
-      it('refuses a user switch-on under a settings schema that cannot be used (#697)', async () => {
+      it('refuses a user switch-on under a server settings schema that cannot be used (#697)', async () => {
         // The read calls a user unit `unavailable` under such a schema too, so
         // a user switch-on is refused as a household's is.
         db.plugin.findUnique.mockResolvedValue(
           makePlugin({
-            manifestJson: householdManifest({ schema: { type: 'no-such-type' } }) as unknown as Prisma.JsonValue,
+            manifestJson: householdManifest({
+              server: { schema: { type: 'no-such-type' } },
+            }) as unknown as Prisma.JsonValue,
           }),
         );
 
@@ -978,6 +1034,361 @@ describe('PluginConsentActService', () => {
 
         await expect(service.switchOn(userSwitchOn)).resolves.toEqual(expect.objectContaining({ changed: true }));
         await expect(service.switchOn(householdSwitchOn)).resolves.toEqual(expect.objectContaining({ changed: true }));
+      });
+    });
+
+    describe('plugin secrets (#581)', () => {
+      const secret = (name: string) => ({ name, label: { en: name }, required: true });
+      const serverRefusal = expect.objectContaining({
+        constructor: PluginServerSettingsRequiredError,
+        pluginSlug: 'demo-sink',
+      });
+
+      /** The secret names the store answers, one answer per read, in order; each read is recorded. */
+      const setNamesRead = (
+        ...answers: { name: string; pluginId: string; scopeId: string; scopeType: PluginGrantScope }[][]
+      ) => {
+        for (const answer of answers) {
+          db.pluginSecret.findMany.mockImplementationOnce((() => {
+            order.push('secret names');
+            return Promise.resolve(answer);
+          }) as never);
+        }
+      };
+
+      const withSecrets = (config: PluginSettingsOverrides) =>
+        makePlugin({ manifestJson: householdManifest(config) as unknown as Prisma.JsonValue });
+
+      it('judges the server secrets again inside the transaction, so one cleared mid-switch-on is seen (#581)', async () => {
+        db.plugin.findUnique.mockResolvedValue(
+          withSecrets({ server: { schema: WEBHOOK_SCHEMA, secrets: [secret('token')] } }),
+        );
+        householdRow = makeHouseholdRow({ enabled: false, config: {} });
+        const token = { pluginId: 'plugin-1', scopeType: PluginGrantScope.Server, scopeId: '', name: 'token' };
+        // Set when the request first reads it, cleared by the time the claim does.
+        setNamesRead([token], []);
+
+        await expect(service.switchOn(householdSwitchOn)).rejects.toEqual(serverRefusal);
+        expect(order).toEqual(['secret names', 'household lock', 'plugin claim', 'secret names']);
+        expectNothingWritten();
+        expect(emitter.emit).not.toHaveBeenCalled();
+      });
+
+      it('refuses a switch-on before any lock while a required server secret is not set (#581)', async () => {
+        db.plugin.findUnique.mockResolvedValue(
+          withSecrets({ server: { schema: WEBHOOK_SCHEMA, secrets: [secret('token')] } }),
+        );
+        setNamesRead([]);
+
+        await expect(service.switchOn(householdSwitchOn)).rejects.toEqual(serverRefusal);
+        expect(db.$transaction).not.toHaveBeenCalled();
+      });
+
+      it('a household missing a required household secret needs configuration, whether or not the switch-on sends a document (#581)', async () => {
+        db.plugin.findUnique.mockResolvedValue(
+          withSecrets({ household: { schema: WEBHOOK_SCHEMA, required: false, secrets: [secret('apiKey')] } }),
+        );
+        const missing = expect.objectContaining({
+          constructor: PluginUnitConfigRequiredError,
+          issues: [expect.objectContaining({ keyword: 'secret-required', path: 'secrets.apiKey' })],
+        });
+        setNamesRead([], []);
+
+        await expect(service.switchOn(householdSwitchOn)).rejects.toEqual(missing);
+        await expect(
+          service.switchOn({ ...householdSwitchOn, config: { webhookUrl: 'https://sent.test' } }),
+        ).rejects.toEqual(missing);
+        // The server part requires none, so the only reads are the claim's, of the household's names.
+        expect(order.filter((step) => step === 'secret names')).toHaveLength(2);
+        expectNothingWritten();
+
+        setNamesRead([
+          { pluginId: 'plugin-1', scopeType: PluginGrantScope.Household, scopeId: 'hh-1', name: 'apiKey' },
+        ]);
+
+        await expect(service.switchOn(householdSwitchOn)).resolves.toEqual(expect.objectContaining({ changed: true }));
+      });
+
+      it('reads no secret names for a plugin that requires none (#581)', async () => {
+        await expect(service.switchOn(householdSwitchOn)).resolves.toEqual(expect.objectContaining({ changed: true }));
+        expect(db.pluginSecret.findMany).not.toHaveBeenCalled();
+      });
+    });
+
+    /**
+     * A household switch-on is a settings write too, so it takes the
+     * household's plugin secrets beside its document and writes them in the
+     * act's transaction (#581). The table below answers both the claim's name
+     * read and the secret service's calls the way Postgres would.
+     */
+    describe('secrets a household switch-on sends (#581)', () => {
+      const TOKEN = 'hh-token-the-value-itself';
+      const STORED_AT = new Date('2026-12-01T09:00:00.000Z');
+      const WRITTEN_AT = new Date('2026-12-05T10:00:00.000Z');
+
+      interface SecretRow {
+        readonly name: string;
+        readonly pluginId: string;
+        readonly scopeId: string;
+        readonly scopeType: PluginGrantScope;
+        readonly updatedAt: Date;
+      }
+
+      interface SecretWhere {
+        readonly name?: string | { readonly in: readonly string[] };
+        readonly OR?: readonly { readonly scopeId: string; readonly scopeType: PluginGrantScope }[];
+        readonly scopeId?: string;
+        readonly scopeType?: PluginGrantScope;
+      }
+
+      const matches = (row: SecretRow, where: SecretWhere): boolean =>
+        (where.scopeType === undefined || row.scopeType === where.scopeType) &&
+        (where.scopeId === undefined || row.scopeId === where.scopeId) &&
+        (where.OR === undefined ||
+          where.OR.some((unit) => unit.scopeType === row.scopeType && unit.scopeId === row.scopeId)) &&
+        (where.name === undefined ||
+          (typeof where.name === 'string' ? row.name === where.name : where.name.in.includes(row.name)));
+
+      const householdSecret = (name: string, updatedAt = STORED_AT): SecretRow => ({
+        name,
+        pluginId: 'plugin-1',
+        scopeType: PluginGrantScope.Household,
+        scopeId: 'hh-1',
+        updatedAt,
+      });
+
+      let rows: SecretRow[];
+
+      beforeEach(() => {
+        rows = [];
+        db.plugin.findUnique.mockResolvedValue(
+          makePlugin({
+            manifestJson: householdManifest({
+              household: {
+                schema: WEBHOOK_SCHEMA,
+                required: false,
+                secrets: [
+                  { name: 'token', label: 'Token', required: true },
+                  { name: 'signingKey', label: 'Signing key', required: false },
+                ],
+              },
+            }) as unknown as Prisma.JsonValue,
+          }),
+        );
+        db.pluginSecret.findMany.mockImplementation((({ where }: { where: SecretWhere }) =>
+          Promise.resolve(rows.filter((row) => matches(row, where)))) as never);
+        db.pluginSecret.upsert.mockImplementation((({ create }: { create: Omit<SecretRow, 'updatedAt'> }) => {
+          order.push(`secret:${create.name}`);
+          rows = [...rows.filter((row) => row.name !== create.name), { ...create, updatedAt: WRITTEN_AT }];
+
+          return Promise.resolve({ name: create.name });
+        }) as never);
+        db.pluginSecret.deleteMany.mockImplementation((({ where }: { where: SecretWhere }) => {
+          order.push('secret cleared');
+          const before = rows.length;
+          rows = rows.filter((row) => !matches(row, where));
+
+          return Promise.resolve({ count: before - rows.length });
+        }) as never);
+      });
+
+      it('a switch-on that sends the missing required secret is admitted: the gate judges the names it sends (#581)', async () => {
+        const result = await service.switchOn({ ...householdSwitchOn, secrets: { token: TOKEN } });
+
+        expect(result.changed).toBe(true);
+        expect(rows.map(({ name, scopeId }) => [name, scopeId])).toEqual([['token', 'hh-1']]);
+        expect(result.secrets).toEqual([
+          { name: 'token', set: true, updatedAt: WRITTEN_AT },
+          { name: 'signingKey', set: false, updatedAt: null },
+        ]);
+      });
+
+      it('a switch-on that clears a required secret is refused with a 422 before any lock (#581)', async () => {
+        rows = [householdSecret('token')];
+        householdRow = makeHouseholdRow({ enabled: false });
+
+        await expect(service.switchOn({ ...householdSwitchOn, secrets: { token: null } })).rejects.toEqual(
+          expect.objectContaining({
+            constructor: PluginConfigValidationError,
+            issues: [expect.objectContaining({ keyword: 'secret-required-clear', path: 'secrets.token' })],
+          }),
+        );
+        expect(db.$transaction).not.toHaveBeenCalled();
+        expectNothingWritten();
+        expect(db.pluginSecret.deleteMany).not.toHaveBeenCalled();
+        expect(emitter.emit).not.toHaveBeenCalled();
+      });
+
+      it('writes the secrets it sends in the act transaction, after the unit enablement (#581)', async () => {
+        await service.switchOn({ ...householdSwitchOn, secrets: { signingKey: 'sk', token: TOKEN } });
+
+        expect(order).toEqual([
+          'household lock',
+          'plugin claim',
+          'unit read',
+          'standing read',
+          'act',
+          `grant:${REQUIRED}`,
+          `grant:${OPTIONAL}`,
+          'unit',
+          'secret:signingKey',
+          'secret:token',
+        ]);
+      });
+
+      it('a switch-on sent again with secrets over a unit already on writes them and records the act (#581)', async () => {
+        rows = [householdSecret('token')];
+        householdRow = makeHouseholdRow();
+        standing = [
+          standingGrant(REQUIRED, PluginGrantStatus.Granted),
+          standingGrant(OPTIONAL, PluginGrantStatus.Granted),
+        ];
+
+        const result = await service.switchOn({ ...householdSwitchOn, secrets: { token: TOKEN } });
+
+        // Sent again without them, it would change nothing (#903); a sent
+        // secret always writes, so it is a change.
+        expect(result.changed).toBe(true);
+        expect(db.pluginConsentAct.create).toHaveBeenCalledTimes(1);
+        expect(db.householdPlugin.upsert).not.toHaveBeenCalled();
+        expect(rows).toEqual([expect.objectContaining(householdSecret('token', WRITTEN_AT))]);
+        expect(emitted()).toHaveLength(1);
+      });
+
+      it('the switch-on event names the secrets it wrote with their times, never values (#581)', async () => {
+        rows = [householdSecret('token')];
+        householdRow = makeHouseholdRow({ enabled: false });
+
+        await service.switchOn({ ...householdSwitchOn, secrets: { signingKey: TOKEN } });
+
+        const [{ event }] = emitted();
+        expect(event).toBeInstanceOf(PluginUnitSwitchedOnEvent);
+        expect(event.before).toEqual({
+          ...householdSnapshot(makeHouseholdRow({ enabled: false })),
+          secrets: { token: STORED_AT.toISOString() },
+        });
+        expect(event.after).toEqual({
+          ...householdSnapshot(makeHouseholdRow()),
+          secrets: { token: STORED_AT.toISOString(), signingKey: WRITTEN_AT.toISOString() },
+        });
+        expect(JSON.stringify(event)).not.toContain(TOKEN);
+      });
+
+      it('a switch-on that sends no secret carries none on its event (#581)', async () => {
+        rows = [householdSecret('token')];
+        householdRow = makeHouseholdRow({ enabled: false });
+
+        await service.switchOn(householdSwitchOn);
+
+        const [{ event }] = emitted();
+        expect(event.after).toEqual(householdSnapshot(makeHouseholdRow()));
+        expect(db.pluginSecret.upsert).not.toHaveBeenCalled();
+      });
+
+      it("refuses the document's and the secrets' issues together in one 422, before any lock (#581)", async () => {
+        const refused = service.switchOn({
+          ...householdSwitchOn,
+          config: { webhookUrl: 42 },
+          secrets: { token: '', apiKey: 'k' },
+        });
+
+        await expect(refused).rejects.toBeInstanceOf(PluginConfigValidationError);
+        const { issues } = (await refused.catch((error: unknown) => error)) as PluginConfigValidationError;
+        expect(issues.map(({ path, keyword }) => [path, keyword])).toEqual([
+          ['/webhookUrl', 'type'],
+          ['secrets.token', 'secret-empty'],
+          ['secrets.apiKey', 'secret-undeclared'],
+        ]);
+        expect(db.$transaction).not.toHaveBeenCalled();
+      });
+
+      it("a toggle answers with the household's secret status beside its unit (#581)", async () => {
+        rows = [householdSecret('token')];
+        householdRow = makeHouseholdRow();
+
+        const result = await service.toggle(householdToggle);
+
+        expect(result.secrets).toEqual([
+          { name: 'token', set: true, updatedAt: STORED_AT },
+          { name: 'signingKey', set: false, updatedAt: null },
+        ]);
+      });
+
+      describe('a switch-on over a running unit whose decisions stand', () => {
+        beforeEach(() => {
+          householdRow = makeHouseholdRow();
+          standing = [
+            standingGrant(REQUIRED, PluginGrantStatus.Granted),
+            standingGrant(OPTIONAL, PluginGrantStatus.Granted),
+          ];
+        });
+
+        it('that clears a set optional secret deletes it and records the act, the secret named before and gone after (#581)', async () => {
+          rows = [householdSecret('token'), householdSecret('signingKey')];
+
+          const result = await service.switchOn({ ...householdSwitchOn, secrets: { signingKey: null } });
+
+          expect(result.changed).toBe(true);
+          expect(db.pluginConsentAct.create).toHaveBeenCalledTimes(1);
+          expect(db.pluginSecret.deleteMany).toHaveBeenCalledTimes(1);
+          expect(rows.map(({ name }) => name)).toEqual(['token']);
+          expect(result.secrets).toEqual([
+            { name: 'token', set: true, updatedAt: STORED_AT },
+            { name: 'signingKey', set: false, updatedAt: null },
+          ]);
+
+          const [{ event }] = emitted();
+          expect(event).toBeInstanceOf(PluginConsentGivenEvent);
+          expect(event.before).toEqual({
+            ...householdSnapshot(makeHouseholdRow()),
+            secrets: { token: STORED_AT.toISOString(), signingKey: STORED_AT.toISOString() },
+          });
+          expect(event.after).toEqual({
+            ...householdSnapshot(makeHouseholdRow()),
+            secrets: { token: STORED_AT.toISOString() },
+          });
+        });
+
+        it('that clears a secret that is not set changes nothing: no act, no event, no delete (#903, #581)', async () => {
+          rows = [householdSecret('token')];
+
+          const result = await service.switchOn({ ...householdSwitchOn, secrets: { signingKey: null } });
+
+          expect(result).toEqual(expect.objectContaining({ act: null, changed: false }));
+          expect(db.pluginConsentAct.create).not.toHaveBeenCalled();
+          expect(db.pluginSecret.deleteMany).not.toHaveBeenCalled();
+          expect(emitter.emit).not.toHaveBeenCalled();
+        });
+      });
+
+      it('reads the secret status in the act transaction, so a read that fails rolls the act back and announces nothing (#581)', async () => {
+        // Only an optional secret is declared, so the claim reads no names and
+        // the status read is the act's one secrets query.
+        db.plugin.findUnique.mockResolvedValue(
+          makePlugin({
+            manifestJson: householdManifest({
+              household: {
+                schema: WEBHOOK_SCHEMA,
+                required: false,
+                secrets: [{ name: 'signingKey', label: 'Signing key', required: false }],
+              },
+            }) as unknown as Prisma.JsonValue,
+          }),
+        );
+        db.$transaction.mockImplementation(async (cb) => {
+          const result = await cb(db);
+          order.push('commit');
+
+          return result;
+        });
+        db.pluginSecret.findMany.mockRejectedValue(new Error('connection lost'));
+        householdRow = makeHouseholdRow({ enabled: false });
+
+        await expect(service.switchOn(householdSwitchOn)).rejects.toThrow('connection lost');
+
+        expect(db.pluginSecret.findMany).toHaveBeenCalledTimes(1);
+        expect(order).not.toContain('commit');
+        expect(emitter.emit).not.toHaveBeenCalled();
       });
     });
 
@@ -1040,7 +1451,7 @@ describe('PluginConsentActService', () => {
       db.plugin.findUnique.mockResolvedValue(
         makePlugin({
           manifestJson: householdManifest({
-            schema: { type: 'object', properties: { webhookUrl: { type: 'string' } }, required: ['webhookUrl'] },
+            household: { schema: { ...WEBHOOK_SCHEMA, required: ['webhookUrl'] }, required: false },
           }) as unknown as Prisma.JsonValue,
         }),
       );
@@ -1158,7 +1569,7 @@ describe('PluginConsentActService', () => {
 
       const result = await service.review(requiredRefusingReview);
 
-      expect(result).toEqual({ act: null, changed: false, unit: householdRow, switchedOff: true });
+      expect(result).toEqual({ act: null, changed: false, unit: householdRow, switchedOff: true, secrets: [] });
       expectNothingWritten();
       expect(emitter.emit).not.toHaveBeenCalled();
     });

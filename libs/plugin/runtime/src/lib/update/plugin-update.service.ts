@@ -31,6 +31,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { createId } from '@paralleldrive/cuid2';
 import { readFile } from 'node:fs/promises';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
+import { warmSettingsSchemas } from '../config/settings-part';
 import { PluginConsentActStaleError } from '../consent/plugin-consent-act.errors';
 import type { ShownRisk } from '../consent/plugin-consent-act.types';
 import type { ConsentCheckDecisionInput } from '../consent/plugin-consent-check-classifier.service';
@@ -840,7 +841,7 @@ export class PluginUpdateService {
         where: { id: plugin.id, pendingVersion: null, uninstalledAt: null, installedSha256: plugin.installedSha256 },
         data: {
           pendingVersion: next.manifest.version,
-          // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma's InputJsonValue can't take the manifest type, whose config.schema is Record<string, unknown>; the manifest is the validated JSON document (#1321)
+          // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma's InputJsonValue can't take the manifest type, whose settings schemas are Record<string, unknown>; the manifest is the validated JSON document (#1321)
           pendingManifestJson: next.manifest as Prisma.InputJsonValue,
           pendingSha256: provenance.sha256,
           // The link and registry ride with the checksum they describe, so an
@@ -1749,7 +1750,7 @@ export class PluginUpdateService {
   }
 
   /**
-   * The activation entry point: warms the next manifest's config schema, then
+   * The activation entry point: warms the next manifest's settings schemas, then
    * runs the activation transaction once. Nothing is retried. The signal that
    * an update needs approval goes straight back to `stage()`, which stages it
    * (#1336), and a deadlock reaches the client as the API's retryable 409
@@ -1759,14 +1760,10 @@ export class PluginUpdateService {
     const { next } = input;
 
     // Compiled here, outside the transaction: the first read of the plugin
-    // after activation judges the settings against this schema, often inside
-    // a lock window where ajv's codegen has no business (#697; mirrors
-    // `install()`'s own warm call).
-    this.configSchema.warm({
-      slug: next.manifest.slug,
-      version: next.manifest.version,
-      schema: next.manifest.config.schema,
-    });
+    // after activation judges the settings against these schemas, one for
+    // each settings part, often inside a lock window where ajv's codegen has
+    // no business (#697, #581; mirrors `install()`'s own warm call).
+    warmSettingsSchemas(this.configSchema, next.manifest);
 
     return this.activateInTransaction(input);
   }
@@ -1862,7 +1859,7 @@ export class PluginUpdateService {
           // hint and the column is admin-owned after that (#197).
           category: MANIFEST_CATEGORY_TO_PRISMA[next.manifest.category],
           scope: MANIFEST_SCOPE_TO_PRISMA[next.manifest.scope],
-          // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma's InputJsonValue can't take the manifest type, whose config.schema is Record<string, unknown>; the manifest is the validated JSON document (#1321)
+          // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma's InputJsonValue can't take the manifest type, whose settings schemas are Record<string, unknown>; the manifest is the validated JSON document (#1321)
           manifestJson: next.manifest as Prisma.InputJsonValue,
           // Activation switches which artifact directory the row names, and
           // nothing on disk moves: the loader finds the new code by this
@@ -2284,7 +2281,7 @@ export class PluginUpdateService {
    * switched-off unit accepts the whole required set afresh when it switches
    * on again, so the announcement would tell it nothing it is not asked then.
    * A switched-on unit that cannot run under this manifest (its scope has no
-   * household surface, or its retained configuration fails the schema) is
+   * household surface, or its retained settings fail the schema) is
    * still switched on: whether it can run is worked out when read (#1151), it
    * is asked nothing when that is cured, and it would otherwise read
    * review_pending without ever having been told. Nothing is judged at

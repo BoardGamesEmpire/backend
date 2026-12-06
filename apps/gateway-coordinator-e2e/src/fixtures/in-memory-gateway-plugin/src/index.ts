@@ -83,12 +83,16 @@ class FixtureDriver extends InMemoryGatewayDriver {
   }
 
   /**
-   * The probe's external ID answers with the actor this code runs as, read
-   * when the answer is subscribed to, which is when a real driver would do
-   * its work. Any other ID is the in-memory driver's to answer.
+   * The probes' external IDs answer with what the plugin's context holds,
+   * read when the answer is subscribed to, which is when a real driver would
+   * do its work: the actor this code runs as, or whether the server secret
+   * `token` is set (#581), never its value. Any other ID is the in-memory
+   * driver's to answer.
    */
   override fetchGame(request: proto.FetchGameRequest): Observable<proto.FetchGameResponse> {
-    if (request.externalId !== build.actorProbeExternalId) {
+    const probe = this.probes().get(request.externalId);
+
+    if (probe === undefined) {
       return super.fetchGame(request);
     }
 
@@ -97,9 +101,17 @@ class FixtureDriver extends InMemoryGatewayDriver {
         correlationId: request.correlationId,
         status: proto.ResultStatus.RESULT_STATUS_RESULT,
         game,
-        message: JSON.stringify(this.context.actor.current()),
+        message: JSON.stringify(probe()),
       }),
     );
+  }
+
+  /** Each probe's external ID, and what its answer's message reports. */
+  private probes(): ReadonlyMap<string, () => unknown> {
+    return new Map<string, () => unknown>([
+      [build.actorProbeExternalId, () => this.context.actor.current()],
+      [build.secretProbeExternalId, () => ({ tokenSet: Object.hasOwn(this.context.secrets.current(), 'token') })],
+    ]);
   }
 }
 

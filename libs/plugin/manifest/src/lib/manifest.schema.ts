@@ -59,6 +59,41 @@ export const pluginScheduleSchema = z.strictObject({
   cron: z.string().min(9),
 });
 
+/**
+ * A plugin secret one settings part declares (#581): a credential the server
+ * stores encrypted, apart from the settings document, and never shows again.
+ * The name's grammar, its uniqueness within the part and its clash with the
+ * part's schema properties are semantic, each with its own rejection code.
+ */
+export const pluginSecretDeclarationSchema = z.strictObject({
+  name: z.string().min(1),
+  label: localizedStringSchema,
+  description: localizedStringSchema.optional(),
+  /** A unit whose required secret is not set needs configuration. */
+  required: z.boolean(),
+});
+
+/**
+ * The server's settings part (#581). No `required`: the Server switch takes
+ * no settings document, since a server admin writes the server's settings on
+ * their own, and the schema's own required properties and the part's required
+ * secrets decide whether they fit.
+ */
+export const pluginServerSettingsSchema = z.strictObject({
+  /** JSON Schema document for this part's settings; validated as an object, not interpreted here. */
+  schema: z.record(z.string(), z.unknown()),
+  secrets: z.array(pluginSecretDeclarationSchema).default(() => []),
+});
+
+/** A household's or a user's settings part (#581). */
+export const pluginUnitSettingsSchema = z.strictObject({
+  /** A first switch-on of a unit of this kind must bring a settings document (#581, #228). */
+  required: z.boolean(),
+  /** JSON Schema document for this part's settings; validated as an object, not interpreted here. */
+  schema: z.record(z.string(), z.unknown()),
+  secrets: z.array(pluginSecretDeclarationSchema).default(() => []),
+});
+
 export const pluginManifestSchema = z.strictObject({
   slug: z.string().regex(PLUGIN_SLUG_PATTERN),
   version: z.string().min(5),
@@ -105,11 +140,18 @@ export const pluginManifestSchema = z.strictObject({
     queues: z.array(z.string().min(1)),
     schedules: z.array(pluginScheduleSchema),
   }),
-  config: z.strictObject({
-    /** JSON Schema document for the plugin's own config surface; validated as an object, not interpreted here. */
-    schema: z.record(z.string(), z.unknown()),
-    requiresHouseholdConfig: z.boolean(),
-  }),
+  /**
+   * One optional settings part for each kind of consent unit (#581). A part
+   * left out means that kind of unit has no settings. Which parts a plugin's
+   * scope and requested permissions admit is semantic.
+   */
+  config: z
+    .strictObject({
+      household: pluginUnitSettingsSchema.optional(),
+      server: pluginServerSettingsSchema.optional(),
+      user: pluginUnitSettingsSchema.optional(),
+    })
+    .default(() => ({})),
   metadataSchemaVersion: z.number().int().min(1),
   updateCheck: pluginUpdateCheckSchema.optional(),
 });

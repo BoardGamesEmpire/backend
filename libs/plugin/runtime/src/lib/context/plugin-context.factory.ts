@@ -8,6 +8,7 @@ import type {
   PluginContext,
   PluginEventPublisher,
   PluginLogger,
+  PluginSecretAccessor,
 } from '@boardgamesempire/plugin-contract';
 import type { PluginManifest } from '@boardgamesempire/plugin-manifest';
 import { Injectable, Logger } from '@nestjs/common';
@@ -16,6 +17,7 @@ import { PluginActivityRecorder } from '../activity/plugin-activity.recorder';
 import type { PluginActivitySample } from '../activity/plugin-activity.types';
 import { PluginConfigService } from '../config/plugin-config.service';
 import { PluginEmitNotDeclaredError } from '../loader/loader.errors';
+import { PluginSecretSnapshotService } from '../secrets/plugin-secret-snapshot.service';
 import { toPluginActorView } from './plugin-actor-view.projection';
 import { buildPluginHttp } from './plugin-http';
 import { createRefusalLog } from './refusal-log';
@@ -32,7 +34,7 @@ export interface PluginContextInput {
 /**
  * Builds the per-plugin capability surface (#59). One context per loaded
  * plugin, constructed at load time and closed over the plugin's identity —
- * a plugin cannot reach another plugin's config, emit under another
+ * a plugin cannot reach another plugin's config or secrets, emit under another
  * plugin's namespace, or call out to another plugin's hosts (#1083) because
  * the closures simply never carry foreign identity.
  *
@@ -50,6 +52,7 @@ export class PluginContextFactory {
   constructor(
     private readonly emitter: EventEmitter2,
     private readonly configService: PluginConfigService,
+    private readonly secretSnapshots: PluginSecretSnapshotService,
     private readonly auditContext: AuditContextService,
     private readonly secureHttp: SecureHttpService,
     private readonly activity: PluginActivityRecorder,
@@ -61,6 +64,7 @@ export class PluginContextFactory {
       slug: input.slug,
       logger: this.buildLogger(input.slug),
       config: this.buildConfigAccessor(input.slug),
+      secrets: this.buildSecretAccessor(input.slug),
       events: this.buildEventPublisher(input, input.manifest),
       actor: this.buildActorAccessor(),
       http: buildPluginHttp(
@@ -88,6 +92,17 @@ export class PluginContextFactory {
   private buildConfigAccessor(slug: string): PluginConfigAccessor {
     return {
       current: (): Readonly<Record<string, unknown>> => this.configService.snapshotFor(slug),
+    };
+  }
+
+  /**
+   * The server's plugin secrets, read from their own snapshot on every call
+   * so a rotation reaches a plugin that keeps its context from load time
+   * (#581). Never merged into `config`.
+   */
+  private buildSecretAccessor(slug: string): PluginSecretAccessor {
+    return {
+      current: (): Readonly<Record<string, string>> => this.secretSnapshots.snapshotFor(slug),
     };
   }
 

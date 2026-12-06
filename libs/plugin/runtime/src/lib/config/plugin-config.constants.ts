@@ -21,3 +21,10 @@ export const PLUGIN_CONFIG_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 
 /** Named identifier for the refresh interval (SchedulerRegistry lookup). */
 export const PLUGIN_CONFIG_REFRESH_INTERVAL_NAME = 'plugin-config-refresh';
+
+/**
+ * Named identifier for the server secrets snapshot's refresh interval (#581).
+ * It shares the settings snapshot's channel and cadence, and a name of its
+ * own so the two backstops can be told apart in the SchedulerRegistry.
+ */
+export const PLUGIN_SECRET_REFRESH_INTERVAL_NAME = 'plugin-secret-refresh';

@@ -176,7 +176,9 @@ describe('PermissionCatalogService (#772)', () => {
       manifest: {
         requested: Object.values(PluginGrantScope).map((scopeType) => ({ slug: SLUG, scopeType })),
         householdSurface: true,
-        judgeConfig: () => 'conforms',
+        judgeSettings: () => 'conforms',
+        parts: { household: true, server: true, user: true },
+        requiresSecrets: { household: false, server: false, user: false },
       },
     });
 

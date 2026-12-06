@@ -148,6 +148,19 @@ describe('PluginConfigEventsService', () => {
       expect(handler).toHaveBeenCalledTimes(1);
     });
 
+    it('logs a handler that rejects with something other than an Error, and still handles the next (#581)', async () => {
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      const handler = jest.fn().mockRejectedValueOnce('handler boom').mockResolvedValue(undefined);
+      await service.subscribe(handler);
+
+      deliveredHandler()(PLUGIN_CONFIG_UPDATE_CHANNEL, JSON.stringify({ slug: 'demo-sink' }));
+      deliveredHandler()(PLUGIN_CONFIG_UPDATE_CHANNEL, JSON.stringify({ slug: 'demo-sink' }));
+      await flush();
+
+      expect(error).toHaveBeenCalledWith('Failed to handle config reload message: handler boom');
+      expect(handler).toHaveBeenCalledTimes(2);
+    });
+
     it('attaches the message handler before subscribing so no message can be missed', async () => {
       const order: string[] = [];
       subscriber.on.mockImplementation(() => {
@@ -174,6 +187,18 @@ describe('PluginConfigEventsService', () => {
       await expect(service.subscribe(jest.fn())).resolves.toBeInstanceOf(Function);
     });
 
+    it('drops the handler of a failed subscribe, so a later connection never calls it (#581)', async () => {
+      const failed = jest.fn();
+      subscriber.subscribe.mockRejectedValueOnce(new Error('redis down'));
+      await expect(service.subscribe(failed)).rejects.toThrow('redis down');
+
+      await service.subscribe(jest.fn());
+      deliveredHandler()(PLUGIN_CONFIG_UPDATE_CHANNEL, JSON.stringify({ slug: 'demo-sink' }));
+      await flush();
+
+      expect(failed).not.toHaveBeenCalled();
+    });
+
     it('does not leave a subscriber to tear down when subscribe failed', async () => {
       subscriber.subscribe.mockRejectedValueOnce(new Error('redis down'));
 
@@ -185,10 +210,60 @@ describe('PluginConfigEventsService', () => {
       expect(subscriber.quit).not.toHaveBeenCalled();
     });
 
-    it('rejects a second subscription on the same instance', async () => {
-      await service.subscribe(jest.fn());
+    // The server's settings snapshot and its secrets snapshot both refresh on
+    // this channel, each on its own, over one Redis connection (#581).
+    it('fans one connection out to every subscriber (#581)', async () => {
+      const settings = jest.fn<Promise<void>, [PluginConfigReloadEvent]>().mockResolvedValue(undefined);
+      const secrets = jest.fn<Promise<void>, [PluginConfigReloadEvent]>().mockResolvedValue(undefined);
+      await service.subscribe(settings);
+      await service.subscribe(secrets);
 
-      await expect(service.subscribe(jest.fn())).rejects.toThrow(/already has an active subscription/);
+      deliveredHandler()(PLUGIN_CONFIG_UPDATE_CHANNEL, JSON.stringify({ slug: 'demo-sink' }));
+      await flush();
+
+      expect(redis.duplicate).toHaveBeenCalledTimes(1);
+      expect(subscriber.subscribe).toHaveBeenCalledTimes(1);
+      expect(settings).toHaveBeenCalledWith({ slug: 'demo-sink' });
+      expect(secrets).toHaveBeenCalledWith({ slug: 'demo-sink' });
+    });
+
+    // Nest runs the module-init hooks of one module together, so the two
+    // subscribers can arrive before either connection is up (#581).
+    it('shares one connection between subscribers that arrive together (#581)', async () => {
+      await Promise.all([service.subscribe(jest.fn()), service.subscribe(jest.fn())]);
+
+      expect(redis.duplicate).toHaveBeenCalledTimes(1);
+      expect(subscriber.subscribe).toHaveBeenCalledTimes(1);
+    });
+
+    it('hands the message to every subscriber when one of them throws (#581)', async () => {
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      const throwing = jest.fn().mockRejectedValue(new Error('handler boom'));
+      const next = jest.fn<Promise<void>, [PluginConfigReloadEvent]>().mockResolvedValue(undefined);
+      await service.subscribe(throwing);
+      await service.subscribe(next);
+
+      deliveredHandler()(PLUGIN_CONFIG_UPDATE_CHANNEL, JSON.stringify({ slug: 'demo-sink' }));
+      await flush();
+
+      expect(next).toHaveBeenCalledWith({ slug: 'demo-sink' });
+    });
+
+    it('keeps the connection until the last subscriber leaves (#581)', async () => {
+      const first = await service.subscribe(jest.fn());
+      const remaining = jest.fn<Promise<void>, [PluginConfigReloadEvent]>().mockResolvedValue(undefined);
+      const last = await service.subscribe(remaining);
+
+      await first();
+      expect(subscriber.quit).not.toHaveBeenCalled();
+
+      deliveredHandler()(PLUGIN_CONFIG_UPDATE_CHANNEL, JSON.stringify({ slug: 'demo-sink' }));
+      await flush();
+      expect(remaining).toHaveBeenCalledTimes(1);
+
+      await last();
+      expect(subscriber.unsubscribe).toHaveBeenCalledWith(PLUGIN_CONFIG_UPDATE_CHANNEL);
+      expect(subscriber.quit).toHaveBeenCalledTimes(1);
     });
 
     it('returns an unsubscribe function that tears the connection down', async () => {
@@ -212,6 +287,62 @@ describe('PluginConfigEventsService', () => {
 
       await expect(service.onModuleDestroy()).resolves.toBeUndefined();
       expect(subscriber.unsubscribe).toHaveBeenCalled();
+    });
+
+    // A shutdown that lands while the first subscribe is still connecting
+    // must not leave that connection open once it comes up (#581).
+    it('closes a connection that was still being opened when the module is destroyed (#581)', async () => {
+      let subscribed: () => void = () => undefined;
+      subscriber.subscribe.mockImplementationOnce(
+        () =>
+          new Promise<number>((resolve) => {
+            subscribed = () => resolve(1);
+          }),
+      );
+
+      const subscribing = service.subscribe(jest.fn());
+      const destroying = service.onModuleDestroy();
+      subscribed();
+      await subscribing;
+      await destroying;
+
+      expect(subscriber.unsubscribe).toHaveBeenCalledWith(PLUGIN_CONFIG_UPDATE_CHANNEL);
+      expect(subscriber.quit).toHaveBeenCalledTimes(1);
+    });
+
+    // A shutdown that lands while the first subscribe is failing has nothing
+    // to close, and its own failure is the subscriber's to hear, not the
+    // shutdown's (#581).
+    it('resolves when the connection it waited on failed to open (#581)', async () => {
+      jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      let fail: (reason: Error) => void = () => undefined;
+      subscriber.subscribe.mockImplementationOnce(
+        () =>
+          new Promise<number>((_resolve, reject) => {
+            fail = reject;
+          }),
+      );
+
+      const subscribing = service.subscribe(jest.fn());
+      const subscribed = expect(subscribing).rejects.toThrow('redis refused');
+      const destroying = service.onModuleDestroy();
+      fail(new Error('redis refused'));
+
+      await subscribed;
+      await expect(destroying).resolves.toBeUndefined();
+      expect(subscriber.quit).toHaveBeenCalledTimes(1);
+    });
+
+    it('logs a cleanup that rejects with something other than an Error, and finishes the other (#581)', async () => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      subscriber.unsubscribe.mockRejectedValue('redis gone');
+      subscriber.quit.mockRejectedValue('already closed');
+      await service.subscribe(jest.fn());
+
+      await expect(service.onModuleDestroy()).resolves.toBeUndefined();
+
+      expect(warn).toHaveBeenCalledWith('Error unsubscribing during cleanup: redis gone');
+      expect(warn).toHaveBeenCalledWith('Error closing subscriber connection: already closed');
     });
 
     it('still quits the connection when unsubscribe rejects — no leaked subscriber', async () => {

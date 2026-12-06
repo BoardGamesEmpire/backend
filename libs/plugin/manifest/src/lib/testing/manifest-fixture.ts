@@ -1,4 +1,19 @@
-import type { PluginManifest } from '../manifest.types.js';
+import type { PluginManifest, PluginServerSettings, PluginSettings, PluginUnitSettings } from '../manifest.types.js';
+
+/** A settings part as an author may write it: `secrets` may be left out, as the manifest schema defaults it (#581). */
+type SettingsPartOverride<Settings extends PluginServerSettings> = Omit<Settings, 'secrets'> &
+  Partial<Pick<Settings, 'secrets'>>;
+
+/**
+ * The `config` override (#581): it merges per part, so a part named here
+ * replaces the baseline's part of that name and the others stay. A part set
+ * to `undefined` is left out of the manifest.
+ */
+export interface PluginSettingsOverrides {
+  readonly household?: SettingsPartOverride<PluginUnitSettings>;
+  readonly server?: SettingsPartOverride<PluginServerSettings>;
+  readonly user?: SettingsPartOverride<PluginUnitSettings>;
+}
 
 /**
  * Deep-partial override shape for fixtures — nested objects merge one level
@@ -8,7 +23,7 @@ import type { PluginManifest } from '../manifest.types.js';
 export interface PluginManifestOverrides extends Partial<
   Omit<PluginManifest, 'permissions' | 'events' | 'network' | 'storage' | 'jobs' | 'config'>
 > {
-  readonly config?: Partial<PluginManifest['config']>;
+  readonly config?: PluginSettingsOverrides;
   readonly events?: Partial<PluginManifest['events']>;
   readonly jobs?: Partial<PluginManifest['jobs']>;
   readonly network?: Partial<PluginManifest['network']>;
@@ -81,8 +96,12 @@ export const buildPluginManifest = (overrides: PluginManifestOverrides = {}): Pl
       schedules: [{ name: 'weekly-digest', cron: '0 9 * * 1' }],
     },
     config: {
-      schema: { type: 'object', properties: { webhookUrl: { type: 'string' } } },
-      requiresHouseholdConfig: false,
+      // A webhook URL is a credential, so the baseline declares it as a
+      // plugin secret, never as a property of the schema (#581).
+      server: {
+        schema: { type: 'object' },
+        secrets: [{ name: 'webhookUrl', label: 'Webhook URL', required: false }],
+      },
     },
     metadataSchemaVersion: 1,
   };
@@ -95,6 +114,43 @@ export const buildPluginManifest = (overrides: PluginManifestOverrides = {}): Pl
     network: { ...base.network, ...overrides.network },
     storage: { ...base.storage, ...overrides.storage },
     jobs: { ...base.jobs, ...overrides.jobs },
-    config: { ...base.config, ...overrides.config },
+    config: mergeSettings(base.config, overrides.config ?? {}),
   };
 };
+
+/** Each part the override names replaces the baseline's, with `secrets` defaulted as the schema defaults it. */
+const mergeSettings = (base: PluginSettings, overrides: PluginSettingsOverrides): PluginSettings => {
+  const merged: PluginSettings = { ...base };
+
+  if ('household' in overrides) {
+    if (overrides.household === undefined) {
+      delete merged.household;
+    } else {
+      merged.household = withSecrets(overrides.household);
+    }
+  }
+
+  if ('server' in overrides) {
+    if (overrides.server === undefined) {
+      delete merged.server;
+    } else {
+      merged.server = withSecrets(overrides.server);
+    }
+  }
+
+  if ('user' in overrides) {
+    if (overrides.user === undefined) {
+      delete merged.user;
+    } else {
+      merged.user = withSecrets(overrides.user);
+    }
+  }
+
+  return merged;
+};
+
+function withSecrets<Settings extends PluginServerSettings>(
+  part: SettingsPartOverride<Settings>,
+): SettingsPartOverride<Settings> & Pick<Settings, 'secrets'> {
+  return { ...part, secrets: part.secrets ?? [] };
+}

@@ -1,8 +1,9 @@
 import type { PluginUnit } from '@bge/actor-context';
 import { SERVER_PLUGIN_UNIT } from '@bge/actor-context';
-import type { PluginProcessRole, PluginUnitDormancy } from '@bge/database';
+import type { JudgedSecretSets, PluginActiveManifest, PluginProcessRole, PluginUnitDormancy } from '@bge/database';
 import {
   DatabaseService,
+  loadJudgedSecretNames,
   PluginCategory,
   PluginExecutionMode,
   PluginScope,
@@ -275,7 +276,7 @@ export interface PluginInventoryUnitState {
    * out on every read from the active manifest and the unit's document, and
    * reported whether or not the unit is switched on, so a client can say what
    * a switch-on would meet. It leaves one refusal out: a first switch-on the
-   * manifest requires a document for (`requiresHouseholdConfig`) is refused
+   * manifest requires settings for (`config.household.required`) is refused
    * when it brings none, whatever the rule says about `{}`.
    */
   readonly dormancy: PluginUnitDormancy | null;
@@ -417,6 +418,18 @@ type HouseholdUnitStateRow = Prisma.HouseholdPluginGetPayload<{ select: typeof H
 type UserUnitStateRow = Prisma.UserPluginGetPayload<{ select: typeof USER_UNIT_STATE_SELECT }>;
 
 /**
+ * One listed row with what judging its unit reads (#581): its stored manifest
+ * re-validated (`null` when it fails) and built into the active manifest the
+ * rule takes, and the plugin secret names set for the unit and the server.
+ */
+interface JudgedRow<Row> {
+  readonly manifest: PluginActiveManifest | null;
+  readonly row: Row;
+  readonly secrets: JudgedSecretSets;
+  readonly validated: PluginManifestValidationResult | null;
+}
+
+/**
  * The installed-plugin inventory (#354): the reads that answer "what is on
  * this server" before any slug is known. Every other plugin read is
  * slug-addressed, which left no way to discover a slug — the C4 endpoint
@@ -485,9 +498,12 @@ export class PluginInventoryService {
     // One read for the whole page, after the page itself: the acts are keyed
     // by plugin id and add no row to it (#1153).
     const lastActs = await latestConsentActs(this.db, SERVER_PLUGIN_UNIT, rows);
+    const judged = await this.judgeRows(rows, SERVER_PLUGIN_UNIT);
 
     return {
-      rows: await Promise.all(rows.map((row) => this.toEntry(row, lastActs.get(row.id) ?? null, options.locale))),
+      rows: await Promise.all(
+        judged.map((entry) => this.toEntry(entry, lastActs.get(entry.row.id) ?? null, options.locale)),
+      ),
       total,
     };
   }
@@ -524,11 +540,12 @@ export class PluginInventoryService {
     });
 
     const resolveText = this.textResolver(locale);
+    const judged = await this.judgeRows(rows, SERVER_PLUGIN_UNIT);
 
-    return rows.flatMap((row) => {
-      const validated = this.validatedOrNull(row);
+    return judged.flatMap((entry) => {
+      const { row, validated } = entry;
 
-      return validated === null || this.dormancyOf(row, validated, SERVER_PLUGIN_UNIT, null) !== null
+      return validated === null || this.dormancyOf(entry, SERVER_PLUGIN_UNIT, null) !== null
         ? []
         : [{ slug: row.slug, category: row.category, displayName: resolveText(validated.manifest.displayName) }];
     });
@@ -585,20 +602,21 @@ export class PluginInventoryService {
 
     const unit: PluginUnit = { scopeType: 'Household', householdId };
     const lastActs = await latestConsentActs(this.db, unit, rows);
+    const judged = await this.judgeRows(rows, unit);
 
     return {
       rows: await Promise.all(
-        rows.map((row) => {
+        judged.map((entry) => {
           // `@@unique([householdId, pluginId])` makes the filtered relation at
           // most one row, so the first element is the whole answer.
-          const unitRow: HouseholdUnitStateRow | undefined = row.householdPlugins[0];
+          const unitRow: HouseholdUnitStateRow | undefined = entry.row.householdPlugins[0];
 
           return this.toUnitInventoryEntry(
-            row,
+            entry,
             unitRow,
             unit,
             retainedConfigOf(unitRow),
-            lastActs.get(row.id) ?? null,
+            lastActs.get(entry.row.id) ?? null,
             options.locale,
           );
         }),
@@ -658,14 +676,22 @@ export class PluginInventoryService {
 
     const unit: PluginUnit = { scopeType: 'User', userId };
     const lastActs = await latestConsentActs(this.db, unit, rows);
+    const judged = await this.judgeRows(rows, unit);
 
     return {
       rows: await Promise.all(
-        rows.map((row) => {
-          const unitRow: UserUnitStateRow | undefined = row.userPlugins[0];
+        judged.map((entry) => {
+          const unitRow: UserUnitStateRow | undefined = entry.row.userPlugins[0];
 
           // A user holds no settings of its own yet (#228).
-          return this.toUnitInventoryEntry(row, unitRow, unit, null, lastActs.get(row.id) ?? null, options.locale);
+          return this.toUnitInventoryEntry(
+            entry,
+            unitRow,
+            unit,
+            null,
+            lastActs.get(entry.row.id) ?? null,
+            options.locale,
+          );
         }),
       ),
       total,
@@ -707,13 +733,21 @@ export class PluginInventoryService {
       this.options,
       (pluginSlug, detail, issues) => new PluginInventoryManifestError(pluginSlug, detail, issues),
     );
+    const manifest = activeManifestOf(validated, this.configSchema);
+    const secrets = (
+      await loadJudgedSecretNames(this.db, { plugins: [{ id: row.id, manifest }], units: [SERVER_PLUGIN_UNIT] })
+    ).of(SERVER_PLUGIN_UNIT, row.id);
 
     const resolveText = this.textResolver(locale);
 
     return {
       ...this.identityOf(row),
       ...this.serverColumns(row),
-      unit: await this.serverUnitStateOf(row, validated, await this.serverLastActAt(row), locale),
+      unit: await this.serverUnitStateOf(
+        { row, validated, manifest, secrets },
+        await this.serverLastActAt(row),
+        locale,
+      ),
       displayName: resolveText(validated.manifest.displayName),
       description: resolveText(validated.manifest.description),
       manifestUnreadable: false,
@@ -802,6 +836,27 @@ export class PluginInventoryService {
     }
   }
 
+  /**
+   * Each listed row's stored manifest re-validated, once, with the plugin
+   * secret names judging `unit` reads for the whole list (#581): one query
+   * for the rows whose active manifest requires a secret, and none when no
+   * row does. Read before any row is worked out, so a page never asks once
+   * per row.
+   */
+  private async judgeRows<Row extends IdentityRow>(rows: readonly Row[], unit: PluginUnit): Promise<JudgedRow<Row>[]> {
+    const read = rows.map((row) => {
+      const validated = this.validatedOrNull(row);
+
+      return { row, validated, manifest: validated === null ? null : activeManifestOf(validated, this.configSchema) };
+    });
+    const names = await loadJudgedSecretNames(this.db, {
+      plugins: read.map(({ row, manifest }) => ({ id: row.id, manifest })),
+      units: [unit],
+    });
+
+    return read.map((entry) => ({ ...entry, secrets: names.of(unit, entry.row.id) }));
+  }
+
   /** The columns every viewpoint may see, without reading the manifest. */
   private identityOf(
     row: IdentityRow,
@@ -853,14 +908,18 @@ export class PluginInventoryService {
     };
   }
 
-  private async toEntry(row: ServerRow, lastActAt: Date | null, locale?: string): Promise<PluginInventoryEntry> {
-    const validated = this.validatedOrNull(row);
+  private async toEntry(
+    judged: JudgedRow<ServerRow>,
+    lastActAt: Date | null,
+    locale?: string,
+  ): Promise<PluginInventoryEntry> {
+    const { row, validated } = judged;
 
     return {
       ...this.identityOf(row),
       ...this.serverColumns(row),
       ...this.localize(validated, locale),
-      unit: await this.serverUnitStateOf(row, validated, lastActAt, locale),
+      unit: await this.serverUnitStateOf(judged, lastActAt, locale),
     };
   }
 
@@ -878,11 +937,12 @@ export class PluginInventoryService {
    * worked out for it.
    */
   private async serverUnitStateOf(
-    row: ServerRow,
-    validated: PluginManifestValidationResult | null,
+    judged: JudgedRow<ServerRow>,
     lastActAt: Date | null,
     locale?: string,
   ): Promise<PluginInventoryServerUnitState> {
+    const { row } = judged;
+
     if (row.uninstalledAt !== null) {
       // Acts survive an uninstall, so the last install's latest one is still
       // reported (#1153).
@@ -892,8 +952,7 @@ export class PluginInventoryService {
     // The Server unit holds no document but the server's, which the rule
     // judges from the row (#697).
     return this.unitStandingOf(
-      row,
-      validated,
+      judged,
       SERVER_PLUGIN_UNIT,
       { anchored: true, enabled: row.enabled, serverEnabled: row.enabled },
       null,
@@ -923,14 +982,14 @@ export class PluginInventoryService {
    * user, whose settings are #228's and are not read.
    */
   private async toUnitInventoryEntry(
-    row: UnitRow,
+    judged: JudgedRow<UnitRow>,
     unitRow: { readonly enabled: boolean } | undefined,
     unit: PluginUnit,
     householdDocument: Prisma.JsonValue,
     lastActAt: Date | null,
     locale?: string,
   ): Promise<PluginUnitInventoryEntry> {
-    const validated = this.validatedOrNull(row);
+    const { row, validated } = judged;
     // A missing unit enablement reads `anchored: false`, not a disabled unit.
     // Built field by field: the household's document and the server's
     // settings are selected for the dormancy rule and must never reach a
@@ -938,8 +997,7 @@ export class PluginInventoryService {
     const anchored = unitRow !== undefined;
     const enabled = unitRow?.enabled ?? false;
     const standing = await this.unitStandingOf(
-      row,
-      validated,
+      judged,
       unit,
       { anchored, enabled, serverEnabled: row.enabled },
       householdDocument,
@@ -967,15 +1025,15 @@ export class PluginInventoryService {
    * {@link dormancyOf}.
    */
   private async unitStandingOf(
-    row: Pick<IdentityRow, 'id' | 'config'>,
-    validated: PluginManifestValidationResult | null,
+    judged: JudgedRow<Pick<IdentityRow, 'id' | 'config'>>,
     unit: PluginUnit,
     switches: { readonly anchored: boolean; readonly enabled: boolean; readonly serverEnabled: boolean },
     householdDocument: Prisma.JsonValue,
     lastActAt: Date | null,
     locale?: string,
   ): Promise<Pick<PluginInventoryUnitState, 'state' | 'dormancy' | 'consent'>> {
-    const dormancy = this.dormancyOf(row, validated, unit, householdDocument);
+    const { row, validated } = judged;
+    const dormancy = this.dormancyOf(judged, unit, householdDocument);
     const standing: PluginConsentStanding =
       validated === null
         ? { outstanding: [], optionalOff: [] }
@@ -989,23 +1047,27 @@ export class PluginInventoryService {
   }
 
   /**
-   * One unit's dormancy, worked out by the rule from the row's re-validated
+   * One unit's dormancy, worked out by the rule from the row's active
    * manifest (`null` when it cannot be read, which the rule reads as
-   * `unavailable`) and the server's settings (`Plugin.config`, judged for
-   * every unit, #697). `householdDocument` is the household's own document,
-   * read for a Household unit alone.
+   * `unavailable`) and the server's settings (`Plugin.config` and the Server
+   * unit's plugin secrets, judged for every unit, #697, #581).
+   * `householdDocument` and the household's secret names are read for a
+   * Household unit alone.
    */
   private dormancyOf(
-    row: Pick<IdentityRow, 'config'>,
-    validated: PluginManifestValidationResult | null,
+    judged: JudgedRow<Pick<IdentityRow, 'config'>>,
     unit: PluginUnit,
     householdDocument: Prisma.JsonValue,
   ): PluginUnitDormancy | null {
+    const { row, manifest, secrets } = judged;
+
     return pluginUnitDormancyOf({
       scopeType: unit.scopeType,
-      manifest: validated === null ? null : activeManifestOf(validated, this.configSchema),
+      manifest,
       serverDocument: row.config,
+      serverSecrets: secrets.serverSecrets,
       householdDocument,
+      householdSecrets: secrets.householdSecrets,
     });
   }
 

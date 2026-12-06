@@ -224,7 +224,8 @@ class ServerUnitStateDto implements PluginInventoryServerUnitState {
       'on what was agreed while required server-scope permissions are outstanding, or an optional one the server ' +
       'granted has a risk that rose, see consent; a server admin answers them with a review, and can also ' +
       'refuse the optional one with a toggle. needs_configuration: switched on, but the server settings do not ' +
-      'fit the active schema; a server admin saving settings that fit it heals it. unavailable: switched on, but ' +
+      'fit the active schema, or a required server secret is not set; a server admin saving settings that fit it, or the missing ' +
+      'secret, heals it. unavailable: switched on, but ' +
       'the stored manifest cannot be read or its settings schema cannot be used. Worked out on every read, never ' +
       'stored.',
   })
@@ -237,8 +238,9 @@ class ServerUnitStateDto implements PluginInventoryServerUnitState {
     description:
       'What keeps the Server unit from running apart from the Server switch. unavailable: the stored manifest ' +
       'cannot be read (manifestUnreadable true), or its settings schema cannot be used. needs_configuration: the ' +
-      'server settings do not fit the active schema; a server admin saving settings that fit it heals it, and ' +
-      'until then every household and user unit reads unavailable too. null: nothing stands in the way, and for ' +
+      'server settings do not fit the active schema, or a required server secret is not set; a server admin ' +
+      'saving settings that fit it, or the missing secret, heals it, and until then every household and user ' +
+      'unit reads unavailable too. null: nothing stands in the way, and for ' +
       'an uninstalled plugin. Present whether or not the plugin is switched on. Worked out on every read, never ' +
       'stored.',
   })
@@ -321,8 +323,9 @@ class UnitStateDto implements PluginInventoryUnitState {
       'consent. A unit can read review_pending with an outstanding list of only outstanding_elsewhere entries, a ' +
       'server-scope permission a server admin must answer; a client renders that as waiting on the server ' +
       'admin, not as a prompt the household or user can accept. ' +
-      'needs_configuration: switched on, but the settings do not fit the active schema; supplying a conforming ' +
-      'document heals it. unavailable: switched on, but the server cannot run it for this unit, because the ' +
+      "needs_configuration: switched on, but the unit's settings do not fit the active schema, or one of its " +
+      'required plugin secrets is not set; supplying settings that fit, or the missing secret, heals it. ' +
+      'unavailable: switched on, but the server cannot run it for this unit, because the ' +
       'server switch is off (serverEnabled false) or dormancy is unavailable; only a server admin restores it. ' +
       'Worked out on every read, never stored.',
   })
@@ -336,14 +339,16 @@ class UnitStateDto implements PluginInventoryUnitState {
       'What keeps the unit from running apart from the two switches, its own and the Server switch. It is ' +
       'present whether or not the unit is switched on, so a client can say what switching it on would meet. ' +
       'It leaves one refusal out: the first switch-on of a plugin whose manifest requires household ' +
-      'configuration must bring a document, even where an empty one fits the schema, and is refused with ' +
-      'PLUGIN_UNIT_CONFIG_REQUIRED and no issues when it brings none. ' +
+      'settings must bring a document, even where an empty one fits the schema, and is refused with ' +
+      'PLUGIN_UNIT_CONFIG_REQUIRED and documentRequired true when it brings none. ' +
       'unavailable: the server cannot run it for this unit, because the stored manifest cannot be read ' +
       "(manifestUnreadable true), this version has no surface at the unit's scope, its settings schema " +
-      'cannot be used, or the server settings do not fit the active schema; only a server admin restores it, ' +
-      'and a switch-on meanwhile is refused (PLUGIN_SERVER_SETTINGS_REQUIRED for the server settings). ' +
-      'needs_configuration: the household settings do not fit the active schema; supplying a conforming ' +
-      'document heals it. null: nothing stands in the way. Worked out on every read, never stored.',
+      'cannot be used, or the server settings do not fit the active schema or a required server secret is not ' +
+      'set; only a server admin restores it, and a switch-on meanwhile is refused ' +
+      '(PLUGIN_SERVER_SETTINGS_REQUIRED for the server settings and secrets). ' +
+      "needs_configuration: the unit's settings do not fit the active schema, or one of its required plugin " +
+      'secrets is not set; supplying settings that fit, or the missing secret, heals it. null: nothing stands ' +
+      'in the way. Worked out on every read, never stored.',
   })
   dormancy!: PluginUnitDormancy | null;
 

@@ -114,7 +114,7 @@ describe('plugin update consent (approve/reject/pending)', () => {
     consentScope: 'household' as const,
   };
 
-  /** A config schema the default `{}` fails: it requires `webhookUrl`. */
+  /** A settings schema the default `{}` fails: it requires `webhookUrl`. */
   const REQUIRING_SCHEMA = {
     type: 'object',
     properties: { webhookUrl: { type: 'string' } },
@@ -155,7 +155,7 @@ describe('plugin update consent (approve/reject/pending)', () => {
       /** The ACTIVE row's retained config, pre-activation. Defaults to `{}`. */
       readonly activeConfig?: Record<string, unknown>;
 
-      /** Merged onto the pending manifest's `config` section (#370, #697). */
+      /** Each settings part named replaces the pending manifest's own (#370, #697, #581). */
       readonly pendingConfig?: Partial<PluginManifest['config']>;
 
       /** The PENDING manifest's scope, for a re-scope (#1151). Defaults to `scope`. */
@@ -306,7 +306,10 @@ describe('plugin update consent (approve/reject/pending)', () => {
   };
 
   const patchHouseholdConfig = (actor: SessionActor, householdId: string, slug: string, config: unknown) =>
-    request(baseUrl).patch(`/api/households/${householdId}/plugins/${slug}/config`).set(actor.headers).send({ config });
+    request(baseUrl)
+      .patch(`/api/households/${householdId}/plugins/${slug}/settings`)
+      .set(actor.headers)
+      .send({ config });
 
   /** Stages a further update on a plugin an earlier approval already updated: a new version, checksum and staging id. */
   const stageAnotherUpdate = (plugin: Plugin, manifest: PluginManifest, stagingId: string) =>
@@ -447,7 +450,7 @@ describe('plugin update consent (approve/reject/pending)', () => {
       const admin = await actors.admin();
       const { plugin } = await arrangeStagedPlugin([MANAGE_DIGEST_CHECK], undefined, {
         activeConfig: { webhookUrl: 42 },
-        pendingConfig: { schema: REQUIRING_SCHEMA },
+        pendingConfig: { server: { schema: REQUIRING_SCHEMA, secrets: [] } },
       });
       // The Server unit owes no consent, so its settings are all that can
       // keep it from reading on.
@@ -471,7 +474,7 @@ describe('plugin update consent (approve/reject/pending)', () => {
       await db.client.plugin.update({ where: { id: plugin.id }, data: { restartRequired: false } });
 
       const cure = await request(baseUrl)
-        .patch(`${PLUGINS_PATH}/${plugin.slug}/config`)
+        .patch(`${PLUGINS_PATH}/${plugin.slug}/settings`)
         .set(admin.headers)
         .send({ config: { webhookUrl: 'https://cured.example.test' } })
         .expect(200);
@@ -484,7 +487,7 @@ describe('plugin update consent (approve/reject/pending)', () => {
       const admin = await actors.admin();
       const { plugin } = await arrangeStagedPlugin([MANAGE_DIGEST_CHECK], undefined, {
         activeConfig: { webhookUrl: 'https://retained.example.test' },
-        pendingConfig: { schema: REQUIRING_SCHEMA },
+        pendingConfig: { server: { schema: REQUIRING_SCHEMA, secrets: [] } },
       });
       await arrangeServerDecisions(plugin);
 
@@ -509,16 +512,11 @@ describe('plugin update consent (approve/reject/pending)', () => {
       const { plugin } = await arrangeStagedPlugin(checks, undefined, {
         scope: 'household',
         activeChecks: checks,
-        pendingConfig: { schema: REQUIRING_SCHEMA },
-        // One schema judges the server's settings and the household's (#697,
-        // until #581 gives each its own), so the server's satisfy the staged
-        // schema too and the activation carries them forward: the
-        // household's document is what this test tightens the schema over.
-        activeConfig: { webhookUrl: 'https://server.example.test/hook' },
+        pendingConfig: { household: { schema: REQUIRING_SCHEMA, required: false, secrets: [] } },
       });
       await arrangeServerDecisions(plugin);
       await arrangeHouseholdGrant(plugin, household.id);
-      // `{}` satisfies the active schema and fails the staged one.
+      // `{}` has no household part to fail in the active manifest, and fails the staged one's (#581).
       await db.client.householdPlugin.create({
         data: { householdId: household.id, pluginId: plugin.id, enabled: true, config: {} },
       });
@@ -615,10 +613,7 @@ describe('plugin update consent (approve/reject/pending)', () => {
         {
           scope: 'household',
           activeChecks: [MANAGE_DIGEST_CHECK, NEW_SERVER_CHECK],
-          pendingConfig: { schema: REQUIRING_SCHEMA },
-          // The server's settings satisfy the staged schema, so the
-          // household's document is what the activation leaves failing (#697).
-          activeConfig: { webhookUrl: 'https://server.example.test/hook' },
+          pendingConfig: { household: { schema: REQUIRING_SCHEMA, required: false, secrets: [] } },
         },
       );
       await db.client.householdPlugin.create({

@@ -1,6 +1,11 @@
 import { PluginActorScope, SERVER_PLUGIN_UNIT, SystemActorScope } from '@bge/actor-context';
-import type { Plugin } from '@bge/database';
-import { DatabaseService, isPrismaDependentRecordNotFoundError, PluginCategory } from '@bge/database';
+import type { JudgedSecretNames, Plugin } from '@bge/database';
+import {
+  DatabaseService,
+  isPrismaDependentRecordNotFoundError,
+  loadJudgedSecretNames,
+  PluginCategory,
+} from '@bge/database';
 import type { PluginArtifactSha256, PluginFactory } from '@boardgamesempire/plugin-contract';
 import { parsePluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import type { PluginManifest, PluginManifestValidationResult } from '@boardgamesempire/plugin-manifest';
@@ -10,14 +15,17 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { readFile } from 'node:fs/promises';
 import type { PluginConfigIssue } from '../config/config-schema.errors';
 import { PluginConfigSchemaUnusableError } from '../config/config-schema.errors';
+import { missingSecretIssues } from '../config/missing-secret-issues';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import { PluginConfigService } from '../config/plugin-config.service';
+import { settingsSchemaTargetOf, warmSettingsSchemas } from '../config/settings-part';
 import { PluginContextFactory } from '../context/plugin-context.factory';
 import { PluginUnitSwitchedOffEvent } from '../events/consent-unit.events';
 import { PluginLoadFailedEvent } from '../events/plugin.events';
-import { configDocumentIssues } from '../manifest/active-manifest';
+import { activeManifestOf, configDocumentIssues } from '../manifest/active-manifest';
 import type { PluginModuleOptions } from '../plugin-module.options';
 import { MODULE_OPTIONS_TOKEN } from '../plugin-module.options';
+import { PluginSecretSnapshotService } from '../secrets/plugin-secret-snapshot.service';
 import { serverUnitDormancyOf } from '../units/server-settings-gate';
 import type { PluginPackageDescriptor } from './entrypoint-resolver';
 import { assertResolvedEntrypointContained, resolvePluginEntrypoint } from './entrypoint-resolver';
@@ -32,6 +40,9 @@ import { PluginInstanceRegistry } from './plugin-instance-registry';
 import { PluginLoadRecorder } from './plugin-load-recorder.service';
 import type { PluginModuleImporter } from './plugin-module-importer';
 import { PLUGIN_MODULE_IMPORTER } from './plugin-module-importer';
+
+/** A stored manifest re-validated, or why it failed. */
+type ManifestReading = { readonly validated: PluginManifestValidationResult } | { readonly error: unknown };
 
 /**
  * The boot path (#59 Phase B): loads every ENABLED plugin row of the
@@ -62,11 +73,12 @@ import { PLUGIN_MODULE_IMPORTER } from './plugin-module-importer';
  * instead of loading with unchecked shape.
  *
  * A plugin whose server settings (`Plugin.config`) its active settings
- * schema rejects, or whose schema cannot be used, is SKIPPED, not
- * quarantined (#697): every reader of "served" calls it unserved, so it
- * must not run either, and nothing about it failed. A server admin's
- * settings write cures it, and the next restart loads it; a quarantine
- * would switch it off and make that admin switch it on again as well.
+ * schema rejects, whose schema cannot be used, or that lacks a required
+ * server secret (#581), is SKIPPED, not quarantined (#697): every reader of
+ * "served" calls it unserved, so it must not run either, and nothing about
+ * it failed. A server admin's settings write cures it, and the next restart
+ * loads it; a quarantine would switch it off and make that admin switch it
+ * on again as well.
  */
 @Injectable()
 export class PluginLoaderService implements OnApplicationBootstrap {
@@ -79,6 +91,7 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     private readonly contextFactory: PluginContextFactory,
     private readonly registry: PluginInstanceRegistry,
     private readonly configService: PluginConfigService,
+    private readonly secretSnapshots: PluginSecretSnapshotService,
     private readonly configSchema: PluginConfigSchemaService,
     private readonly emitter: EventEmitter2,
     private readonly systemActorScope: SystemActorScope,
@@ -110,17 +123,42 @@ export class PluginLoaderService implements OnApplicationBootstrap {
 
     this.logger.log(`Loading ${plugins.length} enabled plugin(s)`);
 
-    for (const plugin of plugins) {
+    const toLoad = plugins.filter((plugin) => {
       if (this.registry.has(plugin.slug)) {
         this.logger.debug(`Plugin '${plugin.slug}' is already loaded — skipping`);
+
+        return false;
+      }
+
+      return true;
+    });
+
+    // Every manifest is read before any plugin loads, so the names of the
+    // server secrets set are read once for every plugin whose active `server`
+    // part requires one, and not at all when none does (#581). A manifest
+    // that fails re-validation is kept as its failure and quarantined in
+    // turn below, as it always has been.
+    const readings = toLoad.map((plugin) => ({ plugin, reading: this.readManifest(plugin) }));
+    const serverSecrets = await this.readServerSecretNames(readings);
+
+    for (const { plugin, reading } of readings) {
+      // A manifest that fails re-validation quarantines, as it always has.
+      // Only the settings check below skips.
+      if ('error' in reading) {
+        await this.quarantine(plugin, reading.error);
         continue;
       }
 
       try {
-        // Inside the try: a manifest that fails re-validation quarantines,
-        // as it always has. Only the settings check below skips.
-        const validated = this.validateManifest(plugin);
-        const settingsFault = this.serverSettingsFault(plugin, validated);
+        const { validated } = reading;
+        const settingsFault =
+          serverSecrets === null
+            ? this.unreadSecretsFault(plugin, validated)
+            : this.serverSettingsFault(
+                plugin,
+                validated,
+                serverSecrets.of(SERVER_PLUGIN_UNIT, plugin.id).serverSecrets,
+              );
 
         if (settingsFault !== null) {
           this.logger.warn(
@@ -137,6 +175,58 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     }
 
     await this.warmOtherCategories();
+  }
+
+  /**
+   * The names of the server secrets set, for every plugin whose active
+   * `server` part requires one (#581), or null when the read fails. One
+   * failed query is not every plugin's fault: a plugin that requires no
+   * server secret loads without the names, and one that requires them is
+   * skipped until a restart can read them. Not quarantined, since nothing is
+   * wrong with the plugin itself.
+   */
+  private async readServerSecretNames(
+    readings: readonly { readonly plugin: Plugin; readonly reading: ManifestReading }[],
+  ): Promise<JudgedSecretNames | null> {
+    try {
+      return await loadJudgedSecretNames(this.db, {
+        plugins: readings.map(({ plugin, reading }) => ({
+          id: plugin.id,
+          manifest: 'validated' in reading ? activeManifestOf(reading.validated, this.configSchema) : null,
+        })),
+        units: [SERVER_PLUGIN_UNIT],
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.logger.warn(
+        `Couldn't read the server secrets set, so plugins that require one are not loaded until a restart: ${message}`,
+      );
+
+      return null;
+    }
+  }
+
+  /**
+   * Why a plugin is skipped when the boot couldn't read the server secrets
+   * set (#581): only a plugin whose active `server` part requires one needs
+   * them. The rest are judged on their document alone, which is all the rule
+   * asks of them.
+   */
+  private unreadSecretsFault(plugin: Plugin, validated: PluginManifestValidationResult): string | null {
+    if (activeManifestOf(validated, this.configSchema).requiresSecrets.server) {
+      return "the server secrets it requires couldn't be read to judge its settings. The next restart judges them again";
+    }
+
+    return this.serverSettingsFault(plugin, validated, new Set<string>());
+  }
+
+  /** The plugin's stored manifest re-validated, or why it failed, which the boot quarantines it for. */
+  private readManifest(plugin: Plugin): ManifestReading {
+    try {
+      return { validated: this.validateManifest(plugin) };
+    } catch (error) {
+      return { error };
+    }
   }
 
   /**
@@ -187,7 +277,7 @@ export class PluginLoaderService implements OnApplicationBootstrap {
         continue;
       }
 
-      this.configSchema.warm({ slug: manifest.slug, version: manifest.version, schema: manifest.config.schema });
+      warmSettingsSchemas(this.configSchema, manifest);
     }
   }
 
@@ -195,8 +285,9 @@ export class PluginLoaderService implements OnApplicationBootstrap {
    * Why the server's settings keep the plugin from loading, or `null` when
    * they don't (#697). Asked of the dormancy rule for the Server unit, as
    * every reader of "served" asks it, so the loader and the readers cannot
-   * disagree about one document: the rule also rejects a document that is
-   * not an object, which the schema alone may accept.
+   * disagree about the server's settings: the rule also rejects a document
+   * that is not an object, which the schema alone may accept, and settings
+   * missing a required server secret (#581).
    *
    * Judging the document compiles the active schema, so the boot pays the
    * first compile of each plugin this process loads; {@link warmOtherCategories}
@@ -206,19 +297,31 @@ export class PluginLoaderService implements OnApplicationBootstrap {
    * The reason is worked out only for a plugin the rule refuses, from the
    * compiled schema the rule just used, so it costs no second compile.
    */
-  private serverSettingsFault(plugin: Plugin, validated: PluginManifestValidationResult): string | null {
-    const dormancy = serverUnitDormancyOf(this.configSchema, validated, plugin.config);
+  private serverSettingsFault(
+    plugin: Plugin,
+    validated: PluginManifestValidationResult,
+    serverSecrets: ReadonlySet<string>,
+  ): string | null {
+    const dormancy = serverUnitDormancyOf(this.configSchema, validated, plugin.config, serverSecrets);
 
     if (dormancy === null) {
       return null;
     }
 
-    const { manifest } = validated;
-    const target = { slug: manifest.slug, version: manifest.version, schema: manifest.config.schema };
+    // The rule judges the server's settings by the `server` part alone (#581),
+    // and a manifest with no such part has none to fail, so the target is
+    // there whenever the rule refuses.
+    const target = settingsSchemaTargetOf(validated.manifest, 'server');
     let issues: readonly PluginConfigIssue[];
 
     try {
-      issues = configDocumentIssues(this.configSchema, target, plugin.config);
+      issues =
+        target === null
+          ? []
+          : [
+              ...configDocumentIssues(this.configSchema, target, plugin.config),
+              ...missingSecretIssues(plugin.slug, validated.manifest.config.server, { secrets: serverSecrets }),
+            ];
     } catch (err) {
       if (err instanceof PluginConfigSchemaUnusableError) {
         return (
@@ -239,8 +342,8 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     const named = issues.map((issue) => `${issue.path === '' ? '<root>' : issue.path}: ${issue.message}`).join('; ');
 
     return (
-      `its settings schema rejects the server's settings (${named}). ` +
-      'A server admin saves settings it accepts, and the next restart loads it'
+      `the server's settings don't satisfy its current version (${named}). ` +
+      'A server admin saves settings it accepts, with every secret it requires, and the next restart loads it'
     );
   }
 
@@ -283,9 +386,11 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     const module = await this.importer.importModule(realEntrypoint);
     const factory = this.extractFactory(plugin.slug, module);
 
-    // Prime BEFORE invoking the factory: a plugin reading config during
-    // construction sees its stored value, not the empty default.
+    // Prime BEFORE invoking the factory: a plugin reading config or a server
+    // secret during construction sees its stored value, not the empty
+    // default (#581).
     this.configService.prime(plugin.slug, plugin.config);
+    await this.secretSnapshots.prime({ slug: plugin.slug, pluginId: plugin.id, manifest });
 
     const context = this.contextFactory.create({
       pluginId: plugin.id,
@@ -447,9 +552,11 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     const message = err instanceof Error ? err.message : String(err);
     this.logger.error(`Plugin '${plugin.slug}' failed to load — quarantining: ${message}`);
 
-    // The snapshot may have been primed before the failure; a quarantined
-    // plugin must not keep serving config or ride the refresh backstop.
+    // The snapshots may have been primed before the failure; a quarantined
+    // plugin must not keep serving config, hold decrypted secrets (#581), or
+    // ride the refresh backstop.
     this.configService.evict(plugin.slug);
+    this.secretSnapshots.evict(plugin.slug);
 
     try {
       const initiatedAt = new Date();

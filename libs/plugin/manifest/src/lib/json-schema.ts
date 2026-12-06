@@ -13,7 +13,10 @@ import { pluginManifestSchema } from './manifest.schema.js';
  * Published for plugin authors and embedded by `bge-plugin validate` (#84).
  */
 export const buildPluginManifestJsonSchema = (): Record<string, unknown> => {
-  const schema = z.toJSONSchema(pluginManifestSchema, { target: 'draft-2020-12' });
+  // The input side: the artifact checks what an author writes, so a field the
+  // validator defaults (`config`, a part's `secrets`) is optional in it, not
+  // required as it is in the parsed output (#581).
+  const schema = z.toJSONSchema(pluginManifestSchema, { target: 'draft-2020-12', io: 'input' });
 
   return {
     ...schema,

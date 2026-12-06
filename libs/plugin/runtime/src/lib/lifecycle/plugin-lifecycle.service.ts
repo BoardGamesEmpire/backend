@@ -1,11 +1,15 @@
 import type { PluginUnit } from '@bge/actor-context';
+import { SERVER_PLUGIN_UNIT } from '@bge/actor-context';
 import type { Plugin } from '@bge/database';
 import { DatabaseService, hasLivePluginLoad, Prisma, roleLoading } from '@bge/database';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { PluginConfigValidationError } from '../config/config-schema.errors';
+import { PluginConfigValidationError, PluginSettingsUndeclaredError } from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
+import type { PluginSettingsRead } from '../config/plugin-settings-read';
+import { settingsReadOf } from '../config/plugin-settings-read';
 import { isSameConfigDocument } from '../config/same-config-document';
+import { declaredSecretsOf, writableSettingsSchemaTargetOf } from '../config/settings-part';
 import { PluginUnitSwitchedOffEvent, PluginUnitSwitchedOnEvent } from '../events/consent-unit.events';
 import { PluginConfigUpdatedEvent, PluginUninstalledEvent } from '../events/plugin.events';
 import { PluginGrantAuthorityService } from '../grants/plugin-grant-authority.service';
@@ -16,6 +20,10 @@ import { bindManifest, classifyManifestMove } from '../manifest/manifest-move';
 import { revalidateStoredManifest } from '../manifest/stored-manifest';
 import type { PluginModuleOptions } from '../plugin-module.options';
 import { MODULE_OPTIONS_TOKEN } from '../plugin-module.options';
+import type { PluginSecretStatus } from '../secrets/plugin-secret.service';
+import { PluginSecretService } from '../secrets/plugin-secret.service';
+import { secretStatusAfterCommit } from '../secrets/secret-status-after-commit';
+import { sentSecretChanges } from '../secrets/sent-secrets';
 import { CLEARED_STAGED_UPDATE } from '../update/staged-update.columns';
 import {
   PluginLifecycleAuthorityError,
@@ -34,12 +42,31 @@ export interface PluginLifecycleActionInput {
   readonly slug: string;
 }
 
+/**
+ * A server settings write (#581): the document, the plugin secrets, or both.
+ * A write sends at least one; the API's body validation refuses one with
+ * neither.
+ */
 export interface PluginConfigWriteInput extends PluginLifecycleActionInput {
-  readonly config: Record<string, unknown>;
+  /** The whole document, replacing the one stored; left out, the document is unchanged. */
+  readonly config?: Record<string, unknown>;
+
+  /** By name: a string sets the secret, `null` clears it, and a name left out is unchanged. Validated here. */
+  readonly secrets?: Readonly<Record<string, unknown>>;
+}
+
+/** The server's settings after a write: the plugin row, and each declared server secret's status, never a value. */
+export interface PluginConfigWriteResult {
+  readonly plugin: Plugin;
+  readonly secrets: readonly PluginSecretStatus[];
 }
 
 export interface PluginUninstallInput extends PluginLifecycleActionInput {
-  /** Also delete retained household/user config rows; default false — the tombstone exists to preserve them for a reinstall. */
+  /**
+   * Also reset the server's settings and delete each household's and user's
+   * unit enablement with its settings; default false: an uninstalled plugin
+   * keeps them for a reinstall. Plugin secrets are deleted either way (#581).
+   */
   readonly purgeData?: boolean;
 }
 
@@ -69,7 +96,8 @@ export interface PluginUninstallResult {
  *
  * Uninstall (tombstone, not delete): purges every `PluginGrant` (durable
  * denials included — reinstall is fresh consent) and the `PluginPermission`
- * catalog, retains the row and, by default, unit config rows; switches every
+ * catalog and every plugin secret, retains the row and, by default, the
+ * server's settings and each unit's settings; switches every
  * household and user unit enablement off, so a reinstall finds each unit off
  * and switching one on again is a consent act (#1328); clears any staged
  * update (once cleared, no row names the staged artifact's directory,
@@ -91,6 +119,7 @@ export class PluginLifecycleService {
     private readonly authority: PluginGrantAuthorityService,
     private readonly registry: PluginInstanceRegistry,
     private readonly configSchema: PluginConfigSchemaService,
+    private readonly secrets: PluginSecretService,
     private readonly emitter: EventEmitter2,
     @Inject(MODULE_OPTIONS_TOKEN) private readonly options: PluginModuleOptions,
   ) {}
@@ -103,7 +132,12 @@ export class PluginLifecycleService {
     return this.setEnabled(input, false);
   }
 
-  async updateConfig(input: PluginConfigWriteInput): Promise<Plugin> {
+  /**
+   * Writes the server's settings: the document, the plugin secrets, or both,
+   * in one transaction (#581). Answers the row and each declared server
+   * secret's status.
+   */
+  async updateConfig(input: PluginConfigWriteInput): Promise<PluginConfigWriteResult> {
     const initiatedAt = new Date();
     await this.assertServerAdmin(input.actorId);
     const plugin = await this.loadLiving(input.slug);
@@ -114,25 +148,41 @@ export class PluginLifecycleService {
       (pluginSlug, detail, issues) => new PluginLifecycleManifestError(pluginSlug, detail, issues),
     );
 
-    const issues = this.configSchema.validate({
-      slug: plugin.slug,
-      version: plugin.version,
-      schema: validated.manifest.config.schema,
-      config: input.config,
-    });
+    // The server's settings are judged by the manifest's `server` part; a
+    // manifest without one has no server settings, document or secrets, to
+    // write (#581).
+    const target = writableSettingsSchemaTargetOf(validated.manifest, 'server');
+    const secretRead = {
+      declared: declaredSecretsOf(validated.manifest, 'server'),
+      pluginId: plugin.id,
+      unit: SERVER_PLUGIN_UNIT,
+    };
+
+    // The document's issues and the secrets' are refused together, so a form
+    // that sends both hears about everything at once.
+    const issues = [
+      ...(input.config === undefined ? [] : this.configSchema.validate({ ...target, config: input.config })),
+      ...(input.secrets === undefined
+        ? []
+        : this.secrets.validateChanges(plugin.slug, secretRead.declared, input.secrets)),
+    ];
 
     if (issues.length > 0) {
       throw new PluginConfigValidationError(plugin.slug, issues);
     }
 
-    // Server settings the active schema rejects keep an enabled plugin from
-    // loading, and only a restart loads it once a write like this one cures
-    // them. So a write to an enabled plugin with no loaded instance where its
-    // category runs says a restart is required (#697). Asked before the
-    // transaction because the answer may read load records; the claim below
-    // re-checks the switch under the row lock, since a switch-off committing
-    // in between leaves nothing to restart. A loaded plugin takes the new
-    // settings through the reload channel and needs no restart.
+    const secretChanges = sentSecretChanges(input.secrets);
+
+    // Server settings the active schema rejects, or a required server secret
+    // that isn't set, keep an enabled plugin from loading, and only a restart
+    // loads it once a write like this one cures them. So a write that changes
+    // anything, the document or a secret, to an enabled plugin with no loaded
+    // instance where its category runs says a restart is required (#697,
+    // #581). Asked before the transaction because the answer may read load
+    // records; the claim below re-checks the switch under the row lock, since
+    // a switch-off committing in between leaves nothing to restart. A loaded
+    // plugin takes the new settings through the reload channel and needs no
+    // restart.
     const awaitsLoad = plugin.enabled && !(await this.isLoaded(plugin));
 
     // Last-writer-wins still holds between PATCHes: no version precondition,
@@ -156,7 +206,13 @@ export class PluginLifecycleService {
     // saw: a PATCH queued behind another reports the change from that one's
     // document. It reads `enabled` for the restart above: the server switch's
     // writes wait on this lock, so the value holds until commit.
-    const { before, updated, changed } = await this.db.$transaction(async (tx) => {
+    //
+    // The secrets are written after the claim, in this transaction (#581).
+    // Every writer of the Server unit's secrets is this PATCH, so the claim
+    // queues two of them, and a switch-on's claim, which reads the server's
+    // set secret names under the same row's share lock, sees a write either
+    // whole or not at all.
+    const outcome = await this.db.$transaction(async (tx) => {
       const rows = await tx.$queryRaw<
         (ClaimedPluginRow & { config: Prisma.JsonValue; enabled: boolean })[]
       >`SELECT uninstalled_at, version, installed_at, config, enabled, manifest_json = ${bindManifest(plugin.manifestJson)}::jsonb AS manifest_matches
@@ -177,42 +233,128 @@ export class PluginLifecycleService {
         throw new PluginLifecyclePluginChangedError(plugin.slug, moved, plugin.version, row.version);
       }
 
-      // The document the claim found, sent again, changes nothing: no write,
-      // no event, and the row as it stands (#903).
-      if (isSameConfigDocument(row.config, input.config)) {
+      // The document the claim found, sent again, is no change (#903).
+      const documentChanged = input.config !== undefined && !isSameConfigDocument(row.config, input.config);
+
+      // A sent value always writes, so it is always a change; a clear of a
+      // secret that isn't set is none. One read after the write answers the
+      // response's status and the event's after-snapshot (#581).
+      const secretChange = await this.secrets.applyChanges(tx, { ...secretRead, changes: secretChanges });
+
+      // A write that changes nothing writes nothing more, announces nothing,
+      // and answers the row as it stands (#903).
+      if (!documentChanged && secretChange.changedNames.length === 0) {
         return {
-          before: row.config,
+          changed: false as const,
           updated: await tx.plugin.findUniqueOrThrow({ where: { id: plugin.id } }),
-          changed: false,
+          status: secretChange.status,
         };
       }
 
-      const written = await tx.plugin.update({
-        where: { id: plugin.id },
-        data: {
-          // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma's InputJsonValue can't take Record<string, unknown>; the document is JSON the plugin's config schema has checked (#1321)
-          config: input.config as Prisma.InputJsonValue,
-          ...(awaitsLoad && row.enabled ? { restartRequired: true } : {}),
-        },
-      });
+      const restart = awaitsLoad && row.enabled;
+      const updated =
+        documentChanged || restart
+          ? await tx.plugin.update({
+              where: { id: plugin.id },
+              data: {
+                // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma's InputJsonValue can't take Record<string, unknown>; the document is JSON the plugin's config schema has checked (#1321)
+                ...(documentChanged ? { config: input.config as Prisma.InputJsonValue } : {}),
+                ...(restart ? { restartRequired: true } : {}),
+              },
+            })
+          : await tx.plugin.findUniqueOrThrow({ where: { id: plugin.id } });
 
-      return { before: row.config, updated: written, changed: true };
+      return {
+        changed: true as const,
+        before: { config: row.config, secrets: secretChange.before },
+        secretsAfter: secretChange.after,
+        updated,
+        status: secretChange.status,
+      };
     });
 
     // The reload needs no direct publish: the lifecycle listener is the
-    // single publish site for the config channel and reacts to this event.
-    if (changed) {
+    // single publish site for the config channel and reacts to this event,
+    // which a change to secrets alone emits too (#581).
+    if (outcome.changed) {
+      const { before, secretsAfter, updated } = outcome;
+
       this.emitter.emit(
         PluginConfigUpdatedEvent.eventName,
         new PluginConfigUpdatedEvent(
-          { id: plugin.id, slug: plugin.slug, config: before },
-          { id: updated.id, slug: updated.slug, config: updated.config },
+          { id: plugin.id, slug: plugin.slug, config: before.config, secrets: before.secrets },
+          { id: updated.id, slug: updated.slug, config: updated.config, secrets: secretsAfter },
           initiatedAt,
         ),
       );
     }
 
-    return updated;
+    return { plugin: outcome.updated, secrets: outcome.status };
+  }
+
+  /**
+   * The server's settings as they stand, with what a form needs to show
+   * them: the server part's schema, the stored document, and each declared
+   * server secret's label, in `locale`, and status, never a value (#581).
+   * Asks what the write asks: a server admin, a plugin that is installed, and
+   * a manifest with a server part, since a plugin without one has no server
+   * settings to show. Takes no lock: a read of two tables sees a write that
+   * lands between them as either whole or not at all, the way any two reads
+   * do.
+   */
+  async readServerSettings(slug: string, actorId: string, locale?: string): Promise<PluginSettingsRead> {
+    await this.assertServerAdmin(actorId);
+    const plugin = await this.loadLiving(slug);
+
+    const validated = revalidateStoredManifest(
+      plugin,
+      this.options,
+      (pluginSlug, detail, issues) => new PluginLifecycleManifestError(pluginSlug, detail, issues),
+    );
+    const part = validated.manifest.config.server;
+
+    if (part === undefined) {
+      throw new PluginSettingsUndeclaredError(plugin.slug, 'server');
+    }
+
+    const status = await this.secrets.status(this.db, {
+      declared: part.secrets,
+      pluginId: plugin.id,
+      unit: SERVER_PLUGIN_UNIT,
+    });
+
+    return settingsReadOf(part, plugin.config, status, {
+      locale: locale ?? this.options.defaultLocale,
+      defaultLocale: this.options.defaultLocale,
+    });
+  }
+
+  /**
+   * Each server secret the active manifest declares, with whether it is set
+   * and since when, never a value (#581): what a response that shows the
+   * server's settings lists beside them. An update approval answers with it
+   * for the manifest it made active. No query runs for a plugin whose server
+   * part declares no secret.
+   *
+   * Read after the write it describes has committed and announced itself,
+   * so a read that fails, a stored manifest that no longer re-validates
+   * included, answers null and is logged rather than turning that write's
+   * answer into a 500 (#581).
+   */
+  serverSecretStatus(plugin: Plugin): Promise<readonly PluginSecretStatus[] | null> {
+    return secretStatusAfterCommit(this.logger, plugin.slug, () => {
+      const validated = revalidateStoredManifest(
+        plugin,
+        this.options,
+        (pluginSlug, detail, issues) => new PluginLifecycleManifestError(pluginSlug, detail, issues),
+      );
+
+      return this.secrets.status(this.db, {
+        declared: declaredSecretsOf(validated.manifest, 'server'),
+        pluginId: plugin.id,
+        unit: SERVER_PLUGIN_UNIT,
+      });
+    });
   }
 
   async uninstall(input: PluginUninstallInput): Promise<PluginUninstallResult> {
@@ -228,6 +370,10 @@ export class PluginLifecycleService {
           uninstalledAt: initiatedAt,
           restartRequired: true,
           ...CLEARED_STAGED_UPDATE,
+          // The server's own settings are the plugin row's, so a purge
+          // resets them with the unit rows it deletes (#581). A plain
+          // uninstall keeps the document for a reinstall (#697).
+          ...(input.purgeData === true ? { config: {} } : {}),
         },
       });
 
@@ -291,6 +437,13 @@ export class PluginLifecycleService {
         });
       }
 
+      // An uninstalled plugin has no code that could use a credential, so
+      // every uninstall deletes its secrets, purge or not (#581). After the
+      // claim, which holds the plugin row, and after the unit rows are
+      // written, so a secret goes last in the lock order: an account deletion
+      // cascades `user_plugins` and then `plugin_secrets`, in that order too.
+      await this.secrets.deleteAllFor(tx, plugin.id);
+
       const row = await tx.plugin.findUniqueOrThrow({ where: { id: plugin.id } });
 
       const units: PluginUnit[] = [
@@ -318,7 +471,7 @@ export class PluginLifecycleService {
 
     this.logger.log(
       `Uninstalled plugin '${plugin.slug}'@${plugin.version}: ${affectedUnits.length} enabled unit(s) affected` +
-        (input.purgeData === true ? ', unit config and plugin activity purged' : ''),
+        (input.purgeData === true ? ', unit config, server settings and plugin activity purged' : ''),
     );
 
     return { plugin: updated, affectedUnits };

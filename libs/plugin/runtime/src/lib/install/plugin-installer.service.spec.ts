@@ -138,6 +138,14 @@ describe('PluginInstallerService', () => {
 
   let rootDir: string;
   let db: MockDatabaseService;
+
+  /** No plugin secret row was written, deleted or upserted (#581). */
+  const expectNoSecretWrite = (): void => {
+    for (const write of ['create', 'createMany', 'delete', 'deleteMany', 'update', 'updateMany', 'upsert'] as const) {
+      expect(db.pluginSecret[write]).not.toHaveBeenCalled();
+    }
+  };
+
   let authority: jest.Mocked<Pick<PluginGrantAuthorityService, 'isServerAdmin'>>;
   let analyzer: jest.Mocked<Pick<PluginStaticAnalysisService, 'analyze'>>;
   let emitter: { emit: jest.Mock };
@@ -1024,7 +1032,7 @@ describe('PluginInstallerService', () => {
           enabled: false,
           uninstalledAt: new Date('2026-08-01T00:00:00Z'),
           restartRequired: true,
-          // Retained server config; the fixture schema allows a string webhookUrl.
+          // Retained server settings, which the fixture's server part admits.
           config: { webhookUrl: 'https://retained.example.test' },
           ...overrides,
         });
@@ -1139,6 +1147,12 @@ describe('PluginInstallerService', () => {
         expect((failure as Error).name).toBe('PluginReinstallConflictError');
       });
 
+      it('touches no plugin secret row: the uninstall already deleted them (#581)', async () => {
+        await service.install(input());
+
+        expectNoSecretWrite();
+      });
+
       it('never deletes or rewrites the retained household/user config — reinstall is what the tombstone preserved it for', async () => {
         db.householdPlugin.findMany.mockResolvedValue([householdRow()]);
 
@@ -1151,7 +1165,7 @@ describe('PluginInstallerService', () => {
       });
 
       /**
-       * A reinstall rewrites `scope` and `config.schema` from the new manifest,
+       * A reinstall rewrites `scope` and the settings parts from the new manifest,
        * and an uninstall with `purgeData: false` retained every household unit
        * enablement as it stood. Whether such a unit can run under the new
        * manifest is worked out when read, from the active manifest and the
@@ -1162,14 +1176,17 @@ describe('PluginInstallerService', () => {
         ['a server-scope manifest', buildPluginManifest({ scope: 'server' })],
         ['a household-scope manifest', buildPluginManifest({ scope: 'household' })],
         [
-          'a household-scope manifest whose schema rejects the retained document',
+          'a household-scope manifest whose household part rejects the retained document',
           buildPluginManifest({
             scope: 'household',
             config: {
-              schema: {
-                type: 'object',
-                properties: { webhookUrl: { type: 'string' }, apiKey: { type: 'string' } },
-                required: ['webhookUrl', 'apiKey'],
+              household: {
+                schema: {
+                  type: 'object',
+                  properties: { channel: { type: 'string' }, region: { type: 'string' } },
+                  required: ['channel', 'region'],
+                },
+                required: true,
               },
             },
           }),

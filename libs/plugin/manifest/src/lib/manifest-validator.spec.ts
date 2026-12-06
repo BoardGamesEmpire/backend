@@ -1,7 +1,7 @@
 import { ManifestErrorCode, ManifestWarningCode, PluginManifestValidationError } from './errors.js';
 import type { ManifestValidationOptions } from './manifest-validator.js';
 import { validatePluginManifest } from './manifest-validator.js';
-import type { PluginManifest } from './manifest.types.js';
+import type { PluginManifest, PluginSecretDeclaration, PluginUnitSettings } from './manifest.types.js';
 import type { PluginManifestOverrides } from './testing/manifest-fixture.js';
 import { buildPluginManifest } from './testing/manifest-fixture.js';
 
@@ -26,6 +26,15 @@ const expectRejection = (
 };
 
 const manifest = (overrides: PluginManifestOverrides = {}): PluginManifest => buildPluginManifest(overrides);
+
+/** A household or user settings part under a permissive schema, holding no secrets unless given some (#581). */
+const settingsPart = (
+  part: Partial<PluginUnitSettings> & Pick<PluginUnitSettings, 'required'>,
+): PluginUnitSettings => ({
+  schema: { type: 'object' },
+  secrets: [],
+  ...part,
+});
 
 /** Indexed access under `noUncheckedIndexedAccess` — fails loudly instead of asserting non-null. */
 const at = <T>(items: readonly T[], index: number): T => {
@@ -667,17 +676,8 @@ describe('validatePluginManifest', () => {
       expect(result.permissionChecks.at(-1)?.consentScope).toBe('user');
     });
 
-    it('rejects requiresHouseholdConfig on a server-scope plugin with the offending path', () => {
-      const error = expectRejection(
-        manifest({ config: { requiresHouseholdConfig: true } }),
-        ManifestErrorCode.SCOPE_INCOHERENT,
-      );
-
-      expect(error.issues.some((issue) => issue.path === 'config.requiresHouseholdConfig')).toBe(true);
-    });
-
-    it('accepts per-unit consent scopes and household config on a household-scope plugin (coherence control)', () => {
-      const input = manifest({ scope: 'household', config: { requiresHouseholdConfig: true } });
+    it('accepts per-unit consent scopes and household settings on a household-scope plugin (coherence control)', () => {
+      const input = manifest({ scope: 'household', config: { household: settingsPart({ required: true }) } });
       input.permissions.checks = [
         ...input.permissions.checks,
         {
@@ -699,6 +699,238 @@ describe('validatePluginManifest', () => {
       const result = validatePluginManifest(manifest(), options);
 
       expect(result.manifest.topics[0]?.scope).toBe('user');
+    });
+  });
+
+  describe('settings parts and secrets (#581)', () => {
+    /** A user-scope request, so a user part has a consent unit to belong to. */
+    const userScopeCheck: PluginManifest['permissions']['checks'][number] = {
+      slug: 'read:user_digest',
+      required: false,
+      reason: 'Reads the digest each member curated for themselves.',
+      consentScope: 'user',
+    };
+
+    const secret = (name: string): PluginSecretDeclaration => ({ name, label: { en: 'A secret' }, required: false });
+
+    it('accepts a manifest with no config at all (#581)', () => {
+      const input: Record<string, unknown> = { ...manifest() };
+      delete input['config'];
+
+      const result = validatePluginManifest(input, options);
+
+      expect(result.manifest.config).toEqual({});
+    });
+
+    it("defaults a part's secrets to an empty list (#581)", () => {
+      const input = { ...manifest(), config: { server: { schema: { type: 'object' } } } };
+
+      const result = validatePluginManifest(input, options);
+
+      expect(result.manifest.config.server).toEqual({ schema: { type: 'object' }, secrets: [] });
+    });
+
+    it('accepts a part for each kind of consent unit the plugin can have (#581)', () => {
+      const input = manifest({
+        scope: 'household',
+        config: { household: settingsPart({ required: true }), user: settingsPart({ required: false }) },
+      });
+      input.permissions.checks = [...input.permissions.checks, userScopeCheck];
+
+      const result = validatePluginManifest(input, options);
+
+      expect(Object.keys(result.manifest.config).sort()).toEqual(['household', 'server', 'user']);
+    });
+
+    it('refuses a household part on a server-scope plugin (#581)', () => {
+      const error = expectRejection(
+        manifest({ config: { household: settingsPart({ required: false }) } }),
+        ManifestErrorCode.SCOPE_INCOHERENT,
+      );
+
+      expect(error.issues).toEqual([
+        expect.objectContaining({ code: ManifestErrorCode.SCOPE_INCOHERENT, path: 'config.household' }),
+      ]);
+    });
+
+    it('refuses a user part when no permission is requested at user scope (#581)', () => {
+      // No user can switch the plugin on, so no user could hold the settings (#1150).
+      const error = expectRejection(
+        manifest({ scope: 'household', config: { user: settingsPart({ required: false }) } }),
+        ManifestErrorCode.SCOPE_INCOHERENT,
+      );
+
+      expect(error.issues).toEqual([
+        expect.objectContaining({ code: ManifestErrorCode.SCOPE_INCOHERENT, path: 'config.user' }),
+      ]);
+    });
+
+    it.each<[string, PluginManifestOverrides['config'], ManifestErrorCode, string]>([
+      [
+        "the invalid name 'api-key'",
+        { server: { schema: { type: 'object' }, secrets: [secret('api-key')] } },
+        ManifestErrorCode.SECRET_NAME_INVALID,
+        'config.server.secrets[0].name',
+      ],
+      [
+        "the invalid name 'Key'",
+        { server: { schema: { type: 'object' }, secrets: [secret('Key')] } },
+        ManifestErrorCode.SECRET_NAME_INVALID,
+        'config.server.secrets[0].name',
+      ],
+      [
+        "the invalid name '1key'",
+        { server: { schema: { type: 'object' }, secrets: [secret('1key')] } },
+        ManifestErrorCode.SECRET_NAME_INVALID,
+        'config.server.secrets[0].name',
+      ],
+      [
+        'a name declared twice in one part',
+        { server: { schema: { type: 'object' }, secrets: [secret('apiKey'), secret('apiKey')] } },
+        ManifestErrorCode.SECRET_NAME_DUPLICATE,
+        'config.server.secrets[1].name',
+      ],
+      // `constructor` and `prototype` are two of the three names Nest's
+      // ValidationPipe strips from every body, and the rest are inherited
+      // members a secret name must not shadow (#581).
+      ...['constructor', 'prototype', 'toString', 'valueOf', 'hasOwnProperty', 'isPrototypeOf'].map(
+        (name): [string, PluginManifestOverrides['config'], ManifestErrorCode, string] => [
+          `the reserved name '${name}'`,
+          { server: { schema: { type: 'object' }, secrets: [secret(name)] } },
+          ManifestErrorCode.SECRET_NAME_RESERVED,
+          'config.server.secrets[0].name',
+        ],
+      ),
+      [
+        "a name that is also a property of the part's schema",
+        {
+          server: {
+            schema: { type: 'object', properties: { webhookUrl: { type: 'string' } } },
+            secrets: [secret('webhookUrl')],
+          },
+        },
+        ManifestErrorCode.SECRET_NAME_SHADOWS_SETTING,
+        'config.server.secrets[0].name',
+      ],
+      [
+        'a household secret that is also a property of the household schema',
+        {
+          household: {
+            required: false,
+            schema: { type: 'object', properties: { apiKey: { type: 'string' } } },
+            secrets: [secret('apiKey')],
+          },
+        },
+        ManifestErrorCode.SECRET_NAME_SHADOWS_SETTING,
+        'config.household.secrets[0].name',
+      ],
+    ])(
+      'refuses a duplicate, an invalid, a reserved, or a schema-shadowing secret name: %s (#581)',
+      (_label, config, code, path) => {
+        const error = expectRejection(manifest({ scope: 'household', config }), code);
+
+        expect(error.issues).toEqual([expect.objectContaining({ code, path })]);
+      },
+    );
+
+    it.each(['constructor', 'prototype', '__proto__'])(
+      "refuses the settings property '%s', which no request could set, in any part (#581)",
+      (name) => {
+        // JSON.parse, because a literal `__proto__` key would set a prototype.
+        const schema = JSON.parse(
+          `{"type":"object","properties":{"${name}":{"type":"string"},"ok":{"type":"string"}}}`,
+        );
+        const error = expectRejection(
+          manifest({
+            scope: 'household',
+            config: {
+              household: { required: false, schema, secrets: [] },
+              server: { schema, secrets: [] },
+            },
+          }),
+          ManifestErrorCode.SETTING_NAME_RESERVED,
+        );
+
+        expect(error.issues).toEqual([
+          expect.objectContaining({
+            code: ManifestErrorCode.SETTING_NAME_RESERVED,
+            path: `config.household.schema.properties.${name}`,
+            message: expect.stringContaining('could never be set'),
+          }),
+          expect.objectContaining({
+            code: ManifestErrorCode.SETTING_NAME_RESERVED,
+            path: `config.server.schema.properties.${name}`,
+          }),
+        ]);
+      },
+    );
+
+    it('accepts the inherited method names as settings properties: only the three the server strips are reserved (#581)', () => {
+      const schema = { type: 'object', properties: { toString: { type: 'string' }, valueOf: { type: 'string' } } };
+
+      expect(() =>
+        validatePluginManifest(manifest({ config: { server: { schema, secrets: [] } } }), options),
+      ).not.toThrow();
+    });
+
+    it('lets the same secret name appear in two parts: a name is unique within its part (#581)', () => {
+      const result = validatePluginManifest(
+        manifest({
+          scope: 'household',
+          config: {
+            server: { schema: { type: 'object' }, secrets: [secret('apiKey')] },
+            household: settingsPart({ required: false, secrets: [secret('apiKey')] }),
+          },
+        }),
+        options,
+      );
+
+      expect(result.manifest.config.household?.secrets).toEqual([secret('apiKey')]);
+    });
+
+    it('requires the default locale on a secret label (#581)', () => {
+      const error = expectRejection(
+        manifest({
+          config: {
+            server: {
+              schema: { type: 'object' },
+              secrets: [
+                { name: 'apiKey', label: { de: 'API-Schlüssel' }, description: { de: 'Nur Deutsch' }, required: true },
+              ],
+            },
+          },
+        }),
+        ManifestErrorCode.LOCALE_DEFAULT_MISSING,
+      );
+
+      expect(error.issues.map((issue) => issue.path)).toEqual([
+        'config.server.secrets[0].label',
+        'config.server.secrets[0].description',
+      ]);
+    });
+
+    it('refuses the old config.schema and requiresHouseholdConfig keys (#581)', () => {
+      const error = expectRejection(
+        { ...manifest(), config: { schema: { type: 'object' }, requiresHouseholdConfig: false } },
+        ManifestErrorCode.SCHEMA_INVALID,
+      );
+
+      expect(error.issues).toEqual([
+        expect.objectContaining({
+          code: ManifestErrorCode.SCHEMA_INVALID,
+          path: 'config',
+          message: expect.stringMatching(/schema.*requiresHouseholdConfig/),
+        }),
+      ]);
+    });
+
+    it('refuses a household part without required: it says whether a switch-on needs settings (#581)', () => {
+      const error = expectRejection(
+        { ...manifest({ scope: 'household' }), config: { household: { schema: { type: 'object' } } } },
+        ManifestErrorCode.SCHEMA_INVALID,
+      );
+
+      expect(error.issues.some((issue) => issue.path === 'config.household.required')).toBe(true);
     });
   });
 

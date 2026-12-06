@@ -70,8 +70,8 @@ describe('server plugin writes through a key scoped to one plugin (#978)', () =>
       request(baseUrl).post(`/api/plugins/${slug}/enable`).set(actor.headers).send({}),
     'POST /plugins/:slug/disable': (actor, slug) =>
       request(baseUrl).post(`/api/plugins/${slug}/disable`).set(actor.headers).send({}),
-    'PATCH /plugins/:slug/config': (actor, slug) =>
-      request(baseUrl).patch(`/api/plugins/${slug}/config`).set(actor.headers).send({ config: {} }),
+    'PATCH /plugins/:slug/settings': (actor, slug) =>
+      request(baseUrl).patch(`/api/plugins/${slug}/settings`).set(actor.headers).send({ config: {} }),
     'POST /plugins/:slug/uninstall': (actor, slug) =>
       request(baseUrl).post(`/api/plugins/${slug}/uninstall`).set(actor.headers).send({}),
     'POST /plugins/:slug/update/approve': (actor, slug) =>
@@ -160,7 +160,7 @@ describe('server plugin writes through a key scoped to one plugin (#978)', () =>
       'POST /plugins/:slug/consent/review': [404, 'PLUGIN_UNIT_PLUGIN_NOT_FOUND'],
       'POST /plugins/:slug/enable': [404, 'PLUGIN_LIFECYCLE_NOT_FOUND'],
       'POST /plugins/:slug/disable': [404, 'PLUGIN_LIFECYCLE_NOT_FOUND'],
-      'PATCH /plugins/:slug/config': [404, 'PLUGIN_LIFECYCLE_NOT_FOUND'],
+      'PATCH /plugins/:slug/settings': [404, 'PLUGIN_LIFECYCLE_NOT_FOUND'],
       'POST /plugins/:slug/uninstall': [404, 'PLUGIN_LIFECYCLE_NOT_FOUND'],
       'POST /plugins/:slug/update/approve': [404, 'PLUGIN_UPDATE_PLUGIN_NOT_FOUND'],
       'POST /plugins/:slug/update/reject': [404, 'PLUGIN_UPDATE_PLUGIN_NOT_FOUND'],
@@ -184,13 +184,13 @@ describe('server plugin writes through a key scoped to one plugin (#978)', () =>
       await statusesOf(key, [
         ['POST /plugins/:slug/enable', scoped.slug],
         ['POST /plugins/:slug/disable', scoped.slug],
-        ['PATCH /plugins/:slug/config', scoped.slug],
+        ['PATCH /plugins/:slug/settings', scoped.slug],
         ['POST /plugins/:slug/update/stage', scoped.slug],
       ]),
     ).toEqual([
       ['POST /plugins/:slug/enable', 200],
       ['POST /plugins/:slug/disable', 200],
-      ['PATCH /plugins/:slug/config', 200],
+      ['PATCH /plugins/:slug/settings', 200],
       ['POST /plugins/:slug/update/stage', 200],
     ]);
 
@@ -203,7 +203,7 @@ describe('server plugin writes through a key scoped to one plugin (#978)', () =>
         ['POST /plugins/:slug/consent/review', live.slug],
         ['POST /plugins/:slug/disable', live.slug],
         ['POST /plugins/:slug/enable', live.slug],
-        ['PATCH /plugins/:slug/config', live.slug],
+        ['PATCH /plugins/:slug/settings', live.slug],
         ['POST /plugins/:slug/update/approve', approvable.slug],
         ['POST /plugins/:slug/update/reject', staged.slug],
         ['POST /plugins/:slug/update/stage', live.slug],
@@ -214,7 +214,7 @@ describe('server plugin writes through a key scoped to one plugin (#978)', () =>
       ['POST /plugins/:slug/consent/review', 200],
       ['POST /plugins/:slug/disable', 200],
       ['POST /plugins/:slug/enable', 200],
-      ['PATCH /plugins/:slug/config', 200],
+      ['PATCH /plugins/:slug/settings', 200],
       ['POST /plugins/:slug/update/approve', 200],
       ['POST /plugins/:slug/update/reject', 200],
       ['POST /plugins/:slug/update/stage', 200],

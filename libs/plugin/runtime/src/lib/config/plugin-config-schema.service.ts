@@ -9,7 +9,7 @@ import { PluginConfigSchemaUnusableError } from './config-schema.errors';
 export interface PluginConfigValidationInput {
   readonly config: Record<string, unknown>;
 
-  /** The manifest's `config.schema` document, opaque until here. */
+  /** The schema of one settings part of the manifest (#581), opaque until here. */
   readonly schema: Record<string, unknown>;
 
   readonly slug: string;
@@ -19,8 +19,9 @@ export interface PluginConfigValidationInput {
 }
 
 /**
- * Evaluates config payloads against a manifest's `config.schema`
- * (#320; shared verbatim by the household/user config writes). The
+ * Evaluates settings payloads against the schema of one of a manifest's
+ * settings parts (#320, #581; shared verbatim by the server, household and
+ * user settings writes). The
  * supported dialect is pinned to JSON Schema draft 2020-12 — the same
  * dialect the manifest lib's own emitted artifact uses — via ajv's
  * dedicated 2020 build, with `ajv-formats` asserting format keywords.
@@ -119,10 +120,10 @@ export class PluginConfigSchemaService {
 
     // The digest answers as the compile does: `JSON.stringify` throws on a
     // document ajv cannot compile either (a circular one blows ajv's stack),
-    // and both answers belong to the operator as the same typed "this stored
-    // schema is unusable", not as a bare TypeError surfacing an unclassified
-    // 500. Such a document has no key to be remembered under; none can come
-    // out of a JSON column.
+    // and both are a server admin's to fix, answered as the same typed "this
+    // stored schema is unusable", not as a bare TypeError surfacing an
+    // unclassified 500. Such a document has no key to be remembered under;
+    // none can come out of a JSON column.
     try {
       key = `${slug}:${version}:${digest(schema)}`;
     } catch (err) {
@@ -162,7 +163,7 @@ export class PluginConfigSchemaService {
 const UNCHECKABLE_PAYLOAD: PluginConfigIssue = {
   path: '',
   keyword: 'uncheckable',
-  message: 'the configuration could not be checked against the schema',
+  message: 'the settings could not be checked against the schema',
 };
 
 const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));

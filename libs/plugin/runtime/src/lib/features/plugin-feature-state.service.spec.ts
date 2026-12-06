@@ -37,7 +37,13 @@ describe('PluginFeatureStateService', () => {
   const OWN_CANONICAL = 'plugin|demo-sink|read:digest';
   const MANAGE_CANONICAL = 'plugin|demo-sink|manage:digest';
 
-  const manifest = buildPluginManifest({ scope: 'household' });
+  /** The schema both settings parts use in this spec: it types webhookUrl as a string (#581). */
+  const WEBHOOK_SCHEMA = { type: 'object', properties: { webhookUrl: { type: 'string' } } };
+
+  const manifest = buildPluginManifest({
+    scope: 'household',
+    config: { server: { schema: WEBHOOK_SCHEMA }, household: { schema: WEBHOOK_SCHEMA, required: false } },
+  });
   manifest.features = [
     {
       name: 'weekly-digest',
@@ -619,7 +625,9 @@ describe('PluginFeatureStateService', () => {
     const serverScopeManifest = (): PluginManifest => ({
       ...manifest,
       scope: 'server',
-      // A server-scope manifest may not ask a household for consent.
+      // A server-scope manifest may not ask a household for consent, nor
+      // have household settings (#581).
+      config: { server: manifest.config.server },
       permissions: {
         ...manifest.permissions,
         checks: manifest.permissions.checks.filter((check) => check.consentScope !== 'household'),
@@ -685,10 +693,16 @@ describe('PluginFeatureStateService', () => {
       },
     );
 
-    it('a household unit under a config schema the server cannot use reads unavailable (#1151)', async () => {
+    it('a household unit under a household settings schema the server cannot use reads unavailable (#1151, #581)', async () => {
       db.plugin.findUnique.mockResolvedValue(
         pluginRow({
-          manifestJson: { ...manifest, config: { ...manifest.config, schema: { type: 'no-such-type' } } },
+          manifestJson: {
+            ...manifest,
+            config: {
+              ...manifest.config,
+              household: { schema: { type: 'no-such-type' }, required: false, secrets: [] },
+            },
+          },
         }) as never,
       );
 
@@ -722,8 +736,9 @@ describe('PluginFeatureStateService', () => {
 
     /**
      * The server's settings (`Plugin.config`) are judged for every unit, since
-     * every unit runs on them (#697). The schema types webhookUrl as a
-     * string, so `{ webhookUrl: 42 }` is a server document it rejects.
+     * every unit runs on them (#697). The server part's schema types
+     * webhookUrl as a string, so `{ webhookUrl: 42 }` is a server document it
+     * rejects (#581).
      */
     describe("the server's settings (#697)", () => {
       beforeEach(() => {

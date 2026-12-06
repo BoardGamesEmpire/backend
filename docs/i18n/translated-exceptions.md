@@ -314,6 +314,27 @@ super(Http.PaymentRequired, 'QUOTA_EXCEEDED', t(QUOTA_EXCEEDED_MESSAGE[resource]
 keeps every other field, the status and the `cause`. Its `error` is the
 status's reason phrase, `"Payment Required"`, like every other error's (#1260).
 
+### Plugin refusals
+
+The plugin routes answer the runtime's errors through `PluginExceptionFilter`
+(`libs/api/plugin`), a controller-scoped filter that maps each error class to
+a status, a catalog key and its fields. The code is the class's `name` in
+upper snake case (`PluginSettingsUndeclaredError` is
+`PLUGIN_SETTINGS_UNDECLARED`), and a spec fails when an error `@bge/plugin`
+exports has no mapping. The codes plugin settings and secrets add (#581):
+
+| Code                              | Status | Catalog keys                                                                                                | Fields                               |
+| --------------------------------- | ------ | ----------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| `PLUGIN_SETTINGS_UNDECLARED`      | 422    | `errors.plugin.settings_undeclared_household`, `_server`, `_user`                                           | `slug`, `part`                       |
+| `PLUGIN_UNIT_CONFIG_REQUIRED`     | 409    | `errors.plugin.unit_config_required`; `errors.plugin.unit_config_document_required` when `documentRequired` | `slug`, `issues`, `documentRequired` |
+| `PLUGIN_SERVER_SETTINGS_REQUIRED` | 409    | `errors.plugin.server_settings_required`                                                                    | `slug`                               |
+| `PLUGIN_CONFIG_VALIDATION`        | 422    | `errors.plugin.config_invalid`                                                                              | `slug`, `issues`                     |
+
+A refused plugin secret is not a code of its own: its issue joins the settings
+document's in `issues[]`, at the path `secrets.<name>` with a `secret-*`
+keyword. Each issue's `message` stays English, as the schema issues beside it
+do; the keyword and the path are what a client localizes from.
+
 ### Copy that cannot render
 
 A catalog entry whose template string-format rejects makes the translation

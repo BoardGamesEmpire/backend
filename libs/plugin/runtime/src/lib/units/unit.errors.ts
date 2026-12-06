@@ -79,7 +79,7 @@ export class PluginUnitPluginTombstonedError extends Error {
  * disabling records an intent about a unit enablement that already exists
  * rather than creating one.
  *
- * The user axis is NOT covered by this rule: `UserPlugin` is a real
+ * A user's unit is NOT covered by this rule: `UserPlugin` is a real
  * surface at any plugin scope (#225), so this error never describes it.
  */
 export class PluginUnitScopeError extends Error {
@@ -114,10 +114,15 @@ export class PluginUnitNotEnrolledError extends Error {
  * The switch-on config gate (#323, #1151): a household switch-on that
  * supplies no configuration is refused when the document the unit would hold
  * (its retained one, or an empty one for a household with no unit
- * enablement) fails the active `config.schema`, with or without
- * `requiresHouseholdConfig`. `issues` lists the violations, so the client's
- * schema-driven form can render what to fix without a second request; it is
- * empty only for a first switch-on the manifest requires a document for.
+ * enablement) fails the active `config.household` part's schema, whether or
+ * not that part sets `required`, or a required household plugin secret is not
+ * set (#581). `issues` lists the violations, so the client's schema-driven
+ * form can render what to fix without a second request.
+ *
+ * `documentRequired` marks the other refusal: a first switch-on that brings
+ * no settings document where the household part is `required` (#581). No
+ * secret stands in for the document, so its `issues` is empty and its copy
+ * asks for the document itself.
  */
 export class PluginUnitConfigRequiredError extends Error {
   override readonly name = 'PluginUnitConfigRequiredError';
@@ -125,26 +130,33 @@ export class PluginUnitConfigRequiredError extends Error {
   constructor(
     public readonly pluginSlug: string,
     public readonly issues: readonly PluginConfigIssue[],
+    public readonly documentRequired = false,
   ) {
-    super(`Plugin '${pluginSlug}' requires household configuration before it can be enabled`);
+    super(
+      documentRequired
+        ? `Plugin '${pluginSlug}' needs a settings document on a household's first switch-on`
+        : `Plugin '${pluginSlug}' needs settings or secrets for this household before it can be switched on`,
+    );
   }
 }
 
 /**
  * A switch-on refused while the server's settings (`Plugin.config`) fail the
- * active schema (#697). The dormancy rule judges the server's document for
- * every unit, and reads every household and user unit `unavailable` while the
- * schema rejects it, so a switch-on would leave its unit switched on in a
- * state the read calls dormant. Refused for a household and a user alike,
- * whether or not the switch-on sends a document: no document a household
- * sends cures it, and only a server admin's settings write does.
+ * active `config.server` part's schema, or a required server plugin secret is
+ * not set (#697, #581). The dormancy rule
+ * judges the server's document for every unit, and reads every household and
+ * user unit `unavailable` while the schema rejects it, so a switch-on would
+ * leave its unit switched on in a state the read calls dormant. Refused for a
+ * household and a user alike, whether or not the switch-on sends a document:
+ * no document a household sends cures it, and only a server admin's settings
+ * write does.
  */
 export class PluginServerSettingsRequiredError extends Error {
   override readonly name = 'PluginServerSettingsRequiredError';
 
   constructor(public readonly pluginSlug: string) {
     super(
-      `Plugin '${pluginSlug}' can't be switched on until a server admin saves settings its current version accepts`,
+      `Plugin '${pluginSlug}' can't be switched on until a server admin saves the settings or secrets its current version needs`,
     );
   }
 }

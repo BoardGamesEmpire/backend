@@ -74,6 +74,25 @@ export type PluginConsentScopeValue = (typeof PLUGIN_CONSENT_SCOPES)[number];
 export const isRequiredAtUnitConsentScope = (required: boolean, consentScope: PluginConsentScopeValue): boolean =>
   required && consentScope !== 'server';
 
+/**
+ * The parts of a manifest's `config`, one for each kind of consent unit
+ * (#581). Each part is optional: a plugin with no part for a kind of unit has
+ * no settings for it, and nothing can be written there.
+ */
+export const PLUGIN_SETTINGS_PARTS = ['household', 'server', 'user'] as const;
+export type PluginSettingsPart = (typeof PLUGIN_SETTINGS_PARTS)[number];
+
+/**
+ * A plugin secret's name (#581): camelCase, starting with a lowercase letter,
+ * so it reads as the key a plugin uses for it and can't be mistaken for a
+ * path. Unique within its settings part, and never also a property of that
+ * part's schema.
+ */
+export const PLUGIN_SECRET_NAME_PATTERN = /^[a-z][a-zA-Z0-9]*$/;
+
+/** The longest value a plugin secret holds, in characters (#581). A value is never empty. */
+export const PLUGIN_SECRET_MAX_LENGTH = 4096;
+
 export const PLUGIN_EXECUTION_MODES = ['in-process', 'worker'] as const;
 export type PluginExecutionModeValue = (typeof PLUGIN_EXECUTION_MODES)[number];
 

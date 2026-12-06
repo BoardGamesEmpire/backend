@@ -7,6 +7,7 @@ import type { EventEmitter2 } from '@nestjs/event-emitter';
 import type { PluginActivityRecorder } from '../activity/plugin-activity.recorder';
 import type { PluginConfigService } from '../config/plugin-config.service';
 import { PluginEmitNotDeclaredError } from '../loader/loader.errors';
+import type { PluginSecretSnapshotService } from '../secrets/plugin-secret-snapshot.service';
 import { PluginContextFactory } from './plugin-context.factory';
 
 describe('PluginContextFactory', () => {
@@ -17,6 +18,7 @@ describe('PluginContextFactory', () => {
 
   let emitter: jest.Mocked<Pick<EventEmitter2, 'emit'>>;
   let configService: jest.Mocked<Pick<PluginConfigService, 'snapshotFor'>>;
+  let secretSnapshots: jest.Mocked<Pick<PluginSecretSnapshotService, 'snapshotFor'>>;
   let auditContext: jest.Mocked<Pick<AuditContextService, 'getActor'>>;
   let secureHttp: { request: jest.Mock };
   let recorder: jest.Mocked<Pick<PluginActivityRecorder, 'record'>>;
@@ -33,6 +35,7 @@ describe('PluginContextFactory', () => {
     configService = {
       snapshotFor: jest.fn().mockReturnValue(Object.freeze({ apiKey: 'k' })),
     } as unknown as jest.Mocked<Pick<PluginConfigService, 'snapshotFor'>>;
+    secretSnapshots = { snapshotFor: jest.fn().mockReturnValue(Object.freeze({ token: 't' })) };
     auditContext = { getActor: jest.fn().mockReturnValue(null) } as unknown as jest.Mocked<
       Pick<AuditContextService, 'getActor'>
     >;
@@ -53,6 +56,7 @@ describe('PluginContextFactory', () => {
     factory = new PluginContextFactory(
       emitter as unknown as EventEmitter2,
       configService as unknown as PluginConfigService,
+      secretSnapshots as unknown as PluginSecretSnapshotService,
       auditContext as unknown as AuditContextService,
       secureHttp as unknown as SecureHttpService,
       recorder as unknown as PluginActivityRecorder,
@@ -64,6 +68,18 @@ describe('PluginContextFactory', () => {
 
     expect(context.pluginId).toBe(pluginId);
     expect(context.slug).toBe(slug);
+  });
+
+  // Read on every call, so a reload reaches a plugin that holds its context
+  // from load time (#581).
+  it('hands the plugin its own server secrets, apart from its settings, on every call (#581)', () => {
+    const context = factory.create({ pluginId, slug, installedAt, manifest: manifest([declaredEvent]) });
+
+    expect(context.secrets.current()).toEqual({ token: 't' });
+    secretSnapshots.snapshotFor.mockReturnValue(Object.freeze({ token: 'rotated' }));
+    expect(context.secrets.current()).toEqual({ token: 'rotated' });
+    expect(secretSnapshots.snapshotFor).toHaveBeenCalledWith(slug);
+    expect(context.config.current()).toEqual({ apiKey: 'k' });
   });
 
   describe('events', () => {

@@ -24,6 +24,13 @@ export interface FixtureBuild {
     readonly title: string;
   };
 
+  /**
+   * FetchGame of this external ID answers whether the plugin's server secret
+   * named `token` is set, as `{ "tokenSet": boolean }` in the answer's
+   * `message`: a yes or no, never the value (#581).
+   */
+  readonly secretProbeExternalId: string;
+
   /** The one upstream account its FindUpstreamAccount finds, by this username (#1226). */
   readonly upstreamAccount: {
     readonly displayName: string;
@@ -42,6 +49,7 @@ export const FIRST_BUILD: FixtureBuild = {
   game: { externalId: 'fixture-game', title: 'Fixture Game, first build' },
   fetchGamesMaxIds: 50,
   actorProbeExternalId: 'who-is-acting',
+  secretProbeExternalId: 'is-the-token-set',
   upstreamAccount: {
     username: 'fixture-user',
     externalId: 'Fixture-User',

@@ -24,6 +24,7 @@ import {
   PluginLifecyclePluginChangedError,
   PluginReinstallConflictError,
   PluginServerSettingsRequiredError,
+  PluginSettingsUndeclaredError,
   PluginStaticAnalysisUnavailableError,
   PluginUnitAuthorityError,
   PluginUnitConfigRequiredError,
@@ -520,9 +521,10 @@ describe('PluginExceptionFilter', () => {
       expect(body()['issues']).toEqual([CONFIG_ISSUE]);
     });
 
-    // A switch-on refused while the server's settings fail the active schema
-    // (#697): curable state, but only a server admin can cure it, so the body
-    // names the plugin and nothing the household or user could send.
+    // A switch-on refused while the server's settings fail the active schema,
+    // or a required plugin secret is not set (#697, #581): curable state, but
+    // only a server admin can cure it, so the body names the plugin and nothing
+    // the household or user could send.
     it("maps the server's settings refusal to 409 with its own code and copy (#697)", () => {
       filter.catch(new PluginServerSettingsRequiredError('sample'), host);
 
@@ -535,6 +537,20 @@ describe('PluginExceptionFilter', () => {
     it('the config gate renders an EMPTY issues[] rather than omitting it when nothing was retained', () => {
       filter.catch(new PluginUnitConfigRequiredError('sample', []), host);
 
+      expect(body()['issues']).toEqual([]);
+      expect(body()['documentRequired']).toBe(false);
+    });
+
+    // A first switch-on that brings no document where the household part is
+    // required: no secret can stand in for it, so the copy asks for the
+    // document and documentRequired says so to a client (#581).
+    it('renders a first switch-on missing its required document with its own copy (#581)', () => {
+      filter.catch(new PluginUnitConfigRequiredError('sample', [], true), host);
+
+      expect(rendered().getStatus()).toBe(Http.Conflict);
+      expect(body()['code']).toBe('PLUGIN_UNIT_CONFIG_REQUIRED');
+      expect(body()['message']).toBe('t:errors.plugin.unit_config_document_required');
+      expect(body()['documentRequired']).toBe(true);
       expect(body()['issues']).toEqual([]);
     });
 
@@ -587,6 +603,24 @@ describe('PluginExceptionFilter', () => {
       expect(rendered().getStatus()).toBe(Http.UnprocessableEntity);
       expect(body()['message']).toBe('t:errors.plugin.unit_scope');
       expect(body()['slug']).toBe('sample');
+    });
+
+    // Settings written or read for a kind of consent unit the manifest has no
+    // part for (#581): nothing the caller sends can make the write valid, and
+    // a read has nothing to show, so it is the request that is wrong, and the
+    // body names the part.
+    it.each([
+      ['household', 't:errors.plugin.settings_undeclared_household'],
+      ['server', 't:errors.plugin.settings_undeclared_server'],
+      ['user', 't:errors.plugin.settings_undeclared_user'],
+    ] as const)('maps an undeclared %s settings part to 422 with its own code and message (#581)', (part, message) => {
+      filter.catch(new PluginSettingsUndeclaredError('sample', part), host);
+
+      expect(rendered().getStatus()).toBe(Http.UnprocessableEntity);
+      expect(body()['code']).toBe('PLUGIN_SETTINGS_UNDECLARED');
+      expect(body()['message']).toBe(message);
+      expect(body()['slug']).toBe('sample');
+      expect(body()['part']).toBe(part);
     });
 
     it('maps a corrupt stored manifest on a unit write to 500, not to a caller error', () => {

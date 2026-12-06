@@ -259,10 +259,17 @@ describe('plugin install ingress (#1094)', () => {
         consentScope: 'user',
       },
     ];
-    // Both versions carry the fixture's config schema, which the document
-    // fits, so the switch-on after the reinstall is judged on consent alone.
+    // Both versions carry one household settings part, which the document
+    // fits, so the switch-on after the reinstall is judged on consent alone
+    // (#581).
     const config = { webhookUrl: 'https://household.example.test/hook' };
-    const artifact = await buildArtifact({ extraChecks: checks, manifest: { scope: 'household' } });
+    const householdManifest = {
+      scope: 'household',
+      config: {
+        household: { schema: { type: 'object', properties: { webhookUrl: { type: 'string' } } }, required: false },
+      },
+    } as const;
+    const artifact = await buildArtifact({ extraChecks: checks, manifest: householdManifest });
     const slug = artifact.slug;
 
     const installAndSwitchOnServer = async (built: BuiltArtifact) => {
@@ -306,7 +313,7 @@ describe('plugin install ingress (#1094)', () => {
       slug,
       indexJs: 'module.exports = () => ({ again: true });\n',
       extraChecks: checks,
-      manifest: { scope: 'household' },
+      manifest: householdManifest,
     });
 
     await installAndSwitchOnServer(again);

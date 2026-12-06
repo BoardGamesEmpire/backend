@@ -103,7 +103,7 @@ describe('PluginConfigSchemaService', () => {
 
     it('answers one root issue instead of the throw, and still judges the next payload', () => {
       expect(validate(recursive, nested(200_000))).toEqual([
-        { path: '', keyword: 'uncheckable', message: 'the configuration could not be checked against the schema' },
+        { path: '', keyword: 'uncheckable', message: 'the settings could not be checked against the schema' },
       ]);
 
       // The schema is as usable as it was: the answer was about that payload.

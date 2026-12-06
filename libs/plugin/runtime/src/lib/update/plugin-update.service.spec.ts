@@ -213,6 +213,14 @@ describe('PluginUpdateService', () => {
   };
 
   let db: MockDatabaseService;
+
+  /** No plugin secret row was written, deleted or upserted (#581). */
+  const expectNoSecretWrite = (): void => {
+    for (const write of ['create', 'createMany', 'delete', 'deleteMany', 'update', 'updateMany', 'upsert'] as const) {
+      expect(db.pluginSecret[write]).not.toHaveBeenCalled();
+    }
+  };
+
   let authority: jest.Mocked<Pick<PluginGrantAuthorityService, 'isServerAdmin'>>;
   let analyzer: jest.Mocked<Pick<PluginStaticAnalysisService, 'analyze'>>;
   let directories: { confirm: jest.Mock };
@@ -497,6 +505,17 @@ describe('PluginUpdateService', () => {
         expect.any(PluginUpdateApprovedEvent),
       );
       expect(emitter.emit).not.toHaveBeenCalledWith(PluginUpdatePendingEvent.eventName, expect.anything());
+    });
+
+    // A secret the new manifest stops declaring is withheld, never deleted, so
+    // it comes back when a later version declares it again. Only an uninstall
+    // touches `plugin_secrets` rows (#581).
+    it('an update that activates at once touches no plugin secret row (#581)', async () => {
+      await writeManifest(nextManifest());
+
+      await service.stage(input());
+
+      expectNoSecretWrite();
     });
 
     it("an update that activates at once records the artifact directory's checksum (#224)", async () => {
@@ -1188,6 +1207,14 @@ describe('PluginUpdateService', () => {
         pendingStagingId: 'staging-a',
         installedSha256: 'old-sha',
       });
+    });
+
+    it('approval touches no plugin secret row (#581)', async () => {
+      db.plugin.findUnique.mockResolvedValue(pendingPlugin(nextManifest()));
+
+      await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+
+      expectNoSecretWrite();
     });
 
     it('approval records the staged checksum as installedSha256 (#224)', async () => {
@@ -1981,12 +2008,14 @@ describe('PluginUpdateService', () => {
       ['a household → server re-scope', nextManifest({ scope: 'server' })],
       ['a household-scope manifest', nextManifest({ scope: 'household' })],
       [
-        'a household-scope manifest whose schema rejects a retained document',
+        'a household-scope manifest whose household part rejects a retained document',
         nextManifest({
           scope: 'household',
           config: {
-            schema: { type: 'object', properties: { webhookUrl: { type: 'string' } }, required: ['webhookUrl'] },
-            requiresHouseholdConfig: true,
+            household: {
+              schema: { type: 'object', properties: { webhookUrl: { type: 'string' } }, required: ['webhookUrl'] },
+              required: true,
+            },
           },
         }),
       ],
@@ -2012,8 +2041,10 @@ describe('PluginUpdateService', () => {
       const next = nextManifest({
         scope: 'household',
         config: {
-          schema: { type: 'object', properties: { webhookUrl: { type: 'string' } }, required: ['webhookUrl'] },
-          requiresHouseholdConfig: true,
+          household: {
+            schema: { type: 'object', properties: { webhookUrl: { type: 'string' } }, required: ['webhookUrl'] },
+            required: true,
+          },
         },
         permissions: {
           ...activeManifest.permissions,
@@ -2063,11 +2094,12 @@ describe('PluginUpdateService', () => {
         pendingPlugin(
           nextManifest({
             config: {
-              schema: { type: 'object', properties: { webhookUrl: { type: 'string' } }, required: ['webhookUrl'] },
-              requiresHouseholdConfig: false,
+              server: {
+                schema: { type: 'object', properties: { apiBase: { type: 'string' } }, required: ['apiBase'] },
+              },
             },
           }),
-          { config: { webhookUrl: 42 } },
+          { config: { apiBase: 42 } },
         ),
       );
 

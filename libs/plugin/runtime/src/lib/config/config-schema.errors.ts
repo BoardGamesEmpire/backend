@@ -1,8 +1,10 @@
+import type { PluginSettingsPart } from '@boardgamesempire/plugin-manifest';
+
 /**
- * Typed failures for config-payload validation against a manifest's
- * `config.schema` (#320). Domain errors, not HTTP exceptions — the API
- * filter owns the status mapping, same discipline as the install, update,
- * and consent act errors.
+ * Typed failures for settings-payload validation against the schema of a
+ * manifest's settings part (#320, #581). Domain errors, not HTTP exceptions —
+ * the API filter owns the status mapping, same discipline as the install,
+ * update, and consent act errors.
  *
  * The two classes deliberately split by who can act (the same contract as
  * `PluginUpdateManifestError.source`): a payload that violates the schema is
@@ -10,14 +12,19 @@
  * corruption the caller cannot touch.
  */
 
-/** One schema violation in a submitted config payload. `path` is a JSON pointer into the payload, '' for the root. */
+/**
+ * One issue with submitted settings. For a schema violation, `path` is a JSON
+ * pointer into the document, '' for the root. For a plugin secret, it is
+ * `secrets.<name>` and the keyword starts with `secret-` (#581): no JSON
+ * pointer can equal it, since a pointer starts with `/` or is empty.
+ */
 export interface PluginConfigIssue {
   readonly keyword: string;
   readonly message: string;
   readonly path: string;
 }
 
-/** The submitted config payload violates the manifest's `config.schema` — a caller error, collect-all. */
+/** The submitted settings violate the schema of their part of the manifest's `config` — a caller error, collect-all. */
 export class PluginConfigValidationError extends Error {
   override readonly name = 'PluginConfigValidationError';
 
@@ -33,10 +40,10 @@ export class PluginConfigValidationError extends Error {
 }
 
 /**
- * The manifest's `config.schema` itself cannot be compiled into a
- * validator. The schema passed manifest validation (which checks "is an
- * object", never interprets it), so this surfaces on first use — corrupted
- * or author-broken server state, never a payload problem.
+ * A settings part's schema itself cannot be compiled into a validator. The
+ * schema passed manifest validation (which checks "is an object", never
+ * interprets it), so this surfaces on first use — corrupted or author-broken
+ * server state, never a payload problem.
  */
 export class PluginConfigSchemaUnusableError extends Error {
   override readonly name = 'PluginConfigSchemaUnusableError';
@@ -48,8 +55,27 @@ export class PluginConfigSchemaUnusableError extends Error {
     public readonly detail: string,
   ) {
     super(
-      `Plugin '${slug}'@${version} declares a config.schema that cannot be compiled: ${detail} — ` +
-        'config writes are impossible until the plugin ships a usable schema',
+      `Plugin '${slug}'@${version} declares a settings schema that cannot be compiled: ${detail} — ` +
+        'settings writes are impossible until the plugin ships a usable schema',
     );
+  }
+}
+
+/**
+ * Settings were written or read for a kind of consent unit the active
+ * manifest declares no settings part for (#581): a server settings write or
+ * read for a plugin with no `config.server`, or a household's for one with no
+ * `config.household`. A plugin with no household switch-on at all is refused
+ * earlier, by `PluginUnitScopeError`. Nothing a caller sends can make a write
+ * valid, and a read has nothing to show, so both are refused before any lock.
+ */
+export class PluginSettingsUndeclaredError extends Error {
+  override readonly name = 'PluginSettingsUndeclaredError';
+
+  constructor(
+    public readonly slug: string,
+    public readonly part: PluginSettingsPart,
+  ) {
+    super(`Plugin '${slug}' has no ${part} settings`);
   }
 }
