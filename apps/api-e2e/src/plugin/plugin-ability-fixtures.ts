@@ -130,8 +130,33 @@ export async function pluginOwnAbilitySlugsForHousehold(
   return [...(snapshot?.ownGrantSlugs ?? [])].sort();
 }
 
+/**
+ * The core permissions a plugin's ability holds for one user, from the same
+ * snapshot read as {@link pluginAbilitySlugsForHousehold} (#697). A user unit
+ * is judged by the server's settings too, so it confers nothing while they
+ * fail the active schema.
+ */
+export async function pluginAbilitySlugsForUser(
+  client: PrismaClient,
+  pluginId: string,
+  userId: string,
+): Promise<string[]> {
+  const snapshot = await grantSnapshot(client, pluginId, { scopeType: 'User', userId });
+
+  return (snapshot?.corePermissions ?? []).map((permission) => permission.slug).sort();
+}
+
 /** `PermissionsService.getPluginGrantSnapshot` for one household, over the spec's own client. */
 function householdGrantSnapshot(client: PrismaClient, pluginId: string, householdId: string) {
+  return grantSnapshot(client, pluginId, { scopeType: 'Household', householdId });
+}
+
+/** `PermissionsService.getPluginGrantSnapshot` for one unit, over the spec's own client. */
+function grantSnapshot(
+  client: PrismaClient,
+  pluginId: string,
+  unit: Parameters<PermissionsService['getPluginGrantSnapshot']>[1],
+) {
   const service = new PermissionsService(
     client as unknown as DatabaseService,
     {} as never,
@@ -139,5 +164,5 @@ function householdGrantSnapshot(client: PrismaClient, pluginId: string, househol
     activeManifestReader,
   );
 
-  return service.getPluginGrantSnapshot(pluginId, { scopeType: 'Household', householdId });
+  return service.getPluginGrantSnapshot(pluginId, unit);
 }
