@@ -111,6 +111,7 @@ model User {
 
   ruleVariants    RuleVariant[]
   feedbackReports FeedbackReport[]
+  storesCreated   Store[]          @relation("StoresCreated")
 
   permissionsGranted UserPermission[] @relation("PermissionGranter")
   permissions        UserPermission[]

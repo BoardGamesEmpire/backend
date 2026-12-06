@@ -1,16 +1,30 @@
 import type { MutationEvent } from '@bge/actor-context';
-import { constraintIdentity, DatabaseService, identifiesConstraint, Prisma } from '@bge/database';
+import {
+  constraintIdentity,
+  createOrReplay,
+  DatabaseService,
+  identifiesConstraint,
+  isPrismaUniqueConstraintError,
+  normalizeClientRequestId,
+  Prisma,
+} from '@bge/database';
 import { pickDefined } from '@bge/shared';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { normalizeStoreName } from './dto/create-store.dto';
 import type { ListStoresQueryDto } from './dto/list-stores.query.dto';
 import type { StoreDto } from './dto/store.dto';
 import { nothingToUpdate, storeNameTaken, storeNotFound } from './store.errors';
 import type { StoreEvents, StoreSnapshot } from './store.events';
 import { StoreCreatedEvent, StoreRestoredEvent, StoreRetiredEvent, StoreUpdatedEvent } from './store.events';
 
-/** What a reader sees of a store: no `key`, which stays inside the server (#933). */
+/**
+ * What a reader sees of a store: no `key`, which stays inside the server, and
+ * not who added it (#933). The client request id is shown, so a client whose
+ * add lost its answer can find the store it made (ADR 0002).
+ */
 export const STORE_SELECT = {
+  clientRequestId: true,
   id: true,
   name: true,
   retiredAt: true,
@@ -32,6 +46,9 @@ const NAME_INDEX_SPELLINGS = [['stores_name_lower_key']] as const;
 
 /** A store a server admin adds (#933). */
 export interface CreateStoreInput {
+  /** Retries of one add share it, so a retry answers the store the add made (ADR 0002). */
+  clientRequestId?: string;
+
   name: string;
   siteUrl?: string | null;
 }
@@ -59,6 +76,8 @@ interface StoreChange {
 
 @Injectable()
 export class StoreService {
+  private readonly logger = new Logger(StoreService.name);
+
   constructor(
     private readonly db: DatabaseService,
     private readonly eventEmitter: EventEmitter2,
@@ -82,27 +101,61 @@ export class StoreService {
   }
 
   /**
-   * Adds a store (#933). Its name must differ from every other store's
-   * ignoring case, or it is refused with 409 `STORE_NAME_TAKEN`. The store has
-   * no fixed key: only a seeded store has one. The created event is announced
-   * after the insert, which is a transaction of its own.
+   * Adds a store for `userId`, the server admin adding it (#933). Its name
+   * must differ from every other store's ignoring case, or it is refused with
+   * 409 `STORE_NAME_TAKEN`. The store has no fixed key: only a seeded store
+   * has one. The created event is announced after the insert, which is a
+   * transaction of its own.
    *
-   * A repeated add answers `STORE_NAME_TAKEN` too, so it takes no client
-   * request id.
+   * Keyed by `clientRequestId` through `createOrReplay` (ADR 0002): an add
+   * repeated under a key this server admin already used answers the store it
+   * made, as that store now stands, renamed or retired since, and announces
+   * nothing, so the add is audited once. Without a key, a repeat is refused
+   * with `STORE_NAME_TAKEN`.
    */
-  async create({ name, siteUrl = null }: CreateStoreInput): Promise<StoreDto> {
+  async create(
+    userId: string,
+    { name: sentName, siteUrl = null, clientRequestId: sentKey }: CreateStoreInput,
+  ): Promise<StoreDto> {
     const initiatedAt = new Date();
+    const name = normalizeStoreName(sentName);
+    const clientRequestId = normalizeClientRequestId(sentKey);
+    const find = (key: string) =>
+      this.db.store.findUnique({
+        where: { createdById_clientRequestId: { createdById: userId, clientRequestId: key } },
+        select: STORE_SELECT,
+      });
 
-    let created: StoreSnapshot;
-    try {
-      created = await this.db.store.create({ data: { name, siteUrl }, select: STORE_SELECT });
-    } catch (error) {
-      throw nameClashOr(error, name);
+    const { row, replayed } = await createOrReplay<StoreSnapshot>({
+      clientRequestId,
+      find,
+      label: 'store add',
+      logger: this.logger,
+      create: async () => {
+        try {
+          return await this.db.store.create({
+            data: { name, siteUrl, clientRequestId, createdBy: { connect: { id: userId } } },
+            select: STORE_SELECT,
+          });
+        } catch (error) {
+          // A duplicate of this keyed add, committed first, holds the name too,
+          // and Postgres may report either index. Left a unique violation, it
+          // sends `createOrReplay` to that store; only a clash with no store
+          // under the key is a name taken (#933).
+          if (clientRequestId !== undefined && isPrismaUniqueConstraintError(error) && (await find(clientRequestId))) {
+            throw error;
+          }
+
+          throw nameClashOr(error, name);
+        }
+      },
+    });
+
+    if (!replayed) {
+      this.eventEmitter.emit(StoreCreatedEvent.eventName, new StoreCreatedEvent(row, initiatedAt));
     }
 
-    this.eventEmitter.emit(StoreCreatedEvent.eventName, new StoreCreatedEvent(created, initiatedAt));
-
-    return created;
+    return row;
   }
 
   /**
@@ -118,7 +171,10 @@ export class StoreService {
    * change that didn't happen.
    */
   async update(id: string, patch: UpdateStoreInput): Promise<StoreDto> {
-    const changes = pickDefined(patch);
+    const changes = pickDefined({
+      ...patch,
+      name: patch.name === undefined ? undefined : normalizeStoreName(patch.name),
+    });
     if (Object.keys(changes).length === 0) {
       throw nothingToUpdate();
     }
@@ -221,7 +277,8 @@ export class StoreService {
  * A write's failure, as a server admin should hear it (#933). A unique
  * violation of the name's index is `STORE_NAME_TAKEN`, and so is one whose
  * constraint can't be named: the name's is the only unique a server admin
- * write can break, since none sets a key and the id is generated. The index is
+ * write can break, since none sets a key, the id is generated, and an add
+ * whose client request id is taken has replayed before it gets here. The index is
  * known by its name, never by a target that lists `name`, which an expression
  * index doesn't report. Anything else is answered as it is.
  */

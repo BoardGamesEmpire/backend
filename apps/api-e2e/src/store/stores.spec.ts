@@ -38,8 +38,8 @@ describe('stores (#933)', () => {
   /** The audit listener writes after the response; generous for a loaded CI runner. */
   const AUDIT_ROW_LANDS_MS = 5_000;
 
-  /** The fields a store's audit snapshot carries: what a reader sees, and never the key. */
-  const SNAPSHOT_FIELDS = ['id', 'name', 'retiredAt', 'siteUrl'];
+  /** The fields a store's audit snapshot carries: what a reader sees, never the key or who added it. */
+  const SNAPSHOT_FIELDS = ['clientRequestId', 'id', 'name', 'retiredAt', 'siteUrl'];
 
   let db: TestDatabase;
   let actors: Actors;
@@ -120,10 +120,10 @@ describe('stores (#933)', () => {
     const as = writes(admin.headers);
 
     // The name is trimmed; an added store has no key; only the seed gives keys.
-    const added = storeOf(
-      await as.add({ name: '  Humble Store ', siteUrl: 'https://www.humblebundle.com/store' }).expect(201),
-    );
+    const add = { name: '  Humble Store ', siteUrl: 'https://www.humblebundle.com/store', clientRequestId: 'add-1' };
+    const added = storeOf(await as.add(add).expect(201));
     expect(added).toEqual({
+      clientRequestId: 'add-1',
       id: expect.any(String),
       name: 'Humble Store',
       retiredAt: null,
@@ -132,6 +132,10 @@ describe('stores (#933)', () => {
     await expect(
       db.client.store.findUniqueOrThrow({ where: { id: added.id }, select: { key: true } }),
     ).resolves.toEqual({ key: null });
+
+    // The add sent again, its answer lost, answers the store it made, whatever
+    // the repeat's body says, and is not audited again (ADR 0002).
+    expect(storeOf(await as.add({ ...add, name: 'Humble' }).expect(201))).toEqual(added);
 
     const renamed = storeOf(await as.edit(added.id, { name: 'Humble Bundle', siteUrl: null }).expect(200));
     expect(renamed).toEqual({ ...added, name: 'Humble Bundle', siteUrl: null });
@@ -164,8 +168,8 @@ describe('stores (#933)', () => {
     ]);
     const byAdmin = { actorUserId: admin.user.id, subject: ResourceType.Store, subjectId: added.id };
 
-    // One entry per change: the edit and the bring-back that changed nothing,
-    // and the retried retirement, add none.
+    // One entry per change: the repeated add, the edit and the bring-back
+    // that changed nothing, and the retried retirement, add none.
     expect(entries).toEqual([
       expect.objectContaining({
         ...byAdmin,
@@ -194,6 +198,33 @@ describe('stores (#933)', () => {
     ]);
   });
 
+  // A key is scoped to the server admin who sent it, so another's add under
+  // the same key is an add of its own, refused for the name (ADR 0002).
+  it('a client request id replays only its own sender’s add (#933)', async () => {
+    const admin = await actors.admin();
+    const owner = await actors.owner();
+    const body = { name: 'Humble Store', clientRequestId: 'add-1' };
+
+    const added = storeOf(await writes(admin.headers).add(body).expect(201));
+    const renamed = storeOf(await writes(admin.headers).edit(added.id, { name: 'Humble' }).expect(200));
+
+    // Renamed since: the retry answers the store as it now stands.
+    expect(storeOf(await writes(admin.headers).add(body).expect(201))).toEqual(renamed);
+    expectErrorEnvelope(await writes(owner.headers).add({ ...body, name: 'humble' }), {
+      status: 409,
+      code: 'STORE_NAME_TAKEN',
+    });
+  });
+
+  // "Café" can arrive with "é" as one character or as "e" and a combining
+  // accent; both read the same, so they are one name (#933).
+  it('treats a name written with a combining accent as the same name (#933)', async () => {
+    const as = writes((await actors.admin()).headers);
+
+    expect(storeOf(await as.add({ name: 'Cafe\u0301 Games' }).expect(201)).name).toBe('Caf\u00e9 Games');
+    expectErrorEnvelope(await as.add({ name: 'CAF\u00c9 GAMES' }), { status: 409, code: 'STORE_NAME_TAKEN' });
+  });
+
   // The Owner holds `create:store` through `manage:all`, not through the
   // grants server admins hold, so this proves that path too (#933).
   it('the Owner may add a store (#933)', async () => {
@@ -201,7 +232,13 @@ describe('stores (#933)', () => {
 
     const added = storeOf(await writes(owner.headers).add({ name: 'Humble Store' }).expect(201));
 
-    expect(added).toEqual({ id: expect.any(String), name: 'Humble Store', retiredAt: null, siteUrl: null });
+    expect(added).toEqual({
+      clientRequestId: null,
+      id: expect.any(String),
+      name: 'Humble Store',
+      retiredAt: null,
+      siteUrl: null,
+    });
     expect((await listStores()).map(({ id }) => id)).toContain(added.id);
   });
 

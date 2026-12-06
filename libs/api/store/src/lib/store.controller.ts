@@ -1,5 +1,5 @@
 import { Action, ResourceType } from '@bge/database';
-import { CheckPolicies, PoliciesGuard } from '@bge/permissions';
+import { AbilityService, CheckPolicies, PoliciesGuard } from '@bge/permissions';
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -28,6 +28,7 @@ const INVALID_FIELDS =
   `A name empty or longer than ${STORE_NAME_MAX_LENGTH} characters once trimmed; a site address that isn’t ` +
   `https, carries a user name or password, or is longer than ${STORE_SITE_URL_MAX_LENGTH} characters; or an ` +
   'unknown field';
+const ADD_INVALID_FIELDS = `${INVALID_FIELDS}; or a clientRequestId that is blank or too long`;
 
 /**
  * The stores a digital copy can come from (#933). The class carries no guard
@@ -41,7 +42,10 @@ const INVALID_FIELDS =
 @ApiTags('stores')
 @Controller('stores')
 export class StoreController {
-  constructor(private readonly stores: StoreService) {}
+  constructor(
+    private readonly stores: StoreService,
+    private readonly abilityService: AbilityService,
+  ) {}
 
   /**
    * The store list is server data with no permissioned resource behind it,
@@ -73,13 +77,14 @@ export class StoreController {
     summary: 'Add a store',
     description:
       'Adds a store a digital copy can come from. Its name must differ from every other store’s, ignoring ' +
-      'case, so a repeated add is refused with STORE_NAME_TAKEN. Needs `create:store`, which server admins ' +
-      'hold. Each add is audited.',
+      'case. An add sent again with the same `clientRequestId` answers the store it made; without one, a ' +
+      'repeated add is refused with STORE_NAME_TAKEN. Needs `create:store`, which server admins hold. Each ' +
+      'add is audited once.',
   })
   @ApiBearerAuth()
   @ApiSecurity('api_key')
   @ApiCreatedResponse({ type: StoreResponseDto, description: 'The store added: `{ store }`.' })
-  @ApiResponse({ status: Http.BadRequest, description: INVALID_FIELDS })
+  @ApiResponse({ status: Http.BadRequest, description: ADD_INVALID_FIELDS })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
   @ApiResponse({ status: Http.Conflict, description: NAME_TAKEN })
@@ -87,7 +92,7 @@ export class StoreController {
   @CheckPolicies((ability) => ability.can(Action.create, ResourceType.Store))
   @Post()
   async create(@Body() dto: CreateStoreDto): Promise<StoreResponseDto> {
-    return { store: await this.stores.create(dto) };
+    return { store: await this.stores.create(this.abilityService.getActingUserId(), dto) };
   }
 
   @ApiOperation({

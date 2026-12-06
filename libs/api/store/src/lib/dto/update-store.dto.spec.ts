@@ -44,6 +44,12 @@ describe('UpdateStoreDto (#933)', () => {
     expect(failed((await check({ name: 'a'.repeat(STORE_NAME_MAX_LENGTH + 1) })).errors)).toEqual(['name']);
   });
 
+  // As on an add: one stored form, so a rename can't slip past the name's
+  // unique index with a combining accent (#933).
+  it('renames in composed form', async () => {
+    expect((await check({ name: 'Cafe\u0301' })).dto.name).toBe('Caf\u00e9');
+  });
+
   it('refuses a site address that is not https', async () => {
     expect(failed((await check({ siteUrl: 'http://store.example/' })).errors)).toEqual(['siteUrl']);
   });
@@ -53,8 +59,11 @@ describe('UpdateStoreDto (#933)', () => {
     expect(failed((await check({ siteUrl: 'https://user:pass@example.com' })).errors)).toEqual(['siteUrl']);
   });
 
-  it('refuses a key, or a retirement sent as a field', async () => {
+  // An edit that rewrote the client request id would strand the retry it
+  // exists for (ADR 0002).
+  it('refuses a key, a client request id, or a retirement sent as a field', async () => {
     expect(failed((await check({ key: 'steam' })).errors)).toEqual(['key']);
+    expect(failed((await check({ clientRequestId: 'req-2' })).errors)).toEqual(['clientRequestId']);
     expect(failed((await check({ retiredAt: '2026-12-05T12:00:00.000Z' })).errors)).toEqual(['retiredAt']);
   });
 });

@@ -1,7 +1,8 @@
 import { i18nValidationMessage } from '@bge/i18n';
-import { TransformAsSent, TransformTrimmedAsSent } from '@bge/shared';
+import { ClientRequestIdProperty, TransformAsSent } from '@bge/shared';
 import { applyDecorators } from '@nestjs/common';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import { IsOptional, IsString, IsUrl, MaxLength, MinLength, NotContains } from 'class-validator';
 import type { CreateStoreInput } from '../store.service';
 
@@ -12,13 +13,28 @@ export const STORE_NAME_MAX_LENGTH = 100;
 export const STORE_SITE_URL_MAX_LENGTH = 2048;
 
 /**
- * Property decorators for a store's name (#933): read as sent and trimmed, so
- * a number is refused rather than turned into a name, and spaces neither make
- * a name nor push one past the limit.
+ * A store name as it is stored (#933): trimmed, and in Unicode's composed form
+ * (NFC). "Café" can arrive as one character for "é" or as "e" and a combining
+ * accent. The two look and read the same, but the name's unique index compares
+ * bytes, so without one form a server admin could add both.
+ */
+export function normalizeStoreName(name: string): string {
+  return name.trim().normalize('NFC');
+}
+
+/**
+ * Property decorators for a store's name (#933): read as sent and normalized
+ * by `normalizeStoreName`, so a number is refused rather than turned into a
+ * name, spaces neither make a name nor push one past the limit, and the length
+ * counted is the stored name's.
  */
 export function StoreNameRules(): PropertyDecorator {
   return applyDecorators(
-    TransformTrimmedAsSent(),
+    Transform(({ obj, key }: { key: string; obj: Record<string, unknown> }): unknown => {
+      const sent = obj[key];
+
+      return typeof sent === 'string' ? normalizeStoreName(sent) : sent;
+    }),
     IsString({ message: i18nValidationMessage('validation.isString') }),
     MinLength(1, { message: i18nValidationMessage('validation.minLength') }),
     MaxLength(STORE_NAME_MAX_LENGTH, { message: i18nValidationMessage('validation.maxLength') }),
@@ -52,7 +68,8 @@ export class CreateStoreDto implements CreateStoreInput {
   @ApiProperty({
     description:
       `The store name, 1 to ${STORE_NAME_MAX_LENGTH} characters once spaces at either end are trimmed. No two ` +
-      'stores share a name, whatever its case.',
+      'stores share a name, whatever its case. Accented letters are stored in one form, so a name typed ' +
+      'with a combining accent is the same name.',
     minLength: 1,
     maxLength: STORE_NAME_MAX_LENGTH,
     example: 'Humble Store',
@@ -70,4 +87,10 @@ export class CreateStoreDto implements CreateStoreInput {
   })
   @StoreSiteUrlRules()
   siteUrl?: string | null;
+
+  @ClientRequestIdProperty(
+    'store',
+    'A repeat is not audited again. Without a key, a repeated add is refused with STORE_NAME_TAKEN.',
+  )
+  clientRequestId?: string;
 }

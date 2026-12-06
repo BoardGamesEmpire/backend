@@ -1,6 +1,6 @@
 import { Action, ResourceType } from '@bge/database';
 import type { AppAbility } from '@bge/permissions';
-import { CHECK_POLICIES_KEY, PoliciesGuard } from '@bge/permissions';
+import { AbilityService, CHECK_POLICIES_KEY, PoliciesGuard } from '@bge/permissions';
 import { createTestingModuleWithDb } from '@bge/testing';
 import { HttpStatus } from '@nestjs/common';
 import { GUARDS_METADATA, HTTP_CODE_METADATA } from '@nestjs/common/constants';
@@ -16,7 +16,7 @@ import { StoreService } from './store.service';
  */
 const ALLOW_ANONYMOUS_KEY = AllowAnonymous().KEY;
 
-const STORE = { id: 'a', name: 'GOG', retiredAt: null, siteUrl: 'https://www.gog.com/' };
+const STORE = { clientRequestId: null, id: 'a', name: 'GOG', retiredAt: null, siteUrl: 'https://www.gog.com/' };
 
 describe('StoreController', () => {
   let controller: StoreController;
@@ -33,7 +33,10 @@ describe('StoreController', () => {
 
     const { module } = await createTestingModuleWithDb({
       controllers: [StoreController],
-      providers: [{ provide: StoreService, useValue: service }],
+      providers: [
+        { provide: StoreService, useValue: service },
+        { provide: AbilityService, useValue: { getActingUserId: () => 'admin-1' } },
+      ],
       overrideGuards: [PoliciesGuard],
     });
 
@@ -49,11 +52,12 @@ describe('StoreController', () => {
     expect(service.list).toHaveBeenCalledWith(query);
   });
 
-  it('adds a store and answers it under a store key, with 201 (#933)', async () => {
-    const dto = { name: 'GOG', siteUrl: 'https://www.gog.com/' };
+  // The acting server admin scopes the client request id (ADR 0002).
+  it('adds a store for the acting server admin and answers it under a store key, with 201 (#933)', async () => {
+    const dto = { name: 'GOG', siteUrl: 'https://www.gog.com/', clientRequestId: 'req-1' };
 
     await expect(controller.create(dto)).resolves.toEqual({ store: STORE });
-    expect(service.create).toHaveBeenCalledWith(dto);
+    expect(service.create).toHaveBeenCalledWith('admin-1', dto);
     // POST's default, so no HttpCode is set.
     expect(Reflect.getMetadata(HTTP_CODE_METADATA, StoreController.prototype.create)).toBeUndefined();
   });

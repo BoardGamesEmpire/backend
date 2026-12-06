@@ -3,9 +3,18 @@ import { ApiProperty } from '@nestjs/swagger';
 /**
  * A store as every reader sees it (#933). It leaves out the fixed key a
  * seeded store carries: that is how the server finds its own stores, not
- * something a client may rely on.
+ * something a client may rely on. It leaves out who added the store too.
  */
 export class StoreDto {
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description:
+      'The client request id the add was sent with, or null for a seeded store and one added without it. A ' +
+      'client whose add lost its answer finds the store it made by it.',
+  })
+  clientRequestId!: string | null;
+
   @ApiProperty({ description: 'The store id' })
   id!: string;
 

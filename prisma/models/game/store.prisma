@@ -21,8 +21,20 @@ model Store {
   // chosen for a copy, and the store list leaves it out unless asked.
   retiredAt DateTime? @map("retired_at") @db.Timestamptz(3)
 
+  // The server admin who added the store, null for a seeded one or once that
+  // user is deleted. Kept only to scope the client request id; no reader is
+  // told who added a store.
+  createdBy   User?   @relation("StoresCreated", fields: [createdById], references: [id], onDelete: SetNull)
+  createdById String? @map("created_by_id")
+
+  // The key a server admin's client sent with the add, so a retried add
+  // answers the store it made rather than STORE_NAME_TAKEN (ADR 0002, #933).
+  // Unique per adder; null for a seeded store and an add sent without one.
+  clientRequestId String? @map("client_request_id")
+
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
+  @@unique([createdById, clientRequestId], map: "store_created_by_client_request_id_unique")
   @@map("stores")
 }

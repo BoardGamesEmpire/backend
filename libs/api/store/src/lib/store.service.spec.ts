@@ -18,9 +18,21 @@ import { StoreService } from './store.service';
 
 const NOW = new Date('2026-12-05T12:00:00.000Z');
 
+/** The server admin adding a store. */
+const ADMIN = 'admin-1';
+
+/** What every store read and write selects: never the key, nor who added it (#933). */
+const SELECT = { clientRequestId: true, id: true, name: true, retiredAt: true, siteUrl: true };
+
+/** "Café" with its "é" written as "e" and a combining accent, as some keyboards send it. */
+const CAFE_DECOMPOSED = 'Cafe\u0301';
+const CAFE_COMPOSED = 'Caf\u00e9';
+
 // The mock database ignores `select` and answers whole rows, so a row has every column.
 const row = (id: string, name: string, retiredAt: Date | null = null) => ({
+  clientRequestId: null,
   createdAt: NOW,
+  createdById: null,
   id,
   key: null,
   name,
@@ -61,15 +73,10 @@ describe('StoreService', () => {
       expect(whereOf()).toEqual({});
     });
 
-    it('never reads the internal key, so it cannot reach the wire (#933)', async () => {
+    it('never reads the internal key or who added a store, so neither can reach the wire (#933)', async () => {
       await service.list(new ListStoresQueryDto());
 
-      expect(db.store.findMany.mock.calls[0][0]?.select).toEqual({
-        id: true,
-        name: true,
-        retiredAt: true,
-        siteUrl: true,
-      });
+      expect(db.store.findMany.mock.calls[0][0]?.select).toEqual(SELECT);
     });
 
     it('orders by name ignoring case, then by id (#933)', async () => {
@@ -99,6 +106,7 @@ describe('StoreService', () => {
   describe('server admin writes', () => {
     /** A store as a write reads and returns it: the events' snapshot. */
     const snapshot = (overrides: Partial<StoreSnapshot> = {}): StoreSnapshot => ({
+      clientRequestId: null,
       id: 'store-1',
       name: 'Humble Store',
       retiredAt: null,
@@ -196,13 +204,20 @@ describe('StoreService', () => {
         db.store.create.mockResolvedValue(created as never);
 
         await expect(
-          service.create({ name: 'Humble Store', siteUrl: 'https://www.humblebundle.com/store' }),
+          service.create(ADMIN, { name: 'Humble Store', siteUrl: 'https://www.humblebundle.com/store' }),
         ).resolves.toEqual(created);
 
         expect(db.store.create).toHaveBeenCalledWith({
-          data: { name: 'Humble Store', siteUrl: 'https://www.humblebundle.com/store' },
-          select: { id: true, name: true, retiredAt: true, siteUrl: true },
+          data: {
+            clientRequestId: undefined,
+            createdBy: { connect: { id: ADMIN } },
+            name: 'Humble Store',
+            siteUrl: 'https://www.humblebundle.com/store',
+          },
+          select: SELECT,
         });
+        // Without a key there is nothing to look up (ADR 0002).
+        expect(db.store.findUnique).not.toHaveBeenCalled();
 
         const { name, event } = emitted();
         expect(name).toBe(StoreEvents.Created);
@@ -219,10 +234,10 @@ describe('StoreService', () => {
       it('stores no site address when none is sent (#933)', async () => {
         db.store.create.mockResolvedValue(snapshot({ siteUrl: null }) as never);
 
-        await service.create({ name: 'Humble Store' });
+        await service.create(ADMIN, { name: 'Humble Store' });
 
         expect(db.store.create).toHaveBeenCalledWith(
-          expect.objectContaining({ data: { name: 'Humble Store', siteUrl: null } }),
+          expect.objectContaining({ data: expect.objectContaining({ name: 'Humble Store', siteUrl: null }) }),
         );
       });
 
@@ -232,18 +247,18 @@ describe('StoreService', () => {
       it('answers STORE_NAME_TAKEN, and announces nothing, for a violation of the lower(name) index (#933)', async () => {
         db.store.create.mockRejectedValue(uniqueViolation({ index: 'stores_name_lower_key' }));
 
-        await expect(service.create({ name: 'steam' })).rejects.toMatchObject(
+        await expect(service.create(ADMIN, { name: 'steam' })).rejects.toMatchObject(
           refusal(HttpStatus.CONFLICT, 'STORE_NAME_TAKEN', 'errors.store.name_taken', { name: 'steam' }),
         );
         expect(emitter.emit).not.toHaveBeenCalled();
       });
 
-      // The name's is the only unique a server admin write can break: the key is
-      // never written by one, and the id is generated (#933).
+      // The name's is the only unique an unkeyed server admin write can break:
+      // the key is never written by one, and the id is generated (#933).
       it('answers STORE_NAME_TAKEN for a unique violation that names no constraint (#933)', async () => {
         db.store.create.mockRejectedValue(uniqueViolation({ omitMeta: true }));
 
-        await expect(service.create({ name: 'steam' })).rejects.toMatchObject(
+        await expect(service.create(ADMIN, { name: 'steam' })).rejects.toMatchObject(
           refusal(HttpStatus.CONFLICT, 'STORE_NAME_TAKEN', 'errors.store.name_taken', { name: 'steam' }),
         );
       });
@@ -255,10 +270,99 @@ describe('StoreService', () => {
         ]) {
           db.store.create.mockRejectedValueOnce(violation);
 
-          await expect(service.create({ name: 'steam' })).rejects.toBe(violation);
+          await expect(service.create(ADMIN, { name: 'steam' })).rejects.toBe(violation);
         }
 
         expect(emitter.emit).not.toHaveBeenCalled();
+      });
+
+      // The two spellings look and read the same, and the unique index
+      // compares bytes, so one form is stored (#933).
+      it('stores the name in composed form, so one written with a combining accent is the same name (#933)', async () => {
+        db.store.create.mockResolvedValue(snapshot({ name: CAFE_COMPOSED }) as never);
+
+        await service.create(ADMIN, { name: ` ${CAFE_DECOMPOSED} ` });
+
+        expect(db.store.create).toHaveBeenCalledWith(
+          expect.objectContaining({ data: expect.objectContaining({ name: CAFE_COMPOSED }) }),
+        );
+      });
+
+      describe('with a client request id (ADR 0002)', () => {
+        const byKey = (clientRequestId: string) => ({
+          where: { createdById_clientRequestId: { createdById: ADMIN, clientRequestId } },
+          select: SELECT,
+        });
+
+        it('adds the store under the key and announces it, when the key is new (#933)', async () => {
+          const created = snapshot({ clientRequestId: 'req-1' });
+          db.store.findUnique.mockResolvedValue(null);
+          db.store.create.mockResolvedValue(created as never);
+
+          await expect(service.create(ADMIN, { name: 'Humble Store', clientRequestId: ' req-1 ' })).resolves.toEqual(
+            created,
+          );
+
+          expect(db.store.findUnique).toHaveBeenCalledWith(byKey('req-1'));
+          expect(db.store.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+              data: expect.objectContaining({ clientRequestId: 'req-1', createdBy: { connect: { id: ADMIN } } }),
+            }),
+          );
+          expect(emitter.emit).toHaveBeenCalledTimes(1);
+        });
+
+        // The first add's answer was lost: the retry answers that store as it
+        // now stands, whatever the retry sends, and the add is audited once.
+        it('answers the store a repeat made, renamed since, and adds and announces nothing (#933)', async () => {
+          const made = snapshot({ clientRequestId: 'req-1', name: 'Humble' });
+          db.store.findUnique.mockResolvedValue(made as never);
+
+          await expect(service.create(ADMIN, { name: 'Humble Store', clientRequestId: 'req-1' })).resolves.toEqual(
+            made,
+          );
+
+          expect(db.store.findUnique).toHaveBeenCalledWith(byKey('req-1'));
+          expect(db.store.create).not.toHaveBeenCalled();
+          expect(emitter.emit).not.toHaveBeenCalled();
+        });
+
+        // Both attempts missed the lookup. The second insert waited on the
+        // first's and may report the name's index rather than the key's: a
+        // store under the key makes it a replay, not STORE_NAME_TAKEN.
+        it('answers a concurrent duplicate’s store when the insert reports the name’s index (#933)', async () => {
+          const winner = snapshot({ clientRequestId: 'req-1' });
+          db.store.findUnique.mockResolvedValueOnce(null).mockResolvedValue(winner as never);
+          db.store.create.mockRejectedValue(uniqueViolation({ index: 'stores_name_lower_key' }));
+
+          await expect(service.create(ADMIN, { name: 'Humble Store', clientRequestId: 'req-1' })).resolves.toEqual(
+            winner,
+          );
+          expect(emitter.emit).not.toHaveBeenCalled();
+        });
+
+        it('answers STORE_NAME_TAKEN when another store holds the name and none is under the key (#933)', async () => {
+          db.store.findUnique.mockResolvedValue(null);
+          db.store.create.mockRejectedValue(uniqueViolation({ index: 'stores_name_lower_key' }));
+
+          await expect(service.create(ADMIN, { name: 'steam', clientRequestId: 'req-1' })).rejects.toMatchObject(
+            refusal(HttpStatus.CONFLICT, 'STORE_NAME_TAKEN', 'errors.store.name_taken', { name: 'steam' }),
+          );
+          expect(emitter.emit).not.toHaveBeenCalled();
+        });
+
+        // A blank key is no key: stored, it would make every later blank-keyed
+        // add by this server admin replay the first.
+        it('adds without a key when the key is blank (#933)', async () => {
+          db.store.create.mockResolvedValue(snapshot() as never);
+
+          await service.create(ADMIN, { name: 'Humble Store', clientRequestId: '   ' });
+
+          expect(db.store.findUnique).not.toHaveBeenCalled();
+          expect(db.store.create).toHaveBeenCalledWith(
+            expect.objectContaining({ data: expect.objectContaining({ clientRequestId: undefined }) }),
+          );
+        });
       });
     });
 
@@ -296,7 +400,7 @@ describe('StoreService', () => {
         expect(tx.store.update).toHaveBeenCalledWith({
           where: { id: 'store-1' },
           data: { name: 'Humble' },
-          select: { id: true, name: true, retiredAt: true, siteUrl: true },
+          select: SELECT,
         });
         expect(steps).toEqual(['lock', 'update', 'commit', 'emit']);
         expect(db.$queryRaw).not.toHaveBeenCalled();
@@ -332,6 +436,16 @@ describe('StoreService', () => {
         await expect(service.update('store-1', { name: stored.name, siteUrl: stored.siteUrl })).resolves.toEqual(
           stored,
         );
+        expect(tx.store.update).not.toHaveBeenCalled();
+        expect(emitter.emit).not.toHaveBeenCalled();
+      });
+
+      it('renames in composed form, so a name written with a combining accent is the same name (#933)', async () => {
+        givenStored(snapshot({ name: CAFE_COMPOSED }));
+
+        await service.update('store-1', { name: CAFE_DECOMPOSED });
+
+        // Already the stored name once composed: nothing to write (#933).
         expect(tx.store.update).not.toHaveBeenCalled();
         expect(emitter.emit).not.toHaveBeenCalled();
       });

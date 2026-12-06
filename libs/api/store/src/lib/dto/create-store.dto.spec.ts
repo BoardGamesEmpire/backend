@@ -45,6 +45,27 @@ describe('CreateStoreDto (#933)', () => {
     expect((await check({ name: ` ${'a'.repeat(STORE_NAME_MAX_LENGTH)} ` })).errors).toEqual([]);
   });
 
+  // The name's unique index compares bytes, so "Café" written with a
+  // combining accent must arrive as the stored form, and the limit counts
+  // what is stored (#933).
+  it('stores the name in composed form, and counts its length composed', async () => {
+    const { dto, errors } = await check({ name: 'Cafe\u0301' });
+
+    expect(errors).toEqual([]);
+    expect(dto.name).toBe('Caf\u00e9');
+    expect((await check({ name: 'e\u0301'.repeat(STORE_NAME_MAX_LENGTH) })).errors).toEqual([]);
+  });
+
+  // A retried add answers the store it made (ADR 0002). The shared rules
+  // trim the key, and refuse a blank one rather than drop it.
+  it('takes a client request id, trimmed, and refuses a blank one', async () => {
+    const { dto, errors } = await check({ name: 'S', clientRequestId: ' req-1 ' });
+
+    expect(errors).toEqual([]);
+    expect(dto.clientRequestId).toBe('req-1');
+    expect(failed((await check({ name: 'S', clientRequestId: '  ' })).errors)).toEqual(['clientRequestId']);
+  });
+
   // Read as sent: implicit conversion would turn 5 into '5' and let it pass.
   it('refuses a name that is not a string', async () => {
     expect(failed((await check({ name: 5 })).errors)).toEqual(['name']);
