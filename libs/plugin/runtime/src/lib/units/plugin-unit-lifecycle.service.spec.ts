@@ -1,5 +1,6 @@
 import type { HouseholdPlugin, Plugin, Prisma, UserPlugin } from '@bge/database';
 import { PluginCategory, PluginExecutionMode, PluginScope } from '@bge/database';
+import { EncryptionService } from '@bge/services';
 import type { MockDatabaseService } from '@bge/testing';
 import { createMockDatabaseService, rawQueryText } from '@bge/testing';
 import { PluginEvent } from '@boardgamesempire/plugin-contract';
@@ -11,6 +12,7 @@ import { PluginConfigSchemaService } from '../config/plugin-config-schema.servic
 import { PluginUnitSwitchedOffEvent } from '../events/consent-unit.events';
 import { HouseholdPluginConfigUpdatedEvent } from '../events/plugin.events';
 import type { PluginGrantAuthorityService } from '../grants/plugin-grant-authority.service';
+import { PluginSecretService } from '../secrets/plugin-secret.service';
 import { buildPluginModuleOptions } from '../testing/plugin-module-options.fixture';
 import { PluginUnitLifecycleService } from './plugin-unit-lifecycle.service';
 import {
@@ -177,6 +179,11 @@ describe('PluginUnitLifecycleService', () => {
       db as never,
       authority as unknown as PluginGrantAuthorityService,
       new PluginConfigSchemaService(),
+      new PluginSecretService(
+        new EncryptionService({ get: () => 'the-servers-own-key' } as unknown as ConstructorParameters<
+          typeof EncryptionService
+        >[0]),
+      ),
       emitter as never,
       options,
     );
@@ -354,7 +361,7 @@ describe('PluginUnitLifecycleService', () => {
       db.householdPlugin.update.mockResolvedValue(makeHouseholdRow({ enabled: false }));
       db.$queryRaw.mockResolvedValue([livingRow({ version: '1.3.0', manifest_matches: null })] as never);
 
-      await expect(service.disableHousehold(enableInput)).resolves.toMatchObject({ enabled: false });
+      await expect(service.disableHousehold(enableInput)).resolves.toMatchObject({ unit: { enabled: false } });
     });
 
     it('refuses when a concurrent activation re-scoped the plugin to server after the pre-read', async () => {
@@ -416,12 +423,62 @@ describe('PluginUnitLifecycleService', () => {
   });
 
   describe('disableHousehold', () => {
+    /** The household part declares a required `token` (#581). */
+    const withHouseholdSecret = () =>
+      makePlugin({
+        manifestJson: householdManifest({
+          household: {
+            schema: { type: 'object' },
+            required: false,
+            secrets: [{ name: 'token', label: 'Token', required: true }],
+          },
+        }) as unknown as Prisma.JsonValue,
+      });
+
+    it("answers the household's secret status beside the unit it switched off, read after the event (#581)", async () => {
+      const setAt = new Date('2026-12-01T09:00:00.000Z');
+      db.plugin.findUnique.mockResolvedValue(withHouseholdSecret());
+      db.householdPlugin.findUnique.mockResolvedValue(makeHouseholdRow());
+      db.householdPlugin.update.mockResolvedValue(makeHouseholdRow({ enabled: false }));
+      db.pluginSecret.findMany.mockResolvedValue([{ name: 'token', updatedAt: setAt }] as never);
+
+      const result = await service.disableHousehold(enableInput);
+
+      expect(result.secrets).toEqual([{ name: 'token', set: true, updatedAt: setAt }]);
+      expect(emitter.emit.mock.invocationCallOrder[0]).toBeLessThan(
+        db.pluginSecret.findMany.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('runs no secrets query for a plugin whose household part declares none (#581)', async () => {
+      db.householdPlugin.findUnique.mockResolvedValue(makeHouseholdRow());
+      db.householdPlugin.update.mockResolvedValue(makeHouseholdRow({ enabled: false }));
+
+      await expect(service.disableHousehold(enableInput)).resolves.toMatchObject({ secrets: [] });
+      expect(db.pluginSecret.findMany).not.toHaveBeenCalled();
+    });
+
+    it('still answers the switch-off, its event emitted, when the status read fails after the commit (#581)', async () => {
+      const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      db.plugin.findUnique.mockResolvedValue(withHouseholdSecret());
+      db.householdPlugin.findUnique.mockResolvedValue(makeHouseholdRow());
+      db.householdPlugin.update.mockResolvedValue(makeHouseholdRow({ enabled: false }));
+      db.pluginSecret.findMany.mockRejectedValue(new Error('connection lost'));
+
+      const result = await service.disableHousehold(enableInput);
+
+      expect(result).toEqual({ unit: makeHouseholdRow({ enabled: false }), secrets: null });
+      expect(emittedEvents()).toHaveLength(1);
+      expect(logged).toHaveBeenCalledWith(expect.stringContaining("'demo-sink'"), expect.any(String));
+      logged.mockRestore();
+    });
+
     it('flips the switch and emits PluginUnitSwitchedOffEvent for the household (#1153)', async () => {
       const before = makeHouseholdRow();
       db.householdPlugin.findUnique.mockResolvedValue(before);
       db.householdPlugin.update.mockResolvedValue({ ...before, enabled: false });
 
-      const row = await service.disableHousehold(enableInput);
+      const { unit: row } = await service.disableHousehold(enableInput);
 
       expect(row.enabled).toBe(false);
       expect(db.householdPlugin.update).toHaveBeenCalledWith({ where: { id: 'hp-1' }, data: { enabled: false } });
@@ -466,7 +523,7 @@ describe('PluginUnitLifecycleService', () => {
       db.householdPlugin.findUnique.mockResolvedValue(before);
       db.householdPlugin.update.mockResolvedValue({ ...before, enabled: false });
 
-      const row = await service.disableHousehold(enableInput);
+      const { unit: row } = await service.disableHousehold(enableInput);
 
       expect(row.enabled).toBe(false);
       expect(db.householdPlugin.update).toHaveBeenCalledWith({ where: { id: 'hp-1' }, data: { enabled: false } });
@@ -516,14 +573,14 @@ describe('PluginUnitLifecycleService', () => {
       const before = makeHouseholdRow({ config: { webhookUrl: 'https://z', retries: 2 } });
       db.householdPlugin.findUnique.mockResolvedValue(before);
 
-      const row = await service.updateHouseholdConfig({
+      const { unit } = await service.updateHouseholdConfig({
         ...enableInput,
         config: { retries: 2, webhookUrl: 'https://z' },
       });
 
       expect(db.householdPlugin.update).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
-      expect(row).toBe(before);
+      expect(unit).toBe(before);
     });
 
     it('rejects a schema violation with issues[] before any transaction', async () => {
@@ -552,6 +609,186 @@ describe('PluginUnitLifecycleService', () => {
       await expect(
         service.updateHouseholdConfig({ ...enableInput, config: { webhookUrl: 'https://z' } }),
       ).rejects.toBeInstanceOf(PluginUnitNotEnrolledError);
+    });
+
+    /**
+     * A household's plugin secrets ride the same write as its document, in
+     * its transaction, and come back only as status (#581). The table below
+     * answers the service's calls the way Postgres would.
+     */
+    describe('plugin secrets (#581)', () => {
+      const TOKEN = 'hh-token-the-value-itself';
+      const STORED_AT = new Date('2026-12-01T09:00:00.000Z');
+      const WRITTEN_AT = new Date('2026-12-05T10:00:00.000Z');
+
+      let rows: { name: string; scopeId: string; updatedAt: Date }[];
+
+      beforeEach(() => {
+        rows = [];
+        db.plugin.findUnique.mockResolvedValue(
+          makePlugin({
+            manifestJson: householdManifest({
+              household: {
+                schema: { type: 'object', properties: { webhookUrl: { type: 'string' } } },
+                required: false,
+                secrets: [
+                  { name: 'token', label: 'Token', required: true },
+                  { name: 'signingKey', label: 'Signing key', required: false },
+                ],
+              },
+            }) as unknown as Prisma.JsonValue,
+          }),
+        );
+        db.householdPlugin.findUnique.mockResolvedValue(makeHouseholdRow({ config: { webhookUrl: 'https://z' } }));
+        db.pluginSecret.findMany.mockImplementation((({ where }: { where: { name: { in: string[] } } }) =>
+          Promise.resolve(
+            rows.filter((row) => where.name.in.includes(row.name)).map(({ name, updatedAt }) => ({ name, updatedAt })),
+          )) as never);
+        db.pluginSecret.upsert.mockImplementation((({ create }: { create: { name: string; scopeId: string } }) => {
+          rows = [
+            ...rows.filter((row) => row.name !== create.name),
+            { name: create.name, scopeId: create.scopeId, updatedAt: WRITTEN_AT },
+          ];
+
+          return Promise.resolve({ name: create.name });
+        }) as never);
+        db.pluginSecret.deleteMany.mockImplementation((({ where }: { where: { name: string } }) => {
+          const before = rows.length;
+          rows = rows.filter((row) => row.name !== where.name);
+
+          return Promise.resolve({ count: before - rows.length });
+        }) as never);
+      });
+
+      it('writes a household secret alone without touching the document, for that household (#581)', async () => {
+        const result = await service.updateHouseholdConfig({ ...enableInput, secrets: { token: TOKEN } });
+
+        expect(db.householdPlugin.update).not.toHaveBeenCalled();
+        expect(rows).toEqual([{ name: 'token', scopeId: 'hh-1', updatedAt: WRITTEN_AT }]);
+        expect(result.secrets).toEqual([
+          { name: 'token', set: true, updatedAt: WRITTEN_AT },
+          { name: 'signingKey', set: false, updatedAt: null },
+        ]);
+        expect(emittedEvents().map(({ event }) => event.constructor)).toEqual([HouseholdPluginConfigUpdatedEvent]);
+      });
+
+      it('the household event carries id, householdId, pluginId, config and secrets only (#581)', async () => {
+        rows = [{ name: 'signingKey', scopeId: 'hh-1', updatedAt: STORED_AT }];
+        const before = makeHouseholdRow({ config: { webhookUrl: 'https://z' }, enabled: true });
+        db.householdPlugin.findUnique.mockResolvedValue(before);
+        db.householdPlugin.update.mockResolvedValue({ ...before, config: { webhookUrl: 'https://y' } });
+
+        await service.updateHouseholdConfig({
+          ...enableInput,
+          config: { webhookUrl: 'https://y' },
+          secrets: { token: TOKEN },
+        });
+
+        const [{ event }] = emittedEvents();
+        const unit = { id: 'hp-1', householdId: 'hh-1', pluginId: 'plugin-1' };
+        // Whole rows would carry the switch and the row's own times too: the
+        // event names what the write is about and nothing else.
+        expect(event.before).toStrictEqual({
+          ...unit,
+          config: { webhookUrl: 'https://z' },
+          secrets: { signingKey: STORED_AT.toISOString() },
+        });
+        expect(event.after).toStrictEqual({
+          ...unit,
+          config: { webhookUrl: 'https://y' },
+          secrets: { token: WRITTEN_AT.toISOString(), signingKey: STORED_AT.toISOString() },
+        });
+        expect(JSON.stringify(event)).not.toContain(TOKEN);
+      });
+
+      it('a request that changes nothing writes and emits nothing (#903)', async () => {
+        const result = await service.updateHouseholdConfig({
+          ...enableInput,
+          config: { webhookUrl: 'https://z' },
+          secrets: { signingKey: null },
+        });
+
+        expect(db.householdPlugin.update).not.toHaveBeenCalled();
+        expect(db.pluginSecret.upsert).not.toHaveBeenCalled();
+        expect(emitter.emit).not.toHaveBeenCalled();
+        expect(result.secrets).toEqual([
+          { name: 'token', set: false, updatedAt: null },
+          { name: 'signingKey', set: false, updatedAt: null },
+        ]);
+      });
+
+      it('a sent secret always writes and emits, even when the value is the same (#581)', async () => {
+        await service.updateHouseholdConfig({ ...enableInput, secrets: { token: TOKEN } });
+        await service.updateHouseholdConfig({ ...enableInput, secrets: { token: TOKEN } });
+
+        expect(db.pluginSecret.upsert).toHaveBeenCalledTimes(2);
+        expect(emitter.emit).toHaveBeenCalledTimes(2);
+      });
+
+      it("refuses the document's and the secrets' issues together in one 422, before any transaction (#581)", async () => {
+        const refused = service.updateHouseholdConfig({
+          ...enableInput,
+          config: { webhookUrl: 42 },
+          secrets: { token: 'x'.repeat(4097), apiKey: 'k' },
+        });
+
+        await expect(refused).rejects.toBeInstanceOf(PluginConfigValidationError);
+        const { issues } = (await refused.catch((error: unknown) => error)) as PluginConfigValidationError;
+        expect(issues.map(({ path, keyword }) => [path, keyword])).toEqual([
+          ['/webhookUrl', 'type'],
+          ['secrets.token', 'secret-too-long'],
+          ['secrets.apiKey', 'secret-undeclared'],
+        ]);
+        expect(db.$transaction).not.toHaveBeenCalled();
+      });
+
+      it('refuses secrets for a plugin whose manifest has no household part, before any transaction (#581)', async () => {
+        db.plugin.findUnique.mockResolvedValue(
+          makePlugin({ manifestJson: householdManifest({ household: undefined }) as unknown as Prisma.JsonValue }),
+        );
+
+        await expect(service.updateHouseholdConfig({ ...enableInput, secrets: { token: TOKEN } })).rejects.toEqual(
+          expect.objectContaining({ constructor: PluginSettingsPartMissingError, part: 'household' }),
+        );
+        expect(db.$transaction).not.toHaveBeenCalled();
+      });
+
+      it('writes the secrets after the household row, the plugin row and the unit enablement, the order the document write takes (#581)', async () => {
+        await service.updateHouseholdConfig({ ...enableInput, secrets: { token: TOKEN } });
+
+        const householdOrder = db.$queryRaw.mock.invocationCallOrder[rawCallIndex(HOUSEHOLD_LOCK)];
+        const pluginOrder = db.$queryRaw.mock.invocationCallOrder[rawCallIndex(PLUGIN_ROW)];
+        const unitOrder = db.householdPlugin.findUnique.mock.invocationCallOrder[0];
+        const writeOrder = db.pluginSecret.upsert.mock.invocationCallOrder[0];
+        expect(householdOrder).toBeLessThan(pluginOrder);
+        expect(pluginOrder).toBeLessThan(unitOrder);
+        expect(unitOrder).toBeLessThan(writeOrder);
+      });
+
+      it('writes the document before the secrets, as a switch-on writes its unit enablement before them, so the two cannot deadlock (#581)', async () => {
+        db.householdPlugin.update.mockResolvedValue(
+          makeHouseholdRow({ config: { webhookUrl: 'https://changed.test' } }),
+        );
+
+        await service.updateHouseholdConfig({
+          ...enableInput,
+          config: { webhookUrl: 'https://changed.test' },
+          secrets: { token: TOKEN },
+        });
+
+        const documentOrder = db.householdPlugin.update.mock.invocationCallOrder[0];
+        const secretOrder = db.pluginSecret.upsert.mock.invocationCallOrder[0];
+        expect(documentOrder).toBeLessThan(secretOrder);
+      });
+
+      it('404s a household that never enabled the plugin, writing no secret (#581)', async () => {
+        db.householdPlugin.findUnique.mockResolvedValue(null);
+
+        await expect(
+          service.updateHouseholdConfig({ ...enableInput, secrets: { token: TOKEN } }),
+        ).rejects.toBeInstanceOf(PluginUnitNotEnrolledError);
+        expect(db.pluginSecret.upsert).not.toHaveBeenCalled();
+      });
     });
   });
 
@@ -599,7 +836,7 @@ describe('PluginUnitLifecycleService', () => {
       db.userPlugin.findUnique.mockResolvedValue(before);
       db.userPlugin.update.mockResolvedValue({ ...before, enabled: false });
 
-      const row = await service.disableUser(userInput);
+      const { unit: row } = await service.disableUser(userInput);
 
       const livenessOrder = db.$queryRaw.mock.invocationCallOrder[rawCallIndex(PLUGIN_ROW)];
       expect(livenessOrder).toBeLessThan(db.userPlugin.findUnique.mock.invocationCallOrder[0]);

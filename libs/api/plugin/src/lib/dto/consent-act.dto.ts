@@ -18,6 +18,7 @@ import {
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
+import { PLUGIN_SECRETS_BODY_DESCRIPTION } from './update-plugin-config.dto';
 
 /**
  * The most answers one consent act carries (#1150). The plugin manifest
@@ -129,10 +130,11 @@ abstract class SwitchOnPluginDto extends ConsentActBodyDto {
 export class SwitchOnUserPluginDto extends SwitchOnPluginDto {}
 
 /**
- * Switching a plugin on for a household (#1150), with optional inline config.
- * Nested under one declared `config` property for the same reasons as the
- * config PATCH: the global pipe strips undeclared top-level properties, and
- * the plugin's own keys must never collide with this body's.
+ * Switching a plugin on for a household (#1150), with optional inline
+ * settings: the document and the household's plugin secrets (#581). Each is
+ * nested under one declared property for the same reasons as the settings
+ * PATCH: the global pipe strips undeclared top-level properties, and the
+ * plugin's own keys must never collide with this body's.
  */
 export class SwitchOnHouseholdPluginDto extends SwitchOnPluginDto {
   @ApiPropertyOptional({
@@ -148,6 +150,20 @@ export class SwitchOnHouseholdPluginDto extends SwitchOnPluginDto {
   @ValidateIf((dto: SwitchOnHouseholdPluginDto) => dto.config !== undefined)
   @IsObject({ message: i18nValidationMessage('validation.isObject') })
   config?: Record<string, unknown>;
+
+  @ApiPropertyOptional({
+    description:
+      `Household plugin secrets written with the switch-on (422 when the manifest has no household part). ` +
+      `${PLUGIN_SECRETS_BODY_DESCRIPTION} A required household secret that is not set, and not sent, refuses the ` +
+      'switch-on with 409 PLUGIN_UNIT_CONFIG_REQUIRED, whose issues[] name it with the keyword secret-required.',
+    type: 'object',
+    additionalProperties: { type: 'string', nullable: true },
+  })
+  // As config: only absence skips. The values are left to the service, which
+  // names each refused secret in the 422's issues (#581).
+  @ValidateIf((dto: SwitchOnHouseholdPluginDto) => dto.secrets !== undefined)
+  @IsObject({ message: i18nValidationMessage('validation.isObject') })
+  secrets?: Readonly<Record<string, unknown>>;
 }
 
 /**

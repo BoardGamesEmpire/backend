@@ -1,0 +1,337 @@
+import type { Plugin } from '@bge/database';
+import { PluginGrantScope, PluginGrantStatus, RiskLevel } from '@bge/database';
+import { PluginConfigUpdatedEvent, PluginUnitSwitchedOnEvent } from '@bge/plugin';
+import type { Actors, SessionActor } from '@bge/testing-e2e';
+import { createActors, pollUntil } from '@bge/testing-e2e';
+import type { PluginManifest } from '@boardgamesempire/plugin-manifest';
+import { randomUUID } from 'node:crypto';
+import request from 'supertest';
+import { requireBaseUrl } from '../support/e2e-env';
+import type { TestDatabase } from '../support/test-db';
+import { createTestDatabase } from '../support/test-db';
+import { readConsentSurface, sendSwitchOn, switchOnBody } from './consent-act-fixtures';
+import { arrangeInventoryPlugin } from './inventory-fixtures';
+import type { Check } from './manifest-checks';
+import { FIXTURE_ACT_ID } from './plugin-row-fixtures';
+
+/**
+ * Plugin secrets over HTTP (#581): the server settings PATCH, the household
+ * settings PATCH and the household switch-on take `secrets` beside `config`.
+ * Each refuses an undeclared name or a value that is not a non-empty string
+ * of at most 4096 characters with a 422 whose issues name the secret
+ * (`secrets.<name>`), and answers with each declared secret's status beside
+ * the `config` it shows. No response body, event payload or audit row carries
+ * a value: the audit rows are read back from `audit_logs` to show it.
+ */
+describe('plugin secrets over HTTP (#581)', () => {
+  const baseUrl = requireBaseUrl(process.env);
+  const PLUGINS_PATH = '/api/plugins';
+
+  /** How long the audit listener may take to write its row after the request has answered. */
+  const AUDIT_ROW_LANDS_MS = 5_000;
+
+  /** REQUIRED at household scope. An allowlisted public read, which a household-scope consent may hold (#591). */
+  const HOUSEHOLD_CHECK: Check = {
+    slug: 'read:game:public',
+    required: true,
+    reason: { en: 'Lists the public games the household digest features.' },
+    consentScope: 'household',
+  };
+
+  /**
+   * The server part declares two optional secrets, so the server's settings
+   * conform whatever is set and a household can switch on; the household
+   * part requires `token`, so a household switch-on is admitted only with it.
+   */
+  const SETTINGS: PluginManifest['config'] = {
+    server: {
+      schema: { type: 'object', properties: { retries: { type: 'number' } } },
+      secrets: [
+        { name: 'apiKey', label: 'API key', required: false },
+        { name: 'webhookUrl', label: 'Webhook URL', required: false },
+      ],
+    },
+    household: {
+      schema: { type: 'object', properties: { digestDay: { type: 'string' } } },
+      required: false,
+      secrets: [{ name: 'token', label: 'Token', required: true }],
+    },
+  };
+
+  let db: TestDatabase;
+  let actors: Actors;
+
+  beforeAll(() => {
+    db = createTestDatabase();
+    actors = createActors({ baseUrl, prisma: db.client });
+  });
+
+  afterAll(async () => {
+    await db.close();
+  });
+
+  /** A value no other row or body can hold, so finding it anywhere is this test's leak. */
+  const secretValue = (): string => `secret-value-${randomUUID()}`;
+
+  interface Arranged {
+    readonly admin: SessionActor;
+    readonly householdId: string;
+
+    /** Owns the household, so may switch the plugin on for it and write its settings. */
+    readonly owner: SessionActor;
+
+    readonly plugin: Plugin;
+  }
+
+  /** A household-scope plugin, its server consent given, whose household has not switched it on yet. */
+  const arrange = async (config: PluginManifest['config'] = SETTINGS): Promise<Arranged> => {
+    const admin = await actors.admin();
+    const owner = await actors.user();
+    const { household } = await actors.householdWithMembers({ owner });
+    const plugin = await arrangeInventoryPlugin(db.client, {
+      checks: [HOUSEHOLD_CHECK],
+      manifest: { scope: 'household', config },
+    });
+    await db.client.pluginGrant.create({
+      data: {
+        pluginId: plugin.id,
+        scopeType: PluginGrantScope.Server,
+        scopeId: '',
+        permissionSlug: `plugin|${plugin.slug}|manage:digest`,
+        status: PluginGrantStatus.Granted,
+        actId: FIXTURE_ACT_ID,
+        decidedAt: new Date(),
+        decidedRiskLevel: RiskLevel.Low,
+      },
+    });
+
+    return { admin, householdId: household.id, owner, plugin };
+  };
+
+  const patchServerSettings = (arranged: Arranged, body: Record<string, unknown>) =>
+    request(baseUrl).patch(`${PLUGINS_PATH}/${arranged.plugin.slug}/config`).set(arranged.admin.headers).send(body);
+
+  const patchHouseholdSettings = (arranged: Arranged, body: Record<string, unknown>) =>
+    request(baseUrl)
+      .patch(`/api/households/${arranged.householdId}/plugins/${arranged.plugin.slug}/config`)
+      .set(arranged.owner.headers)
+      .send(body);
+
+  /**
+   * The household's switch-on, granting its required permission, with
+   * whatever settings `extra` sends, answered with `status`.
+   */
+  const switchOnHousehold = async (arranged: Arranged, status: number, extra: Record<string, unknown> = {}) => {
+    const unit = { householdId: arranged.householdId };
+    const surface = await readConsentSurface(baseUrl, arranged.owner, unit, arranged.plugin.slug);
+    const body = switchOnBody(surface, { [HOUSEHOLD_CHECK.slug]: PluginGrantStatus.Granted });
+
+    return sendSwitchOn(baseUrl, arranged.owner, unit, arranged.plugin.slug, { ...body, ...extra }).expect(status);
+  };
+
+  /** The audit row the event recorded for `subjectId`, once the audit listener has written it. */
+  const auditRowOf = (event: string, subjectId: string) =>
+    pollUntil(
+      async () => {
+        const rows = await db.client.auditLog.findMany({ where: { event, subjectId } });
+
+        return rows.length > 0 ? rows : undefined;
+      },
+      { description: `the '${event}' audit row of ${subjectId}`, timeoutMs: AUDIT_ROW_LANDS_MS },
+    );
+
+  const ISO_TIME = expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+
+  it('PATCH { secrets: { apiKey: 5 } } is a 422 with secret-not-string (#581)', async () => {
+    const arranged = await arrange();
+
+    const response = await patchServerSettings(arranged, { secrets: { apiKey: 5 } }).expect(422);
+
+    expect(response.body.code).toBe('PLUGIN_CONFIG_VALIDATION');
+    expect(response.body.issues).toEqual([
+      expect.objectContaining({ path: 'secrets.apiKey', keyword: 'secret-not-string' }),
+    ]);
+    expect(await db.client.pluginSecret.count({ where: { pluginId: arranged.plugin.id } })).toBe(0);
+  });
+
+  it('an undeclared secret name is a 422 with secret-undeclared (#581)', async () => {
+    const arranged = await arrange();
+    await switchOnHousehold(arranged, 200, { secrets: { token: secretValue() } });
+
+    const server = await patchServerSettings(arranged, { secrets: { token: 'not-the-servers' } }).expect(422);
+    const household = await patchHouseholdSettings(arranged, { secrets: { apiKey: 'not-the-households' } }).expect(422);
+
+    // Each part declares its own secrets: the household's `token` is no
+    // secret of the server's, and the server's `apiKey` none of the household's.
+    expect(server.body.issues).toEqual([
+      expect.objectContaining({ path: 'secrets.token', keyword: 'secret-undeclared' }),
+    ]);
+    expect(household.body.issues).toEqual([
+      expect.objectContaining({ path: 'secrets.apiKey', keyword: 'secret-undeclared' }),
+    ]);
+  });
+
+  it('refuses an empty or an oversized value with the document issues in one 422, writing nothing (#581)', async () => {
+    const arranged = await arrange();
+
+    const response = await patchServerSettings(arranged, {
+      config: { retries: 'many' },
+      secrets: { apiKey: '', webhookUrl: 'x'.repeat(4097) },
+    }).expect(422);
+
+    expect(response.body.issues.map(({ path, keyword }: { keyword: string; path: string }) => [path, keyword])).toEqual(
+      [
+        ['/retries', 'type'],
+        ['secrets.apiKey', 'secret-empty'],
+        ['secrets.webhookUrl', 'secret-too-long'],
+      ],
+    );
+    expect(await db.client.pluginSecret.count({ where: { pluginId: arranged.plugin.id } })).toBe(0);
+  });
+
+  it('a body with neither config nor secrets is a 400 (#581)', async () => {
+    const arranged = await arrange();
+
+    await patchServerSettings(arranged, {}).expect(400);
+  });
+
+  it('no refusal echoes a sent value: a secrets map sent as a string is a 400, an undeclared name a 422 (#581)', async () => {
+    const arranged = await arrange();
+    const asString = secretValue();
+    const undeclared = secretValue();
+
+    const notAMap = await patchServerSettings(arranged, { secrets: asString }).expect(400);
+    const notDeclared = await patchServerSettings(arranged, { secrets: { token: undeclared } }).expect(422);
+
+    expect(JSON.stringify(notAMap.body)).not.toContain(asString);
+    expect(notDeclared.body.issues).toEqual([
+      expect.objectContaining({ path: 'secrets.token', keyword: 'secret-undeclared' }),
+    ]);
+    expect(JSON.stringify(notDeclared.body)).not.toContain(undeclared);
+    expect(await db.client.pluginSecret.count({ where: { pluginId: arranged.plugin.id } })).toBe(0);
+  });
+
+  it('a switch answers with the secret status inside the row it returns, never a value (#581)', async () => {
+    const arranged = await arrange();
+    const apiKey = secretValue();
+    const token = secretValue();
+    await patchServerSettings(arranged, { secrets: { apiKey } }).expect(200);
+    await switchOnHousehold(arranged, 200, { secrets: { token } });
+
+    const serverOff = await request(baseUrl)
+      .post(`${PLUGINS_PATH}/${arranged.plugin.slug}/disable`)
+      .set(arranged.admin.headers)
+      .send({})
+      .expect(200);
+    const householdOff = await request(baseUrl)
+      .post(`/api/households/${arranged.householdId}/plugins/${arranged.plugin.slug}/disable`)
+      .set(arranged.owner.headers)
+      .send({})
+      .expect(200);
+
+    expect(serverOff.body.plugin.secrets).toEqual([
+      { name: 'apiKey', set: true, updatedAt: ISO_TIME },
+      { name: 'webhookUrl', set: false, updatedAt: null },
+    ]);
+    expect(householdOff.body.unit).toEqual(
+      expect.objectContaining({ enabled: false, secrets: [{ name: 'token', set: true, updatedAt: ISO_TIME }] }),
+    );
+    expect(JSON.stringify(serverOff.body)).not.toContain(apiKey);
+    expect(JSON.stringify(householdOff.body)).not.toContain(token);
+  });
+
+  it('the response lists secret status and no response body contains the value (#581)', async () => {
+    const arranged = await arrange();
+    const apiKey = secretValue();
+    const token = secretValue();
+    const rotated = secretValue();
+
+    const server = await patchServerSettings(arranged, { secrets: { apiKey } }).expect(200);
+    expect(server.body.plugin.secrets).toEqual([
+      { name: 'apiKey', set: true, updatedAt: ISO_TIME },
+      { name: 'webhookUrl', set: false, updatedAt: null },
+    ]);
+    expect(JSON.stringify(server.body)).not.toContain(apiKey);
+
+    const switchedOn = await switchOnHousehold(arranged, 200, { secrets: { token } });
+    expect(switchedOn.body.unit.secrets).toEqual([{ name: 'token', set: true, updatedAt: ISO_TIME }]);
+    expect(JSON.stringify(switchedOn.body)).not.toContain(token);
+
+    const household = await patchHouseholdSettings(arranged, {
+      config: { digestDay: 'monday' },
+      secrets: { token: rotated },
+    }).expect(200);
+    expect(household.body.unit).toEqual(
+      expect.objectContaining({
+        config: { digestDay: 'monday' },
+        secrets: [{ name: 'token', set: true, updatedAt: ISO_TIME }],
+      }),
+    );
+    expect(JSON.stringify(household.body)).not.toContain(rotated);
+
+    // Stored encrypted: no row holds a value as sent.
+    const stored = await db.client.pluginSecret.findMany({ where: { pluginId: arranged.plugin.id } });
+    expect(stored.map(({ name }) => name).sort()).toEqual(['apiKey', 'token']);
+    for (const value of [apiKey, token, rotated]) {
+      expect(JSON.stringify(stored)).not.toContain(value);
+    }
+  });
+
+  it('a household switch-on is admitted once it sends the required secret, and refused without it (#581)', async () => {
+    const arranged = await arrange();
+
+    const refused = await switchOnHousehold(arranged, 409);
+    expect(refused.body.code).toBe('PLUGIN_UNIT_CONFIG_REQUIRED');
+    expect(refused.body.issues).toEqual([
+      expect.objectContaining({ path: 'secrets.token', keyword: 'secret-required' }),
+    ]);
+
+    const admitted = await switchOnHousehold(arranged, 200, { secrets: { token: secretValue() } });
+    expect(admitted.body.unit).toEqual(expect.objectContaining({ enabled: true }));
+  });
+
+  it('the audit row of a secret write holds the name and time, never the value (#581)', async () => {
+    const arranged = await arrange();
+    const apiKey = secretValue();
+    const token = secretValue();
+    const rotated = secretValue();
+
+    await patchServerSettings(arranged, { secrets: { apiKey } }).expect(200);
+    const switchedOn = await switchOnHousehold(arranged, 200, { secrets: { token } });
+    await patchHouseholdSettings(arranged, { secrets: { token: rotated } }).expect(200);
+    const unitId: string = switchedOn.body.unit.id;
+
+    const [serverRow] = await auditRowOf(PluginConfigUpdatedEvent.eventName, arranged.plugin.id);
+    expect(serverRow.payload).toEqual({
+      before: expect.objectContaining({ secrets: {} }),
+      after: expect.objectContaining({ secrets: { apiKey: ISO_TIME } }),
+    });
+
+    // The switch-on records its write on its own event, the household's
+    // settings PATCH on the settings event: both name the secret and its time.
+    const [switchOnRow] = await auditRowOf(PluginUnitSwitchedOnEvent.eventName, unitId);
+    expect(switchOnRow.payload).toEqual(
+      expect.objectContaining({ after: expect.objectContaining({ secrets: { token: ISO_TIME } }) }),
+    );
+    const [householdRow] = await auditRowOf(PluginConfigUpdatedEvent.eventName, unitId);
+    expect(householdRow.payload).toEqual({
+      before: expect.objectContaining({ secrets: { token: ISO_TIME } }),
+      after: expect.objectContaining({ secrets: { token: ISO_TIME } }),
+    });
+
+    // Nor does any other row of the log hold a value.
+    const log = JSON.stringify(await db.client.auditLog.findMany());
+    for (const value of [apiKey, token, rotated]) {
+      expect(log).not.toContain(value);
+    }
+  });
+
+  it('secrets sent to a settings part the plugin manifest leaves out are refused before anything is written (#581)', async () => {
+    const arranged = await arrange({ server: undefined, household: SETTINGS.household });
+
+    const response = await patchServerSettings(arranged, { secrets: { apiKey: secretValue() } }).expect(422);
+
+    expect(response.body.code).toBe('PLUGIN_SETTINGS_PART_MISSING');
+    expect(await db.client.pluginSecret.count({ where: { pluginId: arranged.plugin.id } })).toBe(0);
+  });
+});

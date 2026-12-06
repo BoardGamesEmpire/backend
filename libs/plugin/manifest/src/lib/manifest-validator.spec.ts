@@ -790,6 +790,14 @@ describe('validatePluginManifest', () => {
         ManifestErrorCode.SECRET_NAME_DUPLICATE,
         'config.server.secrets[1].name',
       ],
+      ...['constructor', 'toString', 'valueOf', 'hasOwnProperty', 'isPrototypeOf'].map(
+        (name): [string, PluginManifestOverrides['config'], ManifestErrorCode, string] => [
+          `the name '${name}', which every object inherits`,
+          { server: { schema: { type: 'object' }, secrets: [secret(name)] } },
+          ManifestErrorCode.SECRET_NAME_RESERVED,
+          'config.server.secrets[0].name',
+        ],
+      ),
       [
         "a name that is also a property of the part's schema",
         {
@@ -814,7 +822,7 @@ describe('validatePluginManifest', () => {
         'config.household.secrets[0].name',
       ],
     ])(
-      'refuses a duplicate, an invalid, or a schema-shadowing secret name: %s (#581)',
+      'refuses a duplicate, an invalid, a reserved, or a schema-shadowing secret name: %s (#581)',
       (_label, config, code, path) => {
         const error = expectRejection(manifest({ scope: 'household', config }), code);
 

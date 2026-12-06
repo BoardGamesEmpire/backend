@@ -62,6 +62,24 @@ describe('consent act bodies (#1150)', () => {
     ).resolves.toEqual(['config']);
   });
 
+  it('a household switch-on refuses a secrets map that is not an object (#581)', async () => {
+    await expect(
+      invalidProperties(SwitchOnHouseholdPluginDto, { manifestSha256: SHA, answers: [], secrets: null }),
+    ).resolves.toEqual(['secrets']);
+  });
+
+  it("a household switch-on leaves each secret's value to the service: a number passes validation unconverted, for the service to refuse (#581)", async () => {
+    const secrets = { apiKey: 5, token: null };
+    const dto = plainToInstance(
+      SwitchOnHouseholdPluginDto,
+      { manifestSha256: SHA, answers: [], secrets },
+      { enableImplicitConversion: true },
+    );
+
+    await expect(validate(dto)).resolves.toEqual([]);
+    expect(dto.secrets).toEqual(secrets);
+  });
+
   it('a review refuses an empty answers list', async () => {
     await expect(invalidProperties(ReviewConsentDto, { manifestSha256: SHA, answers: [] })).resolves.toEqual([
       'answers',

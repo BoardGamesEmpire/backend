@@ -153,13 +153,13 @@ describe('plugin lifecycle events', () => {
   describe('config updates share one routing key across two subjects', () => {
     it('server-scope and household-scope config events use PluginEvent.ConfigUpdated with distinct subjects', () => {
       const serverEvent = new PluginConfigUpdatedEvent(
-        { id: 'plg_1', slug: 'demo-sink', config: { webhookUrl: 'https://old.example.com' } },
-        { id: 'plg_1', slug: 'demo-sink', config: { webhookUrl: 'https://new.example.com' } },
+        { id: 'plg_1', slug: 'demo-sink', config: { retries: 1 }, secrets: {} },
+        { id: 'plg_1', slug: 'demo-sink', config: { retries: 2 }, secrets: {} },
         initiatedAt,
       );
       const householdEvent = new HouseholdPluginConfigUpdatedEvent(
-        { id: 'hp_1', householdId: 'hh_1', pluginId: 'plg_1', config: {} },
-        { id: 'hp_1', householdId: 'hh_1', pluginId: 'plg_1', config: { digestDay: 'monday' } },
+        { id: 'hp_1', householdId: 'hh_1', pluginId: 'plg_1', config: {}, secrets: {} },
+        { id: 'hp_1', householdId: 'hh_1', pluginId: 'plg_1', config: { digestDay: 'monday' }, secrets: {} },
         initiatedAt,
       );
 

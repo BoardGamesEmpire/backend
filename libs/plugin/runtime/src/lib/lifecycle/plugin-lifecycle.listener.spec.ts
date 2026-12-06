@@ -507,8 +507,14 @@ describe('PluginLifecycleListener', () => {
       emitter.emit(
         PluginEvent.ConfigUpdated,
         new HouseholdPluginConfigUpdatedEvent(
-          { id: 'hp-1', householdId: 'household-1', pluginId: 'plugin-1', config: {} },
-          { id: 'hp-1', householdId: 'household-1', pluginId: 'plugin-1', config: { webhookUrl: 'https://x' } },
+          { id: 'hp-1', householdId: 'household-1', pluginId: 'plugin-1', config: {}, secrets: {} },
+          {
+            id: 'hp-1',
+            householdId: 'household-1',
+            pluginId: 'plugin-1',
+            config: { webhookUrl: 'https://x' },
+            secrets: {},
+          },
           initiatedAt,
         ),
       );
@@ -855,8 +861,8 @@ describe('PluginLifecycleListener', () => {
   describe('config reload publication', () => {
     it('publishes a reload for SERVER-scope config updates', async () => {
       const event = new PluginConfigUpdatedEvent(
-        { id: 'plugin-1', slug: 'demo-sink', config: { a: 1 } },
-        { id: 'plugin-1', slug: 'demo-sink', config: { a: 2 } },
+        { id: 'plugin-1', slug: 'demo-sink', config: { a: 1 }, secrets: {} },
+        { id: 'plugin-1', slug: 'demo-sink', config: { a: 2 }, secrets: {} },
         initiatedAt,
       );
 
@@ -869,8 +875,8 @@ describe('PluginLifecycleListener', () => {
     it('publishes the reload even when the provenance write fails — functional state over the record', async () => {
       db.pluginLifecycleEvent.create.mockRejectedValue(new Error('db down'));
       const event = new PluginConfigUpdatedEvent(
-        { id: 'plugin-1', slug: 'demo-sink', config: { a: 1 } },
-        { id: 'plugin-1', slug: 'demo-sink', config: { a: 2 } },
+        { id: 'plugin-1', slug: 'demo-sink', config: { a: 1 }, secrets: {} },
+        { id: 'plugin-1', slug: 'demo-sink', config: { a: 2 }, secrets: {} },
         initiatedAt,
       );
 
@@ -878,6 +884,39 @@ describe('PluginLifecycleListener', () => {
       await flush();
 
       expect(configEvents.publish).toHaveBeenCalledWith({ slug: 'demo-sink' });
+    });
+
+    it('publishes the slug alone for a change to secrets alone, which carries the same event (#581)', async () => {
+      // The document is unchanged; only a secret's time moved. The reload
+      // channel still fires, so every process reads the secret again, and the
+      // message names the plugin, never a secret.
+      const event = new PluginConfigUpdatedEvent(
+        { id: 'plugin-1', slug: 'demo-sink', config: { a: 1 }, secrets: {} },
+        { id: 'plugin-1', slug: 'demo-sink', config: { a: 1 }, secrets: { apiKey: '2026-12-05T10:00:00.000Z' } },
+        initiatedAt,
+      );
+
+      emitter.emit(PluginEvent.ConfigUpdated, event);
+      await flush();
+
+      expect(configEvents.publish).toHaveBeenCalledWith({ slug: 'demo-sink' });
+    });
+
+    it('records a settings event on the lifecycle row with its payload as it was, naming no secret (#581)', async () => {
+      emitter.emit(
+        PluginEvent.ConfigUpdated,
+        new PluginConfigUpdatedEvent(
+          { id: 'plugin-1', slug: 'demo-sink', config: {}, secrets: {} },
+          { id: 'plugin-1', slug: 'demo-sink', config: {}, secrets: { apiKey: '2026-12-05T10:00:00.000Z' } },
+          initiatedAt,
+        ),
+      );
+      await flush();
+
+      expect(createdRow()).toEqual(
+        expect.objectContaining({ event: PluginLifecycleEventType.ConfigUpdated, payload: {} }),
+      );
+      expect(JSON.stringify(createdRow())).not.toContain('apiKey');
     });
 
     it('publishes a reload on uninstall so every process drops the tombstoned plugin’s snapshot', async () => {
@@ -894,8 +933,8 @@ describe('PluginLifecycleListener', () => {
 
     it('does NOT publish for household-scope config updates sharing the routing key', async () => {
       const event = new HouseholdPluginConfigUpdatedEvent(
-        { id: 'hp-1', householdId: 'household-1', pluginId: 'plugin-1', config: { a: 1 } },
-        { id: 'hp-1', householdId: 'household-1', pluginId: 'plugin-1', config: { a: 2 } },
+        { id: 'hp-1', householdId: 'household-1', pluginId: 'plugin-1', config: { a: 1 }, secrets: {} },
+        { id: 'hp-1', householdId: 'household-1', pluginId: 'plugin-1', config: { a: 2 }, secrets: {} },
         initiatedAt,
       );
       db.plugin.findUnique.mockResolvedValue({ slug: 'demo-sink' } as Plugin);

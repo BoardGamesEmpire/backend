@@ -339,6 +339,18 @@ export const validatePluginManifest = (
         );
       }
 
+      // The request body's conversion drops a key every object inherits
+      // (constructor, toString, valueOf, ...), so a secret named after one
+      // could never be set (#581).
+      if (secret.name in Object.prototype) {
+        push(
+          ManifestErrorCode.SECRET_NAME_RESERVED,
+          path,
+          `'${secret.name}' is a name every JavaScript object already has, so no request could set it; ` +
+            'choose another name',
+        );
+      }
+
       if (schemaHasProperty(settings.schema, secret.name)) {
         push(
           ManifestErrorCode.SECRET_NAME_SHADOWS_PROPERTY,

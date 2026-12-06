@@ -47,6 +47,8 @@ const STAGED_PRESENTATION = {
   checks: [],
 } as unknown as PluginConsentPresentation;
 const UNIT_ROW = { id: 'up-1', userId: USER_ID, pluginId: 'plugin-1', enabled: true } as never;
+// The user's secrets' status as the consent act service answers it (#581): names and times, no value.
+const USER_SECRETS = [{ name: 'personalToken', set: false, updatedAt: null }];
 const SHA = 'b'.repeat(64);
 const ANSWER = { permissionSlug: 'read:public_content', status: PluginGrantStatus.Granted, riskLevel: RiskLevel.Low };
 const DECIDED_AT = new Date('2026-11-14T00:00:00Z');
@@ -107,7 +109,7 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
   let scopeComposer: ScopeComposer;
 
   beforeEach(() => {
-    const result = { act: ACT, changed: true, unit: UNIT_ROW, switchedOff: false };
+    const result = { act: ACT, changed: true, secrets: USER_SECRETS, unit: UNIT_ROW, switchedOff: false };
     consentActs = {
       switchOn: jest.fn().mockResolvedValue(result),
       toggle: jest.fn().mockResolvedValue(result),
@@ -118,7 +120,7 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
       presentStagedForUnitBySlug: jest.fn().mockResolvedValue(STAGED_PRESENTATION),
     };
     units = {
-      disableUser: jest.fn().mockResolvedValue(UNIT_ROW),
+      disableUser: jest.fn().mockResolvedValue({ unit: UNIT_ROW, secrets: USER_SECRETS }),
     };
     featureState = { resolveForUnitBySlug: jest.fn().mockResolvedValue(FEATURE_STATE) };
     inventory = { listForUser: jest.fn().mockResolvedValue(INVENTORY_PAGE as never) };
@@ -205,12 +207,14 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
         answers: [ANSWER],
         locale: 'de',
       });
+      // The user's secrets' status sits inside the unit, beside its
+      // document (#581).
       expect(result).toEqual({
         message: expect.objectContaining({ key: 'success.plugin.enabled', args: { slug: 'demo-sink' } }),
         changed: true,
         switchedOff: false,
         act: actBody,
-        unit: UNIT_ROW,
+        unit: { ...(UNIT_ROW as object), secrets: USER_SECRETS },
       });
     });
 
@@ -250,7 +254,13 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
     });
 
     it('a review that switched the unit off answers with the switched-off message (#1150)', async () => {
-      consentActs.review.mockResolvedValue({ act: ACT, changed: true, unit: UNIT_ROW, switchedOff: true });
+      consentActs.review.mockResolvedValue({
+        act: ACT,
+        changed: true,
+        secrets: USER_SECRETS,
+        unit: UNIT_ROW,
+        switchedOff: true,
+      });
 
       const result = await firstValueFrom(
         controller.reviewConsent('demo-sink', { manifestSha256: SHA, answers: [ANSWER] }),
@@ -304,8 +314,17 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
     expect(units.disableUser).toHaveBeenCalledWith({ slug: 'demo-sink', userId: USER_ID });
     expect(disabled).toEqual({
       message: expect.objectContaining({ key: 'success.plugin.disabled', args: { slug: 'demo-sink' } }),
-      unit: UNIT_ROW,
+      // Your own secrets' status, inside the unit beside its settings (#581).
+      unit: { ...(UNIT_ROW as object), secrets: USER_SECRETS },
     });
+  });
+
+  it('a switch-off whose secret status could not be read after it committed answers the unit without secrets (#581)', async () => {
+    units.disableUser.mockResolvedValueOnce({ unit: UNIT_ROW, secrets: null });
+
+    const disabled = await firstValueFrom(controller.disable('demo-sink'));
+
+    expect(disabled.unit).toEqual(UNIT_ROW);
   });
 
   it('featureStates renders the session user as the unit, locale from CLS', async () => {

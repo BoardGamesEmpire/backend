@@ -2,6 +2,7 @@ import type { Plugin } from '@bge/database';
 import { PluginCategory, PluginExecutionMode, PluginScope, Prisma } from '@bge/database';
 import type { PluginLoadRecordRow } from '@bge/database/testing';
 import { fakePluginLoadRecords } from '@bge/database/testing';
+import { EncryptionService } from '@bge/services';
 import type { MockDatabaseService } from '@bge/testing';
 import { createMockDatabaseService, rawQueryText } from '@bge/testing';
 import { PluginEvent } from '@boardgamesempire/plugin-contract';
@@ -14,6 +15,7 @@ import { PluginConfigUpdatedEvent, PluginUninstalledEvent } from '../events/plug
 import type { PluginGrantAuthorityService } from '../grants/plugin-grant-authority.service';
 import type { PluginInstanceRegistry } from '../loader/plugin-instance-registry';
 import type { ClaimedPluginRow } from '../manifest/manifest-move';
+import { PluginSecretService } from '../secrets/plugin-secret.service';
 import { buildPluginModuleOptions } from '../testing/plugin-module-options.fixture';
 import {
   PluginLifecycleAuthorityError,
@@ -90,6 +92,7 @@ describe('PluginLifecycleService', () => {
   let authority: jest.Mocked<Pick<PluginGrantAuthorityService, 'isServerAdmin'>>;
   let registry: jest.Mocked<Pick<PluginInstanceRegistry, 'has' | 'setEnabled' | 'unregister'>>;
   let emitter: { emit: jest.Mock };
+  let secrets: PluginSecretService;
   let service: PluginLifecycleService;
 
   beforeAll(() => {
@@ -102,12 +105,18 @@ describe('PluginLifecycleService', () => {
     authority = { isServerAdmin: jest.fn().mockResolvedValue(true) };
     registry = { has: jest.fn().mockReturnValue(true), setEnabled: jest.fn(), unregister: jest.fn() };
     emitter = { emit: jest.fn() };
+    secrets = new PluginSecretService(
+      new EncryptionService({ get: () => 'the-servers-own-key' } as unknown as ConstructorParameters<
+        typeof EncryptionService
+      >[0]),
+    );
 
     service = new PluginLifecycleService(
       db as never,
       authority as unknown as PluginGrantAuthorityService,
       registry as unknown as PluginInstanceRegistry,
       new PluginConfigSchemaService(),
+      secrets,
       emitter as never,
       options,
     );
@@ -288,6 +297,7 @@ describe('PluginLifecycleService', () => {
           authority as unknown as PluginGrantAuthorityService,
           registry as unknown as PluginInstanceRegistry,
           new PluginConfigSchemaService(),
+          secrets,
           emitter as never,
           buildPluginModuleOptions({
             loadCategories: Object.values(PluginCategory).filter((c) => c !== PluginCategory.DataGateway),
@@ -388,7 +398,7 @@ describe('PluginLifecycleService', () => {
         config: { webhookUrl: 'https://new.example.test' },
       });
 
-      expect(result.config).toEqual({ webhookUrl: 'https://new.example.test' });
+      expect(result.plugin.config).toEqual({ webhookUrl: 'https://new.example.test' });
       // Last-writer-wins by decision: no version/updatedAt fencing, and no
       // uninstalled-plugin guard either, because the row claim before it has
       // already refused an uninstalled plugin and holds the row (#578).
@@ -440,7 +450,7 @@ describe('PluginLifecycleService', () => {
 
       expect(db.plugin.update).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
-      expect(result).toBe(current);
+      expect(result.plugin).toBe(current);
       expect(db.plugin.findUniqueOrThrow).toHaveBeenCalledWith({ where: { id: 'plugin-1' } });
     });
 
@@ -605,6 +615,269 @@ describe('PluginLifecycleService', () => {
         expect(db.plugin.update).toHaveBeenCalledTimes(1);
         const [, ...retryValues] = db.$queryRaw.mock.calls[1] as unknown as [TemplateStringsArray, ...unknown[]];
         expect(retryValues).toEqual([JSON.stringify(manifestB), 'plugin-1']);
+      });
+    });
+
+    /**
+     * The server's plugin secrets ride the same write as its document, in its
+     * transaction, and come back only as status (#581). The table below
+     * answers the service's calls the way Postgres would, stamping
+     * `updatedAt` from a clock the test moves.
+     */
+    describe('plugin secrets (#581)', () => {
+      const API_KEY = 'sk-live-the-value-itself';
+      const STORED_AT = new Date('2026-12-01T09:00:00.000Z');
+      const WRITTEN_AT = new Date('2026-12-05T10:00:00.000Z');
+
+      /** The server part declares a required `apiKey` and an optional `webhookUrl` beside its schema. */
+      const withSecrets = buildPluginManifest({
+        config: {
+          server: {
+            schema: { type: 'object', properties: { retries: { type: 'number' } } },
+            secrets: [
+              { name: 'apiKey', label: 'API key', required: true },
+              { name: 'webhookUrl', label: 'Webhook URL', required: false },
+            ],
+          },
+        },
+      });
+
+      let rows: { ciphertext: string; name: string; updatedAt: Date }[];
+      let clock: Date;
+
+      beforeEach(() => {
+        rows = [];
+        clock = WRITTEN_AT;
+        db.plugin.findUnique.mockResolvedValue(
+          makePlugin({ manifestJson: withSecrets as unknown as Prisma.JsonValue, config: { retries: 1 } }),
+        );
+        db.$queryRaw.mockResolvedValue([claimedRow({ config: { retries: 1 } })] as never);
+        db.plugin.findUniqueOrThrow.mockResolvedValue(makePlugin({ config: { retries: 1 } }));
+        db.pluginSecret.findMany.mockImplementation((({ where }: { where: { name: { in: string[] } } }) =>
+          Promise.resolve(
+            rows.filter((row) => where.name.in.includes(row.name)).map(({ name, updatedAt }) => ({ name, updatedAt })),
+          )) as never);
+        db.pluginSecret.upsert.mockImplementation((({
+          create,
+          update,
+        }: {
+          create: { ciphertext: string; name: string };
+          update: { ciphertext: string };
+        }) => {
+          const existing = rows.find((row) => row.name === create.name);
+          if (existing) {
+            Object.assign(existing, update, { updatedAt: clock });
+          } else {
+            rows.push({ name: create.name, ciphertext: create.ciphertext, updatedAt: clock });
+          }
+
+          return Promise.resolve({ name: create.name });
+        }) as never);
+        db.pluginSecret.deleteMany.mockImplementation((({ where }: { where: { name: string } }) => {
+          const before = rows.length;
+          rows = rows.filter((row) => row.name !== where.name);
+
+          return Promise.resolve({ count: before - rows.length });
+        }) as never);
+      });
+
+      it('writes a secret alone without touching the document (#581)', async () => {
+        const result = await service.updateConfig({
+          slug: 'demo-sink',
+          actorId: 'admin-1',
+          secrets: { apiKey: API_KEY },
+        });
+
+        expect(db.plugin.update).not.toHaveBeenCalled();
+        expect(rows.map((row) => row.name)).toEqual(['apiKey']);
+        // Encrypted on the way in: the stored ciphertext is not the value.
+        expect(rows[0].ciphertext).not.toContain(API_KEY);
+        expect(result.secrets).toEqual([
+          { name: 'apiKey', set: true, updatedAt: WRITTEN_AT },
+          { name: 'webhookUrl', set: false, updatedAt: null },
+        ]);
+        expect(emitter.emit).toHaveBeenCalledTimes(1);
+      });
+
+      it('a request that changes nothing writes and emits nothing (#903)', async () => {
+        // The document it holds, and a clear of a secret that is not set.
+        const result = await service.updateConfig({
+          slug: 'demo-sink',
+          actorId: 'admin-1',
+          config: { retries: 1 },
+          secrets: { webhookUrl: null },
+        });
+
+        expect(db.plugin.update).not.toHaveBeenCalled();
+        expect(db.pluginSecret.upsert).not.toHaveBeenCalled();
+        expect(emitter.emit).not.toHaveBeenCalled();
+        expect(result.secrets).toEqual([
+          { name: 'apiKey', set: false, updatedAt: null },
+          { name: 'webhookUrl', set: false, updatedAt: null },
+        ]);
+      });
+
+      it('a sent secret always writes and emits, even when the value is the same (#581)', async () => {
+        rows = [{ name: 'apiKey', ciphertext: 'stored', updatedAt: STORED_AT }];
+
+        await service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', secrets: { apiKey: API_KEY } });
+        await service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', secrets: { apiKey: API_KEY } });
+
+        // Values are never decrypted to compare: each sent value is a rotation.
+        expect(db.pluginSecret.upsert).toHaveBeenCalledTimes(2);
+        expect(emitter.emit).toHaveBeenCalledTimes(2);
+      });
+
+      it('the settings event names secrets with their times, never values (#581)', async () => {
+        rows = [{ name: 'webhookUrl', ciphertext: 'stored', updatedAt: STORED_AT }];
+        db.plugin.update.mockResolvedValue(makePlugin({ config: { retries: 2 } }));
+
+        await service.updateConfig({
+          slug: 'demo-sink',
+          actorId: 'admin-1',
+          config: { retries: 2 },
+          secrets: { apiKey: API_KEY },
+        });
+
+        const event = emittedEvent<PluginConfigUpdatedEvent>(PluginEvent.ConfigUpdated);
+        expect(event.before).toEqual({
+          id: 'plugin-1',
+          slug: 'demo-sink',
+          config: { retries: 1 },
+          secrets: { webhookUrl: STORED_AT.toISOString() },
+        });
+        expect(event.after).toEqual({
+          id: 'plugin-1',
+          slug: 'demo-sink',
+          config: { retries: 2 },
+          secrets: { apiKey: WRITTEN_AT.toISOString(), webhookUrl: STORED_AT.toISOString() },
+        });
+        expect(JSON.stringify(event)).not.toContain(API_KEY);
+      });
+
+      it('a clear names the secret it removed on the event, so the change is on record (#581)', async () => {
+        rows = [{ name: 'webhookUrl', ciphertext: 'stored', updatedAt: STORED_AT }];
+
+        const result = await service.updateConfig({
+          slug: 'demo-sink',
+          actorId: 'admin-1',
+          secrets: { webhookUrl: null },
+        });
+
+        const event = emittedEvent<PluginConfigUpdatedEvent>(PluginEvent.ConfigUpdated);
+        expect(event.before.secrets).toEqual({ webhookUrl: STORED_AT.toISOString() });
+        expect(event.after.secrets).toEqual({});
+        expect(result.secrets).toEqual([
+          { name: 'apiKey', set: false, updatedAt: null },
+          { name: 'webhookUrl', set: false, updatedAt: null },
+        ]);
+      });
+
+      it("refuses the document's and the secrets' issues together in one 422, before any transaction (#581)", async () => {
+        const refused = service.updateConfig({
+          slug: 'demo-sink',
+          actorId: 'admin-1',
+          config: { retries: 'many' },
+          secrets: { apiKey: '', token: 'x', webhookUrl: 5 },
+        });
+
+        await expect(refused).rejects.toBeInstanceOf(PluginConfigValidationError);
+        const { issues } = (await refused.catch((error: unknown) => error)) as PluginConfigValidationError;
+        expect(issues.map(({ path, keyword }) => [path, keyword])).toEqual([
+          ['/retries', 'type'],
+          ['secrets.apiKey', 'secret-empty'],
+          ['secrets.token', 'secret-undeclared'],
+          ['secrets.webhookUrl', 'secret-not-string'],
+        ]);
+        expect(db.$transaction).not.toHaveBeenCalled();
+      });
+
+      it('refuses secrets for a plugin whose manifest has no server part, before any lock (#581)', async () => {
+        db.plugin.findUnique.mockResolvedValue(
+          makePlugin({
+            manifestJson: buildPluginManifest({ config: { server: undefined } }) as unknown as Prisma.JsonValue,
+          }),
+        );
+
+        await expect(
+          service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', secrets: { apiKey: API_KEY } }),
+        ).rejects.toEqual(expect.objectContaining({ constructor: PluginSettingsPartMissingError, part: 'server' }));
+        expect(db.$transaction).not.toHaveBeenCalled();
+      });
+
+      it('a secret written alone sets restart required when the plugin is enabled and not loaded, as a document does (#581, #697)', async () => {
+        // A required secret the loader found missing kept the plugin from
+        // loading; the write that supplies it is what a restart then loads.
+        registry.has.mockReturnValue(false);
+        db.plugin.findUnique.mockResolvedValue(
+          makePlugin({
+            manifestJson: withSecrets as unknown as Prisma.JsonValue,
+            enabled: true,
+            config: { retries: 1 },
+          }),
+        );
+        db.$queryRaw.mockResolvedValue([claimedRow({ enabled: true, config: { retries: 1 } })] as never);
+        db.plugin.update.mockResolvedValue(makePlugin({ enabled: true, restartRequired: true }));
+
+        await service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', secrets: { apiKey: API_KEY } });
+
+        expect(db.plugin.update).toHaveBeenCalledWith({ where: { id: 'plugin-1' }, data: { restartRequired: true } });
+      });
+
+      it('writes the secrets after the plugin-row claim, in its transaction (#581)', async () => {
+        await service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', secrets: { apiKey: API_KEY } });
+
+        const claimAt = db.$queryRaw.mock.invocationCallOrder[0];
+        const writeAt = db.pluginSecret.upsert.mock.invocationCallOrder[0];
+        expect(claimAt).toBeLessThan(writeAt);
+      });
+
+      it("reads the secrets once before a changed write and once after: the event's after-snapshot comes from the status read (#581)", async () => {
+        await service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', secrets: { apiKey: API_KEY } });
+
+        expect(db.pluginSecret.findMany).toHaveBeenCalledTimes(2);
+        expect(emittedEvent<PluginConfigUpdatedEvent>(PluginEvent.ConfigUpdated).after.secrets).toEqual({
+          apiKey: WRITTEN_AT.toISOString(),
+        });
+      });
+
+      describe('serverSecretStatus', () => {
+        it('lists each declared server secret in declaration order, with whether it is set and since when (#581)', async () => {
+          rows = [{ name: 'webhookUrl', ciphertext: 'stored', updatedAt: STORED_AT }];
+
+          await expect(
+            service.serverSecretStatus(makePlugin({ manifestJson: withSecrets as unknown as Prisma.JsonValue })),
+          ).resolves.toEqual([
+            { name: 'apiKey', set: false, updatedAt: null },
+            { name: 'webhookUrl', set: true, updatedAt: STORED_AT },
+          ]);
+        });
+
+        it('runs no query for a plugin whose server part declares no secret (#581)', async () => {
+          await expect(service.serverSecretStatus(makePlugin())).resolves.toEqual([]);
+          expect(db.pluginSecret.findMany).not.toHaveBeenCalled();
+        });
+
+        it('answers null and logs the slug when the read fails: the write it follows has committed (#581)', async () => {
+          const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+          db.pluginSecret.findMany.mockRejectedValue(new Error('connection lost'));
+
+          await expect(
+            service.serverSecretStatus(makePlugin({ manifestJson: withSecrets as unknown as Prisma.JsonValue })),
+          ).resolves.toBeNull();
+          expect(logged).toHaveBeenCalledWith(expect.stringContaining("'demo-sink'"), expect.any(String));
+          logged.mockRestore();
+        });
+
+        it('answers null for a stored manifest that no longer re-validates, rather than throwing (#581)', async () => {
+          const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+          await expect(
+            service.serverSecretStatus(makePlugin({ manifestJson: { not: 'a manifest' } as Prisma.JsonValue })),
+          ).resolves.toBeNull();
+          expect(db.pluginSecret.findMany).not.toHaveBeenCalled();
+          logged.mockRestore();
+        });
       });
     });
 

@@ -7,6 +7,7 @@
   "isEnum": "{property} must be one of the following values: {constraints.1}",
   "isArray": "{property} must be an array",
   "isObject": "{property} must be an object",
+  "configOrSecretsSent": "Send config, secrets or both: a settings write needs something to write",
   "arrayMaxSize": "{property} must contain no more than {constraints.0} elements",
   "arrayNotEmpty": "{property} should not be empty",
   "arrayUnique": "All {property}'s elements must be unique",

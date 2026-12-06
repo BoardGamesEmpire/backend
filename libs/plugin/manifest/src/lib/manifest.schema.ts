@@ -82,7 +82,7 @@ export const pluginServerSettingsSchema = z.strictObject({
 
 /** A household's or a user's settings part (#581). */
 export const pluginUnitSettingsSchema = z.strictObject({
-  /** A first switch-on of a unit of this kind must bring settings (#581, #228). */
+  /** A first switch-on of a unit of this kind must bring a settings document (#581, #228). */
   required: z.boolean(),
   /** JSON Schema document for this part's settings; validated as an object, not interpreted here. */
   schema: z.record(z.string(), z.unknown()),

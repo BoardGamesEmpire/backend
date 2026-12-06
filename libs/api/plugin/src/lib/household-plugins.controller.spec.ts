@@ -50,6 +50,8 @@ const STAGED_PRESENTATION = {
   checks: [],
 } as unknown as PluginConsentPresentation;
 const UNIT_ROW = { id: 'hp-1', householdId: 'hh-1', pluginId: 'plugin-1', enabled: true } as never;
+// The household secrets' status as the services answer it (#581): names and times, no value.
+const UNIT_SECRETS = [{ name: 'token', set: true, updatedAt: new Date('2026-12-01T00:00:00Z') }];
 const SHA = 'a'.repeat(64);
 const ANSWER = { permissionSlug: 'update:calendar', status: PluginGrantStatus.Granted, riskLevel: RiskLevel.Medium };
 const DECIDED_AT = new Date('2026-11-14T00:00:00Z');
@@ -135,7 +137,7 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
   let scopeComposer: ScopeComposer;
 
   beforeEach(() => {
-    const result = { act: ACT, changed: true, unit: UNIT_ROW, switchedOff: false };
+    const result = { act: ACT, changed: true, secrets: UNIT_SECRETS, unit: UNIT_ROW, switchedOff: false };
     consentActs = {
       switchOn: jest.fn().mockResolvedValue(result),
       toggle: jest.fn().mockResolvedValue(result),
@@ -146,8 +148,8 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
       presentStagedForUnitBySlug: jest.fn().mockResolvedValue(STAGED_PRESENTATION),
     };
     units = {
-      disableHousehold: jest.fn().mockResolvedValue(UNIT_ROW),
-      updateHouseholdConfig: jest.fn().mockResolvedValue(UNIT_ROW),
+      disableHousehold: jest.fn().mockResolvedValue({ unit: UNIT_ROW, secrets: UNIT_SECRETS }),
+      updateHouseholdConfig: jest.fn().mockResolvedValue({ unit: UNIT_ROW, secrets: UNIT_SECRETS }),
     };
     featureState = { resolveForUnitBySlug: jest.fn().mockResolvedValue(FEATURE_STATE) };
     inventory = { listForHousehold: jest.fn().mockResolvedValue(INVENTORY_PAGE as never) };
@@ -218,6 +220,7 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
           manifestSha256: SHA,
           answers: [ANSWER],
           config: { webhookUrl: 'https://x' },
+          secrets: { token: 'household-token' },
         }),
       );
 
@@ -228,15 +231,19 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
         manifestSha256: SHA,
         answers: [ANSWER],
         config: { webhookUrl: 'https://x' },
+        secrets: { token: 'household-token' },
         locale: 'de',
       });
+      // The household secrets' status sits inside the unit, beside its
+      // document, and no value comes back (#581).
       expect(result).toEqual({
         message: expect.objectContaining({ key: 'success.plugin.enabled', args: { slug: 'demo-sink' } }),
         changed: true,
         switchedOff: false,
         act: actBody,
-        unit: UNIT_ROW,
+        unit: { ...(UNIT_ROW as object), secrets: UNIT_SECRETS },
       });
+      expect(JSON.stringify(result)).not.toContain('household-token');
     });
 
     it('toggle records one answer with the unit, the actor, the sha and the locale (#1150)', async () => {
@@ -284,7 +291,13 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
     });
 
     it('a review that switched the unit off answers with the switched-off message (#1150)', async () => {
-      consentActs.review.mockResolvedValue({ act: ACT, changed: true, unit: UNIT_ROW, switchedOff: true });
+      consentActs.review.mockResolvedValue({
+        act: ACT,
+        changed: true,
+        secrets: UNIT_SECRETS,
+        unit: UNIT_ROW,
+        switchedOff: true,
+      });
 
       const result = await firstValueFrom(
         controller.reviewConsent('hh-1', 'demo-sink', { manifestSha256: SHA, answers: [ANSWER] }),
@@ -302,13 +315,25 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
     });
 
     it('an act that changes nothing answers changed false and no act (#1150)', async () => {
-      consentActs.toggle.mockResolvedValue({ act: null, changed: false, unit: UNIT_ROW, switchedOff: false });
+      consentActs.toggle.mockResolvedValue({
+        act: null,
+        changed: false,
+        secrets: UNIT_SECRETS,
+        unit: UNIT_ROW,
+        switchedOff: false,
+      });
 
       const result = await firstValueFrom(
         controller.toggleConsent('hh-1', 'demo-sink', { manifestSha256: SHA, answer: ANSWER }),
       );
 
-      expect(result).toEqual(expect.objectContaining({ changed: false, act: null, unit: UNIT_ROW }));
+      expect(result).toEqual(
+        expect.objectContaining({
+          changed: false,
+          act: null,
+          unit: { ...(UNIT_ROW as object), secrets: UNIT_SECRETS },
+        }),
+      );
     });
 
     it("the household routes refuse an actor who cannot manage this household's plugins before the service is called (#1150)", () => {
@@ -368,25 +393,43 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
     });
   });
 
+  it('a switch-off whose secret status could not be read after it committed answers the unit without secrets (#581)', async () => {
+    units.disableHousehold.mockResolvedValueOnce({ unit: UNIT_ROW, secrets: null });
+
+    const disabled = await firstValueFrom(controller.disable('hh-1', 'demo-sink'));
+
+    expect(disabled.unit).toEqual(UNIT_ROW);
+    expect(disabled.unit).not.toHaveProperty('secrets');
+  });
+
   it('disable and config PATCH delegate to the unit writer for the route household', async () => {
-    await firstValueFrom(controller.disable('hh-1', 'demo-sink'));
+    const disabled = await firstValueFrom(controller.disable('hh-1', 'demo-sink'));
     expect(units.disableHousehold).toHaveBeenCalledWith({
       slug: 'demo-sink',
       householdId: 'hh-1',
       actorId: MOCK_ACTING_USER_ID,
     });
+    // The unit carries the settings document, so it lists the household's
+    // secrets inside it (#581).
+    expect(disabled.unit).toEqual({ ...(UNIT_ROW as object), secrets: UNIT_SECRETS });
 
-    const result = await firstValueFrom(controller.updateConfig('hh-1', 'demo-sink', { config: { a: 1 } }));
+    const result = await firstValueFrom(
+      controller.updateConfig('hh-1', 'demo-sink', { config: { a: 1 }, secrets: { token: 'household-token' } }),
+    );
     expect(units.updateHouseholdConfig).toHaveBeenCalledWith({
       slug: 'demo-sink',
       householdId: 'hh-1',
       actorId: MOCK_ACTING_USER_ID,
       config: { a: 1 },
+      secrets: { token: 'household-token' },
     });
+    // The household secrets' status sits inside the unit, beside its
+    // document, and no value comes back (#581).
     expect(result).toEqual({
       message: expect.objectContaining({ key: 'success.plugin.config_updated', args: { slug: 'demo-sink' } }),
-      unit: UNIT_ROW,
+      unit: { ...(UNIT_ROW as object), secrets: UNIT_SECRETS },
     });
+    expect(JSON.stringify(result)).not.toContain('household-token');
   });
 
   it('featureStates renders the route household as the unit, locale from CLS', async () => {

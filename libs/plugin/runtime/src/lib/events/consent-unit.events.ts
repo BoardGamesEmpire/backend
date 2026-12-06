@@ -5,6 +5,7 @@ import { PluginEvent } from '@boardgamesempire/plugin-contract';
 import type {
   HouseholdPluginSwitchSnapshot,
   PluginEnablementSnapshot,
+  PluginSecretTimestamps,
   UserPluginSwitchSnapshot,
 } from './plugin.events';
 
@@ -35,12 +36,13 @@ export type ConsentUnitRef =
 
 /**
  * A household's unit enablement as a consent-unit event carries it: its
- * switch, plus its configuration document when the act wrote one. An act's
- * write announces no configuration event of its own, so this is the only
- * record of the document it replaced and the one it wrote (#1153).
+ * switch, plus its configuration document when the act wrote one, and its
+ * plugin secrets by name and time when the act changed any (#581), never their
+ * values. An act's write announces no settings event of its own, so this is
+ * the only record of what it replaced and what it wrote (#1153).
  */
 export type HouseholdConsentUnitSnapshot = HouseholdPluginSwitchSnapshot &
-  Readonly<Partial<Pick<HouseholdPlugin, 'config'>>>;
+  Readonly<Partial<Pick<HouseholdPlugin, 'config'> & { secrets: PluginSecretTimestamps }>>;
 
 /** The unit enablement an event is about: a household's, a user's, or the plugin row's for the server. */
 export type ConsentUnitSnapshot = HouseholdConsentUnitSnapshot | PluginEnablementSnapshot | UserPluginSwitchSnapshot;
@@ -51,7 +53,8 @@ export type ConsentUnitSnapshot = HouseholdConsentUnitSnapshot | PluginEnablemen
  * snapshots arrive together, so an emitter cannot pair a household's scope
  * with the plugin row. `before` is `null` only on a household or user unit's
  * first switch-on, which creates the row; the server's row always exists. A
- * household's snapshots carry `config` exactly when the act wrote it.
+ * household's snapshots carry `config` exactly when the act wrote it, and
+ * `secrets` exactly when it changed any (#581).
  */
 export type ConsentUnitChange =
   | {

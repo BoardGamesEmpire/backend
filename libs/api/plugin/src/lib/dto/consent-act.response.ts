@@ -1,6 +1,7 @@
 import type { PluginConsentAct } from '@bge/database';
 import type { ConsentActKind, ConsentActResult, ServerConsentActResult } from '@bge/plugin';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { PLUGIN_SECRET_STATUS_LIST_DESCRIPTION, PluginSecretStatusDto } from './plugin-secret-status.response';
 
 /**
  * OpenAPI model for the answer to a consent act (#1150): switching a plugin
@@ -44,6 +45,12 @@ class ConsentActUnitDto {
 
   @ApiProperty({ type: 'object', additionalProperties: true, description: 'The unit configuration' })
   config!: Record<string, unknown>;
+
+  @ApiProperty({
+    type: [PluginSecretStatusDto],
+    description: `${PLUGIN_SECRET_STATUS_LIST_DESCRIPTION} A household's secrets for a household unit, yours for your own (#581).`,
+  })
+  secrets!: PluginSecretStatusDto[];
 
   @ApiProperty({ type: String, format: 'date-time' })
   createdAt!: Date;
@@ -115,12 +122,13 @@ export function actSummary(act: PluginConsentAct | null): ConsentActSummary | nu
 /**
  * The body every household and user consent act route answers with (#1150):
  * the act's summary rather than its stored presentation, which the client
- * already showed.
+ * already showed. The unit lists its plugin secrets' status beside its
+ * settings, never a value (#581).
  */
 export function consentActResponse<M>(message: M, result: ConsentActResult) {
-  const { act, changed, switchedOff, unit } = result;
+  const { act, changed, secrets, switchedOff, unit } = result;
 
-  return { message, changed, switchedOff, act: actSummary(act), unit };
+  return { message, changed, switchedOff, act: actSummary(act), unit: { ...unit, secrets } };
 }
 
 /** The body the server consent act routes answer with (#1336). */

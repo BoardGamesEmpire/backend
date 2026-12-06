@@ -19,6 +19,7 @@ import type { PluginConsentScopeValue } from '@boardgamesempire/plugin-manifest'
 import { PLUGIN_CONSENT_SCOPES } from '@boardgamesempire/plugin-manifest';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { PluginInventoryDetailDto } from './plugin-inventory.response';
+import { PLUGIN_SECRET_STATUS_AFTER_COMMIT_DESCRIPTION, PluginSecretStatusDto } from './plugin-secret-status.response';
 
 /**
  * OpenAPI models for the staged update's routes: staging one from a plugin
@@ -145,7 +146,11 @@ export class UpdateComparisonDto implements UpdateEscalationComparison {
   userReconsentSlugs!: UpdateEscalationComparison['userReconsentSlugs'];
 }
 
-/** The plugin's row as the update approval left it: every column, as stored. */
+/**
+ * The plugin's row as a write left it: the server settings PATCH, enable,
+ * disable, or the update approval or rejection. Every column, as stored, and
+ * the status of each server secret beside its settings document (#581).
+ */
 export class PluginRowDto implements Plugin {
   @ApiProperty()
   id!: string;
@@ -188,8 +193,11 @@ export class PluginRowDto implements Plugin {
   @ApiProperty({ type: 'object', additionalProperties: true, description: 'The active plugin manifest, as validated' })
   manifestJson!: Prisma.JsonValue;
 
-  @ApiProperty({ type: 'object', additionalProperties: true, description: "The plugin's server-scope settings" })
+  @ApiProperty({ type: 'object', additionalProperties: true, description: "The server's settings document" })
   config!: Prisma.JsonValue;
+
+  @ApiPropertyOptional({ type: [PluginSecretStatusDto], description: PLUGIN_SECRET_STATUS_AFTER_COMMIT_DESCRIPTION })
+  secrets?: PluginSecretStatusDto[];
 
   @ApiProperty({ description: 'True when the plugin failed to load at the last start' })
   loadFailed!: boolean;

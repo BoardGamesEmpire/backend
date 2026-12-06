@@ -283,7 +283,8 @@ export class UserPluginsController {
     summary: 'Disable your own unit for this plugin',
     description:
       'Flips your own switch off. Your consent decisions keep their records, and re-enabling restores exactly ' +
-      'the state you left.',
+      'the state you left. The response lists each plugin secret the plugin declares for you with whether it is ' +
+      'set and since when (unit.secrets), never a value (#581).',
   })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Not a session user (API keys cannot exercise this axis)' })
@@ -293,7 +294,12 @@ export class UserPluginsController {
   @Post(':slug/disable')
   disable(@Param('slug') slug: string) {
     return from(this.units.disableUser({ slug, userId: this.selfUserId() })).pipe(
-      map((unit) => ({ message: t('success.plugin.disabled', { slug }), unit })),
+      map(({ unit, secrets }) => ({
+        message: t('success.plugin.disabled', { slug }),
+        // Read after the switch-off committed: a failed read leaves the list
+        // out rather than failing a switch-off that stands (#581).
+        unit: secrets === null ? unit : { ...unit, secrets },
+      })),
     );
   }
 
