@@ -75,10 +75,13 @@ const liveFrameArrivals = new WeakMap<object, number>();
 /** Counts arrivals across every socket, so a number is never given twice. */
 let liveFrameArrivalCount = 0;
 
+/** Whether a frame's body can carry an arrival number: only an object can be a WeakMap key (#1533). */
+const isNumberable = (body: unknown): body is object => typeof body === 'object' && body !== null;
+
 /** Numbers each live frame `client` sends as it arrives, before Nest runs a guard on it (#1533). */
 function numberLiveFrames(client: Socket): void {
   client.use(([event, body]: Event, next) => {
-    if (ORDERED_LIVE_FRAMES.has(event) && typeof body === 'object' && body !== null) {
+    if (ORDERED_LIVE_FRAMES.has(event) && isNumberable(body)) {
       liveFrameArrivals.set(body, ++liveFrameArrivalCount);
     }
 
@@ -89,12 +92,22 @@ function numberLiveFrames(client: Socket): void {
 /**
  * The handler's frame's arrival number (#1533). Read from the body socket.io
  * handed over, since the pipe answers with a new object. The pipe passes a
- * custom parameter through untouched. Every body that reaches a live handler
- * was numbered, since the pipe refuses one that isn't an object, so a missing
- * number is a bug, thrown rather than ordered by guess.
+ * custom parameter through untouched.
+ *
+ * Nest reads this alongside the body's pipe, not after it, and answers
+ * whichever fails first. A body that isn't an object, such as `null`, was
+ * never numbered, and the pipe refuses it with a 400. Throwing here would
+ * answer it with a 500 first, so it gets `NaN`, which the handler never sees.
+ * An object body that reached a handler without a number is a bug, thrown
+ * rather than ordered by guess.
  */
 const LiveFrameArrival = createParamDecorator((_data: unknown, context: ExecutionContext): number => {
-  const arrival = liveFrameArrivals.get(context.switchToWs().getData());
+  const body: unknown = context.switchToWs().getData();
+  if (!isNumberable(body)) {
+    return Number.NaN;
+  }
+
+  const arrival = liveFrameArrivals.get(body);
   if (arrival === undefined) {
     throw new Error('A live frame reached its handler without an arrival number');
   }

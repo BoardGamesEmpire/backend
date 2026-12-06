@@ -949,6 +949,26 @@ describe('LiveGateway (over a real socket) (#1533)', () => {
       expect(await subscribed(socket, noteTopic(OWNER, 'groceries'))).toMatchObject({ state: { owner: true } });
     });
 
+    // The arrival number is read alongside the body's pipe, and Nest answers
+    // whichever fails first, so a body the middleware could not number must
+    // still reach the pipe's 400 rather than a 500 (#1533).
+    it.each([
+      [LiveEvents.Subscribe, null],
+      [LiveEvents.Subscribe, noteTopic(OWNER, 'groceries')],
+      [LiveEvents.Unsubscribe, null],
+      [LiveEvents.Unsubscribe, 42],
+    ])(
+      'refuses a %s whose body is not an object, %p, as a 400, and keeps the socket open (#1533)',
+      async (event, body) => {
+        const socket = await connectedAs(OWNER);
+        const answer = new Promise<WsErrorPayload>((resolve) => socket.once(WsErrorEvents.Exception, resolve));
+        socket.emit(event, body);
+
+        expect(await answer).toMatchObject({ statusCode: 400, error: 'Bad Request', pattern: event });
+        expect(socket.connected).toBe(true);
+      },
+    );
+
     it('answers an authorize that throws unexpectedly with the 500 envelope, joins nothing, and keeps the socket open (#1533)', async () => {
       const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
       const socket = await connectedAs(OWNER);
