@@ -262,6 +262,8 @@ describe('the shipped catalogs', () => {
           'delete:household:administer',
           'update:household:restore:administer',
           'manage:privacy_policy',
+          'create:store',
+          'update:store',
         ]),
       );
     });

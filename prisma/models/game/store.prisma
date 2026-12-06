@@ -1,0 +1,27 @@
+// Where a digital copy of a game is sold, such as Steam or the PlayStation
+// Store (#933). A store is retired, never deleted, so a copy that names one
+// keeps it.
+model Store {
+  id String @id @default(cuid(2))
+
+  // One plain name. Names are unique ignoring case, through the migration's
+  // `stores_name_lower_key` index on lower(name), which Prisma can't express.
+  name String
+
+  // The store's site, https only. Stored and returned, never fetched by the
+  // server.
+  siteUrl String? @map("site_url")
+
+  // A fixed key for a seeded store, such as `steam`. It never changes, and a
+  // sync finds its store by it. A store an admin adds has none.
+  key String? @unique
+
+  // When an admin retired the store. A retired store can't be newly chosen
+  // for a copy, and the store list leaves it out unless asked.
+  retiredAt DateTime? @map("retired_at") @db.Timestamptz(3)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("stores")
+}

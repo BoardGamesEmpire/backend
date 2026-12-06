@@ -959,6 +959,26 @@ export const PERMISSION_CATALOG = [
     reason: 'Delete platforms',
   }),
 
+  // --- Store ---
+  // Unconditioned because a store is install-wide reference data, with no
+  // household or event to bind to. No read slug: the store list is open to
+  // anyone, signed in or not. No delete slug: a store is retired, never
+  // deleted, so a copy that names one keeps it (#933).
+  permission({
+    action: Action.create,
+    subject: ResourceType.Store,
+    slug: 'create:store',
+    riskLevel: RiskLevel.Medium,
+    reason: 'Add stores',
+  }),
+  permission({
+    action: Action.update,
+    subject: ResourceType.Store,
+    slug: 'update:store',
+    riskLevel: RiskLevel.Medium,
+    reason: 'Rename, retire and bring back stores',
+  }),
+
   // ─── EventOccurrence ────────────────────────────────
   //
   // Event sub-resource grants bind to the coordinate the pass rendering them
