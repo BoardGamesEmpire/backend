@@ -282,7 +282,9 @@ export class GatewayCallAnswerDto {
       'Present only when the failure has a known cause the admin can fix (#1083). ' +
       "DATA_GATEWAY_PLUGIN_NOT_SERVED: the plugin DataGateway's plugin is switched off, uninstalled, failed to " +
       'load, or is no longer a data-gateway plugin. DATA_GATEWAY_PLUGIN_NOT_LOADED: its plugin is installed and ' +
-      "switched on, but the coordinator hasn't loaded it; restarting the coordinator loads it",
+      "switched on, but the coordinator hasn't loaded it. If its server settings need attention, a server admin " +
+      "saves them first, or updates the plugin if its settings can't be saved; restarting the coordinator then " +
+      'loads it',
   })
   code?: GatewayCallFailureCode;
 }

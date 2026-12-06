@@ -4,7 +4,7 @@ import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
 import { PluginConfigSchemaUnusableError } from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import { activeManifestOf } from '../manifest/active-manifest';
-import { assertServerSettingsAdmitSwitchOn } from './server-settings-gate';
+import { assertServerSettingsAdmitSwitchOn, serverUnitDormancy } from './server-settings-gate';
 import { PluginServerSettingsRequiredError } from './unit.errors';
 
 describe("the server's settings gate (#697)", () => {
@@ -31,6 +31,16 @@ describe("the server's settings gate (#697)", () => {
 
   const gate = (schema: Record<string, unknown>, serverConfig: unknown) => () =>
     assertServerSettingsAdmitSwitchOn(configSchema, validatedWith(schema), serverConfig as Prisma.JsonValue);
+
+  it("reads the Server unit's dormancy from the server's settings alone (#697)", () => {
+    const dormancy = (schema: Record<string, unknown>, document: unknown) =>
+      serverUnitDormancy(configSchema, validatedWith(schema), document, new Set<string>());
+
+    expect(dormancy(requiringSchema, { webhookUrl: 'https://server.test' })).toBeNull();
+    expect(dormancy(requiringSchema, {})).toBe('needs_configuration');
+    expect(dormancy({}, [])).toBe('needs_configuration');
+    expect(dormancy({ type: 'no-such-type' }, {})).toBe('unavailable');
+  });
 
   it('admits a switch-on while the server document conforms', () => {
     expect(gate(requiringSchema, { webhookUrl: 'https://server.test' })).not.toThrow();

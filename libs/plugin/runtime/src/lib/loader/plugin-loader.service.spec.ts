@@ -5,13 +5,14 @@ import type { MockDatabaseService } from '@bge/testing';
 import { createMockDatabaseService } from '@bge/testing';
 import type { PluginArtifactDirectory, PluginContext } from '@boardgamesempire/plugin-contract';
 import { PluginEvent, buildPluginArtifactSha256 as sha } from '@boardgamesempire/plugin-contract';
-import type { PluginManifest } from '@boardgamesempire/plugin-manifest';
+import type { PluginManifest, PluginManifestValidationResult } from '@boardgamesempire/plugin-manifest';
 import { validatePluginManifest } from '@boardgamesempire/plugin-manifest';
 import { Logger } from '@nestjs/common';
 import type { EventEmitter2 } from '@nestjs/event-emitter';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import type { PluginConfigService } from '../config/plugin-config.service';
 import type { PluginContextFactory } from '../context/plugin-context.factory';
 import { PluginUnitSwitchedOffEvent } from '../events/consent-unit.events';
@@ -31,7 +32,15 @@ jest.mock('@boardgamesempire/plugin-manifest', () => ({
 }));
 
 describe('PluginLoaderService', () => {
-  const manifest = { events: { subscribes: [], emits: [] } } as unknown as PluginManifest;
+  // The fields the boot check reads (#697): the schema the server's document
+  // is judged against, and the scope the rule asks about.
+  const manifest = {
+    slug: 'demo-sink',
+    version: '1.2.3',
+    scope: 'server',
+    config: { schema: { type: 'object' }, requiresHouseholdConfig: false },
+    events: { subscribes: [], emits: [] },
+  } as unknown as PluginManifest;
   const options = buildPluginModuleOptions({ bgeVersion: '0.1.0' });
 
   let workDir: string;
@@ -41,6 +50,7 @@ describe('PluginLoaderService', () => {
   let contextFactory: jest.Mocked<Pick<PluginContextFactory, 'create'>>;
   let registry: PluginInstanceRegistry;
   let configService: jest.Mocked<Pick<PluginConfigService, 'prime' | 'evict'>>;
+  let configSchema: PluginConfigSchemaService;
   let emitter: jest.Mocked<Pick<EventEmitter2, 'emit'>>;
   let systemActorScope: jest.Mocked<Pick<SystemActorScope, 'run'>>;
   let pluginActorScope: jest.Mocked<Pick<PluginActorScope, 'run'>>;
@@ -102,6 +112,7 @@ describe('PluginLoaderService', () => {
     configService = { prime: jest.fn(), evict: jest.fn() } as unknown as jest.Mocked<
       Pick<PluginConfigService, 'prime' | 'evict'>
     >;
+    configSchema = new PluginConfigSchemaService();
     emitter = { emit: jest.fn() } as unknown as jest.Mocked<Pick<EventEmitter2, 'emit'>>;
     systemActorScope = {
       run: jest.fn(<T>(_reason: string, fn: () => T): T => fn()),
@@ -129,6 +140,7 @@ describe('PluginLoaderService', () => {
       contextFactory as unknown as PluginContextFactory,
       registry,
       configService as unknown as PluginConfigService,
+      configSchema,
       emitter as unknown as EventEmitter2,
       systemActorScope as unknown as SystemActorScope,
       pluginActorScope as unknown as PluginActorScope,
@@ -752,6 +764,199 @@ describe('PluginLoaderService', () => {
       expect(otherCategoryCheck).not.toHaveBeenCalled();
       expect(registry.resolve(row.slug).instance).toBe(product);
       expect(db.plugin.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("the server's settings at boot (#697)", () => {
+    const requiringSchema = {
+      type: 'object',
+      properties: { webhookUrl: { type: 'string' } },
+      required: ['webhookUrl'],
+    };
+
+    /** The re-validated manifest the loader reads from the row, with `schema` as its settings schema. */
+    const validatedWith = (schema: Record<string, unknown>): PluginManifestValidationResult => ({
+      manifest: { ...manifest, config: { schema, requiresHouseholdConfig: false } } as PluginManifest,
+      permissionChecks: [],
+      declaredPermissions: [],
+      externalPermissionChecks: [],
+      warnings: [],
+    });
+
+    /** What a skipped plugin must not leave: a load record, an import, a registration, a quarantine or an event. */
+    const expectNothingLoadedOrQuarantined = (slug: string): void => {
+      expect(recorder.record).not.toHaveBeenCalledWith(slug, expect.anything(), expect.anything());
+      expect(recorder.markReady).not.toHaveBeenCalledWith(slug);
+      expect(directories.resolve).not.toHaveBeenCalledWith(slug, expect.anything());
+      expect(configService.prime).not.toHaveBeenCalledWith(slug, expect.anything());
+      expect(registry.has(slug)).toBe(false);
+      expect(db.plugin.update).not.toHaveBeenCalled();
+      expect(db.plugin.updateMany).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
+    };
+
+    it('skips a plugin whose server document fails the active schema, recording no load and no quarantine (#697)', async () => {
+      const unsettled = makePluginRow({ id: 'plugin-unsettled', slug: 'unsettled-sink', config: {} });
+      const healthy = makePluginRow({
+        id: 'plugin-ok',
+        slug: 'healthy-sink',
+        config: { webhookUrl: 'https://x.test' },
+      });
+      db.plugin.findMany.mockResolvedValue([unsettled, healthy]);
+      validateMock.mockReturnValue(validatedWith(requiringSchema));
+      directories.resolve.mockImplementation(async (slug: string) => scaffoldDirectory(slug));
+      importer.importModule.mockResolvedValue({ default: jest.fn().mockReturnValue({}) });
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+
+      await loader.loadAllEnabled();
+
+      expectNothingLoadedOrQuarantined('unsettled-sink');
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("'unsettled-sink'"));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('webhookUrl'));
+      // Skipped, not stopped: the boot goes on to the next plugin.
+      expect(registry.isEnabled('healthy-sink')).toBe(true);
+      warn.mockRestore();
+    });
+
+    it('skips a plugin whose server document is not an object, however permissive the schema (#697)', async () => {
+      // The readers' rule rejects it (#1151), so the loader must too, or it
+      // would run a plugin every reader calls unserved.
+      const row = makePluginRow({ config: ['not', 'an', 'object'] });
+      db.plugin.findMany.mockResolvedValue([row]);
+      validateMock.mockReturnValue(validatedWith({}));
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+
+      await loader.loadAllEnabled();
+
+      expectNothingLoadedOrQuarantined(row.slug);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`'${row.slug}'`));
+      warn.mockRestore();
+    });
+
+    it('skips a plugin whose settings schema cannot be used (#697)', async () => {
+      const row = makePluginRow();
+      db.plugin.findMany.mockResolvedValue([row]);
+      validateMock.mockReturnValue(validatedWith({ type: 'no-such-type' }));
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+
+      await loader.loadAllEnabled();
+
+      expectNothingLoadedOrQuarantined(row.slug);
+      expect(warn).toHaveBeenCalledTimes(1);
+      const [logged] = warn.mock.calls[0];
+      // Named once, with the compiler's reason and the cure: an update.
+      expect(String(logged).split(`'${row.slug}'`)).toHaveLength(2);
+      expect(logged).toEqual(expect.stringContaining('settings schema cannot be used ('));
+      expect(logged).toEqual(expect.stringContaining('An update to a version'));
+      warn.mockRestore();
+    });
+
+    it('loads a plugin whose server document conforms (#697)', async () => {
+      const row = makePluginRow({ config: { webhookUrl: 'https://x.test' } });
+      db.plugin.findMany.mockResolvedValue([row]);
+      validateMock.mockReturnValue(validatedWith(requiringSchema));
+      directories.resolve.mockResolvedValue(await scaffoldDirectory(row.slug));
+      importer.importModule.mockResolvedValue({ default: jest.fn().mockReturnValue({}) });
+
+      await loader.loadAllEnabled();
+
+      expect(registry.isEnabled(row.slug)).toBe(true);
+      expect(recorder.markReady).toHaveBeenCalledWith(row.slug);
+    });
+
+    // The first reader after a restart would otherwise pay the compile inside
+    // the permission catalog's lock window (#697).
+    it('compiles the active settings schema at boot (#697)', async () => {
+      const row = makePluginRow({ config: { webhookUrl: 'https://x.test' } });
+      db.plugin.findMany.mockResolvedValue([row]);
+      validateMock.mockReturnValue(validatedWith(requiringSchema));
+      directories.resolve.mockResolvedValue(await scaffoldDirectory(row.slug));
+      importer.importModule.mockResolvedValue({ default: jest.fn().mockReturnValue({}) });
+      const assertUsable = jest.spyOn(configSchema, 'assertUsable');
+
+      await loader.loadAllEnabled();
+
+      expect(assertUsable).toHaveBeenCalledWith({ slug: 'demo-sink', version: '1.2.3', schema: requiringSchema });
+    });
+
+    describe('of the plugins another process loads (#697)', () => {
+      // The api's permission catalog judges data-gateway plugins' settings
+      // under its edit lock, though the api never loads them.
+      const gatewayOnly = (): PluginLoaderService =>
+        buildLoader(buildPluginModuleOptions({ bgeVersion: '0.1.0', loadCategories: [PluginCategory.DataGateway] }));
+
+      it('compiles their active settings schemas, and does nothing else to them (#697)', async () => {
+        const other = makePluginRow({ config: {} });
+        // This process's own plugins first, then the others'.
+        db.plugin.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([other]);
+        validateMock.mockReturnValue(validatedWith(requiringSchema));
+        const warm = jest.spyOn(configSchema, 'warm');
+        const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+
+        await gatewayOnly().loadAllEnabled();
+
+        expect(db.plugin.findMany).toHaveBeenLastCalledWith({
+          where: {
+            enabled: true,
+            uninstalledAt: null,
+            category: {
+              in: Object.values(PluginCategory).filter((category) => category !== PluginCategory.DataGateway),
+            },
+          },
+          select: { slug: true, manifestJson: true },
+        });
+        expect(warm).toHaveBeenCalledWith({ slug: 'demo-sink', version: '1.2.3', schema: requiringSchema });
+        // Its `{}` document fails the schema, and that is its own process's to say.
+        expectNothingLoadedOrQuarantined(other.slug);
+        expect(warn).not.toHaveBeenCalled();
+        warn.mockRestore();
+      });
+
+      it('skips one whose stored manifest fails re-validation, quietly (#697)', async () => {
+        const other = makePluginRow();
+        db.plugin.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([other]);
+        validateMock.mockImplementation(() => {
+          throw new Error('manifest drifted');
+        });
+        const warm = jest.spyOn(configSchema, 'warm');
+        const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+        const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+
+        await gatewayOnly().loadAllEnabled();
+
+        expect(warm).not.toHaveBeenCalled();
+        expectNothingLoadedOrQuarantined(other.slug);
+        expect(warn).not.toHaveBeenCalled();
+        expect(error).not.toHaveBeenCalled();
+        warn.mockRestore();
+        error.mockRestore();
+      });
+
+      it('reads no other plugins when this process loads every category (#697)', async () => {
+        db.plugin.findMany.mockResolvedValue([]);
+
+        await loader.loadAllEnabled();
+
+        expect(db.plugin.findMany).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    it('still quarantines a plugin whose stored manifest fails re-validation, before its settings are judged (#697)', async () => {
+      const row = makePluginRow({ config: {} });
+      db.plugin.findMany.mockResolvedValue([row]);
+      validateMock.mockImplementation(() => {
+        throw new Error('manifest drifted');
+      });
+      const assertUsable = jest.spyOn(configSchema, 'assertUsable');
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+
+      await loader.loadAllEnabled();
+
+      expect(assertUsable).not.toHaveBeenCalled();
+      expect(db.plugin.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ loadFailed: true, loadError: 'manifest drifted' }) }),
+      );
+      error.mockRestore();
     });
   });
 

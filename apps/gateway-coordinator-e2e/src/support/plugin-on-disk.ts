@@ -36,6 +36,13 @@ export interface FixturePlacement {
 
   readonly entry: FixtureEntry;
 
+  /**
+   * Top-level plugin manifest fields that replace the fixture's, such as a
+   * `config` with a settings schema of the spec's own (#697). `slug` and
+   * `version` still come from the placement and its build.
+   */
+  readonly manifestFields?: Readonly<Record<string, unknown>>;
+
   /** The plugin's slug, which names its directory under the plugins root and its rows. */
   readonly slug: string;
 }
@@ -115,7 +122,7 @@ export function usePluginsRoot(): () => string {
  * is what the row records, and two builds get two directories.
  */
 export async function placeFixturePlugin(pluginsRoot: string, placement: FixturePlacement): Promise<PlacedPlugin> {
-  const { entry, slug, build = FIRST_BUILD } = placement;
+  const { entry, slug, build = FIRST_BUILD, manifestFields = {} } = placement;
 
   const bundled = await bundle({
     entryPoints: [path.join(FIXTURE_DIR, 'src', `${entry}.ts`)],
@@ -142,6 +149,7 @@ export async function placeFixturePlugin(pluginsRoot: string, placement: Fixture
 
   const manifest: Record<string, unknown> = {
     ...(JSON.parse(await readFile(path.join(FIXTURE_DIR, 'manifest.json'), 'utf8')) as Record<string, unknown>),
+    ...manifestFields,
     slug,
     version: build.version,
   };
@@ -194,8 +202,16 @@ export function storedManifest(placed: PlacedPlugin): Prisma.InputJsonValue {
  *
  * The installing server admin is a `User` row written directly: the
  * DataGateway row names its creator by a foreign key.
+ *
+ * `config` is the server's settings, `Plugin.config`, as a server admin's
+ * settings write leaves them (#697). Left out, the row takes the column's
+ * default, `{}`, as an install does.
  */
-export async function seedPluginRows(db: PrismaClient, placed: PlacedPlugin): Promise<SeededPlugin> {
+export async function seedPluginRows(
+  db: PrismaClient,
+  placed: PlacedPlugin,
+  rows: { readonly config?: Prisma.InputJsonValue } = {},
+): Promise<SeededPlugin> {
   const manifest = validatedManifest(placed);
 
   const handle = randomUUID();
@@ -219,6 +235,7 @@ export async function seedPluginRows(db: PrismaClient, placed: PlacedPlugin): Pr
       installedAt,
       enabled: true,
       restartRequired: true,
+      ...(rows.config === undefined ? {} : { config: rows.config }),
     },
     select: { id: true },
   });

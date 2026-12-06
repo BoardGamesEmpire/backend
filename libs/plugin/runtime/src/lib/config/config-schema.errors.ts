@@ -44,7 +44,8 @@ export class PluginConfigSchemaUnusableError extends Error {
   constructor(
     public readonly slug: string,
     public readonly version: string,
-    detail: string,
+    /** The compiler's reason alone, for a caller that names the plugin itself (the loader's log, #697). */
+    public readonly detail: string,
   ) {
     super(
       `Plugin '${slug}'@${version} declares a config.schema that cannot be compiled: ${detail} — ` +

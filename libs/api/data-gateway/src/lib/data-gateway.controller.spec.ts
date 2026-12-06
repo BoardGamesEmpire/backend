@@ -409,7 +409,7 @@ describe('DataGatewayController', () => {
     );
 
     it.each(routes)(
-      "tells the admin to restart the coordinator when its plugin isn't loaded (#1083): %s",
+      "tells the admin how to get its plugin loaded when it isn't (#1083, #697): %s",
       async (_route, answer) => {
         coordinator.reinterviewGateway.mockReturnValue(
           of({ success: false, error: 'raw detail', refusalReason: 'plugin_not_loaded' }),

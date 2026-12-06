@@ -8,7 +8,10 @@ import type { DataGatewayCapability } from '@bge/database';
  *   uninstalled, failed to load, or was updated into another category
  *   (#1083);
  * - `plugin_not_loaded`: this process can't reach a running copy of this
- *   install of its plugin, until the coordinator restarts (#1083);
+ *   install of its plugin. The coordinator loads it when it restarts
+ *   (#1083), unless the plugin's server settings need attention: then a
+ *   server admin saves them, or updates the plugin if they can't be saved,
+ *   before the restart (#697);
  * - `not_interviewed`: its first interview hasn't succeeded yet;
  * - `not_declared`: it doesn't declare the capability;
  * - `switched_off`: an admin switched the capability off for it.
@@ -27,7 +30,8 @@ const MESSAGES: Readonly<Record<GatewayRefusalReason, (gatewayId: string, capabi
   disabled: (gatewayId) => `DataGateway ${gatewayId} is disabled`,
   plugin_not_served: (gatewayId) =>
     `DataGateway ${gatewayId}'s plugin is disabled, uninstalled, failed to load or is no longer a data-gateway plugin`,
-  plugin_not_loaded: (gatewayId) => `DataGateway ${gatewayId}'s plugin isn't loaded: restart the coordinator`,
+  plugin_not_loaded: (gatewayId) =>
+    `DataGateway ${gatewayId}'s plugin isn't loaded: if its server settings need attention, save them, or update the plugin if they can't be saved; then restart the coordinator`,
   not_interviewed: (gatewayId) => `DataGateway ${gatewayId} hasn't passed its first interview`,
   not_declared: (gatewayId, capability) => `DataGateway ${gatewayId} doesn't declare ${capability}`,
   switched_off: (gatewayId, capability) => `An admin switched ${capability} off for DataGateway ${gatewayId}`,

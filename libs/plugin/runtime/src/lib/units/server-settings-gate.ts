@@ -1,10 +1,35 @@
-import type { Prisma } from '@bge/database';
+import type { PluginUnitDormancy, Prisma } from '@bge/database';
 import { derivePluginUnitDormancy } from '@bge/database';
 import type { PluginManifestValidationResult } from '@boardgamesempire/plugin-manifest';
 import { PluginConfigSchemaUnusableError } from '../config/config-schema.errors';
 import type { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import { activeManifestOf } from '../manifest/active-manifest';
 import { PluginServerSettingsRequiredError } from './unit.errors';
+
+/**
+ * The Server unit's dormancy under the active manifest (#697): the dormancy
+ * rule asked about the server's settings alone. The switch-on gate below and
+ * the plugin loader both ask it here, so they judge one document the way
+ * every reader of "served" does, and a change to what the server's settings
+ * are (the plugin secrets #581 adds) is made in one place. `secrets` are the
+ * names of the plugin secrets the server part holds.
+ *
+ * The manifest here has been read, so `unavailable` means a schema that
+ * cannot be used, and `needs_configuration` a document the schema rejects.
+ */
+export function serverUnitDormancy(
+  configSchema: PluginConfigSchemaService,
+  active: PluginManifestValidationResult,
+  document: unknown,
+  secrets: ReadonlySet<string>,
+): PluginUnitDormancy | null {
+  return derivePluginUnitDormancy({
+    scopeType: 'Server',
+    manifest: activeManifestOf(active, configSchema),
+    server: { document, secrets },
+    unit: null,
+  });
+}
 
 /**
  * The server's half of every switch-on gate (#697): a household's switch-on,
@@ -29,13 +54,8 @@ export function assertServerSettingsAdmitSwitchOn(
   serverConfig: Prisma.JsonValue,
 ): void {
   const { manifest } = active;
-  const dormancy = derivePluginUnitDormancy({
-    scopeType: 'Server',
-    manifest: activeManifestOf(active, configSchema),
-    // No secret store yet: #581 adds the names the server part holds.
-    server: { document: serverConfig, secrets: new Set<string>() },
-    unit: null,
-  });
+  // No secret store yet: #581 adds the names the server part holds.
+  const dormancy = serverUnitDormancy(configSchema, active, serverConfig, new Set<string>());
 
   switch (dormancy) {
     case null:
