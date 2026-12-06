@@ -152,6 +152,12 @@ describe('validatePluginManifest', () => {
         '1.2.0-beta.1+build.7',
         "'1.2.0-beta.1+build.7' must be written as '1.2.0-beta.1': build metadata doesn't tell versions apart, so bump a prerelease instead, such as '1.2.0-beta.2'",
       ],
+      // The next patch would pass Number.MAX_SAFE_INTEGER, which semver
+      // refuses, so the hint names no example rather than an invalid one.
+      [
+        '1.2.9007199254740991+build.7',
+        "'1.2.9007199254740991+build.7' must be written as '1.2.9007199254740991': build metadata doesn't tell versions apart, so bump a prerelease instead",
+      ],
     ])('refuses %p, which semver reads but writes differently, naming the form to write (#318)', (version, message) => {
       const error = expectRejection(manifest({ version }), ManifestErrorCode.VERSION_NOT_CANONICAL);
 

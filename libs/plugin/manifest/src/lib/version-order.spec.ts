@@ -25,6 +25,12 @@ describe('version order (#318)', () => {
     expect(isNewerVersion('1.2.0', '1.2.0')).toBe(false);
   });
 
+  it('ignores build metadata, which is why a manifest version may not carry it (#318)', () => {
+    expect(compareVersions('1.2.0+build.7', '1.2.0+build.8')).toBe(0);
+    expect(isNewerVersion('1.2.0+build.8', '1.2.0+build.7')).toBe(false);
+    expect(isNewerVersion('1.2.0+build.7', '1.2.0+build.8')).toBe(false);
+  });
+
   it('throws on a version semver cannot read, since callers validate first (#318)', () => {
     expect(() => compareVersions('one.two', '1.0.0')).toThrow(TypeError);
     expect(() => isNewerVersion('1.0.0', 'one.two')).toThrow(TypeError);

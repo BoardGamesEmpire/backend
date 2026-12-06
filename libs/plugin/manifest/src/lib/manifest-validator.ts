@@ -147,11 +147,25 @@ const isTrivialReason = (text: string, minLength: number): boolean => {
  * above the version the author rebuilt, or the update check never offers it
  * (#318): '1.2.0' suggests '1.2.1-dev.1', not '1.2.0-dev.1', which ranks
  * below 1.2.0; '1.2.0-beta.1' suggests '1.2.0-beta.2'.
+ *
+ * `inc` can step a patch past Number.MAX_SAFE_INTEGER into a version `valid`
+ * refuses, so a suggestion that isn't itself canonical gives null and the
+ * hint names no example.
  */
 const nextPrereleaseOf = (canonicalVersion: string): string | null => {
-  return prerelease(canonicalVersion) === null
-    ? inc(canonicalVersion, 'prepatch', 'dev', '1')
-    : inc(canonicalVersion, 'prerelease');
+  const next =
+    prerelease(canonicalVersion) === null
+      ? inc(canonicalVersion, 'prepatch', 'dev', '1')
+      : inc(canonicalVersion, 'prerelease');
+
+  return next !== null && isCanonicalVersion(next) ? next : null;
+};
+
+const buildMetadataHintFor = (canonicalVersion: string): string => {
+  const suggestion = nextPrereleaseOf(canonicalVersion);
+  const example = suggestion === null ? '' : `, such as '${suggestion}'`;
+
+  return `: build metadata doesn't tell versions apart, so bump a prerelease instead${example}`;
 };
 
 /**
@@ -210,9 +224,7 @@ export const validatePluginManifest = (
   } else if (!isCanonicalVersion(manifest.version)) {
     // Writing the version in the form semver prints makes string equality
     // semver equality, which the update path's `===` checks rely on (#318).
-    const buildMetadataHint = manifest.version.includes('+')
-      ? `: build metadata doesn't tell versions apart, so bump a prerelease instead, such as '${nextPrereleaseOf(canonicalVersion)}'`
-      : '';
+    const buildMetadataHint = manifest.version.includes('+') ? buildMetadataHintFor(canonicalVersion) : '';
 
     push(
       ManifestErrorCode.VERSION_NOT_CANONICAL,
