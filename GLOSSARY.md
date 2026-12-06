@@ -1330,7 +1330,7 @@ A fresh answer a unit owes because an update made a permission newly required fo
 _Avoid_: reconsent, re-prompt
 
 **Review pending**:
-The state of a unit that is switched on and running while it owes re-consent: a required permission is outstanding, or an optional permission it granted has a risk that rose. The plugin runs on the grants it has.
+The state of a unit that is switched on and running while its consent standing lists a required permission as outstanding, or an optional permission it granted has a risk that rose. The outstanding permission can be the unit's own to answer, when it owes re-consent, or a server admin's, when the unit is waiting on the server. The plugin runs on the grants it has.
 _Avoid_: suspension, suspended, suspended for consent, disabled, auto-disabled
 
 **Pre-consent**:

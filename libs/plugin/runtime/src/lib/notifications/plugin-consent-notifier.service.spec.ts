@@ -57,7 +57,7 @@ describe('PluginConsentNotifier (#1645)', () => {
     });
 
     const household = {
-      scope: 'household',
+      consentScope: 'household',
       householdId: 'h1',
       householdName: 'Home',
       pluginSlug: 'sample',
@@ -72,7 +72,7 @@ describe('PluginConsentNotifier (#1645)', () => {
         userId: 'u9',
         type: NotificationType.PluginUpdateStaged,
         payload: {
-          scope: 'user',
+          consentScope: 'user',
           pluginSlug: 'sample',
           pluginName: 'Sample Plugin',
           version: '2.0.0',
@@ -145,15 +145,15 @@ describe('PluginConsentNotifier (#1645)', () => {
     expect(rowsWritten()).toEqual([
       expect.objectContaining({
         userId: 'admin-1',
-        payload: expect.objectContaining({ scope: 'household', householdId: 'h1' }),
+        payload: expect.objectContaining({ consentScope: 'household', householdId: 'h1' }),
       }),
       expect.objectContaining({
         userId: 'admin-1',
-        payload: expect.objectContaining({ scope: 'household', householdId: 'h2' }),
+        payload: expect.objectContaining({ consentScope: 'household', householdId: 'h2' }),
       }),
       expect.objectContaining({
         userId: 'admin-1',
-        payload: expect.objectContaining({ scope: 'user', permissionSlugs: ['collections.read'] }),
+        payload: expect.objectContaining({ consentScope: 'user', permissionSlugs: ['collections.read'] }),
       }),
     ]);
   });
@@ -182,7 +182,7 @@ describe('PluginConsentNotifier (#1645)', () => {
         type: NotificationType.PluginReviewPending,
         payload: {
           ...ref,
-          scope: 'household',
+          consentScope: 'household',
           householdId: 'h1',
           householdName: 'Home',
           permissionSlugs: ['games.read'],
@@ -191,16 +191,16 @@ describe('PluginConsentNotifier (#1645)', () => {
       {
         userId: 'u1',
         type: NotificationType.PluginReviewPending,
-        payload: { ...ref, scope: 'user', permissionSlugs: ['plays.write'] },
+        payload: { ...ref, consentScope: 'user', permissionSlugs: ['plays.write'] },
       },
     ]);
     expect(createMany.mock.calls[1][0]).toEqual([
       {
         userId: 'admin-2',
         type: NotificationType.PluginUpdateActivated,
-        payload: { ...ref, scope: 'household', householdId: 'h2', householdName: 'Club' },
+        payload: { ...ref, consentScope: 'household', householdId: 'h2', householdName: 'Club' },
       },
-      { userId: 'u2', type: NotificationType.PluginUpdateActivated, payload: { ...ref, scope: 'user' } },
+      { userId: 'u2', type: NotificationType.PluginUpdateActivated, payload: { ...ref, consentScope: 'user' } },
     ]);
 
     // The callers' lists are disjoint, so an overlap is a caller bug: dropped, and said.

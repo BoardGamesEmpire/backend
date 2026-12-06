@@ -43,14 +43,14 @@ const AUTO_DISABLED = {
   lastFailureAt: '2026-11-28T11:00:00.000Z',
 };
 const PLUGIN_REF = { pluginName: 'Demo Sink', pluginSlug: 'demo-sink', version: '2.0.0' };
-const PLUGIN_HOUSEHOLD = { ...HOUSEHOLD, scope: 'household' } as const;
+const PLUGIN_HOUSEHOLD = { ...HOUSEHOLD, consentScope: 'household' } as const;
 const PLUGIN_HOUSEHOLD_TARGET = {
   kind: 'pluginConsent',
   pluginSlug: 'demo-sink',
-  scope: 'household',
+  consentScope: 'household',
   householdId: 'household-1',
 } as const;
-const PLUGIN_USER_TARGET = { kind: 'pluginConsent', pluginSlug: 'demo-sink', scope: 'user' } as const;
+const PLUGIN_USER_TARGET = { kind: 'pluginConsent', pluginSlug: 'demo-sink', consentScope: 'user' } as const;
 const OCCURRENCE = { ...EVENT, occurrenceId: 'occurrence-1', occurrenceLabel: 'Session 2' };
 const NOMINATION = {
   eventId: 'event-1',
@@ -925,7 +925,7 @@ export const DESCRIBE_CASES: readonly AnyDescribeCase[] = [
   {
     type: NotificationType.PluginUpdateStaged,
     name: 'a user unit',
-    payload: { ...PLUGIN_REF, scope: 'user', permissionSlugs: ['storage.read'] },
+    payload: { ...PLUGIN_REF, consentScope: 'user', permissionSlugs: ['storage.read'] },
     expected: {
       message: {
         title: t('notifications.plugin_update_staged.title_user', { pluginName: 'Demo Sink' }),
@@ -960,7 +960,7 @@ export const DESCRIBE_CASES: readonly AnyDescribeCase[] = [
   {
     type: NotificationType.PluginUpdateActivated,
     name: 'a user unit',
-    payload: { ...PLUGIN_REF, scope: 'user' },
+    payload: { ...PLUGIN_REF, consentScope: 'user' },
     expected: {
       message: {
         title: t('notifications.plugin_update_activated.title_user', { pluginName: 'Demo Sink' }),
@@ -986,13 +986,13 @@ export const DESCRIBE_CASES: readonly AnyDescribeCase[] = [
     },
     text: {
       title: 'Demo Sink needs a review for The Meeples',
-      body: 'Version 2.0.0 keeps running on what was agreed. Some permissions are waiting for an answer.',
+      body: 'Version 2.0.0 has permissions waiting for an answer. Until they are answered, it uses only what was agreed.',
     },
   },
   {
     type: NotificationType.PluginReviewPending,
     name: 'a user unit',
-    payload: { ...PLUGIN_REF, scope: 'user', permissionSlugs: ['storage.read'] },
+    payload: { ...PLUGIN_REF, consentScope: 'user', permissionSlugs: ['storage.read'] },
     expected: {
       message: {
         title: t('notifications.plugin_review_pending.title_user', { pluginName: 'Demo Sink' }),
@@ -1002,7 +1002,7 @@ export const DESCRIBE_CASES: readonly AnyDescribeCase[] = [
     },
     text: {
       title: 'Demo Sink needs your review',
-      body: 'Version 2.0.0 keeps running on what was agreed. Some permissions are waiting for an answer.',
+      body: 'Version 2.0.0 has permissions waiting for an answer. Until they are answered, it uses only what was agreed.',
     },
   },
 ];

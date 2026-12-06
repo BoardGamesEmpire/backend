@@ -211,19 +211,19 @@ describe('describeNotification (#1608)', () => {
       },
     );
 
-    // `scope` picks between a household's title and a user's, so a row without
-    // one it knows must not be shown either (#1645).
+    // `consentScope` picks between a household's title and a user's, so a row
+    // without one it knows must not be shown either (#1645).
     it.each([
       NotificationType.PluginUpdateStaged,
       NotificationType.PluginUpdateActivated,
       NotificationType.PluginReviewPending,
-    ])('%s: refuses a plugin consent payload whose scope is neither household nor user (#1645)', (type) => {
+    ])('%s: refuses a plugin consent payload whose consent scope is neither household nor user (#1645)', (type) => {
       const payload: PluginConsentOwedPayload = JSON.parse(
-        '{"pluginName":"Demo Sink","pluginSlug":"demo-sink","version":"2.0.0","scope":"server","permissionSlugs":[]}',
+        '{"pluginName":"Demo Sink","pluginSlug":"demo-sink","version":"2.0.0","consentScope":"server","permissionSlugs":[]}',
       );
 
       expect(() => describeNotification(type, payload)).toThrow(
-        /^A notification's payload has no scope its message can be worked out from$/,
+        /^A notification's payload has no consentScope its message can be worked out from$/,
       );
     });
 
@@ -235,7 +235,7 @@ describe('describeNotification (#1608)', () => {
       NotificationType.PluginReviewPending,
     ])('%s: refuses a household plugin consent payload with no householdName (#1645)', (type) => {
       const payload: PluginConsentOwedPayload = JSON.parse(
-        '{"pluginName":"Demo Sink","pluginSlug":"demo-sink","version":"2.0.0","scope":"household",' +
+        '{"pluginName":"Demo Sink","pluginSlug":"demo-sink","version":"2.0.0","consentScope":"household",' +
           '"householdId":"household-1","permissionSlugs":[]}',
       );
 
@@ -250,7 +250,7 @@ describe('describeNotification (#1608)', () => {
       NotificationType.PluginReviewPending,
     ])('%s: refuses a household plugin consent payload with no householdId (#1645)', (type) => {
       const payload: PluginConsentOwedPayload = JSON.parse(
-        '{"pluginName":"Demo Sink","pluginSlug":"demo-sink","version":"2.0.0","scope":"household",' +
+        '{"pluginName":"Demo Sink","pluginSlug":"demo-sink","version":"2.0.0","consentScope":"household",' +
           '"householdName":"The Meeples","permissionSlugs":[]}',
       );
 

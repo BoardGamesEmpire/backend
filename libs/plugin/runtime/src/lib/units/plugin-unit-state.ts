@@ -33,17 +33,19 @@ const STATE_OF_DORMANCY: { readonly [D in PluginUnitDormancy]: D & PluginUnitSta
  * anyone while it is off; the ability path refuses an unreadable manifest,
  * PR #1155 review). A dormancy of `needs_configuration` follows, cured by
  * supplying a conforming document; neither is hidden behind consent the unit
- * could give and still not be served. A unit owing re-consent reads
- * `review_pending`; only then `on`.
+ * could give and still not be served. A unit whose consent standing holds it
+ * in review reads `review_pending`; only then `on`.
  *
- * A unit owes re-consent when a required permission is outstanding, or when
- * an optional permission it granted has a risk that has since risen
- * (`risk_raised`): activation asks it to re-consent to that one too, so the
- * state agrees with what it was told (#1661). An optional permission the unit
- * refused or never chose only switches its feature off, and one the server
- * owns (`outstanding_elsewhere`) is not the unit's to answer, so neither holds
- * it in review (#1149). The Server unit is read by the same rule: stale
- * consent on an optional server-scope permission holds it in review too.
+ * The standing holds the unit in review when a required permission is
+ * outstanding, whether the unit owes it or a server admin must answer it
+ * (`outstanding_elsewhere`), or when an optional permission it granted has a
+ * risk that has since risen (`risk_raised`): activation asks it to re-consent
+ * to that one too, so the state agrees with what it was told (#1661). An
+ * optional permission the unit refused or never chose only switches its
+ * feature off, and an optional one the server owns is not the unit's to
+ * answer, so neither holds it in review (#1149). The Server unit is read by
+ * the same rule: stale consent on an optional server-scope permission holds it
+ * in review too.
  */
 export function derivePluginUnitState(input: {
   readonly anchored: boolean;

@@ -67,7 +67,7 @@ const TARGETS: Record<NotificationTarget['kind'], { model: string; optional: str
   dataGateway: { model: 'DataGatewayNotificationTargetDto', required: ['gatewayId'], optional: [] },
   pluginConsent: {
     model: 'PluginConsentNotificationTargetDto',
-    required: ['pluginSlug', 'scope'],
+    required: ['pluginSlug', 'consentScope'],
     optional: ['householdId'],
   },
 };
@@ -239,15 +239,15 @@ describe('the notification row models against the rows the api returns (#1608)',
   // A household unit's target and a user unit's share one model, whose
   // household is optional (#1645). The model has exactly the fields of the two
   // shapes together, a field optional where either shape leaves it out, and
-  // the scopes of the two, and each shape fits it.
+  // the consent scopes of the two, and each shape fits it.
   it('has one model for both shapes of a plugin consent target, and each shape fits it', () => {
     type Model = ByKind<TargetDto>['pluginConsent'];
     type Shapes = ByKind<NotificationTarget>['pluginConsent'];
     const fields: Same<Flat<Model>, Merged<Shapes>> = true;
-    const scope: Same<Model['scope'], Shapes['scope']> = true;
+    const consentScope: Same<Model['consentScope'], Shapes['consentScope']> = true;
     const fits: [Shapes] extends [Model] ? true : false = true;
 
-    expect([fields, scope, fits]).toEqual([true, true, true]);
+    expect([fields, consentScope, fits]).toEqual([true, true, true]);
   });
 
   // The markers are text by the time the response leaves the api.

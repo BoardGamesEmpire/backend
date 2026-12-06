@@ -281,7 +281,7 @@ export class PluginConsentNotifier {
  * One row per person per unit, household units first: each household unit's
  * household owners and household admins, then each user unit's user. Only
  * the payload differs between the notices, so `payloadOf` builds it from the
- * unit and the scope fields every consent payload carries.
+ * unit and the consent-scope fields every consent payload carries.
  */
 function unitRows<
   T extends NotificationType,
@@ -300,13 +300,13 @@ function unitRows<
       rows.push({
         userId,
         type,
-        payload: payloadOf(unit, { scope: 'household', householdId: unit.householdId, householdName }),
+        payload: payloadOf(unit, { consentScope: 'household', householdId: unit.householdId, householdName }),
       });
     }
   }
 
   for (const unit of units.user) {
-    rows.push({ userId: unit.userId, type, payload: payloadOf(unit, { scope: 'user' }) });
+    rows.push({ userId: unit.userId, type, payload: payloadOf(unit, { consentScope: 'user' }) });
   }
 
   return rows;

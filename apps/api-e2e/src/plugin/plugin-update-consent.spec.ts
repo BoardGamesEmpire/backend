@@ -829,14 +829,14 @@ describe('plugin update consent (approve/reject/pending)', () => {
             title: `Demo Sink needs a review for ${owing.name}`,
             body: expect.stringContaining('1.3.0'),
           },
-          target: { kind: 'pluginConsent', pluginSlug: plugin.slug, scope: 'household', householdId: owing.id },
+          target: { kind: 'pluginConsent', pluginSlug: plugin.slug, consentScope: 'household', householdId: owing.id },
         }),
       ]);
       expect(await readAs(userSettled)).toEqual([
         expect.objectContaining({
           type: NotificationType.PluginUpdateActivated,
           message: { title: 'Demo Sink was updated', body: expect.stringContaining('1.3.0') },
-          target: { kind: 'pluginConsent', pluginSlug: plugin.slug, scope: 'user' },
+          target: { kind: 'pluginConsent', pluginSlug: plugin.slug, consentScope: 'user' },
         }),
       ]);
     });
@@ -899,7 +899,7 @@ describe('plugin update consent (approve/reject/pending)', () => {
         );
 
         expect(reviewPending.payload).toMatchObject({
-          scope: 'household',
+          consentScope: 'household',
           householdId: household.id,
           permissionSlugs: [HOUSEHOLD_OPTIONAL_CHECK.slug],
         });

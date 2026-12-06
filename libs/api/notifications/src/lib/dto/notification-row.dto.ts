@@ -94,7 +94,7 @@ export class DataGatewayNotificationTargetDto implements TargetOf<'dataGateway'>
 }
 
 /**
- * A pluginConsent target takes one of two shapes, told apart by `scope`: a
+ * A pluginConsent target takes one of two shapes, told apart by `consentScope`: a
  * household unit's carries the household, a user unit's carries none (#1645).
  * OpenAPI maps a `kind` to one model, so this is one model with the household
  * left optional; the spec checks that each shape fits it.
@@ -110,11 +110,11 @@ export class PluginConsentNotificationTargetDto {
     enum: ['household', 'user'],
     description: "Whose consent it is: a household's, or the reader's own.",
   })
-  scope!: 'household' | 'user';
+  consentScope!: 'household' | 'user';
 
   @ApiPropertyOptional({
     description:
-      'The household whose consent it is. Present exactly when `scope` is `household`; left out when it is `user`.',
+      'The household whose consent it is. Present exactly when `consentScope` is `household`; left out when it is `user`.',
   })
   householdId?: string;
 }

@@ -5,7 +5,7 @@ import type { PluginConsentRefPayload, PluginConsentUnitPayload } from '../inter
 import type { NotificationDescribers, NotificationDescription, NotificationTarget } from './notification-description';
 import { describeAs, unreadableField } from './notification-description';
 
-/** The title keys of a plugin consent type, one per scope. */
+/** The title keys of a plugin consent type, one per consent scope. */
 interface ConsentTitles {
   household: I18nPath;
   user: I18nPath;
@@ -19,8 +19,8 @@ interface ConsentUnitReading {
 
 /**
  * The title and the target for the unit a plugin consent notification is
- * about. `scope` picks between a household's statement and a user's, so a row
- * without a scope this build knows throws rather than be shown as either
+ * about. `consentScope` picks between a household's statement and a user's, so
+ * a row without a consent scope this build knows throws rather than be shown as either
  * (#1645). Every plugin consent type words its title the same two ways, so
  * one lookup serves them all.
  */
@@ -30,24 +30,24 @@ function consentUnit(
 ): ConsentUnitReading {
   const { pluginSlug } = payload;
 
-  switch (payload.scope) {
+  switch (payload.consentScope) {
     case 'household': {
       const { householdId, householdName } = payload;
 
       return {
-        target: { kind: 'pluginConsent', pluginSlug, scope: 'household', householdId },
+        target: { kind: 'pluginConsent', pluginSlug, consentScope: 'household', householdId },
         title: (pluginName) => t(titles.household, { pluginName, householdName }),
       };
     }
 
     case 'user':
       return {
-        target: { kind: 'pluginConsent', pluginSlug, scope: 'user' },
+        target: { kind: 'pluginConsent', pluginSlug, consentScope: 'user' },
         title: (pluginName) => t(titles.user, { pluginName }),
       };
 
     default:
-      throw unreadableField('scope');
+      throw unreadableField('consentScope');
   }
 }
 

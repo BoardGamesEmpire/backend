@@ -335,7 +335,7 @@ export interface UsernameVariantAssignedPayload {
  * is always the recipient's own, so it names no one.
  */
 export type PluginConsentUnitPayload =
-  { householdId: string; householdName: string; scope: 'household' } | { scope: 'user' };
+  { consentScope: 'household'; householdId: string; householdName: string } | { consentScope: 'user' };
 
 /**
  * The plugin and the version a consent notification is about (#1645).

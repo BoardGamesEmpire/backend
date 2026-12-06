@@ -11,8 +11,8 @@ export type NotificationTarget =
   | { eventId?: string; householdId?: string; inviteId: string; kind: 'receivedInvite' }
   | { batchId: string; kind: 'importBatch' }
   | { gatewayId: string; kind: 'dataGateway' }
-  | { householdId: string; kind: 'pluginConsent'; pluginSlug: string; scope: 'household' }
-  | { kind: 'pluginConsent'; pluginSlug: string; scope: 'user' };
+  | { consentScope: 'household'; householdId: string; kind: 'pluginConsent'; pluginSlug: string }
+  | { consentScope: 'user'; kind: 'pluginConsent'; pluginSlug: string };
 
 /** What a notification says, in plain text. */
 export interface NotificationMessage {
