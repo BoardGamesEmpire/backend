@@ -6,6 +6,7 @@ import { ConfigService } from '@nestjs/config';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { Pool } from 'pg';
 import { Prisma, PrismaClient } from './client';
+import { connectionStringParams, databasePoolConfig } from './pool-config';
 
 /**
  * Names the log levels Prisma may emit as events, so `$on` accepts them.
@@ -40,8 +41,9 @@ export class DatabaseService
     Logger.log('Initializing DatabaseService', DatabaseService.name);
 
     const connectionString = configService.getOrThrow<string>('database.url');
-    const schema = new URL(connectionString).searchParams.get('schema') ?? configService.get<string>('database.schema');
-    const pool = new Pool({ connectionString });
+    const schema =
+      connectionStringParams(connectionString).get('schema') ?? configService.get<string>('database.schema');
+    const pool = new Pool(databasePoolConfig(connectionString));
     // Queries are opt-in, because a query line is noise in development and
     // the log is no place for their parameters.
     const levels: Prisma.LogLevel[] = [

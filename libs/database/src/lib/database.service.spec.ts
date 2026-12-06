@@ -4,10 +4,12 @@ import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { TestingModule } from '@nestjs/testing';
 import { Test } from '@nestjs/testing';
+import { PrismaPg } from '@prisma/adapter-pg';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { get } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { DatabaseService } from './database.service';
+import { DATABASE_CONNECT_TIMEOUT_MS } from './pool-config';
 
 jest.mock('./client', () => {
   class MockPrismaClient {
@@ -41,6 +43,8 @@ jest.mock('@prisma/adapter-pg', () => ({
 // any real handles and lets us assert pool lifecycle + gauge reads.
 jest.mock('pg', () => {
   class MockPool {
+    constructor(public readonly config: unknown) {}
+
     public totalCount = 7;
     public idleCount = 2;
     public waitingCount = 1;
@@ -51,6 +55,7 @@ jest.mock('pg', () => {
 });
 
 interface MockPoolInstance {
+  config: unknown;
   end: jest.Mock<Promise<void>, []>;
   idleCount: number;
   options: { max: number };
@@ -139,6 +144,29 @@ describe('DatabaseService', () => {
 
   it('should be defined', () => {
     expect(service).toBeDefined();
+  });
+
+  it("pins the pool's database session to UTC (#1442)", () => {
+    expect(getPool(service).config).toEqual(
+      expect.objectContaining({ options: expect.stringMatching(/-c TimeZone=UTC$/) }),
+    );
+  });
+
+  it("bounds the pool's connect at 10 seconds (#447)", () => {
+    expect(getPool(service).config).toEqual(
+      expect.objectContaining({ connectionTimeoutMillis: DATABASE_CONNECT_TIMEOUT_MS }),
+    );
+  });
+
+  it('reads the schema from a socket-form URL, which new URL refuses (#1442)', () => {
+    const config = {
+      get: () => undefined,
+      getOrThrow: () => 'postgres://u:p@/db?host=/var/run/postgresql&schema=bge',
+    } as unknown as ConfigService;
+
+    new DatabaseService(config);
+
+    expect(PrismaPg).toHaveBeenLastCalledWith(expect.anything(), { schema: 'bge' });
   });
 
   describe('onModuleInit', () => {

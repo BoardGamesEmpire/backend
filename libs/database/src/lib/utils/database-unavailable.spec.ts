@@ -7,8 +7,10 @@ import {
   connectionNotQueryable,
   connectionRefusedAtEveryAddress,
   connectionTerminated,
+  connectTimedOut,
   databaseUnreachable,
   deadlock,
+  poolWaitTimedOut,
   serverClosedConnection,
   transactionExpired,
   transactionStartTimedOut,
@@ -33,6 +35,8 @@ describe('isDatabaseUnavailableError (#1172)', () => {
     ['a host with no route (EHOSTUNREACH)', unmappedSocketError('EHOSTUNREACH')],
     ['a resolver that is down (EAI_AGAIN)', unmappedSocketError('EAI_AGAIN')],
     ['a transaction that could not start in time (P2028)', transactionStartTimedOut()],
+    ['a connect the server never answered within the pool bound (#447)', connectTimedOut()],
+    ['a read queued behind a full pool past the pool bound (#447)', poolWaitTimedOut()],
   ])('accepts %s', (_, error) => {
     expect(isDatabaseUnavailableError(error)).toBe(true);
   });

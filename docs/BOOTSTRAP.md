@@ -105,6 +105,8 @@ ALTER DEFAULT PRIVILEGES FOR ROLE bge_migrator IN SCHEMA public
 
 Statement pooling (`pool_mode = statement`) cannot be used. It refuses a transaction that outlasts one statement: PgBouncer closes the server connection of any statement that leaves a transaction open, and the bootstrap lock's attempt leaves its transaction open for the whole boot.
 
+Through PgBouncer, use version 1.20 or later. The server's connection pools set the time zone of each database session they open to UTC with the `options` startup parameter, and earlier versions refuse every connection that carries one (#1442).
+
 The migrations cannot go through transaction pooling. The migration credential, `DATABASE_MIGRATION_URL` or `DATABASE_URL` when it is unset, must be a direct connection or session pooling, because Prisma Migrate needs one session for its whole run. So when `DATABASE_URL` goes through a transaction pooler, give the api `DATABASE_MIGRATION_URL` with a direct connection ("The migration credential", above). Without it, `prisma migrate deploy` goes through the pooler, and what happens depends on which server connections its statements land on. Prisma's documentation reports errors on its locks, its session state and its prepared statements; the api then refuses its boot with that output. A run that fails partway can leave a migration started and not finished, which the next boot refuses. A quiet pooler may let a run through, so one success proves nothing.
 
 Through a connection pooler, two settings matter:
