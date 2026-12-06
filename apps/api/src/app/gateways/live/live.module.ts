@@ -7,6 +7,7 @@ import { Global, Module } from '@nestjs/common';
 import { DiscoveryModule } from '@nestjs/core';
 import { WsFrameScope } from '../base/ws-frame-scope';
 import { WsTranslator } from '../base/ws-translator';
+import { LiveFrameOrder } from './live-frame-order';
 import { LiveTopicRegistry } from './live-topic.registry';
 import { LiveGateway } from './live.gateway';
 import { SocketLivePublisher } from './socket-live.publisher';
@@ -19,12 +20,14 @@ import { SocketLivePublisher } from './socket-live.publisher';
  * Global so that a provider in any feature module can inject `LIVE_PUBLISHER`
  * knowing only `@bge/live`, never importing this module.
  *
- * The other imports are what the gateway and the guards and filter
- * `AuthenticatedGateway` binds resolve from this module: `AuthService` for the
+ * The other imports are what the gateway, the guards `AuthenticatedGateway`
+ * binds and `LiveFrameFilter` resolve from this module: `AuthService` for the
  * handshake and the session guard, `WsActorScope` for each frame's scope,
  * `AuditContextService` for the error filter, and `LocaleResolutionService`
  * for the translator. `WsFrameScope` and `WsTranslator` hold no state, so this
  * module provides its own, as AppModule does for `games/search`.
+ * `LiveFrameOrder` is shared by the gateway and its filter, which ends a frame
+ * refused before its handler.
  */
 @Global()
 @Module({
@@ -32,6 +35,7 @@ import { SocketLivePublisher } from './socket-live.publisher';
   providers: [
     WsFrameScope,
     WsTranslator,
+    LiveFrameOrder,
     LiveTopicRegistry,
     SocketLivePublisher,
     { provide: LIVE_PUBLISHER, useExisting: SocketLivePublisher },

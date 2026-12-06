@@ -24,10 +24,10 @@ import {
   userRoom,
 } from '@bge/live';
 import type { UserWithRoles } from '@bge/permissions';
-import { PERMISSIONS_CACHE, PermissionsModule, PermissionsService } from '@bge/permissions';
+import { PERMISSIONS_CACHE, PermissionsModule, PermissionsService, PoliciesGuard } from '@bge/permissions';
 import type { WsErrorPayload } from '@bge/shared';
 import { WsErrorEvents } from '@bge/shared';
-import type { INestApplication } from '@nestjs/common';
+import type { ExecutionContext, INestApplication } from '@nestjs/common';
 import { Inject, Injectable, Logger, Module } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { ThrottlerModule, ThrottlerStorageService } from '@nestjs/throttler';
@@ -41,6 +41,7 @@ import type { Namespace } from 'socket.io';
 import type { Socket as ClientSocket } from 'socket.io-client';
 import { io } from 'socket.io-client';
 import { createThrottlers } from '../../lib/throttlers';
+import { LiveFrameOrder } from './live-frame-order';
 import { LiveModule } from './live.module';
 import { SocketLivePublisher } from './socket-live.publisher';
 
@@ -918,6 +919,104 @@ describe('LiveGateway (over a real socket) (#1533)', () => {
         expect(frames.map(({ event }) => event)).toEqual([LiveEvents.Subscribed, 'sentinel']);
         expect(frames.filter(({ args }) => JSON.stringify(args).includes(older.correlationId))).toEqual([]);
       });
+
+      // A frame refused before its handler ends only in the gateway's filter.
+      // Left in flight, it would keep every later frame's live topic held for
+      // the socket's life (#1533).
+      it('lets a later live topic go once a frame held in a guard before it is refused by the pipe (#1533)', async () => {
+        const socket = await connectedAs(OWNER);
+        const order = app.get(LiveFrameOrder);
+        const topic = noteTopic(OWNER, 'groceries');
+        const held = holdNextSessionLookup();
+        const invalid = { correlationId: randomUUID(), topic: 42 };
+
+        const refusal = subscribe(socket, invalid);
+        await held.started;
+
+        const serverSocket = namespace.sockets.get(String(socket.id)) as NonNullable<
+          ReturnType<typeof namespace.sockets.get>
+        >;
+        const leave = jest.spyOn(serverSocket, 'leave');
+        socket.emit(LiveEvents.Unsubscribe, { topic });
+        await until(() => leave.mock.calls.some(([room]) => room === liveTopicRoom(topic)));
+
+        expect(order.heldTopicCount(serverSocket)).toBe(1);
+
+        held.release();
+
+        expect(await refusal).toMatchObject({ refused: { statusCode: 400, correlationId: invalid.correlationId } });
+        expect(order.heldTopicCount(serverSocket)).toBe(0);
+      });
+    });
+  });
+
+  // LiveFrameOrder holds a live topic's latest frame only while a frame sent
+  // before it is in flight, so every frame must end: in its handler, or in
+  // LiveFrameFilter when it is refused first. A filter bound after
+  // LiveFrameFilter is tried before it, and an interceptor that swallows the
+  // pipe's refusal keeps it from any filter; either leaves the frame in
+  // flight, and the socket holds every later live topic for good (#1533).
+  describe('every way a live frame ends (#1533)', () => {
+    /**
+     * Fails unless every live frame the socket has sent has ended. A frame
+     * still in flight keeps the live topic of any frame sent after it held,
+     * so once a probe unsubscribe sent now is handled, the socket must come
+     * to hold nothing. Waits on the probe alone, never on the frame's answer,
+     * so a frame that is never answered fails here rather than timing out.
+     */
+    const expectEveryFrameEnded = async (socket: ClientSocket): Promise<void> => {
+      const serverSocket = namespace.sockets.get(String(socket.id)) as NonNullable<
+        ReturnType<typeof namespace.sockets.get>
+      >;
+      const order = app.get(LiveFrameOrder);
+      const probe = noteTopic(OWNER, `probe-${randomUUID()}`);
+      const leave = jest.spyOn(serverSocket, 'leave');
+
+      socket.emit(LiveEvents.Unsubscribe, { topic: probe });
+      await until(() => leave.mock.calls.some(([room]) => room === liveTopicRoom(probe)));
+      for (let attempt = 0; attempt < 100 && order.heldTopicCount(serverSocket) > 0; attempt++) {
+        await delay(10);
+      }
+
+      expect(order.heldTopicCount(serverSocket)).toBe(0);
+    };
+
+    it.each<[string, (socket: ClientSocket) => void]>([
+      [
+        'a subscribe its handler answers',
+        (socket) => socket.emit(LiveEvents.Subscribe, { correlationId: randomUUID(), topic: noteTopic(OWNER, 'a') }),
+      ],
+      [
+        'a subscribe its handler refuses, thrown for the filter to answer',
+        (socket) => socket.emit(LiveEvents.Subscribe, { correlationId: randomUUID(), topic: noteTopic(OTHER, 'b') }),
+      ],
+      ['an unsubscribe its handler handles', (socket) => socket.emit(LiveEvents.Unsubscribe, { topic: 'note:c' })],
+      [
+        'a subscribe the pipe refuses',
+        (socket) => socket.emit(LiveEvents.Subscribe, { correlationId: randomUUID(), topic: 42 }),
+      ],
+      [
+        'an unsubscribe a guard refuses',
+        (socket) => {
+          const refusedTopic = noteTopic(OWNER, 'refused-by-a-guard');
+          const canActivate = PoliciesGuard.prototype.canActivate;
+          jest.spyOn(PoliciesGuard.prototype, 'canActivate').mockImplementation(function (
+            this: PoliciesGuard,
+            context: ExecutionContext,
+          ) {
+            const { topic } = context.switchToWs().getData<{ topic?: unknown }>();
+
+            return topic === refusedTopic ? false : canActivate.call(this, context);
+          });
+          socket.emit(LiveEvents.Unsubscribe, { topic: refusedTopic });
+        },
+      ],
+    ])('ends %s (#1533)', async (_path, send) => {
+      const socket = await connectedAs(OWNER);
+
+      send(socket);
+
+      await expectEveryFrameEnded(socket);
     });
   });
 

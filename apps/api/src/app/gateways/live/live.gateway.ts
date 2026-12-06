@@ -10,17 +10,18 @@ import {
   MAX_LIVE_TOPICS_PER_SOCKET,
 } from '@bge/live';
 import type { BaseClientData } from '@bge/shared';
-import type { ExecutionContext } from '@nestjs/common';
-import { createParamDecorator, HttpException, Logger, UsePipes } from '@nestjs/common';
+import { HttpException, Logger, UseFilters, UsePipes } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { ConnectedSocket, MessageBody, SubscribeMessage, WebSocketGateway } from '@nestjs/websockets';
 import { Http } from '@status/codes';
-import type { Event, Namespace, Socket } from 'socket.io';
+import type { Namespace, Socket } from 'socket.io';
 import { AuthenticatedGateway } from '../base/authenticated.gateway';
 import { WsFrameScope } from '../base/ws-frame-scope';
 import { WsTranslator } from '../base/ws-translator';
 import { WsValidationPipe } from '../base/ws-validation.pipe';
 import { SubscribeLiveTopicDto, UnsubscribeLiveTopicDto } from './dto/live-topic-frame.dto';
+import { LiveFrameArrival, LiveFrameOrder } from './live-frame-order';
+import { LiveFrameFilter } from './live-frame.filter';
 import { LiveTopicRegistry } from './live-topic.registry';
 import { SocketLivePublisher } from './socket-live.publisher';
 
@@ -60,61 +61,6 @@ const liveFramePipe = (): WsValidationPipe =>
     },
   });
 
-/** The frames whose order on a socket decides a live topic (#1533). */
-const ORDERED_LIVE_FRAMES: ReadonlySet<string> = new Set([LiveEvents.Subscribe, LiveEvents.Unsubscribe]);
-
-/**
- * Each live frame's place in the order frames reached the server, keyed by the
- * frame's body as socket.io handed it over (#1533). Guards await, so frames
- * reach their handlers in whatever order their guards finish, not the order
- * they were sent. The number is given before any guard runs. Keyed weakly, so
- * a frame a guard or the pipe refuses leaves nothing behind.
- */
-const liveFrameArrivals = new WeakMap<object, number>();
-
-/** Counts arrivals across every socket, so a number is never given twice. */
-let liveFrameArrivalCount = 0;
-
-/** Whether a frame's body can carry an arrival number: only an object can be a WeakMap key (#1533). */
-const isNumberable = (body: unknown): body is object => typeof body === 'object' && body !== null;
-
-/** Numbers each live frame `client` sends as it arrives, before Nest runs a guard on it (#1533). */
-function numberLiveFrames(client: Socket): void {
-  client.use(([event, body]: Event, next) => {
-    if (ORDERED_LIVE_FRAMES.has(event) && isNumberable(body)) {
-      liveFrameArrivals.set(body, ++liveFrameArrivalCount);
-    }
-
-    next();
-  });
-}
-
-/**
- * The handler's frame's arrival number (#1533). Read from the body socket.io
- * handed over, since the pipe answers with a new object. The pipe passes a
- * custom parameter through untouched.
- *
- * Nest reads this alongside the body's pipe, not after it, and answers
- * whichever fails first. A body that isn't an object, such as `null`, was
- * never numbered, and the pipe refuses it with a 400. Throwing here would
- * answer it with a 500 first, so it gets `NaN`, which the handler never sees.
- * An object body that reached a handler without a number is a bug, thrown
- * rather than ordered by guess.
- */
-const LiveFrameArrival = createParamDecorator((_data: unknown, context: ExecutionContext): number => {
-  const body: unknown = context.switchToWs().getData();
-  if (!isNumberable(body)) {
-    return Number.NaN;
-  }
-
-  const arrival = liveFrameArrivals.get(body);
-  if (arrival === undefined) {
-    throw new Error('A live frame reached its handler without an arrival number');
-  }
-
-  return arrival;
-});
-
 /**
  * The live namespace, where a client follows live topics (#1533). The
  * gateway is the boundary: a socket joins a live topic's room only after the
@@ -128,28 +74,19 @@ const LiveFrameArrival = createParamDecorator((_data: unknown, context: Executio
  * session, throttle and frame-scope guards still run on every frame. The
  * throttle counts the live frames against a limit of their own, sized to the
  * cap rather than the app's default.
+ *
+ * `LiveFrameOrder` keeps each socket's frames in the order it sent them. Every
+ * frame it numbers is ended once: by its handler, or, when a guard or the pipe
+ * refuses it first, by `LiveFrameFilter`, bound here in place of
+ * `WsErrorFilter`.
  */
 @WebSocketGateway({
   namespace: 'live',
   cors: { origin: '*', credentials: true },
 })
+@UseFilters(LiveFrameFilter)
 export class LiveGateway extends AuthenticatedGateway {
   protected readonly logger = new Logger(LiveGateway.name);
-
-  /**
-   * The arrival number of the latest frame about each live topic that reached
-   * its handler, per socket. A frame's guards and a subscribe's type both
-   * await, so an older frame can reach its handler, or an older allow can
-   * answer, after a later frame was handled. Acting then would undo what the
-   * later frame did (#1533).
-   *
-   * An entry outlives its frame, since an older frame may still be in its
-   * guards, and lasts as long as the socket. Only a frame the throttle, the
-   * pipe and every guard let through adds one, so the throttle bounds how many
-   * a socket holds. Kept off `client.data`, which holds only what the
-   * handshake established.
-   */
-  private readonly latestFrames = new WeakMap<Socket, Map<string, number>>();
 
   /**
    * The arrival number of the subscribe in flight to each live topic, per
@@ -161,6 +98,7 @@ export class LiveGateway extends AuthenticatedGateway {
   constructor(
     override readonly authService: AuthService,
     frameScope: WsFrameScope,
+    private readonly order: LiveFrameOrder,
     private readonly publisher: SocketLivePublisher,
     private readonly registry: LiveTopicRegistry,
     translator: WsTranslator,
@@ -177,7 +115,7 @@ export class LiveGateway extends AuthenticatedGateway {
   /** Numbers the connection's live frames as they arrive, so the handlers can tell their order (#1533). */
   override handleConnection(client: Socket): void {
     super.handleConnection(client);
-    numberLiveFrames(client);
+    this.order.watch(client);
   }
 
   /**
@@ -208,21 +146,10 @@ export class LiveGateway extends AuthenticatedGateway {
     @MessageBody() dto: SubscribeLiveTopicDto,
     @LiveFrameArrival() arrival: number,
   ): Promise<void> {
-    const { correlationId, topic } = dto;
-    if (!this.takeTurn(client, topic, arrival)) {
-      this.logger.debug(`Live subscribe overtaken by a later frame: socketId=${client.id} topic=${topic}`);
-      return;
-    }
-
-    const pending = this.socketMap(this.pendingSubscribes, client);
-    pending.set(topic, arrival);
-
     try {
-      await this.checkAndJoin(client, liveTopicRoom(topic), arrival, correlationId, topic);
+      await this.subscribeInTurn(client, dto, arrival);
     } finally {
-      if (pending.get(topic) === arrival) {
-        pending.delete(topic);
-      }
+      this.order.release(client, arrival);
     }
   }
 
@@ -243,8 +170,36 @@ export class LiveGateway extends AuthenticatedGateway {
     @MessageBody() dto: UnsubscribeLiveTopicDto,
     @LiveFrameArrival() arrival: number,
   ): Promise<void> {
-    const { topic } = dto;
-    if (!this.takeTurn(client, topic, arrival)) {
+    try {
+      await this.unsubscribeInTurn(client, dto.topic, arrival);
+    } finally {
+      this.order.release(client, arrival);
+    }
+  }
+
+  /** The subscribe, once it has its turn: recorded as pending for the cap while it is checked and joined. */
+  private async subscribeInTurn(client: Socket, dto: SubscribeLiveTopicDto, arrival: number): Promise<void> {
+    const { correlationId, topic } = dto;
+    if (!this.order.takeTurn(client, topic, arrival)) {
+      this.logger.debug(`Live subscribe overtaken by a later frame: socketId=${client.id} topic=${topic}`);
+      return;
+    }
+
+    const pending = this.socketMap(this.pendingSubscribes, client);
+    pending.set(topic, arrival);
+
+    try {
+      await this.checkAndJoin(client, liveTopicRoom(topic), arrival, correlationId, topic);
+    } finally {
+      if (pending.get(topic) === arrival) {
+        pending.delete(topic);
+      }
+    }
+  }
+
+  /** The unsubscribe, once it has its turn. */
+  private async unsubscribeInTurn(client: Socket, topic: string, arrival: number): Promise<void> {
+    if (!this.order.takeTurn(client, topic, arrival)) {
       this.logger.debug(`Live unsubscribe overtaken by a later frame: socketId=${client.id} topic=${topic}`);
       return;
     }
@@ -284,7 +239,7 @@ export class LiveGateway extends AuthenticatedGateway {
       // Overtaken by a later frame about this live topic, whose outcome
       // stands: leaving would undo a later subscribe's join, and answering
       // would contradict its answer (#1533).
-      if (!this.isLatest(client, topic, arrival)) {
+      if (!this.order.isLatest(client, topic, arrival)) {
         this.logOvertakenFailure(client, topic, error);
         return;
       }
@@ -308,7 +263,7 @@ export class LiveGateway extends AuthenticatedGateway {
     // Also checked with no await before the join. A later subscribe or
     // unsubscribe of this live topic was handled while this one's type
     // decided, so this older answer is dropped (#1533).
-    if (!this.isLatest(client, topic, arrival)) {
+    if (!this.order.isLatest(client, topic, arrival)) {
       this.logger.debug(`Live subscribe overtaken by a later frame: socketId=${client.id} topic=${topic}`);
       return;
     }
@@ -344,10 +299,6 @@ export class LiveGateway extends AuthenticatedGateway {
     throw authorization.refusal === 'not-found' ? liveTopicNotFound() : authorization.refusal;
   }
 
-  private isLatest(client: Socket, topic: string, arrival: number): boolean {
-    return this.latestFrames.get(client)?.get(topic) === arrival;
-  }
-
   /**
    * Logs the failure of a subscribe a later frame overtook. A refusal, an
    * HTTP exception below 500, is expected, so it stays at debug. Anything
@@ -369,21 +320,6 @@ export class LiveGateway extends AuthenticatedGateway {
       `Live subscribe failed unexpectedly, overtaken by a later frame: socketId=${client.id} topic=${topic}: ${message}`,
       stack,
     );
-  }
-
-  /**
-   * Records a frame about `topic` as the socket's latest, unless a frame sent
-   * after it was already handled, in which case it must not act (#1533).
-   */
-  private takeTurn(client: Socket, topic: string, arrival: number): boolean {
-    const latest = this.socketMap(this.latestFrames, client);
-    if ((latest.get(topic) ?? 0) > arrival) {
-      return false;
-    }
-
-    latest.set(topic, arrival);
-
-    return true;
   }
 
   /** The socket's own map in `perSocket`, made on first use. */
