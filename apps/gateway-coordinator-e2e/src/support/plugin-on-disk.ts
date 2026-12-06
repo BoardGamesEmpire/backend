@@ -38,8 +38,8 @@ export interface FixturePlacement {
 
   /**
    * Top-level plugin manifest fields that replace the fixture's, such as a
-   * `config` with a settings schema of the spec's own (#697). `slug` and
-   * `version` still come from the placement and its build.
+   * `config` whose server part has a settings schema of the spec's own (#697,
+   * #581). `slug` and `version` still come from the placement and its build.
    */
   readonly manifestFields?: Readonly<Record<string, unknown>>;
 
@@ -185,8 +185,8 @@ function validatedManifest(placed: PlacedPlugin): PluginManifest {
 
 /** The plugin manifest as a plugin's row stores it, in `manifestJson`: the validated one. */
 export function storedManifest(placed: PlacedPlugin): Prisma.InputJsonValue {
-  // A validated manifest is plain JSON. Its config schema is typed as a
-  // record of unknown values, which Prisma's JSON input type doesn't take.
+  // A validated manifest is plain JSON. Its settings schemas are typed as
+  // records of unknown values, which Prisma's JSON input type doesn't take.
   return validatedManifest(placed) as Prisma.InputJsonValue;
 }
 

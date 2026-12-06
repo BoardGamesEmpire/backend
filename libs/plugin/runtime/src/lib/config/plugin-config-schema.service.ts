@@ -9,7 +9,7 @@ import { PluginConfigSchemaUnusableError } from './config-schema.errors';
 export interface PluginConfigValidationInput {
   readonly config: Record<string, unknown>;
 
-  /** The manifest's `config.schema` document, opaque until here. */
+  /** The schema of one settings part of the manifest (#581), opaque until here. */
   readonly schema: Record<string, unknown>;
 
   readonly slug: string;
@@ -19,8 +19,9 @@ export interface PluginConfigValidationInput {
 }
 
 /**
- * Evaluates config payloads against a manifest's `config.schema`
- * (#320; shared verbatim by the household/user config writes). The
+ * Evaluates settings payloads against the schema of one of a manifest's
+ * settings parts (#320, #581; shared verbatim by the server, household and
+ * user settings writes). The
  * supported dialect is pinned to JSON Schema draft 2020-12 — the same
  * dialect the manifest lib's own emitted artifact uses — via ajv's
  * dedicated 2020 build, with `ajv-formats` asserting format keywords.

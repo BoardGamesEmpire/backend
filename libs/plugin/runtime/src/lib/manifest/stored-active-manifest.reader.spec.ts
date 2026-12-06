@@ -12,6 +12,9 @@ describe('StoredActiveManifestReader (#577, #1151)', () => {
 
   const manifest = buildPluginManifest({
     scope: 'household',
+    config: {
+      household: { schema: { type: 'object', properties: { channel: { type: 'string' } } }, required: false },
+    },
     permissions: {
       declares: ['manage:digest'],
       checks: [
@@ -46,12 +49,14 @@ describe('StoredActiveManifestReader (#577, #1151)', () => {
     });
   });
 
-  it('answers a manifest whose config schema judges documents (#1151)', () => {
+  it('answers a manifest whose settings parts judge documents (#1151, #581)', () => {
     const result = reader.read({ slug: 'demo-sink', version: '1.2.0', manifestJson: manifest });
+    const held = (document: unknown) => ({ document, secrets: new Set<string>() });
 
-    // The fixture's schema types webhookUrl as a string.
-    expect(result.valid && result.manifest.judgeConfig({ webhookUrl: 'https://x.test' })).toBe('conforms');
-    expect(result.valid && result.manifest.judgeConfig({ webhookUrl: 42 })).toBe('rejected');
+    // The household part types channel as a string.
+    expect(result.valid && result.manifest.judgeSettings('household', held({ channel: 'general' }))).toBe('conforms');
+    expect(result.valid && result.manifest.judgeSettings('household', held({ channel: 42 }))).toBe('rejected');
+    expect(result.valid && result.manifest.parts).toEqual({ household: true, server: true, user: false });
   });
 
   it('reports a manifest whose version disagrees with the row as invalid', () => {

@@ -280,9 +280,9 @@ export class PluginsController {
   }
 
   @ApiOperation({
-    summary: 'Replace the server-scope plugin configuration',
+    summary: "Replace the server's plugin settings",
     description:
-      "Validates the payload against the manifest's config.schema (422 with issues[] on violation), persists it, " +
+      "Validates the payload against the manifest's config.server schema (422 with issues[] on violation), persists it, " +
       'and triggers the config hot-reload. The document the plugin already holds, in any key order, changes ' +
       'nothing: it is not written and triggers no reload (#903). When the plugin is switched on but not loaded ' +
       'where its category runs, the write also sets restartRequired, and the plugin loads at the next restart ' +
@@ -292,7 +292,12 @@ export class PluginsController {
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
   @ApiResponse({ status: Http.NotFound, description: "Plugin not installed, or outside the actor's ceiling" })
   @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled (tombstoned)' })
-  @ApiResponse({ status: Http.UnprocessableEntity, description: 'Configuration violates the declared schema' })
+  @ApiResponse({
+    status: Http.UnprocessableEntity,
+    description:
+      'PLUGIN_CONFIG_VALIDATION: the settings do not fit the server settings schema (issues[] names the ' +
+      'violations). PLUGIN_SETTINGS_PART_MISSING: the plugin has no server settings (#581).',
+  })
   @ApiResponse({
     status: Http.Conflict,
     description:

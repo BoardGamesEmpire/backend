@@ -37,7 +37,7 @@ describe('a plugin whose server settings fail (#697)', () => {
       await placeFixturePlugin(pluginsRoot(), {
         entry: 'index',
         slug: SLUG,
-        manifestFields: { config: { schema: SETTINGS_SCHEMA, requiresHouseholdConfig: false } },
+        manifestFields: { config: { server: { schema: SETTINGS_SCHEMA } } },
       }),
       { config: {} },
     );

@@ -6,7 +6,10 @@ import type {
   pluginManifestSchema,
   pluginPermissionRequestSchema,
   pluginScheduleSchema,
+  pluginSecretDeclarationSchema,
+  pluginServerSettingsSchema,
   pluginTopicDeclarationSchema,
+  pluginUnitSettingsSchema,
   pluginUpdateCheckSchema,
 } from './manifest.schema.js';
 
@@ -16,6 +19,12 @@ export type PluginPermissionRequest = z.infer<typeof pluginPermissionRequestSche
 export type PluginTopicDeclaration = z.infer<typeof pluginTopicDeclarationSchema>;
 export type PluginUpdateCheck = z.infer<typeof pluginUpdateCheckSchema>;
 export type PluginSchedule = z.infer<typeof pluginScheduleSchema>;
+export type PluginSecretDeclaration = z.infer<typeof pluginSecretDeclarationSchema>;
+export type PluginServerSettings = z.infer<typeof pluginServerSettingsSchema>;
+export type PluginUnitSettings = z.infer<typeof pluginUnitSettingsSchema>;
+
+/** A manifest's `config`: its settings parts, each present or not (#581). */
+export type PluginSettings = PluginManifest['config'];
 
 /** Whether a check targets the plugin's own declared catalog or the core vocabulary. */
 export type PermissionCheckOrigin = 'plugin' | 'core';

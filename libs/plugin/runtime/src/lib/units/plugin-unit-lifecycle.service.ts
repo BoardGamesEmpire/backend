@@ -6,6 +6,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PluginConfigValidationError } from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import { isSameConfigDocument } from '../config/same-config-document';
+import { writableSettingsSchemaTargetOf } from '../config/settings-part';
 import { PluginUnitSwitchedOffEvent } from '../events/consent-unit.events';
 import { householdSwitchSnapshot, userSwitchSnapshot } from '../events/plugin-event-snapshots';
 import { HouseholdPluginConfigUpdatedEvent } from '../events/plugin.events';
@@ -164,11 +165,13 @@ export class PluginUnitLifecycleService {
   }
 
   /**
-   * Replace a household's plugin configuration. Validates against the
-   * ACTIVE manifest's `config.schema` and writes the document and nothing
+   * Replace a household's plugin settings. Validates against the ACTIVE
+   * manifest's `config.household` part and writes the document and nothing
    * else: a household unit's dormancy is worked out when read from the
    * document it holds, so the next read reports the state that follows from
-   * this one (#1151). 404 on a never-enabled household.
+   * this one (#1151). A manifest with no household part has no household
+   * settings, and the write is refused (#581). 404 on a never-enabled
+   * household.
    */
   async updateHouseholdConfig(input: HouseholdUnitConfigInput): Promise<HouseholdPlugin> {
     const initiatedAt = new Date();
@@ -177,12 +180,8 @@ export class PluginUnitLifecycleService {
     await assertHouseholdAdmin(this.authority, input.actorId, input.householdId);
 
     const validated = this.revalidate(plugin);
-    const issues = this.configSchema.validate({
-      slug: plugin.slug,
-      version: plugin.version,
-      schema: validated.manifest.config.schema,
-      config: input.config,
-    });
+    const target = writableSettingsSchemaTargetOf(validated.manifest, 'household');
+    const issues = this.configSchema.validate({ ...target, config: input.config });
 
     if (issues.length > 0) {
       throw new PluginConfigValidationError(plugin.slug, issues);

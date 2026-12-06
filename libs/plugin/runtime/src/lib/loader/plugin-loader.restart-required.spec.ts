@@ -25,6 +25,7 @@ import type { PluginModuleImporter } from './plugin-module-importer';
 jest.mock('@boardgamesempire/plugin-manifest', () => ({
   validatePluginManifest: jest.fn(),
   isPlainJsonObject: jest.requireActual('@boardgamesempire/plugin-manifest').isPlainJsonObject,
+  PLUGIN_SETTINGS_PARTS: jest.requireActual('@boardgamesempire/plugin-manifest').PLUGIN_SETTINGS_PARTS,
   PLUGIN_SLUG_PATTERN: /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/,
 }));
 
@@ -40,7 +41,7 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
     slug: 'demo-sink',
     version: '1.3.0',
     scope: 'server',
-    config: { schema: { type: 'object' }, requiresHouseholdConfig: false },
+    config: { server: { schema: { type: 'object' }, secrets: [] } },
     events: { subscribes: [], emits: [] },
   } as unknown as PluginManifest;
   const options = buildPluginModuleOptions();

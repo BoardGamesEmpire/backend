@@ -137,9 +137,9 @@ export class SwitchOnUserPluginDto extends SwitchOnPluginDto {}
 export class SwitchOnHouseholdPluginDto extends SwitchOnPluginDto {
   @ApiPropertyOptional({
     description:
-      "Household configuration written with the switch-on, validated against the manifest's config.schema " +
-      '(422 on a violation). Needed when the plugin requires household configuration and no valid one is kept ' +
-      '(409 otherwise).',
+      "Household settings written with the switch-on, validated against the manifest's config.household schema " +
+      '(422 on a violation, or when the manifest has no household part). Needed when that part is required and ' +
+      'no valid settings are kept (409 otherwise).',
     type: 'object',
     additionalProperties: true,
   })

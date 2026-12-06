@@ -1,5 +1,5 @@
 import type { Prisma, PrismaClient } from '../client';
-import type { PluginActiveManifest } from './plugin-active-manifest-reader';
+import type { PluginActiveManifest, PluginHeldSettings } from './plugin-active-manifest-reader';
 import type { PluginUnitCoordinates } from './plugin-grant.constants';
 
 /**
@@ -38,17 +38,6 @@ export const PLUGIN_UNIT_DORMANCY_CODES = ['unavailable', 'needs_configuration']
 export type PluginUnitDormancy = (typeof PLUGIN_UNIT_DORMANCY_CODES)[number];
 
 /**
- * The settings one part of a plugin holds, as the dormancy rule reads them
- * (#697): the document exactly as stored, and the names of the plugin secrets
- * that part holds. `secrets` is empty until the secret store is wired in
- * (#581); the rule takes it now so no caller changes shape again.
- */
-export interface PluginHeldSettings {
-  readonly document: unknown;
-  readonly secrets: ReadonlySet<string>;
-}
-
-/**
  * What {@link derivePluginUnitDormancy} reads. The type is keyed on `scopeType`
  * so a Household unit always carries its own settings: build `unit` from the
  * scope type, never from `retainedConfig === null`, since a household's stored
@@ -81,20 +70,22 @@ export type PluginUnitDormancyInput = {
  * settings the unit depends on rather than stored (#1151, #697):
  * `'unavailable'` when the unit cannot run whatever its settings say,
  * `'needs_configuration'` when the settings that are the unit's own are what
- * the schema rejects, `null` otherwise.
+ * their part's schema rejects, `null` otherwise. Each part is judged by its
+ * own schema, and a part the manifest leaves out judges as conforming (#581).
  *
  * - Any unit is `'unavailable'` when the stored manifest cannot be read.
- * - The server's document (`Plugin.config`) is judged for every unit, since
- *   every unit runs on it. When the schema cannot be used, every unit is
- *   `'unavailable'`. When the schema rejects it, the Server unit reads
- *   `'needs_configuration'`, because the document is its own, and every
- *   Household and User unit reads `'unavailable'`: a server admin has to fix
- *   it, and the household cannot.
+ * - The server's settings (`Plugin.config`) are judged by the `server` part
+ *   for every unit, since every unit runs on them. When that schema cannot be
+ *   used, every unit is `'unavailable'`. When it rejects them, the Server
+ *   unit reads `'needs_configuration'`, because the settings are its own, and
+ *   every Household and User unit reads `'unavailable'`: a server admin has
+ *   to fix them, and the household cannot.
  * - A User unit is judged on nothing more: per-user settings belong to #228.
  * - A Household unit is `'unavailable'` when the manifest has no household
  *   surface, tested before the household's document so a server-scope
- *   plugin's household document is never judged, and then reads
- *   `'needs_configuration'` when its own document is what the schema rejects.
+ *   plugin's household document is never judged. Its own settings are judged
+ *   by the `household` part: `'unavailable'` when that schema cannot be used,
+ *   `'needs_configuration'` when it rejects them.
  *
  * Pure, and in this lib so every reader of "served" calls the same rule: the
  * reader side cannot import the runtime, which supplies the manifest through
@@ -107,7 +98,7 @@ export function derivePluginUnitDormancy(input: PluginUnitDormancyInput): Plugin
     return 'unavailable';
   }
 
-  const serverVerdict = manifest.judgeConfig(server.document);
+  const serverVerdict = manifest.judgeSettings('server', server);
 
   switch (serverVerdict) {
     case 'schema-unusable':
@@ -133,7 +124,7 @@ export function derivePluginUnitDormancy(input: PluginUnitDormancyInput): Plugin
         return 'unavailable';
       }
 
-      const verdict = manifest.judgeConfig(input.unit.document);
+      const verdict = manifest.judgeSettings('household', input.unit);
 
       switch (verdict) {
         case 'schema-unusable':

@@ -171,8 +171,8 @@ export class UserPluginsController {
       'PLUGIN_CONSENT_ACT_STALE: the plugin or a permission risk changed since the consent surface was read; ' +
       'read it again and answer again. PLUGIN_CONSENT_ACT_UNGRANTABLE: a required permission cannot be granted ' +
       'here, which only a server admin can fix. PLUGIN_SERVER_SETTINGS_REQUIRED: the server settings do not fit ' +
-      "the active manifest's config.schema, so the plugin runs for no one until a server admin saves settings " +
-      'that fit it.',
+      "the active manifest's config.server schema, so the plugin runs for no one until a server admin saves " +
+      'settings that fit it.',
   })
   @ApiResponse({
     status: Http.UnprocessableEntity,
@@ -185,8 +185,9 @@ export class UserPluginsController {
   @ApiResponse({
     status: Http.InternalServerError,
     description:
-      "PLUGIN_CONFIG_SCHEMA_UNUSABLE: the active manifest's config.schema cannot be used, so the plugin runs for " +
-      'no one until a version whose schema can be used is installed; a server admin must investigate (#697).',
+      "PLUGIN_CONFIG_SCHEMA_UNUSABLE: the active manifest's config.server schema cannot be used, so the plugin " +
+      'runs for no one until a version whose schema can be used is installed; a server admin must investigate ' +
+      '(#697, #581).',
   })
   @HttpCode(Http.Ok)
   @Post(':slug/enable')

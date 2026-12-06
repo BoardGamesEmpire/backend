@@ -28,6 +28,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { readFile } from 'node:fs/promises';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
+import { warmSettingsSchemas } from '../config/settings-part';
 import { PluginConsentActStaleError } from '../consent/plugin-consent-act.errors';
 import type { ShownRisk } from '../consent/plugin-consent-act.types';
 import { planServerAcceptance, staleShownRisks } from '../consent/server-acceptance';
@@ -277,13 +278,10 @@ export class PluginInstallerService {
     );
 
     // Compiled here, outside any transaction: the first read of the plugin
-    // after the install judges the settings against this schema, often inside
-    // a lock window where ajv's codegen has no business (#697).
-    this.configSchema.warm({
-      slug: validated.manifest.slug,
-      version: validated.manifest.version,
-      schema: validated.manifest.config.schema,
-    });
+    // after the install judges the settings against these schemas, one for
+    // each settings part, often inside a lock window where ajv's codegen has
+    // no business (#697, #581).
+    warmSettingsSchemas(this.configSchema, validated.manifest);
 
     const persisted = await this.persist(
       validated,
@@ -623,7 +621,7 @@ export class PluginInstallerService {
         scope: MANIFEST_SCOPE_TO_PRISMA[manifest.scope],
         // The VALIDATED manifest object — the canonical form every later
         // re-validation (loader, grants, C3 comparison) starts from.
-        // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma's InputJsonValue can't take the manifest type, whose config.schema is Record<string, unknown>; the manifest is the validated JSON document (#1321)
+        // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma's InputJsonValue can't take the manifest type, whose settings schemas are Record<string, unknown>; the manifest is the validated JSON document (#1321)
         manifestJson: manifest as Prisma.InputJsonValue,
         installedFromUrl: provenance.url,
         installedSha256: provenance.sha256,

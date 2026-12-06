@@ -30,11 +30,11 @@ model HouseholdPlugin {
   /// and it has no dormancy.
   enabled Boolean @default(true)
 
-  /// The household's configuration document. The active manifest's
-  /// `config.schema` governs its shape; a document the schema rejects reads
-  /// as dormant (`needs_configuration`) until the household supplies one
-  /// that conforms (#1151). The switch-on and configuration writes validate
-  /// the document they are given.
+  /// The household's settings document. The active manifest's
+  /// `config.household` part governs its shape (#581); a document its schema
+  /// rejects reads as dormant (`needs_configuration`) until the household
+  /// supplies one that conforms (#1151). The switch-on and settings writes
+  /// validate the document they are given.
   config Json @default("{}")
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)

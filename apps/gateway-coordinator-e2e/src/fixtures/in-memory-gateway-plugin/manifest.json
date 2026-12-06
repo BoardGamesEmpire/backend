@@ -13,6 +13,6 @@
   "network": { "outboundDomains": [] },
   "storage": { "ownTables": [], "readsCore": [], "writesCore": [] },
   "jobs": { "queues": [], "schedules": [] },
-  "config": { "schema": { "type": "object" }, "requiresHouseholdConfig": false },
+  "config": { "server": { "schema": { "type": "object" } } },
   "metadataSchemaVersion": 1
 }

@@ -42,7 +42,10 @@ describe('plugin lifecycle (server-level)', () => {
    * between-test truncate keeps the unique slug collision-free per test.
    */
   const arrangePlugin = async (overrides: Partial<Prisma.PluginUncheckedCreateInput> = {}): Promise<Plugin> => {
-    const manifest = buildPluginManifest();
+    // A server settings part that types webhookUrl as a string, so a write can fail it (#581).
+    const manifest = buildPluginManifest({
+      config: { server: { schema: { type: 'object', properties: { webhookUrl: { type: 'string' } } } } },
+    });
     const slug = manifest.slug;
 
     return db.client.plugin.create({

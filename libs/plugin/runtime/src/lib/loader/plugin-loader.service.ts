@@ -12,6 +12,7 @@ import type { PluginConfigIssue } from '../config/config-schema.errors';
 import { PluginConfigSchemaUnusableError } from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import { PluginConfigService } from '../config/plugin-config.service';
+import { settingsSchemaTargetOf, warmSettingsSchemas } from '../config/settings-part';
 import { PluginContextFactory } from '../context/plugin-context.factory';
 import { PluginUnitSwitchedOffEvent } from '../events/consent-unit.events';
 import { PluginLoadFailedEvent } from '../events/plugin.events';
@@ -187,7 +188,7 @@ export class PluginLoaderService implements OnApplicationBootstrap {
         continue;
       }
 
-      this.configSchema.warm({ slug: manifest.slug, version: manifest.version, schema: manifest.config.schema });
+      warmSettingsSchemas(this.configSchema, manifest);
     }
   }
 
@@ -213,12 +214,14 @@ export class PluginLoaderService implements OnApplicationBootstrap {
       return null;
     }
 
-    const { manifest } = validated;
-    const target = { slug: manifest.slug, version: manifest.version, schema: manifest.config.schema };
+    // The rule judges the server's settings by the `server` part alone (#581),
+    // and a manifest with no such part has none to fail, so the target is
+    // there whenever the rule refuses.
+    const target = settingsSchemaTargetOf(validated.manifest, 'server');
     let issues: readonly PluginConfigIssue[];
 
     try {
-      issues = configDocumentIssues(this.configSchema, target, plugin.config);
+      issues = target === null ? [] : configDocumentIssues(this.configSchema, target, plugin.config);
     } catch (err) {
       if (err instanceof PluginConfigSchemaUnusableError) {
         return (

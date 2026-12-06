@@ -7,7 +7,7 @@ import { createMockDatabaseService, rawQueryText } from '@bge/testing';
 import { PluginEvent } from '@boardgamesempire/plugin-contract';
 import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
 import { Logger } from '@nestjs/common';
-import { PluginConfigValidationError } from '../config/config-schema.errors';
+import { PluginConfigValidationError, PluginSettingsPartMissingError } from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import { PluginUnitSwitchedOffEvent, PluginUnitSwitchedOnEvent } from '../events/consent-unit.events';
 import { PluginConfigUpdatedEvent, PluginUninstalledEvent } from '../events/plugin.events';
@@ -27,7 +27,10 @@ import { PluginLifecycleService } from './plugin-lifecycle.service';
 describe('PluginLifecycleService', () => {
   const options = buildPluginModuleOptions();
 
-  const activeManifest = buildPluginManifest();
+  /** The server part's schema types webhookUrl as a string (#581). */
+  const activeManifest = buildPluginManifest({
+    config: { server: { schema: { type: 'object', properties: { webhookUrl: { type: 'string' } } } } },
+  });
 
   const makePlugin = (overrides: Partial<Plugin> = {}): Plugin => ({
     id: 'plugin-1',
@@ -372,7 +375,7 @@ describe('PluginLifecycleService', () => {
   });
 
   describe('updateConfig', () => {
-    // The fixture manifest's config.schema: { type: 'object', properties: { webhookUrl: { type: 'string' } } }.
+    // The active manifest's server part: { type: 'object', properties: { webhookUrl: { type: 'string' } } }.
 
     it('persists a schema-valid payload and emits PluginConfigUpdatedEvent with both snapshots', async () => {
       db.plugin.findUnique.mockResolvedValue(makePlugin({ config: { webhookUrl: 'https://old.example.test' } }));
@@ -628,6 +631,21 @@ describe('PluginLifecycleService', () => {
           expect.arrayContaining([expect.objectContaining({ path: '/webhookUrl', keyword: 'type' })]),
         );
       }
+    });
+
+    it('refuses a write to a plugin whose manifest has no server part, before any lock: it has no server settings (#581)', async () => {
+      db.plugin.findUnique.mockResolvedValue(
+        makePlugin({
+          manifestJson: buildPluginManifest({ config: { server: undefined } }) as unknown as Prisma.JsonValue,
+        }),
+      );
+
+      await expect(
+        service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', config: { webhookUrl: 'https://x.test' } }),
+      ).rejects.toEqual(expect.objectContaining({ constructor: PluginSettingsPartMissingError, part: 'server' }));
+      expect(db.$transaction).not.toHaveBeenCalled();
+      expect(db.plugin.update).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
     });
 
     it('treats an unreadable stored manifest as corrupted server state, never a payload problem', async () => {

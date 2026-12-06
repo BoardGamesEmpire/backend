@@ -2,6 +2,7 @@ import type { HouseholdPlugin, Prisma } from '@bge/database';
 import { pluginUnitDormancyOf, retainedConfigOf } from '@bge/database';
 import type { PluginManifestValidationResult } from '@boardgamesempire/plugin-manifest';
 import type { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
+import { settingsSchemaTargetOf } from '../config/settings-part';
 import { MANIFEST_SCOPE_TO_PRISMA } from '../install/manifest-enum.maps';
 import { activeManifestOf, configDocumentIssues } from '../manifest/active-manifest';
 import { assertServerSettingsAdmitSwitchOn, throwConfigSchemaUnusable } from './server-settings-gate';
@@ -26,16 +27,23 @@ import { PluginUnitConfigRequiredError, PluginUnitScopeError } from './unit.erro
  * unit (#697). Where two refusals apply, the order is:
  *
  * 1. No household surface in the manifest: PluginUnitScopeError.
- * 2. A config schema that cannot be used: PluginConfigSchemaUnusableError.
- * 3. A server document the schema rejects: PluginServerSettingsRequiredError.
+ * 2. A `server` part schema that cannot be used:
+ *    PluginConfigSchemaUnusableError.
+ * 3. A server document that schema rejects: PluginServerSettingsRequiredError.
  *    The first three read `unavailable`, which no household settings cure;
  *    the second and third are `assertServerSettingsAdmitSwitchOn`'s,
  *    which every switch-on path asks.
- * 4. A first switch-on the manifest requires a document for
- *    (`requiresHouseholdConfig`): PluginUnitConfigRequiredError with no
+ * 4. A `household` part schema that cannot be used:
+ *    PluginConfigSchemaUnusableError, also `unavailable`.
+ * 5. A first switch-on the manifest requires settings for
+ *    (`config.household.required`): PluginUnitConfigRequiredError with no
  *    issues, whatever the rule says about `{}`.
- * 5. `needs_configuration`: PluginUnitConfigRequiredError with the
+ * 6. `needs_configuration`: PluginUnitConfigRequiredError with the
  *    violations.
+ *
+ * A manifest with no `household` part judges every household document as
+ * conforming, so a switch-on that sends no settings passes here: the unit has
+ * no settings to judge (#581).
  */
 export function assertHeldConfigSatisfiesGate(
   configSchema: PluginConfigSchemaService,
@@ -60,25 +68,28 @@ export function assertHeldConfigSatisfiesGate(
       throw new PluginUnitScopeError(manifest.slug, MANIFEST_SCOPE_TO_PRISMA[manifest.scope].toLowerCase());
     }
 
-    // With a household surface, an unusable schema or the server's document
-    // is what the rule found; the server's gate throws the typed error for
-    // whichever it is.
+    // With a household surface, the server's settings or one of the two
+    // parts' schemas is what the rule found. The server's gate throws the
+    // typed error when it is the server's part.
     assertServerSettingsAdmitSwitchOn(configSchema, active, serverConfig);
 
-    // Defensive fallback, not expected to run: an unusable schema does not
-    // depend on the document, and the server's gate above judged the server's
-    // document under the same schema, so it has already thrown.
-    throwConfigSchemaUnusable(configSchema, active);
+    // With the server's settings admitted, the household part's schema is
+    // what cannot be used: an unusable schema answers whatever the document
+    // is, and a document the schema rejects reads needs_configuration.
+    throwConfigSchemaUnusable(configSchema, active, 'household');
   }
 
-  if (existing === null && manifest.config.requiresHouseholdConfig) {
+  if (existing === null && manifest.config.household?.required === true) {
     throw new PluginUnitConfigRequiredError(manifest.slug, []);
   }
 
   if (dormancy === 'needs_configuration') {
-    const target = { slug: manifest.slug, version: manifest.version, schema: manifest.config.schema };
+    // Only the household part can reject a household's own document: a part
+    // left out conforms, so the target is there.
+    const target = settingsSchemaTargetOf(manifest, 'household');
+    const issues = target === null ? [] : configDocumentIssues(configSchema, target, retainedConfig);
 
-    throw new PluginUnitConfigRequiredError(manifest.slug, configDocumentIssues(configSchema, target, retainedConfig));
+    throw new PluginUnitConfigRequiredError(manifest.slug, issues);
   }
 
   // Every dormancy refuses above, so only null reaches here. A new dormancy

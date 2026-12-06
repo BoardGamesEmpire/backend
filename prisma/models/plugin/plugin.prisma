@@ -45,8 +45,8 @@ model Plugin {
   /// Full validated manifest of the ACTIVE version.
   manifestJson Json @map("manifest_json")
 
-  /// Server-scope plugin configuration (shape governed by manifest
-  /// config.schema). Household-scope config lives on HouseholdPlugin.config.
+  /// The server's plugin settings (shape governed by the manifest's
+  /// `config.server` part, #581). A household's live on HouseholdPlugin.config.
   config Json @default("{}")
 
   /// Boot-time load failure flags (#59 boot flow): failed plugins are

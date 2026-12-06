@@ -1,8 +1,9 @@
 import type { PluginUnitDormancy, Prisma } from '@bge/database';
 import { pluginUnitDormancyOf } from '@bge/database';
-import type { PluginManifestValidationResult } from '@boardgamesempire/plugin-manifest';
+import type { PluginManifestValidationResult, PluginSettingsPart } from '@boardgamesempire/plugin-manifest';
 import { PluginConfigSchemaUnusableError } from '../config/config-schema.errors';
 import type { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
+import { settingsSchemaTargetOf } from '../config/settings-part';
 import { activeManifestOf } from '../manifest/active-manifest';
 import { PluginServerSettingsRequiredError } from './unit.errors';
 
@@ -12,8 +13,10 @@ import { PluginServerSettingsRequiredError } from './unit.errors';
  * the plugin loader both ask it here, so they judge one document the way
  * every reader of "served" does.
  *
- * The manifest here has been read, so `unavailable` means a schema that
- * cannot be used, and `needs_configuration` a document the schema rejects.
+ * The manifest here has been read, so `unavailable` means a `server` part
+ * schema that cannot be used, and `needs_configuration` a document that
+ * schema rejects. A manifest with no `server` part has no server settings to
+ * fail (#581).
  */
 export function serverUnitDormancyOf(
   configSchema: PluginConfigSchemaService,
@@ -28,28 +31,38 @@ export function serverUnitDormancyOf(
 }
 
 /**
- * Throws PluginConfigSchemaUnusableError for an active schema the dormancy
- * rule found unusable. Establishing the schema again throws the typed error
- * with the compiler's reason. The throw after it is a defensive fallback for
- * a rule that found another cause; neither gate expects to reach it.
+ * Throws PluginConfigSchemaUnusableError for the schema of the settings part
+ * the dormancy rule found unusable (#581). Establishing that schema again
+ * throws the typed error with the compiler's reason. The throw after it is a
+ * defensive fallback for a rule that found another cause; neither gate
+ * expects to reach it.
  */
 export function throwConfigSchemaUnusable(
   configSchema: PluginConfigSchemaService,
   active: PluginManifestValidationResult,
+  part: PluginSettingsPart,
 ): never {
   const { manifest } = active;
-  configSchema.assertUsable({ slug: manifest.slug, version: manifest.version, schema: manifest.config.schema });
+  const target = settingsSchemaTargetOf(manifest, part);
 
-  throw new PluginConfigSchemaUnusableError(manifest.slug, manifest.version, 'the config schema cannot be used');
+  if (target !== null) {
+    configSchema.assertUsable(target);
+  }
+
+  throw new PluginConfigSchemaUnusableError(
+    manifest.slug,
+    manifest.version,
+    `the ${part} settings schema cannot be used`,
+  );
 }
 
 /**
  * The server's half of every switch-on gate (#697): a household's switch-on,
  * whether or not it sends a document, and a user's. The dormancy rule judges
  * the server's settings (`Plugin.config`) for every unit, and reads every
- * household and user unit `unavailable` while the active schema cannot be
- * used or rejects them, so a switch-on that went through would leave its unit
- * switched on in a state the read calls dormant.
+ * household and user unit `unavailable` while the active `server` part's
+ * schema cannot be used or rejects them, so a switch-on that went through
+ * would leave its unit switched on in a state the read calls dormant.
  *
  * Asked through the rule for the Server unit, so the gate and the read cannot
  * disagree about one document, and because the Server unit's dormancy tells
@@ -72,7 +85,7 @@ export function assertServerSettingsAdmitSwitchOn(
       return;
 
     case 'unavailable':
-      return throwConfigSchemaUnusable(configSchema, active);
+      return throwConfigSchemaUnusable(configSchema, active, 'server');
 
     case 'needs_configuration':
       throw new PluginServerSettingsRequiredError(active.manifest.slug);

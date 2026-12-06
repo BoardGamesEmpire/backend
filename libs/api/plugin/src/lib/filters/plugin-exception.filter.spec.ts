@@ -24,6 +24,7 @@ import {
   PluginLifecyclePluginChangedError,
   PluginReinstallConflictError,
   PluginServerSettingsRequiredError,
+  PluginSettingsPartMissingError,
   PluginStaticAnalysisUnavailableError,
   PluginUnitAuthorityError,
   PluginUnitConfigRequiredError,
@@ -587,6 +588,23 @@ describe('PluginExceptionFilter', () => {
       expect(rendered().getStatus()).toBe(Http.UnprocessableEntity);
       expect(body()['message']).toBe('t:errors.plugin.unit_scope');
       expect(body()['slug']).toBe('sample');
+    });
+
+    // Settings written for a kind of consent unit the manifest has no part
+    // for (#581): nothing the caller sends can make the write valid, so it is
+    // the request that is wrong, and the body names the part.
+    it.each([
+      ['household', 't:errors.plugin.settings_part_missing_household'],
+      ['server', 't:errors.plugin.settings_part_missing_server'],
+      ['user', 't:errors.plugin.settings_part_missing_user'],
+    ] as const)('maps a missing %s settings part to 422 with its own code and message (#581)', (part, message) => {
+      filter.catch(new PluginSettingsPartMissingError('sample', part), host);
+
+      expect(rendered().getStatus()).toBe(Http.UnprocessableEntity);
+      expect(body()['code']).toBe('PLUGIN_SETTINGS_PART_MISSING');
+      expect(body()['message']).toBe(message);
+      expect(body()['slug']).toBe('sample');
+      expect(body()['part']).toBe(part);
     });
 
     it('maps a corrupt stored manifest on a unit write to 500, not to a caller error', () => {

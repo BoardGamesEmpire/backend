@@ -21,10 +21,11 @@ import { FIXTURE_ACT_ID, stagedUpdateColumns } from './plugin-row-fixtures';
  * `unavailable` and confers nothing, a conforming settings write cures all of
  * it, and the Server switch can be flipped in either state.
  *
- * One schema judges the server's settings and every household's document
- * until #581 gives each its own part. So each household here holds a document
- * that conforms; only the server's differs, and the units read the server's
- * state, not their own.
+ * Each settings part has its own schema (#581): the manifest's `server` part
+ * judges the server's document and its `household` part judges every
+ * household's. Here the household part admits any object, so each household's
+ * document conforms whatever the server's does; only the server's differs, and
+ * the units read the server's state, not their own.
  *
  * What these cannot show: that a restart neither loads the plugin nor marks it
  * load-failed. The api process loads at boot, before a spec arranges its
@@ -109,15 +110,16 @@ describe('server settings the active version rejects (#697)', () => {
   /**
    * A household-scope plugin whose server settings are `serverConfig`, with
    * all three units switched on and their decisions Granted: the server's own
-   * required decision, the household's and the user's. Every unit's own
-   * document conforms, so the settings the server holds are the only thing
-   * that can keep a unit from serving (#697; PR 2 of #581 splits the schema).
+   * required decision, the household's and the user's. `schema` is the
+   * server part's; the household part admits any document, so the household's
+   * own conforms and the settings the server holds are the only thing that can
+   * keep a unit from serving (#697, #581).
    */
   const arrange = async (
     serverConfig: Record<string, unknown>,
     options: {
       readonly enabled?: boolean;
-      readonly schema?: PluginManifest['config']['schema'];
+      readonly schema?: Record<string, unknown>;
     } = {},
   ): Promise<Arranged> => {
     const admin = await actors.admin();
@@ -127,7 +129,10 @@ describe('server settings the active version rejects (#697)', () => {
       checks: [HOUSEHOLD_CHECK, USER_CHECK],
       manifest: {
         scope: 'household',
-        config: { schema: options.schema ?? REQUIRING_SCHEMA, requiresHouseholdConfig: false },
+        config: {
+          server: { schema: options.schema ?? REQUIRING_SCHEMA, secrets: [] },
+          household: { schema: ADMITTING_SCHEMA, required: false, secrets: [] },
+        },
       },
       row: { config: serverConfig, enabled: options.enabled ?? true },
     });
@@ -216,7 +221,7 @@ describe('server settings the active version rejects (#697)', () => {
     const pending: PluginManifest = {
       ...active,
       version: '1.3.0',
-      config: { ...active.config, schema: REQUIRING_SCHEMA },
+      config: { ...active.config, server: { schema: REQUIRING_SCHEMA, secrets: [] } },
     };
     await db.client.plugin.update({
       where: { id: plugin.id },

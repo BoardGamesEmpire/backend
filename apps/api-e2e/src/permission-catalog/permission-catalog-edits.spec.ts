@@ -339,6 +339,9 @@ describe('the Owner edits the permission catalog (#772)', () => {
         scope: 'household',
         bgeCompat: '>=0.0.0',
         permissions: { checks: [MANAGE_DIGEST_CHECK, HOUSEHOLD_CHECK] },
+        config: {
+          household: { schema: { type: 'object', properties: { webhookUrl: { type: 'string' } } }, required: false },
+        },
       });
 
       const plugin = await db.client.plugin.create({
@@ -462,9 +465,9 @@ describe('the Owner edits the permission catalog (#772)', () => {
 
       await grantForHousehold(conformingOwner, conforming.household.id, plugin);
       await grantForHousehold(rejectedOwner, rejected.household.id, plugin);
-      // The fixture's schema types `webhookUrl` as a string. Written on the
-      // row, as a schema tightened by an update would leave it: the server's
-      // own manifest reader judges the document when the edit counts.
+      // The household settings part types `webhookUrl` as a string. Written
+      // on the row, as a schema tightened by an update would leave it: the
+      // server's own manifest reader judges the document when the edit counts.
       await db.client.householdPlugin.update({
         where: { householdId_pluginId: { householdId: rejected.household.id, pluginId: plugin.id } },
         data: { config: { webhookUrl: 42 } },

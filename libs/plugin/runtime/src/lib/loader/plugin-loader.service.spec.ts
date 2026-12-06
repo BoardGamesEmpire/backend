@@ -28,17 +28,19 @@ import type { PluginModuleImporter } from './plugin-module-importer';
 jest.mock('@boardgamesempire/plugin-manifest', () => ({
   validatePluginManifest: jest.fn(),
   isPlainJsonObject: jest.requireActual('@boardgamesempire/plugin-manifest').isPlainJsonObject,
+  PLUGIN_SETTINGS_PARTS: jest.requireActual('@boardgamesempire/plugin-manifest').PLUGIN_SETTINGS_PARTS,
   PLUGIN_SLUG_PATTERN: /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/,
 }));
 
 describe('PluginLoaderService', () => {
-  // The fields the boot check reads (#697): the schema the server's document
-  // is judged against, and the scope the rule asks about.
+  // The fields the boot check reads (#697): the server part whose schema the
+  // server's document is judged against (#581), and the scope the rule asks
+  // about.
   const manifest = {
     slug: 'demo-sink',
     version: '1.2.3',
     scope: 'server',
-    config: { schema: { type: 'object' }, requiresHouseholdConfig: false },
+    config: { server: { schema: { type: 'object' }, secrets: [] } },
     events: { subscribes: [], emits: [] },
   } as unknown as PluginManifest;
   const options = buildPluginModuleOptions({ bgeVersion: '0.1.0' });
@@ -774,9 +776,9 @@ describe('PluginLoaderService', () => {
       required: ['webhookUrl'],
     };
 
-    /** The re-validated manifest the loader reads from the row, with `schema` as its settings schema. */
+    /** The re-validated manifest the loader reads from the row, with `schema` as its server part's schema (#581). */
     const validatedWith = (schema: Record<string, unknown>): PluginManifestValidationResult => ({
-      manifest: { ...manifest, config: { schema, requiresHouseholdConfig: false } } as PluginManifest,
+      manifest: { ...manifest, config: { server: { schema, secrets: [] } } } as PluginManifest,
       permissionChecks: [],
       declaredPermissions: [],
       externalPermissionChecks: [],
@@ -924,6 +926,18 @@ describe('PluginLoaderService', () => {
       expect(recorder.markReady).toHaveBeenCalledWith(row.slug);
     });
 
+    it('loads a plugin whose manifest has no server part, whatever its document: there are no server settings to fail (#581)', async () => {
+      const row = makePluginRow({ config: ['not', 'an', 'object'] });
+      db.plugin.findMany.mockResolvedValue([row]);
+      validateMock.mockReturnValue({ ...validatedWith({}), manifest: { ...manifest, config: {} } as PluginManifest });
+      directories.resolve.mockResolvedValue(await scaffoldDirectory(row.slug));
+      importer.importModule.mockResolvedValue({ default: jest.fn().mockReturnValue({}) });
+
+      await loader.loadAllEnabled();
+
+      expect(registry.isEnabled(row.slug)).toBe(true);
+    });
+
     // The first reader after a restart would otherwise pay the compile inside
     // the permission catalog's lock window (#697).
     it('compiles the active settings schema at boot (#697)', async () => {
@@ -970,6 +984,30 @@ describe('PluginLoaderService', () => {
         expectNothingLoadedOrQuarantined(other.slug);
         expect(warn).not.toHaveBeenCalled();
         warn.mockRestore();
+      });
+
+      it('compiles every settings part their manifests declare, each under its own schema (#581)', async () => {
+        const householdSchema = { type: 'object', properties: { channel: { type: 'string' } } };
+        db.plugin.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([makePluginRow()]);
+        validateMock.mockReturnValue({
+          ...validatedWith(requiringSchema),
+          manifest: {
+            ...manifest,
+            scope: 'household',
+            config: {
+              server: { schema: requiringSchema, secrets: [] },
+              household: { schema: householdSchema, secrets: [], required: false },
+            },
+          } as PluginManifest,
+        });
+        const warm = jest.spyOn(configSchema, 'warm');
+
+        await gatewayOnly().loadAllEnabled();
+
+        expect(warm.mock.calls).toEqual([
+          [{ slug: 'demo-sink', version: '1.2.3', schema: householdSchema }],
+          [{ slug: 'demo-sink', version: '1.2.3', schema: requiringSchema }],
+        ]);
       });
 
       it('skips one whose stored manifest fails re-validation, quietly (#697)', async () => {

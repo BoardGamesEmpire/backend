@@ -1,5 +1,9 @@
-import type { PluginActiveManifest, PluginConfigVerdict } from './plugin-active-manifest-reader';
-import type { PluginHeldSettings } from './plugin-unit-enablement';
+import type {
+  PluginActiveManifest,
+  PluginConfigVerdict,
+  PluginHeldSettings,
+  PluginSettingsPart,
+} from './plugin-active-manifest-reader';
 import {
   derivePluginUnitDormancy,
   isPluginServing,
@@ -8,6 +12,11 @@ import {
   pluginUnitDormancyOf,
   retainedConfigOf,
 } from './plugin-unit-enablement';
+
+/** An active manifest whose judge a test can inspect. */
+type JudgingManifest = PluginActiveManifest & {
+  judgeSettings: jest.Mock<PluginConfigVerdict, [PluginSettingsPart, PluginHeldSettings]>;
+};
 
 describe('loadPluginUnitEnablement', () => {
   const db = {
@@ -144,18 +153,25 @@ describe('derivePluginUnitDormancy (#1151, #697)', () => {
   const empty = (): PluginHeldSettings => ({ document: {}, secrets: new Set<string>() });
 
   /**
-   * A manifest whose `judgeConfig` answers from a map keyed by document
+   * A manifest whose `judgeSettings` answers from a map keyed by document
    * identity, so one test can hold a rejected server document beside a
    * conforming household one. A document the map does not hold conforms.
    */
   const manifestJudging = (
     verdicts: ReadonlyMap<unknown, PluginConfigVerdict> = new Map(),
     householdSurface = true,
-  ): PluginActiveManifest & { judgeConfig: jest.Mock<PluginConfigVerdict, [unknown]> } => ({
+  ): JudgingManifest => ({
     requested: [],
     householdSurface,
-    judgeConfig: jest.fn<PluginConfigVerdict, [unknown]>((document) => verdicts.get(document) ?? 'conforms'),
+    parts: { household: true, server: true, user: false },
+    judgeSettings: jest.fn<PluginConfigVerdict, [PluginSettingsPart, PluginHeldSettings]>(
+      (_part, held) => verdicts.get(held.document) ?? 'conforms',
+    ),
   });
+
+  /** What the rule asked: each part it judged, with the document it judged there. */
+  const judged = (manifest: JudgingManifest): [PluginSettingsPart, unknown][] =>
+    manifest.judgeSettings.mock.calls.map(([part, held]) => [part, held.document]);
 
   const holding = (document: unknown): PluginHeldSettings => ({ document, secrets: new Set<string>() });
 
@@ -175,11 +191,11 @@ describe('derivePluginUnitDormancy (#1151, #697)', () => {
 
     expect(derivePluginUnitDormancy({ manifest, scopeType: 'Household', server, unit: empty() })).toBe('unavailable');
     // Only the server's document is judged: a server-scope plugin's schema is never compiled for a household's.
-    expect(manifest.judgeConfig).toHaveBeenCalledTimes(1);
-    expect(manifest.judgeConfig.mock.calls[0][0]).toBe(server.document);
+    expect(manifest.judgeSettings).toHaveBeenCalledTimes(1);
+    expect(manifest.judgeSettings).toHaveBeenCalledWith('server', server);
   });
 
-  it('reads unavailable for a household when the config schema cannot be used', () => {
+  it("reads unavailable for a household when its part's schema cannot be used (#581)", () => {
     const unit = holding({ webhookUrl: 'https://x.test' });
     const manifest = manifestJudging(new Map([[unit.document, 'schema-unusable']]));
 
@@ -193,7 +209,7 @@ describe('derivePluginUnitDormancy (#1151, #697)', () => {
     expect(derivePluginUnitDormancy({ manifest, scopeType: 'Household', server: empty(), unit })).toBe(
       'needs_configuration',
     );
-    expect(manifest.judgeConfig).toHaveBeenCalledWith({ webhookUrl: 42 });
+    expect(manifest.judgeSettings).toHaveBeenCalledWith('household', unit);
   });
 
   it('reads null for a household whose document conforms', () => {
@@ -215,12 +231,15 @@ describe('derivePluginUnitDormancy (#1151, #697)', () => {
     expect(derivePluginUnitDormancy({ manifest, scopeType: 'Server', server, unit: null })).toBeNull();
     expect(derivePluginUnitDormancy({ manifest, scopeType: 'User', server, unit: null })).toBeNull();
     expect(derivePluginUnitDormancy({ manifest, scopeType: 'Household', server, unit })).toBeNull();
-    // The server's document is judged first for every scope, then the household's own.
-    const judged = manifest.judgeConfig.mock.calls.map(([document]) => document);
-
-    expect(judged).toEqual([server.document, server.document, server.document, unit.document]);
-    expect(judged[0]).toBe(server.document);
-    expect(judged[3]).toBe(unit.document);
+    // The server's settings are judged first for every scope, by the server
+    // part, then the household's own, by the household part (#581).
+    expect(judged(manifest)).toEqual([
+      ['server', server.document],
+      ['server', server.document],
+      ['server', server.document],
+      ['household', unit.document],
+    ]);
+    expect(manifest.judgeSettings.mock.calls[3][1]).toBe(unit);
   });
 
   it('a Server unit whose document the schema rejects needs configuration (#697)', () => {
@@ -297,13 +316,12 @@ describe('derivePluginUnitDormancy (#1151, #697)', () => {
 
 describe('pluginUnitDormancyOf (#697)', () => {
   /** A manifest that rejects the documents it is given and accepts every other. */
-  const manifestRejecting = (
-    ...rejected: unknown[]
-  ): PluginActiveManifest & { judgeConfig: jest.Mock<PluginConfigVerdict, [unknown]> } => ({
+  const manifestRejecting = (...rejected: unknown[]): JudgingManifest => ({
     requested: [],
     householdSurface: true,
-    judgeConfig: jest.fn<PluginConfigVerdict, [unknown]>((document) =>
-      rejected.includes(document) ? 'rejected' : 'conforms',
+    parts: { household: true, server: true, user: false },
+    judgeSettings: jest.fn<PluginConfigVerdict, [PluginSettingsPart, PluginHeldSettings]>((_part, held) =>
+      rejected.includes(held.document) ? 'rejected' : 'conforms',
     ),
   });
 
@@ -313,7 +331,10 @@ describe('pluginUnitDormancyOf (#697)', () => {
     expect(
       pluginUnitDormancyOf({ scopeType: 'Household', manifest, serverDocument: {}, householdDocument: null }),
     ).toBe('needs_configuration');
-    expect(manifest.judgeConfig.mock.calls.map(([document]) => document)).toEqual([{}, null]);
+    expect(manifest.judgeSettings.mock.calls.map(([part, held]) => [part, held.document])).toEqual([
+      ['server', {}],
+      ['household', null],
+    ]);
   });
 
   it('judges the server document for every scope (#697)', () => {
@@ -333,7 +354,7 @@ describe('pluginUnitDormancyOf (#697)', () => {
 
     expect(pluginUnitDormancyOf({ scopeType: 'Server', manifest, serverDocument: {}, householdDocument })).toBeNull();
     expect(pluginUnitDormancyOf({ scopeType: 'User', manifest, serverDocument: {}, householdDocument })).toBeNull();
-    expect(manifest.judgeConfig).not.toHaveBeenCalledWith(householdDocument);
+    expect(manifest.judgeSettings.mock.calls.map(([, held]) => held.document)).not.toContain(householdDocument);
   });
 
   it('reads unavailable for every unit when the stored manifest cannot be read (#1151)', () => {

@@ -1,18 +1,43 @@
-import type { PluginActiveManifest, PluginConfigVerdict, PluginRequestedPermission } from '@bge/database';
+import type {
+  PluginSettingsPart as DatabasePluginSettingsPart,
+  PluginActiveManifest,
+  PluginConfigVerdict,
+  PluginHeldSettings,
+  PluginRequestedPermission,
+} from '@bge/database';
 import { PluginScope } from '@bge/database';
-import type { PluginConsentScopeValue, PluginManifestValidationResult } from '@boardgamesempire/plugin-manifest';
+import type {
+  PluginConsentScopeValue,
+  PluginManifestValidationResult,
+  PluginSettingsPart,
+} from '@boardgamesempire/plugin-manifest';
 import { isPlainJsonObject } from '@boardgamesempire/plugin-manifest';
 import type { PluginConfigIssue } from '../config/config-schema.errors';
 import { PluginConfigSchemaUnusableError } from '../config/config-schema.errors';
-import type { PluginConfigSchemaService, PluginConfigValidationInput } from '../config/plugin-config-schema.service';
+import type { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
+import type { PluginSettingsSchemaTarget } from '../config/settings-part';
+import { settingsSchemaTargetOf } from '../config/settings-part';
 import { CONSENT_SCOPE_TO_GRANT_SCOPE } from '../grants/consent-scope.map';
 import { MANIFEST_SCOPE_TO_PRISMA } from '../install/manifest-enum.maps';
 
 /**
- * What the active config schema says about one document (#1151): the
- * violations, none when the document conforms. The one place the three steps
- * are written, so `judgeConfig` and the household switch-on gate cannot
- * judge a document differently.
+ * `@bge/database` restates the manifest lib's `PluginSettingsPart` because it
+ * cannot depend on that lib, and this file imports both. Each side must
+ * extend the other, so a part added to either union fails to compile here
+ * instead of drifting (#581).
+ */
+type SettingsPartsAgree = [DatabasePluginSettingsPart] extends [PluginSettingsPart]
+  ? [PluginSettingsPart] extends [DatabasePluginSettingsPart]
+    ? true
+    : never
+  : never;
+export const settingsPartsAgree: SettingsPartsAgree = true;
+
+/**
+ * What one settings part's schema says about one document (#1151, #581):
+ * the violations, none when the document conforms. The one place the three
+ * steps are written, so `judgeSettings`, the switch-on gates and the loader
+ * cannot judge a document differently.
  *
  * The schema's usability is established first and
  * `PluginConfigSchemaUnusableError` propagates, so an unusable schema answers
@@ -25,7 +50,7 @@ import { MANIFEST_SCOPE_TO_PRISMA } from '../install/manifest-enum.maps';
  */
 export function configDocumentIssues(
   configSchema: PluginConfigSchemaService,
-  target: Omit<PluginConfigValidationInput, 'config'>,
+  target: PluginSettingsSchemaTarget,
   document: unknown,
 ): readonly PluginConfigIssue[] {
   configSchema.assertUsable(target);
@@ -57,26 +82,43 @@ export function requestedPermissionsOf(
  * The runtime's half of the dormancy rule and the manifest bound (#577,
  * #1151): what `@bge/database` needs from one re-validated active manifest.
  * Built here because only the runtime can re-validate a manifest and compile
- * its config schema; the readers that consume it cannot import the runtime.
+ * its settings schemas; the readers that consume it cannot import the runtime.
  *
- * `judgeConfig` is {@link configDocumentIssues} as a verdict: an unusable
- * schema answers `'schema-unusable'` whatever the document is, since it says
- * nothing about the document, and the rule reads it as `unavailable`, which
- * outranks `needs_configuration`.
+ * `judgeSettings` is {@link configDocumentIssues} as a verdict, under the
+ * schema of the part it is asked about (#581): an unusable schema answers
+ * `'schema-unusable'` whatever the document is, since it says nothing about
+ * the document, and the rule reads it as `unavailable`, which outranks
+ * `needs_configuration`. A part the manifest leaves out has no settings to
+ * fail, so it answers `'conforms'`. Required secrets are not judged yet.
  */
 export function activeManifestOf(
   validated: PluginManifestValidationResult,
   configSchema: PluginConfigSchemaService,
 ): PluginActiveManifest {
   const { manifest } = validated;
-  const target = { slug: manifest.slug, version: manifest.version, schema: manifest.config.schema };
+  const targets: Readonly<Record<PluginSettingsPart, PluginSettingsSchemaTarget | null>> = {
+    household: settingsSchemaTargetOf(manifest, 'household'),
+    server: settingsSchemaTargetOf(manifest, 'server'),
+    user: settingsSchemaTargetOf(manifest, 'user'),
+  };
 
   return {
     requested: requestedPermissionsOf(validated.permissionChecks),
     householdSurface: MANIFEST_SCOPE_TO_PRISMA[manifest.scope] !== PluginScope.Server,
-    judgeConfig(document: unknown): PluginConfigVerdict {
+    parts: {
+      household: targets.household !== null,
+      server: targets.server !== null,
+      user: targets.user !== null,
+    },
+    judgeSettings(part: PluginSettingsPart, held: PluginHeldSettings): PluginConfigVerdict {
+      const target = targets[part];
+
+      if (target === null) {
+        return 'conforms';
+      }
+
       try {
-        return configDocumentIssues(configSchema, target, document).length === 0 ? 'conforms' : 'rejected';
+        return configDocumentIssues(configSchema, target, held.document).length === 0 ? 'conforms' : 'rejected';
       } catch (error) {
         if (error instanceof PluginConfigSchemaUnusableError) {
           return 'schema-unusable';

@@ -19,15 +19,15 @@ const GRANT_SCOPE: Readonly<Record<PluginConsentScopeValue, PluginGrantScope>> =
 };
 
 /**
- * A document judged against a manifest's `config.schema` the way the
- * runtime's `activeManifestOf` judges it (#1151). Restated here because this
+ * A document judged against one settings part's schema the way the runtime's
+ * `activeManifestOf` judges it (#1151, #581). Restated here because this
  * project does not depend on `@bge/plugin`: the same ajv build and options,
  * `ajv-formats` registered, an asynchronous schema refused, and the schema's
  * usability settled before the document's shape, so an unusable schema
  * answers `'schema-unusable'` whatever the document is, and a document the
  * validator throws on answers `'rejected'`.
  */
-function judgeConfig(schema: Record<string, unknown>, document: unknown): PluginConfigVerdict {
+function judgeDocument(schema: Record<string, unknown>, document: unknown): PluginConfigVerdict {
   let validate: ValidateFunction;
 
   try {
@@ -82,7 +82,17 @@ const activeManifestReader: PluginActiveManifestReader = {
             scopeType: GRANT_SCOPE[check.consentScope],
           })),
           householdSurface: manifest.scope !== 'server',
-          judgeConfig: (document) => judgeConfig(manifest.config.schema, document),
+          // A part the manifest leaves out has no settings to fail (#581).
+          judgeSettings: (part, held) => {
+            const settings = manifest.config[part];
+
+            return settings === undefined ? 'conforms' : judgeDocument(settings.schema, held.document);
+          },
+          parts: {
+            household: manifest.config.household !== undefined,
+            server: manifest.config.server !== undefined,
+            user: manifest.config.user !== undefined,
+          },
         },
       };
     } catch (error) {

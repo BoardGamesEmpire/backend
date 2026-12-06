@@ -3,10 +3,10 @@ import { PluginCategory, PluginExecutionMode, PluginScope } from '@bge/database'
 import type { MockDatabaseService } from '@bge/testing';
 import { createMockDatabaseService, rawQueryText } from '@bge/testing';
 import { PluginEvent } from '@boardgamesempire/plugin-contract';
-import type { PluginManifest } from '@boardgamesempire/plugin-manifest';
+import type { PluginManifest, PluginSettingsOverrides } from '@boardgamesempire/plugin-manifest';
 import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
 import { Logger } from '@nestjs/common';
-import { PluginConfigValidationError } from '../config/config-schema.errors';
+import { PluginConfigValidationError, PluginSettingsPartMissingError } from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import { PluginUnitSwitchedOffEvent } from '../events/consent-unit.events';
 import { HouseholdPluginConfigUpdatedEvent } from '../events/plugin.events';
@@ -26,8 +26,12 @@ import {
 describe('PluginUnitLifecycleService', () => {
   const options = buildPluginModuleOptions();
 
-  /** Household-scope manifest with one REQUIRED household-consented check. */
-  const householdManifest = (config?: Partial<PluginManifest['config']>): PluginManifest =>
+  /**
+   * Household-scope manifest with one REQUIRED household-consented check, and
+   * a household settings part typing webhookUrl as a string unless `config`
+   * replaces it (#581).
+   */
+  const householdManifest = (config: PluginSettingsOverrides = {}): PluginManifest =>
     buildPluginManifest({
       scope: 'household',
       permissions: {
@@ -41,7 +45,10 @@ describe('PluginUnitLifecycleService', () => {
           },
         ],
       },
-      config,
+      config: {
+        household: { schema: { type: 'object', properties: { webhookUrl: { type: 'string' } } }, required: false },
+        ...config,
+      },
     });
 
   interface LivingRow {
@@ -523,6 +530,19 @@ describe('PluginUnitLifecycleService', () => {
       await expect(
         service.updateHouseholdConfig({ ...enableInput, config: { webhookUrl: 42 } }),
       ).rejects.toBeInstanceOf(PluginConfigValidationError);
+      expect(db.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('refuses a write to a plugin whose manifest has no household part, before any transaction (#581)', async () => {
+      db.plugin.findUnique.mockResolvedValue(
+        makePlugin({ manifestJson: householdManifest({ household: undefined }) as unknown as Prisma.JsonValue }),
+      );
+
+      await expect(
+        service.updateHouseholdConfig({ ...enableInput, config: { webhookUrl: 'https://z' } }),
+      ).rejects.toEqual(
+        expect.objectContaining({ constructor: PluginSettingsPartMissingError, slug: 'demo-sink', part: 'household' }),
+      );
       expect(db.$transaction).not.toHaveBeenCalled();
     });
 

@@ -1024,7 +1024,7 @@ describe('PluginInstallerService', () => {
           enabled: false,
           uninstalledAt: new Date('2026-08-01T00:00:00Z'),
           restartRequired: true,
-          // Retained server config; the fixture schema allows a string webhookUrl.
+          // Retained server settings, which the fixture's server part admits.
           config: { webhookUrl: 'https://retained.example.test' },
           ...overrides,
         });
@@ -1151,7 +1151,7 @@ describe('PluginInstallerService', () => {
       });
 
       /**
-       * A reinstall rewrites `scope` and `config.schema` from the new manifest,
+       * A reinstall rewrites `scope` and the settings parts from the new manifest,
        * and an uninstall with `purgeData: false` retained every household unit
        * enablement as it stood. Whether such a unit can run under the new
        * manifest is worked out when read, from the active manifest and the
@@ -1162,14 +1162,17 @@ describe('PluginInstallerService', () => {
         ['a server-scope manifest', buildPluginManifest({ scope: 'server' })],
         ['a household-scope manifest', buildPluginManifest({ scope: 'household' })],
         [
-          'a household-scope manifest whose schema rejects the retained document',
+          'a household-scope manifest whose household part rejects the retained document',
           buildPluginManifest({
             scope: 'household',
             config: {
-              schema: {
-                type: 'object',
-                properties: { webhookUrl: { type: 'string' }, apiKey: { type: 'string' } },
-                required: ['webhookUrl', 'apiKey'],
+              household: {
+                schema: {
+                  type: 'object',
+                  properties: { channel: { type: 'string' }, region: { type: 'string' } },
+                  required: ['channel', 'region'],
+                },
+                required: true,
               },
             },
           }),

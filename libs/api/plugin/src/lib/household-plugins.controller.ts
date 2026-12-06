@@ -214,9 +214,9 @@ export class HouseholdPluginsController {
       'switch-on names the active manifest only; to pre-consent to a staged update, send a review ' +
       '(POST …/consent/review) against the manifest=staged consent surface. Every required permission must be Granted; optional ones may be ' +
       'answered either way or left for later. manifestSha256 names the consent surface the answers were read ' +
-      "from. Optional config is validated against the manifest's config.schema and written with the switch-on. " +
-      'Without config, the settings the unit would hold (its retained document, or an empty one for a first ' +
-      "switch-on) must fit the manifest's config.schema, with or without requiresHouseholdConfig. Switching on " +
+      "from. Optional config is validated against the manifest's config.household schema and written with the " +
+      'switch-on. Without config, the settings the unit would hold (its retained document, or an empty one for a ' +
+      'first switch-on) must fit that schema, whether or not the part is required. Switching on ' +
       'again without config, when nothing would change, answers changed: false; a unit already on whose ' +
       'retained settings no longer fit the plugin is answered 409 with the violations instead. A ' +
       'switch-on that sends config always records a consent act and writes the config.',
@@ -236,26 +236,29 @@ export class HouseholdPluginsController {
       'PLUGIN_CONSENT_ACT_STALE: the plugin or a permission risk changed since the consent surface was read; ' +
       'read it again and answer again. PLUGIN_CONSENT_ACT_UNGRANTABLE: a required permission cannot be granted ' +
       'here, which only a server admin can fix. PLUGIN_SERVER_SETTINGS_REQUIRED: the server settings do not fit ' +
-      "the active manifest's config.schema, so the plugin runs for no one until a server admin saves settings " +
-      'that fit it; refused whether or not config was sent. PLUGIN_UNIT_CONFIG_REQUIRED: no config was sent, ' +
-      "and the settings the unit would hold (its retained document, or an empty one) do not fit the manifest's " +
-      'config.schema, or this is a first switch-on of a plugin that sets requiresHouseholdConfig ' +
-      '(issues[] names what to fix, and is empty in that last case).',
+      "the active manifest's config.server schema, so the plugin runs for no one until a server admin saves " +
+      'settings that fit it; refused whether or not config was sent. PLUGIN_UNIT_CONFIG_REQUIRED: no config was ' +
+      "sent, and the settings the unit would hold (its retained document, or an empty one) do not fit the manifest's " +
+      'config.household schema, or this is a first switch-on and that part is required (issues[] names what to ' +
+      'fix, and is empty in that last case).',
   })
   @ApiResponse({
     status: Http.UnprocessableEntity,
     description:
       'PLUGIN_CONSENT_ACT_REQUIRED_SET: a required permission was left out (missingSlugs) or Denied ' +
       '(refusedSlugs). PLUGIN_CONSENT_ACT_ANSWER: an answer does not match what the plugin asks for (rule and ' +
-      "permissionSlugs say which). PLUGIN_CONFIG_VALIDATION: config does not match the plugin's schema. " +
+      "permissionSlugs say which). PLUGIN_CONFIG_VALIDATION: config does not match the plugin's household " +
+      'settings schema. PLUGIN_SETTINGS_PART_MISSING: config was sent, but the plugin has no household settings. ' +
       'PLUGIN_UNIT_SCOPE: the plugin cannot be switched on per household. PLUGIN_CONSENT_ACT_LOCALE: locale is ' +
       'not one this server supports. Also a body that fails validation.',
   })
   @ApiResponse({
     status: Http.InternalServerError,
     description:
-      "PLUGIN_CONFIG_SCHEMA_UNUSABLE: the active manifest's config.schema cannot be used, so the plugin runs for " +
-      'no one until a version whose schema can be used is installed; a server admin must investigate (#697).',
+      "PLUGIN_CONFIG_SCHEMA_UNUSABLE: the active manifest's config.server or config.household schema cannot be " +
+      'used. An unusable config.server schema means the plugin runs for no one; an unusable config.household ' +
+      'schema means it runs for no household. Either way it stays that way until a version whose schemas can ' +
+      'be used is installed, and a server admin must investigate (#697, #581).',
   })
   @CheckPolicies((ability) => ability.can(Action.manage, ResourceType.HouseholdPlugin))
   @HttpCode(Http.Ok)
@@ -395,9 +398,9 @@ export class HouseholdPluginsController {
   }
 
   @ApiOperation({
-    summary: "Replace this household's plugin configuration",
+    summary: "Replace this household's plugin settings",
     description:
-      "Validates the payload against the manifest's config.schema (422 with issues[] on violation) and persists " +
+      "Validates the payload against the manifest's config.household schema (422 with issues[] on violation) and persists " +
       'it. Last-writer-wins; there is no optimistic locking. Validation against the ACTIVE schema is also what ' +
       'heals config left stale by an update or reinstall.',
   })
@@ -412,8 +415,9 @@ export class HouseholdPluginsController {
   @ApiResponse({
     status: Http.UnprocessableEntity,
     description:
-      'Configuration violates the declared schema (issues[] names the violations), or the plugin is server-scoped ' +
-      'and has no household config surface (no issues[])',
+      'PLUGIN_CONFIG_VALIDATION: the settings do not fit the household settings schema (issues[] names the ' +
+      'violations). PLUGIN_UNIT_SCOPE: the plugin is server-scoped and has no household surface. ' +
+      'PLUGIN_SETTINGS_PART_MISSING: the plugin has no household settings (#581).',
   })
   @ApiResponse({
     status: Http.Conflict,

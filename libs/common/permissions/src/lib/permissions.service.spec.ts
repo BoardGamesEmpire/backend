@@ -1,5 +1,12 @@
 import type { PluginUnit } from '@bge/actor-context';
-import type { PluginActiveManifestReading, PluginConfigVerdict, PluginRequestedPermission, User } from '@bge/database';
+import type {
+  PluginActiveManifestReading,
+  PluginConfigVerdict,
+  PluginHeldSettings,
+  PluginRequestedPermission,
+  PluginSettingsPart,
+  User,
+} from '@bge/database';
 import {
   Action,
   CONSENT_UNIT_BINDING_REFUSAL,
@@ -53,13 +60,22 @@ function fakeFlushClient(keys: readonly string[] = []) {
 
 type FakeFlushClient = ReturnType<typeof fakeFlushClient>;
 
+/** A manifest that declares every settings part (#581). */
+const EVERY_PART = { household: true, server: true, user: true } as const;
+
+/** A settings judge, as the active manifest gives one (#581). */
+type SettingsJudge = jest.Mock<PluginConfigVerdict, [PluginSettingsPart, PluginHeldSettings]>;
+
 /**
  * A valid reading whose active manifest requests `requested`. The rest of the
  * manifest (#1151) is not what these cases exercise, so it reads as a
- * household-scope manifest every document conforms to.
+ * household-scope manifest every settings document conforms to.
  */
 function activeManifestReading(requested: readonly PluginRequestedPermission[]): PluginActiveManifestReading {
-  return { valid: true, manifest: { requested, householdSurface: true, judgeConfig: () => 'conforms' } };
+  return {
+    valid: true,
+    manifest: { requested, householdSurface: true, judgeSettings: () => 'conforms', parts: EVERY_PART },
+  };
 }
 
 describe('PermissionsService', () => {
@@ -923,7 +939,10 @@ describe('PermissionsService', () => {
         [
           'the household unit is dormant for scope',
           { enabled: true, config: {} },
-          { valid: true, manifest: { requested: [], householdSurface: false, judgeConfig: () => 'conforms' } },
+          {
+            valid: true,
+            manifest: { requested: [], householdSurface: false, judgeSettings: () => 'conforms', parts: EVERY_PART },
+          },
         ],
         [
           'the household unit is dormant for configuration',
@@ -933,8 +952,9 @@ describe('PermissionsService', () => {
             manifest: {
               requested: [],
               householdSurface: true,
-              // The server's document conforms, so the household's own is what reads dormant.
-              judgeConfig: (document) => (document === SERVER_DOCUMENT ? 'conforms' : 'rejected'),
+              // The server's settings conform, so the household's own are what read dormant.
+              judgeSettings: (part) => (part === 'server' ? 'conforms' : 'rejected'),
+              parts: EVERY_PART,
             },
           },
         ],
@@ -1360,17 +1380,20 @@ describe('PermissionsService', () => {
           serverVerdict = verdict === 'schema-unusable' ? verdict : ('conforms' as PluginConfigVerdict),
         } = {},
       ) => {
-        const judgeConfig = jest.fn<PluginConfigVerdict, [unknown]>((document) =>
-          document === SERVER_DOCUMENT ? serverVerdict : verdict,
+        const judgeSettings: SettingsJudge = jest.fn<PluginConfigVerdict, [PluginSettingsPart, PluginHeldSettings]>(
+          (part) => (part === 'server' ? serverVerdict : verdict),
         );
-        reader.read.mockReturnValue({ valid: true, manifest: { requested, householdSurface, judgeConfig } });
+        reader.read.mockReturnValue({
+          valid: true,
+          manifest: { requested, householdSurface, judgeSettings, parts: EVERY_PART },
+        });
 
-        return judgeConfig;
+        return judgeSettings;
       };
 
-      /** The documents the judge was asked about, in order. */
-      const judged = (judgeConfig: jest.Mock<PluginConfigVerdict, [unknown]>) =>
-        judgeConfig.mock.calls.map(([document]) => document);
+      /** The settings parts the judge was asked about, each with the document it was given, in order. */
+      const judged = (judgeSettings: SettingsJudge) =>
+        judgeSettings.mock.calls.map(([part, held]) => [part, held.document]);
 
       /** A household-scope decision the active manifest requests, over a permission that binds the household. */
       const householdDecision = () => {
@@ -1386,23 +1409,23 @@ describe('PermissionsService', () => {
 
       it('confers nothing for a household whose retained configuration the active schema rejects', async () => {
         db.householdPlugin.findUnique.mockResolvedValue({ enabled: true, config: { webhookUrl: 42 } } as never);
-        const judgeConfig = manifestJudging('rejected', { requested: householdDecision() });
+        const judgeSettings = manifestJudging('rejected', { requested: householdDecision() });
 
         const snapshot = await service.getPluginGrantSnapshot('plugin-1', HOUSEHOLD_UNIT);
 
         expect(snapshot).toMatchObject({ servable: false, corePermissions: [], ownGrantSlugs: [] });
-        expect(judgeConfig).toHaveBeenCalledWith({ webhookUrl: 42 });
+        expect(judged(judgeSettings)).toContainEqual(['household', { webhookUrl: 42 }]);
         expect(db.pluginGrant.findMany).not.toHaveBeenCalled();
       });
 
       it('confers nothing for a household under a manifest with no household surface', async () => {
-        const judgeConfig = manifestJudging('conforms', { householdSurface: false, requested: householdDecision() });
+        const judgeSettings = manifestJudging('conforms', { householdSurface: false, requested: householdDecision() });
 
         const snapshot = await service.getPluginGrantSnapshot('plugin-1', HOUSEHOLD_UNIT);
 
         expect(snapshot).toMatchObject({ servable: false, corePermissions: [], ownGrantSlugs: [] });
-        // Only the server's document is judged: the household's never is (#697).
-        expect(judged(judgeConfig)).toEqual([SERVER_DOCUMENT]);
+        // Only the server's settings are judged: the household's never are (#697).
+        expect(judged(judgeSettings)).toEqual([['server', SERVER_DOCUMENT]]);
         expect(db.pluginGrant.findMany).not.toHaveBeenCalled();
       });
 
@@ -1420,13 +1443,17 @@ describe('PermissionsService', () => {
           enabled: true,
           config: { webhookUrl: 'https://x.test' },
         } as never);
-        const judgeConfig = manifestJudging('conforms', { requested: householdDecision() });
+        const judgeSettings = manifestJudging('conforms', { requested: householdDecision() });
 
         const snapshot = await service.getPluginGrantSnapshot('plugin-1', HOUSEHOLD_UNIT);
 
         expect(snapshot).toMatchObject({ servable: true });
         expect(snapshot?.corePermissions.map((permission) => permission.slug)).toEqual(['update:calendar']);
-        expect(judgeConfig).toHaveBeenCalledWith({ webhookUrl: 'https://x.test' });
+        // Each part judges its own document (#581).
+        expect(judged(judgeSettings)).toEqual([
+          ['server', SERVER_DOCUMENT],
+          ['household', { webhookUrl: 'https://x.test' }],
+        ]);
       });
 
       it('reads the stored manifest once per resolution', async () => {
@@ -1517,14 +1544,14 @@ describe('PermissionsService', () => {
         ['server', { scopeType: 'Server' }],
       ])("judges the server's document and nothing else for a %s unit (#697)", async (_label, unit) => {
         grantRows([]);
-        const judgeConfig = manifestJudging('conforms');
+        const judgeSettings = manifestJudging('conforms');
 
         const snapshot = await service.getPluginGrantSnapshot('plugin-1', unit);
 
         expect(snapshot).toMatchObject({ servable: true });
         // Read even with no decision to bound: the rule needs the schema.
         expect(reader.read).toHaveBeenCalledTimes(1);
-        expect(judged(judgeConfig)).toEqual([SERVER_DOCUMENT]);
+        expect(judged(judgeSettings)).toEqual([['server', SERVER_DOCUMENT]]);
       });
     });
 
@@ -1540,8 +1567,8 @@ describe('PermissionsService', () => {
 
       /**
        * One decision at each scope, each over a permission that confers at its
-       * own scope, all requested by a manifest whose schema rejects exactly
-       * `REJECTED_SERVER_DOCUMENT`.
+       * own scope, all requested by a manifest whose server part rejects
+       * exactly `REJECTED_SERVER_DOCUMENT` (#581).
        */
       const decisionAtEveryScope = () => {
         db.pluginGrant.findMany.mockResolvedValue([
@@ -1554,8 +1581,8 @@ describe('PermissionsService', () => {
           makePermission({ slug: 'update:calendar', ...UNIT_BOUND_RULES.Household }),
           makePermission({ slug: 'update:profile', ...UNIT_BOUND_RULES.User }),
         ] as never);
-        const judgeConfig = jest.fn<PluginConfigVerdict, [unknown]>((document) =>
-          document === REJECTED_SERVER_DOCUMENT ? 'rejected' : 'conforms',
+        const judgeSettings: SettingsJudge = jest.fn<PluginConfigVerdict, [PluginSettingsPart, PluginHeldSettings]>(
+          (part, held) => (part === 'server' && held.document === REJECTED_SERVER_DOCUMENT ? 'rejected' : 'conforms'),
         );
         reader.read.mockReturnValue({
           valid: true,
@@ -1566,16 +1593,17 @@ describe('PermissionsService', () => {
               { slug: 'update:profile', scopeType: PluginGrantScope.User },
             ],
             householdSurface: true,
-            judgeConfig,
+            judgeSettings,
+            parts: EVERY_PART,
           },
         });
 
-        return judgeConfig;
+        return judgeSettings;
       };
 
       it('confers nothing on any unit while the server document fails the active schema (#697)', async () => {
         db.plugin.findUnique.mockResolvedValue(pluginRow({ config: REJECTED_SERVER_DOCUMENT }) as never);
-        const judgeConfig = decisionAtEveryScope();
+        const judgeSettings = decisionAtEveryScope();
 
         for (const unit of [{ scopeType: 'Server' } as const, HOUSEHOLD_UNIT, USER_UNIT]) {
           const snapshot = await service.getPluginGrantSnapshot('plugin-1', unit);
@@ -1586,10 +1614,11 @@ describe('PermissionsService', () => {
         // Refused before any decision is read, and the household's own
         // document is never judged: the server's outranks it.
         expect(db.pluginGrant.findMany).not.toHaveBeenCalled();
-        expect(judgeConfig).toHaveBeenCalledTimes(3);
-        expect(new Set(judgeConfig.mock.calls.map(([document]) => document))).toEqual(
-          new Set([REJECTED_SERVER_DOCUMENT]),
-        );
+        expect(judgeSettings.mock.calls.map(([part, held]) => [part, held.document])).toEqual([
+          ['server', REJECTED_SERVER_DOCUMENT],
+          ['server', REJECTED_SERVER_DOCUMENT],
+          ['server', REJECTED_SERVER_DOCUMENT],
+        ]);
       });
 
       it('a Server unit is served again once its document conforms (#697)', async () => {
@@ -1623,7 +1652,12 @@ describe('PermissionsService', () => {
         decisionAtEveryScope();
         reader.read.mockReturnValue({
           valid: true,
-          manifest: { requested: [], householdSurface: true, judgeConfig: () => 'schema-unusable' },
+          manifest: {
+            requested: [],
+            householdSurface: true,
+            judgeSettings: () => 'schema-unusable',
+            parts: EVERY_PART,
+          },
         });
 
         const snapshot = await service.getPluginGrantSnapshot('plugin-1', unit);

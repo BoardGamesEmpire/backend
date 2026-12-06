@@ -532,8 +532,9 @@ describe('installed-plugin inventory (#354)', () => {
     it('lists a household-scope plugin with no unit enablement, with no dormancy: the row set is plugin-driven (#1151)', async () => {
       const owner = await actors.user();
       const fixture = await actors.householdWithMembers({ owner });
-      // A household with no unit enablement is judged on `{}`, which the
-      // fixture's schema accepts, so nothing stands in the way but the switch.
+      // The fixture's manifest has no household settings part, so a household
+      // has no settings to fail and nothing stands in the way but the switch
+      // (#581).
       const plugin = await arrangeInventoryPlugin(db.client, { manifest: { scope: 'household' } });
 
       const response = await listHousehold(owner, fixture.household.id, '?limit=100').expect(200);
@@ -600,8 +601,9 @@ describe('installed-plugin inventory (#354)', () => {
     /**
      * The two causes of dormancy, each arranged as the cause itself: a unit
      * enablement on a plugin whose manifest has no household surface, and one
-     * holding a document the active schema rejects. Nothing about dormancy is
-     * written to the unit enablement; the read works it out (#1151).
+     * holding a document the active household part's schema rejects. Nothing
+     * about dormancy is written to the unit enablement; the read works it out
+     * (#1151).
      */
     const REQUIRING_SCHEMA = {
       type: 'object',
@@ -612,11 +614,10 @@ describe('installed-plugin inventory (#354)', () => {
     const arrangeDormantUnits = async (householdId: string, enabled: boolean) => {
       const serverScoped = await arrangeInventoryPlugin(db.client);
       const rejectedConfig = await arrangeInventoryPlugin(db.client, {
-        manifest: { scope: 'household', config: { schema: REQUIRING_SCHEMA, requiresHouseholdConfig: false } },
-        // One schema judges the server's settings and the household's (#697,
-        // until #581 gives each its own), so the server's conform: the
-        // household's document is the cause this arranges.
-        row: { config: { webhookUrl: 'https://server.example.test/hook' } },
+        manifest: {
+          scope: 'household',
+          config: { household: { schema: REQUIRING_SCHEMA, required: false, secrets: [] } },
+        },
       });
 
       await db.client.householdPlugin.create({ data: { householdId, pluginId: serverScoped.id, enabled } });

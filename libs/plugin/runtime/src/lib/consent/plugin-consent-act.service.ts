@@ -15,6 +15,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PluginConfigValidationError } from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import { isSameConfigDocument } from '../config/same-config-document';
+import { settingsSchemaTargetOf, writableSettingsSchemaTargetOf } from '../config/settings-part';
 import type { ConsentUnitChange } from '../events/consent-unit.events';
 import { householdSwitchSnapshot, userSwitchSnapshot } from '../events/plugin-event-snapshots';
 import { PluginGrantAuthorityService } from '../grants/plugin-grant-authority.service';
@@ -58,7 +59,7 @@ export interface ConsentActInput {
 }
 
 export interface SwitchOnInput extends ConsentActInput {
-  /** Household units only. Validated against the active config.schema and written with the switch-on. */
+  /** Household units only. Validated against the active `config.household` schema and written with the switch-on. */
   readonly config?: Record<string, unknown>;
 }
 
@@ -205,41 +206,50 @@ export class PluginConsentActService {
       throw new PluginConsentActNoUserScopeError(plugin.slug);
     }
 
-    const activeConfig = named.active.manifest.config;
-
     if (household && kind === 'SwitchOn') {
       assertHouseholdSurface(plugin.slug, plugin.scope);
     }
 
+    // Settings sent to a plugin whose active manifest has no household part
+    // are refused: no household holds settings for it (#581). Checked after
+    // the surface, so a plugin with no household switch-on at all is refused
+    // as one. A switch-on that sends none passes: there is nothing to judge.
+    const householdTarget =
+      config === undefined ? null : writableSettingsSchemaTargetOf(named.active.manifest, 'household');
+
     if (kind === 'SwitchOn') {
       // The rule judges the server's settings for every unit, and reads every
-      // household and user unit `unavailable` while the active schema cannot
-      // be used or rejects them, so every switch-on is refused while either
-      // holds, with or without a document (#697). Judged here before any
-      // lock, on `Plugin.config` as this read found it, so the common refusal
-      // costs no transaction, and judged again on the locked row's document
-      // in the claim below. This read can be stale: an activation moves the
-      // sha the claim checks and is refused there. A writer to come will
-      // change the document without moving it: the uninstall purge #581 adds,
-      // then a reinstall of the same artifact. The claim judges the locked
-      // row's own document, so it covers that too. A server settings write
-      // validates against the active schema, so it can only leave a document
-      // that conforms.
-      // Compiling the schema here also leaves the gates inside the
-      // transaction nothing to compile while the locks are held (#1151).
+      // household and user unit `unavailable` while the active `server`
+      // part's schema cannot be used or rejects them, so every switch-on is
+      // refused while either holds, with or without a document (#697).
+      // Judged here before any lock, on `Plugin.config` as this read found
+      // it, so the common refusal costs no transaction, and judged again on
+      // the locked row's document in the claim below. This read can be
+      // stale: an activation moves the sha the claim checks and is refused
+      // there. A writer to come will change the document without moving it:
+      // the uninstall purge #581 adds, then a reinstall of the same artifact.
+      // The claim judges the locked row's own document, so it covers that
+      // too. A server settings write validates against the active `server`
+      // part's schema, so it can only leave a document that conforms.
       assertServerSettingsAdmitSwitchOn(this.configSchema, named.active, plugin.config);
+
+      // A household part whose schema cannot be used reads every household
+      // unit `unavailable` whatever it holds, so it is refused here too,
+      // before any lock, after the server's settings as the gate orders them
+      // (#1151, #581). Compiling both parts' schemas here leaves the gates
+      // inside the transaction nothing to compile while the locks are held.
+      const householdSchema = household ? settingsSchemaTargetOf(named.active.manifest, 'household') : null;
+
+      if (householdSchema !== null) {
+        this.configSchema.assertUsable(householdSchema);
+      }
     }
 
-    // A supplied document is judged against the ACTIVE schema before the
-    // transaction, so an invalid one is refused before any lock is taken
-    // (#323).
-    if (config !== undefined) {
-      const issues = this.configSchema.validate({
-        slug: plugin.slug,
-        version: plugin.version,
-        schema: activeConfig.schema,
-        config,
-      });
+    // A supplied document is judged against the ACTIVE household part's
+    // schema before the transaction, so an invalid one is refused before any
+    // lock is taken (#323, #581).
+    if (config !== undefined && householdTarget !== null) {
+      const issues = this.configSchema.validate({ ...householdTarget, config });
 
       if (issues.length > 0) {
         throw new PluginConfigValidationError(plugin.slug, issues);

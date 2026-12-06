@@ -592,12 +592,12 @@ describe('consent acts (#1150)', () => {
       expect(response.body.unit).not.toHaveProperty('dormantAt');
     });
 
-    it('refuses a switch-on with no configuration when {} fails the schema, though the manifest does not require configuration (#1151)', async () => {
+    it('refuses a switch-on with no settings when {} fails the household schema, though the part is not required (#1151, #581)', async () => {
       // A household with no unit enablement holds `{}`, and the read works out
       // its dormancy from that document. A switch-on that left the unit
       // switched on over a document the schema rejects would read
       // needs_configuration at once, so the gate judges the document whether
-      // or not the manifest sets requiresHouseholdConfig.
+      // or not the manifest's household part is required.
       const { owner, householdId, unit } = await household();
       const checks = [MANAGE_DIGEST_CHECK, HOUSEHOLD_REQUIRED];
       const active = manifestWith('1.2.0', checks);
@@ -605,14 +605,14 @@ describe('consent acts (#1150)', () => {
         manifestJson: {
           ...active,
           config: {
-            schema: { type: 'object', properties: { webhookUrl: { type: 'string' } }, required: ['webhookUrl'] },
-            requiresHouseholdConfig: false,
+            ...active.config,
+            household: {
+              schema: { type: 'object', properties: { webhookUrl: { type: 'string' } }, required: ['webhookUrl'] },
+              required: false,
+              secrets: [],
+            },
           },
         },
-        // One schema judges the server's settings and the household's (#697,
-        // until #581 gives each its own), so the server's conform: the
-        // household's document is what this test judges.
-        config: { webhookUrl: 'https://server.example.test/hook' },
       });
       const surface = await readConsentSurface(baseUrl, owner, unit, plugin.slug);
       const body = switchOnBody(surface, { [HOUSEHOLD_REQUIRED.slug]: PluginGrantStatus.Granted });
@@ -643,14 +643,20 @@ describe('consent acts (#1150)', () => {
      * document: no document a household sends cures the server's settings.
      */
     describe("while the server's settings fail the active schema (#697)", () => {
-      /** A plugin whose schema requires webhookUrl, with server settings `{}` that lack it. */
+      /**
+       * A plugin whose server part requires webhookUrl, with server settings
+       * `{}` that lack it, and a household part any document fits (#581).
+       */
       const arrangeUnsettled = (checks: readonly Check[]) =>
         arrangePlugin(checks, {
           manifestJson: {
             ...manifestWith('1.2.0', checks),
             config: {
-              schema: { type: 'object', properties: { webhookUrl: { type: 'string' } }, required: ['webhookUrl'] },
-              requiresHouseholdConfig: false,
+              server: {
+                schema: { type: 'object', properties: { webhookUrl: { type: 'string' } }, required: ['webhookUrl'] },
+                secrets: [],
+              },
+              household: { schema: { type: 'object' }, required: false, secrets: [] },
             },
           },
           config: {},
@@ -1064,8 +1070,12 @@ describe('consent acts (#1150)', () => {
         manifestJson: {
           ...active,
           config: {
-            schema: { type: 'object', properties: { webhookUrl: { type: 'string' } } },
-            requiresHouseholdConfig: false,
+            ...active.config,
+            household: {
+              schema: { type: 'object', properties: { webhookUrl: { type: 'string' } } },
+              required: false,
+              secrets: [],
+            },
           },
         },
       });

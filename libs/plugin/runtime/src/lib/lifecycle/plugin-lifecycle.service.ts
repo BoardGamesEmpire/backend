@@ -6,6 +6,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PluginConfigValidationError } from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import { isSameConfigDocument } from '../config/same-config-document';
+import { writableSettingsSchemaTargetOf } from '../config/settings-part';
 import { PluginUnitSwitchedOffEvent, PluginUnitSwitchedOnEvent } from '../events/consent-unit.events';
 import { PluginConfigUpdatedEvent, PluginUninstalledEvent } from '../events/plugin.events';
 import { PluginGrantAuthorityService } from '../grants/plugin-grant-authority.service';
@@ -114,12 +115,10 @@ export class PluginLifecycleService {
       (pluginSlug, detail, issues) => new PluginLifecycleManifestError(pluginSlug, detail, issues),
     );
 
-    const issues = this.configSchema.validate({
-      slug: plugin.slug,
-      version: plugin.version,
-      schema: validated.manifest.config.schema,
-      config: input.config,
-    });
+    // The server's settings are judged by the manifest's `server` part; a
+    // manifest without one has no server settings to write (#581).
+    const target = writableSettingsSchemaTargetOf(validated.manifest, 'server');
+    const issues = this.configSchema.validate({ ...target, config: input.config });
 
     if (issues.length > 0) {
       throw new PluginConfigValidationError(plugin.slug, issues);

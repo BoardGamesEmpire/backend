@@ -11,9 +11,13 @@ import {
 import { deadlock } from '@bge/database/testing';
 import type { MockDatabaseService } from '@bge/testing';
 import { createMockDatabaseService, rawQueryText } from '@bge/testing';
-import type { PluginManifest } from '@boardgamesempire/plugin-manifest';
+import type { PluginManifest, PluginSettingsOverrides } from '@boardgamesempire/plugin-manifest';
 import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
-import { PluginConfigSchemaUnusableError, PluginConfigValidationError } from '../config/config-schema.errors';
+import {
+  PluginConfigSchemaUnusableError,
+  PluginConfigValidationError,
+  PluginSettingsPartMissingError,
+} from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import {
   PluginConsentGivenEvent,
@@ -72,11 +76,15 @@ describe('PluginConsentActService', () => {
     },
   ];
 
-  const householdManifest = (config?: Partial<PluginManifest['config']>): PluginManifest =>
+  /** The schema both settings parts use unless a test says otherwise: it types webhookUrl as a string (#581). */
+  const WEBHOOK_SCHEMA = { type: 'object', properties: { webhookUrl: { type: 'string' } } };
+
+  /** A household-scope manifest with a `server` and a `household` part; `config` replaces the parts it names. */
+  const householdManifest = (config: PluginSettingsOverrides = {}): PluginManifest =>
     buildPluginManifest({
       scope: 'household',
       permissions: { declares: ['manage:digest'], checks: activeChecks },
-      config,
+      config: { server: { schema: WEBHOOK_SCHEMA }, household: { schema: WEBHOOK_SCHEMA, required: false }, ...config },
     });
 
   /** The staged update requests one household permission the active manifest does not. */
@@ -649,13 +657,43 @@ describe('PluginConsentActService', () => {
     it('a household switch-on without config is refused when the manifest requires one and none is retained (#1150)', async () => {
       db.plugin.findUnique.mockResolvedValue(
         makePlugin({
-          manifestJson: householdManifest({ requiresHouseholdConfig: true }) as unknown as Prisma.JsonValue,
+          manifestJson: householdManifest({
+            household: { schema: WEBHOOK_SCHEMA, required: true },
+          }) as unknown as Prisma.JsonValue,
         }),
       );
 
       await expect(service.switchOn(householdSwitchOn)).rejects.toBeInstanceOf(PluginUnitConfigRequiredError);
       expectNothingWritten();
       expect(emitter.emit).not.toHaveBeenCalled();
+    });
+
+    describe('a manifest with no household part (#581)', () => {
+      beforeEach(() => {
+        db.plugin.findUnique.mockResolvedValue(
+          makePlugin({ manifestJson: householdManifest({ household: undefined }) as unknown as Prisma.JsonValue }),
+        );
+      });
+
+      it('refuses a household switch-on that sends settings, before any lock: no household holds settings for it', async () => {
+        await expect(
+          service.switchOn({ ...householdSwitchOn, config: { webhookUrl: 'https://example.test/hook' } }),
+        ).rejects.toEqual(
+          expect.objectContaining({
+            constructor: PluginSettingsPartMissingError,
+            slug: 'demo-sink',
+            part: 'household',
+          }),
+        );
+        expect(db.$transaction).not.toHaveBeenCalled();
+        expectNothingWritten();
+      });
+
+      it('switches on a household that sends none, whatever its retained document: there is nothing to judge', async () => {
+        householdRow = makeHouseholdRow({ enabled: false, config: { anything: 42 } });
+
+        await expect(service.switchOn(householdSwitchOn)).resolves.toEqual(expect.objectContaining({ changed: true }));
+      });
     });
 
     it('a household switch-on over a unit already in service changes the decisions, not the unit enablement (#1150)', async () => {
@@ -698,18 +736,14 @@ describe('PluginConsentActService', () => {
      */
     describe('the document a household unit would hold (#1151)', () => {
       /**
-       * A schema `{}` and `{ webhookUrl: 42 }` both fail; the manifest does not
-       * require configuration. One schema judges the server's document and the
-       * household's (#697, until #581 gives each its own), so the server's
-       * conforms here: these tests are about the household's.
+       * A household part `{}` and `{ webhookUrl: 42 }` both fail; the manifest
+       * does not require settings. The server's `{}` conforms to its own part.
        */
       const schemaRequiringWebhook = () =>
         makePlugin({
           manifestJson: householdManifest({
-            schema: { type: 'object', properties: { webhookUrl: { type: 'string' } }, required: ['webhookUrl'] },
-            requiresHouseholdConfig: false,
+            household: { schema: { ...WEBHOOK_SCHEMA, required: ['webhookUrl'] }, required: false },
           }) as unknown as Prisma.JsonValue,
-          config: { webhookUrl: 'https://server.test' },
         });
 
       beforeEach(() => {
@@ -751,12 +785,14 @@ describe('PluginConsentActService', () => {
         expectNothingWritten();
       });
 
-      it('refuses a switch-on with no document under a schema that cannot be used before any lock is taken (#1151)', async () => {
-        // The read calls such a unit `unavailable`, and no configuration
-        // cures it, so the act refuses it before the transaction opens.
+      it('refuses a switch-on with no document under a household schema that cannot be used before any lock is taken (#1151, #581)', async () => {
+        // The read calls such a unit `unavailable`, and no settings cure it,
+        // so the act refuses it before the transaction opens.
         db.plugin.findUnique.mockResolvedValue(
           makePlugin({
-            manifestJson: householdManifest({ schema: { type: 'no-such-type' } }) as unknown as Prisma.JsonValue,
+            manifestJson: householdManifest({
+              household: { schema: { type: 'no-such-type' }, required: false },
+            }) as unknown as Prisma.JsonValue,
           }),
         );
         householdRow = makeHouseholdRow({ enabled: true, config: { webhookUrl: 'https://retained.test' } });
@@ -871,7 +907,7 @@ describe('PluginConsentActService', () => {
      * document, before any lock is taken.
      */
     describe("the server's settings (#697)", () => {
-      /** The household manifest's schema types webhookUrl as a string, so 42 is a server document it rejects. */
+      /** The household manifest's server part types webhookUrl as a string, so 42 is a server document it rejects. */
       const REJECTED_SERVER_DOCUMENT = { webhookUrl: 42 };
 
       const userSwitchOn: SwitchOnInput = {
@@ -954,12 +990,14 @@ describe('PluginConsentActService', () => {
         );
       });
 
-      it('refuses a user switch-on under a settings schema that cannot be used (#697)', async () => {
+      it('refuses a user switch-on under a server settings schema that cannot be used (#697)', async () => {
         // The read calls a user unit `unavailable` under such a schema too, so
         // a user switch-on is refused as a household's is.
         db.plugin.findUnique.mockResolvedValue(
           makePlugin({
-            manifestJson: householdManifest({ schema: { type: 'no-such-type' } }) as unknown as Prisma.JsonValue,
+            manifestJson: householdManifest({
+              server: { schema: { type: 'no-such-type' } },
+            }) as unknown as Prisma.JsonValue,
           }),
         );
 
@@ -1040,7 +1078,7 @@ describe('PluginConsentActService', () => {
       db.plugin.findUnique.mockResolvedValue(
         makePlugin({
           manifestJson: householdManifest({
-            schema: { type: 'object', properties: { webhookUrl: { type: 'string' } }, required: ['webhookUrl'] },
+            household: { schema: { ...WEBHOOK_SCHEMA, required: ['webhookUrl'] }, required: false },
           }) as unknown as Prisma.JsonValue,
         }),
       );

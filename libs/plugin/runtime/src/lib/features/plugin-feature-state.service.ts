@@ -89,8 +89,8 @@ export interface PluginFeatureUnitState {
    * does. Worked out on every read from the active manifest, the server's
    * settings and a household's document, and reported whether or not the
    * unit is switched on, so a client can say what a switch-on would meet. It
-   * leaves one refusal out: a first switch-on the manifest requires a
-   * document for (`requiresHouseholdConfig`) is refused when it brings none,
+   * leaves one refusal out: a first switch-on the manifest requires settings
+   * for (`config.household.required`) is refused when it brings none,
    * whatever the rule says about `{}`. `null` for an uninstalled plugin, for
    * which nothing is worked out.
    */

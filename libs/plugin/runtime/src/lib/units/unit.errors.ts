@@ -114,10 +114,11 @@ export class PluginUnitNotEnrolledError extends Error {
  * The switch-on config gate (#323, #1151): a household switch-on that
  * supplies no configuration is refused when the document the unit would hold
  * (its retained one, or an empty one for a household with no unit
- * enablement) fails the active `config.schema`, with or without
- * `requiresHouseholdConfig`. `issues` lists the violations, so the client's
- * schema-driven form can render what to fix without a second request; it is
- * empty only for a first switch-on the manifest requires a document for.
+ * enablement) fails the active `config.household` part's schema, whether or
+ * not that part sets `required` (#581). `issues` lists the violations, so
+ * the client's schema-driven form can render what to fix without a second
+ * request; it is empty only for a first switch-on the manifest requires
+ * settings for.
  */
 export class PluginUnitConfigRequiredError extends Error {
   override readonly name = 'PluginUnitConfigRequiredError';
@@ -132,12 +133,13 @@ export class PluginUnitConfigRequiredError extends Error {
 
 /**
  * A switch-on refused while the server's settings (`Plugin.config`) fail the
- * active schema (#697). The dormancy rule judges the server's document for
- * every unit, and reads every household and user unit `unavailable` while the
- * schema rejects it, so a switch-on would leave its unit switched on in a
- * state the read calls dormant. Refused for a household and a user alike,
- * whether or not the switch-on sends a document: no document a household
- * sends cures it, and only a server admin's settings write does.
+ * active `config.server` part's schema (#697, #581). The dormancy rule
+ * judges the server's document for every unit, and reads every household and
+ * user unit `unavailable` while the schema rejects it, so a switch-on would
+ * leave its unit switched on in a state the read calls dormant. Refused for a
+ * household and a user alike, whether or not the switch-on sends a document:
+ * no document a household sends cures it, and only a server admin's settings
+ * write does.
  */
 export class PluginServerSettingsRequiredError extends Error {
   override readonly name = 'PluginServerSettingsRequiredError';
