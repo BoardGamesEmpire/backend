@@ -1,4 +1,4 @@
-import { GameMedium } from '@bge/database';
+import { GameMedium, GameRemovalReason, Reach } from '@bge/database';
 import type { Actors, SessionActor } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
 import request from 'supertest';
@@ -9,9 +9,11 @@ import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
 import {
   copyEnvelope,
+  listCollectionsEnvelope,
   listCopiesEnvelope,
   listRevisionsEnvelope,
   ownerRowCopies,
+  publicRowCopies,
   readCollectionEnvelope,
 } from './game-collection-wire';
 
@@ -23,7 +25,8 @@ import {
  * An admin may retire a store: a copy that names it keeps it, and an edit
  * that leaves it as it is passes, but no copy newly chooses it. A revision
  * keeps the copy's store, and restoring it puts the store back, retired since
- * or not.
+ * or not. Both collection lists filter by `?storeId=`, matching entries with
+ * an owned copy from that store.
  *
  * The between-test reset re-seeds the stores, so their ids change from test
  * to test: each test finds a seeded store by its key.
@@ -76,12 +79,20 @@ describe('the store of a collection copy (#933)', () => {
     (await db.client.collectionCopy.findUniqueOrThrow({ where: { id: copyId }, select: { editedByUserAt: true } }))
       .editedByUserAt;
 
-  /** An entry of `owner`'s, added through the route with one copy described by `copy`, on a platform game of its own. */
-  const addedEntry = async (owner: SessionActor, medium: GameMedium, copy: Record<string, unknown> = {}) => {
+  /**
+   * An entry of `owner`'s, added through the route with one copy described by
+   * `copy`, on a platform game of its own, at `reach` (the default when none).
+   */
+  const addedEntry = async (
+    owner: SessionActor,
+    medium: GameMedium,
+    copy: Record<string, unknown> = {},
+    reach?: Reach,
+  ) => {
     const { platformGameId } = await arrangePlatformGame(db.client);
     const description = 'POST /api/game-collections as the owner';
     const { collection } = readCollectionEnvelope(
-      await addEntry(owner, { platformGameId, medium, copy }).expect(201),
+      await addEntry(owner, { platformGameId, medium, copy, ...(reach === undefined ? {} : { reach }) }).expect(201),
       description,
     );
     const [only] = ownerRowCopies(collection, description);
@@ -309,5 +320,158 @@ describe('the store of a collection copy (#933)', () => {
       listed,
     );
     expect(after.map(({ values }) => values.store)).toEqual([gog, steam]);
+  });
+
+  /** The entry ids and total of a list page, ids sorted, so a test reads which entries matched. */
+  const matched = async (response: request.Test, description: string) => {
+    const { collections, total } = listCollectionsEnvelope(await response.expect(200), description);
+
+    return { ids: collections.map(({ id }) => id).sort(), total };
+  };
+
+  const listOwn = (caller: SessionActor, query: Record<string, string>) =>
+    request(baseUrl).get(COLLECTIONS_PATH).query(query).set(caller.headers);
+
+  const listUser = (caller: SessionActor, userId: string, query: Record<string, string>) =>
+    request(baseUrl).get(`/api/users/${userId}/game-collections`).query(query).set(caller.headers);
+
+  it('storeId filters my collection to entries with an owned copy from that store (#933)', async () => {
+    const owner = await actors.user();
+    const other = await actors.user();
+    const steam = await seededStore('steam');
+    const gog = await seededStore('gog');
+
+    const onSteam = await addedEntry(owner, GameMedium.Digital, { storeId: steam.id });
+    const onGog = await addedEntry(owner, GameMedium.Digital, { storeId: gog.id });
+    const onBoth = await addedEntry(owner, GameMedium.Digital, { storeId: gog.id });
+    await addCopy(owner, onBoth.entryId, { storeId: steam.id }).expect(201);
+    const noStore = await addedEntry(owner, GameMedium.Digital);
+    const physical = await addedEntry(owner, GameMedium.Physical);
+    // Another user's Steam copy is no entry of mine.
+    await addedEntry(other, GameMedium.Digital, { storeId: steam.id });
+
+    const steamOnly = 'GET /api/game-collections?storeId=<Steam> as the owner';
+    expect(await matched(listOwn(owner, { storeId: steam.id }), steamOnly)).toEqual({
+      ids: [onSteam.entryId, onBoth.entryId].sort(),
+      total: 2,
+    });
+    expect(
+      await matched(listOwn(owner, { storeId: gog.id }), 'GET /api/game-collections?storeId=<GOG> as the owner'),
+    ).toEqual({ ids: [onGog.entryId, onBoth.entryId].sort(), total: 2 });
+
+    // A store id that names no store matches nothing: it is a filter, not a
+    // lookup, so it answers an empty page rather than STORE_NOT_FOUND.
+    expect(
+      await matched(listOwn(owner, { storeId: 'no-such-store' }), 'GET /api/game-collections?storeId=<unknown>'),
+    ).toEqual({ ids: [], total: 0 });
+
+    // The control: without the filter every entry is listed.
+    expect(await matched(listOwn(owner, {}), 'GET /api/game-collections as the owner')).toEqual({
+      ids: [onSteam.entryId, onGog.entryId, onBoth.entryId, noStore.entryId, physical.entryId].sort(),
+      total: 5,
+    });
+
+    // An empty storeId names no store, so it is refused, not read as no filter.
+    expectErrorEnvelope(await listOwn(owner, { storeId: '' }), { status: 400, code: null });
+  });
+
+  // The filter narrows what the reader may already see; it never widens it.
+  // A Private entry from the store stays out of a stranger's page and its
+  // total (#933).
+  it("storeId filters another user's collection the same way, within what the reader may see (#933)", async () => {
+    const owner = await actors.user();
+    const stranger = await actors.user();
+    const steam = await seededStore('steam');
+    const gog = await seededStore('gog');
+
+    const publicOnSteam = await addedEntry(owner, GameMedium.Digital, { storeId: steam.id }, Reach.Public);
+    const privateOnSteam = await addedEntry(owner, GameMedium.Digital, { storeId: steam.id }, Reach.Private);
+    await addedEntry(owner, GameMedium.Digital, { storeId: gog.id }, Reach.Public);
+
+    const asStranger = 'GET /api/users/:userId/game-collections?storeId=<Steam> as a stranger';
+    const strangerPage = listCollectionsEnvelope(
+      await listUser(stranger, owner.user.id, { storeId: steam.id }).expect(200),
+      asStranger,
+    );
+    expect({ ids: strangerPage.collections.map(({ id }) => id), total: strangerPage.total }).toEqual({
+      ids: [publicOnSteam.entryId],
+      total: 1,
+    });
+    const [row] = strangerPage.collections;
+    if (row === undefined) {
+      throw new Error(`${asStranger}: the page carried no row`);
+    }
+
+    expect(publicRowCopies(row, asStranger).map(({ store }) => store)).toEqual([steam]);
+
+    // The control: the owner, reading through the same route, sees both of
+    // their Steam entries, so the Private one matches the filter.
+    expect(
+      await matched(
+        listUser(owner, owner.user.id, { storeId: steam.id }),
+        'GET /api/users/:userId/game-collections?storeId=<Steam> as the owner',
+      ),
+    ).toEqual({ ids: [publicOnSteam.entryId, privateOnSteam.entryId].sort(), total: 2 });
+  });
+
+  // A copy removed or taken back no longer says where the user has the game,
+  // so only an owned copy matches the filter (#933).
+  it('an entry whose Steam copy was removed or taken back does not match the Steam filter (#933)', async () => {
+    const owner = await actors.user();
+    const stranger = await actors.user();
+    const steam = await seededStore('steam');
+    const gog = await seededStore('gog');
+
+    // The Steam copy is removed; the entry stays owned through a copy with no store.
+    const removed = await addedEntry(owner, GameMedium.Digital, { storeId: steam.id }, Reach.Public);
+    await addCopy(owner, removed.entryId, {}).expect(201);
+    await request(baseUrl)
+      .delete(`${copiesPath(removed.entryId)}/${removed.copy.id}`)
+      .query({ reason: GameRemovalReason.Sold })
+      .set(owner.headers)
+      .expect(200);
+
+    // The Steam copy is taken back; the entry stays owned through its GOG copy.
+    const takenBack = await addedEntry(owner, GameMedium.Digital, { storeId: gog.id }, Reach.Public);
+    const steamCopy = copyEnvelope(
+      await addCopy(owner, takenBack.entryId, { storeId: steam.id }).expect(201),
+      'POST /api/game-collections/:id/copies with Steam, as the owner',
+    );
+    await request(baseUrl)
+      .post(`${copiesPath(takenBack.entryId)}/${steamCopy.id}/retraction`)
+      .set(owner.headers)
+      .expect(200);
+
+    const owned = await addedEntry(owner, GameMedium.Digital, { storeId: steam.id }, Reach.Public);
+
+    // Both Steam copies are still in the database, removed or taken back.
+    expect(
+      await db.client.collectionCopy.count({
+        where: { storeId: steam.id, entryId: { in: [removed.entryId, takenBack.entryId] } },
+      }),
+    ).toBe(2);
+
+    for (const [response, description] of [
+      [listOwn(owner, { storeId: steam.id }), 'GET /api/game-collections?storeId=<Steam> as the owner'],
+      [
+        listUser(stranger, owner.user.id, { storeId: steam.id }),
+        'GET /api/users/:userId/game-collections?storeId=<Steam> as a stranger',
+      ],
+    ] as const) {
+      expect({ description, ...(await matched(response, description)) }).toEqual({
+        description,
+        ids: [owned.entryId],
+        total: 1,
+      });
+    }
+
+    // The control: both entries are still listed, and the taken-back one
+    // matches its GOG copy.
+    expect(
+      await matched(listOwn(owner, { storeId: gog.id }), 'GET /api/game-collections?storeId=<GOG> as the owner'),
+    ).toEqual({ ids: [takenBack.entryId], total: 1 });
+    expect((await matched(listOwn(owner, {}), 'GET /api/game-collections as the owner')).ids).toEqual(
+      [removed.entryId, takenBack.entryId, owned.entryId].sort(),
+    );
   });
 });

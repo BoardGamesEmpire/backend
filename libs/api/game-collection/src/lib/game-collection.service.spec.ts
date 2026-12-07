@@ -396,6 +396,26 @@ describe('GameCollectionService', () => {
       });
     });
 
+    // The store filter is caller input, so it sits beside the composed clause
+    // and can only narrow what the reader may see. It matches an entry by an
+    // owned copy: a copy removed or taken back no longer says where the user
+    // keeps the game (#933).
+    it('storeId matches entries with an owned copy from that store, beside the composed clause (#933)', async () => {
+      db.gameCollection.findMany.mockResolvedValue([]);
+      db.gameCollection.count.mockResolvedValue(0);
+
+      await service.listOwn(Object.assign(paginationQuery({ limit: 20 }), { storeId: 'store-steam' }));
+
+      const where = {
+        AND: [
+          { userId: ME, AND: [COND] },
+          { deletedAt: null, copies: { some: { storeId: 'store-steam', removedAt: null, retractedAt: null } } },
+        ],
+      };
+      expect(db.gameCollection.findMany.mock.calls[0][0]?.where).toEqual(where);
+      expect(db.gameCollection.count).toHaveBeenCalledWith({ where });
+    });
+
     describe('with updatedSince (#1070)', () => {
       const since = new Date('2026-06-01');
       const query = () =>
@@ -408,7 +428,7 @@ describe('GameCollectionService', () => {
       // The catch-up drain resends a row when the entry changed or a value it
       // embeds did: the platform game, its platform, the game, the game's links
       // as an expansion, and those links' base games and their platform games
-      // (#1391), and each owned copy's release (#1231). Written out rather
+      // (#1391), and each owned copy's release (#1231) and store (#933). Written out rather
       // than built from the code under test, so a dropped arm fails here.
       const changedSinceShape = {
         OR: [
@@ -448,6 +468,9 @@ describe('GameCollectionService', () => {
           // Each owned copy's release is embedded, and a re-import renames it
           // in place without touching the entry (#1231).
           { copies: { some: { removedAt: null, retractedAt: null, release: { is: { updatedAt: { gte: since } } } } } },
+          // Each owned copy's store is embedded too, and an admin renames it
+          // without touching the entry (#933).
+          { copies: { some: { removedAt: null, retractedAt: null, store: { is: { updatedAt: { gte: since } } } } } },
         ],
       };
 
@@ -520,6 +543,30 @@ describe('GameCollectionService', () => {
       expect(db.gameCollection.findMany.mock.calls[0][0]?.where).toEqual({
         AND: [{ userId: 'user-2', deletedAt: null, AND: [COND] }, { medium: GameMedium.Digital }],
       });
+    });
+
+    // The store filter narrows another user's collection the same way, inside
+    // what the viewer's ceiling lets them see (#933).
+    it('applies the storeId filter beside the composed clause, with the medium filter (#933)', async () => {
+      db.gameCollection.findMany.mockResolvedValue([]);
+      db.gameCollection.count.mockResolvedValue(0);
+
+      await service.listForUser(
+        'user-2',
+        Object.assign(paginationQuery({ limit: 20 }), { medium: GameMedium.Digital, storeId: 'store-steam' }),
+      );
+
+      const where = {
+        AND: [
+          { userId: 'user-2', deletedAt: null, AND: [COND] },
+          {
+            medium: GameMedium.Digital,
+            copies: { some: { storeId: 'store-steam', removedAt: null, retractedAt: null } },
+          },
+        ],
+      };
+      expect(db.gameCollection.findMany.mock.calls[0][0]?.where).toEqual(where);
+      expect(db.gameCollection.count).toHaveBeenCalledWith({ where });
     });
 
     // The viewer need not be a user: a guest reads Public entries through its
@@ -2461,13 +2508,13 @@ describe('GameCollectionService', () => {
 
   /**
    * #1231. A row carries the entry's owned copies. Every reader gets each
-   * copy's id, edition and condition, from the include; the entry's owner gets the
+   * copy's id, edition, condition and store (#933), from the include; the entry's owner gets the
    * copy as the copy routes send it, read in a query of its own whose `where`
    * names the acting user as the entry's owner. That bound, not a branch on
    * who is reading, keeps the private fields to the entry's owner.
    */
   describe('copies on collection rows (#1231)', () => {
-    const PUBLIC_COPY = { condition: GameCondition.Good, id: 'copy-1', release: null };
+    const PUBLIC_COPY = { condition: GameCondition.Good, id: 'copy-1', release: null, store: null };
 
     /** `copy-1` as the entry owner's query reads it: every field the copy routes send, and its entry. */
     const ownersCopyRow = (entryId = 'gc-1', id = 'copy-1') => ({
@@ -2521,10 +2568,17 @@ describe('GameCollectionService', () => {
     const withPublicCopies = (overrides: Partial<GameCollection> = {}) =>
       ({ ...entry(overrides), copies: [PUBLIC_COPY] }) as GameCollection;
 
-    it('the include selects each owned copy in its public shape alone, oldest first', () => {
+    // Everyone who can read the entry sees each copy's store, as they see its
+    // edition and condition, until #1560 lets the user hide it (#933).
+    it('the include selects each owned copy in its public shape alone, its store included, oldest first (#933)', () => {
       expect(COLLECTION_INCLUDE.copies).toEqual({
         where: { removedAt: null, retractedAt: null },
-        select: { condition: true, id: true, release: { select: { editionName: true, id: true, releaseYear: true } } },
+        select: {
+          condition: true,
+          id: true,
+          release: { select: { editionName: true, id: true, releaseYear: true } },
+          store: { select: { id: true, name: true } },
+        },
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       });
     });

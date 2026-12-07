@@ -187,14 +187,15 @@ export type CollectionCopyWire = z.infer<typeof collectionCopyWireSchema>;
 
 /**
  * A copy as every reader but its owner sees it on a collection row (#1231):
- * its id, edition and condition, and nothing else. Strict, so a private field
- * on the wire fails the parse.
+ * its id, edition, condition and store (#933), and nothing else. Strict, so a
+ * private field on the wire fails the parse.
  */
 export const publicCopyWireSchema = z
   .object({
     condition: z.enum(GameCondition).nullable(),
     id: z.string().min(1),
     release: copyReleaseWireSchema,
+    store: copyStoreWireSchema,
   })
   .strict();
 

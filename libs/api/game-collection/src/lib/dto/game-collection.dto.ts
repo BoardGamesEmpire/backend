@@ -145,7 +145,7 @@ type EveryFieldOf<T, Row> = [Exclude<keyof T, keyof Row>, Exclude<keyof Row, key
 
 /**
  * A copy on a collection row (#1231). Every reader of the entry gets its id,
- * edition and condition. The entry's owner, reading their own entries, also gets
+ * edition, condition and store (#933). The entry's owner, reading their own entries, also gets
  * every other field the copy routes send; no one else ever does.
  *
  * It implements the include's public copy, and names every field of the
@@ -162,12 +162,14 @@ export class CollectionRowCopyDto implements PublicCopyRow, EveryFieldOf<Collect
   @ApiProperty({ enum: GameCondition, nullable: true, description: 'The condition of a physical copy' })
   condition!: GameCondition | null;
 
-  @ApiPropertyOptional({
+  @ApiProperty({
     type: CollectionStoreSummaryDto,
     nullable: true,
-    description: 'Sent to the entry’s owner only. Where a digital copy was bought',
+    description:
+      'Where a digital copy was bought, shown to everyone who can read the entry. A store retired since is still ' +
+      'shown.',
   })
-  store?: CollectionStoreSummaryDto | null;
+  store!: CollectionStoreSummaryDto | null;
 
   @ApiPropertyOptional({
     type: String,

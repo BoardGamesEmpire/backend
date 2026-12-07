@@ -22,7 +22,8 @@ import {
  *
  * What a copy cost, what it is worth, where and when it was acquired, and its
  * note are its owner's alone, whatever the entry's reach. Anyone who can read
- * the entry sees each owned copy's id, edition and condition. Rows for every
+ * the entry sees each owned copy's id, edition, condition and store (#933),
+ * until #1560 lets the user choose who sees the store. Rows for every
  * other reader select a public copy shape that has no private field, so these
  * tests read the keys each copy carries on the wire, not only their values.
  *
@@ -34,8 +35,8 @@ describe('copy privacy on collection rows (#1231)', () => {
   const baseUrl = requireBaseUrl(process.env);
   const COLLECTIONS_PATH = '/api/game-collections';
 
-  /** The only keys a copy carries for a reader who isn't its owner (#1231). */
-  const PUBLIC_COPY_KEYS = ['condition', 'id', 'release'];
+  /** The only keys a copy carries for a reader who isn't its owner (#1231, #933). */
+  const PUBLIC_COPY_KEYS = ['condition', 'id', 'release', 'store'];
 
   let db: TestDatabase;
   let actors: Actors;
@@ -107,41 +108,64 @@ describe('copy privacy on collection rows (#1231)', () => {
     pricePaid: { amount: 2500, currency: 'USD' },
   } as const;
 
+  /** A seeded store as a copy shows it, found by its key: the reset re-seeds the stores, so ids change (#933). */
+  const seededStore = async (key: string): Promise<{ id: string; name: string }> =>
+    db.client.store.findUniqueOrThrow({ where: { key }, select: { id: true, name: true } });
+
   /**
    * An entry `owner` adds through the route with `reach`, holding one copy
-   * whose every private field is set, of an edition of its platform game.
+   * whose every private field is set, of an edition of its platform game. A
+   * physical copy has a condition and no store; a digital one, bought on
+   * Steam, has a store and no condition (#933).
    */
-  const addedEntry = async (owner: SessionActor, reach: Reach) => {
+  const addedEntry = async (owner: SessionActor, reach: Reach, medium: GameMedium = GameMedium.Physical) => {
     const { platformGameId } = await arrangePlatformGame(db.client);
     const release = await db.client.gameRelease.create({
       data: { platformGameId, editionKey: 'e2e-deluxe', editionName: 'Deluxe', releaseYear: 2019 },
       select: { id: true },
     });
+    const store = medium === GameMedium.Digital ? await seededStore('steam') : null;
+    const { condition, ...withoutCondition } = EVERY_PRIVATE_FIELD;
+    const copy =
+      store === null
+        ? { ...EVERY_PRIVATE_FIELD, releaseId: release.id }
+        : { ...withoutCondition, releaseId: release.id, storeId: store.id };
     const { collection } = readCollectionEnvelope(
       await request(baseUrl)
         .post(COLLECTIONS_PATH)
         .set(owner.headers)
-        .send({
-          platformGameId,
-          medium: GameMedium.Physical,
-          reach,
-          copy: { ...EVERY_PRIVATE_FIELD, releaseId: release.id },
-        })
+        .send({ platformGameId, medium, reach, copy })
         .expect(201),
       "POST /api/game-collections as the entry's owner",
     );
 
-    return { entryId: collection.id, releaseId: release.id };
+    return {
+      entryId: collection.id,
+      releaseId: release.id,
+      condition: store === null ? condition : null,
+      store,
+    };
   };
 
-  /** The one copy of the entry, as a reader who isn't its owner should see it. */
-  const publicCopyOf = async (entryId: string, releaseId: string): Promise<PublicCopyWire> => {
+  /** The one copy of the entry, as a reader who isn't its owner should see it: its store included (#933). */
+  const publicCopyOf = async ({
+    condition = GameCondition.LikeNew,
+    entryId,
+    releaseId,
+    store = null,
+  }: {
+    condition?: GameCondition | null;
+    entryId: string;
+    releaseId: string;
+    store?: { id: string; name: string } | null;
+  }): Promise<PublicCopyWire> => {
     const { id } = await db.client.collectionCopy.findFirstOrThrow({ where: { entryId }, select: { id: true } });
 
     return {
-      condition: GameCondition.LikeNew,
+      condition,
       id,
       release: { editionName: 'Deluxe', id: releaseId, releaseYear: 2019 },
+      store,
     };
   };
 
@@ -149,13 +173,34 @@ describe('copy privacy on collection rows (#1231)', () => {
     const owner = await actors.user();
     const friend = await actors.user();
     await befriend(db.client, owner, friend);
-    const { entryId, releaseId } = await addedEntry(owner, Reach.Public);
+    const added = await addedEntry(owner, Reach.Public);
 
-    const { row, description } = await rowListed(friend, owner.user.id, entryId, 'a friend');
+    const { row, description } = await rowListed(friend, owner.user.id, added.entryId, 'a friend');
     const copies = publicRowCopies(row, description);
 
     expect(keysOf(row, description)).toEqual([PUBLIC_COPY_KEYS]);
-    expect(copies).toEqual([await publicCopyOf(entryId, releaseId)]);
+    expect(copies).toEqual([await publicCopyOf(added)]);
+  });
+
+  // The store follows the entry's reach, as the edition and condition do,
+  // until #1560 lets the user choose who sees it; what the copy cost and
+  // where the user says it came from stay theirs (#933).
+  it("a friend sees a digital copy's store (#933)", async () => {
+    const owner = await actors.user();
+    const friend = await actors.user();
+    await befriend(db.client, owner, friend);
+    const added = await addedEntry(owner, Reach.Public, GameMedium.Digital);
+    const steam = await seededStore('steam');
+    const expected = [await publicCopyOf(added)];
+    expect(expected).toEqual([expect.objectContaining({ condition: null, store: steam })]);
+
+    for (const { row, description } of [
+      await rowListed(friend, owner.user.id, added.entryId, 'a friend'),
+      await rowById(friend, added.entryId, 'a friend'),
+    ]) {
+      expect({ description, keys: keysOf(row, description) }).toEqual({ description, keys: [PUBLIC_COPY_KEYS] });
+      expect({ description, copies: publicRowCopies(row, description) }).toEqual({ description, copies: expected });
+    }
   });
 
   // The review's third focus: the by-id read is the one a single shared
@@ -164,19 +209,19 @@ describe('copy privacy on collection rows (#1231)', () => {
     const owner = await actors.user();
     const friend = await actors.user();
     await befriend(db.client, owner, friend);
-    const { entryId, releaseId } = await addedEntry(owner, Reach.Public);
+    const added = await addedEntry(owner, Reach.Public);
 
-    const { row, description } = await rowById(friend, entryId, 'a friend');
+    const { row, description } = await rowById(friend, added.entryId, 'a friend');
     const copies = publicRowCopies(row, description);
 
     expect(keysOf(row, description)).toEqual([PUBLIC_COPY_KEYS]);
-    expect(copies).toEqual([await publicCopyOf(entryId, releaseId)]);
+    expect(copies).toEqual([await publicCopyOf(added)]);
   });
 
   // A household sees a member's entries whatever their reach (#495), so the
-  // Private entry is read through the household alone, and the Public one
-  // through either grant.
-  it('a household member gets no private copy field', async () => {
+  // Private entries are read through the household alone, and the Public one
+  // through either grant. The digital copy's store is shown (#933).
+  it('a household member gets no private copy field, and sees the store (#933)', async () => {
     const owner = await actors.user();
     const member = await actors.user();
     await createHouseholdWithMembers(db.client, {
@@ -185,9 +230,12 @@ describe('copy privacy on collection rows (#1231)', () => {
     });
     const publicEntry = await addedEntry(owner, Reach.Public);
     const privateEntry = await addedEntry(owner, Reach.Private);
+    const digitalEntry = await addedEntry(owner, Reach.Private, GameMedium.Digital);
+    expect(digitalEntry.store).toEqual(await seededStore('steam'));
 
-    for (const { entryId, releaseId } of [publicEntry, privateEntry]) {
-      const expected = [await publicCopyOf(entryId, releaseId)];
+    for (const added of [publicEntry, privateEntry, digitalEntry]) {
+      const { entryId } = added;
+      const expected = [await publicCopyOf(added)];
 
       for (const { row, description } of [
         await rowListed(member, owner.user.id, entryId, 'a household member'),
@@ -202,18 +250,23 @@ describe('copy privacy on collection rows (#1231)', () => {
   });
 
   // Staff read every entry, whatever its reach, and still never a copy's
-  // private fields: the privacy policy says so (#1231). The entry is Private,
-  // so the read comes from the staff grant alone.
-  it('an Admin reading by id gets no private copy field (#1231)', async () => {
+  // private fields: the privacy policy says so (#1231). The entries are
+  // Private, so the read comes from the staff grant alone. Staff see the
+  // store as every reader of the entry does (#933).
+  it('an Admin reading by id gets no private copy field, and sees the store (#1231, #933)', async () => {
     const owner = await actors.user();
     const admin = await actors.admin();
-    const { entryId, releaseId } = await addedEntry(owner, Reach.Private);
+    const physical = await addedEntry(owner, Reach.Private);
+    const digital = await addedEntry(owner, Reach.Private, GameMedium.Digital);
+    expect(digital.store).toEqual(await seededStore('steam'));
 
-    const { row, description } = await rowById(admin, entryId, 'an Admin');
-    const copies = publicRowCopies(row, description);
+    for (const added of [physical, digital]) {
+      const { row, description } = await rowById(admin, added.entryId, 'an Admin');
+      const copies = publicRowCopies(row, description);
 
-    expect(keysOf(row, description)).toEqual([PUBLIC_COPY_KEYS]);
-    expect(copies).toEqual([await publicCopyOf(entryId, releaseId)]);
+      expect(keysOf(row, description)).toEqual([PUBLIC_COPY_KEYS]);
+      expect(copies).toEqual([await publicCopyOf(added)]);
+    }
   });
 
   // Each copy write answers the copy in the entry owner's shape, so the writes are
@@ -263,20 +316,27 @@ describe('copy privacy on collection rows (#1231)', () => {
     ).resolves.toEqual(before);
   });
 
-  it('an anonymous reader of a Public entry gets no private copy field', async () => {
+  // A Public entry's store is shown to a guest too: the store follows the
+  // entry's reach until #1560 (#933).
+  it('an anonymous reader of a Public entry gets no private copy field, and sees the store (#933)', async () => {
     const owner = await actors.user();
     const guest = await actors.anonymous();
-    const { entryId, releaseId } = await addedEntry(owner, Reach.Public);
-    const expected = [await publicCopyOf(entryId, releaseId)];
+    const physical = await addedEntry(owner, Reach.Public);
+    const digital = await addedEntry(owner, Reach.Public, GameMedium.Digital);
+    expect(digital.store).toEqual(await seededStore('steam'));
 
-    for (const { row, description } of [
-      await rowListed(guest, owner.user.id, entryId, 'an anonymous guest'),
-      await rowById(guest, entryId, 'an anonymous guest'),
-    ]) {
-      const copies = publicRowCopies(row, description);
+    for (const added of [physical, digital]) {
+      const expected = [await publicCopyOf(added)];
 
-      expect(keysOf(row, description)).toEqual([PUBLIC_COPY_KEYS]);
-      expect(copies).toEqual(expected);
+      for (const { row, description } of [
+        await rowListed(guest, owner.user.id, added.entryId, 'an anonymous guest'),
+        await rowById(guest, added.entryId, 'an anonymous guest'),
+      ]) {
+        const copies = publicRowCopies(row, description);
+
+        expect(keysOf(row, description)).toEqual([PUBLIC_COPY_KEYS]);
+        expect(copies).toEqual(expected);
+      }
     }
   });
 
@@ -348,8 +408,9 @@ describe('copy privacy on collection rows (#1231)', () => {
     const owner = await actors.user();
     const friend = await actors.user();
     await befriend(db.client, owner, friend);
-    const { entryId, releaseId } = await addedEntry(owner, Reach.Public);
-    const kept = await publicCopyOf(entryId, releaseId);
+    const added = await addedEntry(owner, Reach.Public);
+    const { entryId } = added;
+    const kept = await publicCopyOf(added);
 
     const sold = copyEnvelope(
       await request(baseUrl)
@@ -396,12 +457,13 @@ describe('copy privacy on collection rows (#1231)', () => {
 
   it("the owner's own rows carry every copy field", async () => {
     const owner = await actors.user();
-    const { entryId, releaseId } = await addedEntry(owner, Reach.Public);
+    const added = await addedEntry(owner, Reach.Public);
+    const { entryId, releaseId } = added;
     const ownersCopy = {
       ...EVERY_PRIVATE_FIELD,
       clientRequestId: null,
       createdAt: expect.any(String),
-      id: (await publicCopyOf(entryId, releaseId)).id,
+      id: (await publicCopyOf(added)).id,
       release: { editionName: 'Deluxe', id: releaseId, releaseYear: 2019 },
       removedAt: null,
       removedOn: null,
