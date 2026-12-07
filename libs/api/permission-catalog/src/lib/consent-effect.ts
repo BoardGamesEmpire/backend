@@ -256,6 +256,9 @@ async function loadServedUnits(
   }
 
   if (users.length > 0) {
+    // A cross product too, as the households' is: only the named units are
+    // judged, so no other user's document is checked against the user part.
+    const named = new Set(users.map(({ scopeId, pluginId }) => unitKey(PluginGrantScope.User, scopeId, pluginId)));
     const rows = await db.userPlugin.findMany({
       where: {
         userId: { in: [...new Set(users.map(({ scopeId }) => scopeId))] },
@@ -264,12 +267,17 @@ async function loadServedUnits(
       select: { userId: true, pluginId: true, enabled: true, config: true },
     });
     for (const row of rows) {
+      const key = unitKey(PluginGrantScope.User, row.userId, row.pluginId);
+      if (!named.has(key) || !row.enabled) {
+        continue;
+      }
+
       // The user's own document is judged by the user part as stored, as the
       // ability read judges it (#228).
       const unit = { scopeType: 'User', userId: row.userId, document: row.config } as const;
 
       if (isPluginUnitServed(row, dormancyOf(row.pluginId, unit))) {
-        served.add(unitKey(PluginGrantScope.User, row.userId, row.pluginId));
+        served.add(key);
       }
     }
   }

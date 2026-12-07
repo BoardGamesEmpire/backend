@@ -94,11 +94,12 @@ describe('a plugin reads the settings and secrets of the unit it acts for (#228)
         ClsModule.forRoot({ global: true }),
         ConfigModule.forRoot({
           isGlobal: true,
+          // Expanded as the API child expands it, so both read one key: an empty
+          // DATA_ENCRYPTION_KEY in the environment is filled from `.env` here as
+          // it is there, and the test default applies only when neither sets one.
+          expandVariables: true,
           envFilePath: path.join(WORKSPACE_ROOT, '.env'),
           load: [
-            // An empty DATA_ENCRYPTION_KEY in the environment while `.env` holds a
-            // key falls to the test default here, since `.env` never replaces a
-            // variable already set: unset it rather than empty it.
             registerAs('system', () => ({
               encryption_key: process.env['DATA_ENCRYPTION_KEY'] || TEST_ENCRYPTION_KEY,
             })),
