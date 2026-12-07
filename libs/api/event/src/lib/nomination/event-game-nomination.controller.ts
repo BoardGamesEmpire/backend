@@ -118,7 +118,7 @@ export class EventGameNominationController {
   @ApiResponse({ status: Http.Ok, description: 'Vote recorded' })
   @ApiResponse({
     status: Http.BadRequest,
-    description: 'The nomination is not open for votes (code NOMINATION_NOT_OPEN), or the vote could not be saved',
+    description: 'The nomination is not open for votes (code NOMINATION_NOT_OPEN)',
   })
   @ApiResponse({ status: Http.NotFound, description: 'Nomination not found' })
   @CheckPolicies((ability) => ability.can(Action.create, ResourceType.EventGameVote))

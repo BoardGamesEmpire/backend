@@ -7,6 +7,7 @@ import {
   EventParticipationStatus,
   GameAdditionMode,
   isPrismaDependentRecordNotFoundError,
+  isPrismaUniqueConstraintError,
   NominationStatus,
   Prisma,
   ResourceType,
@@ -374,63 +375,7 @@ export class EventGameNominationService {
     );
 
     try {
-      const { vote, existingVote } = await this.db.$transaction(async (tx) => {
-        await shareLiveEvent(tx, eventId);
-
-        // A nomination pauses when its supplier leaves, in the leaving
-        // transaction (#551), and a paused nomination takes no votes. The
-        // check above can be overtaken; under the share lock, a vote waits for
-        // that transaction and then sees the pause.
-        const [current] = await tx.$queryRaw<{ status: NominationStatus }[]>(Prisma.sql`
-          SELECT status FROM event_game_nominations WHERE id = ${nominationId} FOR SHARE
-        `);
-
-        // A row gone under the lock was deleted since the first read: 404,
-        // rather than a state sentence for a status it no longer has (#1114).
-        assert(current, nominationNotFound(nominationId, eventId));
-
-        if (current.status !== NominationStatus.Open) {
-          throw nominationStatusRefusal('NOMINATION_NOT_OPEN', current.status);
-        }
-
-        // Pre-read classifies create vs update for the audit before-snapshot.
-        // Best-effort: the unique (nomination, attendee) key means only the
-        // same attendee can race this row (double-submit / retry), and in that
-        // narrow window the event may label a re-vote as a create or carry a
-        // slightly stale before. The upsert itself is always correct.
-        const existingVote = await tx.eventGameVote.findUnique({
-          where: {
-            eventGameNominationId_attendeeId: {
-              eventGameNominationId: nominationId,
-              attendeeId,
-            },
-          },
-          select: { id: true, voteType: true, priority: true, comment: true },
-        });
-
-        const vote = await tx.eventGameVote.upsert({
-          where: {
-            eventGameNominationId_attendeeId: {
-              eventGameNominationId: nominationId,
-              attendeeId,
-            },
-          },
-          create: {
-            nomination: { connect: { id: nominationId } },
-            attendee: { connect: { id: attendeeId } },
-            voteType: dto.voteType,
-            priority: dto.priority,
-            comment: dto.comment,
-          },
-          update: {
-            voteType: dto.voteType,
-            priority: dto.priority,
-            comment: dto.comment,
-          },
-        });
-
-        return { vote, existingVote };
-      });
+      const { vote, existingVote } = await this.writeVote(eventId, nominationId, attendeeId, dto);
 
       this.eventEmitter.emit(
         VoteCastEvent.eventName,
@@ -466,13 +411,107 @@ export class EventGameNominationService {
         throw error;
       }
 
+      // Anything else (a 5xx, a database outage, a bug) is a server failure,
+      // not a bad request: logged, and passed on as itself, so the client
+      // gets a 5xx rather than a 400 (#238).
       logFailure(this.logger, `Failed to cast vote for nomination ${nominationId} in event ${eventId}`, error);
-      // A 5xx is a server failure: logged above, and passed on as itself.
-      if (error instanceof HttpException) {
+      throw error;
+    }
+  }
+
+  /**
+   * Writes the attendee's vote on the nomination, under the event's share lock
+   * and the nomination's, and returns it with the vote it replaced, if any.
+   *
+   * Two votes from the same attendee at once (a double submit, a client's
+   * retry) both read no vote, and the second create breaks the
+   * (nomination, attendee) unique key: P2002, which aborts its transaction.
+   * The other vote is committed by then, so the write runs once more, in a
+   * fresh transaction, and lands as an update of it. The vote is recorded
+   * either way; without this the second request got a 500 for it (#238).
+   * The table has no other unique key besides its generated id, so a P2002
+   * here is that race.
+   */
+  private async writeVote(
+    eventId: string,
+    nominationId: string,
+    attendeeId: string,
+    dto: CastVoteDto,
+  ): Promise<{
+    existingVote: Pick<EventGameVote, 'id' | 'voteType' | 'priority' | 'comment'> | null;
+    vote: EventGameVote;
+  }> {
+    const write = () =>
+      this.db.$transaction(async (tx) => {
+        await shareLiveEvent(tx, eventId);
+
+        // A nomination pauses when its supplier leaves, in the leaving
+        // transaction (#551), and a paused nomination takes no votes. The
+        // check in castVote can be overtaken; under the share lock, a vote waits for
+        // that transaction and then sees the pause.
+        const [current] = await tx.$queryRaw<{ status: NominationStatus }[]>(Prisma.sql`
+        SELECT status FROM event_game_nominations WHERE id = ${nominationId} FOR SHARE
+      `);
+
+        // A row gone under the lock was deleted since the first read: 404,
+        // rather than a state sentence for a status it no longer has (#1114).
+        assert(current, nominationNotFound(nominationId, eventId));
+
+        if (current.status !== NominationStatus.Open) {
+          throw nominationStatusRefusal('NOMINATION_NOT_OPEN', current.status);
+        }
+
+        // Pre-read classifies create vs update for the audit before-snapshot.
+        // The unique (nomination, attendee) key means only the same attendee can
+        // race this row (double-submit / retry). The upsert can also run as a
+        // read then a create rather than a native ON CONFLICT, so two at once
+        // can both create; the losing create raises P2002, which the retry
+        // below answers by running again, as an update.
+        const existingVote = await tx.eventGameVote.findUnique({
+          where: {
+            eventGameNominationId_attendeeId: {
+              eventGameNominationId: nominationId,
+              attendeeId,
+            },
+          },
+          select: { id: true, voteType: true, priority: true, comment: true },
+        });
+
+        const vote = await tx.eventGameVote.upsert({
+          where: {
+            eventGameNominationId_attendeeId: {
+              eventGameNominationId: nominationId,
+              attendeeId,
+            },
+          },
+          create: {
+            nomination: { connect: { id: nominationId } },
+            attendee: { connect: { id: attendeeId } },
+            voteType: dto.voteType,
+            priority: dto.priority,
+            comment: dto.comment,
+          },
+          update: {
+            voteType: dto.voteType,
+            priority: dto.priority,
+            comment: dto.comment,
+          },
+        });
+
+        return { vote, existingVote };
+      });
+
+    try {
+      return await write();
+    } catch (error) {
+      if (!isPrismaUniqueConstraintError(error)) {
         throw error;
       }
 
-      throw new BadRequestException(t('errors.nomination.vote_failed'));
+      this.logger.debug(
+        `Vote on nomination ${nominationId} by attendee ${attendeeId}: a concurrent vote was created first; writing again as an update`,
+      );
+      return write();
     }
   }
 

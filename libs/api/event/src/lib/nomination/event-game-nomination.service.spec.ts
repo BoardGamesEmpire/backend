@@ -1260,6 +1260,8 @@ describe('EventGameNominationService', () => {
       codedRefusal(Http.BadRequest, 'NOMINATION_NOT_OPEN', { state: NominationStatus.Paused }),
     );
     expect(db.eventGameVote.upsert).not.toHaveBeenCalled();
+    // A refusal the route is specified to give, not a failure (#238).
+    expect(errorLog).not.toHaveBeenCalled();
   });
 
   // A row deleted since the first check has no status to put in a sentence:
@@ -1282,9 +1284,23 @@ describe('EventGameNominationService', () => {
     expect(errorLog).not.toHaveBeenCalled();
   });
 
+  // A 4xx from inside the transaction, here the 404 of an event deleted since
+  // the first read (#1065), is passed on as the same exception, not rebuilt or
+  // logged as a failure (#238).
+  it('castVote rethrows a 4xx from the transaction as itself, without an error log (#238)', async () => {
+    const gone = new NotFoundException(t('errors.event.not_found', { id: 'event-1' }));
+    db.eventGameNomination.findUnique.mockResolvedValue({
+      id: 'nom-1',
+      status: NominationStatus.Open,
+    } as EventGameNomination);
+    db.$transaction.mockRejectedValueOnce(gone);
+
+    await expect(service.castVote('event-1', 'nom-1', { voteType: VoteType.For })).rejects.toBe(gone);
+    expect(errorLog).not.toHaveBeenCalled();
+  });
+
   // Only a client error is a refusal: a 5xx `HttpException` is a server
-  // failure, logged, and passed on as itself rather than as the vote's 400
-  // (#238).
+  // failure, logged, and passed on as itself (#238).
   it('castVote logs a 5xx HttpException as a failure and rethrows it unchanged', async () => {
     const failure = new InternalServerErrorException();
     db.eventGameNomination.findUnique.mockResolvedValue({
@@ -1303,8 +1319,9 @@ describe('EventGameNominationService', () => {
 
   // The vote's write failing for any other reason is logged with its message
   // and stack, which a structured second argument lost under nestjs-pino
-  // (#1426), and still answers the vote's 400.
-  it('castVote logs a failed write with its message and stack (#1426)', async () => {
+  // (#1426). It is a server failure, not a bad request: it propagates as
+  // itself, for the global filter's 500, rather than as a 400 (#238).
+  it('castVote logs a failed write with its message and stack and rethrows it unchanged (#1426, #238)', async () => {
     const failure = new Error('db down');
     db.eventGameNomination.findUnique.mockResolvedValue({
       id: 'nom-1',
@@ -1313,12 +1330,69 @@ describe('EventGameNominationService', () => {
     db.$queryRaw.mockResolvedValue([{ status: NominationStatus.Open }] as never);
     db.eventGameVote.upsert.mockRejectedValue(failure);
 
-    await expect(service.castVote('event-1', 'nom-1', { voteType: VoteType.For })).rejects.toThrow(
-      new BadRequestException(t('errors.nomination.vote_failed')),
-    );
+    await expect(service.castVote('event-1', 'nom-1', { voteType: VoteType.For })).rejects.toBe(failure);
     expect(errorLog).toHaveBeenCalledWith(
       'Failed to cast vote for nomination nom-1 in event event-1: db down',
       failure.stack,
+    );
+  });
+
+  // Two votes from the same attendee at once both read no vote, and the
+  // second create breaks the (nomination, attendee) key. The first is
+  // committed by then, so the write runs again and lands as an update: the
+  // vote is recorded, and the request is not answered with a 500 (#238).
+  it('castVote writes again as an update when a concurrent vote was created first (#238)', async () => {
+    const unique = new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+      code: 'P2002',
+      clientVersion: 'test',
+    });
+    const first = {
+      id: 'vote-1',
+      eventGameNominationId: 'nom-1',
+      attendeeId: 'att-1',
+      voteType: VoteType.For,
+      priority: null,
+      comment: null,
+    } as EventGameVote;
+    db.eventGameNomination.findUnique.mockResolvedValue({
+      id: 'nom-1',
+      status: NominationStatus.Open,
+    } as EventGameNomination);
+    db.$queryRaw.mockResolvedValue([{ status: NominationStatus.Open }] as never);
+    db.eventGameVote.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(first);
+    db.eventGameVote.upsert.mockRejectedValueOnce(unique).mockResolvedValueOnce(first);
+
+    await expect(service.castVote('event-1', 'nom-1', { voteType: VoteType.For })).resolves.toBe(first);
+
+    expect(db.$transaction).toHaveBeenCalledTimes(2);
+    expect(errorLog).not.toHaveBeenCalled();
+    expect(debugLog).toHaveBeenCalledWith(
+      'Vote on nomination nom-1 by attendee att-1: a concurrent vote was created first; writing again as an update',
+    );
+    const [, emitted] = emitter.emit.mock.calls[0];
+    expect(emitted.action).toBe('update');
+    expect(emitted.before).toEqual({ id: 'vote-1', voteType: VoteType.For, priority: null, comment: null });
+  });
+
+  it('castVote writes again only once: a second P2002 is a failure, logged and rethrown (#238)', async () => {
+    const unique = new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+      code: 'P2002',
+      clientVersion: 'test',
+    });
+    db.eventGameNomination.findUnique.mockResolvedValue({
+      id: 'nom-1',
+      status: NominationStatus.Open,
+    } as EventGameNomination);
+    db.$queryRaw.mockResolvedValue([{ status: NominationStatus.Open }] as never);
+    db.eventGameVote.findUnique.mockResolvedValue(null);
+    db.eventGameVote.upsert.mockRejectedValue(unique);
+
+    await expect(service.castVote('event-1', 'nom-1', { voteType: VoteType.For })).rejects.toBe(unique);
+
+    expect(db.$transaction).toHaveBeenCalledTimes(2);
+    expect(errorLog).toHaveBeenCalledWith(
+      'Failed to cast vote for nomination nom-1 in event event-1: Unique constraint failed',
+      unique.stack,
     );
   });
 
