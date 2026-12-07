@@ -305,10 +305,14 @@ describe('CreateFeedbackReportDto', () => {
     // method, so a stored report could differ from the one sent. Nest's own
     // pipe also deletes `constructor`, `prototype` and `__proto__` keys from
     // the body before this DTO sees it, which nothing on the DTO can undo.
+    // This copy must match the global pipe's options in main.ts: a change
+    // there, such as to transformOptions, can open or close a key-dropping
+    // path this spec would not see.
     const pipe = new ValidationPipe({
       forbidNonWhitelisted: true,
       transform: true,
       whitelist: true,
+      validationError: { target: false, value: false },
       transformOptions: { enableImplicitConversion: true },
     });
 
@@ -321,10 +325,12 @@ describe('CreateFeedbackReportDto', () => {
       expect(dto.deviceInfo).toEqual({ toString: 1, a: { valueOf: 2 } });
     });
 
-    it("keeps a breadcrumb's sanitizedContext key named after an Object.prototype method (#1694)", async () => {
-      const dto = await throughPipe({ breadcrumbs: [breadcrumb({ sanitizedContext: { hasOwnProperty: 'x' } })] });
+    it("keeps a breadcrumb's sanitizedContext key, nested ones included, named after an Object.prototype method (#1694)", async () => {
+      const dto = await throughPipe({
+        breadcrumbs: [breadcrumb({ sanitizedContext: { hasOwnProperty: 'x', a: { valueOf: 2 } } })],
+      });
 
-      expect(dto.breadcrumbs?.[0]?.sanitizedContext).toEqual({ hasOwnProperty: 'x' });
+      expect(dto.breadcrumbs?.[0]?.sanitizedContext).toEqual({ hasOwnProperty: 'x', a: { valueOf: 2 } });
     });
   });
 
