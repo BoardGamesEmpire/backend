@@ -18,37 +18,40 @@
   "include": ["src/**/*.ts"],
   "references": [
     {
-      "path": "../../common/webhooks/tsconfig.lib.json"
+      "path": "../../common/logger/tsconfig.lib.json"
     },
     {
       "path": "../../common/locale/tsconfig.lib.json"
     },
     {
-      "path": "../../common/testing/tsconfig.lib.json"
-    },
-    {
       "path": "../../common/quota/tsconfig.lib.json"
-    },
-    {
-      "path": "../../common/invites/tsconfig.lib.json"
     },
     {
       "path": "../../common/notifications/tsconfig.lib.json"
     },
     {
-      "path": "../../common/shared/tsconfig.lib.json"
+      "path": "../../common/actor-context/tsconfig.lib.json"
+    },
+    {
+      "path": "../../common/webhooks/tsconfig.lib.json"
+    },
+    {
+      "path": "../../common/invites/tsconfig.lib.json"
     },
     {
       "path": "../../common/permissions/tsconfig.lib.json"
     },
     {
-      "path": "../../common/actor-context/tsconfig.lib.json"
+      "path": "../../database/tsconfig.lib.json"
+    },
+    {
+      "path": "../../common/shared/tsconfig.lib.json"
     },
     {
       "path": "../../common/i18n/tsconfig.lib.json"
     },
     {
-      "path": "../../database/tsconfig.lib.json"
+      "path": "../../common/testing/tsconfig.lib.json"
     }
   ],
   "exclude": ["jest.config.ts", "jest.config.cts", "src/**/*.spec.ts", "src/**/*.test.ts"]

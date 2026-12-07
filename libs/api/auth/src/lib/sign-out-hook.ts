@@ -1,4 +1,5 @@
 import type { I18nPath } from '@bge/i18n';
+import { logFailure } from '@bge/logger';
 import { Logger } from '@nestjs/common';
 import { APIError } from 'better-auth/api';
 import { createHmac, timingSafeEqual } from 'node:crypto';
@@ -125,10 +126,7 @@ export function createSignOutHook(deps: SignOutHookDeps): SignOutHook {
           await internalAdapter.deleteSession(token);
         }
       } catch (error) {
-        logger.error(
-          'Could not delete the session, so the sign-out was refused',
-          error instanceof Error ? error.stack : error,
-        );
+        logFailure(logger, 'Could not delete the session, so the sign-out was refused', error);
 
         throw new APIError('SERVICE_UNAVAILABLE', {
           code: SIGN_OUT_FAILED,

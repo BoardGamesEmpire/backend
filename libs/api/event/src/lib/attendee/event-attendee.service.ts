@@ -17,6 +17,7 @@ import {
 import { CodedHttpException, t } from '@bge/i18n';
 import type { InviteRevokedEvent } from '@bge/invites';
 import { InviteService } from '@bge/invites';
+import { logFailure } from '@bge/logger';
 import { LineupRemovalReason } from '@bge/notifications-service';
 import { AbilityService, PermissionsService, resolveActingUserIdOrNull, ScopeComposer } from '@bge/permissions';
 import type { PaginatedRows, PaginationQueryDto } from '@bge/shared';
@@ -365,7 +366,7 @@ export class EventAttendeeService {
       await this.permissions.invalidateUser(removed.userId);
       taken = removed;
     } catch (error) {
-      this.logger.error(`Error removing attendee ${attendeeId} from event ${eventId}`, error);
+      logFailure(this.logger, `Error removing attendee ${attendeeId} from event ${eventId}`, error);
       if (isPrismaDependentRecordNotFoundError(error)) {
         throw new ForbiddenException(t('errors.attendee.forbidden_remove'));
       }
@@ -496,7 +497,7 @@ export class EventAttendeeService {
       );
       answered = updated;
     } catch (error) {
-      this.logger.error(`Error updating status for attendee ${attendeeId} in event ${eventId}`, error);
+      logFailure(this.logger, `Error updating status for attendee ${attendeeId} in event ${eventId}`, error);
       if (isPrismaDependentRecordNotFoundError(error)) {
         throw new ForbiddenException(t('errors.attendee.forbidden_update'));
       }
@@ -571,7 +572,7 @@ export class EventAttendeeService {
         throw offerRefusalException(OfferRefusal.NotFound, dto.collectionId);
       }
 
-      this.logger.error(`Error adding game to list for attendee ${attendeeId}`, error);
+      logFailure(this.logger, `Error adding game to list for attendee ${attendeeId}`, error);
       throw error;
     }
 
@@ -826,7 +827,7 @@ export class EventAttendeeService {
 
       return removed;
     } catch (error) {
-      this.logger.error(`Error removing game ${gameListId} from attendee ${attendeeId} list`, error);
+      logFailure(this.logger, `Error removing game ${gameListId} from attendee ${attendeeId} list`, error);
       if (isPrismaDependentRecordNotFoundError(error)) {
         throw new ForbiddenException(t('errors.attendee.forbidden_remove_game'));
       }
@@ -961,7 +962,7 @@ export class EventAttendeeService {
         }
       }
 
-      this.logger.error(`Error offering collection entry ${collectionId} for attendee ${attendeeId}`, error);
+      logFailure(this.logger, `Error offering collection entry ${collectionId} for attendee ${attendeeId}`, error);
       throw error;
     }
   }

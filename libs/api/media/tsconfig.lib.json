@@ -36,6 +36,9 @@
       "path": "../../common/actor-context/tsconfig.lib.json"
     },
     {
+      "path": "../../common/logger/tsconfig.lib.json"
+    },
+    {
       "path": "../../common/testing/tsconfig.lib.json"
     },
     {

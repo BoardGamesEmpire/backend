@@ -1,4 +1,5 @@
 import { DatabaseService } from '@bge/database';
+import { logFailure } from '@bge/logger';
 import type { OnModuleInit } from '@nestjs/common';
 import { Injectable, Logger } from '@nestjs/common';
 import { I18nService } from 'nestjs-i18n';
@@ -72,9 +73,10 @@ export class SupportedLocalesService implements OnModuleInit {
       });
       dbTags = rows.map((row) => row.tag);
     } catch (error) {
-      this.logger.error(
+      logFailure(
+        this.logger,
         `Failed to load systemSupported language tags; locale resolution limited to '${FALLBACK_LOCALE}'`,
-        error instanceof Error ? error.stack : undefined,
+        error,
       );
       return [FALLBACK_LOCALE];
     }

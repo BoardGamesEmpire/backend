@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import type { DnsResolver, ResolvedAddress } from '../dns/dns-resolver.interface';
 import { DnsResolutionError } from '../dns/dns-resolver.interface';
 import type { SafeHttpPolicySnapshot } from '../interfaces/safe-http-policy-snapshot.interface';
@@ -49,6 +50,8 @@ describe('IpPolicyService', () => {
     dns = new FakeDnsResolver();
     service = new IpPolicyService(dns);
   });
+
+  afterEach(() => jest.restoreAllMocks());
 
   describe('scheme', () => {
     it.each(['ftp:', 'file:', 'gopher:', 'data:'])('rejects %s scheme', async (proto) => {
@@ -332,11 +335,18 @@ describe('IpPolicyService', () => {
   describe('DNS failure', () => {
     it('rejects with dns-failure reason when resolution throws', async () => {
       // dns.responses has no entry for `nx.example.com` — FakeDnsResolver throws.
+      const loggedError = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
       const decision = await service.evaluate(new URL('http://nx.example.com/'), buildSnapshot());
       expect(decision.allowed).toBe(false);
       if (!decision.allowed) {
         expect(decision.reason).toBe('dns-failure');
       }
+
+      // The hostname rides in the line; the stack is the second argument (#1426).
+      expect(loggedError).toHaveBeenCalledWith(
+        'DNS resolution failed for hostname nx.example.com: DNS lookup failed for nx.example.com: NXDOMAIN (fake)',
+        expect.stringMatching(/^DnsResolutionError: .*\n\s*at /),
+      );
     });
   });
 

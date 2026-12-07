@@ -2,6 +2,7 @@ import type { Actor, AuditContextService } from '@bge/actor-context';
 import { JobStatus, JobType, NotificationType } from '@bge/database';
 import { isI18nMessage } from '@bge/i18n';
 import type { NotificationsService } from '@bge/notifications-service';
+import { Logger } from '@nestjs/common';
 import type { ImportJobCompletedContext } from '../events/import.events';
 import { ImportJobCompletedEvent, ImportJobFailedEvent } from '../events/import.events';
 import { ImportJobOrigin } from '../interfaces/import-job.interface';
@@ -58,7 +59,7 @@ describe('NotificationListener', () => {
     );
   });
 
-  afterEach(() => jest.clearAllMocks());
+  afterEach(() => jest.restoreAllMocks());
 
   describe('handle (JobCompleted)', () => {
     it('notifies the requesting user derived from the CLS actor', async () => {
@@ -103,8 +104,16 @@ describe('NotificationListener', () => {
     });
 
     it('never throws into the emitter when notification creation fails', async () => {
-      notifications.create.mockRejectedValue(new Error('db down'));
+      const failure = new Error('db down');
+      const loggedError = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      notifications.create.mockRejectedValue(failure);
+
       await expect(listener.handle(makeCompleted())).resolves.toBeUndefined();
+
+      expect(loggedError).toHaveBeenCalledWith(
+        'Failed to create Notification for userId=user-7 gameId=game-1: db down',
+        failure.stack,
+      );
     });
   });
 
@@ -138,6 +147,19 @@ describe('NotificationListener', () => {
       expect(isI18nMessage(payload.error)).toBe(true);
       expect(payload.error).toMatchObject({ key: 'errors.game_import.failure.not_found' });
       expect(payload.errorCode).toBe(ImportErrorCode.NotFound);
+    });
+
+    it('never throws into the emitter when notification creation fails, and logs it (#1426)', async () => {
+      const failure = new Error('db down');
+      const loggedError = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      notifications.create.mockRejectedValue(failure);
+
+      await expect(listener.handleFailed(makeFailed())).resolves.toBeUndefined();
+
+      expect(loggedError).toHaveBeenCalledWith(
+        'Failed to create ImportFailed Notification for userId=user-7 jobId=job-1: db down',
+        failure.stack,
+      );
     });
 
     it('skips when the CLS actor carries no user (system-initiated import)', async () => {

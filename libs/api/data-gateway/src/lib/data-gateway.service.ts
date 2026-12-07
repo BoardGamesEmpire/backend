@@ -15,6 +15,7 @@ import {
   VocabularySectionQueue,
 } from '@bge/gateway-registry';
 import { t } from '@bge/i18n';
+import { logFailure } from '@bge/logger';
 import { AbilityService, ScopeComposer, Unscoped } from '@bge/permissions';
 import type { PaginatedRows } from '@bge/shared';
 import { PaginationQueryDto } from '@bge/shared';
@@ -260,7 +261,7 @@ export class DataGatewayService {
       throw whenNotMatched();
     }
 
-    this.logger.error(context, error);
+    logFailure(this.logger, context, error);
     throw error;
   }
 

@@ -111,6 +111,12 @@ describe('LocaleResolutionService', () => {
       await expect(build(null).storedLanguage('u1')).resolves.toBeNull();
       await expect(build(new Error('connection refused')).storedLanguage('u1')).resolves.toBeNull();
 
+      // One argument, the error's message in the line: nestjs-pino drops a
+      // second one at warn (#1426).
+      expect(warnSpy.mock.calls).toEqual([
+        ['Failed to load language preference for user u1; falling through to Accept-Language: connection refused'],
+      ]);
+
       warnSpy.mockRestore();
     });
   });
@@ -194,7 +200,9 @@ describe('LocaleResolutionService', () => {
       await expect(service.resolve({ userId: 'u1' })).resolves.toBe('de');
 
       expect(findUnique).toHaveBeenCalledTimes(2);
-      expect(warnSpy).toHaveBeenCalled();
+      expect(warnSpy.mock.calls).toEqual([
+        ['Failed to load language preference for user u1; serving the expired cached preference: connection refused'],
+      ]);
 
       warnSpy.mockRestore();
     });

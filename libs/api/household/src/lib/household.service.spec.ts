@@ -1066,7 +1066,10 @@ describe('HouseholdService', () => {
       db.$transaction.mockRejectedValue(failure);
 
       await expect(service.deleteHousehold('hh-1')).rejects.toBe(failure);
-      expect(loggedError).toHaveBeenCalledWith('Error deleting household with id hh-1', failure);
+      expect(loggedError).toHaveBeenCalledWith(
+        `Error deleting household with id hh-1: ${failure.message}`,
+        failure.stack,
+      );
     });
   });
 

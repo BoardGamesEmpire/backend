@@ -2,6 +2,7 @@ import type { Actor } from '@bge/actor-context';
 import { AuditContextService } from '@bge/actor-context';
 import type { FeedbackReportSubmittedEvent } from '@bge/feedback';
 import { FeedbackEvents } from '@bge/feedback';
+import { logFailure } from '@bge/logger';
 import { wrapJobData } from '@bge/queue-actor-context';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable, Logger } from '@nestjs/common';
@@ -64,10 +65,10 @@ export class FeedbackDispatcherService {
         await this.enqueue(event.feedbackReportId, sink.slug, actor, correlationId);
       } catch (err) {
         failures += 1;
-        this.logger.error(
-          `Failed to enqueue feedback delivery for report ${event.feedbackReportId} to sink '${sink.slug}': ` +
-            `${err instanceof Error ? err.message : err}`,
-          err instanceof Error ? err.stack : undefined,
+        logFailure(
+          this.logger,
+          `Failed to enqueue feedback delivery for report ${event.feedbackReportId} to sink '${sink.slug}'`,
+          err,
         );
       }
     }

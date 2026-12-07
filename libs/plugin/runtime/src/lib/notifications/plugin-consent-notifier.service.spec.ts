@@ -297,14 +297,16 @@ describe('PluginConsentNotifier (#1645)', () => {
 
   it('logs a failure that has no text of its own, and resolves (#1645)', async () => {
     // A null-prototype object has no toString, so String() would throw inside the catch.
-    db.householdMember.findMany.mockRejectedValue(Object.create(null) as never);
+    db.householdMember.findMany.mockRejectedValue(Object.assign(Object.create(null), { code: 'ECONNRESET' }) as never);
     const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
 
     await expect(
       notifier.notifyStaged(ref, { household: [{ householdId: 'h1', permissionSlugs: ['games.read'] }], user: [] }),
     ).resolves.toBeUndefined();
 
-    expect(error).toHaveBeenCalledWith(expect.stringContaining('sample'));
+    expect(error).toHaveBeenCalledWith(
+      expect.stringMatching(/sample.*: \[Object: null prototype\] \{ code: 'ECONNRESET' \}$/),
+    );
   });
 
   it('logs a failure that is not an Error by its text, and resolves (#1645)', async () => {

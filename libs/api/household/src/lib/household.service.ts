@@ -16,6 +16,7 @@ import {
 import { CodedHttpException, t } from '@bge/i18n';
 import { InviteService } from '@bge/invites';
 import { canonicalizeTag } from '@bge/locale';
+import { logFailure } from '@bge/logger';
 import {
   AbilityService,
   PermissionsService,
@@ -591,7 +592,7 @@ export class HouseholdService {
         throw await this.scopedWriteRefusal(id, t('common.forbidden.update'));
       }
 
-      this.logger.error(`Error updating household with id ${id}`, error);
+      logFailure(this.logger, `Error updating household with id ${id}`, error);
       throw error;
     }
   }
@@ -956,7 +957,7 @@ export class HouseholdService {
         throw error;
       }
 
-      this.logger.error(`Error deleting household with id ${id}`, error);
+      logFailure(this.logger, `Error deleting household with id ${id}`, error);
       throw error;
     }
   }
@@ -1119,7 +1120,7 @@ export class HouseholdService {
         throw await this.restoreRefusal(id);
       }
 
-      this.logger.error(`Error restoring household with id ${id}`, error);
+      logFailure(this.logger, `Error restoring household with id ${id}`, error);
       throw error;
     }
   }

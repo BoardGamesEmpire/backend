@@ -2,6 +2,7 @@ import { DatabaseService, InviteType, NominationStatus, NotificationType } from 
 import { SHOWN_NAME_SELECT, shownName } from '@bge/household';
 import type { InviteAcceptedEvent, InviteCreatedEvent, InviteDeclinedEvent, InviteSnapshot } from '@bge/invites';
 import { InviteEvents } from '@bge/invites';
+import { logFailure } from '@bge/logger';
 import type { CreateNotificationInput } from '@bge/notifications-service';
 import { NotificationsService } from '@bge/notifications-service';
 import { Injectable, Logger } from '@nestjs/common';
@@ -82,10 +83,7 @@ export class EventNotificationListener {
 
       this.logger.debug(`EventCreated notifications: ${notificationInputs.length} sent for event ${eventId}`);
     } catch (err) {
-      this.logger.error(
-        `Failed to notify on EventCreated eventId=${event.subjectId}`,
-        err instanceof Error ? err.stack : String(err),
-      );
+      logFailure(this.logger, `Failed to notify on EventCreated eventId=${event.subjectId}`, err);
     }
   }
 
@@ -130,10 +128,7 @@ export class EventNotificationListener {
         payload: { eventId: invite.eventId, eventTitle: eventRecord.title, inviteId: invite.id, inviterName },
       });
     } catch (err) {
-      this.logger.error(
-        `Failed to notify on InviteCreated inviteId=${invite.id}`,
-        err instanceof Error ? err.stack : String(err),
-      );
+      logFailure(this.logger, `Failed to notify on InviteCreated inviteId=${invite.id}`, err);
     }
   }
 
@@ -183,10 +178,7 @@ export class EventNotificationListener {
         payload: { eventId: invite.eventId, eventTitle: eventRecord.title, inviteId: invite.id, inviteeName },
       });
     } catch (err) {
-      this.logger.error(
-        `Failed to notify the inviter on ${type} inviteId=${invite.id}`,
-        err instanceof Error ? err.stack : String(err),
-      );
+      logFailure(this.logger, `Failed to notify the inviter on ${type} inviteId=${invite.id}`, err);
     }
   }
 
@@ -257,10 +249,7 @@ export class EventNotificationListener {
 
       await this.notifications.createMany(inputs);
     } catch (err) {
-      this.logger.error(
-        `Failed to notify on AttendeeStatusUpdated eventId=${eventId}`,
-        err instanceof Error ? err.stack : String(err),
-      );
+      logFailure(this.logger, `Failed to notify on AttendeeStatusUpdated eventId=${eventId}`, err);
     }
   }
 
@@ -292,10 +281,7 @@ export class EventNotificationListener {
         payload: { eventId, eventTitle: eventRecord.title },
       });
     } catch (err) {
-      this.logger.error(
-        `Failed to notify on AttendeeRemoved eventId=${eventId}`,
-        err instanceof Error ? err.stack : String(err),
-      );
+      logFailure(this.logger, `Failed to notify on AttendeeRemoved eventId=${eventId}`, err);
     }
   }
 
@@ -356,10 +342,7 @@ export class EventNotificationListener {
         await this.notifications.createMany(inputs);
       }
     } catch (err) {
-      this.logger.error(
-        `Failed to notify on NominationCreated nominationId=${nominationId}`,
-        err instanceof Error ? err.stack : String(err),
-      );
+      logFailure(this.logger, `Failed to notify on NominationCreated nominationId=${nominationId}`, err);
     }
   }
 
@@ -431,10 +414,7 @@ export class EventNotificationListener {
         },
       });
     } catch (err) {
-      this.logger.error(
-        `Failed to notify on NominationResolved nominationId=${nominationId}`,
-        err instanceof Error ? err.stack : String(err),
-      );
+      logFailure(this.logger, `Failed to notify on NominationResolved nominationId=${nominationId}`, err);
     }
   }
 
@@ -474,10 +454,7 @@ export class EventNotificationListener {
         await this.notifications.createMany(inputs);
       }
     } catch (err) {
-      this.logger.error(
-        `Failed to notify on GameAddedToEvent eventId=${eventId}`,
-        err instanceof Error ? err.stack : String(err),
-      );
+      logFailure(this.logger, `Failed to notify on GameAddedToEvent eventId=${eventId}`, err);
     }
   }
 
@@ -521,9 +498,10 @@ export class EventNotificationListener {
         );
       }
     } catch (err) {
-      this.logger.error(
+      logFailure(
+        this.logger,
         `Failed to notify on GameRemovedFromEvent eventId=${eventId} lineupGameId=${lineupGameId}`,
-        err instanceof Error ? err.stack : String(err),
+        err,
       );
     }
   }
@@ -623,10 +601,7 @@ export class EventNotificationListener {
         await this.notifications.createMany(recipients.map(notificationFor));
       }
     } catch (err) {
-      this.logger.error(
-        `Failed to notify the attendees of event ${eventId}`,
-        err instanceof Error ? err.stack : String(err),
-      );
+      logFailure(this.logger, `Failed to notify the attendees of event ${eventId}`, err);
     }
   }
 
@@ -686,10 +661,7 @@ export class EventNotificationListener {
         );
       }
     } catch (err) {
-      this.logger.error(
-        `Failed to notify occurrence change occurrenceId=${occurrenceId}`,
-        err instanceof Error ? err.stack : String(err),
-      );
+      logFailure(this.logger, `Failed to notify occurrence change occurrenceId=${occurrenceId}`, err);
     }
   }
 }

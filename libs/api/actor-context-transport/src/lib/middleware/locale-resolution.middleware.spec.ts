@@ -110,7 +110,9 @@ describe('LocaleResolutionMiddleware', () => {
 
     expect(captured.locale).toBe(FALLBACK_LOCALE);
     expect(captured.nextArg).toBeUndefined();
-    expect(warnSpy).toHaveBeenCalled();
+    // One argument, the error's message in the line: nestjs-pino drops a
+    // second one at warn (#1426).
+    expect(warnSpy.mock.calls).toEqual([[`Locale resolution failed; continuing with '${FALLBACK_LOCALE}': boom`]]);
   });
 
   it('forwards wiring errors to next() (no active CLS scope)', async () => {

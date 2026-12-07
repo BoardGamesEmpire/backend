@@ -306,10 +306,13 @@ describe('settingGateDeps', () => {
         expect(depsOver(prismaReading(null, null), { translate }).render('errors.auth.registration_disabled')).toBe(
           'errors.auth.registration_disabled',
         );
-        expect(logged).toHaveBeenCalledWith(
-          "Could not render 'errors.auth.registration_disabled'",
-          thrown instanceof Error ? thrown.stack : thrown,
-        );
+        // An Error carries its stack as the second argument; any other value
+        // is one argument with no stack (#1426).
+        expect(logged.mock.calls).toEqual([
+          thrown instanceof Error
+            ? [`Could not render 'errors.auth.registration_disabled': ${thrown.message}`, thrown.stack]
+            : [`Could not render 'errors.auth.registration_disabled': ${thrown}`],
+        ]);
       },
     );
   });
@@ -329,6 +332,9 @@ describe('fallbackLocaleRenderer', () => {
     } as unknown as I18nService<I18nTranslations>;
 
     expect(fallbackLocaleRenderer(i18n)('errors.auth.sign_out_failed')).toBe('errors.auth.sign_out_failed');
-    expect(logged).toHaveBeenCalledWith("Could not render 'errors.auth.sign_out_failed'", expect.any(String));
+    expect(logged).toHaveBeenCalledWith(
+      "Could not render 'errors.auth.sign_out_failed': catalog unreadable",
+      expect.stringContaining('catalog unreadable'),
+    );
   });
 });

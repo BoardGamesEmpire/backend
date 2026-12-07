@@ -1,4 +1,5 @@
 import { DatabaseService, JobStatus, JobType } from '@bge/database';
+import { logFailure } from '@bge/logger';
 import { WebhookEventType, webhookEnvelope } from '@bge/webhooks';
 import { Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
@@ -92,7 +93,7 @@ export class ImportBatchCompletionService {
         }),
       );
     } catch (err) {
-      this.logger.error(`Batch completion check failed for batchId=${batchId}`, err instanceof Error ? err.stack : err);
+      logFailure(this.logger, `Batch completion check failed for batchId=${batchId}`, err);
     }
   }
 }

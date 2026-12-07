@@ -1,5 +1,6 @@
 import type { Notification } from '@bge/database';
 import { Action, DatabaseService, ResourceType } from '@bge/database';
+import { logFailure } from '@bge/logger';
 import type {
   NotificationDescription,
   NotificationDto,
@@ -176,8 +177,7 @@ export class UserNotificationsService {
         this.logger.debug(line);
       } else {
         this.undescribedTypes.add(type);
-        // The stack, not the error: nestjs-pino drops an Error object.
-        this.logger.error(line, error instanceof Error ? error.stack : undefined);
+        logFailure(this.logger, line, error);
       }
 
       return UNDESCRIBED_NOTIFICATION;

@@ -153,7 +153,10 @@ describe('WsErrorFilter', () => {
         correlationId: 'corr-1',
       });
       expect(client.disconnect).toHaveBeenCalledWith(true);
-      expect(logged).toHaveBeenCalledWith("Could not render 'errors.auth.session_invalid' in 'en'", malformed.stack);
+      expect(logged).toHaveBeenCalledWith(
+        `Could not render 'errors.auth.session_invalid' in 'en': ${malformed.message}`,
+        malformed.stack,
+      );
     });
 
     it('sends the key of a marker that is the whole body, and none of its args, when its copy cannot be translated', async () => {
@@ -220,7 +223,10 @@ describe('WsErrorFilter', () => {
         pattern: 'search:start',
         correlationId: 'corr-1',
       });
-      expect(logged).toHaveBeenCalledWith('Could not translate the 400 on search:start', malformed);
+      expect(logged).toHaveBeenCalledWith(
+        `Could not translate the 400 on search:start: ${malformed.message}`,
+        malformed.stack,
+      );
     });
 
     it('takes the status and the frame from the exception and the frame, not from body fields of the same name', async () => {
@@ -372,7 +378,10 @@ describe('WsErrorFilter', () => {
         correlationId: 'corr-1',
       });
       expect(client.disconnect).not.toHaveBeenCalled();
-      expect(logged).toHaveBeenCalledWith(expect.stringContaining('search:start'), exception);
+      expect(logged).toHaveBeenCalledWith(
+        `Unhandled exception on search:start: socketId=socket-1: ${exception.message}`,
+        exception.stack,
+      );
     });
 
     it('answers a database outage on a frame 503 DATABASE_UNAVAILABLE in the frame locale, and keeps the socket open (#1172)', async () => {
@@ -428,7 +437,7 @@ describe('WsErrorFilter', () => {
  * was sent on, and its raw payload.
  */
 function hostFor(pattern: string, data: unknown) {
-  const client = { emit: jest.fn(), disconnect: jest.fn() };
+  const client = { id: 'socket-1', emit: jest.fn(), disconnect: jest.fn() };
   const host = {
     switchToWs: () => ({ getClient: () => client, getPattern: () => pattern, getData: () => data }),
   } as unknown as ArgumentsHost;

@@ -1,4 +1,5 @@
 import { NotificationType } from '@bge/database';
+import { logFailure } from '@bge/logger';
 import { NotificationsService } from '@bge/notifications-service';
 import { Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
@@ -27,7 +28,7 @@ export class MediaContributionNotificationListener {
         },
       });
     } catch (error) {
-      this.logger.error(`Failed to notify ${event.contributedById} of contribution rejection`, error);
+      logFailure(this.logger, `Failed to notify ${event.contributedById} of contribution rejection`, error);
     }
   }
 }

@@ -16,6 +16,7 @@ import {
 import { t } from '@bge/i18n';
 import type { InviteDomainEvent } from '@bge/invites';
 import { InviteService } from '@bge/invites';
+import { logFailure } from '@bge/logger';
 import { AbilityService, PermissionsService, ScopeComposer } from '@bge/permissions';
 import type { QuotaSoftOverageEvent } from '@bge/quota';
 import { QuotaExceededException, QuotaService } from '@bge/quota';
@@ -934,7 +935,8 @@ export class HouseholdMemberService {
         // than degrading silently — logging only `meta.target` is what made the
         // original failure invisible, since that field does not exist here.
         if (isIdentifiedConstraint(identity)) {
-          this.logger.error(
+          logFailure(
+            this.logger,
             `Member insert hit an unexpected unique; source=${identity.source} ` +
               `names=${JSON.stringify(identity.names)} meta=${JSON.stringify(error.meta)}`,
             error,
@@ -1372,7 +1374,7 @@ export class HouseholdMemberService {
       throw new ForbiddenException(forbiddenMessage);
     }
 
-    this.logger.error(`Unexpected failure: ${JSON.stringify(context)}`, error);
+    logFailure(this.logger, `Unexpected failure: ${JSON.stringify(context)}`, error);
     throw error;
   }
 

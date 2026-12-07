@@ -3418,8 +3418,8 @@ describe('PluginUpdateService', () => {
     it('a failure at staging that is not an Error is logged once, and the staging stands (#1645)', async () => {
       // A null-prototype value has no toString, so String() on it throws. The
       // call is not awaited, so a catch that throws would be a rejection with
-      // no handler.
-      db.householdPlugin.findMany.mockRejectedValue(Object.create(null));
+      // no handler. Its fields still reach the line (#1426).
+      db.householdPlugin.findMany.mockRejectedValue(Object.assign(Object.create(null), { code: 'ECONNRESET' }));
       await writeManifest(gatedConsentManifest());
       jest.mocked(Logger.prototype.error).mockClear();
 
@@ -3429,7 +3429,9 @@ describe('PluginUpdateService', () => {
       expect(result.activated).toBe(false);
       expect(consentNotifier.notifyStaged).not.toHaveBeenCalled();
       expect(Logger.prototype.error).toHaveBeenCalledTimes(1);
-      expect(Logger.prototype.error).toHaveBeenCalledWith(expect.stringContaining('[Object: null prototype] {}'));
+      expect(Logger.prototype.error).toHaveBeenCalledWith(
+        "Failed to work out which consent units to tell that demo-sink 1.3.0 is staged: [Object: null prototype] { code: 'ECONNRESET' }",
+      );
     });
   });
 

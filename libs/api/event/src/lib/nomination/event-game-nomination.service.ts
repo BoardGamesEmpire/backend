@@ -14,6 +14,7 @@ import {
   VoteEligibility,
 } from '@bge/database';
 import { t } from '@bge/i18n';
+import { logFailure } from '@bge/logger';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
 import type { PaginatedRows, PaginationQueryDto } from '@bge/shared';
 import {
@@ -334,7 +335,7 @@ export class EventGameNominationService {
         throw error;
       }
 
-      this.logger.error(`Error withdrawing nomination ${nominationId} for event ${eventId}`, error);
+      logFailure(this.logger, `Error withdrawing nomination ${nominationId} for event ${eventId}`, error);
       if (isPrismaDependentRecordNotFoundError(error)) {
         throw new ForbiddenException(t('errors.nomination.forbidden_withdraw'));
       }
@@ -460,9 +461,7 @@ export class EventGameNominationService {
         throw error;
       }
 
-      this.logger.error(`Failed to cast vote for nomination ${nominationId} in event ${eventId}: ${error}`, {
-        error,
-      });
+      logFailure(this.logger, `Failed to cast vote for nomination ${nominationId} in event ${eventId}`, error);
 
       throw new BadRequestException(t('errors.nomination.vote_failed'));
     }
@@ -530,7 +529,7 @@ export class EventGameNominationService {
         throw error;
       }
 
-      this.logger.error(`Error resolving nomination ${nominationId} for event ${eventId}`, error);
+      logFailure(this.logger, `Error resolving nomination ${nominationId} for event ${eventId}`, error);
       if (isPrismaDependentRecordNotFoundError(error)) {
         throw new ForbiddenException(t('errors.nomination.forbidden_resolve'));
       }
@@ -604,7 +603,7 @@ export class EventGameNominationService {
         throw error;
       }
 
-      this.logger.error(`Error applying host decision ${decision} for nomination ${nominationId}`, error);
+      logFailure(this.logger, `Error applying host decision ${decision} for nomination ${nominationId}`, error);
       if (isPrismaDependentRecordNotFoundError(error)) {
         throw new ForbiddenException(t('errors.nomination.forbidden_decide'));
       }

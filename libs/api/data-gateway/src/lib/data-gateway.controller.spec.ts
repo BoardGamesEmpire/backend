@@ -256,7 +256,7 @@ describe('DataGatewayController', () => {
         message: t('errors.data_gateway.interview_failed'),
       });
       expect(response.dataGateway).toEqual(toDataGatewayView(after));
-      expect(logged).toHaveBeenCalledWith(expect.any(String), failure);
+      expect(logged).toHaveBeenCalledWith(`Error interviewing gateway gw-1: ${failure.message}`, failure.stack);
     });
   });
 
@@ -522,11 +522,16 @@ describe('DataGatewayController', () => {
     // No answer at all: the call itself fails, and its error is as much the
     // server's business as a failed answer's reason.
     it.each([
-      ['connect', 'connection_response', 'errors.data_gateway.connect_failed'],
-      ['disconnect', 'disconnection_response', 'errors.data_gateway.disconnect_failed'],
+      ['connect', 'connection_response', 'errors.data_gateway.connect_failed', 'Error connecting to gateway gw-1'],
+      [
+        'disconnect',
+        'disconnection_response',
+        'errors.data_gateway.disconnect_failed',
+        'Error disconnecting from gateway gw-1',
+      ],
     ] as const)(
       'is the generic copy when the %s call itself fails, and the error is logged',
-      async (action, field, key) => {
+      async (action, field, key, message) => {
         const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
         const failure = new Error('14 UNAVAILABLE: connect ECONNREFUSED 127.0.0.1:50051');
         coordinator.connectGateway.mockReturnValue(throwError(() => failure));
@@ -535,7 +540,7 @@ describe('DataGatewayController', () => {
         const response = await firstValueFrom<Record<string, unknown>>(controller[action]('gw-1'));
 
         expect(response[field]).toEqual({ success: false, message: t(key) });
-        expect(logged).toHaveBeenCalledWith(expect.any(String), failure);
+        expect(logged).toHaveBeenCalledWith(`${message}: ${failure.message}`, failure.stack);
       },
     );
   });

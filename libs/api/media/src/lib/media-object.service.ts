@@ -9,6 +9,7 @@ import {
   ResourceType,
 } from '@bge/database';
 import { t } from '@bge/i18n';
+import { logFailure } from '@bge/logger';
 import { AbilityService, resolveScopeSubjectId, ScopeComposer } from '@bge/permissions';
 import type { QuotaSoftOverageEvent } from '@bge/quota';
 import { QuotaExceededException, QuotaService } from '@bge/quota';
@@ -200,8 +201,9 @@ export class MediaObjectService {
     } catch (error) {
       await this.storage
         .delete(locator)
-        .catch((cleanupError) =>
-          this.logger.error(
+        .catch((cleanupError: unknown) =>
+          logFailure(
+            this.logger,
             `Orphaned bytes at ${locator.driverSlug}/${locator.driverKey} after failed/over-quota upload; manual cleanup needed`,
             cleanupError,
           ),
@@ -280,7 +282,8 @@ export class MediaObjectService {
     await this.storage
       .delete({ driverSlug: media.driverSlug, driverKey: media.driverKey })
       .catch((error) =>
-        this.logger.error(
+        logFailure(
+          this.logger,
           `Deleted row ${id} but failed to remove bytes at ${media.driverSlug}/${media.driverKey}`,
           error,
         ),
@@ -347,7 +350,7 @@ export class MediaObjectService {
       // object whose recorded driver is no longer configured (#100) is unservable —
       // log it loud, but return the same 404 as missing bytes (no internals leaked).
       if (error instanceof DriverNotRegisteredError) {
-        this.logger.error(`Media ${slug}/${key} references unregistered driver '${error.slug}'`, error);
+        logFailure(this.logger, `Media ${slug}/${key} references unregistered driver '${error.slug}'`, error);
         throw new NotFoundException(t('errors.media_object.not_found_generic'));
       }
 

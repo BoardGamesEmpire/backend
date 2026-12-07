@@ -3,6 +3,7 @@ import { Action, ResourceType } from '@bge/database';
 import type { GatewayRefusalReason } from '@bge/gateway-registry';
 import { remoteConnectionOptions } from '@bge/gateway-registry';
 import { t } from '@bge/i18n';
+import { logFailure } from '@bge/logger';
 import { CheckPolicies, PoliciesGuard } from '@bge/permissions';
 import { DefaultPaginationQueryDto, paginated, PaginatedResponseDto } from '@bge/shared';
 import { ConnectGatewayRequest, DisconnectGatewayRequest } from '@boardgamesempire/proto-gateway';
@@ -302,7 +303,7 @@ export class DataGatewayController {
         return { success: true };
       }),
       catchError((error) => {
-        this.logger.error(`Error interviewing gateway ${gatewayId}`, error);
+        logFailure(this.logger, `Error interviewing gateway ${gatewayId}`, error);
         return of(failed());
       }),
     );
@@ -361,7 +362,7 @@ export class DataGatewayController {
         return response;
       }),
       catchError((error) => {
-        this.logger.error(`Error connecting to gateway ${gateway.id}`, error);
+        logFailure(this.logger, `Error connecting to gateway ${gateway.id}`, error);
         return of(failed());
       }),
     );
@@ -407,7 +408,7 @@ export class DataGatewayController {
         };
       }),
       catchError((error) => {
-        this.logger.error(`Error disconnecting from gateway ${gateway.id}`, error);
+        logFailure(this.logger, `Error disconnecting from gateway ${gateway.id}`, error);
         return of(failedAnswer());
       }),
     );

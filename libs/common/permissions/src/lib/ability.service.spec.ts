@@ -149,8 +149,8 @@ describe('AbilityService', () => {
       expect(access[ResourceType.Game]?.read).toBe('none');
       expect(access[ResourceType.DataGateway]?.read).toBe('all');
       expect(logError).toHaveBeenCalledWith(
-        "Failed to answer 'read' access for Game; answering none.",
-        expect.any(String),
+        expect.stringMatching(/^Failed to answer 'read' access for Game; answering none: .+/),
+        expect.stringMatching(/\n\s*at /),
       );
       logError.mockRestore();
     });

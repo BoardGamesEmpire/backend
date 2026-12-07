@@ -1,3 +1,4 @@
+import { logFailure } from '@bge/logger';
 import type { NestMiddleware } from '@nestjs/common';
 import { Injectable, Logger } from '@nestjs/common';
 import type { NextFunction, Request, Response } from 'express';
@@ -25,7 +26,7 @@ export class AbilityContextMiddleware implements NestMiddleware {
       await this.abilityService.primeCurrentActor();
       next();
     } catch (error) {
-      this.logger.error('Error in AbilityContextMiddleware', error instanceof Error ? error.stack : String(error));
+      logFailure(this.logger, 'Error in AbilityContextMiddleware', error);
       // Forward to the Nest/Express error pipeline rather than throwing
       // synchronously from async middleware.
       next(error);

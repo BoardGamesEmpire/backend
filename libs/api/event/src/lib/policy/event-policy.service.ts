@@ -2,6 +2,7 @@ import { changedKeys } from '@bge/actor-context';
 import type { EventOccurrencePolicy, EventPolicy, Prisma } from '@bge/database';
 import { Action, DatabaseService, isPrismaDependentRecordNotFoundError, ResourceType } from '@bge/database';
 import { CodedHttpException, t } from '@bge/i18n';
+import { logFailure } from '@bge/logger';
 import { AbilityService } from '@bge/permissions';
 import { webhookEnvelope, WebhookEventType } from '@bge/webhooks';
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
@@ -201,7 +202,7 @@ export class EventPolicyService {
 
       return policy;
     } catch (error) {
-      this.logger.error(`Error updating the policy of event ${eventId}`, error);
+      logFailure(this.logger, `Error updating the policy of event ${eventId}`, error);
       if (isPrismaDependentRecordNotFoundError(error)) {
         throw new ForbiddenException(t('common.forbidden.update'));
       }
@@ -353,7 +354,7 @@ export class EventPolicyService {
 
       return policy;
     } catch (error) {
-      this.logger.error(`Error updating the policy of date ${occurrenceId} of event ${eventId}`, error);
+      logFailure(this.logger, `Error updating the policy of date ${occurrenceId} of event ${eventId}`, error);
       throw error;
     }
   }

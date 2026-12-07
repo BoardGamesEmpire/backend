@@ -164,12 +164,16 @@ describe('GatewayNotificationListener', () => {
     });
 
     it('logs and resolves when the write fails (#763)', async () => {
-      notifications.createMany.mockRejectedValue(new Error('db down'));
+      const failed = new Error('db down');
+      notifications.createMany.mockRejectedValue(failed);
       const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
 
       await expect(listener.onGatewayDisabled(disabledEvent())).resolves.toBeUndefined();
 
-      expect(error).toHaveBeenCalled();
+      expect(error).toHaveBeenCalledWith(
+        'Failed to tell the server admins that DataGateway bgg was auto-disabled: db down',
+        failed.stack,
+      );
     });
   });
 
@@ -283,12 +287,16 @@ describe('GatewayNotificationListener', () => {
     });
 
     it('logs and resolves when the repeat check fails (#763)', async () => {
-      db.notification.findMany.mockRejectedValue(new Error('db down'));
+      const failed = new Error('db down');
+      db.notification.findMany.mockRejectedValue(failed);
       const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
 
       await expect(listener.onCapabilitiesChanged(changedEvent([Search, Fetch], [Fetch]))).resolves.toBeUndefined();
 
-      expect(error).toHaveBeenCalled();
+      expect(error).toHaveBeenCalledWith(
+        'Failed to tell the server admins that DataGateway bgg lost capabilities: db down',
+        failed.stack,
+      );
       expect(notifications.createMany).not.toHaveBeenCalled();
     });
   });

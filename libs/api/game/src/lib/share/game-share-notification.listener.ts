@@ -1,5 +1,6 @@
 import type { GameShareSnapshot } from '@bge/database';
 import { DatabaseService, NotificationType, Prisma, SystemRole } from '@bge/database';
+import { logFailure } from '@bge/logger';
 import { NotificationsService } from '@bge/notifications-service';
 import { Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
@@ -89,10 +90,7 @@ export class GameShareNotificationListener {
         await this.notifyApprovers(share, share.householdId);
       }
     } catch (err) {
-      this.logger.error(
-        `Failed to notify on GameShareCreated shareId=${share.id}`,
-        err instanceof Error ? err.stack : String(err),
-      );
+      logFailure(this.logger, `Failed to notify on GameShareCreated shareId=${share.id}`, err);
     }
   }
 

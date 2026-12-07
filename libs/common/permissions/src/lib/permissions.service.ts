@@ -25,6 +25,7 @@ import {
   requestedByManifest,
   riskCovers,
 } from '@bge/database';
+import { logFailure } from '@bge/logger';
 import type { Redis } from '@bge/redis';
 import { CACHE_REDIS_CLIENT, RedisKeyFlush } from '@bge/redis';
 import { isPluginPermissionSlug, parsePluginPermissionSlug } from '@boardgamesempire/plugin-manifest';
@@ -331,11 +332,12 @@ export class PermissionsService {
     ]);
 
     if (deletion.status === 'rejected') {
-      this.logger.error(`Failed to delete the cached ${label}`, deletion.reason);
+      logFailure(this.logger, `Failed to delete the cached ${label}`, deletion.reason);
     }
 
     if (versionWrite.status === 'rejected') {
-      this.logger.error(
+      logFailure(
+        this.logger,
         `Failed to replace the version token of the ${label}: a load that began before this change can still cache what it read`,
         versionWrite.reason,
       );

@@ -32,6 +32,8 @@ describe('renderMarkerOrKey (#1603)', () => {
     expect(renderMarkerOrKey(t('errors.language.not_found', { id: '42' }), i18n, 'fr')).toBe(
       'errors.language.not_found',
     );
-    expect(logged.mock.calls).toEqual([["Could not render 'errors.language.not_found' in 'fr'", malformed.stack]]);
+    expect(logged.mock.calls).toEqual([
+      [`Could not render 'errors.language.not_found' in 'fr': ${malformed.message}`, malformed.stack],
+    ]);
   });
 });

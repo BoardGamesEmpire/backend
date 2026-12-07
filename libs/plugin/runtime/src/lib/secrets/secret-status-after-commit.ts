@@ -1,3 +1,4 @@
+import { logFailure } from '@bge/logger';
 import type { Logger } from '@nestjs/common';
 import type { PluginSecretStatus } from './plugin-secret.service';
 
@@ -17,10 +18,10 @@ export async function secretStatusAfterCommit(
   try {
     return await read();
   } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    logger.error(
-      `Plugin '${slug}': the secret status could not be read after the write committed, so the response lists none: ${detail}`,
-      error instanceof Error ? error.stack : undefined,
+    logFailure(
+      logger,
+      `Plugin '${slug}': the secret status could not be read after the write committed, so the response lists none`,
+      error,
     );
 
     return null;

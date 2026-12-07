@@ -12,6 +12,7 @@ import {
   ResourceType,
 } from '@bge/database';
 import type { CodedHttpException } from '@bge/i18n';
+import { logFailure } from '@bge/logger';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
 import { PaginatedRows, PaginationQueryDto, pickDefined } from '@bge/shared';
 import { Injectable, Logger } from '@nestjs/common';
@@ -397,7 +398,7 @@ export class ListEntryService {
         return listEntryExists();
       }
 
-      this.logger.error(`List entry insert hit an unexpected unique: ${JSON.stringify(identity)}`, error);
+      logFailure(this.logger, `List entry insert hit an unexpected unique: ${JSON.stringify(identity)}`, error);
       return error;
     }
 
@@ -417,7 +418,7 @@ export class ListEntryService {
       return listEntryNotFound(entryId);
     }
 
-    this.logger.error(`Error mutating list entry with id ${entryId}`, error);
+    logFailure(this.logger, `Error mutating list entry with id ${entryId}`, error);
     return error instanceof Error ? error : new Error(String(error));
   }
 }

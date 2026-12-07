@@ -10,6 +10,7 @@ import {
   Prisma,
 } from '@bge/database';
 import { t } from '@bge/i18n';
+import { logFailure } from '@bge/logger';
 import {
   BadRequestException,
   ConflictException,
@@ -1083,7 +1084,7 @@ export class InviteService {
       // The probe said free and the insert said taken. Not a client error and
       // not retryable here (the transaction is aborted); the payload is left
       // out of the line because it is the one place the token could appear.
-      this.logger.error('Invite token collided at insert after its probe reported it free', error);
+      logFailure(this.logger, 'Invite token collided at insert after its probe reported it free', error);
 
       return error;
     }
@@ -1102,7 +1103,8 @@ export class InviteService {
     }
 
     if (isIdentifiedConstraint(identity)) {
-      this.logger.error(
+      logFailure(
+        this.logger,
         `Invite insert hit an unexpected unique; source=${identity.source} names=${JSON.stringify(identity.names)}`,
         error,
       );
@@ -1320,7 +1322,7 @@ export class InviteService {
         this.emit([new InviteExpiredEvent(before, { ...before, status: InviteStatus.Expired }, now)]);
       }
     } catch (error) {
-      this.logger.error(`Could not stamp invite ${current.id} Expired after refusing a transition on it`, error);
+      logFailure(this.logger, `Could not stamp invite ${current.id} Expired after refusing a transition on it`, error);
     }
   }
 

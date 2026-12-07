@@ -1,6 +1,7 @@
 import { describeDatabaseError, isDatabaseUnavailableError } from '@bge/database';
 import type { I18nPath } from '@bge/i18n';
 import { DATABASE_UNAVAILABLE, errorEnvelope } from '@bge/i18n';
+import { logFailure } from '@bge/logger';
 import { Logger } from '@nestjs/common';
 import type { StorageFailureRecord } from './storage-failure-record';
 import { withStorageFailureRecord } from './storage-failure-record';
@@ -104,7 +105,7 @@ export function createAuthRequestHandler(
         const subject = outage
           ? `better-auth could not answer the request, database unavailable (${describeDatabaseError(error)})`
           : 'better-auth could not answer the request';
-        logger.error(subject, error instanceof Error ? error.stack : error);
+        logFailure(logger, subject, error);
       }
 
       if (record.failed) {

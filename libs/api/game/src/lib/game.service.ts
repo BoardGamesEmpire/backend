@@ -14,6 +14,7 @@ import {
   ResourceType,
 } from '@bge/database';
 import { t } from '@bge/i18n';
+import { logFailure } from '@bge/logger';
 import { AbilityService, PermissionsService, resolveScopeSubjectId, ScopeComposer } from '@bge/permissions';
 import type { PaginatedRows, RandomSampleQueryDto } from '@bge/shared';
 import { sampleByOffsets } from '@bge/shared';
@@ -327,7 +328,7 @@ export class GameService {
    * read it. Any other error is rethrown.
    */
   private async refuseGameRead(id: string, error: unknown): Promise<never> {
-    this.logger.error(`Error fetching game with id ${id}`, error);
+    logFailure(this.logger, `Error fetching game with id ${id}`, error);
     // findUniqueOrThrow throws P2025 both when no game has this id AND when a
     // game exists but the read conditions exclude it. Only on this error path
     // do we spend a permission-agnostic count to tell 404 from 403 — the
@@ -368,7 +369,7 @@ export class GameService {
 
       return game;
     } catch (error) {
-      this.logger.error(`Error creating game`, error);
+      logFailure(this.logger, `Error creating game`, error);
       throw error;
     }
   }
@@ -442,7 +443,7 @@ export class GameService {
 
       return game;
     } catch (error) {
-      this.logger.error(`Error updating game with id ${id}`, error);
+      logFailure(this.logger, `Error updating game with id ${id}`, error);
       if (isPrismaDependentRecordNotFoundError(error)) {
         throw new ForbiddenException(t('common.forbidden.update'));
       }
@@ -480,7 +481,7 @@ export class GameService {
         },
       });
     } catch (error) {
-      this.logger.error(`Error deleting game with id ${id}`, error);
+      logFailure(this.logger, `Error deleting game with id ${id}`, error);
       if (isPrismaDependentRecordNotFoundError(error)) {
         throw new ForbiddenException(t('common.forbidden.delete'));
       }

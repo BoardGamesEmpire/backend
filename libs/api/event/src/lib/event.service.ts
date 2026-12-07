@@ -19,6 +19,7 @@ import { lockExistingHousehold } from '@bge/household';
 import { CodedHttpException, t } from '@bge/i18n';
 import type { InviteDomainEvent } from '@bge/invites';
 import { InviteService } from '@bge/invites';
+import { logFailure } from '@bge/logger';
 import {
   AbilityService,
   PermissionsService,
@@ -807,7 +808,7 @@ export class EventService {
       // The update read back every date, with no ceiling.
       return withEventStatus({ ...updated, policy }, updated.occurrences, initiatedAt);
     } catch (error) {
-      this.logger.error(`Error updating event with ID ${id}`, error);
+      logFailure(this.logger, `Error updating event with ID ${id}`, error);
       if (isPrismaDependentRecordNotFoundError(error)) {
         throw new ForbiddenException(t('common.forbidden.update'));
       }
@@ -884,7 +885,7 @@ export class EventService {
 
       return withEventStatus(event, dates, initiatedAt);
     } catch (error) {
-      this.logger.error(`Error deleting event with ID ${id}`, error);
+      logFailure(this.logger, `Error deleting event with ID ${id}`, error);
       if (isPrismaDependentRecordNotFoundError(error)) {
         throw new ForbiddenException(t('common.forbidden.delete'));
       }

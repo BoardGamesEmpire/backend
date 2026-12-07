@@ -95,7 +95,10 @@ describe('translateException', () => {
         message: 'errors.language.not_found',
         error: 'Not Found',
       });
-      expect(logged).toHaveBeenCalledWith("Could not render 'errors.language.not_found' in 'en'", malformed.stack);
+      expect(logged).toHaveBeenCalledWith(
+        `Could not render 'errors.language.not_found' in 'en': ${malformed.message}`,
+        malformed.stack,
+      );
     });
 
     it("renders the key in a structured body's message and keeps every other field, as a full envelope (#1260)", () => {
@@ -156,10 +159,9 @@ describe('translateException', () => {
         error: 'Not Found',
         message: 'errors.language.not_found',
       });
-      expect(logged).toHaveBeenCalledWith(
-        "Could not render 'errors.language.not_found' in 'en'",
-        'unterminated placeholder',
-      );
+      expect(logged.mock.calls).toEqual([
+        ["Could not render 'errors.language.not_found' in 'en': unterminated placeholder"],
+      ]);
     });
   });
 

@@ -238,7 +238,8 @@ describe('HouseholdNotificationListener', () => {
     });
 
     it("keeps telling the user of the rest when one released invite's notice fails (#782)", async () => {
-      notifications.create.mockRejectedValueOnce(new Error('connection reset'));
+      const failure = new Error('connection reset');
+      notifications.create.mockRejectedValueOnce(failure);
 
       await expect(
         listener.onInvitesReleased([snapshot(BY_ADDRESS), snapshot({ ...BY_ADDRESS, id: 'invite-2' })]),
@@ -246,6 +247,10 @@ describe('HouseholdNotificationListener', () => {
 
       expect(notifications.create).toHaveBeenCalledTimes(2);
       expect(loggedError).toHaveBeenCalledTimes(1);
+      expect(loggedError).toHaveBeenCalledWith(
+        'Failed to notify on a released invite inviteId=invite-1: connection reset',
+        failure.stack,
+      );
       loggedError.mockClear();
     });
   });
@@ -546,8 +551,14 @@ describe('HouseholdNotificationListener', () => {
       await expect(listener.onInviteCreated(created())).resolves.toBeUndefined();
       await expect(listener.onInviteApproved(approved())).resolves.toBeUndefined();
 
-      expect(loggedError).toHaveBeenCalledWith('Failed to notify on InviteCreated inviteId=invite-1', failure.stack);
-      expect(loggedError).toHaveBeenCalledWith('Failed to notify on InviteApproved inviteId=invite-1', failure.stack);
+      expect(loggedError).toHaveBeenCalledWith(
+        'Failed to notify on InviteCreated inviteId=invite-1: DB down',
+        failure.stack,
+      );
+      expect(loggedError).toHaveBeenCalledWith(
+        'Failed to notify on InviteApproved inviteId=invite-1: DB down',
+        failure.stack,
+      );
       // Logged on purpose, so cleared: the check after each test is for any other error.
       loggedError.mockClear();
     });
@@ -584,8 +595,14 @@ describe('HouseholdNotificationListener', () => {
       await expect(listener.onInviteAccepted(accepted())).resolves.toBeUndefined();
       await expect(listener.onInviteDeclined(declined())).resolves.toBeUndefined();
 
-      expect(loggedError).toHaveBeenCalledWith('Failed to notify on InviteAccepted inviteId=invite-1', failure.stack);
-      expect(loggedError).toHaveBeenCalledWith('Failed to notify on InviteDeclined inviteId=invite-1', failure.stack);
+      expect(loggedError).toHaveBeenCalledWith(
+        'Failed to notify on InviteAccepted inviteId=invite-1: DB down',
+        failure.stack,
+      );
+      expect(loggedError).toHaveBeenCalledWith(
+        'Failed to notify on InviteDeclined inviteId=invite-1: DB down',
+        failure.stack,
+      );
       // Logged on purpose, so cleared: the check after each test is for any other error.
       loggedError.mockClear();
     });
@@ -610,7 +627,7 @@ describe('HouseholdNotificationListener', () => {
       await expect(listener.onOwnershipTransferred(transferred())).resolves.toBeUndefined();
 
       expect(loggedError).toHaveBeenCalledWith(
-        'Failed to notify on HouseholdOwnershipTransferred householdId=hh-1',
+        'Failed to notify on HouseholdOwnershipTransferred householdId=hh-1: DB down',
         failure.stack,
       );
       // Logged on purpose, so cleared: the check after each test is for any other error.

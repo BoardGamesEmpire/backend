@@ -6,6 +6,7 @@ import {
   Prisma,
   ResourceType,
 } from '@bge/database';
+import { logFailure } from '@bge/logger';
 import { AbilityService, resolveScopeSubjectId, ScopeComposer } from '@bge/permissions';
 import { PaginatedRows, PaginationQueryDto, pickDefined } from '@bge/shared';
 import { Injectable, Logger } from '@nestjs/common';
@@ -309,7 +310,7 @@ export class ListService {
       return listNotFound(id);
     }
 
-    this.logger.error(`Error mutating list with id ${id}`, error);
+    logFailure(this.logger, `Error mutating list with id ${id}`, error);
     return error instanceof Error ? error : new Error(String(error));
   }
 }

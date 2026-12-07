@@ -1,6 +1,7 @@
 import { AuditContextService } from '@bge/actor-context';
 import { AuthService, SESSION_FRESH_AGE_SECONDS } from '@bge/auth';
 import { DatabaseService, Prisma } from '@bge/database';
+import { logFailure } from '@bge/logger';
 import type { GrantablePermission, UserWithRoles } from '@bge/permissions';
 import { grantablePermissions, PermissionsService } from '@bge/permissions';
 import type { PaginatedRows, ResolvedPaging } from '@bge/shared';
@@ -401,11 +402,10 @@ export class ApiKeyService {
     try {
       await this.db.apikey.deleteMany({ where: { id } });
     } catch (error) {
-      this.logger.error(
-        `Could not delete API key ${id}, left with no key scopes after its key scope write failed: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-        error instanceof Error ? error.stack : undefined,
+      logFailure(
+        this.logger,
+        `Could not delete API key ${id}, left with no key scopes after its key scope write failed`,
+        error,
       );
     }
   }

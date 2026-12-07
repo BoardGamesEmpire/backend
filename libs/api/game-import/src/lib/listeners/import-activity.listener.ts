@@ -1,5 +1,6 @@
 import { actorUserId, AuditContextService } from '@bge/actor-context';
 import { DatabaseService } from '@bge/database';
+import { logFailure } from '@bge/logger';
 import { Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { ImportJobCompletedEvent } from '../events/import.events';
@@ -53,10 +54,7 @@ export class ImportActivityListener {
         },
       });
     } catch (err) {
-      this.logger.error(
-        `Failed to write ImportActivity for gameId=${gameId}`,
-        err instanceof Error ? err.stack : String(err),
-      );
+      logFailure(this.logger, `Failed to write ImportActivity for gameId=${gameId}`, err);
     }
   }
 }

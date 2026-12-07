@@ -14,6 +14,7 @@ import {
   ResourceType,
 } from '@bge/database';
 import { CodedHttpException, t } from '@bge/i18n';
+import { logFailure } from '@bge/logger';
 import { AbilityService, resolveActingUserIdOrNull, ScopeComposer } from '@bge/permissions';
 import type { PaginatedRows, PaginationQueryDto } from '@bge/shared';
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
@@ -399,7 +400,7 @@ export class EventOccurrenceService {
         games: games.filter((game) => !removedIds.has(game.id)),
       };
     } catch (error) {
-      this.logger.error(`Error updating occurrence ${occurrenceId} for event ${eventId}`, error);
+      logFailure(this.logger, `Error updating occurrence ${occurrenceId} for event ${eventId}`, error);
       if (isPrismaDependentRecordNotFoundError(error)) {
         throw new ForbiddenException(t('common.forbidden.update'));
       }
@@ -497,7 +498,7 @@ export class EventOccurrenceService {
 
       return { ...removed, policy: serveOccurrencePolicy(removed.policy, canReadPolicy), availabilityVotes, games };
     } catch (error) {
-      this.logger.error(`Error removing occurrence ${occurrenceId} from event ${eventId}`, error);
+      logFailure(this.logger, `Error removing occurrence ${occurrenceId} from event ${eventId}`, error);
       if (isPrismaDependentRecordNotFoundError(error)) {
         throw new ForbiddenException(t('common.forbidden.remove'));
       }
@@ -686,7 +687,7 @@ export class EventOccurrenceService {
 
       return { ...updated, policy: serveOccurrencePolicy(updated.policy, canReadPolicy), availabilityVotes, games };
     } catch (error) {
-      this.logger.error(`Error transitioning occurrence ${occurrenceId} to ${newStatus}`, error);
+      logFailure(this.logger, `Error transitioning occurrence ${occurrenceId} to ${newStatus}`, error);
       if (isPrismaDependentRecordNotFoundError(error)) {
         throw new ForbiddenException(t('common.forbidden.update'));
       }

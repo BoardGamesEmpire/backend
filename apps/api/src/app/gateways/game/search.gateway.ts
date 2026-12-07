@@ -20,6 +20,7 @@ import {
   toProtoSearchFilter,
 } from '@bge/game-search';
 import { t } from '@bge/i18n';
+import { logFailure } from '@bge/logger';
 import { CheckPolicies } from '@bge/permissions';
 import { retryAfterSeconds } from '@boardgamesempire/gateway-driver-contract';
 import { ResultStatus } from '@boardgamesempire/proto-gateway';
@@ -217,7 +218,7 @@ export class GameSearchGateway extends AuthenticatedGateway implements OnGateway
         games: results,
       });
     } catch (err) {
-      this.logger.error(`Local search failed for correlationId=${options.correlationId}`, err);
+      logFailure(this.logger, `Local search failed for correlationId=${options.correlationId}`, err);
       emit<WsSearchErrorPayload>(SearchEvents.SearchError, {
         correlationId: options.correlationId,
         message: this.translator.forClient(client, t('errors.game_search.local_failed')),
@@ -330,8 +331,7 @@ export class GameSearchGateway extends AuthenticatedGateway implements OnGateway
         // client is told the external half failed, as the local half does
         // (#519).
         error: (err) => {
-          const detail = err instanceof Error ? err.message : String(err);
-          this.logger.error(`Gateway search stream error: correlationId=${dto.correlationId}: ${detail}`);
+          logFailure(this.logger, `Gateway search stream error: correlationId=${dto.correlationId}`, err);
           this.emit<WsSearchErrorPayload>(client, dto.correlationId, SearchEvents.SearchError, {
             correlationId: dto.correlationId,
             source: 'coordinator',

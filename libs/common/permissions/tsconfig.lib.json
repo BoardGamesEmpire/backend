@@ -24,19 +24,22 @@
       "path": "../shared/tsconfig.lib.json"
     },
     {
+      "path": "../logger/tsconfig.lib.json"
+    },
+    {
       "path": "../i18n/tsconfig.lib.json"
     },
     {
       "path": "../../plugin/manifest/tsconfig.lib.json"
     },
     {
-      "path": "../actor-context/tsconfig.lib.json"
-    },
-    {
       "path": "../testing/tsconfig.lib.json"
     },
     {
       "path": "../../database/tsconfig.lib.json"
+    },
+    {
+      "path": "../actor-context/tsconfig.lib.json"
     }
   ],
   "exclude": ["jest.config.ts", "jest.config.cts", "src/**/*.spec.ts", "src/**/*.test.ts"]

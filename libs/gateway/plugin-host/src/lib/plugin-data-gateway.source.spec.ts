@@ -1200,7 +1200,7 @@ describe('PluginDataGatewaySource', () => {
       expect(logged.mock.calls).toEqual([
         [
           'The plugin activity recorder threw, which it never should, so DataGateway calls go uncounted ' +
-            'while it does: Error: The recorder failed',
+            'while it does: The recorder failed',
           broken.stack,
         ],
       ]);

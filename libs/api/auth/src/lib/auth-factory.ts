@@ -350,6 +350,8 @@ export function authFactory(
       after: createAuthMiddleware(async (context) => {
         const returned = context.context.returned;
         if (context.request && isAPIError(returned) && returned.statusCode === 500) {
+          // Safe after the message: this is better-auth's logger, not Nest's,
+          // and betterAuthLogger moves an Error argument into err (#1426).
           context.context.logger.error('INTERNAL_SERVER_ERROR', returned);
         }
       }),

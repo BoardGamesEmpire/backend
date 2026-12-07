@@ -1,5 +1,6 @@
 import { DatabaseService } from '@bge/database';
 import { parseAcceptLanguage, resolveCatalogLocale } from '@bge/locale';
+import { describeThrown } from '@bge/logger';
 import { Injectable, Logger } from '@nestjs/common';
 import { FALLBACK_LOCALE } from './locale.constants';
 import { SupportedLocalesService } from './supported-locales.service';
@@ -102,10 +103,12 @@ export class LocaleResolutionService {
       this.cachePreference(userId, tag);
       return tag;
     } catch (error) {
+      // Warn, not error: the fallback is deliberate. The error's message rides
+      // in the line (#1426).
       this.logger.warn(
         `Failed to load language preference for user ${userId}; ` +
-          (cached ? 'serving the expired cached preference' : 'falling through to Accept-Language'),
-        error instanceof Error ? error.stack : undefined,
+          (cached ? 'serving the expired cached preference' : 'falling through to Accept-Language') +
+          `: ${describeThrown(error)}`,
       );
       // An expired entry beats losing the preference over a transient DB
       // error; it is not re-armed, so the next request retries the DB.

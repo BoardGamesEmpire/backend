@@ -1,5 +1,6 @@
 import type { I18nMessage, I18nTranslations } from '@bge/i18n';
 import { FALLBACK_LOCALE, LocaleResolutionService, renderMarkerOrKey } from '@bge/i18n';
+import { describeThrown } from '@bge/logger';
 import type { BaseClientData } from '@bge/shared';
 import { Injectable, Logger } from '@nestjs/common';
 import { I18nService } from 'nestjs-i18n';
@@ -35,9 +36,10 @@ export class WsTranslator {
         acceptLanguage: client.handshake.headers['accept-language'],
       });
     } catch (error) {
+      // Warn, not error: the fallback is deliberate. The error's message rides
+      // in the line (#1426).
       this.logger.warn(
-        `WS locale resolution failed; continuing with '${FALLBACK_LOCALE}': socketId=${client.id}`,
-        error instanceof Error ? error.stack : error,
+        `WS locale resolution failed; continuing with '${FALLBACK_LOCALE}': socketId=${client.id}: ${describeThrown(error)}`,
       );
       return FALLBACK_LOCALE;
     }

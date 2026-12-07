@@ -9,6 +9,7 @@ import {
   ResourceType,
 } from '@bge/database';
 import { t } from '@bge/i18n';
+import { logFailure } from '@bge/logger';
 import { AbilityService, resolveScopeSubjectId, ScopeComposer } from '@bge/permissions';
 import type { PaginatedRows, PaginationQueryDto } from '@bge/shared';
 import {
@@ -389,7 +390,7 @@ export class FriendshipService {
   }
 
   private mapMissingToForbidden(error: unknown, id: string) {
-    this.logger.error(`Error mutating friendship with id ${id}`, error);
+    logFailure(this.logger, `Error mutating friendship with id ${id}`, error);
     // The scoped `where` matched no row the actor may modify.
     if (isPrismaDependentRecordNotFoundError(error)) {
       return new ForbiddenException(t('errors.friendship.forbidden_modify'));

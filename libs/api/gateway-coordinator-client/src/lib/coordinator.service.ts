@@ -1,4 +1,5 @@
 import { SystemActorScope } from '@bge/actor-context';
+import { logFailure } from '@bge/logger';
 import * as proto from '@boardgamesempire/proto-gateway';
 import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import type { ClientGrpc } from '@nestjs/microservices';
@@ -39,8 +40,13 @@ export class GatewayCoordinatorClientService implements OnModuleInit, OnModuleDe
         ),
       )
       .subscribe({
-        next: (response) => this.logger.log('Coordinator ping:', response),
-        error: (err) => this.logger.error('Coordinator ping error:', err),
+        // In the line: nestjs-pino drops an argument after the message.
+        next: (response) =>
+          this.logger.log(
+            `Coordinator ping: correlationId=${response.correlationId} ` +
+              `coordinatorVersion=${response.coordinatorVersion} timestampMs=${response.timestampMs}`,
+          ),
+        error: (err) => logFailure(this.logger, 'Coordinator ping error', err),
       });
   }
 

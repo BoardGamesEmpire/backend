@@ -1,5 +1,6 @@
 import { actorUserId, AuditContextService } from '@bge/actor-context';
 import { JobType, NotificationType } from '@bge/database';
+import { logFailure } from '@bge/logger';
 import { NotificationsService } from '@bge/notifications-service';
 import { Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
@@ -57,10 +58,7 @@ export class NotificationListener {
         },
       });
     } catch (err) {
-      this.logger.error(
-        `Failed to create Notification for userId=${userId} gameId=${gameId}`,
-        err instanceof Error ? err.stack : String(err),
-      );
+      logFailure(this.logger, `Failed to create Notification for userId=${userId} gameId=${gameId}`, err);
     }
   }
 
@@ -109,9 +107,10 @@ export class NotificationListener {
         },
       });
     } catch (err) {
-      this.logger.error(
+      logFailure(
+        this.logger,
         `Failed to create ImportFailed Notification for userId=${userId} jobId=${event.subjectId}`,
-        err instanceof Error ? err.stack : String(err),
+        err,
       );
     }
   }

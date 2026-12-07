@@ -149,6 +149,8 @@ describe('I18nResponseInterceptor (real catalog)', () => {
       language: { message: 'errors.language.not_found' },
       message: 'Game created successfully',
     });
-    expect(logged.mock.calls).toEqual([["Could not render 'errors.language.not_found' in 'en'", malformed.stack]]);
+    expect(logged.mock.calls).toEqual([
+      [`Could not render 'errors.language.not_found' in 'en': ${malformed.message}`, malformed.stack],
+    ]);
   });
 });

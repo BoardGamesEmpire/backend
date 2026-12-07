@@ -2,6 +2,7 @@ import { PluginActorScope, SERVER_PLUGIN_UNIT } from '@bge/actor-context';
 import { PluginActivityCounter } from '@bge/database';
 import type { PluginDriverSource, RoutedPlugin } from '@bge/gateway-registry';
 import { GatewayRoutingRefusedError } from '@bge/gateway-registry';
+import { logFailure } from '@bge/logger';
 import type { LoadedPlugin } from '@bge/plugin';
 import { PluginActivityRecorder, PluginInstanceRegistry } from '@bge/plugin';
 import type {
@@ -420,11 +421,10 @@ export class PluginDataGatewaySource implements PluginDriverSource {
 
       this.recorderThrowLogged = true;
 
-      // The message and the stack apart: nestjs-pino drops an Error passed whole.
-      const cause = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
-      this.logger.error(
-        `The plugin activity recorder threw, which it never should, so DataGateway calls go uncounted while it does: ${cause}`,
-        err instanceof Error ? err.stack : undefined,
+      logFailure(
+        this.logger,
+        'The plugin activity recorder threw, which it never should, so DataGateway calls go uncounted while it does',
+        err,
       );
     }
   }

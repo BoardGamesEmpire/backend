@@ -507,7 +507,7 @@ describe('DataGatewayService', () => {
       db.dataGateway.findUniqueOrThrow.mockRejectedValue(failure);
 
       await expect(service.getById('gw-1')).rejects.toBe(failure);
-      expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('gw-1'), failure);
+      expect(errorLog).toHaveBeenCalledWith('Error fetching DataGateway with ID gw-1: connection reset', failure.stack);
     });
   });
 });
