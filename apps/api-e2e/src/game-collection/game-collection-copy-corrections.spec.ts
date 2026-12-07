@@ -180,6 +180,7 @@ describe('copy corrections (#1231)', () => {
           removedAt: null,
           removedOn: null,
           removeReason: null,
+          store: null,
         },
       },
     ]);

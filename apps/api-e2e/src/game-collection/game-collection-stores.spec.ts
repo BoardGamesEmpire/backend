@@ -7,7 +7,13 @@ import { requireBaseUrl } from '../support/e2e-env';
 import { expectErrorEnvelope } from '../support/error-envelope';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
-import { copyEnvelope, listCopiesEnvelope, ownerRowCopies, readCollectionEnvelope } from './game-collection-wire';
+import {
+  copyEnvelope,
+  listCopiesEnvelope,
+  listRevisionsEnvelope,
+  ownerRowCopies,
+  readCollectionEnvelope,
+} from './game-collection-wire';
 
 /**
  * The store a digital copy was bought from, over the real routes (#933).
@@ -15,7 +21,9 @@ import { copyEnvelope, listCopiesEnvelope, ownerRowCopies, readCollectionEnvelop
  * A digital copy names a store from `GET /stores`; a physical copy names
  * none. The store is set and cleared on each add of a copy and on its edit.
  * An admin may retire a store: a copy that names it keeps it, and an edit
- * that leaves it as it is passes, but no copy newly chooses it.
+ * that leaves it as it is passes, but no copy newly chooses it. A revision
+ * keeps the copy's store, and restoring it puts the store back, retired since
+ * or not.
  *
  * The between-test reset re-seeds the stores, so their ids change from test
  * to test: each test finds a seeded store by its key.
@@ -258,5 +266,48 @@ describe('the store of a collection copy (#933)', () => {
 
     expect(edited.store).toEqual(steam);
     expect(await editedByUserAtOf(copy.id)).toEqual(expect.any(Date));
+  });
+
+  // A revision keeps the copy's store, and a restore puts it back even when
+  // it was retired since: it is the user's own history, not a new choice
+  // (#933).
+  it('restoring a revision puts its store back, even one retired since (#933)', async () => {
+    const owner = await actors.user();
+    const steam = await seededStore('steam');
+    const gog = await seededStore('gog');
+    const { entryId, copy } = await addedEntry(owner, GameMedium.Digital, { storeId: steam.id });
+
+    await editCopy(owner, entryId, copy.id, { storeId: gog.id }).expect(200);
+    await retire(steam.id);
+
+    const revisionsPath = `${copiesPath(entryId)}/${copy.id}/revisions`;
+    const listed = 'GET /api/game-collections/:id/copies/:copyId/revisions as the owner';
+    const [first, ...others] = listRevisionsEnvelope(
+      await request(baseUrl).get(revisionsPath).set(owner.headers).expect(200),
+      listed,
+    );
+    if (first === undefined) {
+      throw new Error(`${listed}: the store change kept no revision`);
+    }
+
+    expect(others).toEqual([]);
+    // The revision shows its store as the copy does, retired since or not.
+    expect(first.values.store).toEqual(steam);
+
+    const restored = copyEnvelope(
+      await request(baseUrl).post(`${revisionsPath}/${first.id}/restore`).set(owner.headers).send().expect(200),
+      'POST /api/game-collections/:id/copies/:copyId/revisions/:revisionId/restore as the owner',
+    );
+
+    expect(restored.store).toEqual(steam);
+    expect(await storeIdOf(copy.id)).toBe(steam.id);
+
+    // The restore kept the store it replaced as a revision of its own, so it
+    // can be undone.
+    const after = listRevisionsEnvelope(
+      await request(baseUrl).get(revisionsPath).set(owner.headers).expect(200),
+      listed,
+    );
+    expect(after.map(({ values }) => values.store)).toEqual([gog, steam]);
   });
 });

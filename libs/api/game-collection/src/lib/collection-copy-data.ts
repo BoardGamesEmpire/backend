@@ -65,9 +65,10 @@ export interface CopyColumns {
 /** How {@link copyColumns} judges what a write says about a copy (#933). */
 export interface CopyColumnsOptions {
   /**
-   * The store the copy names now, which it may keep though retired since: an
-   * edit passes it, so sending the copy's store back unchanged passes. Null or
-   * left out for an add, which names no store yet.
+   * The one store the write may name though retired since. An edit passes the
+   * store the copy names now, so sending it back unchanged passes; a restore
+   * passes the store the revision names, the user's own history. Null or left
+   * out for an add, which names no store yet.
    */
   acceptRetiredStoreId?: string | null;
 }
@@ -113,8 +114,8 @@ export async function copyCreateData(
  *   to another platform game (`COLLECTION_RELEASE_PLATFORM_MISMATCH`);
  * - a store on a physical copy (`COLLECTION_STORE_PHYSICAL`, #933);
  * - a store that doesn't exist (`STORE_NOT_FOUND`), or that is retired, unless
- *   it is `options.acceptRetiredStoreId`, the one the copy names already
- *   (`STORE_RETIRED`, #933).
+ *   it is `options.acceptRetiredStoreId`, the one the copy names already or a
+ *   restored revision names (`STORE_RETIRED`, #933).
  *
  * The acquisition date has already passed the DTO's `@IsPartialDate()`, so it
  * parses. The release and the store are read through `tx`, in the write's
@@ -370,9 +371,9 @@ async function assertReleaseBelongsTo(
 
 /**
  * Refuses a store that doesn't exist (`STORE_NOT_FOUND`), or a retired one
- * other than `acceptRetiredStoreId`, the one the copy names already
- * (`STORE_RETIRED`, #933): a copy keeps a store retired since, but none
- * newly chooses one.
+ * other than `acceptRetiredStoreId`, the one the copy names already or a
+ * restored revision names (`STORE_RETIRED`, #933): a copy keeps a store
+ * retired since, and a restore puts one back, but none newly chooses one.
  *
  * The store is read without a lock. An admin who retires it meanwhile may
  * commit after this read, and the copy then names a store retired a moment

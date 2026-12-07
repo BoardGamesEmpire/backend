@@ -84,6 +84,7 @@ const storedValues = (overrides: Partial<CopyRevisionValues> = {}): CopyRevision
   removedOn: null,
   removedOnPrecision: null,
   removeReason: null,
+  storeId: null,
   ...overrides,
 });
 
@@ -954,6 +955,7 @@ describe('CollectionCopyService (#1231)', () => {
             removedAt: new Date('2024-07-01T10:00:00.000Z'),
             removedOn: '2024',
             removeReason: GameRemovalReason.Sold,
+            store: null,
           },
         },
         // A release deleted since reads as none: restoring it writes none.
@@ -967,6 +969,46 @@ describe('CollectionCopyService (#1231)', () => {
       await service.listRevisions('gc-1', 'copy-1');
 
       expect(db.gameRelease.findMany).not.toHaveBeenCalled();
+    });
+
+    // A revision keeps the store by id; the list shows it as the copy does,
+    // its id and name as they are now, read for every revision at once. A
+    // revision kept before stores, or naming none, shows null (#933).
+    it('shows the store each revision names, as it is now, in one read (#933)', async () => {
+      revisionRead([
+        { id: 'rev-3', createdAt: new Date(), values: storedValues({ storeId: 'store-gog' }) },
+        { id: 'rev-2', createdAt: new Date(), values: storedValues({ storeId: 'store-steam' }) },
+        { id: 'rev-1', createdAt: new Date(), values: storedValues({ storeId: 'store-gog' }) },
+        { id: 'rev-0', createdAt: new Date(), values: storedValues() },
+      ]);
+      db.store.findMany.mockResolvedValue([
+        { id: 'store-gog', name: 'GOG' },
+        { id: 'store-steam', name: 'Steam' },
+      ] as never);
+
+      const revisions = await service.listRevisions('gc-1', 'copy-1');
+
+      expect(db.store.findMany).toHaveBeenCalledTimes(1);
+      expect(db.store.findMany).toHaveBeenCalledWith({
+        where: { id: { in: ['store-gog', 'store-steam'] } },
+        select: { id: true, name: true },
+      });
+      expect(revisions.map(({ values }) => values.store)).toEqual([
+        { id: 'store-gog', name: 'GOG' },
+        { id: 'store-steam', name: 'Steam' },
+        { id: 'store-gog', name: 'GOG' },
+        null,
+      ]);
+      // The store shows as its summary, never as a bare id beside it.
+      expect(revisions[0]?.values).not.toHaveProperty('storeId');
+    });
+
+    it('reads no store when no revision names one (#933)', async () => {
+      revisionRead([{ id: 'rev-1', createdAt: new Date(), values: storedValues() }]);
+
+      await service.listRevisions('gc-1', 'copy-1');
+
+      expect(db.store.findMany).not.toHaveBeenCalled();
     });
 
     it('answers COLLECTION_COPY_NOT_FOUND for a copy the entry does not hold', async () => {
@@ -1058,11 +1100,73 @@ describe('CollectionCopyService (#1231)', () => {
           removedOn: null,
           removedOnPrecision: null,
           removeReason: null,
+          storeId: null,
           editedByUserAt: now,
         },
         select: OWNER_COPY_SELECT,
       });
       expect(restored).toMatchObject({ id: 'copy-1', note: 'Then' });
+    });
+
+    // A restore puts the revision's store back, even one retired since: it is
+    // the user's own history. It is the revision's store that may be retired,
+    // not the one the copy names now (#933).
+    describe("a digital copy's store (#933)", () => {
+      beforeEach(() => {
+        db.$queryRaw.mockResolvedValue([{ ...LOCKED, medium: GameMedium.Digital }] as never);
+        db.collectionCopy.findUnique.mockResolvedValue(copyRow({ storeId: 'store-gog' }) as never);
+      });
+
+      it("hands the revision's store to the copy write, and accepts it retired (#933)", async () => {
+        db.collectionCopyRevision.findUnique.mockResolvedValue({
+          values: storedValues({ storeId: 'store-steam' }),
+        } as never);
+        db.store.findUnique.mockResolvedValue({ name: 'Steam', retiredAt: new Date('2026-11-01T00:00:00Z') } as never);
+
+        await service.restore('gc-1', 'copy-1', 'rev-1');
+
+        expect(db.store.findUnique).toHaveBeenCalledWith({
+          where: { id: 'store-steam' },
+          select: { name: true, retiredAt: true },
+        });
+        expect(db.collectionCopy.update.mock.calls[0]?.[0]?.data).toMatchObject({ storeId: 'store-steam' });
+      });
+
+      it('restores a revision that names no store as none (#933)', async () => {
+        await service.restore('gc-1', 'copy-1', 'rev-1');
+
+        expect(db.store.findUnique).not.toHaveBeenCalled();
+        expect(db.collectionCopy.update.mock.calls[0]?.[0]?.data).toMatchObject({ storeId: null });
+      });
+
+      it('answers STORE_NOT_FOUND for a store the revision names that is not there, and writes nothing (#933)', async () => {
+        db.collectionCopyRevision.findUnique.mockResolvedValue({
+          values: storedValues({ storeId: 'store-gone' }),
+        } as never);
+        db.store.findUnique.mockResolvedValue(null);
+
+        await expect(service.restore('gc-1', 'copy-1', 'rev-1')).rejects.toMatchObject({
+          status: 404,
+          code: 'STORE_NOT_FOUND',
+        });
+        expect(db.collectionCopyRevision.createMany).not.toHaveBeenCalled();
+        expect(db.collectionCopy.update).not.toHaveBeenCalled();
+      });
+    });
+
+    // An entry's medium never changes, so stored values can't name a store
+    // on a physical copy; the check stays, so a damaged revision is refused
+    // rather than written (#933).
+    it("refuses a restored store on a physical entry's copy with COLLECTION_STORE_PHYSICAL (#933)", async () => {
+      db.collectionCopyRevision.findUnique.mockResolvedValue({
+        values: storedValues({ storeId: 'store-steam' }),
+      } as never);
+
+      await expect(service.restore('gc-1', 'copy-1', 'rev-1')).rejects.toMatchObject({
+        status: 400,
+        code: 'COLLECTION_STORE_PHYSICAL',
+      });
+      expect(db.collectionCopy.update).not.toHaveBeenCalled();
     });
 
     it('restoring a revision records the current values as a revision first (#1231)', async () => {

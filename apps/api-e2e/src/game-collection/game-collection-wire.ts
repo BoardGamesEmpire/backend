@@ -318,14 +318,14 @@ export function listRatingsEnvelope(
 /**
  * What a copy said before a correction, as the entry's owner reads a revision
  * (#1231): the copy's shape without its id, creation time, take-back and client
- * request id. A revision doesn't keep the copy's store yet, so it shows none
- * (#933).
+ * request id. Its store shows as the copy's does, as an id and a name, never
+ * as a bare store id (#933).
  * Strict, so a field the revision must never carry, such as when the user
- * last edited the copy, whether it is taken back, its upstream account or the
- * add's client request id, fails the parse.
+ * last edited the copy, whether it is taken back, its upstream account, the
+ * add's client request id or a bare store id, fails the parse.
  */
 export const revisionValuesWireSchema = collectionCopyWireSchema
-  .omit({ clientRequestId: true, createdAt: true, id: true, retractedAt: true, store: true })
+  .omit({ clientRequestId: true, createdAt: true, id: true, retractedAt: true })
   .strict();
 
 /** A revision of a copy (#1231). Strict, as its values are. */
