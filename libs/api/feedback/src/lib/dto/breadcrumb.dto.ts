@@ -1,4 +1,5 @@
 import { i18nValidationMessage } from '@bge/i18n';
+import { TransformAsSent } from '@bge/shared';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsEnum, IsISO8601, IsNotEmpty, IsObject, IsOptional, IsString } from 'class-validator';
 
@@ -64,6 +65,8 @@ export class BreadcrumbDto {
     additionalProperties: true,
     nullable: true,
   })
+  // Keeps keys named after Object.prototype methods, which the global pipe drops (#1694).
+  @TransformAsSent()
   @IsOptional()
   @IsObject({ message: i18nValidationMessage('validation.isObject') })
   sanitizedContext?: Record<string, unknown> | null;

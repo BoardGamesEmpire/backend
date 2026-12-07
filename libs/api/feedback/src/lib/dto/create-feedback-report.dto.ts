@@ -1,6 +1,6 @@
 import { FeedbackCategory, FeedbackContext, FeedbackSeverity } from '@bge/database';
 import { i18nValidationMessage } from '@bge/i18n';
-import { ClientRequestIdProperty } from '@bge/shared';
+import { ClientRequestIdProperty, TransformAsSent } from '@bge/shared';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
@@ -110,6 +110,8 @@ export class CreateFeedbackReportDto {
     type: 'object',
     additionalProperties: true,
   })
+  // Keeps keys named after Object.prototype methods, which the global pipe drops (#1694).
+  @TransformAsSent()
   @IsOptional()
   @IsObject({ message: i18nValidationMessage('validation.isObject') })
   deviceInfo?: Record<string, unknown>;
