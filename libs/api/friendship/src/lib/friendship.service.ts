@@ -40,6 +40,12 @@ const PARTICIPANT_INCLUDE = {
   addressee: { select: { id: true, username: true, profile: { select: { avatarUrl: true, displayName: true } } } },
 } satisfies Prisma.FriendshipInclude;
 
+/**
+ * Times a response or a removal reads the row and writes it, while other
+ * writes keep moving the row between the two.
+ */
+const WRITE_ATTEMPTS = 3;
+
 export type FriendshipWithParticipants = Prisma.FriendshipGetPayload<{ include: typeof PARTICIPANT_INCLUDE }>;
 
 @Injectable()
@@ -251,9 +257,14 @@ export class FriendshipService {
    *   row is reoriented so the blocker becomes the `requester` (so only the
    *   blocker can later unblock via {@link remove}).
    *
-   * A transition from Pending writes only while the row is still Pending, so
-   * a response that a concurrent one overtook is refused as no longer
-   * pending rather than written over it: a withdrawal never undoes an accept.
+   * The write lands only on the row as it was read: the same status and the
+   * same requester. A row another write moved in between is read and checked
+   * again, up to {@link WRITE_ATTEMPTS} times. So a response a concurrent one
+   * overtook is refused on the row as it now stands: a withdrawal never undoes
+   * an accept, and an accept never lands on a request asked again the other
+   * way. A block, which can end a friendship from any status, lands on the
+   * row as read again, so its event's `before` is the row it wrote over
+   * (#1649).
    *
    * Once written, an accept or a block queues a rebuild of the extended network table
    * around both users (#497). Those are the responses that can add or end an
@@ -263,75 +274,52 @@ export class FriendshipService {
    * always queues; it takes effect at once, since the permissions check
    * blocks themselves.
    *
-   * Once written, emits {@link FriendshipRespondedEvent} (#1649), with the row
-   * as read as `before` and as written as `after`.
+   * Once written, emits {@link FriendshipRespondedEvent} (#1649), with the
+   * row it wrote over as `before` and as written as `after`.
    */
   async respond(id: string, status: RespondableFriendshipStatus) {
     const now = new Date();
     const userId = this.abilityService.getActingUserId();
-    const friendship = await this.getParticipantFriendship(id);
 
-    const isAddressee = friendship.addresseeId === userId;
-    const isRequester = friendship.requesterId === userId;
+    for (let attempt = 1; ; attempt++) {
+      const friendship = await this.getParticipantFriendship(id);
+      const data = this.responseData(friendship, status, userId, now);
 
-    const data: Prisma.FriendshipUpdateInput = { status, respondedAt: now };
-    let fromPending = false;
-
-    switch (status) {
-      case FriendshipStatus.Accepted:
-      case FriendshipStatus.Declined:
-        if (!isAddressee) {
-          throw new ForbiddenException(t('errors.friendship.only_recipient_responds'));
+      let updated: FriendshipWithParticipants;
+      try {
+        updated = await this.updateAsRead(friendship, data);
+      } catch (error) {
+        if (isPrismaDependentRecordNotFoundError(error) && attempt < WRITE_ATTEMPTS) {
+          continue;
         }
 
-        if (friendship.status !== FriendshipStatus.Pending) {
-          throw new BadRequestException(t('errors.friendship.not_pending'));
-        }
+        throw this.responseFailure(error, status, id);
+      }
 
-        fromPending = true;
-        break;
+      this.eventEmitter.emit(
+        FriendshipRespondedEvent.eventName,
+        new FriendshipRespondedEvent(friendshipSnapshot(friendship), friendshipSnapshot(updated), now),
+      );
+      if (status === FriendshipStatus.Accepted || status === FriendshipStatus.Blocked) {
+        // Not awaited: queueing never rejects, but it hangs while the queue's
+        // Redis is unreachable, and the friendship is already written.
+        void this.extendedNetwork.changed([updated.requesterId, updated.addresseeId]);
+      }
 
-      case FriendshipStatus.Withdrawn:
-        if (!isRequester) {
-          throw new ForbiddenException(t('errors.friendship.only_sender_withdraws'));
-        }
-
-        if (friendship.status !== FriendshipStatus.Pending) {
-          throw new BadRequestException(t('errors.friendship.not_pending'));
-        }
-
-        fromPending = true;
-        break;
-
-      case FriendshipStatus.Blocked:
-        if (friendship.status === FriendshipStatus.Blocked) {
-          throw new BadRequestException(t('errors.friendship.already_blocked'));
-        }
-
-        // Reorient so the acting user (the blocker) is the requester.
-        data.requester = { connect: { id: userId } };
-        data.addressee = { connect: { id: isAddressee ? friendship.requesterId : friendship.addresseeId } };
-        break;
+      return updated;
     }
-
-    const updated = await this.updateScoped(id, data, fromPending ? FriendshipStatus.Pending : undefined);
-    this.eventEmitter.emit(
-      FriendshipRespondedEvent.eventName,
-      new FriendshipRespondedEvent(friendshipSnapshot(friendship), friendshipSnapshot(updated), now),
-    );
-    if (status === FriendshipStatus.Accepted || status === FriendshipStatus.Blocked) {
-      // Not awaited: queueing never rejects, but it hangs while the queue's
-      // Redis is unreachable, and the friendship is already written.
-      void this.extendedNetwork.changed([updated.requesterId, updated.addresseeId]);
-    }
-
-    return updated;
   }
 
   /**
    * Remove a friendship (unfriend, or unblock by the blocker). A blocked user
    * cannot delete the row to escape the block — only the blocker (recorded as
    * the `requester` of a Blocked row) may.
+   *
+   * The delete lands only on the row as it was read, the same status and the
+   * same requester, and a row another write moved in between is read and
+   * checked again, up to {@link WRITE_ATTEMPTS} times. A block written between
+   * the read and the delete is then refused to the blocked user like any
+   * other.
    *
    * Once written, an unfriend queues a rebuild of the extended network table around
    * both users (#497): it takes a reader out of the extended network only
@@ -345,64 +333,132 @@ export class FriendshipService {
   async remove(id: string) {
     const now = new Date();
     const userId = this.abilityService.getActingUserId();
-    const friendship = await this.getParticipantFriendship(id);
 
-    if (friendship.status === FriendshipStatus.Blocked && friendship.requesterId !== userId) {
-      throw new ForbiddenException(t('errors.friendship.cannot_remove_blocker'));
+    for (let attempt = 1; ; attempt++) {
+      const friendship = await this.getParticipantFriendship(id);
+
+      if (friendship.status === FriendshipStatus.Blocked && friendship.requesterId !== userId) {
+        throw new ForbiddenException(t('errors.friendship.cannot_remove_blocker'));
+      }
+
+      let removed: Friendship;
+      try {
+        removed = await this.db.friendship.delete({
+          where: {
+            id,
+            requesterId: friendship.requesterId,
+            status: friendship.status,
+            // eslint-disable-next-line no-restricted-syntax -- single-row delete by id, not a collection read
+            AND: this.abilityService.getCurrentResourceConditions(ResourceType.Friendship, Action.delete),
+          },
+        });
+      } catch (error) {
+        if (isPrismaDependentRecordNotFoundError(error) && attempt < WRITE_ATTEMPTS) {
+          continue;
+        }
+
+        throw this.classifyWriteFailure(error, id);
+      }
+
+      this.eventEmitter.emit(
+        FriendshipRemovedEvent.eventName,
+        new FriendshipRemovedEvent(friendshipSnapshot(removed), now),
+      );
+
+      if (removed.status === FriendshipStatus.Accepted) {
+        // Not awaited, as in `respond`.
+        void this.extendedNetwork.changed([removed.requesterId, removed.addresseeId]);
+      }
+
+      return removed;
     }
-
-    let removed: Friendship;
-    try {
-      removed = await this.db.friendship.delete({
-        where: {
-          id,
-          // eslint-disable-next-line no-restricted-syntax -- single-row delete by id, not a collection read
-          AND: this.abilityService.getCurrentResourceConditions(ResourceType.Friendship, Action.delete),
-        },
-      });
-    } catch (error) {
-      throw this.classifyWriteFailure(error, id);
-    }
-
-    this.eventEmitter.emit(
-      FriendshipRemovedEvent.eventName,
-      new FriendshipRemovedEvent(friendshipSnapshot(removed), now),
-    );
-
-    if (removed.status === FriendshipStatus.Accepted) {
-      // Not awaited, as in `respond`.
-      void this.extendedNetwork.changed([removed.requesterId, removed.addresseeId]);
-    }
-
-    return removed;
   }
 
   /**
-   * Writes `data` to a row the actor may change. With `expectedStatus`, only
-   * while the row still has it: the caller read it there, and a row that left
-   * it since was moved by a concurrent response. The caller already read the
-   * row as a participant, which no response changes, so a miss under the
-   * guard means the status moved, or the row is gone.
+   * The write a response makes to the row as read, or its refusal: which
+   * participant may apply which transition, and from which status.
    */
-  private async updateScoped(id: string, data: Prisma.FriendshipUpdateInput, expectedStatus?: FriendshipStatus) {
-    try {
-      return await this.db.friendship.update({
-        where: {
-          id,
-          ...(expectedStatus && { status: expectedStatus }),
-          // eslint-disable-next-line no-restricted-syntax -- single-row write by id, not a collection read
-          AND: this.abilityService.getCurrentResourceConditions(ResourceType.Friendship, Action.update),
-        },
-        data,
-        include: PARTICIPANT_INCLUDE,
-      });
-    } catch (error) {
-      if (expectedStatus === FriendshipStatus.Pending && isPrismaDependentRecordNotFoundError(error)) {
-        throw new BadRequestException(t('errors.friendship.not_pending'));
-      }
+  private responseData(
+    friendship: Friendship,
+    status: RespondableFriendshipStatus,
+    userId: string,
+    now: Date,
+  ): Prisma.FriendshipUpdateInput {
+    const isAddressee = friendship.addresseeId === userId;
+    const isRequester = friendship.requesterId === userId;
 
-      throw this.classifyWriteFailure(error, id);
+    const data: Prisma.FriendshipUpdateInput = { status, respondedAt: now };
+
+    switch (status) {
+      case FriendshipStatus.Accepted:
+      case FriendshipStatus.Declined:
+        if (!isAddressee) {
+          throw new ForbiddenException(t('errors.friendship.only_recipient_responds'));
+        }
+
+        if (friendship.status !== FriendshipStatus.Pending) {
+          throw new BadRequestException(t('errors.friendship.not_pending'));
+        }
+
+        break;
+
+      case FriendshipStatus.Withdrawn:
+        if (!isRequester) {
+          throw new ForbiddenException(t('errors.friendship.only_sender_withdraws'));
+        }
+
+        if (friendship.status !== FriendshipStatus.Pending) {
+          throw new BadRequestException(t('errors.friendship.not_pending'));
+        }
+
+        break;
+
+      case FriendshipStatus.Blocked:
+        if (friendship.status === FriendshipStatus.Blocked) {
+          throw new BadRequestException(t('errors.friendship.already_blocked'));
+        }
+
+        // Reorient so the acting user (the blocker) is the requester.
+        data.requester = { connect: { id: userId } };
+        data.addressee = { connect: { id: isAddressee ? friendship.requesterId : friendship.addresseeId } };
+        break;
     }
+
+    return data;
+  }
+
+  /**
+   * Writes `data` to a row the actor may change, only while the row is as
+   * `read` found it. The requester is pinned along with the status: a
+   * request withdrawn and asked again the other way round is Pending again,
+   * and the status alone can't tell it from the one read. A miss throws
+   * Prisma's not-found error, for the caller to read the row again.
+   */
+  private updateAsRead(read: Friendship, data: Prisma.FriendshipUpdateInput) {
+    return this.db.friendship.update({
+      where: {
+        id: read.id,
+        requesterId: read.requesterId,
+        status: read.status,
+        // eslint-disable-next-line no-restricted-syntax -- single-row write by id, not a collection read
+        AND: this.abilityService.getCurrentResourceConditions(ResourceType.Friendship, Action.update),
+      },
+      data,
+      include: PARTICIPANT_INCLUDE,
+    });
+  }
+
+  /**
+   * The error for a response whose write missed on its last attempt. Read as
+   * Pending each time, an accept, a decline or a withdrawal that still missed
+   * was overtaken each time; any other miss is a row the actor may not change.
+   */
+  private responseFailure(error: unknown, status: RespondableFriendshipStatus, id: string) {
+    if (status !== FriendshipStatus.Blocked && isPrismaDependentRecordNotFoundError(error)) {
+      return new BadRequestException(t('errors.friendship.not_pending'));
+    }
+
+    return this.classifyWriteFailure(error, id);
   }
 
   /** Loads a friendship the acting user participates in, or throws 404. */

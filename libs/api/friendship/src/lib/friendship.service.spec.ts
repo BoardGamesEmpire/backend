@@ -24,6 +24,13 @@ import { FriendshipService } from './friendship.service';
  */
 const uniqueViolation = uniqueViolationWithoutMeta;
 
+/** The P2025 Prisma raises when a write's `where` matches no row. */
+const notFound = () =>
+  new Prisma.PrismaClientKnownRequestError('No record was found for an update.', {
+    code: 'P2025',
+    clientVersion: 'test',
+  });
+
 const acceptingUser = { id: 'user-2', preferences: { allowFriendRequests: true } };
 
 const COND = { id: 'sentinel-condition' };
@@ -294,15 +301,63 @@ describe('FriendshipService', () => {
       expect(errorLog).not.toHaveBeenCalled();
     });
 
-    // A block can end a friendship from any status, so its write is not
-    // pinned to the status it read.
-    it('writes a block whatever status the row moved to (#497)', async () => {
-      db.friendship.findUnique.mockResolvedValue(friendship({ requesterId: OTHER, addresseeId: ME }));
-      db.friendship.update.mockResolvedValue(friendship({ status: FriendshipStatus.Blocked }));
+    // A block can end a friendship from any status, but its event's `before`
+    // must be the row it wrote over: the listener clears the notification of
+    // a Pending request it ends (#1649). A request asked again between the
+    // read and the write misses the pinned write, and the block lands on the
+    // row as read again.
+    it('writes a block on the row as read, reading it again when it moved (#1649)', async () => {
+      db.friendship.findUnique
+        .mockResolvedValueOnce(friendship({ requesterId: OTHER, addresseeId: ME, status: FriendshipStatus.Declined }))
+        .mockResolvedValueOnce(friendship({ requesterId: OTHER, addresseeId: ME }));
+      db.friendship.update
+        .mockRejectedValueOnce(notFound())
+        .mockResolvedValueOnce(friendship({ requesterId: ME, addresseeId: OTHER, status: FriendshipStatus.Blocked }));
 
       await service.respond('f-1', FriendshipStatus.Blocked);
 
-      expect(db.friendship.update.mock.calls[0][0].where).not.toHaveProperty('status');
+      expect(db.friendship.update).toHaveBeenCalledTimes(2);
+      expect(db.friendship.update.mock.calls[0][0].where).toMatchObject({
+        requesterId: OTHER,
+        status: FriendshipStatus.Declined,
+      });
+      expect(db.friendship.update.mock.calls[1][0].where).toMatchObject({
+        requesterId: OTHER,
+        status: FriendshipStatus.Pending,
+      });
+      expect(eventEmitter.emit).toHaveBeenCalledTimes(1);
+      expect(eventEmitter.emit.mock.calls[0][1]).toMatchObject({
+        before: { requesterId: OTHER, addresseeId: ME, status: FriendshipStatus.Pending },
+      });
+    });
+
+    // A request withdrawn and asked again the other way round is Pending
+    // again, so the status alone can't tell it from the one read. Pinning
+    // the requester refuses an accept of what is now the actor's own request.
+    it('refuses an accept once the request was asked again the other way round (#1649)', async () => {
+      db.friendship.findUnique
+        .mockResolvedValueOnce(friendship({ requesterId: OTHER, addresseeId: ME }))
+        .mockResolvedValueOnce(friendship({ requesterId: ME, addresseeId: OTHER }));
+      db.friendship.update.mockRejectedValueOnce(notFound());
+
+      await expect(service.respond('f-1', FriendshipStatus.Accepted)).rejects.toThrow(ForbiddenException);
+      expect(db.friendship.update).toHaveBeenCalledTimes(1);
+      expect(db.friendship.update.mock.calls[0][0].where).toMatchObject({
+        requesterId: OTHER,
+        status: FriendshipStatus.Pending,
+      });
+      expect(eventEmitter.emit).not.toHaveBeenCalled();
+    });
+
+    // The read and the write repeat only while other writes keep moving the
+    // row: a write that keeps missing gives up.
+    it('gives up after three writes that miss (#1649)', async () => {
+      db.friendship.findUnique.mockResolvedValue(friendship({ requesterId: OTHER, addresseeId: ME }));
+      db.friendship.update.mockRejectedValue(notFound());
+
+      await expect(service.respond('f-1', FriendshipStatus.Blocked)).rejects.toThrow(ForbiddenException);
+      expect(db.friendship.update).toHaveBeenCalledTimes(3);
+      expect(eventEmitter.emit).not.toHaveBeenCalled();
     });
 
     // The extended network table counts accepted friendships only (#497). An accept
@@ -396,6 +451,24 @@ describe('FriendshipService', () => {
       );
       await expect(service.remove('f-1')).rejects.toThrow(ForbiddenException);
       expect(db.friendship.delete).not.toHaveBeenCalled();
+    });
+
+    // The blocked-party check reads the row before the delete. A block
+    // written in between misses the pinned delete, and the row read again
+    // is refused like any block (#1649).
+    it('refuses a removal once the other user blocked in between (#1649)', async () => {
+      db.friendship.findUnique
+        .mockResolvedValueOnce(friendship({ requesterId: ME, addresseeId: OTHER, status: FriendshipStatus.Accepted }))
+        .mockResolvedValueOnce(friendship({ requesterId: OTHER, addresseeId: ME, status: FriendshipStatus.Blocked }));
+      db.friendship.delete.mockRejectedValueOnce(notFound());
+
+      await expect(service.remove('f-1')).rejects.toThrow(ForbiddenException);
+      expect(db.friendship.delete).toHaveBeenCalledTimes(1);
+      expect(db.friendship.delete.mock.calls[0][0].where).toMatchObject({
+        requesterId: ME,
+        status: FriendshipStatus.Accepted,
+      });
+      expect(eventEmitter.emit).not.toHaveBeenCalled();
     });
 
     it('lets a participant unfriend', async () => {
