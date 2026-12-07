@@ -21,8 +21,15 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { CreateFriendRequestDto, ListFriendshipsQueryDto, RespondableFriendshipStatus } from './dto';
 import { ExtendedNetworkProducer } from './extended-network/extended-network.producer';
+import {
+  FriendRequestedEvent,
+  FriendshipRemovedEvent,
+  FriendshipRespondedEvent,
+  friendshipSnapshot,
+} from './friendship.events';
 
 /**
  * Both participants, as every friendship read returns them. Extracted to module
@@ -44,6 +51,7 @@ export class FriendshipService {
     private readonly abilityService: AbilityService,
     private readonly scopeComposer: ScopeComposer,
     private readonly extendedNetwork: ExtendedNetworkProducer,
+    private readonly eventEmitter: EventEmitter2,
   ) {}
 
   /**
@@ -69,8 +77,13 @@ export class FriendshipService {
    * request, not an edit of someone's existing row — the `pairKey` can only
    * match a row the acting user is already part of), so it deliberately does not
    * apply update-scoping.
+   *
+   * Once written, emits {@link FriendRequestedEvent} (#1649), with the
+   * declined or withdrawn row it repurposed as `before`, or null for a first
+   * request.
    */
   async create({ addresseeId, message }: CreateFriendRequestDto) {
+    const now = new Date();
     const requesterId = this.abilityService.getActingUserId();
 
     if (requesterId === addresseeId) {
@@ -107,8 +120,9 @@ export class FriendshipService {
     // (Prisma treats `undefined` as "leave unchanged").
     const requestData = { requesterId, addresseeId, status: FriendshipStatus.Pending, message: message ?? null };
 
+    let requested: FriendshipWithParticipants;
     try {
-      return await this.db.friendship.upsert({
+      requested = await this.db.friendship.upsert({
         // The status filter guards the update branch: it only reactivates a row
         // still in a repurposable state, so a concurrently-created Pending or a
         // just-set Blocked/Accepted row can't be silently flipped back.
@@ -124,6 +138,17 @@ export class FriendshipService {
 
       throw error;
     }
+
+    // Only a declined or withdrawn row gets past the switch above to be
+    // repurposed. One deleted before the upsert ran leaves a new row instead,
+    // which is a first request, not an update of the one read.
+    const before = existing?.id === requested.id ? friendshipSnapshot(existing) : null;
+    this.eventEmitter.emit(
+      FriendRequestedEvent.eventName,
+      new FriendRequestedEvent(before, friendshipSnapshot(requested), now),
+    );
+
+    return requested;
   }
 
   /**
@@ -237,15 +262,19 @@ export class FriendshipService {
    * queues nothing. A block can end a friendship from any status, so it
    * always queues; it takes effect at once, since the permissions check
    * blocks themselves.
+   *
+   * Once written, emits {@link FriendshipRespondedEvent} (#1649), with the row
+   * as read as `before` and as written as `after`.
    */
   async respond(id: string, status: RespondableFriendshipStatus) {
+    const now = new Date();
     const userId = this.abilityService.getActingUserId();
     const friendship = await this.getParticipantFriendship(id);
 
     const isAddressee = friendship.addresseeId === userId;
     const isRequester = friendship.requesterId === userId;
 
-    const data: Prisma.FriendshipUpdateInput = { status, respondedAt: new Date() };
+    const data: Prisma.FriendshipUpdateInput = { status, respondedAt: now };
     let fromPending = false;
 
     switch (status) {
@@ -286,6 +315,10 @@ export class FriendshipService {
     }
 
     const updated = await this.updateScoped(id, data, fromPending ? FriendshipStatus.Pending : undefined);
+    this.eventEmitter.emit(
+      FriendshipRespondedEvent.eventName,
+      new FriendshipRespondedEvent(friendshipSnapshot(friendship), friendshipSnapshot(updated), now),
+    );
     if (status === FriendshipStatus.Accepted || status === FriendshipStatus.Blocked) {
       // Not awaited: queueing never rejects, but it hangs while the queue's
       // Redis is unreachable, and the friendship is already written.
@@ -305,8 +338,12 @@ export class FriendshipService {
    * when that rebuild runs. The status comes from the deleted row itself, so
    * an unblock or a removed request, which ends no accepted friendship,
    * queues nothing.
+   *
+   * Once deleted, emits {@link FriendshipRemovedEvent} (#1649), with the
+   * deleted row as `before`.
    */
   async remove(id: string) {
+    const now = new Date();
     const userId = this.abilityService.getActingUserId();
     const friendship = await this.getParticipantFriendship(id);
 
@@ -326,6 +363,11 @@ export class FriendshipService {
     } catch (error) {
       throw this.classifyWriteFailure(error, id);
     }
+
+    this.eventEmitter.emit(
+      FriendshipRemovedEvent.eventName,
+      new FriendshipRemovedEvent(friendshipSnapshot(removed), now),
+    );
 
     if (removed.status === FriendshipStatus.Accepted) {
       // Not awaited, as in `respond`.
