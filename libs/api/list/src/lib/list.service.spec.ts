@@ -43,8 +43,12 @@ describe('ListService', () => {
     Pick<AbilityService, 'getCurrentResourceConditions' | 'getActingUserId' | 'assertCurrentActorCan'>
   >;
   let compose: jest.SpyInstance;
+  let errorLog: jest.SpyInstance;
+  let debugLog: jest.SpyInstance;
 
   beforeEach(async () => {
+    errorLog = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    debugLog = jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
     abilityService = {
       getCurrentResourceConditions: jest.fn().mockReturnValue([COND]),
       getActingUserId: jest.fn().mockReturnValue(ME),
@@ -67,7 +71,7 @@ describe('ListService', () => {
     compose = jest.spyOn(ctx.module.get(ScopeComposer), 'compose');
   });
 
-  afterEach(() => jest.clearAllMocks());
+  afterEach(() => jest.restoreAllMocks());
 
   describe('listOwn', () => {
     it("lists the acting user's own lists in their chosen order, composed under the list ceiling (#1241)", async () => {
@@ -285,18 +289,32 @@ describe('ListService', () => {
       expect(db.list.update).not.toHaveBeenCalled();
     });
 
-    it('maps a missed write to LIST_NOT_FOUND (#1241)', async () => {
+    it('maps a missed write to LIST_NOT_FOUND, logged at debug and not at error (#1241, #238)', async () => {
       db.list.update.mockRejectedValue(dependentRecordNotFound());
 
       await expect(service.update('list-9', { name: 'x' })).rejects.toMatchObject(LIST_NOT_FOUND);
+      expect(debugLog.mock.calls).toEqual([['Mutating list with id list-9: the scoped write matched no row']]);
+      expect(errorLog).not.toHaveBeenCalled();
     });
 
-    it('passes any other write failure through (#1241)', async () => {
+    it('passes any other write failure through, logged with its message and stack (#1241, #238)', async () => {
       const boom = new Error('boom');
-      jest.spyOn(Logger.prototype, 'error').mockImplementation();
       db.list.update.mockRejectedValue(boom);
 
       await expect(service.update('list-1', { name: 'x' })).rejects.toBe(boom);
+      expect(errorLog.mock.calls).toEqual([['Error mutating list with id list-1: boom', boom.stack]]);
+    });
+
+    // Building the write's conditions sits inside the try, so its refusal
+    // reaches the catch: the route's answer, not a failure (#238).
+    it("rethrows a 403 from building the write's conditions as it came, and logs nothing at error (#238)", async () => {
+      const refusal = new ForbiddenException();
+      abilityService.getCurrentResourceConditions.mockImplementation(() => {
+        throw refusal;
+      });
+
+      await expect(service.update('list-1', { name: 'x' })).rejects.toBe(refusal);
+      expect(errorLog).not.toHaveBeenCalled();
     });
   });
 
@@ -325,11 +343,36 @@ describe('ListService', () => {
       expect(db.list.delete).not.toHaveBeenCalled();
     });
 
-    it('maps a delete that missed, because the list went in between, to LIST_NOT_FOUND (#1241)', async () => {
+    it('maps a delete that missed, because the list went in between, to LIST_NOT_FOUND, logged at debug and not at error (#1241, #238)', async () => {
       db.list.findUnique.mockResolvedValue({ kind: ListKind.Custom } as never);
       db.list.delete.mockRejectedValue(dependentRecordNotFound());
 
       await expect(service.remove('list-1')).rejects.toMatchObject(LIST_NOT_FOUND);
+      expect(debugLog.mock.calls).toEqual([['Mutating list with id list-1: the scoped write matched no row']]);
+      expect(errorLog).not.toHaveBeenCalled();
+    });
+
+    it('passes any other delete failure through, logged with its message and stack (#238)', async () => {
+      const boom = new Error('boom');
+      db.list.findUnique.mockResolvedValue({ kind: ListKind.Custom } as never);
+      db.list.delete.mockRejectedValue(boom);
+
+      await expect(service.remove('list-1')).rejects.toBe(boom);
+      expect(errorLog.mock.calls).toEqual([['Error mutating list with id list-1: boom', boom.stack]]);
+    });
+
+    // The pre-read builds its conditions outside the try; the delete's sit
+    // inside it, so their refusal reaches the catch (#238).
+    it("rethrows a 403 from building the delete's conditions as it came, and logs nothing at error (#238)", async () => {
+      const refusal = new ForbiddenException();
+      db.list.findUnique.mockResolvedValue({ kind: ListKind.Custom } as never);
+      abilityService.getCurrentResourceConditions.mockReturnValueOnce([COND]).mockImplementationOnce(() => {
+        throw refusal;
+      });
+
+      await expect(service.remove('list-1')).rejects.toBe(refusal);
+      expect(db.list.delete).not.toHaveBeenCalled();
+      expect(errorLog).not.toHaveBeenCalled();
     });
   });
 

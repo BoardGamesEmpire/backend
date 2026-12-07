@@ -106,11 +106,11 @@ export class DataGatewayService {
         include: WITH_SECTIONS,
       });
     } catch (error) {
-      this.rethrowFailure(
-        error,
-        () => new NotFoundException(t('errors.data_gateway.not_found_or_denied', { id })),
-        `Error fetching DataGateway with ID ${id}`,
-      );
+      this.rethrowFailure(error, {
+        noRowRefusal: () => new NotFoundException(t('errors.data_gateway.not_found_or_denied', { id })),
+        noRowLine: `Fetching DataGateway with ID ${id}: the scoped read matched no row`,
+        failureLine: `Error fetching DataGateway with ID ${id}`,
+      });
     }
   }
 
@@ -190,11 +190,11 @@ export class DataGatewayService {
 
       return gateway;
     } catch (error) {
-      this.rethrowFailure(
-        error,
-        () => new ForbiddenException(t('common.forbidden.update')),
-        `Error updating DataGateway with ID ${gatewayId}`,
-      );
+      this.rethrowFailure(error, {
+        noRowRefusal: () => new ForbiddenException(t('common.forbidden.update')),
+        noRowLine: `Updating DataGateway with ID ${gatewayId}: the scoped write matched no row`,
+        failureLine: `Error updating DataGateway with ID ${gatewayId}`,
+      });
     }
   }
 
@@ -232,11 +232,11 @@ export class DataGatewayService {
       await this.publishConfigEvent(gateway, 'deleted');
       return gateway;
     } catch (error) {
-      this.rethrowFailure(
-        error,
-        () => new ForbiddenException(t('common.forbidden.delete')),
-        `Error deleting DataGateway with ID ${gatewayId}`,
-      );
+      this.rethrowFailure(error, {
+        noRowRefusal: () => new ForbiddenException(t('common.forbidden.delete')),
+        noRowLine: `Deleting DataGateway with ID ${gatewayId}: the scoped write matched no row`,
+        failureLine: `Error deleting DataGateway with ID ${gatewayId}`,
+      });
     }
   }
 
@@ -244,24 +244,27 @@ export class DataGatewayService {
    * One failure classifier for the by-id reads and writes, and the log level
    * is the point:
    *
-   * - An `HttpException` is the answer the endpoint is specified to give — the
-   *   404 for an unknown or soft-deleted id. Rethrown untouched and not logged
-   *   at error, where a client's 4xx would read as a defect to alerting.
+   * - An `HttpException` below 500 is the answer the endpoint is specified to
+   *   give — the 404 for an unknown or soft-deleted id. Rethrown untouched and
+   *   not logged at error, where a client's 4xx would read as a defect to
+   *   alerting. A 5xx is a server failure, and keeps the error log (#238).
    * - A `P2025` is the scoped statement matching no row, which the caller's
-   *   ceiling or a concurrent delete can cause. Mapped, at `debug`.
-   * - Anything else is unexpected and keeps the full error log.
+   *   ceiling or a concurrent delete can cause. Thrown as `noRowRefusal`, with
+   *   `noRowLine` at `debug`.
+   * - Anything else is unexpected and keeps the full error log, as
+   *   `failureLine`.
    */
-  private rethrowFailure(error: unknown, whenNotMatched: () => HttpException, context: string): never {
-    if (error instanceof HttpException) {
+  private rethrowFailure(error: unknown, site: FailureSite): never {
+    if (error instanceof HttpException && error.getStatus() < 500) {
       throw error;
     }
 
     if (isPrismaDependentRecordNotFoundError(error)) {
-      this.logger.debug(`${context}: matched no row`);
-      throw whenNotMatched();
+      this.logger.debug(site.noRowLine);
+      throw site.noRowRefusal();
     }
 
-    logFailure(this.logger, context, error);
+    logFailure(this.logger, site.failureLine, error);
     throw error;
   }
 
@@ -281,6 +284,18 @@ export class DataGatewayService {
       );
     }
   }
+}
+
+/** What one by-id read or write logs and throws, by how it failed (#238). */
+interface FailureSite {
+  /** The error-level line for an unexpected failure; the error's message is appended. */
+  failureLine: string;
+
+  /** The debug-level line for a scoped statement that matched no row. */
+  noRowLine: string;
+
+  /** The refusal thrown when the scoped statement matched no row. */
+  noRowRefusal: () => HttpException;
 }
 
 /** The fields that say how a remote DataGateway is reached. */

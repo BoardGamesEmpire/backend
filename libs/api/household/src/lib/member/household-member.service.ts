@@ -1351,11 +1351,13 @@ export class HouseholdMemberService {
    * Single failure classifier for the three mutations. Three outcomes, and the
    * log level is the point:
    *
-   * - An `HttpException` raised inside the transaction is a business-rule
-   *   rejection the endpoint is specified to produce (own role, owner role,
-   *   last owner, hidden row, not found). Rethrown untouched and NOT logged at
-   *   error level — client-driven 4xx on a normal endpoint would otherwise be
-   *   indistinguishable from real defects in log-based alerting.
+   * - A client-error `HttpException` (below 500) raised inside the
+   *   transaction is a business-rule rejection the endpoint is specified to
+   *   produce (own role, owner role, last owner, hidden row, not found).
+   *   Rethrown untouched and NOT logged at error level — client-driven 4xx on
+   *   a normal endpoint would otherwise be indistinguishable from real
+   *   defects in log-based alerting. A 5xx one is a failure, and falls
+   *   through to the error log (#238).
    * - A `P2025` is the scoped write missing: the rows this actor was permitted
    *   to touch no longer match. Expected under concurrency, so `debug`.
    * - Anything else is unexpected and keeps the full `error` log.
@@ -1365,7 +1367,7 @@ export class HouseholdMemberService {
     forbiddenMessage: ReturnType<typeof t>,
     context: Record<string, unknown>,
   ): never {
-    if (error instanceof HttpException) {
+    if (error instanceof HttpException && error.getStatus() < 500) {
       throw error;
     }
 

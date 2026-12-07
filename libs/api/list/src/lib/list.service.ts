@@ -9,7 +9,7 @@ import {
 import { logFailure } from '@bge/logger';
 import { AbilityService, resolveScopeSubjectId, ScopeComposer } from '@bge/permissions';
 import { PaginatedRows, PaginationQueryDto, pickDefined } from '@bge/shared';
-import { Injectable, Logger } from '@nestjs/common';
+import { HttpException, Injectable, Logger } from '@nestjs/common';
 import { CreateListDto, ListDto, ReorderListsDto, UpdateListDto } from './dto';
 import { isSameIdSet, renumber } from './list-order';
 import type { ListRow } from './list-row';
@@ -301,12 +301,20 @@ export class ListService {
   }
 
   /**
-   * The scoped `where` matched no row: missing, or outside the actor's CASL
-   * scope. Both collapse to 404, so a foreign list is indistinguishable from an
-   * absent one.
+   * The failure of a scoped write to one list, as the route answers it. A 4xx,
+   * such as the 403 from building the write's conditions, is the route's
+   * answer, returned as it came and not logged at error (#238). The scoped
+   * `where` matching no row (missing, or outside the actor's CASL scope)
+   * collapses to 404, logged at debug, so a foreign list is indistinguishable
+   * from an absent one. Anything else is a failure, logged at error.
    */
   private mapMissingToNotFound(error: unknown, id: string): Error {
+    if (error instanceof HttpException && error.getStatus() < 500) {
+      return error;
+    }
+
     if (isPrismaDependentRecordNotFoundError(error)) {
+      this.logger.debug(`Mutating list with id ${id}: the scoped write matched no row`);
       return listNotFound(id);
     }
 

@@ -33,7 +33,14 @@ import {
   paginationQuery,
   rawQueryText,
 } from '@bge/testing';
-import { BadRequestException, ConflictException, ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  InternalServerErrorException,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Http } from '@status/codes';
 import type { LockedSupplier } from '../attendee/attendance';
@@ -58,8 +65,14 @@ describe('EventGameNominationService', () => {
   let abilityService: MockAbilityService;
   let emitter: { emit: jest.Mock };
   let compose: jest.SpyInstance;
+  // The service's log lines by level: a refusal the route is specified to
+  // give logs nothing at error level, and a failure still does (#238).
+  let errorLog: jest.SpyInstance;
+  let debugLog: jest.SpyInstance;
 
   beforeEach(async () => {
+    errorLog = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    debugLog = jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
     abilityService = createMockAbilityService();
     abilityService.getCurrentResourceConditions.mockReturnValue([COND]);
     abilityService.getActingUserId.mockReturnValue('user-1');
@@ -98,7 +111,11 @@ describe('EventGameNominationService', () => {
       Array.isArray(arg) ? Promise.all(arg) : (arg as (tx: MockDatabaseService) => Promise<unknown>)(db)) as never);
   });
 
-  afterEach(() => jest.clearAllMocks());
+  afterEach(() => {
+    jest.clearAllMocks();
+    errorLog.mockRestore();
+    debugLog.mockRestore();
+  });
 
   describe('getNominations', () => {
     beforeEach(() => {
@@ -572,11 +589,17 @@ describe('EventGameNominationService', () => {
         caller: 'resolveNomination',
         status: NominationStatus.Open,
         settle: () => service.resolveNomination('event-1', 'nom-1'),
+        forbidden: () => t('errors.nomination.forbidden_resolve'),
+        refused: 'Resolving nomination nom-1 for event event-1: the scoped write matched no row',
+        failing: 'Error resolving nomination nom-1 for event event-1',
       },
       {
         caller: 'hostApprove',
         status: NominationStatus.AwaitingApproval,
         settle: () => service.hostApprove('event-1', 'nom-1'),
+        forbidden: () => t('errors.nomination.forbidden_decide'),
+        refused: `Applying host decision ${NominationStatus.Approved} for nomination nom-1: the scoped write matched no row`,
+        failing: `Error applying host decision ${NominationStatus.Approved} for nomination nom-1`,
       },
     ];
 
@@ -650,27 +673,48 @@ describe('EventGameNominationService', () => {
         { ...entry, answer: '404 for a nomination gone', locked: null },
       ]),
     )('$caller logs no error when it answers $answer at the lock', async ({ status, settle, locked }) => {
-      const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
       arrange(status, 'occ-1');
       db.$queryRaw.mockReset();
       mockSettleLocks(db, lockedSupplier(), locked === null ? null : { status: locked, occurrenceId: 'occ-1' });
 
       await expect(settle()).rejects.toThrow();
-      expect(logged).not.toHaveBeenCalled();
-
-      logged.mockRestore();
+      expect(errorLog).not.toHaveBeenCalled();
     });
 
     // The answer is read in the settle's transaction. Read after the commit, a
     // failed read would answer an error for an outcome that was settled, and
     // the retry would answer 400 for a nomination no longer awaiting one (#799).
-    it.each(settles)('$caller emits nothing when its answer fails to read (#799)', async ({ status, settle }) => {
-      arrange(status, 'occ-1');
-      db.eventGame.findMany.mockRejectedValue(new Error('connection lost'));
+    it.each(settles)(
+      '$caller emits nothing when its answer fails to read, and logs the failure with its stack (#799, #238)',
+      async ({ status, settle, failing }) => {
+        const failure = new Error('connection lost');
+        arrange(status, 'occ-1');
+        db.eventGame.findMany.mockRejectedValue(failure);
 
-      await expect(settle()).rejects.toThrow('connection lost');
-      expect(emitter.emit).not.toHaveBeenCalled();
-    });
+        await expect(settle()).rejects.toBe(failure);
+        expect(emitter.emit).not.toHaveBeenCalled();
+        expect(errorLog).toHaveBeenCalledWith(`${failing}: connection lost`, failure.stack);
+      },
+    );
+
+    // The settle's write repeats the update ceiling, so a write that finds no
+    // row was refused by the ceiling alone: 403, logged at debug (#238).
+    it.each(settles)(
+      '$caller answers 403 when the ceiling refuses the write, logged at debug (#238)',
+      async ({ status, settle, forbidden, refused }) => {
+        arrange(status, 'occ-1');
+        db.eventGameNomination.update.mockRejectedValue(
+          new Prisma.PrismaClientKnownRequestError('No record was found for an update.', {
+            code: 'P2025',
+            clientVersion: 'test',
+          }),
+        );
+
+        await expect(settle()).rejects.toThrow(new ForbiddenException(forbidden()));
+        expect(debugLog).toHaveBeenCalledWith(refused);
+        expect(errorLog).not.toHaveBeenCalled();
+      },
+    );
 
     it.each(settles)(
       'adds the game to the lineup of the date the nomination names under its lock, through $caller',
@@ -821,13 +865,10 @@ describe('EventGameNominationService', () => {
       ['400 for a settled nomination', NominationStatus.Approved],
       ['404 for a nomination gone', null],
     ])('logs no error when it answers %s at the lock', async (_case, locked) => {
-      const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
       arrangeWithdraw(NominationStatus.Open, { locked });
 
       await expect(service.withdraw('event-1', 'nom-1')).rejects.toThrow();
-      expect(logged).not.toHaveBeenCalled();
-
-      logged.mockRestore();
+      expect(errorLog).not.toHaveBeenCalled();
     });
 
     it('answers 404 for a nomination gone at the lock', async () => {
@@ -869,7 +910,7 @@ describe('EventGameNominationService', () => {
       expect(emitted?.before).toEqual({ id: 'nom-1', eventId: 'event-1', status: NominationStatus.Paused });
     });
 
-    it('still answers 403 when the ceiling refuses the nomination', async () => {
+    it('still answers 403 when the ceiling refuses the nomination, logged at debug (#238)', async () => {
       arrangeWithdraw(NominationStatus.Open);
       tx.eventGameNomination.update.mockRejectedValue(dependentRecordNotFound());
 
@@ -877,6 +918,36 @@ describe('EventGameNominationService', () => {
         new ForbiddenException(t('errors.nomination.forbidden_withdraw')),
       );
       expect(emitter.emit).not.toHaveBeenCalled();
+      expect(debugLog).toHaveBeenCalledWith(
+        'Withdrawing nomination nom-1 for event event-1: the scoped write matched no row',
+      );
+      expect(errorLog).not.toHaveBeenCalled();
+    });
+
+    it('still logs an unexpected failure with its message and stack, and rethrows it unchanged (#238)', async () => {
+      const failure = new Error('db down');
+      arrangeWithdraw(NominationStatus.Open);
+      tx.eventGameNomination.update.mockRejectedValue(failure);
+
+      await expect(service.withdraw('event-1', 'nom-1')).rejects.toBe(failure);
+      expect(errorLog).toHaveBeenCalledWith(
+        'Error withdrawing nomination nom-1 for event event-1: db down',
+        failure.stack,
+      );
+    });
+
+    // Only a client error is a refusal: a 5xx `HttpException` is a server
+    // failure, and still gets the error log (#238).
+    it('logs a 5xx HttpException as a failure', async () => {
+      const failure = new InternalServerErrorException();
+      arrangeWithdraw(NominationStatus.Open);
+      tx.eventGameNomination.update.mockRejectedValue(failure);
+
+      await expect(service.withdraw('event-1', 'nom-1')).rejects.toBe(failure);
+      expect(errorLog).toHaveBeenCalledWith(
+        `Error withdrawing nomination nom-1 for event event-1: ${failure.message}`,
+        failure.stack,
+      );
     });
 
     it('withdraw → update', async () => {
@@ -1207,6 +1278,48 @@ describe('EventGameNominationService', () => {
       new NotFoundException(t('errors.nomination.not_found', { nominationId: 'nom-1', eventId: 'event-1' })),
     );
     expect(db.eventGameVote.upsert).not.toHaveBeenCalled();
+    // A lost race is the route's answer, not a failure (#238).
+    expect(errorLog).not.toHaveBeenCalled();
+  });
+
+  // Only a client error is a refusal: a 5xx `HttpException` is a server
+  // failure, logged, and passed on as itself rather than as the vote's 400
+  // (#238).
+  it('castVote logs a 5xx HttpException as a failure and rethrows it unchanged', async () => {
+    const failure = new InternalServerErrorException();
+    db.eventGameNomination.findUnique.mockResolvedValue({
+      id: 'nom-1',
+      status: NominationStatus.Open,
+    } as EventGameNomination);
+    db.$queryRaw.mockResolvedValue([{ status: NominationStatus.Open }] as never);
+    db.eventGameVote.upsert.mockRejectedValue(failure);
+
+    await expect(service.castVote('event-1', 'nom-1', { voteType: VoteType.For })).rejects.toBe(failure);
+    expect(errorLog).toHaveBeenCalledWith(
+      `Failed to cast vote for nomination nom-1 in event event-1: ${failure.message}`,
+      failure.stack,
+    );
+  });
+
+  // The vote's write failing for any other reason is logged with its message
+  // and stack, which a structured second argument lost under nestjs-pino
+  // (#1426), and still answers the vote's 400.
+  it('castVote logs a failed write with its message and stack (#1426)', async () => {
+    const failure = new Error('db down');
+    db.eventGameNomination.findUnique.mockResolvedValue({
+      id: 'nom-1',
+      status: NominationStatus.Open,
+    } as EventGameNomination);
+    db.$queryRaw.mockResolvedValue([{ status: NominationStatus.Open }] as never);
+    db.eventGameVote.upsert.mockRejectedValue(failure);
+
+    await expect(service.castVote('event-1', 'nom-1', { voteType: VoteType.For })).rejects.toThrow(
+      new BadRequestException(t('errors.nomination.vote_failed')),
+    );
+    expect(errorLog).toHaveBeenCalledWith(
+      'Failed to cast vote for nomination nom-1 in event event-1: db down',
+      failure.stack,
+    );
   });
 
   it('castVote refuses a nomination that is not open at the first check, without locking (#1114)', async () => {
@@ -1886,6 +1999,8 @@ describe('EventGameNominationService', () => {
       expect(db.eventGame.create).not.toHaveBeenCalled();
       expect(db.eventGameVote.upsert).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
+      // The event's 404 is the route's answer, not a failure (#238).
+      expect(errorLog).not.toHaveBeenCalled();
     });
 
     // A supply check locks the supplier's rows before the event's, the order

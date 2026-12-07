@@ -39,7 +39,13 @@ import {
   unwrapTransaction,
 } from '@bge/testing';
 import { WebhookEventType } from '@bge/webhooks';
-import { BadRequestException, ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  InternalServerErrorException,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { plainToInstance } from 'class-transformer';
 import { browseEventScope } from './browse-event-scope';
@@ -801,13 +807,25 @@ describe('EventService', () => {
     /** The row the lock-then-read finds. */
     let row: Event | null;
 
+    // The service's log lines by level: a refusal the route is specified to
+    // give logs nothing at error level, and a failure still does (#238).
+    let errorLog: jest.SpyInstance;
+    let debugLog: jest.SpyInstance;
+
     const dependentRecordNotFound = () =>
       new Prisma.PrismaClientKnownRequestError('No record was found for an update.', {
         code: 'P2025',
         clientVersion: 'test',
       });
 
+    afterEach(() => {
+      errorLog.mockRestore();
+      debugLog.mockRestore();
+    });
+
     beforeEach(() => {
+      errorLog = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      debugLog = jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
       tx = createMockDatabaseService();
       db.$transaction.mockImplementation((async (callback: (client: MockDatabaseService) => Promise<unknown>) => {
         const result = await callback(tx);
@@ -841,13 +859,17 @@ describe('EventService', () => {
         name: 'updateEvent',
         run: () => service.updateEvent('event-1', { title: 'New' } as never),
         forbidden: () => t('common.forbidden.update'),
+        refused: 'Updating event with ID event-1: the scoped write matched no row',
+        failed: 'Error updating event with ID event-1: db down',
       },
       {
         name: 'deleteEvent',
         run: () => service.deleteEvent('event-1'),
         forbidden: () => t('common.forbidden.delete'),
+        refused: 'Deleting event with ID event-1: the scoped write matched no row',
+        failed: 'Error deleting event with ID event-1: db down',
       },
-    ])('$name', ({ run, forbidden }) => {
+    ])('$name', ({ run, forbidden, refused, failed }) => {
       it('locks the event row FOR NO KEY UPDATE before reading it', async () => {
         await run();
 
@@ -867,6 +889,8 @@ describe('EventService', () => {
         expect(tx.event.update).not.toHaveBeenCalled();
         expect(db.event.update).not.toHaveBeenCalled();
         expect(emitter.emit).not.toHaveBeenCalled();
+        // The 404 it raised is the route's answer, not a failure (#238).
+        expect(errorLog).not.toHaveBeenCalled();
       });
 
       it('answers 404 when the row is gone', async () => {
@@ -874,6 +898,7 @@ describe('EventService', () => {
 
         await expect(run()).rejects.toThrow(new NotFoundException(t('errors.event.not_found', { id: 'event-1' })));
         expect(tx.event.update).not.toHaveBeenCalled();
+        expect(errorLog).not.toHaveBeenCalled();
       });
 
       // The write repeats what the read under the lock found, so a write that
@@ -886,12 +911,32 @@ describe('EventService', () => {
         );
       });
 
-      it('still answers 403 when the ceiling refuses the live row', async () => {
+      it('still answers 403 when the ceiling refuses the live row, logged at debug (#238)', async () => {
         tx.event.update.mockRejectedValue(dependentRecordNotFound());
 
         await expect(run()).rejects.toThrow(new ForbiddenException(forbidden()));
         expect(emitter.emit).not.toHaveBeenCalled();
+        expect(debugLog).toHaveBeenCalledWith(refused);
+        expect(errorLog).not.toHaveBeenCalled();
       });
+
+      it('still logs an unexpected failure with its message and stack, and rethrows it unchanged (#238)', async () => {
+        const failure = new Error('db down');
+        tx.event.update.mockRejectedValue(failure);
+
+        await expect(run()).rejects.toBe(failure);
+        expect(errorLog).toHaveBeenCalledWith(failed, failure.stack);
+      });
+    });
+
+    // Only a client error is a refusal: a 5xx `HttpException` is a server
+    // failure, and still gets the error log (#238).
+    it('updateEvent logs a 5xx HttpException as a failure', async () => {
+      const failure = new InternalServerErrorException();
+      tx.event.update.mockRejectedValue(failure);
+
+      await expect(service.updateEvent('event-1', { title: 'New' } as never)).rejects.toBe(failure);
+      expect(errorLog).toHaveBeenCalledWith(`Error updating event with ID event-1: ${failure.message}`, failure.stack);
     });
 
     // A PATCH queued behind another write records the state that write left.
@@ -998,6 +1043,7 @@ describe('EventService', () => {
         ).rejects.toThrow(new ForbiddenException(t('common.forbidden.update')));
         expect(tx.event.count).toHaveBeenCalledWith({ where: { id: 'event-1', AND: [TITLE_COND, { OR: [] }] } });
         expect(tx.event.update).not.toHaveBeenCalled();
+        expect(errorLog).not.toHaveBeenCalled();
         expect(emitter.emit).not.toHaveBeenCalled();
       });
     });

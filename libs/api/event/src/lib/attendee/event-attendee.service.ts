@@ -366,11 +366,17 @@ export class EventAttendeeService {
       await this.permissions.invalidateUser(removed.userId);
       taken = removed;
     } catch (error) {
-      logFailure(this.logger, `Error removing attendee ${attendeeId} from event ${eventId}`, error);
+      // A refusal the route is specified to produce: rethrown, not logged as a failure (#238).
+      if (error instanceof HttpException && error.getStatus() < 500) {
+        throw error;
+      }
+
       if (isPrismaDependentRecordNotFoundError(error)) {
+        this.logger.debug(`Removing attendee ${attendeeId} from event ${eventId}: the scoped write matched no row`);
         throw new ForbiddenException(t('errors.attendee.forbidden_remove'));
       }
 
+      logFailure(this.logger, `Error removing attendee ${attendeeId} from event ${eventId}`, error);
       throw error;
     }
 
@@ -497,11 +503,19 @@ export class EventAttendeeService {
       );
       answered = updated;
     } catch (error) {
-      logFailure(this.logger, `Error updating status for attendee ${attendeeId} in event ${eventId}`, error);
+      // A refusal the route is specified to produce: rethrown, not logged as a failure (#238).
+      if (error instanceof HttpException && error.getStatus() < 500) {
+        throw error;
+      }
+
       if (isPrismaDependentRecordNotFoundError(error)) {
+        this.logger.debug(
+          `Updating the RSVP of attendee ${attendeeId} in event ${eventId}: the scoped write matched no row`,
+        );
         throw new ForbiddenException(t('errors.attendee.forbidden_update'));
       }
 
+      logFailure(this.logger, `Error updating status for attendee ${attendeeId} in event ${eventId}`, error);
       throw error;
     }
 
@@ -562,17 +576,31 @@ export class EventAttendeeService {
     try {
       entry = await this.writeOffer(eventId, attendeeId, dto.collectionId, removed, initiatedAt);
     } catch (error) {
-      if (isPrismaUniqueConstraintError(error) || (removed && isPrismaDependentRecordNotFoundError(error))) {
+      // The event's 404, from its row lock (#1065): the route's answer, not a
+      // failure (#238).
+      if (error instanceof HttpException && error.getStatus() < 500) {
+        throw error;
+      }
+
+      if (isPrismaUniqueConstraintError(error)) {
         throw new ConflictException(t('errors.attendee.game_already_in_list'));
       }
 
-      // No row to connect on a create: the collection entry was deleted since
-      // the check, as the batch reads it (#1188).
+      // A refusal, logged at debug (#238). On a revive, no row matched is a
+      // concurrent add. On a create, no row to connect is a collection entry
+      // deleted since the check, as the batch reads it (#1188).
       if (isPrismaDependentRecordNotFoundError(error)) {
-        throw offerRefusalException(OfferRefusal.NotFound, dto.collectionId);
+        this.logger.debug(
+          removed
+            ? `Offering collection entry ${dto.collectionId} for attendee ${attendeeId}: a concurrent add revived it first`
+            : `Offering collection entry ${dto.collectionId} for attendee ${attendeeId}: the collection entry was deleted since the check`,
+        );
+        throw removed
+          ? new ConflictException(t('errors.attendee.game_already_in_list'))
+          : offerRefusalException(OfferRefusal.NotFound, dto.collectionId);
       }
 
-      logFailure(this.logger, `Error adding game to list for attendee ${attendeeId}`, error);
+      logFailure(this.logger, `Error offering collection entry ${dto.collectionId} for attendee ${attendeeId}`, error);
       throw error;
     }
 
@@ -827,11 +855,23 @@ export class EventAttendeeService {
 
       return removed;
     } catch (error) {
-      logFailure(this.logger, `Error removing game ${gameListId} from attendee ${attendeeId} list`, error);
+      // A refusal the route is specified to produce: rethrown, not logged as a failure (#238).
+      if (error instanceof HttpException && error.getStatus() < 500) {
+        throw error;
+      }
+
       if (isPrismaDependentRecordNotFoundError(error)) {
+        this.logger.debug(
+          `Removing game ${gameListId} from the offered games of attendee ${attendeeId}: the scoped write matched no row`,
+        );
         throw new ForbiddenException(t('errors.attendee.forbidden_remove_game'));
       }
 
+      logFailure(
+        this.logger,
+        `Error removing game ${gameListId} from the offered games of attendee ${attendeeId}`,
+        error,
+      );
       throw error;
     }
   }
@@ -945,8 +985,23 @@ export class EventAttendeeService {
         entry: await this.writeOffer(eventId, attendeeId, collectionId, removed, initiatedAt),
       };
     } catch (error) {
+      // The event's 404, from its row lock (#1065), fails the batch as the
+      // route's answer, not a failure (#238).
+      if (error instanceof HttpException && error.getStatus() < 500) {
+        throw error;
+      }
+
       // A unique-key clash on a create, or no row matched on a revive, is a
-      // concurrent add. No row to connect on a create is a deleted entry.
+      // concurrent add. No row to connect on a create is a deleted entry. The
+      // latter two are refusals, logged at debug (#238).
+      if (isPrismaDependentRecordNotFoundError(error)) {
+        this.logger.debug(
+          removed
+            ? `Offering collection entry ${collectionId} for attendee ${attendeeId}: a concurrent add revived it first`
+            : `Offering collection entry ${collectionId} for attendee ${attendeeId}: the collection entry was deleted since the check`,
+        );
+      }
+
       if (isPrismaUniqueConstraintError(error) || isPrismaDependentRecordNotFoundError(error)) {
         const entry = await this.db.eventAttendeeGameList.findFirst({
           where: { attendeeId, collectionId, removedAt: null },

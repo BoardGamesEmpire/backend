@@ -18,7 +18,14 @@ import { logFailure } from '@bge/logger';
 import { AbilityService, PermissionsService, resolveScopeSubjectId, ScopeComposer } from '@bge/permissions';
 import type { PaginatedRows, RandomSampleQueryDto } from '@bge/shared';
 import { sampleByOffsets } from '@bge/shared';
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  HttpException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import type { DataGatewayLink } from './data-gateway-link';
 import type { GameDetailDto, GameListItemDto, GameSort } from './dto';
 import { CreateGameDto, GAME_DESCRIPTION_MAX_LENGTH, ListGamesQueryDto, UpdateGameDto } from './dto';
@@ -328,12 +335,20 @@ export class GameService {
    * read it. Any other error is rethrown.
    */
   private async refuseGameRead(id: string, error: unknown): Promise<never> {
-    logFailure(this.logger, `Error fetching game with id ${id}`, error);
+    // A 403 from building the read's conditions (the actor has no access, or
+    // a condition can't be built) is the route's answer: rethrown, not logged
+    // as a failure (#238).
+    if (error instanceof HttpException && error.getStatus() < 500) {
+      throw error;
+    }
+
     // findUniqueOrThrow throws P2025 both when no game has this id AND when a
     // game exists but the read conditions exclude it. Only on this error path
     // do we spend a permission-agnostic count to tell 404 from 403 — the
-    // happy path stays a single round trip.
+    // happy path stays a single round trip. Either is a refusal, logged at
+    // debug; anything else is a failure (#238).
     if (isPrismaDependentRecordNotFoundError(error)) {
+      this.logger.debug(`Fetching game with id ${id}: the scoped read matched no row`);
       const exists = await this.db.game.count({ where: { id } });
       if (exists === 0) {
         throw new NotFoundException(t('errors.game.not_found', { id }));
@@ -342,6 +357,7 @@ export class GameService {
       throw new ForbiddenException(t('common.forbidden.view'));
     }
 
+    logFailure(this.logger, `Error fetching game with id ${id}`, error);
     throw error;
   }
 
@@ -443,11 +459,17 @@ export class GameService {
 
       return game;
     } catch (error) {
-      logFailure(this.logger, `Error updating game with id ${id}`, error);
+      // A refusal the route is specified to produce: rethrown, not logged as a failure (#238).
+      if (error instanceof HttpException && error.getStatus() < 500) {
+        throw error;
+      }
+
       if (isPrismaDependentRecordNotFoundError(error)) {
+        this.logger.debug(`Updating game with id ${id}: the scoped write matched no row`);
         throw new ForbiddenException(t('common.forbidden.update'));
       }
 
+      logFailure(this.logger, `Error updating game with id ${id}`, error);
       throw error;
     }
   }
@@ -481,11 +503,17 @@ export class GameService {
         },
       });
     } catch (error) {
-      logFailure(this.logger, `Error deleting game with id ${id}`, error);
+      // A refusal the route is specified to produce: rethrown, not logged as a failure (#238).
+      if (error instanceof HttpException && error.getStatus() < 500) {
+        throw error;
+      }
+
       if (isPrismaDependentRecordNotFoundError(error)) {
+        this.logger.debug(`Deleting game with id ${id}: the scoped write matched no row`);
         throw new ForbiddenException(t('common.forbidden.delete'));
       }
 
+      logFailure(this.logger, `Error deleting game with id ${id}`, error);
       throw error;
     }
   }

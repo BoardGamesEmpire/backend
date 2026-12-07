@@ -330,16 +330,20 @@ export class EventGameNominationService {
       return detail;
     } catch (error) {
       // A refusal under the lock is the answer to a lost race, as the same
-      // refusal from the first read is, not a server error.
-      if (error instanceof HttpException) {
+      // refusal from the first read is, not a server error. Only a client
+      // error: a 5xx is a failure, and gets the error log below (#238).
+      if (error instanceof HttpException && error.getStatus() < 500) {
         throw error;
       }
 
-      logFailure(this.logger, `Error withdrawing nomination ${nominationId} for event ${eventId}`, error);
       if (isPrismaDependentRecordNotFoundError(error)) {
+        this.logger.debug(
+          `Withdrawing nomination ${nominationId} for event ${eventId}: the scoped write matched no row`,
+        );
         throw new ForbiddenException(t('errors.nomination.forbidden_withdraw'));
       }
 
+      logFailure(this.logger, `Error withdrawing nomination ${nominationId} for event ${eventId}`, error);
       throw error;
     }
   }
@@ -456,12 +460,17 @@ export class EventGameNominationService {
       return vote;
     } catch (error: unknown) {
       // The re-check's refusal, as the first check would have given it, and
-      // the 404 of an event deleted since (#1065).
-      if (error instanceof HttpException) {
+      // the 404 of an event deleted since (#1065): rethrown, not logged as a
+      // failure (#238).
+      if (error instanceof HttpException && error.getStatus() < 500) {
         throw error;
       }
 
       logFailure(this.logger, `Failed to cast vote for nomination ${nominationId} in event ${eventId}`, error);
+      // A 5xx is a server failure: logged above, and passed on as itself.
+      if (error instanceof HttpException) {
+        throw error;
+      }
 
       throw new BadRequestException(t('errors.nomination.vote_failed'));
     }
@@ -524,16 +533,18 @@ export class EventGameNominationService {
       return { nomination: detail, resolution: decision.resolution };
     } catch (error) {
       // A refusal under the lock (the nomination gone, or settled first) is
-      // the answer to a lost race, as in withdraw, not a server error (#1114).
-      if (error instanceof HttpException) {
+      // the answer to a lost race, as in withdraw, not a server error (#1114,
+      // #238).
+      if (error instanceof HttpException && error.getStatus() < 500) {
         throw error;
       }
 
-      logFailure(this.logger, `Error resolving nomination ${nominationId} for event ${eventId}`, error);
       if (isPrismaDependentRecordNotFoundError(error)) {
+        this.logger.debug(`Resolving nomination ${nominationId} for event ${eventId}: the scoped write matched no row`);
         throw new ForbiddenException(t('errors.nomination.forbidden_resolve'));
       }
 
+      logFailure(this.logger, `Error resolving nomination ${nominationId} for event ${eventId}`, error);
       throw error;
     }
   }
@@ -598,16 +609,20 @@ export class EventGameNominationService {
       return detail;
     } catch (error) {
       // A refusal under the lock (the nomination gone, or settled first) is
-      // the answer to a lost race, as in withdraw, not a server error (#1114).
-      if (error instanceof HttpException) {
+      // the answer to a lost race, as in withdraw, not a server error (#1114,
+      // #238).
+      if (error instanceof HttpException && error.getStatus() < 500) {
         throw error;
       }
 
-      logFailure(this.logger, `Error applying host decision ${decision} for nomination ${nominationId}`, error);
       if (isPrismaDependentRecordNotFoundError(error)) {
+        this.logger.debug(
+          `Applying host decision ${decision} for nomination ${nominationId}: the scoped write matched no row`,
+        );
         throw new ForbiddenException(t('errors.nomination.forbidden_decide'));
       }
 
+      logFailure(this.logger, `Error applying host decision ${decision} for nomination ${nominationId}`, error);
       throw error;
     }
   }
