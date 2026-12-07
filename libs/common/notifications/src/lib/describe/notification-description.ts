@@ -12,7 +12,9 @@ export type NotificationTarget =
   | { batchId: string; kind: 'importBatch' }
   | { gatewayId: string; kind: 'dataGateway' }
   | { consentScope: 'household'; householdId: string; kind: 'pluginConsent'; pluginSlug: string }
-  | { consentScope: 'user'; kind: 'pluginConsent'; pluginSlug: string };
+  | { consentScope: 'user'; kind: 'pluginConsent'; pluginSlug: string }
+  | { friendshipId: string; kind: 'friendRequest' }
+  | { kind: 'user'; userId: string };
 
 /** What a notification says, in plain text. */
 export interface NotificationMessage {

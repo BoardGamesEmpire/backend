@@ -189,5 +189,18 @@ enum NotificationType {
   PluginUpdateActivated
   PluginReviewPending
 
+  /**
+   * Friend request notifications (#1649):
+   * FriendRequestReceived: the addressee of a friend request. At most one
+   * unread per friendship: a repeat request while the addressee hasn't read
+   * the last one sends no other. Deleted while unread when the request ends
+   * unanswered, by a withdrawal, a block or a removal.
+   * Payload: { friendshipId, requesterId, requesterName }
+   * FriendRequestAccepted: the requester, once the addressee accepts.
+   * Payload: { addresseeId, addresseeName, friendshipId }
+   */
+  FriendRequestReceived
+  FriendRequestAccepted
+
   @@map("notification_types")
 }

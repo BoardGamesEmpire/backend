@@ -169,5 +169,11 @@
     "title_household": "{pluginName} needs a review for {householdName}",
     "title_user": "{pluginName} needs your review",
     "body": "Version {version} has permissions waiting for an answer. Until they are answered, it uses only what was agreed."
+  },
+  "friend_request_received": {
+    "title": "{requesterName} sent you a friend request"
+  },
+  "friend_request_accepted": {
+    "title": "{addresseeName} accepted your friend request"
   }
 }

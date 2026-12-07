@@ -331,6 +331,28 @@ export interface UsernameVariantAssignedPayload {
 }
 
 /**
+ * A friend request; sent to its addressee (#1649). `requesterName` is the
+ * requester's display name, or their username when they have none, never an
+ * address. The request's message stays on the request.
+ */
+export interface FriendRequestReceivedPayload {
+  friendshipId: string;
+  requesterId: string;
+  requesterName: string;
+}
+
+/**
+ * The addressee accepted a friend request; sent to the requester (#1649).
+ * `addresseeName` is the addressee's display name, or their username when
+ * they have none.
+ */
+export interface FriendRequestAcceptedPayload {
+  addresseeId: string;
+  addresseeName: string;
+  friendshipId: string;
+}
+
+/**
  * The consent unit a plugin consent notification is about (#1645). A user unit
  * is always the recipient's own, so it names no one.
  */
@@ -402,6 +424,8 @@ export type NotificationPayloadMap = {
   [NotificationType.EventRsvpChanged]: EventRsvpChangedPayload;
   [NotificationType.EventRsvpReceived]: EventRsvpReceivedPayload;
   [NotificationType.ExpansionImported]: GameImportedPayload;
+  [NotificationType.FriendRequestAccepted]: FriendRequestAcceptedPayload;
+  [NotificationType.FriendRequestReceived]: FriendRequestReceivedPayload;
   [NotificationType.GameAddedToEvent]: GameAddedToEventPayload;
   [NotificationType.GameImported]: GameImportedPayload;
   [NotificationType.GameNominated]: GameNominatedPayload;
