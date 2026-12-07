@@ -27,7 +27,14 @@ import {
   REVISION_LIST_READ,
   takeBackData,
 } from './collection-revisions';
-import { COPY_ORDER, OWNED_COPY, OWNER_COPY_SELECT, readOwnEntry, removedWithEntry } from './collection-row';
+import {
+  COPY_ORDER,
+  OWNED_COPY,
+  OWNER_COPY_SELECT,
+  readOwnEntry,
+  removedWithEntry,
+  STORE_SUMMARY_SELECT,
+} from './collection-row';
 import type { LockedEntry } from './collection-write.service';
 import { CollectionWriteService, retryKeyedAdd } from './collection-write.service';
 import type {
@@ -609,7 +616,7 @@ export class CollectionCopyService {
 
   /**
    * The stores `storeIds` name, by id, as they are now, retired or not (#933).
-   * A store is never deleted, so each is found; one missing is absent.
+   * A store is never deleted, so each is found.
    */
   private async storeSummaries(storeIds: readonly (string | null)[]): Promise<Map<string, CollectionStoreSummaryDto>> {
     const ids = [...new Set(storeIds.filter((id): id is string => id !== null))];
@@ -618,7 +625,7 @@ export class CollectionCopyService {
       return new Map();
     }
 
-    const stores = await this.db.store.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } });
+    const stores = await this.db.store.findMany({ where: { id: { in: ids } }, select: STORE_SUMMARY_SELECT });
 
     return new Map(stores.map((store) => [store.id, store]));
   }

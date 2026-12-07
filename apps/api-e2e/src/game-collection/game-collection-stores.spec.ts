@@ -22,7 +22,7 @@ import {
  *
  * A digital copy names a store from `GET /stores`; a physical copy names
  * none. The store is set and cleared on each add of a copy and on its edit.
- * An admin may retire a store: a copy that names it keeps it, and an edit
+ * A server admin may retire a store: a copy that names it keeps it, and an edit
  * that leaves it as it is passes, but no copy newly chooses it. A revision
  * keeps the copy's store, and restoring it puts the store back, retired since
  * or not. Both collection lists filter by `?storeId=`, matching entries with
@@ -53,7 +53,7 @@ describe('the store of a collection copy (#933)', () => {
   const seededStore = async (key: string): Promise<{ id: string; name: string }> =>
     db.client.store.findUniqueOrThrow({ where: { key }, select: { id: true, name: true } });
 
-  /** Retires a store as an admin's retirement would, straight in the database. */
+  /** Retires a store as a server admin's retirement would, straight in the database. */
   const retire = async (storeId: string) => {
     await db.client.store.update({ where: { id: storeId }, data: { retiredAt: new Date() } });
   };
@@ -144,6 +144,22 @@ describe('the store of a collection copy (#933)', () => {
       byId,
     );
     expect(ownerRowCopies(collection, byId).map(({ store }) => store)).toEqual([steam, gog, null]);
+  });
+
+  // Null names no store, as leaving it out does, so each add takes it and the
+  // copy names none (#933).
+  it('storeId null on each add is accepted and the copy names no store (#933)', async () => {
+    const owner = await actors.user();
+    const { entryId, copy: first } = await addedEntry(owner, GameMedium.Digital, { storeId: null });
+    expect(first.store).toBeNull();
+    expect(await storeIdOf(first.id)).toBeNull();
+
+    const second = copyEnvelope(
+      await addCopy(owner, entryId, { storeId: null }).expect(201),
+      'POST /api/game-collections/:id/copies with storeId null, as the owner',
+    );
+    expect(second.store).toBeNull();
+    expect(await storeIdOf(second.id)).toBeNull();
   });
 
   // The copy is described before the entry is written, so the refusal leaves

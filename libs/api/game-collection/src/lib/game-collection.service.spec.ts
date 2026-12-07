@@ -428,8 +428,9 @@ describe('GameCollectionService', () => {
       // The catch-up drain resends a row when the entry changed or a value it
       // embeds did: the platform game, its platform, the game, the game's links
       // as an expansion, and those links' base games and their platform games
-      // (#1391), and each owned copy's release (#1231) and store (#933). Written out rather
-      // than built from the code under test, so a dropped arm fails here.
+      // (#1391), and each owned copy's release (#1231) and store (#933).
+      // Written out rather than built from the code under test, so a dropped
+      // arm fails here.
       const changedSinceShape = {
         OR: [
           { updatedAt: { gte: since } },
@@ -468,7 +469,7 @@ describe('GameCollectionService', () => {
           // Each owned copy's release is embedded, and a re-import renames it
           // in place without touching the entry (#1231).
           { copies: { some: { removedAt: null, retractedAt: null, release: { is: { updatedAt: { gte: since } } } } } },
-          // Each owned copy's store is embedded too, and an admin renames it
+          // Each owned copy's store is embedded too, and a server admin renames it
           // without touching the entry (#933).
           { copies: { some: { removedAt: null, retractedAt: null, store: { is: { updatedAt: { gte: since } } } } } },
         ],

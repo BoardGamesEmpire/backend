@@ -68,7 +68,9 @@ export interface CopyColumnsOptions {
    * The one store the write may name though retired since. An edit passes the
    * store the copy names now, so sending it back unchanged passes; a restore
    * passes the store the revision names, the user's own history. Null or left
-   * out for an add, which names no store yet.
+   * out for an add, which names no store yet. A sync that sets its key's store
+   * (#936) passes that store here too, since a sync still writes its store
+   * after a server admin retires it (#933).
    */
   acceptRetiredStoreId?: string | null;
 }
@@ -375,7 +377,7 @@ async function assertReleaseBelongsTo(
  * restored revision names (`STORE_RETIRED`, #933): a copy keeps a store
  * retired since, and a restore puts one back, but none newly chooses one.
  *
- * The store is read without a lock. An admin who retires it meanwhile may
+ * The store is read without a lock. A server admin who retires it meanwhile may
  * commit after this read, and the copy then names a store retired a moment
  * before, as any copy that named it before its retirement does. A store is
  * never deleted, so the write's foreign key can't fail on it.

@@ -10,7 +10,11 @@ async function validated(
   const dto = plainToInstance(dtoClass, query, { enableImplicitConversion: true });
   const errors = await validate(dto, { whitelist: true, forbidNonWhitelisted: true });
 
-  return { dto, properties: errors.map((error) => error.property) };
+  return {
+    dto,
+    properties: errors.map((error) => error.property),
+    constraints: errors.flatMap((error) => Object.keys(error.constraints ?? {})),
+  };
 }
 
 // Both collection lists filter by the store a copy was bought from (#933).
@@ -31,6 +35,17 @@ describe.each([
 
   // `?storeId=` names no store, so it is refused rather than read as no filter.
   it('refuses an empty storeId', async () => {
-    await expect(validated(dtoClass, { storeId: '' })).resolves.toMatchObject({ properties: ['storeId'] });
+    const { properties, constraints } = await validated(dtoClass, { storeId: '' });
+
+    expect(properties).toEqual(['storeId']);
+    expect(constraints).toContain('isNotEmpty');
+  });
+
+  // A repeated `?storeId=` arrives as an array; the filter takes one store.
+  it('refuses a repeated storeId', async () => {
+    const { properties, constraints } = await validated(dtoClass, { storeId: ['a', 'b'] });
+
+    expect(properties).toEqual(['storeId']);
+    expect(constraints).toContain('isString');
   });
 });

@@ -109,7 +109,7 @@ export class GameCollectionService {
    *
    * The scope is the acting user's entries, and the ceiling only clips it
    * (#514). For an `apiKey` actor it carries the key ∩ owner floor. The
-   * tombstone, medium, store (#933), favourite and date filters are caller
+   * removal, medium, store (#933), favorite and date filters are caller
    * input, so they sit beside the composed clause rather than inside it.
    *
    * `resolveScopeSubjectId` refuses `plugin`, `system` and `external` actors:

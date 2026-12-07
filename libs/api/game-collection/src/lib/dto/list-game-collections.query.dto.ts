@@ -42,7 +42,10 @@ export class ListGameCollectionsQueryDto extends GameCollectionPaginationQueryDt
   @IsEnum(GameMedium, { message: i18nValidationMessage('validation.isEnum') })
   medium?: GameMedium;
 
-  @ApiPropertyOptional({ type: String, description: STORE_ID_DESCRIPTION })
+  @ApiPropertyOptional({
+    type: String,
+    description: `${STORE_ID_DESCRIPTION} A removed entry has no owned copy, so with deletedOnly the filter matches nothing.`,
+  })
   @IsOptional()
   @IsString({ message: i18nValidationMessage('validation.isString') })
   @IsNotEmpty({ message: i18nValidationMessage('validation.isNotEmpty') })

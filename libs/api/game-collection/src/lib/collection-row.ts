@@ -30,6 +30,9 @@ export const OWNED_COPY: Prisma.CollectionCopyWhereInput = { removedAt: null, re
  */
 export const REMOVED_COPY: Prisma.CollectionCopyWhereInput = { removedAt: { not: null }, retractedAt: null };
 
+/** The store's id and name, the only store fields a copy's row shows (#933). */
+export const STORE_SUMMARY_SELECT = { id: true, name: true } as const satisfies Prisma.StoreSelect;
+
 /**
  * A copy as the entry's owner reads it on the copy routes (#1231): every field
  * that describes it, its acquisition, its removal and its take-back included,
@@ -56,7 +59,7 @@ export const OWNER_COPY_SELECT = {
   retractedAt: true,
   clientRequestId: true,
   release: { select: { id: true, editionName: true, releaseYear: true } },
-  store: { select: { id: true, name: true } },
+  store: { select: STORE_SUMMARY_SELECT },
 } as const satisfies Prisma.CollectionCopySelect;
 
 export type OwnerCopyRow = Prisma.CollectionCopyGetPayload<{ select: typeof OWNER_COPY_SELECT }>;
@@ -74,7 +77,7 @@ export const PUBLIC_COPY_SELECT = {
   condition: true,
   id: true,
   release: { select: { editionName: true, id: true, releaseYear: true } },
-  store: { select: { id: true, name: true } },
+  store: { select: STORE_SUMMARY_SELECT },
 } as const satisfies Prisma.CollectionCopySelect;
 
 export type PublicCopyRow = Prisma.CollectionCopyGetPayload<{ select: typeof PUBLIC_COPY_SELECT }>;
@@ -178,8 +181,8 @@ export async function readOwnEntry<S extends Prisma.GameCollectionSelect>(
  * platform's type, and the game's content type, year, players and play time.
  * Each field is named, so no column ships by default (#460). The count of
  * owned copies becomes the row's `quantity`, and each owned copy is read in
- * its public shape, which every reader may see (#1231), its store included (#933). The entry owner's shape is
- * read apart, by `readOwnerCopies`.
+ * its public shape, which every reader may see (#1231), its store included
+ * (#933). The entry owner's shape is read apart, by `readOwnerCopies`.
  */
 export const COLLECTION_INCLUDE = {
   _count: { select: { copies: { where: OWNED_COPY } } },

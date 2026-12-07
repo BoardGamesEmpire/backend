@@ -95,7 +95,7 @@ export class GameCollectionController {
     status: Http.NotFound,
     description:
       'Platform game not found (code PLATFORM_GAME_NOT_FOUND) or release not found (code GAME_RELEASE_NOT_FOUND), ' +
-      'including one deleted while the add ran, or store not found (code STORE_NOT_FOUND)',
+      'including one deleted while the add ran; or the copy names a store that doesn’t exist (code STORE_NOT_FOUND)',
   })
   @ApiResponse({
     status: Http.Conflict,
