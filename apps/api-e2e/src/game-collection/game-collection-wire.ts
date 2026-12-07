@@ -152,6 +152,12 @@ const copyReleaseWireSchema = z
   .strict()
   .nullable();
 
+/** The store a digital copy was bought from, on the wire: its id and name (#933). */
+const copyStoreWireSchema = z
+  .object({ id: z.string().min(1), name: z.string() })
+  .strict()
+  .nullable();
+
 /**
  * A copy as the entry's owner reads it (#1231). Strict, so a field the
  * entry owner's shape doesn't name, such as when the user last edited it
@@ -173,6 +179,7 @@ export const collectionCopyWireSchema = z
     removedOn: z.string().nullable(),
     removeReason: z.enum(GameRemovalReason).nullable(),
     retractedAt: z.string().nullable(),
+    store: copyStoreWireSchema,
   })
   .strict();
 
@@ -311,13 +318,14 @@ export function listRatingsEnvelope(
 /**
  * What a copy said before a correction, as the entry's owner reads a revision
  * (#1231): the copy's shape without its id, creation time, take-back and client
- * request id.
+ * request id. A revision doesn't keep the copy's store yet, so it shows none
+ * (#933).
  * Strict, so a field the revision must never carry, such as when the user
  * last edited the copy, whether it is taken back, its upstream account or the
  * add's client request id, fails the parse.
  */
 export const revisionValuesWireSchema = collectionCopyWireSchema
-  .omit({ clientRequestId: true, createdAt: true, id: true, retractedAt: true })
+  .omit({ clientRequestId: true, createdAt: true, id: true, retractedAt: true, store: true })
   .strict();
 
 /** A revision of a copy (#1231). Strict, as its values are. */

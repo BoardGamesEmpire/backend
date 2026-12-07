@@ -40,6 +40,7 @@
     "copy_not_removed": "This copy hasn't been removed, so it has no removal to change. Remove the copy first.",
     "last_copy": "This is the last copy you own of this game, so it can't be taken back. Add the right copy first, or remove the game.",
     "condition_digital": "A digital copy has no condition. Leave the condition out.",
+    "store_physical": "A physical copy has no store. Leave the store out.",
     "acquired_on_in_future": "The date the copy was acquired (acquiredOn) hasn't come yet.",
     "removed_on_in_future": "The removal date (removedOn) hasn't come yet.",
     "occurred_on_in_future": "The date of the rating change (occurredOn) hasn't come yet.",
@@ -71,7 +72,8 @@
   },
   "store": {
     "not_found": "Store with ID {id} not found",
-    "name_taken": "There is already a store named {name}, counting names that differ only in capital letters as the same. Choose another name."
+    "name_taken": "There is already a store named {name}, counting names that differ only in capital letters as the same. Choose another name.",
+    "retired": "{name} has been retired, so it can't be chosen for a copy. Choose another store."
   },
   "data_gateway": {
     "not_found": "DataGateway with ID {id} not found.",

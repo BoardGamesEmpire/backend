@@ -8,6 +8,9 @@ import {
   copyLimitReached,
   releaseNotFound,
   releasePlatformMismatch,
+  storeNotFound,
+  storeOnPhysical,
+  storeRetired,
 } from './game-collection.errors';
 import type { Money } from './values/money';
 import { assertKnownCurrency } from './values/money';
@@ -54,6 +57,19 @@ export interface CopyColumns {
   pricePaidAmount: number | null;
   pricePaidCurrency: string | null;
   releaseId: string | null;
+
+  /** Where a digital copy was bought (#933). */
+  storeId: string | null;
+}
+
+/** How {@link copyColumns} judges what a write says about a copy (#933). */
+export interface CopyColumnsOptions {
+  /**
+   * The store the copy names now, which it may keep though retired since: an
+   * edit passes it, so sending the copy's store back unchanged passes. Null or
+   * left out for an add, which names no store yet.
+   */
+  acceptRetiredStoreId?: string | null;
 }
 
 /** A copy nothing is known about (#1231). */
@@ -68,6 +84,7 @@ const UNKNOWN_COPY: CopyColumns = {
   pricePaidAmount: null,
   pricePaidCurrency: null,
   releaseId: null,
+  storeId: null,
 };
 
 /**
@@ -93,16 +110,22 @@ export async function copyCreateData(
  * - a condition on a digital copy (`COLLECTION_CONDITION_DIGITAL`);
  * - an acquisition on a day that is today nowhere yet (`COLLECTION_DATE_IN_FUTURE`);
  * - a release that doesn't exist (`GAME_RELEASE_NOT_FOUND`), or that belongs
- *   to another platform game (`COLLECTION_RELEASE_PLATFORM_MISMATCH`).
+ *   to another platform game (`COLLECTION_RELEASE_PLATFORM_MISMATCH`);
+ * - a store on a physical copy (`COLLECTION_STORE_PHYSICAL`, #933);
+ * - a store that doesn't exist (`STORE_NOT_FOUND`), or that is retired, unless
+ *   it is `options.acceptRetiredStoreId`, the one the copy names already
+ *   (`STORE_RETIRED`, #933).
  *
  * The acquisition date has already passed the DTO's `@IsPartialDate()`, so it
- * parses. The release is read through `tx`, in the write's transaction.
+ * parses. The release and the store are read through `tx`, in the write's
+ * transaction.
  */
 export async function copyColumns(
   tx: Prisma.TransactionClient,
   dto: CopyDescription,
   entry: CopyEntry,
   now: Date,
+  options: CopyColumnsOptions = {},
 ): Promise<Partial<CopyColumns>> {
   const columns: Partial<CopyColumns> = {};
 
@@ -124,6 +147,18 @@ export async function copyColumns(
     }
 
     columns.condition = dto.condition;
+  }
+
+  if (dto.storeId !== undefined) {
+    if (dto.storeId !== null) {
+      if (entry.medium !== GameMedium.Digital) {
+        throw storeOnPhysical();
+      }
+
+      await assertStoreChoosable(tx, dto.storeId, options.acceptRetiredStoreId ?? null);
+    }
+
+    columns.storeId = dto.storeId;
   }
 
   if (dto.acquiredOn !== undefined) {
@@ -330,5 +365,32 @@ async function assertReleaseBelongsTo(
 
   if (release.platformGameId !== platformGameId) {
     throw releasePlatformMismatch(releaseId, platformGameId);
+  }
+}
+
+/**
+ * Refuses a store that doesn't exist (`STORE_NOT_FOUND`), or a retired one
+ * other than `acceptRetiredStoreId`, the one the copy names already
+ * (`STORE_RETIRED`, #933): a copy keeps a store retired since, but none
+ * newly chooses one.
+ *
+ * The store is read without a lock. An admin who retires it meanwhile may
+ * commit after this read, and the copy then names a store retired a moment
+ * before, as any copy that named it before its retirement does. A store is
+ * never deleted, so the write's foreign key can't fail on it.
+ */
+async function assertStoreChoosable(
+  tx: Prisma.TransactionClient,
+  storeId: string,
+  acceptRetiredStoreId: string | null,
+): Promise<void> {
+  const store = await tx.store.findUnique({ where: { id: storeId }, select: { name: true, retiredAt: true } });
+
+  if (!store) {
+    throw storeNotFound(storeId);
+  }
+
+  if (store.retiredAt !== null && storeId !== acceptRetiredStoreId) {
+    throw storeRetired(store.name);
   }
 }

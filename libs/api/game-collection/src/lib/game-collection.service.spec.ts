@@ -66,6 +66,7 @@ const UNKNOWN_COPY = {
   pricePaidAmount: null,
   pricePaidCurrency: null,
   releaseId: null,
+  storeId: null,
 };
 
 const COND = { id: 'sentinel-condition' };
@@ -146,6 +147,7 @@ const revisionColumns = (id: string): CopyRevisionSource => ({
   removedOn: null,
   removedOnPrecision: null,
   removeReason: null,
+  storeId: null,
 });
 
 describe('GameCollectionService', () => {
@@ -793,6 +795,35 @@ describe('GameCollectionService', () => {
       await service.addToCollection({ platformGameId: 'pg-1', medium: GameMedium.Physical });
 
       expect(db.gameCollection.create.mock.calls[0]?.[0]?.data.copies).toEqual({ create: UNKNOWN_COPY });
+    });
+
+    it("a new digital entry's copy names the store `copy` names (#933)", async () => {
+      db.store.findUnique.mockResolvedValue({ retiredAt: null } as never);
+
+      await service.addToCollection({
+        platformGameId: 'pg-1',
+        medium: GameMedium.Digital,
+        copy: { storeId: 'store-steam' },
+      });
+
+      expect(db.gameCollection.create.mock.calls[0]?.[0]?.data.copies).toEqual({
+        create: { ...UNKNOWN_COPY, storeId: 'store-steam' },
+      });
+    });
+
+    // The copy is described before the entry is written, so a refused copy
+    // leaves no entry behind (#933).
+    it('a new physical entry whose `copy` names a store is refused with COLLECTION_STORE_PHYSICAL, and nothing is written (#933)', async () => {
+      await expect(
+        service.addToCollection({
+          platformGameId: 'pg-1',
+          medium: GameMedium.Physical,
+          copy: { storeId: 'store-steam' },
+        }),
+      ).rejects.toMatchObject({ status: 400, code: 'COLLECTION_STORE_PHYSICAL' });
+      expect(db.store.findUnique).not.toHaveBeenCalled();
+      expect(db.gameCollection.create).not.toHaveBeenCalled();
+      expect(db.collectionCopy.create).not.toHaveBeenCalled();
     });
 
     // The add writes a row that exists, so it is an update of that row, held
@@ -2458,6 +2489,7 @@ describe('GameCollectionService', () => {
       removeReason: null,
       clientRequestId: 'key-1',
       release: null,
+      store: null,
     });
 
     /** `copy-1` as the entry's owner is sent it. */
@@ -2475,6 +2507,7 @@ describe('GameCollectionService', () => {
       removeReason: null,
       clientRequestId: 'key-1',
       release: null,
+      store: null,
     });
 
     /** The entry owner's query for `entryIds`, bound to `userId` as their owner. */

@@ -147,8 +147,10 @@ export class CollectionCopyService {
 
   /**
    * Corrects one copy of the entry (#1231): the fields `dto` names, under the
-   * add's rules, and `null` clears a field. `removedOn` and `removeReason`
-   * change a removal, so only a removed copy takes them (`COLLECTION_COPY_NOT_REMOVED`).
+   * add's rules, and `null` clears a field. The store the copy names may stay
+   * though retired since; a retired store newly chosen is refused (#933).
+   * `removedOn` and `removeReason` change a removal, so only a removed copy
+   * takes them (`COLLECTION_COPY_NOT_REMOVED`).
    * The removal must not end before the acquisition, as the copy will hold
    * them both (`COLLECTION_DATE_ORDER`). Each edit stamps `editedByUserAt`,
    * so a sync leaves the copy as the user left it, and first keeps what the
@@ -183,7 +185,9 @@ export class CollectionCopyService {
           throw copyNotRemoved();
         }
 
-        const columns = await copyColumns(tx, described, entry, now);
+        // The copy keeps a store retired since, so sending it back unchanged
+        // passes; only a retired store newly chosen is refused (#933).
+        const columns = await copyColumns(tx, described, entry, now, { acceptRetiredStoreId: copy.storeId });
         const removal = newRemoval ?? partialDateFromColumns(copy.removedOn, copy.removedOnPrecision);
         const acquisition =
           columns.acquiredOn === undefined

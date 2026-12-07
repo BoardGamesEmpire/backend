@@ -1,6 +1,7 @@
-import type { GameRelease, Prisma } from '@bge/database';
+import type { GameRelease, Prisma, Store } from '@bge/database';
 import { DatePrecision, GameCondition, GameMedium, GameRemovalReason } from '@bge/database';
 import { foreignKeyViolation, uniqueViolation } from '@bge/database/testing';
+import { t } from '@bge/i18n';
 import type { MockDatabaseService } from '@bge/testing';
 import { createMockDatabaseService } from '@bge/testing';
 import {
@@ -40,6 +41,7 @@ const UNKNOWN = {
   pricePaidAmount: null,
   pricePaidCurrency: null,
   releaseId: null,
+  storeId: null,
 };
 
 describe('copyCreateData (#1231)', () => {
@@ -77,6 +79,7 @@ describe('copyCreateData (#1231)', () => {
       pricePaidAmount: 1250,
       pricePaidCurrency: 'EUR',
       releaseId: 'rel-1',
+      storeId: null,
     });
   });
 
@@ -234,6 +237,89 @@ describe('copyColumns (#1231)', () => {
     await expect(copyColumns(asTx(tx), { releaseId: 'rel-2' }, PHYSICAL, NOW)).rejects.toMatchObject({
       code: 'COLLECTION_RELEASE_PLATFORM_MISMATCH',
     });
+  });
+});
+
+// A store is where a digital copy was bought, so only a digital copy names
+// one. A retired store can't be newly chosen, but a copy that already names
+// it keeps it, so an edit that leaves it as it is passes (#933).
+describe('the store of a copy (#933)', () => {
+  const RETIRED_AT = new Date('2026-11-01T00:00:00Z');
+
+  let tx: MockDatabaseService;
+
+  beforeEach(() => {
+    tx = createMockDatabaseService();
+    tx.store.findUnique.mockResolvedValue({ name: 'Steam', retiredAt: null } as Store);
+  });
+
+  it("takes a store on a digital copy, read in the write's transaction (#933)", async () => {
+    await expect(copyColumns(asTx(tx), { storeId: 'store-steam' }, DIGITAL, NOW)).resolves.toEqual({
+      storeId: 'store-steam',
+    });
+    expect(tx.store.findUnique).toHaveBeenCalledWith({
+      where: { id: 'store-steam' },
+      select: { name: true, retiredAt: true },
+    });
+  });
+
+  // The medium is checked first, so a physical copy's store is never read.
+  it('refuses a store on a physical copy (#933)', async () => {
+    await expect(copyColumns(asTx(tx), { storeId: 'store-steam' }, PHYSICAL, NOW)).rejects.toMatchObject({
+      status: 400,
+      code: 'COLLECTION_STORE_PHYSICAL',
+    });
+    expect(tx.store.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('clears the store when sent null, on any medium (#933)', async () => {
+    await expect(copyColumns(asTx(tx), { storeId: null }, DIGITAL, NOW)).resolves.toEqual({ storeId: null });
+    await expect(copyColumns(asTx(tx), { storeId: null }, PHYSICAL, NOW)).resolves.toEqual({ storeId: null });
+    expect(tx.store.findUnique).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['with no store accepted retired', undefined],
+    ['by a copy that names no store', { acceptRetiredStoreId: null }],
+    ['by a copy that names another store', { acceptRetiredStoreId: 'store-gog' }],
+  ])('refuses a retired store newly chosen, %s (#933)', async (_, options) => {
+    tx.store.findUnique.mockResolvedValue({ name: 'Steam', retiredAt: RETIRED_AT } as Store);
+
+    const refusal = copyColumns(asTx(tx), { storeId: 'store-steam' }, DIGITAL, NOW, options);
+
+    await expect(refusal).rejects.toMatchObject({ status: 409, code: 'STORE_RETIRED' });
+    // The message names the store by its name, not its id (#933).
+    await expect(refusal).rejects.toHaveProperty('response.message', t('errors.store.retired', { name: 'Steam' }));
+  });
+
+  it('accepts the retired store a copy already names (#933)', async () => {
+    tx.store.findUnique.mockResolvedValue({ name: 'Steam', retiredAt: RETIRED_AT } as Store);
+
+    await expect(
+      copyColumns(asTx(tx), { storeId: 'store-steam' }, DIGITAL, NOW, { acceptRetiredStoreId: 'store-steam' }),
+    ).resolves.toEqual({ storeId: 'store-steam' });
+  });
+
+  it('refuses an unknown store (#933)', async () => {
+    tx.store.findUnique.mockResolvedValue(null);
+
+    await expect(copyColumns(asTx(tx), { storeId: 'store-404' }, DIGITAL, NOW)).rejects.toMatchObject({
+      status: 404,
+      code: 'STORE_NOT_FOUND',
+    });
+  });
+
+  // Where a copy came from, in the user's words, and the store it was bought
+  // from are two facts: a copy may carry both (#933).
+  it('takes a store beside where the copy came from (#933)', async () => {
+    await expect(
+      copyCreateData(asTx(tx), { storeId: 'store-steam', acquiredFrom: 'A gift card' }, DIGITAL, NOW),
+    ).resolves.toEqual({ ...UNKNOWN, acquiredFrom: 'A gift card', storeId: 'store-steam' });
+  });
+
+  it('records no store for a copy that names none, and reads none (#933)', async () => {
+    await expect(copyCreateData(asTx(tx), {}, DIGITAL, NOW)).resolves.toMatchObject({ storeId: null });
+    expect(tx.store.findUnique).not.toHaveBeenCalled();
   });
 });
 

@@ -407,6 +407,7 @@ describe('copy privacy on collection rows (#1231)', () => {
       removedOn: null,
       removeReason: null,
       retractedAt: null,
+      store: null,
     };
 
     const listed = "GET /api/game-collections as the entry's owner";

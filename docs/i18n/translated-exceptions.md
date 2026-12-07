@@ -98,11 +98,15 @@ better-auth writes itself (below):
   - `COLLECTION_CURRENCY_UNKNOWN`: a 400 for a price whose currency is not an
     ISO 4217 code;
   - `COLLECTION_RELEASE_PLATFORM_MISMATCH`: a 400 for a copy's edition that is
-    a release of another platform game than its entry's.
+    a release of another platform game than its entry's;
+  - `COLLECTION_STORE_PHYSICAL`: a 400 for a store on a physical copy (#933).
 
   A copy's release, or an add's platform game, that doesn't exist answers the
   404 the list routes give the same row, `GAME_RELEASE_NOT_FOUND` or
-  `PLATFORM_GAME_NOT_FOUND`, and so does one deleted while the write ran.
+  `PLATFORM_GAME_NOT_FOUND`, and so does one deleted while the write ran. A
+  copy's store that doesn't exist answers `STORE_NOT_FOUND`, the 404 the store
+  routes give, and a retired one answers `STORE_RETIRED`, a 409, unless the
+  copy already names it (#933).
 
 - Any other field (a quota's `limit`, a permission catalog refusal's `problems`) sits
   beside these. No field can override `statusCode`, `error` or `message`. A

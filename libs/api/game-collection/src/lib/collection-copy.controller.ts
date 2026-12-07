@@ -62,7 +62,7 @@ export class CollectionCopyController {
   @ApiOperation({
     summary: 'Add a copy to one of your collection entries',
     description:
-      'A copy of a game you already have, with its own edition, condition, acquisition and price. Adding a copy ' +
+      'A copy of a game you already have, with its own edition, condition, store, acquisition and price. Adding a copy ' +
       'to an entry you removed adds the game back, and the offers its removal paused in events count again. ' +
       'Send a `clientRequestId` to make a retry safe: a repeat answers the copy the first request added. ' +
       'Adding the game (`POST /game-collections`) shares the entry’s keys, so a key used there may answer the ' +
@@ -74,7 +74,8 @@ export class CollectionCopyController {
   @ApiResponse({
     status: Http.BadRequest,
     description:
-      'A condition on a digital copy (code COLLECTION_CONDITION_DIGITAL), an acquisition on a day that hasn’t begun anywhere on Earth yet ' +
+      'A condition on a digital copy (code COLLECTION_CONDITION_DIGITAL), a store on a physical copy ' +
+      '(code COLLECTION_STORE_PHYSICAL), an acquisition on a day that hasn’t begun anywhere on Earth yet ' +
       '(code COLLECTION_DATE_IN_FUTURE, with `field`), a price in a currency that is not an ISO 4217 code ' +
       '(code COLLECTION_CURRENCY_UNKNOWN), a release of another platform game ' +
       '(code COLLECTION_RELEASE_PLATFORM_MISMATCH), or a malformed body',
@@ -84,12 +85,14 @@ export class CollectionCopyController {
   @ApiResponse({
     status: Http.NotFound,
     description:
-      `${ENTRY_NOT_FOUND}; or the release was not found, including one deleted while the add ran ` +
-      '(code GAME_RELEASE_NOT_FOUND)',
+      `${ENTRY_NOT_FOUND}; the release was not found, including one deleted while the add ran ` +
+      '(code GAME_RELEASE_NOT_FOUND); or the store was not found (code STORE_NOT_FOUND)',
   })
   @ApiResponse({
     status: Http.Conflict,
-    description: 'You already own the most copies the entry holds (code COLLECTION_COPY_LIMIT_REACHED)',
+    description:
+      'You already own the most copies the entry holds (code COLLECTION_COPY_LIMIT_REACHED), or the store has ' +
+      'been retired (code STORE_RETIRED)',
   })
   @CheckPolicies((ability) => ability.can(Action.update, ResourceType.GameCollection))
   @Post()
@@ -102,7 +105,7 @@ export class CollectionCopyController {
   @ApiOperation({
     summary: 'Correct a copy (omitted fields preserved, null clears)',
     description:
-      'Changes what a copy says: its edition, condition, acquisition, price, value or note, and for a copy you ' +
+      'Changes what a copy says: its edition, condition, store, acquisition, price, value or note, and for a copy you ' +
       'removed, its removal date and reason. Only the entry’s owner can correct one: anyone else is told the entry was ' +
       'not found.',
   })
@@ -112,7 +115,8 @@ export class CollectionCopyController {
   @ApiResponse({
     status: Http.BadRequest,
     description:
-      'No field to change, a condition on a digital copy (code COLLECTION_CONDITION_DIGITAL), a date on a ' +
+      'No field to change, a condition on a digital copy (code COLLECTION_CONDITION_DIGITAL), a store on a ' +
+      'physical copy (code COLLECTION_STORE_PHYSICAL), a date on a ' +
       'day that hasn’t begun anywhere on Earth yet (code COLLECTION_DATE_IN_FUTURE, with `field` naming ' +
       'which), a removal before the acquisition (code COLLECTION_DATE_ORDER), a price in a currency that is ' +
       'not an ISO 4217 code (code COLLECTION_CURRENCY_UNKNOWN), a release of another platform game ' +
@@ -122,11 +126,15 @@ export class CollectionCopyController {
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
   @ApiResponse({
     status: Http.NotFound,
-    description: `${ENTRY_NOT_FOUND}; ${LIVE_COPY_NOT_FOUND}; or the release was not found (code GAME_RELEASE_NOT_FOUND)`,
+    description:
+      `${ENTRY_NOT_FOUND}; ${LIVE_COPY_NOT_FOUND}; the release was not found (code GAME_RELEASE_NOT_FOUND); ` +
+      'or the store was not found (code STORE_NOT_FOUND)',
   })
   @ApiResponse({
     status: Http.Conflict,
-    description: 'A removal date or reason for a copy you have not removed (code COLLECTION_COPY_NOT_REMOVED)',
+    description:
+      'A removal date or reason for a copy you have not removed (code COLLECTION_COPY_NOT_REMOVED), or a ' +
+      'store retired since that the copy does not already name (code STORE_RETIRED)',
   })
   @CheckPolicies((ability) => ability.can(Action.update, ResourceType.GameCollection))
   @Patch(':copyId')

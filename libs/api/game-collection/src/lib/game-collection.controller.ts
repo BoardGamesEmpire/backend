@@ -78,7 +78,8 @@ export class GameCollectionController {
   @ApiResponse({
     status: Http.BadRequest,
     description:
-      'A condition on a digital copy (code COLLECTION_CONDITION_DIGITAL), an acquisition on a day that hasn’t begun anywhere on Earth yet ' +
+      'A condition on a digital copy (code COLLECTION_CONDITION_DIGITAL), a store on a physical copy ' +
+      '(code COLLECTION_STORE_PHYSICAL), an acquisition on a day that hasn’t begun anywhere on Earth yet ' +
       '(code COLLECTION_DATE_IN_FUTURE, with `field`), a price in a currency that is not an ISO 4217 code ' +
       '(code COLLECTION_CURRENCY_UNKNOWN), a release of another platform game ' +
       '(code COLLECTION_RELEASE_PLATFORM_MISMATCH), or a malformed body',
@@ -94,7 +95,11 @@ export class GameCollectionController {
     status: Http.NotFound,
     description:
       'Platform game not found (code PLATFORM_GAME_NOT_FOUND) or release not found (code GAME_RELEASE_NOT_FOUND), ' +
-      'including one deleted while the add ran',
+      'including one deleted while the add ran, or store not found (code STORE_NOT_FOUND)',
+  })
+  @ApiResponse({
+    status: Http.Conflict,
+    description: 'The copy names a store that has been retired (code STORE_RETIRED)',
   })
   @CheckPolicies((ability) => ability.can(Action.create, ResourceType.GameCollection))
   @Post()

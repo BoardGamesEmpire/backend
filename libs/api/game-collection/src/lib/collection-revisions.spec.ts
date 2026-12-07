@@ -46,6 +46,7 @@ const source = (overrides: Partial<CopyRevisionSource> = {}): CopyRevisionSource
   removedOn: null,
   removedOnPrecision: null,
   removeReason: null,
+  storeId: null,
   ...overrides,
 });
 

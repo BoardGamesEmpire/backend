@@ -5,7 +5,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import type { GameCollectionRow, PublicCopyRow } from '../collection-row';
 import type { Money } from '../values/money';
 import type { CollectionCopyDto } from './collection-copy.dto';
-import { CollectionReleaseSummaryDto } from './collection-copy.dto';
+import { CollectionReleaseSummaryDto, CollectionStoreSummaryDto } from './collection-copy.dto';
 import { MoneyDto } from './money.dto';
 
 type CollectionPlatformGame = GameCollectionRow['platformGame'];
@@ -161,6 +161,13 @@ export class CollectionRowCopyDto implements PublicCopyRow, EveryFieldOf<Collect
 
   @ApiProperty({ enum: GameCondition, nullable: true, description: 'The condition of a physical copy' })
   condition!: GameCondition | null;
+
+  @ApiPropertyOptional({
+    type: CollectionStoreSummaryDto,
+    nullable: true,
+    description: 'Sent to the entry’s owner only. Where a digital copy was bought',
+  })
+  store?: CollectionStoreSummaryDto | null;
 
   @ApiPropertyOptional({
     type: String,

@@ -99,6 +99,33 @@ export function conditionOnDigital(): CodedHttpException {
   );
 }
 
+/** A store is where a digital copy was bought, so a physical copy has none (#933). */
+export function storeOnPhysical(): CodedHttpException {
+  return new CodedHttpException(
+    Http.BadRequest,
+    'COLLECTION_STORE_PHYSICAL',
+    t('errors.game_collection.store_physical'),
+  );
+}
+
+/**
+ * The store a copy names doesn't exist (#933), under the code and message the
+ * store routes give the same id. Defined here rather than imported, so this
+ * lib takes no import from the store lib.
+ */
+export function storeNotFound(id: string): CodedHttpException {
+  return new CodedHttpException(Http.NotFound, 'STORE_NOT_FOUND', t('errors.store.not_found', { id }));
+}
+
+/**
+ * The store a copy newly names has been retired (#933). A copy that already
+ * names it keeps it, so only a new choice is refused. The message names the
+ * store by its name, which a person recognises where its id means nothing.
+ */
+export function storeRetired(name: string): CodedHttpException {
+  return new CodedHttpException(Http.Conflict, 'STORE_RETIRED', t('errors.store.retired', { name }));
+}
+
 /** The dates a request may set on a copy or a rating change, by their wire names (#1231). */
 export type CollectionDateField = 'acquiredOn' | 'occurredOn' | 'removedOn';
 

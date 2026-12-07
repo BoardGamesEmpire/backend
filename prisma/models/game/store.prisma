@@ -21,6 +21,9 @@ model Store {
   // chosen for a copy, and the store list leaves it out unless asked.
   retiredAt DateTime? @map("retired_at") @db.Timestamptz(3)
 
+  // The digital copies bought from this store.
+  copies CollectionCopy[]
+
   // The server admin who added the store, null for a seeded one or once that
   // user is deleted. Kept only to scope the client request id; no reader is
   // told who added a store.

@@ -46,6 +46,18 @@ export class UpdateCollectionCopyDto {
   condition?: GameCondition | null;
 
   @ApiPropertyOptional({
+    nullable: true,
+    description:
+      'Where a digital copy was bought, from GET /stores; null clears it. A physical copy has none ' +
+      '(code COLLECTION_STORE_PHYSICAL); an unknown store (code STORE_NOT_FOUND) or a retired one the copy ' +
+      "doesn't already name (code STORE_RETIRED) is refused.",
+  })
+  @IsOptional()
+  @IsString({ message: i18nValidationMessage('validation.isString') })
+  @IsNotEmpty({ message: i18nValidationMessage('validation.isNotEmpty') })
+  storeId?: string | null;
+
+  @ApiPropertyOptional({
     type: String,
     nullable: true,
     description:

@@ -30,6 +30,7 @@ export const COPY_REVISION_SELECT = {
   removedOn: true,
   removedOnPrecision: true,
   removeReason: true,
+  storeId: true,
 } as const satisfies Prisma.CollectionCopySelect;
 
 /** A copy as a revision is written from: {@link COPY_REVISION_SELECT}'s columns (#1231). */

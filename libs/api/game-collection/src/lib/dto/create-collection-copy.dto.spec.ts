@@ -26,4 +26,19 @@ describe('CreateCollectionCopyDto (#1231)', () => {
   ])('refuses a clientRequestId that is %s', async (_, clientRequestId) => {
     await expect(validated({ clientRequestId })).resolves.toMatchObject({ properties: ['clientRequestId'] });
   });
+
+  // A store is optional: a store's id, or null for none (#933).
+  it.each([
+    ['a store id', 'store-steam'],
+    ['null', null],
+  ])('takes a storeId that is %s (#933)', async (_, storeId) => {
+    await expect(validated({ storeId })).resolves.toMatchObject({ properties: [] });
+  });
+
+  it.each([
+    ['empty', ''],
+    ['not a string', 5],
+  ])('refuses a storeId that is %s (#933)', async (_, storeId) => {
+    await expect(validated({ storeId })).resolves.toMatchObject({ properties: ['storeId'] });
+  });
 });
