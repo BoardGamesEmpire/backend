@@ -7,6 +7,7 @@ export {
   type RequestSerializerOptions,
 } from './lib/base-pino.options';
 export { bootstrapLogging, type BootstrapLoggingConfig } from './lib/bootstrap-logging';
+export { describeThrown, logFailure } from './lib/log-failure';
 export * from './lib/nest-logger';
 export {
   createLoggerShutdown,
