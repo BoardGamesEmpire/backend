@@ -589,6 +589,7 @@ export class HouseholdService {
       }
 
       if (isPrismaDependentRecordNotFoundError(error)) {
+        this.logger.debug(`Updating household with id ${id}: the scoped write matched no row`);
         throw await this.scopedWriteRefusal(id, t('common.forbidden.update'));
       }
 
@@ -947,6 +948,7 @@ export class HouseholdService {
       // A scoped-update miss: the actor may not delete this household
       // (owner-only), or a concurrent delete got there first.
       if (isPrismaDependentRecordNotFoundError(error)) {
+        this.logger.debug(`Deleting household with id ${id}: the scoped write matched no row`);
         throw await this.scopedWriteRefusal(id, t('common.forbidden.delete'));
       }
 
@@ -1117,6 +1119,7 @@ export class HouseholdService {
       }
 
       if (isPrismaDependentRecordNotFoundError(error)) {
+        this.logger.debug(`Restoring household with id ${id}: the scoped write matched no row`);
         throw await this.restoreRefusal(id);
       }
 
