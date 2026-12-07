@@ -91,6 +91,12 @@ describe('CreateStoreDto (#933)', () => {
     }
   });
 
+  it('refuses a site address with a NUL character, which the database would refuse (#933)', async () => {
+    expect(failed((await check({ name: 'Humble Store', siteUrl: 'https://store.example/a\u0000b' })).errors)).toEqual([
+      'siteUrl',
+    ]);
+  });
+
   it(`refuses a site address longer than ${STORE_SITE_URL_MAX_LENGTH} characters`, async () => {
     expect((await check({ name: 'S', siteUrl: urlOfLength(STORE_SITE_URL_MAX_LENGTH) })).errors).toEqual([]);
     expect(failed((await check({ name: 'S', siteUrl: urlOfLength(STORE_SITE_URL_MAX_LENGTH + 1) })).errors)).toEqual([

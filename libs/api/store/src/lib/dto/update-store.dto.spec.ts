@@ -59,6 +59,10 @@ describe('UpdateStoreDto (#933)', () => {
     expect(failed((await check({ siteUrl: 'https://user:pass@example.com' })).errors)).toEqual(['siteUrl']);
   });
 
+  it('refuses a site address with a NUL character, which the database would refuse (#933)', async () => {
+    expect(failed((await check({ siteUrl: 'https://store.example/a\u0000b' })).errors)).toEqual(['siteUrl']);
+  });
+
   // An edit that rewrote the client request id would strand the retry it
   // exists for (ADR 0002).
   it('refuses a key, a client request id, or a retirement sent as a field', async () => {

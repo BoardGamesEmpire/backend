@@ -60,6 +60,9 @@ export function StoreSiteUrlRules(): PropertyDecorator {
       { protocols: ['https'], require_protocol: true, disallow_auth: true },
       { message: i18nValidationMessage('validation.isUrl') },
     ),
+    // `IsUrl` accepts a NUL byte in the path, and Postgres refuses it in text,
+    // so without this check the write would fail as a database error (#933).
+    NotContains('\u0000', { message: i18nValidationMessage('validation.noNullCharacter') }),
   );
 }
 
