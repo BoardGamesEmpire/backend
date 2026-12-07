@@ -266,7 +266,8 @@ export class CollectionCopyController {
     summary: 'Restore a revision of a copy',
     description:
       'Writes a revision’s values back to the copy, and keeps what the copy says now as a revision of its own, so ' +
-      'a restore can be undone the same way. An edition deleted since is restored as none. Restoring a revision ' +
+      'a restore can be undone the same way. An edition deleted since is restored as none. A store retired ' +
+      'since is put back, and one no longer there is restored as none. Restoring a revision ' +
       'from before a removal makes the copy yours again, and adds the game back to your collection if it had ' +
       'left, and the offers its removal paused in events count again. Restoring a removal of the last copy you ' +
       'own removes the game, as removing the copy does, and needs permission to remove the entry too. Only the ' +
@@ -280,7 +281,7 @@ export class CollectionCopyController {
     status: Http.BadRequest,
     description:
       'Values a copy may no longer hold: a condition on a digital copy (code COLLECTION_CONDITION_DIGITAL), a ' +
-      'removal before the acquisition (code COLLECTION_DATE_ORDER), or a price in a currency that is not an ISO ' +
+      'store on a physical copy (code COLLECTION_STORE_PHYSICAL), a removal before the acquisition (code COLLECTION_DATE_ORDER), or a price in a currency that is not an ISO ' +
       '4217 code (code COLLECTION_CURRENCY_UNKNOWN)',
   })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })

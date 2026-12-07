@@ -262,6 +262,20 @@ export async function restorableRelease(
 }
 
 /**
+ * The store a restore may give the copy back (#933): `storeId` while the
+ * store is there, else null. Through the API a store is retired, never
+ * deleted, but one deleted from the database by hand must not leave the
+ * revision unrestorable: it restores as no store, as the revisions list
+ * shows it, and as `restorableRelease` does for an edition. A store retired
+ * since is still there, so it comes back.
+ */
+export async function restorableStore(tx: Prisma.TransactionClient, storeId: string): Promise<string | null> {
+  const store = await tx.store.findUnique({ where: { id: storeId }, select: { id: true } });
+
+  return store ? storeId : null;
+}
+
+/**
  * A revision's stored values, parsed through `schema` (#1231): they are data
  * from outside the process. Null when they fail it, which the server's log
  * says on one line, naming `subject`, since nestjs-pino drops an Error

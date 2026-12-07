@@ -43,7 +43,7 @@ export class CollectionCopyRevisionDto {
     description:
       'What the copy said before the correction. An edition deleted since reads as none, and restoring the ' +
       'revision gives the copy none. A store retired since is still shown, and restoring the revision gives ' +
-      'the copy that store back.',
+      'the copy that store back; one no longer there reads as none, and restoring the revision gives the copy none.',
   })
   values!: CollectionCopyRevisionValuesDto;
 }

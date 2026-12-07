@@ -22,6 +22,7 @@ import {
   readableRevisions,
   recordCopyRevision,
   restorableRelease,
+  restorableStore,
   restorableValues,
   restoredCopyOf,
   REVISION_LIST_READ,
@@ -350,8 +351,10 @@ export class CollectionCopyService {
    * written. An edition deleted since, or no longer one of the entry's
    * platform game, is restored as none rather than failing the write
    * (`restorableRelease`). The revision's store is put back even when retired
-   * since, as it is the user's own history; a store on a physical copy is
-   * refused, as a condition on a digital one is (#933).
+   * since, as it is the user's own history, and one no longer there is
+   * restored as none, as the revisions list shows it (`restorableStore`). A
+   * store on a physical copy is refused, as a condition on a digital one is
+   * (#933).
    *
    * A restore that makes a removed copy owned again needs room for it, as an
    * add does: on an entry whose user owns `COLLECTION_COPY_LIMIT` copies
@@ -389,9 +392,11 @@ export class CollectionCopyService {
         const values = await this.revisionValues(tx, copyId, revisionId);
         const { description, removal } = restoredCopyOf(values);
         // The revision's store goes back even when retired since: it is the
-        // user's own history, not a new choice of it (#933).
-        const columns = await copyColumns(tx, { ...description, storeId: values.storeId }, entry, now, {
-          acceptRetiredStoreId: values.storeId,
+        // user's own history, not a new choice of it. One no longer there
+        // restores as none, as the revisions list shows it (#933).
+        const storeId = values.storeId === null ? null : await restorableStore(tx, values.storeId);
+        const columns = await copyColumns(tx, { ...description, storeId }, entry, now, {
+          acceptRetiredStoreId: storeId,
         });
 
         assertNotInFuture(removal.removedOn, now, 'removedOn');

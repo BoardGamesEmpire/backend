@@ -1139,18 +1139,20 @@ describe('CollectionCopyService (#1231)', () => {
         expect(db.collectionCopy.update.mock.calls[0]?.[0]?.data).toMatchObject({ storeId: null });
       });
 
-      it('answers STORE_NOT_FOUND for a store the revision names that is not there, and writes nothing (#933)', async () => {
+      // A store deleted from the database by hand reads as none in the
+      // revisions list, so restoring the revision gives the copy none, as a
+      // deleted edition does, rather than answering STORE_NOT_FOUND on every
+      // try (#933).
+      it('restores a store the revision names that is no longer there as none (#933)', async () => {
         db.collectionCopyRevision.findUnique.mockResolvedValue({
           values: storedValues({ storeId: 'store-gone' }),
         } as never);
         db.store.findUnique.mockResolvedValue(null);
 
-        await expect(service.restore('gc-1', 'copy-1', 'rev-1')).rejects.toMatchObject({
-          status: 404,
-          code: 'STORE_NOT_FOUND',
-        });
-        expect(db.collectionCopyRevision.createMany).not.toHaveBeenCalled();
-        expect(db.collectionCopy.update).not.toHaveBeenCalled();
+        await service.restore('gc-1', 'copy-1', 'rev-1');
+
+        expect(db.store.findUnique).toHaveBeenCalledWith({ where: { id: 'store-gone' }, select: { id: true } });
+        expect(db.collectionCopy.update.mock.calls[0]?.[0]?.data).toMatchObject({ storeId: null });
       });
     });
 
@@ -1161,11 +1163,13 @@ describe('CollectionCopyService (#1231)', () => {
       db.collectionCopyRevision.findUnique.mockResolvedValue({
         values: storedValues({ storeId: 'store-steam' }),
       } as never);
+      db.store.findUnique.mockResolvedValue({ id: 'store-steam', name: 'Steam', retiredAt: null } as never);
 
       await expect(service.restore('gc-1', 'copy-1', 'rev-1')).rejects.toMatchObject({
         status: 400,
         code: 'COLLECTION_STORE_PHYSICAL',
       });
+      expect(db.collectionCopyRevision.createMany).not.toHaveBeenCalled();
       expect(db.collectionCopy.update).not.toHaveBeenCalled();
     });
 
