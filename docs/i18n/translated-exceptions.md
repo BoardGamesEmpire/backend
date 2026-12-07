@@ -321,7 +321,8 @@ The plugin routes answer the runtime's errors through `PluginExceptionFilter`
 a status, a catalog key and its fields. The code is the class's `name` in
 upper snake case (`PluginSettingsUndeclaredError` is
 `PLUGIN_SETTINGS_UNDECLARED`), and a spec fails when an error `@bge/plugin`
-exports has no mapping. The codes plugin settings and secrets add (#581):
+exports has no mapping. The codes plugin settings and secrets add or change
+(#581, #228):
 
 | Code                              | Status | Catalog keys                                                                                                | Fields                               |
 | --------------------------------- | ------ | ----------------------------------------------------------------------------------------------------------- | ------------------------------------ |
@@ -334,6 +335,18 @@ A refused plugin secret is not a code of its own: its issue joins the settings
 document's in `issues[]`, at the path `secrets.<name>` with a `secret-*`
 keyword. Each issue's `message` stays English, as the schema issues beside it
 do; the keyword and the path are what a client localizes from.
+
+### Errors thrown into plugin code
+
+Some errors never reach the API: they are thrown into plugin code, which
+catches them by their stable `code`. They carry no catalog key and no
+translation, since no client renders them. `PluginUnitNotServedError`
+(`PLUGIN_UNIT_NOT_SERVED`, #228) is thrown by `context.config.unit()` and
+`context.secrets.unit()` when the unit the plugin acts for is not served.
+`context.http` rejects a refused outbound request with
+`PLUGIN_OUTBOUND_DOMAIN_NOT_DECLARED`,
+`PLUGIN_OUTBOUND_DOMAINS_CONFIGURED_UNSUPPORTED` or the outbound HTTP
+service's own code. Their codes are upper snake case, as the API's are.
 
 ### Copy that cannot render
 

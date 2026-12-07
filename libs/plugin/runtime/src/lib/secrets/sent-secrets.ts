@@ -6,11 +6,11 @@ import { assertSecretValueSent } from './plugin-secret.service';
  * `PluginSecretService.applyChanges` takes, or `null` when it sends none: the
  * map left out, or empty (#581).
  *
- * The server and household settings PATCHes and the household switch-on
- * validate the map first, collecting its issues with the document's, so every
- * value reaching here is a string or `null`. One that is not is a caller's
- * bug, thrown as a TypeError that names the secret and never prints the
- * value.
+ * The server, household and user settings PATCHes and the household and
+ * user switch-ons validate the map first, collecting its issues with the
+ * document's, so every value reaching here is a string or `null`. One that
+ * is not is a caller's bug, thrown as a TypeError that names the secret and
+ * never prints the value.
  */
 export function sentSecretChanges(sent: Readonly<Record<string, unknown>> | undefined): PluginSecretChanges | null {
   if (sent === undefined) {

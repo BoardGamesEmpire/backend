@@ -1,11 +1,14 @@
+import { EncryptionService } from '@bge/services';
 import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
-import { PluginSettingsUndeclaredError } from './config-schema.errors';
+import { PluginSecretService } from '../secrets/plugin-secret.service';
+import { PluginConfigValidationError, PluginSettingsUndeclaredError } from './config-schema.errors';
 import { PluginConfigSchemaService } from './plugin-config-schema.service';
 import {
+  assertSentSettingsValid,
   declaredSecretsOf,
   settingsSchemaTargetOf,
   warmSettingsSchemas,
-  writableSettingsSchemaTargetOf,
+  writableSettingsPartOf,
 } from './settings-part';
 
 describe('settings parts (#581)', () => {
@@ -51,7 +54,7 @@ describe('settings parts (#581)', () => {
   });
 
   it('refuses a write to a part the manifest leaves out, naming the plugin and the part', () => {
-    expect(() => writableSettingsSchemaTargetOf(manifest, 'user')).toThrow(
+    expect(() => writableSettingsPartOf(manifest, 'user')).toThrow(
       expect.objectContaining({
         constructor: PluginSettingsUndeclaredError,
         slug: 'demo-sink',
@@ -59,7 +62,10 @@ describe('settings parts (#581)', () => {
         message: "Plugin 'demo-sink' has no user settings",
       }),
     );
-    expect(writableSettingsSchemaTargetOf(manifest, 'household').schema).toBe(householdSchema);
+    expect(writableSettingsPartOf(manifest, 'household')).toEqual({
+      target: { slug: 'demo-sink', version: '1.2.0', schema: householdSchema },
+      declared: [],
+    });
   });
 
   it('warms every part the manifest declares, and only those (#697)', () => {
@@ -76,5 +82,61 @@ describe('settings parts (#581)', () => {
     const broken = buildPluginManifest({ config: { server: { schema: { type: 'no-such-type' } } } });
 
     expect(() => warmSettingsSchemas(configSchema, broken)).not.toThrow();
+  });
+
+  describe('assertSentSettingsValid (#581, #228)', () => {
+    const configSchema = new PluginConfigSchemaService();
+    const secretStore = new PluginSecretService(
+      new EncryptionService({ get: () => 'the-servers-own-key' } as unknown as ConstructorParameters<
+        typeof EncryptionService
+      >[0]),
+    );
+    const withSecret = buildPluginManifest({
+      config: {
+        server: {
+          schema: serverSchema,
+          secrets: [
+            { name: 'apiKey', label: 'API key', required: true },
+            { name: 'webhookUrl', label: 'Webhook URL', required: false },
+          ],
+        },
+      },
+    });
+    const part = writableSettingsPartOf(withSecret, 'server');
+    const sentWith = (sent: Parameters<typeof assertSentSettingsValid>[3]) => () =>
+      assertSentSettingsValid(configSchema, secretStore, part, sent);
+
+    it("refuses the document's issues, then the secrets', together in one error naming the plugin", () => {
+      expect(sentWith({ config: { region: 42 }, secrets: { apiKey: '', other: 'x' } })).toThrow(
+        expect.objectContaining({
+          constructor: PluginConfigValidationError,
+          issues: [
+            expect.objectContaining({ path: '/region' }),
+            expect.objectContaining({ path: 'secrets.apiKey' }),
+            expect.objectContaining({ path: 'secrets.other', keyword: 'secret-undeclared' }),
+          ],
+        }),
+      );
+    });
+
+    it('judges only what is sent, and admits settings that conform', () => {
+      expect(sentWith({})).not.toThrow();
+      expect(sentWith({ config: { region: 'eu' } })).not.toThrow();
+      expect(sentWith({ secrets: { apiKey: 'k-1' } })).not.toThrow();
+      expect(sentWith({ secrets: { webhookUrl: null } })).not.toThrow();
+      expect(sentWith({ secrets: { apiKey: '' } })).toThrow(PluginConfigValidationError);
+      expect(sentWith({ config: { region: 42 } })).toThrow(PluginConfigValidationError);
+    });
+
+    // A required secret can be replaced, never taken away: a write that
+    // cleared it would leave the unit unable to serve with a 200 (#581).
+    it('refuses a clear of a required secret', () => {
+      expect(sentWith({ secrets: { apiKey: null } })).toThrow(
+        expect.objectContaining({
+          constructor: PluginConfigValidationError,
+          issues: [expect.objectContaining({ path: 'secrets.apiKey', keyword: 'secret-required-clear' })],
+        }),
+      );
+    });
   });
 });

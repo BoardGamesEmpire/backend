@@ -15,6 +15,7 @@ import { PluginConsentPresentationService } from './consent/plugin-consent-prese
 import { PluginConsentStandingService } from './consent/plugin-consent-standing.service';
 import { PluginServerConsentActService } from './consent/plugin-server-consent-act.service';
 import { PluginContextFactory } from './context/plugin-context.factory';
+import { PluginUnitSettingsReader } from './context/plugin-unit-settings.reader';
 import { PluginFeatureStateService } from './features/plugin-feature-state.service';
 import { PluginGrantAuthorityService } from './grants/plugin-grant-authority.service';
 import { PluginInstallerService } from './install/plugin-installer.service';
@@ -101,6 +102,7 @@ import { PluginUpdateService } from './update/plugin-update.service';
     PluginSecretSnapshotService,
     PluginStaticAnalysisService,
     PluginUnitLifecycleService,
+    PluginUnitSettingsReader,
     PluginUpdateService,
   ],
   exports: [

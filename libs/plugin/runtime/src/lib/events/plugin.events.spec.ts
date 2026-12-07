@@ -15,6 +15,7 @@ import {
   PluginInstalledEvent,
   PluginUninstalledEvent,
   PluginUpdateCheckCompletedEvent,
+  UserPluginConfigUpdatedEvent,
   UserPluginReconsentRequestedEvent,
   UserPluginUpdatedEvent,
 } from './plugin.events';
@@ -150,8 +151,8 @@ describe('plugin lifecycle events', () => {
     });
   });
 
-  describe('config updates share one routing key across two subjects', () => {
-    it('server-scope and household-scope config events use PluginEvent.ConfigUpdated with distinct subjects', () => {
+  describe('config updates share one routing key across three subjects', () => {
+    it('server-scope, household-scope and user-scope config events use PluginEvent.ConfigUpdated with distinct subjects (#228)', () => {
       const serverEvent = new PluginConfigUpdatedEvent(
         { id: 'plg_1', slug: 'demo-sink', config: { retries: 1 }, secrets: {} },
         { id: 'plg_1', slug: 'demo-sink', config: { retries: 2 }, secrets: {} },
@@ -168,6 +169,16 @@ describe('plugin lifecycle events', () => {
       expect(serverEvent.subject).toBe('Plugin');
       expect(householdEvent.subject).toBe('HouseholdPlugin');
       expect(householdEvent.subjectId).toBe('hp_1');
+
+      const userEvent = new UserPluginConfigUpdatedEvent(
+        { id: 'up_1', userId: 'u_1', pluginId: 'plg_1', config: {}, secrets: {} },
+        { id: 'up_1', userId: 'u_1', pluginId: 'plg_1', config: { digestDay: 'monday' }, secrets: {} },
+        initiatedAt,
+      );
+
+      expect(UserPluginConfigUpdatedEvent.eventName).toBe(PluginEvent.ConfigUpdated);
+      expect(userEvent.subject).toBe('UserPlugin');
+      expect(userEvent.subjectId).toBe('up_1');
     });
   });
 

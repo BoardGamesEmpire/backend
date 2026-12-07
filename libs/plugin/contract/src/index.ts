@@ -1,6 +1,7 @@
 export * from './lib/context/plugin-actor-view.js';
 export * from './lib/context/plugin-context.js';
 export * from './lib/context/plugin-http.js';
+export * from './lib/context/plugin-unit-not-served.error.js';
 export * from './lib/events/constants.js';
 export * from './lib/loader/plugin-artifact-directory.js';
 export * from './lib/plugin-factory.js';

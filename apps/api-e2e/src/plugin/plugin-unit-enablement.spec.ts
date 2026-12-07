@@ -437,7 +437,7 @@ describe('plugin unit enablement + feature state (#323)', () => {
       expect(again.body).toMatchObject({ changed: false, unit: { enabled: true } });
     });
 
-    it('config PATCH validates, persists last-writer-wins, and 404s a never-enabled household', async () => {
+    it('settings PATCH validates, persists last-writer-wins, and 404s a never-enabled household', async () => {
       const owner = await actors.user();
       const { household } = await actors.householdWithMembers({ owner });
       const plugin = await arrangePlugin(requiringConfig);

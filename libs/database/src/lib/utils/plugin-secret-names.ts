@@ -98,11 +98,15 @@ export interface JudgedPlugin {
 
 /** The secret names `pluginUnitDormancyOf` takes for one unit of one plugin (#581). */
 export interface JudgedSecretSets {
-  /** The household's own names; empty for a Server or User unit, which hold none here, and where no secret is required. */
-  readonly householdSecrets: ReadonlySet<string>;
-
   /** The Server unit's names, judged for every unit; empty where the server part requires no secret. */
   readonly serverSecrets: ReadonlySet<string>;
+
+  /**
+   * A household's or user's own names, judged by its own part; empty for the
+   * Server unit, whose names are `serverSecrets`, and where the unit's part
+   * requires no secret (#228).
+   */
+  readonly unitSecrets: ReadonlySet<string>;
 }
 
 /** The secret names {@link loadJudgedSecretNames} read, for each unit and plugin it was given. */
@@ -122,9 +126,9 @@ export interface JudgedSecretNames {
  * Settings conform only when every required secret is set, and only required
  * secrets count, so only a plugin whose active manifest requires one in a
  * part the units are judged by is read: the server part for every unit, the
- * household part for a household. A list of plugins that require none costs
- * no query, and every other answers an empty set without one. A User unit
- * judges only the server's part until #228 gives it settings of its own.
+ * household part for a household, the user part for a user (#228). A list of
+ * plugins that require none costs no query, and every other answers an empty
+ * set without one.
  */
 export async function loadJudgedSecretNames(
   db: Pick<Prisma.TransactionClient, 'pluginSecret'>,
@@ -134,9 +138,15 @@ export async function loadJudgedSecretNames(
   const requires = (manifest: PluginActiveManifest | null, part: PluginSettingsPart): boolean =>
     manifest?.requiresSecrets[part] === true;
   const judgesHousehold = input.units.some((unit) => unit.scopeType === 'Household');
+  const judgesUser = input.units.some((unit) => unit.scopeType === 'User');
   const names = await loadSetSecretNames(db, {
     pluginIds: input.plugins
-      .filter(({ manifest }) => requires(manifest, 'server') || (judgesHousehold && requires(manifest, 'household')))
+      .filter(
+        ({ manifest }) =>
+          requires(manifest, 'server') ||
+          (judgesHousehold && requires(manifest, 'household')) ||
+          (judgesUser && requires(manifest, 'user')),
+      )
       .map(({ id }) => id),
     units: [SERVER_UNIT, ...input.units],
   });
@@ -149,13 +159,26 @@ export async function loadJudgedSecretNames(
         throw new RangeError(`Plugin secret names were not loaded for plugin '${pluginId}'`);
       }
 
+      const unitPart = unitPartOf(unit);
+
       return {
         serverSecrets: requires(manifest, 'server') ? names.of(SERVER_UNIT, pluginId) : NO_SECRET_NAMES,
-        householdSecrets:
-          unit.scopeType === 'Household' && requires(manifest, 'household')
-            ? names.of(unit, pluginId)
-            : NO_SECRET_NAMES,
+        unitSecrets: unitPart !== null && requires(manifest, unitPart) ? names.of(unit, pluginId) : NO_SECRET_NAMES,
       };
     },
   };
+}
+
+/** The settings part a unit's own settings are judged by; `null` for the Server unit, whose settings are the server's. */
+function unitPartOf(unit: PluginUnitCoordinates): Exclude<PluginSettingsPart, 'server'> | null {
+  switch (unit.scopeType) {
+    case 'Household':
+      return 'household';
+
+    case 'User':
+      return 'user';
+
+    default:
+      return null;
+  }
 }

@@ -56,6 +56,22 @@ describe('loadSetSecretNames (#581)', () => {
     expect(names.of(OTHER_HOUSEHOLD, 'plugin-1')).toEqual(new Set());
   });
 
+  // A household and a user can share an id; the judgement reads one unit's
+  // secrets, so each kind of unit must answer only its own rows (#228).
+  it('keeps a household and a user with the same id apart in one read (#228)', async () => {
+    const household: PluginUnitCoordinates = { scopeType: 'Household', householdId: 'same-id' };
+    const user: PluginUnitCoordinates = { scopeType: 'User', userId: 'same-id' };
+    findMany.mockResolvedValue([
+      { pluginId: 'plugin-1', scopeType: PluginGrantScope.Household, scopeId: 'same-id', name: 'householdKey' },
+      { pluginId: 'plugin-1', scopeType: PluginGrantScope.User, scopeId: 'same-id', name: 'personalToken' },
+    ]);
+
+    const names = await loadSetSecretNames(db, { pluginIds: ['plugin-1'], units: [household, user] });
+
+    expect(names.of(household, 'plugin-1')).toEqual(new Set(['householdKey']));
+    expect(names.of(user, 'plugin-1')).toEqual(new Set(['personalToken']));
+  });
+
   // An empty answer for a pair never read would judge a unit's settings on
   // names nobody loaded, so the lookup refuses instead.
   it('refuses a unit or plugin it was not asked about (#581)', async () => {
@@ -109,6 +125,9 @@ describe('loadJudgedSecretNames (#581)', () => {
     requiresSecrets: { household: false, server: false, user: false, ...requires },
   });
 
+  /** The sets of a plugin no judged part of which requires a secret: all empty, read or not. */
+  const NOTHING_READ = { serverSecrets: new Set(), unitSecrets: new Set() };
+
   beforeEach(() => {
     findMany.mockReset();
   });
@@ -145,29 +164,69 @@ describe('loadJudgedSecretNames (#581)', () => {
         },
       }),
     );
-    expect(names.of(HOUSEHOLD, 'server-secret')).toEqual({
-      serverSecrets: new Set(['token']),
-      householdSecrets: new Set(),
-    });
+    expect(names.of(HOUSEHOLD, 'server-secret')).toEqual({ serverSecrets: new Set(['token']), unitSecrets: new Set() });
+    // The Server unit's own names are the server's: it holds no unit names beside them.
+    expect(names.of(SERVER, 'server-secret')).toEqual({ serverSecrets: new Set(['token']), unitSecrets: new Set() });
     expect(names.of(HOUSEHOLD, 'household-secret')).toEqual({
       serverSecrets: new Set(),
-      householdSecrets: new Set(['apiKey']),
+      unitSecrets: new Set(['apiKey']),
     });
-    expect(names.of(HOUSEHOLD, 'no-secret')).toEqual({ serverSecrets: new Set(), householdSecrets: new Set() });
-    expect(names.of(HOUSEHOLD, 'unreadable')).toEqual({ serverSecrets: new Set(), householdSecrets: new Set() });
+    expect(names.of(HOUSEHOLD, 'no-secret')).toEqual(NOTHING_READ);
+    expect(names.of(HOUSEHOLD, 'unreadable')).toEqual(NOTHING_READ);
   });
 
-  it('runs no query when no plugin listed requires a secret in a part it judges (#581)', async () => {
+  // A user's own settings are judged by the user part, so a plugin whose
+  // user part requires a secret is read for a user unit, and only for one
+  // (#228).
+  it("reads a user's own names for a plugin whose user part requires a secret, beside the server's (#228)", async () => {
+    findMany.mockResolvedValue([
+      { pluginId: 'user-secret', scopeType: PluginGrantScope.User, scopeId: 'user-1', name: 'personalToken' },
+    ]);
+
     const names = await loadJudgedSecretNames(db, {
-      // A user unit judges only the server's part until #228, so a required
-      // household secret is not read for it.
+      plugins: [
+        { id: 'user-secret', manifest: manifestRequiring({ user: true }) },
+        { id: 'household-secret', manifest: manifestRequiring({ household: true }) },
+      ],
+      units: [USER],
+    });
+
+    expect(findMany).toHaveBeenCalledTimes(1);
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          pluginId: { in: ['user-secret'] },
+          OR: [
+            { scopeType: PluginGrantScope.Server, scopeId: '' },
+            { scopeType: PluginGrantScope.User, scopeId: 'user-1' },
+          ],
+        },
+      }),
+    );
+    expect(names.of(USER, 'user-secret')).toEqual({
+      serverSecrets: new Set(),
+      unitSecrets: new Set(['personalToken']),
+    });
+    expect(names.of(USER, 'household-secret')).toEqual(NOTHING_READ);
+  });
+
+  it('runs no query when no plugin listed requires a secret in a part it judges (#581, #228)', async () => {
+    const names = await loadJudgedSecretNames(db, {
+      // A user unit judges the server's part and its own, so a required
+      // household secret is not read for it, and a household unit's user
+      // part is never judged.
       plugins: [{ id: 'household-secret', manifest: manifestRequiring({ household: true }) }],
       units: [USER, SERVER],
     });
+    const forHousehold = await loadJudgedSecretNames(db, {
+      plugins: [{ id: 'user-secret', manifest: manifestRequiring({ user: true }) }],
+      units: [HOUSEHOLD, SERVER],
+    });
 
     expect(findMany).not.toHaveBeenCalled();
-    expect(names.of(USER, 'household-secret')).toEqual({ serverSecrets: new Set(), householdSecrets: new Set() });
-    expect(names.of(SERVER, 'household-secret')).toEqual({ serverSecrets: new Set(), householdSecrets: new Set() });
+    expect(names.of(USER, 'household-secret')).toEqual(NOTHING_READ);
+    expect(names.of(SERVER, 'household-secret')).toEqual(NOTHING_READ);
+    expect(forHousehold.of(HOUSEHOLD, 'user-secret')).toEqual(NOTHING_READ);
   });
 
   it('refuses a plugin it was not given, or a household it did not read for (#581)', async () => {

@@ -7,8 +7,8 @@ import type { PluginHttp } from './plugin-http.js';
  * Worker mode (#197) implements the same interface with host-side RPC
  * shims, so nothing here may assume in-process identity.
  *
- * Deliberately narrow: logger, config, the server's plugin secrets,
- * namespaced event emission, read-only actor access, and outbound HTTP — the
+ * Deliberately narrow: logger, settings, plugin secrets, namespaced event
+ * emission, read-only actor access, and outbound HTTP — the
  * capabilities with concrete server machinery behind them today. The HTTP
  * client arrived with its first consumer, data-gateway plugins (#1083): it
  * is held to the plugin manifest's `outboundDomains` on every hop. A
@@ -50,31 +50,60 @@ export interface PluginLogger {
 }
 
 /**
- * Read access to the plugin's SERVER-scope configuration (`Plugin.config`).
- * Snapshots are hot-reloaded across processes via the config pub/sub
- * channel; `current()` always returns the latest complete snapshot, never a
- * mid-refresh view. Household-scope configuration is a per-request concern
- * and arrives with the category context wrappers, not here.
+ * Read access to the plugin's settings (#581).
  */
 export interface PluginConfigAccessor {
+  /**
+   * The server's settings (`Plugin.config`). Snapshots are hot-reloaded
+   * across processes via the settings reload channel; `current()` always
+   * returns the latest complete snapshot, never a mid-refresh view.
+   */
   current(): Readonly<Record<string, unknown>>;
+
+  /**
+   * The settings of the consent unit the plugin is acting for: a
+   * household's or a user's own document, read from the database on every
+   * call, so a settings write is seen on the next one (#581, #228). For the
+   * Server unit it answers what `current()` does. A unit whose kind the
+   * manifest's `config` has no part for has no settings, and answers `{}`.
+   *
+   * Rejects with `PluginUnitNotServedError` when that unit is not served
+   * (switched off, dormant, or never switched on), and outside the plugin's
+   * own actor scope: never `{}` in place of a refusal (#390).
+   */
+  unit(): Promise<Readonly<Record<string, unknown>>>;
 }
 
 /**
- * Read access to the server's plugin secrets (#581): each secret the active
- * manifest's `config.server.secrets` declares and a server admin has set,
- * name to value, decrypted in the process that loads the plugin. They are
- * refreshed on the same reload channel as the settings snapshot, and
- * `current()` always returns the latest complete, frozen record.
+ * Read access to the plugin secrets (#581): each secret the active manifest
+ * declares in a settings part and someone has set, name to value, decrypted
+ * in the process that loads the plugin, as a frozen record.
  *
  * Check that a secret is there before using it, even one the manifest
  * declares `required`. A secret that no longer decrypts (the server's
  * encryption key changed) is left out and logged for the operator, never
- * thrown into plugin code, and a plugin whose secrets could not be read as
- * it loaded starts with none until the next reload.
+ * thrown into plugin code.
  */
 export interface PluginSecretAccessor {
+  /**
+   * The server's secrets, from `config.server.secrets`, which a server admin
+   * sets. They are refreshed on the same reload channel as the settings
+   * snapshot, and `current()` always returns the latest complete record. A
+   * plugin whose secrets could not be read as it loaded starts with none
+   * until the next reload.
+   */
   current(): Readonly<Record<string, string>>;
+
+  /**
+   * The secrets of the consent unit the plugin is acting for: a household's
+   * or a user's own, from its part's `secrets`, read and decrypted on every
+   * call, so a rotation is seen on the next one (#581, #228). For the Server
+   * unit it answers what `current()` does.
+   *
+   * Rejects with `PluginUnitNotServedError` when that unit is not served,
+   * and outside the plugin's own actor scope, as `config.unit()` does.
+   */
+  unit(): Promise<Readonly<Record<string, string>>>;
 }
 
 /**

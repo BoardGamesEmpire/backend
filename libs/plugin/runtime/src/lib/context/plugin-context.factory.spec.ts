@@ -9,6 +9,7 @@ import type { PluginConfigService } from '../config/plugin-config.service';
 import { PluginEmitNotDeclaredError } from '../loader/loader.errors';
 import type { PluginSecretSnapshotService } from '../secrets/plugin-secret-snapshot.service';
 import { PluginContextFactory } from './plugin-context.factory';
+import type { PluginUnitSettingsReader } from './plugin-unit-settings.reader';
 
 describe('PluginContextFactory', () => {
   const slug = 'demo-sink';
@@ -22,6 +23,7 @@ describe('PluginContextFactory', () => {
   let auditContext: jest.Mocked<Pick<AuditContextService, 'getActor'>>;
   let secureHttp: { request: jest.Mock };
   let recorder: jest.Mocked<Pick<PluginActivityRecorder, 'record'>>;
+  let unitSettings: jest.Mocked<Pick<PluginUnitSettingsReader, 'config' | 'secrets'>>;
   let factory: PluginContextFactory;
 
   const manifest = (emits: readonly string[], outboundDomains: readonly string[] = []): PluginManifest =>
@@ -52,6 +54,10 @@ describe('PluginContextFactory', () => {
     };
 
     recorder = { record: jest.fn() };
+    unitSettings = {
+      config: jest.fn().mockResolvedValue(Object.freeze({ channel: 'household-room' })),
+      secrets: jest.fn().mockResolvedValue(Object.freeze({ token: 'households' })),
+    };
 
     factory = new PluginContextFactory(
       emitter as unknown as EventEmitter2,
@@ -60,6 +66,7 @@ describe('PluginContextFactory', () => {
       auditContext as unknown as AuditContextService,
       secureHttp as unknown as SecureHttpService,
       recorder as unknown as PluginActivityRecorder,
+      unitSettings as unknown as PluginUnitSettingsReader,
     );
   });
 
@@ -80,6 +87,17 @@ describe('PluginContextFactory', () => {
     expect(context.secrets.current()).toEqual({ token: 'rotated' });
     expect(secretSnapshots.snapshotFor).toHaveBeenCalledWith(slug);
     expect(context.config.current()).toEqual({ apiKey: 'k' });
+  });
+
+  // The reader judges the acting unit and refuses one that is not served; the
+  // context only hands it this plugin's identity (#581, #228).
+  it("reads the acting unit's settings and secrets under this plugin's identity (#581, #228)", async () => {
+    const context = factory.create({ pluginId, slug, installedAt, manifest: manifest([declaredEvent]) });
+
+    await expect(context.config.unit()).resolves.toEqual({ channel: 'household-room' });
+    await expect(context.secrets.unit()).resolves.toEqual({ token: 'households' });
+    expect(unitSettings.config).toHaveBeenCalledWith(slug, pluginId);
+    expect(unitSettings.secrets).toHaveBeenCalledWith(slug, pluginId);
   });
 
   describe('events', () => {

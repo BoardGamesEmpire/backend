@@ -26,6 +26,7 @@ import {
   PluginUpdateCheckCompletedEvent,
   PluginUpdatePendingEvent,
   PluginUpdateRejectedEvent,
+  UserPluginConfigUpdatedEvent,
   UserPluginReconsentRequestedEvent,
   UserPluginUpdatedEvent,
 } from '../events/plugin.events';
@@ -82,9 +83,11 @@ interface LifecycleRowIdentity {
  * the same message, and a change to secrets alone emits the same event, so
  * a rotation needs no publish of its own (#581). An update's activation
  * publishes too, since the new manifest decides which secrets are handed
- * over. Household config updates do not publish: server-scope snapshots are
- * unaffected, and per-household config serving is a per-request concern
- * owned by the category context wrappers.
+ * over. Household and user settings updates do not publish (#228):
+ * server-scope snapshots are unaffected, and a household's or a user's
+ * settings and secrets are read from the database on every
+ * `context.config.unit()` and `context.secrets.unit()` call, so nothing
+ * reloads.
  *
  * The handler never throws into the emitter — a provenance failure must not
  * break the domain operation that produced the event.
@@ -270,6 +273,18 @@ export class PluginLifecycleListener implements OnModuleInit, OnApplicationShutd
         pluginSlug: null,
         scopeType: PluginGrantScope.Household,
         scopeId: event.after.householdId,
+        manifestVersion: null,
+        payload: { actId: null },
+      };
+    }
+
+    // A user's own settings write, the household's twin (#228).
+    if (event instanceof UserPluginConfigUpdatedEvent) {
+      return {
+        pluginId: event.after.pluginId,
+        pluginSlug: null,
+        scopeType: PluginGrantScope.User,
+        scopeId: event.after.userId,
         manifestVersion: null,
         payload: { actId: null },
       };

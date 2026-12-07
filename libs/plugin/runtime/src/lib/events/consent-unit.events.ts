@@ -44,8 +44,16 @@ export type ConsentUnitRef =
 export type HouseholdConsentUnitSnapshot = HouseholdPluginSwitchSnapshot &
   Readonly<Partial<Pick<HouseholdPlugin, 'config'> & { secrets: PluginSecretTimestamps }>>;
 
+/**
+ * A user's unit enablement as a consent-unit event carries it: its switch,
+ * plus its settings document and its plugin secrets' names and times when the
+ * act wrote them, as a household's does (#228).
+ */
+export type UserConsentUnitSnapshot = UserPluginSwitchSnapshot &
+  Readonly<Partial<Pick<UserPlugin, 'config'> & { secrets: PluginSecretTimestamps }>>;
+
 /** The unit enablement an event is about: a household's, a user's, or the plugin row's for the server. */
-export type ConsentUnitSnapshot = HouseholdConsentUnitSnapshot | PluginEnablementSnapshot | UserPluginSwitchSnapshot;
+export type ConsentUnitSnapshot = HouseholdConsentUnitSnapshot | PluginEnablementSnapshot | UserConsentUnitSnapshot;
 
 /**
  * What an event did to one consent unit's enablement: its scope with the row
@@ -53,8 +61,8 @@ export type ConsentUnitSnapshot = HouseholdConsentUnitSnapshot | PluginEnablemen
  * snapshots arrive together, so an emitter cannot pair a household's scope
  * with the plugin row. `before` is `null` only on a household or user unit's
  * first switch-on, which creates the row; the server's row always exists. A
- * household's snapshots carry `config` exactly when the act wrote it, and
- * `secrets` exactly when it changed any (#581).
+ * household's or user's snapshots carry `config` exactly when the act wrote
+ * it, and `secrets` exactly when it changed any (#581, #228).
  */
 export type ConsentUnitChange =
   | {
@@ -68,8 +76,8 @@ export type ConsentUnitChange =
       readonly scopeType: 'Server';
     }
   | {
-      readonly after: UserPluginSwitchSnapshot;
-      readonly before: UserPluginSwitchSnapshot | null;
+      readonly after: UserConsentUnitSnapshot;
+      readonly before: UserConsentUnitSnapshot | null;
       readonly scopeType: 'User';
     };
 
@@ -89,7 +97,7 @@ export interface ConsentActOutcome {
   /**
    * The act wrote the unit's configuration document; no separate
    * configuration event follows. The documents before and after ride the
-   * event's household snapshots, so the audit log diffs them.
+   * event's household or user snapshots, so the audit log diffs them.
    */
   readonly configWritten: boolean;
 

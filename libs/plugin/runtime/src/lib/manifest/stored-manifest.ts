@@ -25,6 +25,16 @@ export type StoredManifestInvalidFactory = (
 ) => Error;
 
 /**
+ * Why a stored manifest failed re-validation, for a log line or a rejection:
+ * the issues when validation produced them, the helper's own sentence
+ * otherwise (a slug or version mismatch). The caller already says the stored
+ * manifest failed re-validation, so the detail does not repeat it. Issues
+ * name paths and messages, never a settings value.
+ */
+export const describeInvalidStoredManifest = (detail: string, issues?: readonly ManifestIssue[]): string =>
+  issues && issues.length > 0 ? issues.map((issue) => `${issue.path} ${issue.message}`).join('; ') : detail;
+
+/**
  * The never-trust-a-stored-manifest contract, shared by every surface that
  * re-reads `Plugin.manifestJson` at consumption time (consent acts,
  * feature-state derivation, consent presentation — extracted when the third

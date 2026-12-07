@@ -227,6 +227,33 @@ export class HouseholdPluginConfigUpdatedEvent extends MutationEvent<HouseholdPl
   }
 }
 
+/**
+ * A user's settings as their event carries them: the unit enablement's
+ * identity and document, and the user's secrets by name and time (#228). Its
+ * emitter builds exactly these fields, never a whole row.
+ */
+export type UserPluginConfigSnapshot = Readonly<
+  Pick<UserPlugin, 'id' | 'userId' | 'pluginId' | 'config'> & { secrets: PluginSecretTimestamps }
+>;
+
+/**
+ * A user's own settings changed outside a consent act: their document
+ * (`UserPlugin.config`), their plugin secrets, or both (#228). Same routing
+ * key as the server's and a household's settings events.
+ */
+export class UserPluginConfigUpdatedEvent extends MutationEvent<UserPlugin> {
+  static readonly eventName = PluginEvent.ConfigUpdated;
+  declare readonly before: UserPluginConfigSnapshot;
+  declare readonly after: UserPluginConfigSnapshot;
+  readonly subject = ResourceType.UserPlugin;
+  readonly subjectId: string;
+
+  constructor(before: UserPluginConfigSnapshot, after: UserPluginConfigSnapshot, initiatedAt: Date) {
+    super(before, after, initiatedAt);
+    this.subjectId = after.id;
+  }
+}
+
 /** A household's unit enablement, as its consent-unit, re-consent and update events carry it. */
 export type HouseholdPluginSwitchSnapshot = Readonly<
   Pick<HouseholdPlugin, 'id' | 'householdId' | 'pluginId' | 'enabled'>

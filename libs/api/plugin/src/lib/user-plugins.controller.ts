@@ -13,7 +13,7 @@ import {
   PluginUnitLifecycleService,
 } from '@bge/plugin';
 import { DefaultPaginationQueryDto, paginated, PaginatedResponseDto } from '@bge/shared';
-import { Body, Controller, Get, HttpCode, Param, Post, Query, UseFilters, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query, UseFilters, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Http } from '@status/codes';
 import { from } from 'rxjs';
@@ -27,10 +27,13 @@ import {
   PluginActivityQueryDto,
   pluginActivityQueryOf,
   PluginActivityReadResponseDto,
+  PluginSettingsResponseDto,
   PluginUnitInventoryEntryDto,
   ReviewConsentDto,
+  SENT_SECRET_ISSUE_KEYWORDS_TEXT,
   SwitchOnUserPluginDto,
   ToggleConsentDto,
+  UpdatePluginConfigDto,
   UserUnitEnablementResponseDto,
 } from './dto';
 import { PluginExceptionFilter } from './filters/plugin-exception.filter';
@@ -41,8 +44,9 @@ const PaginatedUserPluginsResponse = PaginatedResponseDto(PluginUnitInventoryEnt
 /**
  * User-scope plugin consent (#59 Phase C4, #322): each user's own consent
  * acts (#1150) and the consent surface they answer. #323 adds the unit
- * enable/disable endpoints to this class, and #67 the read of the plugin
- * activity counted for your own account. Self-addressed under `/users/me`
+ * enable/disable endpoints to this class, #67 the read of the plugin
+ * activity counted for you, and #228 the write and read of
+ * your own plugin settings. Self-addressed under `/users/me`
  * (#322): the acting user from CLS is BOTH the decider and the consent unit,
  * so no one else's unit is addressable. No permission seed exists for
  * deciding as a user (#59's C4 seeded only the server and household pairs).
@@ -84,9 +88,11 @@ export class UserPluginsController {
       '(#225), so unlike a household there is no plugin you cannot be anchored on. `unit.anchored` is ' +
       'false until you switch the plugin on, which creates your unit enablement — which is why an empty enablement ' +
       'history shows a populated list of not-yet-enabled plugins rather than nothing. `unit.state` is the stable ' +
-      'unit state code and `unit.consent` the consent standing behind it. `unit.dormancy` is null unless the ' +
-      "plugin's stored manifest cannot be read, its settings schema cannot be used, or the server settings do not " +
-      'fit the active schema, when it is unavailable and only a server admin can bring it back. Carries no ' +
+      'unit state code and `unit.consent` the consent standing behind it. `unit.dormancy` is unavailable when the ' +
+      "plugin's stored manifest cannot be read, a settings schema cannot be used, or the server settings do not " +
+      'fit the active schema, and only a server admin can bring it back; it is needs_configuration when your own ' +
+      'settings (PATCH …/settings) do not fit the user settings schema or a required secret of yours is not ' +
+      'set, which you can fix yourself; otherwise null. Carries no ' +
       'version, provenance or install history, and never lists an uninstalled plugin: this surface exists to ' +
       'decide your own participation, not to inspect the server.',
   })
@@ -115,7 +121,7 @@ export class UserPluginsController {
   }
 
   @ApiOperation({
-    summary: "Present the consent surface for your own unit: the active manifest's, or a staged update's",
+    summary: "Present your own consent surface: the active manifest's, or a staged update's",
     description:
       'Your consent surface: every requested permission, with your own decision state per permission — ' +
       "server-consented ones show the server's concrete state (one addressable decider), household-consented " +
@@ -155,8 +161,15 @@ export class UserPluginsController {
       "manifest's consent surface (GET …/consent) showed them, and the plugin is switched on for you. A " +
       'switch-on names the active manifest only; to pre-consent to a staged update, send a review ' +
       '(POST …/consent/review) against the manifest=staged consent surface. Every required permission must be Granted; optional ones may be answered either ' +
-      'way or left for later. manifestSha256 names the consent surface the answers were read from. Switching ' +
-      'on again when nothing would change answers changed: false.',
+      'way or left for later. manifestSha256 names the consent surface the answers were read from. Optional ' +
+      "config is validated against the manifest's config.user schema and written with the switch-on. Without " +
+      'config, the settings you would hold (your retained document, or an empty one for a first switch-on) must ' +
+      'fit that schema, whether or not the part is required. Optional secrets, your own plugin secrets, are ' +
+      'validated against the names config.user declares and written with the switch-on; every required user ' +
+      'secret must be set once it is written, counting the ones it sends and clears (#228). Switching on again ' +
+      'without config or secrets, when nothing would change, answers changed: false; a unit already on whose ' +
+      'retained settings no longer fit the plugin is answered 409 with the violations instead. unit.secrets ' +
+      'lists each declared user secret with whether it is set and since when, never a value.',
   })
   @ApiResponse({ status: Http.Ok, type: ConsentActResponseDto })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
@@ -172,30 +185,44 @@ export class UserPluginsController {
       'PLUGIN_CONSENT_ACT_STALE: the plugin or a permission risk changed since the consent surface was read; ' +
       'read it again and answer again. PLUGIN_CONSENT_ACT_UNGRANTABLE: a required permission cannot be granted ' +
       'here, which only a server admin can fix. PLUGIN_SERVER_SETTINGS_REQUIRED: the server settings do not fit ' +
-      "the active manifest's config.server schema, so the plugin runs for no one until a server admin saves " +
-      'settings that fit it.',
+      "the active manifest's config.server schema, or a required server secret is not set, so the plugin runs " +
+      'for no one until a server admin saves what it needs. PLUGIN_UNIT_CONFIG_REQUIRED: no config was sent, and ' +
+      "the settings you would hold (your retained document, or an empty one) do not fit the manifest's " +
+      'config.user schema; or a required user secret would not be set (issues[] names it by the path ' +
+      'secrets.<name> with the keyword secret-required). issues[] names what to fix, and documentRequired is ' +
+      'false. Also this code, with documentRequired true and an empty issues[]: a first switch-on sent no ' +
+      'config while config.user is required. Secrets sent without a document do not stand in for it (#228).',
   })
   @ApiResponse({
     status: Http.UnprocessableEntity,
     description:
       'PLUGIN_CONSENT_ACT_REQUIRED_SET: a required permission was left out (missingSlugs) or Denied ' +
       '(refusedSlugs). PLUGIN_CONSENT_ACT_ANSWER: an answer does not match what the plugin asks for (rule and ' +
-      'permissionSlugs say which). PLUGIN_CONSENT_ACT_LOCALE: locale is not one this server supports. Also a ' +
+      "permissionSlugs say which). PLUGIN_CONFIG_VALIDATION: config does not match the plugin's user settings " +
+      "schema, or a sent secret is refused; issues[] names every violation of both together, a document's by " +
+      "its JSON pointer and a secret's by the path secrets.<name> with the keyword " +
+      `${SENT_SECRET_ISSUE_KEYWORDS_TEXT}. PLUGIN_SETTINGS_UNDECLARED: config or secrets were sent, but the ` +
+      'plugin has no user settings. PLUGIN_CONSENT_ACT_LOCALE: locale is not one this server supports. Also a ' +
       'body that fails validation.',
   })
   @ApiResponse({
     status: Http.InternalServerError,
     description:
-      "PLUGIN_CONFIG_SCHEMA_UNUSABLE: the active manifest's config.server schema cannot be used, so the plugin " +
-      'runs for no one until a version whose schema can be used is installed; a server admin must investigate ' +
-      '(#697, #581).',
+      "PLUGIN_CONFIG_SCHEMA_UNUSABLE: the active manifest's config.server or config.user schema cannot be used. " +
+      'An unusable config.server schema means the plugin runs for no one; an unusable config.user schema means ' +
+      'it runs for no user. Either way it stays that way until a version whose schemas can be used is ' +
+      'installed, and a server admin must investigate (#697, #581, #228).',
   })
   @HttpCode(Http.Ok)
   @Post(':slug/enable')
   enable(@Param('slug') slug: string, @Body() dto: SwitchOnUserPluginDto) {
-    return from(this.consentActs.switchOn(this.actInput(slug, dto, dto.answers))).pipe(
-      map((result) => consentActResponse(t('success.plugin.enabled', { slug }), result)),
-    );
+    return from(
+      this.consentActs.switchOn({
+        ...this.actInput(slug, dto, dto.answers),
+        config: dto.config,
+        secrets: dto.secrets,
+      }),
+    ).pipe(map((result) => consentActResponse(t('success.plugin.enabled', { slug }), result)));
   }
 
   @ApiOperation({
@@ -281,7 +308,7 @@ export class UserPluginsController {
   }
 
   @ApiOperation({
-    summary: 'Disable your own unit for this plugin',
+    summary: 'Switch this plugin off for yourself',
     description:
       'Flips your own switch off. Your consent decisions keep their records, and re-enabling restores exactly ' +
       'the state you left. The response lists each plugin secret the plugin declares for you with whether it is ' +
@@ -306,7 +333,97 @@ export class UserPluginsController {
   }
 
   @ApiOperation({
-    summary: 'Per-feature activation state for your own unit (#60)',
+    summary: 'Replace your own plugin settings',
+    description:
+      'Writes your own settings for the plugin: the document (config), your plugin secrets (secrets), or both, ' +
+      'in one transaction; a body with neither is refused with 400. The document replaces the stored one and is ' +
+      "validated against the manifest's config.user schema; each secret is validated against the names " +
+      'config.user declares (#228). Every issue of both comes back in one 422. A write that changes nothing ' +
+      '(the document you hold, or a clear of a secret that is not set) is not written and announces nothing; a ' +
+      'sent secret value always writes. The response lists each declared user secret with whether it is set and ' +
+      'since when (unit.secrets), never a value. Last-writer-wins; there is no optimistic locking. Validation ' +
+      'against the ACTIVE schema is also what heals settings left stale by an update or reinstall.',
+  })
+  @ApiOkResponse({ type: UserUnitEnablementResponseDto })
+  @ApiResponse({
+    status: Http.BadRequest,
+    description: 'A body that sends neither config nor secrets, or fails validation',
+  })
+  @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
+  @ApiResponse({ status: Http.Forbidden, description: 'Not a session user (API keys cannot act as a user here)' })
+  @ApiResponse({
+    status: Http.NotFound,
+    description: 'Plugin not installed, or never switched on for you (switch it on first)',
+  })
+  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled' })
+  @ApiResponse({
+    status: Http.UnprocessableEntity,
+    description:
+      'PLUGIN_CONFIG_VALIDATION: the settings document does not fit the user settings schema, or a sent secret ' +
+      "is refused; issues[] names every violation of both together, a document's by its JSON pointer and a " +
+      `secret's by the path secrets.<name> with the keyword ${SENT_SECRET_ISSUE_KEYWORDS_TEXT}. ` +
+      'PLUGIN_SETTINGS_UNDECLARED: the plugin has no user settings, so neither a document nor a secret can be ' +
+      'written (#228).',
+  })
+  @ApiResponse({
+    status: Http.Conflict,
+    description:
+      "The plugin's active manifest was replaced mid-request — an activation or a reinstall, not necessarily at a " +
+      'new version — so the document was judged against the old schema',
+  })
+  @Patch(':slug/settings')
+  updateConfig(@Param('slug') slug: string, @Body() dto: UpdatePluginConfigDto) {
+    const userId = this.selfUserId();
+
+    return from(
+      this.units.updateUserConfig({ slug, userId, actorId: userId, config: dto.config, secrets: dto.secrets }),
+    ).pipe(
+      map(({ unit, secrets }) => ({
+        message: t('success.plugin.config_updated', { slug }),
+        // Your secrets' status sits beside the document it belongs with,
+        // never a value (#228).
+        unit: { ...unit, secrets },
+      })),
+    );
+  }
+
+  @ApiOperation({
+    summary: 'Read your own plugin settings',
+    description:
+      'Your own settings for the plugin as they stand, with what a settings form needs to draw itself: the user ' +
+      "part's JSON Schema (schema), whether a first switch-on must bring a document (required), your stored " +
+      'document (config), and each plugin secret the active plugin manifest declares for users, with its label ' +
+      "and description in the request's language, whether it is required, and whether it is set and since " +
+      'when (secrets), never a value (#228). Before you switch the plugin on you read an empty document and ' +
+      'every secret not set; with the plugin switched off you read what you kept.',
+  })
+  @ApiOkResponse({ type: PluginSettingsResponseDto })
+  @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
+  @ApiResponse({ status: Http.Forbidden, description: 'Not a session user (API keys cannot act as a user here)' })
+  @ApiResponse({ status: Http.NotFound, description: 'Plugin not installed' })
+  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled' })
+  @ApiResponse({
+    status: Http.UnprocessableEntity,
+    description: 'PLUGIN_SETTINGS_UNDECLARED: the plugin has no user settings to read (#228).',
+  })
+  // Must stay out of the response cache: read straight after the write that
+  // changes it, which must be visible on the re-read.
+  @Get(':slug/settings')
+  readSettings(@Param('slug') slug: string) {
+    const userId = this.selfUserId();
+
+    return from(
+      this.units.readUserSettings({
+        slug,
+        userId,
+        actorId: userId,
+        locale: this.auditContext.getLocale() ?? undefined,
+      }),
+    );
+  }
+
+  @ApiOperation({
+    summary: 'Per-feature activation state for you (#60)',
     description:
       'Why a feature is or is not running for you: per-feature active|disabled with a denied|pending ' +
       'reason paired with the blocking permission slugs, plus the unit-level served, the unit state code, its ' +
@@ -328,7 +445,7 @@ export class UserPluginsController {
   }
 
   @ApiOperation({
-    summary: "One plugin's activity for your own account",
+    summary: "One plugin's activity for you",
     description:
       'What the plugin did for you over a range: its outbound calls by declared host, the events it emitted, ' +
       'its DataGateway driver calls, and what was refused, as bucketed counts with errors and summed durations. ' +

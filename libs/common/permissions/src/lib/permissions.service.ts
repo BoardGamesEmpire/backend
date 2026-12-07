@@ -1,10 +1,8 @@
 import type { PluginUnit } from '@bge/actor-context';
 import type {
   ConsentDecisionVerdict,
-  JudgedSecretSets,
   PluginActiveManifest,
   PluginActiveManifestReader,
-  PluginUnitEnablement,
   RiskLevel,
 } from '@bge/database';
 import {
@@ -12,15 +10,13 @@ import {
   DatabaseService,
   grantScopeCoordinatesForUnit,
   isPluginServing,
-  isPluginUnitServed,
   isWildcardSubject,
   judgeConsentDecision,
-  loadJudgedSecretNames,
+  judgePluginUnitServed,
   loadPluginUnitEnablement,
   PLUGIN_ACTIVE_MANIFEST_READER,
   PluginGrantScope,
   PluginGrantStatus,
-  pluginUnitDormancyOf,
   Prisma,
   requestedByManifest,
   riskCovers,
@@ -628,9 +624,10 @@ export class PermissionsService {
    *   read. Past them, every unit is served when the dormancy rule
    *   (`derivePluginUnitDormancy`, #1151) finds no dormancy in it, worked out
    *   from the active manifest and the server's settings (`Plugin.config`,
-   *   #697), and for a Household unit the household's retained document too;
-   *   an unreadable stored manifest rejects the ability, and a process with
-   *   no manifest reader serves no unit. Consent is not part of "served"
+   *   #697), and for a Household or User unit the unit's own retained
+   *   document and secrets too (#581, #228); an unreadable stored manifest
+   *   rejects the ability, and a process with no manifest reader serves no
+   *   unit. Consent is not part of "served"
    *   (#1149; removes #1061, #1063): a unit that still owes a required
    *   permission stays servable, and the intersection of `Granted` rows
    *   below is what denies the ungranted slug. Whether a unit has consented
@@ -732,14 +729,15 @@ export class PermissionsService {
       return notServable;
     }
 
-    // The plugin secrets set for the unit and the server count toward
-    // conformance only where the active manifest requires one, so a plugin
-    // that requires none costs no query here (#581).
-    const secrets = (
-      await loadJudgedSecretNames(this.db, { plugins: [{ id: plugin.id, manifest: activeManifest }], units: [unit] })
-    ).of(unit, plugin.id);
-
-    if (!this.isUnitServed(unit, unitEnablement, activeManifest, plugin.config, secrets)) {
+    // The unit half of the serving predicate (#225): the dormancy rule judges
+    // the server's settings for every unit and a household's or user's own
+    // by its own part, plugin secrets included where the active manifest
+    // requires one (#697, #581, #228). The settings plugin code reads through
+    // `unit()` ask the same shared judgement, so the two cannot disagree on
+    // what "served" means. Dormancy is independent of the switch, and consent
+    // is deliberately absent (#1149): an unmet required permission is the
+    // ability's to deny, grant by grant.
+    if (!(await judgePluginUnitServed(this.db, { manifest: activeManifest, plugin, unit, unitEnablement }))) {
       return notServable;
     }
 
@@ -960,44 +958,6 @@ export class PermissionsService {
 
       return false;
     });
-  }
-
-  /**
-   * The unit half of the serving predicate, for a unit that is switched on
-   * (#225): a unit is served when the dormancy rule finds no dormancy in it
-   * (#1151). The rule judges the server's settings (`Plugin.config` and the
-   * Server unit's plugin secrets) against the active manifest for every unit
-   * (#697, #581), and a Household unit's own retained document and secrets
-   * too; per-user settings belong to #228. The feature-state derivation and
-   * the permission catalog's count of the consent decisions an edit affects
-   * run the same rule, so the three cannot disagree on what "served" means.
-   *
-   * Dormancy is independent of the switch: a unit's switch survives a scope
-   * narrowing, a schema tightening or a server settings change, so a
-   * switched-on unit can still serve nothing.
-   *
-   * Consent is deliberately absent (#1149; removes #1061, #1063): an unmet
-   * required permission is the ability's to deny, grant by grant, not a reason
-   * to stop serving. `PluginConsentStandingService` in `@bge/plugin` answers
-   * whether a unit has consented.
-   */
-  private isUnitServed(
-    unit: PluginUnit,
-    unitEnablement: PluginUnitEnablement,
-    manifest: PluginActiveManifest,
-    serverConfig: Prisma.JsonValue,
-    secrets: JudgedSecretSets,
-  ): boolean {
-    const dormancy = pluginUnitDormancyOf({
-      scopeType: unit.scopeType,
-      manifest,
-      serverDocument: serverConfig,
-      serverSecrets: secrets.serverSecrets,
-      householdDocument: unitEnablement.retainedConfig,
-      householdSecrets: secrets.householdSecrets,
-    });
-
-    return isPluginUnitServed(unitEnablement, dormancy);
   }
 
   private loadApiKeyGraph(apiKeyId: string) {

@@ -203,7 +203,7 @@ describe('PluginFeatureStateService', () => {
     // The household's document conforms to the manifest's schema, so the unit
     // is not dormant unless a test arranges a cause (#1151).
     db.householdPlugin.findUnique.mockResolvedValue({ enabled: true, config: {} } as never);
-    db.userPlugin.findUnique.mockResolvedValue({ enabled: true } as never);
+    db.userPlugin.findUnique.mockResolvedValue({ enabled: true, config: {} } as never);
     // No consent act recorded unless a test says otherwise (#1153).
     mockConsentActGroups(db);
     db.pluginGrant.findMany.mockResolvedValue(householdHappyGrants as never);
@@ -725,6 +725,30 @@ describe('PluginFeatureStateService', () => {
       const result = await service.resolveForUnit('plg_1', USER_UNIT);
 
       expect(result).toMatchObject({ served: true, dormancy: null });
+    });
+
+    // A user's own settings are judged by the user part, as a household's
+    // are by the household part (#228). The user part here types webhookUrl
+    // as a string, so 42 is a document it rejects.
+    it('a user unit whose document fails the user schema reads needs_configuration and is not served (#228)', async () => {
+      db.plugin.findUnique.mockResolvedValue(
+        pluginRow({
+          manifestJson: {
+            ...manifest,
+            config: { ...manifest.config, user: { schema: WEBHOOK_SCHEMA, required: false, secrets: [] } },
+          },
+        }) as never,
+      );
+      db.userPlugin.findUnique.mockResolvedValue({ enabled: true, config: { webhookUrl: 42 } } as never);
+
+      const result = await service.resolveForUnit('plg_1', USER_UNIT);
+
+      expect(result).toMatchObject({ served: false, state: 'needs_configuration', dormancy: 'needs_configuration' });
+
+      // The same document, fixed, serves.
+      db.userPlugin.findUnique.mockResolvedValue({ enabled: true, config: { webhookUrl: 'https://x.test' } } as never);
+
+      await expect(service.resolveForUnit('plg_1', USER_UNIT)).resolves.toMatchObject({ served: true, dormancy: null });
     });
 
     it("a user unit never reads dormant over the plugin's scope while the server's settings fit — user consent is legal at any plugin scope (#225, #697)", async () => {

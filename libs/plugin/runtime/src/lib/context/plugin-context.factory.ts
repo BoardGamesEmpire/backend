@@ -20,6 +20,7 @@ import { PluginEmitNotDeclaredError } from '../loader/loader.errors';
 import { PluginSecretSnapshotService } from '../secrets/plugin-secret-snapshot.service';
 import { toPluginActorView } from './plugin-actor-view.projection';
 import { buildPluginHttp } from './plugin-http';
+import { PluginUnitSettingsReader } from './plugin-unit-settings.reader';
 import { createRefusalLog } from './refusal-log';
 
 export interface PluginContextInput {
@@ -56,6 +57,7 @@ export class PluginContextFactory {
     private readonly auditContext: AuditContextService,
     private readonly secureHttp: SecureHttpService,
     private readonly activity: PluginActivityRecorder,
+    private readonly unitSettings: PluginUnitSettingsReader,
   ) {}
 
   create(input: PluginContextInput): PluginContext {
@@ -63,8 +65,8 @@ export class PluginContextFactory {
       pluginId: input.pluginId,
       slug: input.slug,
       logger: this.buildLogger(input.slug),
-      config: this.buildConfigAccessor(input.slug),
-      secrets: this.buildSecretAccessor(input.slug),
+      config: this.buildConfigAccessor(input.slug, input.pluginId),
+      secrets: this.buildSecretAccessor(input.slug, input.pluginId),
       events: this.buildEventPublisher(input, input.manifest),
       actor: this.buildActorAccessor(),
       http: buildPluginHttp(
@@ -89,20 +91,28 @@ export class PluginContextFactory {
     };
   }
 
-  private buildConfigAccessor(slug: string): PluginConfigAccessor {
+  /**
+   * The server's settings from their snapshot, and the acting unit's from
+   * the database on every call, refused when that unit is not served (#581,
+   * #228).
+   */
+  private buildConfigAccessor(slug: string, pluginId: string): PluginConfigAccessor {
     return {
       current: (): Readonly<Record<string, unknown>> => this.configService.snapshotFor(slug),
+      unit: (): Promise<Readonly<Record<string, unknown>>> => this.unitSettings.config(slug, pluginId),
     };
   }
 
   /**
    * The server's plugin secrets, read from their own snapshot on every call
    * so a rotation reaches a plugin that keeps its context from load time
-   * (#581). Never merged into `config`.
+   * (#581), and the acting unit's, read and judged on every call as its
+   * settings are. Never merged into `config`.
    */
-  private buildSecretAccessor(slug: string): PluginSecretAccessor {
+  private buildSecretAccessor(slug: string, pluginId: string): PluginSecretAccessor {
     return {
       current: (): Readonly<Record<string, string>> => this.secretSnapshots.snapshotFor(slug),
+      unit: (): Promise<Readonly<Record<string, string>>> => this.unitSettings.secrets(slug, pluginId),
     };
   }
 

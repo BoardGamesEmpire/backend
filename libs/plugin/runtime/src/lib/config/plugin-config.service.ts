@@ -167,7 +167,7 @@ function describeType(value: unknown): string {
  * than another plugin's, but a mutable "immutable" snapshot is a bug
  * regardless of radius.
  */
-function deepFreeze<T>(value: T): T {
+export function deepFreeze<T>(value: T): T {
   if (Array.isArray(value)) {
     for (const item of value) {
       deepFreeze(item);

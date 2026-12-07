@@ -60,8 +60,8 @@ export interface SecretReadInput {
 export interface SecretChangeInput extends SecretReadInput {
   /**
    * The set secrets' times as the caller's transaction already read them,
-   * for a caller that had to judge the change before writing it (the
-   * household switch-on). Read here when left out.
+   * for a caller that had to judge the change before writing it (a
+   * household's or a user's switch-on). Read here when left out.
    */
   readonly before?: PluginSecretTimestamps;
 
@@ -125,11 +125,11 @@ export class PluginSecretService {
   /**
    * One unit's secret change, in the caller's transaction, after the locks
    * that transaction takes for the settings document (#581). Every settings
-   * writer runs it: the server and household settings PATCHes and the
-   * household switch-on. It reads the set secrets' times before the change
-   * (unless the caller already did), writes the changes, and reads the
-   * status after, so the writer's response and its event's snapshots come
-   * from the same transaction as the write.
+   * writer runs it: the server, household and user settings PATCHes and the
+   * household and user switch-ons (#228). It reads the set secrets' times
+   * before the change (unless the caller already did), writes the changes,
+   * and reads the status after, so the writer's response and its event's
+   * snapshots come from the same transaction as the write.
    */
   async applyChanges(tx: Prisma.TransactionClient, input: SecretChangeInput): Promise<PluginSecretChangeResult> {
     if (input.changes === null) {
@@ -334,8 +334,8 @@ export function secretTimestampsOf(status: readonly PluginSecretStatus[]): Plugi
  * in the order `write` applies them. A sent value always changes its secret,
  * even one equal to what is stored: values are never decrypted to compare. A
  * clear changes only a secret that is set. A writer that must judge the
- * change before it writes (the household switch-on) asks this; `write`
- * answers by the same rule at the rows.
+ * change before it writes (a household's or a user's switch-on) asks this;
+ * `write` answers by the same rule at the rows.
  */
 export function changedSecretNames(changes: PluginSecretChanges, setNow: PluginSecretTimestamps): readonly string[] {
   return Object.keys(changes)

@@ -50,6 +50,15 @@ const UNIT_ROW = { id: 'up-1', userId: USER_ID, pluginId: 'plugin-1', enabled: t
 // The user's secrets' status as the consent act service answers it (#581): names and times, no value.
 const USER_SECRETS = [{ name: 'personalToken', set: false, updatedAt: null }];
 const SHA = 'b'.repeat(64);
+// A user's settings as the unit lifecycle reads them (#228): never a value.
+const USER_SETTINGS = {
+  schema: { type: 'object', properties: { digestDay: { type: 'string' } } },
+  required: false,
+  config: { digestDay: 'monday' },
+  secrets: [
+    { name: 'personalToken', label: 'Personal token', description: null, required: true, set: true, updatedAt: null },
+  ],
+};
 const ANSWER = { permissionSlug: 'read:public_content', status: PluginGrantStatus.Granted, riskLevel: RiskLevel.Low };
 const DECIDED_AT = new Date('2026-11-14T00:00:00Z');
 const ACT = { id: 'act-1', kind: 'Toggle', decidedAt: DECIDED_AT, presentation: {} } as never;
@@ -100,7 +109,7 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
   let presentation: jest.Mocked<
     Pick<PluginConsentPresentationService, 'presentForUnitBySlug' | 'presentStagedForUnitBySlug'>
   >;
-  let units: jest.Mocked<Pick<PluginUnitLifecycleService, 'disableUser'>>;
+  let units: jest.Mocked<Pick<PluginUnitLifecycleService, 'disableUser' | 'readUserSettings' | 'updateUserConfig'>>;
   let featureState: jest.Mocked<Pick<PluginFeatureStateService, 'resolveForUnitBySlug'>>;
   let inventory: jest.Mocked<Pick<PluginInventoryService, 'listForUser'>>;
   let activity: jest.Mocked<Pick<PluginActivityReader, 'readBySlug'>>;
@@ -121,6 +130,8 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
     };
     units = {
       disableUser: jest.fn().mockResolvedValue({ unit: UNIT_ROW, secrets: USER_SECRETS }),
+      readUserSettings: jest.fn().mockResolvedValue(USER_SETTINGS),
+      updateUserConfig: jest.fn().mockResolvedValue({ unit: UNIT_ROW, secrets: USER_SECRETS }),
     };
     featureState = { resolveForUnitBySlug: jest.fn().mockResolvedValue(FEATURE_STATE) };
     inventory = { listForUser: jest.fn().mockResolvedValue(INVENTORY_PAGE as never) };
@@ -216,6 +227,27 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
         act: actBody,
         unit: { ...(UNIT_ROW as object), secrets: USER_SECRETS },
       });
+    });
+
+    // A user's switch-on carries their own settings, as a household's does (#228).
+    it("enable passes the user's settings document and secrets to the switch-on (#228)", async () => {
+      await firstValueFrom(
+        controller.enable('demo-sink', {
+          manifestSha256: SHA,
+          answers: [ANSWER],
+          config: { digestDay: 'monday' },
+          secrets: { personalToken: 'the-users-token' },
+        }),
+      );
+
+      expect(consentActs.switchOn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          unit,
+          actorId: USER_ID,
+          config: { digestDay: 'monday' },
+          secrets: { personalToken: 'the-users-token' },
+        }),
+      );
     });
 
     it('toggle records one answer with the unit, the actor, the sha and the locale (#1150)', async () => {
@@ -327,6 +359,46 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
     expect(disabled.unit).toEqual(UNIT_ROW);
   });
 
+  // A user's own settings (#228): the session user is the unit and the actor,
+  // so no other user's settings are addressable.
+  describe('your own plugin settings (#228)', () => {
+    it("updateConfig writes the session user's settings and answers the unit with its secrets' status", async () => {
+      const result = await firstValueFrom(
+        controller.updateConfig('demo-sink', {
+          config: { digestDay: 'monday' },
+          secrets: { personalToken: 'the-users-token' },
+        }),
+      );
+
+      expect(units.updateUserConfig).toHaveBeenCalledWith({
+        slug: 'demo-sink',
+        userId: USER_ID,
+        actorId: USER_ID,
+        config: { digestDay: 'monday' },
+        secrets: { personalToken: 'the-users-token' },
+      });
+      expect(result).toEqual({
+        message: expect.objectContaining({ key: 'success.plugin.config_updated', args: { slug: 'demo-sink' } }),
+        unit: { ...(UNIT_ROW as object), secrets: USER_SECRETS },
+      });
+      expect(JSON.stringify(result)).not.toContain('the-users-token');
+    });
+
+    it("readSettings reads the session user's settings in the request locale and lists no value", async () => {
+      auditContext.getLocale.mockReturnValue('de');
+
+      const result = await firstValueFrom(controller.readSettings('demo-sink'));
+
+      expect(units.readUserSettings).toHaveBeenCalledWith({
+        slug: 'demo-sink',
+        userId: USER_ID,
+        actorId: USER_ID,
+        locale: 'de',
+      });
+      expect(result).toEqual(USER_SETTINGS);
+    });
+  });
+
   it('featureStates renders the session user as the unit, locale from CLS', async () => {
     auditContext.getLocale.mockReturnValue('de');
 
@@ -396,6 +468,8 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
       ['enable', () => controller.enable('demo-sink', { manifestSha256: SHA, answers: [] })],
       ['reviewConsent', () => controller.reviewConsent('demo-sink', { manifestSha256: SHA, answers: [ANSWER] })],
       ['disable', () => controller.disable('demo-sink')],
+      ['updateConfig', () => controller.updateConfig('demo-sink', { config: {} })],
+      ['readSettings', () => controller.readSettings('demo-sink')],
       ['featureStates', () => controller.featureStates('demo-sink')],
       ['activity', () => controller.activity('demo-sink', {})],
     ] as const)('the floor holds on the %s route too — before the service is asked', (_name, invoke) => {
@@ -405,6 +479,8 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
       expect(consentActs.switchOn).not.toHaveBeenCalled();
       expect(consentActs.review).not.toHaveBeenCalled();
       expect(units.disableUser).not.toHaveBeenCalled();
+      expect(units.updateUserConfig).not.toHaveBeenCalled();
+      expect(units.readUserSettings).not.toHaveBeenCalled();
       expect(featureState.resolveForUnitBySlug).not.toHaveBeenCalled();
       expect(activity.readBySlug).not.toHaveBeenCalled();
     });
@@ -521,6 +597,8 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
       ['toggleConsent', ':slug/consent/toggle', RequestMethod.POST],
       ['reviewConsent', ':slug/consent/review', RequestMethod.POST],
       ['disable', ':slug/disable', RequestMethod.POST],
+      ['updateConfig', ':slug/settings', RequestMethod.PATCH],
+      ['readSettings', ':slug/settings', RequestMethod.GET],
       ['featureStates', ':slug/features', RequestMethod.GET],
       ['activity', ':slug/activity', RequestMethod.GET],
     ] as const)('binds %s to %s', (handler, path, method) => {
@@ -528,7 +606,7 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
       expect(Reflect.getMetadata('method', UserPluginsController.prototype[handler])).toBe(method);
     });
 
-    it('registers exactly the consent, unit-enablement and activity routes, with no per-permission grant route (#1150, #67)', () => {
+    it('registers exactly the consent, unit-enablement, settings and activity routes, with no per-permission grant route (#1150, #67, #228)', () => {
       const handlers = Object.getOwnPropertyNames(UserPluginsController.prototype).filter(
         (name) =>
           name !== 'constructor' &&
@@ -542,6 +620,8 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
         'toggleConsent',
         'reviewConsent',
         'disable',
+        'updateConfig',
+        'readSettings',
         'featureStates',
         'activity',
       ]);

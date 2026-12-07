@@ -37,10 +37,11 @@ model UserPlugin {
   /// code, not whether the unit is served.
   enabled Boolean @default(true)
 
-  /// Per-user plugin settings (the manifest's `config.user` part governs the
-  /// shape, #581). Ships with the unit enablement but has no writer yet — the
-  /// part's `required` gate, write path, and config-updated event are #228
-  /// (#59 C4).
+  /// The user's settings document. The active manifest's `config.user` part
+  /// governs its shape (#581); a document its schema rejects reads as
+  /// dormant (`needs_configuration`) until the user supplies one that
+  /// conforms (#1151, #228). The switch-on and settings writes validate the
+  /// document they are given.
   config Json @default("{}")
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)

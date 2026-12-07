@@ -73,14 +73,16 @@ function IsObjectWhenSent(validationOptions?: ValidationOptions): PropertyDecora
  * undeclared TOP-LEVEL properties, and nesting keeps it from stripping the
  * plugin's own keys. `secrets` is nested for the same reason. Semantic
  * validation, against the manifest's settings part for the addressed scope,
- * `config.server` or `config.household`, happens in the runtime service, not
- * here, so a document's issues and the secrets' come back in one 422.
+ * `config.server`, `config.household` or `config.user` (#228), happens in the
+ * runtime service, not here, so a document's issues and the secrets' come
+ * back in one 422.
  */
 export class UpdatePluginConfigDto {
   @ApiPropertyOptional({
     description:
       "The full settings document for the addressed scope, validated against the plugin manifest's settings part " +
-      'for it: config.server or config.household. Left out, the document is unchanged. Send config, secrets or both.',
+      'for it: config.server, config.household or config.user. Left out, the document is unchanged. Send config, ' +
+      'secrets or both.',
     type: 'object',
     additionalProperties: true,
   })

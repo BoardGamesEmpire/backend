@@ -338,7 +338,7 @@ class UnitStateDto implements PluginInventoryUnitState {
     description:
       'What keeps the unit from running apart from the two switches, its own and the Server switch. It is ' +
       'present whether or not the unit is switched on, so a client can say what switching it on would meet. ' +
-      'It leaves one refusal out: the first switch-on of a plugin whose manifest requires household ' +
+      'It leaves one refusal out: the first switch-on of a plugin whose manifest requires household or user ' +
       'settings must bring a document, even where an empty one fits the schema, and is refused with ' +
       'PLUGIN_UNIT_CONFIG_REQUIRED and documentRequired true when it brings none. ' +
       'unavailable: the server cannot run it for this unit, because the stored manifest cannot be read ' +
