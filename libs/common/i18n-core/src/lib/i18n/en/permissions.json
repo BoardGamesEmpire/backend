@@ -55,6 +55,8 @@
   "create:platform": "Add a platform.",
   "update:platform": "Edit a platform.",
   "delete:platform": "Delete a platform.",
+  "create:store": "Add a store to the server's list, such as a store a digital game was bought from.",
+  "update:store": "Rename a store, change its site address, or retire it and bring it back.",
   "read:event_occurrence": "View the dates of an event you attend.",
   "read:event_occurrence:household": "View the dates of your household's events.",
   "read:event_occurrence:friends": "View the dates of the events of a friend that friends can see.",

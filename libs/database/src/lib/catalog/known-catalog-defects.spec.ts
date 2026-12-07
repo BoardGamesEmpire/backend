@@ -144,14 +144,16 @@ const DECLARED_GLOBAL_STAFF_GRANTS: readonly DeclaredGrant[] = [
   ['delete:game_play_session:moderate', SystemRole.Admin, Action.delete, ResourceType.GamePlaySession],
   ['delete:game_play_session:moderate', SystemRole.Moderator, Action.delete, ResourceType.GamePlaySession],
 
-  // Install-wide reference data: platforms, the games catalogue and the
-  // gateways games are imported through. There is no household or event these
-  // rows belong to, so there is no coordinate a condition could bind them to —
-  // unconditioned is the only shape they can take, and curating them is what
-  // `Admin` is for.
+  // Server-wide reference data: platforms, the stores digital copies are
+  // bought from (#933), the games catalog and the gateways games are
+  // imported through. There is no household or event these rows belong to, so
+  // there is no coordinate a condition could bind them to — unconditioned is
+  // the only shape they can take, and curating them is what `Admin` is for.
   ['create:platform', SystemRole.Admin, Action.create, ResourceType.Platform],
   ['update:platform', SystemRole.Admin, Action.update, ResourceType.Platform],
   ['delete:platform', SystemRole.Admin, Action.delete, ResourceType.Platform],
+  ['create:store', SystemRole.Admin, Action.create, ResourceType.Store],
+  ['update:store', SystemRole.Admin, Action.update, ResourceType.Store],
   ['create:platform_game', SystemRole.Admin, Action.create, ResourceType.PlatformGame],
   ['update:platform_game', SystemRole.Admin, Action.update, ResourceType.PlatformGame],
   ['delete:platform_game', SystemRole.Admin, Action.delete, ResourceType.PlatformGame],

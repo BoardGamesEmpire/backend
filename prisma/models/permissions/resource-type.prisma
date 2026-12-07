@@ -48,6 +48,7 @@ enum ResourceType {
   PlatformGame
   RuleVariant
   SessionPlayer
+  Store
 
   // ─── Household ──────────────────────────────────────────
   Household

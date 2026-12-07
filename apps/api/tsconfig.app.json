@@ -122,6 +122,9 @@
       "path": "../../libs/api/language/tsconfig.lib.json"
     },
     {
+      "path": "../../libs/api/store/tsconfig.lib.json"
+    },
+    {
       "path": "../../libs/common/i18n/tsconfig.lib.json"
     },
     {

@@ -41,6 +41,7 @@ import type { Redis } from '@bge/redis';
 import { CACHE_REDIS_CLIENT, createCacheModuleStore, QUEUE_REDIS_CLIENT, RedisModule } from '@bge/redis';
 import { SafeHttpModule } from '@bge/safe-http';
 import { SecureHttpModule } from '@bge/secure-http';
+import { StoreModule } from '@bge/store';
 import { PrivacyPolicyModule, SystemSettingsModule } from '@bge/system-settings';
 import { UpstreamAccountModule } from '@bge/upstream-account';
 import { UserModule } from '@bge/user';
@@ -259,6 +260,7 @@ import { apiPluginModuleOptions } from './plugin-module.options';
     PrivacyPolicyModule,
     QuotasModule,
     SafeHttpModule,
+    StoreModule,
     SystemSettingsModule,
     // A user's own upstream accounts under users/me/upstream-accounts (#935).
     UpstreamAccountModule,

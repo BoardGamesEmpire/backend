@@ -300,6 +300,10 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'update:platform',
     'delete:platform',
 
+    // Store. No delete: a store is retired, never deleted (#933).
+    'create:store',
+    'update:store',
+
     // DataGateway
     'read:data_gateway',
     'create:data_gateway',

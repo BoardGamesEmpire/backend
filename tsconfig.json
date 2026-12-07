@@ -34,6 +34,9 @@
       "path": "./libs/api/language"
     },
     {
+      "path": "./libs/api/store"
+    },
+    {
       "path": "./libs/api/system-settings"
     },
     {

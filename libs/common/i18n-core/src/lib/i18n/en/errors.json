@@ -69,6 +69,10 @@
   "game_release": {
     "not_found": "Release with ID {id} not found"
   },
+  "store": {
+    "not_found": "Store with ID {id} not found",
+    "name_taken": "There is already a store named {name}, counting names that differ only in capital letters as the same. Choose another name."
+  },
   "data_gateway": {
     "not_found": "DataGateway with ID {id} not found.",
     "not_found_or_denied": "DataGateway with ID {id} not found or access denied.",

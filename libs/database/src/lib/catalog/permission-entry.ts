@@ -118,6 +118,7 @@ export type SubjectWhereInput = ForEverySubject<{
   RuleVariant: Prisma.RuleVariantWhereInput;
   SafeHttpPolicy: Prisma.SafeHttpPolicyWhereInput;
   SessionPlayer: Prisma.SessionPlayerWhereInput;
+  Store: Prisma.StoreWhereInput;
 
   // System
   SystemSetting: Prisma.SystemSettingWhereInput;
@@ -202,6 +203,7 @@ export type SubjectScalarField = ForEverySubject<{
   RuleVariant: Prisma.RuleVariantScalarFieldEnum;
   SafeHttpPolicy: Prisma.SafeHttpPolicyScalarFieldEnum;
   SessionPlayer: Prisma.SessionPlayerScalarFieldEnum;
+  Store: Prisma.StoreScalarFieldEnum;
 
   // System
   SystemSetting: Prisma.SystemSettingScalarFieldEnum;

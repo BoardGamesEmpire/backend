@@ -1,0 +1,40 @@
+// Where a digital copy of a game is sold, such as Steam or the PlayStation
+// Store (#933). A store is retired, never deleted, so a copy that names one
+// keeps it.
+model Store {
+  id String @id @default(cuid(2))
+
+  // One plain name. Names are unique ignoring case, through the migration's
+  // `stores_name_lower_key` index on lower(name), which Prisma can't express.
+  name String
+
+  // The store's site, https only. Stored and returned, never fetched by the
+  // server.
+  siteUrl String? @map("site_url")
+
+  // A fixed key for a seeded store, such as `steam`. It never changes, and a
+  // sync finds its store by it. A store a server admin adds has none, unless
+  // a later seeded store has its name and the seed gives it that key.
+  key String? @unique
+
+  // When a server admin retired the store. A retired store can't be newly
+  // chosen for a copy, and the store list leaves it out unless asked.
+  retiredAt DateTime? @map("retired_at") @db.Timestamptz(3)
+
+  // The server admin who added the store, null for a seeded one or once that
+  // user is deleted. Kept only to scope the client request id; no reader is
+  // told who added a store.
+  createdBy   User?   @relation("StoresCreated", fields: [createdById], references: [id], onDelete: SetNull)
+  createdById String? @map("created_by_id")
+
+  // The key a server admin's client sent with the add, so a retried add
+  // answers the store it made rather than STORE_NAME_TAKEN (ADR 0002, #933).
+  // Unique per adder; null for a seeded store and an add sent without one.
+  clientRequestId String? @map("client_request_id")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([createdById, clientRequestId], map: "store_created_by_client_request_id_unique")
+  @@map("stores")
+}

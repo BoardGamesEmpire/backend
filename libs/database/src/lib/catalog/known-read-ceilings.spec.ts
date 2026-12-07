@@ -200,6 +200,9 @@ const KNOWN_READ_CEILINGS: PinnedReadCeilings = {
   },
   RuleVariant: {},
   SessionPlayer: {},
+  // No role reads stores through a grant: the store list is open to anyone,
+  // signed in or not (#933).
+  Store: {},
   Household: {
     User: { 'read:households:friends': 'binds user.id', 'read:households': 'binds user.id' },
     HouseholdOwner: { 'read:household': 'binds householdId' },
