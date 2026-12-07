@@ -241,6 +241,13 @@ export class StoreService {
     id: string,
     dataFor: (stored: StoreSnapshot) => Prisma.StoreUpdateInput | null,
   ): Promise<StoreChange> {
+    // A path id is unvalidated text, and Postgres refuses a NUL character in
+    // text: with one, the lock below would fail as a database error, not a 404.
+    // No store's id holds one, so it is a store that never was (#933).
+    if (id.includes('\u0000')) {
+      throw storeNotFound(id);
+    }
+
     return this.db.$transaction(async (tx) => {
       await tx.$queryRaw(Prisma.sql`SELECT id FROM stores WHERE id = ${id} FOR NO KEY UPDATE`);
 

@@ -508,6 +508,20 @@ describe('StoreService', () => {
         expect(emitter.emit).not.toHaveBeenCalled();
       });
 
+      it.each([
+        ['update', () => service.update('a\u0000b', { name: 'Renamed' })],
+        ['retire', () => service.retire('a\u0000b')],
+        ['restore', () => service.restore('a\u0000b')],
+      ])(
+        'answers STORE_NOT_FOUND for an id with a NUL character, never asking the database (%s, #933)',
+        async (_, call) => {
+          await expect(call()).rejects.toMatchObject(
+            refusal(HttpStatus.NOT_FOUND, 'STORE_NOT_FOUND', 'errors.store.not_found', { id: 'a\u0000b' }),
+          );
+          expect(db.$transaction).not.toHaveBeenCalled();
+        },
+      );
+
       it('answers STORE_NOT_FOUND for an id that never was a store (#933)', async () => {
         givenStored(null);
 

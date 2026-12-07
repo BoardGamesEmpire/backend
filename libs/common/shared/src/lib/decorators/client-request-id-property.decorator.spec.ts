@@ -41,6 +41,14 @@ describe('ClientRequestIdProperty (#252)', () => {
     await expect(validated({ clientRequestId })).resolves.toMatchObject({ properties: ['clientRequestId'] });
   });
 
+  // Postgres refuses a NUL in text; a key with one would reach the replay
+  // lookup and fail there as a database error instead of a 400 (#933).
+  it('rejects a key containing a NUL character', async () => {
+    await expect(validated({ clientRequestId: 'k\u0000' })).resolves.toMatchObject({
+      properties: ['clientRequestId'],
+    });
+  });
+
   // The global pipe's implicit conversion would otherwise accept these as the
   // strings '5', 'true' and '[object Object]', and every create keyed with an
   // object would share the last one, each replaying the first (#252).

@@ -2,7 +2,7 @@ import { i18nValidationMessage } from '@bge/i18n-core';
 import { applyDecorators } from '@nestjs/common';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsOptional, IsString, MaxLength, MinLength, NotContains } from 'class-validator';
 
 /**
  * Wire-contract cap on a client request id (#210, #251, #252). Generous enough
@@ -67,6 +67,9 @@ export function ClientRequestIdProperty(
     IsString({ message: i18nValidationMessage('validation.isString') }),
     MinLength(1, { message: i18nValidationMessage('validation.minLength') }),
     MaxLength(MAX_CLIENT_REQUEST_ID_LENGTH, { message: i18nValidationMessage('validation.maxLength') }),
+    // Postgres refuses a NUL in text, so a key carrying one would pass the
+    // checks above and fail in the replay lookup as a database error, not a 400 (#933).
+    NotContains('\u0000', { message: i18nValidationMessage('validation.noNullCharacter') }),
     // Trim before length validation so a whitespace-only key collapses to '' and
     // fails MinLength (a 400) rather than reaching the service, where it would be
     // normalized away and silently cost the caller its retry guarantee. Trimming
