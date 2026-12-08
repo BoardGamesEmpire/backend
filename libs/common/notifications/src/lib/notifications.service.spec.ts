@@ -43,6 +43,26 @@ describe('NotificationsService', () => {
     });
   });
 
+  // A caller writing under a row lock passes its transaction, so the
+  // notification commits or rolls back with what it read (#1649).
+  it("writes a create through the caller's transaction when given one", async () => {
+    const tx = { notification: { create: jest.fn().mockResolvedValue({}) } };
+
+    await service.create(
+      {
+        userId: 'user-1',
+        type: NotificationType.FriendRequestReceived,
+        payload: { friendshipId: 'f-1', requesterId: 'user-2', requesterName: 'Riley' },
+      },
+      tx as never,
+    );
+
+    expect(tx.notification.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ userId: 'user-1', type: NotificationType.FriendRequestReceived }),
+    });
+    expect(db.notification.create).not.toHaveBeenCalled();
+  });
+
   it('persists a batch of typed creates', async () => {
     db.notification.createMany.mockResolvedValue({ count: 1 } as never);
 

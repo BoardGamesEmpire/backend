@@ -1,3 +1,4 @@
+import type { Prisma } from '@bge/database';
 import { DatabaseService, NotificationType } from '@bge/database';
 import { Injectable, Logger } from '@nestjs/common';
 import { InputJsonValue } from '@prisma/client/runtime/client';
@@ -16,8 +17,16 @@ export class NotificationsService {
 
   constructor(private readonly db: DatabaseService) {}
 
-  async create<T extends NotificationType>(input: CreateNotificationInput<T>): Promise<void> {
-    await this.db.notification.create({
+  /**
+   * Writes one notification. `client` is a caller's transaction, for a
+   * notification that must commit or roll back with the caller's own reads
+   * and writes, such as one written under a row lock.
+   */
+  async create<T extends NotificationType>(
+    input: CreateNotificationInput<T>,
+    client: Prisma.TransactionClient = this.db,
+  ): Promise<void> {
+    await client.notification.create({
       data: {
         userId: input.userId,
         type: input.type,

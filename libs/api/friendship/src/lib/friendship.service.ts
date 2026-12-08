@@ -264,9 +264,9 @@ export class FriendshipService {
    *   row is reoriented so the blocker becomes the `requester` (so only the
    *   blocker can later unblock via {@link remove}).
    *
-   * The write lands only on the row as it was read: the same status and the
-   * same requester. A row another write moved in between is read and checked
-   * again, up to {@link WRITE_ATTEMPTS} times. So a response a concurrent one
+   * The write lands only on the row as it was read: the same status, the
+   * same requester and the same answer time. A row another write moved in
+   * between is read and checked again, up to {@link WRITE_ATTEMPTS} times. So a response a concurrent one
    * overtook is refused on the row as it now stands: a withdrawal never undoes
    * an accept, and an accept never lands on a request asked again the other
    * way. A block, which can end a friendship from any status, lands on the
@@ -436,10 +436,13 @@ export class FriendshipService {
 
   /**
    * Writes `data` to a row the actor may change, only while the row is as
-   * `read` found it. The requester is pinned along with the status: a
-   * request withdrawn and asked again the other way round is Pending again,
-   * and the status alone can't tell it from the one read. A miss throws
-   * Prisma's not-found error, for the caller to read the row again.
+   * `read` found it. The requester and the answer time are pinned along with
+   * the status: a request withdrawn and asked again the other way round is
+   * Pending again, and a declined request asked again and declined again is
+   * Declined again by the same requester, and the status alone can't tell
+   * either from the one read. A block written over the second would record
+   * the first answer as its event's `before` (#1649). A miss throws Prisma's
+   * not-found error, for the caller to read the row again.
    */
   private updateAsRead(read: Friendship, data: Prisma.FriendshipUpdateInput) {
     return this.db.friendship.update({
@@ -447,6 +450,7 @@ export class FriendshipService {
         id: read.id,
         requesterId: read.requesterId,
         status: read.status,
+        respondedAt: read.respondedAt,
         // eslint-disable-next-line no-restricted-syntax -- single-row write by id, not a collection read
         AND: this.abilityService.getCurrentResourceConditions(ResourceType.Friendship, Action.update),
       },

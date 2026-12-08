@@ -347,6 +347,41 @@ describe('FriendshipService', () => {
       });
     });
 
+    // A declined request asked again and declined again is Declined by the
+    // same requester again: only the answer time tells it from the row read.
+    // Pinned, a block written over the second answer reads it first, so its
+    // event's `before` is the row it wrote over (#1649).
+    it('writes a block on the answer as read, reading it again when it was answered again (#1649)', async () => {
+      const firstAnswer = new Date('2026-12-01T10:00:00.000Z');
+      const secondAnswer = new Date('2026-12-02T10:00:00.000Z');
+      db.friendship.findUnique
+        .mockResolvedValueOnce(
+          friendship({
+            requesterId: OTHER,
+            addresseeId: ME,
+            status: FriendshipStatus.Declined,
+            respondedAt: firstAnswer,
+          }),
+        )
+        .mockResolvedValueOnce(
+          friendship({
+            requesterId: OTHER,
+            addresseeId: ME,
+            status: FriendshipStatus.Declined,
+            respondedAt: secondAnswer,
+          }),
+        );
+      db.friendship.update
+        .mockRejectedValueOnce(notFound())
+        .mockResolvedValueOnce(friendship({ requesterId: ME, addresseeId: OTHER, status: FriendshipStatus.Blocked }));
+
+      await service.respond('f-1', FriendshipStatus.Blocked);
+
+      expect(db.friendship.update.mock.calls[0][0].where).toMatchObject({ respondedAt: firstAnswer });
+      expect(db.friendship.update.mock.calls[1][0].where).toMatchObject({ respondedAt: secondAnswer });
+      expect(eventEmitter.emit.mock.calls[0][1]).toMatchObject({ before: { respondedAt: secondAnswer } });
+    });
+
     // A request withdrawn and asked again the other way round is Pending
     // again, so the status alone can't tell it from the one read. Pinning
     // the requester refuses an accept of what is now the actor's own request.
