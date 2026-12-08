@@ -1,4 +1,5 @@
 import { DatabaseService, isPrismaDependentRecordNotFoundError, NotificationType } from '@bge/database';
+import { logFailure } from '@bge/logger';
 import { NotificationsService } from '@bge/notifications-service';
 import { StorageService } from '@bge/storage';
 import type { StorageLocator } from '@boardgamesempire/storage-contract';
@@ -69,7 +70,7 @@ export class MediaContributionPurgeService {
         },
       });
     } catch (error) {
-      this.logger.error(`Purged ${job.mediaObjectId} but failed to notify ${job.contributedById}`, error);
+      logFailure(this.logger, `Purged ${job.mediaObjectId} but failed to notify ${job.contributedById}`, error);
     }
   }
 }

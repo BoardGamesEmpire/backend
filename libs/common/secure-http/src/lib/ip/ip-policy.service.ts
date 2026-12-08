@@ -1,3 +1,4 @@
+import { logFailure } from '@bge/logger';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { DEFAULT_PRIVATE_CIDRS, PERMANENT_BLOCKED_CIDRS, PERMANENT_BLOCKED_HOSTNAMES } from '../constants';
 import type { DnsResolver, ResolvedAddress } from '../dns/dns-resolver.interface';
@@ -89,13 +90,7 @@ export class IpPolicyService {
     try {
       resolved = await this.dns.resolveAll(hostname);
     } catch (err) {
-      this.logger.error(
-        `DNS resolution failed for hostname ${hostname}: ${err instanceof Error ? err.message : String(err)}`,
-        {
-          hostname,
-          error: err instanceof Error ? err.stack : String(err),
-        },
-      );
+      logFailure(this.logger, `DNS resolution failed for hostname ${hostname}`, err);
 
       if (err instanceof DnsResolutionError) {
         return this.reject({

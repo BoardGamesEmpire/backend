@@ -110,7 +110,7 @@ describe('AuthenticatedGateway', () => {
       data: { statusCode: 500, error: 'Internal Server Error', message: 'fr:errors.request.failed' },
     });
     expect(resolve).toHaveBeenCalledWith(expect.objectContaining({ acceptLanguage: 'fr' }));
-    expect(logged).toHaveBeenCalledWith(expect.stringContaining('socket-1'), outage);
+    expect(logged).toHaveBeenCalledWith(`WS connection failed: socketId=socket-1: ${outage.message}`, outage.stack);
   });
 
   it('refuses a handshake during a database outage 503 DATABASE_UNAVAILABLE (#1172)', async () => {
@@ -252,7 +252,11 @@ describe('AuthenticatedGateway', () => {
 
       await expect(handshake(middleware, client)).resolves.toBeUndefined();
       expect(client.data).toMatchObject({ locale: 'en' });
-      expect(warned).toHaveBeenCalledWith(expect.stringContaining('socket-1'), expect.anything());
+      // One argument: nestjs-pino drops a second one at warn, so the error's
+      // message rides in the line (#1426).
+      expect(warned.mock.calls).toEqual([
+        ["WS locale resolution failed; continuing with 'en': socketId=socket-1: supported locales not loaded"],
+      ]);
     });
   });
 

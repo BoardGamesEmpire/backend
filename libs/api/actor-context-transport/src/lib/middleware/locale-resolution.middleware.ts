@@ -1,5 +1,6 @@
 import { actorUserId, AuditContextInternalService, AuditContextService } from '@bge/actor-context';
 import { FALLBACK_LOCALE, LocaleResolutionService } from '@bge/i18n';
+import { describeThrown } from '@bge/logger';
 import type { NestMiddleware } from '@nestjs/common';
 import { Injectable, Logger } from '@nestjs/common';
 import type { NextFunction, Request, Response } from 'express';
@@ -45,10 +46,9 @@ export class LocaleResolutionMiddleware implements NestMiddleware {
           acceptLanguage: req.headers['accept-language'],
         });
       } catch (error) {
-        this.logger.warn(
-          `Locale resolution failed; continuing with '${FALLBACK_LOCALE}'`,
-          error instanceof Error ? error.stack : undefined,
-        );
+        // Warn, not error: the fallback is deliberate. The error's message
+        // rides in the line (#1426).
+        this.logger.warn(`Locale resolution failed; continuing with '${FALLBACK_LOCALE}': ${describeThrown(error)}`);
       }
 
       this.auditContextInternal.setLocale(locale);

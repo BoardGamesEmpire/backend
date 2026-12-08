@@ -21,19 +21,22 @@
       "path": "../../common/content-format/tsconfig.lib.json"
     },
     {
-      "path": "../vocabulary/tsconfig.lib.json"
-    },
-    {
       "path": "../../common/utils/tsconfig.lib.json"
     },
     {
       "path": "../../proto/gateway/tsconfig.lib.json"
     },
     {
+      "path": "../../gateway/driver/contract/tsconfig.lib.json"
+    },
+    {
       "path": "../../common/webhooks/tsconfig.lib.json"
     },
     {
       "path": "../../gateway/driver/runtime/tsconfig.lib.json"
+    },
+    {
+      "path": "../../common/logger/tsconfig.lib.json"
     },
     {
       "path": "../../common/testing/tsconfig.lib.json"
@@ -46,6 +49,9 @@
     },
     {
       "path": "../gateway-coordinator-client/tsconfig.lib.json"
+    },
+    {
+      "path": "../vocabulary/tsconfig.lib.json"
     },
     {
       "path": "../../common/services/tsconfig.lib.json"
@@ -67,9 +73,6 @@
     },
     {
       "path": "../../common/i18n/tsconfig.lib.json"
-    },
-    {
-      "path": "../../gateway/driver/contract/tsconfig.lib.json"
     }
   ],
   "exclude": ["jest.config.ts", "jest.config.cts", "src/**/*.spec.ts", "src/**/*.test.ts"]

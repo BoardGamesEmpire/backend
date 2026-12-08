@@ -4,6 +4,7 @@ import { Action, DatabaseService, ResourceType } from '@bge/database';
 import type { DataGatewayLink } from '@bge/game';
 import { gameListScope, GameService } from '@bge/game';
 import { t } from '@bge/i18n';
+import { logFailure } from '@bge/logger';
 import { AbilityService, everyAbilityCan, resolveScopeSubjectId, ScopeComposer } from '@bge/permissions';
 import type { SearchGameResult } from '@boardgamesempire/proto-gateway';
 import { ResultStatus } from '@boardgamesempire/proto-gateway';
@@ -128,7 +129,7 @@ export class GameSearchService {
   private searchLocal(dto: SearchQueryDto, scope: LocalSearchScope): Observable<WsGameSearchResult[]> {
     return from(this.queryLocalGames(dto.query, scope, dto.pageSize, dto.offset, dto)).pipe(
       catchError((err) => {
-        this.logger.error('Local search failed', err);
+        logFailure(this.logger, 'Local search failed', err);
         return of([]);
       }),
     );
@@ -300,7 +301,7 @@ export class GameSearchService {
           results,
         })),
         catchError((err) => {
-          this.logger.error('External search failed', err);
+          logFailure(this.logger, 'External search failed', err);
           return of({ correlationId, results: [] } satisfies SearchGamesResponse);
         }),
       );
@@ -351,7 +352,7 @@ export class GameSearchService {
           this.coordinator.fetchExpansions({ correlationId, gatewayId, baseExternalId: externalId, locale }),
         ).pipe(
           catchError((err) => {
-            this.logger.error(`Expansions fetch failed for DataGateway ${gatewayId}`, err);
+            logFailure(this.logger, `Expansions fetch failed for DataGateway ${gatewayId}`, err);
             return of<SearchGameResult>({ correlationId, gatewayId, status: ResultStatus.RESULT_STATUS_UNAVAILABLE });
           }),
           tap({ complete: () => finished.add(index) }),

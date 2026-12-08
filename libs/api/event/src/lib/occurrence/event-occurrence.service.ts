@@ -14,9 +14,17 @@ import {
   ResourceType,
 } from '@bge/database';
 import { CodedHttpException, t } from '@bge/i18n';
+import { logFailure } from '@bge/logger';
 import { AbilityService, resolveActingUserIdOrNull, ScopeComposer } from '@bge/permissions';
 import type { PaginatedRows, PaginationQueryDto } from '@bge/shared';
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  HttpException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Http } from '@status/codes';
 import assert from 'node:assert';
@@ -399,11 +407,17 @@ export class EventOccurrenceService {
         games: games.filter((game) => !removedIds.has(game.id)),
       };
     } catch (error) {
-      this.logger.error(`Error updating occurrence ${occurrenceId} for event ${eventId}`, error);
+      // A refusal the route is specified to produce: rethrown, not logged as a failure (#238).
+      if (error instanceof HttpException && error.getStatus() < 500) {
+        throw error;
+      }
+
       if (isPrismaDependentRecordNotFoundError(error)) {
+        this.logger.debug(`Updating occurrence ${occurrenceId} for event ${eventId}: the scoped write matched no row`);
         throw new ForbiddenException(t('common.forbidden.update'));
       }
 
+      logFailure(this.logger, `Error updating occurrence ${occurrenceId} for event ${eventId}`, error);
       throw error;
     }
   }
@@ -497,11 +511,17 @@ export class EventOccurrenceService {
 
       return { ...removed, policy: serveOccurrencePolicy(removed.policy, canReadPolicy), availabilityVotes, games };
     } catch (error) {
-      this.logger.error(`Error removing occurrence ${occurrenceId} from event ${eventId}`, error);
+      // A refusal the route is specified to produce: rethrown, not logged as a failure (#238).
+      if (error instanceof HttpException && error.getStatus() < 500) {
+        throw error;
+      }
+
       if (isPrismaDependentRecordNotFoundError(error)) {
+        this.logger.debug(`Removing occurrence ${occurrenceId} from event ${eventId}: the scoped write matched no row`);
         throw new ForbiddenException(t('common.forbidden.remove'));
       }
 
+      logFailure(this.logger, `Error removing occurrence ${occurrenceId} from event ${eventId}`, error);
       throw error;
     }
   }
@@ -686,11 +706,17 @@ export class EventOccurrenceService {
 
       return { ...updated, policy: serveOccurrencePolicy(updated.policy, canReadPolicy), availabilityVotes, games };
     } catch (error) {
-      this.logger.error(`Error transitioning occurrence ${occurrenceId} to ${newStatus}`, error);
+      // A refusal the route is specified to produce: rethrown, not logged as a failure (#238).
+      if (error instanceof HttpException && error.getStatus() < 500) {
+        throw error;
+      }
+
       if (isPrismaDependentRecordNotFoundError(error)) {
+        this.logger.debug(`Transitioning occurrence ${occurrenceId} to ${newStatus}: the scoped write matched no row`);
         throw new ForbiddenException(t('common.forbidden.update'));
       }
 
+      logFailure(this.logger, `Error transitioning occurrence ${occurrenceId} to ${newStatus}`, error);
       throw error;
     }
   }

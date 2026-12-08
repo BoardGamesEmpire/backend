@@ -10,6 +10,7 @@ import {
   RiskLevel,
   SERVER_SCOPE_SENTINEL,
 } from '@bge/database';
+import { logFailure } from '@bge/logger';
 import type { PluginConsentRefPayload } from '@bge/notifications-service';
 import type { StaticAnalysisReport } from '@boardgamesempire/plugin-analysis';
 import { gatingFindings } from '@boardgamesempire/plugin-analysis';
@@ -79,7 +80,6 @@ import { PluginConsentNotifier } from '../notifications/plugin-consent-notifier.
 import type { PluginModuleOptions } from '../plugin-module.options';
 import { MODULE_OPTIONS_TOKEN } from '../plugin-module.options';
 import { MANIFEST_CATEGORY_TO_PRISMA } from '../registry/plugin-category.map';
-import { logFailure } from '../util/log-failure';
 import { compareForEscalations, deniedRequiredServerSlugs } from './escalation-comparator';
 import { CLEARED_STAGED_UPDATE } from './staged-update.columns';
 import type { ManifestComparisonView, UpdateEscalationComparison } from './update-escalation.types';
@@ -2236,7 +2236,7 @@ export class PluginUpdateService {
     } catch (err) {
       logFailure(
         this.logger,
-        `Failed to work out which consent units to tell that ${plugin.slug} ${next.manifest.version} is staged: `,
+        `Failed to work out which consent units to tell that ${plugin.slug} ${next.manifest.version} is staged`,
         err,
       );
       return;

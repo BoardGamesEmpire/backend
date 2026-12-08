@@ -27,6 +27,9 @@
       "path": "../../common/mail/tsconfig.lib.json"
     },
     {
+      "path": "../../common/logger/tsconfig.lib.json"
+    },
+    {
       "path": "../../common/testing/tsconfig.lib.json"
     },
     {

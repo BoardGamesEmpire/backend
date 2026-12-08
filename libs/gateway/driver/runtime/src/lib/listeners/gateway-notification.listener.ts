@@ -1,5 +1,6 @@
 import type { DataGateway } from '@bge/database';
 import { DatabaseService, NotificationType } from '@bge/database';
+import { logFailure } from '@bge/logger';
 import { findServerAdminIds, NotificationsService } from '@bge/notifications-service';
 import { Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
@@ -102,10 +103,7 @@ export class GatewayNotificationListener {
 
       this.logger.log(`Told ${adminIds.length} server admin(s) that DataGateway ${gatewayId} was auto-disabled`);
     } catch (err) {
-      this.logger.error(
-        `Failed to tell the server admins that DataGateway ${gatewayId} was auto-disabled`,
-        err instanceof Error ? err.stack : String(err),
-      );
+      logFailure(this.logger, `Failed to tell the server admins that DataGateway ${gatewayId} was auto-disabled`, err);
     }
   }
 
@@ -187,10 +185,7 @@ export class GatewayNotificationListener {
 
       this.logger.log(`Told ${toTell.length} server admin(s) that DataGateway ${gatewayId} lost [${lost.join(', ')}]`);
     } catch (err) {
-      this.logger.error(
-        `Failed to tell the server admins that DataGateway ${gatewayId} lost capabilities`,
-        err instanceof Error ? err.stack : String(err),
-      );
+      logFailure(this.logger, `Failed to tell the server admins that DataGateway ${gatewayId} lost capabilities`, err);
     }
   }
 

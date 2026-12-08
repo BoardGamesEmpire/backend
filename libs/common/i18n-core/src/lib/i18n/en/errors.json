@@ -175,7 +175,6 @@
     "supplier_not_attending": "The attendee offering this game is not attending the event.",
     "only_nominator_withdraw": "Only the nominator can withdraw a nomination.",
     "forbidden_withdraw": "You don't have permission to withdraw this nomination.",
-    "vote_failed": "Failed to cast vote.",
     "forbidden_resolve": "You don't have permission to resolve this nomination.",
     "invalid_resolution": "Must be \"Approved\" or \"Rejected\".",
     "forbidden_decide": "You don't have permission to decide on this nomination.",

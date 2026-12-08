@@ -1,4 +1,5 @@
 import { DatabaseService, NotificationType, SystemRole } from '@bge/database';
+import { logFailure } from '@bge/logger';
 import type {
   CreateNotificationInput,
   NotificationPayloadMap,
@@ -8,7 +9,6 @@ import type {
 import { NotificationsService } from '@bge/notifications-service';
 import { Injectable, Logger } from '@nestjs/common';
 import { chunk } from '../util/chunk';
-import { logFailure } from '../util/log-failure';
 
 /**
  * How many household ids one member read names, and how many rows one
@@ -119,7 +119,7 @@ export class PluginConsentNotifier {
         this.owedRows(NotificationType.PluginUpdateStaged, ref, units, recipients),
       );
     } catch (err) {
-      logFailure(this.logger, `Failed to tell the consent units that ${refLabel(ref)} is staged: `, err);
+      logFailure(this.logger, `Failed to tell the consent units that ${refLabel(ref)} is staged`, err);
     }
   }
 
@@ -149,7 +149,7 @@ export class PluginConsentNotifier {
       );
       await this.write(ref, 'update-activated', this.activatedRows(ref, units.settled, recipients));
     } catch (err) {
-      logFailure(this.logger, `Failed to tell the consent units that ${refLabel(ref)} was activated: `, err);
+      logFailure(this.logger, `Failed to tell the consent units that ${refLabel(ref)} was activated`, err);
     }
   }
 
@@ -232,7 +232,7 @@ export class PluginConsentNotifier {
     } catch (err) {
       logFailure(
         this.logger,
-        `Failed to write the ${kind} notifications for ${refLabel(ref)} after ${written} of ${rows.length}: `,
+        `Failed to write the ${kind} notifications for ${refLabel(ref)} after ${written} of ${rows.length}`,
         err,
       );
       return;

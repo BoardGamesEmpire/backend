@@ -10,7 +10,13 @@ import {
   paginationQuery,
   shippedReadReaches,
 } from '@bge/testing';
-import { BadRequestException, ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  InternalServerErrorException,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { DataGatewayService } from './data-gateway.service';
 import { WITH_SECTIONS } from './data-gateway.view';
 import type { CreateDataGatewayDto, UpdateDataGatewayDto } from './dto';
@@ -474,18 +480,24 @@ describe('DataGatewayService', () => {
   // is indistinguishable from a real defect to log-based alerting.
   describe('error logging', () => {
     let errorLog: jest.SpyInstance;
+    let debugLog: jest.SpyInstance;
 
     beforeEach(() => {
       errorLog = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      debugLog = jest.spyOn(Logger.prototype, 'debug').mockImplementation();
     });
 
-    afterEach(() => errorLog.mockRestore());
+    afterEach(() => {
+      errorLog.mockRestore();
+      debugLog.mockRestore();
+    });
 
     it('getById answers an unknown id with a 404 and no error log', async () => {
       db.dataGateway.findUniqueOrThrow.mockRejectedValue(noRowMatched());
 
       await expect(service.getById('gw-1')).rejects.toThrow(NotFoundException);
       expect(errorLog).not.toHaveBeenCalled();
+      expect(debugLog).toHaveBeenCalledWith('Fetching DataGateway with ID gw-1: the scoped read matched no row');
     });
 
     it('update answers an unknown id with a 404 and no error log', async () => {
@@ -502,12 +514,61 @@ describe('DataGatewayService', () => {
       expect(errorLog).not.toHaveBeenCalled();
     });
 
+    it.each([
+      {
+        name: 'update',
+        run: (service: DataGatewayService) => service.update('gw-1', { name: 'New' } as UpdateDataGatewayDto),
+        doing: 'Updating',
+      },
+      { name: 'delete', run: (service: DataGatewayService) => service.delete('gw-1'), doing: 'Deleting' },
+    ])('$name logs a scoped write that matched no row at debug, and no error (#238)', async ({ run, doing }) => {
+      db.dataGateway.findFirst.mockResolvedValue(LIVE);
+      db.dataGateway.update.mockRejectedValue(noRowMatched());
+
+      await expect(run(service)).rejects.toThrow(ForbiddenException);
+      expect(debugLog).toHaveBeenCalledWith(`${doing} DataGateway with ID gw-1: the scoped write matched no row`);
+      expect(errorLog).not.toHaveBeenCalled();
+    });
+
     it('still logs an unexpected failure at error level', async () => {
       const failure = new Error('connection reset');
       db.dataGateway.findUniqueOrThrow.mockRejectedValue(failure);
 
       await expect(service.getById('gw-1')).rejects.toBe(failure);
-      expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('gw-1'), failure);
+      expect(errorLog).toHaveBeenCalledWith('Error fetching DataGateway with ID gw-1: connection reset', failure.stack);
+    });
+
+    it.each([
+      {
+        name: 'update',
+        run: (service: DataGatewayService) => service.update('gw-1', { name: 'New' } as UpdateDataGatewayDto),
+        doing: 'updating',
+      },
+      { name: 'delete', run: (service: DataGatewayService) => service.delete('gw-1'), doing: 'deleting' },
+    ])(
+      '$name still logs an unexpected failure with its message and stack, and rethrows it unchanged (#238)',
+      async ({ run, doing }) => {
+        const failure = new Error('db down');
+        db.dataGateway.findFirst.mockResolvedValue(LIVE);
+        db.dataGateway.update.mockRejectedValue(failure);
+
+        await expect(run(service)).rejects.toBe(failure);
+        expect(errorLog).toHaveBeenCalledWith(`Error ${doing} DataGateway with ID gw-1: db down`, failure.stack);
+      },
+    );
+
+    // Only a client error is a refusal: a 5xx `HttpException` is a server
+    // failure, and still gets the error log (#238).
+    it('logs a 5xx HttpException as a failure', async () => {
+      const failure = new InternalServerErrorException();
+      db.dataGateway.findFirst.mockResolvedValue(LIVE);
+      db.dataGateway.update.mockRejectedValue(failure);
+
+      await expect(service.update('gw-1', { name: 'New' } as UpdateDataGatewayDto)).rejects.toBe(failure);
+      expect(errorLog).toHaveBeenCalledWith(
+        `Error updating DataGateway with ID gw-1: ${failure.message}`,
+        failure.stack,
+      );
     });
   });
 });

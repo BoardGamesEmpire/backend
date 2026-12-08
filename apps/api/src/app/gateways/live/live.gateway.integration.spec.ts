@@ -1084,8 +1084,8 @@ describe('LiveGateway (over a real socket) (#1533)', () => {
       });
       expect(membersOf(topic)).toEqual([]);
       expect(logged).toHaveBeenCalledWith(
-        expect.stringContaining('subscribe'),
-        expect.objectContaining({ message: 'a bug in the type' }),
+        expect.stringMatching(/^Unhandled exception on subscribe: socketId=.+: a bug in the type$/),
+        expect.stringMatching(/^Error: a bug in the type\n\s+at /),
       );
       expect(socket.connected).toBe(true);
       expect(await subscribed(socket, topic)).toMatchObject({ topic });

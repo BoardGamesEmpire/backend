@@ -16,6 +16,7 @@ import {
 import { CodedHttpException, t } from '@bge/i18n';
 import { InviteService } from '@bge/invites';
 import { canonicalizeTag } from '@bge/locale';
+import { logFailure } from '@bge/logger';
 import {
   AbilityService,
   PermissionsService,
@@ -588,10 +589,11 @@ export class HouseholdService {
       }
 
       if (isPrismaDependentRecordNotFoundError(error)) {
+        this.logger.debug(`Updating household with id ${id}: the scoped write matched no row`);
         throw await this.scopedWriteRefusal(id, t('common.forbidden.update'));
       }
 
-      this.logger.error(`Error updating household with id ${id}`, error);
+      logFailure(this.logger, `Error updating household with id ${id}`, error);
       throw error;
     }
   }
@@ -946,6 +948,7 @@ export class HouseholdService {
       // A scoped-update miss: the actor may not delete this household
       // (owner-only), or a concurrent delete got there first.
       if (isPrismaDependentRecordNotFoundError(error)) {
+        this.logger.debug(`Deleting household with id ${id}: the scoped write matched no row`);
         throw await this.scopedWriteRefusal(id, t('common.forbidden.delete'));
       }
 
@@ -956,7 +959,7 @@ export class HouseholdService {
         throw error;
       }
 
-      this.logger.error(`Error deleting household with id ${id}`, error);
+      logFailure(this.logger, `Error deleting household with id ${id}`, error);
       throw error;
     }
   }
@@ -1116,10 +1119,11 @@ export class HouseholdService {
       }
 
       if (isPrismaDependentRecordNotFoundError(error)) {
+        this.logger.debug(`Restoring household with id ${id}: the scoped write matched no row`);
         throw await this.restoreRefusal(id);
       }
 
-      this.logger.error(`Error restoring household with id ${id}`, error);
+      logFailure(this.logger, `Error restoring household with id ${id}`, error);
       throw error;
     }
   }

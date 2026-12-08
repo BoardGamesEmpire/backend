@@ -617,24 +617,32 @@ describe('PermissionsService', () => {
       expect(del).toHaveBeenCalledWith('bge:user:permissions:user-1');
     });
 
-    it('invalidateUser swallows a cache failure (best-effort; TTL is the backstop)', async () => {
+    it('invalidateUser swallows a cache failure and logs its message and stack (#1426)', async () => {
+      // Best-effort; the TTL is the backstop.
       const logError = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-      jest.spyOn(cache, 'del').mockRejectedValueOnce(new Error('redis unreachable'));
+      const failure = new Error('redis unreachable');
+      jest.spyOn(cache, 'del').mockRejectedValueOnce(failure);
 
       await expect(service.invalidateUser('user-1')).resolves.toBeUndefined();
-      expect(logError).toHaveBeenCalledTimes(1);
-      expect(logError).toHaveBeenCalledWith(expect.stringContaining('Failed to delete'), expect.any(Error));
+      expect(logError.mock.calls).toEqual([
+        ['Failed to delete the cached permission graph for user user-1: redis unreachable', failure.stack],
+      ]);
     });
 
-    it('invalidateUser swallows a failed token write, and logs it apart from a failed delete', async () => {
+    it('invalidateUser swallows a failed token write, and logs it apart from a failed delete (#1426)', async () => {
       // The graph is gone, but a load the eviction overtook can still cache
       // what it read, so the log has to say which of the two failed.
       const logError = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-      jest.spyOn(cache, 'set').mockRejectedValueOnce(new Error('OOM command not allowed'));
+      const failure = new Error('OOM command not allowed');
+      jest.spyOn(cache, 'set').mockRejectedValueOnce(failure);
 
       await expect(service.invalidateUser('user-1')).resolves.toBeUndefined();
-      expect(logError).toHaveBeenCalledTimes(1);
-      expect(logError).toHaveBeenCalledWith(expect.stringContaining('version token'), expect.any(Error));
+      expect(logError.mock.calls).toEqual([
+        [
+          'Failed to replace the version token of the permission graph for user user-1: a load that began before this change can still cache what it read: OOM command not allowed',
+          failure.stack,
+        ],
+      ]);
     });
 
     it('invalidateUsers evicts the rest when one eviction fails', async () => {
@@ -695,17 +703,16 @@ describe('PermissionsService', () => {
       expect(del).toHaveBeenCalledWith(`bge:apikey:scopes:key-${unique - 1}`);
     });
 
-    it('logs and swallows a failed eviction (#440)', async () => {
+    it('logs and swallows a failed eviction, keeping its message and stack (#440, #1426)', async () => {
       const logError = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-      jest.spyOn(cache, 'del').mockRejectedValueOnce(new Error('redis unreachable'));
+      const failure = new Error('redis unreachable');
+      jest.spyOn(cache, 'del').mockRejectedValueOnce(failure);
 
       await expect(service.invalidateApiKey('key-1')).resolves.toBeUndefined();
 
-      expect(logError).toHaveBeenCalledTimes(1);
-      expect(logError).toHaveBeenCalledWith(
-        expect.stringContaining('API key scope graph for key key-1'),
-        expect.any(Error),
-      );
+      expect(logError.mock.calls).toEqual([
+        ['Failed to delete the cached API key scope graph for key key-1: redis unreachable', failure.stack],
+      ]);
     });
 
     it('a load that began before the eviction is not served afterwards (#440)', async () => {

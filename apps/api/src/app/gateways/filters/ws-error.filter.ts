@@ -9,6 +9,7 @@ import {
   t,
   translateValidationErrors,
 } from '@bge/i18n';
+import { logFailure } from '@bge/logger';
 import type { WsErrorPayload } from '@bge/shared';
 import { WsErrorEvents } from '@bge/shared';
 import { ArgumentsHost, Catch, HttpException, Logger, WsExceptionFilter } from '@nestjs/common';
@@ -85,7 +86,7 @@ export class WsErrorFilter implements WsExceptionFilter {
 
     // Anything else is unexpected, a WsException included: its text was
     // written for whoever threw it, not for the client.
-    this.logger.error(`Unhandled exception on ${frame.pattern}: socketId=${client.id}`, exception);
+    logFailure(this.logger, `Unhandled exception on ${frame.pattern}: socketId=${client.id}`, exception);
     const failed = renderMarker(t('errors.request.failed'), this.i18n, this.auditContext);
     client.emit(WsErrorEvents.Exception, wsErrorPayload(Http.InternalServerError, failed, frame));
   }
@@ -117,7 +118,7 @@ export class WsErrorFilter implements WsExceptionFilter {
       return wsExceptionPayload(renderErrorBody(status, exception.getResponse(), this.i18n, this.auditContext), frame);
     } catch (error) {
       const status = exception.getStatus();
-      this.logger.error(`Could not translate the ${status} on ${frame.pattern}`, error);
+      logFailure(this.logger, `Could not translate the ${status} on ${frame.pattern}`, error);
       return wsErrorPayload(status, reasonPhrase(status), frame);
     }
   }

@@ -256,6 +256,190 @@ const noNestedCeiling = {
   },
 };
 
+// #1426: nestjs-pino drops an error passed after a log call's message. Its
+// `Logger` takes the last argument after the message as the context and hands
+// the rest to pino as printf values, which a message with no placeholder never
+// prints. So `this.logger.error('Could not save', error)` writes a line with
+// neither the error's message nor its stack. A fallback such as `error
+// instanceof Error ? error.stack : String(error)` loses a throw that isn't an
+// Error the same way, whatever its alternate (`String(error)`, `error`,
+// `undefined`): nestjs-pino reads a stack only from a string that looks like
+// one. A caught error goes to `logFailure(logger, message, error)` from
+// @bge/logger instead.
+//
+// A named rule, not a `no-restricted-syntax` selector, for the reason
+// `bge/no-nested-ceiling` gives above: a lib's own `no-restricted-syntax`
+// replaces the root's, and a rule under its own name is replaced by nothing. A
+// selector could not tell a caught error from any other name, either.
+//
+// It checks calls at a Nest log level on a receiver named for a logger
+// (`logger`, `this.logger`, `ctx.context.logger`), and reports each argument
+// after the message that is the fallback above or a caught error, under any
+// name: a `catch` binding, or the first parameter of a callback passed to
+// `.catch()` or rxjs's `catchError`, of the `onRejected` callback in
+// `.then(onFulfilled, onRejected)`, of an rxjs observer's `error` callback
+// (`subscribe({ error })` or `subscribe(next, error)`), or of a class method
+// named `catch`, which is how a Nest exception filter receives its exception.
+// A thenable class's own `catch(onRejected)` method would match as well; no
+// class here has one. An `as`, `satisfies`, `!` or `<T>` around the argument
+// changes nothing. The name match also takes in better-auth's logger, which
+// keeps an Error, so its sites carry a disable that says so.
+//
+// It reports the dropped argument, not the call, so an
+// `eslint-disable-next-line` goes on the line above that argument, which in a
+// multi-line call is not the line above the call.
+//
+// What it cannot see is an error that reaches the call some other way: stored
+// in another variable first, or handed to a helper method that logs it, such
+// as a `rethrowFailure(error: unknown)` that catch blocks call. In the helper
+// the error is a plain parameter like any other. Nothing short of type
+// information could follow those. It also leaves alone an object after the
+// message, though nestjs-pino drops that the same way. The spec is
+// `libs/scripts/src/eslint-rules/`.
+const LOG_LEVELS = new Set(['error', 'warn', 'log', 'debug', 'verbose', 'fatal']);
+const TYPE_WRAPPERS = new Set(['TSAsExpression', 'TSSatisfiesExpression', 'TSNonNullExpression', 'TSTypeAssertion']);
+
+function isNamed(node, name) {
+  return node?.type === 'Identifier' && node.name === name;
+}
+
+/** The expression inside any `as`, `satisfies`, `!` or `<T>` around it. */
+function withoutTypeWrappers(node) {
+  let inner = node;
+  while (TYPE_WRAPPERS.has(inner.type)) {
+    inner = inner.expression;
+  }
+
+  return inner;
+}
+
+/** The variable `name` resolves to from `scope`, searching outward. */
+function findVariable(scope, name) {
+  for (let current = scope; current; current = current.upper) {
+    const variable = current.set.get(name);
+    if (variable) {
+      return variable;
+    }
+  }
+
+  return undefined;
+}
+
+/** The name of the method a call invokes: `subscribe` for `source.subscribe(…)`. */
+function calledMethodName(call) {
+  const { callee } = call;
+  if (callee.type !== 'MemberExpression' || callee.computed || callee.property.type !== 'Identifier') {
+    return undefined;
+  }
+
+  return callee.property.name;
+}
+
+/** Whether a function is handed a caught error as its first parameter. */
+function receivesCaughtError(fn) {
+  const parent = fn.parent;
+
+  // A Nest exception filter: `catch(exception, host)`.
+  if (parent.type === 'MethodDefinition') {
+    return !parent.computed && isNamed(parent.key, 'catch');
+  }
+
+  // An rxjs observer: `subscribe({ error: (e) => … })`.
+  if (parent.type === 'Property') {
+    const call = parent.parent.parent;
+
+    return (
+      propertyKeyName(parent) === 'error' &&
+      call.type === 'CallExpression' &&
+      call.arguments.includes(parent.parent) &&
+      calledMethodName(call) === 'subscribe'
+    );
+  }
+
+  if (parent.type !== 'CallExpression' || !parent.arguments.includes(fn)) {
+    return false;
+  }
+
+  const method = calledMethodName(parent);
+  if (method === 'catch' || isNamed(parent.callee, 'catchError')) {
+    return true;
+  }
+
+  // `then(onFulfilled, onRejected)` and rxjs's `subscribe(next, error)` take
+  // the error handler second.
+  return (method === 'then' || method === 'subscribe') && parent.arguments[1] === fn;
+}
+
+/** Whether `variable` holds a caught error: a catch binding, or the first parameter of a function handed one. */
+function isCaughtError(variable) {
+  return (
+    variable?.defs.some(
+      (def) =>
+        def.type === 'CatchClause' ||
+        (def.type === 'Parameter' && def.node.params[0] === def.name && receivesCaughtError(def.node)),
+    ) ?? false
+  );
+}
+
+/** Whether `node` is `X instanceof Error ? X.stack : …`, whatever the alternate. */
+function isStackFallback(node) {
+  if (node.type !== 'ConditionalExpression') {
+    return false;
+  }
+
+  const { test, consequent } = node;
+  if (
+    test.type !== 'BinaryExpression' ||
+    test.operator !== 'instanceof' ||
+    test.left.type !== 'Identifier' ||
+    !isNamed(test.right, 'Error')
+  ) {
+    return false;
+  }
+
+  return (
+    consequent.type === 'MemberExpression' &&
+    !consequent.computed &&
+    isNamed(consequent.object, test.left.name) &&
+    isNamed(consequent.property, 'stack')
+  );
+}
+
+const noDroppedLogError = {
+  meta: {
+    type: 'problem',
+    docs: { description: "Keep a logged failure's error where nestjs-pino reads it (#1426)." },
+    schema: [],
+    messages: {
+      droppedError:
+        "nestjs-pino drops an error passed after the message: it takes the value as the context or a printf argument, so neither the error's message nor its stack reaches the log. An `error instanceof Error ? error.stack : …` fallback loses a throw that isn't an Error the same way. Log a caught error with logFailure(logger, message, error) from @bge/logger (#1426). Not caught: an error stored in another variable, wrapped in an object, or passed to a helper.",
+    },
+  },
+  create(context) {
+    const sourceCode = context.sourceCode;
+
+    return {
+      CallExpression(node) {
+        const name = calledMethodName(node);
+        if (!LOG_LEVELS.has(name) || !/logger$/i.test(receiverName(node.callee.object) ?? '')) {
+          return;
+        }
+
+        const scope = sourceCode.getScope(node);
+        for (const argument of node.arguments.slice(1)) {
+          const value = withoutTypeWrappers(argument);
+          const dropped =
+            value.type === 'Identifier' ? isCaughtError(findVariable(scope, value.name)) : isStackFallback(value);
+
+          if (dropped) {
+            context.report({ node: argument, messageId: 'droppedError' });
+          }
+        }
+      },
+    };
+  },
+};
+
 // #1260: a refusal that names a code is thrown as `CodedHttpException`, whose
 // body is already the error envelope. A `{ code }` body handed to any other
 // exception class leaves its `statusCode` and `error` to whichever filter
@@ -516,6 +700,7 @@ export const bgePlugin = {
   meta: { name: 'bge' },
   rules: {
     'member-blank-lines': memberBlankLines,
+    'no-dropped-log-error': noDroppedLogError,
     'no-nested-ceiling': noNestedCeiling,
     'no-uncoded-exception-body': noUncodedExceptionBody,
     'top-level-type-imports': topLevelTypeImports,
@@ -655,6 +840,7 @@ export default [
       // Every eslint-disable comment says why, after ` -- ` (#1321).
       '@eslint-community/eslint-comments/require-description': ['error', { ignore: [] }],
       'bge/member-blank-lines': 'error',
+      'bge/no-dropped-log-error': 'error',
       'bge/no-nested-ceiling': 'error',
       'bge/no-uncoded-exception-body': 'error',
     },

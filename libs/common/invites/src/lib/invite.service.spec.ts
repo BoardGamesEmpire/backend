@@ -728,7 +728,10 @@ describe('InviteService', () => {
 
       await expect(service.createWithin(asTx(tx), params)).rejects.toBe(collision);
       expect(error).toHaveBeenCalledTimes(1);
-      expect(error).toHaveBeenCalledWith(expect.stringContaining('collided at insert'), collision);
+      expect(error).toHaveBeenCalledWith(
+        `Invite token collided at insert after its probe reported it free: ${collision.message}`,
+        collision.stack,
+      );
     });
 
     it('rethrows an unrelated identified unique rather than calling it a duplicate', async () => {

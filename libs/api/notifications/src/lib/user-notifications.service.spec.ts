@@ -1,7 +1,7 @@
 import type { Prisma } from '@bge/database';
 import { Action, NotificationType, ResourceType } from '@bge/database';
 import { t } from '@bge/i18n';
-import { UNDESCRIBED_NOTIFICATION } from '@bge/notifications-service';
+import { UNDESCRIBED_NOTIFICATION, describeNotification } from '@bge/notifications-service';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
 import { encodeKeysetCursor, keysetOlderThan } from '@bge/shared';
 import type { MockAbilityService, MockDatabaseService } from '@bge/testing';
@@ -23,6 +23,22 @@ const IMPORT_FAILED: Prisma.JsonObject = {
 
 /** Payload text no log line may carry (#1608). */
 const PAYLOAD_TEXT = 'Surprise party for Robin';
+
+/**
+ * What describing the row really throws, so a log assertion holds the exact
+ * line and a doubled or wrong suffix fails it (#1426).
+ */
+function thrownDescribing(type: string, payload: unknown): Error {
+  try {
+    describeNotification(type as NotificationType, payload as never);
+  } catch (error) {
+    if (error instanceof Error) {
+      return error;
+    }
+  }
+
+  throw new Error(`Describing a ${type} notification was expected to throw an Error`);
+}
 
 /** Rows with nothing to make a message from (#1608). */
 const UNDESCRIBABLE_ROWS = [
@@ -207,17 +223,20 @@ describe('UserNotificationsService', () => {
     );
 
     // A payload can hold names and addresses, so the log names the row alone.
-    // The stack goes over as text: nestjs-pino drops an Error object.
+    // The error's message rides in the line and the stack goes over as text:
+    // nestjs-pino drops an Error object (#1426).
     it.each(UNDESCRIBABLE_ROWS)(
       'logs $name by row id and type, with the stack and without the payload',
       async ({ type, payload }) => {
         db.notification.findMany.mockResolvedValue([notificationRow({ id: 'n-2', type, payload })]);
 
+        const thrown = thrownDescribing(type, payload);
+
         await rowsOf();
 
         expect(errorSpy.mock.calls).toEqual([
           [
-            `Could not describe notification n-2 of type ${type}`,
+            `Could not describe notification n-2 of type ${type}: ${thrown.message}`,
             expect.stringMatching(/^TypeError: [^]*\n\s+at .*describeNotification/),
           ],
         ]);
@@ -236,12 +255,15 @@ describe('UserNotificationsService', () => {
         undescribable('n-4', NotificationType.EventDeleted),
       ]);
 
+      const createdFailure = thrownDescribing(NotificationType.EventCreated, null);
+      const deletedFailure = thrownDescribing(NotificationType.EventDeleted, null);
+
       await rowsOf();
       await rowsOf();
 
       expect(errorSpy.mock.calls.map(([line]) => line)).toEqual([
-        'Could not describe notification n-2 of type EventCreated',
-        'Could not describe notification n-4 of type EventDeleted',
+        `Could not describe notification n-2 of type EventCreated: ${createdFailure.message}`,
+        `Could not describe notification n-4 of type EventDeleted: ${deletedFailure.message}`,
       ]);
       expect(debugSpy.mock.calls.filter(([line]) => String(line).startsWith('Could not describe'))).toEqual([
         ['Could not describe notification n-3 of type EventCreated'],

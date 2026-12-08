@@ -19,6 +19,7 @@ import { lockExistingHousehold } from '@bge/household';
 import { CodedHttpException, t } from '@bge/i18n';
 import type { InviteDomainEvent } from '@bge/invites';
 import { InviteService } from '@bge/invites';
+import { logFailure } from '@bge/logger';
 import {
   AbilityService,
   PermissionsService,
@@ -30,7 +31,14 @@ import type { QuotaSoftOverageEvent } from '@bge/quota';
 import { QuotaService } from '@bge/quota';
 import type { DefaultPaginationQueryDto, PaginatedRows } from '@bge/shared';
 import { webhookEnvelope, WebhookEventType } from '@bge/webhooks';
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  HttpException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Http } from '@status/codes';
 import assert from 'node:assert';
@@ -807,11 +815,17 @@ export class EventService {
       // The update read back every date, with no ceiling.
       return withEventStatus({ ...updated, policy }, updated.occurrences, initiatedAt);
     } catch (error) {
-      this.logger.error(`Error updating event with ID ${id}`, error);
+      // A refusal the route is specified to produce: rethrown, not logged as a failure (#238).
+      if (error instanceof HttpException && error.getStatus() < 500) {
+        throw error;
+      }
+
       if (isPrismaDependentRecordNotFoundError(error)) {
+        this.logger.debug(`Updating event with ID ${id}: the scoped write matched no row`);
         throw new ForbiddenException(t('common.forbidden.update'));
       }
 
+      logFailure(this.logger, `Error updating event with ID ${id}`, error);
       throw error;
     }
   }
@@ -884,11 +898,17 @@ export class EventService {
 
       return withEventStatus(event, dates, initiatedAt);
     } catch (error) {
-      this.logger.error(`Error deleting event with ID ${id}`, error);
+      // A refusal the route is specified to produce: rethrown, not logged as a failure (#238).
+      if (error instanceof HttpException && error.getStatus() < 500) {
+        throw error;
+      }
+
       if (isPrismaDependentRecordNotFoundError(error)) {
+        this.logger.debug(`Deleting event with ID ${id}: the scoped write matched no row`);
         throw new ForbiddenException(t('common.forbidden.delete'));
       }
 
+      logFailure(this.logger, `Error deleting event with ID ${id}`, error);
       throw error;
     }
   }

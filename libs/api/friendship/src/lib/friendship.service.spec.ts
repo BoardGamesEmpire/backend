@@ -5,7 +5,7 @@ import { t } from '@bge/i18n';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
 import type { MockDatabaseService } from '@bge/testing';
 import { batchTransactionCall, createTestingModuleWithDb, paginationQuery } from '@bge/testing';
-import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
 import { ExtendedNetworkProducer } from './extended-network/extended-network.producer';
 import { FriendshipService } from './friendship.service';
 
@@ -42,8 +42,14 @@ describe('FriendshipService', () => {
   let abilityService: jest.Mocked<Pick<AbilityService, 'getCurrentResourceConditions' | 'getActingUserId'>>;
   let compose: jest.SpyInstance;
   let extendedNetwork: jest.Mocked<Pick<ExtendedNetworkProducer, 'changed'>>;
+  // The service's log lines by level: a refusal the route is specified to
+  // give logs nothing at error level, and a failure still does (#238).
+  let errorLog: jest.SpyInstance;
+  let debugLog: jest.SpyInstance;
 
   beforeEach(async () => {
+    errorLog = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    debugLog = jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
     abilityService = {
       getCurrentResourceConditions: jest.fn().mockReturnValue([COND]),
       getActingUserId: jest.fn().mockReturnValue(ME),
@@ -66,7 +72,11 @@ describe('FriendshipService', () => {
     compose = jest.spyOn(ctx.module.get(ScopeComposer), 'compose');
   });
 
-  afterEach(() => jest.clearAllMocks());
+  afterEach(() => {
+    jest.clearAllMocks();
+    errorLog.mockRestore();
+    debugLog.mockRestore();
+  });
 
   describe('create', () => {
     it('rejects a self-request', async () => {
@@ -270,6 +280,8 @@ describe('FriendshipService', () => {
 
       await expect(service.respond('f-1', FriendshipStatus.Withdrawn)).rejects.toThrow(BadRequestException);
       expect(extendedNetwork.changed).not.toHaveBeenCalled();
+      // A lost race is the route's answer, not a failure (#238).
+      expect(errorLog).not.toHaveBeenCalled();
     });
 
     // A block can end a friendship from any status, so its write is not
@@ -355,9 +367,14 @@ describe('FriendshipService', () => {
           clientVersion: 'test',
         }),
       );
-      await expect(service.respond('f-1', FriendshipStatus.Blocked)).rejects.toThrow(ForbiddenException);
+      await expect(service.respond('f-1', FriendshipStatus.Blocked)).rejects.toThrow(
+        new ForbiddenException(t('errors.friendship.forbidden_modify')),
+      );
 
       expect(extendedNetwork.changed).not.toHaveBeenCalled();
+      // The scoped write matching no row is a refusal, logged at debug (#238).
+      expect(debugLog).toHaveBeenCalledWith('Mutating friendship with id f-1: the scoped write matched no row');
+      expect(errorLog).not.toHaveBeenCalled();
     });
   });
 
@@ -431,11 +448,69 @@ describe('FriendshipService', () => {
           clientVersion: 'test',
         }),
       );
-      await expect(service.remove('f-1')).rejects.toThrow(ForbiddenException);
+      await expect(service.remove('f-1')).rejects.toThrow(
+        new ForbiddenException(t('errors.friendship.forbidden_modify')),
+      );
 
       expect(extendedNetwork.changed).not.toHaveBeenCalled();
+      // The scoped delete matching no row is a refusal, logged at debug (#238).
+      expect(debugLog).toHaveBeenCalledWith('Mutating friendship with id f-1: the scoped write matched no row');
+      expect(errorLog).not.toHaveBeenCalled();
     });
   });
+
+  // The write's conditions refuse an actor with no abilities, or one whose
+  // condition can't be built, with 403 inside the try: the route's answer,
+  // rethrown as it came and not logged as a failure (#238).
+  it.each([
+    { name: 'respond', run: () => service.respond('f-1', FriendshipStatus.Blocked) },
+    { name: 'remove', run: () => service.remove('f-1') },
+  ])("$name rethrows a 403 from the write's conditions without an error log (#238)", async ({ run }) => {
+    const refusal = new ForbiddenException(t('common.forbidden.access'));
+    db.friendship.findUnique.mockResolvedValue(
+      friendship({ requesterId: OTHER, addresseeId: ME, status: FriendshipStatus.Accepted }),
+    );
+    abilityService.getCurrentResourceConditions.mockImplementation(((_type: ResourceType, action: Action) => {
+      if (action !== Action.read) {
+        throw refusal;
+      }
+
+      return [COND];
+    }) as never);
+
+    await expect(run()).rejects.toBe(refusal);
+    expect(errorLog).not.toHaveBeenCalled();
+  });
+
+  // A refusal is mapped before the error log, so only a failure reaches it:
+  // logged with its message and stack, and rethrown as it came (#238, #1426).
+  it.each([
+    {
+      name: 'respond',
+      fail: (failure: Error) => {
+        db.friendship.findUnique.mockResolvedValue(friendship({ requesterId: OTHER, addresseeId: ME }));
+        db.friendship.update.mockRejectedValue(failure);
+      },
+      run: () => service.respond('f-1', FriendshipStatus.Blocked),
+    },
+    {
+      name: 'remove',
+      fail: (failure: Error) => {
+        db.friendship.findUnique.mockResolvedValue(friendship({ status: FriendshipStatus.Accepted }));
+        db.friendship.delete.mockRejectedValue(failure);
+      },
+      run: () => service.remove('f-1'),
+    },
+  ])(
+    '$name still logs an unexpected failure with its message and stack, and rethrows it unchanged',
+    async ({ fail, run }) => {
+      const failure = new Error('db down');
+      fail(failure);
+
+      await expect(run()).rejects.toBe(failure);
+      expect(errorLog).toHaveBeenCalledWith('Error mutating friendship with id f-1: db down', failure.stack);
+    },
+  );
 
   /**
    * #515. Both reads declare their own set, the acting user's friendships, and

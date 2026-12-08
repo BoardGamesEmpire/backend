@@ -1,5 +1,6 @@
 import { actorUserId, AuditContextService } from '@bge/actor-context';
 import { DatabaseService, NotificationType } from '@bge/database';
+import { logFailure } from '@bge/logger';
 import type { CreateNotificationInput } from '@bge/notifications-service';
 import { NotificationsService } from '@bge/notifications-service';
 import { Injectable, Logger } from '@nestjs/common';
@@ -106,10 +107,7 @@ export class GameWatchListener {
         `Notified ${inputs.length} watchers of expansion import: expansionId=${gameId} baseGameIds=${baseGameIds.join(',')}`,
       );
     } catch (err) {
-      this.logger.error(
-        `GameWatchListener failed for expansionId=${gameId}`,
-        err instanceof Error ? err.stack : String(err),
-      );
+      logFailure(this.logger, `GameWatchListener failed for expansionId=${gameId}`, err);
     }
   }
 }

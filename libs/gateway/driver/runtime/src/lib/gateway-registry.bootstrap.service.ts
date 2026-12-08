@@ -1,4 +1,5 @@
 import { DatabaseService } from '@bge/database';
+import { logFailure } from '@bge/logger';
 import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { GatewayRegistryService } from './gateway-registry.service';
 import { remoteConnectionOptions } from './utils/remote-connection-options';
@@ -49,10 +50,7 @@ export class GatewayRegistryBootstrapService implements OnApplicationBootstrap {
 
         this.logger.log(`Successfully connected gateway '${gateway.name}' (${gateway.id}) during bootstrap`);
       } catch (error) {
-        this.logger.error(
-          `Failed to connect gateway '${gateway.name}' (${gateway.id}) during bootstrap`,
-          error instanceof Error ? error.stack : error,
-        );
+        logFailure(this.logger, `Failed to connect gateway '${gateway.name}' (${gateway.id}) during bootstrap`, error);
       }
     }
 

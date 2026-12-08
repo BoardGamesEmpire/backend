@@ -267,7 +267,7 @@ describe('GameShareNotificationListener', () => {
 
       expect(loggedError).toHaveBeenCalledTimes(2);
       expect(loggedError).toHaveBeenCalledWith(
-        `Failed to notify on GameShareCreated shareId=${SHARE_ID}`,
+        `Failed to notify on GameShareCreated shareId=${SHARE_ID}: DB down`,
         failure.stack,
       );
       // Logged on purpose, so cleared: the check after each test is for any other error.
@@ -282,7 +282,7 @@ describe('GameShareNotificationListener', () => {
 
       expect(notifications.create).not.toHaveBeenCalled();
       expect(loggedError).toHaveBeenCalledWith(
-        `Failed to notify on GameShareCreated shareId=${SHARE_ID}`,
+        `Failed to notify on GameShareCreated shareId=${SHARE_ID}: DB down`,
         failure.stack,
       );
       loggedError.mockClear();

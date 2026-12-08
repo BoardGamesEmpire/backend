@@ -2,6 +2,7 @@ import type { Actor, AuditContextService } from '@bge/actor-context';
 import type { DatabaseService } from '@bge/database';
 import { JobStatus, NotificationType } from '@bge/database';
 import type { NotificationsService } from '@bge/notifications-service';
+import { Logger } from '@nestjs/common';
 import type { ImportJobCompletedContext } from '../events/import.events';
 import { ImportJobCompletedEvent } from '../events/import.events';
 import { ImportJobOrigin } from '../interfaces/import-job.interface';
@@ -47,7 +48,7 @@ describe('GameWatchListener', () => {
     );
   });
 
-  afterEach(() => jest.clearAllMocks());
+  afterEach(() => jest.restoreAllMocks());
 
   it('notifies watchers of the base game, excluding the importing CLS user', async () => {
     db.gameWatch.findMany.mockResolvedValue([
@@ -142,6 +143,19 @@ describe('GameWatchListener', () => {
   it('skips re-imports (no new source)', async () => {
     await listener.handle(makeExpansionCompleted({ sourceCreated: false }));
     expect(db.gameWatch.findMany).not.toHaveBeenCalled();
+  });
+
+  it('never throws into the emitter when the watcher lookup fails, and logs it (#1426)', async () => {
+    const failure = new Error('db down');
+    const loggedError = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    db.gameWatch.findMany.mockRejectedValue(failure);
+
+    await expect(listener.handle(makeExpansionCompleted())).resolves.toBeUndefined();
+
+    expect(loggedError).toHaveBeenCalledWith(
+      'GameWatchListener failed for expansionId=exp-game-1: db down',
+      failure.stack,
+    );
   });
 
   it('does not create notifications when nobody watches the base game', async () => {

@@ -83,9 +83,20 @@ describe('UsernameVariantNotificationListener', () => {
   });
 
   it('logs and resolves when the write fails, so the user stays created (#912)', async () => {
-    notifications.create.mockRejectedValue(new Error('db down'));
+    const failure = new Error('db down');
+    notifications.create.mockRejectedValue(failure);
 
     await expect(listener.handle(created('jason'))).resolves.toBeUndefined();
-    expect(loggedError).toHaveBeenCalledWith(expect.stringContaining('user-1'), expect.any(String));
+    expect(loggedError).toHaveBeenCalledWith(
+      'Failed to notify on UsernameVariantAssigned userId=user-1: db down',
+      failure.stack,
+    );
+  });
+
+  it('keeps a thrown value that is not an Error in the log line, with no second argument (#1426)', async () => {
+    notifications.create.mockRejectedValue('db down');
+
+    await expect(listener.handle(created('jason'))).resolves.toBeUndefined();
+    expect(loggedError).toHaveBeenCalledWith('Failed to notify on UsernameVariantAssigned userId=user-1: db down');
   });
 });

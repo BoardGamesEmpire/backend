@@ -21,7 +21,13 @@ import {
   MOCK_ACTING_USER_ID,
 } from '@bge/testing';
 import type { HttpException } from '@nestjs/common';
-import { BadRequestException, ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  InternalServerErrorException,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import type { CreateGameDto, UpdateGameDto } from './dto';
 import { GAME_DESCRIPTION_MAX_LENGTH, ListGamesQueryDto } from './dto';
 import { GAME_DETAIL_INCLUDE } from './game-detail.include';
@@ -46,8 +52,14 @@ describe('GameService', () => {
   let abilityService: MockAbilityService;
   let permissions: jest.Mocked<Pick<PermissionsService, 'invalidateUser' | 'invalidateUsers'>>;
   let compose: jest.SpyInstance;
+  // The service's log lines by level: a refusal the route is specified to
+  // give logs nothing at error level, and a failure still does (#238).
+  let errorLog: jest.SpyInstance;
+  let debugLog: jest.SpyInstance;
 
   beforeEach(async () => {
+    errorLog = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    debugLog = jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
     abilityService = createMockAbilityService();
     abilityService.getCurrentResourceConditions.mockReturnValue([COND]);
     permissions = {
@@ -76,7 +88,11 @@ describe('GameService', () => {
     db.gameSource.findMany.mockResolvedValue([]);
   });
 
-  afterEach(() => jest.clearAllMocks());
+  afterEach(() => {
+    jest.clearAllMocks();
+    errorLog.mockRestore();
+    debugLog.mockRestore();
+  });
 
   /**
    * #513. `GET /games` used to take the caller's ceiling as its answer set, so
@@ -426,8 +442,25 @@ describe('GameService', () => {
 
         expect(refusal).toBeInstanceOf(exception);
         expect((refusal as HttpException).getResponse()).toEqual(message);
+        // The read matching no row is a refusal, logged at debug (#238).
+        expect(debugLog).toHaveBeenCalledWith('Fetching game with id game-1: the scoped read matched no row');
+        expect(errorLog).not.toHaveBeenCalled();
       },
     );
+  });
+
+  // The read's conditions refuse an actor with no abilities, or one whose
+  // condition can't be built, with 403 inside the try: the route's answer,
+  // rethrown as it came and not logged as a failure (#238).
+  it("readDataGatewayLinks rethrows a 403 from the read's conditions without an error log (#238)", async () => {
+    const refusal = new ForbiddenException(t('common.forbidden.access'));
+    abilityService.getCurrentResourceConditions.mockImplementation(() => {
+      throw refusal;
+    });
+
+    await expect(service.readDataGatewayLinks('game-1')).rejects.toBe(refusal);
+    expect(errorLog).not.toHaveBeenCalled();
+    expect(db.game.count).not.toHaveBeenCalled();
   });
 
   describe('getGame, with its platform games (#791)', () => {
@@ -480,6 +513,9 @@ describe('GameService', () => {
 
       await expect(service.getGame('game-1')).rejects.toThrow(exception);
 
+      // The read matching no row is a refusal, logged at debug (#238).
+      expect(debugLog).toHaveBeenCalledWith('Fetching game with id game-1: the scoped read matched no row');
+      expect(errorLog).not.toHaveBeenCalled();
       expect(db.platformGame.findMany).not.toHaveBeenCalled();
       // Nor its add-on links (#1069), works-with links, contents or
       // bundles (#1392, #1394): they would name the games linked to a game the
@@ -1217,6 +1253,8 @@ describe('GameService', () => {
 
     await expect(service.updateGame('game-1', { title: 'New' })).rejects.toThrow(NotFoundException);
     expect(db.game.update).not.toHaveBeenCalled();
+    // The 404 it raised is the route's answer, not a failure (#238).
+    expect(errorLog).not.toHaveBeenCalled();
   });
 
   it('updateGame throws Forbidden when the row exists but the caller may not change it', async () => {
@@ -1225,13 +1263,30 @@ describe('GameService', () => {
 
     await expect(service.updateGame('game-1', { title: 'New' })).rejects.toThrow(ForbiddenException);
     expect(db.game.update).not.toHaveBeenCalled();
+    expect(errorLog).not.toHaveBeenCalled();
   });
 
-  it('updateGame throws Forbidden when the row leaves the conditions before the write', async () => {
+  it('updateGame throws Forbidden when the row leaves the conditions before the write, logged at debug (#238)', async () => {
     db.game.findFirst.mockResolvedValue(userOwned);
     db.game.update.mockRejectedValue(dependentRecordNotFound());
 
-    await expect(service.updateGame('game-1', { reach: Reach.Private })).rejects.toThrow(ForbiddenException);
+    await expect(service.updateGame('game-1', { reach: Reach.Private })).rejects.toThrow(
+      new ForbiddenException(t('common.forbidden.update')),
+    );
+    expect(debugLog).toHaveBeenCalledWith('Updating game with id game-1: the scoped write matched no row');
+    expect(errorLog).not.toHaveBeenCalled();
+  });
+
+  // Only a client error is a refusal: a 5xx `HttpException` is a server
+  // failure, and still gets the error log (#238).
+  it('updateGame logs a 5xx HttpException as a failure', async () => {
+    const failure = new InternalServerErrorException();
+    db.game.findFirst.mockResolvedValue(userOwned);
+    db.game.update.mockResolvedValue({ id: 'game-1' } as Game);
+    permissions.invalidateUser.mockRejectedValue(failure);
+
+    await expect(service.updateGame('game-1', { title: 'New' })).rejects.toBe(failure);
+    expect(errorLog).toHaveBeenCalledWith(`Error updating game with id game-1: ${failure.message}`, failure.stack);
   });
 
   describe('a game the service account owns', () => {
@@ -1298,5 +1353,63 @@ describe('GameService', () => {
 
     await expect(service.deleteGame('game-1')).rejects.toThrow(BadRequestException);
     expect(db.game.delete).not.toHaveBeenCalled();
+    // The 400 it raised is the route's answer, not a failure (#238).
+    expect(errorLog).not.toHaveBeenCalled();
   });
+
+  it('deleteGame answers 403 when the delete conditions refuse the delete, logged at debug (#238)', async () => {
+    db.game.count.mockResolvedValue(1);
+    db.gameCollection.count.mockResolvedValue(0);
+    db.game.delete.mockRejectedValue(dependentRecordNotFound());
+
+    await expect(service.deleteGame('game-1')).rejects.toThrow(new ForbiddenException(t('common.forbidden.delete')));
+    expect(debugLog).toHaveBeenCalledWith('Deleting game with id game-1: the scoped write matched no row');
+    expect(errorLog).not.toHaveBeenCalled();
+  });
+
+  // A refusal is rethrown or mapped before the error log, so only a failure
+  // reaches it: logged with its message and stack, and rethrown as it came
+  // (#238, #1426).
+  it.each([
+    {
+      name: 'readDataGatewayLinks',
+      fail: (failure: Error) => db.game.findUniqueOrThrow.mockRejectedValue(failure),
+      run: (service: GameService) => service.readDataGatewayLinks('game-1'),
+      line: 'Error fetching game with id game-1: db down',
+    },
+    {
+      name: 'getGame',
+      fail: (failure: Error) => db.game.findUniqueOrThrow.mockRejectedValue(failure),
+      run: (service: GameService) => service.getGame('game-1'),
+      line: 'Error fetching game with id game-1: db down',
+    },
+    {
+      name: 'updateGame',
+      fail: (failure: Error) => {
+        db.game.findFirst.mockResolvedValue(userOwned);
+        db.game.update.mockRejectedValue(failure);
+      },
+      run: (service: GameService) => service.updateGame('game-1', { title: 'New' }),
+      line: 'Error updating game with id game-1: db down',
+    },
+    {
+      name: 'deleteGame',
+      fail: (failure: Error) => {
+        db.game.count.mockResolvedValue(1);
+        db.gameCollection.count.mockResolvedValue(0);
+        db.game.delete.mockRejectedValue(failure);
+      },
+      run: (service: GameService) => service.deleteGame('game-1'),
+      line: 'Error deleting game with id game-1: db down',
+    },
+  ])(
+    '$name still logs an unexpected failure with its message and stack, and rethrows it unchanged',
+    async ({ fail, run, line }) => {
+      const failure = new Error('db down');
+      fail(failure);
+
+      await expect(run(service)).rejects.toBe(failure);
+      expect(errorLog).toHaveBeenCalledWith(line, failure.stack);
+    },
+  );
 });

@@ -957,6 +957,24 @@ describe('HouseholdService', () => {
         response: expect.objectContaining({ key }),
       });
     });
+
+    // #238. The miss is an expected refusal: a debug line records it, and
+    // nothing reaches the error log.
+    it.each([
+      ['updateHousehold', 'Updating', () => service.updateHousehold('hh-1', { name: 'New' } as never)],
+      ['deleteHousehold', 'Deleting', () => service.deleteHousehold('hh-1')],
+    ])('%s logs the miss at debug, not as an error', async (_name, verb, act) => {
+      const debugLog = jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
+      const errorLog = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      db.household.count.mockResolvedValue(1);
+
+      await expect(act()).rejects.toThrow(ForbiddenException);
+
+      expect(debugLog).toHaveBeenCalledWith(`${verb} household with id hh-1: the scoped write matched no row`);
+      expect(errorLog).not.toHaveBeenCalled();
+      debugLog.mockRestore();
+      errorLog.mockRestore();
+    });
   });
 
   it('deleteHousehold soft-deletes under the delete policy, revokes outstanding invites to it and its events, and evicts member caches (#742)', async () => {
@@ -1066,7 +1084,10 @@ describe('HouseholdService', () => {
       db.$transaction.mockRejectedValue(failure);
 
       await expect(service.deleteHousehold('hh-1')).rejects.toBe(failure);
-      expect(loggedError).toHaveBeenCalledWith('Error deleting household with id hh-1', failure);
+      expect(loggedError).toHaveBeenCalledWith(
+        `Error deleting household with id hh-1: ${failure.message}`,
+        failure.stack,
+      );
     });
   });
 
@@ -1420,6 +1441,22 @@ describe('HouseholdService', () => {
       await expect(service.restoreHousehold('hh-1')).rejects.toThrow(NotFoundException);
 
       expect(events.emit).not.toHaveBeenCalled();
+    });
+
+    // #238. A miss is an expected refusal: a debug line records it, and
+    // nothing reaches the error log.
+    it('logs a miss at debug, not as an error', async () => {
+      const debugLog = jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
+      const errorLog = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      db.household.update.mockRejectedValue(missed());
+      db.household.count.mockResolvedValue(0);
+
+      await expect(service.restoreHousehold('hh-1')).rejects.toThrow(NotFoundException);
+
+      expect(debugLog).toHaveBeenCalledWith('Restoring household with id hh-1: the scoped write matched no row');
+      expect(errorLog).not.toHaveBeenCalled();
+      debugLog.mockRestore();
+      errorLog.mockRestore();
     });
 
     it('clears the tombstone under the update scope, matching only a deleted household', async () => {

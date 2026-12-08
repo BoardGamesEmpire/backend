@@ -27,7 +27,13 @@ import {
   rawQueryText,
   unwrapTransaction,
 } from '@bge/testing';
-import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  InternalServerErrorException,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { lineupStillAhead } from '../attendee/attendance';
 import { LINEUP_GAME_SELECT } from '../lineup/lineup-game';
@@ -139,8 +145,14 @@ describe('EventOccurrenceService', () => {
   let abilityService: MockAbilityService;
   let emitter: { emit: jest.Mock };
   let compose: jest.SpyInstance;
+  // The service's log lines by level: a refusal the route is specified to
+  // give logs nothing at error level, and a failure still does (#238).
+  let errorLog: jest.SpyInstance;
+  let debugLog: jest.SpyInstance;
 
   beforeEach(async () => {
+    errorLog = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    debugLog = jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
     abilityService = createMockAbilityService();
     abilityService.getCurrentResourceConditions.mockReturnValue([COND]);
     emitter = { emit: jest.fn() };
@@ -173,7 +185,11 @@ describe('EventOccurrenceService', () => {
       Promise.resolve(isCancelRead(query) ? [{ cancelledAt: null }] : [])) as never);
   });
 
-  afterEach(() => jest.clearAllMocks());
+  afterEach(() => {
+    jest.clearAllMocks();
+    errorLog.mockRestore();
+    debugLog.mockRestore();
+  });
 
   /** The event the next cancel read finds is cancelled (#795). */
   const eventIsCancelled = () =>
@@ -1009,13 +1025,47 @@ describe('EventOccurrenceService', () => {
       );
       expect(db.eventOccurrence.update).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
+      // The 404 it raised is the route's answer, not a failure (#238).
+      expect(errorLog).not.toHaveBeenCalled();
     });
 
-    it('still answers 403 when the update conditions refuse the write after the locked read (#1064)', async () => {
+    it('still answers 403 when the update conditions refuse the write after the locked read, logged at debug (#1064, #238)', async () => {
       db.eventOccurrence.findUnique.mockResolvedValue(makeEventOccurrence({ id: 'occ-1', eventId: 'event-1' }));
       db.eventOccurrence.update.mockRejectedValue(recordNotFound());
 
-      await expect(service.updateOccurrence('event-1', 'occ-1', { label: 'x' })).rejects.toThrow(ForbiddenException);
+      await expect(service.updateOccurrence('event-1', 'occ-1', { label: 'x' })).rejects.toThrow(
+        new ForbiddenException(t('common.forbidden.update')),
+      );
+      expect(debugLog).toHaveBeenCalledWith(
+        'Updating occurrence occ-1 for event event-1: the scoped write matched no row',
+      );
+      expect(errorLog).not.toHaveBeenCalled();
+    });
+
+    it('still logs an unexpected failure with its message and stack, and rethrows it unchanged (#238)', async () => {
+      const failure = new Error('db down');
+      db.eventOccurrence.findUnique.mockResolvedValue(makeEventOccurrence({ id: 'occ-1', eventId: 'event-1' }));
+      db.eventOccurrence.update.mockRejectedValue(failure);
+
+      await expect(service.updateOccurrence('event-1', 'occ-1', { label: 'x' })).rejects.toBe(failure);
+      expect(errorLog).toHaveBeenCalledWith(
+        'Error updating occurrence occ-1 for event event-1: db down',
+        failure.stack,
+      );
+    });
+
+    // Only a client error is a refusal: a 5xx `HttpException` is a server
+    // failure, and still gets the error log (#238).
+    it('logs a 5xx HttpException as a failure', async () => {
+      const failure = new InternalServerErrorException();
+      db.eventOccurrence.findUnique.mockResolvedValue(makeEventOccurrence({ id: 'occ-1', eventId: 'event-1' }));
+      db.eventOccurrence.update.mockRejectedValue(failure);
+
+      await expect(service.updateOccurrence('event-1', 'occ-1', { label: 'x' })).rejects.toBe(failure);
+      expect(errorLog).toHaveBeenCalledWith(
+        `Error updating occurrence occ-1 for event event-1: ${failure.message}`,
+        failure.stack,
+      );
     });
 
     it('rejects an empty patch', async () => {
@@ -1115,6 +1165,7 @@ describe('EventOccurrenceService', () => {
 
       expect(db.eventOccurrence.delete).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
+      expect(errorLog).not.toHaveBeenCalled();
     });
 
     it("answers 403 before reading the status of a date outside the caller's grant (#677)", async () => {
@@ -1131,6 +1182,39 @@ describe('EventOccurrenceService', () => {
       expect((rejection as ForbiddenException).getResponse()).toEqual(t('common.forbidden.remove'));
       expect(db.eventOccurrence.delete).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
+      expect(errorLog).not.toHaveBeenCalled();
+    });
+
+    // The delete repeats the delete conditions, so one that finds no row was
+    // refused by them alone: 403, logged at debug (#238).
+    it('answers 403 when the delete conditions refuse the delete, logged at debug (#238)', async () => {
+      db.eventOccurrence.findUnique.mockResolvedValue({ id: 'occ-1' } as EventOccurrence);
+      db.eventOccurrence.delete.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('No record was found for a delete.', {
+          code: 'P2025',
+          clientVersion: 'test',
+        }),
+      );
+
+      await expect(service.removeOccurrence('event-1', 'occ-1')).rejects.toThrow(
+        new ForbiddenException(t('common.forbidden.remove')),
+      );
+      expect(debugLog).toHaveBeenCalledWith(
+        'Removing occurrence occ-1 from event event-1: the scoped write matched no row',
+      );
+      expect(errorLog).not.toHaveBeenCalled();
+    });
+
+    it('still logs an unexpected failure with its message and stack, and rethrows it unchanged (#238)', async () => {
+      const failure = new Error('db down');
+      db.eventOccurrence.findUnique.mockResolvedValue({ id: 'occ-1' } as EventOccurrence);
+      db.eventOccurrence.delete.mockRejectedValue(failure);
+
+      await expect(service.removeOccurrence('event-1', 'occ-1')).rejects.toBe(failure);
+      expect(errorLog).toHaveBeenCalledWith(
+        'Error removing occurrence occ-1 from event event-1: db down',
+        failure.stack,
+      );
     });
   });
 
@@ -1649,8 +1733,42 @@ describe('EventOccurrenceService', () => {
         );
         expect(db.eventOccurrence.update).not.toHaveBeenCalled();
         expect(emitter.emit).not.toHaveBeenCalled();
+        // The 400 it raised under the lock is the route's answer (#238).
+        expect(errorLog).not.toHaveBeenCalled();
       },
     );
+
+    // The write repeats the update conditions on the status column, so one
+    // that finds no row was refused by them alone: 403, logged at debug (#238).
+    it('answers 403 when the update conditions refuse the transition, logged at debug (#238)', async () => {
+      db.eventOccurrence.findUnique.mockResolvedValue({ id: 'occ-1', status: OccurrenceStatus.Proposed } as never);
+      db.eventOccurrence.update.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('No record was found for an update.', {
+          code: 'P2025',
+          clientVersion: 'test',
+        }),
+      );
+
+      await expect(service.declineOccurrence('event-1', 'occ-1')).rejects.toThrow(
+        new ForbiddenException(t('common.forbidden.update')),
+      );
+      expect(debugLog).toHaveBeenCalledWith(
+        `Transitioning occurrence occ-1 to ${OccurrenceStatus.Declined}: the scoped write matched no row`,
+      );
+      expect(errorLog).not.toHaveBeenCalled();
+    });
+
+    it('still logs an unexpected failure with its message and stack, and rethrows it unchanged (#238)', async () => {
+      const failure = new Error('db down');
+      db.eventOccurrence.findUnique.mockResolvedValue({ id: 'occ-1', status: OccurrenceStatus.Proposed } as never);
+      db.eventOccurrence.update.mockRejectedValue(failure);
+
+      await expect(service.declineOccurrence('event-1', 'occ-1')).rejects.toBe(failure);
+      expect(errorLog).toHaveBeenCalledWith(
+        `Error transitioning occurrence occ-1 to ${OccurrenceStatus.Declined}: db down`,
+        failure.stack,
+      );
+    });
 
     it('writes only from the status it read under the lock, and reports that status as before (#795)', async () => {
       db.eventOccurrence.findUnique.mockResolvedValue({
@@ -2150,6 +2268,8 @@ describe('EventOccurrenceService', () => {
       expect(db.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(db.event.count.mock.invocationCallOrder[0]);
       expect(db.eventOccurrence.update).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
+      // The event's 404, raised under the lock, is the route's answer (#238).
+      expect(errorLog).not.toHaveBeenCalled();
     });
 
     it("submitAvailability refuses it under the event's row lock (#1065)", async () => {

@@ -2,9 +2,17 @@ import { changedKeys } from '@bge/actor-context';
 import type { EventOccurrencePolicy, EventPolicy, Prisma } from '@bge/database';
 import { Action, DatabaseService, isPrismaDependentRecordNotFoundError, ResourceType } from '@bge/database';
 import { CodedHttpException, t } from '@bge/i18n';
+import { logFailure } from '@bge/logger';
 import { AbilityService } from '@bge/permissions';
 import { webhookEnvelope, WebhookEventType } from '@bge/webhooks';
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  HttpException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Http } from '@status/codes';
 import assert from 'node:assert';
@@ -201,11 +209,17 @@ export class EventPolicyService {
 
       return policy;
     } catch (error) {
-      this.logger.error(`Error updating the policy of event ${eventId}`, error);
+      // A refusal the route is specified to produce: rethrown, not logged as a failure (#238).
+      if (error instanceof HttpException && error.getStatus() < 500) {
+        throw error;
+      }
+
       if (isPrismaDependentRecordNotFoundError(error)) {
+        this.logger.debug(`Updating the policy of event ${eventId}: the scoped write matched no row`);
         throw new ForbiddenException(t('common.forbidden.update'));
       }
 
+      logFailure(this.logger, `Error updating the policy of event ${eventId}`, error);
       throw error;
     }
   }
@@ -353,7 +367,14 @@ export class EventPolicyService {
 
       return policy;
     } catch (error) {
-      this.logger.error(`Error updating the policy of date ${occurrenceId} of event ${eventId}`, error);
+      // A refusal the route is specified to produce: rethrown, not logged as a
+      // failure (#238). The date's write is by its id alone, under no ceiling,
+      // so no row matched is no refusal here.
+      if (error instanceof HttpException && error.getStatus() < 500) {
+        throw error;
+      }
+
+      logFailure(this.logger, `Error updating the policy of date ${occurrenceId} of event ${eventId}`, error);
       throw error;
     }
   }

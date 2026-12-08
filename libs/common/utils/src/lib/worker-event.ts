@@ -1,10 +1,5 @@
-/**
- * Minimal structural logger — NestJS `Logger` satisfies it — so this helper
- * stays free of a `@nestjs/common` dependency.
- */
-interface ErrorLogger {
-  error(message: string, stack?: string): void;
-}
+import { logFailure } from '@bge/logger';
+import type { LoggerService } from '@nestjs/common';
 
 /**
  * Runs the body of a BullMQ `@OnWorkerEvent` handler (e.g. `onFailed`) so a
@@ -23,16 +18,17 @@ interface ErrorLogger {
  * @param handler the handler body to run
  */
 export async function guardWorkerEvent(
-  logger: ErrorLogger,
+  logger: Pick<LoggerService, 'error'>,
   context: string,
   handler: () => Promise<void>,
 ): Promise<void> {
   try {
     await handler();
   } catch (error) {
-    logger.error(
+    logFailure(
+      logger,
       `Unhandled error in worker event handler (${context}); swallowed to keep the worker alive`,
-      error instanceof Error ? error.stack : String(error),
+      error,
     );
   }
 }

@@ -7,6 +7,7 @@ import {
   EventParticipationStatus,
   GameAdditionMode,
   isPrismaDependentRecordNotFoundError,
+  isPrismaUniqueConstraintError,
   NominationStatus,
   Prisma,
   ResourceType,
@@ -14,6 +15,7 @@ import {
   VoteEligibility,
 } from '@bge/database';
 import { t } from '@bge/i18n';
+import { logFailure } from '@bge/logger';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
 import type { PaginatedRows, PaginationQueryDto } from '@bge/shared';
 import {
@@ -329,16 +331,20 @@ export class EventGameNominationService {
       return detail;
     } catch (error) {
       // A refusal under the lock is the answer to a lost race, as the same
-      // refusal from the first read is, not a server error.
-      if (error instanceof HttpException) {
+      // refusal from the first read is, not a server error. Only a client
+      // error: a 5xx is a failure, and gets the error log below (#238).
+      if (error instanceof HttpException && error.getStatus() < 500) {
         throw error;
       }
 
-      this.logger.error(`Error withdrawing nomination ${nominationId} for event ${eventId}`, error);
       if (isPrismaDependentRecordNotFoundError(error)) {
+        this.logger.debug(
+          `Withdrawing nomination ${nominationId} for event ${eventId}: the scoped write matched no row`,
+        );
         throw new ForbiddenException(t('errors.nomination.forbidden_withdraw'));
       }
 
+      logFailure(this.logger, `Error withdrawing nomination ${nominationId} for event ${eventId}`, error);
       throw error;
     }
   }
@@ -369,16 +375,83 @@ export class EventGameNominationService {
     );
 
     try {
-      const { vote, existingVote } = await this.db.$transaction(async (tx) => {
+      const { vote, existingVote } = await this.writeVote(eventId, nominationId, attendeeId, dto);
+
+      this.eventEmitter.emit(
+        VoteCastEvent.eventName,
+        new VoteCastEvent(
+          existingVote
+            ? {
+                id: existingVote.id,
+                voteType: existingVote.voteType,
+                priority: existingVote.priority,
+                comment: existingVote.comment,
+              }
+            : null,
+          existingVote
+            ? { id: vote.id, voteType: vote.voteType, priority: vote.priority, comment: vote.comment }
+            : {
+                id: vote.id,
+                eventGameNominationId: vote.eventGameNominationId,
+                attendeeId: vote.attendeeId,
+                voteType: vote.voteType,
+                priority: vote.priority,
+                comment: vote.comment,
+              },
+          initiatedAt,
+        ),
+      );
+
+      return vote;
+    } catch (error: unknown) {
+      // The re-check's refusal, as the first check would have given it, and
+      // the 404 of an event deleted since (#1065): rethrown, not logged as a
+      // failure (#238).
+      if (error instanceof HttpException && error.getStatus() < 500) {
+        throw error;
+      }
+
+      // Anything else (a 5xx, a database outage, a bug) is a server failure,
+      // not a bad request: logged, and passed on as itself, so the client
+      // gets a 5xx rather than a 400 (#238).
+      logFailure(this.logger, `Failed to cast vote for nomination ${nominationId} in event ${eventId}`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Writes the attendee's vote on the nomination, under the event's share lock
+   * and the nomination's, and returns it with the vote it replaced, if any.
+   *
+   * Two votes from the same attendee at once (a double submit, a client's
+   * retry) both read no vote, and the second create breaks the
+   * (nomination, attendee) unique key: P2002, which aborts its transaction.
+   * The other vote is committed by then, so the write runs once more, in a
+   * fresh transaction, and lands as an update of it. The vote is recorded
+   * either way; without this the second request got a 500 for it (#238).
+   * The table has no other unique key besides its generated id, so a P2002
+   * here is that race.
+   */
+  private async writeVote(
+    eventId: string,
+    nominationId: string,
+    attendeeId: string,
+    dto: CastVoteDto,
+  ): Promise<{
+    existingVote: Pick<EventGameVote, 'id' | 'voteType' | 'priority' | 'comment'> | null;
+    vote: EventGameVote;
+  }> {
+    const write = () =>
+      this.db.$transaction(async (tx) => {
         await shareLiveEvent(tx, eventId);
 
         // A nomination pauses when its supplier leaves, in the leaving
         // transaction (#551), and a paused nomination takes no votes. The
-        // check above can be overtaken; under the share lock, a vote waits for
+        // check in castVote can be overtaken; under the share lock, a vote waits for
         // that transaction and then sees the pause.
         const [current] = await tx.$queryRaw<{ status: NominationStatus }[]>(Prisma.sql`
-          SELECT status FROM event_game_nominations WHERE id = ${nominationId} FOR SHARE
-        `);
+        SELECT status FROM event_game_nominations WHERE id = ${nominationId} FOR SHARE
+      `);
 
         // A row gone under the lock was deleted since the first read: 404,
         // rather than a state sentence for a status it no longer has (#1114).
@@ -389,10 +462,11 @@ export class EventGameNominationService {
         }
 
         // Pre-read classifies create vs update for the audit before-snapshot.
-        // Best-effort: the unique (nomination, attendee) key means only the
-        // same attendee can race this row (double-submit / retry), and in that
-        // narrow window the event may label a re-vote as a create or carry a
-        // slightly stale before. The upsert itself is always correct.
+        // The unique (nomination, attendee) key means only the same attendee can
+        // race this row (double-submit / retry). The upsert can also run as a
+        // read then a create rather than a native ON CONFLICT, so two at once
+        // can both create; the losing create raises P2002, which the retry
+        // below answers by running again, as an update.
         const existingVote = await tx.eventGameVote.findUnique({
           where: {
             eventGameNominationId_attendeeId: {
@@ -427,44 +501,17 @@ export class EventGameNominationService {
         return { vote, existingVote };
       });
 
-      this.eventEmitter.emit(
-        VoteCastEvent.eventName,
-        new VoteCastEvent(
-          existingVote
-            ? {
-                id: existingVote.id,
-                voteType: existingVote.voteType,
-                priority: existingVote.priority,
-                comment: existingVote.comment,
-              }
-            : null,
-          existingVote
-            ? { id: vote.id, voteType: vote.voteType, priority: vote.priority, comment: vote.comment }
-            : {
-                id: vote.id,
-                eventGameNominationId: vote.eventGameNominationId,
-                attendeeId: vote.attendeeId,
-                voteType: vote.voteType,
-                priority: vote.priority,
-                comment: vote.comment,
-              },
-          initiatedAt,
-        ),
-      );
-
-      return vote;
-    } catch (error: unknown) {
-      // The re-check's refusal, as the first check would have given it, and
-      // the 404 of an event deleted since (#1065).
-      if (error instanceof HttpException) {
+    try {
+      return await write();
+    } catch (error) {
+      if (!isPrismaUniqueConstraintError(error)) {
         throw error;
       }
 
-      this.logger.error(`Failed to cast vote for nomination ${nominationId} in event ${eventId}: ${error}`, {
-        error,
-      });
-
-      throw new BadRequestException(t('errors.nomination.vote_failed'));
+      this.logger.debug(
+        `Vote on nomination ${nominationId} by attendee ${attendeeId}: a concurrent vote was created first; writing again as an update`,
+      );
+      return write();
     }
   }
 
@@ -525,16 +572,18 @@ export class EventGameNominationService {
       return { nomination: detail, resolution: decision.resolution };
     } catch (error) {
       // A refusal under the lock (the nomination gone, or settled first) is
-      // the answer to a lost race, as in withdraw, not a server error (#1114).
-      if (error instanceof HttpException) {
+      // the answer to a lost race, as in withdraw, not a server error (#1114,
+      // #238).
+      if (error instanceof HttpException && error.getStatus() < 500) {
         throw error;
       }
 
-      this.logger.error(`Error resolving nomination ${nominationId} for event ${eventId}`, error);
       if (isPrismaDependentRecordNotFoundError(error)) {
+        this.logger.debug(`Resolving nomination ${nominationId} for event ${eventId}: the scoped write matched no row`);
         throw new ForbiddenException(t('errors.nomination.forbidden_resolve'));
       }
 
+      logFailure(this.logger, `Error resolving nomination ${nominationId} for event ${eventId}`, error);
       throw error;
     }
   }
@@ -599,16 +648,20 @@ export class EventGameNominationService {
       return detail;
     } catch (error) {
       // A refusal under the lock (the nomination gone, or settled first) is
-      // the answer to a lost race, as in withdraw, not a server error (#1114).
-      if (error instanceof HttpException) {
+      // the answer to a lost race, as in withdraw, not a server error (#1114,
+      // #238).
+      if (error instanceof HttpException && error.getStatus() < 500) {
         throw error;
       }
 
-      this.logger.error(`Error applying host decision ${decision} for nomination ${nominationId}`, error);
       if (isPrismaDependentRecordNotFoundError(error)) {
+        this.logger.debug(
+          `Applying host decision ${decision} for nomination ${nominationId}: the scoped write matched no row`,
+        );
         throw new ForbiddenException(t('errors.nomination.forbidden_decide'));
       }
 
+      logFailure(this.logger, `Error applying host decision ${decision} for nomination ${nominationId}`, error);
       throw error;
     }
   }

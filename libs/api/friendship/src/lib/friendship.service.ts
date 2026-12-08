@@ -9,12 +9,14 @@ import {
   ResourceType,
 } from '@bge/database';
 import { t } from '@bge/i18n';
+import { logFailure } from '@bge/logger';
 import { AbilityService, resolveScopeSubjectId, ScopeComposer } from '@bge/permissions';
 import type { PaginatedRows, PaginationQueryDto } from '@bge/shared';
 import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
   Injectable,
   Logger,
   NotFoundException,
@@ -322,7 +324,7 @@ export class FriendshipService {
         },
       });
     } catch (error) {
-      throw this.mapMissingToForbidden(error, id);
+      throw this.classifyWriteFailure(error, id);
     }
 
     if (removed.status === FriendshipStatus.Accepted) {
@@ -357,7 +359,7 @@ export class FriendshipService {
         throw new BadRequestException(t('errors.friendship.not_pending'));
       }
 
-      throw this.mapMissingToForbidden(error, id);
+      throw this.classifyWriteFailure(error, id);
     }
   }
 
@@ -388,13 +390,26 @@ export class FriendshipService {
     return [a, b].sort().join(':');
   }
 
-  private mapMissingToForbidden(error: unknown, id: string) {
-    this.logger.error(`Error mutating friendship with id ${id}`, error);
-    // The scoped `where` matched no row the actor may modify.
+  /**
+   * Sorts the failure of a scoped write to one friendship into the error the
+   * route throws (#238). A 4xx, such as the 403 from building the write's
+   * conditions when the actor has no access or a condition can't be built, is
+   * the route's answer, returned as it came and not logged. The scoped `where`
+   * matching no row the actor may modify is a refusal: logged at debug and
+   * returned as a 403. Anything else is a failure: logged at error and
+   * returned to be rethrown.
+   */
+  private classifyWriteFailure(error: unknown, id: string) {
+    if (error instanceof HttpException && error.getStatus() < 500) {
+      return error;
+    }
+
     if (isPrismaDependentRecordNotFoundError(error)) {
+      this.logger.debug(`Mutating friendship with id ${id}: the scoped write matched no row`);
       return new ForbiddenException(t('errors.friendship.forbidden_modify'));
     }
 
+    logFailure(this.logger, `Error mutating friendship with id ${id}`, error);
     return error instanceof Error ? error : new Error(String(error));
   }
 }

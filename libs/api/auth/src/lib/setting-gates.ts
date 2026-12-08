@@ -1,6 +1,7 @@
 import type { PrismaClient, SystemSetting } from '@bge/database';
 import type { I18nPath, I18nTranslations } from '@bge/i18n';
 import { FALLBACK_LOCALE } from '@bge/i18n';
+import { logFailure } from '@bge/logger';
 import { Logger } from '@nestjs/common';
 import { APIError } from 'better-auth/api';
 import type { I18nService } from 'nestjs-i18n';
@@ -220,7 +221,7 @@ export function fallbackLocaleRenderer(
     try {
       return i18n.translate(key, { lang: FALLBACK_LOCALE });
     } catch (error) {
-      logger.error(`Could not render '${key}'`, error instanceof Error ? error.stack : error);
+      logFailure(logger, `Could not render '${key}'`, error);
       return key;
     }
   };

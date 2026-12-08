@@ -18,10 +18,13 @@
   "include": ["src/**/*.ts"],
   "references": [
     {
-      "path": "../../gateway/driver/runtime/tsconfig.lib.json"
+      "path": "../../proto/gateway/tsconfig.lib.json"
     },
     {
-      "path": "../../proto/gateway/tsconfig.lib.json"
+      "path": "../../common/logger/tsconfig.lib.json"
+    },
+    {
+      "path": "../../gateway/driver/runtime/tsconfig.lib.json"
     },
     {
       "path": "../../common/i18n/tsconfig.lib.json"

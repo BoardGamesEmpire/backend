@@ -26,14 +26,18 @@ describe('guardWorkerEvent', () => {
     expect(logger.error).toHaveBeenCalledTimes(1);
     const [message, stack] = logger.error.mock.calls[0];
     expect(message).toContain('terminal bookkeeping');
+    expect(message).toMatch(/: boom$/);
     expect(stack).toBe(error.stack);
   });
 
-  it('stringifies a non-Error rejection for the log stack', async () => {
+  it('puts a non-Error rejection into the log message, with no stack argument (#1426)', async () => {
     const logger = makeLogger();
 
     await expect(guardWorkerEvent(logger, 'ctx', () => Promise.reject('plain string'))).resolves.toBeUndefined();
 
-    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('ctx'), 'plain string');
+    expect(logger.error).toHaveBeenCalledTimes(1);
+    const args: unknown[] = logger.error.mock.calls[0];
+    expect(args).toHaveLength(1);
+    expect(args[0]).toMatch(/\(ctx\).*: plain string$/);
   });
 });

@@ -1361,6 +1361,21 @@ describe('HouseholdMemberService', () => {
 
         expect(errorSpy).toHaveBeenCalled();
       });
+
+      // Only a client error is a rejection: a 5xx HttpException raised inside
+      // the transaction is a failure, logged, and passed on as itself (#238).
+      it('logs a 5xx HttpException at error level and rethrows it unchanged (#238)', async () => {
+        const failure = new InternalServerErrorException();
+        db.householdMember.findFirst.mockResolvedValue(resolves(makeMember()));
+        db.householdMember.delete.mockRejectedValue(failure);
+
+        await expect(service.removeMember('hh-1', 'member-1')).rejects.toBe(failure);
+
+        expect(errorSpy).toHaveBeenCalledWith(
+          expect.stringMatching(/^Unexpected failure: .*: Internal Server Error$/),
+          failure.stack,
+        );
+      });
     });
   });
 

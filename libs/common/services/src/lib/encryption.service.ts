@@ -1,3 +1,4 @@
+import { logFailure } from '@bge/logger';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as crypto from 'node:crypto';
@@ -51,7 +52,7 @@ export class EncryptionService {
     try {
       return this.decipher(parts);
     } catch (error) {
-      this.logger.error('Decryption failed', error instanceof Error ? error.stack : String(error));
+      logFailure(this.logger, 'Decryption failed', error);
       throw new Error('Failed to decrypt data');
     }
   }

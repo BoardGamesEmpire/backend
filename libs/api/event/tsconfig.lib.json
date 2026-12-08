@@ -18,13 +18,13 @@
   "include": ["src/**/*.ts"],
   "references": [
     {
-      "path": "../../common/quota/tsconfig.lib.json"
-    },
-    {
       "path": "../household/tsconfig.lib.json"
     },
     {
       "path": "../../common/webhooks/tsconfig.lib.json"
+    },
+    {
+      "path": "../../common/quota/tsconfig.lib.json"
     },
     {
       "path": "../game-search/tsconfig.lib.json"
@@ -33,16 +33,16 @@
       "path": "../../common/content-format/tsconfig.lib.json"
     },
     {
-      "path": "../../common/invites/tsconfig.lib.json"
-    },
-    {
       "path": "../../common/actor-context/tsconfig.lib.json"
     },
     {
-      "path": "../../common/shared/tsconfig.lib.json"
+      "path": "../../common/logger/tsconfig.lib.json"
     },
     {
-      "path": "../../common/i18n/tsconfig.lib.json"
+      "path": "../../common/invites/tsconfig.lib.json"
+    },
+    {
+      "path": "../../common/shared/tsconfig.lib.json"
     },
     {
       "path": "../../common/testing/tsconfig.lib.json"
@@ -52,6 +52,9 @@
     },
     {
       "path": "../../common/notifications/tsconfig.lib.json"
+    },
+    {
+      "path": "../../common/i18n/tsconfig.lib.json"
     },
     {
       "path": "../../database/tsconfig.lib.json"

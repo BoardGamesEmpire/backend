@@ -1,5 +1,6 @@
 import type { I18nMessage, MessageTranslator } from '@bge/i18n-core';
 import { renderI18nMessage } from '@bge/i18n-core';
+import { logFailure } from '@bge/logger';
 import { Logger } from '@nestjs/common';
 
 const logger = new Logger('renderMarkerOrKey');
@@ -17,7 +18,7 @@ export function renderMarkerOrKey(marker: I18nMessage, i18n: MessageTranslator, 
   try {
     return renderI18nMessage(marker, i18n, lang);
   } catch (error) {
-    logger.error(`Could not render '${marker.key}' in '${lang}'`, error instanceof Error ? error.stack : error);
+    logFailure(logger, `Could not render '${marker.key}' in '${lang}'`, error);
     return marker.key;
   }
 }

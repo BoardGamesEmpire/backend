@@ -920,7 +920,8 @@ describe('GameSearchGateway', () => {
         const translate = jest.spyOn(i18n, 'translate');
         const client = makeSocket(gateway, SOCKET_ID, 'fr');
         const internal = '14 UNAVAILABLE: No connection established. Last error: connect ECONNREFUSED 10.0.3.7:50051';
-        coordinator.searchGames.mockReturnValue(throwError(() => new Error(internal)));
+        const failure = new Error(internal);
+        coordinator.searchGames.mockReturnValue(throwError(() => failure));
 
         await gateway.handleSearchStart(client, makeStartDto());
 
@@ -929,7 +930,8 @@ describe('GameSearchGateway', () => {
           message: 'External search failed',
         });
         expect(JSON.stringify(mockEmit.mock.calls)).not.toContain('ECONNREFUSED');
-        expect(logged).toHaveBeenCalledWith(expect.stringContaining(internal));
+        // With its stack, to trace where in the gRPC client it came from (#1426).
+        expect(logged).toHaveBeenCalledWith(expect.stringContaining(internal), failure.stack);
         expect(translate).toHaveBeenCalledWith(
           'errors.game_search.external_failed',
           expect.objectContaining({ lang: 'fr' }),

@@ -26,7 +26,14 @@ import {
   rawQueryText,
   unwrapTransaction,
 } from '@bge/testing';
-import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  InternalServerErrorException,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Http } from '@status/codes';
 import { ATTENDEE_USER_AND_ROLE_INCLUDE } from '../constants/attendee-user-and-role.constant';
@@ -61,8 +68,14 @@ describe('EventAttendeeService', () => {
   let invites: jest.Mocked<Pick<InviteService, 'revokeOutstandingOfUserWithin' | 'emit'>>;
   let compose: jest.SpyInstance;
   let forAttendees: jest.SpyInstance;
+  // The service's log lines by level: a refusal the route is specified to
+  // give logs nothing at error level, and a failure still does (#238).
+  let errorLog: jest.SpyInstance;
+  let debugLog: jest.SpyInstance;
 
   beforeEach(async () => {
+    errorLog = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    debugLog = jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
     abilityService = createMockAbilityService();
     abilityService.getCurrentResourceConditions.mockReturnValue([COND]);
     permissions = { invalidateUser: jest.fn().mockResolvedValue(undefined) };
@@ -139,7 +152,11 @@ describe('EventAttendeeService', () => {
   const recordNotFound = () =>
     new Prisma.PrismaClientKnownRequestError('No record was found', { code: 'P2025', clientVersion: 'test' });
 
-  afterEach(() => jest.clearAllMocks());
+  afterEach(() => {
+    jest.clearAllMocks();
+    errorLog.mockRestore();
+    debugLog.mockRestore();
+  });
 
   describe('EventAttendee resource', () => {
     // #512. A collection read, and composes like one; since #373 pages it, the
@@ -301,6 +318,8 @@ describe('EventAttendeeService', () => {
         await expect(service.removeAttendee('event-1', 'att-1')).rejects.toThrow(NotFoundException);
         expect(db.eventAttendee.update).not.toHaveBeenCalled();
         expect(emitter.emit).not.toHaveBeenCalled();
+        // The 404 is the answer the route gives a lost race, not a failure (#238).
+        expect(errorLog).not.toHaveBeenCalled();
       });
 
       it('answers 404 when the row is gone by the time the lock is held (#1064)', async () => {
@@ -313,10 +332,16 @@ describe('EventAttendeeService', () => {
 
       // The row is there and not removed under the lock, so a write that
       // matches nothing is the delete conditions refusing it.
-      it('still answers 403 when the delete conditions refuse the write after the locked read (#1064)', async () => {
+      it('still answers 403 when the delete conditions refuse the write after the locked read, logged at debug (#1064, #238)', async () => {
         db.eventAttendee.update.mockRejectedValue(recordNotFound());
 
-        await expect(service.removeAttendee('event-1', 'att-1')).rejects.toThrow(ForbiddenException);
+        await expect(service.removeAttendee('event-1', 'att-1')).rejects.toThrow(
+          new ForbiddenException(t('errors.attendee.forbidden_remove')),
+        );
+        expect(debugLog).toHaveBeenCalledWith(
+          'Removing attendee att-1 from event event-1: the scoped write matched no row',
+        );
+        expect(errorLog).not.toHaveBeenCalled();
       });
 
       // The row stays, so the nominations and votes it made keep their
@@ -785,9 +810,10 @@ describe('EventAttendeeService', () => {
       ).rejects.toThrow(NotFoundException);
       expect(db.eventAttendee.update).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
+      expect(errorLog).not.toHaveBeenCalled();
     });
 
-    it('updateStatus still answers 403 when the update conditions refuse the write after the locked read (#1064)', async () => {
+    it('updateStatus still answers 403 when the update conditions refuse the write after the locked read, logged at debug (#1064, #238)', async () => {
       db.event.count.mockResolvedValue(1);
       db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-1', userId: 'user-1' } as EventAttendee);
       lockedStatus(EventParticipationStatus.Invited);
@@ -795,7 +821,11 @@ describe('EventAttendeeService', () => {
 
       await expect(
         service.updateStatus('event-1', 'att-1', { status: EventParticipationStatus.Attending }),
-      ).rejects.toThrow(ForbiddenException);
+      ).rejects.toThrow(new ForbiddenException(t('errors.attendee.forbidden_update')));
+      expect(debugLog).toHaveBeenCalledWith(
+        'Updating the RSVP of attendee att-1 in event event-1: the scoped write matched no row',
+      );
+      expect(errorLog).not.toHaveBeenCalled();
     });
 
     it('updateStatus carries who acted on the RSVP (#802)', async () => {
@@ -1226,6 +1256,28 @@ describe('EventAttendeeService', () => {
       expect(emitted.after).toEqual(expect.objectContaining({ id: 'gl-1', removedAt: null }));
     });
 
+    // The revive's where is a state guard: no row matched means a concurrent
+    // add revived the entry first. A refusal, logged at debug and never at
+    // error (#238).
+    it('answers a revive that a concurrent add beat with 409, logged at debug and not at error (#238)', async () => {
+      const removedAt = new Date('2026-10-15T12:00:00Z');
+      db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as Event);
+      db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-1', userId: 'user-1' } as EventAttendee);
+      db.gameCollection.findUnique.mockResolvedValue({ userId: 'user-1', deletedAt: null } as GameCollection);
+      db.eventAttendeeGameList.findFirst.mockResolvedValue(
+        makeEventAttendeeGameList('att-1', 'col-1', { id: 'gl-1', removedAt }),
+      );
+      db.eventAttendeeGameList.update.mockRejectedValue(recordNotFound());
+
+      await expect(service.addGameToList('event-1', 'att-1', { collectionId: 'col-1' })).rejects.toThrow(
+        new ConflictException(t('errors.attendee.game_already_in_list')),
+      );
+      expect(debugLog).toHaveBeenCalledWith(
+        'Offering collection entry col-1 for attendee att-1: a concurrent add revived it first',
+      );
+      expect(errorLog).not.toHaveBeenCalled();
+    });
+
     // The route's policy check judges a create by type alone — and `manage`
     // implies `create`, so a manager passes it for any attendee's list while a
     // participant passes it for their own. The service checks the entry it is
@@ -1394,6 +1446,21 @@ describe('EventAttendeeService', () => {
         expect(db.eventAttendeeGameList.count).toHaveBeenCalledWith({ where: { id: 'gl-1', AND: [COND] } });
         expect(db.eventGameNomination.count).not.toHaveBeenCalled();
         expect(db.eventAttendeeGameList.update).not.toHaveBeenCalled();
+        expect(errorLog).not.toHaveBeenCalled();
+      });
+
+      // The count passed, so a write matching nothing is the delete
+      // conditions refusing it: the same 403, logged at debug (#238).
+      it('answers 403 when the delete conditions refuse the write, logged at debug (#238)', async () => {
+        db.eventAttendeeGameList.update.mockRejectedValue(recordNotFound());
+
+        await expect(service.removeGameFromList('event-1', 'att-1', 'gl-1')).rejects.toThrow(
+          new ForbiddenException(t('errors.attendee.forbidden_remove_game')),
+        );
+        expect(debugLog).toHaveBeenCalledWith(
+          'Removing game gl-1 from the offered games of attendee att-1: the scoped write matched no row',
+        );
+        expect(errorLog).not.toHaveBeenCalled();
       });
 
       it('answers 404 for an entry already taken off the list', async () => {
@@ -1411,6 +1478,7 @@ describe('EventAttendeeService', () => {
 
         await expect(service.removeGameFromList('event-1', 'att-1', 'gl-1')).rejects.toThrow(NotFoundException);
         expect(db.eventAttendeeGameList.update).not.toHaveBeenCalled();
+        expect(errorLog).not.toHaveBeenCalled();
       });
 
       it('emits a GameRemovedFromListEvent as an update of removedAt', async () => {
@@ -1643,6 +1711,8 @@ describe('EventAttendeeService', () => {
       expect(db.eventAttendee.update).not.toHaveBeenCalled();
       expect(db.eventAttendeeRole.deleteMany).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
+      // The event's 404, raised inside the try, is the route's answer (#238).
+      expect(errorLog).not.toHaveBeenCalled();
     });
 
     it("updateStatus refuses it under the event's row lock (#1065)", async () => {
@@ -1657,6 +1727,7 @@ describe('EventAttendeeService', () => {
       expect(db.eventAttendee.update).not.toHaveBeenCalled();
       expect(db.eventGameNomination.updateManyAndReturn).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
+      expect(errorLog).not.toHaveBeenCalled();
     });
 
     it("addGameToList refuses it under the event's row lock (#1065)", async () => {
@@ -1671,6 +1742,7 @@ describe('EventAttendeeService', () => {
       expectLockedFirst();
       expect(db.eventAttendeeGameList.create).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
+      expect(errorLog).not.toHaveBeenCalled();
     });
 
     it("removeGameFromList refuses it under the event's row lock (#1065)", async () => {
@@ -1686,6 +1758,7 @@ describe('EventAttendeeService', () => {
       expectLockedFirst();
       expect(db.eventAttendeeGameList.update).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
+      expect(errorLog).not.toHaveBeenCalled();
     });
 
     // Each offer is its own transaction, so a delete can land between two of
@@ -1708,6 +1781,7 @@ describe('EventAttendeeService', () => {
       expect(db.eventAttendeeGameList.create).toHaveBeenCalledTimes(1);
       expect(emitter.emit).toHaveBeenCalledTimes(1);
       expect(emitter.emit).toHaveBeenCalledWith(GameAddedToListEvent.eventName, expect.anything());
+      expect(errorLog).not.toHaveBeenCalled();
     });
   });
 
@@ -1987,7 +2061,7 @@ describe('EventAttendeeService', () => {
     // A bad id loses nothing else: an entry deleted between the check and
     // its write fails the write's connect, and is refused as missing rather
     // than failing the request after the others were written.
-    it('refuses an entry that vanishes before its write as notFound, and still adds the rest (#1188)', async () => {
+    it('refuses an entry that vanishes before its write as notFound, logged at debug, and still adds the rest (#1188, #238)', async () => {
       arrange({ collections: [owned('col-gone', 'game-1'), owned('col-ok', 'game-2')] });
       db.eventAttendeeGameList.create.mockImplementation((async (args: {
         data: { collection: { connect: { id: string } } };
@@ -2015,6 +2089,10 @@ describe('EventAttendeeService', () => {
           message: t('errors.attendee.game_collection_entry_not_found', { collectionId: 'col-gone' }),
         }),
       );
+      expect(debugLog).toHaveBeenCalledWith(
+        'Offering collection entry col-gone for attendee att-1: the collection entry was deleted since the check',
+      );
+      expect(errorLog).not.toHaveBeenCalled();
       expect(emitter.emit.mock.calls.filter(([name]) => name === GameAddedToListEvent.eventName)).toHaveLength(1);
     });
 
@@ -2294,7 +2372,8 @@ describe('EventAttendeeService', () => {
     });
 
     // The batch refuses this id as notFound; the single add answered 500.
-    it("answers the single add's create that finds no collection entry to connect with 404, as the batch does (#1188)", async () => {
+    // A refusal, logged at debug and never at error (#238).
+    it("answers the single add's create that finds no collection entry to connect with 404, as the batch does (#1188, #238)", async () => {
       db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as Event);
       db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-1', userId: 'user-1' } as EventAttendee);
       db.gameCollection.findUnique.mockResolvedValue({ userId: 'user-1', deletedAt: null } as GameCollection);
@@ -2308,6 +2387,10 @@ describe('EventAttendeeService', () => {
       await expect(service.addGameToList('event-1', 'att-1', { collectionId: 'col-1' })).rejects.toThrow(
         new NotFoundException(t('errors.attendee.game_collection_entry_not_found', { collectionId: 'col-1' })),
       );
+      expect(debugLog).toHaveBeenCalledWith(
+        'Offering collection entry col-1 for attendee att-1: the collection entry was deleted since the check',
+      );
+      expect(errorLog).not.toHaveBeenCalled();
     });
 
     it("checks create on the attendee's offered games once, as the single add does (#1188)", async () => {
@@ -2362,6 +2445,95 @@ describe('EventAttendeeService', () => {
       );
       await expect(service.addGameToList('event-1', 'att-1', { collectionId: 'col-1' })).rejects.toThrow(
         ConflictException,
+      );
+      // Each is a refusal the route is specified to give, not a failure (#238).
+      expect(errorLog).not.toHaveBeenCalled();
+    });
+  });
+
+  // A refusal is rethrown or mapped before the error log, so only a failure
+  // reaches it: logged with its message and stack, and rethrown as it came
+  // (#238, #1426).
+  describe('an unexpected failure at a write', () => {
+    beforeEach(() => {
+      db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as Event);
+      db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-1', userId: 'user-1' } as EventAttendee);
+      db.gameCollection.findUnique.mockResolvedValue({ userId: 'user-1', deletedAt: null } as GameCollection);
+      db.gameCollection.findMany.mockResolvedValue([
+        { id: 'col-1', userId: 'user-1', deletedAt: null, platformGame: { gameId: 'g-1' } },
+      ] as never);
+      db.eventAttendeeGameList.findFirst.mockResolvedValue(null);
+      db.eventAttendeeGameList.findUnique.mockResolvedValue(
+        makeEventAttendeeGameList('att-1', 'col-1', { id: 'gl-1' }),
+      );
+      db.eventAttendeeGameList.count.mockResolvedValue(1);
+      db.eventGameNomination.count.mockResolvedValue(0);
+      db.eventGame.count.mockResolvedValue(0);
+    });
+
+    it.each([
+      {
+        name: 'removeAttendee',
+        fail: (failure: Error) => {
+          lockedAttendee({ removedAt: null });
+          db.eventAttendee.update.mockRejectedValue(failure);
+        },
+        run: (service: EventAttendeeService) => service.removeAttendee('event-1', 'att-1'),
+        line: 'Error removing attendee att-1 from event event-1: db down',
+      },
+      {
+        name: 'updateStatus',
+        fail: (failure: Error) => {
+          lockedStatus(EventParticipationStatus.Invited);
+          db.eventAttendee.update.mockRejectedValue(failure);
+        },
+        run: (service: EventAttendeeService) =>
+          service.updateStatus('event-1', 'att-1', { status: EventParticipationStatus.Attending }),
+        line: 'Error updating status for attendee att-1 in event event-1: db down',
+      },
+      {
+        name: 'addGameToList',
+        fail: (failure: Error) => db.eventAttendeeGameList.create.mockRejectedValue(failure),
+        run: (service: EventAttendeeService) => service.addGameToList('event-1', 'att-1', { collectionId: 'col-1' }),
+        line: 'Error offering collection entry col-1 for attendee att-1: db down',
+      },
+      {
+        name: 'removeGameFromList',
+        fail: (failure: Error) => {
+          db.$queryRaw.mockResolvedValue([{ removedAt: null }] as never);
+          db.eventAttendeeGameList.update.mockRejectedValue(failure);
+        },
+        run: (service: EventAttendeeService) => service.removeGameFromList('event-1', 'att-1', 'gl-1'),
+        line: 'Error removing game gl-1 from the offered games of attendee att-1: db down',
+      },
+      {
+        name: 'offerGames',
+        fail: (failure: Error) => db.eventAttendeeGameList.create.mockRejectedValue(failure),
+        run: (service: EventAttendeeService) =>
+          service.offerGames('event-1', 'att-1', { items: [{ collectionId: 'col-1' }] }),
+        line: 'Error offering collection entry col-1 for attendee att-1: db down',
+      },
+    ])('$name still logs it with its message and stack, and rethrows it unchanged', async ({ fail, run, line }) => {
+      const failure = new Error('db down');
+      fail(failure);
+
+      await expect(run(service)).rejects.toBe(failure);
+
+      expect(errorLog).toHaveBeenCalledWith(line, failure.stack);
+    });
+
+    // Only a client error is a refusal: a 5xx `HttpException` is a server
+    // failure, and still gets the error log (#238).
+    it('logs a 5xx HttpException as a failure', async () => {
+      const failure = new InternalServerErrorException();
+      lockedAttendee({ removedAt: null });
+      db.eventAttendee.update.mockRejectedValue(failure);
+
+      await expect(service.removeAttendee('event-1', 'att-1')).rejects.toBe(failure);
+
+      expect(errorLog).toHaveBeenCalledWith(
+        `Error removing attendee att-1 from event event-1: ${failure.message}`,
+        failure.stack,
       );
     });
   });

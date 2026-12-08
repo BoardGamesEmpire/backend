@@ -21,6 +21,9 @@
       "path": "../testing/tsconfig.lib.json"
     },
     {
+      "path": "../logger/tsconfig.lib.json"
+    },
+    {
       "path": "../../database/tsconfig.lib.json"
     }
   ],

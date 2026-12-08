@@ -10,6 +10,7 @@ import {
 import type { ResourceType } from '@bge/database';
 import { Action, Prisma } from '@bge/database';
 import { t } from '@bge/i18n';
+import { logFailure } from '@bge/logger';
 import { subject } from '@casl/ability';
 import type { WhereInput } from '@casl/prisma';
 import { accessibleBy } from '@casl/prisma';
@@ -131,10 +132,7 @@ export class AbilityService {
       [...new Set(resourceTypes)].map((resourceType) => [
         resourceType,
         resourceTypeAccess(abilities, resourceType, (action, error) =>
-          this.logger.error(
-            `Failed to answer '${action}' access for ${resourceType}; answering none.`,
-            error instanceof Error ? error.stack : String(error),
-          ),
+          logFailure(this.logger, `Failed to answer '${action}' access for ${resourceType}; answering none`, error),
         ),
       ]),
     );
@@ -196,10 +194,7 @@ export class AbilityService {
         ).ofType(resourceType),
       );
     } catch (error) {
-      this.logger.error(
-        `Failed to build '${action}' conditions for ${resourceType}; treating as denied.`,
-        error instanceof Error ? error.stack : String(error),
-      );
+      logFailure(this.logger, `Failed to build '${action}' conditions for ${resourceType}; treating as denied`, error);
 
       throw new ForbiddenException(t('common.forbidden.access'));
     }
@@ -315,9 +310,10 @@ export class AbilityService {
         abilities.every((ability) => ability.can(action, subject(resourceType, instance), field))
       );
     } catch (error) {
-      this.logger.error(
-        `Failed to evaluate '${action}' on a ${resourceType} instance; treating as denied.`,
-        error instanceof Error ? error.stack : String(error),
+      logFailure(
+        this.logger,
+        `Failed to evaluate '${action}' on a ${resourceType} instance; treating as denied`,
+        error,
       );
 
       return refuse();

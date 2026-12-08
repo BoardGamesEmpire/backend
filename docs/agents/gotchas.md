@@ -26,6 +26,10 @@ Traps in this repo that the code doesn't announce. Each one has produced a wrong
 - **Nx loads the root `.env` into every task.** Anything an Nx task runs, such as `docker compose`, inherits it, and Compose prefers the shell environment over `--env-file`. Strip the compose files' variables from the environment you pass.
 - **Controller-scoped filters resolve dependencies from their host module.** A filter that injects `AuditContextService` needs `AuditContextModule` imported into that module, or the api fails at boot. Unit specs don't catch this.
 
+## Logging
+
+- **nestjs-pino drops most arguments after the message.** A second argument to `logger.error` becomes the record's `err` only when it is a stack string (`/\n\s*at /`). An `Error` object there, or any second argument at `warn`, `log` or `debug`, is a printf argument that pino drops, message and stack alike. Log a caught failure at error level with `logFailure` from `@bge/logger`, and at other levels put `describeThrown(error)` in the line itself (#1426). The lint rule `bge/no-dropped-log-error` catches a caught error passed after the message, but not one stored in another variable or wrapped in an object.
+
 ## Build, lint and test
 
 - **A warm tree can fake a green typecheck.** Leftover `dist` / `out-tsc` output can let a broken change pass locally. Before trusting a "does this break typecheck?" run, delete them: `find libs apps -type d \( -name dist -o -name out-tsc \) -prune -exec rm -rf {} +`.

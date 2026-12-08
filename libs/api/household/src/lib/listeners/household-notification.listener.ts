@@ -7,6 +7,7 @@ import type {
   InviteSnapshot,
 } from '@bge/invites';
 import { InviteEvents } from '@bge/invites';
+import { logFailure } from '@bge/logger';
 import type { HouseholdRefPayload } from '@bge/notifications-service';
 import { NotificationsService } from '@bge/notifications-service';
 import { Injectable, Logger } from '@nestjs/common';
@@ -73,10 +74,7 @@ export class HouseholdNotificationListener {
         await this.notifyApprovers(invite);
       }
     } catch (err) {
-      this.logger.error(
-        `Failed to notify on InviteCreated inviteId=${invite.id}`,
-        err instanceof Error ? err.stack : String(err),
-      );
+      logFailure(this.logger, `Failed to notify on InviteCreated inviteId=${invite.id}`, err);
     }
   }
 
@@ -96,10 +94,7 @@ export class HouseholdNotificationListener {
       try {
         await this.notifyInvitee(invite);
       } catch (err) {
-        this.logger.error(
-          `Failed to notify on a released invite inviteId=${invite.id}`,
-          err instanceof Error ? err.stack : String(err),
-        );
+        logFailure(this.logger, `Failed to notify on a released invite inviteId=${invite.id}`, err);
       }
     }
   }
@@ -116,10 +111,7 @@ export class HouseholdNotificationListener {
     try {
       await this.notifyInvitee(invite);
     } catch (err) {
-      this.logger.error(
-        `Failed to notify on InviteApproved inviteId=${invite.id}`,
-        err instanceof Error ? err.stack : String(err),
-      );
+      logFailure(this.logger, `Failed to notify on InviteApproved inviteId=${invite.id}`, err);
     }
   }
 
@@ -141,10 +133,7 @@ export class HouseholdNotificationListener {
     try {
       await this.notifyMembers(invite);
     } catch (err) {
-      this.logger.error(
-        `Failed to notify on InviteAccepted inviteId=${invite.id}`,
-        err instanceof Error ? err.stack : String(err),
-      );
+      logFailure(this.logger, `Failed to notify on InviteAccepted inviteId=${invite.id}`, err);
     }
   }
 
@@ -164,10 +153,7 @@ export class HouseholdNotificationListener {
     try {
       await this.notifyDeclined(invite, event.before);
     } catch (err) {
-      this.logger.error(
-        `Failed to notify on InviteDeclined inviteId=${invite.id}`,
-        err instanceof Error ? err.stack : String(err),
-      );
+      logFailure(this.logger, `Failed to notify on InviteDeclined inviteId=${invite.id}`, err);
     }
   }
 
@@ -184,9 +170,10 @@ export class HouseholdNotificationListener {
     try {
       await this.notifyNewOwner(before, after);
     } catch (err) {
-      this.logger.error(
+      logFailure(
+        this.logger,
         `Failed to notify on HouseholdOwnershipTransferred householdId=${after.householdId}`,
-        err instanceof Error ? err.stack : String(err),
+        err,
       );
     }
   }

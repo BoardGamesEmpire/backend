@@ -2,6 +2,7 @@ import type { SystemActorScope } from '@bge/actor-context';
 import { AuditContextModule } from '@bge/actor-context';
 import { createTestingModuleWithDb } from '@bge/testing';
 import * as proto from '@boardgamesempire/proto-gateway';
+import { Logger } from '@nestjs/common';
 import type { ClientGrpc } from '@nestjs/microservices';
 import { ClientGrpcProxy } from '@nestjs/microservices';
 import { ClsModule } from 'nestjs-cls';
@@ -66,6 +67,37 @@ describe('GatewayCoordinatorClientService.reinterviewGateway', () => {
         success: true,
       });
       expect(stub.reinterviewGateway).toHaveBeenCalledWith({ gatewayId: 'gw-1' });
+    } finally {
+      service.onModuleDestroy();
+    }
+  });
+});
+
+describe('GatewayCoordinatorClientService ping', () => {
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  // nestjs-pino drops an argument after the message, so the response passed
+  // there never reached the log: it goes in the line.
+  it("logs the coordinator's answer in the line", async () => {
+    jest.useFakeTimers();
+    const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
+    const answer = { correlationId: 'c-1', timestampMs: '1765000000000', coordinatorVersion: '1.2.3' };
+    const stub = { ping: jest.fn().mockReturnValue(of(answer)) };
+    const client = { getService: jest.fn().mockReturnValue(stub) } as unknown as ClientGrpc;
+    const scope = { runObservable: (_reason: string, run: () => unknown) => run() } as unknown as SystemActorScope;
+    const service = new GatewayCoordinatorClientService(client, scope);
+
+    service.onModuleInit();
+    try {
+      await jest.advanceTimersByTimeAsync(60_000);
+
+      expect(log).toHaveBeenCalledWith(
+        'Coordinator ping: correlationId=c-1 coordinatorVersion=1.2.3 timestampMs=1765000000000',
+      );
     } finally {
       service.onModuleDestroy();
     }

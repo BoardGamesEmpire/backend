@@ -22,7 +22,13 @@ import {
   rawQueryText,
 } from '@bge/testing';
 import { WebhookEventType } from '@bge/webhooks';
-import { BadRequestException, ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  InternalServerErrorException,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import type { UpdateEventPolicyDto } from './dto/update-event-policy.dto';
 import type { UpdateOccurrencePolicyDto } from './dto/update-occurrence-policy.dto';
@@ -110,11 +116,16 @@ describe('EventPolicyService', () => {
   /** Each date's own policy, as it is served. */
   let datePolicies: OccurrencePolicyView[];
 
+  // The service's log lines by level: a refusal the route is specified to
+  // give logs nothing at error level, and a failure still does (#238).
+  let errorLog: jest.SpyInstance;
+  let debugLog: jest.SpyInstance;
+
   const update = (dto: UpdateEventPolicyDto) => service.updatePolicy('event-1', dto);
 
   beforeEach(async () => {
-    // The service logs every refusal it passes on; the tests assert the refusal.
-    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    errorLog = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    debugLog = jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
 
     abilityService = createMockAbilityService();
     abilityService.getCurrentResourceConditions.mockImplementation(ceiling);
@@ -468,12 +479,14 @@ describe('EventPolicyService', () => {
     expect(tx.eventOccurrencePolicy.findMany).not.toHaveBeenCalled();
     expect(tx.eventPolicy.update).not.toHaveBeenCalled();
     expect(emitter.emit).not.toHaveBeenCalled();
+    // The 403 it raised is the route's answer, not a failure (#238).
+    expect(errorLog).not.toHaveBeenCalled();
   });
 
   // The route's guard passes on a type-level check; the row's own grant, the
   // event role's or the household's, is checked under the lock and enforced
   // again in the write (#796).
-  it('updates under the update:event_policy ceiling and answers 403 when the row is outside it', async () => {
+  it('updates under the update:event_policy ceiling and answers 403 when the row is outside it, logged at debug (#238)', async () => {
     const dto = { allowSpectators: false };
 
     await update(dto);
@@ -489,6 +502,29 @@ describe('EventPolicyService', () => {
 
     await expect(update(dto)).rejects.toThrow(new ForbiddenException(t('common.forbidden.update')));
     expect(emitter.emit).not.toHaveBeenCalled();
+    expect(debugLog).toHaveBeenCalledWith('Updating the policy of event event-1: the scoped write matched no row');
+    expect(errorLog).not.toHaveBeenCalled();
+  });
+
+  it('still logs an unexpected failure with its message and stack, and rethrows it unchanged (#238)', async () => {
+    const failure = new Error('db down');
+    tx.eventPolicy.update.mockRejectedValue(failure);
+
+    await expect(update({ allowSpectators: false })).rejects.toBe(failure);
+    expect(errorLog).toHaveBeenCalledWith('Error updating the policy of event event-1: db down', failure.stack);
+  });
+
+  // Only a client error is a refusal: a 5xx `HttpException` is a server
+  // failure, and still gets the error log (#238).
+  it('logs a 5xx HttpException as a failure', async () => {
+    const failure = new InternalServerErrorException();
+    tx.eventPolicy.update.mockRejectedValue(failure);
+
+    await expect(update({ allowSpectators: false })).rejects.toBe(failure);
+    expect(errorLog).toHaveBeenCalledWith(
+      `Error updating the policy of event event-1: ${failure.message}`,
+      failure.stack,
+    );
   });
 
   // A writer who may change the policy but not read it, such as an API key
@@ -805,6 +841,8 @@ describe('EventPolicyService', () => {
       });
       expect(tx.eventOccurrencePolicy.upsert).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
+      // The 404 it raised is the route's answer, not a failure (#238).
+      expect(errorLog).not.toHaveBeenCalled();
     });
 
     // An organizer holds update:event_occurrence but not update:event_policy,
@@ -822,6 +860,18 @@ describe('EventPolicyService', () => {
       expect(tx.eventOccurrence.findUnique).not.toHaveBeenCalled();
       expect(tx.eventOccurrencePolicy.upsert).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
+      expect(errorLog).not.toHaveBeenCalled();
+    });
+
+    it('still logs an unexpected failure with its message and stack, and rethrows it unchanged (#238)', async () => {
+      const failure = new Error('db down');
+      tx.eventOccurrencePolicy.upsert.mockRejectedValue(failure);
+
+      await expect(updateDate({ gameAdditionMode: GameAdditionMode.HostOnly })).rejects.toBe(failure);
+      expect(errorLog).toHaveBeenCalledWith(
+        'Error updating the policy of date occ-1 of event event-1: db down',
+        failure.stack,
+      );
     });
 
     // The date's threshold type is folded over the event's value, which is

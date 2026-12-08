@@ -1,6 +1,7 @@
 import type { Actor } from '@bge/actor-context';
 import { AuditContextService } from '@bge/actor-context';
 import { DatabaseService, Prisma, ResourceType, WebhookSubscriptionStatus } from '@bge/database';
+import { logFailure } from '@bge/logger';
 import type { ApikeyWithScopes, AppAbility, UserWithRoles } from '@bge/permissions';
 import { AbilityFactory, PermissionsService } from '@bge/permissions';
 import type { WebhookEmittableEvent, WebhookEventDescriptor, WebhookEventType } from '@bge/webhooks';
@@ -159,10 +160,11 @@ export class WebhookDispatcherService implements OnModuleInit, OnApplicationShut
         const err: unknown = graphRead.reason;
         const dropped = batch.reduce((count, [, candidates]) => count + candidates.length, 0);
         failures += dropped;
-        this.logger.error(
+        logFailure(
+          this.logger,
           `Failed to read the permissions of ${batch.length} webhook subscribers on "${eventType}" ` +
-            `(subject ${event.subjectId}), dropping ${dropped} deliveries: ${err instanceof Error ? err.message : err}`,
-          err instanceof Error ? err.stack : undefined,
+            `(subject ${event.subjectId}), dropping ${dropped} deliveries`,
+          err,
         );
         continue;
       }
@@ -171,11 +173,11 @@ export class WebhookDispatcherService implements OnModuleInit, OnApplicationShut
       const keyGraphs = keyRead.status === 'fulfilled' ? keyRead.value : null;
       if (keyRead.status === 'rejected') {
         const err: unknown = keyRead.reason;
-        this.logger.error(
+        logFailure(
+          this.logger,
           `Failed to read the API keys of ${batch.length} webhook subscribers on "${eventType}" ` +
-            `(subject ${event.subjectId}), dropping the deliveries made through a key: ` +
-            `${err instanceof Error ? err.message : err}`,
-          err instanceof Error ? err.stack : undefined,
+            `(subject ${event.subjectId}), dropping the deliveries made through a key`,
+          err,
         );
       }
 
@@ -221,10 +223,11 @@ export class WebhookDispatcherService implements OnModuleInit, OnApplicationShut
             await this.enqueue(subscriptionId, eventType, event, actor);
           } catch (err) {
             failures += 1;
-            this.logger.error(
+            logFailure(
+              this.logger,
               `Failed to enqueue webhook delivery for subscription ${subscriptionId} on "${eventType}" ` +
-                `(subject ${event.subjectId}): ${err instanceof Error ? err.message : err}`,
-              err instanceof Error ? err.stack : undefined,
+                `(subject ${event.subjectId})`,
+              err,
             );
           }
         }

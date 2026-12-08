@@ -1,6 +1,7 @@
 import type { Actor, AuditContextService } from '@bge/actor-context';
 import type { DatabaseService } from '@bge/database';
 import { JobStatus } from '@bge/database';
+import { Logger } from '@nestjs/common';
 import type { ImportJobCompletedContext } from '../events/import.events';
 import { ImportJobCompletedEvent } from '../events/import.events';
 import { ImportJobOrigin } from '../interfaces/import-job.interface';
@@ -44,7 +45,7 @@ describe('ImportActivityListener', () => {
     );
   });
 
-  afterEach(() => jest.clearAllMocks());
+  afterEach(() => jest.restoreAllMocks());
 
   it('records the activity attributed to the CLS user actor', async () => {
     await listener.handle(makeCompleted());
@@ -77,7 +78,15 @@ describe('ImportActivityListener', () => {
   });
 
   it('never throws into the emitter when the write fails', async () => {
-    db.importActivity.create.mockRejectedValue(new Error('db down'));
+    const failure = new Error('db down');
+    const loggedError = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    db.importActivity.create.mockRejectedValue(failure);
+
     await expect(listener.handle(makeCompleted())).resolves.toBeUndefined();
+
+    expect(loggedError).toHaveBeenCalledWith(
+      'Failed to write ImportActivity for gameId=game-1: db down',
+      failure.stack,
+    );
   });
 });

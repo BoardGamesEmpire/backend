@@ -3,6 +3,7 @@ import { describeDatabaseError } from '@bge/database';
 import type { I18nMessage, I18nPath } from '@bge/i18n';
 import { asDatabaseUnavailable, isI18nMessage, t } from '@bge/i18n';
 import { sessionRoom, userRoom } from '@bge/live';
+import { logFailure } from '@bge/logger';
 import { PoliciesGuard } from '@bge/permissions';
 import type { BaseClientData } from '@bge/shared';
 import type { WsRefusalReason } from '@bge/utils';
@@ -236,7 +237,7 @@ export abstract class AuthenticatedGateway implements OnGatewayInit, OnGatewayCo
       );
     }
 
-    this.logger.error(`WS connection failed: socketId=${client.id}`, error);
+    logFailure(this.logger, `WS connection failed: socketId=${client.id}`, error);
     const locale = await this.translator.localeOf(client);
 
     return new WsConnectionRefusal(

@@ -264,9 +264,11 @@ export function appSignIn(options: AppSignInOptions) {
               redirectURI: `${ctx.context.baseURL}${getOAuthCallbackPath(provider)}`,
             });
           } catch (error) {
+            // eslint-disable-next-line bge/no-dropped-log-error -- better-auth's logger, not Nest's: betterAuthLogger moves an Error argument into err (#1426)
             ctx.context.logger.error('Could not start an app sign-in', error);
             if (flowId !== undefined) {
               await store.takeFlow(flowId).catch((cleanup: unknown) => {
+                // eslint-disable-next-line bge/no-dropped-log-error -- better-auth's logger, not Nest's: betterAuthLogger moves an Error argument into err (#1426)
                 ctx.context.logger.error('Could not remove the flow of an app sign-in that failed to start', cleanup);
               });
             }

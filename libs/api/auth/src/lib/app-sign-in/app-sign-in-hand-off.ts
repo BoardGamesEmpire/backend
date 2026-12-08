@@ -114,6 +114,7 @@ export async function handOffAppSignIn(handOff: AppSignInHandOff): Promise<strin
     try {
       flow = await handOff.store.takeFlow(flowId);
     } catch (error) {
+      // eslint-disable-next-line bge/no-dropped-log-error -- better-auth's logger, not Nest's: betterAuthLogger moves an Error argument into err (#1426)
       handOff.logger.error('Could not read the flow of an app sign-in', error);
       return handOff.errorPage(APP_SIGN_IN_UNAVAILABLE);
     }
@@ -127,6 +128,7 @@ export async function handOffAppSignIn(handOff: AppSignInHandOff): Promise<strin
       code = await handOff.store.issueCode({ userId: created.user.id, codeChallenge: flow.codeChallenge });
     } catch (error) {
       // The flow is used up, so the app can't retry it: tell it to start over.
+      // eslint-disable-next-line bge/no-dropped-log-error -- better-auth's logger, not Nest's: betterAuthLogger moves an Error argument into err (#1426)
       handOff.logger.error('Could not store the code of an app sign-in', error);
       return appReturnUrl(flow.returnAddress, {
         error: APP_SIGN_IN_UNAVAILABLE,
@@ -141,6 +143,7 @@ export async function handOffAppSignIn(handOff: AppSignInHandOff): Promise<strin
     // Best effort: the session's token never left the server, and a failure
     // here must not replace the request's own outcome.
     await handOff.deleteSession(created.session.token).catch((error: unknown) => {
+      // eslint-disable-next-line bge/no-dropped-log-error -- better-auth's logger, not Nest's: betterAuthLogger moves an Error argument into err (#1426)
       handOff.logger.error('Could not delete the session an app sign-in handed over', error);
     });
   }

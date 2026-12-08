@@ -57,6 +57,8 @@ describe('WsTranslator (real catalog)', () => {
     expect(translator.translate(FALLBACK_LOCALE, t('errors.language.not_found', { id: '42' }))).toBe(
       'errors.language.not_found',
     );
-    expect(logged.mock.calls).toEqual([["Could not render 'errors.language.not_found' in 'en'", malformed.stack]]);
+    expect(logged.mock.calls).toEqual([
+      [`Could not render 'errors.language.not_found' in 'en': ${malformed.message}`, malformed.stack],
+    ]);
   });
 });

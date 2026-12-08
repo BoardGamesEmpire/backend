@@ -706,8 +706,10 @@ describe('AuthenticatedGateway (over a real socket)', () => {
 
       // The log names what failed, not merely that nothing was primed.
       expect(logged).toHaveBeenCalledWith(
-        expect.stringContaining(SearchEvents.SearchStart),
-        expect.objectContaining({ message: 'role graph unavailable' }),
+        expect.stringMatching(
+          new RegExp(`^Unhandled exception on ${SearchEvents.SearchStart}: socketId=.+: role graph unavailable$`),
+        ),
+        expect.stringMatching(/^Error: role graph unavailable\n\s+at /),
       );
       logged.mockRestore();
     });
@@ -996,8 +998,8 @@ describe('AuthenticatedGateway (over a real socket)', () => {
       expect(await refused).toMatchObject({ statusCode: 500, pattern: 'ping' });
       expect(unscopedHandlerRan).toBe(false);
       expect(logged).toHaveBeenCalledWith(
-        expect.stringContaining('ping'),
-        expect.objectContaining({ message: 'WebSocket frame is not running as an actor' }),
+        expect.stringMatching(/^Unhandled exception on ping: socketId=.+: WebSocket frame is not running as an actor$/),
+        expect.stringMatching(/^Error: WebSocket frame is not running as an actor\n\s+at /),
       );
       logged.mockRestore();
     });
