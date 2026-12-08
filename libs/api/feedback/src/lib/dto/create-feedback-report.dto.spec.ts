@@ -1,5 +1,6 @@
 import { FeedbackCategory, FeedbackContext, FeedbackSeverity } from '@bge/database';
 import { MAX_CLIENT_REQUEST_ID_LENGTH } from '@bge/shared';
+import { ValidationPipe } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import type { ValidationError } from 'class-validator';
 import { validate } from 'class-validator';
@@ -295,6 +296,41 @@ describe('CreateFeedbackReportDto', () => {
       const errors = await validatePayload({ ...VALID_BUG_PAYLOAD, status: 'Resolved' });
 
       expect(hasErrorFor(errors, 'status')).toBe(true);
+    });
+  });
+
+  describe('keeps deviceInfo and sanitizedContext exactly as sent (#1694)', () => {
+    // The global pipe's own options (apps/api/src/main.ts), run end to end: its
+    // class-transformer pass drops a key named after an `Object.prototype`
+    // method, so a stored report could differ from the one sent. Nest's own
+    // pipe also deletes `constructor`, `prototype` and `__proto__` keys from
+    // the body before this DTO sees it, which nothing on the DTO can undo.
+    // This copy must match the global pipe's options in main.ts: a change
+    // there, such as to transformOptions, can open or close a key-dropping
+    // path this spec would not see.
+    const pipe = new ValidationPipe({
+      forbidNonWhitelisted: true,
+      transform: true,
+      whitelist: true,
+      validationError: { target: false, value: false },
+      transformOptions: { enableImplicitConversion: true },
+    });
+
+    const throughPipe = (body: PlainPayload): Promise<CreateFeedbackReportDto> =>
+      pipe.transform({ ...VALID_BUG_PAYLOAD, ...body }, { type: 'body', metatype: CreateFeedbackReportDto });
+
+    it('keeps a deviceInfo key, nested ones included, named after an Object.prototype method (#1694)', async () => {
+      const dto = await throughPipe({ deviceInfo: { toString: 1, a: { valueOf: 2 } } });
+
+      expect(dto.deviceInfo).toEqual({ toString: 1, a: { valueOf: 2 } });
+    });
+
+    it("keeps a breadcrumb's sanitizedContext key, nested ones included, named after an Object.prototype method (#1694)", async () => {
+      const dto = await throughPipe({
+        breadcrumbs: [breadcrumb({ sanitizedContext: { hasOwnProperty: 'x', a: { valueOf: 2 } } })],
+      });
+
+      expect(dto.breadcrumbs?.[0]?.sanitizedContext).toEqual({ hasOwnProperty: 'x', a: { valueOf: 2 } });
     });
   });
 
