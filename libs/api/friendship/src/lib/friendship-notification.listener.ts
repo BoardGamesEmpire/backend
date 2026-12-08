@@ -94,7 +94,7 @@ export class FriendshipNotificationListener {
 
   /**
    * Tells the addressee of a request, unless it moved on before the handler
-   * ran (withdrawn, answered, deleted, or asked again the other way) or they
+   * ran (withdrawn, answered, deleted, or asked again, either way) or they
    * hold an unread notification of it.
    */
   @OnEvent(FriendshipEvents.Requested, { async: true })
@@ -102,7 +102,7 @@ export class FriendshipNotificationListener {
     const request = event.after;
 
     try {
-      await this.db.$transaction((tx) => this.notifyRequested(tx, request));
+      await this.db.$transaction((tx) => this.notifyRequested(tx, event));
     } catch (err) {
       logFailure(this.logger, `Failed to notify on FriendRequested friendshipId=${request.id}`, err);
     }
@@ -156,17 +156,33 @@ export class FriendshipNotificationListener {
     }
   }
 
-  /** The work of {@link onRequested}, on the locked row. */
-  private async notifyRequested(tx: Prisma.TransactionClient, request: FriendshipSnapshot): Promise<void> {
+  /**
+   * The work of {@link onRequested}, on the locked row.
+   *
+   * A row written again since this request is left to that write's own
+   * event: a later request on the row is Pending from the same requester
+   * too, and its handler can run first, notify, and have that notification
+   * read before this one runs. Telling of it again here would send a second
+   * notification of one request (#1649).
+   */
+  private async notifyRequested(tx: Prisma.TransactionClient, event: FriendRequestedEvent): Promise<void> {
+    const request = event.after;
+
     await this.lockFriendship(tx, request);
 
     const stored = await tx.friendship.findUnique({
       where: { id: request.id },
-      select: { status: true, requesterId: true, requester: { select: NAME_SELECT } },
+      select: { status: true, requesterId: true, updatedAt: true, requester: { select: NAME_SELECT } },
     });
 
     if (!stored || !stillPending(stored, request)) {
       return this.logger.debug(`Request no longer pending, skipping FriendRequestReceived friendshipId=${request.id}`);
+    }
+
+    if (stored.updatedAt.getTime() !== event.writtenAt.getTime()) {
+      return this.logger.debug(
+        `Request written again since, skipping FriendRequestReceived friendshipId=${request.id}`,
+      );
     }
 
     const unread = await tx.notification.findFirst({
@@ -197,6 +213,11 @@ export class FriendshipNotificationListener {
   /**
    * Tells the requester the addressee accepted, while the friendship still
    * stands. It writes nothing another handler reads, so it takes no lock.
+   * Nor does a lock keep an ended friendship from being told of: no handler
+   * takes the acceptance notification back, so a removal or a block that
+   * lands between this read and the write leaves the same notification as
+   * one that lands just after the write. Either way it tells of an accept
+   * that happened (#1649).
    */
   private async notifyAccepted(request: FriendshipSnapshot): Promise<void> {
     const stored = await this.db.friendship.findUnique({

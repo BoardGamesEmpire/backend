@@ -35,8 +35,8 @@ describe('friendship domain events (#1649)', () => {
   });
 
   it('records a first request as a create, and a repurposed one as an update', () => {
-    const first = new FriendRequestedEvent(null, snapshot(), NOW);
-    const repeat = new FriendRequestedEvent(snapshot({ status: FriendshipStatus.Declined }), snapshot(), NOW);
+    const first = new FriendRequestedEvent(null, snapshot(), NOW, NOW);
+    const repeat = new FriendRequestedEvent(snapshot({ status: FriendshipStatus.Declined }), snapshot(), NOW, NOW);
 
     expect(first.action).toBe('create');
     expect(repeat.action).toBe('update');
@@ -52,7 +52,7 @@ describe('friendship domain events (#1649)', () => {
 
   it('names the friendship as the subject of each event', () => {
     const events = [
-      new FriendRequestedEvent(null, snapshot(), NOW),
+      new FriendRequestedEvent(null, snapshot(), NOW, NOW),
       new FriendshipRespondedEvent(snapshot(), snapshot({ status: FriendshipStatus.Accepted }), NOW),
       new FriendshipRemovedEvent(snapshot(), NOW),
     ];

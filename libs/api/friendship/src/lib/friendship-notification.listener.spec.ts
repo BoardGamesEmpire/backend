@@ -2,13 +2,15 @@ import type { Prisma } from '@bge/database';
 import { FriendshipStatus, NotificationType } from '@bge/database';
 import { NotificationsService } from '@bge/notifications-service';
 import type { MockDatabaseService } from '@bge/testing';
-import { createTestingModuleWithDb, unwrapTransaction } from '@bge/testing';
+import { createMockDatabaseService, createTestingModuleWithDb } from '@bge/testing';
 import { Logger } from '@nestjs/common';
 import { FriendshipNotificationListener } from './friendship-notification.listener';
 import type { FriendshipSnapshot } from './friendship.events';
 import { FriendRequestedEvent, FriendshipRemovedEvent, FriendshipRespondedEvent } from './friendship.events';
 
 const NOW = new Date('2026-12-07T12:00:00.000Z');
+/** The row's `updatedAt` as the request wrote it. */
+const WRITTEN = new Date('2026-12-07T12:00:00.005Z');
 
 const FRIENDSHIP_ID = 'f-1';
 const RILEY = 'user-riley';
@@ -27,7 +29,8 @@ const snapshot = (overrides: Partial<FriendshipSnapshot> = {}): FriendshipSnapsh
   ...overrides,
 });
 
-const requested = (before: FriendshipSnapshot | null = null) => new FriendRequestedEvent(before, snapshot(), NOW);
+const requested = (before: FriendshipSnapshot | null = null) =>
+  new FriendRequestedEvent(before, snapshot(), NOW, WRITTEN);
 
 const responded = (after: Partial<FriendshipSnapshot>, before: Partial<FriendshipSnapshot> = {}) =>
   new FriendshipRespondedEvent(snapshot(before), snapshot({ respondedAt: NOW, ...after }), NOW);
@@ -42,6 +45,7 @@ const storedRow = (overrides: Record<string, unknown> = {}) => ({
   status: FriendshipStatus.Pending,
   requesterId: RILEY,
   addresseeId: SAM,
+  updatedAt: WRITTEN,
   requester: named('riley', 'Riley'),
   addressee: named('sam', 'Sam'),
   ...overrides,
@@ -58,6 +62,7 @@ const unreadNotificationOf = (userId: string) => ({
 describe('FriendshipNotificationListener (#1649)', () => {
   let listener: FriendshipNotificationListener;
   let db: MockDatabaseService;
+  let tx: MockDatabaseService;
   let notifications: jest.Mocked<Pick<NotificationsService, 'create'>>;
   let loggedError: jest.SpyInstance;
 
@@ -71,11 +76,14 @@ describe('FriendshipNotificationListener (#1649)', () => {
     listener = module.get(FriendshipNotificationListener);
     db = mockDb;
 
-    // The request's handlers run in a transaction; the mock is the transaction's client.
-    unwrapTransaction(db);
-    db.friendship.findUnique.mockResolvedValue(resolves(storedRow()));
-    db.notification.findFirst.mockResolvedValue(null);
-    db.notification.deleteMany.mockResolvedValue(resolves({ count: 0 }));
+    // The handlers that lock the row run in a transaction. Its client is a
+    // mock of its own, so a read or write sent to `db` instead fails the test.
+    tx = createMockDatabaseService();
+    db.$transaction.mockImplementation(((work: (client: MockDatabaseService) => Promise<unknown>) =>
+      work(tx)) as never);
+    tx.friendship.findUnique.mockResolvedValue(resolves(storedRow()));
+    tx.notification.findFirst.mockResolvedValue(null);
+    tx.notification.deleteMany.mockResolvedValue(resolves({ count: 0 }));
 
     // The handler logs its own failure and resolves, so a test that expects
     // nothing sent would pass just as well if the handler threw before its
@@ -105,13 +113,31 @@ describe('FriendshipNotificationListener (#1649)', () => {
           type: NotificationType.FriendRequestReceived,
           payload: { friendshipId: FRIENDSHIP_ID, requesterId: RILEY, requesterName: 'Riley' },
         },
-        db,
+        tx,
       );
       // The hold-back looks only at the addressee's unread notifications of this friendship.
-      expect(db.notification.findFirst).toHaveBeenCalledWith({
+      expect(tx.notification.findFirst).toHaveBeenCalledWith({
         where: unreadNotificationOf(SAM),
         select: { id: true },
       });
+      // The lock, the read and the hold-back all go through the transaction.
+      expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+      expect(db.$queryRaw).not.toHaveBeenCalled();
+      expect(db.friendship.findUnique).not.toHaveBeenCalled();
+      expect(db.notification.findFirst).not.toHaveBeenCalled();
+    });
+
+    // A request withdrawn and asked again keeps the row, so the later
+    // request's handler can run first and its notification be read before
+    // this one runs. The row is Pending from the same requester either way;
+    // only its write time tells the two apart.
+    it('skips a request the row was written over since: the later write tells of itself', async () => {
+      tx.friendship.findUnique.mockResolvedValue(resolves(storedRow({ updatedAt: new Date(WRITTEN.getTime() + 1) })));
+
+      await listener.onRequested(requested());
+
+      expect(notifications.create).not.toHaveBeenCalled();
+      expect(tx.notification.findFirst).not.toHaveBeenCalled();
     });
 
     // The friendship row is reused, and a request's handlers run in any
@@ -119,11 +145,11 @@ describe('FriendshipNotificationListener (#1649)', () => {
     // write and the next handler both wait until it has written.
     it('locks the friendship row before it reads it', async () => {
       const order: string[] = [];
-      db.$queryRaw.mockImplementation((() => {
+      tx.$queryRaw.mockImplementation((() => {
         order.push('lock');
         return Promise.resolve([]);
       }) as never);
-      db.friendship.findUnique.mockImplementation((() => {
+      tx.friendship.findUnique.mockImplementation((() => {
         order.push('read');
         return Promise.resolve(storedRow());
       }) as never);
@@ -132,7 +158,7 @@ describe('FriendshipNotificationListener (#1649)', () => {
 
       expect(db.$transaction).toHaveBeenCalledTimes(1);
       expect(order).toEqual(['lock', 'read']);
-      const [lock] = db.$queryRaw.mock.calls[0] as unknown as [Prisma.Sql];
+      const [lock] = tx.$queryRaw.mock.calls[0] as unknown as [Prisma.Sql];
       expect(lock.text).toBe('SELECT id FROM friendships WHERE id = $1 FOR UPDATE');
       expect(lock.values).toEqual([FRIENDSHIP_ID]);
     });
@@ -140,7 +166,7 @@ describe('FriendshipNotificationListener (#1649)', () => {
     // A declined or withdrawn request asked again keeps its friendship id, so
     // the addressee's unread notification of it already says what a second would.
     it('skips a request whose addressee still has an unread notification of it', async () => {
-      db.notification.findFirst.mockResolvedValue(resolves({ id: 'n-1' }));
+      tx.notification.findFirst.mockResolvedValue(resolves({ id: 'n-1' }));
 
       await listener.onRequested(requested(snapshot({ status: FriendshipStatus.Withdrawn })));
 
@@ -155,7 +181,7 @@ describe('FriendshipNotificationListener (#1649)', () => {
       );
 
       expect(notifications.create).toHaveBeenCalledTimes(1);
-      expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ userId: SAM }), db);
+      expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ userId: SAM }), tx);
     });
 
     // The handler runs after the request answered: by then it may have been
@@ -166,7 +192,7 @@ describe('FriendshipNotificationListener (#1649)', () => {
       ['asked again the other way', resolves(storedRow({ requesterId: SAM, addresseeId: RILEY }))],
       ['deleted', null],
     ])('skips a request no longer pending when the handler runs: %s', async (_case, row) => {
-      db.friendship.findUnique.mockResolvedValue(row);
+      tx.friendship.findUnique.mockResolvedValue(row);
 
       await listener.onRequested(requested());
 
@@ -174,18 +200,18 @@ describe('FriendshipNotificationListener (#1649)', () => {
     });
 
     it('names the requester by username when the display name is empty', async () => {
-      db.friendship.findUnique.mockResolvedValue(resolves(storedRow({ requester: named('riley', '') })));
+      tx.friendship.findUnique.mockResolvedValue(resolves(storedRow({ requester: named('riley', '') })));
 
       await listener.onRequested(requested());
 
       expect(notifications.create).toHaveBeenCalledWith(
         expect.objectContaining({ payload: expect.objectContaining({ requesterName: 'riley' }) }),
-        db,
+        tx,
       );
     });
 
     it('names the requester by username when they have no profile', async () => {
-      db.friendship.findUnique.mockResolvedValue(
+      tx.friendship.findUnique.mockResolvedValue(
         resolves(storedRow({ requester: { username: 'riley', profile: null } })),
       );
 
@@ -193,7 +219,7 @@ describe('FriendshipNotificationListener (#1649)', () => {
 
       expect(notifications.create).toHaveBeenCalledWith(
         expect.objectContaining({ payload: expect.objectContaining({ requesterName: 'riley' }) }),
-        db,
+        tx,
       );
     });
   });
@@ -209,7 +235,7 @@ describe('FriendshipNotificationListener (#1649)', () => {
         type: NotificationType.FriendRequestAccepted,
         payload: { addresseeId: SAM, addresseeName: 'Sam', friendshipId: FRIENDSHIP_ID },
       });
-      expect(db.notification.deleteMany).not.toHaveBeenCalled();
+      expect(tx.notification.deleteMany).not.toHaveBeenCalled();
     });
 
     // An unfriend or a block between the accept and the handler leaves
@@ -229,15 +255,15 @@ describe('FriendshipNotificationListener (#1649)', () => {
       await listener.onResponded(responded({ status: FriendshipStatus.Declined }));
 
       expect(notifications.create).not.toHaveBeenCalled();
-      expect(db.notification.deleteMany).not.toHaveBeenCalled();
+      expect(tx.notification.deleteMany).not.toHaveBeenCalled();
     });
 
     it("a withdrawal clears the addressee's unread notification", async () => {
-      db.friendship.findUnique.mockResolvedValue(resolves(storedRow({ status: FriendshipStatus.Withdrawn })));
+      tx.friendship.findUnique.mockResolvedValue(resolves(storedRow({ status: FriendshipStatus.Withdrawn })));
 
       await listener.onResponded(responded({ status: FriendshipStatus.Withdrawn }));
 
-      expect(db.notification.deleteMany).toHaveBeenCalledWith({ where: unreadNotificationOf(SAM) });
+      expect(tx.notification.deleteMany).toHaveBeenCalledWith({ where: unreadNotificationOf(SAM) });
       expect(notifications.create).not.toHaveBeenCalled();
     });
 
@@ -247,7 +273,7 @@ describe('FriendshipNotificationListener (#1649)', () => {
     it('a withdrawal keeps the notification once the same requester asked again', async () => {
       await listener.onResponded(responded({ status: FriendshipStatus.Withdrawn }));
 
-      expect(db.notification.deleteMany).not.toHaveBeenCalled();
+      expect(tx.notification.deleteMany).not.toHaveBeenCalled();
       expect(notifications.create).not.toHaveBeenCalled();
     });
 
@@ -259,11 +285,11 @@ describe('FriendshipNotificationListener (#1649)', () => {
       ['accepted', FriendshipStatus.Accepted],
       ['declined', FriendshipStatus.Declined],
     ])('a withdrawal keeps the notification of a request asked again and %s', async (_case, status) => {
-      db.friendship.findUnique.mockResolvedValue(resolves(storedRow({ status })));
+      tx.friendship.findUnique.mockResolvedValue(resolves(storedRow({ status })));
 
       await listener.onResponded(responded({ status: FriendshipStatus.Withdrawn }));
 
-      expect(db.notification.deleteMany).not.toHaveBeenCalled();
+      expect(tx.notification.deleteMany).not.toHaveBeenCalled();
     });
 
     // Answered after it was asked again the other way, the row's answer is
@@ -276,28 +302,28 @@ describe('FriendshipNotificationListener (#1649)', () => {
     ])(
       'a withdrawal clears the notification once the request was asked again the other way and is %s',
       async (_case, status) => {
-        db.friendship.findUnique.mockResolvedValue(
+        tx.friendship.findUnique.mockResolvedValue(
           resolves(storedRow({ requesterId: SAM, addresseeId: RILEY, status })),
         );
 
         await listener.onResponded(responded({ status: FriendshipStatus.Withdrawn }));
 
-        expect(db.notification.deleteMany).toHaveBeenCalledWith({ where: unreadNotificationOf(SAM) });
+        expect(tx.notification.deleteMany).toHaveBeenCalledWith({ where: unreadNotificationOf(SAM) });
         expect(notifications.create).not.toHaveBeenCalled();
       },
     );
 
     it('a withdrawal locks the friendship row before it reads it', async () => {
       const order: string[] = [];
-      db.$queryRaw.mockImplementation((() => {
+      tx.$queryRaw.mockImplementation((() => {
         order.push('lock');
         return Promise.resolve([]);
       }) as never);
-      db.friendship.findUnique.mockImplementation((() => {
+      tx.friendship.findUnique.mockImplementation((() => {
         order.push('read');
         return Promise.resolve(storedRow({ status: FriendshipStatus.Withdrawn }));
       }) as never);
-      db.notification.deleteMany.mockImplementation((() => {
+      tx.notification.deleteMany.mockImplementation((() => {
         order.push('delete');
         return Promise.resolve({ count: 1 });
       }) as never);
@@ -311,7 +337,7 @@ describe('FriendshipNotificationListener (#1649)', () => {
     // A block reorients the row so the blocker is its requester: the notification
     // to clear is the one the request's addressee got, named by `before`.
     it("a block by the addressee clears the addressee's unread notification", async () => {
-      db.friendship.findUnique.mockResolvedValue(
+      tx.friendship.findUnique.mockResolvedValue(
         resolves(storedRow({ requesterId: SAM, addresseeId: RILEY, status: FriendshipStatus.Blocked })),
       );
 
@@ -322,17 +348,17 @@ describe('FriendshipNotificationListener (#1649)', () => {
         ),
       );
 
-      expect(db.notification.deleteMany).toHaveBeenCalledTimes(1);
-      expect(db.notification.deleteMany).toHaveBeenCalledWith({ where: unreadNotificationOf(SAM) });
+      expect(tx.notification.deleteMany).toHaveBeenCalledTimes(1);
+      expect(tx.notification.deleteMany).toHaveBeenCalledWith({ where: unreadNotificationOf(SAM) });
       expect(notifications.create).not.toHaveBeenCalled();
     });
 
     it("a block by the requester clears the addressee's unread notification", async () => {
-      db.friendship.findUnique.mockResolvedValue(resolves(storedRow({ status: FriendshipStatus.Blocked })));
+      tx.friendship.findUnique.mockResolvedValue(resolves(storedRow({ status: FriendshipStatus.Blocked })));
 
       await listener.onResponded(responded({ status: FriendshipStatus.Blocked }));
 
-      expect(db.notification.deleteMany).toHaveBeenCalledWith({ where: unreadNotificationOf(SAM) });
+      expect(tx.notification.deleteMany).toHaveBeenCalledWith({ where: unreadNotificationOf(SAM) });
     });
 
     it('blocking an accepted friendship notifies nobody', async () => {
@@ -341,17 +367,17 @@ describe('FriendshipNotificationListener (#1649)', () => {
       );
 
       expect(notifications.create).not.toHaveBeenCalled();
-      expect(db.notification.deleteMany).not.toHaveBeenCalled();
+      expect(tx.notification.deleteMany).not.toHaveBeenCalled();
     });
   });
 
   describe('a removal', () => {
     it("removing a pending request clears the addressee's unread notification", async () => {
-      db.friendship.findUnique.mockResolvedValue(null);
+      tx.friendship.findUnique.mockResolvedValue(null);
 
       await listener.onRemoved(removed());
 
-      expect(db.notification.deleteMany).toHaveBeenCalledWith({ where: unreadNotificationOf(SAM) });
+      expect(tx.notification.deleteMany).toHaveBeenCalledWith({ where: unreadNotificationOf(SAM) });
       expect(notifications.create).not.toHaveBeenCalled();
     });
 
@@ -360,7 +386,7 @@ describe('FriendshipNotificationListener (#1649)', () => {
       async (status) => {
         await listener.onRemoved(removed({ status }));
 
-        expect(db.notification.deleteMany).not.toHaveBeenCalled();
+        expect(tx.notification.deleteMany).not.toHaveBeenCalled();
         expect(notifications.create).not.toHaveBeenCalled();
       },
     );
@@ -370,17 +396,17 @@ describe('FriendshipNotificationListener (#1649)', () => {
     it('a failed write is logged, never thrown', async () => {
       const failure = new Error('DB down');
       notifications.create.mockRejectedValue(failure);
-      db.notification.deleteMany.mockRejectedValue(failure);
+      tx.notification.deleteMany.mockRejectedValue(failure);
 
       await expect(listener.onRequested(requested())).resolves.toBeUndefined();
 
       db.friendship.findUnique.mockResolvedValue(resolves(storedRow({ status: FriendshipStatus.Accepted })));
       await expect(listener.onResponded(responded({ status: FriendshipStatus.Accepted }))).resolves.toBeUndefined();
 
-      db.friendship.findUnique.mockResolvedValue(resolves(storedRow({ status: FriendshipStatus.Withdrawn })));
+      tx.friendship.findUnique.mockResolvedValue(resolves(storedRow({ status: FriendshipStatus.Withdrawn })));
       await expect(listener.onResponded(responded({ status: FriendshipStatus.Withdrawn }))).resolves.toBeUndefined();
 
-      db.friendship.findUnique.mockResolvedValue(null);
+      tx.friendship.findUnique.mockResolvedValue(null);
       await expect(listener.onRemoved(removed())).resolves.toBeUndefined();
 
       expect(loggedError).toHaveBeenCalledTimes(4);
@@ -401,7 +427,7 @@ describe('FriendshipNotificationListener (#1649)', () => {
     });
 
     it('a failed read is logged, never thrown', async () => {
-      db.friendship.findUnique.mockRejectedValue(new Error('DB down'));
+      tx.friendship.findUnique.mockRejectedValue(new Error('DB down'));
 
       await expect(listener.onRequested(requested())).resolves.toBeUndefined();
 

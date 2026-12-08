@@ -678,6 +678,22 @@ describe('FriendshipService', () => {
       });
     });
 
+    // The listener tells a request from a later one on the same row by the
+    // row's write time, so the event carries the time this request wrote.
+    it("create's event carries the row's updatedAt as written", async () => {
+      const written = new Date('2026-12-07T12:00:00.005Z');
+      db.user.findUnique.mockResolvedValue(acceptingUser as never);
+      db.friendship.findUnique.mockResolvedValue(friendship({ status: FriendshipStatus.Withdrawn }));
+      db.friendship.update.mockResolvedValue(friendship({ updatedAt: written }) as never);
+
+      await service.create({ addresseeId: OTHER });
+
+      const [, event] = emitted();
+      expect((event as FriendRequestedEvent).writtenAt).toBe(written);
+      // Beside the snapshot, not in it: the audit record stays free of timestamps.
+      expect((event as FriendRequestedEvent).after).not.toHaveProperty('updatedAt');
+    });
+
     it('create emits Requested with the declined row as before when it repurposes one', async () => {
       const declined = friendship({ requesterId: OTHER, addresseeId: ME, status: FriendshipStatus.Declined });
       db.user.findUnique.mockResolvedValue(acceptingUser as never);
@@ -785,16 +801,23 @@ describe('FriendshipService', () => {
     });
 
     it('remove emits FriendshipEvents.Removed with the deleted row as before', async () => {
-      db.friendship.findUnique.mockResolvedValue(friendship({ status: FriendshipStatus.Accepted }));
-      db.friendship.delete.mockResolvedValue(friendship({ status: FriendshipStatus.Pending }));
+      const read = new Date('2026-12-07T10:00:00.000Z');
+      const deleted = new Date('2026-12-07T11:00:00.000Z');
+      db.friendship.findUnique.mockResolvedValue(friendship({ status: FriendshipStatus.Accepted, respondedAt: read }));
+      // The delete pins the status and the requester, not the answer time,
+      // so the row it deleted can differ from the one read only there.
+      db.friendship.delete.mockResolvedValue(friendship({ status: FriendshipStatus.Accepted, respondedAt: deleted }));
 
       await service.remove('f-1');
 
       const [name, event] = emitted();
       expect(name).toBe(FriendshipEvents.Removed);
       expect(event).toBeInstanceOf(FriendshipRemovedEvent);
-      // The deleted row's own status, not the one read before the delete.
-      expect(event).toMatchObject({ before: { id: 'f-1', status: FriendshipStatus.Pending }, after: null });
+      // The deleted row itself, not the one read before the delete.
+      expect(event).toMatchObject({
+        before: { id: 'f-1', status: FriendshipStatus.Accepted, respondedAt: deleted },
+        after: null,
+      });
     });
 
     it('no emitted snapshot carries the request message', async () => {

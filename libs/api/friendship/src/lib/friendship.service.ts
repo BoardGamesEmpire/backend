@@ -157,7 +157,12 @@ export class FriendshipService {
 
       this.eventEmitter.emit(
         FriendRequestedEvent.eventName,
-        new FriendRequestedEvent(existing && friendshipSnapshot(existing), friendshipSnapshot(requested), now),
+        new FriendRequestedEvent(
+          existing && friendshipSnapshot(existing),
+          friendshipSnapshot(requested),
+          now,
+          requested.updatedAt,
+        ),
       );
 
       return requested;

@@ -40,6 +40,12 @@ export function friendshipSnapshot({ id, requesterId, addresseeId, status, respo
  * request between the two users, and the declined or withdrawn row the
  * request turned back into a Pending one otherwise: a repeat request keeps
  * the friendship's id.
+ *
+ * `writtenAt` is the row's `updatedAt` as this request wrote it. Every write
+ * to the row stamps it anew, so it tells this request from a later one asked
+ * on the same row, which the snapshot can't: both are Pending from the same
+ * requester. It sits beside the snapshot, not in it, so the audit record
+ * stays free of timestamps (#1649).
  */
 export class FriendRequestedEvent extends MutationEvent<FriendshipSnapshot> {
   static readonly eventName = FriendshipEvents.Requested;
@@ -48,7 +54,12 @@ export class FriendRequestedEvent extends MutationEvent<FriendshipSnapshot> {
   readonly subject = ResourceType.Friendship;
   readonly subjectId: string;
 
-  constructor(before: FriendshipSnapshot | null, after: FriendshipSnapshot, initiatedAt: Date) {
+  constructor(
+    before: FriendshipSnapshot | null,
+    after: FriendshipSnapshot,
+    initiatedAt: Date,
+    readonly writtenAt: Date,
+  ) {
     super(before, after, initiatedAt);
     this.subjectId = after.id;
   }
