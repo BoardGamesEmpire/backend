@@ -66,7 +66,8 @@ function answered(
  * A request that ends unanswered, by a withdrawal, a block or a removal, takes
  * the addressee's unread notification of it along, since it would tell them
  * of a request that is gone. One they read stays, and so does one of a
- * request they answered themselves.
+ * request they answered themselves, and so does one of a request the same
+ * requester has already asked again: it tells of that one.
  *
  * The domain events are emitted once the write is done, so the request has
  * already answered. The handlers therefore never throw: each logs its own
@@ -106,51 +107,54 @@ export class FriendshipNotificationListener {
     const request = event.after;
 
     try {
-      const stored = await this.db.friendship.findUnique({
-        where: { id: request.id },
-        select: { status: true, requesterId: true, requester: { select: NAME_SELECT } },
-      });
-
-      if (!stored || !stillPending(stored, request)) {
-        return this.logger.debug(
-          `Request no longer pending, skipping FriendRequestReceived friendshipId=${request.id}`,
-        );
-      }
-
-      const unread = await this.db.notification.findFirst({
-        where: this.unreadNotificationWhere(request),
-        select: { id: true },
-      });
-
-      if (unread) {
-        return this.logger.debug(
-          `Addressee holds an unread notification, skipping FriendRequestReceived friendshipId=${request.id}`,
-        );
-      }
-
-      await this.notifications.create({
-        userId: request.addresseeId,
-        type: NotificationType.FriendRequestReceived,
-        payload: {
-          friendshipId: request.id,
-          requesterId: request.requesterId,
-          requesterName: shownName(stored.requester),
-        },
-      });
-
-      const afterWrite = await this.db.friendship.findUnique({
-        where: { id: request.id },
-        select: { status: true, requesterId: true },
-      });
-
-      if (!stillPending(afterWrite, request) && !answered(afterWrite, request)) {
-        return await this.clearUnread(request);
-      }
-
-      await this.keepOldestUnread(request);
+      await this.notifyRequested(request);
     } catch (err) {
       logFailure(this.logger, `Failed to notify on FriendRequested friendshipId=${request.id}`, err);
     }
+  }
+
+  /**
+   * The work of {@link onRequested}. `recheck` is passed on to the clean-up
+   * of a request that ended meanwhile; see {@link clearUnread}.
+   */
+  private async notifyRequested(request: FriendshipSnapshot, recheck = true): Promise<void> {
+    const stored = await this.db.friendship.findUnique({
+      where: { id: request.id },
+      select: { status: true, requesterId: true, requester: { select: NAME_SELECT } },
+    });
+
+    if (!stored || !stillPending(stored, request)) {
+      return this.logger.debug(`Request no longer pending, skipping FriendRequestReceived friendshipId=${request.id}`);
+    }
+
+    const unread = await this.db.notification.findFirst({
+      where: this.unreadNotificationWhere(request),
+      select: { id: true },
+    });
+
+    if (unread) {
+      return this.logger.debug(
+        `Addressee holds an unread notification, skipping FriendRequestReceived friendshipId=${request.id}`,
+      );
+    }
+
+    await this.notifications.create({
+      userId: request.addresseeId,
+      type: NotificationType.FriendRequestReceived,
+      payload: {
+        friendshipId: request.id,
+        requesterId: request.requesterId,
+        requesterName: shownName(stored.requester),
+      },
+    });
+
+    const afterWrite = await this.readStatus(request);
+
+    if (!stillPending(afterWrite, request) && !answered(afterWrite, request)) {
+      return await this.clearUnread(request, recheck);
+    }
+
+    await this.keepOldestUnread(request);
   }
 
   /**
@@ -225,9 +229,37 @@ export class FriendshipNotificationListener {
     });
   }
 
-  /** Deletes the addressee's unread notification of a request that ended unanswered. A read one stays. */
-  private async clearUnread(request: FriendshipSnapshot): Promise<void> {
+  /**
+   * Deletes the addressee's unread notification of a request that ended
+   * unanswered. A read one stays.
+   *
+   * A request withdrawn and asked again by the same requester keeps its
+   * friendship id, and the addressee's unread notification then tells of the
+   * new request too: its handler holds back for it. So while the row stands
+   * Pending from the same requester again, the notification stays.
+   *
+   * The read and the delete are separate steps, so a request asked again
+   * between them can have its handler hold back for the notification this
+   * deletes. Once it has deleted, the clean-up therefore reads the row again
+   * and, if a request from the same requester now stands, tells the
+   * addressee of it as its own handler would have (#1649). That telling's
+   * own clean-up doesn't check again, which bounds the two to one round.
+   */
+  private async clearUnread(request: FriendshipSnapshot, recheck = true): Promise<void> {
+    if (stillPending(await this.readStatus(request), request)) {
+      return this.logger.debug(`Request asked again, keeping FriendRequestReceived friendshipId=${request.id}`);
+    }
+
     await this.db.notification.deleteMany({ where: this.unreadNotificationWhere(request) });
+
+    if (recheck && stillPending(await this.readStatus(request), request)) {
+      await this.notifyRequested(request, false);
+    }
+  }
+
+  /** The stored friendship's status and requester, or null once it is deleted. */
+  private readStatus({ id }: FriendshipSnapshot) {
+    return this.db.friendship.findUnique({ where: { id }, select: { status: true, requesterId: true } });
   }
 
   /**

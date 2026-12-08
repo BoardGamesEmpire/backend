@@ -41,7 +41,7 @@ const PARTICIPANT_INCLUDE = {
 } satisfies Prisma.FriendshipInclude;
 
 /**
- * Times a response or a removal reads the row and writes it, while other
+ * Times a request, a response or a removal reads the row and writes it, while other
  * writes keep moving the row between the two.
  */
 const WRITE_ATTEMPTS = 3;
@@ -69,20 +69,20 @@ export class FriendshipService {
    * - Declined / Withdrawn → repurposed into a fresh Pending request from the
    *   acting user.
    *
-   * The reject-or-repurpose decision is a check-then-act that cannot be atomic
-   * on its own, so the write is an `upsert` keyed on the unique `pairKey`, but
-   * its `where` also pins the row to the two repurposable statuses
-   * (`Declined`/`Withdrawn`). This makes the reactivation decision atomic rather
-   * than trusting the possibly-stale switch above: if a concurrent request has
-   * moved the row to `Pending`/`Accepted`/`Blocked` since we read it, the update
-   * branch no longer matches, Prisma falls through to `create`, and the
-   * `pairKey` unique constraint is hit — mapped to a 409 instead of silently
-   * clobbering that row's status back to `Pending`. The unique collision on a
-   * genuine concurrent create (neither side saw a row) is mapped the same way.
-   * The whole operation is gated by `create` authority (reactivation is a new
-   * request, not an edit of someone's existing row — the `pairKey` can only
-   * match a row the acting user is already part of), so it deliberately does not
-   * apply update-scoping.
+   * The reject-or-repurpose decision is a check-then-act, so the write lands
+   * only on the row as it was read. A first request is a `create`, and a
+   * concurrent one between the same two users hits the unique `pairKey`. A
+   * repurposed row is updated only while its status, requester and answer
+   * time are those read, so a concurrent request, answer or block is never
+   * silently flipped back to `Pending`. Either miss reads the row and checks
+   * it again, up to {@link WRITE_ATTEMPTS} times, and the last is a 409.
+   * Pinning the row is also what makes the event's `before` the row actually
+   * written over (#1649): a row read as absent and then created and declined
+   * by someone else is repurposed on the next read, not recorded as a first
+   * request. The whole operation is gated by `create` authority
+   * (reactivation is a new request, not an edit of someone's existing row:
+   * the `pairKey` can only match a row the acting user is already part of),
+   * so it deliberately does not apply update-scoping.
    *
    * Once written, emits {@link FriendRequestedEvent} (#1649), with the
    * declined or withdrawn row it repurposed as `before`, or null for a first
@@ -110,51 +110,58 @@ export class FriendshipService {
       throw new ForbiddenException(t('errors.friendship.requests_disabled'));
     }
 
-    const existing = await this.findBetween(requesterId, addresseeId);
-
-    switch (existing?.status) {
-      case FriendshipStatus.Accepted:
-        throw new BadRequestException(t('errors.friendship.already_friends'));
-      case FriendshipStatus.Pending:
-        throw new BadRequestException(t('errors.friendship.already_pending'));
-      case FriendshipStatus.Blocked:
-        throw new ForbiddenException(t('errors.friendship.cannot_request'));
-    }
-
     const pairKey = FriendshipService.pairKey(requesterId, addresseeId);
     // `message ?? null` clears any text left on a prior declined/withdrawn row
     // (Prisma treats `undefined` as "leave unchanged").
     const requestData = { requesterId, addresseeId, status: FriendshipStatus.Pending, message: message ?? null };
 
-    let requested: FriendshipWithParticipants;
-    try {
-      requested = await this.db.friendship.upsert({
-        // The status filter guards the update branch: it only reactivates a row
-        // still in a repurposable state, so a concurrently-created Pending or a
-        // just-set Blocked/Accepted row can't be silently flipped back.
-        where: { pairKey, status: { in: [FriendshipStatus.Declined, FriendshipStatus.Withdrawn] } },
-        create: { ...requestData, pairKey },
-        update: { ...requestData, respondedAt: null },
-        include: PARTICIPANT_INCLUDE,
-      });
-    } catch (error) {
-      if (isPrismaUniqueConstraintError(error)) {
-        throw new ConflictException(t('errors.friendship.already_exists'));
+    for (let attempt = 1; ; attempt++) {
+      const existing = await this.findBetween(requesterId, addresseeId);
+
+      switch (existing?.status) {
+        case FriendshipStatus.Accepted:
+          throw new BadRequestException(t('errors.friendship.already_friends'));
+        case FriendshipStatus.Pending:
+          throw new BadRequestException(t('errors.friendship.already_pending'));
+        case FriendshipStatus.Blocked:
+          throw new ForbiddenException(t('errors.friendship.cannot_request'));
       }
 
-      throw error;
+      let requested: FriendshipWithParticipants;
+      try {
+        requested = existing
+          ? await this.db.friendship.update({
+              where: {
+                id: existing.id,
+                status: existing.status,
+                requesterId: existing.requesterId,
+                respondedAt: existing.respondedAt,
+              },
+              data: { ...requestData, respondedAt: null },
+              include: PARTICIPANT_INCLUDE,
+            })
+          : await this.db.friendship.create({ data: { ...requestData, pairKey }, include: PARTICIPANT_INCLUDE });
+      } catch (error) {
+        const moved = isPrismaUniqueConstraintError(error) || isPrismaDependentRecordNotFoundError(error);
+
+        if (moved && attempt < WRITE_ATTEMPTS) {
+          continue;
+        }
+
+        if (moved) {
+          throw new ConflictException(t('errors.friendship.already_exists'));
+        }
+
+        throw error;
+      }
+
+      this.eventEmitter.emit(
+        FriendRequestedEvent.eventName,
+        new FriendRequestedEvent(existing && friendshipSnapshot(existing), friendshipSnapshot(requested), now),
+      );
+
+      return requested;
     }
-
-    // Only a declined or withdrawn row gets past the switch above to be
-    // repurposed. One deleted before the upsert ran leaves a new row instead,
-    // which is a first request, not an update of the one read.
-    const before = existing?.id === requested.id ? friendshipSnapshot(existing) : null;
-    this.eventEmitter.emit(
-      FriendRequestedEvent.eventName,
-      new FriendRequestedEvent(before, friendshipSnapshot(requested), now),
-    );
-
-    return requested;
   }
 
   /**

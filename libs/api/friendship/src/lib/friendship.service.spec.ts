@@ -117,35 +117,39 @@ describe('FriendshipService', () => {
         friendship({ requesterId: OTHER, addresseeId: ME, status: FriendshipStatus.Accepted }),
       );
       await expect(service.create({ addresseeId: OTHER })).rejects.toThrow(BadRequestException);
-      expect(db.friendship.upsert).not.toHaveBeenCalled();
+      expect(db.friendship.update).not.toHaveBeenCalled();
+      expect(db.friendship.create).not.toHaveBeenCalled();
     });
 
     it('is forbidden to request when a block exists', async () => {
       db.user.findUnique.mockResolvedValue(acceptingUser as never);
       db.friendship.findUnique.mockResolvedValue(friendship({ status: FriendshipStatus.Blocked }));
       await expect(service.create({ addresseeId: OTHER })).rejects.toThrow(ForbiddenException);
-      expect(db.friendship.upsert).not.toHaveBeenCalled();
+      expect(db.friendship.update).not.toHaveBeenCalled();
+      expect(db.friendship.create).not.toHaveBeenCalled();
     });
 
     it('reactivates a declined row and clears its stale message', async () => {
+      const respondedAt = new Date('2026-12-01T00:00:00Z');
       db.user.findUnique.mockResolvedValue(acceptingUser as never);
       db.friendship.findUnique.mockResolvedValue(
-        friendship({ requesterId: OTHER, addresseeId: ME, status: FriendshipStatus.Declined, message: 'old note' }),
+        friendship({
+          requesterId: OTHER,
+          addresseeId: ME,
+          status: FriendshipStatus.Declined,
+          message: 'old note',
+          respondedAt,
+        }),
       );
-      db.friendship.upsert.mockResolvedValue(friendship());
+      db.friendship.update.mockResolvedValue(friendship() as never);
 
       await service.create({ addresseeId: OTHER });
 
-      // Upsert is keyed on the canonical pair key and reactivates via the update
-      // branch; an omitted message resets to null (not left unchanged). The
-      // where pins the row to a repurposable status so a concurrent write can't
-      // be clobbered (see the guard test below).
-      const call = db.friendship.upsert.mock.calls[0][0];
-      expect(call.where).toEqual({
-        pairKey: [ME, OTHER].sort().join(':'),
-        status: { in: [FriendshipStatus.Declined, FriendshipStatus.Withdrawn] },
-      });
-      expect(call.update).toEqual(
+      // An omitted message resets to null (not left unchanged). The where pins
+      // the row as read (see the guard tests below).
+      const call = db.friendship.update.mock.calls[0][0];
+      expect(call.where).toEqual({ id: 'f-1', status: FriendshipStatus.Declined, requesterId: OTHER, respondedAt });
+      expect(call.data).toEqual(
         expect.objectContaining({
           requesterId: ME,
           addresseeId: OTHER,
@@ -154,60 +158,72 @@ describe('FriendshipService', () => {
           respondedAt: null,
         }),
       );
+      expect(db.friendship.create).not.toHaveBeenCalled();
     });
 
     // A request is no friendship step, so the extended network table has nothing to
-    // rebuild (#497). The upsert writes `Pending` over no row or a declined or
+    // rebuild (#497). A request writes `Pending` over no row or a declined or
     // withdrawn one, never over an accepted one.
     it('queues no extended network table rebuild for a request (#497)', async () => {
       db.user.findUnique.mockResolvedValue(acceptingUser as never);
       db.friendship.findUnique.mockResolvedValue(null);
-      db.friendship.upsert.mockResolvedValue(friendship() as never);
+      db.friendship.create.mockResolvedValue(friendship() as never);
 
       await service.create({ addresseeId: OTHER });
 
-      expect(db.friendship.upsert).toHaveBeenCalled();
+      expect(db.friendship.create).toHaveBeenCalled();
       expect(extendedNetwork.changed).not.toHaveBeenCalled();
     });
 
-    it('creates a pending request via upsert when none exists', async () => {
+    it('creates a pending request when none exists', async () => {
       db.user.findUnique.mockResolvedValue(acceptingUser as never);
       db.friendship.findUnique.mockResolvedValue(null);
-      db.friendship.upsert.mockResolvedValue(friendship());
+      db.friendship.create.mockResolvedValue(friendship() as never);
 
       await service.create({ addresseeId: OTHER });
 
-      const call = db.friendship.upsert.mock.calls[0][0];
-      expect(call.create).toEqual(
+      const call = db.friendship.create.mock.calls[0][0];
+      expect(call.data).toEqual(
         expect.objectContaining({ requesterId: ME, addresseeId: OTHER, pairKey: [ME, OTHER].sort().join(':') }),
       );
+      expect(db.friendship.update).not.toHaveBeenCalled();
     });
 
-    it('maps a unique-constraint race to a 409 Conflict', async () => {
+    // A concurrent request between the same two users wins the unique
+    // pairKey; the row is read again and refused as it now stands.
+    it('reads the row again when a concurrent request wins the pair, and refuses it as pending', async () => {
+      db.user.findUnique.mockResolvedValue(acceptingUser as never);
+      db.friendship.findUnique
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(friendship({ requesterId: OTHER, addresseeId: ME }));
+      db.friendship.create.mockRejectedValue(uniqueViolation());
+
+      await expect(service.create({ addresseeId: OTHER })).rejects.toThrow(BadRequestException);
+      expect(db.friendship.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('maps a write that misses on every attempt to a 409 Conflict', async () => {
       db.user.findUnique.mockResolvedValue(acceptingUser as never);
       db.friendship.findUnique.mockResolvedValue(null);
-      db.friendship.upsert.mockRejectedValue(uniqueViolation());
+      db.friendship.create.mockRejectedValue(uniqueViolation());
 
       await expect(service.create({ addresseeId: OTHER })).rejects.toThrow(ConflictException);
+      expect(db.friendship.create).toHaveBeenCalledTimes(3);
     });
 
-    // Regression: the pre-check runs on a stale snapshot, so the upsert's update
-    // branch must only fire on a row still Declined/Withdrawn. Pinning the where
-    // to those statuses means a row a concurrent request moved to
-    // Pending/Accepted/Blocked no longer matches — it falls through to create and
-    // the pairKey unique constraint yields a 409 instead of a silent status flip.
-    it('restricts the upsert update branch to repurposable statuses', async () => {
+    // Regression: the pre-check runs on a snapshot that can go stale, so the
+    // repurposing update lands only on the row as read. A row a concurrent
+    // request, answer or block moved misses (P2025) and is read again: it is
+    // refused as it now stands rather than silently flipped back to Pending.
+    it('reads a repurposable row again when another write moved it, and refuses it as it now stands', async () => {
       db.user.findUnique.mockResolvedValue(acceptingUser as never);
-      db.friendship.findUnique.mockResolvedValue(null);
-      db.friendship.upsert.mockResolvedValue(friendship());
+      db.friendship.findUnique
+        .mockResolvedValueOnce(friendship({ status: FriendshipStatus.Declined }))
+        .mockResolvedValueOnce(friendship({ status: FriendshipStatus.Blocked }));
+      db.friendship.update.mockRejectedValue(notFound());
 
-      await service.create({ addresseeId: OTHER });
-
-      const call = db.friendship.upsert.mock.calls[0][0];
-      expect(call.where).toEqual({
-        pairKey: [ME, OTHER].sort().join(':'),
-        status: { in: [FriendshipStatus.Declined, FriendshipStatus.Withdrawn] },
-      });
+      await expect(service.create({ addresseeId: OTHER })).rejects.toThrow(ForbiddenException);
+      expect(db.friendship.update).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -614,7 +630,7 @@ describe('FriendshipService', () => {
     it('create emits FriendshipEvents.Requested with a null before for a first request', async () => {
       db.user.findUnique.mockResolvedValue(acceptingUser as never);
       db.friendship.findUnique.mockResolvedValue(null);
-      db.friendship.upsert.mockResolvedValue(friendship() as never);
+      db.friendship.create.mockResolvedValue(friendship() as never);
 
       await service.create({ addresseeId: OTHER });
 
@@ -631,7 +647,7 @@ describe('FriendshipService', () => {
       const declined = friendship({ requesterId: OTHER, addresseeId: ME, status: FriendshipStatus.Declined });
       db.user.findUnique.mockResolvedValue(acceptingUser as never);
       db.friendship.findUnique.mockResolvedValue(declined);
-      db.friendship.upsert.mockResolvedValue(friendship() as never);
+      db.friendship.update.mockResolvedValue(friendship() as never);
 
       await service.create({ addresseeId: OTHER });
 
@@ -643,13 +659,17 @@ describe('FriendshipService', () => {
       });
     });
 
-    // The declined row read before the upsert can be deleted before it runs;
-    // the upsert then creates a new row, and a `before` naming the deleted one
-    // would record a new request as an update of another.
+    // The declined row read before the write can be deleted before it runs;
+    // the update misses, and the next read finds no row, so a new one is
+    // created. A `before` naming the deleted row would record a new request
+    // as an update of another.
     it('create emits Requested with a null before when the row it read was deleted before the write', async () => {
       db.user.findUnique.mockResolvedValue(acceptingUser as never);
-      db.friendship.findUnique.mockResolvedValue(friendship({ id: 'f-gone', status: FriendshipStatus.Declined }));
-      db.friendship.upsert.mockResolvedValue(friendship() as never);
+      db.friendship.findUnique
+        .mockResolvedValueOnce(friendship({ id: 'f-gone', status: FriendshipStatus.Declined }))
+        .mockResolvedValueOnce(null);
+      db.friendship.update.mockRejectedValue(notFound());
+      db.friendship.create.mockResolvedValue(friendship() as never);
 
       await service.create({ addresseeId: OTHER });
 
@@ -657,10 +677,29 @@ describe('FriendshipService', () => {
       expect(event).toMatchObject({ before: null, after: { id: 'f-1' } });
     });
 
+    // Read as absent, then created and declined by the other user before the
+    // write: the create misses on the pair, and the next read repurposes the
+    // declined row, so `before` is that row rather than null (#1649).
+    it('create emits Requested with the row it wrote over when one appeared after the first read', async () => {
+      const declined = friendship({ requesterId: OTHER, addresseeId: ME, status: FriendshipStatus.Declined });
+      db.user.findUnique.mockResolvedValue(acceptingUser as never);
+      db.friendship.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(declined);
+      db.friendship.create.mockRejectedValue(uniqueViolation());
+      db.friendship.update.mockResolvedValue(friendship() as never);
+
+      await service.create({ addresseeId: OTHER });
+
+      const [, event] = emitted();
+      expect(event).toMatchObject({
+        before: { id: 'f-1', requesterId: OTHER, status: FriendshipStatus.Declined },
+        after: { id: 'f-1', requesterId: ME, status: FriendshipStatus.Pending },
+      });
+    });
+
     it('create emits nothing for a request it refuses', async () => {
       db.user.findUnique.mockResolvedValue(acceptingUser as never);
       db.friendship.findUnique.mockResolvedValue(null);
-      db.friendship.upsert.mockRejectedValue(uniqueViolation());
+      db.friendship.create.mockRejectedValue(uniqueViolation());
 
       await expect(service.create({ addresseeId: OTHER })).rejects.toThrow(ConflictException);
       expect(eventEmitter.emit).not.toHaveBeenCalled();
@@ -729,7 +768,7 @@ describe('FriendshipService', () => {
       db.friendship.findUnique.mockResolvedValueOnce(
         friendship({ status: FriendshipStatus.Withdrawn, ...withMessage }),
       );
-      db.friendship.upsert.mockResolvedValue(friendship(withMessage) as never);
+      db.friendship.update.mockResolvedValueOnce(friendship(withMessage) as never);
       await service.create({ addresseeId: OTHER, message: 'hi' });
 
       db.friendship.findUnique.mockResolvedValueOnce(

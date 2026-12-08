@@ -116,7 +116,7 @@ describe('FriendshipNotificationListener (#1649)', () => {
       ['asked again the other way', resolves(storedRow({ requesterId: SAM, addresseeId: RILEY }))],
       ['deleted', null],
     ])('takes back a notification of a request that ended while it was sent: %s', async (_case, row) => {
-      db.friendship.findUnique.mockResolvedValueOnce(resolves(storedRow())).mockResolvedValueOnce(row);
+      db.friendship.findUnique.mockResolvedValueOnce(resolves(storedRow())).mockResolvedValue(row);
 
       await listener.onRequested(requested());
 
@@ -258,6 +258,46 @@ describe('FriendshipNotificationListener (#1649)', () => {
     });
 
     it("a withdrawal clears the addressee's unread notification", async () => {
+      db.friendship.findUnique.mockResolvedValue(resolves(storedRow({ status: FriendshipStatus.Withdrawn })));
+
+      await listener.onResponded(responded({ status: FriendshipStatus.Withdrawn }));
+
+      expect(db.notification.deleteMany).toHaveBeenCalledWith({ where: unreadNotificationOf(SAM) });
+      expect(notifications.create).not.toHaveBeenCalled();
+    });
+
+    // A withdrawn request asked again keeps its friendship id, and the new
+    // request's handler holds back for the unread notification. A withdrawal
+    // cleaned up late must not delete it, or the new request goes untold.
+    it('a withdrawal keeps the notification once the same requester asked again', async () => {
+      await listener.onResponded(responded({ status: FriendshipStatus.Withdrawn }));
+
+      expect(db.notification.deleteMany).not.toHaveBeenCalled();
+      expect(notifications.create).not.toHaveBeenCalled();
+    });
+
+    // Asked again between the clean-up's read and its delete, the new
+    // request's handler can hold back for the notification the delete then
+    // takes. The clean-up reads again and tells the addressee itself.
+    it('a withdrawal tells the addressee of a request asked again while it deleted', async () => {
+      db.friendship.findUnique
+        .mockResolvedValueOnce(resolves(storedRow({ status: FriendshipStatus.Withdrawn })))
+        .mockResolvedValue(resolves(storedRow()));
+
+      await listener.onResponded(responded({ status: FriendshipStatus.Withdrawn }));
+
+      expect(db.notification.deleteMany).toHaveBeenCalledWith({ where: unreadNotificationOf(SAM) });
+      expect(notifications.create).toHaveBeenCalledTimes(1);
+      expect(notifications.create).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: SAM, type: NotificationType.FriendRequestReceived }),
+      );
+    });
+
+    // Asked again the other way, the new request's addressee is the former
+    // requester, whose hold-back this notification never touched.
+    it('a withdrawal clears the notification once the request was asked again the other way', async () => {
+      db.friendship.findUnique.mockResolvedValue(resolves(storedRow({ requesterId: SAM, addresseeId: RILEY })));
+
       await listener.onResponded(responded({ status: FriendshipStatus.Withdrawn }));
 
       expect(db.notification.deleteMany).toHaveBeenCalledWith({ where: unreadNotificationOf(SAM) });
@@ -267,6 +307,10 @@ describe('FriendshipNotificationListener (#1649)', () => {
     // A block reorients the row so the blocker is its requester: the notification
     // to clear is the one the request's addressee got, named by `before`.
     it("a block by the addressee clears the addressee's unread notification", async () => {
+      db.friendship.findUnique.mockResolvedValue(
+        resolves(storedRow({ requesterId: SAM, addresseeId: RILEY, status: FriendshipStatus.Blocked })),
+      );
+
       await listener.onResponded(
         responded(
           { requesterId: SAM, addresseeId: RILEY, status: FriendshipStatus.Blocked },
@@ -280,6 +324,8 @@ describe('FriendshipNotificationListener (#1649)', () => {
     });
 
     it("a block by the requester clears the addressee's unread notification", async () => {
+      db.friendship.findUnique.mockResolvedValue(resolves(storedRow({ status: FriendshipStatus.Blocked })));
+
       await listener.onResponded(responded({ status: FriendshipStatus.Blocked }));
 
       expect(db.notification.deleteMany).toHaveBeenCalledWith({ where: unreadNotificationOf(SAM) });
@@ -297,6 +343,8 @@ describe('FriendshipNotificationListener (#1649)', () => {
 
   describe('a removal', () => {
     it("removing a pending request clears the addressee's unread notification", async () => {
+      db.friendship.findUnique.mockResolvedValue(null);
+
       await listener.onRemoved(removed());
 
       expect(db.notification.deleteMany).toHaveBeenCalledWith({ where: unreadNotificationOf(SAM) });
