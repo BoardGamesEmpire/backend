@@ -908,6 +908,124 @@ describe('PluginLoaderService', () => {
       error.mockRestore();
     });
 
+    it('a product the product check refuses is disposed (#1686)', async () => {
+      const row = makePluginRow();
+      const dispose = jest.fn();
+      const product = { dispose };
+      db.plugin.findMany.mockResolvedValue([row]);
+      directories.resolve.mockResolvedValue(await scaffoldDirectory(row.slug));
+      importer.importModule.mockResolvedValue({ default: jest.fn().mockReturnValue(product) });
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      const checked = buildLoader(
+        buildPluginModuleOptions({ productChecks: { [PluginCategory.FeedbackSink]: () => 'no send method' } }),
+      );
+
+      await checked.loadAllEnabled();
+
+      expect(dispose).toHaveBeenCalledTimes(1);
+      expect(pluginActorScope.run).toHaveBeenCalledWith(
+        row.id,
+        { scopeType: 'Server' },
+        'plugin-dispose',
+        expect.any(Function),
+      );
+      expect(registry.has(row.slug)).toBe(false);
+      // Disposing the product changes nothing about why it was refused.
+      expect(db.plugin.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: { loadFailed: true, loadError: expect.stringContaining('no send method') },
+        }),
+      );
+      error.mockRestore();
+    });
+
+    it('a product whose check throws is disposed, and the check\u2019s failure stands (#1686)', async () => {
+      const row = makePluginRow();
+      const dispose = jest.fn();
+      const check = jest.fn(() => {
+        throw new Error('check exploded');
+      });
+      db.plugin.findMany.mockResolvedValue([row]);
+      directories.resolve.mockResolvedValue(await scaffoldDirectory(row.slug));
+      importer.importModule.mockResolvedValue({ default: jest.fn().mockReturnValue({ dispose }) });
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      const checked = buildLoader(
+        buildPluginModuleOptions({ productChecks: { [PluginCategory.FeedbackSink]: check } }),
+      );
+
+      await checked.loadAllEnabled();
+
+      expect(dispose).toHaveBeenCalledTimes(1);
+      expect(registry.has(row.slug)).toBe(false);
+      expect(db.plugin.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: { loadFailed: true, loadError: 'check exploded' } }),
+      );
+      error.mockRestore();
+    });
+
+    it('a refused product whose dispose cannot be read is still refused for the check\u2019s reason (#1686)', async () => {
+      const row = makePluginRow();
+      const product = {
+        get dispose(): never {
+          throw new Error('getter exploded');
+        },
+      };
+      db.plugin.findMany.mockResolvedValue([row]);
+      directories.resolve.mockResolvedValue(await scaffoldDirectory(row.slug));
+      importer.importModule.mockResolvedValue({ default: jest.fn().mockReturnValue(product) });
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+      const checked = buildLoader(
+        buildPluginModuleOptions({ productChecks: { [PluginCategory.FeedbackSink]: () => 'no send method' } }),
+      );
+
+      await checked.loadAllEnabled();
+
+      expect(db.plugin.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: { loadFailed: true, loadError: expect.stringContaining('no send method') },
+        }),
+      );
+      error.mockRestore();
+      warn.mockRestore();
+    });
+
+    it('dispose called twice runs the hook once (#1686)', async () => {
+      const row = makePluginRow();
+      const dispose = jest.fn();
+      db.plugin.findMany.mockResolvedValue([row]);
+      directories.resolve.mockResolvedValue(await scaffoldDirectory(row.slug));
+      importer.importModule.mockResolvedValue({ default: jest.fn().mockReturnValue({ dispose }) });
+
+      await loader.loadAllEnabled();
+      const loaded = registry.resolve(row.slug);
+
+      const first = loaded.dispose();
+      const second = loaded.dispose();
+      await Promise.all([first, second]);
+      await loaded.dispose();
+
+      expect(second).toBe(first);
+      expect(dispose).toHaveBeenCalledTimes(1);
+    });
+
+    it('drops, and so disposes, a plugin that failed after it registered (#1686)', async () => {
+      const row = makePluginRow({ loadFailed: true, loadError: 'earlier failure' });
+      const dispose = jest.fn();
+      db.plugin.findMany.mockResolvedValue([row]);
+      directories.resolve.mockResolvedValue(await scaffoldDirectory(row.slug));
+      importer.importModule.mockResolvedValue({ default: jest.fn().mockReturnValue({ dispose }) });
+      // The recovery write after `register` is the one step that can still fail the load.
+      db.plugin.update.mockRejectedValueOnce(new Error('recovery write failed'));
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+
+      await loader.loadAllEnabled();
+
+      expect(dispose).toHaveBeenCalledTimes(1);
+      expect(registry.has(row.slug)).toBe(false);
+      error.mockRestore();
+    });
+
     it('quarantines a plugin whose product check throws, and registers nothing (#1083)', async () => {
       const row = makePluginRow();
       const check = jest.fn(() => {

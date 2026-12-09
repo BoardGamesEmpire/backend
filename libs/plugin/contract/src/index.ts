@@ -4,6 +4,7 @@ export * from './lib/context/plugin-http.js';
 export * from './lib/context/plugin-unit-not-served.error.js';
 export * from './lib/events/constants.js';
 export * from './lib/loader/plugin-artifact-directory.js';
+export * from './lib/plugin-dispose.js';
 export * from './lib/plugin-factory.js';
 export * from './lib/registry/base-plugin-registry.js';
 export * from './lib/registry/registry.errors.js';

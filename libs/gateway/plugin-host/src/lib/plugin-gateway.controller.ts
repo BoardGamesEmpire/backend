@@ -58,7 +58,10 @@ const refusalStatus = (refusal: GatewayRoutingRefusedError): RpcException =>
  * and a call that names no
  * DataGateway answers INVALID_ARGUMENT. Any other failure is relayed as a
  * remote DataGateway's app relays it, so a driver's own gRPC status, such as
- * UNIMPLEMENTED, reaches the gateway worker unchanged.
+ * UNIMPLEMENTED, reaches the gateway worker unchanged. A call past its bound
+ * fails with a `PluginDataGatewayCallTimeoutError`, which carries
+ * DEADLINE_EXCEEDED and is relayed as that status (#1355), the one a remote
+ * DataGateway's call will fail with once remote calls gain a deadline (#722).
  *
  * The handlers take the call's metadata as Nest's gRPC server passes it,
  * after the request. It is optional in each signature because the generated

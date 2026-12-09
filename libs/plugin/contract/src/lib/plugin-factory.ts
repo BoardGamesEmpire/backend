@@ -13,5 +13,8 @@ import type { PluginContext } from './context/plugin-context.js';
  * typing (`DataGatewayDriver` etc.) is applied by the category registries
  * when they adopt loaded instances (#61/#194) — the loader itself is
  * category-agnostic.
+ *
+ * The product may carry an optional `dispose` hook (`PluginDisposable`), which
+ * the server calls whenever it drops its copy of the plugin (#1686).
  */
 export type PluginFactory = (context: PluginContext) => unknown | Promise<unknown>;

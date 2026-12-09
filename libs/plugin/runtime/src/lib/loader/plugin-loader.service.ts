@@ -30,6 +30,7 @@ import type { PluginModuleOptions } from '../plugin-module.options';
 import { MODULE_OPTIONS_TOKEN } from '../plugin-module.options';
 import { PluginSecretSnapshotService } from '../secrets/plugin-secret-snapshot.service';
 import { serverUnitDormancyOf } from '../units/server-settings-gate';
+import { disposePlugin } from './dispose-plugin';
 import type { PluginPackageDescriptor } from './entrypoint-resolver';
 import { assertResolvedEntrypointContained, resolvePluginEntrypoint } from './entrypoint-resolver';
 import {
@@ -434,15 +435,30 @@ export class PluginLoaderService implements OnApplicationBootstrap {
 
     // The server's check, not the plugin's: the plugin says what it built,
     // and only the process hosting the category knows what it can serve.
-    const productFault = this.options.productChecks?.[plugin.category]?.(instance) ?? null;
+    let productFault: string | null;
+
+    try {
+      productFault = this.options.productChecks?.[plugin.category]?.(instance) ?? null;
+    } catch (err) {
+      // A check that throws refuses the product as well; the failure is the
+      // check's, so it goes on unchanged (#1686).
+      await this.disposeProduct(plugin, instance);
+
+      throw err;
+    }
 
     if (productFault !== null) {
+      // The factory ran, so the product may hold handles of its own; the
+      // server refuses it, and lets go of them first (#1686).
+      await this.disposeProduct(plugin, instance);
+
       throw new PluginProductShapeError(plugin.slug, productFault);
     }
 
     this.registry.register(
       plugin.slug,
       {
+        dispose: this.disposerOf(plugin, instance),
         pluginId: plugin.id,
         slug: plugin.slug,
         category: plugin.category,
@@ -474,6 +490,23 @@ export class PluginLoaderService implements OnApplicationBootstrap {
         this.logger.log(`Plugin '${plugin.slug}' v${plugin.version} loaded post-update — restartRequired cleared`);
       }
     }
+  }
+
+  /** Runs the product's `dispose` hook as the plugin, bounded; never rejects (#1686). */
+  private disposeProduct(plugin: Plugin, product: unknown): Promise<void> {
+    return disposePlugin({
+      slug: plugin.slug,
+      product,
+      asPlugin: (reason, work) => this.pluginActorScope.run(plugin.id, SERVER_PLUGIN_UNIT, reason, work),
+      logger: this.logger,
+    });
+  }
+
+  /** The loaded plugin's `dispose`: the hook runs once, however many paths drop the plugin (#1686). */
+  private disposerOf(plugin: Plugin, product: unknown): () => Promise<void> {
+    let disposed: Promise<void> | undefined;
+
+    return () => (disposed ??= this.disposeProduct(plugin, product));
   }
 
   /**
@@ -640,6 +673,11 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     // ride the refresh backstop.
     this.configService.evict(plugin.slug);
     this.secretSnapshots.evict(plugin.slug);
+
+    // A failure after `register` leaves the plugin served and holding what its
+    // factory opened; drop lets go of it. Before `register` there is nothing
+    // to drop (#1686).
+    await this.registry.drop(plugin.slug);
 
     try {
       const initiatedAt = new Date();

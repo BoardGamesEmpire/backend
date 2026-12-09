@@ -2,21 +2,51 @@ import type { Actor } from '@bge/actor-context';
 import { AuditContextModule, AuditContextService, SystemActorScope } from '@bge/actor-context';
 import { PluginActivityCounter, PluginCategory } from '@bge/database';
 import type { RoutedPlugin } from '@bge/gateway-registry';
-import { GatewayRoutingRefusedError } from '@bge/gateway-registry';
+import { DRIVER_DISPOSE_TIMEOUT_MS, GatewayRoutingRefusedError } from '@bge/gateway-registry';
 import type { LoadedPlugin, PluginActivitySample } from '@bge/plugin';
 import { PluginActivityRecorder, PluginInstanceRegistry } from '@bge/plugin';
-import type { DataGatewayDriver, GatewayInboundEvent } from '@boardgamesempire/gateway-driver-contract';
+import type {
+  DataGatewayDriver,
+  DataGatewayDriverOperation,
+  GatewayInboundEvent,
+} from '@boardgamesempire/gateway-driver-contract';
 import { DATA_GATEWAY_DRIVER_OPERATIONS } from '@boardgamesempire/gateway-driver-contract';
 import { InMemoryGatewayDriver } from '@boardgamesempire/gateway-driver-contract-testing';
 import * as proto from '@boardgamesempire/proto-gateway';
+import { status } from '@grpc/grpc-js';
 import { Logger } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { ClsModule } from 'nestjs-cls';
+import { readFileSync } from 'node:fs';
+import * as path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Subscriber } from 'rxjs';
-import { concatMap, defer, firstValueFrom, lastValueFrom, map, Observable, of, take, throwError, toArray } from 'rxjs';
-import { PLUGIN_DRIVER_BUILD_TIMEOUT_MS, PluginDataGatewaySource } from './plugin-data-gateway.source';
-import { PluginDataGatewayBuildError, PluginDataGatewayBuildTimeoutError } from './plugin-host.errors';
+import {
+  concatMap,
+  defer,
+  firstValueFrom,
+  lastValueFrom,
+  map,
+  NEVER,
+  Observable,
+  of,
+  Subject,
+  take,
+  throwError,
+  toArray,
+} from 'rxjs';
+import {
+  PLUGIN_DRIVER_BUILD_TIMEOUT_MS,
+  PLUGIN_DRIVER_CALL_FIRST_ANSWER_MS,
+  PLUGIN_DRIVER_CALL_IDLE_MS,
+  PluginDataGatewaySource,
+  STREAMING_DRIVER_OPERATIONS,
+} from './plugin-data-gateway.source';
+import {
+  PluginDataGatewayBuildError,
+  PluginDataGatewayBuildTimeoutError,
+  PluginDataGatewayCallTimeoutError,
+} from './plugin-host.errors';
 
 /** The plugin DataGateway a driver is built for. */
 const GW = 'acme';
@@ -119,6 +149,20 @@ describe('PluginDataGatewaySource', () => {
 
   /** Runs `work` with the trigger as the actor in scope, as a request that reaches the plugin does. */
   const triggered = <T>(work: () => T): T => system.run(TRIGGER.reason, work);
+
+  /** An error whose `message` getter records the actor in scope each time it is read, as a plugin's own error can. */
+  const messageReadAs = (readAs: Array<Actor | null>, message: string): Error => {
+    const thrown = new Error();
+    Object.defineProperty(thrown, 'message', {
+      get: () => {
+        readAs.push(audit.getActor());
+
+        return message;
+      },
+    });
+
+    return thrown;
+  };
 
   /**
    * Registers the plugin as the loader does once its factory returned
@@ -407,6 +451,23 @@ describe('PluginDataGatewaySource', () => {
       );
     });
 
+    // Reading what the plugin threw can run its code, a `message` getter or
+    // a Proxy, so the failure is rendered as the plugin (#1083).
+    it("renders a driver factory's late failure as the plugin (#1083)", async () => {
+      const readAs: Array<Actor | null> = [];
+      jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const late = deferred<DataGatewayDriver>();
+      load(() => late.promise);
+      const outcome = outcomeOf(triggered(() => source.build(GW, routedPlugin())));
+      await jest.advanceTimersByTimeAsync(30_000);
+      await expect(outcome).resolves.toBeInstanceOf(PluginDataGatewayBuildTimeoutError);
+
+      late.reject(messageReadAs(readAs, 'The token endpoint never answered'));
+      await flush();
+
+      expect(readAs).toEqual([THE_PLUGIN_TRIGGERED]);
+    });
+
     // The bound's timer is the only thing a build leaves running. It goes
     // when the driver factory settles, either way, and while it runs it
     // doesn't keep the process from exiting.
@@ -478,6 +539,29 @@ describe('PluginDataGatewaySource', () => {
       load(() => ({ ...driverShape(), listMechanics: undefined, dispose: () => new Promise(() => undefined) }));
 
       await expect(source.build(GW, routedPlugin())).rejects.toBeInstanceOf(PluginDataGatewayBuildError);
+    });
+
+    // Reading what the plugin threw can run its code, a `message` getter or
+    // a Proxy, so the failure is rendered as the plugin (#1083).
+    it("renders that dispose's failure as the plugin (#1083)", async () => {
+      const readAs: Array<Actor | null> = [];
+      const warned = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const thrown = messageReadAs(readAs, 'The connection pool was never opened');
+      load(() => ({
+        ...driverShape(),
+        listMechanics: undefined,
+        dispose: () => {
+          throw thrown;
+        },
+      }));
+
+      await expect(triggered(() => source.build(GW, routedPlugin()))).rejects.toBeInstanceOf(
+        PluginDataGatewayBuildError,
+      );
+      await settle();
+
+      expect(warned).toHaveBeenCalledWith(expect.stringContaining('The connection pool was never opened'));
+      expect(readAs).toEqual([THE_PLUGIN_TRIGGERED]);
     });
   });
 
@@ -787,6 +871,35 @@ describe('PluginDataGatewaySource', () => {
         // With no actor in scope, the trigger names the call that is ending.
         { ...THE_PLUGIN_TRIGGERED, trigger: { kind: 'system', reason: 'plugin-data-gateway-call' } },
       ]);
+    });
+
+    // A client's cancel is the server's code: a teardown that throws must not
+    // throw into it, where nothing expects it (#1355).
+    it("keeps a throw from the plugin's teardown out of the server's unsubscribe, and logs it as the plugin (#1355)", async () => {
+      const loggedAs: Array<Actor | null> = [];
+      const warned = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {
+        loggedAs.push(audit.getActor());
+      });
+      const driver = await driverWhosePing(
+        () =>
+          new Observable(() => () => {
+            throw new Error('The socket was already closed');
+          }),
+      );
+      const call = triggered(() => driver.ping({ correlationId: 'c' }).subscribe());
+
+      expect(() => system.run('a-client-cancels-its-search', () => call.unsubscribe())).not.toThrow();
+
+      expect(warned).toHaveBeenCalledTimes(1);
+      expect(warned).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /^Plugin 'acme-games' threw from its ping call's teardown, as the server stopped listening: .*The socket was already closed/s,
+        ),
+      );
+      expect(loggedAs).toEqual([
+        { ...THE_PLUGIN_TRIGGERED, trigger: { kind: 'system', reason: 'a-client-cancels-its-search' } },
+      ]);
+      warned.mockRestore();
     });
 
     // A plugin may emit from inside the subscribe call, before the server
@@ -1295,6 +1408,450 @@ describe('PluginDataGatewaySource', () => {
         );
 
         expect(recorded.map(({ sample }) => sample.durationMs)).toEqual([250]);
+      });
+    });
+  });
+
+  // A plugin's operation that never answers, or a stream that stalls, would
+  // otherwise hold its caller, and the gateway worker's search, for ever.
+  // Every call has a bound, the same in both execution modes: a
+  // single-answer operation in total, a stream by the gap between its
+  // frames, so a long, healthy stream isn't cut off (#1355).
+  describe('a bound on each call into the driver', () => {
+    const TOOK_TOO_LONG = (operation: string) =>
+      `Plugin 'acme-games' took too long over a ${operation} call to its DataGateway: the server waited 60 seconds. ` +
+      'Check that its upstream can be reached, or report this to the plugin author.';
+
+    /** How the server's subscriber saw an answer: its frames, and how it ended, if it has. */
+    interface Watched {
+      end?: 'completed' | { readonly failed: unknown };
+      readonly frames: unknown[];
+    }
+
+    /** Subscribes to `answer` as the server does, and keeps what reaches it. */
+    const watch = (answer: Observable<unknown>): Watched => {
+      const watched: Watched = { frames: [] };
+
+      answer.subscribe({
+        next: (frame) => watched.frames.push(frame),
+        complete: () => {
+          watched.end = 'completed';
+        },
+        error: (err: unknown) => {
+          watched.end = { failed: err };
+        },
+      });
+
+      return watched;
+    };
+
+    /** A driver built from a plugin whose `operation` answers with what `answer` returns. */
+    const driverWhose = async (
+      operation: DataGatewayDriverOperation,
+      answer: () => unknown,
+    ): Promise<DataGatewayDriver> => {
+      const pluginDriver = new InMemoryGatewayDriver();
+      jest.spyOn(pluginDriver, operation).mockImplementation(answer as never);
+      load(() => pluginDriver);
+
+      return source.build(GW, routedPlugin());
+    };
+
+    /** What the bound fails a call of `operation` with. */
+    const timedOut = (operation: DataGatewayDriverOperation) => ({
+      failed: expect.objectContaining({
+        name: 'PluginDataGatewayCallTimeoutError',
+        slug: SLUG,
+        operation,
+        waitedMs: 60_000,
+        code: status.DEADLINE_EXCEEDED,
+        message: TOOK_TOO_LONG(operation),
+      }),
+    });
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+    });
+
+    // In this order, as for the build's bound.
+    afterEach(() => {
+      jest.restoreAllMocks();
+      jest.useRealTimers();
+    });
+
+    it('a unary call with no answer fails after 60 s with PluginDataGatewayCallTimeoutError (#1355)', async () => {
+      const driver = await driverWhose('ping', () => NEVER);
+      const watched = watch(driver.ping({ correlationId: 'c' }));
+
+      await jest.advanceTimersByTimeAsync(59_999);
+      expect(watched.end).toBeUndefined();
+
+      await jest.advanceTimersByTimeAsync(1);
+
+      expect(PLUGIN_DRIVER_CALL_FIRST_ANSWER_MS).toBe(60_000);
+      expect(watched.end).toEqual(timedOut('ping'));
+      expect((watched.end as { failed: unknown }).failed).toBeInstanceOf(PluginDataGatewayCallTimeoutError);
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    // A single answer that comes but never ends the call is no answer the
+    // server can use: the whole call is bounded, not each wait within it.
+    it('a single-answer call that answers at 59 s and never completes fails at 60 s (#1355)', async () => {
+      const answers = new Subject<proto.FetchGameResponse>();
+      const driver = await driverWhose('fetchGame', () => answers);
+      const watched = watch(driver.fetchGame({ correlationId: 'c', externalId: '13' }));
+
+      await jest.advanceTimersByTimeAsync(59_000);
+      answers.next({ correlationId: 'c' } as proto.FetchGameResponse);
+      await jest.advanceTimersByTimeAsync(999);
+
+      expect(watched).toEqual({ frames: [{ correlationId: 'c' }] });
+
+      await jest.advanceTimersByTimeAsync(1);
+
+      expect(watched.end).toEqual(timedOut('fetchGame'));
+    });
+
+    it('a stream that never sends its first frame fails after 60 s (#1355)', async () => {
+      const driver = await driverWhose('searchGames', () => NEVER);
+      const watched = watch(driver.searchGames({ correlationId: 'c', query: 'ca' }));
+
+      await jest.advanceTimersByTimeAsync(59_999);
+      expect(watched.end).toBeUndefined();
+
+      await jest.advanceTimersByTimeAsync(1);
+
+      expect(watched.end).toEqual(timedOut('searchGames'));
+    });
+
+    // What the plugin sends once the server stopped waiting reaches no one:
+    // its code can't be stopped in-process, only abandoned.
+    it('a stream fails when 60 s pass between frames (#1355)', async () => {
+      const frames = new Subject<proto.GatewaySearchResult>();
+      const driver = await driverWhose('searchGames', () => frames);
+      const watched = watch(driver.searchGames({ correlationId: 'c', query: 'ca' }));
+
+      frames.next({ correlationId: 'first' } as proto.GatewaySearchResult);
+      await jest.advanceTimersByTimeAsync(50_000);
+      frames.next({ correlationId: 'second' } as proto.GatewaySearchResult);
+      await jest.advanceTimersByTimeAsync(59_999);
+
+      expect(watched.end).toBeUndefined();
+
+      await jest.advanceTimersByTimeAsync(1);
+      frames.next({ correlationId: 'too late' } as proto.GatewaySearchResult);
+      frames.complete();
+
+      expect(PLUGIN_DRIVER_CALL_IDLE_MS).toBe(60_000);
+      expect(watched).toEqual({
+        frames: [{ correlationId: 'first' }, { correlationId: 'second' }],
+        end: timedOut('searchGames'),
+      });
+      // Counted once, as failed, over the 50 s to its last frame and the 60 s after it.
+      expect(recorded.map(({ sample }) => [sample.label, sample.failed, sample.durationMs])).toEqual([
+        ['searchGames', true, 110_000],
+      ]);
+    });
+
+    it('a stream that emits and never completes fails 60 s after its last frame (#1355)', async () => {
+      const frames = new Subject<proto.FetchGamesResponse>();
+      const driver = await driverWhose('fetchGames', () => frames);
+      const watched = watch(driver.fetchGames({ correlationId: 'c', externalIds: ['13'] }));
+
+      await jest.advanceTimersByTimeAsync(10_000);
+      frames.next({ correlationId: 'c', externalId: '13' } as proto.FetchGamesResponse);
+      await jest.advanceTimersByTimeAsync(59_999);
+
+      expect(watched.end).toBeUndefined();
+
+      await jest.advanceTimersByTimeAsync(1);
+
+      expect(watched.end).toEqual(timedOut('fetchGames'));
+    });
+
+    it('a long stream with frames under 60 s apart completes (#1355)', async () => {
+      const frames = new Subject<proto.GatewaySearchResult>();
+      const driver = await driverWhose('fetchExpansions', () => frames);
+      const watched = watch(driver.fetchExpansions({ correlationId: 'c', baseExternalId: '13' }));
+
+      for (let frame = 0; frame < 5; frame++) {
+        await jest.advanceTimersByTimeAsync(59_999);
+        frames.next({ correlationId: `${frame}` } as proto.GatewaySearchResult);
+      }
+
+      await jest.advanceTimersByTimeAsync(59_999);
+      frames.complete();
+
+      expect(watched.end).toBe('completed');
+      expect(watched.frames).toHaveLength(5);
+      expect(recorded.map(({ sample }) => [sample.failed, sample.durationMs])).toEqual([[false, 6 * 59_999]]);
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('a timed-out call is recorded as a failed DriverCall (#1355)', async () => {
+      const driver = await driverWhose('listMechanics', () => NEVER);
+      triggered(() => watch(driver.listMechanics({ correlationId: 'c' })));
+
+      await jest.advanceTimersByTimeAsync(60_000);
+
+      expect(recorded).toEqual([
+        {
+          sample: {
+            pluginId: PLUGIN_ID,
+            installedAt: new Date(INSTALLED_AT),
+            slug: SLUG,
+            counter: PluginActivityCounter.DriverCall,
+            label: 'listMechanics',
+            failed: true,
+            durationMs: 60_000,
+          },
+          actor: THE_PLUGIN_TRIGGERED,
+        },
+      ]);
+    });
+
+    it('the operation is called and subscribed inside the plugin actor scope (#1355)', async () => {
+      const seen: Record<string, Actor | null> = {};
+      const driver = await driverWhose('describe', () => {
+        seen.operationCalled = audit.getActor();
+
+        // Answered after a turn of its own, as a plugin awaiting its upstream
+        // does. Not on a fake timer: those run their callbacks in the scope
+        // of whoever moves the clock.
+        return new Observable<proto.DescribeResponse>((subscriber) => {
+          seen.operationSubscribed = audit.getActor();
+          void Promise.resolve().then(() => {
+            seen.operationAnswering = audit.getActor();
+            subscriber.next({ correlationId: 'c' } as proto.DescribeResponse);
+            subscriber.complete();
+          });
+        });
+      });
+      const watched = triggered(() => watch(driver.describe({ correlationId: 'c' })));
+
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(watched.end).toBe('completed');
+      expect(seen).toEqual({
+        operationCalled: THE_PLUGIN_TRIGGERED,
+        operationSubscribed: THE_PLUGIN_TRIGGERED,
+        operationAnswering: THE_PLUGIN_TRIGGERED,
+      });
+    });
+
+    // The bound's end is the server no longer listening, so the plugin's
+    // teardown is the plugin's code again, and runs as the plugin.
+    it("tears a timed-out answer down as the plugin, once, and the server's subscriber sees the failure as its own actor (#1355)", async () => {
+      const seen: Record<string, Actor | null> = {};
+      const tornDownAs: Array<Actor | null> = [];
+      const driver = await driverWhose(
+        'listLanguages',
+        () =>
+          new Observable(() => () => {
+            tornDownAs.push(audit.getActor());
+          }),
+      );
+      triggered(() =>
+        driver.listLanguages({ correlationId: 'c' }).subscribe({
+          error: () => {
+            seen.error = audit.getActor();
+          },
+        }),
+      );
+
+      await jest.advanceTimersByTimeAsync(60_000);
+
+      expect(tornDownAs).toEqual([THE_PLUGIN_TRIGGERED]);
+      expect(seen).toEqual({ error: TRIGGER });
+    });
+
+    // The bound's end runs the plugin's teardown from the bound's timer. One
+    // that throws there would be reported by RxJS as unhandled, and Node
+    // would end the process: it is logged as the plugin instead, and the
+    // call fails with the timeout all the same (#1355).
+    it('a timed-out answer whose teardown throws still fails with the timeout, and the throw is logged as the plugin (#1355)', async () => {
+      const loggedAs: Array<Actor | null> = [];
+      const warned = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {
+        loggedAs.push(audit.getActor());
+      });
+      const driver = await driverWhose(
+        'ping',
+        () =>
+          new Observable(() => () => {
+            throw new Error('The socket was already closed');
+          }),
+      );
+      const watched = triggered(() => watch(driver.ping({ correlationId: 'c' })));
+
+      await jest.advanceTimersByTimeAsync(60_000);
+
+      expect(watched.end).toEqual(timedOut('ping'));
+      expect(warned).toHaveBeenCalledTimes(1);
+      expect(warned).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /^Plugin 'acme-games' threw from its ping call's teardown, as the server stopped listening: .*The socket was already closed/s,
+        ),
+      );
+      expect(loggedAs).toEqual([THE_PLUGIN_TRIGGERED]);
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    // Like the build's bound, it doesn't keep the process from exiting, and
+    // it goes as soon as the call ends however it ends.
+    it('keeps one timer while a call is under way, which does not hold the process open, and none once it ends (#1355)', async () => {
+      const answers = new Subject<proto.GatewayPingResponse>();
+      const driver = await driverWhose('ping', () => answers);
+      const timers = jest.spyOn(globalThis, 'setTimeout');
+
+      const answered = watch(driver.ping({ correlationId: 'c' }));
+
+      expect(jest.getTimerCount()).toBe(1);
+      expect(timers.mock.results.map((set) => (set.value as NodeJS.Timeout).hasRef())).toEqual([false]);
+
+      answers.next(PONG);
+      answers.complete();
+
+      expect(answered.end).toBe('completed');
+      expect(jest.getTimerCount()).toBe(0);
+
+      const stopped = driver.ping({ correlationId: 'c' }).subscribe();
+      stopped.unsubscribe();
+
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    // DataGatewayDriver's contract names the streaming RPCs in prose, and
+    // the gateway protocol's proto is where they are declared. Bounding a
+    // stream as a single answer would cut a long, healthy search off at a
+    // minute; bounding a single answer as a stream would let it run on (#1355).
+    it('bounds as streams exactly the operations the gateway protocol answers with a server stream (#1355)', () => {
+      const gatewayProto = readFileSync(
+        path.join(__dirname, '../../../../proto/gateway/src/proto/bge/gateway/v1/gateway.proto'),
+        'utf8',
+      );
+      const service = /^service GatewayService \{$([\s\S]*?)^\}$/m.exec(gatewayProto)?.[1] ?? '';
+      const rpcs = [...service.matchAll(/^\s*rpc (\w+)\([^)]*\) returns \((stream )?/gm)].map(([, rpc, stream]) => ({
+        operation: `${rpc[0].toLowerCase()}${rpc.slice(1)}`,
+        streams: stream !== undefined,
+      }));
+
+      expect(rpcs.map(({ operation }) => operation).sort()).toEqual([...DATA_GATEWAY_DRIVER_OPERATIONS].sort());
+      expect([...STREAMING_DRIVER_OPERATIONS].sort()).toEqual(
+        rpcs
+          .filter(({ streams }) => streams)
+          .map(({ operation }) => operation)
+          .sort(),
+      );
+      expect([...STREAMING_DRIVER_OPERATIONS].sort()).toEqual(['fetchExpansions', 'fetchGames', 'searchGames']);
+    });
+
+    // A driver's `dispose` and `handleInbound` are calls into the plugin too.
+    // The gateway registry awaits a dispose at shutdown, so one that never
+    // settles must not hold it: the server stops waiting, logs it, and goes
+    // on (#1355).
+    describe("a driver's dispose and handleInbound", () => {
+      /** A driver built from a plugin whose `dispose`, and `handleInbound` when given, are these. */
+      const driverWith = async (
+        dispose: () => unknown,
+        handleInbound?: (event: GatewayInboundEvent) => Promise<void>,
+      ): Promise<DataGatewayDriver> => {
+        const pluginDriver = Object.assign(new InMemoryGatewayDriver(), handleInbound ? { handleInbound } : {});
+        jest.spyOn(pluginDriver, 'dispose').mockImplementation(dispose as never);
+        load(() => pluginDriver);
+
+        return source.build(GW, routedPlugin());
+      };
+
+      // The gateway registry waits DRIVER_DISPOSE_TIMEOUT_MS for its drivers
+      // at shutdown, and the plugins are disposed after that. A driver's
+      // dispose bounded any longer could still run under its plugin's
+      // dispose (#1686).
+      it("a dispose that never settles resolves once the gateway registry's shutdown wait, DRIVER_DISPOSE_TIMEOUT_MS, has passed, which is logged (#1355)", async () => {
+        const warned = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+        const driver = await driverWith(() => new Promise<never>(() => undefined));
+        let disposed = false;
+
+        const disposing = driver.dispose();
+        void Promise.resolve(disposing).then(() => {
+          disposed = true;
+        });
+
+        await jest.advanceTimersByTimeAsync(DRIVER_DISPOSE_TIMEOUT_MS - 1);
+        expect(disposed).toBe(false);
+
+        await jest.advanceTimersByTimeAsync(1);
+
+        expect(disposed).toBe(true);
+        expect(warned).toHaveBeenCalledWith(
+          `The DataGateway driver of plugin 'acme-games' did not finish its dispose hook within ${DRIVER_DISPOSE_TIMEOUT_MS} ms; ` +
+            'it is no longer waited for',
+        );
+      });
+
+      // A throw is the plugin's own answer, as before the bound: the gateway
+      // registry logs it where it disposes.
+      it("a dispose that throws still rejects with the plugin's error (#1355)", async () => {
+        const failure = new Error('The connection pool was never opened');
+        const driver = await driverWith(() => Promise.reject(failure));
+
+        await expect(driver.dispose()).rejects.toBe(failure);
+      });
+
+      it('a handleInbound that never settles resolves after 60 s, which is logged (#1355)', async () => {
+        const warned = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+        const driver = await driverWith(
+          async () => undefined,
+          () => new Promise<never>(() => undefined),
+        );
+        let handled = false;
+
+        void driver.handleInbound?.(INBOUND).then(() => {
+          handled = true;
+        });
+
+        await jest.advanceTimersByTimeAsync(PLUGIN_DRIVER_CALL_FIRST_ANSWER_MS - 1);
+        expect(handled).toBe(false);
+
+        await jest.advanceTimersByTimeAsync(1);
+
+        expect(handled).toBe(true);
+        expect(warned).toHaveBeenCalledWith(
+          "The DataGateway driver of plugin 'acme-games' did not finish handling an inbound event within 60000 ms; " +
+            'it is no longer waited for',
+        );
+      });
+
+      it("a handleInbound that throws still rejects with the plugin's error (#1355)", async () => {
+        const failure = new Error('Unknown topic');
+        const driver = await driverWith(
+          async () => undefined,
+          () => Promise.reject(failure),
+        );
+
+        await expect(driver.handleInbound?.(INBOUND)).rejects.toBe(failure);
+      });
+
+      it('each keeps one timer while under way, which does not hold the process open, and none once it ends (#1355)', async () => {
+        const disposal = deferred<void>();
+        const handling = deferred<void>();
+        const driver = await driverWith(
+          () => disposal.promise,
+          () => handling.promise,
+        );
+        const timers = jest.spyOn(globalThis, 'setTimeout');
+
+        const disposing = driver.dispose();
+        const handled = driver.handleInbound?.(INBOUND);
+
+        expect(jest.getTimerCount()).toBe(2);
+        expect(timers.mock.results.map((set) => (set.value as NodeJS.Timeout).hasRef())).toEqual([false, false]);
+
+        disposal.resolve();
+        handling.resolve();
+        await disposing;
+        await handled;
+
+        expect(jest.getTimerCount()).toBe(0);
       });
     });
   });

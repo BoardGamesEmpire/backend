@@ -573,11 +573,11 @@ export class PluginLifecycleService {
       return { updated: row, affectedUnits: units };
     });
 
-    // Drop the loaded instance from serving; the module itself stays in
-    // memory until restart (no hot unload) — `restartRequired` records that.
-    if (this.registry.has(plugin.slug)) {
-      this.registry.unregister(plugin.slug);
-    }
+    // Drop the loaded instance from serving and let its `dispose` hook let go
+    // of what it holds (#1686); the module itself stays in memory until
+    // restart (no hot unload) — `restartRequired` records that. A plugin that
+    // was never loaded here has nothing to drop.
+    await this.registry.drop(plugin.slug);
 
     this.emitter.emit(
       PluginUninstalledEvent.eventName,

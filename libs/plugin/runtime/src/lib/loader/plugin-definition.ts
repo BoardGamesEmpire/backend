@@ -14,6 +14,14 @@ import type { PluginManifest } from '@boardgamesempire/plugin-manifest';
 export interface LoadedPlugin {
   readonly category: PluginCategory;
 
+  /**
+   * Runs the product's `dispose` hook as the plugin, under a bound (#1686).
+   * It never rejects, and a second call returns the first call's promise, so
+   * every path that drops the plugin may call it. Reach it through
+   * `PluginInstanceRegistry.drop`, which also removes the entry.
+   */
+  readonly dispose: () => Promise<void>;
+
   /** The plugin row's `installedAt` as the loader read it: which install this is (#1083). */
   readonly installedAt: Date;
 
