@@ -12,6 +12,7 @@ import { Test } from '@nestjs/testing';
 import type { Observable } from 'rxjs';
 import { lastValueFrom, of, throwError, toArray } from 'rxjs';
 import { PluginGatewayController } from './plugin-gateway.controller';
+import { PluginDataGatewayCallTimeoutError } from './plugin-host.errors';
 
 /** The plugin DataGateway the calls name. */
 const GW = 'acme';
@@ -269,6 +270,26 @@ describe('PluginGatewayController', () => {
     expect((refusal as RpcException).getError()).toEqual({
       code: status.UNIMPLEMENTED,
       message: 'ListMechanics is not served by this DataGateway',
+    });
+  });
+
+  // A plugin's call past its bound answers DEADLINE_EXCEEDED, which the
+  // gateway worker counts toward auto-disable like any failed call (#1355).
+  // It is the status a remote DataGateway's call will fail with once remote
+  // calls gain a deadline (#722).
+  it('the controller answers DEADLINE_EXCEEDED for a timed-out call (#1355)', async () => {
+    driver.searchGames.mockReturnValue(
+      throwError(() => new PluginDataGatewayCallTimeoutError('acme-games', 'searchGames', 60_000)),
+    );
+
+    const refusal = await rejection(answer('searchGames', { correlationId: 'c', query: 'catan' }));
+
+    expect(refusal).toBeInstanceOf(RpcException);
+    expect((refusal as RpcException).getError()).toEqual({
+      code: status.DEADLINE_EXCEEDED,
+      message:
+        "Plugin 'acme-games' took too long over a searchGames call to its DataGateway: the server waited 60 seconds. " +
+        'Check that its upstream can be reached, or report this to the plugin author.',
     });
   });
 

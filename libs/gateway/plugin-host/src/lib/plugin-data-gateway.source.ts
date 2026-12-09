@@ -18,7 +18,11 @@ import {
 import { Injectable, Logger } from '@nestjs/common';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { defer, finalize, from, Observable, Subject, takeUntil, tap } from 'rxjs';
-import { PluginDataGatewayBuildError, PluginDataGatewayBuildTimeoutError } from './plugin-host.errors';
+import {
+  PluginDataGatewayBuildError,
+  PluginDataGatewayBuildTimeoutError,
+  PluginDataGatewayCallTimeoutError,
+} from './plugin-host.errors';
 
 /**
  * How long a plugin's driver factory may take to hand over a driver before
@@ -33,6 +37,95 @@ import { PluginDataGatewayBuildError, PluginDataGatewayBuildTimeoutError } from 
  * needs longer is one its plugin author should start in the background.
  */
 export const PLUGIN_DRIVER_BUILD_TIMEOUT_MS = 30_000;
+
+/**
+ * How long a call into a plugin's driver may wait for its answer (#1355). A
+ * single-answer operation must have answered and finished within it, counted
+ * from when the server subscribes. A stream must send its first frame within
+ * it, and {@link PLUGIN_DRIVER_CALL_IDLE_MS} bounds it from there.
+ *
+ * A constant, not a setting, as the build's bound is: a minute is long for
+ * one answer from any upstream a DataGateway reaches, and a server admin has
+ * nothing to tune here.
+ */
+export const PLUGIN_DRIVER_CALL_FIRST_ANSWER_MS = 60_000;
+
+/**
+ * How long a stream from a plugin's driver may go without a frame, between
+ * two of them or from its last to its end, before the call fails (#1355).
+ * A long stream that keeps sending is never cut off.
+ */
+export const PLUGIN_DRIVER_CALL_IDLE_MS = 60_000;
+
+/**
+ * The operations that answer with a stream: the gateway protocol's
+ * server-streaming RPCs (#1355). Every other operation answers once.
+ * `DataGatewayDriver`'s contract names them only in prose, so the proto is
+ * the source, and a spec holds this list to it.
+ */
+export const STREAMING_DRIVER_OPERATIONS: ReadonlySet<DataGatewayDriverOperation> = new Set<DataGatewayDriverOperation>(
+  ['searchGames', 'fetchGames', 'fetchExpansions'],
+);
+
+/**
+ * `call`'s answer, failed with `onTimeout`'s error once it runs past its
+ * bound (#1355). A single-answer operation has
+ * {@link PLUGIN_DRIVER_CALL_FIRST_ANSWER_MS} in total. A stream has as long
+ * for its first frame, then {@link PLUGIN_DRIVER_CALL_IDLE_MS} after each
+ * frame for the next or for its end. `onTimeout` is handed the bound that
+ * ran out.
+ *
+ * At the bound the server stops listening to the answer, which runs its
+ * teardown, and anything the plugin sends after reaches no one. The plugin's
+ * code can't be stopped, only no longer waited for.
+ *
+ * The bound's end runs in the async context the call was subscribed in,
+ * which {@link callAsPlugin} makes the plugin's: the teardown is the
+ * plugin's code and runs as the plugin, as when the server stops listening.
+ * The context is taken at subscribe and entered again when the bound runs
+ * out, rather than left to the timer to carry.
+ *
+ * Its one timer is unref'd: a wait for a plugin is no reason to keep the
+ * process from exiting, as for the build's bound.
+ */
+export function boundedCall<T>(
+  operation: DataGatewayDriverOperation,
+  call: () => Observable<T>,
+  onTimeout: (waitedMs: number) => Error,
+): Observable<T> {
+  const streams = STREAMING_DRIVER_OPERATIONS.has(operation);
+
+  return new Observable<T>((subscriber) => {
+    const asSubscribed = AsyncLocalStorage.snapshot();
+    let timer: NodeJS.Timeout | undefined;
+
+    const failAfter = (waitMs: number): void => {
+      clearTimeout(timer);
+      timer = setTimeout(() => asSubscribed(() => subscriber.error(onTimeout(waitMs))), waitMs);
+      timer.unref();
+    };
+
+    // Before the operation runs, so an answer that ends synchronously
+    // leaves no timer behind.
+    subscriber.add(() => clearTimeout(timer));
+    failAfter(PLUGIN_DRIVER_CALL_FIRST_ANSWER_MS);
+
+    // `defer`, so a throw from the operation, or an answer that is no
+    // stream, is the answer's error, as `countedCall` expects. Subscribed
+    // with `subscriber` itself, so the plugin's answer is stopped the moment
+    // the server stops listening, even inside a frame it emits while being
+    // subscribed to, as `callAsPlugin` relies on.
+    defer(call)
+      .pipe(
+        tap(() => {
+          if (streams) {
+            failAfter(PLUGIN_DRIVER_CALL_IDLE_MS);
+          }
+        }),
+      )
+      .subscribe(subscriber);
+  });
+}
 
 /**
  * Runs `work` as the plugin actor. `reason` names what the server was doing,
@@ -195,7 +288,10 @@ function countedCall<T>(
  * `handleInbound`, it resumes from in its own context as any await does.
  *
  * A build always settles: the driver factory has
- * {@link PLUGIN_DRIVER_BUILD_TIMEOUT_MS} to hand over a driver.
+ * {@link PLUGIN_DRIVER_BUILD_TIMEOUT_MS} to hand over a driver. So does each
+ * call a driver serves: {@link boundedCall} fails one that runs past its
+ * bound with a {@link PluginDataGatewayCallTimeoutError}, whichever
+ * execution mode the plugin runs in (#1355).
  *
  * Each call a driver serves is counted for the plugin's activity, by its
  * operation, with whether it failed and how long it took (#67).
@@ -280,10 +376,20 @@ export class PluginDataGatewaySource implements PluginDriverSource {
       // run as the plugin, and the answer reaches the server's subscriber as
       // whoever subscribed: both halves are `callAsPlugin`'s. The call is
       // counted inside the plugin's half, so the plugin actor is in scope
-      // when it is recorded (#67).
+      // when it is recorded (#67). It is bounded inside the count, so a call
+      // past its bound is counted as failed, with the time it was given
+      // (#1355).
       ...aroundDriverCalls(driver, <T>(operation: DataGatewayDriverOperation, call: () => Observable<T>) =>
         callAsPlugin(asPlugin, () =>
-          countedCall(call, (failed, durationMs) => this.recordCall(plugin, operation, failed, durationMs)),
+          countedCall(
+            () =>
+              boundedCall(
+                operation,
+                call,
+                (waitedMs) => new PluginDataGatewayCallTimeoutError(plugin.slug, operation, waitedMs),
+              ),
+            (failed, durationMs) => this.recordCall(plugin, operation, failed, durationMs),
+          ),
         ),
       ),
 
