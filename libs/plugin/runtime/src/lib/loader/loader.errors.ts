@@ -5,6 +5,8 @@
  * cross into plugin code.
  */
 
+import type { PluginCategory } from '@bge/database';
+
 // Defined beside `pluginFactoryOf`, which the plugin's separate process
 // bundles, so it can't import this file (#197).
 export { PluginModuleShapeError } from './plugin-factory-of';
@@ -91,5 +93,28 @@ export class PluginEmitNotDeclaredError extends Error {
     public readonly eventName: string,
   ) {
     super(`Plugin '${slug}' attempted to emit undeclared event '${eventName}' — declare it in manifest events.emits`);
+  }
+}
+
+/**
+ * This process can't start a separate process for a category whose plugins
+ * run in one (#197): its plugin module options name no process product for
+ * the category, or no bundle for the process. A fault of how the host app
+ * is put together, not of any plugin, so the boot fails with it rather than
+ * quarantining every plugin of the category. A plugin started in a separate
+ * process anyway, by an override in a category this server no longer runs
+ * apart, quarantines with it instead.
+ */
+export class PluginProcessProductMissingError extends Error {
+  override readonly name = 'PluginProcessProductMissingError';
+
+  constructor(
+    public readonly category: PluginCategory,
+    public readonly processRole: string,
+  ) {
+    super(
+      `The ${processRole} process can't run ${category} plugins in a separate process: its plugin module ` +
+        `options name no process product for ${category}, or no bundle for the process`,
+    );
   }
 }

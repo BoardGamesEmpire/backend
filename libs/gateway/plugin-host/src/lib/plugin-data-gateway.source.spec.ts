@@ -1,6 +1,6 @@
 import type { Actor } from '@bge/actor-context';
 import { AuditContextModule, AuditContextService, SystemActorScope } from '@bge/actor-context';
-import { PluginActivityCounter, PluginCategory } from '@bge/database';
+import { PluginActivityCounter, PluginCategory, PluginExecutionMode } from '@bge/database';
 import type { RoutedPlugin } from '@bge/gateway-registry';
 import { DRIVER_DISPOSE_TIMEOUT_MS, GatewayRoutingRefusedError } from '@bge/gateway-registry';
 import type { LoadedPlugin, PluginActivitySample } from '@bge/plugin';
@@ -167,7 +167,8 @@ describe('PluginDataGatewaySource', () => {
   /**
    * Registers the plugin as the loader does once its factory returned
    * `product`. The source reads which install the copy is of and the
-   * product, so the rest of what the loader records is left out.
+   * product, so the rest of what the loader records is left out, except
+   * what the registry itself calls when it drops the plugin (#1686).
    */
   const load = (product: unknown, overrides: Partial<LoadedPlugin> = {}): void =>
     plugins.register(
@@ -178,6 +179,8 @@ describe('PluginDataGatewaySource', () => {
         category: PluginCategory.DataGateway,
         installedAt: new Date(INSTALLED_AT),
         instance: product,
+        executionMode: PluginExecutionMode.InProcess,
+        dispose: async () => undefined,
         ...overrides,
       } as LoadedPlugin,
       { enabled: true },

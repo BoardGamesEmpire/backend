@@ -1,0 +1,401 @@
+import type { PluginProcess, ProcessSource } from '@bge/plugin';
+import { PluginProcessExitedError } from '@bge/plugin';
+import type { DataGatewayDriver } from '@boardgamesempire/gateway-driver-contract';
+import {
+  DATA_GATEWAY_DRIVER_OPERATIONS,
+  isDataGatewayDriver,
+  isDataGatewayDriverFactory,
+} from '@boardgamesempire/gateway-driver-contract';
+import type * as proto from '@boardgamesempire/proto-gateway';
+import { Logger } from '@nestjs/common';
+import type { Observable } from 'rxjs';
+import { defer, firstValueFrom, lastValueFrom, of, Subject, throwError, toArray } from 'rxjs';
+import { dataGatewayProcessProduct } from './data-gateway-process-product';
+import { dataGatewayProductCheck } from './data-gateway-product-check';
+import { PluginDataGatewayBuildError } from './plugin-host.errors';
+
+/** What the server addresses in a plugin's process: its product, or a driver by id. */
+type Target = { readonly driverId: number; readonly kind: 'driver' } | { readonly kind: 'product' };
+
+interface SentCall {
+  readonly args: unknown[];
+  readonly op: string;
+  readonly target: Target;
+}
+
+/** The names a driver's process answers for a whole driver: every operation, and `dispose`. */
+const DRIVER_NAMES = [...DATA_GATEWAY_DRIVER_OPERATIONS, 'dispose'];
+
+/**
+ * A plugin's process as the proxy sees it: each call is recorded when it is
+ * subscribed to, which is when the real one sends it. Its product is a
+ * driver factory that hands out whole drivers, with ids from
+ * `firstDriverId`, and its drivers answer each operation with what they
+ * were sent.
+ */
+class FakeProcess {
+  readonly sent: SentCall[] = [];
+  answerInvoke: () => Observable<unknown>;
+  private nextDriverId: number;
+
+  constructor(
+    readonly productKind: 'function' | 'object' = 'function',
+    firstDriverId = 1,
+  ) {
+    this.nextDriverId = firstDriverId;
+    this.answerInvoke = () => {
+      const driverId = this.nextDriverId;
+      this.nextDriverId += 1;
+
+      return of({ driverId, operations: DRIVER_NAMES });
+    };
+  }
+
+  call(target: Target, op: string, args: unknown[]): Observable<unknown> {
+    return defer(() => {
+      this.sent.push({ target, op, args });
+
+      if (target.kind === 'product') {
+        return op === 'invoke' ? this.answerInvoke() : of(undefined);
+      }
+
+      return op === 'dispose' ? of(undefined) : of({ answeredBy: target.driverId, op, request: args[0] });
+    });
+  }
+
+  /** The ids of the drivers each operation but `dispose` was sent to. */
+  driverIdsCalled(): number[] {
+    return this.sent.flatMap(({ target, op }) =>
+      target.kind === 'driver' && op !== 'dispose' ? [target.driverId] : [],
+    );
+  }
+
+  invokes(): number {
+    return this.sent.filter(({ target, op }) => target.kind === 'product' && op === 'invoke').length;
+  }
+}
+
+/** A source a spec restarts by hand, as a supervisor would after a crash. */
+class FakeSource implements ProcessSource {
+  readonly dispose = jest.fn(async () => {
+    this.disposed = true;
+  });
+
+  readonly slug = 'acme-games';
+  private disposed = false;
+  private gen = 1;
+
+  constructor(private pluginProcess: FakeProcess) {}
+
+  current(): PluginProcess {
+    if (this.disposed) {
+      throw new PluginProcessExitedError('acme-games');
+    }
+
+    return this.pluginProcess as unknown as PluginProcess;
+  }
+
+  generation(): number {
+    return this.gen;
+  }
+
+  restart(next: FakeProcess): void {
+    this.pluginProcess = next;
+    this.gen += 1;
+  }
+}
+
+const pingRequest = { correlationId: 'c-1' };
+
+/** The plugin's driver factory, as the plugin DataGateway source calls it. */
+async function driverOf(source: ProcessSource): Promise<DataGatewayDriver> {
+  const product = dataGatewayProcessProduct(source);
+  if (!isDataGatewayDriverFactory(product)) {
+    throw new Error('Expected a driver factory');
+  }
+
+  return product();
+}
+
+/**
+ * What the coordinator registers for a data-gateway plugin that runs in a
+ * separate process (#197): a driver factory whose drivers send each
+ * operation to the plugin's process, by the id that process gave the
+ * driver, and only to that process.
+ */
+describe('dataGatewayProcessProduct (#197)', () => {
+  it('the product passes dataGatewayProductCheck', () => {
+    expect(dataGatewayProductCheck(dataGatewayProcessProduct(new FakeSource(new FakeProcess())))).toBeNull();
+  });
+
+  // The loader then refuses it, as it refuses the same product in-process,
+  // and stops the process (#1083).
+  it('a plugin whose factory built no driver factory gets a product the check refuses, with the in-process message', () => {
+    const product = dataGatewayProcessProduct(new FakeSource(new FakeProcess('object')));
+
+    expect(dataGatewayProductCheck(product)).toBe(
+      "a data-gateway plugin's factory must return a driver factory function",
+    );
+  });
+
+  it('builds each driver in the process, and sends its operations there by the id the process gave it', async () => {
+    const child = new FakeProcess();
+    const source = new FakeSource(child);
+    const first = await driverOf(source);
+    const second = await driverOf(source);
+
+    await expect(firstValueFrom(second.ping(pingRequest))).resolves.toEqual({
+      answeredBy: 2,
+      op: 'ping',
+      request: pingRequest,
+    });
+    await firstValueFrom(first.ping(pingRequest));
+
+    expect(child.invokes()).toBe(2);
+    expect(child.driverIdsCalled()).toEqual([2, 1]);
+  });
+
+  it("sends only the driver contract's operations and dispose", async () => {
+    const driver = await driverOf(new FakeSource(new FakeProcess()));
+
+    expect(isDataGatewayDriver(driver)).toBe(true);
+    expect(Object.keys(driver).sort()).toEqual([...DATA_GATEWAY_DRIVER_OPERATIONS, 'dispose'].sort());
+  });
+
+  it('sends nothing until the answer is subscribed to', async () => {
+    const child = new FakeProcess();
+    const driver = await driverOf(new FakeSource(child));
+
+    driver.fetchGame({ correlationId: 'c', externalId: '13' });
+
+    expect(child.driverIdsCalled()).toEqual([]);
+  });
+
+  // The process holds an object as a driver whatever its shape, and answers
+  // the names of its operations. The proxy refuses one whose operations
+  // aren't a driver's, with the error and message the plugin DataGateway
+  // source refuses it with in-process, and has the process dispose of it as
+  // the source disposes of one in-process (#197).
+  describe("a driver whose operations aren't a driver's", () => {
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it.each(DRIVER_NAMES)('is refused when it lacks %s, as in-process', async (missing) => {
+      const child = new FakeProcess();
+      child.answerInvoke = () => of({ driverId: 4, operations: DRIVER_NAMES.filter((name) => name !== missing) });
+
+      const refusal = driverOf(new FakeSource(child));
+
+      await expect(refusal).rejects.toBeInstanceOf(PluginDataGatewayBuildError);
+      await expect(refusal).rejects.toThrow(
+        "Plugin 'acme-games' did not provide a DataGateway driver the server can use. " +
+          'The fault is in the plugin: look for an update to it, or report this to the plugin author.',
+      );
+    });
+
+    it('is disposed of in its process before the refusal', async () => {
+      const child = new FakeProcess();
+      child.answerInvoke = () => of({ driverId: 4, operations: ['searchGames'] });
+
+      await expect(driverOf(new FakeSource(child))).rejects.toBeInstanceOf(PluginDataGatewayBuildError);
+      expect(child.sent.filter(({ target }) => target.kind === 'driver')).toEqual([
+        { target: { kind: 'driver', driverId: 4 }, op: 'dispose', args: [] },
+      ]);
+    });
+
+    it('is still refused when its dispose fails, which is logged', async () => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const child = new FakeProcess();
+      child.answerInvoke = () => of({ driverId: 4, operations: [] });
+      const call = child.call.bind(child);
+      jest
+        .spyOn(child, 'call')
+        .mockImplementation((target, op, args) =>
+          target.kind === 'driver' ? throwError(() => new Error('it would not let go')) : call(target, op, args),
+        );
+
+      await expect(driverOf(new FakeSource(child))).rejects.toBeInstanceOf(PluginDataGatewayBuildError);
+      expect(warn).toHaveBeenCalledWith(
+        "Failed to dispose of what plugin 'acme-games' handed over, which the server did not use: it would not let go",
+      );
+    });
+
+    it('passes the same check in-process does when it has every operation and dispose', async () => {
+      const driver = await driverOf(new FakeSource(new FakeProcess()));
+
+      expect(isDataGatewayDriver(driver)).toBe(true);
+    });
+  });
+
+  // The process registers only an object as a driver; anything else crosses
+  // as it is, and the source refuses it as it would in-process (#1083).
+  it('answers what the factory returned as it is when the process registered no driver for it', async () => {
+    const child = new FakeProcess();
+    child.answerInvoke = () => of('not a driver');
+
+    await expect(driverOf(new FakeSource(child))).resolves.toBe('not a driver');
+  });
+
+  it('rebuilds the driver on the new child after a restart', async () => {
+    const before = new FakeProcess();
+    const source = new FakeSource(before);
+    const driver = await driverOf(source);
+    const after = new FakeProcess('function', 40);
+    source.restart(after);
+
+    await expect(firstValueFrom(driver.ping(pingRequest))).resolves.toEqual(
+      expect.objectContaining({ answeredBy: 40 }),
+    );
+    await firstValueFrom(driver.check({ service: '' }));
+
+    expect(after.invokes()).toBe(1);
+    expect(after.driverIdsCalled()).toEqual([40, 40]);
+    expect(before.driverIdsCalled()).toEqual([]);
+  });
+
+  it('never sends an old driver id to a new child', async () => {
+    const before = new FakeProcess('function', 7);
+    const source = new FakeSource(before);
+    const driver = await driverOf(source);
+    const after = new FakeProcess('function', 1);
+    // The new process answers the rebuild only once both calls wait on it.
+    const invoked = new Subject<unknown>();
+    after.answerInvoke = () => invoked;
+    source.restart(after);
+
+    const answers = Promise.all([
+      firstValueFrom(driver.ping(pingRequest)),
+      firstValueFrom(driver.fetchGame({ correlationId: 'c', externalId: '13' })),
+    ]);
+    invoked.next({ driverId: 1, operations: DRIVER_NAMES });
+    invoked.complete();
+    await answers;
+
+    // One rebuild for both, and every operation sent by the new id.
+    expect(after.invokes()).toBe(1);
+    expect(after.driverIdsCalled()).toEqual([1, 1]);
+    expect(after.sent.some(({ target }) => target.kind === 'driver' && target.driverId === 7)).toBe(false);
+  });
+
+  // A failed build, as the plugin DataGateway source fails one in-process.
+  it('fails an operation with PluginDataGatewayBuildError when the new process hands out no driver, and tries again with the next', async () => {
+    const source = new FakeSource(new FakeProcess());
+    const driver = await driverOf(source);
+    const after = new FakeProcess('function', 3);
+    const answerInvoke = after.answerInvoke;
+    after.answerInvoke = () => of(null);
+    source.restart(after);
+
+    await expect(firstValueFrom(driver.ping(pingRequest))).rejects.toEqual(
+      new PluginDataGatewayBuildError('acme-games'),
+    );
+
+    after.answerInvoke = answerInvoke;
+
+    await expect(firstValueFrom(driver.ping(pingRequest))).resolves.toEqual(expect.objectContaining({ answeredBy: 3 }));
+  });
+
+  it("fails an operation with PluginDataGatewayBuildError when the new process's driver isn't a driver, and has that process dispose of it", async () => {
+    const source = new FakeSource(new FakeProcess());
+    const driver = await driverOf(source);
+    const after = new FakeProcess('function', 3);
+    after.answerInvoke = () => of({ driverId: 3, operations: ['ping'] });
+    source.restart(after);
+
+    await expect(firstValueFrom(driver.ping(pingRequest))).rejects.toBeInstanceOf(PluginDataGatewayBuildError);
+    expect(after.sent.filter(({ target }) => target.kind === 'driver')).toEqual([
+      { target: { kind: 'driver', driverId: 3 }, op: 'dispose', args: [] },
+    ]);
+  });
+
+  // The controller answers it UNAVAILABLE, as for a process that exited.
+  it('fails an operation with PluginProcessExitedError once the source has let go of the process', async () => {
+    const child = new FakeProcess();
+    const source = new FakeSource(child);
+    const driver = await driverOf(source);
+    await source.dispose();
+
+    await expect(firstValueFrom(driver.ping(pingRequest))).rejects.toThrow(PluginProcessExitedError);
+    expect(child.driverIdsCalled()).toEqual([]);
+  });
+
+  describe('letting go (#1686)', () => {
+    const disposals = (child: FakeProcess): SentCall[] => child.sent.filter(({ op }) => op === 'dispose');
+
+    it('disposing a driver disposes it in its process, once', async () => {
+      const child = new FakeProcess();
+      const driver = await driverOf(new FakeSource(child));
+
+      await Promise.all([driver.dispose(), driver.dispose()]);
+
+      expect(disposals(child)).toEqual([{ target: { kind: 'driver', driverId: 1 }, op: 'dispose', args: [] }]);
+    });
+
+    // The gateway registry disposes its drivers before the plugins are let
+    // go of, and a dispose that rejected would be logged as a failure.
+    it('disposing a driver is a quiet no-op once the source has let go of the process', async () => {
+      const child = new FakeProcess();
+      const source = new FakeSource(child);
+      const driver = await driverOf(source);
+      await source.dispose();
+
+      await expect(driver.dispose()).resolves.toBeUndefined();
+      expect(disposals(child)).toEqual([]);
+    });
+
+    it('disposing a driver an older process built sends nothing: it went with that process', async () => {
+      const before = new FakeProcess();
+      const source = new FakeSource(before);
+      const driver = await driverOf(source);
+      const after = new FakeProcess();
+      source.restart(after);
+
+      await expect(driver.dispose()).resolves.toBeUndefined();
+      expect([...disposals(before), ...disposals(after)]).toEqual([]);
+    });
+
+    it('disposing a driver is quiet when its process has exited', async () => {
+      const child = new FakeProcess();
+      const driver = await driverOf(new FakeSource(child));
+      jest.spyOn(child, 'call').mockReturnValue(throwError(() => new PluginProcessExitedError('acme-games')));
+
+      await expect(driver.dispose()).resolves.toBeUndefined();
+    });
+
+    // Any other failure is the plugin's, and the gateway registry logs it.
+    it("passes on the plugin's own failure to dispose of a driver", async () => {
+      const child = new FakeProcess();
+      const driver = await driverOf(new FakeSource(child));
+      const failed = new Error('the driver would not let go');
+      jest.spyOn(child, 'call').mockReturnValue(throwError(() => failed));
+
+      await expect(driver.dispose()).rejects.toBe(failed);
+    });
+
+    it("the product's dispose hook asks the process to run the plugin's, and is quiet once the source has let go", async () => {
+      const child = new FakeProcess();
+      const source = new FakeSource(child);
+      const product = dataGatewayProcessProduct(source) as { dispose(): Promise<void> };
+
+      await product.dispose();
+      await source.dispose();
+      await expect(product.dispose()).resolves.toBeUndefined();
+
+      expect(disposals(child)).toEqual([{ target: { kind: 'product' }, op: 'dispose', args: [] }]);
+    });
+  });
+
+  it('streams every frame an operation answers with', async () => {
+    const child = new FakeProcess();
+    const driver = await driverOf(new FakeSource(child));
+    jest.spyOn(child, 'call').mockReturnValue(of({ frame: 1 }, { frame: 2 }));
+
+    const request = { correlationId: 'c', query: 'catan' } as proto.GatewaySearchRequest;
+
+    await expect(lastValueFrom(driver.searchGames(request).pipe(toArray()))).resolves.toEqual([
+      { frame: 1 },
+      { frame: 2 },
+    ]);
+  });
+});

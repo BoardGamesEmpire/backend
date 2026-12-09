@@ -1,6 +1,7 @@
 import { DataGatewayCapability } from '@bge/database';
 import type { GatewayRefusalReason } from '@bge/gateway-registry';
 import { GatewayRegistryService, GatewayRoutingRefusedError, refusalFromCallError } from '@bge/gateway-registry';
+import { PluginProcessExitedError } from '@bge/plugin';
 import { BGE_GATEWAY_ID_HEADER } from '@bge/shared';
 import type { DataGatewayDriver, DataGatewayDriverOperation } from '@boardgamesempire/gateway-driver-contract';
 import { unsupportedOperation } from '@boardgamesempire/gateway-driver-contract';
@@ -290,6 +291,21 @@ describe('PluginGatewayController', () => {
       message:
         "Plugin 'acme-games' took too long over a searchGames call to its DataGateway: the server waited 60 seconds. " +
         'Check that its upstream can be reached, or report this to the plugin author.',
+    });
+  });
+
+  // A plugin whose separate process has exited has nothing to answer with,
+  // and a call once it runs again may succeed: UNAVAILABLE, the status a
+  // remote DataGateway that can't be reached answers with (#197).
+  it('the controller answers UNAVAILABLE for PluginProcessExitedError', async () => {
+    driver.fetchGame.mockReturnValue(throwError(() => new PluginProcessExitedError('acme-games')));
+
+    const refusal = await rejection(answer('fetchGame', { correlationId: 'c', externalId: '13' }));
+
+    expect(refusal).toBeInstanceOf(RpcException);
+    expect((refusal as RpcException).getError()).toEqual({
+      code: status.UNAVAILABLE,
+      message: "Plugin 'acme-games' is not running: its separate process has exited",
     });
   });
 

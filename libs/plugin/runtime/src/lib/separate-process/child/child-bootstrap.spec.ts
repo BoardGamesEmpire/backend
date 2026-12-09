@@ -334,7 +334,7 @@ describe('startChild (#197)', () => {
       await completeOf(fake, 2);
       await completeOf(fake, 3);
 
-      expect(nextValueOf(fake, 1)).toEqual({ driverId: 1 });
+      expect(nextValueOf(fake, 1)).toEqual({ driverId: 1, operations: ['searchGames'] });
       expect(nextValueOf(fake, 2)).toEqual(ALICE);
       expect(nextValueOf(fake, 3)).toEqual(BOB);
     });

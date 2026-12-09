@@ -1,5 +1,5 @@
 import { PluginCategory, roleLoading } from '@bge/database';
-import { dataGatewayProductCheck } from '@bge/gateway-plugin-host';
+import { dataGatewayProcessProduct, dataGatewayProductCheck } from '@bge/gateway-plugin-host';
 import { ConfigService } from '@nestjs/config';
 import { coordinatorPluginModuleOptions } from './plugin-module.options';
 
@@ -18,6 +18,12 @@ describe("the coordinator's plugin runtime options", () => {
 
   it("checks that a data-gateway plugin's product is a driver factory (#1083)", () => {
     expect(options.productChecks).toEqual({ [PluginCategory.DataGateway]: dataGatewayProductCheck });
+  });
+
+  // A data-gateway plugin that runs in a separate process is served through
+  // the driver factory that stands for it here (#197).
+  it("registers the DataGateway driver proxy for a data-gateway plugin's separate process (#197)", () => {
+    expect(options.processProducts).toEqual({ [PluginCategory.DataGateway]: dataGatewayProcessProduct });
   });
 
   // Its plugins load before its gRPC server listens, and a gateway worker

@@ -1,6 +1,7 @@
 import type { PluginActorView } from '@boardgamesempire/plugin-contract';
 import type { AsyncLocalStorage } from 'node:async_hooks';
 import { pluginDisposeOf } from '../../loader/plugin-dispose-of';
+import type { DriverHandle } from '../protocol';
 import { toWireError } from '../wire-errors';
 import type { CallScope, SendFrame } from './child-context';
 import { describeThrown, truncateLogMessage } from './child-context';
@@ -177,17 +178,23 @@ export class ChildCalls {
     this.fail(frame.id, new TypeError(`The plugin's product doesn't serve '${frame.op}'`));
   }
 
-  /** Registers an invoked product's answer as a driver when it is a non-null object; anything else crosses as it is. */
+  /**
+   * Registers an invoked product's answer as a driver when it is a non-null
+   * object, and answers its handle; anything else crosses as it is.
+   */
   private asDriver(value: unknown): unknown {
     if (typeof value !== 'object' || value === null) {
       return value;
     }
 
+    const operations = operationsOf(value);
     const driverId = this.nextDriverId;
     this.nextDriverId += 1;
     this.drivers.set(driverId, value);
 
-    return { driverId };
+    const handle: DriverHandle = { driverId, operations };
+
+    return handle;
   }
 
   /** Runs `work` and answers the call with what it gives, as `answering` says. */
@@ -398,6 +405,40 @@ export class ChildCalls {
 
 /** A method read off a plugin's object, bound to it. */
 type Method = (...args: unknown[]) => unknown;
+
+/**
+ * The names `driver` answers with a function, its own and those it
+ * inherits, minus those every object has: what the server checks the
+ * driver's shape by (#197). Reading a name can run the plugin's code (a
+ * getter, a Proxy's trap), so a name whose read throws is left out, as one
+ * that is no operation.
+ */
+function operationsOf(driver: object): string[] {
+  const operations = new Set<string>();
+
+  for (
+    let level: object | null = driver;
+    level !== null && level !== Object.prototype;
+    level = Reflect.getPrototypeOf(level)
+  ) {
+    for (const name of Object.getOwnPropertyNames(level)) {
+      if (!OBJECT_PROTOTYPE_NAMES.has(name) && answersWithFunction(driver, name)) {
+        operations.add(name);
+      }
+    }
+  }
+
+  return [...operations];
+}
+
+/** Whether `driver[name]` is a function; false when reading it throws. */
+function answersWithFunction(driver: object, name: string): boolean {
+  try {
+    return typeof Reflect.get(driver, name) === 'function';
+  } catch {
+    return false;
+  }
+}
 
 /**
  * `value[name]`, bound to `value`, when `value` carries a function by that

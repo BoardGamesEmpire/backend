@@ -78,11 +78,11 @@ describe('ChildCalls (#197)', () => {
       calls.call(callFrame(2, PRODUCT, 'invoke'));
 
       expect(framesOf(1)).toEqual([
-        { t: 'next', id: 1, value: { driverId: 1 } },
+        { t: 'next', id: 1, value: { driverId: 1, operations: ['searchGames'] } },
         { t: 'complete', id: 1 },
       ]);
       expect(framesOf(2)).toEqual([
-        { t: 'next', id: 2, value: { driverId: 2 } },
+        { t: 'next', id: 2, value: { driverId: 2, operations: ['searchGames'] } },
         { t: 'complete', id: 2 },
       ]);
     });
@@ -94,8 +94,90 @@ describe('ChildCalls (#197)', () => {
       await settled();
 
       expect(framesOf(1)).toEqual([
-        { t: 'next', id: 1, value: { driverId: 1 } },
+        { t: 'next', id: 1, value: { driverId: 1, operations: ['searchGames'] } },
         { t: 'complete', id: 1 },
+      ]);
+    });
+
+    // The server checks a driver's shape from these names, as it checks a
+    // driver in-process, so both execution modes refuse the same drivers.
+    it('answers the names the driver answers with a function, its own and inherited, minus those every object has (#197)', () => {
+      class PingingDriver {
+        ping(): string {
+          return 'pong';
+        }
+      }
+
+      class SearchingDriver extends PingingDriver {
+        readonly label = 'not an operation';
+
+        searchGames(): unknown[] {
+          return [];
+        }
+
+        override toString(): string {
+          return 'a name every object has';
+        }
+      }
+
+      const { calls, framesOf } = callsWith(() => new SearchingDriver());
+
+      calls.call(callFrame(1, PRODUCT, 'invoke'));
+
+      expect(framesOf(1)).toEqual([
+        { t: 'next', id: 1, value: { driverId: 1, operations: ['searchGames', 'ping'] } },
+        { t: 'complete', id: 1 },
+      ]);
+    });
+
+    it("counts a getter's function as an operation, and leaves out a name whose read throws (#197)", () => {
+      const { calls, framesOf } = callsWith(() => ({
+        get fetchGame(): () => unknown {
+          return () => ({});
+        },
+        get listLanguages(): () => unknown {
+          throw new Error('its upstream is not set up');
+        },
+      }));
+
+      calls.call(callFrame(1, PRODUCT, 'invoke'));
+
+      expect(framesOf(1)).toEqual([
+        { t: 'next', id: 1, value: { driverId: 1, operations: ['fetchGame'] } },
+        { t: 'complete', id: 1 },
+      ]);
+    });
+
+    it('answers no operations for an object that has none, which is still held as a driver (#197)', () => {
+      const { calls, framesOf } = callsWith(() => ({ label: 'not a driver' }));
+
+      calls.call(callFrame(1, PRODUCT, 'invoke'));
+
+      expect(framesOf(1)).toEqual([
+        { t: 'next', id: 1, value: { driverId: 1, operations: [] } },
+        { t: 'complete', id: 1 },
+      ]);
+    });
+
+    it("holds no driver when reading the driver's names throws, and the invoke fails (#197)", () => {
+      const unreadable = new Proxy(
+        {},
+        {
+          ownKeys: () => {
+            throw new Error('its names cannot be listed');
+          },
+        },
+      );
+      const { calls, framesOf } = callsWith(() => unreadable);
+
+      calls.call(callFrame(1, PRODUCT, 'invoke'));
+      calls.call(callFrame(2, DRIVER, 'searchGames', [{}]));
+
+      expect(framesOf(1)).toEqual([
+        { t: 'error', id: 1, error: expect.objectContaining({ message: 'its names cannot be listed' }) },
+      ]);
+      expect(framesOf(2)).toEqual([
+        { t: 'error', id: 2, error: expect.objectContaining({ message: "The plugin's process holds no driver 1" }) },
       ]);
     });
 

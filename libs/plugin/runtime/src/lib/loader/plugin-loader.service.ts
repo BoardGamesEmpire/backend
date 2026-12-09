@@ -1,10 +1,11 @@
-import { PluginActorScope, SERVER_PLUGIN_UNIT, SystemActorScope } from '@bge/actor-context';
+import { SERVER_PLUGIN_UNIT, SystemActorScope } from '@bge/actor-context';
 import type { JudgedSecretNames, Plugin, PluginNotRunningReason } from '@bge/database';
 import {
   DatabaseService,
   isPrismaDependentRecordNotFoundError,
   loadJudgedSecretNames,
   PluginCategory,
+  PluginExecutionMode,
 } from '@bge/database';
 import { logFailure } from '@bge/logger';
 import type { PluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
@@ -30,16 +31,19 @@ import type { PluginModuleOptions } from '../plugin-module.options';
 import { MODULE_OPTIONS_TOKEN } from '../plugin-module.options';
 import { PluginSecretSnapshotService } from '../secrets/plugin-secret-snapshot.service';
 import { serverUnitDormancyOf } from '../units/server-settings-gate';
-import { disposePlugin } from './dispose-plugin';
 import type { PluginPackageDescriptor } from './entrypoint-resolver';
 import { assertResolvedEntrypointContained, resolvePluginEntrypoint } from './entrypoint-resolver';
-import { PluginDiskVersionMismatchError, PluginEntrypointError, PluginProductShapeError } from './loader.errors';
+import {
+  PluginDiskVersionMismatchError,
+  PluginEntrypointError,
+  PluginProcessProductMissingError,
+  PluginProductShapeError,
+} from './loader.errors';
 import { PluginDirectoryResolverService } from './plugin-directory-resolver.service';
-import { pluginFactoryOf } from './plugin-factory-of';
 import { PluginInstanceRegistry } from './plugin-instance-registry';
 import { PluginLoadRecorder } from './plugin-load-recorder.service';
-import type { PluginModuleImporter } from './plugin-module-importer';
-import { PLUGIN_MODULE_IMPORTER } from './plugin-module-importer';
+import type { PluginStarter } from './plugin-starter';
+import { IN_PROCESS_PLUGIN_STARTER, SEPARATE_PROCESS_PLUGIN_STARTER } from './plugin-starter';
 
 /** The self-healing flags a boot clears on a plugin row, each when set. */
 interface SelfHealingFlags {
@@ -52,9 +56,14 @@ type ManifestReading = { readonly validated: PluginManifestValidationResult } | 
 
 /**
  * The boot path (#59 Phase B): loads every ENABLED plugin row of the
- * categories this process names (#1083), constructs its context, invokes its
- * factory inside a plugin-actor CLS scope, checks the product against its
+ * categories this process names (#1083), constructs its context, starts it
+ * in its effective execution mode (#197), checks the product against its
  * category's product check, and registers it with `PluginInstanceRegistry`.
+ * In-process, the factory is invoked inside a plugin-actor CLS scope; in a
+ * separate process, the process loads the plugin and the host app's process
+ * product for the category stands for it here. Everything around the
+ * starter, the checks before it and the product check, registration and
+ * quarantine after, is the same for both.
  *
  * Per-plugin isolation is the load-failure contract: a plugin whose
  * directory, manifest, entrypoint, import or factory fails, whose product its
@@ -69,7 +78,7 @@ type ManifestReading = { readonly validated: PluginManifestValidationResult } | 
  *
  * The whole pass runs inside a `system` actor scope (`plugin-boot-load`) so
  * the quarantine mutations and their lifecycle rows are attributed; each
- * factory invocation additionally enters a `plugin` actor scope, so
+ * starter runs the plugin's factory in a `plugin` actor scope as well, so
  * anything a plugin does at construction time is attributed to the plugin
  * principal with the boot system actor as its trigger.
  *
@@ -92,6 +101,12 @@ type ManifestReading = { readonly validated: PluginManifestValidationResult } | 
  * and never quarantined, since nothing is wrong with it. The process records
  * the reason on its plugin load record, which the inventory reports, and
  * logs it. Upgrading Node.js and restarting loads it.
+ *
+ * A process that loads a category whose plugins run in a separate process
+ * must be able to start one for them: its options name the category's
+ * process product and the bundle the process runs. Without either the boot
+ * fails before any plugin loads, since every plugin of the category would
+ * otherwise quarantine for the host app's fault.
  */
 @Injectable()
 export class PluginLoaderService implements OnApplicationBootstrap {
@@ -100,7 +115,8 @@ export class PluginLoaderService implements OnApplicationBootstrap {
   constructor(
     private readonly db: DatabaseService,
     private readonly directories: PluginDirectoryResolverService,
-    @Inject(PLUGIN_MODULE_IMPORTER) private readonly importer: PluginModuleImporter,
+    @Inject(IN_PROCESS_PLUGIN_STARTER) private readonly inProcessStarter: PluginStarter,
+    @Inject(SEPARATE_PROCESS_PLUGIN_STARTER) private readonly separateProcessStarter: PluginStarter,
     private readonly contextFactory: PluginContextFactory,
     private readonly registry: PluginInstanceRegistry,
     private readonly configService: PluginConfigService,
@@ -108,7 +124,6 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     private readonly configSchema: PluginConfigSchemaService,
     private readonly emitter: EventEmitter2,
     private readonly systemActorScope: SystemActorScope,
-    private readonly pluginActorScope: PluginActorScope,
     private readonly recorder: PluginLoadRecorder,
     private readonly executionPolicy: PluginExecutionPolicy,
     @Inject(MODULE_OPTIONS_TOKEN) private readonly options: PluginModuleOptions,
@@ -126,6 +141,8 @@ export class PluginLoaderService implements OnApplicationBootstrap {
    * `quarantine()` and force-disable a perfectly healthy plugin).
    */
   async loadAllEnabled(): Promise<void> {
+    this.assertSeparateProcessesStartable();
+
     // `uninstalledAt: null` is belt-and-braces with the invariant that
     // uninstall force-disables: the tombstone predicate every C3+ query
     // carries is cheapest to keep locally true rather than provably implied.
@@ -200,6 +217,27 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     }
 
     await this.warmOtherCategories();
+  }
+
+  /**
+   * Throws a {@link PluginProcessProductMissingError} when a category this
+   * process loads runs its plugins in a separate process, and the options
+   * name no process product for it or no bundle for the process (#197).
+   * Checked whatever Node.js this is: the host app is put together the same
+   * way on every one.
+   */
+  private assertSeparateProcessesStartable(): void {
+    const { loadCategories, processProducts, processRole, separateProcess } = this.options;
+
+    for (const category of loadCategories) {
+      if (!this.executionPolicy.canRunInSeparateProcess(category)) {
+        continue;
+      }
+
+      if (processProducts?.[category] === undefined || separateProcess === undefined) {
+        throw new PluginProcessProductMissingError(category, processRole);
+      }
+    }
   }
 
   /**
@@ -408,12 +446,10 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     // `resolvePluginEntrypoint` cannot see a `dist -> /` style link.
     const realEntrypoint = await assertResolvedEntrypointContained(plugin.slug, entrypoint, directory.rootDir);
 
-    const module = await this.importer.importModule(realEntrypoint);
-    const factory = pluginFactoryOf(plugin.slug, module);
-
-    // Prime BEFORE invoking the factory: a plugin reading config or a server
+    // Prime BEFORE the plugin starts: a plugin reading config or a server
     // secret during construction sees its stored value, not the empty
-    // default (#581).
+    // default (#581). A plugin in a separate process gets both in the frame
+    // that loads it (#197).
     this.configService.prime(plugin.slug, plugin.config);
     await this.secretSnapshots.prime({ slug: plugin.slug, pluginId: plugin.id, manifest });
 
@@ -423,30 +459,36 @@ export class PluginLoaderService implements OnApplicationBootstrap {
       installedAt: plugin.installedAt,
       manifest,
     });
-    // Boot loads have no consent unit to operate for — the plugin acts as
-    // its Server-scope self until an invocation enters a unit scope (#60).
-    const instance = await this.pluginActorScope.run(plugin.id, SERVER_PLUGIN_UNIT, 'plugin-boot-load', () =>
-      Promise.resolve(factory(context)),
-    );
+    const executionMode = this.executionPolicy.effectiveModeOf(plugin);
+    const starter =
+      executionMode === PluginExecutionMode.SeparateProcess ? this.separateProcessStarter : this.inProcessStarter;
+    const started = await starter.start({
+      plugin,
+      manifest,
+      entrypoint: realEntrypoint,
+      rootDir: directory.rootDir,
+      context,
+    });
 
     // The server's check, not the plugin's: the plugin says what it built,
     // and only the process hosting the category knows what it can serve.
     let productFault: string | null;
 
     try {
-      productFault = this.options.productChecks?.[plugin.category]?.(instance) ?? null;
+      productFault = this.options.productChecks?.[plugin.category]?.(started.product) ?? null;
     } catch (err) {
       // A check that throws refuses the product as well; the failure is the
       // check's, so it goes on unchanged (#1686).
-      await this.disposeProduct(plugin, instance);
+      await started.dispose();
 
       throw err;
     }
 
     if (productFault !== null) {
-      // The factory ran, so the product may hold handles of its own; the
-      // server refuses it, and lets go of them first (#1686).
-      await this.disposeProduct(plugin, instance);
+      // The factory ran, so the product may hold handles of its own, or a
+      // separate process runs it; the server refuses it, and lets go of
+      // them first (#1686, #197).
+      await started.dispose();
 
       throw new PluginProductShapeError(plugin.slug, productFault);
     }
@@ -454,7 +496,8 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     this.registry.register(
       plugin.slug,
       {
-        dispose: this.disposerOf(plugin, instance),
+        dispose: started.dispose,
+        executionMode,
         pluginId: plugin.id,
         slug: plugin.slug,
         category: plugin.category,
@@ -462,7 +505,7 @@ export class PluginLoaderService implements OnApplicationBootstrap {
         sha256: directory.sha256,
         installedAt: plugin.installedAt,
         manifest,
-        instance,
+        instance: started.product,
       },
       { enabled: true },
     );
@@ -486,23 +529,6 @@ export class PluginLoaderService implements OnApplicationBootstrap {
         this.logger.log(`Plugin '${plugin.slug}' v${plugin.version} loaded post-update — restartRequired cleared`);
       }
     }
-  }
-
-  /** Runs the product's `dispose` hook as the plugin, bounded; never rejects (#1686). */
-  private disposeProduct(plugin: Plugin, product: unknown): Promise<void> {
-    return disposePlugin({
-      slug: plugin.slug,
-      product,
-      asPlugin: (reason, work) => this.pluginActorScope.run(plugin.id, SERVER_PLUGIN_UNIT, reason, work),
-      logger: this.logger,
-    });
-  }
-
-  /** The loaded plugin's `dispose`: the hook runs once, however many paths drop the plugin (#1686). */
-  private disposerOf(plugin: Plugin, product: unknown): () => Promise<void> {
-    let disposed: Promise<void> | undefined;
-
-    return () => (disposed ??= this.disposeProduct(plugin, product));
   }
 
   /**

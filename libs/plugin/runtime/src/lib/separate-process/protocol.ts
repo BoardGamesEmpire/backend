@@ -31,6 +31,19 @@ export const PLUGIN_PROCESS_MAX_LINE_BYTES = 16_384;
 /** What a `call` is addressed to: the plugin's product, or a driver the product handed out. */
 export type CallTarget = { kind: 'product' } | { driverId: number; kind: 'driver' };
 
+/**
+ * What the child answers a product `invoke` with when the product handed out
+ * an object, which it holds as a driver: the id the server addresses it by,
+ * and the names it answers with a function, its own and those it inherits,
+ * minus those every object has. The server checks a driver's shape from
+ * these names as it checks a driver in-process, so a plugin's driver is
+ * refused, or not, the same way in either execution mode (#197).
+ */
+export interface DriverHandle {
+  driverId: number;
+  operations: string[];
+}
+
 /** A failure as it crosses the channel: data, never a class (see `wire-errors.ts`). */
 export interface WireError {
   /** A string code of a plugin-visible error, or the numeric gRPC status of a driver's. */

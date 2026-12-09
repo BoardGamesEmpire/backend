@@ -1,5 +1,6 @@
 import type { PluginCategory } from '@bge/database';
 import { ConfigurableModuleBuilder } from '@nestjs/common';
+import type { ProcessProductAdapter } from './separate-process/process-source';
 
 /** Why a plugin factory's product can't be adopted, or null when it can. */
 export type PluginProductCheck = (product: unknown) => string | null;
@@ -30,6 +31,15 @@ export interface PluginModuleOptions {
    * (#696).
    */
   readonly pluginsRoot: string;
+
+  /**
+   * What this process registers, per category, for a plugin that runs in a
+   * separate process (#197): what stands for its product here and reaches
+   * the process for it, as the coordinator's DataGateway driver factory
+   * does. A process that loads a category whose plugins run apart names one
+   * for it, or its boot fails.
+   */
+  readonly processProducts?: Partial<Record<PluginCategory, ProcessProductAdapter>>;
 
   /**
    * What kind of process this is: `'api'`, or `'coordinator'` for the

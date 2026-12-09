@@ -18,11 +18,11 @@ import { PluginLoadFailedEvent } from '../events/plugin.events';
 import { PluginExecutionPolicy } from '../execution/plugin-execution-policy.service';
 import type { PluginSecretSnapshotService } from '../secrets/plugin-secret-snapshot.service';
 import { buildPluginModuleOptions } from '../testing/plugin-module-options.fixture';
+import { InProcessPluginStarter } from './in-process.starter';
 import type { PluginDirectoryResolverService } from './plugin-directory-resolver.service';
 import { PluginInstanceRegistry } from './plugin-instance-registry';
 import type { PluginLoadRecorder } from './plugin-load-recorder.service';
 import { PluginLoaderService } from './plugin-loader.service';
-import type { PluginModuleImporter } from './plugin-module-importer';
 
 jest.mock('@boardgamesempire/plugin-manifest', () => ({
   validatePluginManifest: jest.fn(),
@@ -51,7 +51,7 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
   let workDir: string;
   let db: MockDatabaseService;
   let directories: jest.Mocked<Pick<PluginDirectoryResolverService, 'resolve'>>;
-  let importer: jest.Mocked<PluginModuleImporter>;
+  let importer: jest.Mocked<{ importModule(entrypointPath: string): Promise<Record<string, unknown>> }>;
   let registry: PluginInstanceRegistry;
   let emitter: jest.Mocked<Pick<EventEmitter2, 'emit'>>;
   let loader: PluginLoaderService;
@@ -129,7 +129,10 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
     loader = new PluginLoaderService(
       db as unknown as DatabaseService,
       directories as unknown as PluginDirectoryResolverService,
-      importer,
+      new InProcessPluginStarter(pluginActorScope as unknown as PluginActorScope, (entrypointPath) =>
+        importer.importModule(entrypointPath),
+      ),
+      { start: jest.fn() },
       contextFactory as unknown as PluginContextFactory,
       registry,
       configService as unknown as PluginConfigService,
@@ -137,7 +140,6 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
       new PluginConfigSchemaService(),
       emitter as unknown as EventEmitter2,
       systemActorScope as unknown as SystemActorScope,
-      pluginActorScope as unknown as PluginActorScope,
       recorder as unknown as PluginLoadRecorder,
       new PluginExecutionPolicy(new Set(), '26.14.0'),
       options,
