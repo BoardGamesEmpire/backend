@@ -40,6 +40,7 @@ export const RESERVED_PLUGIN_SLUGS: ReadonlySet<string> = new Set([
   'unit-switched-on',
   'unit-switched-off',
   'updated',
+  'execution-mode-changed',
 ]);
 
 /** Manifest categories — mirrors the Prisma `PluginCategory` enum (bijection spec in `@bge/plugin`). */

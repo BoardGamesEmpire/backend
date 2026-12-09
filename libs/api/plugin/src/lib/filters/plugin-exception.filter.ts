@@ -29,6 +29,7 @@ import {
   PluginConsentPresentationTombstonedError,
   PluginDirectoryLayoutError,
   PluginDirectoryNotFoundError,
+  PluginExecutionModeUnsupportedError,
   PluginFeatureStateManifestError,
   PluginFeatureStateNotFoundError,
   PluginFeatureStateTombstonedError,
@@ -474,6 +475,15 @@ function buildRenderers(): RendererMap {
       pendingVersion: exception.pendingVersion,
       incomingVersion: exception.incomingVersion,
     },
+  }));
+
+  // A server admin chose a separate process for a plugin whose category can't
+  // run that way yet; running it in-process or clearing the choice is always
+  // accepted (#197).
+  renders(PluginExecutionModeUnsupportedError, (exception) => ({
+    status: Http.Conflict,
+    message: t('errors.plugin.execution_mode_unsupported', { category: exception.category }),
+    fields: { slug: exception.slug, category: exception.category },
   }));
 
   // A server admin's separate-process override that the update's category

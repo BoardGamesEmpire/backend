@@ -145,6 +145,7 @@
     "enabled": "Plugin '{slug}' enabled successfully",
     "disabled": "Plugin '{slug}' disabled successfully",
     "config_updated": "Settings for plugin '{slug}' updated successfully",
+    "execution_mode_updated": "Execution mode for '{slug}' saved. It takes effect once the process that runs it restarts.",
     "uninstalled": "Plugin '{slug}' uninstalled successfully",
     "update_approved": "Update for plugin '{slug}' approved. Version {version} loads when the {processRole} restarts, once the plugin's server settings fit this version.",
     "update_activated": "Version {version} of plugin '{slug}' is active. It loads when the {processRole} restarts, once the plugin's server settings fit this version.",

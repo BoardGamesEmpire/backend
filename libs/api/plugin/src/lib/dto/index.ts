@@ -15,6 +15,7 @@ export * from './plugin-update.response';
 export * from './plugin-write.response';
 export * from './post-plugin-artifact.dto';
 export * from './reject-plugin-update.dto';
+export * from './set-plugin-execution-mode.dto';
 export * from './shown-risk.dto';
 export * from './stage-plugin-update.dto';
 export * from './uninstall-plugin.dto';

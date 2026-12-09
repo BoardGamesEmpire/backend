@@ -7,6 +7,7 @@ import {
   PluginActivityCounter,
   PluginActivityResolution,
   PluginCategory,
+  PluginExecutionMode,
   PluginGrantScope,
   PluginGrantStatus,
   ResourceType,
@@ -188,7 +189,13 @@ describe('PluginsController (delegation)', () => {
   let lifecycle: jest.Mocked<
     Pick<
       PluginLifecycleService,
-      'enable' | 'disable' | 'updateConfig' | 'readServerSettings' | 'uninstall' | 'serverSecretStatus'
+      | 'enable'
+      | 'disable'
+      | 'updateConfig'
+      | 'readServerSettings'
+      | 'setExecutionModeOverride'
+      | 'uninstall'
+      | 'serverSecretStatus'
     >
   >;
   let updates: jest.Mocked<Pick<PluginUpdateService, 'approve' | 'reject' | 'describePending'>>;
@@ -293,6 +300,14 @@ describe('PluginsController (delegation)', () => {
       slugField: 'slug',
     },
     {
+      route: 'setExecutionMode',
+      call: (): Observable<unknown> =>
+        controller.setExecutionMode('demo-sink', { mode: PluginExecutionMode.InProcess }),
+      service: () => lifecycle.setExecutionModeOverride,
+      notFound: PluginLifecycleNotFoundError,
+      slugField: 'slug',
+    },
+    {
       route: 'uninstall',
       call: (): Observable<unknown> => controller.uninstall('demo-sink', {}),
       service: () => lifecycle.uninstall,
@@ -329,6 +344,7 @@ describe('PluginsController (delegation)', () => {
       disable: jest.fn().mockResolvedValue(PLUGIN),
       updateConfig: jest.fn().mockResolvedValue({ plugin: PLUGIN, secrets: SERVER_SECRETS }),
       readServerSettings: jest.fn().mockResolvedValue(SERVER_SETTINGS),
+      setExecutionModeOverride: jest.fn().mockResolvedValue(PLUGIN),
       uninstall: jest.fn().mockResolvedValue({ plugin: PLUGIN, affectedUnits: AFFECTED_UNITS }),
       serverSecretStatus: jest.fn().mockResolvedValue(SERVER_SECRETS),
     };
@@ -477,6 +493,32 @@ describe('PluginsController (delegation)', () => {
       'set',
       'updatedAt',
     ]);
+  });
+
+  it('PATCH :slug/execution-mode is guarded by manage:plugin and returns the row', async () => {
+    const policies = Reflect.getMetadata(CHECK_POLICIES_KEY, PluginsController.prototype.setExecutionMode) as Array<
+      (ability: AppAbility) => boolean
+    >;
+    const can = jest.fn().mockReturnValue(true);
+    policies[0]?.({ can } as unknown as AppAbility);
+
+    expect(policies).toHaveLength(1);
+    expect(can).toHaveBeenCalledWith(Action.manage, ResourceType.Plugin);
+    expect(Reflect.getMetadata('path', PluginsController.prototype.setExecutionMode)).toBe(':slug/execution-mode');
+    expect(Reflect.getMetadata('method', PluginsController.prototype.setExecutionMode)).toBe(RequestMethod.PATCH);
+
+    const result = await firstValueFrom(controller.setExecutionMode('demo-sink', { mode: null }));
+
+    // A null mode clears the override; the actor comes from CLS (#197, #579).
+    expect(lifecycle.setExecutionModeOverride).toHaveBeenCalledWith({
+      slug: 'demo-sink',
+      actorId: MOCK_ACTING_USER_ID,
+      mode: null,
+    });
+    expect(result).toEqual({
+      message: expect.objectContaining({ key: 'success.plugin.execution_mode_updated', args: { slug: 'demo-sink' } }),
+      plugin: { ...(PLUGIN as object), secrets: SERVER_SECRETS },
+    });
   });
 
   it('uninstall forwards purgeData and surfaces the affected units beside the tombstoned row', async () => {
@@ -1193,6 +1235,7 @@ describe('PluginsController (delegation)', () => {
       ['disable', Action.manage],
       ['updateConfig', Action.manage],
       ['readSettings', Action.manage],
+      ['setExecutionMode', Action.manage],
       ['uninstall', Action.manage],
       ['stageUpdate', Action.manage],
       ['approveUpdate', Action.manage],
@@ -1239,6 +1282,7 @@ describe('PluginsController (delegation)', () => {
       ['disable', ':slug/disable', RequestMethod.POST],
       ['updateConfig', ':slug/settings', RequestMethod.PATCH],
       ['readSettings', ':slug/settings', RequestMethod.GET],
+      ['setExecutionMode', ':slug/execution-mode', RequestMethod.PATCH],
       ['uninstall', ':slug/uninstall', RequestMethod.POST],
       ['stageUpdate', ':slug/update/stage', RequestMethod.POST],
       ['approveUpdate', ':slug/update/approve', RequestMethod.POST],
@@ -1268,6 +1312,7 @@ describe('PluginsController (delegation)', () => {
         'disable',
         'updateConfig',
         'readSettings',
+        'setExecutionMode',
         'uninstall',
         'stageUpdate',
         'approveUpdate',
@@ -1295,7 +1340,7 @@ describe('PluginsController (delegation)', () => {
         .sort();
 
       expect(slugRoutes).toEqual([...reads, ...writes].map(({ route }) => route).sort());
-      expect(slugRoutes).toHaveLength(15);
+      expect(slugRoutes).toHaveLength(16);
     });
   });
 });

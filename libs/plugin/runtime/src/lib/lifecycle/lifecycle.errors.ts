@@ -1,12 +1,12 @@
-import type { ManifestIssue } from '@boardgamesempire/plugin-manifest';
+import type { ManifestIssue, PluginCategoryValue } from '@boardgamesempire/plugin-manifest';
 import type { PluginChangeKind } from '../manifest/manifest-move';
 import { describeManifestMove } from '../manifest/manifest-move';
 
 /**
  * Typed failures for the server lifecycle surface (#320): enable, disable,
- * server config write, uninstall. Domain errors, not HTTP exceptions — the
- * API filter owns the status mapping, the same discipline as the install,
- * update, and consent act errors.
+ * server config write, the execution mode override (#197), uninstall. Domain
+ * errors, not HTTP exceptions — the API filter owns the status mapping, the
+ * same discipline as the install, update, and consent act errors.
  */
 
 /** The actor is not a server admin. Lifecycle control is a server-admin act, exactly as install and update consent are. */
@@ -80,5 +80,24 @@ export class PluginLifecycleManifestError extends Error {
     public readonly issues?: readonly ManifestIssue[],
   ) {
     super(`Stored manifest for plugin '${pluginSlug}' is invalid: ${detail}`);
+  }
+}
+
+/**
+ * A server admin chose to run the plugin in a separate process, and plugins
+ * of its category can't run that way yet (#197). Nothing is written. Running
+ * it in-process, or clearing the choice, is always accepted. `category` is in
+ * the manifest's vocabulary.
+ */
+export class PluginExecutionModeUnsupportedError extends Error {
+  override readonly name = 'PluginExecutionModeUnsupportedError';
+
+  constructor(
+    public readonly slug: string,
+    public readonly category: PluginCategoryValue,
+  ) {
+    super(
+      `Plugin '${slug}' can't run in a separate process: plugins of the '${category}' category can't run that way yet`,
+    );
   }
 }

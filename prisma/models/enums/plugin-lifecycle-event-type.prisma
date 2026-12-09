@@ -3,7 +3,9 @@
 /// (PLUGIN_EVENT_TO_LIFECYCLE_TYPE + spec). Every kind records a cause:
 /// an install, a consent act, a switch, a step of an update (#1153). A
 /// consent act's decisions, switch and configuration write ride its one
-/// row; no kind records a consent decision on its own.
+/// row; no kind records a consent decision on its own. ExecutionModeChanged
+/// records a server admin setting or clearing the execution mode override
+/// (#197).
 enum PluginLifecycleEventType {
   Installed
   Uninstalled
@@ -19,4 +21,5 @@ enum PluginLifecycleEventType {
   UnitSwitchedOn
   UnitSwitchedOff
   Updated
+  ExecutionModeChanged
 }

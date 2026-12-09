@@ -23,4 +23,5 @@ export const PLUGIN_EVENT_TO_LIFECYCLE_TYPE: Readonly<Record<PluginEvent, Plugin
   [PluginEvent.UnitSwitchedOn]: PluginLifecycleEventType.UnitSwitchedOn,
   [PluginEvent.UnitSwitchedOff]: PluginLifecycleEventType.UnitSwitchedOff,
   [PluginEvent.Updated]: PluginLifecycleEventType.Updated,
+  [PluginEvent.ExecutionModeChanged]: PluginLifecycleEventType.ExecutionModeChanged,
 };

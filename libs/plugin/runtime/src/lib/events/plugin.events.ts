@@ -436,6 +436,28 @@ export class PluginUpdateRejectedEvent extends MutationEvent<Plugin> {
   }
 }
 
+/** The server admin's execution mode override, as its event carries it (#197). */
+export type PluginExecutionModeSnapshot = Readonly<Pick<Plugin, 'id' | 'slug' | 'executionModeOverride'>>;
+
+/**
+ * A server admin set or cleared the plugin's execution mode override (#197,
+ * #579). The effective mode is worked out when read and never stored, so the
+ * override is the state that changed; a write that leaves it as it was emits
+ * nothing.
+ */
+export class PluginExecutionModeChangedEvent extends MutationEvent<Plugin> {
+  static readonly eventName = PluginEvent.ExecutionModeChanged;
+  declare readonly before: PluginExecutionModeSnapshot;
+  declare readonly after: PluginExecutionModeSnapshot;
+  readonly subject = ResourceType.Plugin;
+  readonly subjectId: string;
+
+  constructor(before: PluginExecutionModeSnapshot, after: PluginExecutionModeSnapshot, initiatedAt: Date) {
+    super(before, after, initiatedAt);
+    this.subjectId = after.id;
+  }
+}
+
 type PluginLoadFailureSnapshot = Readonly<Pick<Plugin, 'id' | 'slug' | 'loadFailed' | 'loadError'>>;
 
 /** Boot-time load failure — plugin marked failed, server continues (#59 boot flow). */

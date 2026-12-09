@@ -32,6 +32,10 @@
  * and the pre-consents a rejected staged update deleted ride
  * `plugin.update_rejected`.
  *
+ * `plugin.execution_mode_changed` records a server admin setting or clearing
+ * the plugin's execution mode override (#197, #579); the mode itself is worked
+ * out when read and never stored, so the override is what changed.
+ *
  * No event announces dormancy. Whether a household's unit can run is worked
  * out when read, from the active manifest's scope and the unit's retained
  * configuration (#1151), so there is no stored transition to announce.
@@ -51,6 +55,7 @@ export enum PluginEvent {
   UnitSwitchedOn = 'plugin.unit_switched_on',
   UnitSwitchedOff = 'plugin.unit_switched_off',
   Updated = 'plugin.updated',
+  ExecutionModeChanged = 'plugin.execution_mode_changed',
 }
 
 /**

@@ -1,7 +1,15 @@
 import type { Plugin, Prisma } from '@bge/database';
-import { PluginGrantScope, PluginGrantStatus, PluginLifecycleEventType, PluginScope, RiskLevel } from '@bge/database';
+import {
+  PluginExecutionMode,
+  PluginGrantScope,
+  PluginGrantStatus,
+  PluginLifecycleEventType,
+  PluginScope,
+  RiskLevel,
+} from '@bge/database';
 import type { Actors, SessionActor } from '@bge/testing-e2e';
 import { createActors, pollUntil } from '@bge/testing-e2e';
+import { PluginEvent } from '@boardgamesempire/plugin-contract';
 import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
@@ -200,6 +208,131 @@ describe('plugin lifecycle (server-level)', () => {
       const plugin = await arrangePlugin();
 
       await patchConfig(admin, plugin.slug, { webhookUrl: 'https://naked.example.test' }).expect(400);
+    });
+  });
+
+  describe('execution mode override (#197, #579)', () => {
+    const patchExecutionMode = (actor: SessionActor, slug: string, body: Record<string, unknown>) =>
+      request(baseUrl).patch(`${PLUGINS_PATH}/${slug}/execution-mode`).set(actor.headers).send(body);
+
+    // No category can run apart until the DataGateway driver proxy ships, so
+    // over the wire this proves the refusal and an in-process override; the
+    // unit specs cover a category that can.
+    it("an admin override is audited and refused for a category that can't run apart", async () => {
+      const admin = await actors.admin();
+      const plugin = await arrangePlugin({ enabled: true });
+
+      const refused = await patchExecutionMode(admin, plugin.slug, {
+        mode: PluginExecutionMode.SeparateProcess,
+      }).expect(409);
+
+      expect(refused.body).toMatchObject({
+        code: 'PLUGIN_EXECUTION_MODE_UNSUPPORTED',
+        slug: plugin.slug,
+        category: 'feedback-sink',
+      });
+      expect((await db.client.plugin.findUniqueOrThrow({ where: { id: plugin.id } })).executionModeOverride).toBeNull();
+
+      const response = await patchExecutionMode(admin, plugin.slug, { mode: PluginExecutionMode.InProcess }).expect(
+        200,
+      );
+
+      expect(response.body.plugin.executionModeOverride).toBe(PluginExecutionMode.InProcess);
+      expect(response.body.message).toContain(plugin.slug);
+
+      // The plugin already ran in-process, so nothing waits on a restart.
+      const row = await db.client.plugin.findUniqueOrThrow({ where: { id: plugin.id } });
+      expect(row).toMatchObject({ executionModeOverride: PluginExecutionMode.InProcess, restartRequired: false });
+
+      const lifecycleRows = await pollUntil(
+        async () => {
+          const found = await db.client.pluginLifecycleEvent.findMany({
+            where: { pluginId: plugin.id, event: PluginLifecycleEventType.ExecutionModeChanged },
+          });
+
+          return found.length > 0 ? found : undefined;
+        },
+        { description: `the execution mode lifecycle row for '${plugin.slug}'`, timeoutMs: 5_000 },
+      );
+
+      expect(lifecycleRows).toHaveLength(1);
+      expect(lifecycleRows[0]).toMatchObject({
+        pluginSlug: plugin.slug,
+        scopeType: null,
+        payload: { executionModeOverride: { before: null, after: PluginExecutionMode.InProcess } },
+      });
+
+      const auditRows = await pollUntil(
+        async () => {
+          const found = await db.client.auditLog.findMany({
+            where: { event: PluginEvent.ExecutionModeChanged, subjectId: plugin.id },
+          });
+
+          return found.length > 0 ? found : undefined;
+        },
+        { description: `the execution mode audit row for '${plugin.slug}'`, timeoutMs: 5_000 },
+      );
+
+      expect(auditRows).toHaveLength(1);
+      expect(auditRows[0].payload).toEqual({
+        before: { id: plugin.id, slug: plugin.slug, executionModeOverride: null },
+        after: { id: plugin.id, slug: plugin.slug, executionModeOverride: PluginExecutionMode.InProcess },
+      });
+
+      // The same choice again writes nothing: the row is untouched.
+      await patchExecutionMode(admin, plugin.slug, { mode: PluginExecutionMode.InProcess }).expect(200);
+      expect((await db.client.plugin.findUniqueOrThrow({ where: { id: plugin.id } })).updatedAt).toEqual(row.updatedAt);
+
+      // A server admin clears the choice over the wire (#579). Its event is
+      // emitted after the repeat's would have been, so once its rows land,
+      // any rows the repeat recorded have landed too.
+      const cleared = await patchExecutionMode(admin, plugin.slug, { mode: null }).expect(200);
+
+      expect(cleared.body.plugin.executionModeOverride).toBeNull();
+      expect((await db.client.plugin.findUniqueOrThrow({ where: { id: plugin.id } })).executionModeOverride).toBeNull();
+
+      const changeRows = () =>
+        db.client.pluginLifecycleEvent.findMany({
+          where: { pluginId: plugin.id, event: PluginLifecycleEventType.ExecutionModeChanged },
+          orderBy: { occurredAt: 'asc' },
+        });
+      const auditRowsOf = () =>
+        db.client.auditLog.findMany({
+          where: { event: PluginEvent.ExecutionModeChanged, subjectId: plugin.id },
+          orderBy: { occurredAt: 'asc' },
+        });
+      await pollUntil(
+        async () => {
+          const [lifecycle, audit] = await Promise.all([changeRows(), auditRowsOf()]);
+
+          return lifecycle.length >= 2 && audit.length >= 2 ? true : undefined;
+        },
+        { description: `the clear's lifecycle and audit rows for '${plugin.slug}'`, timeoutMs: 5_000 },
+      );
+
+      // One row each for the set and the clear, none for the repeat.
+      const lifecycleAfter = await changeRows();
+      expect(lifecycleAfter.map((each) => each.payload)).toEqual([
+        { executionModeOverride: { before: null, after: PluginExecutionMode.InProcess } },
+        { executionModeOverride: { before: PluginExecutionMode.InProcess, after: null } },
+      ]);
+      expect(await auditRowsOf()).toHaveLength(2);
+    });
+
+    it('refuses a body without a mode, or with one outside the enum, at the validation pipe (#197)', async () => {
+      const admin = await actors.admin();
+      const plugin = await arrangePlugin();
+
+      await patchExecutionMode(admin, plugin.slug, {}).expect(400);
+      // The mode's retired name (#197).
+      await patchExecutionMode(admin, plugin.slug, { mode: 'Worker' }).expect(400);
+    });
+
+    it('refuses a non-admin at the policy gate', async () => {
+      const user = await actors.user();
+      const plugin = await arrangePlugin();
+
+      await patchExecutionMode(user, plugin.slug, { mode: null }).expect(403);
     });
   });
 
