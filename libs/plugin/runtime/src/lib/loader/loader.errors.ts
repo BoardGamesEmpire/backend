@@ -84,6 +84,7 @@ export class PluginProductShapeError extends Error {
 /** A plugin attempted to emit an event it did not declare in `events.emits`. */
 export class PluginEmitNotDeclaredError extends Error {
   override readonly name = 'PluginEmitNotDeclaredError';
+  readonly code = 'PLUGIN_EMIT_NOT_DECLARED' as const;
 
   constructor(
     public readonly slug: string,

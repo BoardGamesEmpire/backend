@@ -1,7 +1,14 @@
 import { PluginUnitNotServedError } from '@boardgamesempire/plugin-contract';
 import { deserialize, serialize } from 'node:v8';
 import { PluginHttpRequestFailedError } from '../context/context.errors';
-import { fromWireError, PluginCallEndedError, PluginProcessBusyError, toWireError } from './wire-errors';
+import { PluginEmitNotDeclaredError } from '../loader/loader.errors';
+import {
+  fromWireError,
+  PluginCallEndedError,
+  PluginProcessBusyError,
+  RebuiltEmitNotDeclaredError,
+  toWireError,
+} from './wire-errors';
 
 /** A rebuilt error read for the fields a plugin can see on it. */
 type WireErrorLike = Error & Record<string, unknown>;
@@ -78,6 +85,36 @@ describe('wire errors (#197)', () => {
     const rebuilt = fromWireError(crossed(toWireError(original))) as WireErrorLike;
 
     expect(rebuilt).toMatchObject({ name: 'PluginUnitNotServedError', scopeType: null });
+    expect(rebuilt.message).toBe(original.message);
+  });
+
+  it("the child's undeclared-emit error matches the server's by name, message, fields and code (#197, #67)", () => {
+    const server = new PluginEmitNotDeclaredError('igdb', 'igdb.synced');
+    const child = new RebuiltEmitNotDeclaredError('igdb', 'igdb.synced');
+
+    expect(child).toBeInstanceOf(Error);
+    expect(child.name).toBe(server.name);
+    expect(child.message).toBe(server.message);
+    expect({ slug: child.slug, eventName: child.eventName }).toEqual({
+      slug: server.slug,
+      eventName: server.eventName,
+    });
+    // Plugins tell errors apart by name and code, in either execution mode.
+    expect(child.code).toBe('PLUGIN_EMIT_NOT_DECLARED');
+    expect(child.code).toBe(server.code);
+  });
+
+  it('round-trips PluginEmitNotDeclaredError with its slug and event name (#197, #67)', () => {
+    const original = new PluginEmitNotDeclaredError('igdb', 'igdb.synced');
+
+    const rebuilt = fromWireError(crossed(toWireError(original))) as WireErrorLike;
+
+    expect(rebuilt).toMatchObject({
+      name: 'PluginEmitNotDeclaredError',
+      code: 'PLUGIN_EMIT_NOT_DECLARED',
+      slug: 'igdb',
+      eventName: 'igdb.synced',
+    });
     expect(rebuilt.message).toBe(original.message);
   });
 

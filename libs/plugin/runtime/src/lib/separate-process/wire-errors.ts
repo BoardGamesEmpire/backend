@@ -68,6 +68,24 @@ class RebuiltUnitNotServedError extends Error {
   }
 }
 
+/**
+ * A plugin emitted a domain event its manifest doesn't declare. Mirrors the
+ * server's `PluginEmitNotDeclaredError` by `name`, `code`, message and
+ * fields. The child throws it to the plugin instead of sending the emit, so
+ * both execution modes refuse it the same way, synchronously (#197, #67).
+ */
+export class RebuiltEmitNotDeclaredError extends Error {
+  override readonly name = 'PluginEmitNotDeclaredError';
+  readonly code = 'PLUGIN_EMIT_NOT_DECLARED' as const;
+
+  constructor(
+    readonly slug: string,
+    readonly eventName: string,
+  ) {
+    super(`Plugin '${slug}' attempted to emit undeclared event '${eventName}' — declare it in manifest events.emits`);
+  }
+}
+
 const GENERIC_MESSAGE = 'A non-Error value was thrown';
 
 /**
@@ -145,6 +163,12 @@ export function fromWireError(wire: WireError): Error {
         typeof fields['scopeType'] === 'string' ? fields['scopeType'] : null,
       );
 
+    case 'PluginEmitNotDeclaredError':
+      return new RebuiltEmitNotDeclaredError(
+        stringOr(fields['slug'], 'unknown'),
+        stringOr(fields['eventName'], 'unknown'),
+      );
+
     case 'PluginCallEndedError':
       return new PluginCallEndedError(wire.message);
 
@@ -177,6 +201,9 @@ function fieldsOf(name: string, err: object): Record<string, unknown> | undefine
 
     case 'PluginUnitNotServedError':
       return { pluginSlug: readField(err, 'pluginSlug'), scopeType: readField(err, 'scopeType') ?? null };
+
+    case 'PluginEmitNotDeclaredError':
+      return { slug: readField(err, 'slug'), eventName: readField(err, 'eventName') };
 
     default:
       return undefined;

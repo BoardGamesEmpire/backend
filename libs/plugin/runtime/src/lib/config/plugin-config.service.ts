@@ -2,6 +2,7 @@ import { DatabaseService } from '@bge/database';
 import { isPlainJsonObject } from '@boardgamesempire/plugin-manifest';
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
+import { deepFreeze } from './deep-freeze';
 import { PluginConfigEventsService } from './plugin-config-events.service';
 import { PLUGIN_CONFIG_REFRESH_INTERVAL_MS, PLUGIN_CONFIG_REFRESH_INTERVAL_NAME } from './plugin-config.constants';
 
@@ -155,34 +156,4 @@ function describeType(value: unknown): string {
   }
 
   return typeof value;
-}
-
-/**
- * Recursively freezes a JSON tree. `Object.freeze` is shallow, so a
- * shallow-frozen snapshot still lets a plugin mutate nested objects and
- * arrays in place — which would corrupt every subsequent read of that
- * plugin's snapshot until the next refresh, violating the read-only
- * contract `PluginConfigAccessor` advertises. Snapshots are keyed per
- * plugin, so the reachable blast radius is one plugin's own config rather
- * than another plugin's, but a mutable "immutable" snapshot is a bug
- * regardless of radius.
- */
-export function deepFreeze<T>(value: T): T {
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      deepFreeze(item);
-    }
-
-    return Object.freeze(value);
-  }
-
-  if (typeof value === 'object' && value !== null) {
-    for (const nested of Object.values(value)) {
-      deepFreeze(nested);
-    }
-
-    return Object.freeze(value);
-  }
-
-  return value;
 }

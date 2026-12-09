@@ -12,8 +12,21 @@ import type { PluginActorView } from '@boardgamesempire/plugin-contract';
  * decides with the authority consented to the plugin, and answers (#197).
  */
 
-/** Bumped whenever a message below changes shape; `load` carries it, so a skewed child refuses to start. */
+/**
+ * The protocol's version, which counts the versions that have shipped. A
+ * message below that changes shape after a release bumps it; a change
+ * before the next release doesn't, since the server and the bundle build
+ * from one tree. `load` carries it, so a child from another release refuses
+ * to start (#197).
+ */
 export const PROTOCOL_VERSION = 1;
+
+/**
+ * The longest line, in UTF-8 bytes, a plugin's separate process puts in the
+ * server's log (#197). The child cuts each `log` frame's message to it, its
+ * mark included, so the server never has to cut it again.
+ */
+export const PLUGIN_PROCESS_MAX_LINE_BYTES = 16_384;
 
 /** What a `call` is addressed to: the plugin's product, or a driver the product handed out. */
 export type CallTarget = { kind: 'product' } | { driverId: number; kind: 'driver' };
@@ -47,10 +60,46 @@ export interface WireResponse {
   url: string;
 }
 
+/**
+ * The request a plugin's `http.fetch` crosses with, as `args[1]`: the method
+ * as given, each header as a pair of strings, and the body as a string or
+ * nothing (#1083).
+ */
+export interface HttpFetchInit {
+  readonly body: string | undefined;
+  readonly headers: [string, string][];
+  readonly method: string | undefined;
+}
+
+/**
+ * What the child asks the server to do for the plugin, under an id of its
+ * own that the server's `reply` answers. `callId` is the call the plugin was
+ * serving when it asked, or null outside every call (#197).
+ *
+ * - `http.fetch` carries the URL as a string, then the request.
+ * - `http.abort` stops the `http.fetch` whose id it reuses. It carries
+ *   nothing and gets no reply: the plugin's fetch has already rejected with
+ *   its signal's reason, and a late reply to the fetch is dropped.
+ * - `config.unit` and `secrets.unit` carry nothing.
+ */
+export type ChildRequest =
+  | { args: [url: string, init: HttpFetchInit]; callId: number | null; id: number; kind: 'http.fetch'; t: 'request' }
+  | { args: []; callId: number | null; id: number; kind: 'http.abort'; t: 'request' }
+  | { args: []; callId: number | null; id: number; kind: 'config.unit' | 'secrets.unit'; t: 'request' };
+
 export type HostMessage =
   | {
       actor: PluginActorView | null;
       config: Record<string, unknown>;
+
+      /**
+       * The domain events the plugin's manifest declares in `events.emits`.
+       * The child refuses an emit of any other name, as the in-process
+       * context does, and sends a `refusal` instead of the emit. The server
+       * still refuses an emit of an undeclared name itself.
+       */
+      emits: string[];
+
       entrypoint: string;
       identity: { pluginId: string; slug: string };
       secrets: Record<string, string>;
@@ -65,20 +114,33 @@ export type HostMessage =
   | { t: 'dispose' }
   | { seq: number; t: 'ping' };
 
+/**
+ * Tells the server the child refused something the plugin tried, so the
+ * server logs and counts it as it does an in-process refusal (#67). It is
+ * one-way: the plugin already has its error, and no reply comes.
+ *
+ * - `undeclared_emit` names, as `event`, the domain event the plugin tried
+ *   to emit without its manifest declaring it: the plugin's own string.
+ *
+ * `callId` is the call the plugin was serving, or null outside every call,
+ * so the refusal counts against that call's unit.
+ */
+export interface ChildRefusal {
+  callId: number | null;
+  event: string;
+  kind: 'undeclared_emit';
+  t: 'refusal';
+}
+
 export type ChildMessage =
   | { productKind: 'function' | 'object'; t: 'loaded' }
   | { error: WireError; t: 'load-failed' }
   | { id: number; t: 'next'; value: unknown }
   | { error: WireError; id: number; t: 'error' }
   | { id: number; t: 'complete' }
-  | {
-      args: unknown[];
-      callId: number | null;
-      id: number;
-      kind: 'http.fetch' | 'http.abort' | 'config.unit' | 'secrets.unit';
-      t: 'request';
-    }
+  | ChildRequest
   | { level: 'debug' | 'info' | 'warn' | 'error'; message: string; t: 'log' }
   | { callId: number | null; name: string; payload: unknown; t: 'emit' }
+  | ChildRefusal
   | { seq: number; t: 'pong' }
   | { t: 'disposed' };
