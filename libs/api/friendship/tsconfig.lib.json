@@ -24,6 +24,9 @@
       "path": "../../common/permissions/tsconfig.lib.json"
     },
     {
+      "path": "../../common/notifications/tsconfig.lib.json"
+    },
+    {
       "path": "../../common/testing/tsconfig.lib.json"
     },
     {

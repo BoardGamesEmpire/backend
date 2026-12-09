@@ -2,6 +2,7 @@ import type { NotificationType } from '@bge/database';
 import { isI18nMessage, t } from '@bge/i18n';
 import type { NotificationPayloadMap } from '../interfaces';
 import { EVENT_DESCRIBERS } from './event';
+import { FRIENDSHIP_DESCRIBERS } from './friendship';
 import { GAME_DESCRIBERS } from './game';
 import { HOUSEHOLD_DESCRIBERS } from './household';
 import type { NotificationDescribers, NotificationDescription } from './notification-description';
@@ -19,6 +20,7 @@ export type {
 /** What each notification says and opens (#1608). */
 export const NOTIFICATION_DESCRIBERS: NotificationDescribers = {
   ...EVENT_DESCRIBERS,
+  ...FRIENDSHIP_DESCRIBERS,
   ...GAME_DESCRIBERS,
   ...HOUSEHOLD_DESCRIBERS,
   ...PLUGIN_DESCRIBERS,

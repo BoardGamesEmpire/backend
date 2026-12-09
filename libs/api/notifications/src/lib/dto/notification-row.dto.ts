@@ -93,6 +93,22 @@ export class DataGatewayNotificationTargetDto implements TargetOf<'dataGateway'>
   gatewayId!: string;
 }
 
+export class FriendRequestNotificationTargetDto implements TargetOf<'friendRequest'> {
+  @ApiProperty({ enum: ['friendRequest'], description: 'Opens a friend request the reader received.' })
+  kind!: 'friendRequest';
+
+  @ApiProperty()
+  friendshipId!: string;
+}
+
+export class UserNotificationTargetDto implements TargetOf<'user'> {
+  @ApiProperty({ enum: ['user'], description: 'Opens a user.' })
+  kind!: 'user';
+
+  @ApiProperty()
+  userId!: string;
+}
+
 /**
  * A pluginConsent target takes one of two shapes, told apart by `consentScope`: a
  * household unit's target carries the household, a user unit's carries none (#1645).
@@ -134,6 +150,8 @@ const TARGET_MODELS: { readonly [K in NotificationTarget['kind']]: new () => Mod
   importBatch: ImportBatchNotificationTargetDto,
   dataGateway: DataGatewayNotificationTargetDto,
   pluginConsent: PluginConsentNotificationTargetDto,
+  friendRequest: FriendRequestNotificationTargetDto,
+  user: UserNotificationTargetDto,
 };
 
 /** A notification as the unread list returns it. */
@@ -171,7 +189,9 @@ export class UnreadNotificationRowDto {
     | ReceivedInviteNotificationTargetDto
     | ImportBatchNotificationTargetDto
     | DataGatewayNotificationTargetDto
-    | PluginConsentNotificationTargetDto;
+    | PluginConsentNotificationTargetDto
+    | FriendRequestNotificationTargetDto
+    | UserNotificationTargetDto;
 
   @ApiProperty({ description: 'Whether the reader has marked it read.' })
   read!: boolean;

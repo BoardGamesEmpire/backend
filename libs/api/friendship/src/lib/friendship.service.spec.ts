@@ -6,7 +6,14 @@ import { AbilityService, ScopeComposer } from '@bge/permissions';
 import type { MockDatabaseService } from '@bge/testing';
 import { batchTransactionCall, createTestingModuleWithDb, paginationQuery } from '@bge/testing';
 import { BadRequestException, ConflictException, ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { ExtendedNetworkProducer } from './extended-network/extended-network.producer';
+import {
+  FriendRequestedEvent,
+  FriendshipEvents,
+  FriendshipRemovedEvent,
+  FriendshipRespondedEvent,
+} from './friendship.events';
 import { FriendshipService } from './friendship.service';
 
 /**
@@ -16,6 +23,13 @@ import { FriendshipService } from './friendship.service';
  * against a real database by `apps/api-e2e/src/database/p2002-shape.spec.ts`.
  */
 const uniqueViolation = uniqueViolationWithoutMeta;
+
+/** The P2025 Prisma raises when a write's `where` matches no row. */
+const notFound = () =>
+  new Prisma.PrismaClientKnownRequestError('No record was found for an update.', {
+    code: 'P2025',
+    clientVersion: 'test',
+  });
 
 const acceptingUser = { id: 'user-2', preferences: { allowFriendRequests: true } };
 
@@ -46,6 +60,7 @@ describe('FriendshipService', () => {
   // give logs nothing at error level, and a failure still does (#238).
   let errorLog: jest.SpyInstance;
   let debugLog: jest.SpyInstance;
+  let eventEmitter: jest.Mocked<Pick<EventEmitter2, 'emit'>>;
 
   beforeEach(async () => {
     errorLog = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
@@ -55,6 +70,7 @@ describe('FriendshipService', () => {
       getActingUserId: jest.fn().mockReturnValue(ME),
     };
     extendedNetwork = { changed: jest.fn().mockResolvedValue(undefined) };
+    eventEmitter = { emit: jest.fn() };
 
     const ctx = await createTestingModuleWithDb({
       providers: [
@@ -64,6 +80,7 @@ describe('FriendshipService', () => {
         ScopeComposer,
         { provide: AbilityService, useValue: abilityService },
         { provide: ExtendedNetworkProducer, useValue: extendedNetwork },
+        { provide: EventEmitter2, useValue: eventEmitter },
       ],
     });
 
@@ -100,35 +117,39 @@ describe('FriendshipService', () => {
         friendship({ requesterId: OTHER, addresseeId: ME, status: FriendshipStatus.Accepted }),
       );
       await expect(service.create({ addresseeId: OTHER })).rejects.toThrow(BadRequestException);
-      expect(db.friendship.upsert).not.toHaveBeenCalled();
+      expect(db.friendship.update).not.toHaveBeenCalled();
+      expect(db.friendship.create).not.toHaveBeenCalled();
     });
 
     it('is forbidden to request when a block exists', async () => {
       db.user.findUnique.mockResolvedValue(acceptingUser as never);
       db.friendship.findUnique.mockResolvedValue(friendship({ status: FriendshipStatus.Blocked }));
       await expect(service.create({ addresseeId: OTHER })).rejects.toThrow(ForbiddenException);
-      expect(db.friendship.upsert).not.toHaveBeenCalled();
+      expect(db.friendship.update).not.toHaveBeenCalled();
+      expect(db.friendship.create).not.toHaveBeenCalled();
     });
 
     it('reactivates a declined row and clears its stale message', async () => {
+      const respondedAt = new Date('2026-12-01T00:00:00Z');
       db.user.findUnique.mockResolvedValue(acceptingUser as never);
       db.friendship.findUnique.mockResolvedValue(
-        friendship({ requesterId: OTHER, addresseeId: ME, status: FriendshipStatus.Declined, message: 'old note' }),
+        friendship({
+          requesterId: OTHER,
+          addresseeId: ME,
+          status: FriendshipStatus.Declined,
+          message: 'old note',
+          respondedAt,
+        }),
       );
-      db.friendship.upsert.mockResolvedValue(friendship());
+      db.friendship.update.mockResolvedValue(friendship() as never);
 
       await service.create({ addresseeId: OTHER });
 
-      // Upsert is keyed on the canonical pair key and reactivates via the update
-      // branch; an omitted message resets to null (not left unchanged). The
-      // where pins the row to a repurposable status so a concurrent write can't
-      // be clobbered (see the guard test below).
-      const call = db.friendship.upsert.mock.calls[0][0];
-      expect(call.where).toEqual({
-        pairKey: [ME, OTHER].sort().join(':'),
-        status: { in: [FriendshipStatus.Declined, FriendshipStatus.Withdrawn] },
-      });
-      expect(call.update).toEqual(
+      // An omitted message resets to null (not left unchanged). The where pins
+      // the row as read (see the guard tests below).
+      const call = db.friendship.update.mock.calls[0][0];
+      expect(call.where).toEqual({ id: 'f-1', status: FriendshipStatus.Declined, requesterId: OTHER, respondedAt });
+      expect(call.data).toEqual(
         expect.objectContaining({
           requesterId: ME,
           addresseeId: OTHER,
@@ -137,60 +158,72 @@ describe('FriendshipService', () => {
           respondedAt: null,
         }),
       );
+      expect(db.friendship.create).not.toHaveBeenCalled();
     });
 
     // A request is no friendship step, so the extended network table has nothing to
-    // rebuild (#497). The upsert writes `Pending` over no row or a declined or
+    // rebuild (#497). A request writes `Pending` over no row or a declined or
     // withdrawn one, never over an accepted one.
     it('queues no extended network table rebuild for a request (#497)', async () => {
       db.user.findUnique.mockResolvedValue(acceptingUser as never);
       db.friendship.findUnique.mockResolvedValue(null);
-      db.friendship.upsert.mockResolvedValue(friendship() as never);
+      db.friendship.create.mockResolvedValue(friendship() as never);
 
       await service.create({ addresseeId: OTHER });
 
-      expect(db.friendship.upsert).toHaveBeenCalled();
+      expect(db.friendship.create).toHaveBeenCalled();
       expect(extendedNetwork.changed).not.toHaveBeenCalled();
     });
 
-    it('creates a pending request via upsert when none exists', async () => {
+    it('creates a pending request when none exists', async () => {
       db.user.findUnique.mockResolvedValue(acceptingUser as never);
       db.friendship.findUnique.mockResolvedValue(null);
-      db.friendship.upsert.mockResolvedValue(friendship());
+      db.friendship.create.mockResolvedValue(friendship() as never);
 
       await service.create({ addresseeId: OTHER });
 
-      const call = db.friendship.upsert.mock.calls[0][0];
-      expect(call.create).toEqual(
+      const call = db.friendship.create.mock.calls[0][0];
+      expect(call.data).toEqual(
         expect.objectContaining({ requesterId: ME, addresseeId: OTHER, pairKey: [ME, OTHER].sort().join(':') }),
       );
+      expect(db.friendship.update).not.toHaveBeenCalled();
     });
 
-    it('maps a unique-constraint race to a 409 Conflict', async () => {
+    // A concurrent request between the same two users wins the unique
+    // pairKey; the row is read again and refused as it now stands.
+    it('reads the row again when a concurrent request wins the pair, and refuses it as pending', async () => {
+      db.user.findUnique.mockResolvedValue(acceptingUser as never);
+      db.friendship.findUnique
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(friendship({ requesterId: OTHER, addresseeId: ME }));
+      db.friendship.create.mockRejectedValue(uniqueViolation());
+
+      await expect(service.create({ addresseeId: OTHER })).rejects.toThrow(BadRequestException);
+      expect(db.friendship.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('maps a write that misses on every attempt to a 409 Conflict', async () => {
       db.user.findUnique.mockResolvedValue(acceptingUser as never);
       db.friendship.findUnique.mockResolvedValue(null);
-      db.friendship.upsert.mockRejectedValue(uniqueViolation());
+      db.friendship.create.mockRejectedValue(uniqueViolation());
 
       await expect(service.create({ addresseeId: OTHER })).rejects.toThrow(ConflictException);
+      expect(db.friendship.create).toHaveBeenCalledTimes(3);
     });
 
-    // Regression: the pre-check runs on a stale snapshot, so the upsert's update
-    // branch must only fire on a row still Declined/Withdrawn. Pinning the where
-    // to those statuses means a row a concurrent request moved to
-    // Pending/Accepted/Blocked no longer matches — it falls through to create and
-    // the pairKey unique constraint yields a 409 instead of a silent status flip.
-    it('restricts the upsert update branch to repurposable statuses', async () => {
+    // Regression: the pre-check runs on a snapshot that can go stale, so the
+    // repurposing update lands only on the row as read. A row a concurrent
+    // request, answer or block moved misses (P2025) and is read again: it is
+    // refused as it now stands rather than silently flipped back to Pending.
+    it('reads a repurposable row again when another write moved it, and refuses it as it now stands', async () => {
       db.user.findUnique.mockResolvedValue(acceptingUser as never);
-      db.friendship.findUnique.mockResolvedValue(null);
-      db.friendship.upsert.mockResolvedValue(friendship());
+      db.friendship.findUnique
+        .mockResolvedValueOnce(friendship({ status: FriendshipStatus.Declined }))
+        .mockResolvedValueOnce(friendship({ status: FriendshipStatus.Blocked }));
+      db.friendship.update.mockRejectedValue(notFound());
 
-      await service.create({ addresseeId: OTHER });
-
-      const call = db.friendship.upsert.mock.calls[0][0];
-      expect(call.where).toEqual({
-        pairKey: [ME, OTHER].sort().join(':'),
-        status: { in: [FriendshipStatus.Declined, FriendshipStatus.Withdrawn] },
-      });
+      await expect(service.create({ addresseeId: OTHER })).rejects.toThrow(ForbiddenException);
+      expect(db.friendship.update).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -284,15 +317,98 @@ describe('FriendshipService', () => {
       expect(errorLog).not.toHaveBeenCalled();
     });
 
-    // A block can end a friendship from any status, so its write is not
-    // pinned to the status it read.
-    it('writes a block whatever status the row moved to (#497)', async () => {
-      db.friendship.findUnique.mockResolvedValue(friendship({ requesterId: OTHER, addresseeId: ME }));
-      db.friendship.update.mockResolvedValue(friendship({ status: FriendshipStatus.Blocked }));
+    // A block can end a friendship from any status, but its event's `before`
+    // must be the row it wrote over: the listener clears the notification of
+    // a Pending request it ends (#1649). A request asked again between the
+    // read and the write misses the pinned write, and the block lands on the
+    // row as read again.
+    it('writes a block on the row as read, reading it again when it moved (#1649)', async () => {
+      db.friendship.findUnique
+        .mockResolvedValueOnce(friendship({ requesterId: OTHER, addresseeId: ME, status: FriendshipStatus.Declined }))
+        .mockResolvedValueOnce(friendship({ requesterId: OTHER, addresseeId: ME }));
+      db.friendship.update
+        .mockRejectedValueOnce(notFound())
+        .mockResolvedValueOnce(friendship({ requesterId: ME, addresseeId: OTHER, status: FriendshipStatus.Blocked }));
 
       await service.respond('f-1', FriendshipStatus.Blocked);
 
-      expect(db.friendship.update.mock.calls[0][0].where).not.toHaveProperty('status');
+      expect(db.friendship.update).toHaveBeenCalledTimes(2);
+      expect(db.friendship.update.mock.calls[0][0].where).toMatchObject({
+        requesterId: OTHER,
+        status: FriendshipStatus.Declined,
+      });
+      expect(db.friendship.update.mock.calls[1][0].where).toMatchObject({
+        requesterId: OTHER,
+        status: FriendshipStatus.Pending,
+      });
+      expect(eventEmitter.emit).toHaveBeenCalledTimes(1);
+      expect(eventEmitter.emit.mock.calls[0][1]).toMatchObject({
+        before: { requesterId: OTHER, addresseeId: ME, status: FriendshipStatus.Pending },
+      });
+    });
+
+    // A declined request asked again and declined again is Declined by the
+    // same requester again: only the answer time tells it from the row read.
+    // Pinned, a block written over the second answer reads it first, so its
+    // event's `before` is the row it wrote over (#1649).
+    it('writes a block on the answer as read, reading it again when it was answered again (#1649)', async () => {
+      const firstAnswer = new Date('2026-12-01T10:00:00.000Z');
+      const secondAnswer = new Date('2026-12-02T10:00:00.000Z');
+      db.friendship.findUnique
+        .mockResolvedValueOnce(
+          friendship({
+            requesterId: OTHER,
+            addresseeId: ME,
+            status: FriendshipStatus.Declined,
+            respondedAt: firstAnswer,
+          }),
+        )
+        .mockResolvedValueOnce(
+          friendship({
+            requesterId: OTHER,
+            addresseeId: ME,
+            status: FriendshipStatus.Declined,
+            respondedAt: secondAnswer,
+          }),
+        );
+      db.friendship.update
+        .mockRejectedValueOnce(notFound())
+        .mockResolvedValueOnce(friendship({ requesterId: ME, addresseeId: OTHER, status: FriendshipStatus.Blocked }));
+
+      await service.respond('f-1', FriendshipStatus.Blocked);
+
+      expect(db.friendship.update.mock.calls[0][0].where).toMatchObject({ respondedAt: firstAnswer });
+      expect(db.friendship.update.mock.calls[1][0].where).toMatchObject({ respondedAt: secondAnswer });
+      expect(eventEmitter.emit.mock.calls[0][1]).toMatchObject({ before: { respondedAt: secondAnswer } });
+    });
+
+    // A request withdrawn and asked again the other way round is Pending
+    // again, so the status alone can't tell it from the one read. Pinning
+    // the requester refuses an accept of what is now the actor's own request.
+    it('refuses an accept once the request was asked again the other way round (#1649)', async () => {
+      db.friendship.findUnique
+        .mockResolvedValueOnce(friendship({ requesterId: OTHER, addresseeId: ME }))
+        .mockResolvedValueOnce(friendship({ requesterId: ME, addresseeId: OTHER }));
+      db.friendship.update.mockRejectedValueOnce(notFound());
+
+      await expect(service.respond('f-1', FriendshipStatus.Accepted)).rejects.toThrow(ForbiddenException);
+      expect(db.friendship.update).toHaveBeenCalledTimes(1);
+      expect(db.friendship.update.mock.calls[0][0].where).toMatchObject({
+        requesterId: OTHER,
+        status: FriendshipStatus.Pending,
+      });
+      expect(eventEmitter.emit).not.toHaveBeenCalled();
+    });
+
+    // The read and the write repeat only while other writes keep moving the
+    // row: a write that keeps missing gives up.
+    it('gives up after three writes that miss (#1649)', async () => {
+      db.friendship.findUnique.mockResolvedValue(friendship({ requesterId: OTHER, addresseeId: ME }));
+      db.friendship.update.mockRejectedValue(notFound());
+
+      await expect(service.respond('f-1', FriendshipStatus.Blocked)).rejects.toThrow(ForbiddenException);
+      expect(db.friendship.update).toHaveBeenCalledTimes(3);
+      expect(eventEmitter.emit).not.toHaveBeenCalled();
     });
 
     // The extended network table counts accepted friendships only (#497). An accept
@@ -386,6 +502,24 @@ describe('FriendshipService', () => {
       );
       await expect(service.remove('f-1')).rejects.toThrow(ForbiddenException);
       expect(db.friendship.delete).not.toHaveBeenCalled();
+    });
+
+    // The blocked-party check reads the row before the delete. A block
+    // written in between misses the pinned delete, and the row read again
+    // is refused like any block (#1649).
+    it('refuses a removal once the other user blocked in between (#1649)', async () => {
+      db.friendship.findUnique
+        .mockResolvedValueOnce(friendship({ requesterId: ME, addresseeId: OTHER, status: FriendshipStatus.Accepted }))
+        .mockResolvedValueOnce(friendship({ requesterId: OTHER, addresseeId: ME, status: FriendshipStatus.Blocked }));
+      db.friendship.delete.mockRejectedValueOnce(notFound());
+
+      await expect(service.remove('f-1')).rejects.toThrow(ForbiddenException);
+      expect(db.friendship.delete).toHaveBeenCalledTimes(1);
+      expect(db.friendship.delete.mock.calls[0][0].where).toMatchObject({
+        requesterId: ME,
+        status: FriendshipStatus.Accepted,
+      });
+      expect(eventEmitter.emit).not.toHaveBeenCalled();
     });
 
     it('lets a participant unfriend', async () => {
@@ -511,6 +645,213 @@ describe('FriendshipService', () => {
       expect(errorLog).toHaveBeenCalledWith('Error mutating friendship with id f-1: db down', failure.stack);
     },
   );
+
+  /**
+   * #1649. Each write emits one audited event once it succeeds, for the
+   * notification listener to tell the addressee of a request and the
+   * requester of its acceptance. A snapshot keeps the five columns the events
+   * need, and never the request's message.
+   */
+  describe('domain events (#1649)', () => {
+    const SNAPSHOT_KEYS = ['addresseeId', 'id', 'requesterId', 'respondedAt', 'status'];
+
+    /** The one event emitted, by name. */
+    const emitted = () => {
+      expect(eventEmitter.emit).toHaveBeenCalledTimes(1);
+
+      return eventEmitter.emit.mock.calls[0];
+    };
+
+    it('create emits FriendshipEvents.Requested with a null before for a first request', async () => {
+      db.user.findUnique.mockResolvedValue(acceptingUser as never);
+      db.friendship.findUnique.mockResolvedValue(null);
+      db.friendship.create.mockResolvedValue(friendship() as never);
+
+      await service.create({ addresseeId: OTHER });
+
+      const [name, event] = emitted();
+      expect(name).toBe(FriendshipEvents.Requested);
+      expect(event).toBeInstanceOf(FriendRequestedEvent);
+      expect(event).toMatchObject({
+        before: null,
+        after: { id: 'f-1', requesterId: ME, addresseeId: OTHER, status: FriendshipStatus.Pending },
+      });
+    });
+
+    // The listener tells a request from a later one on the same row by the
+    // row's write time, so the event carries the time this request wrote.
+    it("create's event carries the row's updatedAt as written", async () => {
+      const written = new Date('2026-12-07T12:00:00.005Z');
+      db.user.findUnique.mockResolvedValue(acceptingUser as never);
+      db.friendship.findUnique.mockResolvedValue(friendship({ status: FriendshipStatus.Withdrawn }));
+      db.friendship.update.mockResolvedValue(friendship({ updatedAt: written }) as never);
+
+      await service.create({ addresseeId: OTHER });
+
+      const [, event] = emitted();
+      expect((event as FriendRequestedEvent).writtenAt).toBe(written);
+      // Beside the snapshot, not in it: the audit record stays free of timestamps.
+      expect((event as FriendRequestedEvent).after).not.toHaveProperty('updatedAt');
+    });
+
+    it('create emits Requested with the declined row as before when it repurposes one', async () => {
+      const declined = friendship({ requesterId: OTHER, addresseeId: ME, status: FriendshipStatus.Declined });
+      db.user.findUnique.mockResolvedValue(acceptingUser as never);
+      db.friendship.findUnique.mockResolvedValue(declined);
+      db.friendship.update.mockResolvedValue(friendship() as never);
+
+      await service.create({ addresseeId: OTHER });
+
+      const [name, event] = emitted();
+      expect(name).toBe(FriendshipEvents.Requested);
+      expect(event).toMatchObject({
+        before: { id: 'f-1', requesterId: OTHER, addresseeId: ME, status: FriendshipStatus.Declined },
+        after: { id: 'f-1', requesterId: ME, addresseeId: OTHER, status: FriendshipStatus.Pending },
+      });
+    });
+
+    // The declined row read before the write can be deleted before it runs;
+    // the update misses, and the next read finds no row, so a new one is
+    // created. A `before` naming the deleted row would record a new request
+    // as an update of another.
+    it('create emits Requested with a null before when the row it read was deleted before the write', async () => {
+      db.user.findUnique.mockResolvedValue(acceptingUser as never);
+      db.friendship.findUnique
+        .mockResolvedValueOnce(friendship({ id: 'f-gone', status: FriendshipStatus.Declined }))
+        .mockResolvedValueOnce(null);
+      db.friendship.update.mockRejectedValue(notFound());
+      db.friendship.create.mockResolvedValue(friendship() as never);
+
+      await service.create({ addresseeId: OTHER });
+
+      const [, event] = emitted();
+      expect(event).toMatchObject({ before: null, after: { id: 'f-1' } });
+    });
+
+    // Read as absent, then created and declined by the other user before the
+    // write: the create misses on the pair, and the next read repurposes the
+    // declined row, so `before` is that row rather than null (#1649).
+    it('create emits Requested with the row it wrote over when one appeared after the first read', async () => {
+      const declined = friendship({ requesterId: OTHER, addresseeId: ME, status: FriendshipStatus.Declined });
+      db.user.findUnique.mockResolvedValue(acceptingUser as never);
+      db.friendship.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(declined);
+      db.friendship.create.mockRejectedValue(uniqueViolation());
+      db.friendship.update.mockResolvedValue(friendship() as never);
+
+      await service.create({ addresseeId: OTHER });
+
+      const [, event] = emitted();
+      expect(event).toMatchObject({
+        before: { id: 'f-1', requesterId: OTHER, status: FriendshipStatus.Declined },
+        after: { id: 'f-1', requesterId: ME, status: FriendshipStatus.Pending },
+      });
+    });
+
+    it('create emits nothing for a request it refuses', async () => {
+      db.user.findUnique.mockResolvedValue(acceptingUser as never);
+      db.friendship.findUnique.mockResolvedValue(null);
+      db.friendship.create.mockRejectedValue(uniqueViolation());
+
+      await expect(service.create({ addresseeId: OTHER })).rejects.toThrow(ConflictException);
+      expect(eventEmitter.emit).not.toHaveBeenCalled();
+    });
+
+    it('respond emits FriendshipEvents.Responded with the read row as before and the written row as after', async () => {
+      db.friendship.findUnique.mockResolvedValue(friendship({ requesterId: OTHER, addresseeId: ME }));
+      db.friendship.update.mockResolvedValue(
+        friendship({ requesterId: OTHER, addresseeId: ME, status: FriendshipStatus.Accepted }) as never,
+      );
+
+      await service.respond('f-1', FriendshipStatus.Accepted);
+
+      const [name, event] = emitted();
+      expect(name).toBe(FriendshipEvents.Responded);
+      expect(event).toBeInstanceOf(FriendshipRespondedEvent);
+      expect(event).toMatchObject({
+        before: { requesterId: OTHER, addresseeId: ME, status: FriendshipStatus.Pending },
+        after: { requesterId: OTHER, addresseeId: ME, status: FriendshipStatus.Accepted },
+      });
+    });
+
+    // One clock reading stamps the answer and the event, so the audit row's
+    // start and the row's respondedAt agree.
+    it('respond stamps the answer with the time the event starts from', async () => {
+      db.friendship.findUnique.mockResolvedValue(friendship({ requesterId: OTHER, addresseeId: ME }));
+      db.friendship.update.mockResolvedValue(friendship({ status: FriendshipStatus.Accepted }) as never);
+
+      await service.respond('f-1', FriendshipStatus.Accepted);
+
+      const [, event] = emitted();
+      expect(db.friendship.update.mock.calls[0][0].data).toMatchObject({
+        respondedAt: (event as FriendshipRespondedEvent).initiatedAt,
+      });
+    });
+
+    it('respond emits nothing when the guarded write refuses a request no longer pending', async () => {
+      db.friendship.findUnique.mockResolvedValue(friendship({ requesterId: OTHER, addresseeId: ME }));
+      db.friendship.update.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('No record was found for an update.', {
+          code: 'P2025',
+          clientVersion: 'test',
+        }),
+      );
+
+      await expect(service.respond('f-1', FriendshipStatus.Accepted)).rejects.toThrow(BadRequestException);
+      expect(eventEmitter.emit).not.toHaveBeenCalled();
+    });
+
+    it('remove emits FriendshipEvents.Removed with the deleted row as before', async () => {
+      const read = new Date('2026-12-07T10:00:00.000Z');
+      const deleted = new Date('2026-12-07T11:00:00.000Z');
+      db.friendship.findUnique.mockResolvedValue(friendship({ status: FriendshipStatus.Accepted, respondedAt: read }));
+      // The delete pins the status and the requester, not the answer time,
+      // so the row it deleted can differ from the one read only there.
+      db.friendship.delete.mockResolvedValue(friendship({ status: FriendshipStatus.Accepted, respondedAt: deleted }));
+
+      await service.remove('f-1');
+
+      const [name, event] = emitted();
+      expect(name).toBe(FriendshipEvents.Removed);
+      expect(event).toBeInstanceOf(FriendshipRemovedEvent);
+      // The deleted row itself, not the one read before the delete.
+      expect(event).toMatchObject({
+        before: { id: 'f-1', status: FriendshipStatus.Accepted, respondedAt: deleted },
+        after: null,
+      });
+    });
+
+    it('no emitted snapshot carries the request message', async () => {
+      const withMessage = { message: 'hi' };
+      db.user.findUnique.mockResolvedValue(acceptingUser as never);
+      db.friendship.findUnique.mockResolvedValueOnce(
+        friendship({ status: FriendshipStatus.Withdrawn, ...withMessage }),
+      );
+      db.friendship.update.mockResolvedValueOnce(friendship(withMessage) as never);
+      await service.create({ addresseeId: OTHER, message: 'hi' });
+
+      db.friendship.findUnique.mockResolvedValueOnce(
+        friendship({ requesterId: OTHER, addresseeId: ME, ...withMessage }),
+      );
+      db.friendship.update.mockResolvedValue(
+        friendship({ status: FriendshipStatus.Accepted, ...withMessage }) as never,
+      );
+      await service.respond('f-1', FriendshipStatus.Accepted);
+
+      db.friendship.findUnique.mockResolvedValueOnce(friendship(withMessage));
+      db.friendship.delete.mockResolvedValue(friendship(withMessage));
+      await service.remove('f-1');
+
+      const snapshots = eventEmitter.emit.mock.calls.flatMap(([, event]) => {
+        const { before, after } = event as FriendshipRespondedEvent;
+
+        return [before, after].filter((side) => side !== null);
+      });
+      expect(snapshots).toHaveLength(5);
+      for (const side of snapshots) {
+        expect(Object.keys(side).sort()).toEqual(SNAPSHOT_KEYS);
+      }
+    });
+  });
 
   /**
    * #515. Both reads declare their own set, the acting user's friendships, and

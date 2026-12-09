@@ -1005,4 +1005,24 @@ export const DESCRIBE_CASES: readonly AnyDescribeCase[] = [
       body: 'Version 2.0.0 has permissions waiting for an answer. Until they are answered, it uses only what was agreed.',
     },
   },
+  {
+    type: NotificationType.FriendRequestReceived,
+    name: 'a friend request',
+    payload: { friendshipId: 'friendship-1', requesterId: 'user-riley', requesterName: 'Riley' },
+    expected: {
+      message: { title: t('notifications.friend_request_received.title', { requesterName: 'Riley' }) },
+      target: { kind: 'friendRequest', friendshipId: 'friendship-1' },
+    },
+    text: { title: 'Riley sent you a friend request' },
+  },
+  {
+    type: NotificationType.FriendRequestAccepted,
+    name: 'an accepted friend request',
+    payload: { addresseeId: 'user-sam', addresseeName: 'Sam', friendshipId: 'friendship-1' },
+    expected: {
+      message: { title: t('notifications.friend_request_accepted.title', { addresseeName: 'Sam' }) },
+      target: { kind: 'user', userId: 'user-sam' },
+    },
+    text: { title: 'Sam accepted your friend request' },
+  },
 ];
