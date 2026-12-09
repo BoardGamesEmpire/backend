@@ -1,7 +1,8 @@
 import { PluginProcessExitedError } from '../context/context.errors';
 import type { PluginProcess } from './plugin-process';
 import type { RefreshNotifier } from './process-source';
-import { singleProcessSource, SnapshotRefreshRelay } from './process-source';
+import { SnapshotRefreshRelay } from './process-source';
+import { singleProcessSource } from './testing/single-process-source.fixture';
 
 /** A refresh notifier a spec fires by hand, and how many listen to it. */
 class FakeNotifier implements RefreshNotifier {

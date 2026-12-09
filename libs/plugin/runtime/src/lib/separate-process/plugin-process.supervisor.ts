@@ -2,11 +2,11 @@ import { SystemActorScope } from '@bge/actor-context';
 import { describeThrown, logFailure } from '@bge/logger';
 import type { OnApplicationShutdown } from '@nestjs/common';
 import { Injectable, Logger } from '@nestjs/common';
-import { AsyncLocalStorage } from 'node:async_hooks';
 import { PluginProcessExitedError } from '../context/context.errors';
 import { PluginLoadRecorder } from '../loader/plugin-load-recorder.service';
 import type { PluginProcess } from './plugin-process';
 import type { ProcessSource } from './process-source';
+import { fromRootScope } from './root-scope';
 
 /**
  * How long the server waits before it starts a plugin's separate process
@@ -47,17 +47,6 @@ const UNANSWERED_PINGS_LIMIT = Math.ceil(PLUGIN_PROCESS_UNRESPONSIVE_MS / PLUGIN
 
 /** The reason on the system actor scope the supervisor writes the plugin load record in. */
 const SUPERVISION_SCOPE_REASON = 'plugin-process-supervision';
-
-/**
- * Runs work in the scope this module loaded in, which is the server's
- * startup, where nobody's actor is in scope (#197). A plugin is first
- * started while the server acts for someone, the boot's own system actor or
- * a server admin, and Node hands on a timer or a promise's callback in the
- * scope it was set up in. Run from here, what the supervisor does for the
- * plugin later, a restart or a quarantine days on, carries nothing of
- * whoever first started it.
- */
-const fromRootScope = AsyncLocalStorage.snapshot();
 
 /**
  * A plugin's separate process crashed, stopped answering or failed to start

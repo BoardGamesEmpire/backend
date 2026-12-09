@@ -36,7 +36,7 @@
           "^build",
           "^generate"
         ],
-        "// commands": "The plugin child bundle is built after webpack, whose `output.clean` would delete it, and beside the coordinator's bundle, which names it from there (#197). Its builder fails, deleting it, unless it is one file that imports only Node's built-ins. It takes none of the target's args, which are webpack's. A list of commands doesn't match the target @nx/webpack/plugin infers, so Nx replaces that target instead of merging into it: `cache`, `inputs` (esbuild added, for the child bundle), `outputs`, `syncGenerators` and `env` restate what it set. `nx serve` finds `main.js` through `outputs[0]`.",
+        "// commands": "The plugin child bundle is built after webpack, whose `output.clean` would delete it, and beside the coordinator's bundle, which names it from there (#197). Its builder fails, deleting it, unless it is one file that imports only Node's built-ins. It takes none of the target's args, which are webpack's. A list of commands doesn't match the target @nx/webpack/plugin infers, so Nx replaces that target instead of merging into it: `cache`, `inputs` (esbuild added, for the child bundle), `outputs` and `syncGenerators` restate what it set, and `env` adds `NODE_ENV` for each configuration, which it didn't set. `nx serve` finds `main.js` through `outputs[0]`.",
         "options": {
           "commands": [
             "webpack-cli build",

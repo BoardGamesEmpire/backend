@@ -1,11 +1,13 @@
+import { describeThrown } from '@bge/logger';
 import type { DriverHandle, PluginProcess, ProcessSource } from '@bge/plugin';
 import { PluginProcessExitedError } from '@bge/plugin';
 import type { DataGatewayDriver, DataGatewayDriverOperation } from '@boardgamesempire/gateway-driver-contract';
 import { isDataGatewayDriver } from '@boardgamesempire/gateway-driver-contract';
 import { PLUGIN_DISPOSE_TIMEOUT_MS } from '@boardgamesempire/plugin-contract';
 import { Logger } from '@nestjs/common';
-import { defer, from, lastValueFrom, Observable, switchMap } from 'rxjs';
-import { PLUGIN_DRIVER_BUILD_TIMEOUT_MS } from './plugin-data-gateway.source';
+import type { Observable } from 'rxjs';
+import { defer, from, lastValueFrom, switchMap } from 'rxjs';
+import { failingAfter, PLUGIN_DRIVER_BUILD_TIMEOUT_MS } from './plugin-data-gateway.source';
 import { PluginDataGatewayBuildError, PluginDataGatewayBuildTimeoutError } from './plugin-host.errors';
 
 const logger = new Logger('DataGatewayProcessProduct');
@@ -20,23 +22,11 @@ export const REFUSED_DRIVER_DISPOSE_WAIT_MS = PLUGIN_DISPOSE_TIMEOUT_MS;
 
 /**
  * `call`'s answer, failed with `onTimeout`'s error when it hasn't ended
- * within `waitMs`. The server then stops listening, which tells the process
- * that nobody waits for the answer any more. The plugin's code there can't
- * be stopped, only no longer waited for.
- *
- * Its timer is unref'd: a wait for a plugin is no reason to keep the server
- * from exiting.
+ * within `waitMs` ({@link failingAfter}). The server then stops listening,
+ * which tells the process that nobody waits for the answer any more.
  */
 function within<T>(waitMs: number, call: Observable<T>, onTimeout: () => Error): Observable<T> {
-  return new Observable<T>((subscriber) => {
-    const timer = setTimeout(() => subscriber.error(onTimeout()), waitMs);
-    timer.unref();
-
-    // Before the call is subscribed to, so an answer that ends
-    // synchronously leaves no timer behind.
-    subscriber.add(() => clearTimeout(timer));
-    call.subscribe(subscriber);
-  });
+  return failingAfter(() => call, waitMs, onTimeout);
 }
 
 /** A driver a plugin's process built, as the server addresses it: by its id, in the process that holds it. */
@@ -172,9 +162,7 @@ async function letGoOfRefused(slug: string, held: HeldDriver): Promise<void> {
     );
   } catch (err) {
     logger.warn(
-      `Failed to dispose of what plugin '${slug}' handed over, which the server did not use: ${
-        err instanceof Error ? err.message : String(err)
-      }`,
+      `Failed to dispose of what plugin '${slug}' handed over, which the server did not use: ${describeThrown(err)}`,
     );
   }
 }

@@ -41,10 +41,13 @@ The contract is the same in both modes, with these edges, which the plugin-autho
 
 - **Work started after a call has ended is refused.** A request (`http.fetch`, `config.unit()`, `secrets.unit()`) made for a call whose answer has settled is refused with `PLUGIN_CALL_ENDED`, and an emit for it is dropped. In-process the same work still runs, in the call's scope. A later issue can carry a background scope if a plugin needs one.
 - **An emit payload must survive the structured clone.** One that can't (a function, a class instance's methods) throws `DataCloneError` to the plugin in a separate process; in-process it goes through as it is.
+- **A dispose hook gets less time.** In-process a plugin's `dispose` hook gets `PLUGIN_DISPOSE_TIMEOUT_MS` (10 s). In a separate process those 10 s, and a 2 s margin, are the server's wait for the whole process to stop: the child disposes every driver it holds, together, then the product, giving each step 4 s, and then exits. A hook that fits in 4 s fits in both modes.
 - **A driver must be an object.** A driver factory that returns a function carrying the operations as properties is a driver in-process, but can't cross the channel. A `Proxy` driver whose `get` trap makes up methods its keys don't list is refused at build time. An operation getter that throws refuses the build, where in-process the build throws the getter's error.
 
 ## Consequences
 
 - A data-gateway plugin that crashes, hangs or exhausts its heap ends its own process. The coordinator and every other plugin keep serving, and the plugin comes back on its own unless it keeps failing.
-- An admin who needs a plugin in-process, for one of the differences above, sets the override, and the coordinator runs it there after its next restart.
+- A server admin who needs a plugin in-process, for one of the differences above, sets the override, and the coordinator runs it there after its next restart.
+- A server admin's disable or uninstall doesn't end the plugin's process in the coordinator. The coordinator drops a plugin only on a quarantine or its own shutdown, so the process keeps running until the coordinator restarts, as a plugin in-process keeps loaded there today (#332; dropping and swapping a running plugin is #1713).
+- A plugin whose process hangs is killed and started again, not disabled; only the third crash within ten minutes quarantines it. Nobody is notified of a restart or a quarantine yet: the server log, the plugin's lifecycle row and `PluginLoadFailedEvent` carry it until notifications land (#66, #1638).
 - A category joins the separate-process set only with a product that reaches the child, as the DataGateway driver proxy does. A process that loads such a category must name the child bundle, or it refuses to boot.

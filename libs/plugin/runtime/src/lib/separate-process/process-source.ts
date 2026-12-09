@@ -1,4 +1,3 @@
-import { PluginProcessExitedError } from '../context/context.errors';
 import type { PluginProcess } from './plugin-process';
 
 /**
@@ -108,47 +107,4 @@ export class SnapshotRefreshRelay {
 
     this.push();
   }
-}
-
-export interface SingleProcessSourceInput {
-  readonly pluginProcess: PluginProcess;
-
-  /** Pushes the plugin's refreshed settings and secrets to the process, until the source is disposed. */
-  readonly refreshes?: SnapshotRefreshRelay;
-
-  readonly slug: string;
-}
-
-/**
- * The source of a plugin that runs in one process for as long as it is
- * loaded (#197): its generation never changes. Disposing it stops the
- * refreshes and disposes the process. From then on `current` throws
- * `PluginProcessExitedError`, so what stands for the plugin answers as it
- * would for a process that has exited, and sends nothing to one that is
- * shutting down.
- */
-export function singleProcessSource({ pluginProcess, refreshes, slug }: SingleProcessSourceInput): ProcessSource {
-  let disposal: Promise<void> | null = null;
-
-  refreshes?.forwardTo(() => pluginProcess.pushSnapshot());
-
-  return {
-    current: () => {
-      if (disposal !== null) {
-        throw new PluginProcessExitedError(slug);
-      }
-
-      return pluginProcess;
-    },
-    generation: () => 1,
-    slug,
-    dispose: () => {
-      if (disposal === null) {
-        refreshes?.stop();
-        disposal = pluginProcess.dispose();
-      }
-
-      return disposal;
-    },
-  };
 }

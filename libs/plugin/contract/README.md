@@ -49,7 +49,8 @@ Write a plugin that works in both modes:
   that crosses from the server is rebuilt in your process, and in-process
   your bundled copy of this package isn't the server's either.
 - **Keep messages small.** Each log line is cut at 16 KiB, and a plugin may
-  have at most 32 requests to the server in flight at once. The size of
+  have at most 32 requests to the server in flight at once; one more is
+  refused with an error whose `code` is `PLUGIN_PROCESS_BUSY`. The size of
   anything else that crosses is held only by your process's memory: its heap
   is capped (256 MiB unless the server admin sets
   `PLUGIN_PROCESS_MAX_OLD_SPACE_MB`), and a plugin that outgrows it ends its
@@ -69,6 +70,12 @@ throws or takes longer is logged, and the server drops your plugin all the
 same. A DataGateway driver's own `dispose` is called when the server drops
 that driver, and gets 5 seconds: as long as the server waits for all its
 drivers at shutdown, before it disposes the plugins themselves.
+
+In a separate process, the server's 10 seconds cover the whole stop of your
+process. Your process lets go in two steps, each with 4 seconds to settle:
+first the dispose of every driver it still holds, together, then your
+product's dispose hook. Then the process ends. Keep each hook well inside
+4 seconds and it fits in both modes.
 
 ## Building
 

@@ -243,7 +243,7 @@ describeOnSupportedNode('a DataGateway plugin in a separate process', () => {
     const quarantined = plugin('crashThrice').gatewayId;
     const refusal = await coordinator().service.reinterviewGateway(quarantined);
     expect(refusal).toMatchObject({ success: false });
-    expect(['plugin_not_served', 'plugin_not_loaded']).toContain(refusal.refusalReason);
+    expect(refusal.refusalReason).toBe('plugin_not_served');
     await expect(coordinator().service.searchGames(quarantined, freshQuery())).resolves.toEqual([
       expect.objectContaining({ status: 'RESULT_STATUS_UNAVAILABLE' }),
     ]);
@@ -290,7 +290,7 @@ describeOnSupportedNode('a DataGateway plugin in a separate process', () => {
     await expectStillOn('hoarding');
   });
 
-  it('an admin override to InProcess runs it in the coordinator after a restart', async () => {
+  it('a server admin override to InProcess runs it in the coordinator after a restart', async () => {
     await db().plugin.update({
       where: { id: plugin('apart').pluginId },
       data: { executionModeOverride: PluginExecutionMode.InProcess },

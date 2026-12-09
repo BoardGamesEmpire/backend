@@ -29,7 +29,6 @@ import {
 import { toPluginActorView } from '../context/plugin-actor-view.projection';
 import { PluginContextFactory } from '../context/plugin-context.factory';
 import type { PluginUnitSettingsReader } from '../context/plugin-unit-settings.reader';
-import { SEPARATE_PROCESS_MIN_NODE_MAJOR, separateProcessRuntimeFault } from '../execution/execution-mode';
 import type { PluginSecretSnapshotService } from '../secrets/plugin-secret-snapshot.service';
 import {
   PLUGIN_PROCESS_EXIT_MARGIN_MS,
@@ -39,6 +38,7 @@ import {
 } from './plugin-process';
 import { PLUGIN_PROCESS_MAX_LINE_BYTES } from './protocol';
 import { buildPluginChild } from './testing/build-child.fixture';
+import { onSupportedNode } from './testing/supported-node.fixture';
 import { PluginCallEndedError } from './wire-errors';
 
 /**
@@ -49,18 +49,7 @@ import { PluginCallEndedError } from './wire-errors';
  * can read which actor a request ran as.
  */
 
-const runtimeFault = separateProcessRuntimeFault(process.versions.node);
-const describeOnSupportedNode = runtimeFault === null ? describe : describe.skip;
-
-if (runtimeFault !== null) {
-  // Printed, so a run below the supported major says why these didn't run.
-  // Straight to stderr: Jest drops the console output of a file whose tests
-  // all skip.
-  process.stderr.write(
-    `Skipping the plugin process's fork specs (#197): they need Node.js ${SEPARATE_PROCESS_MIN_NODE_MAJOR} ` +
-      `or later, and this is ${process.version}\n`,
-  );
-}
+const describeOnSupportedNode = onSupportedNode('they fork the plugin child bundle');
 
 const SLUG = 'demo-sink';
 const PLUGIN_ID = 'plg_demo_sink';

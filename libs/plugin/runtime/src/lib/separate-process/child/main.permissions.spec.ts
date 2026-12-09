@@ -6,11 +6,11 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { SEPARATE_PROCESS_MIN_NODE_MAJOR, separateProcessRuntimeFault } from '../../execution/execution-mode';
 import { childForkOptions } from '../child-environment';
 import type { ChildMessage, ServerMessage } from '../protocol';
 import { PROTOCOL_VERSION } from '../protocol';
 import { buildPluginChild } from '../testing/build-child.fixture';
+import { onSupportedNode } from '../testing/supported-node.fixture';
 
 /**
  * The plugin's separate process as the server starts it (#197): the real
@@ -19,18 +19,7 @@ import { buildPluginChild } from '../testing/build-child.fixture';
  * probe tries what the permission flags take away and logs what it got.
  */
 
-const runtimeFault = separateProcessRuntimeFault(process.versions.node);
-const describeOnSupportedNode = runtimeFault === null ? describe : describe.skip;
-
-if (runtimeFault !== null) {
-  // Printed, so a run below the supported major says why these didn't run.
-  // Straight to stderr: Jest drops the console output of a file whose tests
-  // all skip.
-  process.stderr.write(
-    `Skipping the plugin child's fork specs (#197): they need Node.js ${SEPARATE_PROCESS_MIN_NODE_MAJOR} ` +
-      `or later, and this is ${process.version}\n`,
-  );
-}
+const describeOnSupportedNode = onSupportedNode('they fork the plugin child bundle');
 
 const MAX_OLD_SPACE_MB = 256;
 

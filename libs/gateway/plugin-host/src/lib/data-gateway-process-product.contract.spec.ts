@@ -1,11 +1,6 @@
 import type { ProcessSource } from '@bge/plugin';
-import {
-  PluginProcess,
-  SEPARATE_PROCESS_MIN_NODE_MAJOR,
-  separateProcessRuntimeFault,
-  singleProcessSource,
-} from '@bge/plugin';
-import { buildPluginChild } from '@bge/plugin/testing';
+import { PluginProcess } from '@bge/plugin';
+import { buildPluginChild, onSupportedNode, singleProcessSource } from '@bge/plugin/testing';
 import type { DataGatewayDriverFactory } from '@boardgamesempire/gateway-driver-contract';
 import { isDataGatewayDriverFactory } from '@boardgamesempire/gateway-driver-contract';
 import { runDataGatewayDriverContract } from '@boardgamesempire/gateway-driver-contract-testing';
@@ -34,18 +29,7 @@ import { placeInMemoryGatewayPlugin } from './testing/separate-process-plugin.fi
  * registry does.
  */
 
-const runtimeFault = separateProcessRuntimeFault(process.versions.node);
-const describeOnSupportedNode = runtimeFault === null ? describe : describe.skip;
-
-if (runtimeFault !== null) {
-  // Printed, so a run below the supported major says why these didn't run.
-  // Straight to stderr: Jest drops the console output of a file whose tests
-  // all skip.
-  process.stderr.write(
-    `Skipping the separate-process DataGateway driver contract (#197): it needs Node.js ${SEPARATE_PROCESS_MIN_NODE_MAJOR} ` +
-      `or later, and this is ${process.version}\n`,
-  );
-}
+const describeOnSupportedNode = onSupportedNode('it runs the driver contract against a forked plugin process');
 
 const SLUG = 'in-memory-gateway';
 
