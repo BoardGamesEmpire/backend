@@ -11,12 +11,25 @@ export const PLUGIN_LOAD_STALE_MS = 5 * 60_000;
 
 /**
  * The heartbeat filter of a load record the artifact sweep still honours at
- * `now`: one place for the bound every reader of the records uses (#1083,
- * #197). `gt`, because the sweep deletes a record whose heartbeat is at the
- * bound or older (`lte`): the two meet without a gap or an overlap.
+ * `now`, which every reader of the records uses (#1083, #197). `gt`, because
+ * {@link staleLoadHeartbeat}, the sweep's filter, takes the bound itself: the
+ * two meet without a gap or an overlap.
  */
 export function freshLoadHeartbeat(now: Date): { gt: Date } {
-  return { gt: new Date(now.getTime() - PLUGIN_LOAD_STALE_MS) };
+  return { gt: staleLoadBound(now) };
+}
+
+/**
+ * The heartbeat filter of a load record the artifact sweep deletes at `now`:
+ * at the bound or older (#1094, #197). The complement of
+ * {@link freshLoadHeartbeat}, from the same bound.
+ */
+export function staleLoadHeartbeat(now: Date): { lte: Date } {
+  return { lte: staleLoadBound(now) };
+}
+
+function staleLoadBound(now: Date): Date {
+  return new Date(now.getTime() - PLUGIN_LOAD_STALE_MS);
 }
 
 /**
@@ -25,6 +38,15 @@ export function freshLoadHeartbeat(now: Date): { gt: Date } {
  */
 export const PLUGIN_PROCESS_ROLES = ['api', 'coordinator'] as const;
 export type PluginProcessRole = (typeof PLUGIN_PROCESS_ROLES)[number];
+
+/**
+ * Whether `value` names a process role that loads plugins (#197). A load
+ * record's process role is a plain string column, so a reader parses it
+ * before typing it as one.
+ */
+export function isPluginProcessRole(value: string): value is PluginProcessRole {
+  return PLUGIN_PROCESS_ROLES.some((role) => role === value);
+}
 
 /**
  * The process role that loads plugins of this category (#1083): the

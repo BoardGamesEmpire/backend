@@ -41,7 +41,7 @@ model PluginProcessLoad {
   /// (#197): set on a row the process wrote for a plugin it skipped, which
   /// is never ready, and null on every row of a load. The heartbeat keeps a
   /// skip row fresh, so the inventory reads it as long as the process runs.
-  notLoadedReason PluginNotLoadedReason? @map("not_loaded_reason")
+  notRunningReason PluginNotRunningReason? @map("not_running_reason")
 
   loadedAt    DateTime @default(now()) @map("loaded_at") @db.Timestamptz(3)
   heartbeatAt DateTime @default(now()) @map("heartbeat_at") @db.Timestamptz(3)

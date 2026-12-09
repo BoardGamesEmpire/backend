@@ -4,7 +4,7 @@ import {
   PluginCategory,
   PluginExecutionMode,
   PluginGrantScope,
-  PluginNotLoadedReason,
+  PluginNotRunningReason,
   PluginScope,
   Prisma,
 } from '@bge/database';
@@ -66,7 +66,7 @@ describe('PluginLoaderService', () => {
   let emitter: jest.Mocked<Pick<EventEmitter2, 'emit'>>;
   let systemActorScope: jest.Mocked<Pick<SystemActorScope, 'run'>>;
   let pluginActorScope: jest.Mocked<Pick<PluginActorScope, 'run'>>;
-  let recorder: jest.Mocked<Pick<PluginLoadRecorder, 'record' | 'markReady' | 'recordSkipped'>>;
+  let recorder: jest.Mocked<Pick<PluginLoadRecorder, 'record' | 'markReady' | 'recordNotRunning'>>;
   let loader: PluginLoaderService;
 
   const context: PluginContext = {} as PluginContext;
@@ -138,7 +138,7 @@ describe('PluginLoaderService', () => {
     recorder = {
       record: jest.fn().mockResolvedValue(undefined),
       markReady: jest.fn().mockResolvedValue(undefined),
-      recordSkipped: jest.fn().mockResolvedValue(undefined),
+      recordNotRunning: jest.fn().mockResolvedValue(undefined),
     };
     validateMock.mockReturnValue({
       manifest,
@@ -438,7 +438,10 @@ describe('PluginLoaderService', () => {
       expect(configService.evict).not.toHaveBeenCalled();
       expect(db.plugin.update).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
-      expect(error).toHaveBeenCalledWith(expect.stringContaining(`'${row.slug}'`));
+      expect(error).toHaveBeenCalledWith(
+        expect.stringContaining(`'${row.slug}'`),
+        expect.stringContaining('Error: db down'),
+      );
       error.mockRestore();
     });
 
@@ -454,7 +457,10 @@ describe('PluginLoaderService', () => {
       expect(configService.evict).not.toHaveBeenCalled();
       expect(db.plugin.update).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
-      expect(error).toHaveBeenCalledWith(expect.stringContaining(`'${row.slug}'`));
+      expect(error).toHaveBeenCalledWith(
+        expect.stringContaining(`'${row.slug}'`),
+        expect.stringContaining('Error: db down'),
+      );
       error.mockRestore();
     });
 
@@ -506,11 +512,11 @@ describe('PluginLoaderService', () => {
 
       await buildLoader(options, oldNode).loadAllEnabled();
 
-      expect(recorder.recordSkipped).toHaveBeenCalledWith(
+      expect(recorder.recordNotRunning).toHaveBeenCalledWith(
         row.slug,
         sha('a'),
         row.installedAt,
-        PluginNotLoadedReason.SeparateProcessUnavailable,
+        PluginNotRunningReason.SeparateProcessUnavailable,
       );
       expect(recorder.record).not.toHaveBeenCalled();
       expect(directories.resolve).not.toHaveBeenCalled();
@@ -526,7 +532,7 @@ describe('PluginLoaderService', () => {
       error.mockRestore();
     });
 
-    it('loads it in-process when an admin overrides to InProcess', async () => {
+    it('loads it in-process when a server admin overrides it to InProcess (#197)', async () => {
       const row = gatewayRow({ executionModeOverride: PluginExecutionMode.InProcess });
       db.plugin.findMany.mockResolvedValue([row]);
       directories.resolve.mockResolvedValue(await scaffoldDirectory(row.slug));
@@ -534,7 +540,7 @@ describe('PluginLoaderService', () => {
 
       await buildLoader(options, oldNode).loadAllEnabled();
 
-      expect(recorder.recordSkipped).not.toHaveBeenCalled();
+      expect(recorder.recordNotRunning).not.toHaveBeenCalled();
       expect(recorder.record).toHaveBeenCalledWith(row.slug, sha('a'), row.installedAt);
       expect(registry.has(row.slug)).toBe(true);
     });
@@ -557,7 +563,7 @@ describe('PluginLoaderService', () => {
 
     it('a failed write of the skip is logged and quarantines nothing (#197)', async () => {
       db.plugin.findMany.mockResolvedValue([gatewayRow({ restartRequired: true })]);
-      recorder.recordSkipped.mockRejectedValue(new Error('db blip'));
+      recorder.recordNotRunning.mockRejectedValue(new Error('db blip'));
       db.plugin.update.mockRejectedValue(new Error('db down'));
       const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
 
@@ -565,8 +571,9 @@ describe('PluginLoaderService', () => {
 
       expect(db.plugin.updateMany).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
-      expect(error).toHaveBeenCalledWith(expect.stringContaining('db blip'));
-      expect(error).toHaveBeenCalledWith(expect.stringContaining('db down'));
+      // Through logFailure, so each record keeps its stack (#1426).
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('db blip'), expect.stringContaining('Error: db blip'));
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('db down'), expect.stringContaining('Error: db down'));
       error.mockRestore();
     });
 
@@ -576,7 +583,7 @@ describe('PluginLoaderService', () => {
 
       await buildLoader(options, oldNode).loadAllEnabled();
 
-      expect(recorder.recordSkipped).not.toHaveBeenCalled();
+      expect(recorder.recordNotRunning).not.toHaveBeenCalled();
       expect(importer.importModule).not.toHaveBeenCalled();
       expect(db.plugin.updateMany).not.toHaveBeenCalled();
       error.mockRestore();
@@ -595,7 +602,7 @@ describe('PluginLoaderService', () => {
         new PluginExecutionPolicy(new Set([PluginCategory.DataGateway]), '25.0.0'),
       ).loadAllEnabled();
 
-      expect(recorder.recordSkipped).not.toHaveBeenCalled();
+      expect(recorder.recordNotRunning).not.toHaveBeenCalled();
       expect(registry.has(row.slug)).toBe(true);
     });
   });
@@ -680,7 +687,10 @@ describe('PluginLoaderService', () => {
       expect(registry.has('moved-sink')).toBe(false);
       expect(registry.isEnabled('healthy-sink')).toBe(true);
       expect(warn).toHaveBeenCalledWith(expect.stringContaining(`'moved-sink'`));
-      expect(error).not.toHaveBeenCalledWith(expect.stringContaining('Failed to persist quarantine'));
+      expect(error).not.toHaveBeenCalledWith(
+        expect.stringContaining('Failed to persist quarantine'),
+        expect.anything(),
+      );
       warn.mockRestore();
       error.mockRestore();
     });
@@ -695,7 +705,10 @@ describe('PluginLoaderService', () => {
       await loader.loadAllEnabled();
 
       expect(emitter.emit).not.toHaveBeenCalled();
-      expect(error).toHaveBeenCalledWith(expect.stringContaining('Failed to persist quarantine'));
+      expect(error).toHaveBeenCalledWith(
+        expect.stringContaining('Failed to persist quarantine'),
+        expect.stringContaining('Error: connection lost'),
+      );
       error.mockRestore();
     });
 
@@ -1006,11 +1019,11 @@ describe('PluginLoaderService', () => {
         new PluginExecutionPolicy(new Set([PluginCategory.DataGateway]), '24.14.1'),
       ).loadAllEnabled();
 
-      expect(recorder.recordSkipped).toHaveBeenCalledWith(
+      expect(recorder.recordNotRunning).toHaveBeenCalledWith(
         unsettled.slug,
         sha('a'),
         unsettled.installedAt,
-        PluginNotLoadedReason.SeparateProcessUnavailable,
+        PluginNotRunningReason.SeparateProcessUnavailable,
       );
       expectNothingLoadedOrQuarantined(unsettled.slug);
       expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('webhookUrl'));

@@ -26,6 +26,8 @@
   "dependencies": {
     "@bge/actor-context": "^0.0.1",
     "@bge/database": "^0.0.1",
+    "@bge/i18n": "^0.0.1",
+    "@bge/logger": "^0.0.1",
     "@bge/notifications-service": "^0.0.1",
     "@bge/otel": "^0.0.1",
     "@bge/redis": "^0.0.1",

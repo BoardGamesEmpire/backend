@@ -1,4 +1,4 @@
-import { PluginNotLoadedReason } from '../client';
+import { PluginNotRunningReason } from '../client';
 import { PLUGIN_LOAD_STALE_MS } from './plugin-load';
 import { listNotRunning } from './plugin-not-running';
 
@@ -11,7 +11,7 @@ describe('listNotRunning (#197)', () => {
   const installedAt = new Date('2026-12-01T00:00:00Z');
   const findMany = jest.fn();
   const db = { pluginProcessLoad: { findMany } } as unknown as Parameters<typeof listNotRunning>[0];
-  const reason = PluginNotLoadedReason.SeparateProcessUnavailable;
+  const reason = PluginNotRunningReason.SeparateProcessUnavailable;
 
   beforeEach(() => findMany.mockReset());
 
@@ -40,7 +40,7 @@ describe('listNotRunning (#197)', () => {
             { slug: 'a', installedAt },
             { slug: 'b', installedAt },
           ],
-          notLoadedReason: { not: null },
+          notRunningReason: { not: null },
           heartbeatAt: { gt: new Date(now.getTime() - PLUGIN_LOAD_STALE_MS) },
         },
       }),
@@ -49,9 +49,9 @@ describe('listNotRunning (#197)', () => {
 
   it('keeps one entry per process role, however many processes of it wrote a record', async () => {
     findMany.mockResolvedValue([
-      { slug: 'a', processRole: 'api', notLoadedReason: reason },
-      { slug: 'a', processRole: 'coordinator', notLoadedReason: reason },
-      { slug: 'a', processRole: 'coordinator', notLoadedReason: reason },
+      { slug: 'a', processRole: 'api', notRunningReason: reason },
+      { slug: 'a', processRole: 'coordinator', notRunningReason: reason },
+      { slug: 'a', processRole: 'coordinator', notRunningReason: reason },
     ]);
 
     const notRunning = await listNotRunning(db, [{ slug: 'a', installedAt }], now);
@@ -60,5 +60,16 @@ describe('listNotRunning (#197)', () => {
       { processRole: 'api', reason },
       { processRole: 'coordinator', reason },
     ]);
+  });
+
+  it('leaves out a record whose process role is not one that loads plugins (#197)', async () => {
+    findMany.mockResolvedValue([
+      { slug: 'a', processRole: 'gateway-worker', notRunningReason: reason },
+      { slug: 'a', processRole: 'coordinator', notRunningReason: reason },
+    ]);
+
+    const notRunning = await listNotRunning(db, [{ slug: 'a', installedAt }], now);
+
+    expect(notRunning.get('a')).toEqual([{ processRole: 'coordinator', reason }]);
   });
 });

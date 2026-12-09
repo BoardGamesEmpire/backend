@@ -1,18 +1,20 @@
-import type { PluginNotLoadedReason, PrismaClient } from '../client';
-import { freshLoadHeartbeat } from './plugin-load';
+import type { PluginNotRunningReason, PrismaClient } from '../client';
+import type { PluginProcessRole } from './plugin-load';
+import { freshLoadHeartbeat, isPluginProcessRole } from './plugin-load';
 
 /** One process role's account of a plugin it is not running (#197). */
 export interface PluginNotRunningInRole {
-  readonly processRole: string;
-  readonly reason: PluginNotLoadedReason;
+  readonly processRole: PluginProcessRole;
+  readonly reason: PluginNotRunningReason;
 }
 
 /**
- * Which process roles have skipped each of these installs, and why (#197): a
- * plugin load record that names the install's `installedAt` and a reason, with
- * a heartbeat the artifact sweep still honours. One entry per (slug, process
- * role), ordered by process role, however many processes of that role wrote
- * one. A plugin no process skipped is left out of the map.
+ * Which process roles are not running each of these installs, and why
+ * (#197): a plugin load record that names the install's `installedAt` and a
+ * reason, with a heartbeat the artifact sweep still honours. One entry per
+ * (slug, process role), ordered by process role, however many processes of
+ * that role wrote one. A plugin every process runs is left out of the map,
+ * and so is a record whose process role isn't one that loads plugins.
  *
  * One query for the whole list, and none when it is empty, so a page asks once.
  * A record from an earlier install or a process that died without cleaning up
@@ -35,21 +37,25 @@ export async function listNotRunning(
   const records = await db.pluginProcessLoad.findMany({
     where: {
       OR: plugins.map(({ slug, installedAt }) => ({ slug, installedAt })),
-      notLoadedReason: { not: null },
+      notRunningReason: { not: null },
       heartbeatAt: freshLoadHeartbeat(now),
     },
-    select: { slug: true, processRole: true, notLoadedReason: true },
+    select: { slug: true, processRole: true, notRunningReason: true },
     orderBy: [{ slug: 'asc' }, { processRole: 'asc' }],
   });
 
-  for (const { slug, processRole, notLoadedReason } of records) {
+  for (const { slug, processRole, notRunningReason } of records) {
     const roles = notRunning.get(slug) ?? [];
 
-    if (notLoadedReason === null || roles.some((entry) => entry.processRole === processRole)) {
+    if (
+      notRunningReason === null ||
+      !isPluginProcessRole(processRole) ||
+      roles.some((entry) => entry.processRole === processRole)
+    ) {
       continue;
     }
 
-    roles.push({ processRole, reason: notLoadedReason });
+    roles.push({ processRole, reason: notRunningReason });
     notRunning.set(slug, roles);
   }
 

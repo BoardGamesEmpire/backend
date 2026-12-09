@@ -218,7 +218,7 @@ describe('plugin lifecycle (server-level)', () => {
     // No category can run apart until the DataGateway driver proxy ships, so
     // over the wire this proves the refusal and an in-process override; the
     // unit specs cover a category that can.
-    it("an admin override is audited and refused for a category that can't run apart", async () => {
+    it("a server admin's override is audited and refused for a category that can't run apart (#197)", async () => {
       const admin = await actors.admin();
       const plugin = await arrangePlugin({ enabled: true });
 
@@ -328,7 +328,7 @@ describe('plugin lifecycle (server-level)', () => {
       await patchExecutionMode(admin, plugin.slug, { mode: 'Worker' }).expect(400);
     });
 
-    it('refuses a non-admin at the policy gate', async () => {
+    it('refuses a caller who is not a server admin at the policy gate (#197)', async () => {
       const user = await actors.user();
       const plugin = await arrangePlugin();
 

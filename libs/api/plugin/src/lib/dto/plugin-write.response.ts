@@ -37,7 +37,7 @@ export class PluginRowDto implements Plugin {
     enum: PluginExecutionMode,
     enumName: 'PluginExecutionMode',
     nullable: true,
-    description: 'The execution mode an admin set for this plugin; null when none was set',
+    description: 'The execution mode a server admin set for this plugin; null when none was set',
   })
   executionModeOverride!: PluginExecutionMode | null;
 

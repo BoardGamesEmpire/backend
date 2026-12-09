@@ -91,7 +91,7 @@ import {
   PluginUpdateAuthorityError,
   PluginUpdateCriticalConfirmationError,
   PluginUpdateDataGatewayNameConflictError,
-  PluginUpdateExecutionModeOverrideError,
+  PluginUpdateExecutionModeOverrideUnsupportedError,
   PluginUpdateForbiddenPermissionError,
   PluginUpdateManifestError,
   PluginUpdateManifestSource,
@@ -926,9 +926,9 @@ export class PluginUpdateService {
    * The refusal follows `stage()`'s precedence: a server admin's
    * separate-process override the next category can't honour first (#197),
    * then a staged update already waiting, then a taken DataGateway name for
-   * an update that would be activated at once. An update that waits for approval under a taken name
-   * is not refused, since the name can be freed before the update approval;
-   * the name is reported in the changes.
+   * an update that would be activated at once. An update that waits for
+   * approval under a taken name is not refused, since the name can be freed
+   * before the update approval; the name is reported in the changes.
    *
    * A read and nothing else: no actor (the caller checks authority, as for
    * `PluginInstallerService.assess`), no directory confirmation, no static
@@ -985,7 +985,14 @@ export class PluginUpdateService {
     next: PluginManifestValidationResult,
     changes: PluginUpdateChanges,
   ): PluginUpdateStagingRefusal | null {
-    if (this.executionModeOverrideRefuses(plugin.executionModeOverride, next.manifest.category)) {
+    // The policy's rule, which stage(), approve() and the activation throw on
+    // through assertExecutionModeOverrideFits (#197, #1096).
+    if (
+      !this.executionPolicy.overrideHonoured(
+        plugin.executionModeOverride,
+        MANIFEST_CATEGORY_TO_PRISMA[next.manifest.category],
+      )
+    ) {
       return 'execution_mode_override_unsupported';
     }
 
@@ -1684,27 +1691,18 @@ export class PluginUpdateService {
   /**
    * Refuses an update that moves the plugin to a category that can't run in
    * a separate process while a server admin's override asks for one (#197).
-   * The override is admin-owned and an update keeps it, so the update waits
-   * until the override is cleared.
+   * The override is a server admin's choice and an update keeps it, so the
+   * update waits until the override is cleared. The rule is the policy's,
+   * which `assess()` and the override route ask too.
    */
   private assertExecutionModeOverrideFits(
     slug: string,
     override: PluginExecutionMode | null,
     category: PluginCategoryValue,
   ): void {
-    if (this.executionModeOverrideRefuses(override, category)) {
-      throw new PluginUpdateExecutionModeOverrideError(slug, category);
+    if (!this.executionPolicy.overrideHonoured(override, MANIFEST_CATEGORY_TO_PRISMA[category])) {
+      throw new PluginUpdateExecutionModeOverrideUnsupportedError(slug, category);
     }
-  }
-
-  /**
-   * One expression for the refusal `stage()`, `approve()` and the activation
-   * throw and the one `assess()` reports, so they cannot disagree (#197,
-   * #1096). The rule itself is the policy's, which the override route asks
-   * too.
-   */
-  private executionModeOverrideRefuses(override: PluginExecutionMode | null, category: PluginCategoryValue): boolean {
-    return !this.executionPolicy.overrideHonoured(override, MANIFEST_CATEGORY_TO_PRISMA[category]);
   }
 
   private assertNoForbiddenPermissions(next: PluginManifestValidationResult): void {
@@ -1950,10 +1948,10 @@ export class PluginUpdateService {
         data: {
           version: next.manifest.version,
           // Row identity columns follow the manifest they mirror — a version
-          // may legitimately re-categorize or re-scope. The execution
-          // mode override is admin-owned, so an update keeps it (#197, #579);
-          // the manifest's `executionMode` is the author's request, read from
-          // the stored manifest.
+          // may legitimately re-categorize or re-scope. The execution mode
+          // override is a server admin's choice, so an update keeps it (#197,
+          // #579); the manifest's `executionMode` is the author's request,
+          // read from the stored manifest.
           category: MANIFEST_CATEGORY_TO_PRISMA[next.manifest.category],
           scope: MANIFEST_SCOPE_TO_PRISMA[next.manifest.scope],
           // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma's InputJsonValue can't take the manifest type, whose settings schemas are Record<string, unknown>; the manifest is the validated JSON document (#1321)

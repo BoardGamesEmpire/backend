@@ -1,5 +1,5 @@
 /// Execution mode (#197). The effective mode is worked out on read; this enum
-/// also types the admin-only override.
+/// also types the override only a server admin sets.
 enum PluginExecutionMode {
   InProcess
   SeparateProcess

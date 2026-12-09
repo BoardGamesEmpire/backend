@@ -4,7 +4,7 @@ import {
   PLUGIN_UNIT_DORMANCY_CODES,
   PluginCategory,
   PluginExecutionMode,
-  PluginNotLoadedReason,
+  PluginNotRunningReason,
   PluginScope,
   RiskLevel,
 } from '@bge/database';
@@ -260,12 +260,12 @@ class ServerUnitStateDto implements PluginInventoryServerUnitState {
 }
 
 /** Where the plugin runs, worked out on every read (#197). */
-class ExecutionModeReadingDto implements ExecutionModeReading {
+export class ExecutionModeReadingDto implements ExecutionModeReading {
   @ApiProperty({
     enum: PluginExecutionMode,
     enumName: 'PluginExecutionMode',
     description:
-      'The mode the server runs the plugin in: the server admin override when one is set, else in its own ' +
+      "The mode the server runs the plugin in: a server admin's override when one is set, else in its own " +
       'process where its plugin category can run there, else in-process',
   })
   effective!: PluginExecutionMode;
@@ -274,7 +274,7 @@ class ExecutionModeReadingDto implements ExecutionModeReading {
     enum: PluginExecutionMode,
     enumName: 'PluginExecutionMode',
     nullable: true,
-    description: 'The server admin override; null when none is set',
+    description: "A server admin's override; null when none is set",
   })
   override!: PluginExecutionMode | null;
 
@@ -292,18 +292,18 @@ class ExecutionModeReadingDto implements ExecutionModeReading {
 /** A process role that loads the plugin but is not running it (#197). */
 class PluginNotRunningDto implements PluginNotRunning {
   @ApiProperty({ enum: PLUGIN_PROCESS_ROLES, description: 'The process role that is not running the plugin' })
-  processRole!: string;
+  processRole!: PluginProcessRole;
 
   @ApiProperty({
-    enum: PluginNotLoadedReason,
-    enumName: 'PluginNotLoadedReason',
+    enum: PluginNotRunningReason,
+    enumName: 'PluginNotRunningReason',
     description: 'Why that process role is not running it',
   })
-  reason!: PluginNotLoadedReason;
+  reason!: PluginNotRunningReason;
 
   @ApiProperty({
     description: 'Stable code for the reason, for a client to announce or rephrase',
-    example: 'PLUGIN_NOT_LOADED_SEPARATE_PROCESS_UNAVAILABLE',
+    example: 'PLUGIN_NOT_RUNNING_SEPARATE_PROCESS_UNAVAILABLE',
   })
   code!: string;
 
@@ -328,7 +328,8 @@ export class PluginInventoryEntryDto extends PluginInventoryIdentityDto implemen
     type: [PluginNotRunningDto],
     description:
       'The process roles that load this plugin but are not running it although it is switched on, and why. ' +
-      'Empty while it is switched off',
+      'Listed only while the plugin is switched on and its effective execution mode is a separate process; ' +
+      'empty otherwise, since every reason so far is about running it there',
   })
   notRunning!: PluginNotRunningDto[];
 

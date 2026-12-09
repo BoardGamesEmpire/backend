@@ -1,5 +1,5 @@
 import type { Prisma } from '@bge/database';
-import { hasLivePluginLoad, listNotRunning, PLUGIN_LOAD_STALE_MS, PluginNotLoadedReason } from '@bge/database';
+import { hasLivePluginLoad, listNotRunning, PLUGIN_LOAD_STALE_MS, PluginNotRunningReason } from '@bge/database';
 import { randomUUID } from 'node:crypto';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
@@ -53,13 +53,13 @@ describe('plugin load records of a plugin a process skipped (#197)', () => {
       sha256: INSTALLED_SHA256,
       installedAt,
       ready: false,
-      notLoadedReason: PluginNotLoadedReason.SeparateProcessUnavailable,
+      notRunningReason: PluginNotRunningReason.SeparateProcessUnavailable,
       heartbeatAt: ago(60_000),
       ...overrides,
     };
   };
 
-  it('reports a fresh skip and ignores a stale one or one from an older install', async () => {
+  it('reports a fresh skip and ignores a stale one or one from an older install (#197)', async () => {
     const fresh = `skipped-${randomUUID()}`;
     const stale = `stale-${randomUUID()}`;
     const reinstalled = `reinstalled-${randomUUID()}`;
@@ -75,7 +75,7 @@ describe('plugin load records of a plugin a process skipped (#197)', () => {
         // Written for the install before a reinstall.
         skipRecord(reinstalled, { installedAt: new Date('2026-11-01T00:00:00.000Z') }),
         // A load under way or failed names no reason.
-        skipRecord(loading, { notLoadedReason: null }),
+        skipRecord(loading, { notRunningReason: null }),
       ],
     });
 
@@ -87,13 +87,13 @@ describe('plugin load records of a plugin a process skipped (#197)', () => {
 
     expect(Object.fromEntries(notRunning)).toEqual({
       [fresh]: [
-        { processRole: 'api', reason: PluginNotLoadedReason.SeparateProcessUnavailable },
-        { processRole: 'coordinator', reason: PluginNotLoadedReason.SeparateProcessUnavailable },
+        { processRole: 'api', reason: PluginNotRunningReason.SeparateProcessUnavailable },
+        { processRole: 'coordinator', reason: PluginNotRunningReason.SeparateProcessUnavailable },
       ],
     });
   });
 
-  it('hasLivePluginLoad is false for a skipped row', async () => {
+  it('hasLivePluginLoad is false for a skipped row (#197)', async () => {
     const slug = `skipped-${randomUUID()}`;
     await db.client.pluginProcessLoad.create({ data: skipRecord(slug) });
 

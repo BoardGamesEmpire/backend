@@ -11,7 +11,7 @@ import type { PluginExecutionModeValue, PluginScopeValue } from '@boardgamesempi
  * CI rather than drifting silently. The install pipeline (#59 C2) persists
  * the scope onto the `Plugin` row; the execution mode it never persists, since
  * the manifest's value is the author's request and the stored column is the
- * admin-only override (#197, #579).
+ * override only a server admin sets (#197, #579).
  */
 export const MANIFEST_SCOPE_TO_PRISMA: Readonly<Record<PluginScopeValue, PluginScope>> = {
   server: PluginScope.Server,

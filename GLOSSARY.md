@@ -1217,11 +1217,15 @@ Where a plugin is switched on and configured: for the whole server, or by each h
 _Avoid_: installation scope, enablement level; consent scope (who must consent to a permission)
 
 **Execution mode**:
-How a plugin's code is run: inside the server's own process, or, planned, in a separate process. Further modes, such as remote, are added as they ship.
+How a plugin's code is run: inside the server's own process, or, planned, in a separate process. Further modes, such as remote, are added as they ship. The server decides it when read and never stores it: a server admin's override first, then a separate process where the plugin category can run there, then in-process. The plugin manifest's execution mode is only the author's request.
 _Avoid_: isolation tier, tier; isolation (the separate-process mode is not a security boundary); worker, for the separate-process mode
 
 **Plugin load record**:
-What a running process writes about a plugin it loaded: which install, from which plugin artifact, and whether the load completed.
+What a running process writes about a plugin whose category it loads: which install, from which plugin artifact, and whether the load completed, or, for a plugin it is not running, why.
+
+**Not running**:
+A switched-on plugin that the process loading its category does not run, for a reason a restart alone does not fix, such as a separate process on a Node.js too old for it. The process writes the reason on its plugin load record, and the inventory reports it per process role, with a stable code and a plain message.
+_Avoid_: not loaded, for this state (a plugin not loaded is one a restart will load)
 
 **Plugin context**:
 The deliberately narrow set of server services a plugin is handed: logging, its own settings, emitting its declared events, a read-only view of who triggered it, and an HTTP client held to its plugin manifest's outbound domains. It is the only way a plugin is meant to reach the server; nothing stops a plugin importing the server's internals directly, which is why such code is a forbidden import.
@@ -1360,7 +1364,7 @@ A plugin unit the server runs the plugin for: the plugin is enabled and installe
 _Avoid_: active or live for a unit as a whole (a feature is active)
 
 **Restart required**:
-A change the server has recorded but will act on only after its next restart, such as a new active version, a plugin switched on while not loaded, a write of settings or plugin secrets to a switched-on plugin that is not loaded, or an uninstall. The server names the process role to restart.
+A change the server has recorded but will act on only after its next restart, such as a new active version, a plugin switched on while not loaded, a write of settings or plugin secrets to a switched-on plugin that is not loaded, a change of the execution mode a plugin runs in, or an uninstall. The server names the process role to restart.
 _Avoid_: pending restart, hot reload
 
 **Uninstalled plugin**:
@@ -1368,7 +1372,7 @@ What remains when a plugin is uninstalled: every consent is discarded and every 
 _Avoid_: tombstone, deleted, removed
 
 **Lifecycle event**:
-A permanent record of one thing that happened to a plugin, recorded as its cause rather than the state it left. It is kept after uninstall and never cleaned away. There are fourteen kinds: `Installed`, `Uninstalled`, `ConfigUpdated`, `UpdateCheckCompleted`, `UpdatePending` (an update was staged), `UpdateApproved`, `UpdateRejected`, `LoadFailed`, `ConsentGiven`, `ConsentRefused`, `UnitSwitchedOn`, `UnitSwitchedOff`, `ReconsentRequested` and `Updated` (an activation left a switched-on unit owing nothing). Each consent act leaves exactly one, which lists the consent decisions it made, and a switch at any consent unit, the server's included, is `UnitSwitchedOn` or `UnitSwitchedOff`.
+A permanent record of one thing that happened to a plugin, recorded as its cause rather than the state it left. It is kept after uninstall and never cleaned away. There are fifteen kinds: `Installed`, `Uninstalled`, `ConfigUpdated`, `UpdateCheckCompleted`, `UpdatePending` (an update was staged), `UpdateApproved`, `UpdateRejected`, `LoadFailed`, `ConsentGiven`, `ConsentRefused`, `UnitSwitchedOn`, `UnitSwitchedOff`, `ReconsentRequested`, `Updated` (an activation left a switched-on unit owing nothing) and `ExecutionModeChanged` (a server admin set or cleared the execution mode override). Each consent act leaves exactly one, which lists the consent decisions it made, and a switch at any consent unit, the server's included, is `UnitSwitchedOn` or `UnitSwitchedOff`.
 _Avoid_: plugin event, audit entry, provenance timeline
 
 **Channel floor**:

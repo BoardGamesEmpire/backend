@@ -1,12 +1,12 @@
 import { PluginActorScope, SERVER_PLUGIN_UNIT, SystemActorScope } from '@bge/actor-context';
-import type { JudgedSecretNames, Plugin, PluginNotLoadedReason } from '@bge/database';
+import type { JudgedSecretNames, Plugin, PluginNotRunningReason } from '@bge/database';
 import {
   DatabaseService,
   isPrismaDependentRecordNotFoundError,
   loadJudgedSecretNames,
   PluginCategory,
-  PluginExecutionMode,
 } from '@bge/database';
+import { logFailure } from '@bge/logger';
 import type { PluginArtifactSha256, PluginFactory } from '@boardgamesempire/plugin-contract';
 import { parsePluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import type { PluginManifest, PluginManifestValidationResult } from '@boardgamesempire/plugin-manifest';
@@ -90,11 +90,11 @@ type ManifestReading = { readonly validated: PluginManifestValidationResult } | 
  * on again as well.
  *
  * A plugin whose effective execution mode this process can't run (a separate
- * process on Node.js below 25, #197) is SKIPPED too, before its settings are
- * judged: never run in-process instead, and never quarantined, since nothing
- * is wrong with it. The process records the reason on its plugin load record,
- * which the inventory reports, and logs it. Upgrading Node.js and restarting
- * loads it.
+ * process on a Node.js older than `SEPARATE_PROCESS_MIN_NODE_MAJOR`, #197) is
+ * SKIPPED too, before its settings are judged: never run in-process instead,
+ * and never quarantined, since nothing is wrong with it. The process records
+ * the reason on its plugin load record, which the inventory reports, and
+ * logs it. Upgrading Node.js and restarting loads it.
  */
 @Injectable()
 export class PluginLoaderService implements OnApplicationBootstrap {
@@ -168,7 +168,7 @@ export class PluginLoaderService implements OnApplicationBootstrap {
 
       // Before the settings check, so the reason is recorded whatever the
       // settings say: no settings write lets this process run the plugin.
-      const runtimeFault = this.runtimeFaultOf(plugin);
+      const runtimeFault = this.executionPolicy.runtimeFaultOf(plugin);
 
       if (runtimeFault !== null) {
         await this.skipUnrunnable(plugin, runtimeFault);
@@ -489,16 +489,6 @@ export class PluginLoaderService implements OnApplicationBootstrap {
   }
 
   /**
-   * Why this process can't run the plugin, or `null` when it can (#197): only
-   * a plugin whose effective mode is a separate process can meet a fault.
-   */
-  private runtimeFaultOf(plugin: Plugin): PluginNotLoadedReason | null {
-    return this.executionPolicy.effectiveModeOf(plugin) === PluginExecutionMode.SeparateProcess
-      ? this.executionPolicy.runtimeFault()
-      : null;
-  }
-
-  /**
    * Skips a plugin whose execution mode this process can't run (#197). It
    * logs why, and records the reason on the plugin load record so the
    * inventory reports the plugin switched on but not running. A checksum that
@@ -510,7 +500,7 @@ export class PluginLoaderService implements OnApplicationBootstrap {
    * Neither write's failure fails the boot or quarantines the plugin: each
    * is logged, and the heartbeat writes the record again.
    */
-  private async skipUnrunnable(plugin: Plugin, reason: PluginNotLoadedReason): Promise<void> {
+  private async skipUnrunnable(plugin: Plugin, reason: PluginNotRunningReason): Promise<void> {
     this.logger.error(
       `Plugin '${plugin.slug}' runs in its own process, which needs Node.js ${SEPARATE_PROCESS_MIN_NODE_MAJOR} or ` +
         `later; this process runs Node.js ${this.executionPolicy.nodeVersion}. It is switched on but not running.`,
@@ -519,11 +509,12 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     const sha256 = parsePluginArtifactSha256(plugin.installedSha256);
     if (sha256 !== null) {
       try {
-        await this.recorder.recordSkipped(plugin.slug, sha256, plugin.installedAt, reason);
+        await this.recorder.recordNotRunning(plugin.slug, sha256, plugin.installedAt, reason);
       } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        this.logger.error(
-          `Failed to record that plugin '${plugin.slug}' is not running; the next heartbeat writes it again: ${message}`,
+        logFailure(
+          this.logger,
+          `Failed to record that plugin '${plugin.slug}' is not running; the next heartbeat writes it again`,
+          err,
         );
       }
     }
@@ -538,8 +529,7 @@ export class PluginLoaderService implements OnApplicationBootstrap {
         `Plugin '${plugin.slug}' can't run on this Node.js, so a restart on it changes nothing — restartRequired cleared`,
       );
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      this.logger.error(`Failed to clear restartRequired for plugin '${plugin.slug}': ${message}`);
+      logFailure(this.logger, `Failed to clear restartRequired for plugin '${plugin.slug}'`, err);
     }
   }
 
@@ -552,9 +542,10 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     try {
       await this.recorder.record(slug, sha256, installedAt);
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      this.logger.error(
-        `Failed to record the artifact plugin '${slug}' runs; the next heartbeat writes it again: ${message}`,
+      logFailure(
+        this.logger,
+        `Failed to record the artifact plugin '${slug}' runs; the next heartbeat writes it again`,
+        err,
       );
     }
   }
@@ -568,9 +559,10 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     try {
       await this.recorder.markReady(slug);
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      this.logger.error(
-        `Failed to record that plugin '${slug}' is loaded; the next heartbeat writes it again: ${message}`,
+      logFailure(
+        this.logger,
+        `Failed to record that plugin '${slug}' is loaded; the next heartbeat writes it again`,
+        err,
       );
     }
   }
@@ -639,7 +631,7 @@ export class PluginLoaderService implements OnApplicationBootstrap {
    */
   private async quarantine(plugin: Plugin, err: unknown): Promise<void> {
     const message = err instanceof Error ? err.message : String(err);
-    this.logger.error(`Plugin '${plugin.slug}' failed to load — quarantining: ${message}`);
+    logFailure(this.logger, `Plugin '${plugin.slug}' failed to load — quarantining`, err);
 
     // The snapshots may have been primed before the failure; a quarantined
     // plugin must not keep serving config, hold decrypted secrets (#581), or
@@ -695,11 +687,7 @@ export class PluginLoaderService implements OnApplicationBootstrap {
         return;
       }
 
-      this.logger.error(
-        `Failed to persist quarantine for plugin '${plugin.slug}': ${
-          persistErr instanceof Error ? persistErr.message : persistErr
-        }`,
-      );
+      logFailure(this.logger, `Failed to persist quarantine for plugin '${plugin.slug}'`, persistErr);
     }
   }
 }

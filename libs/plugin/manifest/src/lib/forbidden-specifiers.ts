@@ -12,9 +12,9 @@
  * into host DI (so a forbidden import resolves to nothing useful). The
  * separate-process execution mode (#197) adds a process of its own behind a
  * message channel, which narrows what a plugin reaches without being a
- * sandbox. This list exists to fail installs LOUDLY on the ERGONOMIC paths — the ones an
- * author reaches for without meaning to smuggle anything — and to give
- * authors the same signal offline.
+ * sandbox. This list exists to fail installs LOUDLY on the ERGONOMIC paths —
+ * the ones an author reaches for without meaning to smuggle anything — and
+ * to give authors the same signal offline.
  */
 
 /**

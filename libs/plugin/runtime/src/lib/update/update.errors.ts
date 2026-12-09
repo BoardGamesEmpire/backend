@@ -115,14 +115,14 @@ export class PluginUpdateVersionConflictError extends Error {
 
 /**
  * A server admin chose to run this plugin in a separate process, and the
- * update moves it to a category that can't run that way (#197). The override
- * is admin-owned and an update keeps it, so the update is refused, at staging
- * and again under the activation's lock, rather than leaving the plugin with
- * an override nothing can honour. Clearing the override lets the update
- * through. `category` is in the manifest's vocabulary.
+ * update moves it to a category that can't run that way (#197). An update
+ * keeps the override, so the update is refused, at staging and again under
+ * the activation's lock, rather than leaving the plugin with an override
+ * nothing can honour. Clearing the override lets the update through.
+ * `category` is in the manifest's vocabulary.
  */
-export class PluginUpdateExecutionModeOverrideError extends Error {
-  override readonly name = 'PluginUpdateExecutionModeOverrideError';
+export class PluginUpdateExecutionModeOverrideUnsupportedError extends Error {
+  override readonly name = 'PluginUpdateExecutionModeOverrideUnsupportedError';
 
   constructor(
     public readonly slug: string,

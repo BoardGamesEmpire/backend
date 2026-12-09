@@ -1,5 +1,5 @@
 import type { PluginCategory, PluginExecutionMode } from '@bge/database';
-import { PluginNotLoadedReason } from '@bge/database';
+import { PluginNotRunningReason } from '@bge/database';
 
 /**
  * The categories whose plugins can run in a separate process (#197).
@@ -47,10 +47,10 @@ export const NODE_VERSION_TOKEN = Symbol('NODE_VERSION_TOKEN');
  * is taken as one that can't: the skip is visible, and a quiet run without
  * the permission flags is not.
  */
-export function separateProcessRuntimeFault(nodeVersion: string): PluginNotLoadedReason | null {
+export function separateProcessRuntimeFault(nodeVersion: string): PluginNotRunningReason | null {
   const major = Number.parseInt(nodeVersion.split('.')[0] ?? '', 10);
 
   return Number.isInteger(major) && major >= SEPARATE_PROCESS_MIN_NODE_MAJOR
     ? null
-    : PluginNotLoadedReason.SeparateProcessUnavailable;
+    : PluginNotRunningReason.SeparateProcessUnavailable;
 }

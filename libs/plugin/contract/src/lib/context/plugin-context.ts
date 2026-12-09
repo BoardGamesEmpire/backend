@@ -12,10 +12,10 @@ import type { PluginHttp } from './plugin-http.js';
  * capabilities with concrete server machinery behind them today. The HTTP
  * client arrived with its first consumer, data-gateway plugins (#1083): it
  * is held to the plugin manifest's `outboundDomains` on every hop. A
- * `Response` can't cross a process boundary, so the separate-process mode's shim
- * rebuilds it on the plugin's side (#197). Category context wrappers join the
- * interface with their first consumers (#61 storage drivers) per the
- * concrete-first rule — an untestable speculative binding helps nobody.
+ * `Response` can't cross a process boundary, so the separate-process mode's
+ * shim rebuilds it on the plugin's side (#197). Category context wrappers
+ * join the interface with their first consumers (#61 storage drivers) per
+ * the concrete-first rule — an untestable speculative binding helps nobody.
  */
 export interface PluginContext {
   readonly actor: PluginActorAccessor;
@@ -39,8 +39,8 @@ export interface PluginContext {
  * Structural logging surface. The in-process implementation wraps the host
  * logger with a `plugin:<slug>` context so every line a plugin writes is
  * attributable; keeping the interface structural (rather than exposing the
- * host logger class) is what lets the separate-process shim forward log calls over
- * RPC without pretending to be pino.
+ * host logger class) is what lets the separate-process shim forward log
+ * calls over RPC without pretending to be pino.
  */
 export interface PluginLogger {
   debug(message: string): void;

@@ -3,7 +3,7 @@ import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { SetPluginExecutionModeDto } from './set-plugin-execution-mode.dto';
 
-describe('SetPluginExecutionModeDto', () => {
+describe('SetPluginExecutionModeDto (#197)', () => {
   // Mirrors the global pipe (apps/api/src/main.ts).
   const toDto = (plain: Record<string, unknown>): SetPluginExecutionModeDto =>
     plainToInstance(SetPluginExecutionModeDto, plain, { enableImplicitConversion: true });

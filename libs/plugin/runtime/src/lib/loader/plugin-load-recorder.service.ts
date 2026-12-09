@@ -1,6 +1,7 @@
 import { SystemActorScope } from '@bge/actor-context';
-import type { PluginNotLoadedReason } from '@bge/database';
+import type { PluginNotRunningReason } from '@bge/database';
 import { DatabaseService, PLUGIN_LOAD_STALE_MS } from '@bge/database';
+import { logFailure } from '@bge/logger';
 import type { PluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import { BeforeApplicationShutdown, Inject, Injectable, Logger } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
@@ -30,10 +31,11 @@ interface LoadRecord {
   readonly loadedAt: Date;
 
   /**
-   * Why this process skipped the plugin (#197), `null` for a load. Held in
-   * memory like the rest, so a rewrite brings a skip row back with its reason.
+   * Why this process is not running the plugin (#197), `null` for a load.
+   * Held in memory like the rest, so a rewrite brings the row back with its
+   * reason.
    */
-  readonly notLoadedReason: PluginNotLoadedReason | null;
+  readonly notRunningReason: PluginNotRunningReason | null;
 
   /** Whether the plugin's product is registered in this process (#1083). */
   readonly ready: boolean;
@@ -135,28 +137,28 @@ export class PluginLoadRecorder implements BeforeApplicationShutdown {
       return;
     }
 
-    await this.recordNow(slug, { sha256, installedAt, ready: false, notLoadedReason: null, loadedAt: new Date() });
+    await this.recordNow(slug, { sha256, installedAt, ready: false, notRunningReason: null, loadedAt: new Date() });
   }
 
   /**
-   * Records a plugin this process loads the category of but skipped, and why
-   * (#197): the row is never ready, so no reader takes the plugin as loaded,
-   * and it carries the reason the inventory reports. The heartbeat keeps it
-   * fresh and writes it again if it goes missing, as it does every record. A
-   * failure rejects, as `record()` does; once shutdown has begun it records
-   * nothing.
+   * Records a plugin this process loads the category of but is not running,
+   * and why (#197): the row is never ready, so no reader takes the plugin as
+   * loaded, and it carries the reason the inventory reports. The heartbeat
+   * keeps it fresh and writes it again if it goes missing, as it does every
+   * record. A failure rejects, as `record()` does; once shutdown has begun it
+   * records nothing.
    */
-  async recordSkipped(
+  async recordNotRunning(
     slug: string,
     sha256: PluginArtifactSha256,
     installedAt: Date,
-    reason: PluginNotLoadedReason,
+    reason: PluginNotRunningReason,
   ): Promise<void> {
     if (this.stopping) {
       return;
     }
 
-    await this.recordNow(slug, { sha256, installedAt, ready: false, notLoadedReason: reason, loadedAt: new Date() });
+    await this.recordNow(slug, { sha256, installedAt, ready: false, notRunningReason: reason, loadedAt: new Date() });
   }
 
   /** Holds a new record in memory, then writes it. */
@@ -217,10 +219,10 @@ export class PluginLoadRecorder implements BeforeApplicationShutdown {
       try {
         await this.writeNow(slug, load, now);
       } catch (err) {
-        this.logger.error(
-          `Failed to record that plugin '${slug}' is served; the next heartbeat writes it again: ${
-            err instanceof Error ? err.message : String(err)
-          }`,
+        logFailure(
+          this.logger,
+          `Failed to record that plugin '${slug}' is served; the next heartbeat writes it again`,
+          err,
         );
       }
     }
@@ -294,7 +296,7 @@ export class PluginLoadRecorder implements BeforeApplicationShutdown {
         }
       });
     } catch (err) {
-      this.logger.error(`Plugin load heartbeat failed: ${err instanceof Error ? err.message : String(err)}`);
+      logFailure(this.logger, 'Plugin load heartbeat failed', err);
     }
   }
 
@@ -349,7 +351,7 @@ export class PluginLoadRecorder implements BeforeApplicationShutdown {
         this.db.pluginProcessLoad.deleteMany({ where: { processId: this.processId } }),
       );
     } catch (err) {
-      this.logger.error(`Failed to delete plugin load records: ${err instanceof Error ? err.message : String(err)}`);
+      logFailure(this.logger, 'Failed to delete plugin load records', err);
     }
   }
 
@@ -418,7 +420,7 @@ export class PluginLoadRecorder implements BeforeApplicationShutdown {
 
   private async write(
     slug: string,
-    { sha256, installedAt, ready, notLoadedReason, loadedAt }: LoadRecord,
+    { sha256, installedAt, ready, notRunningReason, loadedAt }: LoadRecord,
     heartbeatAt: Date,
   ): Promise<void> {
     const processRole = this.options.processRole;
@@ -435,12 +437,12 @@ export class PluginLoadRecorder implements BeforeApplicationShutdown {
         sha256,
         installedAt,
         ready: readyHere,
-        notLoadedReason,
+        notRunningReason,
         loadedAt,
         heartbeatAt,
       },
       // The reason goes in the update too, so a load after a skip clears it.
-      update: { processRole, sha256, installedAt, ready: readyHere, notLoadedReason, loadedAt, heartbeatAt },
+      update: { processRole, sha256, installedAt, ready: readyHere, notRunningReason, loadedAt, heartbeatAt },
     });
   }
 }

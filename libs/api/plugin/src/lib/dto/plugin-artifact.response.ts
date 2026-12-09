@@ -1,4 +1,4 @@
-import { PluginExecutionMode, RiskLevel } from '@bge/database';
+import { RiskLevel } from '@bge/database';
 import type {
   PluginArtifactCheckPresentation,
   PluginUpdateAssessment,
@@ -9,9 +9,15 @@ import type {
   UpdateEscalationComparison,
 } from '@bge/plugin';
 import { PLUGIN_UPDATE_STAGING_REFUSALS } from '@bge/plugin';
-import type { ResolvedLocalizedString } from '@boardgamesempire/plugin-manifest';
-import { PLUGIN_CATEGORIES, PLUGIN_CONSENT_SCOPES, PLUGIN_SCOPES } from '@boardgamesempire/plugin-manifest';
+import type { PluginExecutionModeValue, ResolvedLocalizedString } from '@boardgamesempire/plugin-manifest';
+import {
+  PLUGIN_CATEGORIES,
+  PLUGIN_CONSENT_SCOPES,
+  PLUGIN_EXECUTION_MODES,
+  PLUGIN_SCOPES,
+} from '@boardgamesempire/plugin-manifest';
 import { ApiProperty } from '@nestjs/swagger';
+import { ExecutionModeReadingDto } from './plugin-inventory.response';
 import { ManifestWarningDto, UpdateEscalationDto } from './plugin-update.response';
 
 /**
@@ -85,22 +91,13 @@ class ArtifactManifestDto {
   bgeCompat!: string;
 
   @ApiProperty({
-    enum: PluginExecutionMode,
-    enumName: 'PluginExecutionMode',
-    description:
-      "The execution mode the plugin will run in, as the server works it out for the manifest's category. For " +
-      "an update of an installed plugin, a server admin's choice on that plugin comes first, since an update " +
-      "keeps it. The manifest's request doesn't change it.",
-  })
-  executionMode!: PluginExecutionMode;
-
-  @ApiProperty({
-    enum: PluginExecutionMode,
-    enumName: 'PluginExecutionMode',
+    enum: PLUGIN_EXECUTION_MODES,
     nullable: true,
-    description: 'The execution mode the manifest asks for; null when it names none',
+    description:
+      "The execution mode the manifest asks for, in the manifest's own words; null when it names none. The " +
+      'server decides where the plugin runs: see the top-level `executionMode`',
   })
-  requestedExecutionMode!: PluginExecutionMode | null;
+  executionMode!: PluginExecutionModeValue | null;
 
   @ApiProperty({
     oneOf: [
@@ -306,6 +303,15 @@ export class PluginArtifactResponseDto {
 
   @ApiProperty({ type: ArtifactManifestDto })
   manifest!: ArtifactManifestDto;
+
+  @ApiProperty({
+    type: ExecutionModeReadingDto,
+    description:
+      'Where the plugin will run once installed or updated, as the inventory reports it. For an update, a ' +
+      "server admin's override on the installed plugin comes first, since an update keeps it; `override` is null " +
+      'for a fresh install or a reinstall, and whenever `update` is null.',
+  })
+  executionMode!: ExecutionModeReadingDto;
 
   @ApiProperty({
     type: [PluginArtifactCheckDto],

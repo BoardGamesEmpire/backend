@@ -496,7 +496,7 @@ export class PluginsController {
       'staged (PluginUpdateActiveArtifactMovedError — stage it again); the update would be activated at once ' +
       'and another DataGateway already has the name its DataGateway would take; or a server admin chose to run ' +
       "the plugin in its own process and the update's category can't run that way " +
-      '(PLUGIN_UPDATE_EXECUTION_MODE_OVERRIDE — clear the choice first)',
+      '(PLUGIN_UPDATE_EXECUTION_MODE_OVERRIDE_UNSUPPORTED — clear the choice first)',
   })
   @ApiResponse({
     status: Http.UnprocessableEntity,
@@ -573,7 +573,7 @@ export class PluginsController {
       'update makes the plugin a data-gateway plugin and another DataGateway already has the name its DataGateway would take ' +
       '(dataGatewayName — rename that DataGateway, then approve again); or a server admin chose to run the plugin ' +
       "in its own process and the update's category can't run that way " +
-      '(PLUGIN_UPDATE_EXECUTION_MODE_OVERRIDE — clear the choice, then approve again)',
+      '(PLUGIN_UPDATE_EXECUTION_MODE_OVERRIDE_UNSUPPORTED — clear the choice, then approve again)',
   })
   @ApiResponse({
     status: Http.UnprocessableEntity,

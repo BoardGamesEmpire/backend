@@ -640,8 +640,8 @@ export class PluginInstallerService {
             slug: manifest.slug,
             ...sharedColumns,
             // The manifest's executionMode is the author's request and is read
-            // from the stored manifest. An install never writes the admin-only
-            // override (#197, #579).
+            // from the stored manifest. An install never writes the override,
+            // which only a server admin sets (#197, #579).
           },
         });
       } else {
@@ -669,8 +669,8 @@ export class PluginInstallerService {
           where: { id: existing.id, uninstalledAt: { not: null } },
           data: {
             ...sharedColumns,
-            // The uninstalled row may still carry an admin's override for the
-            // old install; a reinstall starts with none (#197, #579).
+            // The uninstalled row may still carry a server admin's override
+            // for the old install; a reinstall starts with none (#197, #579).
             executionModeOverride: null,
             enabled: false,
             uninstalledAt: null,

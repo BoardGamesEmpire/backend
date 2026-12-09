@@ -12,8 +12,7 @@ import {
   listNotRunning,
   loadJudgedSecretNames,
   PluginCategory,
-  PluginExecutionMode,
-  PluginNotLoadedReason,
+  PluginNotRunningReason,
   PluginScope,
   pluginUnitDormancyOf,
   Prisma,
@@ -32,6 +31,7 @@ import { PluginConsentStandingService } from '../consent/plugin-consent-standing
 import type { PluginConsentStanding, PluginConsentStandingReport } from '../consent/plugin-consent-standing.types';
 import type { PluginProvenance } from '../events/plugin.events';
 import type { ExecutionModeReading } from '../execution/execution-mode';
+import { SEPARATE_PROCESS_MIN_NODE_MAJOR } from '../execution/execution-mode';
 import { PluginExecutionPolicy } from '../execution/plugin-execution-policy.service';
 import { PluginDirectoryLayoutError } from '../loader/loader.errors';
 import { restartProcessRoles } from '../loader/process-role';
@@ -203,7 +203,7 @@ export interface PluginInventoryEntry extends PluginInventoryIdentity {
 
   /**
    * Where the plugin runs, worked out on this read (#197): the effective
-   * mode, the admin override and the manifest's request. `requested` is
+   * mode, a server admin's override and the manifest's request. `requested` is
    * `null` when the manifest is silent, and when it can't be read.
    */
   readonly executionMode: ExecutionModeReading;
@@ -241,23 +241,26 @@ export interface PluginInventoryEntry extends PluginInventoryIdentity {
 }
 
 /**
- * One process role that loads a plugin but is not running it (#197). `code`
- * is stable, for a client to announce or rephrase; `message` says in plain
- * language what is wrong and what fixes it, rendered in the request's locale
- * where the response is sent.
+ * One process role that loads a plugin but is not running it (#197), as the
+ * process recorded it, with a stable `code` for a client to announce or
+ * rephrase. `message` says in plain language what is wrong and what fixes
+ * it, rendered in the request's locale where the response is sent.
  */
-export interface PluginNotRunning {
+export interface PluginNotRunning extends PluginNotRunningInRole {
   readonly code: string;
   readonly message: I18nMessage;
-  readonly processRole: string;
-  readonly reason: PluginNotLoadedReason;
 }
 
-/** The stable code and the message key of each reason a process gives (#197). */
-const NOT_RUNNING_COPY: Record<PluginNotLoadedReason, { readonly code: string; readonly key: I18nPath }> = {
-  [PluginNotLoadedReason.SeparateProcessUnavailable]: {
-    code: 'PLUGIN_NOT_LOADED_SEPARATE_PROCESS_UNAVAILABLE',
-    key: 'errors.plugin.not_loaded_separate_process_unavailable',
+/**
+ * The stable code and the message key of each reason a process gives (#197).
+ * Each message may name `{processRole}` and `{minNodeMajor}`.
+ */
+export const NOT_RUNNING_COPY: Readonly<
+  Record<PluginNotRunningReason, { readonly code: string; readonly key: I18nPath }>
+> = {
+  [PluginNotRunningReason.SeparateProcessUnavailable]: {
+    code: 'PLUGIN_NOT_RUNNING_SEPARATE_PROCESS_UNAVAILABLE',
+    key: 'errors.plugin.not_running_separate_process_unavailable',
   },
 };
 
@@ -938,7 +941,7 @@ export class PluginInventoryService {
   }
 
   /**
-   * Which process roles have skipped each row that reports it, and why
+   * Which process roles are not running each row that reports it, and why
    * (#197). The rest are left out, so they report nothing however fresh a
    * record of an earlier skip is; with none left nothing is read.
    */
@@ -951,20 +954,24 @@ export class PluginInventoryService {
 
   /**
    * Whether a row reports what isn't running it (#197): only while it is
-   * switched on and its effective execution mode is a separate process. Every
-   * reason a process gives so far is about running it there, so a server
-   * admin's override to in-process makes the advice moot until the restart
-   * that loads it, which writes no reason.
+   * switched on and the policy says a process may be not running it. A
+   * server admin's override to in-process makes the advice moot until the
+   * restart that loads it, which writes no reason.
    */
   private reportsNotRunning(row: ServerRow): boolean {
-    return row.enabled && this.executionPolicy.effectiveModeOf(row) === PluginExecutionMode.SeparateProcess;
+    return row.enabled && this.executionPolicy.mayBeNotRunning(row);
   }
 
   /** A process role's record as the inventory reports it: with its stable code and a plain message (#197). */
   private toNotRunning({ processRole, reason }: PluginNotRunningInRole): PluginNotRunning {
     const { code, key } = NOT_RUNNING_COPY[reason];
 
-    return { processRole, reason, code, message: t(key, { processRole }) };
+    return {
+      processRole,
+      reason,
+      code,
+      message: t(key, { processRole, minNodeMajor: SEPARATE_PROCESS_MIN_NODE_MAJOR }),
+    };
   }
 
   /**

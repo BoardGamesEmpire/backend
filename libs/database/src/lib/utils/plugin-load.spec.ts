@@ -1,10 +1,13 @@
 import { PluginCategory } from '../client';
 import {
   categoriesLoadedBy,
+  freshLoadHeartbeat,
   hasLivePluginLoad,
+  isPluginProcessRole,
   PLUGIN_LOAD_STALE_MS,
   PLUGIN_PROCESS_ROLES,
   roleLoading,
+  staleLoadHeartbeat,
 } from './plugin-load';
 import type { PluginLoadRecordRow } from './plugin-load.fixtures';
 import { fakePluginLoadRecords } from './plugin-load.fixtures';
@@ -146,5 +149,27 @@ describe('categoriesLoadedBy', () => {
 describe('PLUGIN_LOAD_STALE_MS', () => {
   it('is five missed heartbeats of a minute (#1094)', () => {
     expect(PLUGIN_LOAD_STALE_MS).toBe(5 * 60_000);
+  });
+});
+
+describe('freshLoadHeartbeat and staleLoadHeartbeat (#197)', () => {
+  const now = new Date('2026-12-08T12:00:00Z');
+
+  it('meet at one bound, so a record is fresh or stale and never both or neither', () => {
+    const bound = new Date(now.getTime() - PLUGIN_LOAD_STALE_MS);
+
+    expect(freshLoadHeartbeat(now)).toEqual({ gt: bound });
+    expect(staleLoadHeartbeat(now)).toEqual({ lte: bound });
+  });
+});
+
+describe('isPluginProcessRole (#197)', () => {
+  it('accepts each process role that loads plugins, and nothing else', () => {
+    for (const role of PLUGIN_PROCESS_ROLES) {
+      expect(isPluginProcessRole(role)).toBe(true);
+    }
+
+    expect(isPluginProcessRole('gateway-worker')).toBe(false);
+    expect(isPluginProcessRole('')).toBe(false);
   });
 });

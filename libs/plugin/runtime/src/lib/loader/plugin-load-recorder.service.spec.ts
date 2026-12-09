@@ -1,6 +1,6 @@
 import type { SystemActorScope } from '@bge/actor-context';
 import type { DatabaseService } from '@bge/database';
-import { PluginNotLoadedReason } from '@bge/database';
+import { PluginNotRunningReason } from '@bge/database';
 import type { MockDatabaseService } from '@bge/testing';
 import { createMockDatabaseService } from '@bge/testing';
 import { buildPluginArtifactSha256 as sha } from '@boardgamesempire/plugin-contract';
@@ -71,7 +71,7 @@ describe('PluginLoadRecorder', () => {
         sha256: sha('a'),
         installedAt,
         ready: false,
-        notLoadedReason: null,
+        notRunningReason: null,
         loadedAt: expect.any(Date),
         heartbeatAt: expect.any(Date),
       },
@@ -80,25 +80,25 @@ describe('PluginLoadRecorder', () => {
         sha256: sha('a'),
         installedAt,
         ready: false,
-        notLoadedReason: null,
+        notRunningReason: null,
         loadedAt: expect.any(Date),
         heartbeatAt: expect.any(Date),
       },
     });
   });
 
-  describe('a plugin this process skipped (#197)', () => {
-    const reasonOf = (args: { create: { notLoadedReason?: unknown }; update: { notLoadedReason?: unknown } }) => [
-      args.create.notLoadedReason,
-      args.update.notLoadedReason,
+  describe('a plugin this process is not running (#197)', () => {
+    const reasonOf = (args: { create: { notRunningReason?: unknown }; update: { notRunningReason?: unknown } }) => [
+      args.create.notRunningReason,
+      args.update.notRunningReason,
     ];
 
-    it('recordSkipped writes the reason with ready false and the heartbeat keeps it', async () => {
-      await recorder.recordSkipped(
+    it('recordNotRunning writes the reason with ready false and the heartbeat keeps it (#197)', async () => {
+      await recorder.recordNotRunning(
         'demo-gateway',
         sha('a'),
         installedAt,
-        PluginNotLoadedReason.SeparateProcessUnavailable,
+        PluginNotRunningReason.SeparateProcessUnavailable,
       );
 
       expect(db.pluginProcessLoad.upsert).toHaveBeenCalledWith({
@@ -108,11 +108,11 @@ describe('PluginLoadRecorder', () => {
           sha256: sha('a'),
           installedAt,
           ready: false,
-          notLoadedReason: PluginNotLoadedReason.SeparateProcessUnavailable,
+          notRunningReason: PluginNotRunningReason.SeparateProcessUnavailable,
         }),
         update: expect.objectContaining({
           ready: false,
-          notLoadedReason: PluginNotLoadedReason.SeparateProcessUnavailable,
+          notRunningReason: PluginNotRunningReason.SeparateProcessUnavailable,
         }),
       });
 
@@ -132,17 +132,17 @@ describe('PluginLoadRecorder', () => {
       const [[rewrite]] = db.pluginProcessLoad.upsert.mock.calls;
       expect(rewrite.create.ready).toBe(false);
       expect(reasonOf(rewrite)).toEqual([
-        PluginNotLoadedReason.SeparateProcessUnavailable,
-        PluginNotLoadedReason.SeparateProcessUnavailable,
+        PluginNotRunningReason.SeparateProcessUnavailable,
+        PluginNotRunningReason.SeparateProcessUnavailable,
       ]);
     });
 
-    it('a later record clears the reason', async () => {
-      await recorder.recordSkipped(
+    it('a later record clears the reason (#197)', async () => {
+      await recorder.recordNotRunning(
         'demo-gateway',
         sha('a'),
         installedAt,
-        PluginNotLoadedReason.SeparateProcessUnavailable,
+        PluginNotRunningReason.SeparateProcessUnavailable,
       );
       db.pluginProcessLoad.upsert.mockClear();
 
@@ -158,11 +158,11 @@ describe('PluginLoadRecorder', () => {
     it('records nothing once shutdown has begun (#197)', async () => {
       await recorder.beforeApplicationShutdown();
 
-      await recorder.recordSkipped(
+      await recorder.recordNotRunning(
         'demo-gateway',
         sha('a'),
         installedAt,
-        PluginNotLoadedReason.SeparateProcessUnavailable,
+        PluginNotRunningReason.SeparateProcessUnavailable,
       );
 
       expect(db.pluginProcessLoad.upsert).not.toHaveBeenCalled();
@@ -445,7 +445,11 @@ describe('PluginLoadRecorder', () => {
       db.pluginProcessLoad.upsert.mockRejectedValueOnce(new Error('db blip'));
 
       await expect(recorder.markServing()).resolves.toBeUndefined();
-      expect(error).toHaveBeenCalledWith(expect.stringContaining("plugin 'demo-sink' is served"));
+      // Through logFailure, so the record keeps the stack (#1426).
+      expect(error).toHaveBeenCalledWith(
+        expect.stringContaining("plugin 'demo-sink' is served"),
+        expect.stringContaining('Error: db blip'),
+      );
 
       db.pluginProcessLoad.upsert.mockClear();
       db.pluginProcessLoad.updateMany.mockResolvedValue({ count: 1 });
@@ -598,7 +602,7 @@ describe('PluginLoadRecorder', () => {
       await recorder.heartbeat();
 
       expect(db.pluginProcessLoad.upsert).toHaveBeenCalledTimes(2);
-      expect(error).toHaveBeenCalledWith(expect.stringContaining('db down'));
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('db down'), expect.stringContaining('Error: db down'));
       error.mockRestore();
     });
   });
@@ -656,7 +660,10 @@ describe('PluginLoadRecorder', () => {
 
       try {
         await expect(recorder.withdrawLoadRecords()).resolves.toBeUndefined();
-        expect(error).toHaveBeenCalledWith(expect.stringContaining('db down'));
+        expect(error).toHaveBeenCalledWith(
+          expect.stringContaining('db down'),
+          expect.stringContaining('Error: db down'),
+        );
       } finally {
         error.mockRestore();
       }

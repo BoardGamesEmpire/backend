@@ -1,7 +1,0 @@
-/// Why a process that loads a plugin's category is not running it, written on
-/// its plugin load record (#197). `SeparateProcessUnavailable`: the plugin's
-/// execution mode is a separate process, which needs Node.js 25 or later, and
-/// this process runs an older Node.js. The plugin stays switched on.
-enum PluginNotLoadedReason {
-  SeparateProcessUnavailable
-}

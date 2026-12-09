@@ -379,7 +379,7 @@ async function hasBooted(address: string): Promise<boolean> {
 
   try {
     const waiting = await database.client.pluginProcessLoad.findMany({
-      where: { processRole: 'coordinator', ready: false, notLoadedReason: null },
+      where: { processRole: 'coordinator', ready: false, notRunningReason: null },
       select: { slug: true },
     });
 

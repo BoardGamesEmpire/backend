@@ -48,7 +48,7 @@ import {
   PluginUpdateAuthorityError,
   PluginUpdateCriticalConfirmationError,
   PluginUpdateDataGatewayNameConflictError,
-  PluginUpdateExecutionModeOverrideError,
+  PluginUpdateExecutionModeOverrideUnsupportedError,
   PluginUpdateForbiddenPermissionError,
   PluginUpdateManifestError,
   PluginUpdateNoPendingError,
@@ -467,7 +467,7 @@ describe('PluginUpdateService', () => {
 
       const failure = await service.stage(input()).catch((err: unknown) => err);
 
-      expect(failure).toBeInstanceOf(PluginUpdateExecutionModeOverrideError);
+      expect(failure).toBeInstanceOf(PluginUpdateExecutionModeOverrideUnsupportedError);
       expect(failure).toMatchObject({ slug: 'demo-sink', category: 'feedback-sink' });
       expect(db.plugin.updateMany).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
@@ -554,6 +554,19 @@ describe('PluginUpdateService', () => {
         expect.any(PluginUpdateApprovedEvent),
       );
       expect(emitter.emit).not.toHaveBeenCalledWith(PluginUpdatePendingEvent.eventName, expect.anything());
+    });
+
+    // The override is a server admin's choice, never the manifest's, so the
+    // activation names no such column and the row keeps what it holds (#197).
+    it("an update that activates keeps a server admin's execution mode override (#197)", async () => {
+      db.plugin.findUnique.mockResolvedValue(makePlugin({ executionModeOverride: PluginExecutionMode.InProcess }));
+      await writeManifest(nextManifest());
+
+      const result = await service.stage(input());
+
+      expect(result.activated).toBe(true);
+      const [claim] = db.plugin.updateMany.mock.calls[0];
+      expect('executionModeOverride' in claim.data).toBe(false);
     });
 
     // A secret the new manifest stops declaring is withheld, never deleted, so
@@ -1269,7 +1282,7 @@ describe('PluginUpdateService', () => {
         .approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' })
         .catch((err: unknown) => err);
 
-      expect(failure).toBeInstanceOf(PluginUpdateExecutionModeOverrideError);
+      expect(failure).toBeInstanceOf(PluginUpdateExecutionModeOverrideUnsupportedError);
       expect(failure).toMatchObject({ slug: 'demo-sink', category: 'feedback-sink' });
       expect(db.plugin.updateMany).not.toHaveBeenCalled();
       expect(db.pluginConsentAct.create).not.toHaveBeenCalled();
@@ -1292,7 +1305,7 @@ describe('PluginUpdateService', () => {
         .approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' })
         .catch((err: unknown) => err);
 
-      expect(failure).toBeInstanceOf(PluginUpdateExecutionModeOverrideError);
+      expect(failure).toBeInstanceOf(PluginUpdateExecutionModeOverrideUnsupportedError);
       expect(failure).toMatchObject({ slug: 'demo-sink', category: 'feedback-sink' });
       expect(db.$transaction).not.toHaveBeenCalled();
       expect(db.$queryRaw).not.toHaveBeenCalled();

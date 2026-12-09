@@ -40,7 +40,7 @@ import {
   PluginUpdateAuthorityError,
   PluginUpdateCriticalConfirmationError,
   PluginUpdateDataGatewayNameConflictError,
-  PluginUpdateExecutionModeOverrideError,
+  PluginUpdateExecutionModeOverrideUnsupportedError,
   PluginUpdateForbiddenPermissionError,
   PluginUpdateManifestError,
   PluginUpdateNoPendingError,
@@ -319,15 +319,15 @@ describe('PluginExceptionFilter', () => {
       );
     });
 
-    it('PluginUpdateExecutionModeOverrideError maps to 409 and PLUGIN_UPDATE_EXECUTION_MODE_OVERRIDE (#197)', () => {
-      filter.catch(new PluginUpdateExecutionModeOverrideError('sample', 'feedback-sink'), host);
+    it('PluginUpdateExecutionModeOverrideUnsupportedError maps to 409 and PLUGIN_UPDATE_EXECUTION_MODE_OVERRIDE_UNSUPPORTED (#197)', () => {
+      filter.catch(new PluginUpdateExecutionModeOverrideUnsupportedError('sample', 'feedback-sink'), host);
 
       expect(rendered().getStatus()).toBe(Http.Conflict);
       expect(body()).toEqual({
         statusCode: 409,
         error: 'Conflict',
         message: 't:errors.plugin.update_execution_mode_override_unsupported',
-        code: 'PLUGIN_UPDATE_EXECUTION_MODE_OVERRIDE',
+        code: 'PLUGIN_UPDATE_EXECUTION_MODE_OVERRIDE_UNSUPPORTED',
         slug: 'sample',
         category: 'feedback-sink',
       });

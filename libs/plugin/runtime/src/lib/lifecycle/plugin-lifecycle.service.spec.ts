@@ -1551,7 +1551,7 @@ describe('PluginLifecycleService', () => {
       expect(emitter.emit).not.toHaveBeenCalled();
     });
 
-    it('a write another admin already made while this one waited for the row writes and emits nothing', async () => {
+    it('a write another server admin already made while this one waited for the row writes and emits nothing (#197)', async () => {
       const plugin = gateway({ enabled: true });
       arrange(plugin, { executionModeOverride: PluginExecutionMode.InProcess });
       db.$queryRaw.mockResolvedValue([

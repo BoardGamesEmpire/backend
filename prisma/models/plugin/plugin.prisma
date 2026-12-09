@@ -21,9 +21,10 @@ model Plugin {
   category PluginCategory
   scope    PluginScope
 
-  /// Admin-only override of the execution mode (#197, #579). Null means no
-  /// override: the effective mode is worked out on read and never stored. The
-  /// manifest's `executionMode` is the author's request and never lands here.
+  /// A server admin's override of the execution mode (#197, #579). Null means
+  /// no override: the effective mode is worked out on read and never stored.
+  /// The manifest's `executionMode` is the author's request and never lands
+  /// here.
   executionModeOverride PluginExecutionMode? @map("execution_mode_override")
 
   /// Server-level kill switch. Registries refuse to serve disabled plugins

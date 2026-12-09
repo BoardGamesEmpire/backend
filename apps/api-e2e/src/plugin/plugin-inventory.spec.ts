@@ -3,7 +3,7 @@ import {
   PluginExecutionMode,
   PluginGrantScope,
   PluginGrantStatus,
-  PluginNotLoadedReason,
+  PluginNotRunningReason,
   PluginScope,
   ResourceType,
   RiskLevel,
@@ -560,7 +560,7 @@ describe('installed-plugin inventory (#354)', () => {
             sha256: plugin.installedSha256,
             installedAt: plugin.installedAt,
             ready: false,
-            notLoadedReason: PluginNotLoadedReason.SeparateProcessUnavailable,
+            notRunningReason: PluginNotRunningReason.SeparateProcessUnavailable,
             heartbeatAt: new Date(),
           },
         ],
@@ -570,9 +570,9 @@ describe('installed-plugin inventory (#354)', () => {
     const SKIPPED_BY_COORDINATOR = {
       processRole: 'coordinator',
       reason: 'SeparateProcessUnavailable',
-      code: 'PLUGIN_NOT_LOADED_SEPARATE_PROCESS_UNAVAILABLE',
+      code: 'PLUGIN_NOT_RUNNING_SEPARATE_PROCESS_UNAVAILABLE',
       message:
-        'Switched on but not running in the coordinator: this plugin runs in its own process, which needs ' +
+        'This plugin is switched on but not running in the coordinator: it runs in its own process, which needs ' +
         'Node.js 25 or later. Run the server on Node.js 25 or later, as the published image does.',
     };
 
