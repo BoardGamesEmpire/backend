@@ -14,7 +14,8 @@ timers and connections.
 The hook gets `PLUGIN_DISPOSE_TIMEOUT_MS` (10 seconds) to settle. One that
 throws or takes longer is logged, and the server drops your plugin all the
 same. A DataGateway driver's own `dispose` is called when the server drops
-that driver, under the same bound.
+that driver, and gets 5 seconds: as long as the server waits for all its
+drivers at shutdown, before it disposes the plugins themselves.
 
 ## Building
 

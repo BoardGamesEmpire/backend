@@ -134,6 +134,48 @@ describe('disposePlugin', () => {
     expect(readInScope).toBe(true);
   });
 
+  // Reading what the hook threw can run the plugin's code, so the warning is
+  // rendered in the plugin's actor scope, not the scope of whatever caused
+  // the drop (#1686).
+  it('renders what the hook threw in the plugin\u2019s actor scope', async () => {
+    const log = logger();
+    let inScope = false;
+    const readInScope: boolean[] = [];
+    const asPlugin = <T>(reason: string, work: () => T): T => {
+      inScope = reason === 'plugin-dispose';
+
+      try {
+        return work();
+      } finally {
+        inScope = false;
+      }
+    };
+
+    const thrown = new Error();
+    Object.defineProperty(thrown, 'message', {
+      get: () => {
+        readInScope.push(inScope);
+
+        return 'close failed';
+      },
+    });
+
+    await disposePlugin({
+      slug: 'demo-sink',
+      product: {
+        dispose: () => {
+          throw thrown;
+        },
+      },
+      asPlugin,
+      logger: log as unknown as Logger,
+    });
+
+    expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('close failed'));
+    expect(readInScope.length).toBeGreaterThan(0);
+    expect(readInScope.every(Boolean)).toBe(true);
+  });
+
   it('logs nothing for a product with no hook', async () => {
     const log = logger();
 

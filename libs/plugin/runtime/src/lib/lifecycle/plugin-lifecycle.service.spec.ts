@@ -1332,19 +1332,27 @@ describe('PluginLifecycleService', () => {
     });
 
     it('uninstall disposes the dropped copy (#1686)', async () => {
-      const order: string[] = [];
-      registry.drop.mockImplementation(async () => {
-        order.push('drop');
-      });
-      emitter.emit.mockImplementation(() => {
-        order.push('emit');
-      });
+      // Held open, so the uninstall is seen waiting for the dispose to settle,
+      // not only calling it first.
+      let disposed!: () => void;
+      registry.drop.mockImplementation(
+        () =>
+          new Promise<void>((resolve) => {
+            disposed = resolve;
+          }),
+      );
 
-      await service.uninstall({ slug: 'demo-sink', actorId: 'admin-1' });
+      const uninstalling = service.uninstall({ slug: 'demo-sink', actorId: 'admin-1' });
+      await new Promise<void>((resolve) => setImmediate(resolve));
 
       expect(registry.drop).toHaveBeenCalledWith('demo-sink');
       // The copy is gone and disposed before anything hears the plugin is uninstalled.
-      expect(order).toEqual(['drop', 'emit']);
+      expect(emitter.emit).not.toHaveBeenCalled();
+
+      disposed();
+      await uninstalling;
+
+      expect(emitter.emit).toHaveBeenCalledWith(PluginEvent.Uninstalled, expect.anything());
     });
 
     it('uninstall asks the registry to drop a never-loaded plugin too: dropping an absent slug is its no-op (#1686)', async () => {

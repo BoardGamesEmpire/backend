@@ -28,7 +28,11 @@ export async function disposePlugin({ slug, product, asPlugin, logger }: Dispose
     () => asPlugin('plugin-dispose', async () => pluginDisposeOf(product)?.()),
     PLUGIN_DISPOSE_TIMEOUT_MS,
   );
-  const warning = disposeHookWarning(`Plugin '${slug}'`, wait, PLUGIN_DISPOSE_TIMEOUT_MS, describeThrown);
+  // Rendered as the plugin too: reading what the hook threw can run the
+  // plugin's code, a `message` getter or a Proxy, as reading `dispose` can.
+  const warning = asPlugin('plugin-dispose', () =>
+    disposeHookWarning(`Plugin '${slug}'`, wait, PLUGIN_DISPOSE_TIMEOUT_MS, describeThrown),
+  );
 
   if (warning !== null) {
     logger.warn(warning);

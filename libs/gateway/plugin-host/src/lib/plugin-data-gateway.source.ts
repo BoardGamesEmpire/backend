@@ -1,15 +1,10 @@
 import { PluginActorScope, SERVER_PLUGIN_UNIT } from '@bge/actor-context';
 import { PluginActivityCounter } from '@bge/database';
 import type { PluginDriverSource, RoutedPlugin } from '@bge/gateway-registry';
-import { GatewayRoutingRefusedError } from '@bge/gateway-registry';
-import { logFailure } from '@bge/logger';
+import { DRIVER_DISPOSE_TIMEOUT_MS, GatewayRoutingRefusedError } from '@bge/gateway-registry';
+import { describeThrown, logFailure } from '@bge/logger';
 import type { LoadedPlugin } from '@bge/plugin';
-import {
-  PluginActivityRecorder,
-  PluginInstanceRegistry,
-  settleWithin,
-  timedOutWarning,
-} from '@bge/plugin';
+import { PluginActivityRecorder, PluginInstanceRegistry, settleWithin, timedOutWarning } from '@bge/plugin';
 import type {
   DataGatewayDriver,
   DataGatewayDriverFactory,
@@ -20,7 +15,6 @@ import {
   isDataGatewayDriver,
   isDataGatewayDriverFactory,
 } from '@boardgamesempire/gateway-driver-contract';
-import { PLUGIN_DISPOSE_TIMEOUT_MS } from '@boardgamesempire/plugin-contract';
 import { Injectable, Logger } from '@nestjs/common';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { defer, finalize, from, Observable, Subject, takeUntil, tap } from 'rxjs';
@@ -164,8 +158,15 @@ type RunAsPlugin = <T>(reason: string, work: () => T) => T;
  * thenable's `then`, which is the plugin's code, is called as the plugin. A
  * throw from the operation, or an answer `from()` can't read, surfaces as
  * that Observable's error.
+ *
+ * A teardown that throws when the server stops listening never reaches the
+ * server: `onTeardownThrew` is handed what it threw, as the plugin (#1355).
  */
-function callAsPlugin<T>(asPlugin: RunAsPlugin, call: () => Observable<T>): Observable<T> {
+function callAsPlugin<T>(
+  asPlugin: RunAsPlugin,
+  call: () => Observable<T>,
+  onTeardownThrew: (thrown: unknown) => void,
+): Observable<T> {
   const reason = 'plugin-data-gateway-call';
 
   return new Observable<T>((subscriber) => {
@@ -196,8 +197,19 @@ function callAsPlugin<T>(asPlugin: RunAsPlugin, call: () => Observable<T>): Obse
         }),
     );
 
-    // Called from whatever scope the server unsubscribes in.
-    return () => asPlugin(reason, () => answer.unsubscribe());
+    // Called from whatever scope the server unsubscribes in. A throw from
+    // the plugin's teardown would come out of whatever the server was doing
+    // as it stopped listening: a client cancelling, or a call's bound running
+    // out, where RxJS reports it as unhandled from a timer of its own and
+    // Node ends the process (#1355).
+    return () =>
+      asPlugin(reason, () => {
+        try {
+          answer.unsubscribe();
+        } catch (thrown) {
+          onTeardownThrew(thrown);
+        }
+      });
   });
 }
 
@@ -298,7 +310,7 @@ function countedCall<T>(
  * call a driver serves: {@link boundedCall} fails one that runs past its
  * bound with a {@link PluginDataGatewayCallTimeoutError}, whichever
  * execution mode the plugin runs in (#1355). So do a driver's `dispose`,
- * within `PLUGIN_DISPOSE_TIMEOUT_MS`, and its `handleInbound`, within
+ * within `DRIVER_DISPOSE_TIMEOUT_MS`, and its `handleInbound`, within
  * {@link PLUGIN_DRIVER_CALL_FIRST_ANSWER_MS}: one that runs out of time is
  * logged and resolves, so it never holds the gateway registry (#1355).
  *
@@ -390,28 +402,37 @@ export class PluginDataGatewaySource implements PluginDriverSource {
       // past its bound is counted as failed, with the time it was given
       // (#1355).
       ...aroundDriverCalls(driver, <T>(operation: DataGatewayDriverOperation, call: () => Observable<T>) =>
-        callAsPlugin(asPlugin, () =>
-          countedCall(
-            () =>
-              boundedCall(
-                operation,
-                call,
-                (waitedMs) => new PluginDataGatewayCallTimeoutError(plugin.slug, operation, waitedMs),
-              ),
-            (failed, durationMs) => this.recordCall(plugin, operation, failed, durationMs),
-          ),
+        callAsPlugin(
+          asPlugin,
+          () =>
+            countedCall(
+              () =>
+                boundedCall(
+                  operation,
+                  call,
+                  (waitedMs) => new PluginDataGatewayCallTimeoutError(plugin.slug, operation, waitedMs),
+                ),
+              (failed, durationMs) => this.recordCall(plugin, operation, failed, durationMs),
+            ),
+          (thrown) =>
+            this.logger.warn(
+              `Plugin '${plugin.slug}' threw from its ${operation} call's teardown, as the server stopped listening: ${describeThrown(thrown)}`,
+            ),
         ),
       ),
 
       // `aroundDriverCalls` passes `dispose` and `handleInbound` through as
       // they are, and the gateway registry disposes a driver from whatever
       // work drops it. Each runs as the plugin and under a bound of its own
-      // (see `withinBound`).
+      // (see `withinBound`). The dispose's bound is the registry's own wait
+      // for its drivers at shutdown, and no longer: the plugins are disposed
+      // once that wait ends, and a driver dispose given longer could still
+      // be running under its plugin's (#1686).
       dispose: () =>
         this.withinBound(
           () => asPlugin('plugin-data-gateway-dispose', async () => driver.dispose()),
-          PLUGIN_DISPOSE_TIMEOUT_MS,
-          timedOutWarning(driverOf, 'its dispose hook', PLUGIN_DISPOSE_TIMEOUT_MS),
+          DRIVER_DISPOSE_TIMEOUT_MS,
+          timedOutWarning(driverOf, 'its dispose hook', DRIVER_DISPOSE_TIMEOUT_MS),
         ),
     };
 
@@ -470,13 +491,15 @@ export class PluginDataGatewaySource implements PluginDriverSource {
       clearTimeout(timer);
     }
 
+    // The failure is rendered as the plugin: reading what it threw can run
+    // its code (a `message` getter, a Proxy).
     void starting.then(
       (late) => this.discard(slug, asPlugin, late),
       (err: unknown) =>
-        this.logger.warn(
-          `Plugin '${slug}' failed to start its DataGateway driver, after the server had stopped waiting for it: ${
-            err instanceof Error ? err.message : String(err)
-          }`,
+        asPlugin('plugin-data-gateway-build', () =>
+          this.logger.warn(
+            `Plugin '${slug}' failed to start its DataGateway driver, after the server had stopped waiting for it: ${describeThrown(err)}`,
+          ),
         ),
     );
 
@@ -513,26 +536,28 @@ export class PluginDataGatewaySource implements PluginDriverSource {
    * behind.
    *
    * It doesn't wait for the dispose, since a build must settle whatever the
-   * plugin's `dispose` does. A dispose that fails is logged, and nothing is
-   * thrown from here.
+   * plugin's `dispose` does, and nothing waits on it, so it needs no bound.
+   * A dispose that fails is logged, and nothing is thrown from here.
    */
   private discard(slug: string, asPlugin: RunAsPlugin, product: unknown): void {
     // `dispose` is read inside the async function as well, so that one that
-    // can't even be read ends as the logged rejection too.
+    // can't even be read ends as the logged failure too. The failure is
+    // rendered there too, as the plugin: reading what it threw can run its
+    // code (a `message` getter, a Proxy).
     void asPlugin('plugin-data-gateway-dispose', async () => {
-      const disposable = (typeof product === 'object' && product !== null) || typeof product === 'function';
-      const dispose: unknown = disposable ? Reflect.get(product, 'dispose') : undefined;
+      try {
+        const disposable = (typeof product === 'object' && product !== null) || typeof product === 'function';
+        const dispose: unknown = disposable ? Reflect.get(product, 'dispose') : undefined;
 
-      if (typeof dispose === 'function') {
-        await Reflect.apply(dispose, product, []);
+        if (typeof dispose === 'function') {
+          await Reflect.apply(dispose, product, []);
+        }
+      } catch (err) {
+        this.logger.warn(
+          `Failed to dispose of what plugin '${slug}' handed over, which the server did not use: ${describeThrown(err)}`,
+        );
       }
-    }).catch((err: unknown) =>
-      this.logger.warn(
-        `Failed to dispose of what plugin '${slug}' handed over, which the server did not use: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
-      ),
-    );
+    });
   }
 
   /**
