@@ -541,6 +541,48 @@ describe('PluginArtifactsController (#1094)', () => {
       },
     );
 
+    // The receiver reads the update and the installed plugin apart, so a
+    // reinstall and an override between the two reads arrive as an override
+    // with no block. The override is still the plugin's state (#197).
+    it.each(routes)(
+      '$route withholds an override that arrives with no update block outside the ceiling (#197)',
+      async ({ call, received }) => {
+        const installed = receipt('installed');
+        installed.installedPlugin.executionModeOverride = PluginExecutionMode.InProcess;
+        installed.assessment.validated.manifest = { ...manifest, category: 'data-gateway' };
+        received().mockResolvedValue(installed);
+        inventory.existsUnderCeiling.mockResolvedValue(false);
+
+        const result = await firstValueFrom(call());
+
+        expect(inventory.existsUnderCeiling).toHaveBeenCalledTimes(1);
+        expect(result.update).toBeNull();
+        expect(result.executionMode).toEqual({
+          effective: PluginExecutionMode.SeparateProcess,
+          requested: null,
+          override: null,
+        });
+      },
+    );
+
+    it.each(routes)(
+      '$route presents an override that arrives with no update block under the ceiling (#197)',
+      async ({ call, received }) => {
+        const installed = receipt('installed');
+        installed.installedPlugin.executionModeOverride = PluginExecutionMode.InProcess;
+        installed.assessment.validated.manifest = { ...manifest, category: 'data-gateway' };
+        received().mockResolvedValue(installed);
+
+        const result = await firstValueFrom(call());
+
+        expect(result.executionMode).toEqual({
+          effective: PluginExecutionMode.InProcess,
+          requested: null,
+          override: PluginExecutionMode.InProcess,
+        });
+      },
+    );
+
     it.each(routes)('$route presents the block for a plugin under the ceiling', async ({ call, received }) => {
       const installed = receipt('installed');
       installed.update = UPDATE;

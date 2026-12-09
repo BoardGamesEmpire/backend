@@ -159,8 +159,10 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     const serverSecrets = await this.readServerSecretNames(readings);
 
     for (const { plugin, reading } of readings) {
-      // A manifest that fails re-validation quarantines, as it always has.
-      // Only the settings check below skips.
+      // A manifest that fails re-validation quarantines, as it always has,
+      // whatever this process can run: the fault is in the plugin, and the
+      // validator asks nothing of the Node.js version. Only the runtime and
+      // settings checks below skip (#197).
       if ('error' in reading) {
         await this.quarantine(plugin, reading.error);
         continue;

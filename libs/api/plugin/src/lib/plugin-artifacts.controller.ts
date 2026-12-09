@@ -276,13 +276,16 @@ export class PluginArtifactsController {
    * requires before it stages anything; otherwise it is null, as for a slug
    * nobody installed (#1096). Admin's rules carry no conditions, so a server
    * admin's own session always sees it. The installed plugin's execution mode
-   * override is its state too, so it goes with the block: hidden, the
-   * execution mode is worked out as for a plugin with none (#197). The rest
-   * of the receipt is the artifact's own, apart from `installedPlugin`'s
-   * state and version, which these routes served before the block.
+   * override is its state too, so it is withheld with the block: hidden, the
+   * execution mode is worked out as for a plugin with none (#197). The
+   * receiver reads the update and the installed plugin apart, so an override
+   * can arrive with no block (a reinstall and an override between the two
+   * reads), and the ceiling is read for it all the same. The rest of the
+   * receipt is the artifact's own, apart from `installedPlugin`'s state and
+   * version, which these routes served before the block.
    */
   private async presentUnderCeiling(receipt: PluginArtifactReceipt): Promise<PluginArtifactResponseDto> {
-    if (receipt.update === null) {
+    if (receipt.update === null && receipt.installedPlugin.executionModeOverride === null) {
       return this.present(receipt);
     }
 

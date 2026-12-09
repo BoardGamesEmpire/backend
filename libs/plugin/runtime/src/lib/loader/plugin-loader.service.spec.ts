@@ -589,6 +589,22 @@ describe('PluginLoaderService', () => {
       error.mockRestore();
     });
 
+    // The manifest is judged first: a fault in the plugin quarantines it
+    // whatever this process can run, as it would on a new enough Node.js (#197).
+    it('still quarantines one whose stored manifest fails re-validation (#197)', async () => {
+      db.plugin.findMany.mockResolvedValue([gatewayRow()]);
+      validateMock.mockImplementation(() => {
+        throw new Error('manifest drifted');
+      });
+
+      await buildLoader(options, oldNode).loadAllEnabled();
+
+      expect(recorder.recordNotRunning).not.toHaveBeenCalled();
+      expect(db.plugin.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ loadError: 'manifest drifted' }) }),
+      );
+    });
+
     it('loads a separate-process plugin as before on Node 25 or later', async () => {
       // Until the child host lands, the loader runs it in this process; what
       // matters here is that a new enough Node.js never skips it.
