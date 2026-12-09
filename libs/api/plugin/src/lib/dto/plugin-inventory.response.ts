@@ -4,12 +4,14 @@ import {
   PLUGIN_UNIT_DORMANCY_CODES,
   PluginCategory,
   PluginExecutionMode,
+  PluginNotRunningReason,
   PluginScope,
   RiskLevel,
 } from '@bge/database';
 import type {
   ConsentOutstandingCheck,
   ConsentOutstandingKind,
+  ExecutionModeReading,
   PluginConsentStandingReport,
   PluginHouseholdInventoryEntry,
   PluginInventoryDetail,
@@ -19,6 +21,7 @@ import type {
   PluginInventoryPendingUpdate,
   PluginInventoryServerUnitState,
   PluginInventoryUnitState,
+  PluginNotRunning,
   PluginProvenance,
   PluginUnitInventoryEntry,
   PluginUnitStateCode,
@@ -256,6 +259,60 @@ class ServerUnitStateDto implements PluginInventoryServerUnitState {
   consent!: PluginConsentStandingDto;
 }
 
+/** Where the plugin runs, worked out on every read (#197). */
+export class ExecutionModeReadingDto implements ExecutionModeReading {
+  @ApiProperty({
+    enum: PluginExecutionMode,
+    enumName: 'PluginExecutionMode',
+    description:
+      "The mode the server runs the plugin in: a server admin's override when one is set, else in its own " +
+      'process where its plugin category can run there, else in-process',
+  })
+  effective!: PluginExecutionMode;
+
+  @ApiProperty({
+    enum: PluginExecutionMode,
+    enumName: 'PluginExecutionMode',
+    nullable: true,
+    description: "A server admin's override; null when none is set",
+  })
+  override!: PluginExecutionMode | null;
+
+  @ApiProperty({
+    enum: PluginExecutionMode,
+    enumName: 'PluginExecutionMode',
+    nullable: true,
+    description:
+      "The plugin author's request from the manifest, reported and never obeyed; null when the manifest makes " +
+      "none or can't be read",
+  })
+  requested!: PluginExecutionMode | null;
+}
+
+/** A process role that loads the plugin but is not running it (#197). */
+class PluginNotRunningDto implements PluginNotRunning {
+  @ApiProperty({ enum: PLUGIN_PROCESS_ROLES, description: 'The process role that is not running the plugin' })
+  processRole!: PluginProcessRole;
+
+  @ApiProperty({
+    enum: PluginNotRunningReason,
+    enumName: 'PluginNotRunningReason',
+    description: 'Why that process role is not running it',
+  })
+  reason!: PluginNotRunningReason;
+
+  @ApiProperty({
+    description: 'Stable code for the reason, for a client to announce or rephrase',
+    example: 'PLUGIN_NOT_RUNNING_SEPARATE_PROCESS_UNAVAILABLE',
+  })
+  code!: string;
+
+  // Typed off the interface: the runtime hands a deferred translation, and the
+  // response carries it as text in the request's locale.
+  @ApiProperty({ type: String, description: 'What is wrong and what fixes it, in plain language' })
+  message!: PluginNotRunning['message'];
+}
+
 /** The server viewpoint (`read:plugin`): identity plus the operational picture. */
 export class PluginInventoryEntryDto extends PluginInventoryIdentityDto implements PluginInventoryEntry {
   @ApiProperty({ description: 'Currently ACTIVE manifest version' })
@@ -263,6 +320,18 @@ export class PluginInventoryEntryDto extends PluginInventoryIdentityDto implemen
 
   @ApiProperty({ description: "The Server switch; each unit's own switch sits beneath it" })
   enabled!: boolean;
+
+  @ApiProperty({ type: ExecutionModeReadingDto, description: 'Where the plugin runs (#197)' })
+  executionMode!: ExecutionModeReadingDto;
+
+  @ApiProperty({
+    type: [PluginNotRunningDto],
+    description:
+      'The process roles that load this plugin but are not running it although it is switched on, and why. ' +
+      'Listed only while the plugin is switched on and its effective execution mode is a separate process; ' +
+      'empty otherwise, since every reason so far is about running it there',
+  })
+  notRunning!: PluginNotRunningDto[];
 
   @ApiProperty({
     type: Date,
@@ -389,9 +458,6 @@ class InventoryFeatureDto implements PluginInventoryFeature {
 }
 
 export class PluginInventoryDetailDto extends PluginInventoryEntryDto implements PluginInventoryDetail {
-  @ApiProperty({ enum: PluginExecutionMode, enumName: 'PluginExecutionMode' })
-  executionMode!: PluginExecutionMode;
-
   @ApiProperty({
     type: [InventoryFeatureDto],
     description:

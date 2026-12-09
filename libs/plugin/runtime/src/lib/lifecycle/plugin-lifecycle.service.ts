@@ -1,6 +1,6 @@
 import type { PluginUnit } from '@bge/actor-context';
 import { SERVER_PLUGIN_UNIT } from '@bge/actor-context';
-import type { Plugin } from '@bge/database';
+import type { Plugin, PluginCategory, PluginExecutionMode } from '@bge/database';
 import { DatabaseService, hasLivePluginLoad, Prisma, roleLoading } from '@bge/database';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
@@ -11,7 +11,12 @@ import { settingsReadOf } from '../config/plugin-settings-read';
 import { isSameConfigDocument } from '../config/same-config-document';
 import { assertSentSettingsValid, declaredSecretsOf, writableSettingsPartOf } from '../config/settings-part';
 import { PluginUnitSwitchedOffEvent, PluginUnitSwitchedOnEvent } from '../events/consent-unit.events';
-import { PluginConfigUpdatedEvent, PluginUninstalledEvent } from '../events/plugin.events';
+import {
+  PluginConfigUpdatedEvent,
+  PluginExecutionModeChangedEvent,
+  PluginUninstalledEvent,
+} from '../events/plugin.events';
+import { PluginExecutionPolicy } from '../execution/plugin-execution-policy.service';
 import { PluginGrantAuthorityService } from '../grants/plugin-grant-authority.service';
 import { disablePluginDataGatewayRow } from '../install/plugin-data-gateway-row';
 import { PluginInstanceRegistry } from '../loader/plugin-instance-registry';
@@ -20,12 +25,14 @@ import { bindManifest, classifyManifestMove } from '../manifest/manifest-move';
 import { revalidateStoredManifest } from '../manifest/stored-manifest';
 import type { PluginModuleOptions } from '../plugin-module.options';
 import { MODULE_OPTIONS_TOKEN } from '../plugin-module.options';
+import { PRISMA_CATEGORY_TO_MANIFEST } from '../registry/plugin-category.map';
 import type { PluginSecretStatus } from '../secrets/plugin-secret.service';
 import { PluginSecretService } from '../secrets/plugin-secret.service';
 import { secretStatusAfterCommit } from '../secrets/secret-status-after-commit';
 import { sentSecretChanges } from '../secrets/sent-secrets';
 import { CLEARED_STAGED_UPDATE } from '../update/staged-update.columns';
 import {
+  PluginExecutionModeUnsupportedError,
   PluginLifecycleAuthorityError,
   PluginLifecycleManifestError,
   PluginLifecycleNotFoundError,
@@ -61,6 +68,20 @@ export interface PluginConfigWriteResult {
   readonly secrets: readonly PluginSecretStatus[];
 }
 
+/** A server admin's execution mode override write (#197, #579). */
+export interface PluginExecutionModeOverrideInput extends PluginLifecycleActionInput {
+  /** The mode the plugin runs in from its next start; `null` clears the override. */
+  readonly mode: PluginExecutionMode | null;
+}
+
+/** The plugin row's columns the override write reads under its lock (#197). */
+interface ExecutionModeClaim {
+  readonly category: PluginCategory;
+  readonly enabled: boolean;
+  readonly execution_mode_override: PluginExecutionMode | null;
+  readonly uninstalled_at: Date | null;
+}
+
 export interface PluginUninstallInput extends PluginLifecycleActionInput {
   /**
    * Also reset the server's settings and delete each household's and user's
@@ -79,8 +100,8 @@ export interface PluginUninstallResult {
 
 /**
  * Server-level plugin lifecycle (#320): the admin's enable/disable switch,
- * the server config write, and uninstall — the first writer of
- * `uninstalledAt`.
+ * the server config write, the execution mode override (#197), and
+ * uninstall — the first writer of `uninstalledAt`.
  *
  * Two consumers of every state flip, in order: the in-process
  * `PluginInstanceRegistry` (the DB write alone does not stop a loaded
@@ -122,6 +143,7 @@ export class PluginLifecycleService {
     private readonly secrets: PluginSecretService,
     private readonly emitter: EventEmitter2,
     @Inject(MODULE_OPTIONS_TOKEN) private readonly options: PluginModuleOptions,
+    private readonly executionPolicy: PluginExecutionPolicy,
   ) {}
 
   async enable(input: PluginLifecycleActionInput): Promise<Plugin> {
@@ -342,6 +364,118 @@ export class PluginLifecycleService {
     });
   }
 
+  /**
+   * Sets or clears a server admin's execution mode override (#197, #579).
+   * The policy decides which overrides a category can honour, so a
+   * separate-process choice for a category that can't run apart is refused
+   * with nothing written. A choice equal to the one stored writes nothing and
+   * announces nothing.
+   *
+   * The new mode takes effect when the process that runs the plugin restarts.
+   * So when the effective mode changes, the write sets `restartRequired` for
+   * a plugin that is switched on, or switched off but still loaded: a warm
+   * switch-on serves the loaded instance, in the mode it was loaded in, and
+   * asks for no restart (#579). A switched-off plugin that isn't loaded is
+   * decided by its next switch-on, a cold one that asks for a restart anyway,
+   * and a choice that names the mode it already runs in owes no restart.
+   *
+   * The row is claimed `FOR NO KEY UPDATE`, as the settings write claims it,
+   * and the switch, the category and the override are read under that lock.
+   * A switch, an update's activation, an uninstall and another override write
+   * all queue on the row, so the restart and the refusal are decided from the
+   * row the write replaces, never from the read before the transaction. Last
+   * writer wins between two override writes.
+   *
+   * Whether the plugin is loaded is asked before the transaction, as the
+   * settings write asks it: for a category another process loads, the answer
+   * reads load records, and a read through the pool while the lock's
+   * transaction holds a connection would take a second one. The small race
+   * this leaves costs no missed restart: a process loads only the plugins
+   * switched on when it starts, so a switched-off plugin can't become loaded
+   * between that read and the lock, and a switched-on one owes the restart
+   * through the locked `enabled` anyway. A plugin that stops being loaded in
+   * between gets a restart flag it didn't need.
+   *
+   * Only a successful load clears `restartRequired`, and the loader loads
+   * only switched-on plugins. So the flag set for a switched-off plugin that
+   * was still loaded stays set across the restart it asked for, until the
+   * plugin is switched on and loads, as an uninstall's flag does today.
+   */
+  async setExecutionModeOverride(input: PluginExecutionModeOverrideInput): Promise<Plugin> {
+    const initiatedAt = new Date();
+    await this.assertServerAdmin(input.actorId);
+    const plugin = await this.loadLiving(input.slug);
+
+    this.assertOverrideHonoured(plugin.slug, input.mode, plugin.category);
+
+    if (plugin.executionModeOverride === input.mode) {
+      return plugin;
+    }
+
+    const loaded = await this.isLoaded(plugin);
+
+    const outcome = await this.db.$transaction(async (tx) => {
+      const rows = await tx.$queryRaw<ExecutionModeClaim[]>`
+        SELECT uninstalled_at, category, enabled, execution_mode_override
+        FROM plugins WHERE id = ${plugin.id} FOR NO KEY UPDATE`;
+      const row = rows[0];
+
+      if (row === undefined) {
+        throw new PluginLifecycleNotFoundError(plugin.slug);
+      }
+
+      if (row.uninstalled_at !== null) {
+        throw new PluginLifecycleTombstonedError(plugin.slug, row.uninstalled_at);
+      }
+
+      // An update activated since the read may have moved the category.
+      this.assertOverrideHonoured(plugin.slug, input.mode, row.category);
+
+      // Another write made the same choice while this one waited for the row.
+      if (row.execution_mode_override === input.mode) {
+        return { changed: false as const, updated: await tx.plugin.findUniqueOrThrow({ where: { id: plugin.id } }) };
+      }
+
+      const runsIn = this.executionPolicy.effectiveModeOf({
+        category: row.category,
+        executionModeOverride: row.execution_mode_override,
+      });
+      const willRunIn = this.executionPolicy.effectiveModeOf({
+        category: row.category,
+        executionModeOverride: input.mode,
+      });
+      const restart = (row.enabled || loaded) && runsIn !== willRunIn;
+
+      // The claim holds the row with `uninstalled_at` NULL until commit, so
+      // the guard can't miss; it states the invariant the write relies on.
+      await tx.plugin.updateMany({
+        where: { id: plugin.id, uninstalledAt: null },
+        data: { executionModeOverride: input.mode, ...(restart ? { restartRequired: true } : {}) },
+      });
+
+      return {
+        changed: true as const,
+        before: row.execution_mode_override,
+        updated: await tx.plugin.findUniqueOrThrow({ where: { id: plugin.id } }),
+      };
+    });
+
+    if (outcome.changed) {
+      const { before, updated } = outcome;
+
+      this.emitter.emit(
+        PluginExecutionModeChangedEvent.eventName,
+        new PluginExecutionModeChangedEvent(
+          { id: plugin.id, slug: plugin.slug, executionModeOverride: before },
+          { id: updated.id, slug: updated.slug, executionModeOverride: updated.executionModeOverride },
+          initiatedAt,
+        ),
+      );
+    }
+
+    return outcome.updated;
+  }
+
   async uninstall(input: PluginUninstallInput): Promise<PluginUninstallResult> {
     const initiatedAt = new Date();
     await this.assertServerAdmin(input.actorId);
@@ -531,6 +665,13 @@ export class PluginLifecycleService {
     }
 
     return hasLivePluginLoad(this.db, plugin, roleLoading(plugin.category));
+  }
+
+  /** Refuses an override the plugin's category can't honour; the policy owns the rule (#197). */
+  private assertOverrideHonoured(slug: string, mode: PluginExecutionMode | null, category: PluginCategory): void {
+    if (!this.executionPolicy.overrideHonoured(mode, category)) {
+      throw new PluginExecutionModeUnsupportedError(slug, PRISMA_CATEGORY_TO_MANIFEST[category]);
+    }
   }
 
   private async assertServerAdmin(actorId: string): Promise<void> {

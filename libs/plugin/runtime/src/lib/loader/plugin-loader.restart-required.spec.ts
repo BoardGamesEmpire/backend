@@ -15,6 +15,7 @@ import { PluginConfigSchemaService } from '../config/plugin-config-schema.servic
 import type { PluginConfigService } from '../config/plugin-config.service';
 import type { PluginContextFactory } from '../context/plugin-context.factory';
 import { PluginLoadFailedEvent } from '../events/plugin.events';
+import { PluginExecutionPolicy } from '../execution/plugin-execution-policy.service';
 import type { PluginSecretSnapshotService } from '../secrets/plugin-secret-snapshot.service';
 import { buildPluginModuleOptions } from '../testing/plugin-module-options.fixture';
 import type { PluginDirectoryResolverService } from './plugin-directory-resolver.service';
@@ -72,6 +73,7 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
       loadError: null,
       restartRequired: false,
       uninstalledAt: null,
+      executionModeOverride: null,
       ...overrides,
     }) as Plugin;
 
@@ -137,6 +139,7 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
       systemActorScope as unknown as SystemActorScope,
       pluginActorScope as unknown as PluginActorScope,
       recorder as unknown as PluginLoadRecorder,
+      new PluginExecutionPolicy(new Set(), '26.14.0'),
       options,
     );
   });

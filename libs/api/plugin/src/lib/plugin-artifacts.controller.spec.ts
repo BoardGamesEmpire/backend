@@ -1,10 +1,10 @@
 import type { AuditContextService } from '@bge/actor-context';
-import { Action, ResourceType, RiskLevel } from '@bge/database';
+import { Action, PluginCategory, PluginExecutionMode, ResourceType, RiskLevel } from '@bge/database';
 import type { SupportedLocalesService } from '@bge/i18n';
 import type { AppAbility } from '@bge/permissions';
 import { CHECK_POLICIES_KEY, PoliciesGuard, ScopeComposer } from '@bge/permissions';
 import type { PluginInventoryService, PluginUpdateAssessment } from '@bge/plugin';
-import { PluginConsentActLocaleError } from '@bge/plugin';
+import { PluginConsentActLocaleError, PluginExecutionPolicy } from '@bge/plugin';
 import type { MockAbilityService } from '@bge/testing';
 import { createMockAbilityService, MOCK_ACTING_USER_ID } from '@bge/testing';
 import 'reflect-metadata';
@@ -16,6 +16,16 @@ const SHA = 'a'.repeat(64);
 const SHOWN_RISKS = [{ permissionSlug: 'feedback:read', riskLevel: RiskLevel.Medium }];
 const SUPPORTED_LOCALES = { getSupportedTags: () => ['en', 'de'] } as unknown as SupportedLocalesService;
 const EXPIRES = new Date('2026-11-12T00:00:00.000Z');
+/** The inventory detail the install answers with, in its current shape (#197). */
+const INVENTORY_DETAIL = {
+  slug: 'demo-sink',
+  executionMode: { effective: 'InProcess', requested: 'InProcess', override: null },
+  notRunning: [],
+};
+
+// DataGateway plugins can run in a separate process here, as they will once
+// the driver proxy ships; nothing else can (#197).
+const POLICY = new PluginExecutionPolicy(new Set([PluginCategory.DataGateway]), '26.14.0');
 
 const manifest = {
   slug: 'demo-sink',
@@ -61,7 +71,11 @@ const receipt = (state: 'none' | 'installed' | 'uninstalled' = 'none') => ({
     analysis: { findings: [], scannedFileCount: 3, deepScannedFileCount: 0, truncated: false },
     dataGatewayNameConflict: null as string | null,
   },
-  installedPlugin: { state, version: state === 'none' ? null : '1.0.0' },
+  installedPlugin: {
+    state,
+    version: state === 'none' ? null : '1.0.0',
+    executionModeOverride: null as PluginExecutionMode | null,
+  },
   // What staging it as an update would do (#1096): nothing, for a slug nobody installed.
   update: null as PluginUpdateAssessment | null,
 });
@@ -109,6 +123,7 @@ describe('PluginArtifactsController (#1094)', () => {
       { defaultLocale } as never,
       SUPPORTED_LOCALES,
       scopeComposer,
+      POLICY,
     );
 
   beforeEach(() => {
@@ -119,7 +134,7 @@ describe('PluginArtifactsController (#1094)', () => {
     };
     installer = { install: jest.fn().mockResolvedValue({ plugin: { slug: 'demo-sink' } }) };
     inventory = {
-      getBySlug: jest.fn().mockResolvedValue({ slug: 'demo-sink', executionMode: 'InProcess' } as never),
+      getBySlug: jest.fn().mockResolvedValue(INVENTORY_DETAIL as never),
       existsUnderCeiling: jest.fn().mockResolvedValue(true),
     };
     auditContext = { getLocale: jest.fn().mockReturnValue(null) };
@@ -134,6 +149,7 @@ describe('PluginArtifactsController (#1094)', () => {
       { defaultLocale: 'en' } as never,
       SUPPORTED_LOCALES,
       scopeComposer,
+      POLICY,
     );
   });
 
@@ -221,18 +237,82 @@ describe('PluginArtifactsController (#1094)', () => {
 
       expect(german.manifest.displayName).toBe('Demo-Senke');
       expect(german.checks[0]?.reason.value).toBe('Hält Spiele aktuell');
-      expect(german.manifest.executionMode).toBe('in-process');
+      expect(german.executionMode.effective).toBe(PluginExecutionMode.InProcess);
       expect(german.locale).toBe('de');
     });
 
-    it('answers the execution mode the manifest names (#1094)', async () => {
-      const worker = receipt();
-      worker.assessment.validated.manifest = { ...manifest, executionMode: 'worker' } as typeof manifest;
-      receiver.receiveByLink.mockResolvedValue(worker);
+    // What will run is worked out with no override, as for a fresh install,
+    // in the inventory's shape; the manifest block keeps the author's own
+    // words, which are reported, never obeyed (#197).
+    it('the receipt reports the execution mode reading, and the manifest its own request (#197)', async () => {
+      const read = async (overrides: Record<string, unknown>) => {
+        const artifact = receipt();
+        artifact.assessment.validated.manifest = { ...manifest, ...overrides } as typeof manifest;
+        receiver.receiveByLink.mockResolvedValue(artifact);
 
-      const result = await firstValueFrom(controller.post({ url: 'https://example.test/x.tgz', sha256: SHA }));
+        return firstValueFrom(controller.post({ url: 'https://example.test/x.tgz', sha256: SHA }));
+      };
 
-      expect(result.manifest.executionMode).toBe('worker');
+      const silent = await read({});
+      const gateway = await read({ category: 'data-gateway', executionMode: 'in-process' });
+      const integration = await read({ executionMode: 'separate-process' });
+
+      expect(silent.executionMode).toEqual({
+        effective: PluginExecutionMode.InProcess,
+        requested: null,
+        override: null,
+      });
+      expect(silent.manifest.executionMode).toBeNull();
+      expect(gateway.executionMode).toEqual({
+        effective: PluginExecutionMode.SeparateProcess,
+        requested: PluginExecutionMode.InProcess,
+        override: null,
+      });
+      expect(gateway.manifest.executionMode).toBe('in-process');
+      expect(integration.executionMode).toEqual({
+        effective: PluginExecutionMode.InProcess,
+        requested: PluginExecutionMode.SeparateProcess,
+        override: null,
+      });
+      expect(integration.manifest.executionMode).toBe('separate-process');
+      expect(integration.manifest).not.toHaveProperty('requestedExecutionMode');
+    });
+
+    // An update keeps the living plugin's override, which comes first in
+    // working out the mode; an uninstalled or absent plugin has none (#197).
+    it("the receipt for an update reports the installed plugin's override (#197)", async () => {
+      const read = async (
+        state: 'none' | 'installed' | 'uninstalled',
+        executionModeOverride: PluginExecutionMode | null,
+        overrides: Record<string, unknown>,
+      ) => {
+        const artifact = receipt(state);
+        artifact.installedPlugin.executionModeOverride = executionModeOverride;
+        artifact.assessment.validated.manifest = { ...manifest, ...overrides } as typeof manifest;
+        artifact.update = state === 'installed' ? UPDATE : null;
+        receiver.receiveByLink.mockResolvedValue(artifact);
+
+        return (await firstValueFrom(controller.post({ url: 'https://example.test/x.tgz', sha256: SHA })))
+          .executionMode;
+      };
+
+      const keptInProcess = await read('installed', PluginExecutionMode.InProcess, { category: 'data-gateway' });
+      const keptApart = await read('installed', PluginExecutionMode.SeparateProcess, {
+        executionMode: 'in-process',
+      });
+      const fresh = await read('uninstalled', null, { category: 'data-gateway' });
+
+      expect(keptInProcess).toEqual({
+        effective: PluginExecutionMode.InProcess,
+        requested: null,
+        override: PluginExecutionMode.InProcess,
+      });
+      expect(keptApart).toEqual({
+        effective: PluginExecutionMode.SeparateProcess,
+        requested: PluginExecutionMode.InProcess,
+        override: PluginExecutionMode.SeparateProcess,
+      });
+      expect(fresh).toEqual({ effective: PluginExecutionMode.SeparateProcess, requested: null, override: null });
     });
 
     it('answers with no DataGateway name conflict when the install would meet none (#1083)', async () => {
@@ -404,7 +484,7 @@ describe('PluginArtifactsController (#1094)', () => {
       const result = await firstValueFrom(controller.install({ sha256: SHA, shownRisks: SHOWN_RISKS }));
 
       expect(inventory.getBySlug).toHaveBeenCalledWith('demo-sink', 'de');
-      expect(result).toEqual({ plugin: { slug: 'demo-sink', executionMode: 'InProcess' } });
+      expect(result).toEqual({ plugin: INVENTORY_DETAIL });
     });
 
     it('answers 201, the default for a POST that creates (#1094)', () => {
@@ -438,6 +518,70 @@ describe('PluginArtifactsController (#1094)', () => {
       expect(result.update).toBeNull();
       expect(result.artifact.sha256).toBe(SHA);
     });
+
+    // The override is the installed plugin's state, as the block is: hidden
+    // with it, the mode is worked out as for a plugin with none (#197).
+    it.each(routes)(
+      "$route withholds the installed plugin's execution mode override with the block (#197)",
+      async ({ call, received }) => {
+        const installed = receipt('installed');
+        installed.update = UPDATE;
+        installed.installedPlugin.executionModeOverride = PluginExecutionMode.InProcess;
+        installed.assessment.validated.manifest = { ...manifest, category: 'data-gateway' };
+        received().mockResolvedValue(installed);
+        inventory.existsUnderCeiling.mockResolvedValue(false);
+
+        const result = await firstValueFrom(call());
+
+        expect(result.executionMode).toEqual({
+          effective: PluginExecutionMode.SeparateProcess,
+          requested: null,
+          override: null,
+        });
+      },
+    );
+
+    // The receiver reads the update and the installed plugin apart, so a
+    // reinstall and an override between the two reads arrive as an override
+    // with no block. The override is still the plugin's state (#197).
+    it.each(routes)(
+      '$route withholds an override that arrives with no update block outside the ceiling (#197)',
+      async ({ call, received }) => {
+        const installed = receipt('installed');
+        installed.installedPlugin.executionModeOverride = PluginExecutionMode.InProcess;
+        installed.assessment.validated.manifest = { ...manifest, category: 'data-gateway' };
+        received().mockResolvedValue(installed);
+        inventory.existsUnderCeiling.mockResolvedValue(false);
+
+        const result = await firstValueFrom(call());
+
+        expect(inventory.existsUnderCeiling).toHaveBeenCalledTimes(1);
+        expect(result.update).toBeNull();
+        expect(result.executionMode).toEqual({
+          effective: PluginExecutionMode.SeparateProcess,
+          requested: null,
+          override: null,
+        });
+      },
+    );
+
+    it.each(routes)(
+      '$route presents an override that arrives with no update block under the ceiling (#197)',
+      async ({ call, received }) => {
+        const installed = receipt('installed');
+        installed.installedPlugin.executionModeOverride = PluginExecutionMode.InProcess;
+        installed.assessment.validated.manifest = { ...manifest, category: 'data-gateway' };
+        received().mockResolvedValue(installed);
+
+        const result = await firstValueFrom(call());
+
+        expect(result.executionMode).toEqual({
+          effective: PluginExecutionMode.InProcess,
+          requested: null,
+          override: PluginExecutionMode.InProcess,
+        });
+      },
+    );
 
     it.each(routes)('$route presents the block for a plugin under the ceiling', async ({ call, received }) => {
       const installed = receipt('installed');

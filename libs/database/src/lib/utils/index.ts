@@ -14,6 +14,7 @@ export * from './permission-conditions';
 export * from './plugin-active-manifest-reader';
 export * from './plugin-grant.constants';
 export * from './plugin-load';
+export * from './plugin-not-running';
 export * from './plugin-secret-names';
 export * from './plugin-unit-enablement';
 export * from './prisma-errors';

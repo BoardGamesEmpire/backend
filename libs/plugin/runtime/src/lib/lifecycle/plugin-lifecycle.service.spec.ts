@@ -11,13 +11,20 @@ import { Logger } from '@nestjs/common';
 import { PluginConfigValidationError, PluginSettingsUndeclaredError } from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import { PluginUnitSwitchedOffEvent, PluginUnitSwitchedOnEvent } from '../events/consent-unit.events';
-import { PluginConfigUpdatedEvent, PluginUninstalledEvent } from '../events/plugin.events';
+import {
+  PluginConfigUpdatedEvent,
+  PluginExecutionModeChangedEvent,
+  PluginUninstalledEvent,
+} from '../events/plugin.events';
+import { PluginExecutionPolicy } from '../execution/plugin-execution-policy.service';
 import type { PluginGrantAuthorityService } from '../grants/plugin-grant-authority.service';
 import type { PluginInstanceRegistry } from '../loader/plugin-instance-registry';
 import type { ClaimedPluginRow } from '../manifest/manifest-move';
+import type { PluginModuleOptions } from '../plugin-module.options';
 import { PluginSecretService } from '../secrets/plugin-secret.service';
 import { buildPluginModuleOptions } from '../testing/plugin-module-options.fixture';
 import {
+  PluginExecutionModeUnsupportedError,
   PluginLifecycleAuthorityError,
   PluginLifecycleManifestError,
   PluginLifecycleNotFoundError,
@@ -28,6 +35,9 @@ import { PluginLifecycleService } from './plugin-lifecycle.service';
 
 describe('PluginLifecycleService', () => {
   const options = buildPluginModuleOptions();
+
+  /** The shipped set is empty until the driver proxy ships; these specs name data-gateway as able to run apart (#197). */
+  const executionPolicy = new PluginExecutionPolicy(new Set([PluginCategory.DataGateway]), '26.14.0');
 
   /** The server part's schema types webhookUrl as a string (#581). */
   const activeManifest = buildPluginManifest({
@@ -40,7 +50,7 @@ describe('PluginLifecycleService', () => {
     version: '1.2.0',
     category: PluginCategory.FeedbackSink,
     scope: PluginScope.Server,
-    executionMode: PluginExecutionMode.InProcess,
+    executionModeOverride: null,
     enabled: false,
     manifestJson: activeManifest as unknown as Prisma.JsonValue,
     config: {},
@@ -95,6 +105,24 @@ describe('PluginLifecycleService', () => {
   let secrets: PluginSecretService;
   let service: PluginLifecycleService;
 
+  /** The service over this spec's mocks, in a process with `moduleOptions`. */
+  const lifecycleService = (moduleOptions: PluginModuleOptions): PluginLifecycleService =>
+    new PluginLifecycleService(
+      db as never,
+      authority as unknown as PluginGrantAuthorityService,
+      registry as unknown as PluginInstanceRegistry,
+      new PluginConfigSchemaService(),
+      secrets,
+      emitter as never,
+      moduleOptions,
+      executionPolicy,
+    );
+
+  /** The api's: it loads every category but data-gateway, which the coordinator loads (#1083). */
+  const API_OPTIONS = buildPluginModuleOptions({
+    loadCategories: Object.values(PluginCategory).filter((c) => c !== PluginCategory.DataGateway),
+  });
+
   beforeAll(() => {
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
@@ -111,15 +139,7 @@ describe('PluginLifecycleService', () => {
       >[0]),
     );
 
-    service = new PluginLifecycleService(
-      db as never,
-      authority as unknown as PluginGrantAuthorityService,
-      registry as unknown as PluginInstanceRegistry,
-      new PluginConfigSchemaService(),
-      secrets,
-      emitter as never,
-      options,
-    );
+    service = lifecycleService(options);
 
     db.$transaction.mockImplementation((cb) => cb(db));
     db.plugin.updateMany.mockResolvedValue({ count: 1 });
@@ -291,18 +311,7 @@ describe('PluginLifecycleService', () => {
 
       beforeEach(() => {
         loads.rows = [];
-        // The api's categories: every one but data-gateway.
-        apiService = new PluginLifecycleService(
-          db as never,
-          authority as unknown as PluginGrantAuthorityService,
-          registry as unknown as PluginInstanceRegistry,
-          new PluginConfigSchemaService(),
-          secrets,
-          emitter as never,
-          buildPluginModuleOptions({
-            loadCategories: Object.values(PluginCategory).filter((c) => c !== PluginCategory.DataGateway),
-          }),
-        );
+        apiService = lifecycleService(API_OPTIONS);
         // This process never registered it; only a load record can say it is loaded.
         registry.has.mockReturnValue(false);
         db.pluginProcessLoad.findFirst.mockImplementation(loads.findFirst as never);
@@ -1345,6 +1354,260 @@ describe('PluginLifecycleService', () => {
         PluginLifecycleTombstonedError,
       );
       expect(emitter.emit).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('setExecutionModeOverride (#197, #579)', () => {
+    /** A data-gateway plugin: the category the spec's policy lets run apart. */
+    const gateway = (overrides: Partial<Plugin> = {}): Plugin =>
+      makePlugin({ category: PluginCategory.DataGateway, ...overrides });
+
+    /** The row the write claims under its lock, as the read before the transaction found it. */
+    const claimOf = (plugin: Plugin) => ({
+      uninstalled_at: plugin.uninstalledAt,
+      category: plugin.category,
+      enabled: plugin.enabled,
+      execution_mode_override: plugin.executionModeOverride,
+    });
+
+    /** Arranges the read, the locked claim and the re-read after the write. */
+    const arrange = (plugin: Plugin, written: Partial<Plugin>): void => {
+      db.plugin.findUnique.mockResolvedValue(plugin);
+      db.$queryRaw.mockResolvedValue([claimOf(plugin)] as never);
+      db.plugin.findUniqueOrThrow.mockResolvedValue({ ...plugin, ...written });
+    };
+
+    const write = () => db.plugin.updateMany.mock.calls[0]?.[0];
+
+    it('sets an override and marks restartRequired when the effective mode changes (#579)', async () => {
+      // No override: a data-gateway plugin runs apart; InProcess changes that.
+      const plugin = gateway({ enabled: true });
+      arrange(plugin, { executionModeOverride: PluginExecutionMode.InProcess, restartRequired: true });
+
+      const result = await service.setExecutionModeOverride({
+        slug: 'demo-sink',
+        actorId: 'admin-1',
+        mode: PluginExecutionMode.InProcess,
+      });
+
+      expect(result.executionModeOverride).toBe(PluginExecutionMode.InProcess);
+      expect(write()).toEqual({
+        where: { id: 'plugin-1', uninstalledAt: null },
+        data: { executionModeOverride: PluginExecutionMode.InProcess, restartRequired: true },
+      });
+      // The write reads the switch, the category and the override under the
+      // row lock, so a racing switch, update or override write can't leave it
+      // deciding from a stale read (#197).
+      const [strings] = db.$queryRaw.mock.calls[0] as unknown as [TemplateStringsArray];
+      expect(rawQueryText(strings)).toBe(
+        'SELECT uninstalled_at, category, enabled, execution_mode_override FROM plugins WHERE id = ? FOR NO KEY UPDATE',
+      );
+
+      const event = emittedEvent<PluginExecutionModeChangedEvent>(PluginEvent.ExecutionModeChanged);
+      expect(event).toBeInstanceOf(PluginExecutionModeChangedEvent);
+      expect(event.before).toEqual({ id: 'plugin-1', slug: 'demo-sink', executionModeOverride: null });
+      expect(event.after).toEqual({
+        id: 'plugin-1',
+        slug: 'demo-sink',
+        executionModeOverride: PluginExecutionMode.InProcess,
+      });
+      expect(event.subjectId).toBe('plugin-1');
+    });
+
+    it("changing the override of a switched-off plugin that isn't loaded leaves restartRequired alone", async () => {
+      // Its next switch-on is a cold one, which asks for the restart itself.
+      registry.has.mockReturnValue(false);
+      const plugin = gateway({ enabled: false });
+      arrange(plugin, { executionModeOverride: PluginExecutionMode.InProcess });
+
+      await service.setExecutionModeOverride({
+        slug: 'demo-sink',
+        actorId: 'admin-1',
+        mode: PluginExecutionMode.InProcess,
+      });
+
+      expect(write()?.data).toEqual({ executionModeOverride: PluginExecutionMode.InProcess });
+      expect(emittedEvent(PluginEvent.ExecutionModeChanged)).toBeInstanceOf(PluginExecutionModeChangedEvent);
+    });
+
+    it('changing the override of a switched-off plugin still loaded marks restartRequired (#579)', async () => {
+      // A warm switch-on would serve the loaded instance in the mode it was
+      // loaded in and ask for no restart, so the override write asks for it.
+      registry.has.mockReturnValue(true);
+      const plugin = gateway({ enabled: false });
+      arrange(plugin, { executionModeOverride: PluginExecutionMode.InProcess, restartRequired: true });
+
+      await service.setExecutionModeOverride({
+        slug: 'demo-sink',
+        actorId: 'admin-1',
+        mode: PluginExecutionMode.InProcess,
+      });
+
+      expect(write()?.data).toEqual({ executionModeOverride: PluginExecutionMode.InProcess, restartRequired: true });
+      // Asked before the lock, through the pool, never inside the transaction.
+      expect(registry.has.mock.invocationCallOrder[0]).toBeLessThan(db.$transaction.mock.invocationCallOrder[0]);
+    });
+
+    it('asks a load record whether a plugin another process loads is still loaded, before the lock (#579, #1083)', async () => {
+      const loads = fakePluginLoadRecords();
+      loads.rows = [
+        {
+          slug: 'demo-sink',
+          processRole: 'coordinator',
+          installedAt: new Date(0),
+          ready: true,
+          heartbeatAt: new Date(),
+        },
+      ];
+      db.pluginProcessLoad.findFirst.mockImplementation(loads.findFirst as never);
+      const apiService = lifecycleService(API_OPTIONS);
+      registry.has.mockReturnValue(false);
+      const plugin = gateway({ enabled: false });
+      arrange(plugin, { executionModeOverride: PluginExecutionMode.InProcess, restartRequired: true });
+
+      await apiService.setExecutionModeOverride({
+        slug: 'demo-sink',
+        actorId: 'admin-1',
+        mode: PluginExecutionMode.InProcess,
+      });
+
+      expect(write()?.data).toEqual({ executionModeOverride: PluginExecutionMode.InProcess, restartRequired: true });
+      expect(db.pluginProcessLoad.findFirst.mock.invocationCallOrder[0]).toBeLessThan(
+        db.$transaction.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('an override equal to the default sets no restartRequired', async () => {
+      // A data-gateway plugin already runs apart, so choosing that changes nothing it runs in.
+      const plugin = gateway({ enabled: true });
+      arrange(plugin, { executionModeOverride: PluginExecutionMode.SeparateProcess });
+
+      await service.setExecutionModeOverride({
+        slug: 'demo-sink',
+        actorId: 'admin-1',
+        mode: PluginExecutionMode.SeparateProcess,
+      });
+
+      expect(write()?.data).toEqual({ executionModeOverride: PluginExecutionMode.SeparateProcess });
+    });
+
+    it('clearing an override back to the default marks restartRequired when the effective mode changes (#579)', async () => {
+      const plugin = gateway({ enabled: true, executionModeOverride: PluginExecutionMode.InProcess });
+      arrange(plugin, { executionModeOverride: null, restartRequired: true });
+
+      await service.setExecutionModeOverride({ slug: 'demo-sink', actorId: 'admin-1', mode: null });
+
+      expect(write()?.data).toEqual({ executionModeOverride: null, restartRequired: true });
+      expect(emittedEvent<PluginExecutionModeChangedEvent>(PluginEvent.ExecutionModeChanged).after).toEqual({
+        id: 'plugin-1',
+        slug: 'demo-sink',
+        executionModeOverride: null,
+      });
+    });
+
+    it("refuses SeparateProcess for a category that can't run apart", async () => {
+      db.plugin.findUnique.mockResolvedValue(makePlugin({ category: PluginCategory.FeedbackSink, enabled: true }));
+
+      const refusal = service.setExecutionModeOverride({
+        slug: 'demo-sink',
+        actorId: 'admin-1',
+        mode: PluginExecutionMode.SeparateProcess,
+      });
+
+      await expect(refusal).rejects.toThrow(PluginExecutionModeUnsupportedError);
+      await expect(refusal).rejects.toMatchObject({ slug: 'demo-sink', category: 'feedback-sink' });
+      expect(db.$transaction).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
+    });
+
+    it("re-checks the category under the row lock: an update that moved it to one that can't run apart is refused (#197)", async () => {
+      const plugin = gateway({ enabled: true });
+      db.plugin.findUnique.mockResolvedValue(plugin);
+      db.$queryRaw.mockResolvedValue([{ ...claimOf(plugin), category: PluginCategory.FeedbackSink }] as never);
+
+      await expect(
+        service.setExecutionModeOverride({
+          slug: 'demo-sink',
+          actorId: 'admin-1',
+          mode: PluginExecutionMode.SeparateProcess,
+        }),
+      ).rejects.toThrow(PluginExecutionModeUnsupportedError);
+      expect(db.plugin.updateMany).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
+    });
+
+    it('a repeat write emits nothing', async () => {
+      const plugin = gateway({ enabled: true, executionModeOverride: PluginExecutionMode.InProcess });
+      db.plugin.findUnique.mockResolvedValue(plugin);
+
+      const result = await service.setExecutionModeOverride({
+        slug: 'demo-sink',
+        actorId: 'admin-1',
+        mode: PluginExecutionMode.InProcess,
+      });
+
+      expect(result).toBe(plugin);
+      expect(db.$transaction).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
+    });
+
+    it('a write another server admin already made while this one waited for the row writes and emits nothing (#197)', async () => {
+      const plugin = gateway({ enabled: true });
+      arrange(plugin, { executionModeOverride: PluginExecutionMode.InProcess });
+      db.$queryRaw.mockResolvedValue([
+        { ...claimOf(plugin), execution_mode_override: PluginExecutionMode.InProcess },
+      ] as never);
+
+      const result = await service.setExecutionModeOverride({
+        slug: 'demo-sink',
+        actorId: 'admin-1',
+        mode: PluginExecutionMode.InProcess,
+      });
+
+      expect(result.executionModeOverride).toBe(PluginExecutionMode.InProcess);
+      expect(db.plugin.updateMany).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
+    });
+
+    it('refuses a tombstoned plugin', async () => {
+      db.plugin.findUnique.mockResolvedValue(gateway({ uninstalledAt: new Date('2026-08-01T00:00:00Z') }));
+
+      await expect(
+        service.setExecutionModeOverride({
+          slug: 'demo-sink',
+          actorId: 'admin-1',
+          mode: PluginExecutionMode.InProcess,
+        }),
+      ).rejects.toThrow(PluginLifecycleTombstonedError);
+      expect(db.plugin.updateMany).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
+    });
+
+    it('refuses a plugin uninstalled while the write waited for the row', async () => {
+      const plugin = gateway({ enabled: true });
+      db.plugin.findUnique.mockResolvedValue(plugin);
+      db.$queryRaw.mockResolvedValue([
+        { ...claimOf(plugin), uninstalled_at: new Date('2026-08-01T00:00:00Z') },
+      ] as never);
+
+      await expect(
+        service.setExecutionModeOverride({
+          slug: 'demo-sink',
+          actorId: 'admin-1',
+          mode: PluginExecutionMode.InProcess,
+        }),
+      ).rejects.toThrow(PluginLifecycleTombstonedError);
+      expect(db.plugin.updateMany).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
+    });
+
+    it('requires a server admin', async () => {
+      authority.isServerAdmin.mockResolvedValue(false);
+
+      await expect(
+        service.setExecutionModeOverride({ slug: 'demo-sink', actorId: 'intruder', mode: null }),
+      ).rejects.toThrow(PluginLifecycleAuthorityError);
+      expect(db.plugin.findUnique).not.toHaveBeenCalled();
     });
   });
 });

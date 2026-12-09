@@ -16,6 +16,12 @@ import { PluginConsentStandingService } from './consent/plugin-consent-standing.
 import { PluginServerConsentActService } from './consent/plugin-server-consent-act.service';
 import { PluginContextFactory } from './context/plugin-context.factory';
 import { PluginUnitSettingsReader } from './context/plugin-unit-settings.reader';
+import {
+  NODE_VERSION_TOKEN,
+  SEPARATE_PROCESS_CATEGORIES,
+  SEPARATE_PROCESS_CATEGORIES_TOKEN,
+} from './execution/execution-mode';
+import { PluginExecutionPolicy } from './execution/plugin-execution-policy.service';
 import { PluginFeatureStateService } from './features/plugin-feature-state.service';
 import { PluginGrantAuthorityService } from './grants/plugin-grant-authority.service';
 import { PluginInstallerService } from './install/plugin-installer.service';
@@ -75,6 +81,8 @@ import { PluginUpdateService } from './update/plugin-update.service';
   providers: [
     { provide: PLUGIN_MODULE_IMPORTER, useClass: DynamicImportPluginModuleImporter },
     { provide: PLUGIN_ACTIVE_MANIFEST_READER, useClass: StoredActiveManifestReader },
+    { provide: SEPARATE_PROCESS_CATEGORIES_TOKEN, useValue: SEPARATE_PROCESS_CATEGORIES },
+    { provide: NODE_VERSION_TOKEN, useValue: process.versions.node },
     PluginActivityReader,
     PluginActivityRecorder,
     PluginActivityStore,
@@ -85,6 +93,7 @@ import { PluginUpdateService } from './update/plugin-update.service';
     PluginConsentStandingService,
     PluginServerConsentActService,
     PluginDirectoryResolverService,
+    PluginExecutionPolicy,
     PluginFeatureStateService,
     PluginInstanceRegistry,
     PluginContextFactory,
@@ -122,6 +131,8 @@ import { PluginUpdateService } from './update/plugin-update.service';
     // #1149's read-time consent standing: what a unit still owes, for the
     // API edges that report a unit's state code.
     PluginConsentStandingService,
+    // #197's execution mode policy: the one place the effective mode is worked out.
+    PluginExecutionPolicy,
     PluginFeatureStateService,
     PluginInstanceRegistry,
     PluginConfigService,

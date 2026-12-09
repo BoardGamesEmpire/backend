@@ -27,6 +27,8 @@ export * from './lib/context/plugin-unit-settings.reader';
 export * from './lib/events/consent-unit.events';
 export * from './lib/events/plugin-lifecycle-event-type.map';
 export * from './lib/events/plugin.events';
+export * from './lib/execution/execution-mode';
+export * from './lib/execution/plugin-execution-policy.service';
 export * from './lib/features/feature-state.errors';
 export * from './lib/features/plugin-feature-state.service';
 export * from './lib/grants/consent-grantability';

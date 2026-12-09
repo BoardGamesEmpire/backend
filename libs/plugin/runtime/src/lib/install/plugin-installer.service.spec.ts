@@ -10,7 +10,6 @@ import type {
 import {
   PluginCategory,
   PluginConsentActKind,
-  PluginExecutionMode,
   PluginGrantScope,
   PluginGrantStatus,
   PluginScope,
@@ -23,7 +22,7 @@ import type { StaticAnalysisFinding, StaticAnalysisReport } from '@boardgamesemp
 import type { PluginArtifactDirectory, PluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import { buildPluginArtifactSha256 as sha } from '@boardgamesempire/plugin-contract';
 import type { PluginManifest } from '@boardgamesempire/plugin-manifest';
-import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
+import { buildPluginManifest, ManifestErrorCode, ManifestWarningCode } from '@boardgamesempire/plugin-manifest';
 import { Logger } from '@nestjs/common';
 import type { EventEmitter2 } from '@nestjs/event-emitter';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -32,6 +31,7 @@ import { join } from 'node:path';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import { PluginConsentActStaleError } from '../consent/plugin-consent-act.errors';
 import { PluginInstalledEvent } from '../events/plugin.events';
+import { PluginExecutionPolicy } from '../execution/plugin-execution-policy.service';
 import type { PluginGrantAuthorityService } from '../grants/plugin-grant-authority.service';
 import { PluginDirectoryLayoutError } from '../loader/loader.errors';
 import type { PluginDirectoryResolverService } from '../loader/plugin-directory-resolver.service';
@@ -48,7 +48,6 @@ import {
   PluginInstallUnknownCorePermissionError,
   PluginReinstallConflictError,
 } from './install.errors';
-import { DEFAULT_PLUGIN_EXECUTION_MODE } from './manifest-enum.maps';
 import type { PluginInstallInput } from './plugin-installer.service';
 import { PluginInstallerService } from './plugin-installer.service';
 import type { PluginStaticAnalysisService } from './plugin-static-analysis.service';
@@ -69,7 +68,7 @@ describe('PluginInstallerService', () => {
     version: '1.2.0',
     category: PluginCategory.FeedbackSink,
     scope: PluginScope.Server,
-    executionMode: PluginExecutionMode.InProcess,
+    executionModeOverride: null,
     enabled: false,
     manifestJson: {},
     config: {},
@@ -233,6 +232,7 @@ describe('PluginInstallerService', () => {
       options,
       directories as unknown as PluginDirectoryResolverService,
       { getCorrelationId: () => 'corr-1' } as unknown as AuditContextService,
+      new PluginExecutionPolicy(new Set([PluginCategory.DataGateway]), '26.14.0'),
     );
   });
 
@@ -251,7 +251,6 @@ describe('PluginInstallerService', () => {
           version: '1.2.0',
           category: 'FeedbackSink',
           scope: 'Server',
-          executionMode: 'InProcess',
           installedFromUrl: 'https://registry.example/demo-sink-1.2.0.tgz',
           installedSha256: 'a'.repeat(64),
           registrySlug: 'bge-official',
@@ -402,14 +401,11 @@ describe('PluginInstallerService', () => {
       expect(analyzer.analyze).toHaveBeenCalledWith(directory(), { deepScan: true });
     });
 
-    it('omits executionMode when the manifest carries no hint, leaving the column default', async () => {
-      const manifest = buildPluginManifest();
-      delete manifest.executionMode;
-      await writeManifest(manifest);
-
+    it('never writes an execution mode override on install (#579)', async () => {
       await service.install(input());
 
       const [{ data }] = db.plugin.create.mock.calls[0] as [{ data: Record<string, unknown> }];
+      expect('executionModeOverride' in data).toBe(false);
       expect('executionMode' in data).toBe(false);
     });
   });
@@ -573,6 +569,28 @@ describe('PluginInstallerService', () => {
       expect(db.$transaction).not.toHaveBeenCalled();
       expect(db.plugin.create).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
+    });
+
+    it('installer.assess refuses an unsupported request with PluginInstallManifestError carrying the issue (#579)', async () => {
+      await writeManifest(buildPluginManifest({ executionMode: 'separate-process' }));
+
+      const failure = await service.assess(directory()).catch((error: unknown) => error);
+
+      expect(failure).toBeInstanceOf(PluginInstallManifestError);
+      expect((failure as PluginInstallManifestError).issues).toEqual([
+        expect.objectContaining({ code: ManifestErrorCode.EXECUTION_MODE_UNSUPPORTED, path: 'executionMode' }),
+      ]);
+      expect(analyzer.analyze).not.toHaveBeenCalled();
+    });
+
+    it('warns, and does not refuse, an in-process request where the category can run apart (#197)', async () => {
+      await writeManifest(buildPluginManifest({ category: 'data-gateway', executionMode: 'in-process' }));
+
+      const assessment = await service.assess(directory());
+
+      expect(assessment.validated.warnings).toEqual([
+        expect.objectContaining({ code: ManifestWarningCode.IN_PROCESS_REQUESTED, path: 'executionMode' }),
+      ]);
     });
 
     it("scans only the plugin's own files unless asked to go deeper (#1094)", async () => {
@@ -1119,15 +1137,11 @@ describe('PluginInstallerService', () => {
         expect(update.data).not.toHaveProperty('config');
       });
 
-      it('writes the default execution mode explicitly when the manifest carries no hint — an update cannot lean on the column default', async () => {
-        const manifest = buildPluginManifest();
-        delete manifest.executionMode;
-        await writeManifest(manifest);
-
+      it('clears the execution mode override on reinstall over a tombstone (#579)', async () => {
         await service.install(input());
 
         const [{ data }] = db.plugin.updateMany.mock.calls[0] as [{ data: Record<string, unknown> }];
-        expect(data['executionMode']).toBe(DEFAULT_PLUGIN_EXECUTION_MODE);
+        expect(data['executionModeOverride']).toBeNull();
       });
 
       it('refuses when a concurrent reinstall cleared the tombstone first', async () => {

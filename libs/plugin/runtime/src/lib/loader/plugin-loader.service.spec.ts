@@ -1,6 +1,13 @@
 import type { PluginActorScope, SystemActorScope } from '@bge/actor-context';
 import type { DatabaseService, Plugin } from '@bge/database';
-import { PluginCategory, PluginGrantScope, PluginScope, Prisma } from '@bge/database';
+import {
+  PluginCategory,
+  PluginExecutionMode,
+  PluginGrantScope,
+  PluginNotRunningReason,
+  PluginScope,
+  Prisma,
+} from '@bge/database';
 import type { MockDatabaseService } from '@bge/testing';
 import { createMockDatabaseService } from '@bge/testing';
 import type { PluginArtifactDirectory, PluginContext } from '@boardgamesempire/plugin-contract';
@@ -17,6 +24,7 @@ import type { PluginConfigService } from '../config/plugin-config.service';
 import type { PluginContextFactory } from '../context/plugin-context.factory';
 import { PluginUnitSwitchedOffEvent } from '../events/consent-unit.events';
 import { PluginLoadFailedEvent } from '../events/plugin.events';
+import { PluginExecutionPolicy } from '../execution/plugin-execution-policy.service';
 import type { PluginModuleOptions } from '../plugin-module.options';
 import type { PluginSecretSnapshotService } from '../secrets/plugin-secret-snapshot.service';
 import { buildPluginModuleOptions } from '../testing/plugin-module-options.fixture';
@@ -58,7 +66,7 @@ describe('PluginLoaderService', () => {
   let emitter: jest.Mocked<Pick<EventEmitter2, 'emit'>>;
   let systemActorScope: jest.Mocked<Pick<SystemActorScope, 'run'>>;
   let pluginActorScope: jest.Mocked<Pick<PluginActorScope, 'run'>>;
-  let recorder: jest.Mocked<Pick<PluginLoadRecorder, 'record' | 'markReady'>>;
+  let recorder: jest.Mocked<Pick<PluginLoadRecorder, 'record' | 'markReady' | 'recordNotRunning'>>;
   let loader: PluginLoaderService;
 
   const context: PluginContext = {} as PluginContext;
@@ -78,6 +86,8 @@ describe('PluginLoaderService', () => {
       config: { apiKey: 'k' },
       loadFailed: false,
       loadError: null,
+      restartRequired: false,
+      executionModeOverride: null,
       ...overrides,
     }) as Plugin;
 
@@ -125,7 +135,11 @@ describe('PluginLoaderService', () => {
     pluginActorScope = {
       run: jest.fn(<T>(_pluginId: string, _unit: unknown, _reason: string, fn: () => T): T => fn()),
     } as unknown as jest.Mocked<Pick<PluginActorScope, 'run'>>;
-    recorder = { record: jest.fn().mockResolvedValue(undefined), markReady: jest.fn().mockResolvedValue(undefined) };
+    recorder = {
+      record: jest.fn().mockResolvedValue(undefined),
+      markReady: jest.fn().mockResolvedValue(undefined),
+      recordNotRunning: jest.fn().mockResolvedValue(undefined),
+    };
     validateMock.mockReturnValue({
       manifest,
       permissionChecks: [],
@@ -137,7 +151,13 @@ describe('PluginLoaderService', () => {
     loader = buildLoader(options);
   });
 
-  const buildLoader = (loaderOptions: PluginModuleOptions): PluginLoaderService =>
+  /** No category runs apart and Node.js is new enough, unless a spec says otherwise. */
+  const defaultPolicy = new PluginExecutionPolicy(new Set(), '26.14.0');
+
+  const buildLoader = (
+    loaderOptions: PluginModuleOptions,
+    executionPolicy: PluginExecutionPolicy = defaultPolicy,
+  ): PluginLoaderService =>
     new PluginLoaderService(
       db as unknown as DatabaseService,
       directories as unknown as PluginDirectoryResolverService,
@@ -151,6 +171,7 @@ describe('PluginLoaderService', () => {
       systemActorScope as unknown as SystemActorScope,
       pluginActorScope as unknown as PluginActorScope,
       recorder as unknown as PluginLoadRecorder,
+      executionPolicy,
       loaderOptions,
     );
 
@@ -417,7 +438,10 @@ describe('PluginLoaderService', () => {
       expect(configService.evict).not.toHaveBeenCalled();
       expect(db.plugin.update).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
-      expect(error).toHaveBeenCalledWith(expect.stringContaining(`'${row.slug}'`));
+      expect(error).toHaveBeenCalledWith(
+        expect.stringContaining(`'${row.slug}'`),
+        expect.stringContaining('Error: db down'),
+      );
       error.mockRestore();
     });
 
@@ -433,7 +457,10 @@ describe('PluginLoaderService', () => {
       expect(configService.evict).not.toHaveBeenCalled();
       expect(db.plugin.update).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
-      expect(error).toHaveBeenCalledWith(expect.stringContaining(`'${row.slug}'`));
+      expect(error).toHaveBeenCalledWith(
+        expect.stringContaining(`'${row.slug}'`),
+        expect.stringContaining('Error: db down'),
+      );
       error.mockRestore();
     });
 
@@ -469,6 +496,130 @@ describe('PluginLoaderService', () => {
 
       expect(recorder.record).not.toHaveBeenCalled();
       expect(db.plugin.update).toHaveBeenCalled();
+    });
+  });
+
+  describe('a plugin whose execution mode this process cannot run (#197)', () => {
+    // DataGateway runs apart, and this process runs a Node.js too old for it.
+    const oldNode = new PluginExecutionPolicy(new Set([PluginCategory.DataGateway]), '24.14.1');
+    const gatewayRow = (overrides: Partial<Plugin> = {}) =>
+      makePluginRow({ category: PluginCategory.DataGateway, ...overrides });
+
+    it('skips a separate-process plugin on Node below 25 without quarantining it (#197)', async () => {
+      const row = gatewayRow();
+      db.plugin.findMany.mockResolvedValue([row]);
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+
+      await buildLoader(options, oldNode).loadAllEnabled();
+
+      expect(recorder.recordNotRunning).toHaveBeenCalledWith(
+        row.slug,
+        sha('a'),
+        row.installedAt,
+        PluginNotRunningReason.SeparateProcessUnavailable,
+      );
+      expect(recorder.record).not.toHaveBeenCalled();
+      expect(directories.resolve).not.toHaveBeenCalled();
+      expect(importer.importModule).not.toHaveBeenCalled();
+      expect(registry.has(row.slug)).toBe(false);
+      expect(db.plugin.update).not.toHaveBeenCalled();
+      expect(db.plugin.updateMany).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalledWith(PluginLoadFailedEvent.eventName, expect.anything());
+      expect(error).toHaveBeenCalledWith(
+        "Plugin 'demo-sink' runs in its own process, which needs Node.js 25 or later; this process runs " +
+          'Node.js 24.14.1. It is switched on but not running.',
+      );
+      error.mockRestore();
+    });
+
+    it('loads it in-process when a server admin overrides it to InProcess (#197)', async () => {
+      const row = gatewayRow({ executionModeOverride: PluginExecutionMode.InProcess });
+      db.plugin.findMany.mockResolvedValue([row]);
+      directories.resolve.mockResolvedValue(await scaffoldDirectory(row.slug));
+      importer.importModule.mockResolvedValue({ default: jest.fn().mockReturnValue({}) });
+
+      await buildLoader(options, oldNode).loadAllEnabled();
+
+      expect(recorder.recordNotRunning).not.toHaveBeenCalled();
+      expect(recorder.record).toHaveBeenCalledWith(row.slug, sha('a'), row.installedAt);
+      expect(registry.has(row.slug)).toBe(true);
+    });
+
+    // A restart can't change what this process runs, so a restart owed from
+    // the cold enable is cleared as a load clears it; the inventory's
+    // notRunning says why the plugin isn't running (#197).
+    it('clears restartRequired as a load does, and nothing else', async () => {
+      db.plugin.findMany.mockResolvedValue([
+        gatewayRow({ restartRequired: true, loadFailed: true, loadError: 'old failure' }),
+      ]);
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+
+      await buildLoader(options, oldNode).loadAllEnabled();
+
+      expect(db.plugin.update).toHaveBeenCalledTimes(1);
+      expect(db.plugin.update).toHaveBeenCalledWith({ where: { id: 'plugin-1' }, data: { restartRequired: false } });
+      error.mockRestore();
+    });
+
+    it('a failed write of the skip is logged and quarantines nothing (#197)', async () => {
+      db.plugin.findMany.mockResolvedValue([gatewayRow({ restartRequired: true })]);
+      recorder.recordNotRunning.mockRejectedValue(new Error('db blip'));
+      db.plugin.update.mockRejectedValue(new Error('db down'));
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+
+      await buildLoader(options, oldNode).loadAllEnabled();
+
+      expect(db.plugin.updateMany).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
+      // Through logFailure, so each record keeps its stack (#1426).
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('db blip'), expect.stringContaining('Error: db blip'));
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('db down'), expect.stringContaining('Error: db down'));
+      error.mockRestore();
+    });
+
+    it('records no skip for a checksum that is not one, as a load records none (#197)', async () => {
+      db.plugin.findMany.mockResolvedValue([gatewayRow({ installedSha256: 'not-a-checksum' })]);
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+
+      await buildLoader(options, oldNode).loadAllEnabled();
+
+      expect(recorder.recordNotRunning).not.toHaveBeenCalled();
+      expect(importer.importModule).not.toHaveBeenCalled();
+      expect(db.plugin.updateMany).not.toHaveBeenCalled();
+      error.mockRestore();
+    });
+
+    // The manifest is judged first: a fault in the plugin quarantines it
+    // whatever this process can run, as it would on a new enough Node.js (#197).
+    it('still quarantines one whose stored manifest fails re-validation (#197)', async () => {
+      db.plugin.findMany.mockResolvedValue([gatewayRow()]);
+      validateMock.mockImplementation(() => {
+        throw new Error('manifest drifted');
+      });
+
+      await buildLoader(options, oldNode).loadAllEnabled();
+
+      expect(recorder.recordNotRunning).not.toHaveBeenCalled();
+      expect(db.plugin.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ loadError: 'manifest drifted' }) }),
+      );
+    });
+
+    it('loads a separate-process plugin as before on Node 25 or later', async () => {
+      // Until the child host lands, the loader runs it in this process; what
+      // matters here is that a new enough Node.js never skips it.
+      const row = gatewayRow();
+      db.plugin.findMany.mockResolvedValue([row]);
+      directories.resolve.mockResolvedValue(await scaffoldDirectory(row.slug));
+      importer.importModule.mockResolvedValue({ default: jest.fn().mockReturnValue({}) });
+
+      await buildLoader(
+        options,
+        new PluginExecutionPolicy(new Set([PluginCategory.DataGateway]), '25.0.0'),
+      ).loadAllEnabled();
+
+      expect(recorder.recordNotRunning).not.toHaveBeenCalled();
+      expect(registry.has(row.slug)).toBe(true);
     });
   });
 
@@ -552,7 +703,10 @@ describe('PluginLoaderService', () => {
       expect(registry.has('moved-sink')).toBe(false);
       expect(registry.isEnabled('healthy-sink')).toBe(true);
       expect(warn).toHaveBeenCalledWith(expect.stringContaining(`'moved-sink'`));
-      expect(error).not.toHaveBeenCalledWith(expect.stringContaining('Failed to persist quarantine'));
+      expect(error).not.toHaveBeenCalledWith(
+        expect.stringContaining('Failed to persist quarantine'),
+        expect.anything(),
+      );
       warn.mockRestore();
       error.mockRestore();
     });
@@ -567,7 +721,10 @@ describe('PluginLoaderService', () => {
       await loader.loadAllEnabled();
 
       expect(emitter.emit).not.toHaveBeenCalled();
-      expect(error).toHaveBeenCalledWith(expect.stringContaining('Failed to persist quarantine'));
+      expect(error).toHaveBeenCalledWith(
+        expect.stringContaining('Failed to persist quarantine'),
+        expect.stringContaining('Error: connection lost'),
+      );
       error.mockRestore();
     });
 
@@ -860,6 +1017,33 @@ describe('PluginLoaderService', () => {
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('webhookUrl'));
       // Skipped, not stopped: the boot goes on to the next plugin.
       expect(registry.isEnabled('healthy-sink')).toBe(true);
+      warn.mockRestore();
+    });
+
+    // The runtime is judged first: no settings write lets this process run
+    // the plugin, so the skip's record and reason come whatever the settings
+    // say, and the inventory names the cause that holds after the fix (#197).
+    it("records the skip of a plugin this process can't run though its settings fail too (#197)", async () => {
+      const unsettled = makePluginRow({ category: PluginCategory.DataGateway, config: {} });
+      db.plugin.findMany.mockResolvedValue([unsettled]);
+      validateMock.mockReturnValue(validatedWith(requiringSchema));
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+
+      await buildLoader(
+        options,
+        new PluginExecutionPolicy(new Set([PluginCategory.DataGateway]), '24.14.1'),
+      ).loadAllEnabled();
+
+      expect(recorder.recordNotRunning).toHaveBeenCalledWith(
+        unsettled.slug,
+        sha('a'),
+        unsettled.installedAt,
+        PluginNotRunningReason.SeparateProcessUnavailable,
+      );
+      expectNothingLoadedOrQuarantined(unsettled.slug);
+      expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('webhookUrl'));
+      error.mockRestore();
       warn.mockRestore();
     });
 

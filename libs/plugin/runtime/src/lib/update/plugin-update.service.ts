@@ -4,6 +4,7 @@ import {
   DatabaseService,
   PluginCategory,
   PluginConsentActKind,
+  PluginExecutionMode,
   PluginGrantScope,
   PluginGrantStatus,
   Prisma,
@@ -19,6 +20,7 @@ import { parsePluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import type {
   ManifestWarning,
   NormalizedPermissionRequest,
+  PluginCategoryValue,
   PluginManifestValidationResult,
 } from '@boardgamesempire/plugin-manifest';
 import {
@@ -56,6 +58,7 @@ import {
   UserPluginReconsentRequestedEvent,
   UserPluginUpdatedEvent,
 } from '../events/plugin.events';
+import { PluginExecutionPolicy } from '../execution/plugin-execution-policy.service';
 import { PluginGrantAuthorityService } from '../grants/plugin-grant-authority.service';
 import {
   collectAttendanceOnlyViolations,
@@ -88,6 +91,7 @@ import {
   PluginUpdateAuthorityError,
   PluginUpdateCriticalConfirmationError,
   PluginUpdateDataGatewayNameConflictError,
+  PluginUpdateExecutionModeOverrideUnsupportedError,
   PluginUpdateForbiddenPermissionError,
   PluginUpdateManifestError,
   PluginUpdateManifestSource,
@@ -415,6 +419,7 @@ export const PLUGIN_UPDATE_STAGING_REFUSALS = [
   'staged_update_waiting',
   'active_manifest_unreadable',
   'data_gateway_name_taken',
+  'execution_mode_override_unsupported',
 ] as const;
 
 /**
@@ -433,6 +438,10 @@ export const PLUGIN_UPDATE_STAGING_REFUSALS = [
  *   be read, so nothing can be compared against it.
  * - `data_gateway_name_taken`: the update would be activated at once, and its
  *   move into data-gateway would take a DataGateway name another row holds.
+ * - `execution_mode_override_unsupported`: a server admin chose to run the
+ *   plugin in a separate process, and the update moves it to a category that
+ *   can't run that way (#197). Staging answers 409 until the choice is
+ *   cleared.
  */
 export type PluginUpdateStagingRefusal = (typeof PLUGIN_UPDATE_STAGING_REFUSALS)[number];
 
@@ -683,7 +692,7 @@ interface ActivationOutcome {
  * sets `restartRequired`; the running instance continues on the prior code
  * until the next boot, where the loader clears the flag. No forced restart:
  * updating several plugins in one sitting must not bounce the server N
- * times. A real teardown path arrives with #197's worker mode.
+ * times. A real teardown path arrives with #197's separate-process mode.
  *
  * No consent decision is deleted by activation (#1152). A decision the new
  * manifest does not request at its scope is kept and confers nothing, and it
@@ -715,6 +724,7 @@ export class PluginUpdateService {
     private readonly directories: PluginDirectoryResolverService,
     private readonly auditContext: AuditContextService,
     private readonly consentNotifier: PluginConsentNotifier,
+    private readonly executionPolicy: PluginExecutionPolicy,
   ) {}
 
   async stage(input: PluginUpdateStageInput): Promise<PluginUpdateStageResult> {
@@ -741,6 +751,9 @@ export class PluginUpdateService {
     const plugin = await this.loadUpdatablePlugin(directory.slug);
 
     const next = await this.validateNextManifest(directory, plugin);
+    // Early, for the better error; the activation's locked read checks again,
+    // against an override set after this read (#197).
+    this.assertExecutionModeOverrideFits(plugin.slug, plugin.executionModeOverride, next.manifest.category);
 
     // Refuse rather than supersede (see PluginUpdatePendingConflictError):
     // checked after validation so a malformed incoming manifest is reported
@@ -910,11 +923,12 @@ export class PluginUpdateService {
    * staged-update read run too, so what the server admin is shown and what
    * staging does cannot disagree.
    *
-   * The refusal follows `stage()`'s precedence: a staged update already
-   * waiting first, then a taken DataGateway name for an update that would be
-   * activated at once. An update that waits for approval under a taken name
-   * is not refused, since the name can be freed before the update approval;
-   * the name is reported in the changes.
+   * The refusal follows `stage()`'s precedence: a server admin's
+   * separate-process override the next category can't honour first (#197),
+   * then a staged update already waiting, then a taken DataGateway name for
+   * an update that would be activated at once. An update that waits for
+   * approval under a taken name is not refused, since the name can be freed
+   * before the update approval; the name is reported in the changes.
    *
    * A read and nothing else: no actor (the caller checks authority, as for
    * `PluginInstallerService.assess`), no directory confirmation, no static
@@ -927,7 +941,9 @@ export class PluginUpdateService {
    * active manifest is reported here while staging answers the staged-update
    * conflict, and a new manifest that requests a forbidden permission throws
    * the forbidden-permission refusal here while staging answers the
-   * staged-update conflict.
+   * staged-update conflict. Likewise, with an override the next category
+   * can't honour and an unreadable active manifest, staging answers the
+   * override's 409 while this reports `active_manifest_unreadable`.
    */
   async assess(directory: PluginArtifactDirectory): Promise<PluginUpdateAssessment | null> {
     const plugin = await this.db.plugin.findUnique({ where: { slug: directory.slug } });
@@ -960,11 +976,26 @@ export class PluginUpdateService {
       return { activeVersion: plugin.version, refusal: 'active_manifest_unreadable', changes: null };
     }
 
-    return { activeVersion: plugin.version, refusal: this.stagingRefusal(plugin, changes), changes };
+    return { activeVersion: plugin.version, refusal: this.stagingRefusal(plugin, next, changes), changes };
   }
 
   /** The refusal staging would answer, in `stage()`'s order, for an update whose changes could be worked out (#1096). */
-  private stagingRefusal(plugin: Plugin, changes: PluginUpdateChanges): PluginUpdateStagingRefusal | null {
+  private stagingRefusal(
+    plugin: Plugin,
+    next: PluginManifestValidationResult,
+    changes: PluginUpdateChanges,
+  ): PluginUpdateStagingRefusal | null {
+    // The policy's rule, which stage(), approve() and the activation throw on
+    // through assertExecutionModeOverrideFits (#197, #1096).
+    if (
+      !this.executionPolicy.overrideHonoured(
+        plugin.executionModeOverride,
+        MANIFEST_CATEGORY_TO_PRISMA[next.manifest.category],
+      )
+    ) {
+      return 'execution_mode_override_unsupported';
+    }
+
     if (plugin.pendingVersion !== null) {
       return 'staged_update_waiting';
     }
@@ -985,6 +1016,12 @@ export class PluginUpdateService {
 
     const { plugin, active, next, corePermissions, comparison, decisions, provenance } =
       await this.resolvePendingUpdate(await this.loadUpdatablePlugin(input.slug), { stagingId: input.stagingId });
+
+    // Early, for the better error: an override set since staging is refused
+    // before any challenge the server admin could answer to no purpose. The
+    // activation's locked read checks again, and that check is the one that
+    // holds against a change landing after this read (#197).
+    this.assertExecutionModeOverrideFits(plugin.slug, plugin.executionModeOverride, next.manifest.category);
 
     // Before the Critical confirmation, whose set a stale read may also have
     // named wrong. The catalog risks here are the ones the transaction stamps,
@@ -1067,6 +1104,23 @@ export class PluginUpdateService {
         outstanding: candidate.outstanding,
       })),
     };
+  }
+
+  /**
+   * The manifest warnings staging answered for the manifest this row has
+   * staged (`'pending'`) or runs (`'active'`), worked out again by the same
+   * validation staging ran on it, the categories that can run apart included
+   * (#197). A repeated staging answers as the first did (ADR 0002), and the
+   * warnings are never stored. Reads nothing: the manifest is the row's.
+   *
+   * Throws `PluginUpdateManifestError`, naming that stored manifest, when it no
+   * longer passes that validation, as after a BGE upgrade past its range.
+   */
+  stagingWarnings(plugin: Plugin, manifest: 'pending' | 'active'): readonly ManifestWarning[] {
+    const json = manifest === 'pending' ? plugin.pendingManifestJson : plugin.manifestJson;
+
+    return this.validate(json, plugin.slug, { enforceBgeCompat: true, judgeExecutionMode: true, label: manifest })
+      .warnings;
   }
 
   /**
@@ -1545,7 +1599,7 @@ export class PluginUpdateService {
       );
     }
 
-    const next = this.validate(raw, directory.slug, { enforceBgeCompat: true, label: 'new' });
+    const next = this.validate(raw, directory.slug, { enforceBgeCompat: true, judgeExecutionMode: true, label: 'new' });
 
     if (next.manifest.slug !== plugin.slug) {
       throw new PluginUpdateManifestError(
@@ -1593,16 +1647,32 @@ export class PluginUpdateService {
     return validated;
   }
 
+  /**
+   * `judgeExecutionMode` passes the categories that can run apart, so the
+   * execution mode request is refused or warned about (#197, #579). Staging's
+   * reading of the new manifest asks for it, and so does `stagingWarnings`,
+   * which repeats that reading. The comparison and approval re-validations of
+   * the stored active and pending manifests don't: those were judged when they
+   * arrived, and a change to the categories that can run apart must not make
+   * them unreadable.
+   */
   private validate(
     raw: unknown,
     slug: string,
-    context: { readonly enforceBgeCompat: boolean; readonly label: PluginUpdateManifestSource },
+    context: {
+      readonly enforceBgeCompat: boolean;
+      readonly judgeExecutionMode?: boolean;
+      readonly label: PluginUpdateManifestSource;
+    },
   ): PluginManifestValidationResult {
     try {
       return validatePluginManifest(raw, {
         bgeVersion: this.options.bgeVersion,
         defaultLocale: this.options.defaultLocale,
         enforceBgeCompat: context.enforceBgeCompat,
+        ...(context.judgeExecutionMode === true
+          ? { separateProcessCategories: this.executionPolicy.separateProcessManifestCategories() }
+          : {}),
       });
     } catch (err) {
       if (err instanceof PluginManifestValidationError) {
@@ -1615,6 +1685,23 @@ export class PluginUpdateService {
       }
 
       throw err;
+    }
+  }
+
+  /**
+   * Refuses an update that moves the plugin to a category that can't run in
+   * a separate process while a server admin's override asks for one (#197).
+   * The override is a server admin's choice and an update keeps it, so the
+   * update waits until the override is cleared. The rule is the policy's,
+   * which `assess()` and the override route ask too.
+   */
+  private assertExecutionModeOverrideFits(
+    slug: string,
+    override: PluginExecutionMode | null,
+    category: PluginCategoryValue,
+  ): void {
+    if (!this.executionPolicy.overrideHonoured(override, MANIFEST_CATEGORY_TO_PRISMA[category])) {
+      throw new PluginUpdateExecutionModeOverrideUnsupportedError(slug, category);
     }
   }
 
@@ -1803,12 +1890,19 @@ export class PluginUpdateService {
       // resolves it. Placed first in the transaction, ahead of the grant
       // rows the approval writes: every writer of consent decisions takes
       // the plugin row before them.
-      const [current] = await tx.$queryRaw<{ category: PluginCategory }[]>`
-        SELECT category FROM plugins WHERE id = ${plugin.id} FOR UPDATE`;
+      const [current] = await tx.$queryRaw<
+        { category: PluginCategory; execution_mode_override: PluginExecutionMode | null }[]
+      >`
+        SELECT category, execution_mode_override FROM plugins WHERE id = ${plugin.id} FOR UPDATE`;
 
       if (current === undefined) {
         throw new Error(`Plugin '${plugin.slug}' row vanished mid-activation`);
       }
+
+      // The override as it stands under the lock, which a server admin's
+      // change takes too: one set after staging, or after the caller's read,
+      // is refused here, before anything is written (#197).
+      this.assertExecutionModeOverrideFits(plugin.slug, current.execution_mode_override, next.manifest.category);
 
       // The claim runs FIRST, guarded on the tombstone AND on the exact
       // pending state this activation was computed from. The tombstone half
@@ -1854,9 +1948,10 @@ export class PluginUpdateService {
         data: {
           version: next.manifest.version,
           // Row identity columns follow the manifest they mirror — a version
-          // may legitimately re-categorize or re-scope. `executionMode` is
-          // deliberately NOT refreshed: the manifest value is an install-time
-          // hint and the column is admin-owned after that (#197).
+          // may legitimately re-categorize or re-scope. The execution mode
+          // override is a server admin's choice, so an update keeps it (#197,
+          // #579); the manifest's `executionMode` is the author's request,
+          // read from the stored manifest.
           category: MANIFEST_CATEGORY_TO_PRISMA[next.manifest.category],
           scope: MANIFEST_SCOPE_TO_PRISMA[next.manifest.scope],
           // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma's InputJsonValue can't take the manifest type, whose settings schemas are Record<string, unknown>; the manifest is the validated JSON document (#1321)

@@ -3,6 +3,7 @@ import { MutationEvent } from '@bge/actor-context';
 import type { DatabaseService, Plugin, PluginLifecycleEvent } from '@bge/database';
 import {
   PluginConsentActKind,
+  PluginExecutionMode,
   PluginGrantScope,
   PluginGrantStatus,
   PluginLifecycleEventType,
@@ -28,6 +29,7 @@ import {
   HouseholdPluginReconsentRequestedEvent,
   HouseholdPluginUpdatedEvent,
   PluginConfigUpdatedEvent,
+  PluginExecutionModeChangedEvent,
   PluginInstalledEvent,
   PluginLoadFailedEvent,
   PluginUninstalledEvent,
@@ -449,6 +451,31 @@ describe('PluginLifecycleListener', () => {
           event: PluginLifecycleEventType.LoadFailed,
           pluginSlug: 'demo-sink',
           payload: { loadError: 'entrypoint missing' },
+        }),
+      );
+    });
+
+    it('records ExecutionModeChanged', async () => {
+      // A server admin's override write (#197, #579): the row names the
+      // plugin and carries the override as it was and as the write left it.
+      const event = new PluginExecutionModeChangedEvent(
+        { id: 'plugin-1', slug: 'demo-sink', executionModeOverride: null },
+        { id: 'plugin-1', slug: 'demo-sink', executionModeOverride: PluginExecutionMode.InProcess },
+        initiatedAt,
+      );
+
+      emitter.emit(PluginEvent.ExecutionModeChanged, event);
+      await flush();
+
+      expect(createdRow()).toEqual(
+        expect.objectContaining({
+          event: PluginLifecycleEventType.ExecutionModeChanged,
+          pluginId: 'plugin-1',
+          pluginSlug: 'demo-sink',
+          scopeType: null,
+          scopeId: null,
+          manifestVersion: null,
+          payload: { executionModeOverride: { before: null, after: PluginExecutionMode.InProcess } },
         }),
       );
     });

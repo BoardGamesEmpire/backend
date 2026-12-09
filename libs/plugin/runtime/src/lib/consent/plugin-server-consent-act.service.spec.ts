@@ -3,7 +3,6 @@ import { SERVER_PLUGIN_UNIT } from '@bge/actor-context';
 import type { Plugin, PluginGrant, Prisma } from '@bge/database';
 import {
   PluginCategory,
-  PluginExecutionMode,
   PluginGrantScope,
   PluginGrantStatus,
   PluginScope,
@@ -79,7 +78,7 @@ describe('PluginServerConsentActService', () => {
     version: '1.2.0',
     category: PluginCategory.FeedbackSink,
     scope: PluginScope.Household,
-    executionMode: PluginExecutionMode.InProcess,
+    executionModeOverride: null,
     enabled: true,
     manifestJson: manifest as unknown as Prisma.JsonValue,
     config: {},

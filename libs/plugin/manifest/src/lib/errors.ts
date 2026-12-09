@@ -20,6 +20,8 @@ export enum ManifestErrorCode {
   EVENT_EMIT_NAMESPACE = 'EVENT_EMIT_NAMESPACE',
   EVENT_NAME_INVALID = 'EVENT_NAME_INVALID',
   EVENT_SUBSCRIBE_DUPLICATE = 'EVENT_SUBSCRIBE_DUPLICATE',
+  /** A separate-process request in a category that can't run apart yet (#197, #579). */
+  EXECUTION_MODE_UNSUPPORTED = 'EXECUTION_MODE_UNSUPPORTED',
   FEATURE_NAME_DUPLICATE = 'FEATURE_NAME_DUPLICATE',
   FEATURE_REF_UNKNOWN = 'FEATURE_REF_UNKNOWN',
   LOCALE_DEFAULT_MISSING = 'LOCALE_DEFAULT_MISSING',
@@ -51,8 +53,10 @@ export enum ManifestErrorCode {
   VERSION_NOT_CANONICAL = 'VERSION_NOT_CANONICAL',
 }
 
-/** Non-fatal author guidance surfaced by `bge-plugin validate` (#84). */
+/** Non-fatal guidance from manifest validation: `bge-plugin validate`, install and update staging (#84, #197). */
 export enum ManifestWarningCode {
+  /** An in-process request in a category that runs in its own process by default (#197). */
+  IN_PROCESS_REQUESTED = 'IN_PROCESS_REQUESTED',
   REQUIRED_UNIT_SCOPE_PERMISSION = 'REQUIRED_UNIT_SCOPE_PERMISSION',
   REQUIRED_UNIT_SCOPE_PERMISSION_INTRODUCED = 'REQUIRED_UNIT_SCOPE_PERMISSION_INTRODUCED',
 }

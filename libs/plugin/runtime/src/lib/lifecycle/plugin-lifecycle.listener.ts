@@ -19,6 +19,7 @@ import {
   HouseholdPluginReconsentRequestedEvent,
   HouseholdPluginUpdatedEvent,
   PluginConfigUpdatedEvent,
+  PluginExecutionModeChangedEvent,
   PluginInstalledEvent,
   PluginLoadFailedEvent,
   PluginUninstalledEvent,
@@ -307,6 +308,20 @@ export class PluginLifecycleListener implements OnModuleInit, OnApplicationShutd
       return {
         ...this.pluginRowIdentity(event.after),
         payload: { loadError: event.after.loadError },
+      };
+    }
+
+    if (event instanceof PluginExecutionModeChangedEvent) {
+      return {
+        ...this.pluginRowIdentity(event.after),
+        // The override as it was and as the write left it, null for none
+        // (#197). The effective mode is never stored, so it isn't recorded.
+        payload: {
+          executionModeOverride: {
+            before: event.before.executionModeOverride,
+            after: event.after.executionModeOverride,
+          },
+        },
       };
     }
 

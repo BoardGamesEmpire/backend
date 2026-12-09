@@ -7,6 +7,12 @@ import { PluginActivityRecorder } from './activity/plugin-activity.recorder';
 import { PluginActivityStore } from './activity/plugin-activity.store';
 import { PluginConsentActService } from './consent/plugin-consent-act.service';
 import { PluginServerConsentActService } from './consent/plugin-server-consent-act.service';
+import {
+  NODE_VERSION_TOKEN,
+  SEPARATE_PROCESS_CATEGORIES,
+  SEPARATE_PROCESS_CATEGORIES_TOKEN,
+} from './execution/execution-mode';
+import { PluginExecutionPolicy } from './execution/plugin-execution-policy.service';
 import { PluginGrantAuthorityService } from './grants/plugin-grant-authority.service';
 import { PluginDirectoryResolverService } from './loader/plugin-directory-resolver.service';
 import { StoredActiveManifestReader } from './manifest/stored-active-manifest.reader';
@@ -100,5 +106,23 @@ describe('PluginModule wiring for plugin secrets (#581)', () => {
   it('imports the module that provides EncryptionService, and provides the secret store', () => {
     expect(Reflect.getMetadata(MODULE_METADATA.IMPORTS, PluginModule)).toContain(ServicesModule);
     expect(Reflect.getMetadata(MODULE_METADATA.PROVIDERS, PluginModule)).toContain(PluginSecretService);
+  });
+});
+
+/**
+ * The stage, install, inventory and loader edges ask the policy where a
+ * plugin runs, so the runtime provides it with the shipped categories and
+ * exports it (#197).
+ */
+describe('PluginModule wiring for the execution mode policy (#197)', () => {
+  it("provides the policy with the shipped categories and this process's Node.js version, and exports it", () => {
+    expect(Reflect.getMetadata(MODULE_METADATA.PROVIDERS, PluginModule)).toEqual(
+      expect.arrayContaining([
+        PluginExecutionPolicy,
+        { provide: SEPARATE_PROCESS_CATEGORIES_TOKEN, useValue: SEPARATE_PROCESS_CATEGORIES },
+        { provide: NODE_VERSION_TOKEN, useValue: process.versions.node },
+      ]),
+    );
+    expect(Reflect.getMetadata(MODULE_METADATA.EXPORTS, PluginModule)).toContain(PluginExecutionPolicy);
   });
 });

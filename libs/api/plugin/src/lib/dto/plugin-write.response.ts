@@ -33,8 +33,13 @@ export class PluginRowDto implements Plugin {
   @ApiProperty({ enum: PluginScope, enumName: 'PluginScope' })
   scope!: PluginScope;
 
-  @ApiProperty({ enum: PluginExecutionMode, enumName: 'PluginExecutionMode' })
-  executionMode!: PluginExecutionMode;
+  @ApiProperty({
+    enum: PluginExecutionMode,
+    enumName: 'PluginExecutionMode',
+    nullable: true,
+    description: 'The execution mode a server admin set for this plugin; null when none was set',
+  })
+  executionModeOverride!: PluginExecutionMode | null;
 
   @ApiProperty({ description: "The plugin's Server switch; each unit's own switch sits beneath it" })
   enabled!: boolean;

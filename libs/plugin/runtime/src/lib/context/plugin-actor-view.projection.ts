@@ -23,9 +23,9 @@ import { UnknownActorKindError } from './context.errors';
  *   frozen copy, so writes fail (strict mode) or no-op — never propagate.
  *
  * The `switch` is exhaustive: a new `Actor` variant fails to compile here
- * rather than silently falling through to the throw. Worker mode (#197) must
- * apply the same projection host-side before serialization, which is why
- * this is exported.
+ * rather than silently falling through to the throw. The separate-process
+ * execution mode (#197) must apply the same projection host-side before
+ * serialization, which is why this is exported.
  */
 export const toPluginActorView = (actor: Actor | null): PluginActorView | null =>
   actor === null ? null : projectActor(actor);

@@ -1,4 +1,4 @@
-import type { PluginArtifact } from '@bge/database';
+import type { PluginArtifact, PluginExecutionMode } from '@bge/database';
 import { DatabaseService } from '@bge/database';
 import type { PluginInstallAssessment, PluginModuleOptions, PluginUpdateAssessment } from '@bge/plugin';
 import {
@@ -62,6 +62,13 @@ export interface PluginArtifactReceipt {
 
   /** The plugin row with the artifact's slug, if any; `version` is that row's. */
   readonly installedPlugin: {
+    /**
+     * The server admin's execution mode override on a living plugin, which an
+     * update keeps (#197); null with none set, and for an uninstalled plugin,
+     * whose override a reinstall clears, or no plugin at all.
+     */
+    readonly executionModeOverride: PluginExecutionMode | null;
+
     readonly state: 'none' | 'installed' | 'uninstalled';
     readonly version: string | null;
   };
@@ -480,14 +487,18 @@ export class PluginArtifactReceiver {
   private async installedPlugin(slug: string): Promise<PluginArtifactReceipt['installedPlugin']> {
     const plugin = await this.db.plugin.findUnique({
       where: { slug },
-      select: { version: true, uninstalledAt: true },
+      select: { version: true, uninstalledAt: true, executionModeOverride: true },
     });
 
     if (plugin === null) {
-      return { state: 'none', version: null };
+      return { state: 'none', version: null, executionModeOverride: null };
     }
 
-    return { state: plugin.uninstalledAt === null ? 'installed' : 'uninstalled', version: plugin.version };
+    if (plugin.uninstalledAt !== null) {
+      return { state: 'uninstalled', version: plugin.version, executionModeOverride: null };
+    }
+
+    return { state: 'installed', version: plugin.version, executionModeOverride: plugin.executionModeOverride };
   }
 
   /**

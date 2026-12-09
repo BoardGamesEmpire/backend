@@ -35,6 +35,7 @@ import { planServerAcceptance, staleShownRisks } from '../consent/server-accepta
 import { writeConsentAct } from '../consent/write-consent-act';
 import type { GrantedPermissionRecord, PluginProvenance } from '../events/plugin.events';
 import { PluginInstalledEvent } from '../events/plugin.events';
+import { PluginExecutionPolicy } from '../execution/plugin-execution-policy.service';
 import { PluginGrantAuthorityService } from '../grants/plugin-grant-authority.service';
 import { PluginDirectoryResolverService } from '../loader/plugin-directory-resolver.service';
 import type { PluginModuleOptions } from '../plugin-module.options';
@@ -61,11 +62,7 @@ import {
   PluginInstallUnknownCorePermissionError,
   PluginReinstallConflictError,
 } from './install.errors';
-import {
-  DEFAULT_PLUGIN_EXECUTION_MODE,
-  MANIFEST_EXECUTION_MODE_TO_PRISMA,
-  MANIFEST_SCOPE_TO_PRISMA,
-} from './manifest-enum.maps';
+import { MANIFEST_SCOPE_TO_PRISMA } from './manifest-enum.maps';
 import { findDataGatewayNameHolder, placePluginDataGatewayRow, pluginDataGatewayName } from './plugin-data-gateway-row';
 import { PluginStaticAnalysisService } from './plugin-static-analysis.service';
 
@@ -221,6 +218,7 @@ export class PluginInstallerService {
     @Inject(MODULE_OPTIONS_TOKEN) private readonly options: PluginModuleOptions,
     private readonly directories: PluginDirectoryResolverService,
     private readonly auditContext: AuditContextService,
+    private readonly executionPolicy: PluginExecutionPolicy,
   ) {}
 
   async install(input: PluginInstallInput): Promise<PluginInstallResult> {
@@ -383,7 +381,10 @@ export class PluginInstallerService {
   /**
    * Full-enforcement validation — unlike consent-time re-validation
    * (`revalidateStoredManifest`), install DOES gate on `bgeCompat`: a plugin that
-   * cannot load under the running BGE must not be installable.
+   * cannot load under the running BGE must not be installable. It also passes
+   * the categories that can run in a separate process, so a request for one
+   * the category can't honour is refused with the manifest's other issues
+   * (#197, #579).
    */
   private async validateManifest(directory: PluginArtifactDirectory): Promise<PluginManifestValidationResult> {
     let raw: unknown;
@@ -403,6 +404,7 @@ export class PluginInstallerService {
       validated = validatePluginManifest(raw, {
         bgeVersion: this.options.bgeVersion,
         defaultLocale: this.options.defaultLocale,
+        separateProcessCategories: this.executionPolicy.separateProcessManifestCategories(),
       });
     } catch (err) {
       if (err instanceof PluginManifestValidationError) {
@@ -637,10 +639,9 @@ export class PluginInstallerService {
           data: {
             slug: manifest.slug,
             ...sharedColumns,
-            // Manifest hint; the column default covers an absent declaration.
-            ...(manifest.executionMode === undefined
-              ? {}
-              : { executionMode: MANIFEST_EXECUTION_MODE_TO_PRISMA[manifest.executionMode] }),
+            // The manifest's executionMode is the author's request and is read
+            // from the stored manifest. An install never writes the override,
+            // which only a server admin sets (#197, #579).
           },
         });
       } else {
@@ -668,13 +669,9 @@ export class PluginInstallerService {
           where: { id: existing.id, uninstalledAt: { not: null } },
           data: {
             ...sharedColumns,
-            // An absent hint must RESET to the default here — an update
-            // applies no column defaults the way create does, so the value
-            // is named rather than left to the database.
-            executionMode:
-              manifest.executionMode === undefined
-                ? DEFAULT_PLUGIN_EXECUTION_MODE
-                : MANIFEST_EXECUTION_MODE_TO_PRISMA[manifest.executionMode],
+            // The uninstalled row may still carry a server admin's override
+            // for the old install; a reinstall starts with none (#197, #579).
+            executionModeOverride: null,
             enabled: false,
             uninstalledAt: null,
             restartRequired: true,

@@ -1,13 +1,6 @@
 import type { AuditContextService } from '@bge/actor-context';
 import type { HouseholdPlugin, Plugin, PluginGrant, Prisma, UserPlugin } from '@bge/database';
-import {
-  PluginCategory,
-  PluginExecutionMode,
-  PluginGrantScope,
-  PluginGrantStatus,
-  PluginScope,
-  RiskLevel,
-} from '@bge/database';
+import { PluginCategory, PluginGrantScope, PluginGrantStatus, PluginScope, RiskLevel } from '@bge/database';
 import { deadlock } from '@bge/database/testing';
 import { EncryptionService } from '@bge/services';
 import type { MockDatabaseService } from '@bge/testing';
@@ -114,7 +107,7 @@ describe('PluginConsentActService', () => {
     version: '1.2.0',
     category: PluginCategory.FeedbackSink,
     scope: PluginScope.Household,
-    executionMode: PluginExecutionMode.InProcess,
+    executionModeOverride: null,
     enabled: true,
     manifestJson: householdManifest() as unknown as Prisma.JsonValue,
     config: {},

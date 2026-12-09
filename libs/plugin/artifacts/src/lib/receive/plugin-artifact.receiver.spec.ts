@@ -1,4 +1,5 @@
 import type { DatabaseService, PluginArtifact } from '@bge/database';
+import { PluginExecutionMode } from '@bge/database';
 import type {
   PluginGrantAuthorityService,
   PluginInstallAssessment,
@@ -311,7 +312,7 @@ describe('PluginArtifactReceiver (#1094)', () => {
         expect.any(Date),
       );
       expect(receipt.artifact).toBe(await store.recordReceived.mock.results[0]?.value);
-      expect(receipt.installedPlugin).toEqual({ state: 'none', version: null });
+      expect(receipt.installedPlugin).toEqual({ state: 'none', version: null, executionModeOverride: null });
       expect(await incoming()).toEqual([]);
     });
 
@@ -913,21 +914,35 @@ describe('PluginArtifactReceiver (#1094)', () => {
   });
 
   describe('the installed plugin a receipt reports', () => {
-    it.each<[string, { uninstalledAt: Date | null; version: string } | null, PluginArtifactReceipt['installedPlugin']]>(
+    // The override a living plugin keeps through an update decides what the
+    // update will run; a reinstall clears an uninstalled row's (#197).
+    it.each<
       [
-        ['none, with no plugin row', null, { state: 'none', version: null }],
-        [
-          'installed, while the row is live',
-          { version: '1.1.0', uninstalledAt: null },
-          { state: 'installed', version: '1.1.0' },
-        ],
-        [
-          'uninstalled, once the row is marked so',
-          { version: '1.0.0', uninstalledAt: new Date('2026-11-01T00:00:00.000Z') },
-          { state: 'uninstalled', version: '1.0.0' },
-        ],
+        string,
+        {
+          executionModeOverride: PluginExecutionMode | null;
+          uninstalledAt: Date | null;
+          version: string;
+        } | null,
+        PluginArtifactReceipt['installedPlugin'],
+      ]
+    >([
+      ['none, with no plugin row', null, { state: 'none', version: null, executionModeOverride: null }],
+      [
+        'installed, while the row is live',
+        { version: '1.1.0', uninstalledAt: null, executionModeOverride: PluginExecutionMode.InProcess },
+        { state: 'installed', version: '1.1.0', executionModeOverride: PluginExecutionMode.InProcess },
       ],
-    )('%s (#1094)', async (_label, row, expected) => {
+      [
+        'uninstalled, once the row is marked so',
+        {
+          version: '1.0.0',
+          uninstalledAt: new Date('2026-11-01T00:00:00.000Z'),
+          executionModeOverride: PluginExecutionMode.SeparateProcess,
+        },
+        { state: 'uninstalled', version: '1.0.0', executionModeOverride: null },
+      ],
+    ])('%s (#1094, #197)', async (_label, row, expected) => {
       db.plugin.findUnique.mockResolvedValue(row as never);
 
       const receipt = await byUpload();
@@ -935,7 +950,7 @@ describe('PluginArtifactReceiver (#1094)', () => {
       expect(receipt.installedPlugin).toEqual(expected);
       expect(db.plugin.findUnique).toHaveBeenCalledWith({
         where: { slug: 'demo-sink' },
-        select: { version: true, uninstalledAt: true },
+        select: { version: true, uninstalledAt: true, executionModeOverride: true },
       });
     });
 

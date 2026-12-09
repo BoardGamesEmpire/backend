@@ -47,9 +47,10 @@ describe('the server settings PATCH claims the plugin row (FOR NO KEY UPDATE, #5
    * ahead of `${plugin.id}`: the comparison sits in the SELECT list and the id
    * in the WHERE clause.
    *
-   * Anchored on the declaration even though the file holds one raw statement
-   * today. A second one added below it is then a named failure rather than a
-   * lift that quietly follows whichever comes first.
+   * Anchored on the declaration: the file holds a second raw statement, the
+   * execution mode override's claim (#197), and a lift that followed whichever
+   * comes first would take the wrong one. The `matching` clause names the
+   * mode, so an anchor that resolved elsewhere is a named failure.
    */
   const configClaim = readShippedSql(LIFECYCLE_SERVICE, ['bindManifest(plugin.manifestJson)', 'plugin.id'], {
     after: 'async updateConfig',
@@ -57,10 +58,24 @@ describe('the server settings PATCH claims the plugin row (FOR NO KEY UPDATE, #5
   });
 
   /**
+   * The execution mode override's claim of the plugin row (#197), lifted. It
+   * takes the same mode as the settings claim and reads the category under
+   * it, so an activation that moves the category is waited for and its
+   * category is the one the override is judged against.
+   */
+  const overrideClaim = readShippedSql(LIFECYCLE_SERVICE, ['plugin.id'], {
+    after: 'async setExecutionModeOverride',
+    matching:
+      /SELECT uninstalled_at, category, enabled, execution_mode_override\s+FROM plugins WHERE id = \$1 FOR NO KEY UPDATE/,
+  });
+
+  /**
    * Activation's claim of the plugin row, the first lock its transaction
    * takes, lifted rather than stood in for. It reads `category`, which decides
-   * whether the plugin's DataGateway row follows the update (#1083), and no
-   * settings: activation leaves the server's document as it was (#697).
+   * whether the plugin's DataGateway row follows the update (#1083), and
+   * `execution_mode_override`, which refuses an update whose category can't
+   * honour a server admin's choice (#197). It reads no settings: activation
+   * leaves the server's document as it was (#697).
    * Anchored on the declaration the statement is assigned to, for the reason
    * the config claim above is: a second raw statement added to the file is
    * then a named failure rather than a lift that follows whichever comes
@@ -68,7 +83,7 @@ describe('the server settings PATCH claims the plugin row (FOR NO KEY UPDATE, #5
    */
   const activationClaim = readShippedSql(UPDATE_SERVICE, ['plugin.id'], {
     after: 'const [current] = await tx.$queryRaw',
-    matching: /SELECT category FROM plugins/,
+    matching: /SELECT category, execution_mode_override FROM plugins WHERE id = \$1 FOR UPDATE/,
   });
 
   /**
@@ -87,6 +102,12 @@ describe('the server settings PATCH claims the plugin row (FOR NO KEY UPDATE, #5
    */
   const MANIFEST_REPLACEMENT =
     'UPDATE plugins SET manifest_json = $2::jsonb, updated_at = now() WHERE id = $1 RETURNING id';
+
+  /**
+   * Activation moving the plugin to another category, as an update may: the
+   * change the override's in-lock check exists for (#197).
+   */
+  const CATEGORY_MOVE = "UPDATE plugins SET category = 'EventHook', updated_at = now() WHERE id = $1 RETURNING id";
 
   /**
    * The mode #578 first proposed and the shipped claim does not take, as the
@@ -244,6 +265,45 @@ describe('the server settings PATCH claims the plugin row (FOR NO KEY UPDATE, #5
       expect(rows[0]?.manifest_matches).toBe(false);
       expect(rows[0]?.version).toBe(plugin.version);
 
+      await waiter.commit();
+    });
+  });
+
+  it("the execution mode override's claim waits for activation's claim, then reads the category it wrote (#197)", async () => {
+    // The override is judged against the category the row holds under its
+    // claim. An update that moves the category commits while the override
+    // write waits, and the released claim must read the moved category, not
+    // the one the write read before its transaction.
+    const plugin = await arrangePlugin(db.client);
+    const before = await db.client.plugin.findUniqueOrThrow({
+      where: { id: plugin.pluginId },
+      select: { category: true },
+    });
+
+    // Guards the guard: a category the row already holds proves nothing.
+    expect(before.category).not.toBe('EventHook');
+
+    await withBarrier(async (barrier) => {
+      const { holder, waiter } = barrier;
+
+      await holder.begin();
+      await expect(holder.query(activationClaim.text, [plugin.pluginId])).resolves.toHaveLength(1);
+
+      await waiter.begin();
+      const pending = waiter.issue<{ readonly category: string }>(
+        overrideClaim.text,
+        [plugin.pluginId],
+        "the execution mode override's claim",
+      );
+
+      await expectBlocked(barrier, pending);
+
+      await expect(holder.query(CATEGORY_MOVE, [plugin.pluginId])).resolves.toHaveLength(1);
+      await holder.commit();
+
+      const rows = await pending.result();
+
+      expect(rows).toEqual([expect.objectContaining({ category: 'EventHook' })]);
       await waiter.commit();
     });
   });

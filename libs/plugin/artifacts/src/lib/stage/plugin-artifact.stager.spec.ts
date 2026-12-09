@@ -20,6 +20,7 @@ import {
 } from '@bge/plugin';
 import type { PluginArtifactDirectory } from '@boardgamesempire/plugin-contract';
 import { buildPluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
+import { ManifestWarningCode } from '@boardgamesempire/plugin-manifest';
 import { Logger } from '@nestjs/common';
 import { join } from 'node:path';
 import { PluginArtifactBelongsToAnotherPluginError, PluginArtifactNotFoundError } from '../artifacts.errors';
@@ -69,14 +70,22 @@ describe('PluginArtifactStager (#1096)', () => {
   const staged = pluginRow({ pendingSha256: sha256, pendingVersion: '1.3.0' });
   const running = pluginRow({ installedSha256: sha256, version: '1.3.0' });
 
+  // What the update service found worth telling the author about (#197).
+  const IN_PROCESS_REQUESTED = {
+    code: ManifestWarningCode.IN_PROCESS_REQUESTED,
+    path: 'executionMode',
+    message: 'The plugin asks to run inside the server.',
+  };
+
   const stageResult = {
     plugin: staged,
     activated: false,
     dataGatewayNameConflict: 'Demo Gateway',
+    warnings: [IN_PROCESS_REQUESTED],
   } as unknown as PluginUpdateStageResult;
 
   let store: { refreshForInstall: jest.Mock; remove: jest.Mock };
-  let updates: { describeStaging: jest.Mock; stage: jest.Mock };
+  let updates: { describeStaging: jest.Mock; stage: jest.Mock; stagingWarnings: jest.Mock };
   let directories: { resolve: jest.Mock };
   let authority: { isServerAdmin: jest.Mock };
   let db: { plugin: { findUnique: jest.Mock } };
@@ -93,6 +102,7 @@ describe('PluginArtifactStager (#1096)', () => {
     updates = {
       stage: jest.fn().mockResolvedValue(stageResult),
       describeStaging: jest.fn().mockResolvedValue({ dataGatewayNameConflict: null }),
+      stagingWarnings: jest.fn().mockReturnValue([IN_PROCESS_REQUESTED]),
     };
     directories = { resolve: jest.fn().mockResolvedValue(directory) };
     authority = { isServerAdmin: jest.fn().mockResolvedValue(true) };
@@ -127,6 +137,7 @@ describe('PluginArtifactStager (#1096)', () => {
       plugin: staged,
       activated: false,
       dataGatewayNameConflict: 'Demo Gateway',
+      warnings: [IN_PROCESS_REQUESTED],
     });
 
     expect(db.plugin.findUnique).toHaveBeenCalledWith({ where: { slug: 'demo-sink' } });
@@ -268,6 +279,7 @@ describe('PluginArtifactStager (#1096)', () => {
         plugin: staged,
         activated: false,
         dataGatewayNameConflict: 'Demo Gateway',
+        warnings: [IN_PROCESS_REQUESTED],
       });
 
       expect(updates.describeStaging).toHaveBeenCalledWith(staged);
@@ -307,7 +319,12 @@ describe('PluginArtifactStager (#1096)', () => {
       db.plugin.findUnique.mockResolvedValue(staged);
       updates.describeStaging.mockRejectedValue(refusal);
 
-      await expect(stage()).resolves.toEqual({ plugin: staged, activated: false, dataGatewayNameConflict: null });
+      await expect(stage()).resolves.toEqual({
+        plugin: staged,
+        activated: false,
+        dataGatewayNameConflict: null,
+        warnings: [IN_PROCESS_REQUESTED],
+      });
 
       expect(updates.stage).not.toHaveBeenCalled();
     });
@@ -323,7 +340,12 @@ describe('PluginArtifactStager (#1096)', () => {
     it('answers the plugin when it already runs this checksum', async () => {
       db.plugin.findUnique.mockResolvedValue(running);
 
-      await expect(stage()).resolves.toEqual({ plugin: running, activated: true, dataGatewayNameConflict: null });
+      await expect(stage()).resolves.toEqual({
+        plugin: running,
+        activated: true,
+        dataGatewayNameConflict: null,
+        warnings: [IN_PROCESS_REQUESTED],
+      });
 
       expect(updates.stage).not.toHaveBeenCalled();
       expect(updates.describeStaging).not.toHaveBeenCalled();
@@ -353,6 +375,7 @@ describe('PluginArtifactStager (#1096)', () => {
         plugin: staged,
         activated: false,
         dataGatewayNameConflict: 'Demo Gateway',
+        warnings: [IN_PROCESS_REQUESTED],
       });
 
       expect(db.plugin.findUnique).toHaveBeenCalledTimes(2);
@@ -368,7 +391,12 @@ describe('PluginArtifactStager (#1096)', () => {
       db.plugin.findUnique.mockResolvedValueOnce(pluginRow()).mockResolvedValueOnce(running);
       updates.stage.mockRejectedValue(new PluginUpdateVersionConflictError('demo-sink', '1.3.0'));
 
-      await expect(stage()).resolves.toEqual({ plugin: running, activated: true, dataGatewayNameConflict: null });
+      await expect(stage()).resolves.toEqual({
+        plugin: running,
+        activated: true,
+        dataGatewayNameConflict: null,
+        warnings: [IN_PROCESS_REQUESTED],
+      });
     });
 
     it('the one that finds the row already deleted answers the same', async () => {
@@ -377,7 +405,12 @@ describe('PluginArtifactStager (#1096)', () => {
       db.plugin.findUnique.mockResolvedValueOnce(pluginRow()).mockResolvedValueOnce(staged);
       store.refreshForInstall.mockResolvedValue(null);
 
-      await expect(stage()).resolves.toEqual({ plugin: staged, activated: false, dataGatewayNameConflict: null });
+      await expect(stage()).resolves.toEqual({
+        plugin: staged,
+        activated: false,
+        dataGatewayNameConflict: null,
+        warnings: [IN_PROCESS_REQUESTED],
+      });
 
       expect(directories.resolve).not.toHaveBeenCalled();
       expect(updates.stage).not.toHaveBeenCalled();
@@ -446,6 +479,41 @@ describe('PluginArtifactStager (#1096)', () => {
     expect(store.remove).not.toHaveBeenCalled();
   });
 
+  it("carries the update service's manifest warnings (#197)", async () => {
+    await expect(stage()).resolves.toMatchObject({ warnings: [IN_PROCESS_REQUESTED] });
+    expect(updates.stagingWarnings).not.toHaveBeenCalled();
+  });
+
+  // ADR 0002: a retried write answers as the first one did, so a staging
+  // already done answers the same warnings, worked out again from the
+  // manifest the row holds rather than stored (#197).
+  it('a staging already done answers the warnings the first staging did (#197)', async () => {
+    db.plugin.findUnique.mockResolvedValue(staged);
+    await expect(stage()).resolves.toMatchObject({ warnings: [IN_PROCESS_REQUESTED] });
+    expect(updates.stagingWarnings).toHaveBeenLastCalledWith(staged, 'pending');
+
+    db.plugin.findUnique.mockResolvedValue(running);
+    await expect(stage()).resolves.toMatchObject({ warnings: [IN_PROCESS_REQUESTED] });
+    expect(updates.stagingWarnings).toHaveBeenLastCalledWith(running, 'active');
+    expect(updates.stage).not.toHaveBeenCalled();
+  });
+
+  // The staging is done all the same, so the repeat still answers it, as for
+  // the DataGateway name (#1096).
+  it('a staging already done answers no warnings when its manifest no longer passes (#197)', async () => {
+    db.plugin.findUnique.mockResolvedValue(running);
+    updates.stagingWarnings.mockImplementation(() => {
+      throw new PluginUpdateManifestError('demo-sink', 'active', 'no longer passes');
+    });
+
+    await expect(stage()).resolves.toEqual({
+      plugin: running,
+      activated: true,
+      dataGatewayNameConflict: null,
+      warnings: [],
+    });
+  });
+
   it('a row that cannot be deleted afterwards is logged, and the staging still succeeds', async () => {
     store.remove.mockRejectedValue(new Error('connection lost'));
 
@@ -453,6 +521,7 @@ describe('PluginArtifactStager (#1096)', () => {
       plugin: staged,
       activated: false,
       dataGatewayNameConflict: 'Demo Gateway',
+      warnings: [IN_PROCESS_REQUESTED],
     });
 
     expect(warn).toHaveBeenCalledWith(expect.stringContaining(sha256));

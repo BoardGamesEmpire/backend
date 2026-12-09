@@ -359,6 +359,26 @@ describe('plugin install ingress (#1094)', () => {
     expect(await incoming()).toEqual([]);
   });
 
+  // No plugin category can run in a separate process yet, so a manifest that
+  // asks for one is refused with its other issues rather than accepted and
+  // quietly run in-process (#579, #197).
+  it('refuses a manifest that asks for a separate process, with EXECUTION_MODE_UNSUPPORTED, and keeps no artifact row (#579)', async () => {
+    const admin = await actors.admin();
+    const artifact = await buildArtifact({ manifest: { executionMode: 'separate-process' } });
+
+    const refused = await upload(admin, artifact);
+
+    expectErrorEnvelope(refused, { status: 422, code: 'PLUGIN_INSTALL_MANIFEST' });
+    expect(refused.body.slug).toBe(artifact.slug);
+    expect(refused.body.issues).toEqual(
+      expect.arrayContaining([expect.objectContaining({ code: 'EXECUTION_MODE_UNSUPPORTED', path: 'executionMode' })]),
+    );
+    expect(await db.client.pluginArtifact.count({ where: { slug: artifact.slug } })).toBe(0);
+    // Nothing waits under the checksum, so the install route has nothing to install.
+    await install(admin, { sha256: artifact.sha256 }).expect(404);
+    expect(await db.client.plugin.count({ where: { slug: artifact.slug } })).toBe(0);
+  });
+
   it("a body cut off before its closing boundary is a coded 400 with none of the parser's text, and keeps nothing (#1174)", async () => {
     const admin = await actors.admin();
     const artifact = await buildArtifact();

@@ -1,8 +1,6 @@
-/// Isolation tier (#197): InProcess loads the plugin in the API process;
-/// Worker (future) runs it out-of-process with RPC shims behind the same
-/// PluginContext contract. Manifest `executionMode` is the author's hint;
-/// this column is the admin-overridable effective mode.
+/// Execution mode (#197). The effective mode is worked out on read; this enum
+/// also types the override only a server admin sets.
 enum PluginExecutionMode {
   InProcess
-  Worker
+  SeparateProcess
 }

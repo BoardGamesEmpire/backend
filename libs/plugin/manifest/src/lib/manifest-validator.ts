@@ -1,5 +1,5 @@
 import { inc, prerelease, satisfies, valid, validRange } from 'semver';
-import type { PluginSettingsPart } from './constants.js';
+import type { PluginCategoryValue, PluginSettingsPart } from './constants.js';
 import {
   CRON_FIELD_PATTERN,
   DEFAULT_MIN_REASON_LENGTH,
@@ -57,6 +57,17 @@ export interface ManifestValidationOptions {
    * Minimum trimmed length for permission `reason` values.
    */
   readonly minReasonLength?: number;
+
+  /**
+   * The categories whose plugins can run in a separate process, in the
+   * manifest's vocabulary (#197). Install and update staging pass it, so a
+   * `separate-process` request in any other category is refused with the
+   * manifest's other issues (#579), and an `in-process` request in one of
+   * these categories gets a warning. When absent, as for the author CLI and
+   * the loader's re-validation, neither check runs: the server decides the
+   * execution mode, and the manifest only asks.
+   */
+  readonly separateProcessCategories?: ReadonlySet<PluginCategoryValue>;
 }
 
 /**
@@ -328,6 +339,33 @@ export const validatePluginManifest = (
       'config.user',
       'No permission is requested at user scope, so no user can switch the plugin on to hold user settings',
     );
+  }
+
+  // ── execution mode (#197) ──────────────────────────────────────────
+  // The manifest's `executionMode` is the author's request; the server
+  // decides. A request it can't honour is refused here, with the manifest's
+  // other issues, rather than accepted and quietly ignored (#579).
+  const { separateProcessCategories } = options;
+
+  if (separateProcessCategories !== undefined) {
+    const canRunApart = separateProcessCategories.has(manifest.category);
+
+    if (manifest.executionMode === 'separate-process' && !canRunApart) {
+      push(
+        ManifestErrorCode.EXECUTION_MODE_UNSUPPORTED,
+        'executionMode',
+        `This plugin asks to run in its own process, and plugins of the '${manifest.category}' category can't run that way yet.`,
+      );
+    }
+
+    if (manifest.executionMode === 'in-process' && canRunApart) {
+      warnings.push({
+        code: ManifestWarningCode.IN_PROCESS_REQUESTED,
+        path: 'executionMode',
+        message:
+          "The plugin's author asks to run it inside the server. It runs in its own process unless a server admin chooses otherwise.",
+      });
+    }
   }
 
   // ── settings parts: secret names (#581) ───────────────────────────

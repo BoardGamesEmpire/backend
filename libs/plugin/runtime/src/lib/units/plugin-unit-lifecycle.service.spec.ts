@@ -1,5 +1,5 @@
 import type { HouseholdPlugin, Plugin, Prisma, UserPlugin } from '@bge/database';
-import { PluginCategory, PluginExecutionMode, PluginScope } from '@bge/database';
+import { PluginCategory, PluginScope } from '@bge/database';
 import { EncryptionService } from '@bge/services';
 import type { MockDatabaseService } from '@bge/testing';
 import { createMockDatabaseService, rawQueryText } from '@bge/testing';
@@ -67,7 +67,7 @@ describe('PluginUnitLifecycleService', () => {
     version: '1.2.0',
     category: PluginCategory.FeedbackSink,
     scope: PluginScope.Household,
-    executionMode: PluginExecutionMode.InProcess,
+    executionModeOverride: null,
     enabled: true,
     manifestJson: householdManifest() as unknown as Prisma.JsonValue,
     config: {},

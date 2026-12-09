@@ -101,7 +101,7 @@ export const pluginManifestSchema = z.strictObject({
   bgeCompat: z.string().min(1),
   category: z.enum(PLUGIN_CATEGORIES),
   scope: z.enum(PLUGIN_SCOPES),
-  /** Isolation tier hint, admin-overridable (#197). */
+  /** The execution mode the author asks for; the server decides the effective mode (#197). */
   executionMode: z.enum(PLUGIN_EXECUTION_MODES).optional(),
   displayName: localizedStringSchema,
   description: localizedStringSchema,

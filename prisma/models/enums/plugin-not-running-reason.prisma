@@ -1,0 +1,9 @@
+/// Why a process that loads a plugin's category is not running it, written on
+/// its plugin load record (#197). `SeparateProcessUnavailable`: the plugin's
+/// execution mode is a separate process, which needs a newer Node.js than
+/// this process runs (`SEPARATE_PROCESS_MIN_NODE_MAJOR` in the plugin
+/// runtime). The plugin stays switched on, and a restart on the same Node.js
+/// changes nothing.
+enum PluginNotRunningReason {
+  SeparateProcessUnavailable
+}

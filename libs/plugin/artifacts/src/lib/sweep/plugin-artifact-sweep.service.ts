@@ -1,5 +1,5 @@
 import { SystemActorScope } from '@bge/actor-context';
-import { DatabaseService, PLUGIN_LOAD_STALE_MS } from '@bge/database';
+import { DatabaseService, staleLoadHeartbeat } from '@bge/database';
 import type { PluginModuleOptions } from '@bge/plugin';
 import { MODULE_OPTIONS_TOKEN } from '@bge/plugin';
 import { parsePluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
@@ -250,7 +250,7 @@ export class PluginArtifactSweepService implements OnApplicationBootstrap, Befor
     const expiredArtifacts = await this.store.removeExpired(now);
     const artifactsWithoutDirectory = await this.removeArtifactRowsWithoutDirectory(now);
     const { count: staleLoadRecords } = await this.db.pluginProcessLoad.deleteMany({
-      where: { heartbeatAt: { lte: new Date(now.getTime() - PLUGIN_LOAD_STALE_MS) } },
+      where: { heartbeatAt: staleLoadHeartbeat(now) },
     });
 
     // Read once, before the walk: anything placed after this read is younger

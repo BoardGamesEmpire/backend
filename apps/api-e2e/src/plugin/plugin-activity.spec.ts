@@ -497,7 +497,8 @@ describe("a plugin's activity, read over HTTP (#67)", () => {
         id: plugin.id,
         slug: 'activity',
         displayName: 'Inventory Fixture',
-        executionMode: expect.any(String),
+        executionMode: { effective: expect.any(String), requested: expect.any(String), override: null },
+        notRunning: expect.any(Array),
         features: expect.any(Array),
       }),
     });

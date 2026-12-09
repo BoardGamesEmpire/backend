@@ -49,6 +49,7 @@ import {
   SENT_SECRET_ISSUE_KEYWORDS_TEXT,
   serverConsentActResponse,
   ServerConsentActResponseDto,
+  SetPluginExecutionModeDto,
   StagePluginUpdateDto,
   StagePluginUpdateResponseDto,
   ToggleConsentDto,
@@ -63,7 +64,8 @@ const PaginatedPluginsResponse = PaginatedResponseDto(PluginInventoryEntryDto, '
 
 /**
  * Server-level plugin lifecycle (#59 Phase C4, #320): the admin's
- * enable/disable switch, the server config write, and uninstall. Plugins
+ * enable/disable switch, the server config write, the execution mode
+ * override (#197), and uninstall. Plugins
  * are addressed by slug at the HTTP edge; toggles are POST verb sub-paths
  * per house style, and uninstall is a POST rather than a DELETE because the
  * resource stays as an uninstalled plugin (410 afterward) instead of disappearing — and
@@ -383,6 +385,43 @@ export class PluginsController {
   }
 
   @ApiOperation({
+    summary: "Set or clear a plugin's execution mode",
+    description:
+      "A server admin's choice of the execution mode the plugin runs in: InProcess, SeparateProcess, or null to " +
+      "clear the choice, so the server decides from the plugin's category (#197). SeparateProcess is refused " +
+      "with 409 PLUGIN_EXECUTION_MODE_UNSUPPORTED for a category that can't run that way yet. The choice takes " +
+      'effect when the process that runs the plugin restarts: when it changes the mode the plugin runs in, ' +
+      'restartRequired is set for a plugin that is switched on, or switched off but still loaded, since switching ' +
+      'it on again would serve the loaded copy in its old mode. The choice already stored writes nothing and ' +
+      'records nothing. An update keeps the choice.',
+  })
+  @ApiOkResponse({ type: PluginRowResponseDto })
+  @ApiResponse({ status: Http.BadRequest, description: 'A body without a mode, or with one that is not a mode' })
+  @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
+  @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
+  @ApiResponse({ status: Http.NotFound, description: "Plugin not installed, or outside the actor's ceiling" })
+  @ApiResponse({
+    status: Http.Conflict,
+    description: "PLUGIN_EXECUTION_MODE_UNSUPPORTED: plugins of this category can't run in their own process yet",
+  })
+  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled' })
+  @CheckPolicies((ability) => ability.can(Action.manage, ResourceType.Plugin))
+  @Patch(':slug/execution-mode')
+  setExecutionMode(@Param('slug') slug: string, @Body() dto: SetPluginExecutionModeDto) {
+    return from(
+      this.assertUnderCeiling(slug, Action.manage, PluginLifecycleNotFoundError)
+        .then(() =>
+          this.lifecycle.setExecutionModeOverride({
+            slug,
+            actorId: this.abilityService.getActingUserId(),
+            mode: dto.mode,
+          }),
+        )
+        .then((plugin) => this.withServerSecrets(plugin)),
+    ).pipe(map((plugin) => ({ message: t('success.plugin.execution_mode_updated', { slug }), plugin })));
+  }
+
+  @ApiOperation({
     summary: 'Uninstall a plugin',
     description:
       'Purges all consent (grants and the declared-permission catalog — reinstall is fresh consent), retains the row; ' +
@@ -454,12 +493,16 @@ export class PluginsController {
       'A forbidden import was not acknowledged exactly; the plugin artifact carries the version the plugin runs; ' +
       'the plugin already has a staged update, which an update approval or a rejection must answer first; the ' +
       'plugin artifact is for another plugin; another plugin artifact became active while the update was being ' +
-      'staged (PluginUpdateActiveArtifactMovedError — stage it again); or the update would be activated at once ' +
-      'and another DataGateway already has the name its DataGateway would take',
+      'staged (PluginUpdateActiveArtifactMovedError — stage it again); the update would be activated at once ' +
+      'and another DataGateway already has the name its DataGateway would take; or a server admin chose to run ' +
+      "the plugin in its own process and the update's category can't run that way " +
+      '(PLUGIN_UPDATE_EXECUTION_MODE_OVERRIDE_UNSUPPORTED — clear the choice first)',
   })
   @ApiResponse({
     status: Http.UnprocessableEntity,
-    description: "The update's plugin manifest is not valid, or requests a core permission that does not exist",
+    description:
+      "The update's plugin manifest is not valid, requests a core permission that does not exist, or asks to " +
+      "run in its own process where its category can't (EXECUTION_MODE_UNSUPPORTED among the issues)",
   })
   @ApiResponse({
     status: Http.ServiceUnavailable,
@@ -491,6 +534,7 @@ export class PluginsController {
         activated: staging.activated,
         plugin,
         dataGatewayNameConflict: staging.dataGatewayNameConflict,
+        warnings: [...staging.warnings],
       })),
     );
   }
@@ -527,7 +571,9 @@ export class PluginsController {
       '(PluginUpdateStagingReplacedError — read it again); or a challenge: Critical confirmation required ' +
       '(expectedSlugs, every Critical permission the approval newly confers, a denied one included); or the ' +
       'update makes the plugin a data-gateway plugin and another DataGateway already has the name its DataGateway would take ' +
-      '(dataGatewayName — rename that DataGateway, then approve again)',
+      '(dataGatewayName — rename that DataGateway, then approve again); or a server admin chose to run the plugin ' +
+      "in its own process and the update's category can't run that way " +
+      '(PLUGIN_UPDATE_EXECUTION_MODE_OVERRIDE_UNSUPPORTED — clear the choice, then approve again)',
   })
   @ApiResponse({
     status: Http.UnprocessableEntity,

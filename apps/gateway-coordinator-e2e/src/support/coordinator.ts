@@ -367,7 +367,8 @@ async function isServing(address: string): Promise<boolean> {
  * only once its gRPC server listens (#1083), so an answer alone can come a
  * moment before a spec could read them. A plugin whose load failed is
  * quarantined, disabled, and its record never says ready, so it isn't
- * waited for.
+ * waited for. Nor is a plugin it skipped: its record names the reason and
+ * never says ready either (#197).
  */
 async function hasBooted(address: string): Promise<boolean> {
   if (!(await isServing(address))) {
@@ -378,7 +379,7 @@ async function hasBooted(address: string): Promise<boolean> {
 
   try {
     const waiting = await database.client.pluginProcessLoad.findMany({
-      where: { processRole: 'coordinator', ready: false },
+      where: { processRole: 'coordinator', ready: false, notRunningReason: null },
       select: { slug: true },
     });
 

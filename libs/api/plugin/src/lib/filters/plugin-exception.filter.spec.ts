@@ -9,6 +9,7 @@ import {
   PluginConsentPresentationTombstonedError,
   PluginDirectoryLayoutError,
   PluginDirectoryNotFoundError,
+  PluginExecutionModeUnsupportedError,
   PluginFeatureStateManifestError,
   PluginFeatureStateNotFoundError,
   PluginFeatureStateTombstonedError,
@@ -39,6 +40,7 @@ import {
   PluginUpdateAuthorityError,
   PluginUpdateCriticalConfirmationError,
   PluginUpdateDataGatewayNameConflictError,
+  PluginUpdateExecutionModeOverrideUnsupportedError,
   PluginUpdateForbiddenPermissionError,
   PluginUpdateManifestError,
   PluginUpdateNoPendingError,
@@ -314,6 +316,42 @@ describe('PluginExceptionFilter', () => {
       expect(translate).toHaveBeenCalledWith(
         'errors.plugin.update_active_artifact_moved',
         expect.objectContaining({ args: { slug: 'sample', activeVersion: '2.2.0' } }),
+      );
+    });
+
+    it('PluginUpdateExecutionModeOverrideUnsupportedError maps to 409 and PLUGIN_UPDATE_EXECUTION_MODE_OVERRIDE_UNSUPPORTED (#197)', () => {
+      filter.catch(new PluginUpdateExecutionModeOverrideUnsupportedError('sample', 'feedback-sink'), host);
+
+      expect(rendered().getStatus()).toBe(Http.Conflict);
+      expect(body()).toEqual({
+        statusCode: 409,
+        error: 'Conflict',
+        message: 't:errors.plugin.update_execution_mode_override_unsupported',
+        code: 'PLUGIN_UPDATE_EXECUTION_MODE_OVERRIDE_UNSUPPORTED',
+        slug: 'sample',
+        category: 'feedback-sink',
+      });
+      expect(translate).toHaveBeenCalledWith(
+        'errors.plugin.update_execution_mode_override_unsupported',
+        expect.objectContaining({ args: { category: 'feedback-sink' } }),
+      );
+    });
+
+    it('PluginExecutionModeUnsupportedError maps to 409 and PLUGIN_EXECUTION_MODE_UNSUPPORTED, naming the category (#197)', () => {
+      filter.catch(new PluginExecutionModeUnsupportedError('sample', 'feedback-sink'), host);
+
+      expect(rendered().getStatus()).toBe(Http.Conflict);
+      expect(body()).toEqual({
+        statusCode: 409,
+        error: 'Conflict',
+        message: 't:errors.plugin.execution_mode_unsupported',
+        code: 'PLUGIN_EXECUTION_MODE_UNSUPPORTED',
+        slug: 'sample',
+        category: 'feedback-sink',
+      });
+      expect(translate).toHaveBeenCalledWith(
+        'errors.plugin.execution_mode_unsupported',
+        expect.objectContaining({ args: { category: 'feedback-sink' } }),
       );
     });
 

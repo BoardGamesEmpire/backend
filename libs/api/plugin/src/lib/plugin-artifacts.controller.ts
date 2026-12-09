@@ -3,7 +3,13 @@ import { Action, ResourceType } from '@bge/database';
 import { SupportedLocalesService } from '@bge/i18n';
 import { AbilityService, CheckPolicies, PoliciesGuard, ScopeComposer } from '@bge/permissions';
 import type { PluginModuleOptions, PluginUpdateAssessment } from '@bge/plugin';
-import { MODULE_OPTIONS_TOKEN, PluginInventoryService, presentArtifactChecks } from '@bge/plugin';
+import {
+  MANIFEST_CATEGORY_TO_PRISMA,
+  MODULE_OPTIONS_TOKEN,
+  PluginExecutionPolicy,
+  PluginInventoryService,
+  presentArtifactChecks,
+} from '@bge/plugin';
 import type { PluginArtifactReceipt } from '@bge/plugin-artifacts';
 import { PluginArtifactInstaller, PluginArtifactReceiver } from '@bge/plugin-artifacts';
 import { resolveLocalizedString } from '@boardgamesempire/plugin-manifest';
@@ -95,6 +101,7 @@ export class PluginArtifactsController {
     @Inject(MODULE_OPTIONS_TOKEN) private readonly options: PluginModuleOptions,
     private readonly supportedLocales: SupportedLocalesService,
     private readonly scopeComposer: ScopeComposer,
+    private readonly executionPolicy: PluginExecutionPolicy,
   ) {}
 
   @ApiOperation({
@@ -123,8 +130,10 @@ export class PluginArtifactsController {
   @ApiResponse({
     status: Http.UnprocessableEntity,
     description:
-      'The checksum does not match, the archive breaks an archive rule (`rule` says which), or the link ' +
-      'is refused (`reason` says why)',
+      'The checksum does not match, the archive breaks an archive rule (`rule` says which), the link is refused ' +
+      '(`reason` says why), or the plugin manifest fails validation (PLUGIN_INSTALL_MANIFEST, with `issues`; ' +
+      "a manifest asking to run in its own process where its category can't lists EXECUTION_MODE_UNSUPPORTED). " +
+      'A refused plugin artifact is not kept waiting.',
   })
   @ApiResponse({ status: Http.BadGateway, description: 'The download failed (`reason` says how)' })
   @ApiResponse({
@@ -176,6 +185,11 @@ export class PluginArtifactsController {
     description: 'No plugin artifact with this checksum is waiting to be installed',
   })
   @ApiResponse({
+    status: Http.UnprocessableEntity,
+    description:
+      'The plugin manifest no longer passes validation on this server (PLUGIN_INSTALL_MANIFEST, with `issues`)',
+  })
+  @ApiResponse({
     status: Http.ServiceUnavailable,
     description: 'Static analysis is unavailable on this server; an operator must fix the parser installation',
   })
@@ -216,7 +230,9 @@ export class PluginArtifactsController {
   @ApiResponse({
     status: Http.UnprocessableEntity,
     description:
-      'PLUGIN_CONSENT_ACT_LOCALE: locale is not one this server supports. Also a body that fails validation.',
+      'PLUGIN_CONSENT_ACT_LOCALE: locale is not one this server supports. PLUGIN_INSTALL_MANIFEST: the plugin ' +
+      'manifest fails validation on this server, with `issues` (EXECUTION_MODE_UNSUPPORTED among them for a ' +
+      "manifest asking to run in its own process where its category can't). Also a body that fails validation.",
   })
   @ApiResponse({
     status: Http.ServiceUnavailable,
@@ -259,12 +275,17 @@ export class PluginArtifactsController {
    * plugin lies under the actor's `manage` ceiling, as the staging route
    * requires before it stages anything; otherwise it is null, as for a slug
    * nobody installed (#1096). Admin's rules carry no conditions, so a server
-   * admin's own session always sees it. The rest of the receipt is the
-   * artifact's own, apart from `installedPlugin`'s state and version, which
-   * these routes served before the block.
+   * admin's own session always sees it. The installed plugin's execution mode
+   * override is its state too, so it is withheld with the block: hidden, the
+   * execution mode is worked out as for a plugin with none (#197). The
+   * receiver reads the update and the installed plugin apart, so an override
+   * can arrive with no block (a reinstall and an override between the two
+   * reads), and the ceiling is read for it all the same. The rest of the
+   * receipt is the artifact's own, apart from `installedPlugin`'s state and
+   * version, which these routes served before the block.
    */
   private async presentUnderCeiling(receipt: PluginArtifactReceipt): Promise<PluginArtifactResponseDto> {
-    if (receipt.update === null) {
+    if (receipt.update === null && receipt.installedPlugin.executionModeOverride === null) {
       return this.present(receipt);
     }
 
@@ -273,7 +294,11 @@ export class PluginArtifactsController {
       this.scopeComposer.compose(ResourceType.Plugin, Action.manage, scope),
     );
 
-    return this.present(underCeiling ? receipt : { ...receipt, update: null });
+    return this.present(
+      underCeiling
+        ? receipt
+        : { ...receipt, update: null, installedPlugin: { ...receipt.installedPlugin, executionModeOverride: null } },
+    );
   }
 
   private present(receipt: PluginArtifactReceipt): PluginArtifactResponseDto {
@@ -283,6 +308,16 @@ export class PluginArtifactsController {
     const { manifest, warnings } = assessment.validated;
     const text = (value: Parameters<typeof resolveLocalizedString>[0]): string =>
       resolveLocalizedString(value, { locale: locale ?? defaultLocale, defaultLocale });
+    // What will run once installed or updated: an update keeps a living
+    // plugin's override, which comes first; a fresh install has none. The
+    // author's request is reported beside it, never obeyed (#197).
+    const executionMode = this.executionPolicy.modeOf(
+      {
+        category: MANIFEST_CATEGORY_TO_PRISMA[manifest.category],
+        executionModeOverride: installedPlugin.executionModeOverride,
+      },
+      manifest,
+    );
 
     return {
       artifact: {
@@ -302,7 +337,7 @@ export class PluginArtifactsController {
         category: manifest.category,
         scope: manifest.scope,
         bgeCompat: manifest.bgeCompat,
-        executionMode: manifest.executionMode ?? 'in-process',
+        executionMode: manifest.executionMode ?? null,
         outboundDomains: manifest.network.outboundDomains,
         features: manifest.features.map((feature) => ({
           name: feature.name,
@@ -310,6 +345,7 @@ export class PluginArtifactsController {
           description: text(feature.description),
         })),
       },
+      executionMode,
       checks: [...presentArtifactChecks(assessment, locale, defaultLocale)],
       locale: locale ?? defaultLocale,
       criticalSlugsToReenter: [...assessment.criticalSlugsToReenter],

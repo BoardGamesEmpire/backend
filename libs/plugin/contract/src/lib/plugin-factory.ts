@@ -6,8 +6,8 @@ import type { PluginContext } from './context/plugin-context.js';
  * implementation. Plugins are NOT mounted into the Nest module graph
  * (`LazyModuleLoader` rejected in #59 — mounting untrusted code into host DI
  * undermines the isolation model); the factory + context shape is
- * transport-agnostic by construction, so worker mode (#197) satisfies the
- * same signature over RPC shims.
+ * transport-agnostic by construction, so the separate-process execution mode
+ * (#197) satisfies the same signature over RPC shims.
  *
  * The return type is `unknown` at this layer on purpose: category-specific
  * typing (`DataGatewayDriver` etc.) is applied by the category registries

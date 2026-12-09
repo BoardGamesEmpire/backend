@@ -38,6 +38,8 @@ describe('PLUGIN_EVENT_TO_LIFECYCLE_TYPE', () => {
         'UnitSwitchedOff',
         'ReconsentRequested',
         'Updated',
+        // A server admin's override write is the cause it records (#197).
+        'ExecutionModeChanged',
       ].sort(),
     );
   });
