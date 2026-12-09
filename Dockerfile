@@ -30,7 +30,7 @@ ARG CLIENT_WEB_IMAGE=ghcr.io/boardgamesempire/bge-client-web:edge@sha256:61ff820
 # an argument because BuildKit also warns about a constant platform.
 ARG CLIENT_WEB_PLATFORM=linux/amd64
 
-# Node 24, the major CI runs (.github/actions/setup-workspace). Renovate moves
+# The Node major CI runs (.github/actions/setup-workspace). Renovate moves
 # the digest (#599); a new major changes CI and this line together.
 FROM node:26-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb AS node
 
@@ -123,6 +123,11 @@ FROM --platform=${CLIENT_WEB_PLATFORM} ${CLIENT_WEB_IMAGE} AS client-web
 # volume mounted on either starts out writable by it; storage refuses to boot
 # without its root, rather than writing to a directory nobody provisioned.
 # The web client goes beside the api's bundle, where the api looks for it.
+#
+# The launcher runs with `--disable-sigusr1`: SIGUSR1 would otherwise open
+# Node's inspector in the server's process, and any process running as the
+# same user, a plugin's separate process among them, can send it (#197). The
+# coordinator's plugin child bundle ships in its dist, beside its own.
 FROM runtime AS bge
 COPY --from=build /app/apps/launcher/dist apps/launcher/dist
 COPY --from=build /app/apps/api/dist apps/api/dist
@@ -148,4 +153,4 @@ LABEL org.opencontainers.image.source="https://github.com/BoardGamesEmpire/board
       org.opencontainers.image.created="${CREATED}" \
       io.github.boardgamesempire.web.image="${CLIENT_WEB_IMAGE}"
 USER node
-CMD ["node", "apps/launcher/dist/main.js"]
+CMD ["node", "--disable-sigusr1", "apps/launcher/dist/main.js"]

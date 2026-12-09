@@ -6,23 +6,62 @@
     "targets": {
       "build": {
         "executor": "nx:run-commands",
+        "cache": true,
+        "inputs": [
+          "production",
+          "^production",
+          {
+            "externalDependencies": [
+              "webpack-cli",
+              "esbuild"
+            ]
+          },
+          {
+            "json": "{workspaceRoot}/tsconfig.json",
+            "fields": [
+              "extends",
+              "files",
+              "include"
+            ]
+          }
+        ],
+        "outputs": [
+          "{projectRoot}/dist"
+        ],
+        "syncGenerators": [
+          "@nx/js:typescript-sync"
+        ],
         "// dependsOn": "^generate (#260): a cold build must produce the untracked Prisma client itself (the bundle imports it as a runtime value; i18n types are import-type and erased). Declare PER-PROJECT — a `build` key in nx.json targetDefaults creates a phantom build target on every source-only lib and fails them under @nx/enforce-module-boundaries. `^build` is repeated because a project-level dependsOn replaces a default rather than merging. Full reasoning: issue #260.",
         "dependsOn": [
           "^build",
           "^generate"
         ],
+        "// commands": "The plugin child bundle is built after webpack, whose `output.clean` would delete it, and beside the coordinator's bundle, which names it from there (#197). Its builder fails, deleting it, unless it is one file that imports only Node's built-ins. It takes none of the target's args, which are webpack's. A list of commands doesn't match the target @nx/webpack/plugin infers, so Nx replaces that target instead of merging into it: `cache`, `inputs` (esbuild added, for the child bundle), `outputs`, `syncGenerators` and `env` restate what it set. `nx serve` finds `main.js` through `outputs[0]`.",
         "options": {
-          "command": "webpack-cli build",
+          "commands": [
+            "webpack-cli build",
+            {
+              "command": "node ../../libs/plugin/runtime/src/lib/separate-process/child/build-plugin-child.mjs dist/plugin-child.cjs",
+              "forwardAllArgs": false
+            }
+          ],
+          "parallel": false,
           "args": [
             "--config-node-env=production"
           ],
+          "env": {
+            "NODE_ENV": "production"
+          },
           "cwd": "apps/gateway-coordinator"
         },
         "configurations": {
           "development": {
             "args": [
               "--config-node-env=development"
-            ]
+            ],
+            "env": {
+              "NODE_ENV": "development"
+            }
           }
         }
       },

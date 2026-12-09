@@ -4,9 +4,19 @@ import { FALLBACK_LOCALE } from '@bge/i18n';
 import type { PluginModuleOptions } from '@bge/plugin';
 import { BGE_VERSION } from '@bge/version';
 import type { ConfigService } from '@nestjs/config';
+import { join } from 'node:path';
 
 /** The coordinator's process role, which labels its plugin load records and decides which categories it loads (#1083). */
 const PROCESS_ROLE = 'coordinator';
+
+/**
+ * The bundle a data-gateway plugin's separate process runs (#197). The build
+ * writes it beside the coordinator's own bundle, and webpack leaves
+ * `__dirname` as the directory that bundle runs from, so this names it there
+ * however the coordinator is started: the image's launcher, `nx serve`, or
+ * the e2e suite.
+ */
+const PLUGIN_CHILD_BUNDLE = 'plugin-child.cjs';
 
 /**
  * The coordinator's options for the plugin runtime (#1083). It loads the
@@ -33,6 +43,9 @@ export function coordinatorPluginModuleOptions(config: ConfigService): PluginMod
     // What stands for a data-gateway plugin that runs in a separate process:
     // a driver factory whose drivers reach that process (#197).
     processProducts: { [PluginCategory.DataGateway]: dataGatewayProcessProduct },
+    // A data-gateway plugin runs in a separate process by default, and the
+    // loader refuses to boot a process that can't start one (#197).
+    separateProcess: { childEntrypoint: join(__dirname, PLUGIN_CHILD_BUNDLE) },
     // A gateway worker dials this process once a record says ready, and the
     // gRPC server listens only after the plugins load: `main.ts` says when.
     readyOnceServing: true,

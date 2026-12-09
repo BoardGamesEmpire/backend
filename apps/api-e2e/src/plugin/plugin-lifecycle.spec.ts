@@ -215,9 +215,9 @@ describe('plugin lifecycle (server-level)', () => {
     const patchExecutionMode = (actor: SessionActor, slug: string, body: Record<string, unknown>) =>
       request(baseUrl).patch(`${PLUGINS_PATH}/${slug}/execution-mode`).set(actor.headers).send(body);
 
-    // No category can run apart until the DataGateway driver proxy ships, so
-    // over the wire this proves the refusal and an in-process override; the
-    // unit specs cover a category that can.
+    // A feedback-sink plugin's category can't run apart, so over the wire
+    // this proves the refusal and an in-process override; the unit specs
+    // cover a data-gateway plugin, whose category can.
     it("a server admin's override is audited and refused for a category that can't run apart (#197)", async () => {
       const admin = await actors.admin();
       const plugin = await arrangePlugin({ enabled: true });

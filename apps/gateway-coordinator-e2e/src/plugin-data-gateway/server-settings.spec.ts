@@ -10,6 +10,7 @@ import { FIRST_BUILD } from '../support/fixture-build';
 import type { SeededPlugin } from '../support/plugin-on-disk';
 import { clearPluginRows, placeFixturePlugin, seedPluginRows, usePluginsRoot } from '../support/plugin-on-disk';
 import { readRoutedPlugin, useRelaySource } from '../support/relay-source';
+import { describeOnSupportedNode } from '../support/supported-node';
 import { useTestDatabase } from '../support/test-db';
 
 const SLUG = 'unsettled-gateway';
@@ -31,7 +32,7 @@ const SETTINGS_SCHEMA = {
  * write, then a restart, loads it. No api runs in this suite, so that write is
  * made on the row directly.
  */
-describe('a plugin whose server settings fail (#697)', () => {
+describeOnSupportedNode('a plugin whose server settings fail (#697)', () => {
   const db = useTestDatabase();
   const pluginsRoot = usePluginsRoot();
 
@@ -155,7 +156,7 @@ async function publishSettingsReload(slug: string): Promise<void> {
  * (#581). The fixture plugin reports only whether its `token` secret is set,
  * so no value crosses the wire even here.
  */
-describe("a loaded plugin's server secrets (#581)", () => {
+describeOnSupportedNode("a loaded plugin's server secrets (#581)", () => {
   const db = useTestDatabase();
   const pluginsRoot = usePluginsRoot();
 

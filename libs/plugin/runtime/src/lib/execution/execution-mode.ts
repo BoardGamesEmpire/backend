@@ -1,13 +1,16 @@
-import type { PluginCategory, PluginExecutionMode } from '@bge/database';
-import { PluginNotRunningReason } from '@bge/database';
+import type { PluginExecutionMode } from '@bge/database';
+import { PluginCategory, PluginNotRunningReason } from '@bge/database';
 
 /**
- * The categories whose plugins can run in a separate process (#197).
- * Empty until the DataGateway driver proxy ships; the policy reads it through
+ * The categories whose plugins can run in a separate process (#197), and so
+ * do unless a server admin's override says otherwise: DataGateway, whose
+ * driver proxy reaches the plugin's process. The policy reads it through
  * `SEPARATE_PROCESS_CATEGORIES_TOKEN`, so a spec can name a category without
  * the shipped set changing (#579).
  */
-export const SEPARATE_PROCESS_CATEGORIES: ReadonlySet<PluginCategory> = new Set<PluginCategory>();
+export const SEPARATE_PROCESS_CATEGORIES: ReadonlySet<PluginCategory> = new Set<PluginCategory>([
+  PluginCategory.DataGateway,
+]);
 
 /**
  * Injection token for the categories that can run apart. The module supplies

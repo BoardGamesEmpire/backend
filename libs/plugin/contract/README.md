@@ -1,6 +1,59 @@
 # plugin-contract
 
-This library was generated with [Nx](https://nx.dev).
+The contract a plugin is written against: the factory it exports by default
+(`PluginFactory`), the `PluginContext` the server hands that factory, and the
+errors and constants a plugin reads.
+
+## Where a plugin runs
+
+The server decides where a plugin's code runs, its execution mode, each time
+it reads the plugin (#197). A server admin's override comes first. Without
+one, a plugin whose category can run in a separate process runs there, and
+any other plugin runs in-process, inside the server's own process. Today only
+data-gateway plugins run in a separate process. The plugin manifest's
+`executionMode` is only your request.
+
+A separate process is a child of the server, started under Node's permission
+model: it reads your plugin artifact's folder and nothing else, opens no
+network connection, and starts no process or worker. Everything your plugin
+does through its `PluginContext` (logging, settings, plugin secrets, events
+and outbound HTTP) goes to the server and back. It is not a sandbox. It keeps
+a plugin from reaching what it shouldn't by accident, and a plugin that
+crashes, hangs or runs out of memory ends only its own process, which the
+server starts again. Three crashes within ten minutes quarantine the plugin.
+[ADR 0010](../../../docs/adr/0010-plugins-run-in-a-child-process-without-network-access.md)
+says why, and what it doesn't cover.
+
+Write a plugin that works in both modes:
+
+- **Ship everything your plugin runs inside its plugin artifact**, with a
+  `package.json` at its root. A separate process can't read a dependency from
+  anywhere else.
+- **Reach the network only through `context.http`.** In a separate process
+  every other way, `fetch` and sockets included, is refused by Node.
+- **Finish a call's work before its answer settles.** In a separate process,
+  a request made for a call that has ended, an `http.fetch`, `config.unit()`
+  or `secrets.unit()`, is refused with an error whose `code` is
+  `PLUGIN_CALL_ENDED`, and an event emitted for it is dropped. In-process the
+  same work still runs.
+- **Emit payloads the structured clone can carry**: plain data, not
+  functions or class instances whose methods matter. In a separate process a
+  payload that can't be cloned throws `DataCloneError` from `emit`;
+  in-process it goes through as it is.
+- **A data-gateway plugin's driver factory returns an object** whose methods
+  are the driver's operations, found on the object or its prototypes. A
+  function carrying the operations as properties can't cross to the server,
+  and a `Proxy` whose `get` trap makes up methods its keys don't list is
+  refused. If reading an operation throws, the server refuses the driver.
+- **Tell errors apart by `name` and `code`, never `instanceof`.** An error
+  that crosses from the server is rebuilt in your process, and in-process
+  your bundled copy of this package isn't the server's either.
+- **Keep messages small.** Each log line is cut at 16 KiB, and a plugin may
+  have at most 32 requests to the server in flight at once. The size of
+  anything else that crosses is held only by your process's memory: its heap
+  is capped (256 MiB unless the server admin sets
+  `PLUGIN_PROCESS_MAX_OLD_SPACE_MB`), and a plugin that outgrows it ends its
+  own process.
 
 ## Letting go: the dispose hook
 

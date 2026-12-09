@@ -35,6 +35,13 @@ const COORDINATOR_DIST = path.join(WORKSPACE_ROOT, 'apps', 'gateway-coordinator'
 const COORDINATOR_BUNDLE = path.join(COORDINATOR_DIST, 'main.js');
 
 /**
+ * The bundle a plugin's separate process runs (#197), which the build writes
+ * beside the coordinator's own and the coordinator names from there. A
+ * coordinator without it fails each plugin it starts in a separate process.
+ */
+const PLUGIN_CHILD_BUNDLE = path.join(COORDINATOR_DIST, 'plugin-child.cjs');
+
+/**
  * The proto tree the coordinator's bundle serves, copied there at build. The
  * clients here load it, and so does the gateway worker's plugin driver source
  * when a spec runs one in the test process, so every side reads one
@@ -66,6 +73,13 @@ const SAME_PORT_RETRY_MS = 500;
 export const E2E_ACTOR: Actor = { kind: 'system', reason: 'gateway-coordinator-e2e' };
 
 export interface CoordinatorLaunch {
+  /**
+   * Variables the coordinator runs with besides the harness's own, such as
+   * a heap cap for its plugins' separate processes (#197). The harness's own
+   * win over them.
+   */
+  readonly env?: Readonly<Record<string, string>>;
+
   /**
    * The plugins root the coordinator reads, asked for when a launch starts,
    * so it can name a directory an earlier `beforeAll` made and filled.
@@ -189,9 +203,25 @@ export interface GatewayCallMetadata {
   readonly gatewayId?: string;
 }
 
+/** What a gateway protocol client's calls carry, and how long each may take. */
+export interface GatewayClientOptions extends GatewayCallMetadata {
+  /**
+   * How long a call may take before the client gives up on it, in
+   * milliseconds: 15 s unless set. Longer for a call the coordinator must
+   * end itself, such as one to a plugin whose process stops answering (#197).
+   */
+  readonly deadlineMs?: number;
+}
+
 export interface RunningCoordinator {
-  gateway(metadata?: GatewayCallMetadata): PluginGatewayClient;
+  gateway(options?: GatewayClientOptions): PluginGatewayClient;
   readonly host: string;
+
+  /**
+   * The coordinator's process id, which a {@link restart} changes. A plugin
+   * that runs in a separate process runs in a child of it (#197).
+   */
+  readonly pid: number;
 
   /** The port it listens on, which it keeps across {@link restart}. */
   readonly port: number;
@@ -261,7 +291,9 @@ function serviceConstructors(): ServiceConstructors {
   return constructors;
 }
 
-const callOptions = (): grpc.CallOptions => ({ deadline: Date.now() + CALL_DEADLINE_MS });
+const callOptions = (deadlineMs: number = CALL_DEADLINE_MS): grpc.CallOptions => ({
+  deadline: Date.now() + deadlineMs,
+});
 
 /** The metadata a call carries: the actor as the coordinator decodes it, and the DataGateway it names, each if any. */
 function callMetadata(actor: Actor | null, gatewayId?: string): grpc.Metadata {
@@ -278,10 +310,16 @@ function callMetadata(actor: Actor | null, gatewayId?: string): grpc.Metadata {
   return metadata;
 }
 
-function unary<T>(client: ServiceClient, method: string, request: object, metadata: grpc.Metadata): Promise<T> {
+function unary<T>(
+  client: ServiceClient,
+  method: string,
+  request: object,
+  metadata: grpc.Metadata,
+  deadlineMs?: number,
+): Promise<T> {
   return new Promise((resolve, reject) => {
     const call = client[method] as UnaryMethod;
-    call.call(client, request, metadata, callOptions(), (error, response) =>
+    call.call(client, request, metadata, callOptions(deadlineMs), (error, response) =>
       error ? reject(error) : resolve(response as T),
     );
   });
@@ -293,10 +331,11 @@ function serverStream<T>(
   method: string,
   request: object,
   metadata: grpc.Metadata,
+  deadlineMs?: number,
 ): Promise<T[]> {
   return new Promise((resolve, reject) => {
     const call = client[method] as ServerStreamMethod;
-    const stream = call.call(client, request, metadata, callOptions());
+    const stream = call.call(client, request, metadata, callOptions(deadlineMs));
     const frames: T[] = [];
 
     stream.on('data', (frame: T) => frames.push(frame));
@@ -327,14 +366,16 @@ function coordinatorClient(client: ServiceClient): CoordinatorClient {
 
 function pluginGatewayClient(
   client: ServiceClient,
-  { gatewayId, actor = E2E_ACTOR }: GatewayCallMetadata,
+  { gatewayId, actor = E2E_ACTOR, deadlineMs }: GatewayClientOptions,
 ): PluginGatewayClient {
   const metadata = (): grpc.Metadata => callMetadata(actor, gatewayId);
 
   return {
-    ping: () => unary(client, 'Ping', { correlationId: randomUUID() }, metadata()),
-    searchGames: (query) => serverStream(client, 'SearchGames', { correlationId: randomUUID(), query }, metadata()),
-    fetchGame: (externalId) => unary(client, 'FetchGame', { correlationId: randomUUID(), externalId }, metadata()),
+    ping: () => unary(client, 'Ping', { correlationId: randomUUID() }, metadata(), deadlineMs),
+    searchGames: (query) =>
+      serverStream(client, 'SearchGames', { correlationId: randomUUID(), query }, metadata(), deadlineMs),
+    fetchGame: (externalId) =>
+      unary(client, 'FetchGame', { correlationId: randomUUID(), externalId }, metadata(), deadlineMs),
   };
 }
 
@@ -407,6 +448,7 @@ function childLaunch(launch: CoordinatorLaunch, port: number): ChildLaunch {
     bundle: COORDINATOR_BUNDLE,
     env: {
       ...process.env,
+      ...launch.env,
       COORDINATOR_GRPC_HOST: COORDINATOR_HOST,
       COORDINATOR_GRPC_PORT: String(port),
       PLUGINS_ROOT: launch.pluginsRoot(),
@@ -471,6 +513,11 @@ export function useCoordinator(launch: CoordinatorLaunch): () => RunningCoordina
 
   beforeAll(async () => {
     requireBundle(COORDINATOR_LABEL, COORDINATOR_BUNDLE, '@boardgamesempire/gateway-coordinator:build');
+    requireBundle(
+      `${COORDINATOR_LABEL}'s plugin child`,
+      PLUGIN_CHILD_BUNDLE,
+      '@boardgamesempire/gateway-coordinator:build',
+    );
 
     const launched = await launchOnFreePort((port) => childLaunch(launch, port));
     child = launched.child;
@@ -485,8 +532,15 @@ export function useCoordinator(launch: CoordinatorLaunch): () => RunningCoordina
     running = {
       host: COORDINATOR_HOST,
       port,
+      get pid(): number {
+        if (child?.pid === undefined) {
+          throw new Error(`The ${COORDINATOR_LABEL} has no process: it is stopped`);
+        }
+
+        return child.pid;
+      },
       service: coordinatorClient(coordinator),
-      gateway: (metadata = {}) => pluginGatewayClient(gateway, metadata),
+      gateway: (options = {}) => pluginGatewayClient(gateway, options),
       stop,
       restart: async () => {
         await stop();

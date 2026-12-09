@@ -14,6 +14,7 @@ import {
   usePluginsRoot,
 } from '../support/plugin-on-disk';
 import { readRoutedPlugin, useRelaySource } from '../support/relay-source';
+import { describeOnSupportedNode } from '../support/supported-node';
 import { useTestDatabase } from '../support/test-db';
 
 const SLUG = 'lifecycle-gateway';
@@ -40,7 +41,7 @@ const theGameThenDone = (build: FixtureBuild) => [
  * copy in memory serving until the coordinator restarts. These specs write
  * the row as each of those leaves it, and restart the coordinator.
  */
-describe("a plugin DataGateway across its plugin's reinstall and update", () => {
+describeOnSupportedNode("a plugin DataGateway across its plugin's reinstall and update", () => {
   const db = useTestDatabase();
   const pluginsRoot = usePluginsRoot();
 

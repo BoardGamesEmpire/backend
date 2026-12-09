@@ -1217,11 +1217,11 @@ Where a plugin is switched on and configured: for the whole server, or by each h
 _Avoid_: installation scope, enablement level; consent scope (who must consent to a permission)
 
 **Execution mode**:
-How a plugin's code is run: inside the server's own process, or, planned, in a separate process. Further modes, such as remote, are added as they ship. The server decides it when read and never stores it: a server admin's override first, then a separate process where the plugin category can run there, then in-process. The plugin manifest's execution mode is only the author's request.
+How a plugin's code is run: inside the server's own process, or in a separate process, a child of the server that Node's permission model keeps to the plugin's own folder and off the network. Data-gateway plugins run in a separate process unless a server admin overrides it. Further modes, such as remote, are added as they ship. The server decides it when read and never stores it: a server admin's override first, then a separate process where the plugin category can run there, then in-process. The plugin manifest's execution mode is only the author's request.
 _Avoid_: isolation tier, tier; isolation (the separate-process mode is not a security boundary); worker, for the separate-process mode
 
 **Plugin load record**:
-What a running process writes about a plugin whose category it loads: which install, from which plugin artifact, and whether the load completed, or, for a plugin it is not running, why.
+What a running process writes about a plugin whose category it loads: which install, from which plugin artifact, and whether it is ready, or, for a plugin it is not running, why. Ready means the load completed and the plugin runs now: a plugin whose separate process has crashed is not ready until a new one has loaded it.
 
 **Not running**:
 A switched-on plugin that the process loading its category does not run, for a reason a restart alone does not fix, such as a separate process on a Node.js too old for it. The process writes the reason on its plugin load record, and the inventory reports it per process role, with a stable code and a plain message.

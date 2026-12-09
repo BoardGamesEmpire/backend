@@ -122,13 +122,19 @@ describe('PluginExecutionPolicy (#197)', () => {
     expect(policy.separateProcessManifestCategories()).toEqual(new Set(['data-gateway']));
   });
 
-  it('with the shipped constant no category can run apart yet (#579)', () => {
+  // The DataGateway driver proxy is the one product that reaches a plugin's
+  // separate process, so DataGateway is the one category that runs there.
+  it('with the shipped constant exactly DataGateway runs apart, by default (#197)', () => {
     const shipped = new PluginExecutionPolicy(SEPARATE_PROCESS_CATEGORIES, '26.14.0');
 
-    expect(SEPARATE_PROCESS_CATEGORIES.size).toBe(0);
+    expect(SEPARATE_PROCESS_CATEGORIES).toEqual(new Set([PluginCategory.DataGateway]));
     for (const category of Object.values(PluginCategory)) {
-      expect(shipped.canRunInSeparateProcess(category)).toBe(false);
-      expect(shipped.effectiveModeOf({ category, executionModeOverride: null })).toBe(PluginExecutionMode.InProcess);
+      const runsApart = category === PluginCategory.DataGateway;
+
+      expect(shipped.canRunInSeparateProcess(category)).toBe(runsApart);
+      expect(shipped.effectiveModeOf({ category, executionModeOverride: null })).toBe(
+        runsApart ? PluginExecutionMode.SeparateProcess : PluginExecutionMode.InProcess,
+      );
     }
   });
 
