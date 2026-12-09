@@ -1,5 +1,5 @@
 import type { Plugin } from '@bge/database';
-import { PluginCategory, PluginExecutionMode, PluginScope, Prisma } from '@bge/database';
+import { PluginCategory, PluginScope, Prisma } from '@bge/database';
 import type { PluginLoadRecordRow } from '@bge/database/testing';
 import { fakePluginLoadRecords } from '@bge/database/testing';
 import { EncryptionService } from '@bge/services';
@@ -40,7 +40,7 @@ describe('PluginLifecycleService', () => {
     version: '1.2.0',
     category: PluginCategory.FeedbackSink,
     scope: PluginScope.Server,
-    executionMode: PluginExecutionMode.InProcess,
+    executionModeOverride: null,
     enabled: false,
     manifestJson: activeManifest as unknown as Prisma.JsonValue,
     config: {},

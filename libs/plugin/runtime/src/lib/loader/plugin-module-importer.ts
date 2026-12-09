@@ -2,8 +2,9 @@ import { pathToFileURL } from 'node:url';
 
 /**
  * Seam around dynamic `import()` so the loader is testable without real
- * module resolution and so worker mode (#197) can substitute an importer
- * that loads the entrypoint inside a worker thread and returns RPC shims.
+ * module resolution and so the separate-process execution mode (#197) can
+ * substitute an importer that loads the entrypoint in a child process and
+ * returns RPC shims.
  */
 export interface PluginModuleImporter {
   importModule(entrypointPath: string): Promise<Record<string, unknown>>;

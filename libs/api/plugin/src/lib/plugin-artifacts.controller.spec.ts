@@ -226,13 +226,13 @@ describe('PluginArtifactsController (#1094)', () => {
     });
 
     it('answers the execution mode the manifest names (#1094)', async () => {
-      const worker = receipt();
-      worker.assessment.validated.manifest = { ...manifest, executionMode: 'worker' } as typeof manifest;
-      receiver.receiveByLink.mockResolvedValue(worker);
+      const separate = receipt();
+      separate.assessment.validated.manifest = { ...manifest, executionMode: 'separate-process' } as typeof manifest;
+      receiver.receiveByLink.mockResolvedValue(separate);
 
       const result = await firstValueFrom(controller.post({ url: 'https://example.test/x.tgz', sha256: SHA }));
 
-      expect(result.manifest.executionMode).toBe('worker');
+      expect(result.manifest.executionMode).toBe('separate-process');
     });
 
     it('answers with no DataGateway name conflict when the install would meet none (#1083)', async () => {

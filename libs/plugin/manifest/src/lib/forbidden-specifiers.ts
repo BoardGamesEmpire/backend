@@ -8,10 +8,11 @@
  * stating plainly: no specifier list is a network or filesystem sandbox.
  * `fetch` has been a global since Node 18 and needs no import at all, raw
  * sockets can carry a hand-rolled HTTP client, and `eval`-shaped access
- * defeats every static pass. The real isolation is that plugins are never
- * mounted into host DI (so a forbidden import resolves to nothing useful)
- * and, in worker mode (#197), that they run behind a message channel. This
- * list exists to fail installs LOUDLY on the ERGONOMIC paths — the ones an
+ * defeats every static pass. What holds is that plugins are never mounted
+ * into host DI (so a forbidden import resolves to nothing useful). The
+ * separate-process execution mode (#197) adds a process of its own behind a
+ * message channel, which narrows what a plugin reaches without being a
+ * sandbox. This list exists to fail installs LOUDLY on the ERGONOMIC paths — the ones an
  * author reaches for without meaning to smuggle anything — and to give
  * authors the same signal offline.
  */

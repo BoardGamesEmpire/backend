@@ -61,11 +61,7 @@ import {
   PluginInstallUnknownCorePermissionError,
   PluginReinstallConflictError,
 } from './install.errors';
-import {
-  DEFAULT_PLUGIN_EXECUTION_MODE,
-  MANIFEST_EXECUTION_MODE_TO_PRISMA,
-  MANIFEST_SCOPE_TO_PRISMA,
-} from './manifest-enum.maps';
+import { MANIFEST_SCOPE_TO_PRISMA } from './manifest-enum.maps';
 import { findDataGatewayNameHolder, placePluginDataGatewayRow, pluginDataGatewayName } from './plugin-data-gateway-row';
 import { PluginStaticAnalysisService } from './plugin-static-analysis.service';
 
@@ -637,10 +633,9 @@ export class PluginInstallerService {
           data: {
             slug: manifest.slug,
             ...sharedColumns,
-            // Manifest hint; the column default covers an absent declaration.
-            ...(manifest.executionMode === undefined
-              ? {}
-              : { executionMode: MANIFEST_EXECUTION_MODE_TO_PRISMA[manifest.executionMode] }),
+            // The manifest's executionMode is the author's request and is read
+            // from the stored manifest. An install never writes the admin-only
+            // override (#197, #579).
           },
         });
       } else {
@@ -668,13 +663,9 @@ export class PluginInstallerService {
           where: { id: existing.id, uninstalledAt: { not: null } },
           data: {
             ...sharedColumns,
-            // An absent hint must RESET to the default here — an update
-            // applies no column defaults the way create does, so the value
-            // is named rather than left to the database.
-            executionMode:
-              manifest.executionMode === undefined
-                ? DEFAULT_PLUGIN_EXECUTION_MODE
-                : MANIFEST_EXECUTION_MODE_TO_PRISMA[manifest.executionMode],
+            // The uninstalled row may still carry an admin's override for the
+            // old install; a reinstall starts with none (#197, #579).
+            executionModeOverride: null,
             enabled: false,
             uninstalledAt: null,
             restartRequired: true,

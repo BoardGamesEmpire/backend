@@ -665,7 +665,7 @@ describe('PluginInventoryService', () => {
     });
 
     it('adds the manifest detail a list page has no room for', async () => {
-      db.plugin.findUnique.mockResolvedValue(row({ executionMode: PluginExecutionMode.InProcess }) as never);
+      db.plugin.findUnique.mockResolvedValue(row({ executionModeOverride: null }) as never);
 
       const detail = await service.getBySlug('demo-sink', 'de');
 
@@ -681,9 +681,19 @@ describe('PluginInventoryService', () => {
       expect(detail.manifestUnreadable).toBe(false);
     });
 
+    it('reports the admin override as the effective execution mode, in-process without one (#197)', async () => {
+      db.plugin.findUnique.mockResolvedValue(
+        row({ executionModeOverride: PluginExecutionMode.SeparateProcess }) as never,
+      );
+
+      const detail = await service.getBySlug('demo-sink');
+
+      expect(detail.executionMode).toBe(PluginExecutionMode.SeparateProcess);
+    });
+
     it("carries the Server unit's state, dormancy and consent standing, as the list does (#1336)", async () => {
       raiseManageRisk();
-      db.plugin.findUnique.mockResolvedValue(row({ executionMode: PluginExecutionMode.InProcess }) as never);
+      db.plugin.findUnique.mockResolvedValue(row({ executionModeOverride: null }) as never);
 
       const detail = await service.getBySlug('demo-sink');
 
@@ -700,7 +710,7 @@ describe('PluginInventoryService', () => {
 
     it("the Server unit reads needs_configuration while the server's document fails, and the detail never serves it (#697)", async () => {
       db.plugin.findUnique.mockResolvedValue(
-        row({ executionMode: PluginExecutionMode.InProcess, config: REJECTED_SERVER_DOCUMENT }) as never,
+        row({ executionModeOverride: null, config: REJECTED_SERVER_DOCUMENT }) as never,
       );
 
       const detail = await service.getBySlug('demo-sink');
@@ -713,7 +723,7 @@ describe('PluginInventoryService', () => {
   describe('getBySlug consent.lastActAt (#1153)', () => {
     it("reads the Server unit's last act for the one plugin", async () => {
       mockConsentActGroups(db, [{ pluginId: 'plugin-1', decidedAt: FIRST_ACT_AT }]);
-      db.plugin.findUnique.mockResolvedValue(row({ executionMode: PluginExecutionMode.InProcess }) as never);
+      db.plugin.findUnique.mockResolvedValue(row({ executionModeOverride: null }) as never);
 
       const detail = await service.getBySlug('demo-sink');
 

@@ -389,7 +389,11 @@ class InventoryFeatureDto implements PluginInventoryFeature {
 }
 
 export class PluginInventoryDetailDto extends PluginInventoryEntryDto implements PluginInventoryDetail {
-  @ApiProperty({ enum: PluginExecutionMode, enumName: 'PluginExecutionMode' })
+  @ApiProperty({
+    enum: PluginExecutionMode,
+    enumName: 'PluginExecutionMode',
+    description: 'The effective execution mode: the admin override when one is set, else in-process',
+  })
   executionMode!: PluginExecutionMode;
 
   @ApiProperty({

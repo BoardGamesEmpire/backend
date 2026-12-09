@@ -683,7 +683,7 @@ interface ActivationOutcome {
  * sets `restartRequired`; the running instance continues on the prior code
  * until the next boot, where the loader clears the flag. No forced restart:
  * updating several plugins in one sitting must not bounce the server N
- * times. A real teardown path arrives with #197's worker mode.
+ * times. A real teardown path arrives with #197's separate-process mode.
  *
  * No consent decision is deleted by activation (#1152). A decision the new
  * manifest does not request at its scope is kept and confers nothing, and it
@@ -1854,9 +1854,10 @@ export class PluginUpdateService {
         data: {
           version: next.manifest.version,
           // Row identity columns follow the manifest they mirror — a version
-          // may legitimately re-categorize or re-scope. `executionMode` is
-          // deliberately NOT refreshed: the manifest value is an install-time
-          // hint and the column is admin-owned after that (#197).
+          // may legitimately re-categorize or re-scope. The execution
+          // mode override is admin-owned, so an update keeps it (#197, #579);
+          // the manifest's `executionMode` is the author's request, read from
+          // the stored manifest.
           category: MANIFEST_CATEGORY_TO_PRISMA[next.manifest.category],
           scope: MANIFEST_SCOPE_TO_PRISMA[next.manifest.scope],
           // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma's InputJsonValue can't take the manifest type, whose settings schemas are Record<string, unknown>; the manifest is the validated JSON document (#1321)

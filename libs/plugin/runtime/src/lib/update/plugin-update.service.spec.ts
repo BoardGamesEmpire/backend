@@ -3,7 +3,6 @@ import type { HouseholdPlugin, Permission, Plugin, PluginGrant, UserPlugin } fro
 import {
   PluginCategory,
   PluginConsentActKind,
-  PluginExecutionMode,
   PluginGrantScope,
   PluginGrantStatus,
   PluginScope,
@@ -77,7 +76,7 @@ describe('PluginUpdateService', () => {
     version: '1.2.0',
     category: PluginCategory.FeedbackSink,
     scope: PluginScope.Server,
-    executionMode: PluginExecutionMode.InProcess,
+    executionModeOverride: null,
     enabled: true,
     manifestJson: activeManifest as unknown as Prisma.JsonValue,
     config: {},

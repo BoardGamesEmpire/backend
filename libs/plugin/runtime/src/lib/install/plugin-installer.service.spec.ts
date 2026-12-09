@@ -10,7 +10,6 @@ import type {
 import {
   PluginCategory,
   PluginConsentActKind,
-  PluginExecutionMode,
   PluginGrantScope,
   PluginGrantStatus,
   PluginScope,
@@ -48,7 +47,6 @@ import {
   PluginInstallUnknownCorePermissionError,
   PluginReinstallConflictError,
 } from './install.errors';
-import { DEFAULT_PLUGIN_EXECUTION_MODE } from './manifest-enum.maps';
 import type { PluginInstallInput } from './plugin-installer.service';
 import { PluginInstallerService } from './plugin-installer.service';
 import type { PluginStaticAnalysisService } from './plugin-static-analysis.service';
@@ -69,7 +67,7 @@ describe('PluginInstallerService', () => {
     version: '1.2.0',
     category: PluginCategory.FeedbackSink,
     scope: PluginScope.Server,
-    executionMode: PluginExecutionMode.InProcess,
+    executionModeOverride: null,
     enabled: false,
     manifestJson: {},
     config: {},
@@ -251,7 +249,6 @@ describe('PluginInstallerService', () => {
           version: '1.2.0',
           category: 'FeedbackSink',
           scope: 'Server',
-          executionMode: 'InProcess',
           installedFromUrl: 'https://registry.example/demo-sink-1.2.0.tgz',
           installedSha256: 'a'.repeat(64),
           registrySlug: 'bge-official',
@@ -402,14 +399,11 @@ describe('PluginInstallerService', () => {
       expect(analyzer.analyze).toHaveBeenCalledWith(directory(), { deepScan: true });
     });
 
-    it('omits executionMode when the manifest carries no hint, leaving the column default', async () => {
-      const manifest = buildPluginManifest();
-      delete manifest.executionMode;
-      await writeManifest(manifest);
-
+    it('never writes an execution mode override on install (#579)', async () => {
       await service.install(input());
 
       const [{ data }] = db.plugin.create.mock.calls[0] as [{ data: Record<string, unknown> }];
+      expect('executionModeOverride' in data).toBe(false);
       expect('executionMode' in data).toBe(false);
     });
   });
@@ -1119,15 +1113,11 @@ describe('PluginInstallerService', () => {
         expect(update.data).not.toHaveProperty('config');
       });
 
-      it('writes the default execution mode explicitly when the manifest carries no hint — an update cannot lean on the column default', async () => {
-        const manifest = buildPluginManifest();
-        delete manifest.executionMode;
-        await writeManifest(manifest);
-
+      it('clears the execution mode override on reinstall over a tombstone (#579)', async () => {
         await service.install(input());
 
         const [{ data }] = db.plugin.updateMany.mock.calls[0] as [{ data: Record<string, unknown> }];
-        expect(data['executionMode']).toBe(DEFAULT_PLUGIN_EXECUTION_MODE);
+        expect(data['executionModeOverride']).toBeNull();
       });
 
       it('refuses when a concurrent reinstall cleared the tombstone first', async () => {

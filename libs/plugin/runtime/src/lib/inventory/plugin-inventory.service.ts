@@ -324,7 +324,10 @@ export type PluginHouseholdInventoryEntry = PluginUnitInventoryEntry;
 
 /** The single-plugin read: the list entry plus what the manifest adds. */
 export interface PluginInventoryDetail extends PluginInventoryEntry {
-  /** Effective isolation tier — seeded from the manifest hint, admin-overridable (#197). */
+  /**
+   * The effective execution mode (#197): the admin's override, else in-process,
+   * since no plugin category can run apart yet. Never the manifest's request.
+   */
   readonly executionMode: PluginExecutionMode;
 
   /**
@@ -719,7 +722,7 @@ export class PluginInventoryService {
   async getBySlug(slug: string, locale?: string): Promise<PluginInventoryDetail> {
     const row = await this.db.plugin.findUnique({
       where: { slug },
-      select: { ...SERVER_SELECT, executionMode: true },
+      select: { ...SERVER_SELECT, executionModeOverride: true },
     });
 
     if (row === null) {
@@ -753,7 +756,7 @@ export class PluginInventoryService {
       displayName: resolveText(validated.manifest.displayName),
       description: resolveText(validated.manifest.description),
       manifestUnreadable: false,
-      executionMode: row.executionMode,
+      executionMode: row.executionModeOverride ?? PluginExecutionMode.InProcess,
       features: validated.manifest.features.map((feature) => ({
         name: feature.name,
         displayName: resolveText(feature.displayName),

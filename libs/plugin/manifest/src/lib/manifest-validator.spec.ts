@@ -118,6 +118,16 @@ describe('validatePluginManifest', () => {
       expectRejection({ ...manifest(), executionMode: 'kernel-module' }, ManifestErrorCode.SCHEMA_INVALID);
     });
 
+    it("accepts executionMode 'separate-process' (#197)", () => {
+      const result = validatePluginManifest({ ...manifest(), executionMode: 'separate-process' }, options);
+
+      expect(result.manifest.executionMode).toBe('separate-process');
+    });
+
+    it("rejects the retired executionMode 'worker' (#197)", () => {
+      expectRejection({ ...manifest(), executionMode: 'worker' }, ManifestErrorCode.SCHEMA_INVALID);
+    });
+
     it('rejects a malformed slug', () => {
       expectRejection({ ...manifest(), slug: 'Demo_Sink!' }, ManifestErrorCode.SCHEMA_INVALID);
     });

@@ -93,7 +93,12 @@ export const PLUGIN_SECRET_NAME_PATTERN = /^[a-z][a-zA-Z0-9]*$/;
 /** The longest value a plugin secret holds, in characters (#581). A value is never empty. */
 export const PLUGIN_SECRET_MAX_LENGTH = 4096;
 
-export const PLUGIN_EXECUTION_MODES = ['in-process', 'worker'] as const;
+/**
+ * The execution mode a manifest asks for (#197). It is the author's request
+ * only: the server works out the effective mode on read, and an admin can
+ * override it.
+ */
+export const PLUGIN_EXECUTION_MODES = ['in-process', 'separate-process'] as const;
 export type PluginExecutionModeValue = (typeof PLUGIN_EXECUTION_MODES)[number];
 
 /**
