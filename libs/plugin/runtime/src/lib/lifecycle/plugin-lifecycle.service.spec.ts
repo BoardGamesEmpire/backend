@@ -100,7 +100,7 @@ describe('PluginLifecycleService', () => {
 
   let db: MockDatabaseService;
   let authority: jest.Mocked<Pick<PluginGrantAuthorityService, 'isServerAdmin'>>;
-  let registry: jest.Mocked<Pick<PluginInstanceRegistry, 'has' | 'setEnabled' | 'unregister'>>;
+  let registry: jest.Mocked<Pick<PluginInstanceRegistry, 'has' | 'setEnabled' | 'drop'>>;
   let emitter: { emit: jest.Mock };
   let secrets: PluginSecretService;
   let service: PluginLifecycleService;
@@ -131,7 +131,11 @@ describe('PluginLifecycleService', () => {
   beforeEach(() => {
     db = createMockDatabaseService();
     authority = { isServerAdmin: jest.fn().mockResolvedValue(true) };
-    registry = { has: jest.fn().mockReturnValue(true), setEnabled: jest.fn(), unregister: jest.fn() };
+    registry = {
+      has: jest.fn().mockReturnValue(true),
+      setEnabled: jest.fn(),
+      drop: jest.fn().mockResolvedValue(undefined),
+    };
     emitter = { emit: jest.fn() };
     secrets = new PluginSecretService(
       new EncryptionService({ get: () => 'the-servers-own-key' } as unknown as ConstructorParameters<
@@ -1327,21 +1331,28 @@ describe('PluginLifecycleService', () => {
       expect(emitter.emit.mock.calls[0][0]).toBe(PluginEvent.Uninstalled);
     });
 
-    it('drops the loaded instance from the in-process registry; a never-loaded plugin is tolerated', async () => {
-      await service.uninstall({ slug: 'demo-sink', actorId: 'admin-1' });
-      expect(registry.unregister).toHaveBeenCalledWith('demo-sink');
+    it('uninstall disposes the dropped copy (#1686)', async () => {
+      const order: string[] = [];
+      registry.drop.mockImplementation(async () => {
+        order.push('drop');
+      });
+      emitter.emit.mockImplementation(() => {
+        order.push('emit');
+      });
 
-      jest.clearAllMocks();
-      db.$transaction.mockImplementation((cb) => cb(db));
-      db.plugin.findUnique.mockResolvedValue(makePlugin({ enabled: true }));
-      db.plugin.findUniqueOrThrow.mockResolvedValue(makePlugin({ enabled: false, uninstalledAt: new Date() }));
-      db.plugin.updateMany.mockResolvedValue({ count: 1 });
-      db.householdPlugin.findMany.mockResolvedValue([]);
-      db.userPlugin.findMany.mockResolvedValue([]);
+      await service.uninstall({ slug: 'demo-sink', actorId: 'admin-1' });
+
+      expect(registry.drop).toHaveBeenCalledWith('demo-sink');
+      // The copy is gone and disposed before anything hears the plugin is uninstalled.
+      expect(order).toEqual(['drop', 'emit']);
+    });
+
+    it('uninstall asks the registry to drop a never-loaded plugin too: dropping an absent slug is its no-op (#1686)', async () => {
       registry.has.mockReturnValue(false);
 
       await service.uninstall({ slug: 'demo-sink', actorId: 'admin-1' });
-      expect(registry.unregister).not.toHaveBeenCalled();
+
+      expect(registry.drop).toHaveBeenCalledWith('demo-sink');
     });
 
     it('a concurrent uninstall surfaces as the tombstone error, not a partial second purge', async () => {

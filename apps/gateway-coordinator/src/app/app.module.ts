@@ -104,12 +104,6 @@ import { coordinatorPluginModuleOptions } from './plugin-module.options';
     // actor interceptor below.
     AuditContextModule,
 
-    // Gateway registry pub/sub uses the global CACHE_REDIS_CLIENT. The
-    // service internally calls `.duplicate()` to get a dedicated subscriber
-    // connection (ioredis pub/sub requires connection isolation in
-    // subscribe mode).
-    GatewayRegistryModule,
-
     DatabaseModule,
     DbPoolMetricsRecorderModule,
 
@@ -124,6 +118,17 @@ import { coordinatorPluginModuleOptions } from './plugin-module.options';
       inject: [ConfigService],
       useFactory: coordinatorPluginModuleOptions,
     }),
+
+    // Imported AFTER `PluginModule` on purpose (#1686). Both modules clean up
+    // in `onApplicationShutdown`, and Nest runs one phase's hooks in reverse
+    // import order, so the later import shuts down first: the registry
+    // disposes the drivers built from the plugins, and only then do the
+    // plugins run their own `dispose` hooks. Reversed, a plugin would be
+    // disposed under a driver that is still in use. Gateway registry pub/sub
+    // uses the global CACHE_REDIS_CLIENT. The service internally calls
+    // `.duplicate()` to get a dedicated subscriber connection (ioredis pub/sub
+    // requires connection isolation in subscribe mode).
+    GatewayRegistryModule,
 
     // Gives the gateway registry the plugin DataGateways' drivers, built from
     // the plugins loaded above, and serves them over the gateway gRPC
