@@ -26,9 +26,11 @@ import type { GatewayInboundEvent } from './types.js';
  *    operations declared, so one left out may answer UNIMPLEMENTED. Each run
  *    of the suite names the operations its driver serves: the suite checks
  *    that `describe` declares exactly those, and runs only their cases.
- *  - Streaming RPCs (`searchGames`, `fetchExpansions`) emit zero or more
- *    RESULT frames and terminate the stream; search streams end with a
- *    SOURCE_DONE frame.
+ *  - Streaming RPCs (`searchGames`, `fetchGames`, `fetchExpansions`) emit
+ *    zero or more frames and terminate the stream. `searchGames` and
+ *    `fetchExpansions` send RESULT frames, and search streams end with a
+ *    SOURCE_DONE frame; `fetchGames` sends one answer per external ID
+ *    (below).
  *  - A clean "no such game" on `fetchGame` is a RESPONSE with `game` unset —
  *    never a thrown/errored Observable. Consumers rely on this to distinguish
  *    healthy not-found interactions from transport failures (auto-disable

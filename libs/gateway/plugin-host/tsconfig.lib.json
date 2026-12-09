@@ -45,6 +45,9 @@
       "path": "../../plugin/runtime/tsconfig.lib.json"
     },
     {
+      "path": "../../plugin/contract/tsconfig.lib.json"
+    },
+    {
       "path": "../driver/contract-testing/tsconfig.lib.json"
     }
   ],

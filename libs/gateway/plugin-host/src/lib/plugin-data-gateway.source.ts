@@ -4,7 +4,12 @@ import type { PluginDriverSource, RoutedPlugin } from '@bge/gateway-registry';
 import { GatewayRoutingRefusedError } from '@bge/gateway-registry';
 import { logFailure } from '@bge/logger';
 import type { LoadedPlugin } from '@bge/plugin';
-import { PluginActivityRecorder, PluginInstanceRegistry } from '@bge/plugin';
+import {
+  PluginActivityRecorder,
+  PluginInstanceRegistry,
+  settleWithin,
+  timedOutWarning,
+} from '@bge/plugin';
 import type {
   DataGatewayDriver,
   DataGatewayDriverFactory,
@@ -15,6 +20,7 @@ import {
   isDataGatewayDriver,
   isDataGatewayDriverFactory,
 } from '@boardgamesempire/gateway-driver-contract';
+import { PLUGIN_DISPOSE_TIMEOUT_MS } from '@boardgamesempire/plugin-contract';
 import { Injectable, Logger } from '@nestjs/common';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { defer, finalize, from, Observable, Subject, takeUntil, tap } from 'rxjs';
@@ -291,7 +297,10 @@ function countedCall<T>(
  * {@link PLUGIN_DRIVER_BUILD_TIMEOUT_MS} to hand over a driver. So does each
  * call a driver serves: {@link boundedCall} fails one that runs past its
  * bound with a {@link PluginDataGatewayCallTimeoutError}, whichever
- * execution mode the plugin runs in (#1355).
+ * execution mode the plugin runs in (#1355). So do a driver's `dispose`,
+ * within `PLUGIN_DISPOSE_TIMEOUT_MS`, and its `handleInbound`, within
+ * {@link PLUGIN_DRIVER_CALL_FIRST_ANSWER_MS}: one that runs out of time is
+ * logged and resolves, so it never holds the gateway registry (#1355).
  *
  * Each call a driver serves is counted for the plugin's activity, by its
  * operation, with whether it failed and how long it took (#67).
@@ -371,6 +380,7 @@ export class PluginDataGatewaySource implements PluginDriverSource {
       throw new PluginDataGatewayBuildError(plugin.slug);
     }
 
+    const driverOf = `The DataGateway driver of plugin '${plugin.slug}'`;
     const served: DataGatewayDriver = {
       // Each operation's call, its answer's subscription and its teardown
       // run as the plugin, and the answer reaches the server's subscriber as
@@ -395,15 +405,25 @@ export class PluginDataGatewaySource implements PluginDriverSource {
 
       // `aroundDriverCalls` passes `dispose` and `handleInbound` through as
       // they are, and the gateway registry disposes a driver from whatever
-      // work drops it. Each is an async function so that what the plugin
-      // returns is resolved inside its actor scope (see `startDriver`).
-      dispose: () => asPlugin('plugin-data-gateway-dispose', async () => driver.dispose()),
+      // work drops it. Each runs as the plugin and under a bound of its own
+      // (see `withinBound`).
+      dispose: () =>
+        this.withinBound(
+          () => asPlugin('plugin-data-gateway-dispose', async () => driver.dispose()),
+          PLUGIN_DISPOSE_TIMEOUT_MS,
+          timedOutWarning(driverOf, 'its dispose hook', PLUGIN_DISPOSE_TIMEOUT_MS),
+        ),
     };
 
     const handleInbound = driver.handleInbound?.bind(driver);
 
     if (handleInbound) {
-      served.handleInbound = (event) => asPlugin('plugin-data-gateway-inbound', async () => handleInbound(event));
+      served.handleInbound = (event) =>
+        this.withinBound(
+          () => asPlugin('plugin-data-gateway-inbound', async () => handleInbound(event)),
+          PLUGIN_DRIVER_CALL_FIRST_ANSWER_MS,
+          timedOutWarning(driverOf, 'handling an inbound event', PLUGIN_DRIVER_CALL_FIRST_ANSWER_MS),
+        );
     }
 
     return served;
@@ -461,6 +481,28 @@ export class PluginDataGatewaySource implements PluginDriverSource {
     );
 
     throw new PluginDataGatewayBuildTimeoutError(slug, PLUGIN_DRIVER_BUILD_TIMEOUT_MS);
+  }
+
+  /**
+   * Waits for `work`, a driver's `dispose` or `handleInbound` run as the
+   * plugin, for at most `boundMs` (#1355). One that runs out of time is
+   * logged at warn with `timedOut` and resolves: the gateway registry
+   * awaits a dispose at shutdown, and the plugin's code can't be stopped,
+   * only no longer waited for. A throw is the plugin's own answer, and
+   * rejects with what it threw, as it did before the bound. `work` is an
+   * async function, so that what the plugin returns is resolved inside its
+   * actor scope (see `startDriver`).
+   */
+  private async withinBound(work: () => Promise<unknown>, boundMs: number, timedOut: string): Promise<void> {
+    const wait = await settleWithin(work, boundMs);
+
+    if (wait.ended === 'threw') {
+      throw wait.thrown;
+    }
+
+    if (wait.ended === 'timed-out') {
+      this.logger.warn(timedOut);
+    }
   }
 
   /**

@@ -12,6 +12,7 @@ import type {
 } from '@boardgamesempire/gateway-driver-contract';
 import { DATA_GATEWAY_DRIVER_OPERATIONS } from '@boardgamesempire/gateway-driver-contract';
 import { InMemoryGatewayDriver } from '@boardgamesempire/gateway-driver-contract-testing';
+import { PLUGIN_DISPOSE_TIMEOUT_MS } from '@boardgamesempire/plugin-contract';
 import * as proto from '@boardgamesempire/proto-gateway';
 import { status } from '@grpc/grpc-js';
 import { Logger } from '@nestjs/common';
@@ -1629,6 +1630,112 @@ describe('PluginDataGatewaySource', () => {
           .sort(),
       );
       expect([...STREAMING_DRIVER_OPERATIONS].sort()).toEqual(['fetchExpansions', 'fetchGames', 'searchGames']);
+    });
+
+    // A driver's `dispose` and `handleInbound` are calls into the plugin too.
+    // The gateway registry awaits a dispose at shutdown, so one that never
+    // settles must not hold it: the server stops waiting, logs it, and goes
+    // on (#1355).
+    describe("a driver's dispose and handleInbound", () => {
+      /** A driver built from a plugin whose `dispose`, and `handleInbound` when given, are these. */
+      const driverWith = async (
+        dispose: () => unknown,
+        handleInbound?: (event: GatewayInboundEvent) => Promise<void>,
+      ): Promise<DataGatewayDriver> => {
+        const pluginDriver = Object.assign(new InMemoryGatewayDriver(), handleInbound ? { handleInbound } : {});
+        jest.spyOn(pluginDriver, 'dispose').mockImplementation(dispose as never);
+        load(() => pluginDriver);
+
+        return source.build(GW, routedPlugin());
+      };
+
+      it('a dispose that never settles resolves once PLUGIN_DISPOSE_TIMEOUT_MS has passed, which is logged (#1355)', async () => {
+        const warned = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+        const driver = await driverWith(() => new Promise<never>(() => undefined));
+        let disposed = false;
+
+        const disposing = driver.dispose();
+        void Promise.resolve(disposing).then(() => {
+          disposed = true;
+        });
+
+        await jest.advanceTimersByTimeAsync(PLUGIN_DISPOSE_TIMEOUT_MS - 1);
+        expect(disposed).toBe(false);
+
+        await jest.advanceTimersByTimeAsync(1);
+
+        expect(disposed).toBe(true);
+        expect(warned).toHaveBeenCalledWith(
+          `The DataGateway driver of plugin 'acme-games' did not finish its dispose hook within ${PLUGIN_DISPOSE_TIMEOUT_MS} ms; ` +
+            'it is no longer waited for',
+        );
+      });
+
+      // A throw is the plugin's own answer, as before the bound: the gateway
+      // registry logs it where it disposes.
+      it("a dispose that throws still rejects with the plugin's error (#1355)", async () => {
+        const failure = new Error('The connection pool was never opened');
+        const driver = await driverWith(() => Promise.reject(failure));
+
+        await expect(driver.dispose()).rejects.toBe(failure);
+      });
+
+      it('a handleInbound that never settles resolves after 60 s, which is logged (#1355)', async () => {
+        const warned = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+        const driver = await driverWith(
+          async () => undefined,
+          () => new Promise<never>(() => undefined),
+        );
+        let handled = false;
+
+        void driver.handleInbound?.(INBOUND).then(() => {
+          handled = true;
+        });
+
+        await jest.advanceTimersByTimeAsync(PLUGIN_DRIVER_CALL_FIRST_ANSWER_MS - 1);
+        expect(handled).toBe(false);
+
+        await jest.advanceTimersByTimeAsync(1);
+
+        expect(handled).toBe(true);
+        expect(warned).toHaveBeenCalledWith(
+          "The DataGateway driver of plugin 'acme-games' did not finish handling an inbound event within 60000 ms; " +
+            'it is no longer waited for',
+        );
+      });
+
+      it("a handleInbound that throws still rejects with the plugin's error (#1355)", async () => {
+        const failure = new Error('Unknown topic');
+        const driver = await driverWith(
+          async () => undefined,
+          () => Promise.reject(failure),
+        );
+
+        await expect(driver.handleInbound?.(INBOUND)).rejects.toBe(failure);
+      });
+
+      it('each keeps one timer while under way, which does not hold the process open, and none once it ends (#1355)', async () => {
+        const disposal = deferred<void>();
+        const handling = deferred<void>();
+        const driver = await driverWith(
+          () => disposal.promise,
+          () => handling.promise,
+        );
+        const timers = jest.spyOn(globalThis, 'setTimeout');
+
+        const disposing = driver.dispose();
+        const handled = driver.handleInbound?.(INBOUND);
+
+        expect(jest.getTimerCount()).toBe(2);
+        expect(timers.mock.results.map((set) => (set.value as NodeJS.Timeout).hasRef())).toEqual([false, false]);
+
+        disposal.resolve();
+        handling.resolve();
+        await disposing;
+        await handled;
+
+        expect(jest.getTimerCount()).toBe(0);
+      });
     });
   });
 });
