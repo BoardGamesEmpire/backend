@@ -490,6 +490,19 @@ describe('PluginSecretSnapshotService (#581)', () => {
       expect(refreshed).toEqual([SLUG]);
     });
 
+    // The interval re-reads every plugin's secrets, and most find them as
+    // they were: a plugin in a separate process is sent them only when they
+    // changed (#197).
+    it('tells them nothing when the refresh reads the values the snapshot holds', async () => {
+      store('token', 'tok-same');
+      await snapshots.prime({ slug: SLUG, pluginId: PLUGIN_ID, manifest: manifestDeclaring('token') });
+
+      await reload();
+
+      expect(refreshed).toEqual([]);
+      expect(snapshots.snapshotFor(SLUG)).toEqual({ token: 'tok-same' });
+    });
+
     it('tells them nothing when the refresh fails and the snapshot stays', async () => {
       await snapshots.prime({ slug: SLUG, pluginId: PLUGIN_ID, manifest: manifestDeclaring('token') });
 
@@ -510,6 +523,8 @@ describe('PluginSecretSnapshotService (#581)', () => {
     it('tells them nothing when a later refresh has already settled, so the snapshot did not change', async () => {
       store('token', 'tok-first');
       await snapshots.prime({ slug: SLUG, pluginId: PLUGIN_ID, manifest: manifestDeclaring('token') });
+      // Changed, so the later refresh, which settles first, has something to tell.
+      store('token', 'tok-second', new Date('2026-12-05T11:00:00.000Z'));
 
       let releaseEarlier: () => void = () => undefined;
       db.pluginSecret.findMany.mockImplementationOnce((async (args: SecretRead) => {
@@ -534,9 +549,12 @@ describe('PluginSecretSnapshotService (#581)', () => {
       const leave = snapshots.onRefreshed((slug) => left.push(slug));
       await snapshots.prime({ slug: SLUG, pluginId: PLUGIN_ID, manifest: manifestDeclaring('token') });
 
+      // Each refresh reads a changed secret, so each has something to tell.
+      store('token', 'tok-first', new Date('2026-12-05T11:00:00.000Z'));
       await reload();
       leave();
       leave();
+      store('token', 'tok-second', new Date('2026-12-05T12:00:00.000Z'));
       await reload();
 
       expect(left).toEqual([SLUG]);

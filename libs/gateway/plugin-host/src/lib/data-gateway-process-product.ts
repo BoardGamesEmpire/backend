@@ -6,7 +6,7 @@ import { isDataGatewayDriver } from '@boardgamesempire/gateway-driver-contract';
 import { PLUGIN_DISPOSE_TIMEOUT_MS } from '@boardgamesempire/plugin-contract';
 import { Logger } from '@nestjs/common';
 import type { Observable } from 'rxjs';
-import { defer, from, lastValueFrom, switchMap } from 'rxjs';
+import { defer, from, lastValueFrom, switchMap, takeUntil, timer } from 'rxjs';
 import { failingAfter, PLUGIN_DRIVER_BUILD_TIMEOUT_MS } from './plugin-data-gateway.source';
 import { PluginDataGatewayBuildError, PluginDataGatewayBuildTimeoutError } from './plugin-host.errors';
 
@@ -134,11 +134,16 @@ async function quietOnceExited(disposing: Observable<unknown>): Promise<void> {
 }
 
 /**
- * Asks the process to let go of `target`, and settles once it has. Quiet
- * when the process has exited: what `target` held went with it (#1686).
+ * Asks the process to let go of `target`, and settles once it has, or after
+ * `PLUGIN_DISPOSE_TIMEOUT_MS`, what a plugin's own `dispose` hook gets
+ * everywhere else (#1355). Past it the server stops listening, which tells
+ * the process that nobody waits for the answer any more, and leaves no call
+ * pending on the process; whoever awaits this warns of the wait (#197).
+ * Quiet when the process has exited: what `target` held went with it
+ * (#1686).
  */
 function disposeIn(pluginProcess: PluginProcess, target: Parameters<PluginProcess['call']>[0]): Promise<void> {
-  return quietOnceExited(pluginProcess.call(target, 'dispose', []));
+  return quietOnceExited(pluginProcess.call(target, 'dispose', []).pipe(takeUntil(timer(PLUGIN_DISPOSE_TIMEOUT_MS))));
 }
 
 /**
@@ -188,7 +193,12 @@ class ProcessDriver {
     private held: HeldDriver,
   ) {}
 
-  /** The driver as the server calls it: the contract's operations and `dispose`, and nothing else. */
+  /**
+   * The driver as the server calls it: the contract's operations and
+   * `dispose`, and nothing else. Not `handleInbound`, even when the plugin's
+   * driver has one: nothing delivers inbound events to a driver in either
+   * mode yet, and #196, which defines them, sends it to the process too.
+   */
   asDriver(): DataGatewayDriver {
     // Spelled out per operation, as `aroundDriverCalls` is, so each keeps its
     // request and answer types, and a new RPC fails this object's type until

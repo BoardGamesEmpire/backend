@@ -77,7 +77,15 @@ export class SeparateProcessPluginStarter implements PluginStarter {
       return pluginProcess;
     };
 
-    let source: ProcessSource;
+    let source: ProcessSource | null = null;
+
+    // Made before the supervisor starts, so its give-up can name this copy by
+    // it: the loader registers the copy with this same function (#197).
+    const dispose = async (): Promise<void> => {
+      refreshes.stop();
+
+      await source?.dispose();
+    };
 
     try {
       source = await this.supervisor.supervise(plugin.slug, startProcess, {
@@ -86,7 +94,7 @@ export class SeparateProcessPluginStarter implements PluginStarter {
 
           // Resolved only now. The loader is built with this starter, so the
           // starter can't be built with the loader.
-          return this.moduleRef.get(PluginLoaderService).quarantineRunning(plugin.slug, err);
+          return this.moduleRef.get(PluginLoaderService).quarantineRunning(plugin.slug, dispose, err);
         },
       });
     } catch (err) {
@@ -94,12 +102,6 @@ export class SeparateProcessPluginStarter implements PluginStarter {
 
       throw err;
     }
-
-    const dispose = (): Promise<void> => {
-      refreshes.stop();
-
-      return source.dispose();
-    };
 
     try {
       return { dispose, product: adapter(source) };

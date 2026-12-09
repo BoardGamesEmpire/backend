@@ -106,6 +106,22 @@ describe('buildPluginHttp', () => {
     expect(await response.json()).toEqual({ ok: true });
   });
 
+  // The contract types GET and POST, but a JavaScript plugin can write
+  // 'post', which the server's HTTP client would put on the wire as written.
+  // It sends the method in capitals, as a request from a separate process
+  // is read (#197).
+  it('sends the method a plugin names in capitals (#197)', async () => {
+    request.mockResolvedValue(answer({ status: 200, headers: {}, body: bytesOf('') }));
+    const http = buildPluginHttp(slug, pluginId, installedAt, declared, secureHttp, record);
+
+    await http.fetch('https://api.example.com/', {
+      method: 'post' as PluginHttpRequest['method'],
+      headers: {},
+    });
+
+    expect(optionsOf().method).toBe('POST');
+  });
+
   // The service asks the rule with `URL.hostname` of every hop, which never
   // carries a port, so a declared host passes on any port. The plugin
   // manifest declares bare lowercase names, so a host in capitals or written with the
@@ -256,7 +272,7 @@ describe('buildPluginHttp', () => {
   // A JavaScript plugin can name any method. One the server's HTTP client
   // doesn't send never reaches it, and nothing is counted, as a request from
   // a separate process is refused before it is answered (#197).
-  it.each(['TRACE', 'CONNECT'])(
+  it.each(['TRACE', 'trace', 'CONNECT'])(
     "refuses a %s request, which the server's HTTP client doesn't send, counting nothing (#197)",
     async (method) => {
       const http = buildPluginHttp(slug, pluginId, installedAt, declared, secureHttp, record);

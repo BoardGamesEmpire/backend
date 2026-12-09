@@ -41,6 +41,7 @@ import {
   PluginsRootWildcardError,
 } from './loader.errors';
 import { realpathOrNull } from './path-containment';
+import type { LoadedPlugin } from './plugin-definition';
 import { PluginDirectoryResolverService } from './plugin-directory-resolver.service';
 import { PluginInstanceRegistry } from './plugin-instance-registry';
 import { PluginLoadRecorder } from './plugin-load-recorder.service';
@@ -116,6 +117,9 @@ type ManifestReading = { readonly validated: PluginManifestValidationResult } | 
 export class PluginLoaderService implements OnApplicationBootstrap {
   private readonly logger = new Logger(PluginLoaderService.name);
 
+  /** The last pass of `loadAllEnabled` started, which the next one waits for. */
+  private loading: Promise<void> = Promise.resolve();
+
   constructor(
     private readonly db: DatabaseService,
     private readonly directories: PluginDirectoryResolverService,
@@ -143,8 +147,21 @@ export class PluginLoaderService implements OnApplicationBootstrap {
    * re-import modules, re-run factory side effects, or trip the registry's
    * duplicate guard (whose throw would otherwise be routed into
    * `quarantine()` and force-disable a perfectly healthy plugin).
+   *
+   * A pass starts once the one before it has ended, so two at once can't
+   * both find a slug unregistered while the first still loads it: a plugin
+   * in a separate process takes seconds to load (#197). Each pass runs in
+   * its caller's actor scope.
    */
   async loadAllEnabled(): Promise<void> {
+    const pass = this.loading.then(() => this.loadAllEnabledOnce());
+    // The next pass waits for this one, however it ends.
+    this.loading = pass.catch(() => undefined);
+
+    return pass;
+  }
+
+  private async loadAllEnabledOnce(): Promise<void> {
     await this.assertSeparateProcessesStartable();
 
     // `uninstalledAt: null` is belt-and-braces with the invariant that
@@ -508,23 +525,45 @@ export class PluginLoaderService implements OnApplicationBootstrap {
       throw new PluginProductShapeError(plugin.slug, productFault);
     }
 
-    this.registry.register(
-      plugin.slug,
-      {
-        dispose: started.dispose,
-        executionMode,
-        pluginId: plugin.id,
-        slug: plugin.slug,
-        category: plugin.category,
-        scope: plugin.scope,
-        sha256: directory.sha256,
-        installedAt: plugin.installedAt,
-        manifest,
-        instance: started.product,
-      },
-      { enabled: true },
-    );
+    const loaded: LoadedPlugin = {
+      dispose: started.dispose,
+      executionMode,
+      pluginId: plugin.id,
+      slug: plugin.slug,
+      category: plugin.category,
+      scope: plugin.scope,
+      sha256: directory.sha256,
+      installedAt: plugin.installedAt,
+      manifest,
+      instance: started.product,
+    };
 
+    try {
+      this.registry.register(plugin.slug, loaded, { enabled: true });
+    } catch (err) {
+      // The registry kept the copy it had, so nothing serves this one, and
+      // nothing would let go of it, or of its separate process (#197).
+      await started.dispose();
+
+      throw err;
+    }
+
+    try {
+      await this.completeLoad(plugin);
+    } catch (err) {
+      // A failure after `register` leaves this copy served and holding what
+      // its factory opened; it is let go of before the quarantine (#1686).
+      // Only this copy: never another the slug names by now (#197).
+      if (this.registry.get(plugin.slug) === loaded) {
+        await this.registry.drop(plugin.slug);
+      }
+
+      throw err;
+    }
+  }
+
+  /** What a load does once the plugin is registered: records it ready, and clears the self-healing flags. */
+  private async completeLoad(plugin: Plugin): Promise<void> {
     // Only now does the record say the load completed (#1083): until here a
     // failure keeps the record, and with it the directory, but no other
     // process may read the plugin as loaded.
@@ -684,26 +723,28 @@ export class PluginLoaderService implements OnApplicationBootstrap {
    * enabled, and the plugin is let go of all the same, since nothing runs
    * it.
    *
-   * A plugin the server has let go of already is left alone: it was
-   * disabled or uninstalled while its last process crashed, and that switch
-   * is its own record. That is checked again once the row is read, which
-   * takes a while: only the copy whose process crashed is ever let go of
-   * here, never another the slug names by then. Nobody is in scope when a
+   * The copy that crashed is named by `dispose`, the one its starter
+   * answered with, which the loader registered it by. A plugin the server
+   * has let go of already, or whose slug names another copy, is left alone:
+   * it was disabled or uninstalled while its last process crashed, and that
+   * switch is its own record. That is checked again once the row is read,
+   * which takes a while: only the copy whose process crashed is ever let go
+   * of here, never another the slug names by then. Nobody is in scope when a
    * process crashes, so this opens a system actor scope of its own. It
    * never rejects.
    */
-  async quarantineRunning(slug: string, err: unknown): Promise<void> {
+  async quarantineRunning(slug: string, dispose: LoadedPlugin['dispose'], err: unknown): Promise<void> {
     try {
-      await this.systemActorScope.run('plugin-process-quarantine', () => this.quarantineLoaded(slug, err));
+      await this.systemActorScope.run('plugin-process-quarantine', () => this.quarantineLoaded(slug, dispose, err));
     } catch (quarantineErr) {
       logFailure(this.logger, `Failed to quarantine plugin '${slug}', which stopped running`, quarantineErr);
     }
   }
 
-  private async quarantineLoaded(slug: string, err: unknown): Promise<void> {
+  private async quarantineLoaded(slug: string, dispose: LoadedPlugin['dispose'], err: unknown): Promise<void> {
     const loaded = this.registry.get(slug);
 
-    if (loaded === undefined) {
+    if (loaded === undefined || loaded.dispose !== dispose) {
       this.warnLetGoOfAlready(slug, err);
 
       return;
@@ -729,13 +770,16 @@ export class PluginLoaderService implements OnApplicationBootstrap {
       return;
     }
 
+    // Nothing runs the plugin either way, so it is let go of first, as a
+    // load that failed after `register` is (see `loadOne`).
+    await this.registry.drop(slug);
+
     if (row === null) {
-      // Nothing to write the failure on, or no way to: nothing runs the
-      // plugin either way, so it is let go of as a quarantine would.
+      // Nothing to write the failure on, or no way to: it is let go of as a
+      // quarantine would.
       this.logger.warn(`Plugin '${slug}' stopped running — letting go of it: ${describeThrown(err)}`);
       this.configService.evict(slug);
       this.secretSnapshots.evict(slug);
-      await this.registry.drop(slug);
 
       return;
     }
@@ -787,10 +831,9 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     this.configService.evict(plugin.slug);
     this.secretSnapshots.evict(plugin.slug);
 
-    // A failure after `register` leaves the plugin served and holding what its
-    // factory opened; drop lets go of it. Before `register` there is nothing
-    // to drop (#1686).
-    await this.registry.drop(plugin.slug);
+    // Nothing is dropped here: whoever registered the copy that failed has
+    // let go of it already, that copy and no other the slug names (#1686,
+    // #197). Before `register` there is nothing to drop.
 
     try {
       const initiatedAt = new Date();

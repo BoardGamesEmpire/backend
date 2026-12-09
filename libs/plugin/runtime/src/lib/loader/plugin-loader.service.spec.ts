@@ -379,6 +379,73 @@ describe('PluginLoaderService', () => {
       expect(registry.isEnabled(row.slug)).toBe(true);
     });
 
+    // A second pass that started while the first still loaded would find the
+    // slug unregistered too, load a second copy, and quarantine the plugin
+    // when the registry refused it. A plugin in a separate process takes
+    // seconds to load (#197).
+    it('runs a pass started while another loads once that one has ended, so the plugin loads once (#197)', async () => {
+      const row = makePluginRow();
+      db.plugin.findMany.mockResolvedValue([row]);
+      directories.resolve.mockResolvedValue(await scaffoldDirectory(row.slug));
+      let imported!: (namespace: Record<string, unknown>) => void;
+      importer.importModule.mockReturnValue(
+        new Promise((resolveImport) => {
+          imported = resolveImport;
+        }),
+      );
+
+      const first = loader.loadAllEnabled();
+      const second = loader.loadAllEnabled();
+      // Long enough for both passes to reach the import, were they both running.
+      await new Promise((settle) => setImmediate(settle));
+      imported({ default: jest.fn().mockReturnValue({}) });
+      await Promise.all([first, second]);
+
+      expect(importer.importModule).toHaveBeenCalledTimes(1);
+      expect(db.plugin.findMany).toHaveBeenCalledTimes(2);
+      expect(db.plugin.update).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
+      expect(registry.isEnabled(row.slug)).toBe(true);
+    });
+
+    it('runs the next pass after one that rejected (#197)', async () => {
+      const row = makePluginRow();
+      db.plugin.findMany.mockRejectedValueOnce(new Error('connection lost')).mockResolvedValue([row]);
+      directories.resolve.mockResolvedValue(await scaffoldDirectory(row.slug));
+      importer.importModule.mockResolvedValue({ default: jest.fn().mockReturnValue({}) });
+
+      await expect(loader.loadAllEnabled()).rejects.toThrow('connection lost');
+      await loader.loadAllEnabled();
+
+      expect(registry.isEnabled(row.slug)).toBe(true);
+    });
+
+    // Whatever registered the slug first keeps it, and nothing else would let
+    // go of the copy the registry refused, or of its separate process (#197).
+    it('disposes of a copy the registry refuses, and leaves the copy it holds running (#197)', async () => {
+      const row = makePluginRow();
+      db.plugin.findMany.mockResolvedValue([row]);
+      directories.resolve.mockResolvedValue(await scaffoldDirectory(row.slug));
+      const disposeOfRefused = jest.fn();
+      const disposeOfHeld = jest.fn().mockResolvedValue(undefined);
+      importer.importModule.mockImplementation(async () => {
+        // Another copy is registered while this one is imported.
+        registry.register(row.slug, { slug: row.slug, dispose: disposeOfHeld } as unknown as LoadedPlugin, {
+          enabled: true,
+        });
+
+        return { default: jest.fn().mockReturnValue({ dispose: disposeOfRefused }) };
+      });
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+
+      await loader.loadAllEnabled();
+
+      expect(disposeOfRefused).toHaveBeenCalledTimes(1);
+      expect(disposeOfHeld).not.toHaveBeenCalled();
+      expect(registry.get(row.slug)?.dispose).toBe(disposeOfHeld);
+      error.mockRestore();
+    });
+
     it('does not touch the row when a clean plugin loads cleanly', async () => {
       const row = makePluginRow();
       db.plugin.findMany.mockResolvedValue([row]);
@@ -1309,6 +1376,34 @@ describe('PluginLoaderService', () => {
       error.mockRestore();
     });
 
+    // The copy that failed is the one let go of, never another the slug
+    // names by then (#197).
+    it('leaves alone another copy the slug names once a load fails after it registered (#197)', async () => {
+      const row = makePluginRow({ loadFailed: true, loadError: 'earlier failure' });
+      const dispose = jest.fn();
+      const disposeOfOther = jest.fn().mockResolvedValue(undefined);
+      db.plugin.findMany.mockResolvedValue([row]);
+      directories.resolve.mockResolvedValue(await scaffoldDirectory(row.slug));
+      importer.importModule.mockResolvedValue({ default: jest.fn().mockReturnValue({ dispose }) });
+      db.plugin.update.mockImplementationOnce((async () => {
+        // Something let go of this copy, and registered another, meanwhile.
+        await registry.drop(row.slug);
+        registry.register(row.slug, { slug: row.slug, dispose: disposeOfOther } as unknown as LoadedPlugin, {
+          enabled: true,
+        });
+
+        throw new Error('recovery write failed');
+      }) as unknown as typeof db.plugin.update);
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+
+      await loader.loadAllEnabled();
+
+      expect(dispose).toHaveBeenCalledTimes(1);
+      expect(disposeOfOther).not.toHaveBeenCalled();
+      expect(registry.get(row.slug)?.dispose).toBe(disposeOfOther);
+      error.mockRestore();
+    });
+
     it('quarantines a plugin whose product check throws, and registers nothing (#1083)', async () => {
       const row = makePluginRow();
       const check = jest.fn(() => {
@@ -1832,7 +1927,7 @@ describe('PluginLoaderService', () => {
     it('reads its row again, lets go of it, and quarantines it with the crashes as its load error', async () => {
       const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
 
-      await loader.quarantineRunning('crashy-gateway', crashed);
+      await loader.quarantineRunning('crashy-gateway', dispose, crashed);
 
       expect(db.plugin.findUnique).toHaveBeenCalledWith({ where: { id: 'plugin-crashy' } });
       expect(dispose).toHaveBeenCalledTimes(1);
@@ -1886,7 +1981,7 @@ describe('PluginLoaderService', () => {
         return true;
       });
 
-      await loader.quarantineRunning('crashy-gateway', crashed);
+      await loader.quarantineRunning('crashy-gateway', dispose, crashed);
 
       expect(systemActorScope.run).toHaveBeenCalledWith('plugin-process-quarantine', expect.any(Function));
       expect(seen).toEqual([true, true, true]);
@@ -1908,7 +2003,7 @@ describe('PluginLoaderService', () => {
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
       const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
 
-      await loader.quarantineRunning('crashy-gateway', crashed);
+      await loader.quarantineRunning('crashy-gateway', dispose, crashed);
 
       expect(db.plugin.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1935,7 +2030,7 @@ describe('PluginLoaderService', () => {
       dispose.mockClear();
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
 
-      await loader.quarantineRunning('crashy-gateway', crashed);
+      await loader.quarantineRunning('crashy-gateway', dispose, crashed);
 
       expect(db.plugin.findUnique).not.toHaveBeenCalled();
       expect(db.plugin.updateMany).not.toHaveBeenCalled();
@@ -1943,6 +2038,27 @@ describe('PluginLoaderService', () => {
       expect(emitter.emit).not.toHaveBeenCalled();
       expect(dispose).not.toHaveBeenCalled();
       expect(warn).toHaveBeenCalledWith(expect.stringContaining("'crashy-gateway'"));
+      warn.mockRestore();
+    });
+
+    // The supervisor names the copy whose process crashed by the `dispose`
+    // its starter answered with. Another copy under the same slug, one a
+    // second load registered say, is not the one that crashed.
+    it('quarantines nothing when the slug names another copy than the one that crashed', async () => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+      const disposeOfAnotherCopy = jest.fn().mockResolvedValue(undefined);
+
+      await loader.quarantineRunning('crashy-gateway', disposeOfAnotherCopy, crashed);
+
+      expect(registry.get('crashy-gateway')?.dispose).toBe(dispose);
+      expect(dispose).not.toHaveBeenCalled();
+      expect(disposeOfAnotherCopy).not.toHaveBeenCalled();
+      expect(db.plugin.findUnique).not.toHaveBeenCalled();
+      expect(configService.evict).not.toHaveBeenCalled();
+      expect(secretSnapshots.evict).not.toHaveBeenCalled();
+      expect(db.plugin.updateMany).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('the server has let go of it already'));
       warn.mockRestore();
     });
 
@@ -1978,7 +2094,7 @@ describe('PluginLoaderService', () => {
         const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
         whileTheRowIsRead(() => registry.drop('crashy-gateway'));
 
-        await loader.quarantineRunning('crashy-gateway', crashed);
+        await loader.quarantineRunning('crashy-gateway', dispose, crashed);
 
         // Once, by the drop above, and not again by the loader.
         expect(dispose).toHaveBeenCalledTimes(1);
@@ -1994,7 +2110,7 @@ describe('PluginLoaderService', () => {
         const disposeOfTheNewCopy = jest.fn().mockResolvedValue(undefined);
         whileTheRowIsRead(() => loadAnotherCopy(disposeOfTheNewCopy));
 
-        await loader.quarantineRunning('crashy-gateway', crashed);
+        await loader.quarantineRunning('crashy-gateway', dispose, crashed);
 
         expect(registry.get('crashy-gateway')?.dispose).toBe(disposeOfTheNewCopy);
         expect(disposeOfTheNewCopy).not.toHaveBeenCalled();
@@ -2011,7 +2127,7 @@ describe('PluginLoaderService', () => {
         const disposeOfTheNewCopy = jest.fn().mockResolvedValue(undefined);
         whileTheRowIsRead(() => loadAnotherCopy(disposeOfTheNewCopy), null);
 
-        await loader.quarantineRunning('crashy-gateway', crashed);
+        await loader.quarantineRunning('crashy-gateway', dispose, crashed);
 
         expect(registry.get('crashy-gateway')?.dispose).toBe(disposeOfTheNewCopy);
         expect(disposeOfTheNewCopy).not.toHaveBeenCalled();
@@ -2027,7 +2143,7 @@ describe('PluginLoaderService', () => {
       db.plugin.findUnique.mockRejectedValue(new Error('connection lost'));
       const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
 
-      await expect(loader.quarantineRunning('crashy-gateway', crashed)).resolves.toBeUndefined();
+      await expect(loader.quarantineRunning('crashy-gateway', dispose, crashed)).resolves.toBeUndefined();
 
       expect(dispose).toHaveBeenCalledTimes(1);
       expect(registry.has('crashy-gateway')).toBe(false);
@@ -2046,7 +2162,7 @@ describe('PluginLoaderService', () => {
       db.plugin.findUnique.mockResolvedValue(null);
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
 
-      await loader.quarantineRunning('crashy-gateway', crashed);
+      await loader.quarantineRunning('crashy-gateway', dispose, crashed);
 
       expect(dispose).toHaveBeenCalledTimes(1);
       expect(registry.has('crashy-gateway')).toBe(false);

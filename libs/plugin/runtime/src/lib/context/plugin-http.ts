@@ -1,5 +1,5 @@
 import { PluginActivityCounter } from '@bge/database';
-import type { SafeHttpResponse, SecureHttpService, SsrfRejectionReason } from '@bge/secure-http';
+import type { SafeHttpMethod, SafeHttpResponse, SecureHttpService, SsrfRejectionReason } from '@bge/secure-http';
 import {
   canonicalHostname,
   HostNotAllowedError,
@@ -137,13 +137,10 @@ export function buildPluginHttp(
 
   return {
     fetch: async (url: string, request: PluginHttpRequest): Promise<Response> => {
-      // The contract types GET and POST, but a JavaScript plugin can name any
-      // method. One the server's HTTP client doesn't send is refused before
-      // anything is counted, as a request from a separate process is (#197).
-      const method: unknown = request.method;
-      if (method !== undefined && !isSafeHttpMethod(method)) {
-        throw new TypeError(`The server's HTTP client sends no '${String(method)}' request`);
-      }
+      // Read before anything is counted: a method the server's HTTP client
+      // doesn't send is refused here, as a request from a separate process
+      // is (#197).
+      const method = methodOf(request.method);
 
       const hostname = requestedHostname(url);
       // A URL that names no host names none of the declared hosts. It never
@@ -157,7 +154,7 @@ export function buildPluginHttp(
       let answer: SafeHttpResponse<ArrayBuffer>;
       try {
         answer = await secureHttp.request<ArrayBuffer>(url, {
-          method: request.method,
+          method,
           headers: withoutCompression(request.headers),
           body: request.body,
           signal: request.signal,
@@ -279,6 +276,28 @@ function toPluginError(slug: string, hostname: string, err: unknown, refusal: Re
   }
 
   return err;
+}
+
+/**
+ * The method a plugin named, in capitals, as the server's HTTP client sends
+ * every method it knows (#197). The contract types GET and POST, but a
+ * JavaScript plugin can write `'post'`, which the client would put on the
+ * wire as written, and which a request from a separate process is read as
+ * too. A method the client doesn't send (TRACE, say), or one that isn't
+ * text, is refused with a TypeError, as it is from a separate process.
+ */
+function methodOf(method: PluginHttpRequest['method'] | undefined): SafeHttpMethod | undefined {
+  const named: unknown = method;
+  if (named === undefined) {
+    return undefined;
+  }
+
+  const capitals = typeof named === 'string' ? named.toUpperCase() : named;
+  if (!isSafeHttpMethod(capitals)) {
+    throw new TypeError(`The server's HTTP client sends no '${String(named)}' request`);
+  }
+
+  return capitals;
 }
 
 /**

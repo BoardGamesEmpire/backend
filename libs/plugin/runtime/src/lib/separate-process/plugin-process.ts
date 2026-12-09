@@ -669,7 +669,7 @@ export class PluginProcess {
       case 'http.fetch': {
         const [url, init] = request.args;
         const response = await this.serverContext.http.fetch(url, {
-          // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- the contract types GET and POST only, but a JavaScript plugin can name any method: in-process it reaches the server's HTTP client as given, so it does from a separate process too (#1083)
+          // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- the contract types GET and POST only, but a JavaScript plugin can name any method: in-process it reaches the server's HTTP client in capitals, as it does from a separate process (#1083, #197)
           method: (init.method ?? 'GET') as PluginHttpRequest['method'],
           headers: Object.fromEntries(init.headers),
           body: init.body,

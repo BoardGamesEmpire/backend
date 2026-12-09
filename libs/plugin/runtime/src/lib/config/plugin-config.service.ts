@@ -3,6 +3,7 @@ import { logFailure } from '@bge/logger';
 import { isPlainJsonObject } from '@boardgamesempire/plugin-manifest';
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
+import { isDeepStrictEqual } from 'node:util';
 import { Listeners } from '../util/listeners';
 import { deepFreeze } from './deep-freeze';
 import { PluginConfigEventsService } from './plugin-config-events.service';
@@ -75,10 +76,11 @@ export class PluginConfigService implements OnModuleInit {
   }
 
   /**
-   * Hears of each refresh that swapped or dropped a plugin's snapshot, by
+   * Hears of each refresh that changed or dropped a plugin's snapshot, by
    * the plugin's slug, once `snapshotFor` answers the new one (#197). A
-   * refresh that failed changed nothing and tells nobody, and neither does
-   * the loader's own `prime` or `evict`. The function it returns stops the
+   * refresh that failed, or read what the snapshot already held, changed
+   * nothing and tells nobody, and neither does the loader's own `prime` or
+   * `evict`. The function it returns stops the
    * listener hearing more. A listener that throws is logged and breaks
    * neither the refresh nor the other listeners.
    */
@@ -106,15 +108,19 @@ export class PluginConfigService implements OnModuleInit {
     }
   }
 
-  /** Swaps or drops `slug`'s snapshot from its row, and answers whether it did; a failed read keeps it and is logged. */
+  /**
+   * Swaps or drops `slug`'s snapshot from its row, and answers whether that
+   * changed it; a failed read keeps it and is logged. Every interval re-reads
+   * each plugin's row, and most find it as it was.
+   */
   private async reread(slug: string): Promise<boolean> {
     try {
       const row = await this.db.plugin.findUnique({ where: { slug }, select: { config: true, uninstalledAt: true } });
 
       if (row === null) {
-        this.snapshots.delete(slug);
+        const dropped = this.snapshots.delete(slug);
         this.logger.warn(`Plugin '${slug}' no longer exists — dropped its config snapshot`);
-        return true;
+        return dropped;
       }
 
       // Uninstall TOMBSTONES rather than deletes (#320), so an absent row is
@@ -122,15 +128,17 @@ export class PluginConfigService implements OnModuleInit {
       // precisely so a reinstall can inherit it, and serving it meanwhile
       // would keep a removed plugin's settings live in this process.
       if (row.uninstalledAt !== null) {
-        this.snapshots.delete(slug);
+        const dropped = this.snapshots.delete(slug);
         this.logger.warn(`Plugin '${slug}' is uninstalled — dropped its config snapshot`);
-        return true;
+        return dropped;
       }
 
-      this.snapshots.set(slug, this.normalize(slug, row.config));
+      const previous = this.snapshots.get(slug);
+      const next = this.normalize(slug, row.config);
+      this.snapshots.set(slug, next);
       this.logger.debug(`Config snapshot refreshed for plugin '${slug}'`);
 
-      return true;
+      return previous === undefined || !isDeepStrictEqual(previous, next);
     } catch (err) {
       logFailure(this.logger, `Failed to refresh config for plugin '${slug}' — retaining existing snapshot`, err);
 

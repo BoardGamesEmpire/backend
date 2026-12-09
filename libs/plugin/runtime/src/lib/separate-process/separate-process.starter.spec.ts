@@ -348,7 +348,7 @@ describe('SeparateProcessPluginStarter (#197)', () => {
         .mockResolvedValueOnce(asProcess(pluginProcess))
         .mockResolvedValueOnce(asProcess(second))
         .mockResolvedValueOnce(asProcess(third));
-      await starterWith().start(input);
+      const started = await starterWith().start(input);
 
       pluginProcess.crash();
       await jest.advanceTimersByTimeAsync(1_000);
@@ -362,8 +362,14 @@ describe('SeparateProcessPluginStarter (#197)', () => {
 
       expect(moduleRef.get).toHaveBeenCalledWith(PluginLoaderService);
       expect(loader.quarantineRunning).toHaveBeenCalledTimes(1);
-      expect(loader.quarantineRunning).toHaveBeenCalledWith('acme-games', expect.any(PluginProcessCrashedError));
-      expect(loader.quarantineRunning.mock.calls[0][1]).toMatchObject({ slug: 'acme-games', crashes: 3 });
+      // Named by the dispose the loader registers it with, so the loader
+      // quarantines this copy and no other the slug names (#197).
+      expect(loader.quarantineRunning).toHaveBeenCalledWith(
+        'acme-games',
+        started.dispose,
+        expect.any(PluginProcessCrashedError),
+      );
+      expect(loader.quarantineRunning.mock.calls[0][2]).toMatchObject({ slug: 'acme-games', crashes: 3 });
       expect(config.listeners.size).toBe(0);
       expect(secrets.listeners.size).toBe(0);
     });
@@ -438,7 +444,11 @@ describe('SeparateProcessPluginStarter (#197)', () => {
       third.crash();
       await jest.advanceTimersByTimeAsync(0);
 
-      expect(loader.quarantineRunning).toHaveBeenCalledWith('acme-games', expect.any(PluginProcessCrashedError));
+      expect(loader.quarantineRunning).toHaveBeenCalledWith(
+        'acme-games',
+        expect.any(Function),
+        expect.any(PluginProcessCrashedError),
+      );
       await testing.close();
     });
 

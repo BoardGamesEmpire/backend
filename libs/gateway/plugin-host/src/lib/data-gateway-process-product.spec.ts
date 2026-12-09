@@ -6,6 +6,7 @@ import {
   isDataGatewayDriver,
   isDataGatewayDriverFactory,
 } from '@boardgamesempire/gateway-driver-contract';
+import { PLUGIN_DISPOSE_TIMEOUT_MS } from '@boardgamesempire/plugin-contract';
 import type * as proto from '@boardgamesempire/proto-gateway';
 import { Logger } from '@nestjs/common';
 import { defer, firstValueFrom, lastValueFrom, Observable, of, Subject, throwError, toArray } from 'rxjs';
@@ -520,6 +521,10 @@ describe('dataGatewayProcessProduct (#197)', () => {
   describe('letting go (#1686)', () => {
     const disposals = (child: FakeProcess): SentCall[] => child.sent.filter(({ op }) => op === 'dispose');
 
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
     it('disposing a driver disposes it in its process, once', async () => {
       const child = new FakeProcess();
       const driver = await driverOf(new FakeSource(child));
@@ -558,6 +563,40 @@ describe('dataGatewayProcessProduct (#197)', () => {
       jest.spyOn(child, 'call').mockReturnValue(throwError(() => new PluginProcessExitedError('acme-games')));
 
       await expect(driver.dispose()).resolves.toBeUndefined();
+    });
+
+    // The plugin DataGateway source stops waiting for a driver's dispose
+    // after the bound and warns; the call must not stay pending on the
+    // process after that, one more for every driver dropped (#1355, #197).
+    it("stops listening for a driver's dispose after PLUGIN_DISPOSE_TIMEOUT_MS, which tells the process, and settles quietly", async () => {
+      jest.useFakeTimers();
+      const child = new FakeProcess();
+      const driver = await driverOf(new FakeSource(child));
+      const stoppedListening = jest.fn();
+      jest.spyOn(child, 'call').mockReturnValue(new Observable(() => stoppedListening));
+      let settled = false;
+
+      const disposing = Promise.resolve(driver.dispose()).finally(() => {
+        settled = true;
+      });
+      await jest.advanceTimersByTimeAsync(PLUGIN_DISPOSE_TIMEOUT_MS - 1);
+
+      expect(settled).toBe(false);
+      expect(stoppedListening).not.toHaveBeenCalled();
+
+      await jest.advanceTimersByTimeAsync(1);
+
+      await expect(disposing).resolves.toBeUndefined();
+      expect(stoppedListening).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves no timer behind once a driver's dispose has settled", async () => {
+      jest.useFakeTimers();
+      const driver = await driverOf(new FakeSource(new FakeProcess()));
+
+      await driver.dispose();
+
+      expect(jest.getTimerCount()).toBe(0);
     });
 
     // Any other failure is the plugin's, and the gateway registry logs it.
