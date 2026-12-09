@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { SEPARATE_PROCESS_MIN_NODE_MAJOR, separateProcessRuntimeFault } from '../../execution/execution-mode';
+import { childForkOptions } from '../child-environment';
 import type { ChildMessage, HostMessage } from '../protocol';
 import { PROTOCOL_VERSION } from '../protocol';
 import { buildPluginChild } from '../testing/build-child';
@@ -33,7 +34,11 @@ if (runtimeFault !== null) {
 
 const MAX_OLD_SPACE_MB = 256;
 
-/** The variables the server passes a plugin's process; the rest of its environment stays behind (#197). */
+/**
+ * The variables the server passes a plugin's process; the rest of its
+ * environment stays behind (#197). Written out here, not read from the
+ * server's own list, so the child's real environment is held to it.
+ */
 const ALLOWLISTED_ENVIRONMENT = ['NODE_ENV', 'TZ', 'LANG', 'LC_ALL'] as const;
 
 /** macOS adds this to every process's environment, whatever the parent passed. */
@@ -209,17 +214,9 @@ describeOnSupportedNode('the plugin child under the permission flags (#197)', ()
     }
   });
 
-  /** Forks the bundle with the options the server forks with, and sends it `load`. */
+  /** Forks the bundle with the options the server forks with, from the server's own function, and sends it `load`. */
   function forkAndLoad(settings: Record<string, unknown>): ForkedChild {
-    const child = new ForkedChild(
-      fork(childEntrypoint, [], {
-        cwd: rootDir,
-        execArgv: ['--permission', `--allow-fs-read=${rootDir}`, `--max-old-space-size=${MAX_OLD_SPACE_MB}`],
-        env: allowlistedEnvironment(process.env),
-        serialization: 'advanced',
-        stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-      }),
-    );
+    const child = new ForkedChild(fork(childEntrypoint, [], childForkOptions(rootDir, MAX_OLD_SPACE_MB)));
     forked.push(child);
     child.send({
       t: 'load',
@@ -306,16 +303,3 @@ describeOnSupportedNode('the plugin child under the permission flags (#197)', ()
     await expect(child.exited).resolves.toEqual({ code: 0, signal: null });
   }, 30_000);
 });
-
-/** The allowlisted variables `env` holds, and nothing else (#197). */
-function allowlistedEnvironment(env: NodeJS.ProcessEnv): Record<string, string> {
-  const kept: Record<string, string> = {};
-  for (const name of ALLOWLISTED_ENVIRONMENT) {
-    const value = env[name];
-    if (value !== undefined) {
-      kept[name] = value;
-    }
-  }
-
-  return kept;
-}

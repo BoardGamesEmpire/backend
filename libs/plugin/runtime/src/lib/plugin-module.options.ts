@@ -59,6 +59,14 @@ export interface PluginModuleOptions {
    * process dials the api for a plugin.
    */
   readonly readyOnceServing?: boolean;
+
+  /**
+   * What this process needs to run a plugin in a separate process (#197):
+   * `childEntrypoint` is the path of the bundle that process runs
+   * (`plugin-child.cjs`), which the app builds and ships beside its own. An
+   * app that leaves this out has no bundle, and can't start one.
+   */
+  readonly separateProcess?: { readonly childEntrypoint: string };
 }
 
 export const { ConfigurableModuleClass, MODULE_OPTIONS_TOKEN } = new ConfigurableModuleBuilder<PluginModuleOptions>()

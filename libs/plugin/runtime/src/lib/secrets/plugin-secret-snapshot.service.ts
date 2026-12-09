@@ -1,5 +1,6 @@
 import { SERVER_PLUGIN_UNIT } from '@bge/actor-context';
 import { DatabaseService } from '@bge/database';
+import { logFailure } from '@bge/logger';
 import type { PluginManifest } from '@boardgamesempire/plugin-manifest';
 import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
@@ -52,6 +53,10 @@ export interface PluginSecretSnapshotPrime {
  *
  * A secret that no longer decrypts is left out and logged once per name and
  * the time it was set, since every refresh reveals it again.
+ *
+ * A plugin in a separate process reads its secrets from a copy the server
+ * sends it, so whoever owns that process hears of each refresh through
+ * `onRefreshed` and sends the copy again (#197).
  */
 @Injectable()
 export class PluginSecretSnapshotService implements OnModuleInit {
@@ -76,6 +81,8 @@ export class PluginSecretSnapshotService implements OnModuleInit {
 
   /** Numbers each refresh in the order they start. */
   private refreshCount = 0;
+
+  private readonly refreshListeners = new Set<(slug: string) => void>();
 
   constructor(
     private readonly db: DatabaseService,
@@ -137,46 +144,31 @@ export class PluginSecretSnapshotService implements OnModuleInit {
     return this.snapshots.get(slug) ?? EMPTY_SECRETS;
   }
 
+  /**
+   * Hears of each refresh that swapped or dropped a loaded plugin's
+   * snapshot, by the plugin's slug, once `snapshotFor` answers the new one
+   * (#197). A refresh that failed, or lost to a later one, changed nothing
+   * and tells nobody, and neither does the loader's own `prime` or `evict`.
+   * The function it returns stops the listener hearing more. A listener
+   * that throws is logged and breaks neither the refresh nor the other
+   * listeners.
+   */
+  onRefreshed(listener: (slug: string) => void): () => void {
+    this.refreshListeners.add(listener);
+
+    return (): void => {
+      this.refreshListeners.delete(listener);
+    };
+  }
+
   /** Re-reads one loaded plugin's server secrets and swaps its snapshot. A slug never primed is ignored. */
   async refresh(slug: string): Promise<void> {
     if (!this.snapshots.has(slug)) {
       return;
     }
 
-    const refresh = this.startRefresh();
-
-    try {
-      const row = await this.db.plugin.findUnique({
-        where: { slug },
-        select: { id: true, slug: true, version: true, manifestJson: true, uninstalledAt: true },
-      });
-
-      // Uninstall deletes the plugin's secrets and marks its row uninstalled (#320),
-      // and its code can use no credential, so either end drops the snapshot.
-      if (row === null || row.uninstalledAt !== null) {
-        if (this.isNewest(slug, refresh)) {
-          this.evict(slug);
-          this.logger.warn(`Plugin '${slug}' is ${row === null ? 'gone' : 'uninstalled'}: dropped its secrets`);
-        }
-
-        return;
-      }
-
-      // The row's manifest is the active one: an activation replaces it, and
-      // what it declares is what a server admin manages and the plugin gets.
-      const { manifest } = revalidateStoredManifest(
-        row,
-        this.options,
-        (pluginSlug, detail) => new Error(`the stored manifest of plugin '${pluginSlug}': ${detail}`),
-      );
-      const values = await this.reveal(slug, row.id, manifest);
-      this.settle(slug, refresh, values);
-    } catch (err) {
-      this.logger.error(
-        `Failed to refresh the server secrets of plugin '${slug}', keeping the ones it has: ${
-          err instanceof Error ? err.message : err
-        }`,
-      );
+    if (await this.reread(slug, this.startRefresh())) {
+      this.tellRefreshed(slug);
     }
   }
 
@@ -190,6 +182,63 @@ export class PluginSecretSnapshotService implements OnModuleInit {
   async refreshOnInterval(): Promise<void> {
     for (const slug of [...this.snapshots.keys()]) {
       await this.refresh(slug);
+    }
+  }
+
+  /**
+   * Reads `slug`'s secrets as refresh number `refresh`, and swaps them in,
+   * or drops them, when that refresh is still the newest. Answers whether
+   * the snapshot changed; a failed read keeps it and is logged.
+   */
+  private async reread(slug: string, refresh: number): Promise<boolean> {
+    try {
+      const row = await this.db.plugin.findUnique({
+        where: { slug },
+        select: { id: true, slug: true, version: true, manifestJson: true, uninstalledAt: true },
+      });
+
+      // Uninstall deletes the plugin's secrets and marks its row uninstalled (#320),
+      // and its code can use no credential, so either end drops the snapshot.
+      if (row === null || row.uninstalledAt !== null) {
+        if (!this.isNewest(slug, refresh)) {
+          return false;
+        }
+
+        this.evict(slug);
+        this.logger.warn(`Plugin '${slug}' is ${row === null ? 'gone' : 'uninstalled'}: dropped its secrets`);
+
+        return true;
+      }
+
+      // The row's manifest is the active one: an activation replaces it, and
+      // what it declares is what a server admin manages and the plugin gets.
+      const { manifest } = revalidateStoredManifest(
+        row,
+        this.options,
+        (pluginSlug, detail) => new Error(`the stored manifest of plugin '${pluginSlug}': ${detail}`),
+      );
+      const values = await this.reveal(slug, row.id, manifest);
+
+      return this.settle(slug, refresh, values);
+    } catch (err) {
+      this.logger.error(
+        `Failed to refresh the server secrets of plugin '${slug}', keeping the ones it has: ${
+          err instanceof Error ? err.message : err
+        }`,
+      );
+
+      return false;
+    }
+  }
+
+  /** Tells each listener of a refresh, outside the refresh's own error handling: a listener's failure is its own. */
+  private tellRefreshed(slug: string): void {
+    for (const listener of [...this.refreshListeners]) {
+      try {
+        listener(slug);
+      } catch (err) {
+        logFailure(this.logger, `A listener for the secrets refresh of plugin '${slug}' failed`, err);
+      }
     }
   }
 
@@ -231,12 +280,16 @@ export class PluginSecretSnapshotService implements OnModuleInit {
    * Swaps in what a refresh read, unless the slug was evicted meanwhile, was
    * primed again after the refresh started, or a refresh that started later
    * has already settled. A refresh that failed never settles, so it cannot
-   * throw away what an earlier one read.
+   * throw away what an earlier one read. Answers whether it swapped.
    */
-  private settle(slug: string, refresh: number, values: Readonly<Record<string, string>>): void {
-    if (this.snapshots.has(slug) && this.isNewest(slug, refresh)) {
-      this.snapshots.set(slug, values);
-      this.settled.set(slug, refresh);
+  private settle(slug: string, refresh: number, values: Readonly<Record<string, string>>): boolean {
+    if (!this.snapshots.has(slug) || !this.isNewest(slug, refresh)) {
+      return false;
     }
+
+    this.snapshots.set(slug, values);
+    this.settled.set(slug, refresh);
+
+    return true;
   }
 }

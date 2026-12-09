@@ -1,17 +1,23 @@
 import Joi from 'joi';
-import { pluginsConfig, pluginsConfigValidationSchema } from './plugins-root.config';
+import {
+  PLUGIN_PROCESS_MAX_OLD_SPACE_MB_DEFAULT,
+  pluginsConfig,
+  pluginsConfigValidationSchema,
+} from './plugins-root.config';
 
 interface PluginsEnvironment {
+  PLUGIN_PROCESS_MAX_OLD_SPACE_MB?: number | string;
   PLUGINS_ROOT?: string;
 }
 
 const schema = Joi.object<PluginsEnvironment>(pluginsConfigValidationSchema);
 
 describe('pluginsConfigValidationSchema', () => {
-  it('declares PLUGINS_ROOT as its only variable: there is one plugin root (#696)', () => {
+  it("declares one plugin root (#696) and the memory cap of a plugin's separate process (#197)", () => {
     // No plugin ships inside the server, so the root plugins are installed
-    // into is the only plugin directory there is.
-    expect(Object.keys(pluginsConfigValidationSchema)).toEqual(['PLUGINS_ROOT']);
+    // into is the only plugin directory there is. The memory cap is the one
+    // setting the separate process has: its other bounds are constants.
+    expect(Object.keys(pluginsConfigValidationSchema)).toEqual(['PLUGINS_ROOT', 'PLUGIN_PROCESS_MAX_OLD_SPACE_MB']);
   });
 
   describe('optionality', () => {
@@ -57,6 +63,40 @@ describe('pluginsConfigValidationSchema', () => {
       expect(error).toBeDefined();
     });
   });
+
+  // Hosts differ in memory, so this one bound is a setting (#197).
+  describe("the memory cap of a plugin's separate process (#197)", () => {
+    it('defaults to 256 MiB when unset', () => {
+      const { error, value } = schema.validate({});
+
+      expect(error).toBeUndefined();
+      expect(value.PLUGIN_PROCESS_MAX_OLD_SPACE_MB).toBe(256);
+      expect(PLUGIN_PROCESS_MAX_OLD_SPACE_MB_DEFAULT).toBe(256);
+    });
+
+    // `@bge/env` reads an empty variable as unset, so validation does too.
+    it('defaults when set empty, as when unset', () => {
+      const { error, value } = schema.validate({ PLUGIN_PROCESS_MAX_OLD_SPACE_MB: '' });
+
+      expect(error).toBeUndefined();
+      expect(value.PLUGIN_PROCESS_MAX_OLD_SPACE_MB).toBe(256);
+    });
+
+    it('reads the number an environment variable holds as text', () => {
+      const { error, value } = schema.validate({ PLUGIN_PROCESS_MAX_OLD_SPACE_MB: '512' });
+
+      expect(error).toBeUndefined();
+      expect(value.PLUGIN_PROCESS_MAX_OLD_SPACE_MB).toBe(512);
+    });
+
+    it('accepts 64, the least a plugin can start in', () => {
+      expect(schema.validate({ PLUGIN_PROCESS_MAX_OLD_SPACE_MB: '64' }).error).toBeUndefined();
+    });
+
+    it.each(['63', '0', '-256', '128.5', '256MB', 'unlimited'])('rejects %s', (value) => {
+      expect(schema.validate({ PLUGIN_PROCESS_MAX_OLD_SPACE_MB: value }).error).toBeDefined();
+    });
+  });
 });
 
 // The api installs plugins under this root and the coordinator loads the
@@ -94,5 +134,29 @@ describe('pluginsConfig', () => {
     Object.assign(process.env, { PLUGINS_ROOT: '', NODE_ENV: 'production' });
 
     expect(pluginsConfig().pluginsRoot).toBe('/var/lib/bge/plugins');
+  });
+
+  describe("the memory cap of a plugin's separate process (#197)", () => {
+    beforeEach(() => {
+      delete process.env['PLUGIN_PROCESS_MAX_OLD_SPACE_MB'];
+    });
+
+    it.each(['production', 'development'])('defaults, under NODE_ENV %s, to 256 MiB', (nodeEnv) => {
+      process.env['NODE_ENV'] = nodeEnv;
+
+      expect(pluginsConfig().processMaxOldSpaceMb).toBe(256);
+    });
+
+    it('is read from PLUGIN_PROCESS_MAX_OLD_SPACE_MB, as a number', () => {
+      process.env['PLUGIN_PROCESS_MAX_OLD_SPACE_MB'] = '512';
+
+      expect(pluginsConfig().processMaxOldSpaceMb).toBe(512);
+    });
+
+    it('is defaulted when set empty, as when unset', () => {
+      process.env['PLUGIN_PROCESS_MAX_OLD_SPACE_MB'] = '';
+
+      expect(pluginsConfig().processMaxOldSpaceMb).toBe(256);
+    });
   });
 });
