@@ -11,11 +11,13 @@ import {
 import type { PluginHttp, PluginHttpRequest } from '@boardgamesempire/plugin-contract';
 import { Logger } from '@nestjs/common';
 import type { PluginActivityRefusal, PluginActivitySample } from '../activity/plugin-activity.types';
+import type { WireResponse } from '../separate-process/protocol';
 import {
   PluginHttpRequestFailedError,
   PluginOutboundDomainNotDeclaredError,
   PluginOutboundDomainsNotSupportedError,
 } from './context.errors';
+import { toResponse } from './fetched-response';
 import { createRefusalLog } from './refusal-log';
 
 /**
@@ -26,9 +28,6 @@ import { createRefusalLog } from './refusal-log';
  * refused host can't flood the log.
  */
 const logger = new Logger('PluginHttp');
-
-/** Statuses whose Response may not carry a body, not even an empty one. */
-const BODILESS_STATUSES: ReadonlySet<number> = new Set([204, 205, 304]);
 
 /**
  * Whether each SsrfRejectionError reason is the outbound HTTP policy refusing
@@ -190,7 +189,7 @@ export function buildPluginHttp(
       // The host answered, whatever the status: the upstream's 404 or 503 is
       // its answer, not a failed request (#67).
       recordOutboundCall(hostname, false, startedAt);
-      return toResponse(answer);
+      return toResponse(wireResponseOf(answer));
     },
   };
 }
@@ -285,57 +284,19 @@ function withoutCompression(headers: Readonly<Record<string, string>>): Record<s
   return { ...Object.fromEntries(kept), 'accept-encoding': 'identity' };
 }
 
-/** What fetch reports of an answer and the Response constructor can't be given. */
-interface FetchedFields {
-  readonly redirected: boolean;
-  readonly status: number;
-  readonly statusText: string;
-  readonly url: string;
-}
-
-function toResponse(answer: SafeHttpResponse<ArrayBuffer>): Response {
-  // The service joins a repeated header with a comma, and joined cookies
-  // can't be split again, so they come from its own list (#1083).
-  const headers = new Headers(answer.headers);
-  headers.delete('set-cookie');
-  for (const cookie of answer.setCookie) {
-    headers.append('set-cookie', cookie);
-  }
-
-  // The constructor throws a RangeError for a status outside 200 to 599, and
-  // some upstreams answer with one (999 for a refused request). It is built
-  // with a status it accepts, and `asFetched` puts the real one on it.
-  const constructible = answer.status >= 200 && answer.status <= 599;
-  const body = BODILESS_STATUSES.has(answer.status) ? null : answer.body;
-  const response = new Response(body, { status: constructible ? answer.status : 200, headers });
-
-  return asFetched(response, {
+/**
+ * The service's answer as the fields a Response is rebuilt from. `set-cookie`
+ * stays out of `headers`: the service joins it, and the cookies come from its
+ * own list (#1083).
+ */
+function wireResponseOf(answer: SafeHttpResponse<ArrayBuffer>): WireResponse {
+  return {
     status: answer.status,
     statusText: answer.statusText,
     url: answer.finalUrl,
     redirected: answer.redirectCount > 0,
-  });
-}
-
-/**
- * Gives a built Response what fetch's own would carry: the status as it
- * arrived, whatever its range, the URL that answered and whether a redirect
- * led there. The constructor takes none of these, and a DataGateway driver
- * written against fetch reads them, to branch on a status or to resolve a
- * relative link against `response.url`. The reason phrase goes with them:
- * the constructor would take it, but throws on one it finds malformed, and
- * a driver reports it when a request fails (the IGDB driver's token request
- * does). They are set on the object itself,
- * over the prototype's getters, and `clone` is wrapped so a copy keeps them
- * (#1083).
- */
-function asFetched(response: Response, fields: FetchedFields): Response {
-  return Object.defineProperties(response, {
-    status: { value: fields.status, enumerable: true },
-    statusText: { value: fields.statusText, enumerable: true },
-    ok: { value: fields.status >= 200 && fields.status <= 299, enumerable: true },
-    url: { value: fields.url, enumerable: true },
-    redirected: { value: fields.redirected, enumerable: true },
-    clone: { value: (): Response => asFetched(Response.prototype.clone.call(response), fields) },
-  });
+    headers: Object.entries(answer.headers).filter(([name]) => name.toLowerCase() !== 'set-cookie'),
+    setCookie: [...answer.setCookie],
+    body: answer.body,
+  };
 }

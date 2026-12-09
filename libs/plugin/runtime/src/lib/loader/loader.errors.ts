@@ -5,6 +5,10 @@
  * cross into plugin code.
  */
 
+// Defined beside `pluginFactoryOf`, which the plugin's separate process
+// bundles, so it can't import this file (#197).
+export { PluginModuleShapeError } from './plugin-factory-of';
+
 export class PluginDirectoryNotFoundError extends Error {
   override readonly name = 'PluginDirectoryNotFoundError';
 
@@ -58,18 +62,6 @@ export class PluginDiskVersionMismatchError extends Error {
         foundVersion === null ? 'a manifest with no readable version' : `v${foundVersion}`
       }, but its version on record is v${expectedVersion}`,
     );
-  }
-}
-
-/** The imported module does not satisfy the factory contract (default-exported function). */
-export class PluginModuleShapeError extends Error {
-  override readonly name = 'PluginModuleShapeError';
-
-  constructor(
-    public readonly slug: string,
-    reason: string,
-  ) {
-    super(`Plugin '${slug}' module shape invalid: ${reason}`);
   }
 }
 

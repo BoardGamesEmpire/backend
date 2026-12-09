@@ -210,6 +210,21 @@ describe('PluginLoaderService', () => {
       );
     });
 
+    // A CommonJS entrypoint imported as ESM wraps its own `default` once more (#197).
+    it('loads a plugin whose factory sits under a CommonJS double default (#197)', async () => {
+      const row = makePluginRow();
+      const instance = { sink: true };
+      const factory = jest.fn().mockReturnValue(instance);
+      db.plugin.findMany.mockResolvedValue([row]);
+      directories.resolve.mockResolvedValue(await scaffoldDirectory(row.slug));
+      importer.importModule.mockResolvedValue({ default: { default: factory } });
+
+      await loader.loadAllEnabled();
+
+      expect(factory).toHaveBeenCalledWith(context);
+      expect(registry.resolve(row.slug)).toEqual(expect.objectContaining({ instance }));
+    });
+
     it('registers the plugin with the install it loaded, as the row names it (#1083)', async () => {
       const row = makePluginRow({ installedAt: new Date('2026-11-02T08:30:00Z') });
       db.plugin.findMany.mockResolvedValue([row]);

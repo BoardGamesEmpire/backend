@@ -7,7 +7,7 @@ import {
   PluginCategory,
 } from '@bge/database';
 import { logFailure } from '@bge/logger';
-import type { PluginArtifactSha256, PluginFactory } from '@boardgamesempire/plugin-contract';
+import type { PluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import { parsePluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import type { PluginManifest, PluginManifestValidationResult } from '@boardgamesempire/plugin-manifest';
 import { isPlainJsonObject, validatePluginManifest } from '@boardgamesempire/plugin-manifest';
@@ -33,13 +33,9 @@ import { serverUnitDormancyOf } from '../units/server-settings-gate';
 import { disposePlugin } from './dispose-plugin';
 import type { PluginPackageDescriptor } from './entrypoint-resolver';
 import { assertResolvedEntrypointContained, resolvePluginEntrypoint } from './entrypoint-resolver';
-import {
-  PluginDiskVersionMismatchError,
-  PluginEntrypointError,
-  PluginModuleShapeError,
-  PluginProductShapeError,
-} from './loader.errors';
+import { PluginDiskVersionMismatchError, PluginEntrypointError, PluginProductShapeError } from './loader.errors';
 import { PluginDirectoryResolverService } from './plugin-directory-resolver.service';
+import { pluginFactoryOf } from './plugin-factory-of';
 import { PluginInstanceRegistry } from './plugin-instance-registry';
 import { PluginLoadRecorder } from './plugin-load-recorder.service';
 import type { PluginModuleImporter } from './plugin-module-importer';
@@ -413,7 +409,7 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     const realEntrypoint = await assertResolvedEntrypointContained(plugin.slug, entrypoint, directory.rootDir);
 
     const module = await this.importer.importModule(realEntrypoint);
-    const factory = this.extractFactory(plugin.slug, module);
+    const factory = pluginFactoryOf(plugin.slug, module);
 
     // Prime BEFORE invoking the factory: a plugin reading config or a server
     // secret during construction sees its stored value, not the empty
@@ -631,17 +627,6 @@ export class PluginLoaderService implements OnApplicationBootstrap {
 
     // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- data from outside the process; parse it through a schema (#1322)
     return parsed as PluginPackageDescriptor;
-  }
-
-  private extractFactory(slug: string, module: Record<string, unknown>): PluginFactory {
-    const candidate = module['default'];
-
-    if (typeof candidate !== 'function') {
-      throw new PluginModuleShapeError(slug, `default export must be a factory function, got ${typeof candidate}`);
-    }
-
-    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- typeof narrows a plugin's default export only to Function, and no runtime check can confirm a function's parameter and return types (#1321)
-    return candidate as PluginFactory;
   }
 
   /**
