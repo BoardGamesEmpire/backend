@@ -230,6 +230,40 @@ describe('ChildContext (#197)', () => {
       expect(() => child.settle({ t: 'reply', id: 1, ok: true, value: wireResponse() })).not.toThrow();
     });
 
+    it('rejects and sends nothing when reading the request aborts the signal (#197)', async () => {
+      const { child, frames } = contextWith();
+      const controller = new AbortController();
+      const reason = new Error('the plugin gave up while its headers were read');
+      // Defined on the object, not spread into it: a spread would read the getter there and then.
+      const request = Object.defineProperty({ method: 'GET', signal: controller.signal }, 'headers', {
+        enumerable: true,
+        get: (): Record<string, string> => {
+          controller.abort(reason);
+
+          return { accept: 'text/plain' };
+        },
+      }) as PluginHttpRequest;
+
+      await expect(child.pluginContext.http.fetch(URL_TEXT, request)).rejects.toBe(reason);
+      expect(frames).toEqual([]);
+    });
+
+    // As the server's HTTP client hears an abort in-process: another of the
+    // plugin's listeners on the same signal can't keep this one from it (#197).
+    it('hears an abort that an earlier listener stops from propagating (#197)', async () => {
+      const { child, frames } = contextWith();
+      const controller = new AbortController();
+      const reason = new Error('the plugin gave up');
+      // Registered before the fetch's own listener, as a plugin's can be.
+      controller.signal.addEventListener('abort', (event) => event.stopImmediatePropagation());
+
+      const pending = child.pluginContext.http.fetch(URL_TEXT, { ...GET, signal: controller.signal });
+      controller.abort(reason);
+
+      await expect(pending).rejects.toBe(reason);
+      expect(frames.map((frame) => frame.t === 'request' && frame.kind)).toEqual(['http.fetch', 'http.abort']);
+    });
+
     it('stops listening for an abort once the reply has settled', async () => {
       const { child, frames } = contextWith();
       const controller = new AbortController();

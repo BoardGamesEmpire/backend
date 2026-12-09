@@ -89,6 +89,26 @@ describe("the lines of a plugin process's output (#197)", () => {
     expect(lines).toHaveLength(1);
   });
 
+  // One byte past the cap that isn't a carriage return already says the
+  // line is too long; a child that then goes quiet still has it logged (#197).
+  it('hands over a line at the first byte past the cap, unless that byte is a carriage return', () => {
+    output.push(Buffer.from('x'.repeat(PLUGIN_PROCESS_MAX_LINE_BYTES + 1)));
+
+    expect(lines).toEqual(['x'.repeat(PLUGIN_PROCESS_MAX_LINE_BYTES - bytesOf(TRUNCATED)) + TRUNCATED]);
+
+    output.push(Buffer.from('\n'));
+    output.push(Buffer.from(`${'y'.repeat(PLUGIN_PROCESS_MAX_LINE_BYTES)}\r`));
+
+    expect(lines).toHaveLength(1);
+
+    output.push(Buffer.from('\n'));
+
+    expect(lines).toEqual([
+      'x'.repeat(PLUGIN_PROCESS_MAX_LINE_BYTES - bytesOf(TRUNCATED)) + TRUNCATED,
+      'y'.repeat(PLUGIN_PROCESS_MAX_LINE_BYTES),
+    ]);
+  });
+
   it('cuts a line of many small pieces at the same place', () => {
     const piece = Buffer.from('x'.repeat(1_000));
     for (let sent = 0; sent < 64; sent += 1) {

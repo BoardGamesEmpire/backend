@@ -1,4 +1,4 @@
-import type { SafeHttpMethod } from '@bge/secure-http';
+import { SAFE_HTTP_METHODS } from '@bge/secure-http';
 import { z } from 'zod';
 
 /**
@@ -61,35 +61,20 @@ export type ChildFrame = z.infer<typeof childFrameSchema>;
 export type RequestFrame = z.infer<typeof requestFrameSchema>;
 
 /**
- * Every method the server's HTTP client sends (#1083), each named for
- * itself. Typed by that client, so one it adds or drops is a compile error
- * here, and the two execution modes can't come to take different methods.
- */
-const HTTP_METHODS = {
-  DELETE: 'DELETE',
-  GET: 'GET',
-  HEAD: 'HEAD',
-  OPTIONS: 'OPTIONS',
-  PATCH: 'PATCH',
-  POST: 'POST',
-  PUT: 'PUT',
-} as const satisfies { readonly [Method in SafeHttpMethod]: Method };
-
-/**
  * An `http.fetch` request as the child sends it (#1083): the method is one
  * the server's HTTP client sends, or left out; each header is a pair of
  * strings; the body is a string or left out.
  *
  * The plugin contract types the method as GET or POST, but nothing holds a
- * JavaScript plugin to a type: in-process, the method it names reaches the
- * server's HTTP client as given, and that client decides. So the same
- * methods are read here, and a plugin meets no difference between the two
- * execution modes.
+ * JavaScript plugin to a type. In-process, the plugin's context refuses a
+ * method the server's HTTP client doesn't send (TRACE, say) before anything
+ * is counted, and the same methods are read here, so a plugin meets no
+ * difference between the two execution modes (#197).
  */
 const httpFetchInitSchema = z.object({
   body: z.string().optional(),
   headers: z.array(z.tuple([z.string(), z.string()])),
-  method: z.enum(HTTP_METHODS).optional(),
+  method: z.enum(SAFE_HTTP_METHODS).optional(),
 });
 
 /** The kinds that carry nothing: a unit is never named, it is the one the call acts for. */

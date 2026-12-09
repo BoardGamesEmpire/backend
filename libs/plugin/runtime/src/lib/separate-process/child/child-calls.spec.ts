@@ -148,6 +148,25 @@ describe('ChildCalls (#197)', () => {
       ]);
     });
 
+    // In-process a function carrying every operation is a driver too. It
+    // can't cross the channel, so it is held here like an object (#197).
+    it('registers a function the factory returns as a driver, leaving out the names every function has (#197)', () => {
+      const driver = Object.assign(() => 'not called', { searchGames: () => [] });
+      const { calls, framesOf } = callsWith(() => driver);
+
+      calls.call(callFrame(1, PRODUCT, 'invoke'));
+      calls.call(callFrame(2, DRIVER, 'searchGames', [{}]));
+
+      expect(framesOf(1)).toEqual([
+        { t: 'next', id: 1, value: { driverId: 1, operations: ['searchGames'] } },
+        { t: 'complete', id: 1 },
+      ]);
+      expect(framesOf(2)).toEqual([
+        { t: 'next', id: 2, value: [] },
+        { t: 'complete', id: 2 },
+      ]);
+    });
+
     it('answers no operations for an object that has none, which is still held as a driver (#197)', () => {
       const { calls, framesOf } = callsWith(() => ({ label: 'not a driver' }));
 
@@ -179,6 +198,44 @@ describe('ChildCalls (#197)', () => {
       expect(framesOf(2)).toEqual([
         { t: 'error', id: 2, error: expect.objectContaining({ message: "The plugin's process holds no driver 1" }) },
       ]);
+    });
+
+    // The server is never told of it, so nothing else would ever dispose it (#197).
+    it("disposes a driver whose names can't be read, as the call it was built for, and disposing everything waits for it (#197)", async () => {
+      let disposedAs: CallScope | undefined;
+      let releaseDispose: () => void = () => undefined;
+      const harness = callsWith(
+        () =>
+          new Proxy(
+            {
+              dispose: () => {
+                disposedAs = harness.scope.getStore();
+
+                return new Promise<void>((resolve) => {
+                  releaseDispose = resolve;
+                });
+              },
+            },
+            {
+              ownKeys: () => {
+                throw new Error('its names cannot be listed');
+              },
+            },
+          ),
+      );
+
+      harness.calls.call(callFrame(1, PRODUCT, 'invoke'));
+      let finished = false;
+      const disposing = harness.calls.disposeAll().then(() => {
+        finished = true;
+      });
+      await settled();
+
+      expect(disposedAs).toEqual({ callId: 1, actor: ALICE });
+      expect(finished).toBe(false);
+
+      releaseDispose();
+      await disposing;
     });
 
     it('invokes the product with the call it serves in scope', () => {
@@ -366,6 +423,107 @@ describe('ChildCalls (#197)', () => {
         { t: 'complete', id: 3 },
       ]);
       expect(teardownScopes).toEqual([{ callId: 2, actor: ALICE }]);
+    });
+
+    // In-process the source logs a teardown that throws. Here, thrown on, it
+    // would reach the channel's handler and end the process, and every other
+    // call with it (#197).
+    it('logs a teardown that throws when the server unsubscribes, and goes on serving other calls (#197)', () => {
+      const { calls, frames, framesOf } = withDriver({
+        searchGames: () => ({
+          subscribe: () => ({
+            unsubscribe: () => {
+              throw new Error('the upstream socket would not close');
+            },
+          }),
+        }),
+        fetchGame: () => ({ game: null }),
+      });
+
+      calls.call(callFrame(2, DRIVER, 'searchGames', [{}]));
+
+      expect(() => calls.unsubscribe(2)).not.toThrow();
+
+      calls.call(callFrame(3, DRIVER, 'fetchGame', [{}]));
+
+      expect(frames).toContainEqual({
+        t: 'log',
+        level: 'warn',
+        message: expect.stringContaining('the upstream socket would not close'),
+      });
+      expect(framesOf(3)).toEqual([
+        { t: 'next', id: 3, value: { game: null } },
+        { t: 'complete', id: 3 },
+      ]);
+    });
+
+    it("logs a teardown that throws when an answer can't cross, rather than throw into the source (#197)", () => {
+      let observer: Observer | undefined;
+      const { calls, frames, framesOf } = withDriver({
+        searchGames: () => ({
+          subscribe: (subscriber: Observer) => {
+            observer = subscriber;
+
+            return {
+              unsubscribe: () => {
+                throw new Error('the upstream socket would not close');
+              },
+            };
+          },
+        }),
+      });
+
+      calls.call(callFrame(2, DRIVER, 'searchGames', [{}]));
+
+      expect(() => observer?.next({ run: () => 1 })).not.toThrow();
+      expect(framesOf(2)).toEqual([
+        {
+          t: 'error',
+          id: 2,
+          error: expect.objectContaining({ message: expect.stringMatching(/could not be cloned/) }),
+        },
+      ]);
+      expect(frames).toContainEqual({
+        t: 'log',
+        level: 'warn',
+        message: expect.stringContaining('the upstream socket would not close'),
+      });
+    });
+
+    // A source shared between calls answers from the scope it runs in. What
+    // the plugin's code does while an answer crosses is asked for the call
+    // the answer belongs to, never for whichever call the source runs in (#197).
+    it("handles each of a stream's answers with its own call in scope, wherever the source answers from (#197)", () => {
+      const observers: Observer[] = [];
+      const readAs: (CallScope | undefined)[] = [];
+      const harness = withDriver({
+        searchGames: () => ({
+          subscribe: (observer: Observer) => {
+            observers.push(observer);
+
+            return { unsubscribe: () => undefined };
+          },
+        }),
+      });
+      const answer = {
+        get title(): string {
+          readAs.push(harness.scope.getStore());
+
+          return 'Brass';
+        },
+      };
+
+      harness.calls.call(callFrame(2, DRIVER, 'searchGames', [{}], ALICE));
+      harness.scope.run({ callId: 9, actor: LOAD_ACTOR }, () => {
+        observers[0]?.next(answer);
+        observers[0]?.complete();
+      });
+
+      expect(readAs).toEqual([{ callId: 2, actor: ALICE }]);
+      expect(harness.framesOf(2)).toEqual([
+        { t: 'next', id: 2, value: { title: 'Brass' } },
+        { t: 'complete', id: 2 },
+      ]);
     });
 
     it('sends nothing for a promise answer after the call was unsubscribed', async () => {
@@ -576,6 +734,45 @@ describe('ChildCalls (#197)', () => {
 
     it("fits both steps and the exit's flush inside the server's wait for the process to exit (#197, #1686)", () => {
       expect(2 * DISPOSE_STEP_BOUND_MS + EXIT_FLUSH_FALLBACK_MS).toBeLessThan(PLUGIN_DISPOSE_TIMEOUT_MS);
+    });
+
+    // The list of drivers to dispose was taken before this one existed, so
+    // registered it would never be disposed, and the process exits next (#197).
+    it('refuses a driver a factory answers with once disposing has begun, and waits for its dispose hook (#197)', async () => {
+      let resolveDriver: (driver: object) => void = () => undefined;
+      let releaseDispose: () => void = () => undefined;
+      const driverDispose = jest.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            releaseDispose = resolve;
+          }),
+      );
+      const { calls, framesOf } = callsWith(
+        () =>
+          new Promise<object>((resolve) => {
+            resolveDriver = resolve;
+          }),
+      );
+      calls.call(callFrame(1, PRODUCT, 'invoke'));
+      let finished = false;
+
+      const disposing = calls.disposeAll().then(() => {
+        finished = true;
+      });
+      resolveDriver({ searchGames: () => [], dispose: driverDispose });
+      await settled();
+      await settled();
+
+      expect(driverDispose).toHaveBeenCalledTimes(1);
+      expect(framesOf(1)).toEqual([
+        { t: 'error', id: 1, error: expect.objectContaining({ message: "The plugin's process is shutting down" }) },
+      ]);
+      expect(finished).toBe(false);
+
+      releaseDispose();
+      await disposing;
+
+      expect(finished).toBe(true);
     });
 
     it('refuses a call once disposing has begun', async () => {

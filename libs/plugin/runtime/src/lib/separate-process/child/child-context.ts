@@ -5,6 +5,7 @@ import type {
   PluginLogger,
 } from '@boardgamesempire/plugin-contract';
 import type { AsyncLocalStorage } from 'node:async_hooks';
+import { addAbortListener } from 'node:events';
 import { deepFreeze } from '../../config/deep-freeze';
 import { toResponse } from '../../context/fetched-response';
 import type { ChildMessage, ChildRequest, HttpFetchInit } from '../protocol';
@@ -175,7 +176,9 @@ export class ChildContext {
    * counts it for the calling unit (#1083, #67). The plugin's signal stays
    * here: an abort tells the server to stop (`http.abort`, with the
    * request's id), rejects at once with the signal's reason as fetch does,
-   * and drops the request, so a late reply is ignored.
+   * and drops the request, so a late reply is ignored. The abort is heard
+   * as the server's HTTP client hears it in-process: no other listener on
+   * the signal can stop it from being heard (#197).
    */
   private fetch(url: string, request: PluginHttpRequest | undefined): Promise<Response> {
     const signal = request?.signal;
@@ -187,6 +190,9 @@ export class ChildContext {
     let args: [string, HttpFetchInit];
     try {
       args = [String(url), fetchInitOf(request)];
+      // Reading the request runs the plugin's code (a getter on its headers,
+      // say), which can abort the signal before the request is sent (#197).
+      signal?.throwIfAborted();
     } catch (err) {
       return Promise.reject(err);
     }
@@ -236,8 +242,8 @@ export class ChildContext {
         reject(signal.reason);
       };
 
-      signal.addEventListener('abort', onAbort, { once: true });
-      stopListening = (): void => signal.removeEventListener('abort', onAbort);
+      const listening = addAbortListener(signal, onAbort);
+      stopListening = (): void => listening[Symbol.dispose]();
     });
   }
 

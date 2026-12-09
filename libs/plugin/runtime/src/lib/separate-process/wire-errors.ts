@@ -132,7 +132,10 @@ function describeError(err: unknown): WireError {
   // AbortError carries its code on the prototype (#197).
   const code: unknown = 'code' in err ? err.code : undefined;
 
-  if (typeof code === 'string' || typeof code === 'number') {
+  // A number only when finite: the server reads a frame's numbers as finite,
+  // so an error carrying NaN would be dropped there, and the call it ends
+  // would be left waiting (#197).
+  if (typeof code === 'string' || (typeof code === 'number' && Number.isFinite(code))) {
     wire.code = code;
   }
 
@@ -193,25 +196,34 @@ export function fromWireError(wire: WireError): Error {
   }
 }
 
-/** The fields of the errors that have them, picked by name so nothing else rides along. */
-function fieldsOf(name: string, err: object): Record<string, unknown> | undefined {
+/**
+ * The fields of the errors that have them, picked by name so nothing else
+ * rides along. Each is text, or null where the error's field may be: a
+ * plugin can throw an error by one of these names with anything in its
+ * fields, and a function there would stop the frame from crossing at all
+ * (#197).
+ */
+function fieldsOf(name: string, err: object): Record<string, string | null> | undefined {
   switch (name) {
     case 'PluginHttpRequestFailedError':
-      return { slug: readField(err, 'slug'), hostname: readField(err, 'hostname') ?? null };
+      return { slug: readField(err, 'slug', 'unknown'), hostname: readField(err, 'hostname', null) };
 
     case 'PluginUnitNotServedError':
-      return { pluginSlug: readField(err, 'pluginSlug'), scopeType: readField(err, 'scopeType') ?? null };
+      return { pluginSlug: readField(err, 'pluginSlug', 'unknown'), scopeType: readField(err, 'scopeType', null) };
 
     case 'PluginEmitNotDeclaredError':
-      return { slug: readField(err, 'slug'), eventName: readField(err, 'eventName') };
+      return { slug: readField(err, 'slug', 'unknown'), eventName: readField(err, 'eventName', 'unknown') };
 
     default:
       return undefined;
   }
 }
 
-function readField(source: object, key: string): unknown {
-  return Reflect.get(source, key);
+/** `source[key]` when it is text, else `fallback`. */
+function readField<Fallback extends string | null>(source: object, key: string, fallback: Fallback): string | Fallback {
+  const value: unknown = Reflect.get(source, key);
+
+  return typeof value === 'string' ? value : fallback;
 }
 
 function stringOr(value: unknown, fallback: string): string {

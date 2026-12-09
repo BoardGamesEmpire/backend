@@ -2,6 +2,7 @@ import { truncateLogMessage } from './child/child-context';
 import { PLUGIN_PROCESS_MAX_LINE_BYTES } from './protocol';
 
 const NEWLINE = 0x0a;
+const CARRIAGE_RETURN = 0x0d;
 
 /**
  * How many bytes of one line are kept: the cap, a carriage return that may
@@ -72,13 +73,26 @@ export class OutputLines {
 
     const room = KEPT_BYTES - this.size;
     const kept = bytes.length > room ? bytes.subarray(0, room) : bytes;
+    const before = this.size;
     this.pieces.push(kept);
     this.size += kept.length;
 
-    if (this.size === KEPT_BYTES) {
+    if (this.size === KEPT_BYTES || this.passedCapAt(before, kept)) {
       this.handOver();
       this.discarding = true;
     }
+  }
+
+  /**
+   * Whether the byte just past the cap is in `kept` and isn't a carriage
+   * return, which says the line is longer than the cap whatever follows. A
+   * carriage return there can still end a line of exactly the cap, so that
+   * line waits for its next byte (#197).
+   */
+  private passedCapAt(before: number, kept: Buffer): boolean {
+    const offset = PLUGIN_PROCESS_MAX_LINE_BYTES - before;
+
+    return offset >= 0 && offset < kept.length && kept[offset] !== CARRIAGE_RETURN;
   }
 
   private endLine(): void {

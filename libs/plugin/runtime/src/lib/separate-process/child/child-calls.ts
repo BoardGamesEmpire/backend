@@ -21,7 +21,9 @@ const OBJECT_PROTOTYPE_NAMES: ReadonlySet<string> = new Set(Object.getOwnPropert
  * and left behind, as the in-process `disposePlugin` leaves it (#1686). Both
  * steps and the last frame's flush stay inside the server's wait for the
  * process to exit, `PLUGIN_DISPOSE_TIMEOUT_MS`, so the server never has to
- * kill a process that was still letting go (#197).
+ * kill a process that was still letting go (#197). A driver a factory hands
+ * back while the steps run lets go beside them under the same bound; only
+ * one that hangs past the product's step can outlast that wait.
  */
 export const DISPOSE_STEP_BOUND_MS = 4_000;
 
@@ -69,6 +71,14 @@ export class ChildCalls {
   /** Each driver the product handed out, by the id the server knows it by. */
   private readonly drivers = new Map<number, object>();
 
+  /**
+   * The dispose hooks running for drivers nobody will address: built for a
+   * call the server stopped waiting for, built once shutting down began, or
+   * built with names the server can't be told. Disposing everything waits
+   * for them too (#197).
+   */
+  private readonly letGoing = new Set<Promise<void>>();
+
   private nextDriverId = 1;
 
   /** The product's dispose hook as it ran, once, for whichever asked first (#1686). */
@@ -83,7 +93,11 @@ export class ChildCalls {
     this.input.scope.run({ callId: frame.id, actor: frame.actor }, () => this.dispatch(frame));
   }
 
-  /** Stops a call the server stopped listening to, with that call in scope: the teardown is the plugin's code. */
+  /**
+   * Stops a call the server stopped listening to, with that call in scope:
+   * the teardown is the plugin's code, and one that throws is logged rather
+   * than ending the process (#197).
+   */
   unsubscribe(id: number): void {
     const running = this.running.get(id);
     if (running === undefined) {
@@ -97,9 +111,11 @@ export class ChildCalls {
   /**
    * Disposes every driver still held, together, then the product, each
    * under {@link DISPOSE_STEP_BOUND_MS}, so one that throws or hangs keeps
-   * none of the others from letting go (#1686). A failure or a hook that
-   * runs out of time is logged to the server; this never rejects. A call
-   * after this is refused. The caller sets the scope.
+   * none of the others from letting go (#1686). Then it waits for each
+   * driver still letting go that nobody addresses, a factory's late answer
+   * among them. A failure or a hook that runs out of time is logged to the
+   * server; this never rejects. A call after this is refused. The caller
+   * sets the scope.
    */
   async disposeAll(): Promise<void> {
     this.disposing = true;
@@ -110,6 +126,11 @@ export class ChildCalls {
       drivers.map(([driverId, driver]) => this.disposeWithin(() => pluginDisposeOf(driver)?.(), `driver ${driverId}`)),
     );
     await this.disposeWithin(() => this.disposeProduct(), 'product');
+
+    // Each is bounded, and no call starts now, so the set empties.
+    while (this.letGoing.size > 0) {
+      await Promise.allSettled([...this.letGoing]);
+    }
   }
 
   private dispatch(frame: CallFrame): void {
@@ -166,7 +187,7 @@ export class ChildCalls {
         map: (value) => this.asDriver(value),
         // A driver built for a call the server stopped waiting for is never
         // addressed, so it lets go at once rather than hold what it opened.
-        unclaimed: (value) => void this.disposeWithin(() => pluginDisposeOf(value)?.(), 'unclaimed driver'),
+        unclaimed: (value) => this.letGo(value, 'unclaimed driver'),
       });
       return;
     }
@@ -180,15 +201,33 @@ export class ChildCalls {
   }
 
   /**
-   * Registers an invoked product's answer as a driver when it is a non-null
-   * object, and answers its handle; anything else crosses as it is.
+   * Registers an invoked product's answer as a driver when it is an object
+   * or a function, which in-process can be a driver too, and answers its
+   * handle; anything else crosses as it is (#197).
+   *
+   * A driver that can't be registered still lets go of what it opened: one
+   * whose names can't be read, and one built once shutting down began,
+   * after the list of drivers to dispose was taken. Either way the call
+   * fails.
    */
   private asDriver(value: unknown): unknown {
-    if (typeof value !== 'object' || value === null) {
+    if ((typeof value !== 'object' && typeof value !== 'function') || value === null) {
       return value;
     }
 
-    const operations = operationsOf(value);
+    if (this.disposing) {
+      this.letGo(value, 'driver built while its process was shutting down');
+      throw new Error("The plugin's process is shutting down");
+    }
+
+    let operations: string[];
+    try {
+      operations = operationsOf(value);
+    } catch (err) {
+      this.letGo(value, 'driver whose operations could not be read');
+      throw err;
+    }
+
     const driverId = this.nextDriverId;
     this.nextDriverId += 1;
     this.drivers.set(driverId, value);
@@ -236,8 +275,20 @@ export class ChildCalls {
     let stopRequested = false;
     let subscription: unknown;
 
+    // A source can answer from wherever it runs, a shared emitter's scope
+    // among them. Each answer is handled as this call's, so what the
+    // plugin's code does while it crosses is asked for this call (#197).
+    const asThisCall = <T>(work: () => T): T => this.input.scope.run({ callId: id, actor }, work);
+
+    // The teardown is the plugin's code. One that throws is logged, as the
+    // in-process source logs it: thrown on, it would end the process, and
+    // every other call with it (#197).
     const stopSource = (): void => {
-      methodOf(subscription, 'unsubscribe')?.();
+      try {
+        methodOf(subscription, 'unsubscribe')?.();
+      } catch (err) {
+        this.warn(`The plugin's teardown of call ${id} failed: ${describeThrown(err)}`);
+      }
     };
 
     /** Ends the call once; false when it had already ended. */
@@ -254,31 +305,34 @@ export class ChildCalls {
 
     try {
       subscription = subscribe({
-        next: (value: unknown): void => {
-          if (settled) {
-            return;
-          }
+        next: (value: unknown): void =>
+          asThisCall(() => {
+            if (settled) {
+              return;
+            }
 
-          try {
-            this.input.send({ t: 'next', id, value: map(value) });
-          } catch (err) {
-            // A value the channel can't carry ends the call, and the source with it.
-            settle();
-            this.fail(id, err);
-            stopRequested = true;
-            stopSource();
-          }
-        },
-        error: (err: unknown): void => {
-          if (settle()) {
-            this.fail(id, err);
-          }
-        },
-        complete: (): void => {
-          if (settle()) {
-            this.input.send({ t: 'complete', id });
-          }
-        },
+            try {
+              this.input.send({ t: 'next', id, value: map(value) });
+            } catch (err) {
+              // A value the channel can't carry ends the call, and the source with it.
+              settle();
+              this.fail(id, err);
+              stopRequested = true;
+              stopSource();
+            }
+          }),
+        error: (err: unknown): void =>
+          asThisCall(() => {
+            if (settle()) {
+              this.fail(id, err);
+            }
+          }),
+        complete: (): void =>
+          asThisCall(() => {
+            if (settle()) {
+              this.input.send({ t: 'complete', id });
+            }
+          }),
       });
     } catch (err) {
       if (settle()) {
@@ -355,6 +409,13 @@ export class ChildCalls {
     this.input.send({ t: 'error', id, error: toWireError(err) });
   }
 
+  /** Disposes a driver nobody will address, under the bound, and keeps the run for disposing everything to wait on. */
+  private letGo(driver: unknown, what: string): void {
+    const letting = this.disposeWithin(() => pluginDisposeOf(driver)?.(), what);
+    this.letGoing.add(letting);
+    void letting.then(() => this.letGoing.delete(letting));
+  }
+
   /** Runs the product's dispose hook the first time it's asked for, and answers every ask with that run (#1686). */
   private disposeProduct(): Promise<unknown> {
     // The executor catches a hook, or a `dispose` getter, that throws at once.
@@ -402,9 +463,10 @@ type Method = (...args: unknown[]) => unknown;
 function operationsOf(driver: object): string[] {
   const operations = new Set<string>();
 
+  // A function driver stops at Function.prototype too: `call` and `bind` are no operations of its own.
   for (
     let level: object | null = driver;
-    level !== null && level !== Object.prototype;
+    level !== null && level !== Object.prototype && level !== Function.prototype;
     level = Reflect.getPrototypeOf(level)
   ) {
     for (const name of Object.getOwnPropertyNames(level)) {

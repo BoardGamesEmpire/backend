@@ -39,6 +39,7 @@ import {
 } from './plugin-process';
 import { PLUGIN_PROCESS_MAX_LINE_BYTES } from './protocol';
 import { buildPluginChild } from './testing/build-child.fixture';
+import { PluginCallEndedError } from './wire-errors';
 
 /**
  * The server's side of one plugin's separate process (#197), against the
@@ -162,6 +163,14 @@ export default async (context) => {
     fetchWith: (url, method) =>
       context.http.fetch(url, { method, headers: {} }).then((response) => response.text(), describe),
     fetchAndHang: (url) => get(url),
+    fetchAndLog: (url) => {
+      get(url).then(
+        () => context.logger.info('fetched:answered'),
+        (err) => context.logger.info('fetched:' + err.name + ':' + err.code),
+      );
+
+      return forever;
+    },
     fetchMany: (url, count) => {
       const outcomes = Array.from({ length: count }, () =>
         get(url).then(() => 'answered', (err) => err.name + ':' + err.code),
@@ -357,19 +366,24 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
   let runAsPlugin: jest.Mock;
   const started: PluginProcess[] = [];
   const strayPids: number[] = [];
+  /** Each folder setup made, as it made it, so teardown removes only those after a setup that failed part-way. */
+  const madeDirs: string[] = [];
 
   beforeAll(() => {
     childEntrypoint = buildPluginChild();
+    madeDirs.push(path.dirname(childEntrypoint));
 
     // A temp folder's path can run through a symlink (/var on macOS); the
     // loader hands over an entrypoint's real path, as it does an artifact's.
     rootDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'bge-process-plugin-')));
+    madeDirs.push(rootDir);
     mkdirSync(path.join(rootDir, 'dist'));
     writeFileSync(path.join(rootDir, 'package.json'), JSON.stringify({ name: 'fixture', type: 'module' }));
     entrypoint = path.join(rootDir, 'dist', 'index.js');
     writeFileSync(entrypoint, FIXTURE_PLUGIN);
 
     linkDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'bge-process-link-')));
+    madeDirs.push(linkDir);
     symlinkSync(rootDir, path.join(linkDir, 'linked'));
   }, 60_000);
 
@@ -399,7 +413,7 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
   });
 
   afterAll(() => {
-    for (const dir of [path.dirname(childEntrypoint), rootDir, linkDir]) {
+    for (const dir of madeDirs.splice(0)) {
       rmSync(dir, { recursive: true, force: true });
     }
   });
@@ -884,10 +898,10 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
       });
     }, 30_000);
 
-    it("a fetch the plugin aborts stops the server's request, and frees its place", async () => {
+    it("a fetch the plugin aborts stops the server's request, and frees its place for exactly one more", async () => {
       const server = fakeServer();
       const signals: AbortSignal[] = [];
-      server.fetch.mockImplementationOnce(
+      server.fetch.mockImplementation(
         (_url, request) =>
           new Promise((_resolve, reject) => {
             const signal = request.signal as AbortSignal;
@@ -895,11 +909,59 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
             signal.addEventListener('abort', () => reject(signal.reason));
           }),
       );
-      server.fetch.mockResolvedValue(new Response('after', { status: 200 }));
       const driver = await startedDriver(server);
+      // Every place but one held by requests that never answer, so the
+      // aborted request holds the last.
+      const held = driver.stream('fetchMany', UPSTREAM, PLUGIN_PROCESS_MAX_IN_FLIGHT_REQUESTS - 1).subscribe();
+      await waitFor(() => signals.length === PLUGIN_PROCESS_MAX_IN_FLIGHT_REQUESTS - 1, 'the held requests');
 
       expect(await driver.call('abortedFetch', UPSTREAM)).toMatchObject({ name: 'AbortError' });
-      await waitFor(() => signals[0]?.aborted === true, "the server's request to stop");
+      await waitFor(
+        () => signals[PLUGIN_PROCESS_MAX_IN_FLIGHT_REQUESTS - 1]?.aborted === true,
+        "the server's request to stop",
+      );
+
+      // Two more: the first takes the place the abort freed, the second finds none.
+      expect(await driver.call('fetchMany', UPSTREAM, 2)).toBe('PluginProcessBusyError:PLUGIN_PROCESS_BUSY');
+      expect(server.fetch).toHaveBeenCalledTimes(PLUGIN_PROCESS_MAX_IN_FLIGHT_REQUESTS + 1);
+
+      held.unsubscribe();
+    }, 30_000);
+
+    // A request the plugin made without a signal of its own would otherwise
+    // run on after its call was cancelled, and hold its place until it
+    // answered: enough cancelled calls, and the plugin could serve no one (#197).
+    it('a call the server stops listening to stops its requests, frees their places, and tells the plugin it ended', async () => {
+      const server = fakeServer();
+      const signals: AbortSignal[] = [];
+      server.fetch.mockImplementation((_url, request) => {
+        signals.push(request.signal as AbortSignal);
+
+        return new Promise(() => undefined);
+      });
+      const driver = await startedDriver(server);
+      const ended = (): string[] => infoLines(server).filter((line) => line.startsWith('fetched:'));
+
+      const cancelled = Array.from({ length: PLUGIN_PROCESS_MAX_IN_FLIGHT_REQUESTS }, () =>
+        driver.stream('fetchAndLog', UPSTREAM).subscribe(),
+      );
+      await waitFor(
+        () => signals.length === PLUGIN_PROCESS_MAX_IN_FLIGHT_REQUESTS,
+        'every request to reach the server',
+      );
+      for (const subscription of cancelled) {
+        subscription.unsubscribe();
+      }
+
+      await waitFor(
+        () => ended().length === PLUGIN_PROCESS_MAX_IN_FLIGHT_REQUESTS,
+        'the plugin to hear each call ended',
+      );
+
+      expect(new Set(ended())).toEqual(new Set(['fetched:PluginCallEndedError:PLUGIN_CALL_ENDED']));
+      expect(signals.every((signal) => signal.reason instanceof PluginCallEndedError)).toBe(true);
+
+      server.fetch.mockResolvedValueOnce(new Response('after', { status: 200 }));
 
       expect(await driver.call('fetchText', UPSTREAM)).toEqual({ status: 200, text: 'after' });
     }, 30_000);

@@ -253,6 +253,22 @@ describe('buildPluginHttp', () => {
     });
   });
 
+  // A JavaScript plugin can name any method. One the server's HTTP client
+  // doesn't send never reaches it, and nothing is counted, as a request from
+  // a separate process is refused before it is answered (#197).
+  it.each(['TRACE', 'CONNECT'])(
+    "refuses a %s request, which the server's HTTP client doesn't send, counting nothing (#197)",
+    async (method) => {
+      const http = buildPluginHttp(slug, pluginId, installedAt, declared, secureHttp, record);
+
+      await expect(
+        http.fetch('https://api.example.com/', { method: method as PluginHttpRequest['method'], headers: {} }),
+      ).rejects.toMatchObject({ name: 'TypeError' });
+      expect(request).not.toHaveBeenCalled();
+      expect(record).not.toHaveBeenCalled();
+    },
+  );
+
   // `configured` means the hosts come from the plugin's configuration, which
   // the client can't hold it to yet. Refusing is the bounded answer (#1293).
   it('refuses every request of a plugin that declares configured, without calling out (#1293)', async () => {

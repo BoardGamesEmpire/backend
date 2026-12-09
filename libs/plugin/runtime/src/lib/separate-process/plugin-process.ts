@@ -115,6 +115,12 @@ interface PendingCall {
   readonly subscriber: Subscriber<unknown>;
 }
 
+/** A request the server is answering: what stops it, and the call it was made for, or null outside every call. */
+interface InFlightRequest {
+  readonly callId: number | null;
+  readonly controller: AbortController;
+}
+
 /** What a load still waiting on the child settles with. */
 interface PendingLoad {
   readonly fail: (reason: unknown) => void;
@@ -228,8 +234,8 @@ export class PluginProcess {
   private outputDrainGrace: ReturnType<typeof setTimeout> | undefined;
   private readonly pongListeners: Listeners<number>;
 
-  /** What stops each request the server is answering, by the child's id for it. */
-  private readonly requests = new Map<number, AbortController>();
+  /** Each request the server is answering, by the child's id for it. */
+  private readonly requests = new Map<number, InFlightRequest>();
 
   private resolveExited: (exit: PluginProcessExit) => void = () => undefined;
   private readonly runAsPlugin: RunAsPlugin;
@@ -276,7 +282,11 @@ export class PluginProcess {
    * scope it is subscribed in, and keeps that scope: what the plugin asks
    * for while it serves the call runs there, and so does each answer the
    * subscriber gets. Unsubscribing tells the child to stop the call (#1355),
-   * and whatever the plugin asks for it afterwards is refused.
+   * stops each request the plugin made for it that is still in flight, and
+   * refuses whatever it asks for the call afterwards. A stopped request
+   * answers the plugin with `PluginCallEndedError` and frees its place
+   * under {@link PLUGIN_PROCESS_MAX_IN_FLIGHT_REQUESTS}, so calls a client
+   * cancelled can't hold the places other calls need (#197).
    */
   call(target: CallTarget, op: string, args: unknown[]): Observable<unknown> {
     return new Observable<unknown>((subscriber) => {
@@ -302,6 +312,7 @@ export class PluginProcess {
         // A call that settled is no longer here: only one still running is stopped.
         if (this.calls.delete(id)) {
           this.send({ t: 'unsubscribe', id });
+          this.endRequestsOf(id);
         }
       };
     });
@@ -604,7 +615,7 @@ export class PluginProcess {
 
     if (request.kind === 'http.abort') {
       // No reply: the plugin's fetch has already rejected with its own signal's reason.
-      this.requests.get(id)?.abort();
+      this.requests.get(id)?.controller.abort();
       return;
     }
 
@@ -625,13 +636,31 @@ export class PluginProcess {
     }
 
     const controller = new AbortController();
-    this.requests.set(id, controller);
+    this.requests.set(id, { callId: frame.callId, controller });
 
     // The executor catches a scope that throws before the answer is a promise.
     new Promise((resolve) => resolve(scope(() => this.answer(request, controller.signal)))).then(
       (value) => this.settleRequest(id, controller, { ok: true, value }),
       (err: unknown) => this.settleRequest(id, controller, refusedWith(err)),
     );
+  }
+
+  /**
+   * Stops each request made for a call the server stopped listening to, and
+   * answers the plugin that its call has ended: nothing else would, as the
+   * plugin may not have given the request a signal of its own.
+   */
+  private endRequestsOf(callId: number): void {
+    for (const [id, request] of this.requests) {
+      if (request.callId !== callId) {
+        continue;
+      }
+
+      this.requests.delete(id);
+      const ended = new PluginCallEndedError();
+      request.controller.abort(ended);
+      this.reply(id, refusedWith(ended));
+    }
   }
 
   /** Does what a request asks through the plugin's context on the server, in the scope the caller entered. */
@@ -659,8 +688,9 @@ export class PluginProcess {
 
   /** Replies to a request the server finished answering, unless nobody waits for it any more. */
   private settleRequest(id: number, controller: AbortController, reply: RequestReply): void {
-    // Gone already when the process exited while the answer was on its way.
-    if (this.requests.get(id) !== controller) {
+    // Gone already when the process exited, or the call it was made for
+    // ended, while the answer was on its way.
+    if (this.requests.get(id)?.controller !== controller) {
       return;
     }
 
@@ -777,7 +807,7 @@ export class PluginProcess {
 
     const requests = [...this.requests.values()];
     this.requests.clear();
-    for (const controller of requests) {
+    for (const { controller } of requests) {
       controller.abort(new PluginProcessExitedError(this.slug));
     }
 

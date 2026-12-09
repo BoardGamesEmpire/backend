@@ -156,6 +156,37 @@ describe('wire errors (#197)', () => {
     expect(fromWireError(crossed(toWireError(original)))).toMatchObject({ name: 'Error', code: 12 });
   });
 
+  // The server reads a frame's numbers as finite: an error frame carrying
+  // NaN would be dropped there, and its call left waiting (#197).
+  it.each([Number.NaN, Number.POSITIVE_INFINITY])('drops a numeric code that is not finite (%s) (#197)', (code) => {
+    const wire = toWireError(Object.assign(new Error('boom'), { code }));
+
+    expect(wire).toEqual({ name: 'Error', message: 'boom' });
+  });
+
+  // A plugin can throw an error by a known name with anything in its fields.
+  // A function there would stop the whole frame from being cloned (#197).
+  it('carries only text in the fields of a known error, so the frame still crosses (#197)', () => {
+    const forged = Object.assign(new Error('boom'), {
+      name: 'PluginEmitNotDeclaredError',
+      slug: () => 'not text',
+      eventName: 'catalog.changed',
+    });
+
+    const wire = toWireError(forged);
+
+    expect(wire.fields).toEqual({ slug: 'unknown', eventName: 'catalog.changed' });
+    expect(() => serialize(wire)).not.toThrow();
+  });
+
+  it('carries null for a missing hostname and scope type, and text for a missing slug (#197)', () => {
+    const failed = Object.assign(new Error('boom'), { name: 'PluginHttpRequestFailedError', hostname: 42 });
+    const notServed = Object.assign(new Error('boom'), { name: 'PluginUnitNotServedError', pluginSlug: 'demo' });
+
+    expect(toWireError(failed).fields).toEqual({ slug: 'unknown', hostname: null });
+    expect(toWireError(notServed).fields).toEqual({ pluginSlug: 'demo', scopeType: null });
+  });
+
   it('keeps the code a DOMException AbortError carries on its prototype (#197)', () => {
     const abort = new DOMException('The operation was aborted', 'AbortError');
 

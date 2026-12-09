@@ -170,12 +170,15 @@ describeOnSupportedNode('the plugin child under the permission flags (#197)', ()
   let rootDir: string;
   let outsideDir: string;
   let outsideFile: string;
-  let server: Server;
+  let server: Server | undefined;
   let port: number;
   const forked: ForkedChild[] = [];
+  /** Each folder setup made, as it made it, so teardown removes only those after a setup that failed part-way. */
+  const madeDirs: string[] = [];
 
   beforeAll(async () => {
     childEntrypoint = buildPluginChild();
+    madeDirs.push(path.dirname(childEntrypoint));
     // A `"type": "module"` package.json above the bundle, as a build output
     // folder can hold: named `.cjs`, the bundle still loads as CommonJS.
     writeFileSync(path.join(path.dirname(childEntrypoint), 'package.json'), JSON.stringify({ type: 'module' }));
@@ -183,19 +186,22 @@ describeOnSupportedNode('the plugin child under the permission flags (#197)', ()
     // A temp folder's path can run through a symlink (/var on macOS); the
     // server grants its real path, as it does an artifact's.
     rootDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'bge-probe-plugin-')));
+    madeDirs.push(rootDir);
     mkdirSync(path.join(rootDir, 'dist'));
     writeFileSync(path.join(rootDir, 'package.json'), JSON.stringify({ name: 'probe', type: 'module' }));
     writeFileSync(path.join(rootDir, 'dist', 'index.js'), PROBE_ENTRYPOINT);
     writeFileSync(path.join(rootDir, 'dist', 'probes.js'), PROBES);
 
     outsideDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'bge-probe-outside-')));
+    madeDirs.push(outsideDir);
     outsideFile = path.join(outsideDir, 'secret.txt');
     writeFileSync(outsideFile, 'not for plugins');
 
     // Something listening, so a refused connection is the permission's doing.
-    server = createServer((_request, response) => response.end('ok'));
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-    port = (server.address() as AddressInfo).port;
+    const listening = createServer((_request, response) => response.end('ok'));
+    server = listening;
+    await new Promise<void>((resolve) => listening.listen(0, '127.0.0.1', resolve));
+    port = (listening.address() as AddressInfo).port;
   }, 60_000);
 
   afterEach(async () => {
@@ -208,9 +214,13 @@ describeOnSupportedNode('the plugin child under the permission flags (#197)', ()
   });
 
   afterAll(async () => {
-    await new Promise((resolve) => server.close(resolve));
-    for (const dir of [path.dirname(childEntrypoint), rootDir, outsideDir]) {
+    for (const dir of madeDirs.splice(0)) {
       rmSync(dir, { recursive: true, force: true });
+    }
+
+    const started = server;
+    if (started !== undefined) {
+      await new Promise((resolve) => started.close(resolve));
     }
   });
 

@@ -3,6 +3,7 @@ import type { SafeHttpResponse, SecureHttpService, SsrfRejectionReason } from '@
 import {
   canonicalHostname,
   HostNotAllowedError,
+  isSafeHttpMethod,
   RedirectToDisallowedTargetError,
   RequestTimeoutError,
   SafeHttpError,
@@ -136,6 +137,14 @@ export function buildPluginHttp(
 
   return {
     fetch: async (url: string, request: PluginHttpRequest): Promise<Response> => {
+      // The contract types GET and POST, but a JavaScript plugin can name any
+      // method. One the server's HTTP client doesn't send is refused before
+      // anything is counted, as a request from a separate process is (#197).
+      const method: unknown = request.method;
+      if (method !== undefined && !isSafeHttpMethod(method)) {
+        throw new TypeError(`The server's HTTP client sends no '${String(method)}' request`);
+      }
+
       const hostname = requestedHostname(url);
       // A URL that names no host names none of the declared hosts. It never
       // goes out, and there's no host to label it with (#67).
