@@ -1,10 +1,11 @@
 import { PluginActorScope, SERVER_PLUGIN_UNIT, SystemActorScope } from '@bge/actor-context';
-import type { JudgedSecretNames, Plugin } from '@bge/database';
+import type { JudgedSecretNames, Plugin, PluginNotLoadedReason } from '@bge/database';
 import {
   DatabaseService,
   isPrismaDependentRecordNotFoundError,
   loadJudgedSecretNames,
   PluginCategory,
+  PluginExecutionMode,
 } from '@bge/database';
 import type { PluginArtifactSha256, PluginFactory } from '@boardgamesempire/plugin-contract';
 import { parsePluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
@@ -22,6 +23,8 @@ import { settingsSchemaTargetOf, warmSettingsSchemas } from '../config/settings-
 import { PluginContextFactory } from '../context/plugin-context.factory';
 import { PluginUnitSwitchedOffEvent } from '../events/consent-unit.events';
 import { PluginLoadFailedEvent } from '../events/plugin.events';
+import { SEPARATE_PROCESS_MIN_NODE_MAJOR } from '../execution/execution-mode';
+import { PluginExecutionPolicy } from '../execution/plugin-execution-policy.service';
 import { activeManifestOf, configDocumentIssues } from '../manifest/active-manifest';
 import type { PluginModuleOptions } from '../plugin-module.options';
 import { MODULE_OPTIONS_TOKEN } from '../plugin-module.options';
@@ -40,6 +43,12 @@ import { PluginInstanceRegistry } from './plugin-instance-registry';
 import { PluginLoadRecorder } from './plugin-load-recorder.service';
 import type { PluginModuleImporter } from './plugin-module-importer';
 import { PLUGIN_MODULE_IMPORTER } from './plugin-module-importer';
+
+/** The self-healing flags a boot clears on a plugin row, each when set. */
+interface SelfHealingFlags {
+  readonly loadFailed: boolean;
+  readonly restartRequired: boolean;
+}
 
 /** A stored manifest re-validated, or why it failed. */
 type ManifestReading = { readonly validated: PluginManifestValidationResult } | { readonly error: unknown };
@@ -79,6 +88,13 @@ type ManifestReading = { readonly validated: PluginManifestValidationResult } | 
  * it failed. A server admin's settings write cures it, and the next restart
  * loads it; a quarantine would switch it off and make that admin switch it
  * on again as well.
+ *
+ * A plugin whose effective execution mode this process can't run (a separate
+ * process on Node.js below 25, #197) is SKIPPED too, before its settings are
+ * judged: never run in-process instead, and never quarantined, since nothing
+ * is wrong with it. The process records the reason on its plugin load record,
+ * which the inventory reports, and logs it. Upgrading Node.js and restarting
+ * loads it.
  */
 @Injectable()
 export class PluginLoaderService implements OnApplicationBootstrap {
@@ -97,6 +113,7 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     private readonly systemActorScope: SystemActorScope,
     private readonly pluginActorScope: PluginActorScope,
     private readonly recorder: PluginLoadRecorder,
+    private readonly executionPolicy: PluginExecutionPolicy,
     @Inject(MODULE_OPTIONS_TOKEN) private readonly options: PluginModuleOptions,
   ) {}
 
@@ -146,6 +163,15 @@ export class PluginLoaderService implements OnApplicationBootstrap {
       // Only the settings check below skips.
       if ('error' in reading) {
         await this.quarantine(plugin, reading.error);
+        continue;
+      }
+
+      // Before the settings check, so the reason is recorded whatever the
+      // settings say: no settings write lets this process run the plugin.
+      const runtimeFault = this.runtimeFaultOf(plugin);
+
+      if (runtimeFault !== null) {
+        await this.skipUnrunnable(plugin, runtimeFault);
         continue;
       }
 
@@ -436,13 +462,7 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     // proved it — so a clean load is what clears both self-healing flags,
     // in one recovery write.
     if (plugin.loadFailed || plugin.restartRequired) {
-      await this.db.plugin.update({
-        where: { id: plugin.id },
-        data: {
-          ...(plugin.loadFailed ? { loadFailed: false, loadError: null } : {}),
-          ...(plugin.restartRequired ? { restartRequired: false } : {}),
-        },
-      });
+      await this.clearSelfHealingFlags(plugin, plugin);
 
       if (plugin.loadFailed) {
         this.logger.log(`Plugin '${plugin.slug}' recovered from a prior load failure`);
@@ -451,6 +471,75 @@ export class PluginLoaderService implements OnApplicationBootstrap {
       if (plugin.restartRequired) {
         this.logger.log(`Plugin '${plugin.slug}' v${plugin.version} loaded post-update — restartRequired cleared`);
       }
+    }
+  }
+
+  /**
+   * Clears the self-healing flags set in `flags` in one write on the row: what
+   * a clean load does with both, and a skip with `restartRequired` alone.
+   */
+  private async clearSelfHealingFlags(plugin: Plugin, flags: SelfHealingFlags): Promise<void> {
+    await this.db.plugin.update({
+      where: { id: plugin.id },
+      data: {
+        ...(flags.loadFailed ? { loadFailed: false, loadError: null } : {}),
+        ...(flags.restartRequired ? { restartRequired: false } : {}),
+      },
+    });
+  }
+
+  /**
+   * Why this process can't run the plugin, or `null` when it can (#197): only
+   * a plugin whose effective mode is a separate process can meet a fault.
+   */
+  private runtimeFaultOf(plugin: Plugin): PluginNotLoadedReason | null {
+    return this.executionPolicy.effectiveModeOf(plugin) === PluginExecutionMode.SeparateProcess
+      ? this.executionPolicy.runtimeFault()
+      : null;
+  }
+
+  /**
+   * Skips a plugin whose execution mode this process can't run (#197). It
+   * logs why, and records the reason on the plugin load record so the
+   * inventory reports the plugin switched on but not running. A checksum that
+   * is not one records nothing, as a load records nothing for it.
+   *
+   * The one write to the row clears `restartRequired`, as a clean load does:
+   * restarting on the same Node.js changes nothing, and the inventory says
+   * why the plugin isn't running. Nothing is quarantined or switched off.
+   * Neither write's failure fails the boot or quarantines the plugin: each
+   * is logged, and the heartbeat writes the record again.
+   */
+  private async skipUnrunnable(plugin: Plugin, reason: PluginNotLoadedReason): Promise<void> {
+    this.logger.error(
+      `Plugin '${plugin.slug}' runs in its own process, which needs Node.js ${SEPARATE_PROCESS_MIN_NODE_MAJOR} or ` +
+        `later; this process runs Node.js ${this.executionPolicy.nodeVersion}. It is switched on but not running.`,
+    );
+
+    const sha256 = parsePluginArtifactSha256(plugin.installedSha256);
+    if (sha256 !== null) {
+      try {
+        await this.recorder.recordSkipped(plugin.slug, sha256, plugin.installedAt, reason);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        this.logger.error(
+          `Failed to record that plugin '${plugin.slug}' is not running; the next heartbeat writes it again: ${message}`,
+        );
+      }
+    }
+
+    if (!plugin.restartRequired) {
+      return;
+    }
+
+    try {
+      await this.clearSelfHealingFlags(plugin, { loadFailed: false, restartRequired: true });
+      this.logger.log(
+        `Plugin '${plugin.slug}' can't run on this Node.js, so a restart on it changes nothing — restartRequired cleared`,
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.logger.error(`Failed to clear restartRequired for plugin '${plugin.slug}': ${message}`);
     }
   }
 

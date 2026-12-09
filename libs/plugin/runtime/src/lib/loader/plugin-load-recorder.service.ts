@@ -1,4 +1,5 @@
 import { SystemActorScope } from '@bge/actor-context';
+import type { PluginNotLoadedReason } from '@bge/database';
 import { DatabaseService, PLUGIN_LOAD_STALE_MS } from '@bge/database';
 import type { PluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import { BeforeApplicationShutdown, Inject, Injectable, Logger } from '@nestjs/common';
@@ -18,12 +19,21 @@ export const PLUGIN_LOAD_HEARTBEAT_MS = 60_000;
  */
 export const PLUGIN_LOAD_SHUTDOWN_WAIT_MS = 5_000;
 
-/** A plugin artifact this process recorded loading, which install it is, when, and whether the load completed. */
+/**
+ * A plugin artifact this process recorded loading, which install it is, when,
+ * and whether the load completed; or a plugin it skipped, and why.
+ */
 interface LoadRecord {
   /** The plugin row's `installedAt` the loader read (#1083). */
   readonly installedAt: Date;
 
   readonly loadedAt: Date;
+
+  /**
+   * Why this process skipped the plugin (#197), `null` for a load. Held in
+   * memory like the rest, so a rewrite brings a skip row back with its reason.
+   */
+  readonly notLoadedReason: PluginNotLoadedReason | null;
 
   /** Whether the plugin's product is registered in this process (#1083). */
   readonly ready: boolean;
@@ -36,7 +46,8 @@ interface LoadRecord {
  * (#1094), so the artifact sweep never removes code a running process still
  * uses. One `PluginProcessLoad` row per (process, plugin): written before the
  * loader reads the plugin's directory, marked ready once the plugin's product
- * is registered, refreshed every minute, deleted at a clean shutdown. The
+ * is registered, refreshed every minute, deleted at a clean shutdown. A
+ * plugin the loader skips gets a row too, never ready, naming why (#197). The
  * install marker and readiness are what a process that doesn't load the
  * plugin reads to learn whether one that does has it loaded (#1083).
  *
@@ -124,7 +135,32 @@ export class PluginLoadRecorder implements BeforeApplicationShutdown {
       return;
     }
 
-    const load: LoadRecord = { sha256, installedAt, ready: false, loadedAt: new Date() };
+    await this.recordNow(slug, { sha256, installedAt, ready: false, notLoadedReason: null, loadedAt: new Date() });
+  }
+
+  /**
+   * Records a plugin this process loads the category of but skipped, and why
+   * (#197): the row is never ready, so no reader takes the plugin as loaded,
+   * and it carries the reason the inventory reports. The heartbeat keeps it
+   * fresh and writes it again if it goes missing, as it does every record. A
+   * failure rejects, as `record()` does; once shutdown has begun it records
+   * nothing.
+   */
+  async recordSkipped(
+    slug: string,
+    sha256: PluginArtifactSha256,
+    installedAt: Date,
+    reason: PluginNotLoadedReason,
+  ): Promise<void> {
+    if (this.stopping) {
+      return;
+    }
+
+    await this.recordNow(slug, { sha256, installedAt, ready: false, notLoadedReason: reason, loadedAt: new Date() });
+  }
+
+  /** Holds a new record in memory, then writes it. */
+  private async recordNow(slug: string, load: LoadRecord): Promise<void> {
     this.loads.set(slug, load);
     this.flagIfRewriting();
 
@@ -382,7 +418,7 @@ export class PluginLoadRecorder implements BeforeApplicationShutdown {
 
   private async write(
     slug: string,
-    { sha256, installedAt, ready, loadedAt }: LoadRecord,
+    { sha256, installedAt, ready, notLoadedReason, loadedAt }: LoadRecord,
     heartbeatAt: Date,
   ): Promise<void> {
     const processRole = this.options.processRole;
@@ -399,10 +435,12 @@ export class PluginLoadRecorder implements BeforeApplicationShutdown {
         sha256,
         installedAt,
         ready: readyHere,
+        notLoadedReason,
         loadedAt,
         heartbeatAt,
       },
-      update: { processRole, sha256, installedAt, ready: readyHere, loadedAt, heartbeatAt },
+      // The reason goes in the update too, so a load after a skip clears it.
+      update: { processRole, sha256, installedAt, ready: readyHere, notLoadedReason, loadedAt, heartbeatAt },
     });
   }
 }

@@ -4,7 +4,8 @@
 /// refreshes `heartbeatAt` every minute, writes a row again if it has gone
 /// missing or holds a value the process failed to write, and deletes its rows
 /// at a clean shutdown. A load that fails keeps its row, not ready, until
-/// then.
+/// then. A plugin the process skips gets a row too, never ready, carrying
+/// the reason (#197).
 /// The artifact sweep keeps the directory of any checksum a row with a fresh
 /// heartbeat names, so it never removes code a running process still uses. A
 /// process that dies without cleaning up leaves rows whose heartbeat goes
@@ -35,6 +36,12 @@ model PluginProcessLoad {
   /// the plugin's product is registered in that process (#1083). Not
   /// `loaded`: `loadedAt` is when the load was recorded, before it ran.
   ready Boolean @default(false)
+
+  /// Why the process is not running the plugin although it is switched on
+  /// (#197): set on a row the process wrote for a plugin it skipped, which
+  /// is never ready, and null on every row of a load. The heartbeat keeps a
+  /// skip row fresh, so the inventory reads it as long as the process runs.
+  notLoadedReason PluginNotLoadedReason? @map("not_loaded_reason")
 
   loadedAt    DateTime @default(now()) @map("loaded_at") @db.Timestamptz(3)
   heartbeatAt DateTime @default(now()) @map("heartbeat_at") @db.Timestamptz(3)

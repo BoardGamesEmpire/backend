@@ -148,7 +148,13 @@ const INVENTORY_PAGE = {
   rows: [{ id: 'plugin-1', slug: 'demo-sink', displayName: 'Demo Sink', manifestUnreadable: false }],
   total: 1,
 };
-const DETAIL = { id: 'plugin-1', slug: 'demo-sink', executionMode: 'InProcess', features: [] } as never;
+const DETAIL = {
+  id: 'plugin-1',
+  slug: 'demo-sink',
+  executionMode: { effective: 'InProcess', requested: 'InProcess', override: null },
+  notRunning: [],
+  features: [],
+} as never;
 const FEATURE_STATE = {
   plugin: { id: 'plugin-1', slug: 'demo-sink' },
   unit: SERVER_PLUGIN_UNIT,

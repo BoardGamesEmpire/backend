@@ -10,6 +10,16 @@ import { PluginCategory } from '../client';
 export const PLUGIN_LOAD_STALE_MS = 5 * 60_000;
 
 /**
+ * The heartbeat filter of a load record the artifact sweep still honours at
+ * `now`: one place for the bound every reader of the records uses (#1083,
+ * #197). `gt`, because the sweep deletes a record whose heartbeat is at the
+ * bound or older (`lte`): the two meet without a gap or an overlap.
+ */
+export function freshLoadHeartbeat(now: Date): { gt: Date } {
+  return { gt: new Date(now.getTime() - PLUGIN_LOAD_STALE_MS) };
+}
+
+/**
  * The process roles that load plugins (#1096). The names are the ones the
  * launcher gives those processes, so they are not translated.
  */
@@ -56,15 +66,13 @@ export async function hasLivePluginLoad(
   processRole: string,
   now: Date = new Date(),
 ): Promise<boolean> {
-  // `gt`, because the sweep deletes a record whose heartbeat is at the bound
-  // or older (`lte`): the two meet without a gap or an overlap.
   const record = await db.pluginProcessLoad.findFirst({
     where: {
       slug: plugin.slug,
       processRole,
       installedAt: plugin.installedAt,
       ready: true,
-      heartbeatAt: { gt: new Date(now.getTime() - PLUGIN_LOAD_STALE_MS) },
+      heartbeatAt: freshLoadHeartbeat(now),
     },
     select: { slug: true },
   });

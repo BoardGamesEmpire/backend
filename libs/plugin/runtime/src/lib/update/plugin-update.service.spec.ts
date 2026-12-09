@@ -289,7 +289,7 @@ describe('PluginUpdateService', () => {
       directories as unknown as PluginDirectoryResolverService,
       auditContext as unknown as AuditContextService,
       notifier,
-      new PluginExecutionPolicy(new Set([PluginCategory.DataGateway])),
+      new PluginExecutionPolicy(new Set([PluginCategory.DataGateway]), '26.14.0'),
     );
 
   beforeAll(() => {

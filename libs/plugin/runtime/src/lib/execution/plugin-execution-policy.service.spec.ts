@@ -1,8 +1,29 @@
-import { PluginCategory, PluginExecutionMode } from '@bge/database';
-import { SEPARATE_PROCESS_CATEGORIES } from './execution-mode';
+import { PluginCategory, PluginExecutionMode, PluginNotLoadedReason } from '@bge/database';
+import {
+  SEPARATE_PROCESS_CATEGORIES,
+  SEPARATE_PROCESS_MIN_NODE_MAJOR,
+  separateProcessRuntimeFault,
+} from './execution-mode';
 import { PluginExecutionPolicy } from './plugin-execution-policy.service';
 
-const policyFor = (categories: ReadonlySet<PluginCategory>) => new PluginExecutionPolicy(categories);
+const policyFor = (categories: ReadonlySet<PluginCategory>, nodeVersion = '26.14.0') =>
+  new PluginExecutionPolicy(categories, nodeVersion);
+
+describe('separateProcessRuntimeFault', () => {
+  // Below 25, `--permission` has no `--allow-net`, so the network stays open
+  // to the child: such a process skips the plugin instead (#197).
+  it('separateProcessRuntimeFault is SeparateProcessUnavailable on 24.14.1 and null on 25.0.0 and 26.14.0', () => {
+    expect(SEPARATE_PROCESS_MIN_NODE_MAJOR).toBe(25);
+    expect(separateProcessRuntimeFault('24.14.1')).toBe(PluginNotLoadedReason.SeparateProcessUnavailable);
+    expect(separateProcessRuntimeFault('25.0.0')).toBeNull();
+    expect(separateProcessRuntimeFault('26.14.0')).toBeNull();
+  });
+
+  it('reads a version it cannot parse as one that cannot run the separate process (#197)', () => {
+    expect(separateProcessRuntimeFault('')).toBe(PluginNotLoadedReason.SeparateProcessUnavailable);
+    expect(separateProcessRuntimeFault('not-a-version')).toBe(PluginNotLoadedReason.SeparateProcessUnavailable);
+  });
+});
 
 describe('PluginExecutionPolicy', () => {
   const policy = policyFor(new Set([PluginCategory.DataGateway]));
@@ -35,6 +56,21 @@ describe('PluginExecutionPolicy', () => {
     expect(policy.canRunInSeparateProcess(PluginCategory.DataGateway)).toBe(true);
     expect(reading.effective).toBe(PluginExecutionMode.SeparateProcess);
     expect(reading.override).toBeNull();
+  });
+
+  // The stage warning's case: the author asks for in-process, and the server
+  // still runs it apart until a server admin overrides it (#197).
+  it('runs a category that can run apart in a separate process though the manifest asks for in-process', () => {
+    const reading = policy.modeOf(
+      { category: PluginCategory.DataGateway, executionModeOverride: null },
+      { executionMode: 'in-process' },
+    );
+
+    expect(reading).toEqual({
+      effective: PluginExecutionMode.SeparateProcess,
+      requested: PluginExecutionMode.InProcess,
+      override: null,
+    });
   });
 
   it("defaults to InProcess where it can't, whatever the manifest asks", () => {
@@ -86,12 +122,18 @@ describe('PluginExecutionPolicy', () => {
   });
 
   it('with the shipped constant no category can run apart yet (#579)', () => {
-    const shipped = new PluginExecutionPolicy(SEPARATE_PROCESS_CATEGORIES);
+    const shipped = new PluginExecutionPolicy(SEPARATE_PROCESS_CATEGORIES, '26.14.0');
 
     expect(SEPARATE_PROCESS_CATEGORIES.size).toBe(0);
     for (const category of Object.values(PluginCategory)) {
       expect(shipped.canRunInSeparateProcess(category)).toBe(false);
       expect(shipped.effectiveModeOf({ category, executionModeOverride: null })).toBe(PluginExecutionMode.InProcess);
     }
+  });
+
+  it('runtimeFault answers for the Node.js version this process runs (#197)', () => {
+    expect(policyFor(new Set(), '24.14.1').runtimeFault()).toBe(PluginNotLoadedReason.SeparateProcessUnavailable);
+    expect(policyFor(new Set(), '26.14.0').runtimeFault()).toBeNull();
+    expect(policyFor(new Set(), '24.14.1').nodeVersion).toBe('24.14.1');
   });
 });

@@ -1,5 +1,13 @@
 import type { Plugin } from '@bge/database';
-import { PluginGrantScope, PluginGrantStatus, PluginScope, ResourceType, RiskLevel } from '@bge/database';
+import {
+  PluginExecutionMode,
+  PluginGrantScope,
+  PluginGrantStatus,
+  PluginNotLoadedReason,
+  PluginScope,
+  ResourceType,
+  RiskLevel,
+} from '@bge/database';
 import type { Actors, SessionActor } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
 import { randomUUID } from 'node:crypto';
@@ -476,7 +484,13 @@ describe('installed-plugin inventory (#354)', () => {
 
       const response = await readOne(admin, plugin.slug).expect(200);
 
-      expect(response.body.plugin).toMatchObject({ slug: plugin.slug, executionMode: 'InProcess' });
+      // No category runs apart yet, and the fixture's manifest asks for
+      // in-process, and no process has skipped it (#197).
+      expect(response.body.plugin).toMatchObject({
+        slug: plugin.slug,
+        executionMode: { effective: 'InProcess', requested: 'InProcess', override: null },
+        notRunning: [],
+      });
       expect(response.body.plugin.features).toEqual([
         { name: 'weekly-digest', displayName: 'Weekly digest', description: expect.any(String) },
       ]);
@@ -515,6 +529,81 @@ describe('installed-plugin inventory (#354)', () => {
 
       const response = await readOne(admin, plugin.slug).expect(500);
       expect(response.body.code).toBe('PLUGIN_INVENTORY_MANIFEST');
+    });
+  });
+
+  /**
+   * A process that loads a plugin's category but can't run its execution mode
+   * keeps a fresh record naming why, and the server reads report it per
+   * process role, with a stable code and a sentence the api renders in the
+   * request's language (#197). Nothing runs apart before a category is listed
+   * to, so the row carries a server admin's override to a separate process,
+   * written straight to the row past the route that would refuse it.
+   */
+  describe('what is not running a plugin (#197)', () => {
+    const processIds: string[] = [];
+
+    afterEach(async () => {
+      await db.client.pluginProcessLoad.deleteMany({ where: { processId: { in: processIds.splice(0) } } });
+    });
+
+    /** A coordinator's fresh record of skipping `plugin`'s install. */
+    const recordSkip = async (plugin: Plugin): Promise<void> => {
+      const processId = `process-${randomUUID()}`;
+      processIds.push(processId);
+      await db.client.pluginProcessLoad.createMany({
+        data: [
+          {
+            processId,
+            processRole: 'coordinator',
+            slug: plugin.slug,
+            sha256: plugin.installedSha256,
+            installedAt: plugin.installedAt,
+            ready: false,
+            notLoadedReason: PluginNotLoadedReason.SeparateProcessUnavailable,
+            heartbeatAt: new Date(),
+          },
+        ],
+      });
+    };
+
+    const SKIPPED_BY_COORDINATOR = {
+      processRole: 'coordinator',
+      reason: 'SeparateProcessUnavailable',
+      code: 'PLUGIN_NOT_LOADED_SEPARATE_PROCESS_UNAVAILABLE',
+      message:
+        'Switched on but not running in the coordinator: this plugin runs in its own process, which needs ' +
+        'Node.js 25 or later. Run the server on Node.js 25 or later, as the published image does.',
+    };
+
+    it('names the coordinator that skipped a switched-on plugin, on the single read and the list', async () => {
+      const admin = await actors.admin();
+      const plugin = await arrangePlugin({ executionModeOverride: PluginExecutionMode.SeparateProcess });
+      await recordSkip(plugin);
+
+      const detail = await readOne(admin, plugin.slug).expect(200);
+      const list = await listServer(admin, '?limit=100').expect(200);
+
+      expect(detail.body.plugin.executionMode).toEqual({
+        effective: 'SeparateProcess',
+        requested: 'InProcess',
+        override: 'SeparateProcess',
+      });
+      expect(detail.body.plugin.notRunning).toEqual([SKIPPED_BY_COORDINATOR]);
+      expect(entryFor(list.body, plugin.slug)?.['notRunning']).toEqual([SKIPPED_BY_COORDINATOR]);
+    });
+
+    it('reports nothing for a switched-off plugin however fresh the record', async () => {
+      const admin = await actors.admin();
+      const plugin = await arrangePlugin({
+        enabled: false,
+        executionModeOverride: PluginExecutionMode.SeparateProcess,
+      });
+      await recordSkip(plugin);
+
+      const detail = await readOne(admin, plugin.slug).expect(200);
+
+      expect(detail.body.plugin.notRunning).toEqual([]);
     });
   });
 

@@ -37,7 +37,7 @@ describe('PluginLifecycleService', () => {
   const options = buildPluginModuleOptions();
 
   /** The shipped set is empty until the driver proxy ships; these specs name data-gateway as able to run apart (#197). */
-  const executionPolicy = new PluginExecutionPolicy(new Set([PluginCategory.DataGateway]));
+  const executionPolicy = new PluginExecutionPolicy(new Set([PluginCategory.DataGateway]), '26.14.0');
 
   /** The server part's schema types webhookUrl as a string (#581). */
   const activeManifest = buildPluginManifest({

@@ -518,6 +518,7 @@
     "update_version_conflict": "Version '{version}' of plugin '{slug}' is already active",
     "update_pending_conflict": "Plugin '{slug}' already has version '{pendingVersion}' staged — resolve it before staging '{incomingVersion}'",
     "execution_mode_unsupported": "Plugins of the '{category}' category can't run in their own process yet",
+    "not_loaded_separate_process_unavailable": "Switched on but not running in the {processRole}: this plugin runs in its own process, which needs Node.js 25 or later. Run the server on Node.js 25 or later, as the published image does.",
     "update_execution_mode_override_unsupported": "The update can't be applied: a server admin chose to run this plugin in its own process, and plugins of the '{category}' category can't run that way. Clear the choice first.",
     "update_active_artifact_moved": "While this update was being staged, plugin '{slug}' changed: another update or a reinstall replaced its active plugin artifact. The active version is now '{activeVersion}'. Stage this update again, so that it is compared with what is active now.",
     "update_no_pending": "Plugin '{slug}' has no staged pending update to resolve",

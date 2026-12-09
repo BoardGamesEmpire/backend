@@ -1,11 +1,11 @@
-import type { Plugin, PluginCategory } from '@bge/database';
+import type { Plugin, PluginCategory, PluginNotLoadedReason } from '@bge/database';
 import { PluginExecutionMode } from '@bge/database';
 import type { PluginCategoryValue, PluginManifest } from '@boardgamesempire/plugin-manifest';
 import { Inject, Injectable } from '@nestjs/common';
 import { MANIFEST_EXECUTION_MODE_TO_PRISMA } from '../install/manifest-enum.maps';
 import { PRISMA_CATEGORY_TO_MANIFEST } from '../registry/plugin-category.map';
 import type { ExecutionModeReading } from './execution-mode';
-import { SEPARATE_PROCESS_CATEGORIES, SEPARATE_PROCESS_CATEGORIES_TOKEN } from './execution-mode';
+import { NODE_VERSION_TOKEN, SEPARATE_PROCESS_CATEGORIES_TOKEN, separateProcessRuntimeFault } from './execution-mode';
 
 type ModeInputs = Pick<Plugin, 'category' | 'executionModeOverride'>;
 
@@ -17,14 +17,25 @@ type ModeInputs = Pick<Plugin, 'category' | 'executionModeOverride'>;
  * The order is the admin override, then `SeparateProcess` where the category
  * can run apart, then `InProcess`. The manifest's `executionMode` is only the
  * author's request: it is reported, never obeyed, and the effective mode is
- * never stored (#579).
+ * never stored (#197).
  */
 @Injectable()
 export class PluginExecutionPolicy {
   constructor(
     @Inject(SEPARATE_PROCESS_CATEGORIES_TOKEN)
-    private readonly separateProcessCategories: ReadonlySet<PluginCategory> = SEPARATE_PROCESS_CATEGORIES,
+    private readonly separateProcessCategories: ReadonlySet<PluginCategory>,
+    /** The Node.js version this process runs; the module supplies `process.versions.node`. */
+    @Inject(NODE_VERSION_TOKEN) readonly nodeVersion: string,
   ) {}
+
+  /**
+   * Why this process can't run a plugin whose effective mode is
+   * `SeparateProcess`, or `null` when it can (#197). The loader skips such a
+   * plugin and records the reason; it never runs it in-process instead.
+   */
+  runtimeFault(): PluginNotLoadedReason | null {
+    return separateProcessRuntimeFault(this.nodeVersion);
+  }
 
   canRunInSeparateProcess(category: PluginCategory): boolean {
     return this.separateProcessCategories.has(category);

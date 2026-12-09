@@ -19,6 +19,9 @@
       "path": "../../common/logger/tsconfig.lib.json"
     },
     {
+      "path": "../../common/i18n/tsconfig.lib.json"
+    },
+    {
       "path": "../../gateway/driver/contract/tsconfig.lib.json"
     },
     {
@@ -32,6 +35,9 @@
     },
     {
       "path": "../analysis/tsconfig.lib.json"
+    },
+    {
+      "path": "../../common/services/tsconfig.lib.json"
     },
     {
       "path": "../../common/secure-http/tsconfig.lib.json"
@@ -50,9 +56,6 @@
     },
     {
       "path": "../../common/actor-context/tsconfig.lib.json"
-    },
-    {
-      "path": "../../common/services/tsconfig.lib.json"
     }
   ],
   "exclude": ["jest.config.ts", "jest.config.cts", "src/**/*.spec.ts", "src/**/*.test.ts", "src/**/*.contract.ts"]

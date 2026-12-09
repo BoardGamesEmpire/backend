@@ -16,9 +16,16 @@ const SHA = 'a'.repeat(64);
 const SHOWN_RISKS = [{ permissionSlug: 'feedback:read', riskLevel: RiskLevel.Medium }];
 const SUPPORTED_LOCALES = { getSupportedTags: () => ['en', 'de'] } as unknown as SupportedLocalesService;
 const EXPIRES = new Date('2026-11-12T00:00:00.000Z');
+/** The inventory detail the install answers with, in its current shape (#197). */
+const INVENTORY_DETAIL = {
+  slug: 'demo-sink',
+  executionMode: { effective: 'InProcess', requested: 'InProcess', override: null },
+  notRunning: [],
+};
+
 // DataGateway plugins can run in a separate process here, as they will once
 // the driver proxy ships; nothing else can (#197).
-const POLICY = new PluginExecutionPolicy(new Set([PluginCategory.DataGateway]));
+const POLICY = new PluginExecutionPolicy(new Set([PluginCategory.DataGateway]), '26.14.0');
 
 const manifest = {
   slug: 'demo-sink',
@@ -127,7 +134,7 @@ describe('PluginArtifactsController (#1094)', () => {
     };
     installer = { install: jest.fn().mockResolvedValue({ plugin: { slug: 'demo-sink' } }) };
     inventory = {
-      getBySlug: jest.fn().mockResolvedValue({ slug: 'demo-sink', executionMode: 'InProcess' } as never),
+      getBySlug: jest.fn().mockResolvedValue(INVENTORY_DETAIL as never),
       existsUnderCeiling: jest.fn().mockResolvedValue(true),
     };
     auditContext = { getLocale: jest.fn().mockReturnValue(null) };
@@ -459,7 +466,7 @@ describe('PluginArtifactsController (#1094)', () => {
       const result = await firstValueFrom(controller.install({ sha256: SHA, shownRisks: SHOWN_RISKS }));
 
       expect(inventory.getBySlug).toHaveBeenCalledWith('demo-sink', 'de');
-      expect(result).toEqual({ plugin: { slug: 'demo-sink', executionMode: 'InProcess' } });
+      expect(result).toEqual({ plugin: INVENTORY_DETAIL });
     });
 
     it('answers 201, the default for a POST that creates (#1094)', () => {

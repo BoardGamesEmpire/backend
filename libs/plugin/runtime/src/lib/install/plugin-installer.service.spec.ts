@@ -232,7 +232,7 @@ describe('PluginInstallerService', () => {
       options,
       directories as unknown as PluginDirectoryResolverService,
       { getCorrelationId: () => 'corr-1' } as unknown as AuditContextService,
-      new PluginExecutionPolicy(new Set([PluginCategory.DataGateway])),
+      new PluginExecutionPolicy(new Set([PluginCategory.DataGateway]), '26.14.0'),
     );
   });
 

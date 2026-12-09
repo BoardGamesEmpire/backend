@@ -16,7 +16,11 @@ import { PluginConsentStandingService } from './consent/plugin-consent-standing.
 import { PluginServerConsentActService } from './consent/plugin-server-consent-act.service';
 import { PluginContextFactory } from './context/plugin-context.factory';
 import { PluginUnitSettingsReader } from './context/plugin-unit-settings.reader';
-import { SEPARATE_PROCESS_CATEGORIES, SEPARATE_PROCESS_CATEGORIES_TOKEN } from './execution/execution-mode';
+import {
+  NODE_VERSION_TOKEN,
+  SEPARATE_PROCESS_CATEGORIES,
+  SEPARATE_PROCESS_CATEGORIES_TOKEN,
+} from './execution/execution-mode';
 import { PluginExecutionPolicy } from './execution/plugin-execution-policy.service';
 import { PluginFeatureStateService } from './features/plugin-feature-state.service';
 import { PluginGrantAuthorityService } from './grants/plugin-grant-authority.service';
@@ -78,6 +82,7 @@ import { PluginUpdateService } from './update/plugin-update.service';
     { provide: PLUGIN_MODULE_IMPORTER, useClass: DynamicImportPluginModuleImporter },
     { provide: PLUGIN_ACTIVE_MANIFEST_READER, useClass: StoredActiveManifestReader },
     { provide: SEPARATE_PROCESS_CATEGORIES_TOKEN, useValue: SEPARATE_PROCESS_CATEGORIES },
+    { provide: NODE_VERSION_TOKEN, useValue: process.versions.node },
     PluginActivityReader,
     PluginActivityRecorder,
     PluginActivityStore,

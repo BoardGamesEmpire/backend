@@ -4,10 +4,12 @@ import {
   PluginExecutionMode,
   PluginGrantScope,
   PluginGrantStatus,
+  PluginNotLoadedReason,
   PluginScope,
   Prisma,
   RiskLevel,
 } from '@bge/database';
+import { t } from '@bge/i18n';
 import type { MockDatabaseService } from '@bge/testing';
 import { batchTransactionCall, createMockDatabaseService, UNIT_BOUND_RULES } from '@bge/testing';
 import type { PluginSettingsOverrides } from '@boardgamesempire/plugin-manifest';
@@ -15,6 +17,7 @@ import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import { PluginConsentCheckClassifier } from '../consent/plugin-consent-check-classifier.service';
 import { PluginConsentStandingService } from '../consent/plugin-consent-standing.service';
+import { PluginExecutionPolicy } from '../execution/plugin-execution-policy.service';
 import { PluginDirectoryLayoutError } from '../loader/loader.errors';
 import { mockConsentActGroups } from '../testing/consent-act-groups.fixture';
 import { buildPluginModuleOptions } from '../testing/plugin-module-options.fixture';
@@ -87,6 +90,7 @@ describe('PluginInventoryService', () => {
     scope: PluginScope.Server,
     enabled: true,
     restartRequired: false,
+    executionModeOverride: null,
     installedAt: INSTALLED_AT,
     uninstalledAt: null,
     installedFromUrl: 'https://registry.test/demo-sink-1.2.0.tgz',
@@ -135,10 +139,14 @@ describe('PluginInventoryService', () => {
       new PluginConsentCheckClassifier(db as unknown as DatabaseService),
       options,
     );
+    // No process has written a record of a plugin it skipped (#197).
+    db.pluginProcessLoad.findMany.mockResolvedValue([]);
     service = new PluginInventoryService(
       db as unknown as DatabaseService,
       standing,
       new PluginConfigSchemaService(),
+      // DataGateway runs apart, so a reading here can differ from the request.
+      new PluginExecutionPolicy(new Set([PluginCategory.DataGateway]), '26.14.0'),
       options,
     );
     unitCeiling = jest.fn((scope: Prisma.PluginWhereInput) => ({ AND: [scope, CEILING] }));
@@ -557,6 +565,109 @@ describe('PluginInventoryService', () => {
     });
   });
 
+  describe('the execution mode and what is not running (#197)', () => {
+    const gateway = (overrides: Record<string, unknown> = {}) =>
+      row({ category: PluginCategory.DataGateway, ...overrides });
+
+    /** A fresh record of a process that skipped the plugin, as `listNotRunning` reads it. */
+    const skipRecord = (processRole: string) => ({
+      slug: 'demo-sink',
+      processRole,
+      notLoadedReason: PluginNotLoadedReason.SeparateProcessUnavailable,
+    });
+
+    const NOT_RUNNING_IN_COORDINATOR = {
+      processRole: 'coordinator',
+      reason: PluginNotLoadedReason.SeparateProcessUnavailable,
+      code: 'PLUGIN_NOT_LOADED_SEPARATE_PROCESS_UNAVAILABLE',
+      message: t('errors.plugin.not_loaded_separate_process_unavailable', { processRole: 'coordinator' }),
+    };
+
+    it('the list and the detail carry the execution mode reading and notRunning', async () => {
+      db.plugin.findMany.mockResolvedValue([gateway()] as never);
+      db.plugin.count.mockResolvedValue(1 as never);
+      db.plugin.findUnique.mockResolvedValue(gateway() as never);
+      db.pluginProcessLoad.findMany.mockResolvedValue([skipRecord('coordinator')] as never);
+
+      const { rows } = await service.listForServer({ skip: 0, pageSize: 25 }, serverCeiling);
+      const detail = await service.getBySlug('demo-sink');
+
+      // The manifest asks for in-process; the category runs apart, and no
+      // server admin has overridden it.
+      const reading = {
+        effective: PluginExecutionMode.SeparateProcess,
+        requested: PluginExecutionMode.InProcess,
+        override: null,
+      };
+      expect(rows[0]).toMatchObject({ executionMode: reading, notRunning: [NOT_RUNNING_IN_COORDINATOR] });
+      expect(detail).toMatchObject({ executionMode: reading, notRunning: [NOT_RUNNING_IN_COORDINATOR] });
+      expect(db.pluginProcessLoad.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ OR: [{ slug: 'demo-sink', installedAt: INSTALLED_AT }] }),
+        }),
+      );
+    });
+
+    it('notRunning is empty for a switched-off plugin even while a skip row is fresh', async () => {
+      db.plugin.findMany.mockResolvedValue([gateway({ enabled: false })] as never);
+      db.plugin.count.mockResolvedValue(1 as never);
+      db.plugin.findUnique.mockResolvedValue(gateway({ enabled: false }) as never);
+      db.pluginProcessLoad.findMany.mockResolvedValue([skipRecord('coordinator')] as never);
+
+      const { rows } = await service.listForServer({ skip: 0, pageSize: 25 }, serverCeiling);
+      const detail = await service.getBySlug('demo-sink');
+
+      expect(rows[0].notRunning).toEqual([]);
+      expect(detail.notRunning).toEqual([]);
+      // Nothing switched on, so nothing is asked.
+      expect(db.pluginProcessLoad.findMany).not.toHaveBeenCalled();
+    });
+
+    // The advice to run Node.js 25 is moot once a server admin runs the plugin
+    // in-process; the restart that loads it then writes no reason (#197).
+    it('notRunning is empty once an admin overrides a skipped plugin to InProcess', async () => {
+      const overridden = gateway({ executionModeOverride: PluginExecutionMode.InProcess });
+      db.plugin.findMany.mockResolvedValue([overridden] as never);
+      db.plugin.count.mockResolvedValue(1 as never);
+      db.plugin.findUnique.mockResolvedValue(overridden as never);
+      db.pluginProcessLoad.findMany.mockResolvedValue([skipRecord('coordinator')] as never);
+
+      const { rows } = await service.listForServer({ skip: 0, pageSize: 25 }, serverCeiling);
+      const detail = await service.getBySlug('demo-sink');
+
+      expect(rows[0].notRunning).toEqual([]);
+      expect(detail.notRunning).toEqual([]);
+      expect(db.pluginProcessLoad.findMany).not.toHaveBeenCalled();
+    });
+
+    it('reports the admin override and the effective mode it makes', async () => {
+      db.plugin.findUnique.mockResolvedValue(
+        gateway({ executionModeOverride: PluginExecutionMode.InProcess }) as never,
+      );
+
+      const detail = await service.getBySlug('demo-sink');
+
+      expect(detail.executionMode).toEqual({
+        effective: PluginExecutionMode.InProcess,
+        requested: PluginExecutionMode.InProcess,
+        override: PluginExecutionMode.InProcess,
+      });
+    });
+
+    it('a row whose manifest cannot be read still reports the mode, with no request', async () => {
+      db.plugin.findMany.mockResolvedValue([gateway({ manifestJson: { nonsense: true } })] as never);
+      db.plugin.count.mockResolvedValue(1 as never);
+
+      const { rows } = await service.listForServer({ skip: 0, pageSize: 25 }, serverCeiling);
+
+      expect(rows[0].executionMode).toEqual({
+        effective: PluginExecutionMode.SeparateProcess,
+        requested: null,
+        override: null,
+      });
+    });
+  });
+
   describe('listRunningOnServer (#78)', () => {
     /** The fixture plugin manifest's display name in one locale, read rather than restated. */
     const nameIn = (locale: string) => (manifest.displayName as Record<string, string>)[locale];
@@ -669,7 +780,11 @@ describe('PluginInventoryService', () => {
 
       const detail = await service.getBySlug('demo-sink', 'de');
 
-      expect(detail.executionMode).toBe(PluginExecutionMode.InProcess);
+      expect(detail.executionMode).toEqual({
+        effective: PluginExecutionMode.InProcess,
+        requested: PluginExecutionMode.InProcess,
+        override: null,
+      });
       expect(detail.displayName).toBe('Demo-Senke');
       expect(detail.features).toEqual([
         {
@@ -679,16 +794,6 @@ describe('PluginInventoryService', () => {
         },
       ]);
       expect(detail.manifestUnreadable).toBe(false);
-    });
-
-    it('reports the admin override as the effective execution mode, in-process without one (#197)', async () => {
-      db.plugin.findUnique.mockResolvedValue(
-        row({ executionModeOverride: PluginExecutionMode.SeparateProcess }) as never,
-      );
-
-      const detail = await service.getBySlug('demo-sink');
-
-      expect(detail.executionMode).toBe(PluginExecutionMode.SeparateProcess);
     });
 
     it("carries the Server unit's state, dormancy and consent standing, as the list does (#1336)", async () => {
@@ -1381,6 +1486,8 @@ describe('PluginInventoryService', () => {
       'enabled',
       'version',
       'uninstalledAt',
+      'executionMode',
+      'notRunning',
     ] as const;
 
     it('the household read serves none of the operational columns and selects only the ones it needs (#1153)', async () => {

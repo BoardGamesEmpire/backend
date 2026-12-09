@@ -1,16 +1,26 @@
 import type { PluginUnit } from '@bge/actor-context';
 import { SERVER_PLUGIN_UNIT } from '@bge/actor-context';
-import type { JudgedSecretSets, PluginActiveManifest, PluginProcessRole, PluginUnitDormancy } from '@bge/database';
+import type {
+  JudgedSecretSets,
+  PluginActiveManifest,
+  PluginNotRunningInRole,
+  PluginProcessRole,
+  PluginUnitDormancy,
+} from '@bge/database';
 import {
   DatabaseService,
+  listNotRunning,
   loadJudgedSecretNames,
   PluginCategory,
   PluginExecutionMode,
+  PluginNotLoadedReason,
   PluginScope,
   pluginUnitDormancyOf,
   Prisma,
   retainedConfigOf,
 } from '@bge/database';
+import type { I18nMessage, I18nPath } from '@bge/i18n';
+import { t } from '@bge/i18n';
 import { parsePluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import type { PluginManifestValidationResult } from '@boardgamesempire/plugin-manifest';
 import { resolveLocalizedString } from '@boardgamesempire/plugin-manifest';
@@ -21,6 +31,8 @@ import { latestConsentActs } from '../consent/latest-consent-acts';
 import { PluginConsentStandingService } from '../consent/plugin-consent-standing.service';
 import type { PluginConsentStanding, PluginConsentStandingReport } from '../consent/plugin-consent-standing.types';
 import type { PluginProvenance } from '../events/plugin.events';
+import type { ExecutionModeReading } from '../execution/execution-mode';
+import { PluginExecutionPolicy } from '../execution/plugin-execution-policy.service';
 import { PluginDirectoryLayoutError } from '../loader/loader.errors';
 import { restartProcessRoles } from '../loader/process-role';
 import { activeManifestOf } from '../manifest/active-manifest';
@@ -189,7 +201,24 @@ export interface PluginInventoryEntry extends PluginInventoryIdentity {
   /** The server-level kill switch. Unit enablement layers under it. */
   readonly enabled: boolean;
 
+  /**
+   * Where the plugin runs, worked out on this read (#197): the effective
+   * mode, the admin override and the manifest's request. `requested` is
+   * `null` when the manifest is silent, and when it can't be read.
+   */
+  readonly executionMode: ExecutionModeReading;
+
   readonly installedAt: Date;
+
+  /**
+   * The process roles that load the plugin but are not running it, and why
+   * (#197), from their own records. Filled only while the plugin is switched
+   * on and its effective execution mode is still a separate process: one
+   * switched off, or overridden to in-process, after a process skipped it
+   * reports nothing here, since the advice no longer applies.
+   */
+  readonly notRunning: readonly PluginNotRunning[];
+
   readonly pendingUpdate: PluginInventoryPendingUpdate | null;
   readonly provenance: PluginProvenance;
 
@@ -210,6 +239,27 @@ export interface PluginInventoryEntry extends PluginInventoryIdentity {
   /** Currently ACTIVE manifest version. */
   readonly version: string;
 }
+
+/**
+ * One process role that loads a plugin but is not running it (#197). `code`
+ * is stable, for a client to announce or rephrase; `message` says in plain
+ * language what is wrong and what fixes it, rendered in the request's locale
+ * where the response is sent.
+ */
+export interface PluginNotRunning {
+  readonly code: string;
+  readonly message: I18nMessage;
+  readonly processRole: string;
+  readonly reason: PluginNotLoadedReason;
+}
+
+/** The stable code and the message key of each reason a process gives (#197). */
+const NOT_RUNNING_COPY: Record<PluginNotLoadedReason, { readonly code: string; readonly key: I18nPath }> = {
+  [PluginNotLoadedReason.SeparateProcessUnavailable]: {
+    code: 'PLUGIN_NOT_LOADED_SEPARATE_PROCESS_UNAVAILABLE',
+    key: 'errors.plugin.not_loaded_separate_process_unavailable',
+  },
+};
 
 /**
  * The Server unit's own standing, worked out when read (#1336), by the rule
@@ -325,12 +375,6 @@ export type PluginHouseholdInventoryEntry = PluginUnitInventoryEntry;
 /** The single-plugin read: the list entry plus what the manifest adds. */
 export interface PluginInventoryDetail extends PluginInventoryEntry {
   /**
-   * The effective execution mode (#197): the admin's override, else in-process,
-   * since no plugin category can run apart yet. Never the manifest's request.
-   */
-  readonly executionMode: PluginExecutionMode;
-
-  /**
    * Localized manifest features. Empty when the manifest declares none —
    * never when it could not be read, because that path throws here (D-CG).
    */
@@ -378,6 +422,8 @@ const SERVER_SELECT = {
   enabled: true,
   uninstalledAt: true,
   restartRequired: true,
+  // With `category`, what the execution mode is worked out from (#197).
+  executionModeOverride: true,
   installedAt: true,
   installedFromUrl: true,
   installedSha256: true,
@@ -469,6 +515,7 @@ export class PluginInventoryService {
     private readonly db: DatabaseService,
     private readonly standing: PluginConsentStandingService,
     private readonly configSchema: PluginConfigSchemaService,
+    private readonly executionPolicy: PluginExecutionPolicy,
     @Inject(MODULE_OPTIONS_TOKEN) private readonly options: PluginModuleOptions,
   ) {}
 
@@ -504,10 +551,14 @@ export class PluginInventoryService {
     // by plugin id and add no row to it (#1153).
     const lastActs = await latestConsentActs(this.db, SERVER_PLUGIN_UNIT, rows);
     const judged = await this.judgeRows(rows, SERVER_PLUGIN_UNIT);
+    // One read for the page, as the acts are (#197).
+    const notRunning = await this.notRunningOf(rows);
 
     return {
       rows: await Promise.all(
-        judged.map((entry) => this.toEntry(entry, lastActs.get(entry.row.id) ?? null, options.locale)),
+        judged.map((entry) =>
+          this.toEntry(entry, lastActs.get(entry.row.id) ?? null, notRunning.get(entry.row.slug), options.locale),
+        ),
       ),
       total,
     };
@@ -720,10 +771,7 @@ export class PluginInventoryService {
    * in it worth trusting.
    */
   async getBySlug(slug: string, locale?: string): Promise<PluginInventoryDetail> {
-    const row = await this.db.plugin.findUnique({
-      where: { slug },
-      select: { ...SERVER_SELECT, executionModeOverride: true },
-    });
+    const row = await this.db.plugin.findUnique({ where: { slug }, select: SERVER_SELECT });
 
     if (row === null) {
       throw new PluginInventoryNotFoundError(slug);
@@ -745,9 +793,11 @@ export class PluginInventoryService {
 
     const resolveText = this.textResolver(locale);
 
+    const notRunning = await this.notRunningOf([row]);
+
     return {
       ...this.identityOf(row),
-      ...this.serverColumns(row),
+      ...this.serverColumns(row, validated, notRunning.get(row.slug)),
       unit: await this.serverUnitStateOf(
         { row, validated, manifest, secrets },
         await this.serverLastActAt(row),
@@ -756,7 +806,6 @@ export class PluginInventoryService {
       displayName: resolveText(validated.manifest.displayName),
       description: resolveText(validated.manifest.description),
       manifestUnreadable: false,
-      executionMode: row.executionModeOverride ?? PluginExecutionMode.InProcess,
       features: validated.manifest.features.map((feature) => ({
         name: feature.name,
         displayName: resolveText(feature.displayName),
@@ -888,11 +937,51 @@ export class PluginInventoryService {
     return { sha256, url: row.installedFromUrl, registrySlug: row.registrySlug };
   }
 
-  /** The operational half, reachable only from the `read:plugin` surface. */
-  private serverColumns(row: ServerRow): Omit<PluginInventoryEntry, keyof PluginInventoryIdentity | 'unit'> {
+  /**
+   * Which process roles have skipped each row that reports it, and why
+   * (#197). The rest are left out, so they report nothing however fresh a
+   * record of an earlier skip is; with none left nothing is read.
+   */
+  private notRunningOf(rows: readonly ServerRow[]): Promise<ReadonlyMap<string, readonly PluginNotRunningInRole[]>> {
+    return listNotRunning(
+      this.db,
+      rows.filter((row) => this.reportsNotRunning(row)),
+    );
+  }
+
+  /**
+   * Whether a row reports what isn't running it (#197): only while it is
+   * switched on and its effective execution mode is a separate process. Every
+   * reason a process gives so far is about running it there, so a server
+   * admin's override to in-process makes the advice moot until the restart
+   * that loads it, which writes no reason.
+   */
+  private reportsNotRunning(row: ServerRow): boolean {
+    return row.enabled && this.executionPolicy.effectiveModeOf(row) === PluginExecutionMode.SeparateProcess;
+  }
+
+  /** A process role's record as the inventory reports it: with its stable code and a plain message (#197). */
+  private toNotRunning({ processRole, reason }: PluginNotRunningInRole): PluginNotRunning {
+    const { code, key } = NOT_RUNNING_COPY[reason];
+
+    return { processRole, reason, code, message: t(key, { processRole }) };
+  }
+
+  /**
+   * The operational half, reachable only from the `read:plugin` surface. The
+   * execution mode's `requested` comes from the manifest, `null` when it
+   * can't be read; `notRunning` only for a row that reports it (#197).
+   */
+  private serverColumns(
+    row: ServerRow,
+    validated: PluginManifestValidationResult | null,
+    notRunning: readonly PluginNotRunningInRole[] = [],
+  ): Omit<PluginInventoryEntry, keyof PluginInventoryIdentity | 'unit'> {
     return {
       version: row.version,
       enabled: row.enabled,
+      executionMode: this.executionPolicy.modeOf(row, validated?.manifest ?? {}),
+      notRunning: this.reportsNotRunning(row) ? notRunning.map((entry) => this.toNotRunning(entry)) : [],
       uninstalledAt: row.uninstalledAt,
       restartRequired: row.restartRequired,
       restartProcessRoles: restartProcessRoles(row),
@@ -916,13 +1005,14 @@ export class PluginInventoryService {
   private async toEntry(
     judged: JudgedRow<ServerRow>,
     lastActAt: Date | null,
+    notRunning: readonly PluginNotRunningInRole[] | undefined,
     locale?: string,
   ): Promise<PluginInventoryEntry> {
     const { row, validated } = judged;
 
     return {
       ...this.identityOf(row),
-      ...this.serverColumns(row),
+      ...this.serverColumns(row, validated, notRunning),
       ...this.localize(validated, locale),
       unit: await this.serverUnitStateOf(judged, lastActAt, locale),
     };
