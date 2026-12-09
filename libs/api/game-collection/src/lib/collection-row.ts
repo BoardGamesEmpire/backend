@@ -30,12 +30,15 @@ export const OWNED_COPY: Prisma.CollectionCopyWhereInput = { removedAt: null, re
  */
 export const REMOVED_COPY: Prisma.CollectionCopyWhereInput = { removedAt: { not: null }, retractedAt: null };
 
+/** The store's id and name, the only store fields a copy's row shows (#933). */
+export const STORE_SUMMARY_SELECT = { id: true, name: true } as const satisfies Prisma.StoreSelect;
+
 /**
  * A copy as the entry's owner reads it on the copy routes (#1231): every field
  * that describes it, its acquisition, its removal and its take-back included,
- * its release's name and year, and the client request id its add carried
- * (#1613). When the user last edited it, and the upstream account that synced
- * it, are never selected, so they never ship.
+ * its release's name and year, its store's name (#933), and the client request
+ * id its add carried (#1613). When the user last edited it, and the upstream
+ * account that synced it, are never selected, so they never ship.
  */
 export const OWNER_COPY_SELECT = {
   id: true,
@@ -56,13 +59,16 @@ export const OWNER_COPY_SELECT = {
   retractedAt: true,
   clientRequestId: true,
   release: { select: { id: true, editionName: true, releaseYear: true } },
+  store: { select: STORE_SUMMARY_SELECT },
 } as const satisfies Prisma.CollectionCopySelect;
 
 export type OwnerCopyRow = Prisma.CollectionCopyGetPayload<{ select: typeof OWNER_COPY_SELECT }>;
 
 /**
  * A copy as every reader of its entry but the entry's owner sees it (#1231): its id,
- * its edition and its condition. What it cost, what it is worth, where and
+ * its edition, its condition, and the store a digital copy was bought from,
+ * as its id and name (#933). The store follows the entry's reach until #1560
+ * lets the user choose who sees it. What it cost, what it is worth, where and
  * when it was acquired, its note, and the client request id its add carried
  * (#1613) are the entry owner's alone, whatever the entry's reach, so they are
  * not selected here and can't ship to anyone else.
@@ -71,9 +77,26 @@ export const PUBLIC_COPY_SELECT = {
   condition: true,
   id: true,
   release: { select: { editionName: true, id: true, releaseYear: true } },
+  store: { select: STORE_SUMMARY_SELECT },
 } as const satisfies Prisma.CollectionCopySelect;
 
 export type PublicCopyRow = Prisma.CollectionCopyGetPayload<{ select: typeof PUBLIC_COPY_SELECT }>;
+
+/**
+ * The collection lists' `storeId` filter (#933): the entries with an owned
+ * copy from `storeId`. A copy removed or taken back no longer says where the
+ * user has the game, so it doesn't match. An unknown store id matches
+ * nothing. It is caller input, so it sits beside the composed scope clause
+ * and only narrows what the reader may see.
+ *
+ * Every reader of an entry sees its copies' stores today, so the filter
+ * reveals nothing the rows don't. When #1560 lets the user hide a copy's
+ * store, this must honour that: a reader who may not see the store must not
+ * find the entry by it either.
+ */
+export function ownedCopyFromStore(storeId: string | undefined): Prisma.GameCollectionWhereInput {
+  return storeId ? { copies: { some: { storeId, ...OWNED_COPY } } } : {};
+}
 
 /** Oldest first, then by id, so copies made in the same instant keep one order (#1231). */
 export const COPY_ORDER: Prisma.CollectionCopyOrderByWithRelationInput[] = [{ createdAt: 'asc' }, { id: 'asc' }];
@@ -158,8 +181,8 @@ export async function readOwnEntry<S extends Prisma.GameCollectionSelect>(
  * platform's type, and the game's content type, year, players and play time.
  * Each field is named, so no column ships by default (#460). The count of
  * owned copies becomes the row's `quantity`, and each owned copy is read in
- * its public shape, which every reader may see (#1231). The entry owner's shape is
- * read apart, by `readOwnerCopies`.
+ * its public shape, which every reader may see (#1231), its store included
+ * (#933). The entry owner's shape is read apart, by `readOwnerCopies`.
  */
 export const COLLECTION_INCLUDE = {
   _count: { select: { copies: { where: OWNED_COPY } } },
@@ -200,6 +223,8 @@ export type GameCollectionWithRelations = Prisma.GameCollectionGetPayload<{ incl
  *
  * - Each owned copy's release has an arm: a re-import renames a release in
  *   place without touching the entry (#1231).
+ * - Each owned copy's store has one too: a server admin renames or retires a
+ *   store without touching the entries whose copies name it (#933).
  * - The copies themselves, and their count, need no arm: every write of a
  *   copy runs through `CollectionWriteService`, whose `reconcileOwnership`
  *   sets the entry's `lastUpdated` and so bumps its `updatedAt`, and the
@@ -266,6 +291,7 @@ export function changedSince(since: Date): Prisma.GameCollectionWhereInput {
         },
       },
       { copies: { some: { ...OWNED_COPY, release: { is: changed } } } },
+      { copies: { some: { ...OWNED_COPY, store: { is: changed } } } },
     ],
   };
 }

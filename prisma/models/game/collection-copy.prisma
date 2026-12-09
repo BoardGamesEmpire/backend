@@ -24,6 +24,11 @@ model CollectionCopy {
   // Physical copies only.
   condition GameCondition?
 
+  // Where a digital copy was bought (#933); digital copies only. A store is
+  // retired, never deleted, so a copy keeps the store it names.
+  store   Store?  @relation(fields: [storeId], references: [id], onDelete: Restrict)
+  storeId String? @map("store_id")
+
   // The acquisition: when, where from and for how much the user got the copy.
   // A null date is unknown, never an invented one.
   acquiredOn          DateTime?      @map("acquired_on") @db.Date
@@ -77,5 +82,6 @@ model CollectionCopy {
   @@unique([entryId, clientRequestId], map: "collection_copy_entry_client_request_id_unique")
   @@index([entryId])
   @@index([releaseId])
+  @@index([storeId])
   @@map("collection_copies")
 }

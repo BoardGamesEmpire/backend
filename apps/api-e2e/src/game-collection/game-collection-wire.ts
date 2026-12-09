@@ -152,6 +152,12 @@ const copyReleaseWireSchema = z
   .strict()
   .nullable();
 
+/** The store a digital copy was bought from, on the wire: its id and name (#933). */
+const copyStoreWireSchema = z
+  .object({ id: z.string().min(1), name: z.string() })
+  .strict()
+  .nullable();
+
 /**
  * A copy as the entry's owner reads it (#1231). Strict, so a field the
  * entry owner's shape doesn't name, such as when the user last edited it
@@ -173,6 +179,7 @@ export const collectionCopyWireSchema = z
     removedOn: z.string().nullable(),
     removeReason: z.enum(GameRemovalReason).nullable(),
     retractedAt: z.string().nullable(),
+    store: copyStoreWireSchema,
   })
   .strict();
 
@@ -180,14 +187,15 @@ export type CollectionCopyWire = z.infer<typeof collectionCopyWireSchema>;
 
 /**
  * A copy as every reader but its owner sees it on a collection row (#1231):
- * its id, edition and condition, and nothing else. Strict, so a private field
- * on the wire fails the parse.
+ * its id, edition, condition and store (#933), and nothing else. Strict, so a
+ * private field on the wire fails the parse.
  */
 export const publicCopyWireSchema = z
   .object({
     condition: z.enum(GameCondition).nullable(),
     id: z.string().min(1),
     release: copyReleaseWireSchema,
+    store: copyStoreWireSchema,
   })
   .strict();
 
@@ -311,10 +319,11 @@ export function listRatingsEnvelope(
 /**
  * What a copy said before a correction, as the entry's owner reads a revision
  * (#1231): the copy's shape without its id, creation time, take-back and client
- * request id.
+ * request id. Its store shows as the copy's does, as an id and a name, never
+ * as a bare store id (#933).
  * Strict, so a field the revision must never carry, such as when the user
- * last edited the copy, whether it is taken back, its upstream account or the
- * add's client request id, fails the parse.
+ * last edited the copy, whether it is taken back, its upstream account, the
+ * add's client request id or a bare store id, fails the parse.
  */
 export const revisionValuesWireSchema = collectionCopyWireSchema
   .omit({ clientRequestId: true, createdAt: true, id: true, retractedAt: true })

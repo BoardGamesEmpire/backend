@@ -28,7 +28,7 @@ import {
 import { appendRatingChangeIfChanged } from './collection-rating.service';
 import { COPY_REVISION_SELECT, recordCopyRevisions } from './collection-revisions';
 import type { GameCollectionRow, GameCollectionWithRelations } from './collection-row';
-import { changedSince, COLLECTION_INCLUDE, OWNED_COPY, readOwnerCopies } from './collection-row';
+import { changedSince, COLLECTION_INCLUDE, OWNED_COPY, ownedCopyFromStore, readOwnerCopies } from './collection-row';
 import { CollectionWriteService, writeEntryUnder } from './collection-write.service';
 import {
   CreateGameCollectionDto,
@@ -109,8 +109,8 @@ export class GameCollectionService {
    *
    * The scope is the acting user's entries, and the ceiling only clips it
    * (#514). For an `apiKey` actor it carries the key ∩ owner floor. The
-   * tombstone, medium, favourite and date filters are caller input, so they
-   * sit beside the composed clause rather than inside it.
+   * removal, medium, store (#933), favorite and date filters are caller
+   * input, so they sit beside the composed clause rather than inside it.
    *
    * `resolveScopeSubjectId` refuses `plugin`, `system` and `external` actors:
    * "my collection" has no meaning without a user, and the refusal must never
@@ -119,7 +119,7 @@ export class GameCollectionService {
    * Each row carries its copies in the entry owner's shape (#1231).
    */
   async listOwn(query: ListGameCollectionsQueryDto): Promise<PaginatedRows<GameCollectionDto>> {
-    const { includeDeleted, deletedOnly, medium, favorite, updatedSince } = query;
+    const { includeDeleted, deletedOnly, medium, storeId, favorite, updatedSince } = query;
     const userId = resolveScopeSubjectId(this.abilityService);
 
     const where = {
@@ -128,6 +128,7 @@ export class GameCollectionService {
         {
           ...(deletedOnly ? { deletedAt: { not: null } } : includeDeleted ? {} : { deletedAt: null }),
           ...(medium ? { medium } : {}),
+          ...ownedCopyFromStore(storeId),
           ...(favorite !== undefined ? { favorite } : {}),
           ...(updatedSince ? changedSince(updatedSince) : {}),
         },
@@ -146,7 +147,8 @@ export class GameCollectionService {
    *
    * The scope is the path user's live entries; the viewer's ceiling is what
    * clips them (#514), so the viewer need not be a user at all. The medium
-   * filter is caller input and sits beside the composed clause.
+   * and store (#933) filters are caller input and sit beside the composed
+   * clause, so they only narrow what the viewer may see.
    *
    * Each row also says whether its game is on the acting user's wishlist
    * (`onWishlist`, #1241), so a client can show "a friend's copy of a game you
@@ -163,7 +165,7 @@ export class GameCollectionService {
     const where = {
       AND: [
         this.scopeComposer.compose(ResourceType.GameCollection, Action.read, { userId: targetUserId, deletedAt: null }),
-        query.medium ? { medium: query.medium } : {},
+        { ...(query.medium ? { medium: query.medium } : {}), ...ownedCopyFromStore(query.storeId) },
       ],
     } satisfies Prisma.GameCollectionWhereInput;
 

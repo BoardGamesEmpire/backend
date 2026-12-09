@@ -42,6 +42,18 @@ describe('UpdateCollectionCopyDto (#1231)', () => {
     await expect(propertiesWithErrors({ [property]: value })).resolves.toEqual([]);
   });
 
+  // A store's id chooses it, and null clears it (#933).
+  it.each(['store-steam', null])('accepts storeId: %s (#933)', async (storeId) => {
+    await expect(propertiesWithErrors({ storeId })).resolves.toEqual([]);
+  });
+
+  it.each([
+    ['empty', ''],
+    ['not a string', 5],
+  ])('refuses a storeId that is %s (#933)', async (_, storeId) => {
+    await expect(propertiesWithErrors({ storeId })).resolves.toEqual(['storeId']);
+  });
+
   it('checks a price it is given', async () => {
     await expect(propertiesWithErrors({ pricePaid: { amount: -1, currency: 'EUR' } })).resolves.toEqual(['pricePaid']);
   });

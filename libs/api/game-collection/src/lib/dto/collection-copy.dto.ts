@@ -18,11 +18,21 @@ export class CollectionReleaseSummaryDto {
   releaseYear!: number | null;
 }
 
+/** The store a digital copy was bought from: its id and name (#933). */
+export class CollectionStoreSummaryDto {
+  @ApiProperty({ description: 'Unique store identifier' })
+  id!: string;
+
+  @ApiProperty({ description: 'Name of the store' })
+  name!: string;
+}
+
 /**
  * One copy of a game, as the entry's owner reads it (#1231): its edition and
- * condition, its acquisition, what it is worth, a note, its removal, whether
- * it was taken back, and the client request id its add carried (#1613). Dates
- * are sent at their own precision, prices as minor units and a currency.
+ * condition, the store a digital copy was bought from (#933), its acquisition,
+ * what it is worth, a note, its removal, whether it was taken back, and the
+ * client request id its add carried (#1613). Dates are sent at their own
+ * precision, prices as minor units and a currency.
  */
 export class CollectionCopyDto {
   @ApiProperty({ description: 'Unique copy identifier' })
@@ -33,6 +43,13 @@ export class CollectionCopyDto {
 
   @ApiProperty({ enum: GameCondition, nullable: true, description: 'The condition of a physical copy' })
   condition!: GameCondition | null;
+
+  @ApiProperty({
+    type: CollectionStoreSummaryDto,
+    nullable: true,
+    description: 'Where a digital copy was bought. A store retired since is still shown.',
+  })
+  store!: CollectionStoreSummaryDto | null;
 
   @ApiProperty({
     type: String,
@@ -105,6 +122,7 @@ export function toCollectionCopyDto(row: OwnerCopyRow): CollectionCopyDto {
     id: row.id,
     release: row.release,
     condition: row.condition,
+    store: row.store,
     acquiredOn: acquired === null ? null : formatPartialDate(acquired),
     acquiredFrom: row.acquiredFrom,
     pricePaid: moneyFromColumns(row.pricePaidAmount, row.pricePaidCurrency),

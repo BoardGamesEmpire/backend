@@ -46,6 +46,7 @@ const source = (overrides: Partial<CopyRevisionSource> = {}): CopyRevisionSource
   removedOn: null,
   removedOnPrecision: null,
   removeReason: null,
+  storeId: null,
   ...overrides,
 });
 
@@ -85,7 +86,13 @@ describe('copy revisions (#1231)', () => {
         removedOn: '2024-01-01',
         removedOnPrecision: DatePrecision.Year,
         removeReason: GameRemovalReason.Sold,
+        storeId: null,
       });
+    });
+
+    // A restore puts the store back, so the revision keeps it (#933).
+    it('keeps the store a digital copy names, by id (#933)', () => {
+      expect(copyRevisionValues(source({ storeId: 'store-steam' }))).toMatchObject({ storeId: 'store-steam' });
     });
 
     // The copy's own id is the revision's `copyId`, not one of its values.
@@ -98,6 +105,13 @@ describe('copy revisions (#1231)', () => {
 
       expect(copyRevisionValuesSchema.safeParse(stored)).toEqual({ success: true, data: copyRevisionValues(FULL) });
       expect(copyRevisionValuesSchema.safeParse(copyRevisionValues(source())).success).toBe(true);
+    });
+
+    it('reads a store back through its own schema (#933)', () => {
+      const values = copyRevisionValues(source({ storeId: 'store-steam' }));
+      const stored = JSON.parse(JSON.stringify(values));
+
+      expect(copyRevisionValuesSchema.safeParse(stored)).toEqual({ success: true, data: values });
     });
   });
 
@@ -123,8 +137,22 @@ describe('copy revisions (#1231)', () => {
       ['a removal reason without a removal', { removedAt: null, removedOn: null, removedOnPrecision: null }],
       ['a removal stamp that is not a timestamp', { removedAt: 'yesterday' }],
       ['a missing column', { note: undefined }],
+      ['an empty store id', { storeId: '' }],
+      ['a store id that is not text', { storeId: 7 }],
     ])('refuses %s', (_, change) => {
       expect(copyRevisionValuesSchema.safeParse({ ...valid, ...change }).success).toBe(false);
+    });
+
+    // The store column came after revisions did: one kept before it says
+    // nothing of a store, and still reads back, as naming none (#933).
+    it('a revision kept before the store column parses with storeId null (#933)', () => {
+      const beforeStores: Partial<CopyRevisionValues> = { ...copyRevisionValues(FULL) };
+      delete beforeStores.storeId;
+
+      expect(copyRevisionValuesSchema.safeParse(beforeStores)).toEqual({
+        success: true,
+        data: { ...copyRevisionValues(FULL), storeId: null },
+      });
     });
 
     it('refuses what is not an object', () => {
@@ -227,6 +255,16 @@ describe('copy revisions (#1231)', () => {
       };
 
       expect(restoredCopyOf(values).description.acquiredOn).toBe('2019');
+    });
+
+    // The revisions list spreads the description onto the wire, where the
+    // store shows as its summary, so the caller resolves it, as it does the
+    // release (#933).
+    it('leaves the store to its caller, as it leaves the release (#933)', () => {
+      const { description } = restoredCopyOf(copyRevisionValues(source({ storeId: 'store-steam' })));
+
+      expect(description).not.toHaveProperty('storeId');
+      expect(description).not.toHaveProperty('store');
     });
   });
 });

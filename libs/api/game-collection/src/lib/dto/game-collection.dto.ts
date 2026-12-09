@@ -5,7 +5,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import type { GameCollectionRow, PublicCopyRow } from '../collection-row';
 import type { Money } from '../values/money';
 import type { CollectionCopyDto } from './collection-copy.dto';
-import { CollectionReleaseSummaryDto } from './collection-copy.dto';
+import { CollectionReleaseSummaryDto, CollectionStoreSummaryDto } from './collection-copy.dto';
 import { MoneyDto } from './money.dto';
 
 type CollectionPlatformGame = GameCollectionRow['platformGame'];
@@ -145,8 +145,9 @@ type EveryFieldOf<T, Row> = [Exclude<keyof T, keyof Row>, Exclude<keyof Row, key
 
 /**
  * A copy on a collection row (#1231). Every reader of the entry gets its id,
- * edition and condition. The entry's owner, reading their own entries, also gets
- * every other field the copy routes send; no one else ever does.
+ * edition, condition and store (#933). The entry's owner, reading their own
+ * entries, also gets every other field the copy routes send; no one else ever
+ * does.
  *
  * It implements the include's public copy, and names every field of the
  * entry owner's copy, so a field added to either without this class fails the
@@ -161,6 +162,15 @@ export class CollectionRowCopyDto implements PublicCopyRow, EveryFieldOf<Collect
 
   @ApiProperty({ enum: GameCondition, nullable: true, description: 'The condition of a physical copy' })
   condition!: GameCondition | null;
+
+  @ApiProperty({
+    type: CollectionStoreSummaryDto,
+    nullable: true,
+    description:
+      'Where a digital copy was bought, shown to everyone who can read the entry. A store retired since is still ' +
+      'shown.',
+  })
+  store!: CollectionStoreSummaryDto | null;
 
   @ApiPropertyOptional({
     type: String,
@@ -287,9 +297,10 @@ export class GameCollectionDto implements Pick<
     type: [CollectionRowCopyDto],
     readOnly: true,
     description:
-      'The copies the entry’s owner still has, oldest first. Every reader sees each one’s id, edition and condition. ' +
+      'The copies the entry’s owner still has, oldest first. Every reader sees each one’s id, edition, condition ' +
+      'and store: until the owner can hide a copy’s store (#1560), it reaches everyone the entry reaches. ' +
       'The entry’s owner also gets the rest on `GET /game-collections`, `GET /game-collections/:id` and the answers to their ' +
-      'writes; `GET /users/:userId/game-collections` sends every caller the first three only.',
+      'writes; `GET /users/:userId/game-collections` sends every caller the first four only.',
   })
   copies!: CollectionRowCopyDto[];
 

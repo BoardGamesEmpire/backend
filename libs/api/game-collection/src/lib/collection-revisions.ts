@@ -30,6 +30,7 @@ export const COPY_REVISION_SELECT = {
   removedOn: true,
   removedOnPrecision: true,
   removeReason: true,
+  storeId: true,
 } as const satisfies Prisma.CollectionCopySelect;
 
 /** A copy as a revision is written from: {@link COPY_REVISION_SELECT}'s columns (#1231). */
@@ -95,6 +96,13 @@ export const copyRevisionValuesSchema = z
     removedOn: z.iso.date().nullable(),
 
     removedOnPrecision: precision,
+
+    /**
+     * Where a digital copy was bought (#933). A store is never deleted, but may
+     * be retired since; a restore puts it back all the same. A revision kept
+     * before the column says nothing of it, and reads as naming none.
+     */
+    storeId: z.string().min(1).nullable().default(null),
   })
   .refine((values) => paired(values.acquiredOn, values.acquiredOnPrecision), {
     path: ['acquiredOnPrecision'],
@@ -142,6 +150,7 @@ export function copyRevisionValues(copy: CopyRevisionSource): CopyRevisionValues
     removedOn: isoDay(copy.removedOn),
     removedOnPrecision: copy.removedOnPrecision,
     removeReason: copy.removeReason,
+    storeId: copy.storeId,
   };
 }
 
@@ -207,7 +216,8 @@ function storedDate(on: string | null, datePrecision: DatePrecision | null): Par
  * list shows them (#1231): the description in the shape a user sends it,
  * dates at their precision and prices as one value, so a restore is checked
  * as an edit is; and the removal as the revision kept it. The release is left to
- * the caller, which must find it still there.
+ * the caller, which must find it still there, and so is the store, which the
+ * revisions list shows by name and a restore may put back retired (#933).
  */
 export function restoredCopyOf(values: CopyRevisionValues): {
   description: RestoredDescription;
@@ -249,6 +259,20 @@ export async function restorableRelease(
   `);
 
   return held?.id ?? null;
+}
+
+/**
+ * The store a restore may give the copy back (#933): `storeId` while the
+ * store is there, else null. Through the API a store is retired, never
+ * deleted, but one deleted from the database by hand must not leave the
+ * revision unrestorable: it restores as no store, as the revisions list
+ * shows it, and as `restorableRelease` does for an edition. A store retired
+ * since is still there, so it comes back.
+ */
+export async function restorableStore(tx: Prisma.TransactionClient, storeId: string): Promise<string | null> {
+  const store = await tx.store.findUnique({ where: { id: storeId }, select: { id: true } });
+
+  return store ? storeId : null;
 }
 
 /**

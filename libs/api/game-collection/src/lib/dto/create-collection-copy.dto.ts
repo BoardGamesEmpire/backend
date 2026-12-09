@@ -15,11 +15,12 @@ export const COPY_NOTE_MAX_LENGTH = 10000;
 
 /**
  * One copy of a game, as a user describes it when they add it (#1231): its
- * edition, its condition, its acquisition, what it is worth, and a note.
- * Every field is optional, and one left out is unknown. Whether the
- * acquisition date has come yet, whether a currency is a real one, and
- * whether the edition is a release of the entry's platform game are the
- * service's to judge, where a refusal can carry its own code.
+ * edition, its condition, the store a digital copy was bought from (#933), its
+ * acquisition, what it is worth, and a note. Every field is optional, and one
+ * left out is unknown. Whether the acquisition date has come yet, whether a
+ * currency is a real one, whether the edition is a release of the entry's
+ * platform game, and whether the store may be chosen are the service's to
+ * judge, where a refusal can carry its own code.
  *
  * Both adds that make a copy take it with the key that makes them safe to
  * repeat: {@link CreateCollectionCopyDto} and {@link CollectionEntryCopyDto}.
@@ -38,6 +39,17 @@ export class CollectionCopyDescriptionDto {
   @IsOptional()
   @IsEnum(GameCondition, { message: i18nValidationMessage('validation.isEnum') })
   condition?: GameCondition;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description:
+      'Where a digital copy was bought, from GET /stores. A physical copy has none (code COLLECTION_STORE_PHYSICAL); ' +
+      'an unknown store (code STORE_NOT_FOUND) or a retired one (code STORE_RETIRED) is refused.',
+  })
+  @IsOptional()
+  @IsString({ message: i18nValidationMessage('validation.isString') })
+  @IsNotEmpty({ message: i18nValidationMessage('validation.isNotEmpty') })
+  storeId?: string | null;
 
   @ApiPropertyOptional({
     description:

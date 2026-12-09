@@ -22,18 +22,27 @@ import {
   readableRevisions,
   recordCopyRevision,
   restorableRelease,
+  restorableStore,
   restorableValues,
   restoredCopyOf,
   REVISION_LIST_READ,
   takeBackData,
 } from './collection-revisions';
-import { COPY_ORDER, OWNED_COPY, OWNER_COPY_SELECT, readOwnEntry, removedWithEntry } from './collection-row';
+import {
+  COPY_ORDER,
+  OWNED_COPY,
+  OWNER_COPY_SELECT,
+  readOwnEntry,
+  removedWithEntry,
+  STORE_SUMMARY_SELECT,
+} from './collection-row';
 import type { LockedEntry } from './collection-write.service';
 import { CollectionWriteService, retryKeyedAdd } from './collection-write.service';
 import type {
   CollectionCopyDto,
   CollectionCopyRevisionDto,
   CollectionReleaseSummaryDto,
+  CollectionStoreSummaryDto,
   CreateCollectionCopyDto,
   RemoveCollectionCopyQueryDto,
   UpdateCollectionCopyDto,
@@ -147,8 +156,10 @@ export class CollectionCopyService {
 
   /**
    * Corrects one copy of the entry (#1231): the fields `dto` names, under the
-   * add's rules, and `null` clears a field. `removedOn` and `removeReason`
-   * change a removal, so only a removed copy takes them (`COLLECTION_COPY_NOT_REMOVED`).
+   * add's rules, and `null` clears a field. The store the copy names may stay
+   * though retired since; a retired store newly chosen is refused (#933).
+   * `removedOn` and `removeReason` change a removal, so only a removed copy
+   * takes them (`COLLECTION_COPY_NOT_REMOVED`).
    * The removal must not end before the acquisition, as the copy will hold
    * them both (`COLLECTION_DATE_ORDER`). Each edit stamps `editedByUserAt`,
    * so a sync leaves the copy as the user left it, and first keeps what the
@@ -183,7 +194,9 @@ export class CollectionCopyService {
           throw copyNotRemoved();
         }
 
-        const columns = await copyColumns(tx, described, entry, now);
+        // The copy keeps a store retired since, so sending it back unchanged
+        // passes; only a retired store newly chosen is refused (#933).
+        const columns = await copyColumns(tx, described, entry, now, { acceptRetiredStoreId: copy.storeId });
         const removal = newRemoval ?? partialDateFromColumns(copy.removedOn, copy.removedOnPrecision);
         const acquisition =
           columns.acquiredOn === undefined
@@ -286,8 +299,10 @@ export class CollectionCopyService {
    *
    * Each revision names its edition by id; it is read as it is now, and one
    * deleted since reads as none, as restoring the revision would give the
-   * copy. A stored revision that can't be read back is left out, as it can't
-   * be restored either, and the server's log says why.
+   * copy. Its store is read the same way, by name as it is now, a store
+   * retired since included (#933). A stored revision that can't be read back
+   * is left out, as it can't be restored either, and the server's log says
+   * why.
    */
   async listRevisions(entryId: string, copyId: string): Promise<CollectionCopyRevisionDto[]> {
     const entry = await readOwnEntry(this.db, this.abilityService, entryId, {
@@ -306,12 +321,14 @@ export class CollectionCopyService {
       (revisionId) => `Revision ${revisionId} of copy ${copyId}`,
     );
     const releases = await this.releaseSummaries(readable.map(({ values }) => values.releaseId));
+    const stores = await this.storeSummaries(readable.map(({ values }) => values.storeId));
 
     return readable.map(({ revision, values }) =>
       toCollectionCopyRevisionDto(
         revision,
         values,
         values.releaseId === null ? null : (releases.get(values.releaseId) ?? null),
+        values.storeId === null ? null : (stores.get(values.storeId) ?? null),
       ),
     );
   }
@@ -333,7 +350,11 @@ export class CollectionCopyService {
    * name one; the check stays, so a damaged revision is refused rather than
    * written. An edition deleted since, or no longer one of the entry's
    * platform game, is restored as none rather than failing the write
-   * (`restorableRelease`).
+   * (`restorableRelease`). The revision's store is put back even when retired
+   * since, as it is the user's own history, and one no longer there is
+   * restored as none, as the revisions list shows it (`restorableStore`). A
+   * store on a physical copy is refused, as a condition on a digital one is
+   * (#933).
    *
    * A restore that makes a removed copy owned again needs room for it, as an
    * add does: on an entry whose user owns `COLLECTION_COPY_LIMIT` copies
@@ -370,7 +391,13 @@ export class CollectionCopyService {
 
         const values = await this.revisionValues(tx, copyId, revisionId);
         const { description, removal } = restoredCopyOf(values);
-        const columns = await copyColumns(tx, description, entry, now);
+        // The revision's store goes back even when retired since: it is the
+        // user's own history, not a new choice of it. One no longer there
+        // restores as none, as the revisions list shows it (#933).
+        const storeId = values.storeId === null ? null : await restorableStore(tx, values.storeId);
+        const columns = await copyColumns(tx, { ...description, storeId }, entry, now, {
+          acceptRetiredStoreId: storeId,
+        });
 
         assertNotInFuture(removal.removedOn, now, 'removedOn');
         assertRemovalAfterAcquisition(
@@ -590,5 +617,21 @@ export class CollectionCopyService {
     });
 
     return new Map(releases.map((release) => [release.id, release]));
+  }
+
+  /**
+   * The stores `storeIds` name, by id, as they are now, retired or not (#933).
+   * A store is never deleted, so each is found.
+   */
+  private async storeSummaries(storeIds: readonly (string | null)[]): Promise<Map<string, CollectionStoreSummaryDto>> {
+    const ids = [...new Set(storeIds.filter((id): id is string => id !== null))];
+
+    if (ids.length === 0) {
+      return new Map();
+    }
+
+    const stores = await this.db.store.findMany({ where: { id: { in: ids } }, select: STORE_SUMMARY_SELECT });
+
+    return new Map(stores.map((store) => [store.id, store]));
   }
 }
