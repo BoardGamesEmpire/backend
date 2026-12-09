@@ -35,6 +35,7 @@ import { planServerAcceptance, staleShownRisks } from '../consent/server-accepta
 import { writeConsentAct } from '../consent/write-consent-act';
 import type { GrantedPermissionRecord, PluginProvenance } from '../events/plugin.events';
 import { PluginInstalledEvent } from '../events/plugin.events';
+import { PluginExecutionPolicy } from '../execution/plugin-execution-policy.service';
 import { PluginGrantAuthorityService } from '../grants/plugin-grant-authority.service';
 import { PluginDirectoryResolverService } from '../loader/plugin-directory-resolver.service';
 import type { PluginModuleOptions } from '../plugin-module.options';
@@ -217,6 +218,7 @@ export class PluginInstallerService {
     @Inject(MODULE_OPTIONS_TOKEN) private readonly options: PluginModuleOptions,
     private readonly directories: PluginDirectoryResolverService,
     private readonly auditContext: AuditContextService,
+    private readonly executionPolicy: PluginExecutionPolicy,
   ) {}
 
   async install(input: PluginInstallInput): Promise<PluginInstallResult> {
@@ -379,7 +381,10 @@ export class PluginInstallerService {
   /**
    * Full-enforcement validation — unlike consent-time re-validation
    * (`revalidateStoredManifest`), install DOES gate on `bgeCompat`: a plugin that
-   * cannot load under the running BGE must not be installable.
+   * cannot load under the running BGE must not be installable. It also passes
+   * the categories that can run in a separate process, so a request for one
+   * the category can't honour is refused with the manifest's other issues
+   * (#197, #579).
    */
   private async validateManifest(directory: PluginArtifactDirectory): Promise<PluginManifestValidationResult> {
     let raw: unknown;
@@ -399,6 +404,7 @@ export class PluginInstallerService {
       validated = validatePluginManifest(raw, {
         bgeVersion: this.options.bgeVersion,
         defaultLocale: this.options.defaultLocale,
+        separateProcessCategories: this.executionPolicy.separateProcessManifestCategories(),
       });
     } catch (err) {
       if (err instanceof PluginManifestValidationError) {

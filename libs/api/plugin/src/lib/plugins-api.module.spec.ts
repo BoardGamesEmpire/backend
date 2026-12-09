@@ -7,6 +7,7 @@ import {
   PluginConsentActService,
   PluginConsentPresentationService,
   PluginDirectoryResolverService,
+  PluginExecutionPolicy,
   PluginFeatureStateService,
   PluginGrantAuthorityService,
   PluginInstallerService,
@@ -58,6 +59,8 @@ import { PluginsController } from './plugins.controller';
     { provide: PluginGrantAuthorityService, useValue: {} },
     { provide: MODULE_OPTIONS_TOKEN, useValue: { pluginsRoot: '/plugins', defaultLocale: 'en' } },
     { provide: SecureHttpService, useValue: {} },
+    // The artifact receipt works out the execution mode (#197).
+    { provide: PluginExecutionPolicy, useValue: {} },
   ],
   exports: [
     I18nService,
@@ -77,6 +80,7 @@ import { PluginsController } from './plugins.controller';
     PluginGrantAuthorityService,
     MODULE_OPTIONS_TOKEN,
     SecureHttpService,
+    PluginExecutionPolicy,
   ],
 })
 class StubGlobalsModule {}

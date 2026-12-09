@@ -35,6 +35,17 @@ export class PluginExecutionPolicy {
     return new Set([...this.separateProcessCategories].map((category) => PRISMA_CATEGORY_TO_MANIFEST[category]));
   }
 
+  /**
+   * Whether a server admin's override can be honoured in this category: no
+   * override and an InProcess one always can, a SeparateProcess one only
+   * where the category can run apart (#197). Update staging and approval
+   * refuse an update whose next category fails this, and the override route
+   * asks the same question.
+   */
+  overrideHonoured(override: PluginExecutionMode | null, category: PluginCategory): boolean {
+    return override !== PluginExecutionMode.SeparateProcess || this.canRunInSeparateProcess(category);
+  }
+
   effectiveModeOf(plugin: ModeInputs): PluginExecutionMode {
     if (plugin.executionModeOverride !== null) {
       return plugin.executionModeOverride;

@@ -59,8 +59,10 @@ describe('the server settings PATCH claims the plugin row (FOR NO KEY UPDATE, #5
   /**
    * Activation's claim of the plugin row, the first lock its transaction
    * takes, lifted rather than stood in for. It reads `category`, which decides
-   * whether the plugin's DataGateway row follows the update (#1083), and no
-   * settings: activation leaves the server's document as it was (#697).
+   * whether the plugin's DataGateway row follows the update (#1083), and
+   * `execution_mode_override`, which refuses an update whose category can't
+   * honour a server admin's choice (#197). It reads no settings: activation
+   * leaves the server's document as it was (#697).
    * Anchored on the declaration the statement is assigned to, for the reason
    * the config claim above is: a second raw statement added to the file is
    * then a named failure rather than a lift that follows whichever comes
@@ -68,7 +70,7 @@ describe('the server settings PATCH claims the plugin row (FOR NO KEY UPDATE, #5
    */
   const activationClaim = readShippedSql(UPDATE_SERVICE, ['plugin.id'], {
     after: 'const [current] = await tx.$queryRaw',
-    matching: /SELECT category FROM plugins/,
+    matching: /SELECT category, execution_mode_override FROM plugins WHERE id = \$1 FOR UPDATE/,
   });
 
   /**

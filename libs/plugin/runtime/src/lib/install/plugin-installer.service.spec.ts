@@ -22,7 +22,7 @@ import type { StaticAnalysisFinding, StaticAnalysisReport } from '@boardgamesemp
 import type { PluginArtifactDirectory, PluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import { buildPluginArtifactSha256 as sha } from '@boardgamesempire/plugin-contract';
 import type { PluginManifest } from '@boardgamesempire/plugin-manifest';
-import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
+import { buildPluginManifest, ManifestErrorCode, ManifestWarningCode } from '@boardgamesempire/plugin-manifest';
 import { Logger } from '@nestjs/common';
 import type { EventEmitter2 } from '@nestjs/event-emitter';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -31,6 +31,7 @@ import { join } from 'node:path';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import { PluginConsentActStaleError } from '../consent/plugin-consent-act.errors';
 import { PluginInstalledEvent } from '../events/plugin.events';
+import { PluginExecutionPolicy } from '../execution/plugin-execution-policy.service';
 import type { PluginGrantAuthorityService } from '../grants/plugin-grant-authority.service';
 import { PluginDirectoryLayoutError } from '../loader/loader.errors';
 import type { PluginDirectoryResolverService } from '../loader/plugin-directory-resolver.service';
@@ -231,6 +232,7 @@ describe('PluginInstallerService', () => {
       options,
       directories as unknown as PluginDirectoryResolverService,
       { getCorrelationId: () => 'corr-1' } as unknown as AuditContextService,
+      new PluginExecutionPolicy(new Set([PluginCategory.DataGateway])),
     );
   });
 
@@ -567,6 +569,28 @@ describe('PluginInstallerService', () => {
       expect(db.$transaction).not.toHaveBeenCalled();
       expect(db.plugin.create).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
+    });
+
+    it('installer.assess refuses an unsupported request with PluginInstallManifestError carrying the issue (#579)', async () => {
+      await writeManifest(buildPluginManifest({ executionMode: 'separate-process' }));
+
+      const failure = await service.assess(directory()).catch((error: unknown) => error);
+
+      expect(failure).toBeInstanceOf(PluginInstallManifestError);
+      expect((failure as PluginInstallManifestError).issues).toEqual([
+        expect.objectContaining({ code: ManifestErrorCode.EXECUTION_MODE_UNSUPPORTED, path: 'executionMode' }),
+      ]);
+      expect(analyzer.analyze).not.toHaveBeenCalled();
+    });
+
+    it('warns, and does not refuse, an in-process request where the category can run apart (#197)', async () => {
+      await writeManifest(buildPluginManifest({ category: 'data-gateway', executionMode: 'in-process' }));
+
+      const assessment = await service.assess(directory());
+
+      expect(assessment.validated.warnings).toEqual([
+        expect.objectContaining({ code: ManifestWarningCode.IN_PROCESS_REQUESTED, path: 'executionMode' }),
+      ]);
     });
 
     it("scans only the plugin's own files unless asked to go deeper (#1094)", async () => {

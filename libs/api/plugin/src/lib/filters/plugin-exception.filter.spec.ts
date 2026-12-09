@@ -39,6 +39,7 @@ import {
   PluginUpdateAuthorityError,
   PluginUpdateCriticalConfirmationError,
   PluginUpdateDataGatewayNameConflictError,
+  PluginUpdateExecutionModeOverrideError,
   PluginUpdateForbiddenPermissionError,
   PluginUpdateManifestError,
   PluginUpdateNoPendingError,
@@ -314,6 +315,24 @@ describe('PluginExceptionFilter', () => {
       expect(translate).toHaveBeenCalledWith(
         'errors.plugin.update_active_artifact_moved',
         expect.objectContaining({ args: { slug: 'sample', activeVersion: '2.2.0' } }),
+      );
+    });
+
+    it('PluginUpdateExecutionModeOverrideError maps to 409 and PLUGIN_UPDATE_EXECUTION_MODE_OVERRIDE (#197)', () => {
+      filter.catch(new PluginUpdateExecutionModeOverrideError('sample', 'feedback-sink'), host);
+
+      expect(rendered().getStatus()).toBe(Http.Conflict);
+      expect(body()).toEqual({
+        statusCode: 409,
+        error: 'Conflict',
+        message: 't:errors.plugin.update_execution_mode_override_unsupported',
+        code: 'PLUGIN_UPDATE_EXECUTION_MODE_OVERRIDE',
+        slug: 'sample',
+        category: 'feedback-sink',
+      });
+      expect(translate).toHaveBeenCalledWith(
+        'errors.plugin.update_execution_mode_override_unsupported',
+        expect.objectContaining({ args: { category: 'feedback-sink' } }),
       );
     });
 

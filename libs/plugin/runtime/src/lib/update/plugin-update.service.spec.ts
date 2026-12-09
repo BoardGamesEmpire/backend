@@ -3,6 +3,7 @@ import type { HouseholdPlugin, Permission, Plugin, PluginGrant, UserPlugin } fro
 import {
   PluginCategory,
   PluginConsentActKind,
+  PluginExecutionMode,
   PluginGrantScope,
   PluginGrantStatus,
   PluginScope,
@@ -17,7 +18,7 @@ import type { StaticAnalysisFinding, StaticAnalysisReport } from '@boardgamesemp
 import type { PluginArtifactDirectory, PluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import { buildPluginArtifactSha256 as sha } from '@boardgamesempire/plugin-contract';
 import type { PluginManifest } from '@boardgamesempire/plugin-manifest';
-import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
+import { buildPluginManifest, ManifestErrorCode, ManifestWarningCode } from '@boardgamesempire/plugin-manifest';
 import { Logger } from '@nestjs/common';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -33,6 +34,7 @@ import {
   UserPluginReconsentRequestedEvent,
   UserPluginUpdatedEvent,
 } from '../events/plugin.events';
+import { PluginExecutionPolicy } from '../execution/plugin-execution-policy.service';
 import type { PluginGrantAuthorityService } from '../grants/plugin-grant-authority.service';
 import type { PluginStaticAnalysisService } from '../install/plugin-static-analysis.service';
 import { PluginDirectoryLayoutError } from '../loader/loader.errors';
@@ -46,6 +48,7 @@ import {
   PluginUpdateAuthorityError,
   PluginUpdateCriticalConfirmationError,
   PluginUpdateDataGatewayNameConflictError,
+  PluginUpdateExecutionModeOverrideError,
   PluginUpdateForbiddenPermissionError,
   PluginUpdateManifestError,
   PluginUpdateNoPendingError,
@@ -229,6 +232,8 @@ describe('PluginUpdateService', () => {
   let service: PluginUpdateService;
   /** The category that locked read finds on the plugin's row (#1083). Defaults to the fixture plugin's. */
   let setLockedCategory: (category: PluginCategory) => void;
+  /** The execution mode override that locked read finds on the plugin's row (#197). Defaults to none. */
+  let setLockedOverride: (override: PluginExecutionMode | null) => void;
 
   const directory = (): PluginArtifactDirectory => ({
     slug: 'demo-sink',
@@ -284,6 +289,7 @@ describe('PluginUpdateService', () => {
       directories as unknown as PluginDirectoryResolverService,
       auditContext as unknown as AuditContextService,
       notifier,
+      new PluginExecutionPolicy(new Set([PluginCategory.DataGateway])),
     );
 
   beforeAll(() => {
@@ -338,10 +344,17 @@ describe('PluginUpdateService', () => {
     // answers with `pluginRowLock` (its category settable per test).
     // Activation takes no raw lock on the grants table (#1336), so any other
     // raw query is a failure.
-    let pluginRowLock: { category: PluginCategory } = { category: PluginCategory.FeedbackSink };
+    let pluginRowLock: { category: PluginCategory; execution_mode_override: PluginExecutionMode | null } = {
+      category: PluginCategory.FeedbackSink,
+      execution_mode_override: null,
+    };
 
     setLockedCategory = (category) => {
-      pluginRowLock = { category };
+      pluginRowLock = { ...pluginRowLock, category };
+    };
+
+    setLockedOverride = (override) => {
+      pluginRowLock = { ...pluginRowLock, execution_mode_override: override };
     };
 
     db.$queryRaw.mockImplementation(((strings: TemplateStringsArray) => {
@@ -428,6 +441,43 @@ describe('PluginUpdateService', () => {
       await writeManifest(buildPluginManifest());
 
       await expect(service.stage(input())).rejects.toThrow(PluginUpdateVersionConflictError);
+    });
+
+    it('update stage refuses an unsupported request (#579)', async () => {
+      await writeManifest(nextManifest({ executionMode: 'separate-process' }));
+
+      const failure = await service.stage(input()).catch((err: unknown) => err);
+
+      expect(failure).toBeInstanceOf(PluginUpdateManifestError);
+      expect(failure).toMatchObject({
+        source: 'new',
+        issues: [
+          expect.objectContaining({ code: ManifestErrorCode.EXECUTION_MODE_UNSUPPORTED, path: 'executionMode' }),
+        ],
+      });
+      expect(db.plugin.updateMany).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
+    });
+
+    it("update stage refuses when a separate-process override meets a category that can't run apart (#197)", async () => {
+      db.plugin.findUnique.mockResolvedValue(
+        makePlugin({ executionModeOverride: PluginExecutionMode.SeparateProcess }),
+      );
+      await writeManifest(nextManifest());
+
+      const failure = await service.stage(input()).catch((err: unknown) => err);
+
+      expect(failure).toBeInstanceOf(PluginUpdateExecutionModeOverrideError);
+      expect(failure).toMatchObject({ slug: 'demo-sink', category: 'feedback-sink' });
+      expect(db.plugin.updateMany).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
+    });
+
+    it('update stage lets an in-process override through whatever the category (#197)', async () => {
+      db.plugin.findUnique.mockResolvedValue(makePlugin({ executionModeOverride: PluginExecutionMode.InProcess }));
+      await writeManifest(nextManifest());
+
+      await expect(service.stage(input())).resolves.toMatchObject({ activated: true });
     });
 
     it('enforces bgeCompat on the NEW manifest', async () => {
@@ -1206,6 +1256,46 @@ describe('PluginUpdateService', () => {
         pendingStagingId: 'staging-a',
         installedSha256: 'old-sha',
       });
+    });
+
+    it('approve refuses when the override changed to SeparateProcess after staging (#197)', async () => {
+      // Staged with no override; a server admin set one before the approval.
+      // The activation's locked read is what sees it, so the refusal holds
+      // against a change that lands after the plugin was loaded.
+      db.plugin.findUnique.mockResolvedValue(pendingPlugin(nextManifest()));
+      setLockedOverride(PluginExecutionMode.SeparateProcess);
+
+      const failure = await service
+        .approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' })
+        .catch((err: unknown) => err);
+
+      expect(failure).toBeInstanceOf(PluginUpdateExecutionModeOverrideError);
+      expect(failure).toMatchObject({ slug: 'demo-sink', category: 'feedback-sink' });
+      expect(db.plugin.updateMany).not.toHaveBeenCalled();
+      expect(db.pluginConsentAct.create).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
+    });
+
+    it('approve refuses an override the next category cannot honour before any challenge or transaction (#197)', async () => {
+      // The loaded row already carries the override, so the refusal comes
+      // before the Critical confirmation a server admin could never satisfy
+      // usefully; the locked read inside the transaction stays the check that
+      // holds against a later change.
+      db.plugin.findUnique.mockResolvedValue(
+        pendingPlugin(nextManifest(), { executionModeOverride: PluginExecutionMode.SeparateProcess }),
+      );
+      db.permission.findMany.mockResolvedValue([
+        { ...feedbackRead, riskLevel: RiskLevel.Critical } as unknown as Permission,
+      ]);
+
+      const failure = await service
+        .approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' })
+        .catch((err: unknown) => err);
+
+      expect(failure).toBeInstanceOf(PluginUpdateExecutionModeOverrideError);
+      expect(failure).toMatchObject({ slug: 'demo-sink', category: 'feedback-sink' });
+      expect(db.$transaction).not.toHaveBeenCalled();
+      expect(db.$queryRaw).not.toHaveBeenCalled();
     });
 
     it('approval touches no plugin secret row (#581)', async () => {
@@ -3847,6 +3937,21 @@ describe('PluginUpdateService', () => {
       expect(assessment?.changes?.dataGatewayNameConflict).toBe('Demo Sink');
     });
 
+    // Staging answers 409 here, so the assessment names it: what the server
+    // admin is shown agrees with what staging does (#197, #1096).
+    it("names a separate-process override the next category can't honour as the refusal (#197)", async () => {
+      db.plugin.findUnique.mockResolvedValue(
+        makePlugin({ executionModeOverride: PluginExecutionMode.SeparateProcess, pendingVersion: '1.2.5' }),
+      );
+      await writeManifest(nextManifest());
+
+      const assessment = await service.assess(directory());
+
+      // Ahead of the staged update waiting, as staging checks the override first.
+      expect(assessment).toMatchObject({ activeVersion: '1.2.0', refusal: 'execution_mode_override_unsupported' });
+      expect(assessment?.changes).not.toBeNull();
+    });
+
     // Staging refuses this case, so the assessment says so itself; a client
     // does not have to work the refusal out from the changes (#1096).
     it('names a taken DataGateway name as the refusal when the update would be activated at once', async () => {
@@ -3921,6 +4026,43 @@ describe('PluginUpdateService', () => {
       expect(authority.isServerAdmin).not.toHaveBeenCalled();
       expect(analyzer.analyze).not.toHaveBeenCalled();
       expect(directories.confirm).not.toHaveBeenCalled();
+    });
+  });
+
+  // A repeated staging answers as the first did (ADR 0002), so the warnings
+  // are worked out again from the stored manifest, never stored (#197).
+  describe('stagingWarnings() (#197)', () => {
+    it('re-derives the warnings staging answered, from the staged or the active manifest', () => {
+      const asked = nextManifest({ category: 'data-gateway', executionMode: 'in-process' });
+      const plugin = makePlugin({
+        manifestJson: asked as unknown as Prisma.JsonValue,
+        pendingVersion: '1.3.0',
+        pendingManifestJson: asked as unknown as Prisma.JsonValue,
+      });
+
+      for (const manifest of ['pending', 'active'] as const) {
+        expect(service.stagingWarnings(plugin, manifest)).toEqual([
+          expect.objectContaining({ code: ManifestWarningCode.IN_PROCESS_REQUESTED, path: 'executionMode' }),
+        ]);
+      }
+    });
+
+    it('throws PluginUpdateManifestError, naming the stored manifest, when it no longer passes', () => {
+      const plugin = makePlugin({
+        pendingVersion: '1.3.0',
+        pendingManifestJson: nextManifest({ executionMode: 'separate-process' }) as unknown as Prisma.JsonValue,
+      });
+
+      let failure: unknown;
+
+      try {
+        service.stagingWarnings(plugin, 'pending');
+      } catch (err) {
+        failure = err;
+      }
+
+      expect(failure).toBeInstanceOf(PluginUpdateManifestError);
+      expect(failure).toMatchObject({ source: 'pending' });
     });
   });
 

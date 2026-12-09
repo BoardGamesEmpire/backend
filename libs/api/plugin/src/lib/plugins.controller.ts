@@ -454,12 +454,16 @@ export class PluginsController {
       'A forbidden import was not acknowledged exactly; the plugin artifact carries the version the plugin runs; ' +
       'the plugin already has a staged update, which an update approval or a rejection must answer first; the ' +
       'plugin artifact is for another plugin; another plugin artifact became active while the update was being ' +
-      'staged (PluginUpdateActiveArtifactMovedError — stage it again); or the update would be activated at once ' +
-      'and another DataGateway already has the name its DataGateway would take',
+      'staged (PluginUpdateActiveArtifactMovedError — stage it again); the update would be activated at once ' +
+      'and another DataGateway already has the name its DataGateway would take; or a server admin chose to run ' +
+      "the plugin in its own process and the update's category can't run that way " +
+      '(PLUGIN_UPDATE_EXECUTION_MODE_OVERRIDE — clear the choice first)',
   })
   @ApiResponse({
     status: Http.UnprocessableEntity,
-    description: "The update's plugin manifest is not valid, or requests a core permission that does not exist",
+    description:
+      "The update's plugin manifest is not valid, requests a core permission that does not exist, or asks to " +
+      "run in its own process where its category can't (EXECUTION_MODE_UNSUPPORTED among the issues)",
   })
   @ApiResponse({
     status: Http.ServiceUnavailable,
@@ -491,6 +495,7 @@ export class PluginsController {
         activated: staging.activated,
         plugin,
         dataGatewayNameConflict: staging.dataGatewayNameConflict,
+        warnings: [...staging.warnings],
       })),
     );
   }
@@ -527,7 +532,9 @@ export class PluginsController {
       '(PluginUpdateStagingReplacedError — read it again); or a challenge: Critical confirmation required ' +
       '(expectedSlugs, every Critical permission the approval newly confers, a denied one included); or the ' +
       'update makes the plugin a data-gateway plugin and another DataGateway already has the name its DataGateway would take ' +
-      '(dataGatewayName — rename that DataGateway, then approve again)',
+      '(dataGatewayName — rename that DataGateway, then approve again); or a server admin chose to run the plugin ' +
+      "in its own process and the update's category can't run that way " +
+      '(PLUGIN_UPDATE_EXECUTION_MODE_OVERRIDE — clear the choice, then approve again)',
   })
   @ApiResponse({
     status: Http.UnprocessableEntity,

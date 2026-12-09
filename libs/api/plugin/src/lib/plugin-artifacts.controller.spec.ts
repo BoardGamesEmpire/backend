@@ -1,10 +1,10 @@
 import type { AuditContextService } from '@bge/actor-context';
-import { Action, ResourceType, RiskLevel } from '@bge/database';
+import { Action, PluginCategory, PluginExecutionMode, ResourceType, RiskLevel } from '@bge/database';
 import type { SupportedLocalesService } from '@bge/i18n';
 import type { AppAbility } from '@bge/permissions';
 import { CHECK_POLICIES_KEY, PoliciesGuard, ScopeComposer } from '@bge/permissions';
 import type { PluginInventoryService, PluginUpdateAssessment } from '@bge/plugin';
-import { PluginConsentActLocaleError } from '@bge/plugin';
+import { PluginConsentActLocaleError, PluginExecutionPolicy } from '@bge/plugin';
 import type { MockAbilityService } from '@bge/testing';
 import { createMockAbilityService, MOCK_ACTING_USER_ID } from '@bge/testing';
 import 'reflect-metadata';
@@ -16,6 +16,9 @@ const SHA = 'a'.repeat(64);
 const SHOWN_RISKS = [{ permissionSlug: 'feedback:read', riskLevel: RiskLevel.Medium }];
 const SUPPORTED_LOCALES = { getSupportedTags: () => ['en', 'de'] } as unknown as SupportedLocalesService;
 const EXPIRES = new Date('2026-11-12T00:00:00.000Z');
+// DataGateway plugins can run in a separate process here, as they will once
+// the driver proxy ships; nothing else can (#197).
+const POLICY = new PluginExecutionPolicy(new Set([PluginCategory.DataGateway]));
 
 const manifest = {
   slug: 'demo-sink',
@@ -61,7 +64,11 @@ const receipt = (state: 'none' | 'installed' | 'uninstalled' = 'none') => ({
     analysis: { findings: [], scannedFileCount: 3, deepScannedFileCount: 0, truncated: false },
     dataGatewayNameConflict: null as string | null,
   },
-  installedPlugin: { state, version: state === 'none' ? null : '1.0.0' },
+  installedPlugin: {
+    state,
+    version: state === 'none' ? null : '1.0.0',
+    executionModeOverride: null as PluginExecutionMode | null,
+  },
   // What staging it as an update would do (#1096): nothing, for a slug nobody installed.
   update: null as PluginUpdateAssessment | null,
 });
@@ -109,6 +116,7 @@ describe('PluginArtifactsController (#1094)', () => {
       { defaultLocale } as never,
       SUPPORTED_LOCALES,
       scopeComposer,
+      POLICY,
     );
 
   beforeEach(() => {
@@ -134,6 +142,7 @@ describe('PluginArtifactsController (#1094)', () => {
       { defaultLocale: 'en' } as never,
       SUPPORTED_LOCALES,
       scopeComposer,
+      POLICY,
     );
   });
 
@@ -221,18 +230,64 @@ describe('PluginArtifactsController (#1094)', () => {
 
       expect(german.manifest.displayName).toBe('Demo-Senke');
       expect(german.checks[0]?.reason.value).toBe('Hält Spiele aktuell');
-      expect(german.manifest.executionMode).toBe('in-process');
+      expect(german.manifest.executionMode).toBe(PluginExecutionMode.InProcess);
       expect(german.locale).toBe('de');
     });
 
-    it('answers the execution mode the manifest names (#1094)', async () => {
-      const separate = receipt();
-      separate.assessment.validated.manifest = { ...manifest, executionMode: 'separate-process' } as typeof manifest;
-      receiver.receiveByLink.mockResolvedValue(separate);
+    // What will run is worked out with no override, as for a fresh install;
+    // what the author asked for is reported beside it, never obeyed (#197).
+    it('the receipt reports executionMode and requestedExecutionMode in PascalCase', async () => {
+      const read = async (overrides: Record<string, unknown>) => {
+        const artifact = receipt();
+        artifact.assessment.validated.manifest = { ...manifest, ...overrides } as typeof manifest;
+        receiver.receiveByLink.mockResolvedValue(artifact);
 
-      const result = await firstValueFrom(controller.post({ url: 'https://example.test/x.tgz', sha256: SHA }));
+        return (await firstValueFrom(controller.post({ url: 'https://example.test/x.tgz', sha256: SHA }))).manifest;
+      };
 
-      expect(result.manifest.executionMode).toBe('separate-process');
+      const silent = await read({});
+      const gateway = await read({ category: 'data-gateway', executionMode: 'in-process' });
+      const integration = await read({ executionMode: 'separate-process' });
+
+      expect(silent).toMatchObject({ executionMode: PluginExecutionMode.InProcess, requestedExecutionMode: null });
+      expect(gateway).toMatchObject({
+        executionMode: PluginExecutionMode.SeparateProcess,
+        requestedExecutionMode: PluginExecutionMode.InProcess,
+      });
+      expect(integration).toMatchObject({
+        executionMode: PluginExecutionMode.InProcess,
+        requestedExecutionMode: PluginExecutionMode.SeparateProcess,
+      });
+    });
+
+    // An update keeps the living plugin's override, which comes first in
+    // working out the mode; an uninstalled or absent plugin has none (#197).
+    it("the receipt for an update reports the installed plugin's override", async () => {
+      const read = async (
+        state: 'none' | 'installed' | 'uninstalled',
+        executionModeOverride: PluginExecutionMode | null,
+        overrides: Record<string, unknown>,
+      ) => {
+        const artifact = receipt(state);
+        artifact.installedPlugin.executionModeOverride = executionModeOverride;
+        artifact.assessment.validated.manifest = { ...manifest, ...overrides } as typeof manifest;
+        receiver.receiveByLink.mockResolvedValue(artifact);
+
+        return (await firstValueFrom(controller.post({ url: 'https://example.test/x.tgz', sha256: SHA }))).manifest;
+      };
+
+      const keptInProcess = await read('installed', PluginExecutionMode.InProcess, { category: 'data-gateway' });
+      const keptApart = await read('installed', PluginExecutionMode.SeparateProcess, {
+        executionMode: 'in-process',
+      });
+      const fresh = await read('uninstalled', null, { category: 'data-gateway' });
+
+      expect(keptInProcess).toMatchObject({ executionMode: PluginExecutionMode.InProcess });
+      expect(keptApart).toMatchObject({
+        executionMode: PluginExecutionMode.SeparateProcess,
+        requestedExecutionMode: PluginExecutionMode.InProcess,
+      });
+      expect(fresh).toMatchObject({ executionMode: PluginExecutionMode.SeparateProcess });
     });
 
     it('answers with no DataGateway name conflict when the install would meet none (#1083)', async () => {

@@ -45,6 +45,7 @@ import type { PluginArtifactStager } from '@bge/plugin-artifacts';
 import { ListScopeNotComposedError } from '@bge/shared';
 import type { MockAbilityService } from '@bge/testing';
 import { createMockAbilityService, MOCK_ACTING_USER_ID, shippedReadReaches } from '@bge/testing';
+import { ManifestWarningCode } from '@boardgamesempire/plugin-manifest';
 import { RequestMethod } from '@nestjs/common';
 import { ClsServiceManager } from 'nestjs-cls';
 import 'reflect-metadata';
@@ -352,7 +353,9 @@ describe('PluginsController (delegation)', () => {
       }),
     };
     stager = {
-      stage: jest.fn().mockResolvedValue({ plugin: STAGED_ROW, activated: false, dataGatewayNameConflict: null }),
+      stage: jest
+        .fn()
+        .mockResolvedValue({ plugin: STAGED_ROW, activated: false, dataGatewayNameConflict: null, warnings: [] }),
     };
     presentation = {
       presentPendingFromRow: jest.fn().mockResolvedValue(PRESENTATION),
@@ -728,7 +731,26 @@ describe('PluginsController (delegation)', () => {
         activated: false,
         plugin: DETAIL,
         dataGatewayNameConflict: null,
+        warnings: [],
       });
+    });
+
+    it('the update stage response carries warnings (#197)', async () => {
+      const warning = {
+        code: ManifestWarningCode.IN_PROCESS_REQUESTED,
+        path: 'executionMode',
+        message: 'The plugin asks to run inside the server.',
+      };
+      stager.stage.mockResolvedValue({
+        plugin: STAGED_ROW,
+        activated: false,
+        dataGatewayNameConflict: null,
+        warnings: [warning],
+      } as never);
+
+      const result = await firstValueFrom(controller.stageUpdate('demo-sink', { sha256: ARTIFACT_SHA }));
+
+      expect(result.warnings).toEqual([warning]);
     });
 
     it('says the update is active and names the process role when it was activated at once', async () => {
@@ -736,6 +758,7 @@ describe('PluginsController (delegation)', () => {
         plugin: ACTIVATED_ROW,
         activated: true,
         dataGatewayNameConflict: null,
+        warnings: [],
       } as never);
 
       const result = await firstValueFrom(controller.stageUpdate('demo-sink', { sha256: ARTIFACT_SHA }));
@@ -754,6 +777,7 @@ describe('PluginsController (delegation)', () => {
         plugin: STAGED_ROW,
         activated: false,
         dataGatewayNameConflict: 'Demo Gateway',
+        warnings: [],
       } as never);
 
       const result = await firstValueFrom(controller.stageUpdate('demo-sink', { sha256: ARTIFACT_SHA }));
@@ -776,6 +800,7 @@ describe('PluginsController (delegation)', () => {
         plugin: ALREADY_ACTIVE_ROW,
         activated: true,
         dataGatewayNameConflict: null,
+        warnings: [],
       } as never);
 
       const result = await firstValueFrom(controller.stageUpdate('demo-sink', { sha256: ARTIFACT_SHA }));
@@ -806,6 +831,7 @@ describe('PluginsController (delegation)', () => {
         plugin: ACTIVATED_ROW,
         activated: false,
         dataGatewayNameConflict: null,
+        warnings: [],
       } as never);
 
       await expect(

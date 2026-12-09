@@ -652,6 +652,83 @@ describe('validatePluginManifest', () => {
     });
   });
 
+  // The server, not the manifest, decides where a plugin runs. Install and
+  // update staging pass the categories that can run in a separate process;
+  // the author CLI and the loader's re-validation pass none (#197, #579).
+  describe('execution mode (#197)', () => {
+    const separateProcess: ManifestValidationOptions = {
+      ...options,
+      separateProcessCategories: new Set(['data-gateway']),
+    };
+
+    it('collects EXECUTION_MODE_UNSUPPORTED alongside other issues (#579)', () => {
+      const input = manifest({
+        executionMode: 'separate-process',
+        updateCheck: { url: 'http://plugin.example.com/latest.json' },
+      });
+
+      const error = expectRejection(input, ManifestErrorCode.EXECUTION_MODE_UNSUPPORTED, separateProcess);
+
+      expect(error.issues).toEqual(
+        expect.arrayContaining([
+          {
+            code: ManifestErrorCode.EXECUTION_MODE_UNSUPPORTED,
+            path: 'executionMode',
+            message:
+              "This plugin asks to run in its own process, and plugins of the 'feedback-sink' category can't run that way yet.",
+          },
+          expect.objectContaining({ code: ManifestErrorCode.UPDATE_CHECK_URL_INVALID }),
+        ]),
+      );
+      expect(error.issues).toHaveLength(2);
+    });
+
+    it('accepts a separate-process request in a category that can run apart (#579)', () => {
+      const result = validatePluginManifest(
+        manifest({ category: 'data-gateway', executionMode: 'separate-process' }),
+        separateProcess,
+      );
+
+      expect(result.manifest.executionMode).toBe('separate-process');
+      expect(result.warnings).toEqual([]);
+    });
+
+    it('no execution mode check without the option', () => {
+      const unsupported = validatePluginManifest(manifest({ executionMode: 'separate-process' }), options);
+      const inProcess = validatePluginManifest(manifest({ category: 'data-gateway', executionMode: 'in-process' }), {
+        ...options,
+        separateProcessCategories: undefined,
+      });
+
+      expect(unsupported.manifest.executionMode).toBe('separate-process');
+      expect(unsupported.warnings).toEqual([]);
+      expect(inProcess.warnings).toEqual([]);
+    });
+
+    it('warns IN_PROCESS_REQUESTED only for a category that can run apart', () => {
+      const apart = validatePluginManifest(
+        manifest({ category: 'data-gateway', executionMode: 'in-process' }),
+        separateProcess,
+      );
+      const inside = validatePluginManifest(manifest({ executionMode: 'in-process' }), separateProcess);
+      const silent = validatePluginManifest(
+        { ...manifest({ category: 'data-gateway' }), executionMode: undefined },
+        separateProcess,
+      );
+
+      expect(apart.warnings).toEqual([
+        {
+          code: ManifestWarningCode.IN_PROCESS_REQUESTED,
+          path: 'executionMode',
+          message:
+            "The plugin's author asks to run it inside the server. It runs in its own process unless a server admin chooses otherwise.",
+        },
+      ]);
+      expect(inside.warnings).toEqual([]);
+      expect(silent.warnings).toEqual([]);
+    });
+  });
+
   describe('scope coherence', () => {
     it("rejects a server-scope plugin requesting 'household'-consentable permission — no HouseholdPlugin surface exists to collect that consent", () => {
       const input = manifest();

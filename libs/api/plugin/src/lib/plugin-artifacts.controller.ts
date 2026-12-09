@@ -3,7 +3,13 @@ import { Action, ResourceType } from '@bge/database';
 import { SupportedLocalesService } from '@bge/i18n';
 import { AbilityService, CheckPolicies, PoliciesGuard, ScopeComposer } from '@bge/permissions';
 import type { PluginModuleOptions, PluginUpdateAssessment } from '@bge/plugin';
-import { MODULE_OPTIONS_TOKEN, PluginInventoryService, presentArtifactChecks } from '@bge/plugin';
+import {
+  MANIFEST_CATEGORY_TO_PRISMA,
+  MODULE_OPTIONS_TOKEN,
+  PluginExecutionPolicy,
+  PluginInventoryService,
+  presentArtifactChecks,
+} from '@bge/plugin';
 import type { PluginArtifactReceipt } from '@bge/plugin-artifacts';
 import { PluginArtifactInstaller, PluginArtifactReceiver } from '@bge/plugin-artifacts';
 import { resolveLocalizedString } from '@boardgamesempire/plugin-manifest';
@@ -95,6 +101,7 @@ export class PluginArtifactsController {
     @Inject(MODULE_OPTIONS_TOKEN) private readonly options: PluginModuleOptions,
     private readonly supportedLocales: SupportedLocalesService,
     private readonly scopeComposer: ScopeComposer,
+    private readonly executionPolicy: PluginExecutionPolicy,
   ) {}
 
   @ApiOperation({
@@ -283,6 +290,16 @@ export class PluginArtifactsController {
     const { manifest, warnings } = assessment.validated;
     const text = (value: Parameters<typeof resolveLocalizedString>[0]): string =>
       resolveLocalizedString(value, { locale: locale ?? defaultLocale, defaultLocale });
+    // What will run once installed or updated: an update keeps a living
+    // plugin's override, which comes first; a fresh install has none. The
+    // author's request is reported beside it, never obeyed (#197).
+    const executionMode = this.executionPolicy.modeOf(
+      {
+        category: MANIFEST_CATEGORY_TO_PRISMA[manifest.category],
+        executionModeOverride: installedPlugin.executionModeOverride,
+      },
+      manifest,
+    );
 
     return {
       artifact: {
@@ -302,7 +319,8 @@ export class PluginArtifactsController {
         category: manifest.category,
         scope: manifest.scope,
         bgeCompat: manifest.bgeCompat,
-        executionMode: manifest.executionMode ?? 'in-process',
+        executionMode: executionMode.effective,
+        requestedExecutionMode: executionMode.requested,
         outboundDomains: manifest.network.outboundDomains,
         features: manifest.features.map((feature) => ({
           name: feature.name,

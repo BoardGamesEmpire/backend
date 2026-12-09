@@ -1,4 +1,4 @@
-import { RiskLevel } from '@bge/database';
+import { PluginExecutionMode, RiskLevel } from '@bge/database';
 import type {
   PluginArtifactCheckPresentation,
   PluginUpdateAssessment,
@@ -9,16 +9,10 @@ import type {
   UpdateEscalationComparison,
 } from '@bge/plugin';
 import { PLUGIN_UPDATE_STAGING_REFUSALS } from '@bge/plugin';
-import type { ManifestWarning, ResolvedLocalizedString } from '@boardgamesempire/plugin-manifest';
-import {
-  ManifestWarningCode,
-  PLUGIN_CATEGORIES,
-  PLUGIN_CONSENT_SCOPES,
-  PLUGIN_EXECUTION_MODES,
-  PLUGIN_SCOPES,
-} from '@boardgamesempire/plugin-manifest';
+import type { ResolvedLocalizedString } from '@boardgamesempire/plugin-manifest';
+import { PLUGIN_CATEGORIES, PLUGIN_CONSENT_SCOPES, PLUGIN_SCOPES } from '@boardgamesempire/plugin-manifest';
 import { ApiProperty } from '@nestjs/swagger';
-import { UpdateEscalationDto } from './plugin-update.response';
+import { ManifestWarningDto, UpdateEscalationDto } from './plugin-update.response';
 
 /**
  * OpenAPI models for the install ingress's artifact read (#1094). Each class
@@ -91,10 +85,22 @@ class ArtifactManifestDto {
   bgeCompat!: string;
 
   @ApiProperty({
-    enum: PLUGIN_EXECUTION_MODES,
-    description: 'The execution mode the manifest asks for; in-process when it names none',
+    enum: PluginExecutionMode,
+    enumName: 'PluginExecutionMode',
+    description:
+      "The execution mode the plugin will run in, as the server works it out for the manifest's category. For " +
+      "an update of an installed plugin, a server admin's choice on that plugin comes first, since an update " +
+      "keeps it. The manifest's request doesn't change it.",
   })
-  executionMode!: string;
+  executionMode!: PluginExecutionMode;
+
+  @ApiProperty({
+    enum: PluginExecutionMode,
+    enumName: 'PluginExecutionMode',
+    nullable: true,
+    description: 'The execution mode the manifest asks for; null when it names none',
+  })
+  requestedExecutionMode!: PluginExecutionMode | null;
 
   @ApiProperty({
     oneOf: [
@@ -186,17 +192,6 @@ class ArtifactAnalysisDto {
   scannedFileCount!: number;
 }
 
-class ArtifactWarningDto implements ManifestWarning {
-  @ApiProperty({ enum: ManifestWarningCode, enumName: 'ManifestWarningCode' })
-  code!: ManifestWarningCode;
-
-  @ApiProperty()
-  path!: string;
-
-  @ApiProperty()
-  message!: string;
-}
-
 class InstalledPluginDto {
   @ApiProperty({
     enum: ['none', 'installed', 'uninstalled'],
@@ -285,7 +280,8 @@ class ArtifactUpdateDto implements Omit<PluginUpdateAssessment, 'changes'> {
       'recorded and changes nothing; for any other plugin artifact staging answers 409. ' +
       "active_manifest_unreadable: the plugin's stored active manifest cannot be read. data_gateway_name_taken: " +
       'the update would be activated at once, and another DataGateway already has the name its DataGateway would ' +
-      'take.',
+      'take. execution_mode_override_unsupported: a server admin chose to run the plugin in its own process, and ' +
+      "the update moves it to a category that can't run that way; staging answers 409 until the choice is cleared.",
   })
   refusal!: PluginUpdateStagingRefusal | null;
 
@@ -355,10 +351,10 @@ export class PluginArtifactResponseDto {
   analysis!: ArtifactAnalysisDto;
 
   @ApiProperty({
-    type: [ArtifactWarningDto],
+    type: [ManifestWarningDto],
     description: 'Author guidance from manifest validation; it never blocks an install',
   })
-  warnings!: ArtifactWarningDto[];
+  warnings!: ManifestWarningDto[];
 
   @ApiProperty({ type: InstalledPluginDto })
   installedPlugin!: InstalledPluginDto;

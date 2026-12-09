@@ -12,8 +12,8 @@ import type {
   UpdateEscalation,
   UpdateEscalationComparison,
 } from '@bge/plugin';
-import type { PluginConsentScopeValue } from '@boardgamesempire/plugin-manifest';
-import { PLUGIN_CONSENT_SCOPES } from '@boardgamesempire/plugin-manifest';
+import type { ManifestWarning, PluginConsentScopeValue } from '@boardgamesempire/plugin-manifest';
+import { ManifestWarningCode, PLUGIN_CONSENT_SCOPES } from '@boardgamesempire/plugin-manifest';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { PluginInventoryDetailDto } from './plugin-inventory.response';
 import { PluginRowDto } from './plugin-write.response';
@@ -259,6 +259,18 @@ export class ApprovePluginUpdateResponseDto {
   reconsentUserUnits!: ReconsentUserUnitDto[];
 }
 
+/** Author guidance from validating a plugin manifest; it never blocks (#1094, #197). */
+export class ManifestWarningDto implements ManifestWarning {
+  @ApiProperty({ enum: ManifestWarningCode, enumName: 'ManifestWarningCode' })
+  code!: ManifestWarningCode;
+
+  @ApiProperty()
+  path!: string;
+
+  @ApiProperty()
+  message!: string;
+}
+
 /** What staging an update from a plugin artifact answers, whether it was activated at once or staged (#1096). */
 export class StagePluginUpdateResponseDto {
   @ApiProperty({
@@ -293,4 +305,13 @@ export class StagePluginUpdateResponseDto {
       'renamed. Null once the update is activated.',
   })
   dataGatewayNameConflict!: string | null;
+
+  @ApiProperty({
+    type: [ManifestWarningDto],
+    description:
+      "Author guidance from validating the update's plugin manifest; it never blocks the update. A staging " +
+      'already done by an earlier request answers the same warnings, worked out again from the stored manifest; ' +
+      'they are empty then only when that manifest no longer passes validation.',
+  })
+  warnings!: ManifestWarningDto[];
 }

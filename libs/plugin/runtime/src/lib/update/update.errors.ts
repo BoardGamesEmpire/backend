@@ -1,5 +1,5 @@
 import type { StaticAnalysisFinding } from '@boardgamesempire/plugin-analysis';
-import type { ManifestIssue } from '@boardgamesempire/plugin-manifest';
+import type { ManifestIssue, PluginCategoryValue } from '@boardgamesempire/plugin-manifest';
 
 /**
  * Typed failures for the update pipeline (#59 Phase C3). Domain errors, not
@@ -110,6 +110,28 @@ export class PluginUpdateVersionConflictError extends Error {
     public readonly version: string,
   ) {
     super(`Plugin '${slug}' version '${version}' is already active — an update must carry a different version`);
+  }
+}
+
+/**
+ * A server admin chose to run this plugin in a separate process, and the
+ * update moves it to a category that can't run that way (#197). The override
+ * is admin-owned and an update keeps it, so the update is refused, at staging
+ * and again under the activation's lock, rather than leaving the plugin with
+ * an override nothing can honour. Clearing the override lets the update
+ * through. `category` is in the manifest's vocabulary.
+ */
+export class PluginUpdateExecutionModeOverrideError extends Error {
+  override readonly name = 'PluginUpdateExecutionModeOverrideError';
+
+  constructor(
+    public readonly slug: string,
+    public readonly category: PluginCategoryValue,
+  ) {
+    super(
+      `Plugin '${slug}' has a server admin's choice to run in a separate process, and its update moves it to the ` +
+        `'${category}' category, which can't run that way; clear the choice before updating`,
+    );
   }
 }
 

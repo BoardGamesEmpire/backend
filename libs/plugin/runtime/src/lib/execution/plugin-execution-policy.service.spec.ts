@@ -69,6 +69,18 @@ describe('PluginExecutionPolicy', () => {
     }
   });
 
+  // Update staging and approval refuse what this refuses, and the admin
+  // override route asks the same question, so the rule lives here once (#197).
+  it("overrideHonoured: only a SeparateProcess override in a category that can't run apart is refused", () => {
+    for (const category of Object.values(PluginCategory)) {
+      expect(policy.overrideHonoured(null, category)).toBe(true);
+      expect(policy.overrideHonoured(PluginExecutionMode.InProcess, category)).toBe(true);
+      expect(policy.overrideHonoured(PluginExecutionMode.SeparateProcess, category)).toBe(
+        category === PluginCategory.DataGateway,
+      );
+    }
+  });
+
   it('names the separate-process categories in the manifest vocabulary', () => {
     expect(policy.separateProcessManifestCategories()).toEqual(new Set(['data-gateway']));
   });

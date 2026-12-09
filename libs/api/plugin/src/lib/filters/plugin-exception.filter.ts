@@ -66,6 +66,7 @@ import {
   PluginUpdateAuthorityError,
   PluginUpdateCriticalConfirmationError,
   PluginUpdateDataGatewayNameConflictError,
+  PluginUpdateExecutionModeOverrideError,
   PluginUpdateForbiddenPermissionError,
   PluginUpdateManifestError,
   PluginUpdateNoPendingError,
@@ -473,6 +474,14 @@ function buildRenderers(): RendererMap {
       pendingVersion: exception.pendingVersion,
       incomingVersion: exception.incomingVersion,
     },
+  }));
+
+  // A server admin's separate-process override that the update's category
+  // can't honour: clearing the override lets the update through (#197).
+  renders(PluginUpdateExecutionModeOverrideError, (exception) => ({
+    status: Http.Conflict,
+    message: t('errors.plugin.update_execution_mode_override_unsupported', { category: exception.category }),
+    fields: { slug: exception.slug, category: exception.category },
   }));
 
   // Another plugin artifact became active while the update was being staged,

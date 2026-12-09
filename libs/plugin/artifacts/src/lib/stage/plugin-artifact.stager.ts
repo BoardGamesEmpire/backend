@@ -13,6 +13,7 @@ import {
   PluginUpdateUnknownCorePermissionError,
 } from '@bge/plugin';
 import type { PluginArtifactDirectory, PluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
+import type { ManifestWarning } from '@boardgamesempire/plugin-manifest';
 import { Injectable, Logger } from '@nestjs/common';
 import { PluginArtifactBelongsToAnotherPluginError, PluginArtifactNotFoundError } from '../artifacts.errors';
 import { parseRequestedSha256 } from '../receive/requested-sha256';
@@ -46,6 +47,13 @@ export interface PluginArtifactStagingResult {
   readonly dataGatewayNameConflict: string | null;
 
   readonly plugin: Plugin;
+
+  /**
+   * Author guidance from validating the new manifest, as the update service
+   * found it (#197). A staging that was already done answers the same ones,
+   * worked out again from the manifest the plugin's row holds (ADR 0002).
+   */
+  readonly warnings: readonly ManifestWarning[];
 }
 
 /**
@@ -157,6 +165,7 @@ export class PluginArtifactStager {
         plugin: result.plugin,
         activated: result.activated,
         dataGatewayNameConflict: result.dataGatewayNameConflict,
+        warnings: result.warnings,
       };
     } catch (err) {
       // A concurrent staging of the same checksum, as from a double click,
@@ -201,11 +210,21 @@ export class PluginArtifactStager {
    */
   private async alreadyDone(plugin: Plugin, sha256: PluginArtifactSha256): Promise<PluginArtifactStagingResult | null> {
     if (plugin.pendingSha256 === sha256) {
-      return { plugin, activated: false, dataGatewayNameConflict: await this.stagedNameConflict(plugin) };
+      return {
+        plugin,
+        activated: false,
+        dataGatewayNameConflict: await this.stagedNameConflict(plugin),
+        warnings: this.repeatedWarnings(plugin, 'pending'),
+      };
     }
 
     if (plugin.installedSha256 === sha256) {
-      return { plugin, activated: true, dataGatewayNameConflict: null };
+      return {
+        plugin,
+        activated: true,
+        dataGatewayNameConflict: null,
+        warnings: this.repeatedWarnings(plugin, 'active'),
+      };
     }
 
     return null;
@@ -220,6 +239,25 @@ export class PluginArtifactStager {
     }
 
     return this.alreadyDone(plugin, sha256);
+  }
+
+  /**
+   * The warnings the first staging answered, for a repeat of it: worked out
+   * again by the update service from the manifest this row holds, staged or
+   * active, with the validation staging ran (#197, ADR 0002). A manifest that
+   * no longer passes it, as after a BGE upgrade past its range, answers none:
+   * the staging is done, and must still answer, as for the DataGateway name.
+   */
+  private repeatedWarnings(plugin: Plugin, manifest: 'pending' | 'active'): readonly ManifestWarning[] {
+    try {
+      return this.updates.stagingWarnings(plugin, manifest);
+    } catch (err) {
+      if (err instanceof PluginUpdateManifestError) {
+        return [];
+      }
+
+      throw err;
+    }
   }
 
   /**
