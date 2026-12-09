@@ -1,48 +1,13 @@
 import { build as bundle } from 'esbuild';
-import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-
-/** `libs/`, which this folder sits four levels under. */
-const LIBS_DIR = path.join(__dirname, '..', '..', '..', '..', '..');
-
-/**
- * The CLI that bundles a plugin's separate process. The plugin runtime's
- * specs and the coordinator build run it too, so the bundle these specs fork
- * is the one the server ships (#197).
- */
-const CHILD_BUILD_CLI = path.join(
-  LIBS_DIR,
-  'plugin',
-  'runtime',
-  'src',
-  'lib',
-  'separate-process',
-  'child',
-  'build-plugin-child.mjs',
-);
 
 const FIXTURE_ENTRY = path.join(__dirname, 'in-memory-gateway-plugin.fixture.ts');
 const STUBS_DIR = path.join(__dirname, 'stubs');
 
 /** The export condition that resolves a workspace package to its sources, as `tsconfig.base.json` names it. */
 const WORKSPACE_SOURCE_CONDITION = '@board-games-empire/backend';
-
-/**
- * Bundles a plugin's separate process into a new temp folder and returns the
- * bundle's path (#197). The caller removes the folder (`path.dirname` of the
- * path) when it's done.
- */
-export function buildPluginChildBundle(): string {
-  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'bge-plugin-host-child-')));
-  // `.cjs`, the name the server ships, so no package.json above it changes how it loads.
-  const outfile = path.join(dir, 'plugin-child.cjs');
-
-  execFileSync(process.execPath, [CHILD_BUILD_CLI, outfile], { stdio: 'pipe' });
-
-  return outfile;
-}
 
 /** The fixture plugin as it lies in an artifact directory. */
 export interface PlacedFixturePlugin {

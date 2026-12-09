@@ -1,19 +1,19 @@
 import type { WireError } from './protocol';
 
 /**
- * Errors across the process boundary (#197). A class can't cross: the host's
- * `PluginHttpRequestFailedError` isn't the child's, and the child's isn't the
- * host's. So an error travels as data, and each side rebuilds a plain class
- * of the same `name`. Plugins tell errors apart by `name` and `code`, never
- * `instanceof`, in either execution mode: an in-process plugin's bundled copy
- * of the contract isn't the server's class either.
+ * Errors across the process boundary (#197). A class can't cross: the
+ * server's `PluginHttpRequestFailedError` isn't the child's, and the child's
+ * isn't the server's. So an error travels as data, and each side rebuilds a
+ * plain class of the same `name`. Plugins tell errors apart by `name` and
+ * `code`, never `instanceof`, in either execution mode: an in-process
+ * plugin's bundled copy of the contract isn't the server's class either.
  *
  * The child bundle imports this module, so it imports nothing but a type.
  */
 
 /**
- * The call a request belongs to has ended, or never existed. The host refuses
- * it rather than run it as the plugin's Server-wide self.
+ * The call a request belongs to has ended, or never existed. The server
+ * refuses it rather than run it as the plugin's Server-wide self.
  */
 export class PluginCallEndedError extends Error {
   override readonly name = 'PluginCallEndedError';

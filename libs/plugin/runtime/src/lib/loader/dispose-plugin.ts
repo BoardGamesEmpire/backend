@@ -2,11 +2,12 @@ import { describeThrown } from '@bge/logger';
 import { PLUGIN_DISPOSE_TIMEOUT_MS } from '@boardgamesempire/plugin-contract';
 import type { Logger } from '@nestjs/common';
 import { pluginDisposeOf } from './plugin-dispose-of';
+import type { RunAsPlugin } from './run-as-plugin';
 import { disposeHookWarning, settleWithin } from './within-bound';
 
 export interface DisposePluginInput {
   /** Runs `work` as the plugin: its actor, never the authority of whatever caused the drop (#1686). */
-  readonly asPlugin: <T>(reason: string, work: () => T) => T;
+  readonly asPlugin: RunAsPlugin;
 
   readonly logger: Logger;
   readonly product: unknown;

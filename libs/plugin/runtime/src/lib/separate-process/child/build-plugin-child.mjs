@@ -14,9 +14,9 @@
 //  - every import the bundle keeps is a `node:` built-in;
 //  - every file bundled is one the child may carry: under `separate-process/`,
 //    or `config/deep-freeze.ts`, `context/fetched-response.ts`,
-//    `loader/plugin-factory-of.ts` and `loader/plugin-dispose-of.ts`, each
-//    reached by a relative import, so no path alias or workspace package
-//    slips in;
+//    `loader/plugin-factory-of.ts`, `loader/plugin-dispose-of.ts` and
+//    `loader/within-bound.ts`, each reached by a relative import, so no path
+//    alias or workspace package slips in;
 //  - the output is one file, with no `require` of a relative or absolute path.
 //
 // The plugin itself is imported with an `import()` of an expression, which
@@ -37,6 +37,7 @@ const ALLOWED_FILES = new Set([
   'context/fetched-response.ts',
   'loader/plugin-factory-of.ts',
   'loader/plugin-dispose-of.ts',
+  'loader/within-bound.ts',
 ]);
 
 const RELATIVE_REQUIRE = /\brequire\(\s*["'`](?:\.{1,2})?\//;

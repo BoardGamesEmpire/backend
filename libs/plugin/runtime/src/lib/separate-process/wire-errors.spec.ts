@@ -13,8 +13,8 @@ import {
 /** A rebuilt error read for the fields a plugin can see on it. */
 type WireErrorLike = Error & Record<string, unknown>;
 
-// The error crosses the process boundary as data (#197): the host's classes
-// don't exist in the child, and the child's don't exist in the host. Plugins
+// The error crosses the process boundary as data (#197): the server's classes
+// don't exist in the child, and the child's don't exist in the server. Plugins
 // tell errors apart by `name` and `code`, never `instanceof`.
 describe('wire errors (#197)', () => {
   const crossed = <T>(value: T): T => deserialize(serialize(value));

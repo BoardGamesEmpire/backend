@@ -38,7 +38,7 @@ class FakeRefreshes {
 /**
  * The loader's starter for a plugin whose effective execution mode is a
  * separate process (#197): it starts the process through the factory, and
- * answers with what the host app's process product for the category builds
+ * answers with what the app's process product for the category builds
  * over it. The process itself is a fake; its own specs fork the real one.
  */
 describe('SeparateProcessPluginStarter (#197)', () => {
@@ -94,12 +94,13 @@ describe('SeparateProcessPluginStarter (#197)', () => {
     const started = await starterWith().start(input);
 
     expect(processes.start).toHaveBeenCalledWith({
+      category: PluginCategory.DataGateway,
       slug: 'acme-games',
       pluginId: 'plg_acme',
       rootDir: input.rootDir,
       entrypoint: input.entrypoint,
       emits: ['plugin.acme-games.synced'],
-      hostContext: context,
+      serverContext: context,
       runAsPlugin: expect.any(Function),
     });
     expect(started.product).toBe('what stands for the product');

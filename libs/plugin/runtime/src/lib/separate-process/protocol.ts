@@ -100,7 +100,7 @@ export type ChildRequest =
   | { args: []; callId: number | null; id: number; kind: 'http.abort'; t: 'request' }
   | { args: []; callId: number | null; id: number; kind: 'config.unit' | 'secrets.unit'; t: 'request' };
 
-export type HostMessage =
+export type ServerMessage =
   | {
       actor: PluginActorView | null;
       config: Record<string, unknown>;

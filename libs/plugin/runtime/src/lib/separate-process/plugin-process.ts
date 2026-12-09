@@ -11,13 +11,17 @@ import { Observable } from 'rxjs';
 import { PluginProcessExitedError, PluginProcessLoadTimeoutError } from '../context/context.errors';
 import { toWireResponse } from '../context/fetched-response';
 import { PluginEmitNotDeclaredError } from '../loader/loader.errors';
+import type { RunAsPlugin } from '../loader/run-as-plugin';
+import { settleWithin } from '../loader/within-bound';
+import { Listeners } from '../util/listeners';
 import { childForkOptions } from './child-environment';
 import type { ChildFrame, PluginRequest, RequestFrame } from './child-frames';
 import { childFrameOf, pluginRequestOf } from './child-frames';
 import { truncateLogMessage } from './child/child-context';
 import { OutputLines } from './output-lines';
-import type { CallTarget, HostMessage, WireError } from './protocol';
+import type { CallTarget, ServerMessage, WireError } from './protocol';
 import { PROTOCOL_VERSION } from './protocol';
+import { fromRootScope } from './root-scope';
 import { fromWireError, PluginCallEndedError, PluginProcessBusyError, toWireError } from './wire-errors';
 
 /** How long a plugin's separate process gets to say it has loaded the plugin, before the server ends it (#197). */
@@ -52,25 +56,6 @@ const OUTPUT_DRAIN_GRACE_MS = 2_000;
  */
 const SERVER_WIDE_SCOPE_REASON = 'plugin-separate-process';
 
-/**
- * Runs work in the scope this module loaded in, which is the server's
- * startup: no request, job or call exists yet, so nobody's actor is in scope
- * there (#197).
- *
- * A plugin's process is started while the server acts for someone, a server
- * admin who enables the plugin, say, and Node hands on every later frame,
- * output line and timer of a process in the scope it was forked in. Forked
- * from here, none of that carries whoever started it.
- */
-const fromRootScope = AsyncLocalStorage.snapshot();
-
-/**
- * Runs `work` as the plugin's Server-wide self, with `reason` as what caused
- * it. The process calls it from the root scope only, where nobody is in
- * scope, so the reason alone says what caused the work.
- */
-export type RunAsPlugin = <T>(reason: string, work: () => T) => T;
-
 export interface PluginProcessStartInput {
   /** The bundle the process runs (`plugin-child.cjs`), which loads the plugin's own entrypoint. */
   readonly childEntrypoint: string;
@@ -85,13 +70,6 @@ export interface PluginProcessStartInput {
   /** The plugin's entrypoint, by its real path inside `rootDir`. */
   readonly entrypoint: string;
 
-  /**
-   * The plugin's context on the server. Everything the plugin asks for runs
-   * through it, so the declared outbound domains, the outbound HTTP policy
-   * and the activity counts (#67) apply as they do in-process.
-   */
-  readonly hostContext: PluginContext;
-
   readonly logger: Logger;
 
   /** The cap on the process's heap, in MiB. */
@@ -102,7 +80,19 @@ export interface PluginProcessStartInput {
   /** The plugin's artifact directory: the one folder the process can read. */
   readonly rootDir: string;
 
+  /**
+   * Runs work as the plugin's Server-wide self. The process calls it from
+   * the root scope only, where nobody is in scope, so the reason alone says
+   * what caused the work.
+   */
   readonly runAsPlugin: RunAsPlugin;
+
+  /**
+   * The plugin's context on the server. Everything the plugin asks for runs
+   * through it, so the declared outbound domains, the outbound HTTP policy
+   * and the activity counts (#67) apply as they do in-process.
+   */
+  readonly serverContext: PluginContext;
 
   /** Aborting it while the plugin loads ends the process and fails the load with the signal's reason. */
   readonly signal?: AbortSignal;
@@ -144,7 +134,7 @@ type AnsweredRequest = Exclude<PluginRequest, { kind: 'http.abort' }>;
  *
  * The child holds no authority. Each thing the plugin's context offers is a
  * request the child sends here, and the server does it through the plugin's
- * own context (`hostContext`): the HTTP client that holds the plugin to its
+ * own context (`serverContext`): the HTTP client that holds the plugin to its
  * declared outbound domains and the outbound HTTP policy, the event bus that
  * refuses an undeclared emit, the unit settings read for the acting consent
  * unit. So the plugin can do nothing here it couldn't do in-process, and its
@@ -227,7 +217,7 @@ export class PluginProcess {
   /** Whether the server asked the process to go, so its exit is no surprise. */
   private exitExpected = false;
 
-  private readonly hostContext: PluginContext;
+  private readonly serverContext: PluginContext;
   private loadedProductKind: ProductKind | null = null;
 
   /** The load, while the child hasn't answered it. */
@@ -236,7 +226,7 @@ export class PluginProcess {
   private readonly logger: Logger;
   private nextCallId = 1;
   private outputDrainGrace: ReturnType<typeof setTimeout> | undefined;
-  private readonly pongListeners = new Set<(seq: number) => void>();
+  private readonly pongListeners: Listeners<number>;
 
   /** What stops each request the server is answering, by the child's id for it. */
   private readonly requests = new Map<number, AbortController>();
@@ -255,10 +245,14 @@ export class PluginProcess {
     input: PluginProcessStartInput,
   ) {
     this.declaredEmits = new Set(input.emits);
-    this.hostContext = input.hostContext;
+    this.serverContext = input.serverContext;
     this.logger = input.logger;
     this.runAsPlugin = input.runAsPlugin;
     this.slug = input.slug;
+    this.pongListeners = new Listeners(
+      this.logger,
+      () => `Plugin '${this.slug}': a listener for its separate process's pongs failed`,
+    );
     this.exited = new Promise((resolve) => {
       this.resolveExited = resolve;
     });
@@ -296,7 +290,7 @@ export class PluginProcess {
       this.calls.set(id, { subscriber, run: AsyncLocalStorage.snapshot() });
 
       try {
-        this.send({ t: 'call', id, target, op, args, actor: this.hostContext.actor.current() });
+        this.send({ t: 'call', id, target, op, args, actor: this.serverContext.actor.current() });
       } catch (err) {
         // An argument the channel can't carry, or an actor the context can't describe.
         this.calls.delete(id);
@@ -323,8 +317,8 @@ export class PluginProcess {
     try {
       this.send({
         t: 'snapshot',
-        config: this.hostContext.config.current(),
-        secrets: this.hostContext.secrets.current(),
+        config: this.serverContext.config.current(),
+        secrets: this.serverContext.secrets.current(),
       });
     } catch (err) {
       logFailure(this.logger, `Plugin '${this.slug}': could not send its separate process a refreshed snapshot`, err);
@@ -361,11 +355,7 @@ export class PluginProcess {
 
   /** Hears each pong the child sends; the function it returns stops that. */
   onPong(listener: (seq: number) => void): () => void {
-    this.pongListeners.add(listener);
-
-    return (): void => {
-      this.pongListeners.delete(listener);
-    };
+    return this.pongListeners.add(listener);
   }
 
   private listen(): void {
@@ -454,10 +444,10 @@ export class PluginProcess {
           identity: { pluginId: input.pluginId, slug: this.slug },
           // The actor the plugin sees outside every call, read in the scope
           // the server answers its requests in then.
-          actor: this.runAsPlugin(SERVER_WIDE_SCOPE_REASON, () => this.hostContext.actor.current()),
-          config: this.hostContext.config.current(),
+          actor: this.runAsPlugin(SERVER_WIDE_SCOPE_REASON, () => this.serverContext.actor.current()),
+          config: this.serverContext.config.current(),
           emits: [...this.declaredEmits],
-          secrets: this.hostContext.secrets.current(),
+          secrets: this.serverContext.secrets.current(),
         });
       } catch (err) {
         fail(err);
@@ -473,17 +463,12 @@ export class PluginProcess {
     this.exitExpected = true;
     this.send({ t: 'dispose' });
 
+    // The wait's timer is unref'd: the process itself keeps the server up
+    // for as long as this matters.
     const bound = PLUGIN_DISPOSE_TIMEOUT_MS + PLUGIN_PROCESS_EXIT_MARGIN_MS;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timedOut = new Promise<'timed-out'>((resolve) => {
-      // Unref'd: the process itself keeps the server up for as long as this matters.
-      timer = setTimeout(() => resolve('timed-out'), bound).unref();
-    });
+    const wait = await settleWithin(() => this.exited, bound);
 
-    const outcome = await Promise.race([this.exited.then(() => 'exited' as const), timedOut]);
-    clearTimeout(timer);
-
-    if (outcome === 'timed-out') {
+    if (wait.ended === 'timed-out') {
       this.logger.warn(
         `Plugin '${this.slug}': its separate process did not exit within ${bound} ms of being asked to dispose, ` +
           'so the server ended it',
@@ -494,7 +479,7 @@ export class PluginProcess {
   }
 
   /** Sends one frame. A closed channel takes nothing and says so to nobody; a frame it can't clone throws. */
-  private send(frame: HostMessage): void {
+  private send(frame: ServerMessage): void {
     if (this.exit === null) {
       this.child.send(frame, ignoreSendFailure);
     }
@@ -556,7 +541,7 @@ export class PluginProcess {
         return;
       case 'log':
         // Cut here too: only the child's own logger cuts, and a plugin can send a frame by hand.
-        this.hostContext.logger[frame.level](truncateLogMessage(frame.message));
+        this.serverContext.logger[frame.level](truncateLogMessage(frame.message));
         return;
       case 'emit':
         this.emit(frame);
@@ -565,7 +550,7 @@ export class PluginProcess {
         this.countRefusedEmit(frame);
         return;
       case 'pong':
-        this.heardPong(frame.seq);
+        this.pongListeners.tell(frame.seq);
         return;
       case 'disposed':
         // The exit that follows is what the server waits for.
@@ -654,7 +639,7 @@ export class PluginProcess {
     switch (request.kind) {
       case 'http.fetch': {
         const [url, init] = request.args;
-        const response = await this.hostContext.http.fetch(url, {
+        const response = await this.serverContext.http.fetch(url, {
           // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- the contract types GET and POST only, but a JavaScript plugin can name any method: in-process it reaches the server's HTTP client as given, so it does from a separate process too (#1083)
           method: (init.method ?? 'GET') as PluginHttpRequest['method'],
           headers: Object.fromEntries(init.headers),
@@ -666,9 +651,9 @@ export class PluginProcess {
       }
 
       case 'config.unit':
-        return this.hostContext.config.unit();
+        return this.serverContext.config.unit();
       case 'secrets.unit':
-        return this.hostContext.secrets.unit();
+        return this.serverContext.secrets.unit();
     }
   }
 
@@ -715,7 +700,7 @@ export class PluginProcess {
     }
 
     try {
-      scope(() => this.hostContext.events.emit(frame.name, frame.payload));
+      scope(() => this.serverContext.events.emit(frame.name, frame.payload));
     } catch (err) {
       if (!(err instanceof PluginEmitNotDeclaredError)) {
         this.logger.warn(
@@ -748,22 +733,12 @@ export class PluginProcess {
     }
 
     try {
-      scope(() => this.hostContext.events.emit(frame.event, undefined));
+      scope(() => this.serverContext.events.emit(frame.event, undefined));
     } catch (err) {
       if (!(err instanceof PluginEmitNotDeclaredError)) {
         this.logger.warn(
           `Plugin '${this.slug}': counting an emit its separate process refused failed: ${describeThrown(err)}`,
         );
-      }
-    }
-  }
-
-  private heardPong(seq: number): void {
-    for (const listener of [...this.pongListeners]) {
-      try {
-        listener(seq);
-      } catch (err) {
-        logFailure(this.logger, `Plugin '${this.slug}': a listener for its separate process's pongs failed`, err);
       }
     }
   }

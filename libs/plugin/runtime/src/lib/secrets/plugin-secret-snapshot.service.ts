@@ -13,6 +13,7 @@ import { declaredSecretsOf } from '../config/settings-part';
 import { revalidateStoredManifest } from '../manifest/stored-manifest';
 import type { PluginModuleOptions } from '../plugin-module.options';
 import { MODULE_OPTIONS_TOKEN } from '../plugin-module.options';
+import { Listeners } from '../util/listeners';
 import { PluginSecretService } from './plugin-secret.service';
 import { createUndecryptableSecretLog } from './undecryptable-secret-log';
 
@@ -82,7 +83,10 @@ export class PluginSecretSnapshotService implements OnModuleInit {
   /** Numbers each refresh in the order they start. */
   private refreshCount = 0;
 
-  private readonly refreshListeners = new Set<(slug: string) => void>();
+  private readonly refreshListeners = new Listeners<string>(
+    this.logger,
+    (slug) => `A listener for the secrets refresh of plugin '${slug}' failed`,
+  );
 
   constructor(
     private readonly db: DatabaseService,
@@ -118,9 +122,11 @@ export class PluginSecretSnapshotService implements OnModuleInit {
       const values = await this.reveal(slug, pluginId, manifest);
       this.settle(slug, refresh, values);
     } catch (err) {
-      this.logger.error(
+      logFailure(
+        this.logger,
         `Failed to read the server secrets of plugin '${slug}' as it loads, so it starts without them ` +
-          `until the next reload: ${err instanceof Error ? err.message : err}`,
+          'until the next reload',
+        err,
       );
     }
   }
@@ -154,11 +160,7 @@ export class PluginSecretSnapshotService implements OnModuleInit {
    * listeners.
    */
   onRefreshed(listener: (slug: string) => void): () => void {
-    this.refreshListeners.add(listener);
-
-    return (): void => {
-      this.refreshListeners.delete(listener);
-    };
+    return this.refreshListeners.add(listener);
   }
 
   /** Re-reads one loaded plugin's server secrets and swaps its snapshot. A slug never primed is ignored. */
@@ -168,7 +170,8 @@ export class PluginSecretSnapshotService implements OnModuleInit {
     }
 
     if (await this.reread(slug, this.startRefresh())) {
-      this.tellRefreshed(slug);
+      // Outside the refresh's own error handling: a listener's failure is its own.
+      this.refreshListeners.tell(slug);
     }
   }
 
@@ -221,24 +224,9 @@ export class PluginSecretSnapshotService implements OnModuleInit {
 
       return this.settle(slug, refresh, values);
     } catch (err) {
-      this.logger.error(
-        `Failed to refresh the server secrets of plugin '${slug}', keeping the ones it has: ${
-          err instanceof Error ? err.message : err
-        }`,
-      );
+      logFailure(this.logger, `Failed to refresh the server secrets of plugin '${slug}', keeping the ones it has`, err);
 
       return false;
-    }
-  }
-
-  /** Tells each listener of a refresh, outside the refresh's own error handling: a listener's failure is its own. */
-  private tellRefreshed(slug: string): void {
-    for (const listener of [...this.refreshListeners]) {
-      try {
-        listener(slug);
-      } catch (err) {
-        logFailure(this.logger, `A listener for the secrets refresh of plugin '${slug}' failed`, err);
-      }
     }
   }
 

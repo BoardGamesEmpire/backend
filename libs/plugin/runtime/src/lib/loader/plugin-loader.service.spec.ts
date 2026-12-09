@@ -29,7 +29,7 @@ import type { PluginModuleOptions } from '../plugin-module.options';
 import type { PluginSecretSnapshotService } from '../secrets/plugin-secret-snapshot.service';
 import { buildPluginModuleOptions } from '../testing/plugin-module-options.fixture';
 import { InProcessPluginStarter } from './in-process.starter';
-import { PluginProcessProductMissingError } from './loader.errors';
+import { PluginProcessProductMissingError, PluginsRootWildcardError } from './loader.errors';
 import type { PluginDirectoryResolverService } from './plugin-directory-resolver.service';
 import { PluginInstanceRegistry } from './plugin-instance-registry';
 import type { PluginLoadRecorder } from './plugin-load-recorder.service';
@@ -816,7 +816,7 @@ describe('PluginLoaderService', () => {
       error.mockRestore();
     });
 
-    // A wiring fault of the host app, not any plugin's: every plugin of the
+    // A wiring fault of the app, not any plugin's: every plugin of the
     // category would quarantine for it, so the boot fails instead (#197).
     it('refuses to start when a category this process loads can run apart but has no adapter or child bundle', async () => {
       const coordinator = (overrides: Partial<PluginModuleOptions>): PluginModuleOptions =>
@@ -849,6 +849,59 @@ describe('PluginLoaderService', () => {
           newNode,
         ).loadAllEnabled(),
       ).resolves.toBeUndefined();
+    });
+
+    // Node's permission model reads a `*` in `--allow-fs-read` as a
+    // wildcard, so a separate process under such a root could read more
+    // than its plugin's folder. Only the operator's plugins root can hold
+    // one, so the boot fails with a coded error rather than every plugin of
+    // the category quarantining at its first start (#197).
+    describe("a plugins root whose real path holds a '*'", () => {
+      const apart = (pluginsRoot: string): PluginModuleOptions =>
+        buildPluginModuleOptions({
+          pluginsRoot,
+          processRole: 'coordinator',
+          loadCategories: [PluginCategory.DataGateway],
+          processProducts: { [PluginCategory.DataGateway]: jest.fn() },
+          separateProcess: { childEntrypoint: '/srv/bge/plugin-child.cjs' },
+        });
+
+      it('fails the boot of a process that loads a category running apart, before any plugin loads (#197)', async () => {
+        const starred = join(workDir, 'plugins*');
+        await mkdir(starred);
+
+        const refused = buildLoader(apart(starred), newNode).loadAllEnabled();
+
+        await expect(refused).rejects.toThrow(PluginsRootWildcardError);
+        await expect(refused).rejects.toMatchObject({
+          name: 'PluginsRootWildcardError',
+          code: 'PLUGINS_ROOT_WILDCARD',
+          pluginsRoot: starred,
+        });
+        expect(db.plugin.findMany).not.toHaveBeenCalled();
+      });
+
+      it('reads the real path, so a link to such a root is refused too (#197)', async () => {
+        const starred = join(workDir, 'plugins*');
+        await mkdir(starred);
+        const linked = join(workDir, 'plugins');
+        await symlink(starred, linked);
+
+        await expect(buildLoader(apart(linked), newNode).loadAllEnabled()).rejects.toThrow(PluginsRootWildcardError);
+      });
+
+      it('asks nothing of a process whose categories run in-process (#197)', async () => {
+        const starred = join(workDir, 'plugins*');
+        await mkdir(starred);
+        db.plugin.findMany.mockResolvedValue([]);
+
+        await expect(
+          buildLoader(
+            buildPluginModuleOptions({ pluginsRoot: starred, loadCategories: [PluginCategory.FeedbackSink] }),
+            newNode,
+          ).loadAllEnabled(),
+        ).resolves.toBeUndefined();
+      });
     });
   });
 

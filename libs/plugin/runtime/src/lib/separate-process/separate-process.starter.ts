@@ -1,10 +1,10 @@
-import { PluginActorScope, SERVER_PLUGIN_UNIT } from '@bge/actor-context';
+import { PluginActorScope } from '@bge/actor-context';
 import { Inject, Injectable } from '@nestjs/common';
 import { PluginConfigService } from '../config/plugin-config.service';
-import { PluginProcessProductMissingError } from '../loader/loader.errors';
 import type { PluginStarter, PluginStartInput, StartedPlugin } from '../loader/plugin-starter';
+import { runAsServerPlugin } from '../loader/run-as-plugin';
 import type { PluginModuleOptions } from '../plugin-module.options';
-import { MODULE_OPTIONS_TOKEN } from '../plugin-module.options';
+import { MODULE_OPTIONS_TOKEN, separateProcessMeansOf } from '../plugin-module.options';
 import { PluginSecretSnapshotService } from '../secrets/plugin-secret-snapshot.service';
 import type { PluginProcess } from './plugin-process';
 import { PluginProcessFactory } from './plugin-process.factory';
@@ -12,7 +12,7 @@ import { singleProcessSource, SnapshotRefreshRelay } from './process-source';
 
 /**
  * Runs a plugin in a separate process (#197): starts the process, which
- * loads the plugin there, and answers with what the host app's
+ * loads the plugin there, and answers with what the app's
  * `processProducts` builds for the plugin's category to stand for it here.
  * Letting go of the plugin disposes the process, which runs the plugin's own
  * `dispose` hooks before it exits (#1686).
@@ -33,29 +33,27 @@ export class SeparateProcessPluginStarter implements PluginStarter {
   ) {}
 
   async start({ context, entrypoint, manifest, plugin, rootDir }: PluginStartInput): Promise<StartedPlugin> {
-    const adapter = this.options.processProducts?.[plugin.category];
-
-    // The boot refuses a process that loads such a category without one, so
-    // only an override to a separate process in a category that no longer
-    // runs apart gets here: that plugin quarantines, and no process starts.
-    if (adapter === undefined) {
-      throw new PluginProcessProductMissingError(plugin.category, this.options.processRole);
-    }
+    // The boot refuses a process that loads such a category without what it
+    // takes, so only an override to a separate process in a category that no
+    // longer runs apart throws here: that plugin quarantines, and no process
+    // starts.
+    const { processProduct: adapter } = separateProcessMeansOf(this.options, plugin.category);
 
     const refreshes = new SnapshotRefreshRelay(plugin.slug, [this.configService, this.secretSnapshots]);
     let pluginProcess: PluginProcess;
 
     try {
       pluginProcess = await this.processes.start({
+        category: plugin.category,
         slug: plugin.slug,
         pluginId: plugin.id,
         rootDir,
         entrypoint,
         emits: manifest.events.emits,
-        hostContext: context,
+        serverContext: context,
         // What the process does for the plugin outside every call, it does as
         // the plugin's Server-wide self, as the in-process load does (#60).
-        runAsPlugin: (reason, work) => this.pluginActorScope.run(plugin.id, SERVER_PLUGIN_UNIT, reason, work),
+        runAsPlugin: runAsServerPlugin(this.pluginActorScope, plugin.id),
       });
     } catch (err) {
       refreshes.stop();

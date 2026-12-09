@@ -8,9 +8,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { SEPARATE_PROCESS_MIN_NODE_MAJOR, separateProcessRuntimeFault } from '../../execution/execution-mode';
 import { childForkOptions } from '../child-environment';
-import type { ChildMessage, HostMessage } from '../protocol';
+import type { ChildMessage, ServerMessage } from '../protocol';
 import { PROTOCOL_VERSION } from '../protocol';
-import { buildPluginChild } from '../testing/build-child';
+import { buildPluginChild } from '../testing/build-child.fixture';
 
 /**
  * The plugin's separate process as the server starts it (#197): the real
@@ -134,7 +134,7 @@ class ForkedChild {
     this.exited = new Promise((resolve) => process.once('exit', (code, signal) => resolve({ code, signal })));
   }
 
-  send(message: HostMessage): void {
+  send(message: ServerMessage): void {
     this.process.send(message);
   }
 

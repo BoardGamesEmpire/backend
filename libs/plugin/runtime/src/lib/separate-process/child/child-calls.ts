@@ -1,11 +1,12 @@
 import type { PluginActorView } from '@boardgamesempire/plugin-contract';
 import type { AsyncLocalStorage } from 'node:async_hooks';
 import { pluginDisposeOf } from '../../loader/plugin-dispose-of';
+import { disposeHookWarning, settleWithin } from '../../loader/within-bound';
 import type { DriverHandle } from '../protocol';
 import { toWireError } from '../wire-errors';
 import type { CallScope, SendFrame } from './child-context';
 import { describeThrown, truncateLogMessage } from './child-context';
-import type { CallFrame } from './host-frames';
+import type { CallFrame } from './server-frames';
 
 /**
  * Names every object answers to. A driver is never called by one, even one
@@ -364,33 +365,18 @@ export class ChildCalls {
 
   /**
    * Runs a dispose `hook` under {@link DISPOSE_STEP_BOUND_MS}, as the
-   * in-process `disposePlugin` does: one that throws, or doesn't settle in
-   * time, is logged at warn and left behind. Never rejects.
+   * in-process `disposePlugin` does, with the same words: one that throws,
+   * or doesn't settle in time, is logged at warn and left behind. Never
+   * rejects.
    */
   private async disposeWithin(hook: () => unknown, what: string): Promise<void> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    // Not unref'd: the bound is what lets the process say `disposed` when a hook hangs.
-    const bound = new Promise<'timed-out'>((resolve) => {
-      timer = setTimeout(() => resolve('timed-out'), DISPOSE_STEP_BOUND_MS);
-    });
+    // The bound keeps the process alive: it is what lets the process say
+    // `disposed` when a hook hangs.
+    const wait = await settleWithin(hook, DISPOSE_STEP_BOUND_MS, { keepsProcessAlive: true });
+    const warning = disposeHookWarning(`The plugin's ${what}`, wait, DISPOSE_STEP_BOUND_MS, describeThrown);
 
-    try {
-      const outcome = await Promise.race([
-        (async (): Promise<'done'> => {
-          await hook();
-
-          return 'done';
-        })(),
-        bound,
-      ]);
-
-      if (outcome === 'timed-out') {
-        this.warn(`The plugin's ${what} did not finish its dispose hook within ${DISPOSE_STEP_BOUND_MS} ms`);
-      }
-    } catch (err) {
-      this.warn(`The plugin's ${what} threw from its dispose hook: ${describeThrown(err)}`);
-    } finally {
-      clearTimeout(timer);
+    if (warning !== null) {
+      this.warn(warning);
     }
   }
 

@@ -1,5 +1,6 @@
 import type { PluginCategory } from '@bge/database';
 import { ConfigurableModuleBuilder } from '@nestjs/common';
+import { PluginProcessProductMissingError } from './loader/loader.errors';
 import type { ProcessProductAdapter } from './separate-process/process-source';
 
 /** Why a plugin factory's product can't be adopted, or null when it can. */
@@ -77,6 +78,34 @@ export interface PluginModuleOptions {
    * app that leaves this out has no bundle, and can't start one.
    */
   readonly separateProcess?: { readonly childEntrypoint: string };
+}
+
+/** What this process starts a plugin of one category in a separate process with (#197). */
+export interface SeparateProcessMeans {
+  /** The bundle the process runs. */
+  readonly childEntrypoint: string;
+
+  /** What stands for the plugin's product here. */
+  readonly processProduct: ProcessProductAdapter;
+}
+
+/**
+ * The process product `options` name for `category` and the bundle the
+ * process runs, or a {@link PluginProcessProductMissingError} when either is
+ * missing (#197). The one check of what starting a plugin of `category` in
+ * a separate process needs: the loader runs it at boot for every category
+ * that runs apart, so a missing one fails the boot, and the starter and the
+ * process factory read what they need through it.
+ */
+export function separateProcessMeansOf(options: PluginModuleOptions, category: PluginCategory): SeparateProcessMeans {
+  const processProduct = options.processProducts?.[category];
+  const childEntrypoint = options.separateProcess?.childEntrypoint;
+
+  if (processProduct === undefined || childEntrypoint === undefined) {
+    throw new PluginProcessProductMissingError(category, options.processRole);
+  }
+
+  return { childEntrypoint, processProduct };
 }
 
 export const { ConfigurableModuleClass, MODULE_OPTIONS_TOKEN } = new ConfigurableModuleBuilder<PluginModuleOptions>()

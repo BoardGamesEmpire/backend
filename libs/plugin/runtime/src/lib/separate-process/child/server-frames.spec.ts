@@ -1,8 +1,8 @@
 import type { PluginActorView } from '@boardgamesempire/plugin-contract';
 import { deserialize, serialize } from 'node:v8';
-import type { HostMessage, WireResponse } from '../protocol';
+import type { ServerMessage, WireResponse } from '../protocol';
 import { PROTOCOL_VERSION } from '../protocol';
-import { hostMessageOf, refusedFrameOf, wireResponseOf } from './host-frames';
+import { refusedFrameOf, serverMessageOf, wireResponseOf } from './server-frames';
 
 const PLUGIN_ACTOR: PluginActorView = {
   kind: 'plugin',
@@ -14,7 +14,7 @@ const PLUGIN_ACTOR: PluginActorView = {
 /** As the frame arrives over the 'advanced' channel: a structured clone. */
 const overTheChannel = (value: unknown): unknown => deserialize(serialize(value));
 
-const EVERY_MESSAGE: HostMessage[] = [
+const EVERY_MESSAGE: ServerMessage[] = [
   {
     t: 'load',
     v: PROTOCOL_VERSION,
@@ -41,9 +41,9 @@ const EVERY_MESSAGE: HostMessage[] = [
   { t: 'ping', seq: 9 },
 ];
 
-describe('hostMessageOf (#197)', () => {
+describe('serverMessageOf (#197)', () => {
   it.each(EVERY_MESSAGE.map((message) => [message.t, message]))('accepts a %s message', (_tag, message) => {
-    expect(hostMessageOf(overTheChannel(message))).toEqual(message);
+    expect(serverMessageOf(overTheChannel(message))).toEqual(message);
   });
 
   it.each([
@@ -66,17 +66,17 @@ describe('hostMessageOf (#197)', () => {
     ],
     ['a ping without a sequence', { t: 'ping' }],
   ])('refuses %s', (_case, value) => {
-    expect(hostMessageOf(overTheChannel(value))).toBeNull();
+    expect(serverMessageOf(overTheChannel(value))).toBeNull();
   });
 
   it('reads a load of another protocol version as a mismatch, whatever else it carries', () => {
-    expect(hostMessageOf({ t: 'load', v: 2, entry: 'renamed' })).toEqual({ t: 'protocol-mismatch', v: 2 });
+    expect(serverMessageOf({ t: 'load', v: 2, entry: 'renamed' })).toEqual({ t: 'protocol-mismatch', v: 2 });
   });
 
   it("copies the actor field by field, leaving out what the view doesn't declare, and freezes every level", () => {
     const sent = { ...EVERY_MESSAGE[2], actor: { ...PLUGIN_ACTOR, email: 'leak@example.com' } };
 
-    const message = hostMessageOf(overTheChannel(sent));
+    const message = serverMessageOf(overTheChannel(sent));
     const actor = message?.t === 'call' ? message.actor : undefined;
 
     expect(actor).toEqual(PLUGIN_ACTOR);

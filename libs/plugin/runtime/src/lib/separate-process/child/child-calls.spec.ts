@@ -6,7 +6,7 @@ import type { CallTarget, ChildMessage } from '../protocol';
 import { EXIT_FLUSH_FALLBACK_MS } from './child-bootstrap';
 import { ChildCalls, DISPOSE_STEP_BOUND_MS } from './child-calls';
 import type { CallScope } from './child-context';
-import type { CallFrame } from './host-frames';
+import type { CallFrame } from './server-frames';
 
 const ALICE: PluginActorView = {
   kind: 'plugin',

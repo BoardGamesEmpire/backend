@@ -10,8 +10,8 @@ import { toResponse } from '../../context/fetched-response';
 import type { ChildMessage, ChildRequest, HttpFetchInit } from '../protocol';
 import { PLUGIN_PROCESS_MAX_LINE_BYTES } from '../protocol';
 import { fromWireError, RebuiltEmitNotDeclaredError } from '../wire-errors';
-import type { ReplyFrame, SnapshotFrame } from './host-frames';
-import { isRecord, isStringRecord, wireResponseOf } from './host-frames';
+import type { ReplyFrame, SnapshotFrame } from './server-frames';
+import { isRecord, isStringRecord, wireResponseOf } from './server-frames';
 
 /**
  * Whom the plugin's code acts for at a moment in its separate process

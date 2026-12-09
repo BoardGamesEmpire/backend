@@ -5,6 +5,7 @@ import {
   separateProcessRuntimeFault,
   singleProcessSource,
 } from '@bge/plugin';
+import { buildPluginChild } from '@bge/plugin/testing';
 import type { DataGatewayDriverFactory } from '@boardgamesempire/gateway-driver-contract';
 import { isDataGatewayDriverFactory } from '@boardgamesempire/gateway-driver-contract';
 import { runDataGatewayDriverContract } from '@boardgamesempire/gateway-driver-contract-testing';
@@ -21,7 +22,7 @@ import {
   IN_MEMORY_GATEWAY_KNOWN,
 } from './testing/in-memory-gateway-plugin.fixture';
 import type { PlacedFixturePlugin } from './testing/separate-process-plugin.fixture';
-import { buildPluginChildBundle, placeInMemoryGatewayPlugin } from './testing/separate-process-plugin.fixture';
+import { placeInMemoryGatewayPlugin } from './testing/separate-process-plugin.fixture';
 
 /**
  * The driver contract, run against a data-gateway plugin in a real separate
@@ -48,8 +49,8 @@ if (runtimeFault !== null) {
 
 const SLUG = 'in-memory-gateway';
 
-/** A host context with nothing behind it: the in-memory driver asks the server for nothing. */
-function quietHostContext(): PluginContext {
+/** A server context with nothing behind it: the in-memory driver asks the server for nothing. */
+function quietServerContext(): PluginContext {
   const log = { debug: jest.fn(), error: jest.fn(), info: jest.fn(), warn: jest.fn() };
 
   return {
@@ -71,7 +72,7 @@ describeOnSupportedNode('a data-gateway plugin in a separate process (#197)', ()
   let product: unknown;
 
   beforeAll(async () => {
-    childEntrypoint = buildPluginChildBundle();
+    childEntrypoint = buildPluginChild();
     placed = await placeInMemoryGatewayPlugin();
 
     const pluginProcess = await PluginProcess.start({
@@ -80,7 +81,7 @@ describeOnSupportedNode('a data-gateway plugin in a separate process (#197)', ()
       rootDir: placed.rootDir,
       entrypoint: placed.entrypoint,
       emits: [],
-      hostContext: quietHostContext(),
+      serverContext: quietServerContext(),
       runAsPlugin: (_reason, work) => work(),
       childEntrypoint,
       maxOldSpaceMb: 256,

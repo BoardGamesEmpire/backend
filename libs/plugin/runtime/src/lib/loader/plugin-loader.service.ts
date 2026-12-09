@@ -15,6 +15,7 @@ import { isPlainJsonObject, validatePluginManifest } from '@boardgamesempire/plu
 import { Inject, Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import type { PluginConfigIssue } from '../config/config-schema.errors';
 import { PluginConfigSchemaUnusableError } from '../config/config-schema.errors';
 import { missingSecretIssues } from '../config/missing-secret-issues';
@@ -28,7 +29,7 @@ import { SEPARATE_PROCESS_MIN_NODE_MAJOR } from '../execution/execution-mode';
 import { PluginExecutionPolicy } from '../execution/plugin-execution-policy.service';
 import { activeManifestOf, configDocumentIssues } from '../manifest/active-manifest';
 import type { PluginModuleOptions } from '../plugin-module.options';
-import { MODULE_OPTIONS_TOKEN } from '../plugin-module.options';
+import { MODULE_OPTIONS_TOKEN, separateProcessMeansOf } from '../plugin-module.options';
 import { PluginSecretSnapshotService } from '../secrets/plugin-secret-snapshot.service';
 import { serverUnitDormancyOf } from '../units/server-settings-gate';
 import type { PluginPackageDescriptor } from './entrypoint-resolver';
@@ -36,9 +37,10 @@ import { assertResolvedEntrypointContained, resolvePluginEntrypoint } from './en
 import {
   PluginDiskVersionMismatchError,
   PluginEntrypointError,
-  PluginProcessProductMissingError,
   PluginProductShapeError,
+  PluginsRootWildcardError,
 } from './loader.errors';
+import { realpathOrNull } from './path-containment';
 import { PluginDirectoryResolverService } from './plugin-directory-resolver.service';
 import { PluginInstanceRegistry } from './plugin-instance-registry';
 import { PluginLoadRecorder } from './plugin-load-recorder.service';
@@ -60,7 +62,7 @@ type ManifestReading = { readonly validated: PluginManifestValidationResult } | 
  * in its effective execution mode (#197), checks the product against its
  * category's product check, and registers it with `PluginInstanceRegistry`.
  * In-process, the factory is invoked inside a plugin-actor CLS scope; in a
- * separate process, the process loads the plugin and the host app's process
+ * separate process, the process loads the plugin and the app's process
  * product for the category stands for it here. Everything around the
  * starter, the checks before it and the product check, registration and
  * quarantine after, is the same for both.
@@ -80,7 +82,9 @@ type ManifestReading = { readonly validated: PluginManifestValidationResult } | 
  * the quarantine mutations and their lifecycle rows are attributed; each
  * starter runs the plugin's factory in a `plugin` actor scope as well, so
  * anything a plugin does at construction time is attributed to the plugin
- * principal with the boot system actor as its trigger.
+ * principal. In-process, the boot system actor is its trigger. In a
+ * separate process the plugin loads from the server's startup scope, where
+ * nobody is in scope, so its load has no trigger but its reason (#197).
  *
  * The manifest is RE-VALIDATED from the stored `manifestJson` on every
  * load: the row was validated at install time, but the loader trusts the
@@ -106,7 +110,7 @@ type ManifestReading = { readonly validated: PluginManifestValidationResult } | 
  * must be able to start one for them: its options name the category's
  * process product and the bundle the process runs. Without either the boot
  * fails before any plugin loads, since every plugin of the category would
- * otherwise quarantine for the host app's fault.
+ * otherwise quarantine for the app's fault.
  */
 @Injectable()
 export class PluginLoaderService implements OnApplicationBootstrap {
@@ -141,7 +145,7 @@ export class PluginLoaderService implements OnApplicationBootstrap {
    * `quarantine()` and force-disable a perfectly healthy plugin).
    */
   async loadAllEnabled(): Promise<void> {
-    this.assertSeparateProcessesStartable();
+    await this.assertSeparateProcessesStartable();
 
     // `uninstalledAt: null` is belt-and-braces with the invariant that
     // uninstall force-disables: the tombstone predicate every C3+ query
@@ -220,23 +224,34 @@ export class PluginLoaderService implements OnApplicationBootstrap {
   }
 
   /**
-   * Throws a {@link PluginProcessProductMissingError} when a category this
-   * process loads runs its plugins in a separate process, and the options
-   * name no process product for it or no bundle for the process (#197).
-   * Checked whatever Node.js this is: the host app is put together the same
-   * way on every one.
+   * Rejects when a category this process loads runs its plugins in a
+   * separate process and the process can't start one (#197): with a
+   * `PluginProcessProductMissingError` when the options name no
+   * process product for it or no bundle for the process, and with a
+   * {@link PluginsRootWildcardError} when the plugins root's real path holds
+   * a `*`, which the process's read permission would take as a wildcard.
+   * Checked whatever Node.js this is: the app is put together the same way
+   * on every one.
    */
-  private assertSeparateProcessesStartable(): void {
-    const { loadCategories, processProducts, processRole, separateProcess } = this.options;
+  private async assertSeparateProcessesStartable(): Promise<void> {
+    const runsApart = this.options.loadCategories.filter((category) =>
+      this.executionPolicy.canRunInSeparateProcess(category),
+    );
 
-    for (const category of loadCategories) {
-      if (!this.executionPolicy.canRunInSeparateProcess(category)) {
-        continue;
-      }
+    for (const category of runsApart) {
+      separateProcessMeansOf(this.options, category);
+    }
 
-      if (processProducts?.[category] === undefined || separateProcess === undefined) {
-        throw new PluginProcessProductMissingError(category, processRole);
-      }
+    if (runsApart.length === 0) {
+      return;
+    }
+
+    // A root that can't be resolved is left to the directory resolver,
+    // which fails each plugin's load with what it found.
+    const realRoot = await realpathOrNull(resolve(this.options.pluginsRoot));
+
+    if (realRoot?.includes('*') === true) {
+      throw new PluginsRootWildcardError(realRoot);
     }
   }
 

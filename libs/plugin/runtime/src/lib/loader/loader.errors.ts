@@ -99,8 +99,8 @@ export class PluginEmitNotDeclaredError extends Error {
 /**
  * This process can't start a separate process for a category whose plugins
  * run in one (#197): its plugin module options name no process product for
- * the category, or no bundle for the process. A fault of how the host app
- * is put together, not of any plugin, so the boot fails with it rather than
+ * the category, or no bundle for the process. A fault of how the app is
+ * put together, not of any plugin, so the boot fails with it rather than
  * quarantining every plugin of the category. A plugin started in a separate
  * process anyway, by an override in a category this server no longer runs
  * apart, quarantines with it instead.
@@ -115,6 +115,26 @@ export class PluginProcessProductMissingError extends Error {
     super(
       `The ${processRole} process can't run ${category} plugins in a separate process: its plugin module ` +
         `options name no process product for ${category}, or no bundle for the process`,
+    );
+  }
+}
+
+/**
+ * The plugins root's real path holds a `*` (#197). Node's permission model
+ * reads one in `--allow-fs-read` as a wildcard, so a plugin's separate
+ * process under that root could read more than its plugin's folder. Only
+ * the operator's `PLUGINS_ROOT` can put one there, never a plugin, so the
+ * boot of a process that runs plugins apart fails with it rather than
+ * quarantining every plugin of the category at its first start.
+ */
+export class PluginsRootWildcardError extends Error {
+  override readonly name = 'PluginsRootWildcardError';
+  readonly code = 'PLUGINS_ROOT_WILDCARD' as const;
+
+  constructor(public readonly pluginsRoot: string) {
+    super(
+      `The plugins root '${pluginsRoot}' holds a '*', which Node's permission model would read as a wildcard ` +
+        "for a plugin's separate process: set PLUGINS_ROOT to a path without one",
     );
   }
 }

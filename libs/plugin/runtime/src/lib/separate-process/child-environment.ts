@@ -42,7 +42,8 @@ export function childEnvironment(env: NodeJS.ProcessEnv): Record<string, string>
  *
  * A root whose path holds a `*` is refused: Node reads one in
  * `--allow-fs-read` as a wildcard, which would open more than the one
- * folder.
+ * folder. The boot already refuses a plugins root that holds one
+ * (`PluginsRootWildcardError`), so this only backs that check up.
  */
 export function childForkOptions(realRootDir: string, maxOldSpaceMb: number): ForkOptions {
   if (realRootDir.includes('*')) {

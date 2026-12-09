@@ -3,6 +3,7 @@ import { logFailure } from '@bge/logger';
 import { isPlainJsonObject } from '@boardgamesempire/plugin-manifest';
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
+import { Listeners } from '../util/listeners';
 import { deepFreeze } from './deep-freeze';
 import { PluginConfigEventsService } from './plugin-config-events.service';
 import { PLUGIN_CONFIG_REFRESH_INTERVAL_MS, PLUGIN_CONFIG_REFRESH_INTERVAL_NAME } from './plugin-config.constants';
@@ -31,7 +32,12 @@ const EMPTY_CONFIG: Readonly<Record<string, unknown>> = Object.freeze({});
 @Injectable()
 export class PluginConfigService implements OnModuleInit {
   private readonly logger = new Logger(PluginConfigService.name);
-  private readonly refreshListeners = new Set<(slug: string) => void>();
+
+  private readonly refreshListeners = new Listeners<string>(
+    this.logger,
+    (slug) => `A listener for the config refresh of plugin '${slug}' failed`,
+  );
+
   private readonly snapshots = new Map<string, Readonly<Record<string, unknown>>>();
 
   constructor(
@@ -77,17 +83,14 @@ export class PluginConfigService implements OnModuleInit {
    * neither the refresh nor the other listeners.
    */
   onRefreshed(listener: (slug: string) => void): () => void {
-    this.refreshListeners.add(listener);
-
-    return (): void => {
-      this.refreshListeners.delete(listener);
-    };
+    return this.refreshListeners.add(listener);
   }
 
   /** Re-reads one plugin's config from DB and swaps its snapshot. */
   async refresh(slug: string): Promise<void> {
     if (await this.reread(slug)) {
-      this.tellRefreshed(slug);
+      // Outside the refresh's own error handling: a listener's failure is its own.
+      this.refreshListeners.tell(slug);
     }
   }
 
@@ -129,24 +132,9 @@ export class PluginConfigService implements OnModuleInit {
 
       return true;
     } catch (err) {
-      this.logger.error(
-        `Failed to refresh config for plugin '${slug}' — retaining existing snapshot: ${
-          err instanceof Error ? err.message : err
-        }`,
-      );
+      logFailure(this.logger, `Failed to refresh config for plugin '${slug}' — retaining existing snapshot`, err);
 
       return false;
-    }
-  }
-
-  /** Tells each listener of a refresh, outside the refresh's own error handling: a listener's failure is its own. */
-  private tellRefreshed(slug: string): void {
-    for (const listener of [...this.refreshListeners]) {
-      try {
-        listener(slug);
-      } catch (err) {
-        logFailure(this.logger, `A listener for the config refresh of plugin '${slug}' failed`, err);
-      }
     }
   }
 

@@ -51,22 +51,24 @@ export function toResponse(answer: WireResponse): Response {
  * be split again (#1083).
  */
 export async function toWireResponse(response: Response): Promise<WireResponse> {
-  const headers: [string, string][] = [];
-  for (const [name, value] of response.headers) {
-    if (name.toLowerCase() !== 'set-cookie') {
-      headers.push([name, value]);
-    }
-  }
-
   return {
     status: response.status,
     statusText: response.statusText,
     url: response.url,
     redirected: response.redirected,
-    headers,
+    headers: withoutSetCookie(response.headers),
     setCookie: response.headers.getSetCookie(),
     body: response.body === null ? null : await response.arrayBuffer(),
   };
+}
+
+/**
+ * `headers` as the list a `WireResponse` carries, with `set-cookie` left out:
+ * the cookies travel in its `setCookie`, one by one, since joined cookies
+ * can't be split again (#1083).
+ */
+export function withoutSetCookie(headers: Iterable<readonly [string, string]>): [string, string][] {
+  return [...headers].filter(([name]) => name.toLowerCase() !== 'set-cookie').map(([name, value]) => [name, value]);
 }
 
 /**
@@ -77,9 +79,8 @@ export async function toWireResponse(response: Response): Promise<WireResponse> 
  * relative link against `response.url`. The reason phrase goes with them:
  * the constructor would take it, but throws on one it finds malformed, and
  * a driver reports it when a request fails (the IGDB driver's token request
- * does). They are set on the object itself,
- * over the prototype's getters, and `clone` is wrapped so a copy keeps them
- * (#1083).
+ * does). They are set on the object itself, over the prototype's getters,
+ * and `clone` is wrapped so a copy keeps them (#1083).
  */
 function asFetched(response: Response, fields: FetchedFields): Response {
   return Object.defineProperties(response, {

@@ -1,10 +1,16 @@
-import { PluginActorScope, SERVER_PLUGIN_UNIT } from '@bge/actor-context';
+import { PluginActorScope } from '@bge/actor-context';
 import { PluginActivityCounter } from '@bge/database';
 import type { PluginDriverSource, RoutedPlugin } from '@bge/gateway-registry';
 import { DRIVER_DISPOSE_TIMEOUT_MS, GatewayRoutingRefusedError } from '@bge/gateway-registry';
 import { describeThrown, logFailure } from '@bge/logger';
-import type { LoadedPlugin } from '@bge/plugin';
-import { PluginActivityRecorder, PluginInstanceRegistry, settleWithin, timedOutWarning } from '@bge/plugin';
+import type { LoadedPlugin, RunAsPlugin } from '@bge/plugin';
+import {
+  PluginActivityRecorder,
+  PluginInstanceRegistry,
+  runAsServerPlugin,
+  settleWithin,
+  timedOutWarning,
+} from '@bge/plugin';
 import type {
   DataGatewayDriver,
   DataGatewayDriverFactory,
@@ -68,58 +74,53 @@ export const STREAMING_DRIVER_OPERATIONS: ReadonlySet<DataGatewayDriverOperation
 );
 
 /**
- * `call`'s answer, failed with `onTimeout`'s error once it runs past its
- * bound (#1355). A single-answer operation has
- * {@link PLUGIN_DRIVER_CALL_FIRST_ANSWER_MS} in total. A stream has as long
- * for its first frame, then {@link PLUGIN_DRIVER_CALL_IDLE_MS} after each
- * frame for the next or for its end. `onTimeout` is handed the bound that
- * ran out.
+ * `call`'s answer, failed with `onTimeout`'s error once it has gone
+ * `waitMs` without ending. With `eachValueMs`, every value it sends starts
+ * the wait again, for that long, for the next value or its end. `onTimeout`
+ * is handed the wait that ran out.
  *
  * At the bound the server stops listening to the answer, which runs its
- * teardown, and anything the plugin sends after reaches no one. The plugin's
- * code can't be stopped, only no longer waited for.
+ * teardown, and anything sent after reaches no one. A plugin's code can't be
+ * stopped, only no longer waited for.
  *
- * The bound's end runs in the async context the call was subscribed in,
- * which {@link callAsPlugin} makes the plugin's: the teardown is the
- * plugin's code and runs as the plugin, as when the server stops listening.
- * The context is taken at subscribe and entered again when the bound runs
- * out, rather than left to the timer to carry.
+ * The bound's end runs in the async context the answer was subscribed in,
+ * taken at subscribe and entered again when the bound runs out, rather than
+ * left to the timer to carry.
  *
  * Its one timer is unref'd: a wait for a plugin is no reason to keep the
  * process from exiting, as for the build's bound.
  */
-export function boundedCall<T>(
-  operation: DataGatewayDriverOperation,
+export function failingAfter<T>(
   call: () => Observable<T>,
+  waitMs: number,
   onTimeout: (waitedMs: number) => Error,
+  eachValueMs?: number,
 ): Observable<T> {
-  const streams = STREAMING_DRIVER_OPERATIONS.has(operation);
-
   return new Observable<T>((subscriber) => {
     const asSubscribed = AsyncLocalStorage.snapshot();
     let timer: NodeJS.Timeout | undefined;
 
-    const failAfter = (waitMs: number): void => {
+    const failAfter = (afterMs: number): void => {
       clearTimeout(timer);
-      timer = setTimeout(() => asSubscribed(() => subscriber.error(onTimeout(waitMs))), waitMs);
+      timer = setTimeout(() => asSubscribed(() => subscriber.error(onTimeout(afterMs))), afterMs);
       timer.unref();
     };
 
-    // Before the operation runs, so an answer that ends synchronously
+    // Before the answer is subscribed to, so one that ends synchronously
     // leaves no timer behind.
     subscriber.add(() => clearTimeout(timer));
-    failAfter(PLUGIN_DRIVER_CALL_FIRST_ANSWER_MS);
+    failAfter(waitMs);
 
-    // `defer`, so a throw from the operation, or an answer that is no
-    // stream, is the answer's error, as `countedCall` expects. Subscribed
-    // with `subscriber` itself, so the plugin's answer is stopped the moment
-    // the server stops listening, even inside a frame it emits while being
-    // subscribed to, as `callAsPlugin` relies on.
+    // `defer`, so a throw from `call`, or an answer that is no stream, is
+    // the answer's error, as `countedCall` expects. Subscribed with
+    // `subscriber` itself, so the answer is stopped the moment the server
+    // stops listening, even inside a value it sends while being subscribed
+    // to, as `callAsPlugin` relies on.
     defer(call)
       .pipe(
         tap(() => {
-          if (streams) {
-            failAfter(PLUGIN_DRIVER_CALL_IDLE_MS);
+          if (eachValueMs !== undefined) {
+            failAfter(eachValueMs);
           }
         }),
       )
@@ -128,10 +129,30 @@ export function boundedCall<T>(
 }
 
 /**
- * Runs `work` as the plugin actor. `reason` names what the server was doing,
- * for the plugin's trigger when no actor is in scope.
+ * `call`'s answer, failed with `onTimeout`'s error once it runs past its
+ * bound (#1355). A single-answer operation has
+ * {@link PLUGIN_DRIVER_CALL_FIRST_ANSWER_MS} in total. A stream has as long
+ * for its first frame, then {@link PLUGIN_DRIVER_CALL_IDLE_MS} after each
+ * frame for the next or for its end. `onTimeout` is handed the bound that
+ * ran out.
+ *
+ * The bound's end runs in the async context the call was subscribed in,
+ * which {@link callAsPlugin} makes the plugin's: the teardown is the
+ * plugin's code and runs as the plugin, as when the server stops listening
+ * ({@link failingAfter}).
  */
-type RunAsPlugin = <T>(reason: string, work: () => T) => T;
+export function boundedCall<T>(
+  operation: DataGatewayDriverOperation,
+  call: () => Observable<T>,
+  onTimeout: (waitedMs: number) => Error,
+): Observable<T> {
+  return failingAfter(
+    call,
+    PLUGIN_DRIVER_CALL_FIRST_ANSWER_MS,
+    onTimeout,
+    STREAMING_DRIVER_OPERATIONS.has(operation) ? PLUGIN_DRIVER_CALL_IDLE_MS : undefined,
+  );
+}
 
 /**
  * One call of a plugin driver's operation, as the server's Observable. The
@@ -381,8 +402,7 @@ export class PluginDataGatewaySource implements PluginDriverSource {
       throw new PluginDataGatewayBuildError(plugin.slug);
     }
 
-    const asPlugin: RunAsPlugin = (reason, work) =>
-      this.pluginActorScope.run(plugin.id, SERVER_PLUGIN_UNIT, reason, work);
+    const asPlugin = runAsServerPlugin(this.pluginActorScope, plugin.id);
 
     const driver = await this.startDriver(plugin.slug, asPlugin, driverFactory);
 

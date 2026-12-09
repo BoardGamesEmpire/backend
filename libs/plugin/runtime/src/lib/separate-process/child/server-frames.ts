@@ -1,5 +1,5 @@
 import type { PluginActorView, PluginUnitView } from '@boardgamesempire/plugin-contract';
-import type { CallTarget, HostMessage, WireError, WireResponse } from '../protocol';
+import type { CallTarget, ServerMessage, WireError, WireResponse } from '../protocol';
 import { PROTOCOL_VERSION } from '../protocol';
 
 /**
@@ -13,10 +13,10 @@ import { PROTOCOL_VERSION } from '../protocol';
  * the protocol's constant.
  */
 
-export type CallFrame = Extract<HostMessage, { t: 'call' }>;
-export type LoadFrame = Extract<HostMessage, { t: 'load' }>;
-export type ReplyFrame = Extract<HostMessage, { t: 'reply' }>;
-export type SnapshotFrame = Extract<HostMessage, { t: 'snapshot' }>;
+export type CallFrame = Extract<ServerMessage, { t: 'call' }>;
+export type LoadFrame = Extract<ServerMessage, { t: 'load' }>;
+export type ReplyFrame = Extract<ServerMessage, { t: 'reply' }>;
+export type SnapshotFrame = Extract<ServerMessage, { t: 'snapshot' }>;
 
 /** A `load` from a server that speaks another protocol version, refused whatever else it carries. */
 export interface ProtocolMismatch {
@@ -25,7 +25,7 @@ export interface ProtocolMismatch {
 }
 
 /** The frame `value` is, or null when it is none of the protocol's. */
-export function hostMessageOf(value: unknown): HostMessage | ProtocolMismatch | null {
+export function serverMessageOf(value: unknown): ServerMessage | ProtocolMismatch | null {
   if (!isRecord(value)) {
     return null;
   }
@@ -59,7 +59,7 @@ export function hostMessageOf(value: unknown): HostMessage | ProtocolMismatch | 
 }
 
 /**
- * What waits on a frame `hostMessageOf` refused, read from the little of it
+ * What waits on a frame `serverMessageOf` refused, read from the little of it
  * that can be: a call or a reply by its id, or a load. The child answers
  * that at once, so the server or the plugin isn't left waiting on an answer
  * that would never come (#197).

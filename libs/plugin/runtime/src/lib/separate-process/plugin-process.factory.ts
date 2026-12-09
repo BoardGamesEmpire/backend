@@ -1,12 +1,18 @@
+import type { PluginCategory } from '@bge/database';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { PluginModuleOptions } from '../plugin-module.options';
-import { MODULE_OPTIONS_TOKEN } from '../plugin-module.options';
+import { MODULE_OPTIONS_TOKEN, separateProcessMeansOf } from '../plugin-module.options';
 import type { PluginProcessStartInput } from './plugin-process';
 import { PluginProcess } from './plugin-process';
 
-/** What a caller says of the plugin to start; the server's own values are the factory's to fill in. */
-export type PluginProcessFactoryInput = Omit<PluginProcessStartInput, 'childEntrypoint' | 'logger' | 'maxOldSpaceMb'>;
+/** What a caller says of the plugin to start, by its category; the server's own values are the factory's to fill in. */
+export type PluginProcessFactoryInput = Omit<
+  PluginProcessStartInput,
+  'childEntrypoint' | 'logger' | 'maxOldSpaceMb'
+> & {
+  readonly category: PluginCategory;
+};
 
 /**
  * Starts a plugin's separate process (#197) with what this server brings to
@@ -23,12 +29,14 @@ export class PluginProcessFactory {
     private readonly config: ConfigService,
   ) {}
 
-  /** Forks the process and loads the plugin in it, as `PluginProcess.start` does. */
-  async start(input: PluginProcessFactoryInput): Promise<PluginProcess> {
-    const childEntrypoint = this.options.separateProcess?.childEntrypoint;
-    if (childEntrypoint === undefined) {
-      throw new Error(`This server can't run plugin '${input.slug}' in a separate process: it names no bundle for one`);
-    }
+  /**
+   * Forks the process and loads the plugin in it, as `PluginProcess.start`
+   * does. A server that can't run the plugin's category apart, which its
+   * boot normally refuses, rejects with the boot's own error and forks
+   * nothing.
+   */
+  async start({ category, ...input }: PluginProcessFactoryInput): Promise<PluginProcess> {
+    const { childEntrypoint } = separateProcessMeansOf(this.options, category);
 
     return PluginProcess.start({
       ...input,

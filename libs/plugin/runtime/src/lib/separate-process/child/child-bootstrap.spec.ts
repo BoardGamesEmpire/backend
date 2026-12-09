@@ -1,7 +1,7 @@
 import type { PluginActorView, PluginContext } from '@boardgamesempire/plugin-contract';
 import { pathToFileURL } from 'node:url';
 import { deserialize, serialize } from 'node:v8';
-import type { CallTarget, ChildMessage, HostMessage } from '../protocol';
+import type { CallTarget, ChildMessage, ServerMessage } from '../protocol';
 import { PROTOCOL_VERSION } from '../protocol';
 import type { ChildProcessPort, ModuleImporter } from './child-bootstrap';
 import { EXIT_FLUSH_FALLBACK_MS, startChild } from './child-bootstrap';
@@ -55,7 +55,7 @@ class FakeProcess implements ChildProcessPort {
     return this.on(event, wrapped);
   }
 
-  deliver(message: HostMessage): void {
+  deliver(message: ServerMessage): void {
     this.raise('message', deserialize(serialize(message)));
   }
 
@@ -91,7 +91,7 @@ const BOB: PluginActorView = {
 
 const PRODUCT: CallTarget = { kind: 'product' };
 
-function loadFrame(overrides: Partial<Extract<HostMessage, { t: 'load' }>> = {}): HostMessage {
+function loadFrame(overrides: Partial<Extract<ServerMessage, { t: 'load' }>> = {}): ServerMessage {
   return {
     t: 'load',
     v: PROTOCOL_VERSION,
@@ -105,7 +105,7 @@ function loadFrame(overrides: Partial<Extract<HostMessage, { t: 'load' }>> = {})
   };
 }
 
-function callFrame(id: number, target: CallTarget, op: string, actor: PluginActorView | null = ALICE): HostMessage {
+function callFrame(id: number, target: CallTarget, op: string, actor: PluginActorView | null = ALICE): ServerMessage {
   return { t: 'call', id, target, op, args: [{}], actor };
 }
 
@@ -223,7 +223,7 @@ describe('startChild (#197)', () => {
     it('refuses a load from a server that speaks another protocol version', async () => {
       const { fake, importModule } = start(moduleWith({ default: () => () => ({}) }));
 
-      fake.deliver({ ...loadFrame(), v: 2 } as unknown as HostMessage);
+      fake.deliver({ ...loadFrame(), v: 2 } as unknown as ServerMessage);
 
       expect(await frameTagged(fake, 'load-failed')).toMatchObject({
         error: { message: expect.stringContaining('protocol') },

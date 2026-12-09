@@ -38,12 +38,12 @@ import {
   PluginProcess,
 } from './plugin-process';
 import { PLUGIN_PROCESS_MAX_LINE_BYTES } from './protocol';
-import { buildPluginChild } from './testing/build-child';
+import { buildPluginChild } from './testing/build-child.fixture';
 
 /**
  * The server's side of one plugin's separate process (#197), against the
  * real bundle: each spec forks it with the options the server uses and loads
- * a fixture plugin from an artifact directory of its own. The host context
+ * a fixture plugin from an artifact directory of its own. The server context
  * is a fake whose calls run in a stand-in for the server's CLS, so a spec
  * can read which actor a request ran as.
  */
@@ -247,8 +247,8 @@ export default async (context) => {
 
 type LogLevel = 'debug' | 'error' | 'info' | 'warn';
 
-/** A host context whose every capability is a mock, and what the mocks read. */
-interface FakeHost {
+/** A server context whose every capability is a mock, and what the mocks read. */
+interface FakeServer {
   readonly context: PluginContext;
   readonly emit: jest.Mock<void, [string, unknown]>;
   readonly fetch: jest.Mock<Promise<Response>, [string, PluginHttpRequest]>;
@@ -260,7 +260,7 @@ interface FakeHost {
 }
 
 /** What a real plugin context was built over, and each sample it recorded with the actor in scope then. */
-interface RealHost {
+interface RealServer {
   readonly context: PluginContext;
   readonly emitter: { readonly emit: jest.Mock };
   readonly recorded: { actor: Actor | null; sample: PluginActivitySample }[];
@@ -404,9 +404,9 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
     }
   });
 
-  function fakeHost(settings: Record<string, unknown> = {}): FakeHost {
-    const log: FakeHost['log'] = { debug: jest.fn(), error: jest.fn(), info: jest.fn(), warn: jest.fn() };
-    const host: FakeHost = {
+  function fakeServer(settings: Record<string, unknown> = {}): FakeServer {
+    const log: FakeServer['log'] = { debug: jest.fn(), error: jest.fn(), info: jest.fn(), warn: jest.fn() };
+    const server: FakeServer = {
       settings,
       secrets: {},
       log,
@@ -418,22 +418,22 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
         pluginId: PLUGIN_ID,
         slug: SLUG,
         logger: log,
-        config: { current: () => host.settings, unit: () => host.unitConfig() },
-        secrets: { current: () => host.secrets, unit: () => host.unitSecrets() },
-        events: { emit: (name, payload) => host.emit(name, payload) },
+        config: { current: () => server.settings, unit: () => server.unitConfig() },
+        secrets: { current: () => server.secrets, unit: () => server.unitSecrets() },
+        events: { emit: (name, payload) => server.emit(name, payload) },
         actor: { current: () => toPluginActorView(cls.getStore() ?? null) },
-        http: { fetch: (url, request) => host.fetch(url, request) },
+        http: { fetch: (url, request) => server.fetch(url, request) },
       },
     };
 
-    return host;
+    return server;
   }
 
   /** The server's own context for the fixture's manifest, counting into `recorded` with the actor in scope. */
-  function realHost(): RealHost {
+  function realServer(): RealServer {
     const emitter = { emit: jest.fn() };
     const secureHttp = { request: jest.fn() };
-    const recorded: RealHost['recorded'] = [];
+    const recorded: RealServer['recorded'] = [];
     const factory = new PluginContextFactory(
       emitter as unknown as EventEmitter2,
       { snapshotFor: () => Object.freeze({}) } as unknown as PluginConfigService,
@@ -459,7 +459,7 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
   }
 
   function start(
-    hostContext: PluginContext,
+    serverContext: PluginContext,
     overrides: Partial<Parameters<typeof PluginProcess.start>[0]> = {},
   ): Promise<PluginProcess> {
     return PluginProcess.start({
@@ -467,7 +467,7 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
       pluginId: PLUGIN_ID,
       rootDir,
       entrypoint,
-      hostContext,
+      serverContext,
       emits: [DECLARED_EVENT],
       runAsPlugin,
       childEntrypoint,
@@ -488,11 +488,11 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
     return new FixtureDriver(pluginProcess, (answer as { driverId: number }).driverId);
   }
 
-  async function startedDriver(host: FakeHost | RealHost = fakeHost()): Promise<FixtureDriver> {
-    return driverOf(await start(host.context));
+  async function startedDriver(server: FakeServer | RealServer = fakeServer()): Promise<FixtureDriver> {
+    return driverOf(await start(server.context));
   }
 
-  const infoLines = (host: FakeHost): string[] => host.log.info.mock.calls.map(([line]) => line);
+  const infoLines = (server: FakeServer): string[] => server.log.info.mock.calls.map(([line]) => line);
 
   /** The lines the child wrote to `stream`, as the server logged them, without the server's prefix. */
   const outputLines = (stream: 'stderr' | 'stdout'): string[] => {
@@ -503,9 +503,9 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
   };
 
   /** The pid a fixture that never finishes loading logged, kept so a failed spec leaves no process behind. */
-  async function pidOfLoading(host: FakeHost): Promise<number> {
-    await waitFor(() => infoLines(host).some((line) => line.startsWith('pid:')), 'the child to say its pid');
-    const pid = Number(infoLines(host)[0]?.slice('pid:'.length));
+  async function pidOfLoading(server: FakeServer): Promise<number> {
+    await waitFor(() => infoLines(server).some((line) => line.startsWith('pid:')), 'the child to say its pid');
+    const pid = Number(infoLines(server)[0]?.slice('pid:'.length));
     strayPids.push(pid);
 
     return pid;
@@ -513,10 +513,10 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
 
   describe('starting', () => {
     it('loads the plugin with its settings, secrets and identity, and says what its factory built', async () => {
-      const host = fakeHost({ greeting: 'hello' });
-      host.secrets = { token: 'tok-0123456789' };
+      const server = fakeServer({ greeting: 'hello' });
+      server.secrets = { token: 'tok-0123456789' };
 
-      const pluginProcess = await start(host.context);
+      const pluginProcess = await start(server.context);
       const driver = await driverOf(pluginProcess);
 
       expect(pluginProcess.productKind).toBe('function');
@@ -525,7 +525,7 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
     }, 30_000);
 
     it('starts the child in the real path of a linked root, the only folder it can read', async () => {
-      const pluginProcess = await start(fakeHost().context, { rootDir: path.join(linkDir, 'linked') });
+      const pluginProcess = await start(fakeServer().context, { rootDir: path.join(linkDir, 'linked') });
       const driver = await driverOf(pluginProcess);
 
       expect(await driver.call('cwd')).toBe(rootDir);
@@ -542,24 +542,24 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
     // call is the plugin's own, so none of it may carry that person (#197).
     it('what the process does outside every call carries nothing of whoever started it', async () => {
       const starter: Actor = { kind: 'user', userId: 'user-who-started-it' };
-      const host = fakeHost({ mode: 'unit-at-load' });
+      const server = fakeServer({ mode: 'unit-at-load' });
       const requestedAs: (Actor | undefined)[] = [];
       const loggedAs: (Actor | undefined)[] = [];
       const printedAs: (Actor | undefined)[] = [];
       const heardAs: (Actor | undefined)[] = [];
-      host.unitConfig.mockImplementation(async () => {
+      server.unitConfig.mockImplementation(async () => {
         requestedAs.push(cls.getStore());
 
         return {};
       });
-      host.log.info.mockImplementation(() => {
+      server.log.info.mockImplementation(() => {
         loggedAs.push(cls.getStore());
       });
       logger.log.mockImplementation(() => {
         printedAs.push(cls.getStore());
       });
 
-      const pluginProcess = await cls.run(starter, () => start(host.context));
+      const pluginProcess = await cls.run(starter, () => start(server.context));
       const driver = await driverOf(pluginProcess);
       pluginProcess.onPong(() => heardAs.push(cls.getStore()));
       cls.run(starter, () => pluginProcess.ping(7));
@@ -580,9 +580,9 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
     }, 30_000);
 
     it("fails the load with the plugin's own error when its factory throws, and kills the child", async () => {
-      const host = fakeHost({ mode: 'throws' });
+      const server = fakeServer({ mode: 'throws' });
 
-      const { error } = (await outcomeOf(start(host.context))) as { error: Error & { code?: unknown } };
+      const { error } = (await outcomeOf(start(server.context))) as { error: Error & { code?: unknown } };
 
       expect(error).toMatchObject({
         name: 'TypeError',
@@ -592,11 +592,11 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
     }, 30_000);
 
     it('fails the load and kills the child when it never reports loaded', async () => {
-      const host = fakeHost({ mode: 'never-loads' });
+      const server = fakeServer({ mode: 'never-loads' });
       jest.useFakeTimers(ONLY_TIMEOUTS_FAKED);
 
-      const loading = outcomeOf(start(host.context));
-      const pid = await pidOfLoading(host);
+      const loading = outcomeOf(start(server.context));
+      const pid = await pidOfLoading(server);
       jest.advanceTimersByTime(PLUGIN_PROCESS_LOAD_TIMEOUT_MS - 1);
       await sleep(50);
 
@@ -613,12 +613,12 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
     }, 30_000);
 
     it('aborting start kills the child', async () => {
-      const host = fakeHost({ mode: 'never-loads' });
+      const server = fakeServer({ mode: 'never-loads' });
       const controller = new AbortController();
       const reason = new Error('the plugin was dropped while it started');
 
-      const loading = outcomeOf(start(host.context, { signal: controller.signal }));
-      const pid = await pidOfLoading(host);
+      const loading = outcomeOf(start(server.context, { signal: controller.signal }));
+      const pid = await pidOfLoading(server);
       controller.abort(reason);
 
       expect(await loading).toEqual({ error: reason });
@@ -626,17 +626,17 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
     }, 30_000);
 
     it('starts no child for a signal that has already aborted', async () => {
-      const host = fakeHost({ mode: 'never-loads' });
+      const server = fakeServer({ mode: 'never-loads' });
       const reason = new Error('dropped before it started');
 
-      expect(await outcomeOf(start(host.context, { signal: AbortSignal.abort(reason) }))).toEqual({ error: reason });
+      expect(await outcomeOf(start(server.context, { signal: AbortSignal.abort(reason) }))).toEqual({ error: reason });
       await sleep(200);
 
-      expect(infoLines(host)).toEqual([]);
+      expect(infoLines(server)).toEqual([]);
     }, 30_000);
 
     it('fails the load when the child exits before it has loaded', async () => {
-      const { error } = (await outcomeOf(start(fakeHost({ mode: 'exits-at-load' }).context))) as { error: unknown };
+      const { error } = (await outcomeOf(start(fakeServer({ mode: 'exits-at-load' }).context))) as { error: unknown };
 
       expect(error).toBeInstanceOf(PluginProcessExitedError);
     }, 30_000);
@@ -644,7 +644,7 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
     it('fails the load when the bundle cannot be run, with what Node said of it already in the log', async () => {
       const missing = path.join(rootDir, 'no-such-bundle.cjs');
 
-      const { error } = (await outcomeOf(start(fakeHost().context, { childEntrypoint: missing }))) as {
+      const { error } = (await outcomeOf(start(fakeServer().context, { childEntrypoint: missing }))) as {
         error: unknown;
       };
 
@@ -655,7 +655,7 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
     // The child answers a frame it can't read with load-failed, whenever it
     // arrives; once the plugin has loaded there is no load left to fail.
     it('ignores a load-failed, or a second loaded, that arrives once the plugin has loaded', async () => {
-      const pluginProcess = await start(fakeHost().context);
+      const pluginProcess = await start(fakeServer().context);
       const driver = await driverOf(pluginProcess);
 
       await driver.call('send', { t: 'load-failed', error: { name: 'Error', message: 'too late to fail' } });
@@ -717,14 +717,14 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
     // The bound on a driver call abandons it by unsubscribing (#1355), and the
     // plugin's code must stop in its own process too.
     it('unsubscribing a call sends unsubscribe to the child', async () => {
-      const host = fakeHost();
-      const driver = await startedDriver(host);
+      const server = fakeServer();
+      const driver = await startedDriver(server);
       const ticks: unknown[] = [];
 
       const subscription = driver.stream('ticks').subscribe((tick) => ticks.push(tick));
       await waitFor(() => ticks.length >= 2, 'the stream to answer');
       subscription.unsubscribe();
-      await waitFor(() => infoLines(host).includes('ticks stopped'), 'the child to stop the stream');
+      await waitFor(() => infoLines(server).includes('ticks stopped'), 'the child to stop the stream');
       const answered = ticks.length;
       await sleep(60);
 
@@ -757,10 +757,10 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
   });
 
   describe('what the plugin asks for', () => {
-    it("a fetch from the child goes through the host context's http and is counted there with the calling unit (#67)", async () => {
-      const host = realHost();
+    it("a fetch from the child goes through the server context's http and is counted there with the calling unit (#67)", async () => {
+      const server = realServer();
       const body = new TextEncoder().encode('hello from the server').buffer;
-      host.secureHttp.request.mockResolvedValue({
+      server.secureHttp.request.mockResolvedValue({
         status: 200,
         statusText: 'OK',
         finalUrl: UPSTREAM,
@@ -771,17 +771,17 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
         raw: body,
         durationMs: 3,
       });
-      const driver = await startedDriver(host);
+      const driver = await startedDriver(server);
 
       const answer = await cls.run(householdActor, () => driver.call('fetchText', UPSTREAM));
 
       expect(answer).toEqual({ status: 200, text: 'hello from the server' });
-      expect(host.secureHttp.request).toHaveBeenCalledTimes(1);
-      expect(host.secureHttp.request).toHaveBeenCalledWith(
+      expect(server.secureHttp.request).toHaveBeenCalledTimes(1);
+      expect(server.secureHttp.request).toHaveBeenCalledWith(
         UPSTREAM,
         expect.objectContaining({ method: 'GET', headers: { accept: 'text/plain', 'accept-encoding': 'identity' } }),
       );
-      expect(host.recorded).toEqual([
+      expect(server.recorded).toEqual([
         {
           actor: householdActor,
           sample: expect.objectContaining({
@@ -796,10 +796,10 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
     }, 30_000);
 
     it("a fetch to a host the manifest doesn't declare is refused and counted by the server, never sent", async () => {
-      const host = realHost();
+      const server = realServer();
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
       // As the service does: it asks the caller's host rule before anything leaves.
-      host.secureHttp.request.mockImplementation(async (url: string, options: SafeHttpRequestOptions) => {
+      server.secureHttp.request.mockImplementation(async (url: string, options: SafeHttpRequestOptions) => {
         const { hostname } = new URL(url);
         if (options.allowHost?.(hostname) !== true) {
           throw new HostNotAllowedError(hostname);
@@ -807,7 +807,7 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
 
         throw new Error('the request would have left the server');
       });
-      const driver = await startedDriver(host);
+      const driver = await startedDriver(server);
 
       const answer = await cls.run(householdActor, () => driver.call('fetchOutcome', 'https://elsewhere.example.org/'));
 
@@ -815,7 +815,7 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
         name: 'PluginOutboundDomainNotDeclaredError',
         code: 'PLUGIN_OUTBOUND_DOMAIN_NOT_DECLARED',
       });
-      expect(host.recorded).toEqual([
+      expect(server.recorded).toEqual([
         {
           actor: householdActor,
           sample: expect.objectContaining({ counter: PluginActivityCounter.Refusal, label: 'undeclared_host' }),
@@ -824,14 +824,14 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
       expect(warn).toHaveBeenCalledTimes(1);
     }, 30_000);
 
-    it("hands the host context's http the request as the plugin made it, with a signal of the server's own", async () => {
-      const host = fakeHost();
-      host.fetch.mockResolvedValue(new Response('ok', { status: 200 }));
-      const driver = await startedDriver(host);
+    it("hands the server context's http the request as the plugin made it, with a signal of the server's own", async () => {
+      const server = fakeServer();
+      server.fetch.mockResolvedValue(new Response('ok', { status: 200 }));
+      const driver = await startedDriver(server);
 
       await driver.call('fetchText', UPSTREAM);
 
-      expect(host.fetch).toHaveBeenCalledWith(UPSTREAM, {
+      expect(server.fetch).toHaveBeenCalledWith(UPSTREAM, {
         method: 'GET',
         headers: { accept: 'text/plain' },
         body: undefined,
@@ -843,9 +843,9 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
     // method. In-process it reaches the server's HTTP client as given, and
     // that client decides; a separate process changes nothing of that (#1083).
     it("a fetch with a method the contract's type lacks reaches the server's HTTP client, as it does in-process", async () => {
-      const host = realHost();
+      const server = realServer();
       const body = new TextEncoder().encode('gone').buffer;
-      host.secureHttp.request.mockResolvedValue({
+      server.secureHttp.request.mockResolvedValue({
         status: 200,
         statusText: 'OK',
         finalUrl: UPSTREAM,
@@ -856,25 +856,25 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
         raw: body,
         durationMs: 3,
       });
-      const driver = await startedDriver(host);
+      const driver = await startedDriver(server);
 
       expect(await driver.call('fetchWith', UPSTREAM, 'DELETE')).toBe('gone');
-      expect(host.secureHttp.request).toHaveBeenCalledWith(UPSTREAM, expect.objectContaining({ method: 'DELETE' }));
+      expect(server.secureHttp.request).toHaveBeenCalledWith(UPSTREAM, expect.objectContaining({ method: 'DELETE' }));
     }, 30_000);
 
     it("a fetch with a method the server's HTTP client has not is refused, never sent", async () => {
-      const host = realHost();
-      const driver = await startedDriver(host);
+      const server = realServer();
+      const driver = await startedDriver(server);
 
       expect(await driver.call('fetchWith', UPSTREAM, 'TRACE')).toMatchObject({ name: 'TypeError' });
-      expect(host.secureHttp.request).not.toHaveBeenCalled();
-      expect(host.recorded).toEqual([]);
+      expect(server.secureHttp.request).not.toHaveBeenCalled();
+      expect(server.recorded).toEqual([]);
     }, 30_000);
 
     it("a failed fetch rejects in the plugin with the server's error, by name and code, naming only the host", async () => {
-      const host = fakeHost();
-      host.fetch.mockRejectedValue(new PluginHttpRequestFailedError(SLUG, 'REQUEST_TIMEOUT', 'api.example.com'));
-      const driver = await startedDriver(host);
+      const server = fakeServer();
+      server.fetch.mockRejectedValue(new PluginHttpRequestFailedError(SLUG, 'REQUEST_TIMEOUT', 'api.example.com'));
+      const driver = await startedDriver(server);
 
       expect(await driver.call('fetchOutcome', UPSTREAM)).toEqual({
         name: 'PluginHttpRequestFailedError',
@@ -885,9 +885,9 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
     }, 30_000);
 
     it("a fetch the plugin aborts stops the server's request, and frees its place", async () => {
-      const host = fakeHost();
+      const server = fakeServer();
       const signals: AbortSignal[] = [];
-      host.fetch.mockImplementationOnce(
+      server.fetch.mockImplementationOnce(
         (_url, request) =>
           new Promise((_resolve, reject) => {
             const signal = request.signal as AbortSignal;
@@ -895,8 +895,8 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
             signal.addEventListener('abort', () => reject(signal.reason));
           }),
       );
-      host.fetch.mockResolvedValue(new Response('after', { status: 200 }));
-      const driver = await startedDriver(host);
+      server.fetch.mockResolvedValue(new Response('after', { status: 200 }));
+      const driver = await startedDriver(server);
 
       expect(await driver.call('abortedFetch', UPSTREAM)).toMatchObject({ name: 'AbortError' });
       await waitFor(() => signals[0]?.aborted === true, "the server's request to stop");
@@ -905,30 +905,30 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
     }, 30_000);
 
     it("config.unit with no call in progress answers the Server unit's settings", async () => {
-      const host = fakeHost({ mode: 'unit-at-load' });
+      const server = fakeServer({ mode: 'unit-at-load' });
       const askedAs: (Actor | undefined)[] = [];
-      host.unitConfig.mockImplementation(async () => {
+      server.unitConfig.mockImplementation(async () => {
         askedAs.push(cls.getStore());
 
         return { region: 'the-server-units-own' };
       });
 
-      await start(host.context);
+      await start(server.context);
 
-      expect(infoLines(host)).toContain('unit:{"region":"the-server-units-own"}');
+      expect(infoLines(server)).toContain('unit:{"region":"the-server-units-own"}');
       expect(askedAs).toEqual([serverWideActor('plugin-separate-process')]);
       expect(runAsPlugin).toHaveBeenCalledWith('plugin-separate-process', expect.any(Function));
     }, 30_000);
 
     it('config.unit inside a call is answered for the unit that call was made for', async () => {
-      const host = fakeHost();
+      const server = fakeServer();
       const askedAs: (Actor | undefined)[] = [];
-      host.unitConfig.mockImplementation(async () => {
+      server.unitConfig.mockImplementation(async () => {
         askedAs.push(cls.getStore());
 
         return { region: 'the-households-own' };
       });
-      const driver = await startedDriver(host);
+      const driver = await startedDriver(server);
 
       const answer = await cls.run(householdActor, () => driver.call('unitConfig'));
 
@@ -937,33 +937,36 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
     }, 30_000);
 
     it('a request for an ended call is refused with PluginCallEndedError', async () => {
-      const host = fakeHost();
-      const driver = await startedDriver(host);
+      const server = fakeServer();
+      const driver = await startedDriver(server);
 
       expect(await cls.run(householdActor, () => driver.call('lateUnit'))).toBe('returned');
-      await waitFor(() => infoLines(host).some((line) => line.startsWith('late:')), 'the late request to be answered');
+      await waitFor(
+        () => infoLines(server).some((line) => line.startsWith('late:')),
+        'the late request to be answered',
+      );
 
-      expect(infoLines(host)).toContain('late:PluginCallEndedError:PLUGIN_CALL_ENDED');
+      expect(infoLines(server)).toContain('late:PluginCallEndedError:PLUGIN_CALL_ENDED');
       // Never as the plugin's Server-wide self, nor as anyone else.
-      expect(host.unitConfig).not.toHaveBeenCalled();
+      expect(server.unitConfig).not.toHaveBeenCalled();
     }, 30_000);
 
     it('the 33rd concurrent request is refused with PluginProcessBusyError', async () => {
-      const host = fakeHost();
+      const server = fakeServer();
       const answer: ((response: Response) => void)[] = [];
-      host.fetch.mockImplementation(() => new Promise((resolve) => answer.push(resolve)));
-      const driver = await startedDriver(host);
+      server.fetch.mockImplementation(() => new Promise((resolve) => answer.push(resolve)));
+      const driver = await startedDriver(server);
 
       const lastOutcome = await driver.call('fetchMany', UPSTREAM, PLUGIN_PROCESS_MAX_IN_FLIGHT_REQUESTS + 1);
 
       expect(PLUGIN_PROCESS_MAX_IN_FLIGHT_REQUESTS).toBe(32);
       expect(lastOutcome).toBe('PluginProcessBusyError:PLUGIN_PROCESS_BUSY');
-      expect(host.fetch).toHaveBeenCalledTimes(32);
+      expect(server.fetch).toHaveBeenCalledTimes(32);
 
       // A request that settles frees its place for the next one.
       answer[0]?.(new Response('first', { status: 200 }));
       await sleep(50);
-      host.fetch.mockResolvedValueOnce(new Response('next', { status: 200 }));
+      server.fetch.mockResolvedValueOnce(new Response('next', { status: 200 }));
 
       expect(await driver.call('fetchText', UPSTREAM)).toEqual({ status: 200, text: 'next' });
     }, 30_000);
@@ -974,13 +977,13 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
     ])(
       'refuses %s, rather than leave the plugin waiting',
       async (_what, request) => {
-        const host = fakeHost();
-        const driver = await startedDriver(host);
+        const server = fakeServer();
+        const driver = await startedDriver(server);
 
         const reply = await driver.call('rawReplyTo', { t: 'request', id: 900_001, callId: null, ...request });
 
         expect(reply).toMatchObject({ t: 'reply', id: 900_001, ok: false, error: { name: 'TypeError' } });
-        expect(host.fetch).not.toHaveBeenCalled();
+        expect(server.fetch).not.toHaveBeenCalled();
       },
       30_000,
     );
@@ -988,14 +991,14 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
 
   describe('emits, refusals and logs', () => {
     it("an emit from the child reaches the server's event bus, counted for the calling unit (#67)", async () => {
-      const host = realHost();
-      const driver = await startedDriver(host);
+      const server = realServer();
+      const driver = await startedDriver(server);
 
       expect(await cls.run(householdActor, () => driver.call('emit', DECLARED_EVENT, { sent: 2 }))).toBe('emitted');
 
-      expect(host.emitter.emit).toHaveBeenCalledTimes(1);
-      expect(host.emitter.emit).toHaveBeenCalledWith(DECLARED_EVENT, { sent: 2 });
-      expect(host.recorded).toEqual([
+      expect(server.emitter.emit).toHaveBeenCalledTimes(1);
+      expect(server.emitter.emit).toHaveBeenCalledWith(DECLARED_EVENT, { sent: 2 });
+      expect(server.recorded).toEqual([
         {
           actor: householdActor,
           sample: expect.objectContaining({
@@ -1008,9 +1011,9 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
     }, 30_000);
 
     it('counts an emit the child refused for the unit of the call it came from, and logs its name once (#67)', async () => {
-      const host = realHost();
+      const server = realServer();
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-      const driver = await startedDriver(host);
+      const driver = await startedDriver(server);
 
       const outcomes = await cls.run(householdActor, async () => [
         await driver.call('emit', UNDECLARED_EVENT, { secret: 1 }),
@@ -1023,9 +1026,9 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
         'PluginEmitNotDeclaredError:PLUGIN_EMIT_NOT_DECLARED',
         'PluginEmitNotDeclaredError:PLUGIN_EMIT_NOT_DECLARED',
       ]);
-      expect(host.emitter.emit).not.toHaveBeenCalled();
-      expect(host.recorded).toHaveLength(2);
-      for (const { actor, sample } of host.recorded) {
+      expect(server.emitter.emit).not.toHaveBeenCalled();
+      expect(server.recorded).toHaveLength(2);
+      for (const { actor, sample } of server.recorded) {
         expect(actor).toEqual(householdActor);
         expect(sample).toMatchObject({
           counter: PluginActivityCounter.Refusal,
@@ -1042,14 +1045,14 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
     }, 30_000);
 
     it('counts a refusal outside every call for the Server unit', async () => {
-      const host = realHost();
+      const server = realServer();
       jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-      const driver = await startedDriver(host);
+      const driver = await startedDriver(server);
 
       await driver.call('send', { t: 'refusal', kind: 'undeclared_emit', callId: null, event: UNDECLARED_EVENT });
       await driver.call('echo', 'after');
 
-      expect(host.recorded).toEqual([
+      expect(server.recorded).toEqual([
         {
           actor: serverWideActor('plugin-separate-process'),
           sample: expect.objectContaining({ counter: PluginActivityCounter.Refusal, label: 'undeclared_emit' }),
@@ -1058,27 +1061,27 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
     }, 30_000);
 
     it('ignores a refusal that names a declared event or an ended call: nothing is emitted or counted', async () => {
-      const host = realHost();
-      const driver = await startedDriver(host);
+      const server = realServer();
+      const driver = await startedDriver(server);
 
       await driver.call('send', { t: 'refusal', kind: 'undeclared_emit', callId: null, event: DECLARED_EVENT });
       await driver.call('send', { t: 'refusal', kind: 'undeclared_emit', callId: 424_242, event: UNDECLARED_EVENT });
       await driver.call('echo', 'after');
 
-      expect(host.emitter.emit).not.toHaveBeenCalled();
-      expect(host.recorded).toEqual([]);
+      expect(server.emitter.emit).not.toHaveBeenCalled();
+      expect(server.recorded).toEqual([]);
     }, 30_000);
 
     it('refuses and counts an undeclared emit a plugin sends by hand, as the in-process context does (#67)', async () => {
-      const host = realHost();
+      const server = realServer();
       jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-      const driver = await startedDriver(host);
+      const driver = await startedDriver(server);
 
       await driver.call('send', { t: 'emit', callId: null, name: UNDECLARED_EVENT, payload: { forged: true } });
       await driver.call('echo', 'after');
 
-      expect(host.emitter.emit).not.toHaveBeenCalled();
-      expect(host.recorded).toEqual([
+      expect(server.emitter.emit).not.toHaveBeenCalled();
+      expect(server.recorded).toEqual([
         {
           actor: serverWideActor('plugin-separate-process'),
           sample: expect.objectContaining({ counter: PluginActivityCounter.Refusal, label: 'undeclared_emit' }),
@@ -1088,30 +1091,30 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
     }, 30_000);
 
     it('drops an emit for a call that has ended, rather than emit it as the Server-wide plugin', async () => {
-      const host = fakeHost();
-      const driver = await startedDriver(host);
+      const server = fakeServer();
+      const driver = await startedDriver(server);
 
       await driver.call('send', { t: 'emit', callId: 424_242, name: DECLARED_EVENT, payload: 1 });
       await driver.call('echo', 'after');
 
-      expect(host.emit).not.toHaveBeenCalled();
+      expect(server.emit).not.toHaveBeenCalled();
     }, 30_000);
 
     it("a listener's failure on the server is logged, and the process keeps serving", async () => {
-      const host = fakeHost();
-      host.emit.mockImplementation(() => {
+      const server = fakeServer();
+      server.emit.mockImplementation(() => {
         throw new Error('a listener threw');
       });
-      const driver = await startedDriver(host);
+      const driver = await startedDriver(server);
 
       expect(await driver.call('emit', DECLARED_EVENT, {})).toBe('emitted');
       expect(await driver.call('echo', 'still serving')).toBe('still serving');
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('a listener threw'));
     }, 30_000);
 
-    it("sends the plugin's log lines to the host context's logger at their level, cut at 16 KiB", async () => {
-      const host = fakeHost();
-      const driver = await startedDriver(host);
+    it("sends the plugin's log lines to the server context's logger at their level, cut at 16 KiB", async () => {
+      const server = fakeServer();
+      const driver = await startedDriver(server);
 
       for (const level of ['debug', 'info', 'warn', 'error'] as const) {
         await driver.call('log', level, `a line at ${level}`);
@@ -1120,10 +1123,10 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
       await driver.call('send', { t: 'log', level: 'info', message: 'x'.repeat(PLUGIN_PROCESS_MAX_LINE_BYTES * 4) });
       await driver.call('echo', 'after');
 
-      expect(host.log.debug).toHaveBeenCalledWith('a line at debug');
-      expect(host.log.warn).toHaveBeenCalledWith('a line at warn');
-      expect(host.log.error).toHaveBeenCalledWith('a line at error');
-      expect(infoLines(host)).toEqual([
+      expect(server.log.debug).toHaveBeenCalledWith('a line at debug');
+      expect(server.log.warn).toHaveBeenCalledWith('a line at warn');
+      expect(server.log.error).toHaveBeenCalledWith('a line at error');
+      expect(infoLines(server)).toEqual([
         'a line at info',
         'x'.repeat(PLUGIN_PROCESS_MAX_LINE_BYTES - Buffer.byteLength(TRUNCATED)) + TRUNCATED,
       ]);
@@ -1139,9 +1142,9 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
       );
       jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
       configService.prime(SLUG, { greeting: 'before' });
-      const host = fakeHost();
-      Object.defineProperty(host, 'settings', { get: () => configService.snapshotFor(SLUG) });
-      const pluginProcess = await start(host.context);
+      const server = fakeServer();
+      Object.defineProperty(server, 'settings', { get: () => configService.snapshotFor(SLUG) });
+      const pluginProcess = await start(server.context);
       const driver = await driverOf(pluginProcess);
       // As the process's owner does for its slug.
       configService.onRefreshed((slug) => {
@@ -1159,12 +1162,12 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
     }, 30_000);
 
     it("a pushed snapshot carries the secrets too, so a rotation reaches the child's secrets.current", async () => {
-      const host = fakeHost();
-      host.secrets = { token: 'tok-before' };
-      const pluginProcess = await start(host.context);
+      const server = fakeServer();
+      server.secrets = { token: 'tok-before' };
+      const pluginProcess = await start(server.context);
       const driver = await driverOf(pluginProcess);
 
-      host.secrets = { token: 'tok-after' };
+      server.secrets = { token: 'tok-after' };
       pluginProcess.pushSnapshot();
 
       expect(await driver.call('currentSecrets')).toEqual({ token: 'tok-after' });
@@ -1173,14 +1176,14 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
 
   describe('when the child exits', () => {
     it('pending calls fail with PluginProcessExitedError and in-flight fetches abort when the child exits', async () => {
-      const host = fakeHost();
+      const server = fakeServer();
       const signals: AbortSignal[] = [];
-      host.fetch.mockImplementation((_url, request) => {
+      server.fetch.mockImplementation((_url, request) => {
         signals.push(request.signal as AbortSignal);
 
         return new Promise(() => undefined);
       });
-      const pluginProcess = await start(host.context);
+      const pluginProcess = await start(server.context);
       const driver = await driverOf(pluginProcess);
 
       const fetching = outcomeOf(driver.call('fetchAndHang', UPSTREAM));
@@ -1199,7 +1202,7 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
     }, 30_000);
 
     it("a crash's last stderr line is logged before exited resolves", async () => {
-      const pluginProcess = await start(fakeHost().context);
+      const pluginProcess = await start(fakeServer().context);
       const driver = await driverOf(pluginProcess);
 
       const dying = outcomeOf(driver.call('dieAbruptly'));
@@ -1226,7 +1229,7 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
     }, 30_000);
 
     it('kills a child that closes its channel and stays up', async () => {
-      const pluginProcess = await start(fakeHost().context);
+      const pluginProcess = await start(fakeServer().context);
       const driver = await driverOf(pluginProcess);
 
       const leaving = outcomeOf(driver.call('leaveChannel'));
@@ -1239,8 +1242,8 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
     // arrive all the same, nothing is done for a plugin that isn't running.
     it('ignores a frame that arrives once the process has exited', async () => {
       const fork = jest.spyOn(childProcess, 'fork');
-      const host = fakeHost();
-      const pluginProcess = await start(host.context);
+      const server = fakeServer();
+      const pluginProcess = await start(server.context);
       const child = fork.mock.results[0]?.value as ChildProcess;
       pluginProcess.kill();
       await pluginProcess.exited;
@@ -1254,15 +1257,15 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
       child.emit('message', { t: 'log', level: 'info', message: 'after the exit' });
       await sleep(50);
 
-      expect(host.fetch).not.toHaveBeenCalled();
-      expect(host.unitConfig).not.toHaveBeenCalled();
-      expect(host.emit).not.toHaveBeenCalled();
-      expect(host.log.info).not.toHaveBeenCalled();
+      expect(server.fetch).not.toHaveBeenCalled();
+      expect(server.unitConfig).not.toHaveBeenCalled();
+      expect(server.emit).not.toHaveBeenCalled();
+      expect(server.log.info).not.toHaveBeenCalled();
       expect(runAsPlugin).not.toHaveBeenCalled();
     }, 30_000);
 
     it('says so in the log when the child exits without being asked to', async () => {
-      const pluginProcess = await start(fakeHost().context);
+      const pluginProcess = await start(fakeServer().context);
       const driver = await driverOf(pluginProcess);
 
       void outcomeOf(driver.call('exit', 3));
@@ -1276,31 +1279,31 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
 
   describe('disposing, killing and pinging', () => {
     it("dispose runs the plugin's dispose hooks, and resolves once the child has exited", async () => {
-      const host = fakeHost();
-      const pluginProcess = await start(host.context);
+      const server = fakeServer();
+      const pluginProcess = await start(server.context);
       await driverOf(pluginProcess);
 
       await pluginProcess.dispose();
 
       expect(await pluginProcess.exited).toEqual({ code: 0, signal: null });
-      expect(infoLines(host)).toEqual(['driver disposed', 'product disposed']);
+      expect(infoLines(server)).toEqual(['driver disposed', 'product disposed']);
       expect(logger.warn).not.toHaveBeenCalled();
     }, 30_000);
 
     it('dispose is one disposal however often it is asked for, and never rejects after the exit', async () => {
-      const host = fakeHost();
-      const pluginProcess = await start(host.context);
+      const server = fakeServer();
+      const pluginProcess = await start(server.context);
 
       const disposals = [pluginProcess.dispose(), pluginProcess.dispose()];
 
       expect(disposals[0]).toBe(disposals[1]);
       await Promise.all(disposals);
       await expect(pluginProcess.dispose()).resolves.toBeUndefined();
-      expect(infoLines(host)).toEqual(['product disposed']);
+      expect(infoLines(server)).toEqual(['product disposed']);
     }, 30_000);
 
     it('kills a child that has not exited within the dispose bound and its margin', async () => {
-      const pluginProcess = await start(fakeHost().context);
+      const pluginProcess = await start(fakeServer().context);
       const driver = await driverOf(pluginProcess);
       const pid = (await driver.call('pid')) as number;
       strayPids.push(pid);
@@ -1322,7 +1325,7 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
     }, 30_000);
 
     it('kill ends the child at once, and its exit is not reported as unasked for', async () => {
-      const pluginProcess = await start(fakeHost().context);
+      const pluginProcess = await start(fakeServer().context);
 
       pluginProcess.kill();
 
@@ -1331,7 +1334,7 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
     }, 30_000);
 
     it('tells onPong listeners of each pong until they leave', async () => {
-      const pluginProcess = await start(fakeHost().context);
+      const pluginProcess = await start(fakeServer().context);
       const driver = await driverOf(pluginProcess);
       const pongs: number[] = [];
       const leave = pluginProcess.onPong((seq) => pongs.push(seq));

@@ -1024,8 +1024,9 @@ describe('PluginExceptionFilter', () => {
      *   resolver, so this filter maps both (#1094);
      * - UnknownActorKindError guards the CLS actor projection inside plugin
      *   code paths, not a consent request;
-     * - PluginProcessProductMissingError fails the boot of a process that
-     *   can't start a separate process for a category it loads (#197);
+     * - PluginProcessProductMissingError and PluginsRootWildcardError fail
+     *   the boot of a process that can't start a separate process for a
+     *   category it loads (#197);
      * - PluginProcessExitedError fails a call to a plugin whose separate
      *   process has exited, on the coordinator's gateway gRPC protocol,
      *   which answers it UNAVAILABLE (#197).
@@ -1038,6 +1039,7 @@ describe('PluginExceptionFilter', () => {
       'PluginEmitNotDeclaredError',
       'PluginProcessExitedError',
       'PluginProcessProductMissingError',
+      'PluginsRootWildcardError',
       'UnknownActorKindError',
     ]);
 

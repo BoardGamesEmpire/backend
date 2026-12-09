@@ -10,7 +10,7 @@ import { z } from 'zod';
  *
  * The shapes mirror `ChildMessage` in `protocol.ts`; the spec parses one
  * frame of every kind, typed by the protocol, so a shape that changes there
- * fails here. The child's side of the same check is `child/host-frames.ts`,
+ * fails here. The child's side of the same check is `child/server-frames.ts`,
  * written out by hand because the child bundle carries no schema library.
  */
 

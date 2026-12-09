@@ -17,7 +17,7 @@ import {
   PluginOutboundDomainNotDeclaredError,
   PluginOutboundDomainsNotSupportedError,
 } from './context.errors';
-import { toResponse } from './fetched-response';
+import { toResponse, withoutSetCookie } from './fetched-response';
 import { createRefusalLog } from './refusal-log';
 
 /**
@@ -189,7 +189,7 @@ export function buildPluginHttp(
       // The host answered, whatever the status: the upstream's 404 or 503 is
       // its answer, not a failed request (#67).
       recordOutboundCall(hostname, false, startedAt);
-      return toResponse(wireResponseOf(answer));
+      return toResponse(wireResponseOfAnswer(answer));
     },
   };
 }
@@ -289,13 +289,13 @@ function withoutCompression(headers: Readonly<Record<string, string>>): Record<s
  * stays out of `headers`: the service joins it, and the cookies come from its
  * own list (#1083).
  */
-function wireResponseOf(answer: SafeHttpResponse<ArrayBuffer>): WireResponse {
+function wireResponseOfAnswer(answer: SafeHttpResponse<ArrayBuffer>): WireResponse {
   return {
     status: answer.status,
     statusText: answer.statusText,
     url: answer.finalUrl,
     redirected: answer.redirectCount > 0,
-    headers: Object.entries(answer.headers).filter(([name]) => name.toLowerCase() !== 'set-cookie'),
+    headers: withoutSetCookie(Object.entries(answer.headers)),
     setCookie: [...answer.setCookie],
     body: answer.body,
   };

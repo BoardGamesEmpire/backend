@@ -22,8 +22,8 @@ export * from './lib/consent/plugin-consent-presentation.service';
 export * from './lib/consent/plugin-consent-standing.service';
 export * from './lib/consent/plugin-consent-standing.types';
 export * from './lib/consent/plugin-server-consent-act.service';
-// The one context error a host of a plugin's separate process meets: what a
-// call to a plugin whose process has exited fails with (#197).
+// The one context error the server's side of a plugin's separate process
+// meets: what a call to a plugin whose process has exited fails with (#197).
 export { PluginProcessExitedError } from './lib/context/context.errors';
 export * from './lib/context/plugin-context.factory';
 export * from './lib/context/plugin-unit-settings.reader';
@@ -72,6 +72,7 @@ export * from './lib/loader/plugin-load-recorder.service';
 export * from './lib/loader/plugin-loader.service';
 export * from './lib/loader/plugin-starter';
 export * from './lib/loader/process-role';
+export * from './lib/loader/run-as-plugin';
 export * from './lib/loader/within-bound';
 export * from './lib/manifest/manifest-move';
 export * from './lib/manifest/stored-manifest';
@@ -82,7 +83,7 @@ export * from './lib/registry/plugin-category.map';
 export * from './lib/secrets/plugin-secret.errors';
 export * from './lib/secrets/plugin-secret.service';
 export { PluginProcess } from './lib/separate-process/plugin-process';
-export type { PluginProcessStartInput, RunAsPlugin } from './lib/separate-process/plugin-process';
+export type { PluginProcessStartInput } from './lib/separate-process/plugin-process';
 export * from './lib/separate-process/process-source';
 export type { DriverHandle } from './lib/separate-process/protocol';
 export * from './lib/testing/plugin-module-options.fixture';

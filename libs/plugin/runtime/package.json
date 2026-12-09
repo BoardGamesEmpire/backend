@@ -15,6 +15,11 @@
       "import": "./src/retention.ts",
       "default": "./src/retention.ts"
     },
+    "./testing": {
+      "types": "./src/testing.ts",
+      "import": "./src/testing.ts",
+      "default": "./src/testing.ts"
+    },
     "./package.json": "./package.json"
   },
   "nx": {

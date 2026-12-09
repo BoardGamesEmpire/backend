@@ -1,6 +1,8 @@
+import { PluginCategory } from '@bge/database';
 import type { PluginContext } from '@boardgamesempire/plugin-contract';
 import { Logger } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
+import { PluginProcessProductMissingError } from '../loader/loader.errors';
 import type { PluginModuleOptions } from '../plugin-module.options';
 import { PluginProcess } from './plugin-process';
 import type { PluginProcessFactoryInput } from './plugin-process.factory';
@@ -13,19 +15,23 @@ describe('PluginProcessFactory (#197)', () => {
     loadCategories: [],
     pluginsRoot: '/var/lib/bge/plugins',
     processRole: 'coordinator',
+    processProducts: { [PluginCategory.DataGateway]: jest.fn() },
     separateProcess: { childEntrypoint: '/opt/bge/plugin-child.cjs' },
   };
 
-  const input: PluginProcessFactoryInput = {
+  /** What the factory hands `PluginProcess.start` of its input: all but the category. */
+  const startInput: Omit<PluginProcessFactoryInput, 'category'> = {
     slug: 'demo-sink',
     pluginId: 'plg_demo_sink',
     rootDir: '/var/lib/bge/plugins/demo-sink/0f3a',
     entrypoint: '/var/lib/bge/plugins/demo-sink/0f3a/dist/index.js',
     emits: ['plugin.demo-sink.digest-sent'],
-    hostContext: {} as PluginContext,
+    serverContext: {} as PluginContext,
     runAsPlugin: (_reason, work) => work(),
     signal: new AbortController().signal,
   };
+
+  const input: PluginProcessFactoryInput = { ...startInput, category: PluginCategory.DataGateway };
 
   const started = {} as PluginProcess;
   let config: { getOrThrow: jest.Mock };
@@ -50,20 +56,22 @@ describe('PluginProcessFactory (#197)', () => {
     expect(config.getOrThrow).toHaveBeenCalledWith('plugins.processMaxOldSpaceMb');
     expect(start).toHaveBeenCalledTimes(1);
     expect(start).toHaveBeenCalledWith({
-      ...input,
+      ...startInput,
       childEntrypoint: '/opt/bge/plugin-child.cjs',
       maxOldSpaceMb: 384,
       logger: expect.any(Logger),
     });
   });
 
-  // A server built without the bundle can't run a plugin apart; it says so
-  // rather than fork a path that isn't there.
-  it('rejects, and forks nothing, on a server that names no bundle', async () => {
-    const withoutBundle: PluginModuleOptions = { ...options, separateProcess: undefined };
-
-    await expect(factoryWith(withoutBundle).start(input)).rejects.toThrow(
-      "This server can't run plugin 'demo-sink' in a separate process: it names no bundle for one",
+  // A server built without the bundle, or without the category's process
+  // product, can't run a plugin apart. It says so with the error its boot
+  // check fails with, rather than fork a path that isn't there.
+  it.each<[string, PluginModuleOptions]>([
+    ['no bundle', { ...options, separateProcess: undefined }],
+    ['no process product for the category', { ...options, processProducts: {} }],
+  ])('rejects, and forks nothing, on a server that names %s (#197)', async (_what, moduleOptions) => {
+    await expect(factoryWith(moduleOptions).start(input)).rejects.toThrow(
+      new PluginProcessProductMissingError(PluginCategory.DataGateway, 'coordinator'),
     );
     expect(start).not.toHaveBeenCalled();
   });

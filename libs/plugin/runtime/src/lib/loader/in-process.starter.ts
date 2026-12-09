@@ -1,10 +1,10 @@
 import type { PluginActorScope } from '@bge/actor-context';
-import { SERVER_PLUGIN_UNIT } from '@bge/actor-context';
 import { Logger } from '@nestjs/common';
 import { pathToFileURL } from 'node:url';
 import { disposePlugin } from './dispose-plugin';
 import { pluginFactoryOf } from './plugin-factory-of';
 import type { PluginStarter, PluginStartInput, StartedPlugin } from './plugin-starter';
+import { runAsServerPlugin } from './run-as-plugin';
 
 /** Loads a plugin's entrypoint and answers its module namespace, keyed by export name. */
 export type PluginModuleImport = (entrypointPath: string) => Promise<Record<string, unknown>>;
@@ -49,8 +49,7 @@ export class InProcessPluginStarter implements PluginStarter {
 
   async start({ context, entrypoint, plugin }: PluginStartInput): Promise<StartedPlugin> {
     const factory = pluginFactoryOf(plugin.slug, await this.importModule(entrypoint));
-    const asPlugin = <T>(reason: string, work: () => T): T =>
-      this.pluginActorScope.run(plugin.id, SERVER_PLUGIN_UNIT, reason, work);
+    const asPlugin = runAsServerPlugin(this.pluginActorScope, plugin.id);
 
     const product = await asPlugin('plugin-boot-load', () => Promise.resolve(factory(context)));
 

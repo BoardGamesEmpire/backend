@@ -8,8 +8,8 @@ import { toWireError } from '../wire-errors';
 import { ChildCalls } from './child-calls';
 import type { CallScope, SendFrame } from './child-context';
 import { ChildContext, describeThrown, truncateLogMessage } from './child-context';
-import type { CallFrame, LoadFrame, RefusedFrame } from './host-frames';
-import { hostMessageOf, refusedFrameOf } from './host-frames';
+import type { CallFrame, LoadFrame, RefusedFrame } from './server-frames';
+import { refusedFrameOf, serverMessageOf } from './server-frames';
 
 /** How long the child waits for its last frame to reach the server before it exits regardless (#197). */
 export const EXIT_FLUSH_FALLBACK_MS = 1_000;
@@ -85,7 +85,7 @@ class PluginChild {
   ) {}
 
   receive(raw: unknown): void {
-    const message = hostMessageOf(raw);
+    const message = serverMessageOf(raw);
 
     if (message === null) {
       this.log('warn', "Refused a message from the server that isn't part of the plugin process protocol");

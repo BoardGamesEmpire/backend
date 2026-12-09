@@ -263,7 +263,7 @@ describe('PluginSecretSnapshotService (#581)', () => {
     await reload();
 
     expect(snapshots.snapshotFor(SLUG)).toEqual({ token: 'tok-0123456789' });
-    expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('keeping the ones it has'));
+    expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('keeping the ones it has'), expect.any(String));
     expect(errorLog).not.toHaveBeenCalledWith(expect.stringContaining('tok-0123456789'));
 
     store('token', 'tok-rotated-9876');
@@ -281,7 +281,7 @@ describe('PluginSecretSnapshotService (#581)', () => {
     await reload();
 
     expect(snapshots.snapshotFor(SLUG)).toEqual({ token: 'tok-0123456789' });
-    expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('keeping the ones it has'));
+    expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('keeping the ones it has'), expect.any(String));
   });
 
   it('serves the frozen empty record to a plugin whose secrets could not be read at load (#581)', async () => {

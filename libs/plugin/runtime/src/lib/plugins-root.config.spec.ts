@@ -64,7 +64,7 @@ describe('pluginsConfigValidationSchema', () => {
     });
   });
 
-  // Hosts differ in memory, so this one bound is a setting (#197).
+  // Machines differ in memory, so this one bound is a setting (#197).
   describe("the memory cap of a plugin's separate process (#197)", () => {
     it('defaults to 256 MiB when unset', () => {
       const { error, value } = schema.validate({});
