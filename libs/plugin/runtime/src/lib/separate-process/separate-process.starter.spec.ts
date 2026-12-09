@@ -1,18 +1,26 @@
-import type { PluginActorScope } from '@bge/actor-context';
-import { SERVER_PLUGIN_UNIT } from '@bge/actor-context';
+import { PluginActorScope, SERVER_PLUGIN_UNIT, SystemActorScope } from '@bge/actor-context';
 import type { Plugin } from '@bge/database';
 import { PluginCategory } from '@bge/database';
 import type { PluginContext } from '@boardgamesempire/plugin-contract';
 import type { PluginManifest } from '@boardgamesempire/plugin-manifest';
-import type { PluginConfigService } from '../config/plugin-config.service';
+import { Logger } from '@nestjs/common';
+import type { ModuleRef } from '@nestjs/core';
+import { Test } from '@nestjs/testing';
+import { PluginConfigService } from '../config/plugin-config.service';
 import { PluginProcessExitedError } from '../context/context.errors';
 import { PluginProcessProductMissingError } from '../loader/loader.errors';
-import type { PluginStartInput } from '../loader/plugin-starter';
+import { PluginLoadRecorder } from '../loader/plugin-load-recorder.service';
+import { PluginLoaderService } from '../loader/plugin-loader.service';
+import type { PluginStarter, PluginStartInput } from '../loader/plugin-starter';
+import { SEPARATE_PROCESS_PLUGIN_STARTER } from '../loader/plugin-starter';
 import type { PluginModuleOptions } from '../plugin-module.options';
-import type { PluginSecretSnapshotService } from '../secrets/plugin-secret-snapshot.service';
+import { MODULE_OPTIONS_TOKEN } from '../plugin-module.options';
+import { PluginSecretSnapshotService } from '../secrets/plugin-secret-snapshot.service';
 import { buildPluginModuleOptions } from '../testing/plugin-module-options.fixture';
-import type { PluginProcess } from './plugin-process';
-import type { PluginProcessFactory, PluginProcessFactoryInput } from './plugin-process.factory';
+import type { PluginProcess, PluginProcessExit } from './plugin-process';
+import type { PluginProcessFactoryInput } from './plugin-process.factory';
+import { PluginProcessFactory } from './plugin-process.factory';
+import { PluginProcessCrashedError, PluginProcessSupervisor } from './plugin-process.supervisor';
 import type { ProcessSource } from './process-source';
 import { SeparateProcessPluginStarter } from './separate-process.starter';
 
@@ -36,10 +44,49 @@ class FakeRefreshes {
 }
 
 /**
+ * A plugin's separate process as the starter and the supervisor see it: it
+ * answers each ping, and exits when it is disposed of or made to crash.
+ */
+class FakeProcess {
+  readonly dispose = jest.fn(async (): Promise<void> => this.end());
+  readonly exited: Promise<PluginProcessExit>;
+  readonly kill = jest.fn((): void => this.end());
+  readonly pushSnapshot = jest.fn();
+  private readonly pongListeners = new Set<(seq: number) => void>();
+  private end: () => void = () => undefined;
+
+  constructor() {
+    this.exited = new Promise((resolve) => {
+      this.end = () => resolve({ code: 1, signal: null });
+    });
+  }
+
+  /** Exits without being asked to. */
+  crash(): void {
+    this.end();
+  }
+
+  onPong(listener: (seq: number) => void): () => void {
+    this.pongListeners.add(listener);
+
+    return () => {
+      this.pongListeners.delete(listener);
+    };
+  }
+
+  ping(seq: number): void {
+    for (const listener of [...this.pongListeners]) {
+      listener(seq);
+    }
+  }
+}
+
+/**
  * The loader's starter for a plugin whose effective execution mode is a
- * separate process (#197): it starts the process through the factory, and
- * answers with what the app's process product for the category builds
- * over it. The process itself is a fake; its own specs fork the real one.
+ * separate process (#197): it starts the process through the factory, under
+ * the supervisor, and answers with what the app's process product for
+ * the category builds over it. The process itself is a fake; its own specs
+ * fork the real one. The supervisor is the real one, on Jest's clock.
  */
 describe('SeparateProcessPluginStarter (#197)', () => {
   const plugin = {
@@ -57,15 +104,21 @@ describe('SeparateProcessPluginStarter (#197)', () => {
     entrypoint: '/var/lib/bge/plugins/acme-games/0f3a/dist/index.js',
   };
 
-  let pluginProcess: jest.Mocked<Pick<PluginProcess, 'dispose' | 'pushSnapshot'>>;
+  let pluginProcess: FakeProcess;
   let processes: { start: jest.Mock<Promise<PluginProcess>, [PluginProcessFactoryInput]> };
   let config: FakeRefreshes;
   let secrets: FakeRefreshes;
   let pluginActorScope: { run: jest.Mock };
   let adapter: jest.Mock<unknown, [ProcessSource]>;
+  let loader: jest.Mocked<Pick<PluginLoaderService, 'quarantineRunning'>>;
+  let moduleRef: { get: jest.Mock };
+
+  const asProcess = (fake: FakeProcess): PluginProcess => fake as unknown as PluginProcess;
 
   beforeEach(() => {
-    pluginProcess = { dispose: jest.fn().mockResolvedValue(undefined), pushSnapshot: jest.fn() };
+    jest.useFakeTimers();
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    pluginProcess = new FakeProcess();
     processes = { start: jest.fn().mockResolvedValue(pluginProcess) };
     config = new FakeRefreshes();
     secrets = new FakeRefreshes();
@@ -73,6 +126,13 @@ describe('SeparateProcessPluginStarter (#197)', () => {
       run: jest.fn((_pluginId: string, _unit: unknown, _reason: string, work: () => unknown) => work()),
     };
     adapter = jest.fn().mockReturnValue('what stands for the product');
+    loader = { quarantineRunning: jest.fn().mockResolvedValue(undefined) };
+    moduleRef = { get: jest.fn().mockReturnValue(loader) };
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
   });
 
   const starterWith = (
@@ -84,9 +144,17 @@ describe('SeparateProcessPluginStarter (#197)', () => {
   ): SeparateProcessPluginStarter =>
     new SeparateProcessPluginStarter(
       processes as unknown as PluginProcessFactory,
+      new PluginProcessSupervisor(
+        {
+          markNotReady: jest.fn().mockResolvedValue(undefined),
+          markReady: jest.fn().mockResolvedValue(undefined),
+        } as unknown as PluginLoadRecorder,
+        { run: <T>(_reason: string, work: () => T): T => work() } as unknown as SystemActorScope,
+      ),
       config as unknown as PluginConfigService,
       secrets as unknown as PluginSecretSnapshotService,
       pluginActorScope as unknown as PluginActorScope,
+      moduleRef as unknown as ModuleRef,
       options,
     );
 
@@ -102,6 +170,7 @@ describe('SeparateProcessPluginStarter (#197)', () => {
       emits: ['plugin.acme-games.synced'],
       serverContext: context,
       runAsPlugin: expect.any(Function),
+      signal: expect.any(AbortSignal),
     });
     expect(started.product).toBe('what stands for the product');
     expect(adapter).toHaveBeenCalledTimes(1);
@@ -134,7 +203,7 @@ describe('SeparateProcessPluginStarter (#197)', () => {
 
       expect(pluginProcess.pushSnapshot).not.toHaveBeenCalled();
 
-      return pluginProcess as unknown as PluginProcess;
+      return asProcess(pluginProcess);
     });
 
     await starterWith().start(input);
@@ -212,5 +281,187 @@ describe('SeparateProcessPluginStarter (#197)', () => {
     await started.dispose();
 
     expect(() => source.current()).toThrow(PluginProcessExitedError);
+  });
+
+  describe('when the process crashes', () => {
+    it('starts it again as it started the first, and what stands for the plugin finds the new one', async () => {
+      const next = new FakeProcess();
+      processes.start.mockResolvedValueOnce(asProcess(pluginProcess)).mockResolvedValueOnce(asProcess(next));
+      await starterWith().start(input);
+      const [source] = adapter.mock.calls[0];
+
+      pluginProcess.crash();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(() => source.current()).toThrow(PluginProcessExitedError);
+      await jest.advanceTimersByTimeAsync(1_000);
+
+      expect(processes.start).toHaveBeenCalledTimes(2);
+      expect(processes.start.mock.calls[1][0]).toEqual({
+        ...processes.start.mock.calls[0][0],
+        runAsPlugin: expect.any(Function),
+        signal: expect.any(AbortSignal),
+      });
+      expect(processes.start.mock.calls[1][0].signal).not.toBe(processes.start.mock.calls[0][0].signal);
+      expect(source.current()).toBe(next);
+      expect(source.generation()).toBe(2);
+      // The plugin stays loaded: the server built what stands for it once.
+      expect(adapter).toHaveBeenCalledTimes(1);
+    });
+
+    it('pushes each refresh to the process running the plugin now, and none to the one that crashed', async () => {
+      const next = new FakeProcess();
+      processes.start.mockResolvedValueOnce(asProcess(pluginProcess)).mockResolvedValueOnce(asProcess(next));
+      await starterWith().start(input);
+      pluginProcess.crash();
+      await jest.advanceTimersByTimeAsync(1_000);
+
+      config.fire('acme-games');
+
+      expect(next.pushSnapshot).toHaveBeenCalledTimes(1);
+      expect(pluginProcess.pushSnapshot).not.toHaveBeenCalled();
+    });
+
+    // The new process is sent the settings as they are when it starts, so a
+    // refresh while it loads the plugin is one it has not seen.
+    it('pushes a refresh heard while the new process loads the plugin, once it has', async () => {
+      const next = new FakeProcess();
+      processes.start.mockResolvedValueOnce(asProcess(pluginProcess)).mockImplementationOnce(async () => {
+        secrets.fire('acme-games');
+
+        return asProcess(next);
+      });
+      await starterWith().start(input);
+
+      pluginProcess.crash();
+      await jest.advanceTimersByTimeAsync(1_000);
+
+      expect(next.pushSnapshot).toHaveBeenCalledTimes(1);
+      expect(pluginProcess.pushSnapshot).not.toHaveBeenCalled();
+    });
+
+    // The loader starts plugins through this starter, so the starter can't
+    // be built with the loader: it asks for it only when there is a plugin
+    // to quarantine.
+    it('has the loader quarantine a plugin whose process keeps crashing, and stops listening for refreshes', async () => {
+      const [second, third] = [new FakeProcess(), new FakeProcess()];
+      processes.start
+        .mockResolvedValueOnce(asProcess(pluginProcess))
+        .mockResolvedValueOnce(asProcess(second))
+        .mockResolvedValueOnce(asProcess(third));
+      await starterWith().start(input);
+
+      pluginProcess.crash();
+      await jest.advanceTimersByTimeAsync(1_000);
+      second.crash();
+      await jest.advanceTimersByTimeAsync(5_000);
+
+      expect(moduleRef.get).not.toHaveBeenCalled();
+
+      third.crash();
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(moduleRef.get).toHaveBeenCalledWith(PluginLoaderService);
+      expect(loader.quarantineRunning).toHaveBeenCalledTimes(1);
+      expect(loader.quarantineRunning).toHaveBeenCalledWith('acme-games', expect.any(PluginProcessCrashedError));
+      expect(loader.quarantineRunning.mock.calls[0][1]).toMatchObject({ slug: 'acme-games', crashes: 3 });
+      expect(config.listeners.size).toBe(0);
+      expect(secrets.listeners.size).toBe(0);
+    });
+
+    it('starts nothing more once the plugin is let go of', async () => {
+      const started = await starterWith().start(input);
+      pluginProcess.crash();
+      await jest.advanceTimersByTimeAsync(0);
+
+      await started.dispose();
+      await jest.advanceTimersByTimeAsync(60_000);
+
+      expect(processes.start).toHaveBeenCalledTimes(1);
+      expect(loader.quarantineRunning).not.toHaveBeenCalled();
+    });
+  });
+
+  // The runtime's own providers, wired as its module wires them: the loader
+  // is built with this starter, which is why the starter finds the loader
+  // only when it has a plugin to quarantine.
+  describe('in a Nest container', () => {
+    const container = async () => {
+      const testing = await Test.createTestingModule({
+        providers: [
+          { provide: SEPARATE_PROCESS_PLUGIN_STARTER, useClass: SeparateProcessPluginStarter },
+          PluginProcessSupervisor,
+          {
+            provide: PluginLoaderService,
+            inject: [SEPARATE_PROCESS_PLUGIN_STARTER],
+            useFactory: (starter: PluginStarter) => ({ ...loader, builtWith: starter }),
+          },
+          { provide: PluginProcessFactory, useValue: processes },
+          { provide: PluginConfigService, useValue: config },
+          { provide: PluginSecretSnapshotService, useValue: secrets },
+          { provide: PluginActorScope, useValue: pluginActorScope },
+          {
+            provide: PluginLoadRecorder,
+            useValue: {
+              markNotReady: jest.fn().mockResolvedValue(undefined),
+              markReady: jest.fn().mockResolvedValue(undefined),
+            },
+          },
+          { provide: SystemActorScope, useValue: { run: <T>(_reason: string, work: () => T): T => work() } },
+          {
+            provide: MODULE_OPTIONS_TOKEN,
+            useValue: buildPluginModuleOptions({
+              processRole: 'coordinator',
+              processProducts: { [PluginCategory.DataGateway]: adapter },
+              separateProcess: { childEntrypoint: '/opt/bge/plugin-child.cjs' },
+            }),
+          },
+        ],
+      }).compile();
+
+      return { testing, starter: testing.get<PluginStarter>(SEPARATE_PROCESS_PLUGIN_STARTER) };
+    };
+
+    it('is built before the loader, and finds it once a plugin must be quarantined', async () => {
+      const [second, third] = [new FakeProcess(), new FakeProcess()];
+      processes.start
+        .mockResolvedValueOnce(asProcess(pluginProcess))
+        .mockResolvedValueOnce(asProcess(second))
+        .mockResolvedValueOnce(asProcess(third));
+      const { starter, testing } = await container();
+      expect(testing.get<{ builtWith: unknown }>(PluginLoaderService).builtWith).toBe(starter);
+      await starter.start(input);
+
+      pluginProcess.crash();
+      await jest.advanceTimersByTimeAsync(1_000);
+      second.crash();
+      await jest.advanceTimersByTimeAsync(5_000);
+      third.crash();
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(loader.quarantineRunning).toHaveBeenCalledWith('acme-games', expect.any(PluginProcessCrashedError));
+      await testing.close();
+    });
+
+    // Nest finds the supervisor's shutdown hook by its name.
+    it('lets go of a process still starting again when the container shuts down', async () => {
+      const { starter, testing } = await container();
+      await starter.start(input);
+      pluginProcess.crash();
+      await jest.advanceTimersByTimeAsync(0);
+
+      await testing.close();
+      await jest.advanceTimersByTimeAsync(60_000);
+
+      expect(processes.start).toHaveBeenCalledTimes(1);
+    });
+
+    it('disposes of a running process when the container shuts down', async () => {
+      const { starter, testing } = await container();
+      await starter.start(input);
+
+      await testing.close();
+
+      expect(pluginProcess.dispose).toHaveBeenCalledTimes(1);
+    });
   });
 });

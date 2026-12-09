@@ -1,6 +1,8 @@
 import { PluginActorScope } from '@bge/actor-context';
 import { Inject, Injectable } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import { PluginConfigService } from '../config/plugin-config.service';
+import { PluginLoaderService } from '../loader/plugin-loader.service';
 import type { PluginStarter, PluginStartInput, StartedPlugin } from '../loader/plugin-starter';
 import { runAsServerPlugin } from '../loader/run-as-plugin';
 import type { PluginModuleOptions } from '../plugin-module.options';
@@ -8,7 +10,9 @@ import { MODULE_OPTIONS_TOKEN, separateProcessMeansOf } from '../plugin-module.o
 import { PluginSecretSnapshotService } from '../secrets/plugin-secret-snapshot.service';
 import type { PluginProcess } from './plugin-process';
 import { PluginProcessFactory } from './plugin-process.factory';
-import { singleProcessSource, SnapshotRefreshRelay } from './process-source';
+import { PluginProcessSupervisor } from './plugin-process.supervisor';
+import type { ProcessSource } from './process-source';
+import { SnapshotRefreshRelay } from './process-source';
 
 /**
  * Runs a plugin in a separate process (#197): starts the process, which
@@ -17,18 +21,26 @@ import { singleProcessSource, SnapshotRefreshRelay } from './process-source';
  * Letting go of the plugin disposes the process, which runs the plugin's own
  * `dispose` hooks before it exits (#1686).
  *
+ * The process runs under the supervisor: one that crashes or stops answering
+ * is started again, the same way as the first, and what stands for the
+ * plugin finds the new one through its source. A plugin whose process keeps
+ * crashing is quarantined by the loader.
+ *
  * The plugin's settings and secrets go to the process in the frame that
  * loads it, and every refresh of either after that is pushed to it, so
  * `config.current()` and `secrets.current()` there stay as fresh as they are
- * in-process. The refreshes are listened to from before the process starts.
+ * in-process. The refreshes are listened to from before the process starts,
+ * and held again while each later process loads the plugin.
  */
 @Injectable()
 export class SeparateProcessPluginStarter implements PluginStarter {
   constructor(
     private readonly processes: PluginProcessFactory,
+    private readonly supervisor: PluginProcessSupervisor,
     private readonly configService: PluginConfigService,
     private readonly secretSnapshots: PluginSecretSnapshotService,
     private readonly pluginActorScope: PluginActorScope,
+    private readonly moduleRef: ModuleRef,
     @Inject(MODULE_OPTIONS_TOKEN) private readonly options: PluginModuleOptions,
   ) {}
 
@@ -40,10 +52,13 @@ export class SeparateProcessPluginStarter implements PluginStarter {
     const { processProduct: adapter } = separateProcessMeansOf(this.options, plugin.category);
 
     const refreshes = new SnapshotRefreshRelay(plugin.slug, [this.configService, this.secretSnapshots]);
-    let pluginProcess: PluginProcess;
 
-    try {
-      pluginProcess = await this.processes.start({
+    // The first process and each one after a crash start the same way.
+    const startProcess = async (signal: AbortSignal): Promise<PluginProcess> => {
+      // A refresh from here on is one the new process may not have been sent.
+      refreshes.hold();
+
+      const pluginProcess = await this.processes.start({
         category: plugin.category,
         slug: plugin.slug,
         pluginId: plugin.id,
@@ -54,6 +69,25 @@ export class SeparateProcessPluginStarter implements PluginStarter {
         // What the process does for the plugin outside every call, it does as
         // the plugin's Server-wide self, as the in-process load does (#60).
         runAsPlugin: runAsServerPlugin(this.pluginActorScope, plugin.id),
+        signal,
+      });
+
+      refreshes.forwardTo(() => pluginProcess.pushSnapshot());
+
+      return pluginProcess;
+    };
+
+    let source: ProcessSource;
+
+    try {
+      source = await this.supervisor.supervise(plugin.slug, startProcess, {
+        onGiveUp: (err) => {
+          refreshes.stop();
+
+          // Resolved only now. The loader is built with this starter, so the
+          // starter can't be built with the loader.
+          return this.moduleRef.get(PluginLoaderService).quarantineRunning(plugin.slug, err);
+        },
       });
     } catch (err) {
       refreshes.stop();
@@ -61,12 +95,16 @@ export class SeparateProcessPluginStarter implements PluginStarter {
       throw err;
     }
 
-    const source = singleProcessSource({ pluginProcess, refreshes, slug: plugin.slug });
+    const dispose = (): Promise<void> => {
+      refreshes.stop();
+
+      return source.dispose();
+    };
 
     try {
-      return { product: adapter(source), dispose: () => source.dispose() };
+      return { dispose, product: adapter(source) };
     } catch (err) {
-      await source.dispose();
+      await dispose();
 
       throw err;
     }

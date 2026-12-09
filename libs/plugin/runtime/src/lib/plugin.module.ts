@@ -41,6 +41,7 @@ import { ConfigurableModuleClass, MODULE_OPTIONS_TOKEN } from './plugin-module.o
 import { PluginSecretSnapshotService } from './secrets/plugin-secret-snapshot.service';
 import { PluginSecretService } from './secrets/plugin-secret.service';
 import { PluginProcessFactory } from './separate-process/plugin-process.factory';
+import { PluginProcessSupervisor } from './separate-process/plugin-process.supervisor';
 import { SeparateProcessPluginStarter } from './separate-process/separate-process.starter';
 import { PluginUnitLifecycleService } from './units/plugin-unit-lifecycle.service';
 import { PluginUpdateService } from './update/plugin-update.service';
@@ -84,7 +85,8 @@ import { PluginUpdateService } from './update/plugin-update.service';
   providers: [
     // The loader starts each plugin in its effective execution mode (#197):
     // the in-process starter imports the plugin's entrypoint here, and the
-    // separate-process one starts a process for it with the factory.
+    // separate-process one starts a process for it with the factory, under
+    // the supervisor, which starts it again when it crashes.
     {
       provide: IN_PROCESS_PLUGIN_STARTER,
       inject: [PluginActorScope],
@@ -119,6 +121,7 @@ import { PluginUpdateService } from './update/plugin-update.service';
     PluginLoaderService,
     PluginLoadRecorder,
     PluginProcessFactory,
+    PluginProcessSupervisor,
     PluginSecretService,
     PluginSecretSnapshotService,
     PluginStaticAnalysisService,

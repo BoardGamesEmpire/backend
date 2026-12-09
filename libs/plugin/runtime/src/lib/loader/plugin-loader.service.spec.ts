@@ -30,6 +30,7 @@ import type { PluginSecretSnapshotService } from '../secrets/plugin-secret-snaps
 import { buildPluginModuleOptions } from '../testing/plugin-module-options.fixture';
 import { InProcessPluginStarter } from './in-process.starter';
 import { PluginProcessProductMissingError, PluginsRootWildcardError } from './loader.errors';
+import type { LoadedPlugin } from './plugin-definition';
 import type { PluginDirectoryResolverService } from './plugin-directory-resolver.service';
 import { PluginInstanceRegistry } from './plugin-instance-registry';
 import type { PluginLoadRecorder } from './plugin-load-recorder.service';
@@ -1792,6 +1793,266 @@ describe('PluginLoaderService', () => {
         expect.objectContaining({ data: expect.objectContaining({ loadFailed: true, loadError: 'manifest drifted' }) }),
       );
       error.mockRestore();
+    });
+  });
+
+  // The supervisor of a plugin's separate process gives up on one that keeps
+  // crashing, and the plugin is quarantined as one whose load failed, though
+  // it had loaded and run.
+  describe('a running plugin whose separate process keeps crashing (#197)', () => {
+    const crashed = new Error("Plugin 'crashy-gateway' was stopped: its separate process crashed 3 times");
+    let dispose: jest.Mock<Promise<void>, []>;
+
+    beforeEach(() => {
+      dispose = jest.fn().mockResolvedValue(undefined);
+      registry.register(
+        'crashy-gateway',
+        {
+          dispose,
+          executionMode: PluginExecutionMode.SeparateProcess,
+          pluginId: 'plugin-crashy',
+          slug: 'crashy-gateway',
+          category: PluginCategory.DataGateway,
+          scope: PluginScope.Server,
+          sha256: sha('a'),
+          installedAt: new Date('2026-10-01T00:00:00Z'),
+          manifest,
+          instance: {},
+        },
+        { enabled: true },
+      );
+      db.plugin.findUnique.mockResolvedValue(
+        makePluginRow({ id: 'plugin-crashy', slug: 'crashy-gateway', category: PluginCategory.DataGateway }),
+      );
+      db.plugin.update.mockResolvedValue(
+        makePluginRow({ id: 'plugin-crashy', slug: 'crashy-gateway', enabled: false, loadFailed: true }),
+      );
+    });
+
+    it('reads its row again, lets go of it, and quarantines it with the crashes as its load error', async () => {
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+
+      await loader.quarantineRunning('crashy-gateway', crashed);
+
+      expect(db.plugin.findUnique).toHaveBeenCalledWith({ where: { id: 'plugin-crashy' } });
+      expect(dispose).toHaveBeenCalledTimes(1);
+      expect(registry.has('crashy-gateway')).toBe(false);
+      expect(configService.evict).toHaveBeenCalledWith('crashy-gateway');
+      expect(secretSnapshots.evict).toHaveBeenCalledWith('crashy-gateway');
+      expect(db.plugin.updateMany).toHaveBeenCalledWith({
+        where: { id: 'plugin-crashy', installedSha256: 'a'.repeat(64), enabled: true },
+        data: { enabled: false },
+      });
+      expect(db.plugin.update).toHaveBeenCalledWith({
+        where: { id: 'plugin-crashy', installedSha256: 'a'.repeat(64) },
+        data: { loadFailed: true, loadError: crashed.message },
+        select: { id: true, slug: true, enabled: true, loadFailed: true, loadError: true },
+      });
+      expect(emitter.emit.mock.calls.map(([name]) => name)).toEqual([
+        PluginEvent.LoadFailed,
+        PluginEvent.UnitSwitchedOff,
+      ]);
+      // It had loaded, so the log doesn't say its load failed.
+      expect(error).toHaveBeenCalledWith(
+        expect.stringContaining("Plugin 'crashy-gateway' stopped running — quarantining"),
+        expect.anything(),
+      );
+      error.mockRestore();
+    });
+
+    // Nobody is in scope when a process crashes for the third time: the
+    // quarantine's writes and events are the system's.
+    it('quarantines it in a system actor scope of its own', async () => {
+      jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      let inScope = false;
+      systemActorScope.run.mockImplementation(async (_reason: string, fn: () => unknown) => {
+        inScope = true;
+
+        try {
+          return await fn();
+        } finally {
+          inScope = false;
+        }
+      });
+      const seen: boolean[] = [];
+      db.plugin.findUnique.mockImplementation((() => {
+        seen.push(inScope);
+
+        return Promise.resolve(makePluginRow({ id: 'plugin-crashy', slug: 'crashy-gateway' }));
+      }) as unknown as typeof db.plugin.findUnique);
+      emitter.emit.mockImplementation(() => {
+        seen.push(inScope);
+
+        return true;
+      });
+
+      await loader.quarantineRunning('crashy-gateway', crashed);
+
+      expect(systemActorScope.run).toHaveBeenCalledWith('plugin-process-quarantine', expect.any(Function));
+      expect(seen).toEqual([true, true, true]);
+    });
+
+    // An update approved while the old artifact ran moved the row on, and
+    // waits for a restart. The old artifact's crashes say nothing about the
+    // new one, so the row stays enabled; the plugin is let go of all the same.
+    it('guards the switch-off on the artifact that ran, so a row that has moved on stays enabled (#1094)', async () => {
+      db.plugin.findUnique.mockResolvedValue(
+        makePluginRow({ id: 'plugin-crashy', slug: 'crashy-gateway', installedSha256: 'b'.repeat(64) }),
+      );
+      db.plugin.update.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('No record was found for an update.', {
+          code: 'P2025',
+          clientVersion: 'test',
+        }),
+      );
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+
+      await loader.quarantineRunning('crashy-gateway', crashed);
+
+      expect(db.plugin.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'plugin-crashy', installedSha256: 'a'.repeat(64), enabled: true },
+        }),
+      );
+      expect(db.plugin.update).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: 'plugin-crashy', installedSha256: 'a'.repeat(64) } }),
+      );
+      expect(emitter.emit).not.toHaveBeenCalled();
+      expect(dispose).toHaveBeenCalledTimes(1);
+      expect(registry.has('crashy-gateway')).toBe(false);
+      expect(warn).toHaveBeenCalledWith(
+        "Left plugin 'crashy-gateway' enabled: its row no longer names the artifact that stopped running",
+      );
+      warn.mockRestore();
+      error.mockRestore();
+    });
+
+    // Disabled or uninstalled while its last process crashed: that switch is
+    // its own record, and the loader must not claim it.
+    it('quarantines nothing for a plugin the server has let go of already', async () => {
+      await registry.drop('crashy-gateway');
+      dispose.mockClear();
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+
+      await loader.quarantineRunning('crashy-gateway', crashed);
+
+      expect(db.plugin.findUnique).not.toHaveBeenCalled();
+      expect(db.plugin.updateMany).not.toHaveBeenCalled();
+      expect(db.plugin.update).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
+      expect(dispose).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("'crashy-gateway'"));
+      warn.mockRestore();
+    });
+
+    // Reading the row takes a while, and the server can let go of the copy
+    // meanwhile. Whatever the slug names by then is not the copy whose
+    // process crashed.
+    describe('when the server lets go of it while its row is read', () => {
+      const crashyRow = makePluginRow({ id: 'plugin-crashy', slug: 'crashy-gateway' });
+
+      /** Answers the read of the row with `row`, once `act` has run. */
+      const whileTheRowIsRead = (act: () => Promise<void>, row: typeof crashyRow | null = crashyRow): void => {
+        db.plugin.findUnique.mockImplementation((async () => {
+          await act();
+
+          return row;
+        }) as unknown as typeof db.plugin.findUnique);
+      };
+
+      /**
+       * Lets go of the copy whose process crashed, and registers another
+       * under its slug. Nothing loads a second copy into a running process
+       * today; propagating a plugin's state between processes could (#332).
+       */
+      const loadAnotherCopy = async (disposeOfTheNewCopy: jest.Mock): Promise<void> => {
+        const crashedCopy = registry.get('crashy-gateway');
+        await registry.drop('crashy-gateway');
+        registry.register('crashy-gateway', { ...crashedCopy, dispose: disposeOfTheNewCopy } as LoadedPlugin, {
+          enabled: true,
+        });
+      };
+
+      it('quarantines nothing: that switch is its own record', async () => {
+        const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+        whileTheRowIsRead(() => registry.drop('crashy-gateway'));
+
+        await loader.quarantineRunning('crashy-gateway', crashed);
+
+        // Once, by the drop above, and not again by the loader.
+        expect(dispose).toHaveBeenCalledTimes(1);
+        expect(db.plugin.updateMany).not.toHaveBeenCalled();
+        expect(db.plugin.update).not.toHaveBeenCalled();
+        expect(emitter.emit).not.toHaveBeenCalled();
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('the server has let go of it already'));
+        warn.mockRestore();
+      });
+
+      it('leaves alone another copy the slug names by then', async () => {
+        const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+        const disposeOfTheNewCopy = jest.fn().mockResolvedValue(undefined);
+        whileTheRowIsRead(() => loadAnotherCopy(disposeOfTheNewCopy));
+
+        await loader.quarantineRunning('crashy-gateway', crashed);
+
+        expect(registry.get('crashy-gateway')?.dispose).toBe(disposeOfTheNewCopy);
+        expect(disposeOfTheNewCopy).not.toHaveBeenCalled();
+        expect(configService.evict).not.toHaveBeenCalled();
+        expect(secretSnapshots.evict).not.toHaveBeenCalled();
+        expect(db.plugin.updateMany).not.toHaveBeenCalled();
+        expect(db.plugin.update).not.toHaveBeenCalled();
+        expect(emitter.emit).not.toHaveBeenCalled();
+        warn.mockRestore();
+      });
+
+      it('leaves that other copy alone when the row is gone too', async () => {
+        const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+        const disposeOfTheNewCopy = jest.fn().mockResolvedValue(undefined);
+        whileTheRowIsRead(() => loadAnotherCopy(disposeOfTheNewCopy), null);
+
+        await loader.quarantineRunning('crashy-gateway', crashed);
+
+        expect(registry.get('crashy-gateway')?.dispose).toBe(disposeOfTheNewCopy);
+        expect(disposeOfTheNewCopy).not.toHaveBeenCalled();
+        expect(configService.evict).not.toHaveBeenCalled();
+        expect(secretSnapshots.evict).not.toHaveBeenCalled();
+        warn.mockRestore();
+      });
+    });
+
+    // Nothing runs it any more, whatever the database says: it is let go of
+    // before anything is written.
+    it('lets go of it when its row cannot be read, logs that, and never rejects', async () => {
+      db.plugin.findUnique.mockRejectedValue(new Error('connection lost'));
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+
+      await expect(loader.quarantineRunning('crashy-gateway', crashed)).resolves.toBeUndefined();
+
+      expect(dispose).toHaveBeenCalledTimes(1);
+      expect(registry.has('crashy-gateway')).toBe(false);
+      expect(configService.evict).toHaveBeenCalledWith('crashy-gateway');
+      expect(secretSnapshots.evict).toHaveBeenCalledWith('crashy-gateway');
+      expect(db.plugin.update).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
+      expect(error).toHaveBeenCalledWith(
+        expect.stringContaining("Failed to read plugin 'crashy-gateway' to quarantine it"),
+        expect.stringContaining('Error: connection lost'),
+      );
+      error.mockRestore();
+    });
+
+    it('lets go of it when its row is gone, and writes nothing', async () => {
+      db.plugin.findUnique.mockResolvedValue(null);
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+
+      await loader.quarantineRunning('crashy-gateway', crashed);
+
+      expect(dispose).toHaveBeenCalledTimes(1);
+      expect(registry.has('crashy-gateway')).toBe(false);
+      expect(db.plugin.update).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
+      warn.mockRestore();
     });
   });
 

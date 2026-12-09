@@ -92,11 +92,20 @@ export class PluginLoadRecorder implements BeforeApplicationShutdown {
    * Set when a row may hold a value older than the record in memory: a
    * write of it failed, or `record()` or `markReady()` wrote it while a
    * heartbeat rewrite was under way, whose write of the older record can
-   * land after theirs. The row still exists and refreshes, so the count of
-   * refreshed rows can't show it. Cleared as the heartbeat starts writing
-   * every record again.
+   * land after theirs, or a write of it began while another of it was still
+   * in flight (see `writing`). The row still exists and refreshes, so the
+   * count of refreshed rows can't show it. Cleared as the heartbeat starts
+   * writing every record again.
    */
   private rewritePending = false;
+
+  /**
+   * How many writes of each slug's row are in flight. Two of one row can
+   * land in either order, so the row may end up holding the older of them
+   * (#197): a plugin's process can go and come back faster than a slow write
+   * settles, and nothing waits for the not-ready write before the ready one.
+   */
+  private readonly writing = new Map<string, number>();
 
   /** True while the heartbeat writes every record again; only one rewrite runs at a time. */
   private rewriting = false;
@@ -177,13 +186,31 @@ export class PluginLoadRecorder implements BeforeApplicationShutdown {
    * recorded has no row to mark, and once shutdown has begun none is marked.
    */
   async markReady(slug: string): Promise<void> {
+    await this.mark(slug, true);
+  }
+
+  /**
+   * Marks a recorded load not ready again (#197): the plugin stays loaded,
+   * but its separate process has gone, and until the next one has loaded it
+   * nothing here runs it, so no other process may take it as loaded.
+   * `markReady()` says so again once one does. The record itself stays, and
+   * with it the artifact's directory. Held in memory first and repaired by
+   * the next heartbeat, as `markReady()` is; a failure still rejects. A slug
+   * this process never recorded has no row to mark, and once shutdown has
+   * begun none is marked.
+   */
+  async markNotReady(slug: string): Promise<void> {
+    await this.mark(slug, false);
+  }
+
+  private async mark(slug: string, ready: boolean): Promise<void> {
     const recorded = this.loads.get(slug);
 
     if (this.stopping || recorded === undefined) {
       return;
     }
 
-    const load: LoadRecord = { ...recorded, ready: true };
+    const load: LoadRecord = { ...recorded, ready };
     this.loads.set(slug, load);
     this.flagIfRewriting();
 
@@ -408,13 +435,33 @@ export class PluginLoadRecorder implements BeforeApplicationShutdown {
     }
   }
 
-  /** Writes one record, and leaves a failure for the next heartbeat to repair. */
+  /**
+   * Writes one record, and leaves a failure for the next heartbeat to
+   * repair, as it leaves a write that began while another of the same row
+   * was in flight: whichever of the two lands last stays in the row.
+   */
   private async writeNow(slug: string, load: LoadRecord, heartbeatAt: Date): Promise<void> {
+    const alreadyWriting = this.writing.get(slug) ?? 0;
+
+    if (alreadyWriting > 0) {
+      this.rewritePending = true;
+    }
+
+    this.writing.set(slug, alreadyWriting + 1);
+
     try {
       await this.track(this.write(slug, load, heartbeatAt));
     } catch (err) {
       this.rewritePending = true;
       throw err;
+    } finally {
+      const stillWriting = (this.writing.get(slug) ?? 1) - 1;
+
+      if (stillWriting > 0) {
+        this.writing.set(slug, stillWriting);
+      } else {
+        this.writing.delete(slug);
+      }
     }
   }
 

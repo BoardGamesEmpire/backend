@@ -7,6 +7,7 @@ import type { LoadedPlugin, RunAsPlugin } from '@bge/plugin';
 import {
   PluginActivityRecorder,
   PluginInstanceRegistry,
+  PluginProcessExitedError,
   runAsServerPlugin,
   settleWithin,
   timedOutWarning,
@@ -388,6 +389,15 @@ export class PluginDataGatewaySource implements PluginDriverSource {
    * factory takes longer than {@link PLUGIN_DRIVER_BUILD_TIMEOUT_MS}. The
    * registry counts each of those rejections, and the plugin's own error
    * when its driver factory fails, as a failed connect.
+   *
+   * It also refuses, as not loaded, a plugin whose separate process has
+   * gone (#197): the driver factory then fails with a
+   * `PluginProcessExitedError`. This process still holds such a plugin
+   * while the server starts its process again after a crash, and a build
+   * asked for meanwhile has no process to build in. That is nothing the
+   * DataGateway did, so it doesn't count toward its auto-disable: the
+   * crashes are counted where the process is supervised, which quarantines
+   * a plugin whose process keeps crashing.
    */
   async build(gatewayId: string, plugin: RoutedPlugin): Promise<DataGatewayDriver> {
     const loaded = this.loadedCopy(plugin);
@@ -404,7 +414,17 @@ export class PluginDataGatewaySource implements PluginDriverSource {
 
     const asPlugin = runAsServerPlugin(this.pluginActorScope, plugin.id);
 
-    const driver = await this.startDriver(plugin.slug, asPlugin, driverFactory);
+    let driver: unknown;
+
+    try {
+      driver = await this.startDriver(plugin.slug, asPlugin, driverFactory);
+    } catch (err) {
+      if (err instanceof PluginProcessExitedError) {
+        throw new GatewayRoutingRefusedError(gatewayId, 'plugin_not_loaded');
+      }
+
+      throw err;
+    }
 
     if (!isDataGatewayDriver(driver)) {
       this.discard(plugin.slug, asPlugin, driver);

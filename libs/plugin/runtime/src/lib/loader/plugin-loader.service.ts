@@ -7,7 +7,7 @@ import {
   PluginCategory,
   PluginExecutionMode,
 } from '@bge/database';
-import { logFailure } from '@bge/logger';
+import { describeThrown, logFailure } from '@bge/logger';
 import type { PluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import { parsePluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import type { PluginManifest, PluginManifestValidationResult } from '@boardgamesempire/plugin-manifest';
@@ -671,6 +671,86 @@ export class PluginLoaderService implements OnApplicationBootstrap {
   }
 
   /**
+   * Quarantines a plugin that had loaded and was running (#197): its
+   * separate process kept crashing, and the supervisor stopped starting it.
+   * `err` says so, and its message becomes the plugin's load error. Its row
+   * is read again, since it was last read at boot, and then quarantined as a
+   * load failure is: the plugin is let go of here, and switched off with the
+   * failure recorded.
+   *
+   * The switch-off is guarded on the artifact that ran, not the one the row
+   * names now: an update approved since the boot has moved the row on, and
+   * the old artifact's crashes say nothing about the new one. That row stays
+   * enabled, and the plugin is let go of all the same, since nothing runs
+   * it.
+   *
+   * A plugin the server has let go of already is left alone: it was
+   * disabled or uninstalled while its last process crashed, and that switch
+   * is its own record. That is checked again once the row is read, which
+   * takes a while: only the copy whose process crashed is ever let go of
+   * here, never another the slug names by then. Nobody is in scope when a
+   * process crashes, so this opens a system actor scope of its own. It
+   * never rejects.
+   */
+  async quarantineRunning(slug: string, err: unknown): Promise<void> {
+    try {
+      await this.systemActorScope.run('plugin-process-quarantine', () => this.quarantineLoaded(slug, err));
+    } catch (quarantineErr) {
+      logFailure(this.logger, `Failed to quarantine plugin '${slug}', which stopped running`, quarantineErr);
+    }
+  }
+
+  private async quarantineLoaded(slug: string, err: unknown): Promise<void> {
+    const loaded = this.registry.get(slug);
+
+    if (loaded === undefined) {
+      this.warnLetGoOfAlready(slug, err);
+
+      return;
+    }
+
+    let row: Plugin | null = null;
+
+    try {
+      row = await this.db.plugin.findUnique({ where: { id: loaded.pluginId } });
+    } catch (readErr) {
+      logFailure(
+        this.logger,
+        `Failed to read plugin '${slug}' to quarantine it; it is let go of all the same`,
+        readErr,
+      );
+    }
+
+    // Asked again after the read. From here to the drop nothing waits, so
+    // what is dropped below is the copy whose process crashed.
+    if (this.registry.get(slug) !== loaded) {
+      this.warnLetGoOfAlready(slug, err);
+
+      return;
+    }
+
+    if (row === null) {
+      // Nothing to write the failure on, or no way to: nothing runs the
+      // plugin either way, so it is let go of as a quarantine would.
+      this.logger.warn(`Plugin '${slug}' stopped running — letting go of it: ${describeThrown(err)}`);
+      this.configService.evict(slug);
+      this.secretSnapshots.evict(slug);
+      await this.registry.drop(slug);
+
+      return;
+    }
+
+    await this.quarantine({ ...row, installedSha256: loaded.sha256 }, err, 'stopped running');
+  }
+
+  private warnLetGoOfAlready(slug: string, err: unknown): void {
+    this.logger.warn(
+      `Plugin '${slug}' stopped running, and is not quarantined: the server has let go of it already ` +
+        `(${describeThrown(err)})`,
+    );
+  }
+
+  /**
    * The load-failure contract. Ordering is deliberate: persist the
    * quarantine FIRST (the durable state matters most), then emit — the
    * lifecycle listener writes provenance post-commit from these events,
@@ -689,10 +769,17 @@ export class PluginLoaderService implements OnApplicationBootstrap {
    * or another process switched off in the meantime keeps that switch as
    * its own record, and the loader must not claim it (#1153). The failure
    * itself is recorded either way.
+   *
+   * `what` says, for the log, what the plugin did: a plugin whose separate
+   * process kept crashing had loaded (#197).
    */
-  private async quarantine(plugin: Plugin, err: unknown): Promise<void> {
+  private async quarantine(
+    plugin: Plugin,
+    err: unknown,
+    what: 'failed to load' | 'stopped running' = 'failed to load',
+  ): Promise<void> {
     const message = err instanceof Error ? err.message : String(err);
-    logFailure(this.logger, `Plugin '${plugin.slug}' failed to load — quarantining`, err);
+    logFailure(this.logger, `Plugin '${plugin.slug}' ${what} — quarantining`, err);
 
     // The snapshots may have been primed before the failure; a quarantined
     // plugin must not keep serving config, hold decrypted secrets (#581), or
@@ -747,9 +834,7 @@ export class PluginLoaderService implements OnApplicationBootstrap {
       }
     } catch (persistErr) {
       if (isPrismaDependentRecordNotFoundError(persistErr)) {
-        this.logger.warn(
-          `Left plugin '${plugin.slug}' enabled: its row no longer names the artifact that failed to load`,
-        );
+        this.logger.warn(`Left plugin '${plugin.slug}' enabled: its row no longer names the artifact that ${what}`);
         return;
       }
 
