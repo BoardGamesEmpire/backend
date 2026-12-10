@@ -109,6 +109,9 @@ const namespaceOf = (sockets: readonly FakeSocket[], ghosts: Readonly<Record<str
         return rooms;
       },
     },
+    // What a re-check uses to hear from, and tell, the other api instances, which these specs leave out.
+    on: jest.fn(),
+    serverSideEmit: jest.fn(),
     sockets: new Map(sockets.map(({ socket }) => [socket.id, socket])),
   }) as unknown as Namespace;
 
@@ -314,6 +317,8 @@ describe('LiveRecheck (#1534)', () => {
             throw new Error('the adapter is closed');
           },
         },
+        on: jest.fn(),
+        serverSideEmit: jest.fn(),
         sockets: new Map(),
       } as unknown as Namespace;
 

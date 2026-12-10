@@ -12,7 +12,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { randomUUID } from 'node:crypto';
 import type { Namespace } from 'socket.io';
 import type { Socket as ClientSocket } from 'socket.io-client';
-import { LiveRecheck } from './live-recheck.service';
+import { LIVE_RECHECK_EVENT, LiveRecheck } from './live-recheck.service';
 import { LiveSubscriptions } from './live-subscriptions';
 import type { Frame, LiveHarness, NoteState, NoteTopicType } from './testing/live-harness';
 import { noteTopic, roleGraph, SHARED, startLiveHarness, until } from './testing/live-harness';
@@ -109,6 +109,25 @@ describe('LiveRecheck (over a real socket) (#1534)', () => {
     const before = started.mock.results.length;
 
     emitter.emit(NOTE_CHANGED, { targets });
+
+    await Promise.all(started.mock.results.slice(before).map(({ value }) => value));
+  };
+
+  /**
+   * Delivers a re-check request as one from another api instance arrives,
+   * and resolves once every re-check it started has finished (#1534). The
+   * specs' in-memory adapter can't carry a message between servers, so this
+   * calls the namespace's `_onServerSideEmit`, the entry point a cluster
+   * adapter such as redis-streams calls with each message it receives.
+   */
+  const anotherInstanceAsks = async (request: unknown): Promise<void> => {
+    const started = jest.spyOn(recheck, 'recheck');
+    const before = started.mock.results.length;
+
+    (namespace as unknown as { _onServerSideEmit(args: unknown[]): void })._onServerSideEmit([
+      LIVE_RECHECK_EVENT,
+      request,
+    ]);
 
     await Promise.all(started.mock.results.slice(before).map(({ value }) => value));
   };
@@ -546,6 +565,142 @@ describe('LiveRecheck (over a real socket) (#1534)', () => {
       expect(membersOf(topic)).toEqual([]);
       expect(subscriptions.heldTopicCount(serverSocket)).toBe(0);
       expect(subscriptions.inFlightCount()).toBe(0);
+    });
+  });
+
+  describe('the other api instances (#1534)', () => {
+    it('tells the other instances without waiting on them (#1534)', async () => {
+      const told = jest.spyOn(namespace, 'serverSideEmit');
+      const started = jest.spyOn(recheck, 'recheck');
+      const targets = [{ topic: noteTopic(ALICE, 'n'), userId: ALICE }];
+
+      emitter.emit(NOTE_CHANGED, { targets });
+
+      // Read in the same tick as the domain event: the message carries no acknowledgement to wait for, and goes once
+      // this instance's own re-check has started.
+      expect(told.mock.calls).toEqual([[LIVE_RECHECK_EVENT, { type: 'note', targets }]]);
+      expect(started.mock.invocationCallOrder[0]).toBeLessThan(told.mock.invocationCallOrder[0]);
+      await Promise.all(started.mock.results.map(({ value }) => value));
+    });
+
+    it('tells the other instances only the well-formed targets (#1534)', async () => {
+      const warnings = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const told = jest.spyOn(namespace, 'serverSideEmit');
+      const target = { topic: noteTopic(ALICE, 'n'), userId: ALICE };
+
+      await noteChanged([target, {}, 'x' as unknown as LiveRecheckTarget]);
+
+      expect(told.mock.calls).toEqual([[LIVE_RECHECK_EVENT, { type: 'note', targets: [target] }]]);
+      // Logged once, here: the other instances are never sent what this one dropped.
+      expect(warnings).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves the domain event's emit unaffected, and still re-checks here, when the other instances can't be told (#1534)", async () => {
+      const errors = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      const alice = await connectedAs(ALICE);
+      const topic = noteTopic(ALICE, 'n');
+      await subscribed(alice, topic);
+      const frames = framesOf(alice);
+      note.deny.add(`${ALICE}~n`);
+      jest.spyOn(namespace.adapter, 'serverSideEmit').mockImplementation(() => {
+        throw new Error('the adapter is closed');
+      });
+
+      await expect(noteChanged([{ topic }])).resolves.toBeUndefined();
+      await sentinel(alice, ALICE);
+
+      expect(frames).toEqual([revoked(topic), SENTINEL]);
+      expect(errors.mock.calls).toEqual([
+        [expect.stringMatching(/"note".*: the adapter is closed$/), expect.stringMatching(/\n\s+at /)],
+      ]);
+    });
+
+    it('re-checks local sockets when another instance asks, and passes the request on to nobody (#1534)', async () => {
+      const [alice, bob] = await Promise.all([connectedAs(ALICE), connectedAs(BOB)]);
+      const topic = noteTopic(SHARED, 'n');
+      await subscribed(alice, topic);
+      await subscribed(bob, topic);
+      const [aliceFrames, bobFrames] = [framesOf(alice), framesOf(bob)];
+      note.deny.add(`${ALICE}~n`).add(`${BOB}~n`);
+      const told = jest.spyOn(namespace, 'serverSideEmit');
+      const checkedBefore = note.subscribers.length;
+
+      await anotherInstanceAsks({ type: 'note', targets: [{ topic, userId: ALICE }] });
+      await Promise.all([sentinel(alice, ALICE), sentinel(bob, BOB)]);
+
+      expect(aliceFrames).toEqual([revoked(topic), SENTINEL]);
+      expect(bobFrames).toEqual([SENTINEL]);
+      expect(membersOf(topic)).toEqual([bob.id]);
+      expect(checkedSince(checkedBefore)).toEqual([ALICE]);
+      // The instance that asked has told every other instance itself, so passing it on would only loop.
+      expect(told).not.toHaveBeenCalled();
+    });
+
+    // Each warning names the message's channel and what was wrong with it, so an operator can tell the cases apart.
+    it.each<[string, unknown, RegExp]>([
+      [
+        'names no live topic type registered here',
+        { type: 'nope', targets: [{ userId: ALICE }] },
+        /^Another api instance sent a "live:recheck" message for live topic type "nope", which is not registered here; nobody is re-checked for it$/,
+      ],
+      [
+        'names a live topic type too long to log whole',
+        { type: 'x'.repeat(500), targets: [{ userId: ALICE }] },
+        /"x{100}…", which is not registered here/,
+      ],
+      [
+        'has targets that are not a list',
+        { type: 'note', targets: 'x' },
+        /^Another api instance sent a "live:recheck" message for live topic type "note" with something other than a list of targets; nobody is re-checked for it$/,
+      ],
+      ['has no targets', { type: 'note' }, /"live:recheck" .* "note" with something other than a list of targets/],
+      [
+        'has only targets that are not well-formed',
+        { type: 'note', targets: [{}] },
+        /"live:recheck" .* "note" with 1 of 1 targets that are not well-formed/,
+      ],
+      [
+        'names no live topic type at all',
+        { targets: [{ userId: ALICE }] },
+        /^Another api instance sent a "live:recheck" message that is not a re-check request; nobody is re-checked for it$/,
+      ],
+      [
+        'names its live topic type with something other than a string',
+        { type: 7, targets: [{ userId: ALICE }] },
+        /"live:recheck" message that is not a re-check request/,
+      ],
+      ['is not an object', null, /"live:recheck" message that is not a re-check request/],
+    ])('ignores a malformed request from another instance, which %s (#1534)', async (_malformed, request, warning) => {
+      const warnings = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const alice = await connectedAs(ALICE);
+      const topic = noteTopic(ALICE, 'n');
+      await subscribed(alice, topic);
+      const frames = framesOf(alice);
+      note.deny.add(`${ALICE}~n`);
+      const checkedBefore = note.subscribers.length;
+
+      await expect(anotherInstanceAsks(request)).resolves.toBeUndefined();
+      await sentinel(alice, ALICE);
+
+      expect(warnings.mock.calls).toEqual([[expect.stringMatching(warning)]]);
+      expect(frames).toEqual([SENTINEL]);
+      expect(membersOf(topic)).toEqual([alice.id]);
+      expect(checkedSince(checkedBefore)).toEqual([]);
+    });
+
+    it("re-checks the well-formed targets of another instance's partly malformed request (#1534)", async () => {
+      const warnings = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const alice = await connectedAs(ALICE);
+      const topic = noteTopic(ALICE, 'n');
+      await subscribed(alice, topic);
+      const frames = framesOf(alice);
+      note.deny.add(`${ALICE}~n`);
+
+      await anotherInstanceAsks({ type: 'note', targets: [{ topic, userId: ALICE }, { topic: 7 }] });
+      await sentinel(alice, ALICE);
+
+      expect(frames).toEqual([revoked(topic), SENTINEL]);
+      expect(warnings.mock.calls).toEqual([[expect.stringMatching(/"note".* 1 of 2 /)]]);
     });
   });
 

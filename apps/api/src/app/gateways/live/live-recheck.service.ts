@@ -25,6 +25,7 @@ import { HttpException, Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Http } from '@status/codes';
 import type { Namespace, Socket } from 'socket.io';
+import { z } from 'zod';
 import { checkLiveRecheckTargets, followedLiveTopics } from './live-recheck-targets';
 import { LiveSubscriptions } from './live-subscriptions';
 import { LiveTopicRegistry } from './live-topic.registry';
@@ -50,11 +51,28 @@ export const LIVE_GRAPH_READ_BATCH_SIZE = 100;
  */
 export const LIVE_RECHECK_CONCURRENCY = 10;
 
-/** What one api instance asks the others to re-check: a live topic type, by name, and whom to check for it (#1534). */
+/**
+ * What one api instance asks the others to re-check: a live topic type, by
+ * name, and whom to check for it (#1534). The sender's type, holding targets
+ * it has already checked. A receiver parses with the looser schema below
+ * instead, so that it can check the targets entry by entry.
+ */
 export interface LiveRecheckRequest {
   readonly targets: readonly LiveRecheckTarget[];
   readonly type: string;
 }
+
+/**
+ * A re-check request as it arrives from another api instance (#1534): the
+ * live topic type's name, and targets left unchecked here. The receiver
+ * checks them entry by entry, as it checks those a type gives, so the
+ * well-formed ones of a partly malformed list still run, and a request
+ * without any is told apart from one that names no type.
+ */
+const liveRecheckRequestSchema = z.object({ targets: z.unknown().optional(), type: z.string() });
+
+/** How much of a live topic type's name from another api instance a log line shows (#1534). */
+const LOGGED_TYPE_NAME_LENGTH = 100;
 
 /** One socket's subscriber being re-checked on one live topic, with the ticket that says how recent the re-check is. */
 interface Recheck {
@@ -131,9 +149,14 @@ export class LiveRecheck implements OnApplicationBootstrap {
     private readonly subscriptions: LiveSubscriptions,
   ) {}
 
-  /** Gives the re-check the live namespace's sockets and rooms, once `LiveGateway` has initialised. */
+  /**
+   * Gives the re-check the live namespace's sockets and rooms, once
+   * `LiveGateway` has initialised, and listens on it for the re-checks other
+   * api instances ask for.
+   */
   attach(namespace: Namespace): void {
     this.namespace = namespace;
+    namespace.on(LIVE_RECHECK_EVENT, (request: unknown) => this.recheckForAnotherInstance(request));
   }
 
   /**
@@ -143,10 +166,10 @@ export class LiveRecheck implements OnApplicationBootstrap {
    *
    * The listener runs inside the `emit()` of whoever announced the change,
    * so it never throws into it: each type's targets are read on their own.
-   * It starts each type's re-check in the same tick, and the re-check runs
-   * on after the emit returns. A re-check catches its own failures, and the
-   * catch here logs one it didn't foresee, since an unhandled rejection
-   * would end the process.
+   * It starts each type's re-check in the same tick, then tells the other
+   * api instances, and the re-check runs on after the emit returns. A
+   * re-check catches its own failures, and the catch here logs one it didn't
+   * foresee, since an unhandled rejection would end the process.
    */
   onApplicationBootstrap(): void {
     for (const [event, affected] of this.registry.affectedByEvent()) {
@@ -154,9 +177,8 @@ export class LiveRecheck implements OnApplicationBootstrap {
         for (const { entry, type } of affected) {
           const targets = this.targetsOf(event, entry, type, payload);
           if (targets.length > 0) {
-            void this.recheck(type, targets).catch((error: unknown) =>
-              logFailure(this.logger, `Live re-check of live topic type "${type.name}" failed`, error),
-            );
+            this.startRecheck(type, targets);
+            this.tellOtherInstances({ targets, type: type.name });
           }
         }
       });
@@ -233,6 +255,73 @@ export class LiveRecheck implements OnApplicationBootstrap {
     }
   }
 
+  /** Starts a re-check without waiting on it, logging a failure it didn't foresee: an unhandled rejection would end the process. */
+  private startRecheck(type: LiveTopicType, targets: readonly LiveRecheckTarget[]): void {
+    void this.recheck(type, targets).catch((error: unknown) =>
+      logFailure(this.logger, `Live re-check of live topic type "${type.name}" failed`, error),
+    );
+  }
+
+  /**
+   * Asks the other api instances to re-check their own sockets too (#1534):
+   * each instance holds only its own, so a subscriber connected to another
+   * is reached only this way. The message carries the targets already
+   * checked here, and no acknowledgement: it is sent and never waited on.
+   * This runs inside the emit that announced the change, so a failure to
+   * send is logged and goes no further. Nothing before `LiveGateway` has
+   * attached its namespace.
+   */
+  private tellOtherInstances(request: LiveRecheckRequest): void {
+    try {
+      this.namespace?.serverSideEmit(LIVE_RECHECK_EVENT, request);
+    } catch (error) {
+      logFailure(
+        this.logger,
+        `Live re-check of live topic type "${request.type}" could not be sent to the other api instances`,
+        error,
+      );
+    }
+  }
+
+  /**
+   * Re-checks this instance's sockets when another api instance asks
+   * (#1534). The request is checked as a type's targets are: one that is
+   * not a re-check request at all, names no live topic type registered here,
+   * or whose targets are not a list, is dropped with a warning, and the
+   * well-formed targets of a partly malformed list still run. It is never
+   * passed on, since the instance that asked has told every other one. It runs inside the adapter's
+   * delivery of the message, so it never throws and doesn't wait on the
+   * re-check.
+   */
+  private recheckForAnotherInstance(request: unknown): void {
+    const sent = `Another api instance sent a "${LIVE_RECHECK_EVENT}" message`;
+    const parsed = liveRecheckRequestSchema.safeParse(request);
+    if (!parsed.success) {
+      this.logger.warn(`${sent} that is not a re-check request; nobody is re-checked for it`);
+
+      return;
+    }
+
+    const type = this.registry.byName(parsed.data.type);
+    if (!type) {
+      // The name is another instance's to choose, so the log shows no more of it than any real one needs.
+      const name =
+        parsed.data.type.length > LOGGED_TYPE_NAME_LENGTH
+          ? `${parsed.data.type.slice(0, LOGGED_TYPE_NAME_LENGTH)}…`
+          : parsed.data.type;
+      this.logger.warn(
+        `${sent} for live topic type "${name}", which is not registered here; nobody is re-checked for it`,
+      );
+
+      return;
+    }
+
+    const targets = this.wellFormedTargets(parsed.data.targets, `${sent} for live topic type "${type.name}"`);
+    if (targets.length > 0) {
+      this.startRecheck(type, targets);
+    }
+  }
+
   /**
    * The well-formed targets a live topic type gives for a domain event
    * (#1534). When its `targets` throws, or returns something other than a
@@ -258,11 +347,18 @@ export class LiveRecheck implements OnApplicationBootstrap {
       return [];
     }
 
-    const checked = checkLiveRecheckTargets(returned);
+    return this.wellFormedTargets(returned, `Live topic type "${type.name}" answered "${event}"`);
+  }
+
+  /**
+   * The well-formed entries of targets that arrived unchecked (#1534). When
+   * they are not a list, there are none; either way, one warning beginning
+   * with `source` says what was dropped.
+   */
+  private wellFormedTargets(candidate: unknown, source: string): LiveRecheckTarget[] {
+    const checked = checkLiveRecheckTargets(candidate);
     if (!checked) {
-      this.logger.warn(
-        `Live topic type "${type.name}" answered "${event}" with something other than a list of targets; nobody is re-checked for it`,
-      );
+      this.logger.warn(`${source} with something other than a list of targets; nobody is re-checked for it`);
 
       return [];
     }
@@ -270,7 +366,7 @@ export class LiveRecheck implements OnApplicationBootstrap {
     if (checked.dropped > 0) {
       const total = checked.dropped + checked.targets.length;
       this.logger.warn(
-        `Live topic type "${type.name}" answered "${event}" with ${checked.dropped} of ${total} targets that are not well-formed; they are dropped`,
+        `${source} with ${checked.dropped} of ${total} targets that are not well-formed; they are dropped`,
       );
     }
 

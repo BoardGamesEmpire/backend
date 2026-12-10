@@ -262,4 +262,13 @@ describe('LiveTopicRegistry (#1533)', () => {
     expect(registry.typeOf('chat:1')).toBe(module.get(ChatType));
     expect(registry.typeOf('nothing:1')).toBeNull();
   });
+
+  it('finds a registered live topic type by its name, or null when none has it, for a re-check another api instance asks for (#1534)', async () => {
+    const { module, registry } = await boot(ChatType, PollType, UnmarkedType);
+    registry.onModuleInit();
+
+    expect(registry.byName('poll')).toBe(module.get(PollType));
+    expect(registry.byName('unmarked')).toBeNull();
+    expect(registry.byName('nothing')).toBeNull();
+  });
 });

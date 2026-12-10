@@ -65,6 +65,11 @@ export class LiveTopicRegistry implements OnModuleInit {
     return this.byEvent;
   }
 
+  /** The registered type of that name, or null when none has it: another api instance names a type by its name (#1534). */
+  byName(name: string): LiveTopicType | null {
+    return this.types.find((type) => type.name === name) ?? null;
+  }
+
   /**
    * The params and type that own `topic`, or null when no type parses it.
    * Every type is asked, so an overlap throws instead of the first match
