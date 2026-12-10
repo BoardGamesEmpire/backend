@@ -23,7 +23,11 @@ describe('AbilityService', () => {
   let permissionsService: jest.Mocked<
     Pick<
       PermissionsService,
-      'getUserRoleGraph' | 'loadUserRoleGraphWithin' | 'getApiKeyScopeGraph' | 'getPluginGrantSnapshot'
+      | 'getUserRoleGraph'
+      | 'loadUserRoleGraphWithin'
+      | 'loadUserRoleGraphs'
+      | 'getApiKeyScopeGraph'
+      | 'getPluginGrantSnapshot'
     >
   >;
   let abilityFactory: jest.Mocked<
@@ -42,6 +46,7 @@ describe('AbilityService', () => {
     permissionsService = {
       getUserRoleGraph: jest.fn(),
       loadUserRoleGraphWithin: jest.fn(),
+      loadUserRoleGraphs: jest.fn(),
       getApiKeyScopeGraph: jest.fn(),
       getPluginGrantSnapshot: jest.fn(),
     };
@@ -813,6 +818,108 @@ describe('AbilityService', () => {
       expect(refusal).toMatchObject({
         response: expect.objectContaining({ key: 'errors.permission.condition_unevaluable' }),
       });
+    });
+  });
+
+  describe('loadFreshUserAbilities', () => {
+    it("loads every user's graph in one committed read and never the cache (#1534)", async () => {
+      const aliceGraph = { id: 'user-alice' } as UserWithRoles;
+      const bobGraph = { id: 'user-bob' } as UserWithRoles;
+      const aliceAbility = ability([{ action: Action.read, subject: 'Event' }]);
+      const bobAbility = ability([{ action: Action.read, subject: 'Game' }]);
+      permissionsService.loadUserRoleGraphs.mockResolvedValue(
+        new Map([
+          ['user-alice', aliceGraph],
+          ['user-bob', bobGraph],
+        ]),
+      );
+      abilityFactory.createForUser.mockImplementation((graph) => (graph === aliceGraph ? aliceAbility : bobAbility));
+
+      const abilities = await service.loadFreshUserAbilities(['user-alice', 'user-bob']);
+
+      expect(permissionsService.loadUserRoleGraphs).toHaveBeenCalledTimes(1);
+      expect(permissionsService.loadUserRoleGraphs).toHaveBeenCalledWith(['user-alice', 'user-bob']);
+      expect(permissionsService.getUserRoleGraph).not.toHaveBeenCalled();
+      expect(abilities.get('user-alice')).toBe(aliceAbility);
+      expect(abilities.get('user-bob')).toBe(bobAbility);
+      // Nothing is primed: the abilities judge other users, not the actor.
+      expect(abilityContext.prime).not.toHaveBeenCalled();
+    });
+
+    it('gives a user missing from the read an ability that allows nothing (#1534)', async () => {
+      permissionsService.loadUserRoleGraphs.mockResolvedValue(new Map());
+      abilityFactory.createForUser.mockImplementation((graph) => new AbilityFactory().createForUser(graph));
+
+      const abilities = await service.loadFreshUserAbilities(['user-banned']);
+
+      expect(abilityFactory.createForUser).toHaveBeenCalledWith(null);
+      expect(abilities.get('user-banned')?.can(Action.read, 'Event')).toBe(false);
+      expect(abilities.size).toBe(1);
+    });
+  });
+
+  describe('primeCurrentUser', () => {
+    const loadFor = async (userId: string): Promise<AppAbility> => {
+      permissionsService.loadUserRoleGraphs.mockResolvedValue(new Map([[userId, { id: userId } as UserWithRoles]]));
+      abilityFactory.createForUser.mockReturnValue(ability([{ action: Action.read, subject: 'Event' }]));
+
+      const abilities = await service.loadFreshUserAbilities([userId]);
+
+      return abilities.get(userId) as AppAbility;
+    };
+
+    let fresh: AppAbility;
+
+    beforeEach(async () => {
+      fresh = await loadFor('user-alice');
+    });
+
+    it("primes the current user actor's scope (#1534)", () => {
+      auditContext.getActor.mockReturnValue({ kind: 'user', userId: 'user-alice' });
+
+      service.primeCurrentUser('user-alice', fresh);
+
+      expect(abilityContext.prime).toHaveBeenCalledTimes(1);
+      expect(abilityContext.prime).toHaveBeenCalledWith([fresh]);
+    });
+
+    it('refuses to prime when the current actor is someone else (#1534)', () => {
+      const others: (Actor | null)[] = [
+        { kind: 'user', userId: 'user-bob' },
+        { kind: 'anonymous', userId: 'user-alice' },
+        { kind: 'apiKey', apiKeyId: 'key-1', userId: 'user-alice' },
+        { kind: 'system', reason: 'test' },
+        null,
+      ];
+
+      for (const actor of others) {
+        auditContext.getActor.mockReturnValue(actor);
+
+        expect(() => service.primeCurrentUser('user-alice', fresh)).toThrow(
+          "Cannot prime user 'user-alice': the current actor is not that user",
+        );
+      }
+
+      expect(abilityContext.prime).not.toHaveBeenCalled();
+    });
+
+    it('refuses to prime an ability loaded for someone else (#1534)', async () => {
+      const bobs = await loadFor('user-bob');
+      auditContext.getActor.mockReturnValue({ kind: 'user', userId: 'user-alice' });
+
+      expect(() => service.primeCurrentUser('user-alice', bobs)).toThrow(
+        "Cannot prime user 'user-alice': the ability was not loaded fresh for that user",
+      );
+      expect(abilityContext.prime).not.toHaveBeenCalled();
+    });
+
+    it('refuses to prime an ability not made by loadFreshUserAbilities (#1534)', () => {
+      auditContext.getActor.mockReturnValue({ kind: 'user', userId: 'user-alice' });
+
+      expect(() =>
+        service.primeCurrentUser('user-alice', ability([{ action: Action.read, subject: 'Event' }])),
+      ).toThrow("Cannot prime user 'user-alice': the ability was not loaded fresh for that user");
+      expect(abilityContext.prime).not.toHaveBeenCalled();
     });
   });
 });
