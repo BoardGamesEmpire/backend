@@ -2,6 +2,7 @@ import { AuthService } from '@bge/auth';
 import { DEFAULT_THROTTLER_NAME } from '@bge/feedback';
 import type { LiveSubscribed } from '@bge/live';
 import {
+  isRefusal,
   LiveEvents,
   liveTopicInvalid,
   liveTopicLimitReached,
@@ -22,7 +23,7 @@ import { SubscribeLiveTopicDto, UnsubscribeLiveTopicDto } from './dto/live-topic
 import { LiveFrameArrival, LiveFrameOrder } from './live-frame-order';
 import { LiveFrameFilter } from './live-frame.filter';
 import { followedLiveTopics } from './live-recheck-targets';
-import { isRefusal, LiveRecheck } from './live-recheck.service';
+import { LiveRecheck } from './live-recheck.service';
 import type { InFlightSubscribe } from './live-subscriptions';
 import { LiveSubscriptions } from './live-subscriptions';
 import { LiveTopicRegistry } from './live-topic.registry';
@@ -123,7 +124,10 @@ export class LiveGateway extends AuthenticatedGateway {
     super(authService, frameScope, translator);
   }
 
-  /** Authenticates the namespace's connections, then lets the publisher emit to it and the re-check find its sockets. */
+  /**
+   * Authenticates the namespace's connections, then lets the publisher emit to
+   * it (#1533) and the re-check find its sockets (#1534).
+   */
   override afterInit(namespace: Namespace): void {
     super.afterInit(namespace);
     this.publisher.attach(namespace);
@@ -272,7 +276,8 @@ export class LiveGateway extends AuthenticatedGateway {
 
   /**
    * Asks the type, then joins and answers, unless the socket has gone or a
-   * later frame overtook this one.
+   * later frame overtook this one (#1533). Asks again when a re-check began
+   * while it waited, as {@link LIVE_SUBSCRIBE_ATTEMPTS} says (#1534).
    */
   private async authorizeAndJoin(
     client: Socket,

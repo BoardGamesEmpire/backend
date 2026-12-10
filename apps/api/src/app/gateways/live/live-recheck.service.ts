@@ -9,11 +9,13 @@ import type {
   LiveUnavailable,
 } from '@bge/live';
 import {
+  isRefusal,
+  LIVE_TOPIC_NOT_FOUND,
+  LIVE_TOPIC_UNAVAILABLE,
   LiveEvents,
   liveTopicInvalid,
   liveTopicNotFound,
   liveTopicRoom,
-  liveTopicUnavailable,
   userRoom,
 } from '@bge/live';
 import { logFailure } from '@bge/logger';
@@ -23,14 +25,13 @@ import type { BaseClientData } from '@bge/shared';
 import type { OnApplicationBootstrap } from '@nestjs/common';
 import { HttpException, Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { Http } from '@status/codes';
 import type { Namespace, Socket } from 'socket.io';
 import { z } from 'zod';
 import { checkLiveRecheckTargets, followedLiveTopics } from './live-recheck-targets';
 import { LiveSubscriptions } from './live-subscriptions';
 import { LiveTopicRegistry } from './live-topic.registry';
 
-/** The name of the message one api instance sends the others, so they re-check their own sockets too (#1534). */
+/** The name of the message one api process sends the others, so they re-check their own sockets too (#1534). */
 export const LIVE_RECHECK_EVENT = 'live:recheck';
 
 /**
@@ -46,13 +47,13 @@ export const LIVE_GRAPH_READ_BATCH_SIZE = 100;
  * (#1534), each about one socket's subscriber on one live topic. A type's
  * check may query the database, and the connection pool is small: Prisma's
  * default is twice the CPU count plus one. A busy live topic's re-check, or
- * a sweep of every socket on the instance, would otherwise take every
+ * a sweep of every socket on the api process, would otherwise take every
  * connection from the requests being served.
  */
 export const LIVE_RECHECK_CONCURRENCY = 10;
 
 /**
- * What one api instance asks the others to re-check: a live topic type, by
+ * What one api process asks the others to re-check: a live topic type, by
  * name, and whom to check for it (#1534). The sender's type, holding targets
  * it has already checked. A receiver parses with the looser schema below
  * instead, so that it can check the targets entry by entry.
@@ -63,7 +64,7 @@ export interface LiveRecheckRequest {
 }
 
 /**
- * A re-check request as it arrives from another api instance (#1534): the
+ * A re-check request as it arrives from another api process (#1534): the
  * live topic type's name, and targets left unchecked here. The receiver
  * checks them entry by entry, as it checks those a type gives, so the
  * well-formed ones of a partly malformed list still run, and a request
@@ -71,27 +72,25 @@ export interface LiveRecheckRequest {
  */
 const liveRecheckRequestSchema = z.object({ targets: z.unknown().optional(), type: z.string() });
 
-/** How much of a live topic type's name from another api instance a log line shows (#1534). */
+/** How much of a live topic type's name from another api process a log line shows (#1534). */
 const LOGGED_TYPE_NAME_LENGTH = 100;
 
-/** One socket's subscriber being re-checked on one live topic, with the ticket that says how recent the re-check is. */
+/**
+ * One socket's subscriber being re-checked on one live topic, with the ticket
+ * that says how recent the re-check is (#1534).
+ */
 interface Recheck {
   readonly client: Socket;
   readonly ticket: number;
   readonly topic: string;
 }
 
-/** What a re-check found: the state of a subscriber still allowed, or what refused them or stopped the check. */
+/**
+ * What a re-check found: the state of a subscriber still allowed, or what
+ * refused them or stopped the check (#1534).
+ */
 type Verdict =
   { readonly allowed: true; readonly state: unknown } | { readonly allowed: false; readonly error: unknown };
-
-/**
- * Whether a failed check of a subscriber is a refusal: an HTTP exception
- * below 500, as a subscribe is refused with. Anything else, a 5xx included,
- * means the check couldn't decide, which is a failure to log (#1534).
- */
-export const isRefusal = (error: unknown): error is HttpException =>
-  error instanceof HttpException && error.getStatus() < Http.InternalServerError;
 
 /**
  * The stable code of a check that couldn't decide: the exception's own where
@@ -106,15 +105,15 @@ function unavailableCode(error: unknown): string {
 
   const outage = error instanceof HttpException ? undefined : asDatabaseUnavailable(error);
 
-  return (outage ?? liveTopicUnavailable()).code;
+  return outage?.code ?? LIVE_TOPIC_UNAVAILABLE;
 }
 
 /**
  * Checks live subscribers again when a domain event may have changed who can
  * follow a live topic (#1534). A live topic type lists those domain events
  * in `affectedBy` and maps each one's payload to the subscribers it affects.
- * This service listens for them, finds the affected sockets on this instance,
- * and asks the type again about each one.
+ * This service listens for them, finds the affected sockets on this api
+ * process, and asks the type again about each one.
  *
  * A re-check runs as the subscriber, inside their socket's actor scope, and
  * judges them on permissions read from the database then, never the cache: a
@@ -133,7 +132,8 @@ function unavailableCode(error: unknown): string {
  * neither holds a lock. A re-check marks the subscribes still in flight, and
  * takes its tickets, before its first await. It acts only once it has
  * checked, with no await in between, that the socket is still connected and
- * in the room and that no join and no newer re-check came after its ticket
+ * in the room, that no join and no newer re-check came after its ticket, and
+ * that no subscribe of the live topic is in flight on the socket
  * (`LiveSubscriptions`).
  */
 @Injectable()
@@ -152,22 +152,22 @@ export class LiveRecheck implements OnApplicationBootstrap {
   /**
    * Gives the re-check the live namespace's sockets and rooms, once
    * `LiveGateway` has initialised, and listens on it for the re-checks other
-   * api instances ask for.
+   * api processes ask for (#1534).
    */
   attach(namespace: Namespace): void {
     this.namespace = namespace;
-    namespace.on(LIVE_RECHECK_EVENT, (request: unknown) => this.recheckForAnotherInstance(request));
+    namespace.on(LIVE_RECHECK_EVENT, (request: unknown) => this.recheckForAnotherProcess(request));
   }
 
   /**
    * Listens for every domain event a live topic type names, once for each
    * however many types name it. At bootstrap, by when the registry has found
-   * every type.
+   * every type (#1534).
    *
    * The listener runs inside the `emit()` of whoever announced the change,
    * so it never throws into it: each type's targets are read on their own.
    * It starts each type's re-check in the same tick, then tells the other
-   * api instances, and the re-check runs on after the emit returns. A
+   * api processes, and the re-check runs on after the emit returns. A
    * re-check catches its own failures, and the catch here logs one it didn't
    * foresee, since an unhandled rejection would end the process.
    */
@@ -178,7 +178,7 @@ export class LiveRecheck implements OnApplicationBootstrap {
           const targets = this.targetsOf(event, entry, type, payload);
           if (targets.length > 0) {
             this.startRecheck(type, targets);
-            this.tellOtherInstances({ targets, type: type.name });
+            this.tellOtherProcesses({ targets, type: type.name });
           }
         }
       });
@@ -255,7 +255,10 @@ export class LiveRecheck implements OnApplicationBootstrap {
     }
   }
 
-  /** Starts a re-check without waiting on it, logging a failure it didn't foresee: an unhandled rejection would end the process. */
+  /**
+   * Starts a re-check without waiting on it, logging a failure it didn't
+   * foresee: an unhandled rejection would end the process (#1534).
+   */
   private startRecheck(type: LiveTopicType, targets: readonly LiveRecheckTarget[]): void {
     void this.recheck(type, targets).catch((error: unknown) =>
       logFailure(this.logger, `Live re-check of live topic type "${type.name}" failed`, error),
@@ -263,38 +266,38 @@ export class LiveRecheck implements OnApplicationBootstrap {
   }
 
   /**
-   * Asks the other api instances to re-check their own sockets too (#1534):
-   * each instance holds only its own, so a subscriber connected to another
-   * is reached only this way. The message carries the targets already
+   * Asks the other api processes to re-check their own sockets too (#1534):
+   * each api process holds only its own, so a subscriber connected to
+   * another is reached only this way. The message carries the targets already
    * checked here, and no acknowledgement: it is sent and never waited on.
    * This runs inside the emit that announced the change, so a failure to
    * send is logged and goes no further. Nothing before `LiveGateway` has
    * attached its namespace.
    */
-  private tellOtherInstances(request: LiveRecheckRequest): void {
+  private tellOtherProcesses(request: LiveRecheckRequest): void {
     try {
       this.namespace?.serverSideEmit(LIVE_RECHECK_EVENT, request);
     } catch (error) {
       logFailure(
         this.logger,
-        `Live re-check of live topic type "${request.type}" could not be sent to the other api instances`,
+        `Live re-check of live topic type "${request.type}" could not be sent to the other api processes`,
         error,
       );
     }
   }
 
   /**
-   * Re-checks this instance's sockets when another api instance asks
+   * Re-checks this api process's sockets when another api process asks
    * (#1534). The request is checked as a type's targets are: one that is
    * not a re-check request at all, names no live topic type registered here,
    * or whose targets are not a list, is dropped with a warning, and the
    * well-formed targets of a partly malformed list still run. It is never
-   * passed on, since the instance that asked has told every other one. It runs inside the adapter's
-   * delivery of the message, so it never throws and doesn't wait on the
-   * re-check.
+   * passed on, since the api process that asked has told every other one.
+   * It runs inside the adapter's delivery of the message, so it never throws
+   * and doesn't wait on the re-check.
    */
-  private recheckForAnotherInstance(request: unknown): void {
-    const sent = `Another api instance sent a "${LIVE_RECHECK_EVENT}" message`;
+  private recheckForAnotherProcess(request: unknown): void {
+    const sent = `Another api process sent a "${LIVE_RECHECK_EVENT}" message`;
     const parsed = liveRecheckRequestSchema.safeParse(request);
     if (!parsed.success) {
       this.logger.warn(`${sent} that is not a re-check request; nobody is re-checked for it`);
@@ -304,7 +307,7 @@ export class LiveRecheck implements OnApplicationBootstrap {
 
     const type = this.registry.byName(parsed.data.type);
     if (!type) {
-      // The name is another instance's to choose, so the log shows no more of it than any real one needs.
+      // The name is another api process's to choose, so the log shows no more of it than any real one needs.
       const name =
         parsed.data.type.length > LOGGED_TYPE_NAME_LENGTH
           ? `${parsed.data.type.slice(0, LOGGED_TYPE_NAME_LENGTH)}…`
@@ -374,10 +377,11 @@ export class LiveRecheck implements OnApplicationBootstrap {
   }
 
   /**
-   * The synchronous start of a domain event's re-check: for each target,
-   * marks the in-flight subscribes it covers, then takes a ticket for every
-   * local socket and live topic it reaches. A socket several targets reach on one
-   * live topic takes a ticket for each, and only the latest is checked.
+   * The synchronous start of a domain event's re-check (#1534): for each
+   * target, marks the in-flight subscribes it covers, then takes a ticket for
+   * every local socket and live topic it reaches. A socket several targets
+   * reach on one live topic takes a ticket for each, and only the latest is
+   * checked.
    */
   private begin(type: LiveTopicType, targets: readonly LiveRecheckTarget[]): Recheck[] {
     const ofType = (topic: string): boolean => this.registry.typeOf(topic) === type;
@@ -418,9 +422,9 @@ export class LiveRecheck implements OnApplicationBootstrap {
   }
 
   /**
-   * This instance's sockets in a room. The adapter's rooms hold socket ids,
-   * and one whose socket the namespace no longer holds is passed over. None
-   * before `LiveGateway` has attached its namespace.
+   * This api process's sockets in a room (#1534). The adapter's rooms hold
+   * socket ids, and one whose socket the namespace no longer holds is passed
+   * over. None before `LiveGateway` has attached its namespace.
    */
   private socketsIn(room: string): Socket[] {
     const { namespace } = this;
@@ -433,7 +437,8 @@ export class LiveRecheck implements OnApplicationBootstrap {
 
   /**
    * Runs the re-checks a batch of subscribers at a time, so the permission
-   * graphs held at once stay bounded however many follow a live topic.
+   * graphs held at once stay bounded however many follow a live topic
+   * (#1534).
    */
   private async recheckAll(rechecks: readonly Recheck[]): Promise<void> {
     const bySubscriber = new Map<string, Recheck[]>();
@@ -455,9 +460,9 @@ export class LiveRecheck implements OnApplicationBootstrap {
 
   /**
    * One batch: a single read of its subscribers' permissions, then their
-   * checks, {@link LIVE_RECHECK_CONCURRENCY} at a time. When the read fails,
-   * nobody in the batch can be judged, so each is dropped as a check that
-   * couldn't decide. Never rejects.
+   * checks, {@link LIVE_RECHECK_CONCURRENCY} at a time (#1534). When the read
+   * fails, nobody in the batch can be judged, so each is dropped as a check
+   * that couldn't decide. Never rejects.
    */
   private async recheckBatch(batch: readonly (readonly [string, readonly Recheck[]])[]): Promise<void> {
     let abilities: Map<string, AppAbility>;
@@ -490,18 +495,24 @@ export class LiveRecheck implements OnApplicationBootstrap {
     await Promise.all(Array.from({ length: LIVE_RECHECK_CONCURRENCY }, worker));
   }
 
-  /** Asks the type about one subscriber on one live topic, then acts on what it answered. Never rejects. */
+  /**
+   * Asks the type about one subscriber on one live topic, then acts on what
+   * it answered (#1534). Never rejects: anything that throws before the
+   * answer, the check whether the re-check still stands included, counts as
+   * a check that couldn't decide, so one subscriber's failure never stops the
+   * checks of the others.
+   */
   private async recheckOne(recheck: Recheck, ability: AppAbility | undefined): Promise<void> {
     const { client, topic } = recheck;
 
-    // Gone, or overtaken by a newer re-check or join, while earlier checks ran: the type isn't asked for an answer
-    // nobody would act on.
-    if (!this.standsOrForget(recheck)) {
-      return;
-    }
-
     let verdict: Verdict;
     try {
+      // Gone, or overtaken by a newer re-check, join or subscribe, while earlier checks ran: the type isn't asked for
+      // an answer nobody would act on.
+      if (!this.standsOrForget(recheck)) {
+        return;
+      }
+
       verdict = { allowed: true, state: await this.authorizeAs(client, topic, ability) };
     } catch (error) {
       verdict = { allowed: false, error };
@@ -542,11 +553,11 @@ export class LiveRecheck implements OnApplicationBootstrap {
 
   /**
    * Whether the re-check may still act on its socket: it is connected and in
-   * the live topic's room, and no join and no newer re-check came after the
-   * re-check's ticket (#1534). A socket that disconnected, or left the live
-   * topic, is sent nothing for it. For such a socket this also forgets what
-   * was held about the live topic, so nothing of a closed socket stays
-   * behind.
+   * the live topic's room, no join and no newer re-check came after the
+   * re-check's ticket, and no subscribe of the live topic is in flight on it
+   * (#1534). A socket that disconnected, or left the live topic, is sent
+   * nothing for it. For such a socket this also forgets what was held about
+   * the live topic, so nothing of a closed socket stays behind.
    */
   private standsOrForget({ client, ticket, topic }: Recheck): boolean {
     if (!client.connected || !client.rooms.has(liveTopicRoom(topic))) {
@@ -558,7 +569,10 @@ export class LiveRecheck implements OnApplicationBootstrap {
     return this.subscriptions.mayAct(client, topic, ticket);
   }
 
-  /** Acts on a verdict, and logs a failure to: one subscriber's failure never stops the others' checks. Never rejects. */
+  /**
+   * Acts on a verdict, and logs a failure to: one subscriber's failure never
+   * stops the others' checks (#1534). Never rejects.
+   */
   private async settle(recheck: Recheck, verdict: Verdict): Promise<void> {
     try {
       await this.act(recheck, verdict);
@@ -595,7 +609,7 @@ export class LiveRecheck implements OnApplicationBootstrap {
     this.subscriptions.forget(client, topic);
 
     if (isRefusal(verdict.error)) {
-      const { code } = verdict.error instanceof CodedHttpException ? verdict.error : liveTopicNotFound();
+      const code = verdict.error instanceof CodedHttpException ? verdict.error.code : LIVE_TOPIC_NOT_FOUND;
       const revoked: LiveRevoked = { topic, code };
       client.emit(LiveEvents.Revoked, revoked);
       this.logger.debug(`Live re-check revoked: socketId=${client.id} topic=${topic} code=${code}`);

@@ -374,8 +374,8 @@ export async function startLiveHarness(overrides?: {
   const namespace: Namespace = attach.mock.calls[0][0];
   const attachedPublisher = attach.mock.contexts[0];
   attach.mockRestore();
-  // A re-check tells the other api instances through the adapter (#1534). The specs' in-memory adapter has no other
-  // instance and answers with a console warning, so it is told nothing. A plain assignment, not a spy: `reset`
+  // A re-check tells the other api processes through the adapter (#1534). The specs' in-memory adapter has no other
+  // process and answers with a console warning, so it is told nothing. A plain assignment, not a spy: `reset`
   // restores every mock, and a spy would be undone after the first test. A spec may still spy on it for one test.
   namespace.adapter.serverSideEmit = (): void => undefined;
   const note = app.get(NoteTopicType);

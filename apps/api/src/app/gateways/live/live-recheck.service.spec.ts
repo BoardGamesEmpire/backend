@@ -109,7 +109,7 @@ const namespaceOf = (sockets: readonly FakeSocket[], ghosts: Readonly<Record<str
         return rooms;
       },
     },
-    // What a re-check uses to hear from, and tell, the other api instances, which these specs leave out.
+    // What a re-check uses to hear from, and tell, the other api processes, which these specs leave out (#1534).
     on: jest.fn(),
     serverSideEmit: jest.fn(),
     sockets: new Map(sockets.map(({ socket }) => [socket.id, socket])),
@@ -487,6 +487,45 @@ describe('LiveRecheck (#1534)', () => {
 
       expect(errors.mock.calls).toEqual([
         [expect.stringMatching(/socketId=s0 topic=letter:1: the adapter failed$/), expect.stringMatching(/\n\s+at /)],
+      ]);
+    });
+
+    // A re-check of one subscriber never rejects, so a throw before the type
+    // answers can't end its batch early and leave the later subscribers
+    // unchecked (#1534).
+    it('still checks every other subscriber when deciding whether a re-check stands throws for one (#1534)', async () => {
+      const errors = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      const readers = Array.from({ length: LIVE_GRAPH_READ_BATCH_SIZE + 1 }, (_unused, index) =>
+        socketOf(`s${index}`, `reader-${index}`, ['letter:1']),
+      );
+      recheck.attach(namespaceOf(readers));
+      letter.authorize.mockResolvedValue({ allowed: false, refusal: 'not-found' });
+      const mayAct = subscriptions.mayAct.bind(subscriptions);
+      let broken = true;
+      jest.spyOn(subscriptions, 'mayAct').mockImplementation((client, topic, ticket) => {
+        if (client.id === 's0' && broken) {
+          broken = false;
+          throw new Error('the bookkeeping is broken');
+        }
+
+        return mayAct(client, topic, ticket);
+      });
+
+      await recheck.recheck(letter, [{ topic: 'letter:1' }]);
+
+      // The one that threw couldn't be decided, so it fails closed; the rest, the next batch's included, are revoked.
+      expect(readers[0].emit.mock.calls).toEqual([
+        [LiveEvents.Unavailable, { topic: 'letter:1', code: 'LIVE_TOPIC_UNAVAILABLE' }],
+      ]);
+      for (const { emit } of readers.slice(1)) {
+        expect(emit.mock.calls).toEqual([[LiveEvents.Revoked, { topic: 'letter:1', code: 'LIVE_TOPIC_NOT_FOUND' }]]);
+      }
+
+      expect(errors.mock.calls).toEqual([
+        [
+          expect.stringMatching(/socketId=s0 topic=letter:1: the bookkeeping is broken$/),
+          expect.stringMatching(/\n\s+at /),
+        ],
       ]);
     });
 

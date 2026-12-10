@@ -25,11 +25,18 @@ export interface LiveRecheckTarget {
   readonly userId?: string;
 }
 
-/** A domain event that may change a live topic type's `authorize` answer, and whom it affects (#1534). */
+/**
+ * A domain event that may change a live topic type's `authorize` answer, and whom it affects (#1534).
+ *
+ * Whoever emits `event` evicts the affected users' cached permission graphs before emitting it, as
+ * `EventAttendeeService` does for a removed attendee. A re-check reads its subscribers' permissions fresh, but a
+ * subscribe or other frame that arrives after the re-check began reads the cache, and must find the changed
+ * permissions there, not the ones the change replaced.
+ */
 export interface LiveTopicAffectedBy {
   readonly event: string;
 
-  /** Never throws for a payload of `event`; may return []. */
+  /** Never throws for a payload of `event`; may return [] (#1534). */
   targets(payload: unknown): readonly LiveRecheckTarget[];
 }
 

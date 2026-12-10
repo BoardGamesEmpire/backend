@@ -14,22 +14,25 @@ import { latestLiveFrameArrival } from './live-frame-order';
  * been given before the change the re-check is about.
  */
 export interface InFlightSubscribe {
-  /** Whether a re-check that covers this subscribe began since its abilities were primed. */
+  /** Whether a re-check that covers this subscribe began since its abilities were primed (#1534). */
   stale: boolean;
 
   readonly topic: string;
   readonly userId: string;
 }
 
-/** What a socket holds about one live topic it follows: its latest join, latest re-check and the state last sent. */
+/**
+ * What a socket holds about one live topic it follows: its latest join, latest re-check and the state last sent
+ * (#1534).
+ */
 interface FollowedLiveTopic {
-  /** The sequence number of the socket's latest join of the live topic, 0 for none seen. */
+  /** The sequence number of the socket's latest join of the live topic, 0 for none seen (#1534). */
   joinedAt: number;
 
-  /** The state last sent for the live topic, if any was. Wrapped so a sent `undefined` still counts. */
+  /** The state last sent for the live topic, if any was. Wrapped so a sent `undefined` still counts (#1534). */
   lastSent?: { readonly state: unknown };
 
-  /** The ticket of the latest re-check that began for the socket on the live topic, if one did. */
+  /** The ticket of the latest re-check that began for the socket on the live topic, if one did (#1534). */
   latestTicket?: number;
 }
 
@@ -56,17 +59,17 @@ const nextInSequence = (): number => ++sequence;
  * - the state last sent is kept, so a re-check sends `topic:state` only when the
  *   subscriber's state actually changed.
  *
- * Nothing here grows with the live topics or users the instance has seen. A
- * socket's entries are keyed weakly by the socket, so a closed socket frees
- * them, and it holds one entry per live topic it follows, which the gateway
- * caps. In-flight subscribes are held only while in flight. The re-check
- * record holds one number per live topic type.
+ * Nothing here grows with the live topics or users the api process has
+ * seen. A socket's entries are keyed weakly by the socket, so a closed socket
+ * frees them, and it holds one entry per live topic it follows, which the
+ * gateway caps. In-flight subscribes are held only while in flight. The
+ * re-check record holds one number per live topic type.
  */
 @Injectable()
 export class LiveSubscriptions {
   private readonly inFlight = new Set<InFlightSubscribe>();
 
-  /** The latest frame arrival number when each live topic type's latest re-check began. */
+  /** The latest frame arrival number when each live topic type's latest re-check began (#1534). */
   private readonly recheckBegan = new Map<string, number>();
 
   private readonly sockets = new WeakMap<Socket, Map<string, FollowedLiveTopic>>();
@@ -92,13 +95,13 @@ export class LiveSubscriptions {
     return subscribe;
   }
 
-  /** Stops tracking a subscribe once it has joined, been refused or failed. Safe to call twice. */
+  /** Stops tracking a subscribe once it has joined, been refused or failed (#1534). Safe to call twice. */
   endSubscribe(client: Socket, subscribe: InFlightSubscribe): void {
     this.inFlight.delete(subscribe);
   }
 
   /**
-   * Marks every in-flight subscribe on this instance that `target` covers as
+   * Marks every in-flight subscribe on this api process that `target` covers as
    * stale, and records that a re-check of `typeName` began now (#1534).
    * Synchronous, so it runs before the re-check's first await and no
    * subscribe can join on an older answer unnoticed. `ofType` keeps a
@@ -121,7 +124,7 @@ export class LiveSubscriptions {
    * subscriber before it, so `mayAct` refuses it from now on.
    */
   joined(client: Socket, topic: string, state: unknown): void {
-    const followed = this.followedOf(client);
+    const followed = perSocket(this.sockets, client);
     followed.set(topic, { ...followed.get(topic), joinedAt: nextInSequence(), lastSent: { state } });
   }
 
@@ -156,7 +159,7 @@ export class LiveSubscriptions {
     if (followed) {
       followed.latestTicket = ticket;
     } else if (client.rooms.has(liveTopicRoom(topic))) {
-      this.followedOf(client).set(topic, { joinedAt: 0, latestTicket: ticket });
+      perSocket(this.sockets, client).set(topic, { joinedAt: 0, latestTicket: ticket });
     }
 
     return ticket;
@@ -179,27 +182,28 @@ export class LiveSubscriptions {
     this.sockets.get(client)?.delete(topic);
   }
 
-  /** How many subscribes are in flight on this instance. */
+  /** How many subscribes are in flight on this api process (#1534). */
   inFlightCount(): number {
     return this.inFlight.size;
   }
 
-  /** How many live topics the socket holds an entry for. */
+  /** How many live topics the socket holds an entry for (#1534). */
   heldTopicCount(client: Socket): number {
     return this.sockets.get(client)?.size ?? 0;
   }
+}
 
-  private followedOf(client: Socket): Map<string, FollowedLiveTopic> {
-    const existing = this.sockets.get(client);
-    if (existing) {
-      return existing;
-    }
-
-    const created = new Map<string, FollowedLiveTopic>();
-    this.sockets.set(client, created);
-
-    return created;
+/** The socket's own map in `bySocket`, made on first use (#1534). */
+function perSocket<Value>(bySocket: WeakMap<Socket, Map<string, Value>>, client: Socket): Map<string, Value> {
+  const existing = bySocket.get(client);
+  if (existing) {
+    return existing;
   }
+
+  const created = new Map<string, Value>();
+  bySocket.set(client, created);
+
+  return created;
 }
 
 /** Whether a re-check of `target` covers an in-flight subscribe (#1534). */

@@ -83,7 +83,7 @@ describe('LiveSubscriptions (#1534)', () => {
   });
 
   // In-flight subscribes are held only while in flight, so nothing grows with
-  // the live topics or users a long-lived instance has seen (#1534).
+  // the live topics or users a long-lived api process has seen (#1534).
   it('forgets an in-flight subscribe once it ends (#1534)', () => {
     const socket = fakeSocket('ana');
     const first = subscriptions.beginSubscribe(socket, 'note:a', 'note', arriveFrame());

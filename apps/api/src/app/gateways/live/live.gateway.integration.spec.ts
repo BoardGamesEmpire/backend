@@ -2,7 +2,7 @@ import { AuthService } from '@bge/auth';
 import { databaseUnreachable } from '@bge/database/testing';
 import { DatabaseUnavailableException } from '@bge/i18n';
 import type { LiveAuthorization, LivePublisher, LiveSubscribed } from '@bge/live';
-import { LiveEvents, liveTopicRoom, MAX_LIVE_TOPIC_LENGTH, MAX_LIVE_TOPICS_PER_SOCKET, userRoom } from '@bge/live';
+import { LiveEvents, liveTopicRoom, MAX_LIVE_TOPIC_LENGTH, MAX_LIVE_TOPICS_PER_SOCKET } from '@bge/live';
 import { PoliciesGuard } from '@bge/permissions';
 import type { WsErrorPayload } from '@bge/shared';
 import { WsErrorEvents } from '@bge/shared';
@@ -14,8 +14,8 @@ import type { Namespace } from 'socket.io';
 import type { Socket as ClientSocket } from 'socket.io-client';
 import { LiveFrameOrder } from './live-frame-order';
 import { SocketLivePublisher } from './socket-live.publisher';
-import type { Frame, LiveHarness, NoteState, NoteTopicType } from './testing/live-harness';
-import { noteTopic, PublishingFeature, sessionIdOf, startLiveHarness } from './testing/live-harness';
+import type { Frame, LiveHarness, NoteState, NoteTopicType, SubscribeAnswer } from './testing/live-harness';
+import { noteTopic, PublishingFeature, sessionIdOf, startLiveHarness, until } from './testing/live-harness';
 
 const OWNER = 'user-owner';
 const OTHER = 'user-other';
@@ -65,52 +65,12 @@ describe('LiveGateway (over a real socket) (#1533)', () => {
   const connectedAs = (userId: string): Promise<ClientSocket> => harness.connectedAs(userId);
   const framesOf = (socket: ClientSocket): Frame[] => harness.framesOf(socket);
 
-  /**
-   * Sends a subscribe and resolves with its answer: `topic:subscribed` or the
-   * refusal on `exception`, told apart by the frame's correlation id.
-   */
-  const subscribe = (
-    socket: ClientSocket,
-    frame: Record<string, unknown>,
-  ): Promise<{ refused: WsErrorPayload } | { subscribed: LiveSubscribed<unknown> }> =>
-    new Promise((resolve) => {
-      const ours = (payload: { correlationId?: unknown }) => payload.correlationId === frame['correlationId'];
-      const onSubscribed = (payload: LiveSubscribed<unknown>) => {
-        if (ours(payload)) {
-          stop();
-          resolve({ subscribed: payload });
-        }
-      };
-
-      const onRefused = (payload: WsErrorPayload) => {
-        if (ours(payload)) {
-          stop();
-          resolve({ refused: payload });
-        }
-      };
-
-      const stop = () => {
-        socket.off(LiveEvents.Subscribed, onSubscribed);
-        socket.off(WsErrorEvents.Exception, onRefused);
-      };
-
-      socket.on(LiveEvents.Subscribed, onSubscribed);
-      socket.on(WsErrorEvents.Exception, onRefused);
-      socket.emit(LiveEvents.Subscribe, frame);
-    });
-
-  const subscribeTo = (socket: ClientSocket, topic: string) =>
-    subscribe(socket, { correlationId: randomUUID(), topic });
-
-  /** Subscribes and fails the test unless it is answered `topic:subscribed`. */
-  const subscribed = async (socket: ClientSocket, topic: string): Promise<LiveSubscribed<unknown>> => {
-    const answer = await subscribeTo(socket, topic);
-    if (!('subscribed' in answer)) {
-      throw new Error(`Subscribe to ${topic} refused: ${JSON.stringify(answer.refused)}`);
-    }
-
-    return answer.subscribed;
-  };
+  const membersOf = (topic: string): string[] => harness.membersOf(topic);
+  const sentinel = (socket: ClientSocket, userId: string): Promise<void> => harness.sentinel(socket, userId);
+  const subscribe = (socket: ClientSocket, frame: Record<string, unknown>): Promise<SubscribeAnswer> =>
+    harness.subscribe(socket, frame);
+  const subscribed = (socket: ClientSocket, topic: string): Promise<LiveSubscribed<unknown>> =>
+    harness.subscribed(socket, topic);
 
   /** Subscribes and fails the test unless it is refused. */
   const refused = async (socket: ClientSocket, frame: Record<string, unknown>): Promise<WsErrorPayload> => {
@@ -120,29 +80,6 @@ describe('LiveGateway (over a real socket) (#1533)', () => {
     }
 
     return answer.refused;
-  };
-
-  /**
-   * Sends `socket`'s user a sentinel through their own `user:` room and waits
-   * for it. A socket hears its frames in order, so anything published before
-   * it has arrived by the time it does.
-   */
-  const sentinel = async (socket: ClientSocket, userId: string): Promise<void> => {
-    const arrived = new Promise<void>((resolve) => socket.once('sentinel', () => resolve()));
-    namespace.to(userRoom(userId)).emit('sentinel', {});
-    await arrived;
-  };
-
-  /** The socket ids in a live topic's room, as the adapter holds them, whether or not they are connected. */
-  const membersOf = (topic: string): string[] => [...(namespace.adapter.rooms.get(liveTopicRoom(topic)) ?? [])];
-
-  /** Resolves once `predicate` holds, polling briefly. */
-  const until = async (predicate: () => boolean): Promise<void> => {
-    for (let attempt = 0; attempt < 100 && !predicate(); attempt++) {
-      await delay(10);
-    }
-
-    expect(predicate()).toBe(true);
   };
 
   /**

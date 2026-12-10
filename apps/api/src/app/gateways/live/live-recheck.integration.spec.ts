@@ -34,6 +34,9 @@ const revoked = (topic: string): Frame => ({
 
 const SENTINEL: Frame = { event: 'sentinel', args: [{}] };
 
+/** The frame a subscriber of `topic` hears for a spec's `publishTo` (#1534). */
+const published = (topic: string): Frame => ({ event: 'note:changed', args: [{ topic, data: { body: 'milk' } }] });
+
 const eventsOf = (frames: readonly Frame[]): string[] => frames.map(({ event }) => event);
 
 /**
@@ -100,6 +103,13 @@ describe('LiveRecheck (over a real socket) (#1534)', () => {
   const sentinel = (socket: ClientSocket, userId: string): Promise<void> => harness.sentinel(socket, userId);
   const subscribed = (socket: ClientSocket, topic: string) => harness.subscribed(socket, topic);
 
+  /** Publishes to each live topic, so a spec can show who still hears it (#1534). */
+  const publishTo = (...topics: string[]): void => {
+    for (const topic of topics) {
+      publisher.publish(topic, 'note:changed', { body: 'milk' });
+    }
+  };
+
   /**
    * Emits the note type's domain event, as a service announces a change, and
    * resolves once every re-check it started has finished.
@@ -114,13 +124,13 @@ describe('LiveRecheck (over a real socket) (#1534)', () => {
   };
 
   /**
-   * Delivers a re-check request as one from another api instance arrives,
+   * Delivers a re-check request as one from another api process arrives,
    * and resolves once every re-check it started has finished (#1534). The
    * specs' in-memory adapter can't carry a message between servers, so this
    * calls the namespace's `_onServerSideEmit`, the entry point a cluster
    * adapter such as redis-streams calls with each message it receives.
    */
-  const anotherInstanceAsks = async (request: unknown): Promise<void> => {
+  const anotherProcessAsks = async (request: unknown): Promise<void> => {
     const started = jest.spyOn(recheck, 'recheck');
     const before = started.mock.results.length;
 
@@ -172,11 +182,13 @@ describe('LiveRecheck (over a real socket) (#1534)', () => {
       const checkedBefore = note.subscribers.length;
 
       await noteChanged([{ topic }]);
+      // Delivery stops for the revoked socket alone.
+      publishTo(topic, other);
       await Promise.all([sentinel(alice, ALICE), sentinel(bob, BOB), sentinel(carol, CAROL)]);
 
       expect(aliceFrames).toEqual([revoked(topic), SENTINEL]);
-      expect(bobFrames).toEqual([SENTINEL]);
-      expect(carolFrames).toEqual([SENTINEL]);
+      expect(bobFrames).toEqual([published(topic), SENTINEL]);
+      expect(carolFrames).toEqual([published(other), SENTINEL]);
       expect(membersOf(topic)).toEqual([bob.id]);
       expect(membersOf(other)).toEqual([carol.id]);
       expect(checkedSince(checkedBefore)).toEqual([ALICE, BOB]);
@@ -194,10 +206,12 @@ describe('LiveRecheck (over a real socket) (#1534)', () => {
       const checkedBefore = note.subscribers.length;
 
       await noteChanged([{ userId: ALICE }]);
+      // Alice still hears the live topic she kept, and no longer the one she lost.
+      publishTo(kept, lost, bobs);
       await Promise.all([sentinel(alice, ALICE), sentinel(bob, BOB)]);
 
-      expect(aliceFrames).toEqual([revoked(lost), SENTINEL]);
-      expect(bobFrames).toEqual([SENTINEL]);
+      expect(aliceFrames).toEqual([revoked(lost), published(kept), SENTINEL]);
+      expect(bobFrames).toEqual([published(bobs), SENTINEL]);
       expect(membersOf(kept)).toEqual([alice.id]);
       expect(membersOf(lost)).toEqual([]);
       expect(membersOf(bobs)).toEqual([bob.id]);
@@ -219,11 +233,14 @@ describe('LiveRecheck (over a real socket) (#1534)', () => {
       await noteChanged([{ topic }]);
       // Told once: the second re-check finds the state it already sent.
       await noteChanged([{ topic }]);
+      // A subscriber still allowed keeps hearing the live topic.
+      publishTo(topic);
       await sentinel(alice, ALICE);
 
       expect(frames).toEqual([
         SENTINEL,
         { event: LiveEvents.State, args: [{ topic, state: { owner: true, checkedAgain: true } }] },
+        published(topic),
         SENTINEL,
       ]);
       expect(membersOf(topic)).toEqual([alice.id]);
@@ -370,6 +387,36 @@ describe('LiveRecheck (over a real socket) (#1534)', () => {
       await sentinel(alice, ALICE);
       expect(eventsOf(frames)).toEqual([LiveEvents.Subscribed, 'note:changed', 'sentinel']);
       expect(membersOf(topic)).toEqual([alice.id]);
+    });
+
+    // A subscribe a newer frame overtook stays in flight until its type
+    // answers, but then neither joins nor leaves: the newer frame's outcome
+    // stands. A re-check that stood down for it would leave a subscriber it
+    // refused in the room, still hearing the live topic (#1534).
+    it('revokes a socket it refuses while an older subscribe of the live topic, overtaken by a newer one, is still in flight (#1534)', async () => {
+      const debug = jest.spyOn(Logger.prototype, 'debug');
+      const alice = await connectedAs(ALICE);
+      const topic = noteTopic(ALICE, 'n');
+      const frames = framesOf(alice);
+      // The older subscribe's first answer was decided before the change: allowed.
+      const heldOlder = harness.holdNextAuthorize(async () => ({ allowed: true, state: { owner: true } }));
+      void harness.subscribe(alice, { correlationId: randomUUID(), topic });
+      await heldOlder.started;
+
+      // A newer subscribe of the same live topic is let in while the older one waits.
+      const newer = await subscribed(alice, topic);
+      note.deny.add(`${ALICE}~n`);
+      await noteChanged([{ topic }]);
+
+      // The re-check marked the older subscribe, which is refused on its fresh check too, and drops its outcome.
+      heldOlder.release();
+      await until(() => subscriptions.inFlightCount() === 0);
+      expect(debug).toHaveBeenCalledWith(expect.stringMatching(/^Live subscribe refusal overtaken by a later frame/));
+
+      publishTo(topic);
+      await sentinel(alice, ALICE);
+      expect(frames).toEqual([{ event: LiveEvents.Subscribed, args: [newer] }, revoked(topic), SENTINEL]);
+      expect(membersOf(topic)).toEqual([]);
     });
 
     it('an older re-check never overrules a newer one (#1534)', async () => {
@@ -568,8 +615,8 @@ describe('LiveRecheck (over a real socket) (#1534)', () => {
     });
   });
 
-  describe('the other api instances (#1534)', () => {
-    it('tells the other instances without waiting on them (#1534)', async () => {
+  describe('the other api processes (#1534)', () => {
+    it('tells the other api processes without waiting on them (#1534)', async () => {
       const told = jest.spyOn(namespace, 'serverSideEmit');
       const started = jest.spyOn(recheck, 'recheck');
       const targets = [{ topic: noteTopic(ALICE, 'n'), userId: ALICE }];
@@ -577,13 +624,13 @@ describe('LiveRecheck (over a real socket) (#1534)', () => {
       emitter.emit(NOTE_CHANGED, { targets });
 
       // Read in the same tick as the domain event: the message carries no acknowledgement to wait for, and goes once
-      // this instance's own re-check has started.
+      // this api process's own re-check has started.
       expect(told.mock.calls).toEqual([[LIVE_RECHECK_EVENT, { type: 'note', targets }]]);
       expect(started.mock.invocationCallOrder[0]).toBeLessThan(told.mock.invocationCallOrder[0]);
       await Promise.all(started.mock.results.map(({ value }) => value));
     });
 
-    it('tells the other instances only the well-formed targets (#1534)', async () => {
+    it('tells the other api processes only the well-formed targets (#1534)', async () => {
       const warnings = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
       const told = jest.spyOn(namespace, 'serverSideEmit');
       const target = { topic: noteTopic(ALICE, 'n'), userId: ALICE };
@@ -591,11 +638,11 @@ describe('LiveRecheck (over a real socket) (#1534)', () => {
       await noteChanged([target, {}, 'x' as unknown as LiveRecheckTarget]);
 
       expect(told.mock.calls).toEqual([[LIVE_RECHECK_EVENT, { type: 'note', targets: [target] }]]);
-      // Logged once, here: the other instances are never sent what this one dropped.
+      // Logged once, here: the other api processes are never sent what this one dropped.
       expect(warnings).toHaveBeenCalledTimes(1);
     });
 
-    it("leaves the domain event's emit unaffected, and still re-checks here, when the other instances can't be told (#1534)", async () => {
+    it("leaves the domain event's emit unaffected, and still re-checks here, when the other api processes can't be told (#1534)", async () => {
       const errors = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
       const alice = await connectedAs(ALICE);
       const topic = noteTopic(ALICE, 'n');
@@ -611,11 +658,14 @@ describe('LiveRecheck (over a real socket) (#1534)', () => {
 
       expect(frames).toEqual([revoked(topic), SENTINEL]);
       expect(errors.mock.calls).toEqual([
-        [expect.stringMatching(/"note".*: the adapter is closed$/), expect.stringMatching(/\n\s+at /)],
+        [
+          expect.stringMatching(/"note" could not be sent to the other api processes: the adapter is closed$/),
+          expect.stringMatching(/\n\s+at /),
+        ],
       ]);
     });
 
-    it('re-checks local sockets when another instance asks, and passes the request on to nobody (#1534)', async () => {
+    it('re-checks local sockets when another api process asks, and passes the request on to nobody (#1534)', async () => {
       const [alice, bob] = await Promise.all([connectedAs(ALICE), connectedAs(BOB)]);
       const topic = noteTopic(SHARED, 'n');
       await subscribed(alice, topic);
@@ -625,14 +675,16 @@ describe('LiveRecheck (over a real socket) (#1534)', () => {
       const told = jest.spyOn(namespace, 'serverSideEmit');
       const checkedBefore = note.subscribers.length;
 
-      await anotherInstanceAsks({ type: 'note', targets: [{ topic, userId: ALICE }] });
+      await anotherProcessAsks({ type: 'note', targets: [{ topic, userId: ALICE }] });
+      // Delivery stops for the revoked socket alone.
+      publishTo(topic);
       await Promise.all([sentinel(alice, ALICE), sentinel(bob, BOB)]);
 
       expect(aliceFrames).toEqual([revoked(topic), SENTINEL]);
-      expect(bobFrames).toEqual([SENTINEL]);
+      expect(bobFrames).toEqual([published(topic), SENTINEL]);
       expect(membersOf(topic)).toEqual([bob.id]);
       expect(checkedSince(checkedBefore)).toEqual([ALICE]);
-      // The instance that asked has told every other instance itself, so passing it on would only loop.
+      // The api process that asked has told every other one itself, so passing it on would only loop.
       expect(told).not.toHaveBeenCalled();
     });
 
@@ -641,7 +693,7 @@ describe('LiveRecheck (over a real socket) (#1534)', () => {
       [
         'names no live topic type registered here',
         { type: 'nope', targets: [{ userId: ALICE }] },
-        /^Another api instance sent a "live:recheck" message for live topic type "nope", which is not registered here; nobody is re-checked for it$/,
+        /^Another api process sent a "live:recheck" message for live topic type "nope", which is not registered here; nobody is re-checked for it$/,
       ],
       [
         'names a live topic type too long to log whole',
@@ -651,7 +703,7 @@ describe('LiveRecheck (over a real socket) (#1534)', () => {
       [
         'has targets that are not a list',
         { type: 'note', targets: 'x' },
-        /^Another api instance sent a "live:recheck" message for live topic type "note" with something other than a list of targets; nobody is re-checked for it$/,
+        /^Another api process sent a "live:recheck" message for live topic type "note" with something other than a list of targets; nobody is re-checked for it$/,
       ],
       ['has no targets', { type: 'note' }, /"live:recheck" .* "note" with something other than a list of targets/],
       [
@@ -662,7 +714,7 @@ describe('LiveRecheck (over a real socket) (#1534)', () => {
       [
         'names no live topic type at all',
         { targets: [{ userId: ALICE }] },
-        /^Another api instance sent a "live:recheck" message that is not a re-check request; nobody is re-checked for it$/,
+        /^Another api process sent a "live:recheck" message that is not a re-check request; nobody is re-checked for it$/,
       ],
       [
         'names its live topic type with something other than a string',
@@ -670,33 +722,36 @@ describe('LiveRecheck (over a real socket) (#1534)', () => {
         /"live:recheck" message that is not a re-check request/,
       ],
       ['is not an object', null, /"live:recheck" message that is not a re-check request/],
-    ])('ignores a malformed request from another instance, which %s (#1534)', async (_malformed, request, warning) => {
+    ])(
+      'ignores a malformed request from another api process, which %s (#1534)',
+      async (_malformed, request, warning) => {
+        const warnings = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+        const alice = await connectedAs(ALICE);
+        const topic = noteTopic(ALICE, 'n');
+        await subscribed(alice, topic);
+        const frames = framesOf(alice);
+        note.deny.add(`${ALICE}~n`);
+        const checkedBefore = note.subscribers.length;
+
+        await expect(anotherProcessAsks(request)).resolves.toBeUndefined();
+        await sentinel(alice, ALICE);
+
+        expect(warnings.mock.calls).toEqual([[expect.stringMatching(warning)]]);
+        expect(frames).toEqual([SENTINEL]);
+        expect(membersOf(topic)).toEqual([alice.id]);
+        expect(checkedSince(checkedBefore)).toEqual([]);
+      },
+    );
+
+    it("re-checks the well-formed targets of another api process's partly malformed request (#1534)", async () => {
       const warnings = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
       const alice = await connectedAs(ALICE);
       const topic = noteTopic(ALICE, 'n');
       await subscribed(alice, topic);
       const frames = framesOf(alice);
       note.deny.add(`${ALICE}~n`);
-      const checkedBefore = note.subscribers.length;
 
-      await expect(anotherInstanceAsks(request)).resolves.toBeUndefined();
-      await sentinel(alice, ALICE);
-
-      expect(warnings.mock.calls).toEqual([[expect.stringMatching(warning)]]);
-      expect(frames).toEqual([SENTINEL]);
-      expect(membersOf(topic)).toEqual([alice.id]);
-      expect(checkedSince(checkedBefore)).toEqual([]);
-    });
-
-    it("re-checks the well-formed targets of another instance's partly malformed request (#1534)", async () => {
-      const warnings = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-      const alice = await connectedAs(ALICE);
-      const topic = noteTopic(ALICE, 'n');
-      await subscribed(alice, topic);
-      const frames = framesOf(alice);
-      note.deny.add(`${ALICE}~n`);
-
-      await anotherInstanceAsks({ type: 'note', targets: [{ topic, userId: ALICE }, { topic: 7 }] });
+      await anotherProcessAsks({ type: 'note', targets: [{ topic, userId: ALICE }, { topic: 7 }] });
       await sentinel(alice, ALICE);
 
       expect(frames).toEqual([revoked(topic), SENTINEL]);
