@@ -1,8 +1,10 @@
 import { AuthService } from '@bge/auth';
 import { DEFAULT_THROTTLER_NAME } from '@bge/feedback';
+import { CodedHttpException } from '@bge/i18n';
 import type { LiveSubscribed } from '@bge/live';
 import {
   isRefusal,
+  LIVE_TOPIC_UNAVAILABLE,
   LiveEvents,
   liveTopicInvalid,
   liveTopicLimitReached,
@@ -383,13 +385,21 @@ export class LiveGateway extends AuthenticatedGateway {
 
   /**
    * Logs the failure of a subscribe a later frame overtook. A refusal is
-   * expected, so it stays at debug. Anything else, such as a bug or an
-   * outage, is logged as an error, a 5xx HTTP exception included, since the
-   * client is never told of it and nothing else would report it (#1533).
+   * expected, so it stays at debug (#1533), and so does a subscribe that gave
+   * up because re-checks kept marking it: contention, not a fault (#1534).
+   * Anything else, such as a bug or an outage, is logged as an error, a 5xx
+   * HTTP exception included, since the client is never told of it and
+   * nothing else would report it (#1533).
    */
   private logOvertakenFailure(client: Socket, topic: string, error: unknown): void {
     if (isRefusal(error)) {
       this.logger.debug(`Live subscribe refusal overtaken by a later frame: socketId=${client.id} topic=${topic}`);
+
+      return;
+    }
+
+    if (error instanceof CodedHttpException && error.code === LIVE_TOPIC_UNAVAILABLE) {
+      this.logger.debug(`Live subscribe gave up, overtaken by a later frame: socketId=${client.id} topic=${topic}`);
 
       return;
     }

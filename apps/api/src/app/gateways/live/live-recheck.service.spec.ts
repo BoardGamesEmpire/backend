@@ -640,5 +640,40 @@ describe('LiveRecheck (#1534)', () => {
       expect(askedOf(parcel)).toEqual(['reader']);
       expect(subscribe.stale).toBe(false);
     });
+
+    // A sweep that dropped everyone it couldn't read would, in a database
+    // outage, send every live socket back to subscribe at once as the
+    // database recovers. No event says anything changed, so they are kept
+    // until the next sweep, as the sweep keeps a session it couldn't look up
+    // (#1537).
+    it('keeps the subscribers of a sweep whose permissions could not be read, and still checks the rest (#1537)', async () => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const errors = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      const readers = manyReaders(LIVE_GRAPH_READ_BATCH_SIZE + 1);
+      recheck.attach(namespaceOf(readers));
+      abilities.loadFreshUserAbilities.mockRejectedValueOnce(databaseUnreachable());
+
+      await recheck.recheckSubscriptions(readers.map(({ socket }) => ({ client: socket, topic: 'letter:1' })));
+
+      const [last, ...firstBatch] = [...readers].reverse();
+      for (const { emit, leave } of firstBatch) {
+        expect(emit).not.toHaveBeenCalled();
+        expect(leave).not.toHaveBeenCalled();
+      }
+
+      expect(askedOf(letter)).toEqual([`reader-${LIVE_GRAPH_READ_BATCH_SIZE}`]);
+      expect(last.leave).not.toHaveBeenCalled();
+      // One warning for the read that failed, and no error: nothing is lost.
+      expect(warn.mock.calls).toEqual([
+        [
+          expect.stringMatching(
+            new RegExp(
+              `^Live re-check could not read the permissions of ${LIVE_GRAPH_READ_BATCH_SIZE} subscribers, who keep`,
+            ),
+          ),
+        ],
+      ]);
+      expect(errors).not.toHaveBeenCalled();
+    });
   });
 });

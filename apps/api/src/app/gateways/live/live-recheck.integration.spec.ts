@@ -613,6 +613,38 @@ describe('LiveRecheck (over a real socket) (#1534)', () => {
       expect(subscriptions.heldTopicCount(serverSocket)).toBe(0);
       expect(subscriptions.inFlightCount()).toBe(0);
     });
+
+    // Giving up is contention, not a fault, so an overtaken one is no more an
+    // error than an overtaken refusal: it would otherwise log a stack trace
+    // each time a busy live topic outpaced a client's subscribe (#1534).
+    it('logs quietly a subscribe that gave up after a later frame about the live topic overtook it (#1534)', async () => {
+      const debug = jest.spyOn(Logger.prototype, 'debug');
+      const errors = jest.spyOn(Logger.prototype, 'error');
+      const alice = await connectedAs(ALICE);
+      const topic = noteTopic(ALICE, 'n');
+      const frames = framesOf(alice);
+      const leave = jest.spyOn(harness.serverSocketOf(alice), 'leave');
+      const authorize = note.authorize.bind(note);
+      const asked = jest.spyOn(note, 'authorize').mockImplementation(async (subscriber, params) => {
+        // Marked during every answer. During the last, an unsubscribe of the live topic overtakes the subscribe.
+        subscriptions.markStale({ topic }, () => true, note.name);
+        if (asked.mock.calls.length === 3) {
+          alice.emit(LiveEvents.Unsubscribe, { topic });
+          await until(() => leave.mock.calls.some(([room]) => room === liveTopicRoom(topic)));
+        }
+
+        return authorize(subscriber, params);
+      });
+
+      alice.emit(LiveEvents.Subscribe, { correlationId: randomUUID(), topic });
+      await until(() => asked.mock.calls.length === 3 && subscriptions.inFlightCount() === 0);
+
+      expect(debug).toHaveBeenCalledWith(expect.stringMatching(/^Live subscribe gave up, overtaken by a later frame/));
+      expect(errors).not.toHaveBeenCalled();
+      await sentinel(alice, ALICE);
+      expect(frames).toEqual([SENTINEL]);
+      expect(membersOf(topic)).toEqual([]);
+    });
   });
 
   describe('the other api processes (#1534)', () => {

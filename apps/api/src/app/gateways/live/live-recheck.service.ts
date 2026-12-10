@@ -18,7 +18,7 @@ import {
   liveTopicRoom,
   userRoom,
 } from '@bge/live';
-import { logFailure } from '@bge/logger';
+import { describeThrown, logFailure } from '@bge/logger';
 import type { AppAbility } from '@bge/permissions';
 import { AbilityService } from '@bge/permissions';
 import type { BaseClientData } from '@bge/shared';
@@ -93,6 +93,16 @@ type Verdict =
   { readonly allowed: true; readonly state: unknown } | { readonly allowed: false; readonly error: unknown };
 
 /**
+ * What a re-check does with subscribers whose permissions it couldn't read
+ * (#1534). A domain event's re-check drops them: the event may be the grant
+ * being taken away. The sweep keeps them, as it keeps a socket whose session
+ * it couldn't look up: no event says anything changed, and dropping every
+ * subscriber during a database outage would send them all back to subscribe
+ * at once as the database recovers (#1537).
+ */
+type Unreadable = 'drop' | 'keep';
+
+/**
  * The stable code of a check that couldn't decide: the exception's own where
  * it has one, a database outage's as every other edge names it (#1172), and
  * otherwise the live namespace's fallback (#1534). An HTTP exception keeps
@@ -126,15 +136,20 @@ function unavailableCode(error: unknown): string {
  * - refused: the socket leaves the room and is sent `topic:revoked`;
  * - couldn't decide (the check threw, or answered with a 5xx): the socket
  *   leaves the room all the same, and is sent `topic:unavailable`, so the
- *   client knows to re-subscribe rather than that access is gone.
+ *   client knows to re-subscribe rather than that access is gone. The sweep
+ *   alone keeps a subscriber whose permissions it couldn't read (#1537).
  *
  * A re-check and a subscribe of the same subscriber can run at once, and
  * neither holds a lock. A re-check marks the subscribes still in flight, and
  * takes its tickets, before its first await. It acts only once it has
  * checked, with no await in between, that the socket is still connected and
- * in the room, that no join and no newer re-check came after its ticket, and
- * that no subscribe of the live topic is in flight on the socket
- * (`LiveSubscriptions`).
+ * in the room, and that no join and no newer re-check came after its ticket
+ * (`LiveSubscriptions`). It doesn't stand down for a subscribe of the live
+ * topic still in flight on the socket: that subscribe may be one a later
+ * frame overtook, which will never join, and standing down for it would
+ * leave a refused subscriber in the room. So a client can be sent
+ * `topic:revoked` and then `topic:subscribed` for one live topic, when a
+ * subscribe allowed on its own check joins after the revoke.
  */
 @Injectable()
 export class LiveRecheck implements OnApplicationBootstrap {
@@ -235,7 +250,7 @@ export class LiveRecheck implements OnApplicationBootstrap {
    */
   async recheck(type: LiveTopicType, targets: readonly LiveRecheckTarget[]): Promise<void> {
     try {
-      await this.recheckAll(this.begin(type, targets));
+      await this.recheckAll(this.begin(type, targets), 'drop');
     } catch (error) {
       logFailure(this.logger, `Live re-check of live topic type "${type.name}" failed`, error);
     }
@@ -245,11 +260,15 @@ export class LiveRecheck implements OnApplicationBootstrap {
    * Re-checks the given local sockets on the given live topics, loading each
    * user's fresh ability once however many of their sockets and live topics
    * are named (#1534). For the sweep, which no domain event starts, so it
-   * marks no subscribe stale. Never rejects.
+   * marks no subscribe stale, and keeps the subscribers whose permissions it
+   * couldn't read until the next sweep (#1537). Never rejects.
    */
   async recheckSubscriptions(pairs: readonly { client: Socket; topic: string }[]): Promise<void> {
     try {
-      await this.recheckAll(pairs.map(({ client, topic }) => this.beginOne(client, topic)));
+      await this.recheckAll(
+        pairs.map(({ client, topic }) => this.beginOne(client, topic)),
+        'keep',
+      );
     } catch (error) {
       logFailure(this.logger, 'Live re-check of the given sockets failed', error);
     }
@@ -440,7 +459,7 @@ export class LiveRecheck implements OnApplicationBootstrap {
    * graphs held at once stay bounded however many follow a live topic
    * (#1534).
    */
-  private async recheckAll(rechecks: readonly Recheck[]): Promise<void> {
+  private async recheckAll(rechecks: readonly Recheck[], unreadable: Unreadable): Promise<void> {
     const bySubscriber = new Map<string, Recheck[]>();
     for (const recheck of rechecks) {
       const { userId }: BaseClientData = recheck.client.data;
@@ -454,21 +473,34 @@ export class LiveRecheck implements OnApplicationBootstrap {
 
     const subscribers = [...bySubscriber];
     for (let start = 0; start < subscribers.length; start += LIVE_GRAPH_READ_BATCH_SIZE) {
-      await this.recheckBatch(subscribers.slice(start, start + LIVE_GRAPH_READ_BATCH_SIZE));
+      await this.recheckBatch(subscribers.slice(start, start + LIVE_GRAPH_READ_BATCH_SIZE), unreadable);
     }
   }
 
   /**
    * One batch: a single read of its subscribers' permissions, then their
    * checks, {@link LIVE_RECHECK_CONCURRENCY} at a time (#1534). When the read
-   * fails, nobody in the batch can be judged, so each is dropped as a check
-   * that couldn't decide. Never rejects.
+   * fails, nobody in the batch can be judged: as `unreadable` says, each is
+   * dropped as a check that couldn't decide, or kept with a warning for the
+   * batch (#1537). Never rejects.
    */
-  private async recheckBatch(batch: readonly (readonly [string, readonly Recheck[]])[]): Promise<void> {
+  private async recheckBatch(
+    batch: readonly (readonly [string, readonly Recheck[]])[],
+    unreadable: Unreadable,
+  ): Promise<void> {
     let abilities: Map<string, AppAbility>;
     try {
       abilities = await this.abilities.loadFreshUserAbilities(batch.map(([userId]) => userId));
     } catch (error) {
+      if (unreadable === 'keep') {
+        // Warn, not error: nothing is lost, as each is checked again on the next sweep (#1537).
+        this.logger.warn(
+          `Live re-check could not read the permissions of ${batch.length} subscribers, who keep their live topics until the next sweep: ${describeThrown(error)}`,
+        );
+
+        return;
+      }
+
       const dropped = batch.flatMap(([, rechecks]) => rechecks);
       logFailure(
         this.logger,
@@ -507,8 +539,8 @@ export class LiveRecheck implements OnApplicationBootstrap {
 
     let verdict: Verdict;
     try {
-      // Gone, or overtaken by a newer re-check, join or subscribe, while earlier checks ran: the type isn't asked for
-      // an answer nobody would act on.
+      // Gone, or overtaken by a newer re-check or join, while earlier checks ran: the type isn't asked for an answer
+      // nobody would act on.
       if (!this.standsOrForget(recheck)) {
         return;
       }
@@ -553,9 +585,8 @@ export class LiveRecheck implements OnApplicationBootstrap {
 
   /**
    * Whether the re-check may still act on its socket: it is connected and in
-   * the live topic's room, no join and no newer re-check came after the
-   * re-check's ticket, and no subscribe of the live topic is in flight on it
-   * (#1534). A socket that disconnected, or left the live topic, is sent
+   * the live topic's room, and no join and no newer re-check came after the
+   * re-check's ticket (#1534). A socket that disconnected, or left the live topic, is sent
    * nothing for it. For such a socket this also forgets what was held about
    * the live topic, so nothing of a closed socket stays behind.
    */
