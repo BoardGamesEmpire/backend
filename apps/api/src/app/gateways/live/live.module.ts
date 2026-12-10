@@ -8,6 +8,8 @@ import { DiscoveryModule } from '@nestjs/core';
 import { WsFrameScope } from '../base/ws-frame-scope';
 import { WsTranslator } from '../base/ws-translator';
 import { LiveFrameOrder } from './live-frame-order';
+import { LiveRecheck } from './live-recheck.service';
+import { LiveSubscriptions } from './live-subscriptions';
 import { LiveTopicRegistry } from './live-topic.registry';
 import { LiveGateway } from './live.gateway';
 import { SocketLivePublisher } from './socket-live.publisher';
@@ -28,6 +30,13 @@ import { SocketLivePublisher } from './socket-live.publisher';
  * module provides its own, as AppModule does for `games/search`.
  * `LiveFrameOrder` is shared by the gateway and its filter, which ends a frame
  * refused before its handler.
+ *
+ * `LiveRecheck` checks subscribers again when a domain event may have changed
+ * their access, and `LiveSubscriptions` is the bookkeeping it shares with the
+ * gateway (#1534). The re-check also needs `EventEmitter2` and
+ * `AbilityService`, and this module imports neither's module: both are
+ * global, mounted by AppModule. Importing `EventEmitterModule.forRoot()`
+ * here would make a second emitter, on which no service emits.
  */
 @Global()
 @Module({
@@ -36,6 +45,8 @@ import { SocketLivePublisher } from './socket-live.publisher';
     WsFrameScope,
     WsTranslator,
     LiveFrameOrder,
+    LiveRecheck,
+    LiveSubscriptions,
     LiveTopicRegistry,
     SocketLivePublisher,
     { provide: LIVE_PUBLISHER, useExisting: SocketLivePublisher },
