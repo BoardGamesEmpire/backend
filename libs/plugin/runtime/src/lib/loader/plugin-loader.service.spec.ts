@@ -28,11 +28,18 @@ import { PluginExecutionPolicy } from '../execution/plugin-execution-policy.serv
 import type { PluginModuleOptions } from '../plugin-module.options';
 import type { PluginSecretSnapshotService } from '../secrets/plugin-secret-snapshot.service';
 import { buildPluginModuleOptions } from '../testing/plugin-module-options.fixture';
+import { InProcessPluginStarter } from './in-process.starter';
+import { PluginProcessProductMissingError, PluginsRootWildcardError } from './loader.errors';
 import type { PluginDirectoryResolverService } from './plugin-directory-resolver.service';
 import { PluginInstanceRegistry } from './plugin-instance-registry';
 import type { PluginLoadRecorder } from './plugin-load-recorder.service';
 import { PluginLoaderService } from './plugin-loader.service';
-import type { PluginModuleImporter } from './plugin-module-importer';
+import type { PluginStarter } from './plugin-starter';
+
+/** Stands in for the in-process starter's import of a plugin's entrypoint. */
+interface ModuleImporter {
+  importModule(entrypointPath: string): Promise<Record<string, unknown>>;
+}
 
 jest.mock('@boardgamesempire/plugin-manifest', () => ({
   validatePluginManifest: jest.fn(),
@@ -57,7 +64,8 @@ describe('PluginLoaderService', () => {
   let workDir: string;
   let db: MockDatabaseService;
   let directories: jest.Mocked<Pick<PluginDirectoryResolverService, 'resolve'>>;
-  let importer: jest.Mocked<PluginModuleImporter>;
+  let importer: jest.Mocked<ModuleImporter>;
+  let separateProcess: jest.Mocked<PluginStarter>;
   let contextFactory: jest.Mocked<Pick<PluginContextFactory, 'create'>>;
   let registry: PluginInstanceRegistry;
   let configService: jest.Mocked<Pick<PluginConfigService, 'prime' | 'evict'>>;
@@ -119,6 +127,7 @@ describe('PluginLoaderService', () => {
     db.plugin.update.mockResolvedValue(makePluginRow({ enabled: false, loadFailed: true }));
     directories = { resolve: jest.fn() } as unknown as jest.Mocked<Pick<PluginDirectoryResolverService, 'resolve'>>;
     importer = { importModule: jest.fn() };
+    separateProcess = { start: jest.fn() };
     contextFactory = { create: jest.fn().mockReturnValue(context) } as unknown as jest.Mocked<
       Pick<PluginContextFactory, 'create'>
     >;
@@ -161,7 +170,12 @@ describe('PluginLoaderService', () => {
     new PluginLoaderService(
       db as unknown as DatabaseService,
       directories as unknown as PluginDirectoryResolverService,
-      importer,
+      // The real in-process starter over a stand-in import, so the specs
+      // below see the factory invoked and disposed as the plugin (#197).
+      new InProcessPluginStarter(pluginActorScope as unknown as PluginActorScope, (entrypointPath) =>
+        importer.importModule(entrypointPath),
+      ),
+      separateProcess,
       contextFactory as unknown as PluginContextFactory,
       registry,
       configService as unknown as PluginConfigService,
@@ -169,7 +183,6 @@ describe('PluginLoaderService', () => {
       configSchema,
       emitter as unknown as EventEmitter2,
       systemActorScope as unknown as SystemActorScope,
-      pluginActorScope as unknown as PluginActorScope,
       recorder as unknown as PluginLoadRecorder,
       executionPolicy,
       loaderOptions,
@@ -208,6 +221,21 @@ describe('PluginLoaderService', () => {
           instance,
         }),
       );
+    });
+
+    // A CommonJS entrypoint imported as ESM wraps its own `default` once more (#197).
+    it('loads a plugin whose factory sits under a CommonJS double default (#197)', async () => {
+      const row = makePluginRow();
+      const instance = { sink: true };
+      const factory = jest.fn().mockReturnValue(instance);
+      db.plugin.findMany.mockResolvedValue([row]);
+      directories.resolve.mockResolvedValue(await scaffoldDirectory(row.slug));
+      importer.importModule.mockResolvedValue({ default: { default: factory } });
+
+      await loader.loadAllEnabled();
+
+      expect(factory).toHaveBeenCalledWith(context);
+      expect(registry.resolve(row.slug)).toEqual(expect.objectContaining({ instance }));
     });
 
     it('registers the plugin with the install it loaded, as the row names it (#1083)', async () => {
@@ -499,6 +527,13 @@ describe('PluginLoaderService', () => {
     });
   });
 
+  /** Options for a process that can start a separate process for a data-gateway plugin (#197). */
+  const separateOptions = buildPluginModuleOptions({
+    bgeVersion: '0.1.0',
+    processProducts: { [PluginCategory.DataGateway]: jest.fn() },
+    separateProcess: { childEntrypoint: '/srv/bge/plugin-child.cjs' },
+  });
+
   describe('a plugin whose execution mode this process cannot run (#197)', () => {
     // DataGateway runs apart, and this process runs a Node.js too old for it.
     const oldNode = new PluginExecutionPolicy(new Set([PluginCategory.DataGateway]), '24.14.1');
@@ -510,7 +545,7 @@ describe('PluginLoaderService', () => {
       db.plugin.findMany.mockResolvedValue([row]);
       const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
 
-      await buildLoader(options, oldNode).loadAllEnabled();
+      await buildLoader(separateOptions, oldNode).loadAllEnabled();
 
       expect(recorder.recordNotRunning).toHaveBeenCalledWith(
         row.slug,
@@ -521,6 +556,7 @@ describe('PluginLoaderService', () => {
       expect(recorder.record).not.toHaveBeenCalled();
       expect(directories.resolve).not.toHaveBeenCalled();
       expect(importer.importModule).not.toHaveBeenCalled();
+      expect(separateProcess.start).not.toHaveBeenCalled();
       expect(registry.has(row.slug)).toBe(false);
       expect(db.plugin.update).not.toHaveBeenCalled();
       expect(db.plugin.updateMany).not.toHaveBeenCalled();
@@ -538,7 +574,7 @@ describe('PluginLoaderService', () => {
       directories.resolve.mockResolvedValue(await scaffoldDirectory(row.slug));
       importer.importModule.mockResolvedValue({ default: jest.fn().mockReturnValue({}) });
 
-      await buildLoader(options, oldNode).loadAllEnabled();
+      await buildLoader(separateOptions, oldNode).loadAllEnabled();
 
       expect(recorder.recordNotRunning).not.toHaveBeenCalled();
       expect(recorder.record).toHaveBeenCalledWith(row.slug, sha('a'), row.installedAt);
@@ -554,7 +590,7 @@ describe('PluginLoaderService', () => {
       ]);
       const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
 
-      await buildLoader(options, oldNode).loadAllEnabled();
+      await buildLoader(separateOptions, oldNode).loadAllEnabled();
 
       expect(db.plugin.update).toHaveBeenCalledTimes(1);
       expect(db.plugin.update).toHaveBeenCalledWith({ where: { id: 'plugin-1' }, data: { restartRequired: false } });
@@ -567,7 +603,7 @@ describe('PluginLoaderService', () => {
       db.plugin.update.mockRejectedValue(new Error('db down'));
       const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
 
-      await buildLoader(options, oldNode).loadAllEnabled();
+      await buildLoader(separateOptions, oldNode).loadAllEnabled();
 
       expect(db.plugin.updateMany).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
@@ -581,7 +617,7 @@ describe('PluginLoaderService', () => {
       db.plugin.findMany.mockResolvedValue([gatewayRow({ installedSha256: 'not-a-checksum' })]);
       const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
 
-      await buildLoader(options, oldNode).loadAllEnabled();
+      await buildLoader(separateOptions, oldNode).loadAllEnabled();
 
       expect(recorder.recordNotRunning).not.toHaveBeenCalled();
       expect(importer.importModule).not.toHaveBeenCalled();
@@ -597,7 +633,7 @@ describe('PluginLoaderService', () => {
         throw new Error('manifest drifted');
       });
 
-      await buildLoader(options, oldNode).loadAllEnabled();
+      await buildLoader(separateOptions, oldNode).loadAllEnabled();
 
       expect(recorder.recordNotRunning).not.toHaveBeenCalled();
       expect(db.plugin.update).toHaveBeenCalledWith(
@@ -605,21 +641,267 @@ describe('PluginLoaderService', () => {
       );
     });
 
-    it('loads a separate-process plugin as before on Node 25 or later', async () => {
-      // Until the child host lands, the loader runs it in this process; what
-      // matters here is that a new enough Node.js never skips it.
+    // A new enough Node.js never skips it, and runs it in its own process.
+    it('starts a separate-process plugin in its own process on Node 25 or later (#197)', async () => {
       const row = gatewayRow();
       db.plugin.findMany.mockResolvedValue([row]);
       directories.resolve.mockResolvedValue(await scaffoldDirectory(row.slug));
-      importer.importModule.mockResolvedValue({ default: jest.fn().mockReturnValue({}) });
+      separateProcess.start.mockResolvedValue({ product: jest.fn(), dispose: jest.fn() });
 
       await buildLoader(
-        options,
+        separateOptions,
         new PluginExecutionPolicy(new Set([PluginCategory.DataGateway]), '25.0.0'),
       ).loadAllEnabled();
 
       expect(recorder.recordNotRunning).not.toHaveBeenCalled();
+      expect(separateProcess.start).toHaveBeenCalledTimes(1);
+      expect(importer.importModule).not.toHaveBeenCalled();
       expect(registry.has(row.slug)).toBe(true);
+    });
+  });
+
+  describe('the execution mode a plugin is started in (#197)', () => {
+    // DataGateway runs apart, and this process's Node.js can run it there.
+    const newNode = new PluginExecutionPolicy(new Set([PluginCategory.DataGateway]), '26.14.0');
+    const gatewayRow = (overrides: Partial<Plugin> = {}) =>
+      makePluginRow({ category: PluginCategory.DataGateway, ...overrides });
+
+    it('uses the separate-process starter when the effective mode is SeparateProcess (#197)', async () => {
+      const row = gatewayRow();
+      const product = jest.fn();
+      const dispose = jest.fn().mockResolvedValue(undefined);
+      const directory = await scaffoldDirectory(row.slug);
+      db.plugin.findMany.mockResolvedValue([row]);
+      directories.resolve.mockResolvedValue(directory);
+      separateProcess.start.mockResolvedValue({ product, dispose });
+
+      await buildLoader(separateOptions, newNode).loadAllEnabled();
+
+      expect(separateProcess.start).toHaveBeenCalledWith({
+        plugin: row,
+        manifest,
+        entrypoint: join(workDir, row.slug, 'dist', 'index.js'),
+        rootDir: directory.rootDir,
+        context,
+      });
+      expect(importer.importModule).not.toHaveBeenCalled();
+      expect(registry.resolve(row.slug)).toEqual(
+        expect.objectContaining({ instance: product, executionMode: PluginExecutionMode.SeparateProcess }),
+      );
+      expect(recorder.markReady).toHaveBeenCalledWith(row.slug);
+
+      // Dropping the plugin lets go of its process through the starter, never
+      // by reading a dispose hook off what stands for it here (#1686).
+      await registry.drop(row.slug);
+
+      expect(dispose).toHaveBeenCalledTimes(1);
+      expect(pluginActorScope.run).not.toHaveBeenCalled();
+    });
+
+    // The process loads the plugin with its settings and secrets in the frame
+    // that starts it, so both are primed before the starter runs (#581).
+    it('primes the settings and secrets before the separate-process starter runs (#197)', async () => {
+      const order: string[] = [];
+      const row = gatewayRow();
+      db.plugin.findMany.mockResolvedValue([row]);
+      directories.resolve.mockResolvedValue(await scaffoldDirectory(row.slug));
+      configService.prime.mockImplementation(() => {
+        order.push('prime config');
+      });
+      secretSnapshots.prime.mockImplementation(async () => {
+        order.push('prime secrets');
+      });
+      separateProcess.start.mockImplementation(async () => {
+        order.push('start');
+
+        return { product: jest.fn(), dispose: jest.fn() };
+      });
+
+      await buildLoader(separateOptions, newNode).loadAllEnabled();
+
+      expect(order).toEqual(['prime config', 'prime secrets', 'start']);
+    });
+
+    it.each([
+      ['a category that cannot run apart', makePluginRow()],
+      ['a server admin override to InProcess', gatewayRow({ executionModeOverride: PluginExecutionMode.InProcess })],
+    ])('uses the in-process starter otherwise: %s (#197)', async (_case, row) => {
+      db.plugin.findMany.mockResolvedValue([row]);
+      directories.resolve.mockResolvedValue(await scaffoldDirectory(row.slug));
+      importer.importModule.mockResolvedValue({ default: jest.fn().mockReturnValue({}) });
+
+      await buildLoader(separateOptions, newNode).loadAllEnabled();
+
+      expect(separateProcess.start).not.toHaveBeenCalled();
+      expect(importer.importModule).toHaveBeenCalledTimes(1);
+      expect(registry.resolve(row.slug).executionMode).toBe(PluginExecutionMode.InProcess);
+    });
+
+    it("a refused product's child is stopped through started.dispose (#197, #1686)", async () => {
+      const row = gatewayRow();
+      const dispose = jest.fn().mockResolvedValue(undefined);
+      // What stands for the plugin here; the loader never reads a hook off it.
+      const product = { dispose: jest.fn() };
+      db.plugin.findMany.mockResolvedValue([row]);
+      directories.resolve.mockResolvedValue(await scaffoldDirectory(row.slug));
+      separateProcess.start.mockResolvedValue({ product, dispose });
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      const checked = buildLoader(
+        { ...separateOptions, productChecks: { [PluginCategory.DataGateway]: () => 'not a driver factory' } },
+        newNode,
+      );
+
+      await checked.loadAllEnabled();
+
+      expect(dispose).toHaveBeenCalledTimes(1);
+      expect(product.dispose).not.toHaveBeenCalled();
+      expect(registry.has(row.slug)).toBe(false);
+      expect(db.plugin.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: { loadFailed: true, loadError: expect.stringContaining('not a driver factory') },
+        }),
+      );
+      error.mockRestore();
+    });
+
+    it("a refused product's child is stopped when the check throws, and the check's failure stands (#197, #1686)", async () => {
+      const row = gatewayRow();
+      const dispose = jest.fn().mockResolvedValue(undefined);
+      db.plugin.findMany.mockResolvedValue([row]);
+      directories.resolve.mockResolvedValue(await scaffoldDirectory(row.slug));
+      separateProcess.start.mockResolvedValue({ product: jest.fn(), dispose });
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      const checked = buildLoader(
+        {
+          ...separateOptions,
+          productChecks: {
+            [PluginCategory.DataGateway]: () => {
+              throw new Error('check exploded');
+            },
+          },
+        },
+        newNode,
+      );
+
+      await checked.loadAllEnabled();
+
+      expect(dispose).toHaveBeenCalledTimes(1);
+      expect(db.plugin.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: { loadFailed: true, loadError: 'check exploded' } }),
+      );
+      error.mockRestore();
+    });
+
+    it('a separate-process load failure quarantines as any load failure does (#197)', async () => {
+      const row = gatewayRow();
+      db.plugin.findMany.mockResolvedValue([row]);
+      directories.resolve.mockResolvedValue(await scaffoldDirectory(row.slug));
+      separateProcess.start.mockRejectedValue(new TypeError('the fixture refuses to load'));
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+
+      await buildLoader(separateOptions, newNode).loadAllEnabled();
+
+      expect(db.plugin.updateMany).toHaveBeenCalledWith({
+        where: { id: row.id, installedSha256: row.installedSha256, enabled: true },
+        data: { enabled: false },
+      });
+      expect(db.plugin.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: { loadFailed: true, loadError: 'the fixture refuses to load' } }),
+      );
+      expect(emitter.emit).toHaveBeenCalledWith(PluginEvent.LoadFailed, expect.any(PluginLoadFailedEvent));
+      expect(configService.evict).toHaveBeenCalledWith(row.slug);
+      expect(secretSnapshots.evict).toHaveBeenCalledWith(row.slug);
+      expect(registry.has(row.slug)).toBe(false);
+      expect(recorder.markReady).not.toHaveBeenCalled();
+      error.mockRestore();
+    });
+
+    // A wiring fault of the app, not any plugin's: every plugin of the
+    // category would quarantine for it, so the boot fails instead (#197).
+    it('refuses to start when a category this process loads can run apart but has no adapter or child bundle', async () => {
+      const coordinator = (overrides: Partial<PluginModuleOptions>): PluginModuleOptions =>
+        buildPluginModuleOptions({
+          processRole: 'coordinator',
+          loadCategories: [PluginCategory.DataGateway],
+          ...overrides,
+        });
+
+      const noAdapter = buildLoader(
+        coordinator({ separateProcess: { childEntrypoint: '/srv/bge/plugin-child.cjs' } }),
+        newNode,
+      );
+      const noBundle = buildLoader(
+        coordinator({ processProducts: { [PluginCategory.DataGateway]: jest.fn() } }),
+        newNode,
+      );
+
+      await expect(noAdapter.loadAllEnabled()).rejects.toThrow(PluginProcessProductMissingError);
+      await expect(noBundle.loadAllEnabled()).rejects.toThrow(
+        new PluginProcessProductMissingError(PluginCategory.DataGateway, 'coordinator'),
+      );
+      expect(db.plugin.findMany).not.toHaveBeenCalled();
+
+      // A category that runs apart in another process asks nothing of this one.
+      db.plugin.findMany.mockResolvedValue([]);
+      await expect(
+        buildLoader(
+          buildPluginModuleOptions({ loadCategories: [PluginCategory.FeedbackSink] }),
+          newNode,
+        ).loadAllEnabled(),
+      ).resolves.toBeUndefined();
+    });
+
+    // Node's permission model reads a `*` in `--allow-fs-read` as a
+    // wildcard, so a separate process under such a root could read more
+    // than its plugin's folder. Only the operator's plugins root can hold
+    // one, so the boot fails with a coded error rather than every plugin of
+    // the category quarantining at its first start (#197).
+    describe("a plugins root whose real path holds a '*'", () => {
+      const apart = (pluginsRoot: string): PluginModuleOptions =>
+        buildPluginModuleOptions({
+          pluginsRoot,
+          processRole: 'coordinator',
+          loadCategories: [PluginCategory.DataGateway],
+          processProducts: { [PluginCategory.DataGateway]: jest.fn() },
+          separateProcess: { childEntrypoint: '/srv/bge/plugin-child.cjs' },
+        });
+
+      it('fails the boot of a process that loads a category running apart, before any plugin loads (#197)', async () => {
+        const starred = join(workDir, 'plugins*');
+        await mkdir(starred);
+
+        const refused = buildLoader(apart(starred), newNode).loadAllEnabled();
+
+        await expect(refused).rejects.toThrow(PluginsRootWildcardError);
+        await expect(refused).rejects.toMatchObject({
+          name: 'PluginsRootWildcardError',
+          code: 'PLUGINS_ROOT_WILDCARD',
+          pluginsRoot: starred,
+        });
+        expect(db.plugin.findMany).not.toHaveBeenCalled();
+      });
+
+      it('reads the real path, so a link to such a root is refused too (#197)', async () => {
+        const starred = join(workDir, 'plugins*');
+        await mkdir(starred);
+        const linked = join(workDir, 'plugins');
+        await symlink(starred, linked);
+
+        await expect(buildLoader(apart(linked), newNode).loadAllEnabled()).rejects.toThrow(PluginsRootWildcardError);
+      });
+
+      it('asks nothing of a process whose categories run in-process (#197)', async () => {
+        const starred = join(workDir, 'plugins*');
+        await mkdir(starred);
+        db.plugin.findMany.mockResolvedValue([]);
+
+        await expect(
+          buildLoader(
+            buildPluginModuleOptions({ pluginsRoot: starred, loadCategories: [PluginCategory.FeedbackSink] }),
+            newNode,
+          ).loadAllEnabled(),
+        ).resolves.toBeUndefined();
+      });
     });
   });
 
@@ -1149,7 +1431,7 @@ describe('PluginLoaderService', () => {
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
 
       await buildLoader(
-        options,
+        separateOptions,
         new PluginExecutionPolicy(new Set([PluginCategory.DataGateway]), '24.14.1'),
       ).loadAllEnabled();
 

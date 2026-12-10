@@ -208,4 +208,105 @@ describe('PluginConfigService', () => {
       expect(db.plugin.findUnique).not.toHaveBeenCalled();
     });
   });
+
+  // A plugin in a separate process reads `config.current()` from a copy the
+  // server pushes, so whoever pushes it must hear of each refresh (#197).
+  describe('onRefreshed (#197)', () => {
+    let refreshed: string[];
+
+    beforeEach(() => {
+      refreshed = [];
+      service.onRefreshed((slug) => refreshed.push(slug));
+    });
+
+    it('tells its listeners once a refresh has swapped the snapshot, which they then read', async () => {
+      const seen: unknown[] = [];
+      service.onRefreshed((slug) => seen.push(service.snapshotFor(slug)));
+      service.prime('demo-sink', { apiKey: 'old' });
+      db.plugin.findUnique.mockResolvedValue(makePluginRow({ config: { apiKey: 'new' } }));
+
+      await service.refresh('demo-sink');
+
+      expect(refreshed).toEqual(['demo-sink']);
+      expect(seen).toEqual([{ apiKey: 'new' }]);
+    });
+
+    it.each([
+      ['is gone', null],
+      ['is uninstalled', makePluginRow({ uninstalledAt: new Date('2026-12-08T00:00:00Z') })],
+    ])('tells them once a refresh has dropped the snapshot of a plugin that %s', async (_what, row) => {
+      const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      service.prime('demo-sink', { apiKey: 'old' });
+      db.plugin.findUnique.mockResolvedValue(row);
+
+      try {
+        await service.refresh('demo-sink');
+
+        expect(refreshed).toEqual(['demo-sink']);
+        expect(service.snapshotFor('demo-sink')).toEqual({});
+      } finally {
+        warnSpy.mockRestore();
+      }
+    });
+
+    it('tells them nothing when the refresh fails and the snapshot stays', async () => {
+      const errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      service.prime('demo-sink', { apiKey: 'old' });
+      db.plugin.findUnique.mockRejectedValue(new Error('db down'));
+
+      try {
+        await service.refresh('demo-sink');
+
+        expect(refreshed).toEqual([]);
+      } finally {
+        errorSpy.mockRestore();
+      }
+    });
+
+    it('tells them nothing of a load: priming and evicting are not refreshes', () => {
+      service.prime('demo-sink', { apiKey: 'k' });
+      service.evict('demo-sink');
+
+      expect(refreshed).toEqual([]);
+    });
+
+    it('stops telling a listener that has left, and keeps telling the others', async () => {
+      const left: string[] = [];
+      const leave = service.onRefreshed((slug) => left.push(slug));
+      db.plugin.findUnique.mockResolvedValue(makePluginRow({ config: {} }));
+
+      await service.refresh('demo-sink');
+      leave();
+      leave();
+      await service.refresh('demo-sink');
+
+      expect(left).toEqual(['demo-sink']);
+      expect(refreshed).toEqual(['demo-sink', 'demo-sink']);
+    });
+
+    it('a listener that throws breaks neither the refresh nor the listeners after it', async () => {
+      const errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      const after: string[] = [];
+      service.onRefreshed(() => {
+        throw new Error('the listener failed');
+      });
+      service.onRefreshed((slug) => after.push(slug));
+      service.prime('demo-sink', { apiKey: 'old' });
+      db.plugin.findUnique.mockResolvedValue(makePluginRow({ config: { apiKey: 'new' } }));
+
+      try {
+        await service.refresh('demo-sink');
+
+        expect(service.snapshotFor('demo-sink')).toEqual({ apiKey: 'new' });
+        expect(after).toEqual(['demo-sink']);
+        expect(errorSpy).toHaveBeenCalledTimes(1);
+        expect(errorSpy).toHaveBeenCalledWith(
+          expect.stringContaining('the listener failed'),
+          expect.stringContaining('Error: the listener failed'),
+        );
+      } finally {
+        errorSpy.mockRestore();
+      }
+    });
+  });
 });

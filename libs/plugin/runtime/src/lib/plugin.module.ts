@@ -1,4 +1,4 @@
-import { AuditContextModule } from '@bge/actor-context';
+import { AuditContextModule, PluginActorScope } from '@bge/actor-context';
 import { DatabaseModule, PLUGIN_ACTIVE_MANIFEST_READER } from '@bge/database';
 import { NotificationsServiceModule } from '@bge/notifications-service';
 import { ServicesModule } from '@bge/services';
@@ -29,16 +29,19 @@ import { PluginStaticAnalysisService } from './install/plugin-static-analysis.se
 import { PluginInventoryService } from './inventory/plugin-inventory.service';
 import { PluginLifecycleListener } from './lifecycle/plugin-lifecycle.listener';
 import { PluginLifecycleService } from './lifecycle/plugin-lifecycle.service';
+import { InProcessPluginStarter } from './loader/in-process.starter';
 import { PluginDirectoryResolverService } from './loader/plugin-directory-resolver.service';
 import { PluginInstanceRegistry } from './loader/plugin-instance-registry';
 import { PluginLoadRecorder } from './loader/plugin-load-recorder.service';
 import { PluginLoaderService } from './loader/plugin-loader.service';
-import { DynamicImportPluginModuleImporter, PLUGIN_MODULE_IMPORTER } from './loader/plugin-module-importer';
+import { IN_PROCESS_PLUGIN_STARTER, SEPARATE_PROCESS_PLUGIN_STARTER } from './loader/plugin-starter';
 import { StoredActiveManifestReader } from './manifest/stored-active-manifest.reader';
 import { PluginConsentNotifier } from './notifications/plugin-consent-notifier.service';
 import { ConfigurableModuleClass, MODULE_OPTIONS_TOKEN } from './plugin-module.options';
 import { PluginSecretSnapshotService } from './secrets/plugin-secret-snapshot.service';
 import { PluginSecretService } from './secrets/plugin-secret.service';
+import { PluginProcessFactory } from './separate-process/plugin-process.factory';
+import { SeparateProcessPluginStarter } from './separate-process/separate-process.starter';
 import { PluginUnitLifecycleService } from './units/plugin-unit-lifecycle.service';
 import { PluginUpdateService } from './update/plugin-update.service';
 
@@ -79,7 +82,15 @@ import { PluginUpdateService } from './update/plugin-update.service';
   // plugin secret store (#581).
   imports: [AuditContextModule, DatabaseModule, NotificationsServiceModule, ServicesModule],
   providers: [
-    { provide: PLUGIN_MODULE_IMPORTER, useClass: DynamicImportPluginModuleImporter },
+    // The loader starts each plugin in its effective execution mode (#197):
+    // the in-process starter imports the plugin's entrypoint here, and the
+    // separate-process one starts a process for it with the factory.
+    {
+      provide: IN_PROCESS_PLUGIN_STARTER,
+      inject: [PluginActorScope],
+      useFactory: (pluginActorScope: PluginActorScope) => new InProcessPluginStarter(pluginActorScope),
+    },
+    { provide: SEPARATE_PROCESS_PLUGIN_STARTER, useClass: SeparateProcessPluginStarter },
     { provide: PLUGIN_ACTIVE_MANIFEST_READER, useClass: StoredActiveManifestReader },
     { provide: SEPARATE_PROCESS_CATEGORIES_TOKEN, useValue: SEPARATE_PROCESS_CATEGORIES },
     { provide: NODE_VERSION_TOKEN, useValue: process.versions.node },
@@ -107,6 +118,7 @@ import { PluginUpdateService } from './update/plugin-update.service';
     PluginLifecycleService,
     PluginLoaderService,
     PluginLoadRecorder,
+    PluginProcessFactory,
     PluginSecretService,
     PluginSecretSnapshotService,
     PluginStaticAnalysisService,

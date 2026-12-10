@@ -24,8 +24,8 @@ import { UnknownActorKindError } from './context.errors';
  *
  * The `switch` is exhaustive: a new `Actor` variant fails to compile here
  * rather than silently falling through to the throw. The separate-process
- * execution mode (#197) must apply the same projection host-side before
- * serialization, which is why this is exported.
+ * execution mode (#197) must apply the same projection on the server's side
+ * before serialization, which is why this is exported.
  */
 export const toPluginActorView = (actor: Actor | null): PluginActorView | null =>
   actor === null ? null : projectActor(actor);

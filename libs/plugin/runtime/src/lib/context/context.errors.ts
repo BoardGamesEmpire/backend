@@ -11,6 +11,10 @@ import type { SafeHttpErrorCode } from '@bge/secure-http';
  * outbound-domain and request-failed errors are every rejection of
  * `PluginContext.http.fetch`, and carry a `code` so a plugin can recognise
  * them without importing anything from the server (#1083).
+ *
+ * The two at the end are the server's own: what it tells its callers of a
+ * plugin's separate process that didn't load or is gone (#197). Neither
+ * reaches the plugin, whose process is what failed.
  */
 
 /**
@@ -89,5 +93,43 @@ export class PluginOutboundDomainsNotSupportedError extends Error {
 
   constructor(public readonly slug: string) {
     super(`Plugin '${slug}' declares configured outbound domains, which the plugin HTTP client does not support yet`);
+  }
+}
+
+/**
+ * A plugin's separate process has exited (#197), so a call to the plugin
+ * can't be made, or was still waiting for its answer when the process went.
+ * The process ran out of memory, crashed, or was ended by the server; the
+ * server's log says which. Nothing of the plugin's is in the message.
+ */
+export class PluginProcessExitedError extends Error {
+  override readonly name = 'PluginProcessExitedError';
+
+  /**
+   * gRPC `UNAVAILABLE`, the status the coordinator answers a call with when
+   * the plugin serving it is gone: the caller may try again, once the plugin
+   * is running. Written as its number, so this library needs no gRPC package
+   * to name it.
+   */
+  readonly code = 14;
+
+  constructor(public readonly slug: string) {
+    super(`Plugin '${slug}' is not running: its separate process has exited`);
+  }
+}
+
+/**
+ * A plugin's separate process didn't say it had loaded the plugin in time
+ * (#197): the plugin's entrypoint or factory never settled. The server ends
+ * the process and fails the load.
+ */
+export class PluginProcessLoadTimeoutError extends Error {
+  override readonly name = 'PluginProcessLoadTimeoutError';
+
+  constructor(
+    public readonly slug: string,
+    public readonly timeoutMs: number,
+  ) {
+    super(`Plugin '${slug}' did not finish loading in its separate process within ${timeoutMs} ms`);
   }
 }

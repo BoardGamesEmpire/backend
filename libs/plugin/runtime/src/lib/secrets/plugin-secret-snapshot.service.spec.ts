@@ -263,7 +263,7 @@ describe('PluginSecretSnapshotService (#581)', () => {
     await reload();
 
     expect(snapshots.snapshotFor(SLUG)).toEqual({ token: 'tok-0123456789' });
-    expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('keeping the ones it has'));
+    expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('keeping the ones it has'), expect.any(String));
     expect(errorLog).not.toHaveBeenCalledWith(expect.stringContaining('tok-0123456789'));
 
     store('token', 'tok-rotated-9876');
@@ -281,7 +281,7 @@ describe('PluginSecretSnapshotService (#581)', () => {
     await reload();
 
     expect(snapshots.snapshotFor(SLUG)).toEqual({ token: 'tok-0123456789' });
-    expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('keeping the ones it has'));
+    expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('keeping the ones it has'), expect.any(String));
   });
 
   it('serves the frozen empty record to a plugin whose secrets could not be read at load (#581)', async () => {
@@ -456,5 +456,112 @@ describe('PluginSecretSnapshotService (#581)', () => {
     await earlier;
 
     expect(snapshots.snapshotFor(SLUG)).toEqual({ token: 'tok-second' });
+  });
+
+  // A plugin in a separate process reads `secrets.current()` from a copy the
+  // server pushes, so whoever pushes it must hear of each refresh (#197).
+  describe('onRefreshed (#197)', () => {
+    let refreshed: string[];
+
+    beforeEach(() => {
+      refreshed = [];
+      snapshots.onRefreshed((slug) => refreshed.push(slug));
+    });
+
+    it('tells its listeners once a refresh has swapped the snapshot, which they then read', async () => {
+      const seen: unknown[] = [];
+      snapshots.onRefreshed((slug) => seen.push(snapshots.snapshotFor(slug)));
+      store('token', 'tok-before');
+      await snapshots.prime({ slug: SLUG, pluginId: PLUGIN_ID, manifest: manifestDeclaring('token') });
+
+      store('token', 'tok-after', new Date('2026-12-05T11:00:00.000Z'));
+      await reload();
+
+      expect(refreshed).toEqual([SLUG]);
+      expect(seen).toEqual([{ token: 'tok-after' }]);
+    });
+
+    it('tells them once a refresh has dropped the snapshot of an uninstalled plugin', async () => {
+      await snapshots.prime({ slug: SLUG, pluginId: PLUGIN_ID, manifest: manifestDeclaring('token') });
+
+      row = { ...row, uninstalledAt: new Date('2026-12-05T12:00:00.000Z') };
+      await reload();
+
+      expect(refreshed).toEqual([SLUG]);
+    });
+
+    it('tells them nothing when the refresh fails and the snapshot stays', async () => {
+      await snapshots.prime({ slug: SLUG, pluginId: PLUGIN_ID, manifest: manifestDeclaring('token') });
+
+      db.pluginSecret.findMany.mockRejectedValueOnce(new Error('database down'));
+      await reload();
+
+      expect(refreshed).toEqual([]);
+    });
+
+    it('tells them nothing of a load, nor of a plugin this process did not load', async () => {
+      await snapshots.prime({ slug: SLUG, pluginId: PLUGIN_ID, manifest: manifestDeclaring('token') });
+      snapshots.evict(SLUG);
+      await reload('another-plugin');
+
+      expect(refreshed).toEqual([]);
+    });
+
+    it('tells them nothing when a later refresh has already settled, so the snapshot did not change', async () => {
+      store('token', 'tok-first');
+      await snapshots.prime({ slug: SLUG, pluginId: PLUGIN_ID, manifest: manifestDeclaring('token') });
+
+      let releaseEarlier: () => void = () => undefined;
+      db.pluginSecret.findMany.mockImplementationOnce((async (args: SecretRead) => {
+        const seen = readSecrets(args);
+        await new Promise<void>((resolve) => {
+          releaseEarlier = resolve;
+        });
+
+        return seen;
+      }) as never);
+      const earlier = snapshots.refresh(SLUG);
+      await flush();
+      await snapshots.refresh(SLUG);
+      releaseEarlier();
+      await earlier;
+
+      expect(refreshed).toEqual([SLUG]);
+    });
+
+    it('stops telling a listener that has left, and keeps telling the others', async () => {
+      const left: string[] = [];
+      const leave = snapshots.onRefreshed((slug) => left.push(slug));
+      await snapshots.prime({ slug: SLUG, pluginId: PLUGIN_ID, manifest: manifestDeclaring('token') });
+
+      await reload();
+      leave();
+      leave();
+      await reload();
+
+      expect(left).toEqual([SLUG]);
+      expect(refreshed).toEqual([SLUG, SLUG]);
+    });
+
+    it('a listener that throws breaks neither the refresh nor the listeners after it', async () => {
+      const after: string[] = [];
+      snapshots.onRefreshed(() => {
+        throw new Error('the listener failed');
+      });
+      snapshots.onRefreshed((slug) => after.push(slug));
+      store('token', 'tok-before');
+      await snapshots.prime({ slug: SLUG, pluginId: PLUGIN_ID, manifest: manifestDeclaring('token') });
+
+      store('token', 'tok-after', new Date('2026-12-05T11:00:00.000Z'));
+      await snapshots.refresh(SLUG);
+
+      expect(snapshots.snapshotFor(SLUG)).toEqual({ token: 'tok-after' });
+      expect(after).toEqual([SLUG]);
+      expect(errorLog).toHaveBeenCalledTimes(1);
+      expect(errorLog).toHaveBeenCalledWith(
+        expect.stringContaining('the listener failed'),
+        expect.stringContaining('Error: the listener failed'),
+      );
+    });
   });
 });

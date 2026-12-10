@@ -22,7 +22,21 @@ export interface PluginsConfig {
    * (force-disables) every installed plugin on the next boot.
    */
   pluginsRoot: string;
+
+  /**
+   * The cap on the heap of each plugin's separate process, in MiB, passed
+   * to it as `--max-old-space-size` (#197). A plugin that outgrows it ends
+   * its own process, not the server. The one bound of that process an
+   * operator sets, because machines differ in memory; the others are constants.
+   */
+  processMaxOldSpaceMb: number;
 }
+
+/** The heap cap of a plugin's separate process when the operator sets none, in MiB (#197). */
+export const PLUGIN_PROCESS_MAX_OLD_SPACE_MB_DEFAULT = 256;
+
+/** The least heap cap an operator can set for a plugin's separate process, in MiB (#197). */
+export const PLUGIN_PROCESS_MAX_OLD_SPACE_MB_MIN = 64;
 
 export const pluginsConfig = registerAs('plugins', () =>
   env.provideMany<PluginsConfig>([
@@ -33,6 +47,12 @@ export const pluginsConfig = registerAs('plugins', () =>
       defaultsFor: {
         production: '/var/lib/bge/plugins',
       },
+    },
+    {
+      keyTo: 'processMaxOldSpaceMb',
+      key: 'PLUGIN_PROCESS_MAX_OLD_SPACE_MB',
+      defaultValue: PLUGIN_PROCESS_MAX_OLD_SPACE_MB_DEFAULT,
+      mutators: Number,
     },
   ]),
 );
@@ -47,7 +67,17 @@ export const pluginsConfig = registerAs('plugins', () =>
  * boot dies on validation before the provider ever sees the key. `.allow('')`
  * hands the empty value through to the layer that knows what to do with it,
  * as auth's schema does for `OIDC_PROVIDERS`.
+ *
+ * The memory cap is a whole number of MiB, and an empty value reads as unset
+ * here too. Its default is written in both places from one constant: in the
+ * root schema Joi writes its default into `process.env` before the provider
+ * reads the key, so the two must agree.
  */
 export const pluginsConfigValidationSchema = {
   PLUGINS_ROOT: Joi.string().optional().allow(''),
+  PLUGIN_PROCESS_MAX_OLD_SPACE_MB: Joi.number()
+    .integer()
+    .min(PLUGIN_PROCESS_MAX_OLD_SPACE_MB_MIN)
+    .empty('')
+    .default(PLUGIN_PROCESS_MAX_OLD_SPACE_MB_DEFAULT),
 };

@@ -1,5 +1,5 @@
 import { categoriesLoadedBy, PluginCategory } from '@bge/database';
-import { dataGatewayProductCheck } from '@bge/gateway-plugin-host';
+import { dataGatewayProcessProduct, dataGatewayProductCheck } from '@bge/gateway-plugin-host';
 import { FALLBACK_LOCALE } from '@bge/i18n';
 import type { PluginModuleOptions } from '@bge/plugin';
 import { BGE_VERSION } from '@bge/version';
@@ -30,6 +30,9 @@ export function coordinatorPluginModuleOptions(config: ConfigService): PluginMod
     processRole: PROCESS_ROLE,
     loadCategories: categoriesLoadedBy(PROCESS_ROLE),
     productChecks: { [PluginCategory.DataGateway]: dataGatewayProductCheck },
+    // What stands for a data-gateway plugin that runs in a separate process:
+    // a driver factory whose drivers reach that process (#197).
+    processProducts: { [PluginCategory.DataGateway]: dataGatewayProcessProduct },
     // A gateway worker dials this process once a record says ready, and the
     // gRPC server listens only after the plugins load: `main.ts` says when.
     readyOnceServing: true,

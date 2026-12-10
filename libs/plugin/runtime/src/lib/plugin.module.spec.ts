@@ -1,3 +1,4 @@
+import { PluginActorScope } from '@bge/actor-context';
 import { PLUGIN_ACTIVE_MANIFEST_READER } from '@bge/database';
 import { NotificationsServiceModule } from '@bge/notifications-service';
 import { ServicesModule } from '@bge/services';
@@ -14,12 +15,16 @@ import {
 } from './execution/execution-mode';
 import { PluginExecutionPolicy } from './execution/plugin-execution-policy.service';
 import { PluginGrantAuthorityService } from './grants/plugin-grant-authority.service';
+import { InProcessPluginStarter } from './loader/in-process.starter';
 import { PluginDirectoryResolverService } from './loader/plugin-directory-resolver.service';
+import { IN_PROCESS_PLUGIN_STARTER, SEPARATE_PROCESS_PLUGIN_STARTER } from './loader/plugin-starter';
 import { StoredActiveManifestReader } from './manifest/stored-active-manifest.reader';
 import { PluginConsentNotifier } from './notifications/plugin-consent-notifier.service';
 import { MODULE_OPTIONS_TOKEN } from './plugin-module.options';
 import { PluginModule } from './plugin.module';
 import { PluginSecretService } from './secrets/plugin-secret.service';
+import { PluginProcessFactory } from './separate-process/plugin-process.factory';
+import { SeparateProcessPluginStarter } from './separate-process/separate-process.starter';
 
 /**
  * The permissions lib injects the active-manifest reader optionally, so a
@@ -124,5 +129,35 @@ describe('PluginModule wiring for the execution mode policy (#197)', () => {
       ]),
     );
     expect(Reflect.getMetadata(MODULE_METADATA.EXPORTS, PluginModule)).toContain(PluginExecutionPolicy);
+  });
+});
+
+/**
+ * The loader starts each plugin with the starter for its effective execution
+ * mode, so the runtime provides both, and the factory the separate-process
+ * one starts a process with (#197).
+ */
+describe('PluginModule wiring for the plugin starters (#197)', () => {
+  const providers = (): unknown[] => Reflect.getMetadata(MODULE_METADATA.PROVIDERS, PluginModule);
+
+  it('provides the separate-process starter and the process factory it starts a process with', () => {
+    expect(providers()).toEqual(
+      expect.arrayContaining([
+        { provide: SEPARATE_PROCESS_PLUGIN_STARTER, useClass: SeparateProcessPluginStarter },
+        PluginProcessFactory,
+      ]),
+    );
+  });
+
+  it('provides an in-process starter built over the plugin actor scope', () => {
+    const provider = providers().find(
+      (candidate): candidate is { inject: unknown[]; useFactory: (scope: PluginActorScope) => unknown } =>
+        typeof candidate === 'object' &&
+        candidate !== null &&
+        (candidate as { provide?: unknown }).provide === IN_PROCESS_PLUGIN_STARTER,
+    );
+
+    expect(provider?.inject).toEqual([PluginActorScope]);
+    expect(provider?.useFactory({} as PluginActorScope)).toBeInstanceOf(InProcessPluginStarter);
   });
 });

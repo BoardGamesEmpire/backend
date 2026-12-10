@@ -1,7 +1,10 @@
 import { DatabaseService } from '@bge/database';
+import { logFailure } from '@bge/logger';
 import { isPlainJsonObject } from '@boardgamesempire/plugin-manifest';
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
+import { Listeners } from '../util/listeners';
+import { deepFreeze } from './deep-freeze';
 import { PluginConfigEventsService } from './plugin-config-events.service';
 import { PLUGIN_CONFIG_REFRESH_INTERVAL_MS, PLUGIN_CONFIG_REFRESH_INTERVAL_NAME } from './plugin-config.constants';
 
@@ -21,10 +24,20 @@ const EMPTY_CONFIG: Readonly<Record<string, unknown>> = Object.freeze({});
  * event or interval retries); a row that is gone OR tombstoned drops the
  * snapshot — the plugin was uninstalled and serving stale config would mask
  * that loudly-relevant fact.
+ *
+ * A plugin in a separate process reads its settings from a copy the server
+ * sends it, so whoever owns that process hears of each refresh through
+ * `onRefreshed` and sends the copy again (#197).
  */
 @Injectable()
 export class PluginConfigService implements OnModuleInit {
   private readonly logger = new Logger(PluginConfigService.name);
+
+  private readonly refreshListeners = new Listeners<string>(
+    this.logger,
+    (slug) => `A listener for the config refresh of plugin '${slug}' failed`,
+  );
+
   private readonly snapshots = new Map<string, Readonly<Record<string, unknown>>>();
 
   constructor(
@@ -61,35 +74,23 @@ export class PluginConfigService implements OnModuleInit {
     return this.snapshots.get(slug) ?? EMPTY_CONFIG;
   }
 
+  /**
+   * Hears of each refresh that swapped or dropped a plugin's snapshot, by
+   * the plugin's slug, once `snapshotFor` answers the new one (#197). A
+   * refresh that failed changed nothing and tells nobody, and neither does
+   * the loader's own `prime` or `evict`. The function it returns stops the
+   * listener hearing more. A listener that throws is logged and breaks
+   * neither the refresh nor the other listeners.
+   */
+  onRefreshed(listener: (slug: string) => void): () => void {
+    return this.refreshListeners.add(listener);
+  }
+
   /** Re-reads one plugin's config from DB and swaps its snapshot. */
   async refresh(slug: string): Promise<void> {
-    try {
-      const row = await this.db.plugin.findUnique({ where: { slug }, select: { config: true, uninstalledAt: true } });
-
-      if (row === null) {
-        this.snapshots.delete(slug);
-        this.logger.warn(`Plugin '${slug}' no longer exists — dropped its config snapshot`);
-        return;
-      }
-
-      // Uninstall TOMBSTONES rather than deletes (#320), so an absent row is
-      // no longer the only end-of-life signal: the config column survives
-      // precisely so a reinstall can inherit it, and serving it meanwhile
-      // would keep a removed plugin's settings live in this process.
-      if (row.uninstalledAt !== null) {
-        this.snapshots.delete(slug);
-        this.logger.warn(`Plugin '${slug}' is uninstalled — dropped its config snapshot`);
-        return;
-      }
-
-      this.snapshots.set(slug, this.normalize(slug, row.config));
-      this.logger.debug(`Config snapshot refreshed for plugin '${slug}'`);
-    } catch (err) {
-      this.logger.error(
-        `Failed to refresh config for plugin '${slug}' — retaining existing snapshot: ${
-          err instanceof Error ? err.message : err
-        }`,
-      );
+    if (await this.reread(slug)) {
+      // Outside the refresh's own error handling: a listener's failure is its own.
+      this.refreshListeners.tell(slug);
     }
   }
 
@@ -102,6 +103,38 @@ export class PluginConfigService implements OnModuleInit {
   async refreshOnInterval(): Promise<void> {
     for (const slug of this.snapshots.keys()) {
       await this.refresh(slug);
+    }
+  }
+
+  /** Swaps or drops `slug`'s snapshot from its row, and answers whether it did; a failed read keeps it and is logged. */
+  private async reread(slug: string): Promise<boolean> {
+    try {
+      const row = await this.db.plugin.findUnique({ where: { slug }, select: { config: true, uninstalledAt: true } });
+
+      if (row === null) {
+        this.snapshots.delete(slug);
+        this.logger.warn(`Plugin '${slug}' no longer exists — dropped its config snapshot`);
+        return true;
+      }
+
+      // Uninstall TOMBSTONES rather than deletes (#320), so an absent row is
+      // no longer the only end-of-life signal: the config column survives
+      // precisely so a reinstall can inherit it, and serving it meanwhile
+      // would keep a removed plugin's settings live in this process.
+      if (row.uninstalledAt !== null) {
+        this.snapshots.delete(slug);
+        this.logger.warn(`Plugin '${slug}' is uninstalled — dropped its config snapshot`);
+        return true;
+      }
+
+      this.snapshots.set(slug, this.normalize(slug, row.config));
+      this.logger.debug(`Config snapshot refreshed for plugin '${slug}'`);
+
+      return true;
+    } catch (err) {
+      logFailure(this.logger, `Failed to refresh config for plugin '${slug}' — retaining existing snapshot`, err);
+
+      return false;
     }
   }
 
@@ -155,34 +188,4 @@ function describeType(value: unknown): string {
   }
 
   return typeof value;
-}
-
-/**
- * Recursively freezes a JSON tree. `Object.freeze` is shallow, so a
- * shallow-frozen snapshot still lets a plugin mutate nested objects and
- * arrays in place — which would corrupt every subsequent read of that
- * plugin's snapshot until the next refresh, violating the read-only
- * contract `PluginConfigAccessor` advertises. Snapshots are keyed per
- * plugin, so the reachable blast radius is one plugin's own config rather
- * than another plugin's, but a mutable "immutable" snapshot is a bug
- * regardless of radius.
- */
-export function deepFreeze<T>(value: T): T {
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      deepFreeze(item);
-    }
-
-    return Object.freeze(value);
-  }
-
-  if (typeof value === 'object' && value !== null) {
-    for (const nested of Object.values(value)) {
-      deepFreeze(nested);
-    }
-
-    return Object.freeze(value);
-  }
-
-  return value;
 }
