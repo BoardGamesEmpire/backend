@@ -1,4 +1,4 @@
-import type { LiveAuthorization, LiveTopicType } from '@bge/live';
+import type { LiveAuthorization, LiveTopicAffectedBy, LiveTopicType } from '@bge/live';
 import { RegisterLiveTopicType } from '@bge/live';
 import { Injectable, Scope } from '@nestjs/common';
 import { DiscoveryModule } from '@nestjs/core';
@@ -10,7 +10,7 @@ const allowed: LiveAuthorization<null> = { allowed: true, state: null };
 @Injectable()
 @RegisterLiveTopicType()
 class ChatType implements LiveTopicType<{ id: string }, null> {
-  readonly affectedBy = [];
+  readonly affectedBy: readonly LiveTopicAffectedBy[] = [];
   readonly name: string = 'chat';
 
   authorize(): Promise<LiveAuthorization<null>> {
@@ -25,7 +25,7 @@ class ChatType implements LiveTopicType<{ id: string }, null> {
 @Injectable()
 @RegisterLiveTopicType()
 class PollType implements LiveTopicType<{ id: string }, null> {
-  readonly affectedBy = [];
+  readonly affectedBy: readonly LiveTopicAffectedBy[] = [];
   readonly name: string = 'poll';
 
   authorize(): Promise<LiveAuthorization<null>> {
@@ -105,6 +105,69 @@ class NumericAffectedByType {
   }
 }
 
+@Injectable()
+@RegisterLiveTopicType()
+class BareEventAffectedByType {
+  readonly affectedBy = [{ event: 'note.changed' }];
+  readonly name = 'bare-event-affected-by';
+
+  authorize(): Promise<LiveAuthorization<null>> {
+    return Promise.resolve(allowed);
+  }
+
+  parse(): null {
+    return null;
+  }
+}
+
+const noTargets = () => [];
+
+@Injectable()
+@RegisterLiveTopicType()
+class NumericEventAffectedByType {
+  readonly affectedBy = [{ event: 42, targets: noTargets }];
+  readonly name = 'numeric-event-affected-by';
+
+  authorize(): Promise<LiveAuthorization<null>> {
+    return Promise.resolve(allowed);
+  }
+
+  parse(): null {
+    return null;
+  }
+}
+
+@Injectable()
+@RegisterLiveTopicType()
+class EmptyEventAffectedByType {
+  readonly affectedBy = [{ event: '', targets: noTargets }];
+  readonly name = 'empty-event-affected-by';
+
+  authorize(): Promise<LiveAuthorization<null>> {
+    return Promise.resolve(allowed);
+  }
+
+  parse(): null {
+    return null;
+  }
+}
+
+/** Two types that name the same domain event, so the registry groups them under it (#1534). */
+@Injectable()
+@RegisterLiveTopicType()
+class ChatWithEventsType extends ChatType {
+  override readonly affectedBy = [
+    { event: 'member.removed', targets: noTargets },
+    { event: 'member.added', targets: noTargets },
+  ];
+}
+
+@Injectable()
+@RegisterLiveTopicType()
+class PollWithEventsType extends PollType {
+  override readonly affectedBy = [{ event: 'member.removed', targets: noTargets }];
+}
+
 async function boot(...types: Array<new () => object>) {
   const module = await Test.createTestingModule({
     imports: [DiscoveryModule],
@@ -165,10 +228,38 @@ describe('LiveTopicRegistry (#1533)', () => {
   it.each([
     ['has no parse', NoParseType],
     ['has an empty name', EmptyNameType],
-    ['has an affectedBy that is not all strings', NumericAffectedByType],
+    ['has an affectedBy entry that is not { event, targets }', NumericAffectedByType],
+    ['has an affectedBy entry with no targets function', BareEventAffectedByType],
+    ['has an affectedBy entry whose event is not a string', NumericEventAffectedByType],
+    ['has an affectedBy entry with an empty event', EmptyEventAffectedByType],
   ])('refuses to start when a marked provider %s, naming it (#1533)', async (_shape, type) => {
     const { registry } = await boot(ChatType, type);
 
     expect(() => registry.onModuleInit()).toThrow(new RegExp(`${type.name}.*not a live topic type`));
+  });
+
+  it('groups the types that list one domain event under that event name (#1534)', async () => {
+    const { module, registry } = await boot(ChatWithEventsType, PollWithEventsType, UnmarkedType);
+    registry.onModuleInit();
+
+    const byEvent = registry.affectedByEvent();
+    const chat = module.get(ChatWithEventsType);
+    const poll = module.get(PollWithEventsType);
+
+    expect([...byEvent.keys()].sort()).toEqual(['member.added', 'member.removed']);
+    expect(byEvent.get('member.removed')?.map(({ type }) => type)).toEqual([chat, poll]);
+    expect(byEvent.get('member.removed')?.map(({ entry }) => entry.event)).toEqual([
+      'member.removed',
+      'member.removed',
+    ]);
+    expect(byEvent.get('member.added')?.map(({ type }) => type)).toEqual([chat]);
+  });
+
+  it('names the type that owns a live topic, or null when none does (#1534)', async () => {
+    const { module, registry } = await boot(ChatType, PollType);
+    registry.onModuleInit();
+
+    expect(registry.typeOf('chat:1')).toBe(module.get(ChatType));
+    expect(registry.typeOf('nothing:1')).toBeNull();
   });
 });

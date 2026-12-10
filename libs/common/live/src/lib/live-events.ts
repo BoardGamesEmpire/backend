@@ -12,6 +12,11 @@ export enum LiveEvents {
   Subscribed = 'topic:subscribed',
   Revoked = 'topic:revoked',
   State = 'topic:state',
+  /**
+   * Sent after the socket left the live topic's room because a re-check couldn't decide whether it may stay. The
+   * client re-subscribes with backoff (#1534).
+   */
+  Unavailable = 'topic:unavailable',
 }
 
 /** The most live topics one socket follows at once (#1533). */
@@ -48,5 +53,11 @@ export interface LiveRevoked {
  */
 export interface LiveState<State> {
   readonly state: State;
+  readonly topic: string;
+}
+
+/** Tells a socket a re-check couldn't decide its access and it was taken out of the live topic's room (#1534). */
+export interface LiveUnavailable {
+  readonly code: string;
   readonly topic: string;
 }

@@ -13,7 +13,14 @@ import {
   LocaleResolutionService,
   t,
 } from '@bge/i18n';
-import type { LiveAuthorization, LivePublisher, LiveSubscribed, LiveSubscriber, LiveTopicType } from '@bge/live';
+import type {
+  LiveAuthorization,
+  LivePublisher,
+  LiveSubscribed,
+  LiveSubscriber,
+  LiveTopicAffectedBy,
+  LiveTopicType,
+} from '@bge/live';
 import {
   LIVE_PUBLISHER,
   LiveEvents,
@@ -120,7 +127,7 @@ interface NoteState {
 @Injectable()
 @RegisterLiveTopicType()
 class NoteTopicType implements LiveTopicType<NoteParams, NoteState> {
-  readonly affectedBy: readonly string[] = [];
+  readonly affectedBy: readonly LiveTopicAffectedBy[] = [];
   readonly name = 'note';
 
   /** Every subscriber `authorize` was given, in order. */

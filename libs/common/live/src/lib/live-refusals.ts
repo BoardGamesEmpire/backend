@@ -28,3 +28,11 @@ export function liveTopicLimitReached(max: number): CodedHttpException {
     { fields: { max } },
   );
 }
+
+/**
+ * 503 for a live topic whose access a re-check couldn't decide. The subscriber may try following it again in a
+ * moment (#1534).
+ */
+export function liveTopicUnavailable(): CodedHttpException {
+  return new CodedHttpException(Http.ServiceUnavailable, 'LIVE_TOPIC_UNAVAILABLE', t('errors.live_topic.unavailable'));
+}
