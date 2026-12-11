@@ -18,7 +18,12 @@ import type { TestingModule } from '@nestjs/testing';
 import { Test } from '@nestjs/testing';
 import type { Namespace, Socket } from 'socket.io';
 import { latestLiveFrameArrival } from './live-frame-order';
-import { LIVE_GRAPH_READ_BATCH_SIZE, LIVE_RECHECK_CONCURRENCY, LiveRecheck } from './live-recheck.service';
+import {
+  LIVE_GRAPH_READ_BATCH_SIZE,
+  LIVE_RECHECK_CONCURRENCY,
+  LIVE_RECHECK_DEADLINE_MS,
+  LiveRecheck,
+} from './live-recheck.service';
 import { LiveSubscriptions } from './live-subscriptions';
 import { LiveTopicRegistry } from './live-topic.registry';
 
@@ -816,6 +821,94 @@ describe('LiveRecheck (#1534)', () => {
         [LiveEvents.Revoked, { topic: 'letter:1', code: 'LIVE_TOPIC_NOT_FOUND' }],
       ]);
       expect(reader.leave).toHaveBeenCalledWith(liveTopicRoom('letter:1'));
+    });
+  });
+
+  // A check or a read that never answers must not hold back every re-check on
+  // the api process, and must not leave a subscriber who may have lost access
+  // in the room until it does (#1534).
+  describe('what a re-check does with a call that never answers (#1534)', () => {
+    /** A promise that never settles, as from a database connection that stopped answering. */
+    const never = <T>(): Promise<T> => new Promise<T>(() => undefined);
+
+    beforeEach(() => {
+      // Only the deadline's timer is faked: the specs' own yields still run.
+      jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate'] });
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it(`drops a subscriber whose check hasn't answered within ${LIVE_RECHECK_DEADLINE_MS}ms, and lets the next re-check run (#1534)`, async () => {
+      const errors = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      const [stuck, later] = [socketOf('s1', 'stuck', ['letter:1']), socketOf('s2', 'later', ['letter:2'])];
+      recheck.attach(namespaceOf([stuck, later]));
+      letter.authorize.mockImplementation(async ({ userId }) => (userId === 'stuck' ? never() : ALLOWED));
+
+      const first = recheck.recheck(letter, [{ topic: 'letter:1' }]);
+      const second = recheck.recheck(letter, [{ topic: 'letter:2' }]);
+      await jest.advanceTimersByTimeAsync(LIVE_RECHECK_DEADLINE_MS - 1);
+
+      expect(askedOf(letter)).toEqual(['stuck']);
+
+      await jest.advanceTimersByTimeAsync(1);
+      await Promise.all([first, second]);
+
+      expect(stuck.emit.mock.calls).toEqual([
+        [LiveEvents.Unavailable, { topic: 'letter:1', code: 'LIVE_TOPIC_UNAVAILABLE' }],
+      ]);
+      expect(stuck.leave).toHaveBeenCalledWith(liveTopicRoom('letter:1'));
+      expect(askedOf(letter)).toEqual(['stuck', 'later']);
+      expect(later.leave).not.toHaveBeenCalled();
+      expect(errors).toHaveBeenCalledTimes(1);
+    });
+
+    it(`drops the subscribers whose permissions haven't been read within ${LIVE_RECHECK_DEADLINE_MS}ms (#1534)`, async () => {
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      const reader = socketOf('s1', 'reader', ['letter:1']);
+      recheck.attach(namespaceOf([reader]));
+      abilities.loadFreshUserAbilities.mockImplementationOnce(never);
+
+      const done = recheck.recheck(letter, [{ topic: 'letter:1' }]);
+      await jest.advanceTimersByTimeAsync(LIVE_RECHECK_DEADLINE_MS);
+      await done;
+
+      expect(reader.emit.mock.calls).toEqual([
+        [LiveEvents.Unavailable, { topic: 'letter:1', code: 'LIVE_TOPIC_UNAVAILABLE' }],
+      ]);
+      expect(letter.authorize).not.toHaveBeenCalled();
+    });
+
+    it('keeps counting a check past its deadline against the limit until it really settles (#1534)', async () => {
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      const stuck = socketOf('stuck', 'stuck', ['letter:1']);
+      const readers = Array.from({ length: 2 * LIVE_RECHECK_CONCURRENCY }, (_unused, index) =>
+        socketOf(`s${index}`, `reader-${index}`, ['letter:2']),
+      );
+      recheck.attach(namespaceOf([stuck, ...readers]));
+      let underWay = 0;
+      let most = 0;
+      letter.authorize.mockImplementation(async ({ userId }) => {
+        if (userId === 'stuck') {
+          return never();
+        }
+
+        most = Math.max(most, ++underWay);
+        await new Promise((resolve) => setImmediate(resolve));
+        underWay--;
+
+        return ALLOWED;
+      });
+
+      const first = recheck.recheck(letter, [{ topic: 'letter:1' }]);
+      await jest.advanceTimersByTimeAsync(LIVE_RECHECK_DEADLINE_MS);
+      await first;
+      await recheck.recheck(letter, [{ topic: 'letter:2' }]);
+
+      // The stalled check may still hold a database connection.
+      expect(most).toBe(LIVE_RECHECK_CONCURRENCY - 1);
+      expect(letter.authorize).toHaveBeenCalledTimes(readers.length + 1);
     });
   });
 });

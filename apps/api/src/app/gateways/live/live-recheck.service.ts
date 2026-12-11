@@ -27,6 +27,7 @@ import { HttpException, Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import type { Namespace, Socket } from 'socket.io';
 import { z } from 'zod';
+import { LiveRecheckSlots } from './live-recheck-slots';
 import { checkLiveRecheckTargets, followedLiveTopics } from './live-recheck-targets';
 import { LiveSubscriptions } from './live-subscriptions';
 import { LiveTopicRegistry } from './live-topic.registry';
@@ -44,16 +45,29 @@ export const LIVE_RECHECK_EVENT = 'live:recheck';
 export const LIVE_GRAPH_READ_BATCH_SIZE = 100;
 
 /**
- * How many questions to a live topic type run at once on the api process
- * (#1534), each about one socket's subscriber on one live topic. A type's
- * check may query the database, and the connection pool is small: Prisma's
- * default is twice the CPU count plus one. A busy live topic's re-check, a
- * burst of domain events that each start one, or a sweep of every socket on
- * the api process, would otherwise take every connection from the requests
- * being served. Only one batch runs at a time, so this bounds every re-check
- * on the api process together, not each on its own.
+ * How many calls a re-check makes run at once on the api process (#1534):
+ * questions to a live topic type, each about one socket's subscriber on one
+ * live topic, and reads of subscribers' permissions. Both may query the
+ * database, and the connection pool is small: Prisma's default is twice the
+ * CPU count plus one. A busy live topic's re-check, a burst of domain events
+ * that each start one, or a sweep of every socket on the api process, would
+ * otherwise take every connection from the requests being served. Every
+ * re-check on the api process shares these slots, so this bounds them
+ * together, not each on its own. A call past its deadline keeps its slot
+ * until it settles, as `LiveRecheckSlots` says.
  */
 export const LIVE_RECHECK_CONCURRENCY = 10;
+
+/**
+ * How long a call a re-check makes may run before the re-check stops waiting
+ * for it (#1534). Batches take turns, so one call that never settles would
+ * otherwise hold back every re-check on the api process, and keep in the room
+ * a subscriber who may have lost access. A question to a type past it drops
+ * its subscriber as a check that couldn't decide. A read of permissions past
+ * it counts as a read that failed. Generous, so that only a stalled call
+ * reaches it, not a slow one.
+ */
+export const LIVE_RECHECK_DEADLINE_MS = 30_000;
 
 /**
  * What one api process asks the others to re-check: a live topic type, by
@@ -168,6 +182,9 @@ export class LiveRecheck implements OnApplicationBootstrap {
 
   /** The last batch to have taken its turn, settled whichever way it went (#1534). */
   private lastBatch: Promise<void> = Promise.resolve();
+
+  /** The slots every re-check on the api process shares, for its reads and its questions to types (#1534). */
+  private readonly slots = new LiveRecheckSlots(LIVE_RECHECK_CONCURRENCY, LIVE_RECHECK_DEADLINE_MS);
 
   constructor(
     private readonly abilities: AbilityService,
@@ -511,7 +528,8 @@ export class LiveRecheck implements OnApplicationBootstrap {
   /**
    * Runs a batch once the batch before it on the api process has settled
    * (#1534). A batch never rejects, but one that did would still let the next
-   * take its turn.
+   * take its turn. Every call a batch makes has a deadline, so a batch always
+   * settles.
    */
   private inTurn(batch: () => Promise<void>): Promise<void> {
     const turn = this.lastBatch.then(batch);
@@ -522,8 +540,9 @@ export class LiveRecheck implements OnApplicationBootstrap {
 
   /**
    * One batch: a single read of its subscribers' permissions, then their
-   * checks, {@link LIVE_RECHECK_CONCURRENCY} at a time (#1534). When the read
-   * fails, nobody in the batch can be judged: as `unreadable` says, each is
+   * checks, {@link LIVE_RECHECK_CONCURRENCY} at a time (#1534), each in one of
+   * the api process's slots. When the read fails, or misses its deadline,
+   * nobody in the batch can be judged: as `unreadable` says, each is
    * dropped as a check that couldn't decide, or kept with a warning for the
    * batch (#1537). Never rejects.
    */
@@ -533,7 +552,7 @@ export class LiveRecheck implements OnApplicationBootstrap {
   ): Promise<void> {
     let abilities: Map<string, AppAbility>;
     try {
-      abilities = await this.abilities.loadFreshUserAbilities(batch.map(([userId]) => userId));
+      abilities = await this.slots.run(() => this.abilities.loadFreshUserAbilities(batch.map(([userId]) => userId)));
     } catch (error) {
       if (unreadable === 'keep') {
         // Warn, not error: nothing is lost, as each is checked again on the next sweep (#1537).
@@ -571,11 +590,12 @@ export class LiveRecheck implements OnApplicationBootstrap {
   }
 
   /**
-   * Asks the type about one subscriber on one live topic, then acts on what
-   * it answered (#1534). Never rejects: anything that throws before the
-   * answer, the check whether the re-check still stands included, counts as
-   * a check that couldn't decide, so one subscriber's failure never stops the
-   * checks of the others.
+   * Asks the type about one subscriber on one live topic, in one of the api
+   * process's slots, then acts on what it answered (#1534). Never rejects:
+   * anything that throws before the answer, the check whether the re-check
+   * still stands and an answer past the deadline included, counts as a check
+   * that couldn't decide, so one subscriber's failure never stops the checks
+   * of the others.
    */
   private async recheckOne(recheck: Recheck, ability: AppAbility | undefined): Promise<void> {
     const { client, topic } = recheck;
@@ -588,7 +608,7 @@ export class LiveRecheck implements OnApplicationBootstrap {
         return;
       }
 
-      verdict = { allowed: true, state: await this.authorizeAs(client, topic, ability) };
+      verdict = { allowed: true, state: await this.slots.run(() => this.authorizeAs(client, topic, ability)) };
     } catch (error) {
       verdict = { allowed: false, error };
 

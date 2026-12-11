@@ -230,6 +230,35 @@ describe('LiveSubscriptions (#1534)', () => {
     expect(subscriptions.takeStateChange(socket, 'note:a', state)).toBe(false);
   });
 
+  // socket.io sends a frame's data as JSON, so a state with methods or an own
+  // toJSON reaches the client. Keeping a copy of it must not refuse the
+  // subscribe, nor stop its later changes (#1534).
+  it('keeps a state with an own toJSON and methods, and compares it as the client receives it (#1534)', () => {
+    const socket = fakeSocket('ana');
+    const note = (body: string) => ({ body, shout: () => body.toUpperCase(), toJSON: () => ({ body }) });
+
+    expect(() => subscriptions.joined(socket, 'note:a', note('A'))).not.toThrow();
+    expect(subscriptions.takeStateChange(socket, 'note:a', note('A'))).toBe(false);
+    expect(subscriptions.takeStateChange(socket, 'note:a', note('B'))).toBe(true);
+    expect(subscriptions.takeStateChange(socket, 'note:a', { body: 'B' })).toBe(false);
+  });
+
+  it('compares binary state by its bytes (#1534)', () => {
+    const socket = fakeSocket('ana');
+    subscriptions.joined(socket, 'note:a', { cover: new Uint8Array([1, 2]).buffer });
+
+    expect(subscriptions.takeStateChange(socket, 'note:a', { cover: new Uint8Array([1, 2]).buffer })).toBe(false);
+    expect(subscriptions.takeStateChange(socket, 'note:a', { cover: new Uint8Array([1, 3]).buffer })).toBe(true);
+  });
+
+  it('keeps an undefined state, and counts a defined one after it as a change (#1534)', () => {
+    const socket = fakeSocket('ana');
+    subscriptions.joined(socket, 'note:a', undefined);
+
+    expect(subscriptions.takeStateChange(socket, 'note:a', undefined)).toBe(false);
+    expect(subscriptions.takeStateChange(socket, 'note:a', { body: 'A' })).toBe(true);
+  });
+
   // A re-check that lost the race to an unsubscribe must leave nothing behind
   // for a live topic the socket no longer follows (#1534).
   it('keeps no ticket for a live topic the socket neither joined nor is in the room of (#1534)', () => {

@@ -23,8 +23,8 @@ export interface InFlightSubscribe {
 
 /**
  * What a socket holds about one live topic it follows: its latest join, latest re-check and the state last sent
- * (#1534). The state is a copy, so a type that changes the object it answered with in place can't change what
- * counts as sent without a frame.
+ * (#1534). The state is kept as `asSent` gives it, so a type that changes the object it answered with in place
+ * can't change what counts as sent without a frame.
  */
 interface FollowedLiveTopic {
   /** The sequence number of the socket's latest join of the live topic, 0 for none seen (#1534). */
@@ -45,6 +45,22 @@ interface FollowedLiveTopic {
 let sequence = 0;
 
 const nextInSequence = (): number => ++sequence;
+
+/**
+ * `state` as the client receives it (#1534). socket.io sends a frame's data
+ * as JSON, so an own `toJSON` answers for its object, and functions and
+ * `undefined` fields are left out. A raw `ArrayBuffer`, which socket.io sends
+ * as binary but JSON gives as `{}`, is kept as its bytes, so a change to them
+ * still counts. The copy is plain data, unchanged by a type that later
+ * changes the object it answered with in place.
+ */
+function asSent(state: unknown): unknown {
+  const json = JSON.stringify(state, (_key, value: unknown) =>
+    value instanceof ArrayBuffer ? Array.from(new Uint8Array(value)) : value,
+  );
+
+  return json === undefined ? undefined : JSON.parse(json);
+}
 
 /**
  * Each socket's bookkeeping for live topic re-checks (#1534). A subscribe and a
@@ -132,7 +148,7 @@ export class LiveSubscriptions {
     followed.set(topic, {
       ...followed.get(topic),
       joinedAt: nextInSequence(),
-      lastSent: { state: structuredClone(state) },
+      lastSent: { state: asSent(state) },
     });
   }
 
@@ -143,14 +159,13 @@ export class LiveSubscriptions {
    */
   takeStateChange(client: Socket, topic: string, state: unknown): boolean {
     const followed = this.sockets.get(client)?.get(topic);
-    // The copy kept is a plain object whatever the type answered with, and only enumerable properties reach the
-    // client, so prototypes are not compared.
-    if (followed?.lastSent && isDeepStrictEqual(followed.lastSent.state, state, { skipPrototype: true })) {
+    const sent = asSent(state);
+    if (followed?.lastSent && isDeepStrictEqual(followed.lastSent.state, sent)) {
       return false;
     }
 
     if (followed) {
-      followed.lastSent = { state: structuredClone(state) };
+      followed.lastSent = { state: sent };
     }
 
     return true;
