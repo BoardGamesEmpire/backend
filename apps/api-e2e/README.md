@@ -59,11 +59,11 @@ The `e2e` job in `.github/workflows/ci.yml` runs for every PR to `master` and ev
 
 ## Wall-clock budget
 
-|           |                                                                                                                                                    |
-| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Baseline  | **2m44s** for the `e2e` job — 2026-08-10, [PR #287's run](https://github.com/BoardGamesEmpire/board-games-empire-backend/actions/runs/31378763014) |
-| Budget    | **≈ 5m30s** for the `e2e` job (2× baseline)                                                                                                        |
-| Hard stop | `timeout-minutes: 20` on the suite step, 30 on the job                                                                                             |
+|           |                                                                                                                                 |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Baseline  | **2m44s** for the `e2e` job — 2026-08-10, [PR #287's run](https://github.com/BoardGamesEmpire/backend/actions/runs/31378763014) |
+| Budget    | **≈ 5m30s** for the `e2e` job (2× baseline)                                                                                     |
+| Hard stop | `timeout-minutes: 20` on the suite step, 30 on the job                                                                          |
 
 The baseline is the whole job, so it includes checkout, `setup-workspace`, and `nx affected -t build`; the suite step itself is some fraction of it. Two things make it a deliberately conservative figure rather than a best case: the Nx Cloud cache was warm, and because that PR touched `ci.yml` (which is in `sharedGlobals`) every project was affected, making the build step as wide as it ever gets.
 

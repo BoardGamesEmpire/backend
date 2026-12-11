@@ -3,7 +3,7 @@
 ## Phase 0 — preparatory (weeks, in parallel with current work)
 
 1. ~~#57 Phase 1 (audit log groundwork: Actor discriminated union, CLS migration, event meta). Touches everything; cheapest when done early; unblocks correct actor modeling for everything that follows.~~ Primitives + populators landed in #80; emit-site migration (event, game-import, auth, gateway-registry now emit `MutationEvent` subclasses with actor read from CLS) completed alongside Phase 2.
-2. ~~#72 OpenTelemetry in core. Same logic — retrofit pain is real, observability you don't have when you need it is worse.~~ Completed in #82 with Prisma metrics deferred [#81](https://github.com/BoardGamesEmpire/board-games-empire-backend/issues/81). Prisma metrics completed in #93
+2. ~~#72 OpenTelemetry in core. Same logic — retrofit pain is real, observability you don't have when you need it is worse.~~ Completed in #82 with Prisma metrics deferred [#81](https://github.com/BoardGamesEmpire/backend/issues/81). Prisma metrics completed in #93
 
 These two can land alongside whatever else is in flight; they're cross-cutting prep, not standalone features.
 

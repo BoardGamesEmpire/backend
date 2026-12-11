@@ -2,7 +2,7 @@
 
 Board Games Empire is a pre-alpha, open source, self-hostable server for
 managing board game and video game collections. This repo is the backend; the
-web client lives in `BoardGamesEmpire/board-games-empire-client`.
+web client lives in `BoardGamesEmpire/client`.
 
 Self-hosting is the primary goal. A hosted version may be offered eventually,
 but it is secondary to the self-hosted server. Privacy and user control of
@@ -86,7 +86,7 @@ GitHub epics carry the current state.
 
 ### Issue tracker
 
-GitHub issues on `BoardGamesEmpire/board-games-empire-backend`, via the `gh` CLI; work closes through PRs. See `docs/agents/issue-tracker.md`.
+GitHub issues on `BoardGamesEmpire/backend`, via the `gh` CLI; work closes through PRs. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
