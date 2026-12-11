@@ -13,6 +13,7 @@ import {
   MAX_LIVE_TOPICS_PER_SOCKET,
 } from '@bge/live';
 import { logFailure } from '@bge/logger';
+import type { HttpException } from '@nestjs/common';
 import { Logger, UseFilters, UsePipes } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { ConnectedSocket, MessageBody, SubscribeMessage, WebSocketGateway } from '@nestjs/websockets';
@@ -45,11 +46,16 @@ const LIVE_FRAMES_PER_WINDOW = 2 * MAX_LIVE_TOPICS_PER_SOCKET;
 /**
  * How many times a subscribe asks its live topic's type before it gives up
  * (#1534). It asks again whenever a re-check began while it waited for an
- * answer, since that answer may be older than the change the re-check is
- * about. A live topic re-checked that often is answered as unavailable, for
- * the client to try again, rather than checked without end.
+ * answer, an allow or a refusal, since that answer may be older than the
+ * change the re-check is about: a grant can admit a subscriber whose first
+ * check refused them. A live topic re-checked that often is answered as
+ * unavailable, for the client to try again, rather than checked without end.
  */
 const LIVE_SUBSCRIBE_ATTEMPTS = 3;
+
+/** One answer from a live topic's type to a subscribe: the state it allowed, or the refusal (#1534). */
+type SubscribeAnswer =
+  { readonly allowed: true; readonly state: unknown } | { readonly allowed: false; readonly refusal: HttpException };
 
 /** The live handlers' own limit on the `default` tier, in place of the app's (#1533). */
 const liveFrameThrottle = (): MethodDecorator =>
@@ -291,13 +297,18 @@ export class LiveGateway extends AuthenticatedGateway {
     let state: unknown;
     try {
       for (let attempt = 1; ; attempt++) {
-        state = await this.authorizeOnce(client, subscribe);
+        const answer = await this.answerOnce(client, subscribe);
 
         // Read with no await after the answer, and none from here to the
         // join. A re-check that begins from now on finds the socket in the
         // room and checks it there; one that began during the wait marked
         // this subscribe, whose answer may be older than the change (#1534).
         if (!subscribe.stale) {
+          if (!answer.allowed) {
+            throw answer.refusal;
+          }
+
+          state = answer.state;
           break;
         }
 
@@ -357,6 +368,24 @@ export class LiveGateway extends AuthenticatedGateway {
 
     const subscribed: LiveSubscribed<unknown> = { topic, correlationId, state };
     client.emit(LiveEvents.Subscribed, subscribed);
+  }
+
+  /**
+   * {@link authorizeOnce}, with a refusal answered rather than thrown, so the
+   * subscribe can tell whether a re-check marked it while it was refused as
+   * well as while it was allowed (#1534). A check that couldn't decide still
+   * throws: asking again wouldn't change it.
+   */
+  private async answerOnce(client: Socket, subscribe: InFlightSubscribe): Promise<SubscribeAnswer> {
+    try {
+      return { allowed: true, state: await this.authorizeOnce(client, subscribe) };
+    } catch (error) {
+      if (isRefusal(error)) {
+        return { allowed: false, refusal: error };
+      }
+
+      throw error;
+    }
   }
 
   /**

@@ -23,7 +23,8 @@ export interface InFlightSubscribe {
 
 /**
  * What a socket holds about one live topic it follows: its latest join, latest re-check and the state last sent
- * (#1534).
+ * (#1534). The state is a copy, so a type that changes the object it answered with in place can't change what
+ * counts as sent without a frame.
  */
 interface FollowedLiveTopic {
   /** The sequence number of the socket's latest join of the live topic, 0 for none seen (#1534). */
@@ -55,7 +56,10 @@ const nextInSequence = (): number => ++sequence;
  * - a re-check marks the subscribes still in flight that it covers, so they
  *   authorize again rather than join on an answer older than the change;
  * - a join and a re-check each take a number from one sequence, so a re-check
- *   acts only if no join and no newer re-check came after it;
+ *   acts only if no join and no newer re-check came after it. A domain
+ *   event's re-check claims its number as the latest as it begins; the sweep
+ *   claims its own only as it acts, so one that ends without a verdict never
+ *   stands in the way of an older re-check's (#1537);
  * - the state last sent is kept, so a re-check sends `topic:state` only when the
  *   subscriber's state actually changed.
  *
@@ -125,7 +129,11 @@ export class LiveSubscriptions {
    */
   joined(client: Socket, topic: string, state: unknown): void {
     const followed = perSocket(this.sockets, client);
-    followed.set(topic, { ...followed.get(topic), joinedAt: nextInSequence(), lastSent: { state } });
+    followed.set(topic, {
+      ...followed.get(topic),
+      joinedAt: nextInSequence(),
+      lastSent: { state: structuredClone(state) },
+    });
   }
 
   /**
@@ -135,12 +143,14 @@ export class LiveSubscriptions {
    */
   takeStateChange(client: Socket, topic: string, state: unknown): boolean {
     const followed = this.sockets.get(client)?.get(topic);
-    if (followed?.lastSent && isDeepStrictEqual(followed.lastSent.state, state)) {
+    // The copy kept is a plain object whatever the type answered with, and only enumerable properties reach the
+    // client, so prototypes are not compared.
+    if (followed?.lastSent && isDeepStrictEqual(followed.lastSent.state, state, { skipPrototype: true })) {
       return false;
     }
 
     if (followed) {
-      followed.lastSent = { state };
+      followed.lastSent = { state: structuredClone(state) };
     }
 
     return true;
@@ -175,6 +185,45 @@ export class LiveSubscriptions {
     const followed = this.sockets.get(client)?.get(topic);
 
     return followed?.latestTicket === ticket && followed.joinedAt < ticket;
+  }
+
+  /**
+   * A number from the sequence for the sweep's re-check, claimed on no
+   * socket as it begins (#1537). The sweep keeps the subscribers whose
+   * permissions it couldn't read, so it may end without a verdict. Had it
+   * claimed the latest ticket as it began, an older re-check's refusal would
+   * never act, and its subscriber would stay in the room. It claims the
+   * ticket with `claimRecheck` only as it acts.
+   */
+  beginUnclaimedRecheck(): number {
+    return nextInSequence();
+  }
+
+  /**
+   * Whether the sweep's re-check that began at `began` may still act on the
+   * socket's subscriber on `topic` (#1537): no join and no claimed re-check
+   * came after it began. An older re-check still under way acts on its own
+   * verdict whichever comes first: one that refuses takes the socket out of
+   * the room, and the other then finds nothing to act on. Called with no
+   * await before the re-check acts.
+   */
+  mayActUnclaimed(client: Socket, topic: string, began: number): boolean {
+    const followed = this.sockets.get(client)?.get(topic);
+
+    return !followed || ((followed.latestTicket ?? 0) < began && followed.joinedAt < began);
+  }
+
+  /**
+   * Makes the sweep's ticket the latest for the socket's subscriber on
+   * `topic`, as the sweep acts on a verdict (#1537), so an older re-check
+   * still under way can't undo it with an older answer. Called with no await
+   * after `mayActUnclaimed`, so no newer ticket can have come in between.
+   */
+  claimRecheck(client: Socket, topic: string, ticket: number): void {
+    const followed = this.sockets.get(client)?.get(topic);
+    if (followed) {
+      followed.latestTicket = ticket;
+    }
   }
 
   /** Drops what the socket holds about `topic`, once it leaves the live topic's room (#1534). */

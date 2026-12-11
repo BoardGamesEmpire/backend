@@ -202,9 +202,32 @@ describe('LiveSubscriptions (#1534)', () => {
     subscriptions.joined(socket, 'note:a', { body: 'A' });
 
     subscriptions.forget(socket, 'note:a');
+    expect(subscriptions.heldTopicCount(socket)).toBe(0);
     subscriptions.joined(socket, 'note:a', { body: 'B' });
 
     expect(subscriptions.takeStateChange(socket, 'note:a', { body: 'A' })).toBe(true);
+  });
+
+  // A type may answer with an object it keeps and later changes in place.
+  // What was sent is a copy, so the change still counts (#1534).
+  it.each<[string, (socket: Socket, state: { body: string }) => void]>([
+    ['joined with', (socket, state) => subscriptions.joined(socket, 'note:a', state)],
+    [
+      'sent as a change',
+      (socket, state) => {
+        subscriptions.joined(socket, 'note:a', { body: 'earlier' });
+        subscriptions.takeStateChange(socket, 'note:a', state);
+      },
+    ],
+  ])('counts a state %s and then changed in place as a change (#1534)', (_how, sendState) => {
+    const socket = fakeSocket('ana');
+    const state = { body: 'A' };
+    sendState(socket, state);
+
+    state.body = 'B';
+
+    expect(subscriptions.takeStateChange(socket, 'note:a', state)).toBe(true);
+    expect(subscriptions.takeStateChange(socket, 'note:a', state)).toBe(false);
   });
 
   // A re-check that lost the race to an unsubscribe must leave nothing behind
@@ -215,6 +238,46 @@ describe('LiveSubscriptions (#1534)', () => {
 
     expect(subscriptions.mayAct(socket, 'note:a', ticket)).toBe(false);
     expect(subscriptions.heldTopicCount(socket)).toBe(0);
+  });
+
+  describe("the sweep's re-check, which claims its ticket only as it acts (#1537)", () => {
+    it('acts when no join and no claimed re-check came after it began (#1537)', () => {
+      const socket = fakeSocket('ana');
+      subscriptions.joined(socket, 'note:a', null);
+      subscriptions.beginRecheck(socket, 'note:a');
+
+      const began = subscriptions.beginUnclaimedRecheck();
+
+      expect(subscriptions.mayActUnclaimed(socket, 'note:a', began)).toBe(true);
+    });
+
+    // An older re-check's refusal must still act while the sweep waits on
+    // permissions it may never manage to read (#1537).
+    it('leaves an older re-check free to act until it claims its ticket (#1537)', () => {
+      const socket = fakeSocket('ana');
+      subscriptions.joined(socket, 'note:a', null);
+      const older = subscriptions.beginRecheck(socket, 'note:a');
+      const began = subscriptions.beginUnclaimedRecheck();
+
+      expect(subscriptions.mayAct(socket, 'note:a', older)).toBe(true);
+
+      subscriptions.claimRecheck(socket, 'note:a', began);
+
+      expect(subscriptions.mayAct(socket, 'note:a', older)).toBe(false);
+    });
+
+    it.each<[string, (socket: Socket) => void]>([
+      ['a join', (socket) => subscriptions.joined(socket, 'note:a', null)],
+      ['a claimed re-check', (socket) => subscriptions.beginRecheck(socket, 'note:a')],
+    ])('refuses to act after %s that came later than it began (#1537)', (_what, later) => {
+      const socket = fakeSocket('ana');
+      subscriptions.joined(socket, 'note:a', null);
+      const began = subscriptions.beginUnclaimedRecheck();
+
+      later(socket);
+
+      expect(subscriptions.mayActUnclaimed(socket, 'note:a', began)).toBe(false);
+    });
   });
 
   // Fails closed: a socket in the room is re-checked even if no join was

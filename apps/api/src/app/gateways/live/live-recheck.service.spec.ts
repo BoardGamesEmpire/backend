@@ -230,6 +230,30 @@ describe('LiveRecheck (#1534)', () => {
       expect(warnings.mock.calls).toEqual([[expect.stringMatching(/"letter".*"thing\.changed"/)]]);
     });
 
+    it("the request that emitted is unaffected when a type's targets returns a list that throws as it is read (#1534)", async () => {
+      const errors = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      const reader = socketOf('s1', 'reader', ['letter:1', 'parcel:1']);
+      recheck.attach(namespaceOf([reader]));
+      const unreadable: LiveRecheckTarget[] = [];
+      Object.defineProperty(unreadable, 0, {
+        enumerable: true,
+        get(): never {
+          throw new Error('no such entry');
+        },
+      });
+      letter.targets = () => unreadable;
+      parcel.targets = () => [{ topic: 'parcel:1' }];
+
+      expect(() => emitter.emit(THING_CHANGED, {})).not.toThrow();
+      await rechecksDone();
+
+      expect(letter.authorize).not.toHaveBeenCalled();
+      expect(askedOf(parcel)).toEqual(['reader']);
+      expect(errors.mock.calls).toEqual([
+        [expect.stringMatching(/"letter".*"thing\.changed".*: no such entry$/), expect.stringMatching(/\n\s+at /)],
+      ]);
+    });
+
     it('drops the targets that name neither a live topic nor a user, and re-checks the rest (#1534)', async () => {
       const warnings = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
       const [reader, other] = [socketOf('s1', 'reader', ['letter:1']), socketOf('s2', 'other', ['letter:2'])];
@@ -278,6 +302,43 @@ describe('LiveRecheck (#1534)', () => {
       expect(parcel.authorize).not.toHaveBeenCalled();
     });
 
+    it("drops a target whose live topic is not of the type, and re-checks the type's own (#1534)", async () => {
+      const warnings = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const reader = socketOf('s1', 'reader', ['letter:1', 'parcel:1']);
+      recheck.attach(namespaceOf([reader]));
+      const subscribe = subscriptions.beginSubscribe(reader.socket, 'parcel:2', 'parcel', latestLiveFrameArrival() + 1);
+      parcel.authorize.mockResolvedValue({ allowed: false, refusal: 'not-found' });
+
+      await recheck.recheck(letter, [
+        { topic: 'parcel:1' },
+        { topic: 'parcel:2' },
+        { topic: 'unknown:1' },
+        { topic: 'letter:1' },
+      ]);
+
+      // The letter type's domain event can't revoke a parcel, nor mark a parcel subscribe.
+      expect(parcel.authorize).not.toHaveBeenCalled();
+      expect(reader.leave).not.toHaveBeenCalled();
+      expect(subscribe.stale).toBe(false);
+      expect(askedOf(letter)).toEqual(['reader']);
+      expect(warnings.mock.calls).toEqual([[expect.stringMatching(/"letter".* 3 of 4 targets/)]]);
+    });
+
+    it("reaches only the named user's sockets on a live topic, for a target naming both (#1534)", async () => {
+      const [reader, elsewhere, other] = [
+        socketOf('s1', 'reader', ['letter:1']),
+        socketOf('s2', 'reader', ['letter:2']),
+        socketOf('s3', 'other', ['letter:1']),
+      ];
+      recheck.attach(namespaceOf([reader, elsewhere, other]));
+
+      await recheck.recheck(letter, [{ topic: 'letter:1', userId: 'reader' }]);
+
+      expect(letter.authorize.mock.calls.map(([{ userId }, params]) => [userId, params])).toEqual([
+        ['reader', { id: '1' }],
+      ]);
+    });
+
     it('re-checks a socket once for a live topic several targets name (#1534)', async () => {
       const reader = socketOf('s1', 'reader', ['letter:1']);
       recheck.attach(namespaceOf([reader]));
@@ -322,8 +383,9 @@ describe('LiveRecheck (#1534)', () => {
         sockets: new Map(),
       } as unknown as Namespace;
 
+      // The sweep reads a socket's subscriber before anything is checked, so that read failing blames nobody.
       const brokenSocket = {
-        get rooms(): never {
+        get data(): never {
           throw new Error('the socket is broken');
         },
       } as unknown as Socket;
@@ -599,6 +661,56 @@ describe('LiveRecheck (#1534)', () => {
       expect(letter.authorize).toHaveBeenCalledTimes(readers.length);
     });
 
+    it('runs one batch at a time across every re-check on the api process (#1534)', async () => {
+      const [one, two] = [socketOf('s1', 'one', ['letter:1']), socketOf('s2', 'two', ['letter:2'])];
+      recheck.attach(namespaceOf([one, two]));
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      abilities.loadFreshUserAbilities.mockImplementationOnce(async (userIds: readonly string[]) => {
+        await gate;
+
+        return new Map(userIds.map((userId) => [userId, { abilityOf: userId }]));
+      });
+
+      const first = recheck.recheck(letter, [{ topic: 'letter:1' }]);
+      const second = recheck.recheck(letter, [{ topic: 'letter:2' }]);
+      await new Promise((resolve) => setImmediate(resolve));
+
+      // A burst of domain events holds one batch's graphs and connections, not one batch's for each.
+      expect(abilities.loadFreshUserAbilities.mock.calls).toEqual([[['one']]]);
+
+      release();
+      await Promise.all([first, second]);
+
+      expect(abilities.loadFreshUserAbilities.mock.calls).toEqual([[['one']], [['two']]]);
+      expect(askedOf(letter)).toEqual(['one', 'two']);
+    });
+
+    it(`asks the type about at most ${LIVE_RECHECK_CONCURRENCY} subscribers at a time across every re-check (#1534)`, async () => {
+      const readers = manyReaders(2 * LIVE_RECHECK_CONCURRENCY);
+      const others = Array.from({ length: 2 * LIVE_RECHECK_CONCURRENCY }, (_unused, index) =>
+        socketOf(`o${index}`, `other-${index}`, ['letter:2']),
+      );
+      recheck.attach(namespaceOf([...readers, ...others]));
+      let underWay = 0;
+      let most = 0;
+      letter.authorize.mockImplementation(async () => {
+        most = Math.max(most, ++underWay);
+        await new Promise((resolve) => setImmediate(resolve));
+        underWay--;
+
+        return ALLOWED;
+      });
+
+      await Promise.all([
+        recheck.recheck(letter, [{ topic: 'letter:1' }]),
+        recheck.recheck(letter, [{ topic: 'letter:2' }]),
+      ]);
+
+      expect(most).toBe(LIVE_RECHECK_CONCURRENCY);
+      expect(letter.authorize).toHaveBeenCalledTimes(readers.length + others.length);
+    });
+
     it('drops only the subscribers whose permissions could not be read, and still checks the rest (#1534)', async () => {
       const errors = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
       const readers = manyReaders(LIVE_GRAPH_READ_BATCH_SIZE + 1);
@@ -674,6 +786,36 @@ describe('LiveRecheck (#1534)', () => {
         ],
       ]);
       expect(errors).not.toHaveBeenCalled();
+    });
+
+    // A sweep that ends without a verdict must not stand in the way of an
+    // older re-check's, or a subscriber it refused would stay in the room
+    // until the next re-check of their live topic (#1537).
+    it("still revokes on an older re-check's refusal when a sweep that began after it could not read permissions (#1537)", async () => {
+      jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const reader = socketOf('s1', 'reader', ['letter:1']);
+      recheck.attach(namespaceOf([reader]));
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      abilities.loadFreshUserAbilities
+        .mockImplementationOnce(async (userIds: readonly string[]) => {
+          await gate;
+
+          return new Map(userIds.map((userId) => [userId, { abilityOf: userId }]));
+        })
+        .mockRejectedValueOnce(databaseUnreachable());
+      letter.authorize.mockResolvedValue({ allowed: false, refusal: 'not-found' });
+
+      const refusal = recheck.recheck(letter, [{ topic: 'letter:1' }]);
+      const sweep = recheck.recheckSubscriptions([{ client: reader.socket, topic: 'letter:1' }]);
+      release();
+      await Promise.all([refusal, sweep]);
+
+      expect(abilities.loadFreshUserAbilities).toHaveBeenCalledTimes(2);
+      expect(reader.emit.mock.calls).toEqual([
+        [LiveEvents.Revoked, { topic: 'letter:1', code: 'LIVE_TOPIC_NOT_FOUND' }],
+      ]);
+      expect(reader.leave).toHaveBeenCalledWith(liveTopicRoom('letter:1'));
     });
   });
 });

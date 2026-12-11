@@ -38,17 +38,20 @@ export const LIVE_RECHECK_EVENT = 'live:recheck';
  * How many subscribers' permission graphs one read holds (#1534). A graph is
  * large, and a read holds every graph it loads at once, so the subscribers of
  * a busy live topic are read a batch at a time, as the webhook dispatcher
- * reads its subscribers (#921).
+ * reads its subscribers (#921). Batches take turns across every re-check on
+ * the api process, so no more than one batch's graphs are held at once.
  */
 export const LIVE_GRAPH_READ_BATCH_SIZE = 100;
 
 /**
- * How many of a re-check's questions to a live topic type run at once
+ * How many questions to a live topic type run at once on the api process
  * (#1534), each about one socket's subscriber on one live topic. A type's
  * check may query the database, and the connection pool is small: Prisma's
- * default is twice the CPU count plus one. A busy live topic's re-check, or
- * a sweep of every socket on the api process, would otherwise take every
- * connection from the requests being served.
+ * default is twice the CPU count plus one. A busy live topic's re-check, a
+ * burst of domain events that each start one, or a sweep of every socket on
+ * the api process, would otherwise take every connection from the requests
+ * being served. Only one batch runs at a time, so this bounds every re-check
+ * on the api process together, not each on its own.
  */
 export const LIVE_RECHECK_CONCURRENCY = 10;
 
@@ -77,9 +80,12 @@ const LOGGED_TYPE_NAME_LENGTH = 100;
 
 /**
  * One socket's subscriber being re-checked on one live topic, with the ticket
- * that says how recent the re-check is (#1534).
+ * that says how recent the re-check is (#1534). A domain event's re-check
+ * claimed its ticket as the latest as it began; the sweep's claims it only
+ * as it acts (#1537), as `LiveSubscriptions` says.
  */
 interface Recheck {
+  readonly claimed: boolean;
   readonly client: Socket;
   readonly ticket: number;
   readonly topic: string;
@@ -139,6 +145,10 @@ function unavailableCode(error: unknown): string {
  *   client knows to re-subscribe rather than that access is gone. The sweep
  *   alone keeps a subscriber whose permissions it couldn't read (#1537).
  *
+ * The re-checks on an api process take turns a batch at a time, whatever
+ * started them, so a burst of domain events holds no more database
+ * connections, and no more permission graphs, than one re-check does.
+ *
  * A re-check and a subscribe of the same subscriber can run at once, and
  * neither holds a lock. A re-check marks the subscribes still in flight, and
  * takes its tickets, before its first await. It acts only once it has
@@ -155,6 +165,9 @@ function unavailableCode(error: unknown): string {
 export class LiveRecheck implements OnApplicationBootstrap {
   private readonly logger = new Logger(LiveRecheck.name);
   private namespace: Namespace | undefined;
+
+  /** The last batch to have taken its turn, settled whichever way it went (#1534). */
+  private lastBatch: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly abilities: AbilityService,
@@ -261,12 +274,15 @@ export class LiveRecheck implements OnApplicationBootstrap {
    * user's fresh ability once however many of their sockets and live topics
    * are named (#1534). For the sweep, which no domain event starts, so it
    * marks no subscribe stale, and keeps the subscribers whose permissions it
-   * couldn't read until the next sweep (#1537). Never rejects.
+   * couldn't read until the next sweep (#1537). Since it may end without a
+   * verdict, it claims its ticket only as it acts on one, and an older
+   * re-check's verdict still acts until then. Never rejects.
    */
   async recheckSubscriptions(pairs: readonly { client: Socket; topic: string }[]): Promise<void> {
     try {
+      const began = this.subscriptions.beginUnclaimedRecheck();
       await this.recheckAll(
-        pairs.map(({ client, topic }) => this.beginOne(client, topic)),
+        pairs.map(({ client, topic }): Recheck => ({ claimed: false, client, ticket: began, topic })),
         'keep',
       );
     } catch (error) {
@@ -346,9 +362,10 @@ export class LiveRecheck implements OnApplicationBootstrap {
 
   /**
    * The well-formed targets a live topic type gives for a domain event
-   * (#1534). When its `targets` throws, or returns something other than a
-   * list, nobody is re-checked for that type and the log says so. The other
-   * types the domain event affects are read on their own.
+   * (#1534). When its `targets` throws, returns something other than a list,
+   * or returns one that throws as it is read, nobody is re-checked for that
+   * type and the log says so. The other types the domain event affects are
+   * read on their own.
    */
   private targetsOf(
     event: string,
@@ -356,9 +373,9 @@ export class LiveRecheck implements OnApplicationBootstrap {
     type: LiveTopicType,
     payload: unknown,
   ): LiveRecheckTarget[] {
-    let returned: unknown;
+    // The check reads what `targets` returned, which may throw as it is read, so it is inside the catch too.
     try {
-      returned = entry.targets(payload);
+      return this.wellFormedTargets(entry.targets(payload), `Live topic type "${type.name}" answered "${event}"`);
     } catch (error) {
       logFailure(
         this.logger,
@@ -368,8 +385,6 @@ export class LiveRecheck implements OnApplicationBootstrap {
 
       return [];
     }
-
-    return this.wellFormedTargets(returned, `Live topic type "${type.name}" answered "${event}"`);
   }
 
   /**
@@ -400,12 +415,20 @@ export class LiveRecheck implements OnApplicationBootstrap {
    * target, marks the in-flight subscribes it covers, then takes a ticket for
    * every local socket and live topic it reaches. A socket several targets
    * reach on one live topic takes a ticket for each, and only the latest is
-   * checked.
+   * checked. A target whose live topic isn't the type's is dropped with a
+   * warning: a type's domain event re-checks only its own live topics, as a
+   * user-only target does.
    */
   private begin(type: LiveTopicType, targets: readonly LiveRecheckTarget[]): Recheck[] {
     const ofType = (topic: string): boolean => this.registry.typeOf(topic) === type;
+    const own = targets.filter(({ topic }) => topic === undefined || ofType(topic));
+    if (own.length < targets.length) {
+      this.logger.warn(
+        `Live re-check of live topic type "${type.name}" was given ${targets.length - own.length} of ${targets.length} targets whose live topic is not of that type; they are dropped`,
+      );
+    }
 
-    return targets.flatMap((target) => {
+    return own.flatMap((target) => {
       this.subscriptions.markStale(target, ofType, type.name);
 
       return this.subscribersOf(target, ofType).map(([client, topic]) => this.beginOne(client, topic));
@@ -413,18 +436,23 @@ export class LiveRecheck implements OnApplicationBootstrap {
   }
 
   private beginOne(client: Socket, topic: string): Recheck {
-    return { client, ticket: this.subscriptions.beginRecheck(client, topic), topic };
+    return { claimed: true, client, ticket: this.subscriptions.beginRecheck(client, topic), topic };
   }
 
   /**
    * The local sockets a target reaches, each with the live topic to check it
    * on (#1534): one user's sockets on one live topic, every socket on a live
    * topic, or one user's sockets on each live topic of the type they follow.
+   * One user's sockets are found from their own room, which holds a few,
+   * rather than from a live topic's, which may hold thousands.
    */
   private subscribersOf({ topic, userId }: LiveRecheckTarget, ofType: (topic: string) => boolean): [Socket, string][] {
     if (topic !== undefined) {
-      const followers = this.socketsIn(liveTopicRoom(topic));
-      const reached = userId === undefined ? followers : followers.filter(({ rooms }) => rooms.has(userRoom(userId)));
+      const room = liveTopicRoom(topic);
+      const reached =
+        userId === undefined
+          ? this.socketsIn(room)
+          : this.socketsIn(userRoom(userId)).filter(({ rooms }) => rooms.has(room));
 
       return reached.map((client) => [client, topic]);
     }
@@ -455,9 +483,11 @@ export class LiveRecheck implements OnApplicationBootstrap {
   }
 
   /**
-   * Runs the re-checks a batch of subscribers at a time, so the permission
-   * graphs held at once stay bounded however many follow a live topic
-   * (#1534).
+   * Runs the re-checks a batch of subscribers at a time, each batch taking
+   * its turn after every batch already waiting on the api process, so the
+   * permission graphs held and the database connections used at once stay
+   * bounded however many follow a live topic, and however many re-checks a
+   * burst of domain events starts (#1534).
    */
   private async recheckAll(rechecks: readonly Recheck[], unreadable: Unreadable): Promise<void> {
     const bySubscriber = new Map<string, Recheck[]>();
@@ -473,8 +503,21 @@ export class LiveRecheck implements OnApplicationBootstrap {
 
     const subscribers = [...bySubscriber];
     for (let start = 0; start < subscribers.length; start += LIVE_GRAPH_READ_BATCH_SIZE) {
-      await this.recheckBatch(subscribers.slice(start, start + LIVE_GRAPH_READ_BATCH_SIZE), unreadable);
+      const batch = subscribers.slice(start, start + LIVE_GRAPH_READ_BATCH_SIZE);
+      await this.inTurn(() => this.recheckBatch(batch, unreadable));
     }
+  }
+
+  /**
+   * Runs a batch once the batch before it on the api process has settled
+   * (#1534). A batch never rejects, but one that did would still let the next
+   * take its turn.
+   */
+  private inTurn(batch: () => Promise<void>): Promise<void> {
+    const turn = this.lastBatch.then(batch);
+    this.lastBatch = turn.catch(() => undefined);
+
+    return turn;
   }
 
   /**
@@ -586,18 +629,21 @@ export class LiveRecheck implements OnApplicationBootstrap {
   /**
    * Whether the re-check may still act on its socket: it is connected and in
    * the live topic's room, and no join and no newer re-check came after the
-   * re-check's ticket (#1534). A socket that disconnected, or left the live topic, is sent
-   * nothing for it. For such a socket this also forgets what was held about
-   * the live topic, so nothing of a closed socket stays behind.
+   * re-check's ticket (#1534), nor a claimed one after the sweep's (#1537).
+   * A socket that disconnected, or left the live topic, is sent nothing for
+   * it. For such a socket this also forgets what was held about the live
+   * topic, so nothing of a closed socket stays behind.
    */
-  private standsOrForget({ client, ticket, topic }: Recheck): boolean {
+  private standsOrForget({ claimed, client, ticket, topic }: Recheck): boolean {
     if (!client.connected || !client.rooms.has(liveTopicRoom(topic))) {
       this.subscriptions.forget(client, topic);
 
       return false;
     }
 
-    return this.subscriptions.mayAct(client, topic, ticket);
+    return claimed
+      ? this.subscriptions.mayAct(client, topic, ticket)
+      : this.subscriptions.mayActUnclaimed(client, topic, ticket);
   }
 
   /**
@@ -623,6 +669,11 @@ export class LiveRecheck implements OnApplicationBootstrap {
     const { client, topic } = recheck;
     if (!this.standsOrForget(recheck)) {
       return;
+    }
+
+    // The sweep claims its ticket only now it has a verdict, so an older re-check can't undo it (#1537).
+    if (!recheck.claimed) {
+      this.subscriptions.claimRecheck(client, topic, recheck.ticket);
     }
 
     if (verdict.allowed) {

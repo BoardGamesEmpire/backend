@@ -428,10 +428,11 @@ describe('LiveRecheck (over a real socket) (#1534)', () => {
 
       const older = noteChanged([{ topic }]);
       await held.started;
-      // A second domain event's re-check starts later and finds the subscriber allowed.
-      await noteChanged([{ topic }]);
+      // A second domain event's re-check starts later, waits for the older one's batch to finish, and finds the
+      // subscriber allowed.
+      const newer = noteChanged([{ topic }]);
       held.release();
-      await older;
+      await Promise.all([older, newer]);
 
       await sentinel(alice, ALICE);
       expect(frames).toEqual([SENTINEL]);
@@ -510,6 +511,25 @@ describe('LiveRecheck (over a real socket) (#1534)', () => {
         subscribed: { topic, correlationId: frame.correlationId, state: { owner: true, checkedAgain: true } },
       });
       expect(fresh.mock.calls).toEqual([[[ALICE]]]);
+      expect(membersOf(topic)).toEqual([alice.id]);
+      expect(subscriptions.inFlightCount()).toBe(0);
+    });
+
+    // A grant can admit a subscriber whose first check refused them, so a
+    // refusal the re-check overtook is asked again, as an allow is (#1534).
+    it('joins on the second answer when its first answer refused the subscriber before a re-check (#1534)', async () => {
+      const alice = await connectedAs(ALICE);
+      const topic = noteTopic(ALICE, 'n');
+      // The type's first answer was decided before the grant: refused.
+      const held = harness.holdNextAuthorize(async () => ({ allowed: false, refusal: 'not-found' }));
+      const frame = { correlationId: randomUUID(), topic };
+
+      const answer = harness.subscribe(alice, frame);
+      await held.started;
+      await recheck.recheck(note, [{ topic, userId: ALICE }]);
+      held.release();
+
+      expect(await answer).toMatchObject({ subscribed: { topic, correlationId: frame.correlationId } });
       expect(membersOf(topic)).toEqual([alice.id]);
       expect(subscriptions.inFlightCount()).toBe(0);
     });
