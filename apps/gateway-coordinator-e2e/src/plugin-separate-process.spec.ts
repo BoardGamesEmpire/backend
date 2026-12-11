@@ -208,9 +208,11 @@ describeOnSupportedNode('a DataGateway plugin in a separate process', () => {
     expect(after.parentPid).toBe(coordinator().pid);
 
     await expectStillOn('crashOnce');
-    await until('the restarted process is recorded as ready', async () =>
-      (await db().pluginProcessLoad.findMany({ where: { slug: PLUGINS.crashOnce.slug } })).every(({ ready }) => ready),
-    );
+    await until('the restarted process is recorded as ready', async () => {
+      const records = await db().pluginProcessLoad.findMany({ where: { slug: PLUGINS.crashOnce.slug } });
+
+      return records.length > 0 && records.every(({ ready }) => ready);
+    });
   });
 
   it("a crash in one plugin's process leaves the coordinator and another plugin serving", async () => {

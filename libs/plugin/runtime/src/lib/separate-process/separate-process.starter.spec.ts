@@ -453,7 +453,7 @@ describe('SeparateProcessPluginStarter (#197)', () => {
     });
 
     // Nest finds the supervisor's shutdown hook by its name.
-    it('lets go of a process still starting again when the container shuts down', async () => {
+    it('starts nothing once the container shuts down while a restart waits for its backoff', async () => {
       const { starter, testing } = await container();
       await starter.start(input);
       pluginProcess.crash();

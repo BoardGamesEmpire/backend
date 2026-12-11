@@ -169,7 +169,7 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
     await loader.loadAllEnabled();
 
     expect(registry.has('demo-sink')).toBe(true);
-    expect(db.plugin.update).toHaveBeenCalledWith({
+    expect(db.plugin.updateMany).toHaveBeenCalledWith({
       where: { id: 'plugin-1' },
       data: { restartRequired: false },
     });
@@ -182,9 +182,10 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
 
     await loader.loadAllEnabled();
 
-    expect(db.plugin.update).toHaveBeenCalledTimes(1);
-    expect(db.plugin.update).toHaveBeenCalledWith({
-      where: { id: 'plugin-1' },
+    expect(db.plugin.update).not.toHaveBeenCalled();
+    expect(db.plugin.updateMany).toHaveBeenCalledTimes(1);
+    expect(db.plugin.updateMany).toHaveBeenCalledWith({
+      where: { id: 'plugin-1', enabled: true },
       data: { loadFailed: false, loadError: null, restartRequired: false },
     });
   });
@@ -197,6 +198,7 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
 
     expect(registry.has('demo-sink')).toBe(true);
     expect(db.plugin.update).not.toHaveBeenCalled();
+    expect(db.plugin.updateMany).not.toHaveBeenCalled();
   });
 
   /**

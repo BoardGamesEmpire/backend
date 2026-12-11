@@ -397,6 +397,39 @@ describe('PluginDataGatewaySource', () => {
       },
     );
 
+    // A driver the gateway registry holds from before the crash would
+    // otherwise serve a call that fails as the process gone, and counts
+    // toward switching the DataGateway off. Not loaded, the call is refused,
+    // and the registry lets go of that driver.
+    it('is not loaded between a crash and the restart, and is once the next process runs the plugin', async () => {
+      const pluginProcess = { productKind: 'function' } as unknown as PluginProcess;
+      let running: PluginProcess | null = pluginProcess;
+      const processSource: ProcessSource = {
+        slug: SLUG,
+        generation: () => 1,
+        dispose: async () => undefined,
+        current: () => {
+          if (running === null) {
+            throw new PluginProcessExitedError(SLUG);
+          }
+
+          return running;
+        },
+      };
+      load(dataGatewayProcessProduct(processSource), { executionMode: PluginExecutionMode.SeparateProcess });
+
+      await expect(source.isLoaded(routedPlugin())).resolves.toBe(true);
+
+      running = null;
+
+      await expect(source.isLoaded(routedPlugin())).resolves.toBe(false);
+      expect(plugins.has(SLUG)).toBe(true);
+
+      running = pluginProcess;
+
+      await expect(source.isLoaded(routedPlugin())).resolves.toBe(true);
+    });
+
     // What the coordinator registers for such a plugin, over a source that
     // answers no process from a crash until the next one has loaded the plugin.
     it('refuses a build between a crash and the restart, and builds once the next process runs the plugin', async () => {

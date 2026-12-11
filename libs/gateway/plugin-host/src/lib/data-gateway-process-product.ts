@@ -9,6 +9,7 @@ import type { Observable } from 'rxjs';
 import { defer, from, lastValueFrom, switchMap, takeUntil, timer } from 'rxjs';
 import { failingAfter, PLUGIN_DRIVER_BUILD_TIMEOUT_MS } from './plugin-data-gateway.source';
 import { PluginDataGatewayBuildError, PluginDataGatewayBuildTimeoutError } from './plugin-host.errors';
+import { heldProcess, reachesItsProcessThrough } from './process-product-source';
 
 const logger = new Logger('DataGatewayProcessProduct');
 
@@ -70,6 +71,9 @@ function currentProcess(source: ProcessSource): { generation: number; pluginProc
   return { generation: source.generation(), pluginProcess: source.current() };
 }
 
+/** What `buildDriver` answers: the driver the process built, or what it gave when it holds no driver for it. */
+type Built = HeldDriver | { readonly answer: unknown };
+
 /**
  * Invokes the plugin's driver factory in the process `source` answers now,
  * and answers the driver it built there, or what it gave when the process
@@ -81,16 +85,13 @@ function currentProcess(source: ProcessSource): { generation: number; pluginProc
  * in-process, and refused with the `PluginDataGatewayBuildError` the source
  * refuses it with there.
  *
- * `bound` decides how long the driver factory has: the first build is
- * bounded by the plugin DataGateway source, which calls it, and a build
- * after a restart bounds itself (see `ProcessDriver`).
+ * Nothing here bounds it. Whoever waits for it bounds the wait, and lets go
+ * of a driver it answers once nobody waits: the plugin DataGateway source
+ * for the first build, and `ProcessDriver` for a build after a restart.
  */
-async function buildDriver(
-  source: ProcessSource,
-  bound: (invoking: Observable<unknown>) => Observable<unknown> = (invoking) => invoking,
-): Promise<HeldDriver | { readonly answer: unknown }> {
+async function buildDriver(source: ProcessSource): Promise<Built> {
   const { generation, pluginProcess } = currentProcess(source);
-  const answer = await lastValueFrom(bound(pluginProcess.call({ kind: 'product' }, 'invoke', [])), {
+  const answer = await lastValueFrom(pluginProcess.call({ kind: 'product' }, 'invoke', []), {
     defaultValue: undefined,
   });
 
@@ -101,25 +102,12 @@ async function buildDriver(
   const held: HeldDriver = { driverId: answer.driverId, generation, pluginProcess };
 
   if (!isDataGatewayDriver(driverShapeOf(answer.operations))) {
-    await letGoOfRefused(source.slug, held);
+    await letGoOfUnused(source.slug, held);
 
     throw new PluginDataGatewayBuildError(source.slug);
   }
 
   return held;
-}
-
-/** The process `source` answers now, or null once the source has let go of it. */
-function heldProcess(source: ProcessSource): PluginProcess | null {
-  try {
-    return source.current();
-  } catch (err) {
-    if (err instanceof PluginProcessExitedError) {
-      return null;
-    }
-
-    throw err;
-  }
 }
 
 /** Settles once `disposing` has ended. Quiet when the process has exited meanwhile. */
@@ -147,14 +135,14 @@ function disposeIn(pluginProcess: PluginProcess, target: Parameters<PluginProces
 }
 
 /**
- * Has the process dispose of a driver the server refused, as the plugin
- * DataGateway source disposes of one in-process: a failure is logged, and
- * the refusal goes on (#1686). So is a dispose still running after
- * {@link REFUSED_DRIVER_DISPOSE_WAIT_MS}, which the server stops waiting
- * for: nothing else bounds a build after a restart, and every operation of
- * the driver waits on that build (#197).
+ * Has the process dispose of a driver the server won't use: one it refused,
+ * or one a build after a restart answered once nobody waited for it. As the
+ * plugin DataGateway source disposes of such a driver in-process, a failure
+ * is logged, and nothing else hears of it (#1686). So is a dispose still
+ * running after {@link REFUSED_DRIVER_DISPOSE_WAIT_MS}, which the server
+ * stops waiting for, so a build always settles (#197).
  */
-async function letGoOfRefused(slug: string, held: HeldDriver): Promise<void> {
+async function letGoOfUnused(slug: string, held: HeldDriver): Promise<void> {
   const disposing = held.pluginProcess.call({ kind: 'driver', driverId: held.driverId }, 'dispose', []);
 
   try {
@@ -267,27 +255,59 @@ class ProcessDriver {
    * a driver there, the operation fails with the `PluginDataGatewayBuildError`
    * a failed build fails with, and the next one tries again.
    *
-   * The driver factory there has {@link PLUGIN_DRIVER_BUILD_TIMEOUT_MS}, as
-   * it had for the first build, which the plugin DataGateway source bounds.
-   * Nothing bounds this one from outside, and every operation waits on it:
-   * one that never settled would hold them all until the process next
-   * started again. Past the bound the operations waiting fail with the
-   * `PluginDataGatewayBuildTimeoutError` a slow first build fails with, the
-   * process is told nobody waits for the driver, so it disposes of one that
-   * comes late, and the next operation tries again.
+   * The operations waiting on it wait {@link PLUGIN_DRIVER_BUILD_TIMEOUT_MS}
+   * at most, as long as the plugin DataGateway source waits for the first
+   * build, and the whole build counts against it, the dispose of a driver it
+   * refuses included. Nothing bounds this one from outside, and every
+   * operation waits on it: one that never settled would hold them all until
+   * the process next started again. Past the bound they fail with the
+   * `PluginDataGatewayBuildTimeoutError` a slow first build fails with, and
+   * the next operation tries again.
+   *
+   * The server goes on listening past the bound, as the source does for a
+   * first build, so a driver the process hands over late is disposed of
+   * there, never left in it (#197). Were the server to stop listening, a
+   * driver answered as it did would reach nobody, and the process would no
+   * longer be running the call to let go of it.
    */
   private async rebuild(): Promise<HeldDriver> {
     const { slug } = this.source;
-    const built = await buildDriver(this.source, (invoking) =>
-      within(
-        PLUGIN_DRIVER_BUILD_TIMEOUT_MS,
-        invoking,
-        () => new PluginDataGatewayBuildTimeoutError(slug, PLUGIN_DRIVER_BUILD_TIMEOUT_MS),
-      ),
-    );
+    const building = buildDriver(this.source);
+    const outOfTime = Symbol('out of time');
+    let timer: NodeJS.Timeout | undefined;
+    const waitedLongEnough = new Promise<typeof outOfTime>((resolve) => {
+      timer = setTimeout(() => resolve(outOfTime), PLUGIN_DRIVER_BUILD_TIMEOUT_MS);
+
+      // A wait for a plugin is no reason to keep the process from exiting.
+      timer.unref();
+    });
+
+    let built: Built | typeof outOfTime;
+
+    try {
+      built = await Promise.race([building, waitedLongEnough]);
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (built === outOfTime) {
+      void building.then(
+        async (late) => {
+          if ('driverId' in late) {
+            await letGoOfUnused(slug, late);
+          }
+        },
+        (err: unknown) =>
+          logger.warn(
+            `Plugin '${slug}' failed to build its DataGateway driver again, after the server had stopped waiting for it: ${describeThrown(err)}`,
+          ),
+      );
+
+      throw new PluginDataGatewayBuildTimeoutError(slug, PLUGIN_DRIVER_BUILD_TIMEOUT_MS);
+    }
 
     if (!('driverId' in built)) {
-      throw new PluginDataGatewayBuildError(this.source.slug);
+      throw new PluginDataGatewayBuildError(slug);
     }
 
     this.held = built;
@@ -299,6 +319,12 @@ class ProcessDriver {
    * Disposes of the driver in the process that holds it, once. Nothing is
    * sent when that process is gone, or the source has let go of it: the
    * driver went with it (#1686).
+   *
+   * A build after a restart that is under way is waited for first, so the
+   * driver it hands over is the one disposed of, rather than left in the
+   * process once the proxy has been let go of (#197). The wait is the
+   * build's own bound at most, and whoever disposes the driver bounds its
+   * wait for this.
    */
   private dispose(): Promise<void> {
     this.disposal ??= this.disposeOnce();
@@ -307,6 +333,8 @@ class ProcessDriver {
   }
 
   private async disposeOnce(): Promise<void> {
+    await this.rebuilding?.catch(() => undefined);
+
     const { held } = this;
 
     if (heldProcess(this.source) === null || this.source.generation() !== held.generation) {
@@ -358,6 +386,10 @@ export function dataGatewayProcessProduct(source: ProcessSource): unknown {
 
     return 'driverId' in built ? new ProcessDriver(source, built).asDriver() : built.answer;
   };
+
+  // So the plugin DataGateway source can tell the plugin is between
+  // processes, and refuse it as not loaded until the next one runs it.
+  reachesItsProcessThrough(driverFactory, source);
 
   return Object.assign(driverFactory, {
     dispose: async (): Promise<void> => {

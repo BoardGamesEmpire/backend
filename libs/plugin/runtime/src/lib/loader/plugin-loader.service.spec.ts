@@ -81,6 +81,17 @@ describe('PluginLoaderService', () => {
   const context: PluginContext = {} as PluginContext;
   const validateMock = validatePluginManifest as jest.MockedFunction<typeof validatePluginManifest>;
 
+  /** When every row `makePluginRow` makes was installed, unless a case says otherwise. */
+  const INSTALLED_AT = new Date('2026-10-01T00:00:00Z');
+
+  /** The quarantine's guard on the copy that failed: its row, install and artifact, not uninstalled (#1094, #197). */
+  const copyGuard = (id: string, installedAt = INSTALLED_AT) => ({
+    id,
+    installedSha256: 'a'.repeat(64),
+    installedAt,
+    uninstalledAt: null,
+  });
+
   const makePluginRow = (overrides: Partial<Plugin> = {}): Plugin =>
     ({
       id: 'plugin-1',
@@ -90,7 +101,7 @@ describe('PluginLoaderService', () => {
       scope: PluginScope.Server,
       enabled: true,
       installedSha256: 'a'.repeat(64),
-      installedAt: new Date('2026-10-01T00:00:00Z'),
+      installedAt: INSTALLED_AT,
       manifestJson: { slug: 'demo-sink' },
       config: { apiKey: 'k' },
       loadFailed: false,
@@ -358,10 +369,31 @@ describe('PluginLoaderService', () => {
 
       await loader.loadAllEnabled();
 
-      expect(db.plugin.update).toHaveBeenCalledWith({
-        where: { id: row.id },
+      expect(db.plugin.updateMany).toHaveBeenCalledWith({
+        where: { id: row.id, enabled: true },
         data: { loadFailed: false, loadError: null },
       });
+    });
+
+    // A plugin in a separate process can crash its way into a new quarantine
+    // while a slow write of its record holds up the end of its load. That
+    // quarantine's failure is the one a server admin must see (#197).
+    it('clears a failure only while the row is still switched on, and logs no recovery when it is not', async () => {
+      const row = makePluginRow({ loadFailed: true, loadError: 'old failure' });
+      db.plugin.findMany.mockResolvedValue([row]);
+      directories.resolve.mockResolvedValue(await scaffoldDirectory(row.slug));
+      importer.importModule.mockResolvedValue({ default: jest.fn().mockReturnValue({}) });
+      db.plugin.updateMany.mockResolvedValue({ count: 0 });
+      const log = jest.spyOn(Logger.prototype, 'log').mockImplementation();
+
+      await loader.loadAllEnabled();
+
+      expect(db.plugin.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: row.id, enabled: true } }),
+      );
+      expect(log).not.toHaveBeenCalledWith(expect.stringContaining('recovered from a prior load failure'));
+      expect(registry.isEnabled(row.slug)).toBe(true);
+      log.mockRestore();
     });
 
     it('is idempotent: a second run skips already-registered plugins without re-importing or quarantining', async () => {
@@ -388,16 +420,27 @@ describe('PluginLoaderService', () => {
       db.plugin.findMany.mockResolvedValue([row]);
       directories.resolve.mockResolvedValue(await scaffoldDirectory(row.slug));
       let imported!: (namespace: Record<string, unknown>) => void;
-      importer.importModule.mockReturnValue(
-        new Promise((resolveImport) => {
+      let importing!: () => void;
+      const reachedImport = new Promise<void>((reached) => {
+        importing = reached;
+      });
+      importer.importModule.mockImplementation(() => {
+        importing();
+
+        return new Promise((resolveImport) => {
           imported = resolveImport;
-        }),
-      );
+        });
+      });
 
       const first = loader.loadAllEnabled();
       const second = loader.loadAllEnabled();
-      // Long enough for both passes to reach the import, were they both running.
-      await new Promise((settle) => setImmediate(settle));
+      // The first pass reads the plugin's files before it imports, and a
+      // second that ran beside it would be reading them too: it must not
+      // have read the rows yet.
+      await reachedImport;
+
+      expect(db.plugin.findMany).toHaveBeenCalledTimes(1);
+
       imported({ default: jest.fn().mockReturnValue({}) });
       await Promise.all([first, second]);
 
@@ -455,6 +498,7 @@ describe('PluginLoaderService', () => {
       await loader.loadAllEnabled();
 
       expect(db.plugin.update).not.toHaveBeenCalled();
+      expect(db.plugin.updateMany).not.toHaveBeenCalled();
     });
   });
 
@@ -660,20 +704,24 @@ describe('PluginLoaderService', () => {
 
       await buildLoader(separateOptions, oldNode).loadAllEnabled();
 
-      expect(db.plugin.update).toHaveBeenCalledTimes(1);
-      expect(db.plugin.update).toHaveBeenCalledWith({ where: { id: 'plugin-1' }, data: { restartRequired: false } });
+      expect(db.plugin.update).not.toHaveBeenCalled();
+      expect(db.plugin.updateMany).toHaveBeenCalledTimes(1);
+      expect(db.plugin.updateMany).toHaveBeenCalledWith({
+        where: { id: 'plugin-1' },
+        data: { restartRequired: false },
+      });
       error.mockRestore();
     });
 
     it('a failed write of the skip is logged and quarantines nothing (#197)', async () => {
       db.plugin.findMany.mockResolvedValue([gatewayRow({ restartRequired: true })]);
       recorder.recordNotRunning.mockRejectedValue(new Error('db blip'));
-      db.plugin.update.mockRejectedValue(new Error('db down'));
+      db.plugin.updateMany.mockRejectedValue(new Error('db down'));
       const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
 
       await buildLoader(separateOptions, oldNode).loadAllEnabled();
 
-      expect(db.plugin.updateMany).not.toHaveBeenCalled();
+      expect(db.plugin.update).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
       // Through logFailure, so each record keeps its stack (#1426).
       expect(error).toHaveBeenCalledWith(expect.stringContaining('db blip'), expect.stringContaining('Error: db blip'));
@@ -870,7 +918,7 @@ describe('PluginLoaderService', () => {
       await buildLoader(separateOptions, newNode).loadAllEnabled();
 
       expect(db.plugin.updateMany).toHaveBeenCalledWith({
-        where: { id: row.id, installedSha256: row.installedSha256, enabled: true },
+        where: { ...copyGuard(row.id), enabled: true },
         data: { enabled: false },
       });
       expect(db.plugin.update).toHaveBeenCalledWith(
@@ -990,11 +1038,11 @@ describe('PluginLoaderService', () => {
       await loader.loadAllEnabled();
 
       expect(db.plugin.updateMany).toHaveBeenCalledWith({
-        where: { id: 'plugin-broken', installedSha256: 'a'.repeat(64), enabled: true },
+        where: { ...copyGuard('plugin-broken'), enabled: true },
         data: { enabled: false },
       });
       expect(db.plugin.update).toHaveBeenCalledWith({
-        where: { id: 'plugin-broken', installedSha256: 'a'.repeat(64) },
+        where: copyGuard('plugin-broken'),
         data: { loadFailed: true, loadError: 'import exploded' },
         select: { id: true, slug: true, enabled: true, loadFailed: true, loadError: true },
       });
@@ -1045,9 +1093,7 @@ describe('PluginLoaderService', () => {
       await loader.loadAllEnabled();
 
       expect(db.plugin.update).toHaveBeenCalledTimes(1);
-      expect(db.plugin.update).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { id: 'plugin-moved', installedSha256: 'a'.repeat(64) } }),
-      );
+      expect(db.plugin.update).toHaveBeenCalledWith(expect.objectContaining({ where: copyGuard('plugin-moved') }));
       expect(emitter.emit).not.toHaveBeenCalled();
       expect(configService.evict).toHaveBeenCalledWith('moved-sink');
       expect(registry.has('moved-sink')).toBe(false);
@@ -1366,7 +1412,7 @@ describe('PluginLoaderService', () => {
       directories.resolve.mockResolvedValue(await scaffoldDirectory(row.slug));
       importer.importModule.mockResolvedValue({ default: jest.fn().mockReturnValue({ dispose }) });
       // The recovery write after `register` is the one step that can still fail the load.
-      db.plugin.update.mockRejectedValueOnce(new Error('recovery write failed'));
+      db.plugin.updateMany.mockRejectedValueOnce(new Error('recovery write failed'));
       const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
 
       await loader.loadAllEnabled();
@@ -1385,7 +1431,7 @@ describe('PluginLoaderService', () => {
       db.plugin.findMany.mockResolvedValue([row]);
       directories.resolve.mockResolvedValue(await scaffoldDirectory(row.slug));
       importer.importModule.mockResolvedValue({ default: jest.fn().mockReturnValue({ dispose }) });
-      db.plugin.update.mockImplementationOnce((async () => {
+      db.plugin.updateMany.mockImplementationOnce((async () => {
         // Something let go of this copy, and registered another, meanwhile.
         await registry.drop(row.slug);
         registry.register(row.slug, { slug: row.slug, dispose: disposeOfOther } as unknown as LoadedPlugin, {
@@ -1393,7 +1439,7 @@ describe('PluginLoaderService', () => {
         });
 
         throw new Error('recovery write failed');
-      }) as unknown as typeof db.plugin.update);
+      }) as unknown as typeof db.plugin.updateMany);
       const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
 
       await loader.loadAllEnabled();
@@ -1910,7 +1956,7 @@ describe('PluginLoaderService', () => {
           category: PluginCategory.DataGateway,
           scope: PluginScope.Server,
           sha256: sha('a'),
-          installedAt: new Date('2026-10-01T00:00:00Z'),
+          installedAt: INSTALLED_AT,
           manifest,
           instance: {},
         },
@@ -1935,11 +1981,11 @@ describe('PluginLoaderService', () => {
       expect(configService.evict).toHaveBeenCalledWith('crashy-gateway');
       expect(secretSnapshots.evict).toHaveBeenCalledWith('crashy-gateway');
       expect(db.plugin.updateMany).toHaveBeenCalledWith({
-        where: { id: 'plugin-crashy', installedSha256: 'a'.repeat(64), enabled: true },
+        where: { ...copyGuard('plugin-crashy'), enabled: true },
         data: { enabled: false },
       });
       expect(db.plugin.update).toHaveBeenCalledWith({
-        where: { id: 'plugin-crashy', installedSha256: 'a'.repeat(64) },
+        where: copyGuard('plugin-crashy'),
         data: { loadFailed: true, loadError: crashed.message },
         select: { id: true, slug: true, enabled: true, loadFailed: true, loadError: true },
       });
@@ -2007,18 +2053,50 @@ describe('PluginLoaderService', () => {
 
       expect(db.plugin.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { id: 'plugin-crashy', installedSha256: 'a'.repeat(64), enabled: true },
+          where: { ...copyGuard('plugin-crashy'), enabled: true },
         }),
       );
-      expect(db.plugin.update).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { id: 'plugin-crashy', installedSha256: 'a'.repeat(64) } }),
-      );
+      expect(db.plugin.update).toHaveBeenCalledWith(expect.objectContaining({ where: copyGuard('plugin-crashy') }));
       expect(emitter.emit).not.toHaveBeenCalled();
       expect(dispose).toHaveBeenCalledTimes(1);
       expect(registry.has('crashy-gateway')).toBe(false);
       expect(warn).toHaveBeenCalledWith(
-        "Left plugin 'crashy-gateway' enabled: its row no longer names the artifact that stopped running",
+        "Left plugin 'crashy-gateway' as it is: its row no longer names the install that stopped running",
       );
+      warn.mockRestore();
+      error.mockRestore();
+    });
+
+    // Uninstalled and installed again from the same artifact while the old
+    // copy's process ran on: the row keeps its id and checksum, and only its
+    // install time says it is another install, which the old copy's crashes
+    // say nothing about. An uninstall that nothing followed leaves a
+    // tombstone, which no quarantine writes on either (#197).
+    it.each<[string, Partial<Plugin>]>([
+      ['installed again from the same artifact', { installedAt: new Date('2026-11-01T00:00:00Z') }],
+      ['uninstalled', { enabled: false, uninstalledAt: new Date('2026-11-01T00:00:00Z') }],
+    ])('guards both writes on the install that ran, so a row %s since is left as it is', async (_since, moved) => {
+      db.plugin.findUnique.mockResolvedValue(makePluginRow({ id: 'plugin-crashy', slug: 'crashy-gateway', ...moved }));
+      db.plugin.updateMany.mockResolvedValue({ count: 0 });
+      db.plugin.update.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('No record was found for an update.', {
+          code: 'P2025',
+          clientVersion: 'test',
+        }),
+      );
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+
+      await loader.quarantineRunning('crashy-gateway', dispose, crashed);
+
+      expect(db.plugin.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { ...copyGuard('plugin-crashy', INSTALLED_AT), enabled: true } }),
+      );
+      expect(db.plugin.update).toHaveBeenCalledWith(
+        expect.objectContaining({ where: copyGuard('plugin-crashy', INSTALLED_AT) }),
+      );
+      expect(emitter.emit).not.toHaveBeenCalled();
+      expect(dispose).toHaveBeenCalledTimes(1);
       warn.mockRestore();
       error.mockRestore();
     });

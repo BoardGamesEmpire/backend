@@ -19,8 +19,11 @@ network connection, and starts no process or worker. Everything your plugin
 does through its `PluginContext` (logging, settings, plugin secrets, events
 and outbound HTTP) goes to the server and back. It is not a sandbox. It keeps
 a plugin from reaching what it shouldn't by accident, and a plugin that
-crashes, hangs or runs out of memory ends only its own process, which the
-server starts again. Three crashes within ten minutes quarantine the plugin.
+crashes, hangs or exhausts its JavaScript heap ends only its own process,
+which the server starts again. The heap cap doesn't cover `Buffer` or
+`ArrayBuffer` memory: the server's memory limit bounds that, for the server
+and every plugin together. Three crashes within ten minutes quarantine the
+plugin.
 [ADR 0010](../../../docs/adr/0010-plugins-run-in-a-child-process-without-network-access.md)
 says why, and what it doesn't cover.
 
@@ -40,11 +43,12 @@ Write a plugin that works in both modes:
   functions or class instances whose methods matter. In a separate process a
   payload that can't be cloned throws `DataCloneError` from `emit`;
   in-process it goes through as it is.
-- **A data-gateway plugin's driver factory returns an object** whose methods
-  are the driver's operations, found on the object or its prototypes. A
-  function carrying the operations as properties can't cross to the server,
-  and a `Proxy` whose `get` trap makes up methods its keys don't list is
-  refused. If reading an operation throws, the server refuses the driver.
+- **A data-gateway plugin's driver factory returns a driver whose operations
+  can be found by name**: an object whose methods are the driver's
+  operations, on the object or its prototypes, or a function carrying them
+  as properties. A `Proxy` whose `get` trap makes up methods its keys don't
+  list is refused. If reading an operation throws, the server refuses the
+  driver.
 - **Tell errors apart by `name` and `code`, never `instanceof`.** An error
   that crosses from the server is rebuilt in your process, and in-process
   your bundled copy of this package isn't the server's either.
@@ -71,11 +75,12 @@ same. A DataGateway driver's own `dispose` is called when the server drops
 that driver, and gets 5 seconds: as long as the server waits for all its
 drivers at shutdown, before it disposes the plugins themselves.
 
-In a separate process, the server's 10 seconds cover the whole stop of your
-process. Your process lets go in two steps, each with 4 seconds to settle:
-first the dispose of every driver it still holds, together, then your
-product's dispose hook. Then the process ends. Keep each hook well inside
-4 seconds and it fits in both modes.
+In a separate process, the server waits those 10 seconds and a 2 second
+margin, 12 in all, for the whole stop of your process. Your process lets go
+in two steps, each with 4 seconds to settle: first the dispose of every
+driver it still holds, together, then your product's dispose hook. Then the
+process ends. Keep each hook well inside 4 seconds and it fits in both
+modes.
 
 ## Building
 

@@ -62,9 +62,10 @@ const refusalStatus = (refusal: GatewayRoutingRefusedError): RpcException =>
  * fails with a `PluginDataGatewayCallTimeoutError`, which carries
  * DEADLINE_EXCEEDED and is relayed as that status (#1355), the one a remote
  * DataGateway's call will fail with once remote calls gain a deadline (#722).
- * A call to a plugin whose separate process has exited fails with a
+ * A call under way when the plugin's separate process exits fails with a
  * `PluginProcessExitedError`, which carries UNAVAILABLE and is relayed as
- * that status (#197).
+ * that status. One made while the plugin has no process, until the server
+ * has started the next, is refused as not loaded (#197).
  *
  * The handlers take the call's metadata as Nest's gRPC server passes it,
  * after the request. It is optional in each signature because the generated

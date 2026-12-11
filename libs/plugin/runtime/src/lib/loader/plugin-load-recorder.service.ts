@@ -314,9 +314,17 @@ export class PluginLoadRecorder implements BeforeApplicationShutdown {
 
         try {
           // Each record is read from memory as the loop reaches it, so one
-          // marked ready before then is written ready.
+          // marked ready before then is written ready. A row that fails is
+          // logged and left pending for the next tick (see `writeNow`), and
+          // the rows after it are still written: one that can't be written
+          // must not keep another, a plugin whose process has gone, saying
+          // ready (#197).
           for (const [slug, load] of this.loads) {
-            await this.writeNow(slug, load, now);
+            try {
+              await this.writeNow(slug, load, now);
+            } catch (err) {
+              logFailure(this.logger, `Failed to write plugin '${slug}''s load record again`, err);
+            }
           }
         } finally {
           this.rewriting = false;

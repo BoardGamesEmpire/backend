@@ -844,6 +844,7 @@ describe('PluginProcessSupervisor (#197)', () => {
   it('supervises from the root scope, with nothing of whoever started the plugin or turns the clock', async () => {
     const inScope = new AsyncLocalStorage<string>();
     const seen: Record<string, string | undefined> = {};
+    const recordWrites: (string | undefined)[] = [];
     const processes = [new FakeProcess(), new FakeProcess(), new FakeProcess()];
     let started = 0;
     start.mockImplementation(async () => {
@@ -853,7 +854,7 @@ describe('PluginProcessSupervisor (#197)', () => {
       return asProcess(processes[started - 1]);
     });
     scope.run.mockImplementation(<T>(_reason: string, work: () => T): T => {
-      seen['record write'] = inScope.getStore();
+      recordWrites.push(inScope.getStore());
 
       return work();
     });
@@ -875,8 +876,9 @@ describe('PluginProcessSupervisor (#197)', () => {
       'start 1': undefined,
       'start 2': undefined,
       'start 3': undefined,
-      'record write': undefined,
       'give up': undefined,
     });
+    // Three crashes and two restarts: each not-ready and ready write.
+    expect(recordWrites).toEqual([undefined, undefined, undefined, undefined, undefined]);
   });
 });

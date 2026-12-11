@@ -439,6 +439,35 @@ describe('PluginLoadRecorder', () => {
       expect(readiness()).toEqual([false]);
     });
 
+    // One row that keeps failing must not keep another, of a plugin whose
+    // process has gone, saying ready until the first can be written (#197).
+    it("a heartbeat rewrite goes on past a row it can't write, and writes the not-ready rows after it", async () => {
+      await recorder.record('first-sink', sha('a'), installedAt);
+      await recorder.record('demo-sink', sha('b'), installedAt);
+      await recorder.markReady('demo-sink');
+      db.pluginProcessLoad.upsert.mockRejectedValueOnce(new Error('db blip'));
+      await expect(recorder.markNotReady('demo-sink')).rejects.toThrow('db blip');
+      db.pluginProcessLoad.upsert.mockClear();
+      db.pluginProcessLoad.upsert.mockImplementation((async (args: { create: { slug: string } }) => {
+        if (args.create.slug === 'first-sink') {
+          throw new Error('row locked');
+        }
+
+        return {};
+      }) as unknown as typeof db.pluginProcessLoad.upsert);
+      db.pluginProcessLoad.updateMany.mockResolvedValue({ count: 2 });
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+
+      await recorder.heartbeat();
+
+      expect(db.pluginProcessLoad.upsert.mock.calls.map(([args]) => [args.create.slug, args.create.ready])).toEqual([
+        ['first-sink', false],
+        ['demo-sink', false],
+      ]);
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('first-sink'), expect.stringContaining('row locked'));
+      error.mockRestore();
+    });
+
     it('a heartbeat rewrite that reaches a record marked not ready writes it not ready', async () => {
       await recorder.record('demo-sink', sha('a'), installedAt);
       await recorder.markReady('demo-sink');

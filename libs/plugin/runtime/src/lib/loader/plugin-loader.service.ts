@@ -573,7 +573,11 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     // proved it — so a clean load is what clears both self-healing flags,
     // in one recovery write.
     if (plugin.loadFailed || plugin.restartRequired) {
-      await this.clearSelfHealingFlags(plugin, plugin);
+      const cleared = await this.clearSelfHealingFlags(plugin, plugin);
+
+      if (!cleared) {
+        return;
+      }
 
       if (plugin.loadFailed) {
         this.logger.log(`Plugin '${plugin.slug}' recovered from a prior load failure`);
@@ -588,15 +592,24 @@ export class PluginLoaderService implements OnApplicationBootstrap {
   /**
    * Clears the self-healing flags set in `flags` in one write on the row: what
    * a clean load does with both, and a skip with `restartRequired` alone.
+   * Answers whether it wrote.
+   *
+   * A load failure is cleared only while the row is still switched on (#197).
+   * The boot read the failure, and a plugin in a separate process can crash
+   * its way into a new quarantine before a slow write of its record lets the
+   * load finish. That quarantine switched the row off, and its failure is
+   * the one a server admin must see, not one this load cleared.
    */
-  private async clearSelfHealingFlags(plugin: Plugin, flags: SelfHealingFlags): Promise<void> {
-    await this.db.plugin.update({
-      where: { id: plugin.id },
+  private async clearSelfHealingFlags(plugin: Plugin, flags: SelfHealingFlags): Promise<boolean> {
+    const { count } = await this.db.plugin.updateMany({
+      where: { id: plugin.id, ...(flags.loadFailed ? { enabled: true } : {}) },
       data: {
         ...(flags.loadFailed ? { loadFailed: false, loadError: null } : {}),
         ...(flags.restartRequired ? { restartRequired: false } : {}),
       },
     });
+
+    return count === 1;
   }
 
   /**
@@ -784,7 +797,11 @@ export class PluginLoaderService implements OnApplicationBootstrap {
       return;
     }
 
-    await this.quarantine({ ...row, installedSha256: loaded.sha256 }, err, 'stopped running');
+    await this.quarantine(
+      { ...row, installedSha256: loaded.sha256, installedAt: loaded.installedAt },
+      err,
+      'stopped running',
+    );
   }
 
   private warnLetGoOfAlready(slug: string, err: unknown): void {
@@ -802,11 +819,13 @@ export class PluginLoaderService implements OnApplicationBootstrap {
    * Its own failure is caught and logged: one broken quarantine must not
    * abort the remaining plugins' boot.
    *
-   * It disables the row only while the row still names the checksum this
-   * process tried to load (#1094). An update approved, or an uninstall and
-   * reinstall, while the load ran has moved the row on, and the old
-   * artifact failing says nothing about the one the row names now; that
-   * row is left as it is, with a warning, and nothing is emitted.
+   * It disables the row only while the row still names the install and the
+   * checksum this process tried to load, and isn't uninstalled (#1094,
+   * #197). An update approved, an uninstall, or an uninstall and reinstall,
+   * of the same artifact too, while the load ran or the plugin ran in a
+   * separate process, has moved the row on, and the old copy failing says
+   * nothing about the row now; that row is left as it is, with a warning,
+   * and nothing is emitted.
    *
    * The switch-off is guarded on the row still being enabled, and its
    * event is emitted only when this call made the switch: a row an admin
@@ -839,13 +858,19 @@ export class PluginLoaderService implements OnApplicationBootstrap {
       const initiatedAt = new Date();
       // One transaction: the switch-off and the failure record land together,
       // or, when the row has moved on, neither does (#1094).
+      const stillTheCopyThatFailed = {
+        id: plugin.id,
+        installedSha256: plugin.installedSha256,
+        installedAt: plugin.installedAt,
+        uninstalledAt: null,
+      };
       const { switchedOff, updated } = await this.db.$transaction(async (tx) => {
         const flipped = await tx.plugin.updateMany({
-          where: { id: plugin.id, installedSha256: plugin.installedSha256, enabled: true },
+          where: { ...stillTheCopyThatFailed, enabled: true },
           data: { enabled: false },
         });
         const row = await tx.plugin.update({
-          where: { id: plugin.id, installedSha256: plugin.installedSha256 },
+          where: stillTheCopyThatFailed,
           data: { loadFailed: true, loadError: message },
           select: { id: true, slug: true, enabled: true, loadFailed: true, loadError: true },
         });
@@ -877,7 +902,7 @@ export class PluginLoaderService implements OnApplicationBootstrap {
       }
     } catch (persistErr) {
       if (isPrismaDependentRecordNotFoundError(persistErr)) {
-        this.logger.warn(`Left plugin '${plugin.slug}' enabled: its row no longer names the artifact that ${what}`);
+        this.logger.warn(`Left plugin '${plugin.slug}' as it is: its row no longer names the install that ${what}`);
         return;
       }
 

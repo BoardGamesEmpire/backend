@@ -388,8 +388,7 @@ describe('dataGatewayProcessProduct (#197)', () => {
       const driver = await driverOf(source);
       const after = new FakeProcess('function', 3);
       const answerInvoke = after.answerInvoke;
-      const stoppedListening = jest.fn();
-      after.answerInvoke = () => new Observable(() => stoppedListening);
+      after.answerInvoke = () => new Observable(() => undefined);
       source.restart(after);
       let settled = false;
 
@@ -406,16 +405,109 @@ describe('dataGatewayProcessProduct (#197)', () => {
       await jest.advanceTimersByTimeAsync(1);
       await failed;
 
-      // The process hears that nobody waits, so it disposes of a driver that
-      // comes late: the server holds no id to dispose it by.
-      expect(stoppedListening).toHaveBeenCalledTimes(1);
-
       after.answerInvoke = answerInvoke;
 
       await expect(firstValueFrom(driver.ping(pingRequest))).resolves.toEqual(
         expect.objectContaining({ answeredBy: 3 }),
       );
       expect(after.invokes()).toBe(2);
+    });
+
+    // Had the server stopped listening at the bound, a driver the process
+    // answered just as it did would reach nobody, and the process, done with
+    // the call, would keep it until it exits (#197).
+    it('goes on listening past the bound, and has the process dispose of a driver it hands over late', async () => {
+      jest.useFakeTimers();
+      const source = new FakeSource(new FakeProcess());
+      const driver = await driverOf(source);
+      const after = new FakeProcess('function', 3);
+      const late = new Subject<unknown>();
+      const stoppedListening = jest.fn();
+      after.answerInvoke = () =>
+        new Observable((subscriber) => {
+          const listening = late.subscribe(subscriber);
+
+          return () => {
+            stoppedListening();
+            listening.unsubscribe();
+          };
+        });
+      source.restart(after);
+
+      const failed = expect(firstValueFrom(driver.ping(pingRequest))).rejects.toBeInstanceOf(
+        PluginDataGatewayBuildTimeoutError,
+      );
+      await jest.advanceTimersByTimeAsync(PLUGIN_DRIVER_BUILD_TIMEOUT_MS);
+      await failed;
+
+      expect(stoppedListening).not.toHaveBeenCalled();
+
+      late.next({ driverId: 9, operations: DRIVER_NAMES });
+      late.complete();
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(after.sent).toContainEqual({ target: { kind: 'driver', driverId: 9 }, op: 'dispose', args: [] });
+      expect(after.driverIdsCalled()).toEqual([]);
+    });
+
+    it('logs a build that fails after the server stopped waiting for it', async () => {
+      jest.useFakeTimers();
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const source = new FakeSource(new FakeProcess());
+      const driver = await driverOf(source);
+      const after = new FakeProcess('function', 3);
+      const late = new Subject<unknown>();
+      after.answerInvoke = () => late;
+      source.restart(after);
+
+      const failed = expect(firstValueFrom(driver.ping(pingRequest))).rejects.toBeInstanceOf(
+        PluginDataGatewayBuildTimeoutError,
+      );
+      await jest.advanceTimersByTimeAsync(PLUGIN_DRIVER_BUILD_TIMEOUT_MS);
+      await failed;
+
+      late.error(new Error('upstream token refused'));
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringMatching(/acme-games.*after the server had stopped waiting.*upstream token refused/),
+      );
+    });
+
+    // One deadline for whoever waits: the dispose of a driver the build
+    // refused goes on past it, without holding the operation (#197).
+    it('fails the operation at the build bound when the dispose of a refused driver would run past it', async () => {
+      jest.useFakeTimers();
+      jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const source = new FakeSource(new FakeProcess());
+      const driver = await driverOf(source);
+      const after = new FakeProcess('function', 3);
+      const handOver = new Subject<unknown>();
+      after.answerInvoke = () => handOver;
+      const call = after.call.bind(after);
+      jest
+        .spyOn(after, 'call')
+        .mockImplementation((target, op, args) =>
+          target.kind === 'driver' && op === 'dispose' ? new Observable(() => undefined) : call(target, op, args),
+        );
+      source.restart(after);
+      let settled = false;
+
+      const answer = firstValueFrom(driver.ping(pingRequest)).finally(() => {
+        settled = true;
+      });
+      const failed = expect(answer).rejects.toEqual(
+        new PluginDataGatewayBuildTimeoutError('acme-games', PLUGIN_DRIVER_BUILD_TIMEOUT_MS),
+      );
+      await jest.advanceTimersByTimeAsync(PLUGIN_DRIVER_BUILD_TIMEOUT_MS - 1_000);
+      handOver.next({ driverId: 3, operations: ['ping'] });
+      handOver.complete();
+      await jest.advanceTimersByTimeAsync(999);
+
+      expect(settled).toBe(false);
+
+      await jest.advanceTimersByTimeAsync(1);
+      await failed;
     });
 
     it("fails the operation when the new process's refused driver never lets go, and tries again with the next", async () => {
@@ -588,6 +680,33 @@ describe('dataGatewayProcessProduct (#197)', () => {
 
       await expect(disposing).resolves.toBeUndefined();
       expect(stoppedListening).toHaveBeenCalledTimes(1);
+    });
+
+    // The registry lets go of a driver whose DataGateway is switched off,
+    // while an operation may be building it again in a new process (#197).
+    it('disposing a driver while it is built again in a new process disposes of the one built there', async () => {
+      const source = new FakeSource(new FakeProcess());
+      const driver = await driverOf(source);
+      const after = new FakeProcess('function', 3);
+      const handOver = new Subject<unknown>();
+      after.answerInvoke = () => handOver;
+      source.restart(after);
+
+      const answered = firstValueFrom(driver.ping(pingRequest));
+      let disposed = false;
+      const disposing = Promise.resolve(driver.dispose()).then(() => {
+        disposed = true;
+      });
+      await Promise.resolve();
+
+      expect(disposed).toBe(false);
+
+      handOver.next({ driverId: 3, operations: DRIVER_NAMES });
+      handOver.complete();
+      await disposing;
+      await answered;
+
+      expect(after.sent).toContainEqual({ target: { kind: 'driver', driverId: 3 }, op: 'dispose', args: [] });
     });
 
     it("leaves no timer behind once a driver's dispose has settled", async () => {
