@@ -93,7 +93,7 @@ RUN --mount=type=bind,source=libs/scripts/src,target=/tmp/bge-scripts \
 ARG REVISION
 ARG VERSION
 ARG CREATED
-LABEL org.opencontainers.image.source="https://github.com/BoardGamesEmpire/board-games-empire-backend" \
+LABEL org.opencontainers.image.source="https://github.com/BoardGamesEmpire/backend" \
       org.opencontainers.image.revision="${REVISION}" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.created="${CREATED}"
@@ -107,7 +107,7 @@ RUN --mount=type=bind,source=libs/scripts/src,target=/tmp/bge-scripts \
 ARG REVISION
 ARG VERSION
 ARG CREATED
-LABEL org.opencontainers.image.source="https://github.com/BoardGamesEmpire/board-games-empire-backend" \
+LABEL org.opencontainers.image.source="https://github.com/BoardGamesEmpire/backend" \
       org.opencontainers.image.revision="${REVISION}" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.created="${CREATED}"
@@ -142,7 +142,7 @@ ARG REVISION
 ARG VERSION
 ARG CREATED
 ARG CLIENT_WEB_IMAGE
-LABEL org.opencontainers.image.source="https://github.com/BoardGamesEmpire/board-games-empire-backend" \
+LABEL org.opencontainers.image.source="https://github.com/BoardGamesEmpire/backend" \
       org.opencontainers.image.revision="${REVISION}" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.created="${CREATED}" \

@@ -42,7 +42,7 @@ function index(...images) {
 function labels(revision) {
   return {
     'org.opencontainers.image.revision': revision,
-    'org.opencontainers.image.source': 'https://github.com/BoardGamesEmpire/board-games-empire-backend',
+    'org.opencontainers.image.source': 'https://github.com/BoardGamesEmpire/backend',
     'org.opencontainers.image.version': '0.0.0',
   };
 }
