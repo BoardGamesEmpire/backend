@@ -3,8 +3,8 @@ import { AuditContextModule, AuditContextService, SystemActorScope } from '@bge/
 import { PluginActivityCounter, PluginCategory, PluginExecutionMode } from '@bge/database';
 import type { RoutedPlugin } from '@bge/gateway-registry';
 import { DRIVER_DISPOSE_TIMEOUT_MS, GatewayRoutingRefusedError } from '@bge/gateway-registry';
-import type { LoadedPlugin, PluginActivitySample } from '@bge/plugin';
-import { PluginActivityRecorder, PluginInstanceRegistry } from '@bge/plugin';
+import type { LoadedPlugin, PluginActivitySample, PluginProcess, ProcessSource } from '@bge/plugin';
+import { PluginActivityRecorder, PluginInstanceRegistry, PluginProcessExitedError } from '@bge/plugin';
 import type {
   DataGatewayDriver,
   DataGatewayDriverOperation,
@@ -35,6 +35,7 @@ import {
   throwError,
   toArray,
 } from 'rxjs';
+import { dataGatewayProcessProduct } from './data-gateway-process-product';
 import {
   PLUGIN_DRIVER_BUILD_TIMEOUT_MS,
   PLUGIN_DRIVER_CALL_FIRST_ANSWER_MS,
@@ -366,6 +367,121 @@ describe('PluginDataGatewaySource', () => {
       load(factory);
 
       await expect(source.build(GW, routedPlugin())).rejects.toThrow('The upstream key is missing');
+    });
+  });
+
+  // A plugin in a separate process stays loaded while the server starts its
+  // process again after a crash. A build asked for meanwhile finds no
+  // process to build in, which is nothing the DataGateway did: refused, the
+  // gateway registry counts it as no failure, so a crash doesn't also count
+  // toward the DataGateway's auto-disable. The supervisor counts the crashes.
+  describe('a plugin whose separate process has gone (#197)', () => {
+    it.each<[string, () => unknown]>([
+      [
+        'throws',
+        () => {
+          throw new PluginProcessExitedError(SLUG);
+        },
+      ],
+      ['rejects', () => Promise.reject(new PluginProcessExitedError(SLUG))],
+    ])(
+      'refuses the build as not loaded, though this process still holds the plugin, when its driver factory %s for want of a process',
+      async (_how, factory) => {
+        load(factory, { executionMode: PluginExecutionMode.SeparateProcess });
+
+        const refusal = await source.build(GW, routedPlugin()).catch((err: unknown) => err);
+
+        expect(refusal).toBeInstanceOf(GatewayRoutingRefusedError);
+        expect(refusal).toMatchObject({ gatewayId: GW, reason: 'plugin_not_loaded' });
+        expect(plugins.has(SLUG)).toBe(true);
+      },
+    );
+
+    // A driver the gateway registry holds from before the crash would
+    // otherwise serve a call that fails as the process gone, and counts
+    // toward switching the DataGateway off. Not loaded, the call is refused,
+    // and the registry lets go of that driver.
+    it('is not loaded between a crash and the restart, and is once the next process runs the plugin', async () => {
+      const pluginProcess = { productKind: 'function' } as unknown as PluginProcess;
+      let running: PluginProcess | null = pluginProcess;
+      const processSource: ProcessSource = {
+        slug: SLUG,
+        generation: () => 1,
+        dispose: async () => undefined,
+        current: () => {
+          if (running === null) {
+            throw new PluginProcessExitedError(SLUG);
+          }
+
+          return running;
+        },
+      };
+      load(dataGatewayProcessProduct(processSource), { executionMode: PluginExecutionMode.SeparateProcess });
+
+      await expect(source.isLoaded(routedPlugin())).resolves.toBe(true);
+
+      running = null;
+
+      await expect(source.isLoaded(routedPlugin())).resolves.toBe(false);
+      expect(plugins.has(SLUG)).toBe(true);
+
+      running = pluginProcess;
+
+      await expect(source.isLoaded(routedPlugin())).resolves.toBe(true);
+    });
+
+    // What the coordinator registers for such a plugin, over a source that
+    // answers no process from a crash until the next one has loaded the plugin.
+    it('refuses a build between a crash and the restart, and builds once the next process runs the plugin', async () => {
+      const pluginProcess = {
+        productKind: 'function',
+        call: (target: { kind: string }, op: string, args: unknown[]) =>
+          target.kind === 'product'
+            ? of({ driverId: 1, operations: [...DATA_GATEWAY_DRIVER_OPERATIONS, 'dispose'] })
+            : of({ op, request: args[0] }),
+      } as unknown as PluginProcess;
+      let running: PluginProcess | null = pluginProcess;
+      const processSource: ProcessSource = {
+        slug: SLUG,
+        generation: () => 1,
+        dispose: async () => undefined,
+        current: () => {
+          if (running === null) {
+            throw new PluginProcessExitedError(SLUG);
+          }
+
+          return running;
+        },
+      };
+      load(dataGatewayProcessProduct(processSource), { executionMode: PluginExecutionMode.SeparateProcess });
+
+      running = null;
+
+      await expect(source.build(GW, routedPlugin())).rejects.toMatchObject({
+        name: GatewayRoutingRefusedError.name,
+        gatewayId: GW,
+        reason: 'plugin_not_loaded',
+      });
+
+      running = pluginProcess;
+      const driver = await source.build(GW, routedPlugin());
+
+      await expect(firstValueFrom(driver.ping({ correlationId: 'c' }))).resolves.toEqual({
+        op: 'ping',
+        request: { correlationId: 'c' },
+      });
+    });
+
+    // Any other failure is the DataGateway's: it goes on as it is, and the
+    // gateway registry counts it as a failed connect.
+    it("still fails the build with the plugin's own error when its driver factory fails for another reason", async () => {
+      const failure = new Error('The upstream key is missing');
+      load(() => Promise.reject(failure), { executionMode: PluginExecutionMode.SeparateProcess });
+
+      const rejection = await source.build(GW, routedPlugin()).catch((err: unknown) => err);
+
+      expect(rejection).toBe(failure);
+      expect(rejection).not.toBeInstanceOf(GatewayRoutingRefusedError);
     });
   });
 

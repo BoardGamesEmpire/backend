@@ -133,8 +133,8 @@ describe('what a plugin asks the server for (#197)', () => {
   });
 
   // In-process, the method a plugin names reaches the server's HTTP client
-  // as given, whatever the contract's type says, so the same methods cross
-  // from a separate process (#1083).
+  // in capitals, whatever the contract's type says, so the same methods
+  // cross from a separate process (#1083, #197).
   it.each(Object.keys(EVERY_METHOD))(
     "reads an http.fetch with the %s method, which the server's HTTP client sends",
     (method) => {
@@ -146,6 +146,23 @@ describe('what a plugin asks the server for (#197)', () => {
       expect(request).toEqual({ kind: 'http.fetch', args: ['https://api.example.com/', { headers: [], method }] });
     },
   );
+
+  // A JavaScript plugin can write `'post'`; in-process it goes out as POST,
+  // so it does from a separate process too (#197).
+  it.each([
+    ['post', 'POST'],
+    ['Patch', 'PATCH'],
+  ])("reads an http.fetch with the method '%s' as %s", (method, sent) => {
+    const request = pluginRequestOf({
+      kind: 'http.fetch',
+      args: ['https://api.example.com/', { headers: [], method }],
+    });
+
+    expect(request).toEqual({
+      kind: 'http.fetch',
+      args: ['https://api.example.com/', { headers: [], method: sent }],
+    });
+  });
 
   it.each(['http.abort', 'config.unit', 'secrets.unit'])('reads a %s, which carries nothing', (kind) => {
     expect(pluginRequestOf({ kind, args: [] })).toEqual({ kind, args: [] });
@@ -174,10 +191,6 @@ describe('what a plugin asks the server for (#197)', () => {
     [
       "an http.fetch with a method the server's HTTP client has not",
       { kind: 'http.fetch', args: ['https://x/', { headers: [], method: 'TRACE' }] },
-    ],
-    [
-      'an http.fetch whose method is in another case',
-      { kind: 'http.fetch', args: ['https://x/', { headers: [], method: 'get' }] },
     ],
     [
       'an http.fetch whose method is not text',

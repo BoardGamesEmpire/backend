@@ -1,4 +1,3 @@
-import { PluginProcessExitedError } from '../context/context.errors';
 import type { PluginProcess } from './plugin-process';
 
 /**
@@ -9,7 +8,11 @@ import type { PluginProcess } from './plugin-process';
  * as a driver's id, is never sent to a newer one.
  */
 export interface ProcessSource {
-  /** The process running the plugin now. Throws `PluginProcessExitedError` once the source is disposed. */
+  /**
+   * The process running the plugin now. Throws `PluginProcessExitedError`
+   * while none does: once the source is disposed, and from a process's crash
+   * until the next one has loaded the plugin.
+   */
   current(): PluginProcess;
 
   /** Lets go of the plugin and its process (#1686). Never rejects; a second call returns the first call's promise. */
@@ -40,11 +43,13 @@ export interface RefreshNotifier {
  * process (#197). It listens from before the process loads the plugin, since
  * a refresh while the load is under way would otherwise reach the process
  * only with the next one: a refresh heard before there is a process to push
- * to is pushed once there is.
+ * to is pushed once there is. The same holds each time the server starts the
+ * plugin's process again: `hold` before the start, `forwardTo` after it.
  */
 export class SnapshotRefreshRelay {
   private missed = false;
   private push: (() => void) | null = null;
+  private stopped = false;
   private readonly stops: (() => void)[];
 
   constructor(slug: string, notifiers: readonly RefreshNotifier[]) {
@@ -57,8 +62,15 @@ export class SnapshotRefreshRelay {
     );
   }
 
-  /** Pushes each refresh from now on with `push`, and at once one heard before now. */
+  /**
+   * Pushes each refresh from now on with `push`, and at once one heard while
+   * there was nothing to push to. Does nothing once stopped.
+   */
   forwardTo(push: () => void): void {
+    if (this.stopped) {
+      return;
+    }
+
     this.push = push;
 
     if (this.missed) {
@@ -67,8 +79,19 @@ export class SnapshotRefreshRelay {
     }
   }
 
+  /**
+   * Pushes nothing until the next `forwardTo`, which pushes at once should a
+   * refresh come before it. Called before the plugin's next process starts:
+   * that process is sent the settings and secrets as they are then, and
+   * would miss a refresh that comes while it loads the plugin.
+   */
+  hold(): void {
+    this.push = null;
+  }
+
   /** Stops listening. Nothing is pushed after this. */
   stop(): void {
+    this.stopped = true;
     this.push = null;
 
     for (const stop of this.stops.splice(0)) {
@@ -84,47 +107,4 @@ export class SnapshotRefreshRelay {
 
     this.push();
   }
-}
-
-export interface SingleProcessSourceInput {
-  readonly pluginProcess: PluginProcess;
-
-  /** Pushes the plugin's refreshed settings and secrets to the process, until the source is disposed. */
-  readonly refreshes?: SnapshotRefreshRelay;
-
-  readonly slug: string;
-}
-
-/**
- * The source of a plugin that runs in one process for as long as it is
- * loaded (#197): its generation never changes. Disposing it stops the
- * refreshes and disposes the process. From then on `current` throws
- * `PluginProcessExitedError`, so what stands for the plugin answers as it
- * would for a process that has exited, and sends nothing to one that is
- * shutting down.
- */
-export function singleProcessSource({ pluginProcess, refreshes, slug }: SingleProcessSourceInput): ProcessSource {
-  let disposal: Promise<void> | null = null;
-
-  refreshes?.forwardTo(() => pluginProcess.pushSnapshot());
-
-  return {
-    current: () => {
-      if (disposal !== null) {
-        throw new PluginProcessExitedError(slug);
-      }
-
-      return pluginProcess;
-    },
-    generation: () => 1,
-    slug,
-    dispose: () => {
-      if (disposal === null) {
-        refreshes?.stop();
-        disposal = pluginProcess.dispose();
-      }
-
-      return disposal;
-    },
-  };
 }

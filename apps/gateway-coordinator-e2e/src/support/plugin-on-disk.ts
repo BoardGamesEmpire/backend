@@ -27,8 +27,13 @@ const STUBS_DIR = path.join(FIXTURE_DIR, 'stubs');
 /** The export condition that resolves a workspace package to its sources, as `tsconfig.base.json` names it. */
 const WORKSPACE_SOURCE_CONDITION = '@board-games-empire/backend';
 
-/** The fixture's entries: its plugin, and one whose factory returns no driver factory. */
-export type FixtureEntry = 'index' | 'not-a-factory';
+/**
+ * The fixture's entries: its plugin; one whose factory returns no driver
+ * factory; and three that fail as the build asks them to, by crashing their
+ * process, blocking its event loop or exhausting its heap (#197). Those three
+ * run only in a separate process.
+ */
+export type FixtureEntry = 'index' | 'not-a-factory' | 'crash-on-search' | 'hang-on-fetch' | 'exhaust-memory';
 
 export interface FixturePlacement {
   /** What the entry is built with: {@link FIRST_BUILD} unless set. */

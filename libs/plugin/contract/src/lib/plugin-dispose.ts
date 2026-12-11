@@ -13,7 +13,10 @@
  * The hook runs as the plugin, so it may use the plugin's own context but
  * never an authority borrowed from whoever caused the drop. It gets
  * `PLUGIN_DISPOSE_TIMEOUT_MS` to settle: one that throws or never settles is
- * logged, and the plugin is dropped regardless.
+ * logged, and the plugin is dropped regardless. In a separate process the
+ * server waits that long and a 2 s margin, 12 s in all, for the process's
+ * whole stop: its drivers' disposes, then this hook, get 4 s each, so a hook
+ * that fits in 4 s fits in both modes.
  */
 export interface PluginDisposable {
   dispose?(): void | Promise<void>;

@@ -6,13 +6,14 @@ import {
   isDataGatewayDriver,
   isDataGatewayDriverFactory,
 } from '@boardgamesempire/gateway-driver-contract';
+import { PLUGIN_DISPOSE_TIMEOUT_MS } from '@boardgamesempire/plugin-contract';
 import type * as proto from '@boardgamesempire/proto-gateway';
 import { Logger } from '@nestjs/common';
-import type { Observable } from 'rxjs';
-import { defer, firstValueFrom, lastValueFrom, of, Subject, throwError, toArray } from 'rxjs';
-import { dataGatewayProcessProduct } from './data-gateway-process-product';
+import { defer, firstValueFrom, lastValueFrom, Observable, of, Subject, throwError, toArray } from 'rxjs';
+import { dataGatewayProcessProduct, REFUSED_DRIVER_DISPOSE_WAIT_MS } from './data-gateway-process-product';
 import { dataGatewayProductCheck } from './data-gateway-product-check';
-import { PluginDataGatewayBuildError } from './plugin-host.errors';
+import { PLUGIN_DRIVER_BUILD_TIMEOUT_MS } from './plugin-data-gateway.source';
+import { PluginDataGatewayBuildError, PluginDataGatewayBuildTimeoutError } from './plugin-host.errors';
 
 /** What the server addresses in a plugin's process: its product, or a driver by id. */
 type Target = { readonly driverId: number; readonly kind: 'driver' } | { readonly kind: 'product' };
@@ -75,7 +76,10 @@ class FakeProcess {
   }
 }
 
-/** A source a spec restarts by hand, as a supervisor would after a crash. */
+/**
+ * A source a spec crashes and restarts by hand, as the supervisor does: no
+ * process runs the plugin from a crash until the next one has loaded it.
+ */
 class FakeSource implements ProcessSource {
   readonly dispose = jest.fn(async () => {
     this.disposed = true;
@@ -84,11 +88,19 @@ class FakeSource implements ProcessSource {
   readonly slug = 'acme-games';
   private disposed = false;
   private gen = 1;
+  private pluginProcess: FakeProcess | null;
 
-  constructor(private pluginProcess: FakeProcess) {}
+  constructor(pluginProcess: FakeProcess) {
+    this.pluginProcess = pluginProcess;
+  }
+
+  /** The process has gone, and the next one hasn't loaded the plugin yet. */
+  crash(): void {
+    this.pluginProcess = null;
+  }
 
   current(): PluginProcess {
-    if (this.disposed) {
+    if (this.disposed || this.pluginProcess === null) {
       throw new PluginProcessExitedError('acme-games');
     }
 
@@ -178,6 +190,7 @@ describe('dataGatewayProcessProduct (#197)', () => {
   // the source disposes of one in-process (#197).
   describe("a driver whose operations aren't a driver's", () => {
     afterEach(() => {
+      jest.useRealTimers();
       jest.restoreAllMocks();
     });
 
@@ -219,6 +232,57 @@ describe('dataGatewayProcessProduct (#197)', () => {
       expect(warn).toHaveBeenCalledWith(
         "Failed to dispose of what plugin 'acme-games' handed over, which the server did not use: it would not let go",
       );
+    });
+
+    // A build must settle whatever the plugin's `dispose` does, as it does
+    // in-process: after a restart nothing else bounds it, and every
+    // operation of the driver would wait on it for good.
+    it('is still refused when its dispose never settles: the server stops waiting for it, which is logged', async () => {
+      jest.useFakeTimers();
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const child = new FakeProcess();
+      child.answerInvoke = () => of({ driverId: 4, operations: [] });
+      const call = child.call.bind(child);
+      const stoppedListening = jest.fn();
+      jest
+        .spyOn(child, 'call')
+        .mockImplementation((target, op, args) =>
+          target.kind === 'driver' ? new Observable(() => stoppedListening) : call(target, op, args),
+        );
+      let settled = false;
+
+      const refusal = driverOf(new FakeSource(child)).finally(() => {
+        settled = true;
+      });
+      const refused = expect(refusal).rejects.toBeInstanceOf(PluginDataGatewayBuildError);
+      await jest.advanceTimersByTimeAsync(REFUSED_DRIVER_DISPOSE_WAIT_MS - 1);
+
+      expect(settled).toBe(false);
+
+      await jest.advanceTimersByTimeAsync(1);
+      await refused;
+
+      // The process hears that nobody waits for the answer any more.
+      expect(stoppedListening).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        "Failed to dispose of what plugin 'acme-games' handed over, which the server did not use: " +
+          'its dispose had not finished after 10 seconds',
+      );
+    });
+
+    // What a plugin's own dispose hook gets everywhere else (#1686).
+    it('waits ten seconds for that dispose', () => {
+      expect(REFUSED_DRIVER_DISPOSE_WAIT_MS).toBe(10_000);
+    });
+
+    it('leaves no timer behind once the dispose has settled', async () => {
+      jest.useFakeTimers();
+      const child = new FakeProcess();
+      child.answerInvoke = () => of({ driverId: 4, operations: [] });
+
+      await expect(driverOf(new FakeSource(child))).rejects.toBeInstanceOf(PluginDataGatewayBuildError);
+
+      expect(jest.getTimerCount()).toBe(0);
     });
 
     it('passes the same check in-process does when it has every operation and dispose', async () => {
@@ -309,6 +373,232 @@ describe('dataGatewayProcessProduct (#197)', () => {
     ]);
   });
 
+  // The first build has the plugin DataGateway source's bound around it. A
+  // build after a restart has only this one, and every operation of the
+  // driver waits on that build.
+  describe('a driver built again in a process that is slow to hand it over', () => {
+    afterEach(() => {
+      jest.useRealTimers();
+      jest.restoreAllMocks();
+    });
+
+    it('fails the operation with PluginDataGatewayBuildTimeoutError after the build bound, and tries again with the next', async () => {
+      jest.useFakeTimers();
+      const source = new FakeSource(new FakeProcess());
+      const driver = await driverOf(source);
+      const after = new FakeProcess('function', 3);
+      const answerInvoke = after.answerInvoke;
+      after.answerInvoke = () => new Observable(() => undefined);
+      source.restart(after);
+      let settled = false;
+
+      const answer = firstValueFrom(driver.ping(pingRequest)).finally(() => {
+        settled = true;
+      });
+      const failed = expect(answer).rejects.toEqual(
+        new PluginDataGatewayBuildTimeoutError('acme-games', PLUGIN_DRIVER_BUILD_TIMEOUT_MS),
+      );
+      await jest.advanceTimersByTimeAsync(PLUGIN_DRIVER_BUILD_TIMEOUT_MS - 1);
+
+      expect(settled).toBe(false);
+
+      await jest.advanceTimersByTimeAsync(1);
+      await failed;
+
+      after.answerInvoke = answerInvoke;
+
+      await expect(firstValueFrom(driver.ping(pingRequest))).resolves.toEqual(
+        expect.objectContaining({ answeredBy: 3 }),
+      );
+      expect(after.invokes()).toBe(2);
+    });
+
+    // Had the server stopped listening at the bound, a driver the process
+    // answered just as it did would reach nobody, and the process, done with
+    // the call, would keep it until it exits (#197).
+    it('goes on listening past the bound, and has the process dispose of a driver it hands over late', async () => {
+      jest.useFakeTimers();
+      const source = new FakeSource(new FakeProcess());
+      const driver = await driverOf(source);
+      const after = new FakeProcess('function', 3);
+      const late = new Subject<unknown>();
+      const stoppedListening = jest.fn();
+      after.answerInvoke = () =>
+        new Observable((subscriber) => {
+          const listening = late.subscribe(subscriber);
+
+          return () => {
+            stoppedListening();
+            listening.unsubscribe();
+          };
+        });
+      source.restart(after);
+
+      const failed = expect(firstValueFrom(driver.ping(pingRequest))).rejects.toBeInstanceOf(
+        PluginDataGatewayBuildTimeoutError,
+      );
+      await jest.advanceTimersByTimeAsync(PLUGIN_DRIVER_BUILD_TIMEOUT_MS);
+      await failed;
+
+      expect(stoppedListening).not.toHaveBeenCalled();
+
+      late.next({ driverId: 9, operations: DRIVER_NAMES });
+      late.complete();
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(after.sent).toContainEqual({ target: { kind: 'driver', driverId: 9 }, op: 'dispose', args: [] });
+      expect(after.driverIdsCalled()).toEqual([]);
+    });
+
+    it('logs a build that fails after the server stopped waiting for it', async () => {
+      jest.useFakeTimers();
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const source = new FakeSource(new FakeProcess());
+      const driver = await driverOf(source);
+      const after = new FakeProcess('function', 3);
+      const late = new Subject<unknown>();
+      after.answerInvoke = () => late;
+      source.restart(after);
+
+      const failed = expect(firstValueFrom(driver.ping(pingRequest))).rejects.toBeInstanceOf(
+        PluginDataGatewayBuildTimeoutError,
+      );
+      await jest.advanceTimersByTimeAsync(PLUGIN_DRIVER_BUILD_TIMEOUT_MS);
+      await failed;
+
+      late.error(new Error('upstream token refused'));
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringMatching(/acme-games.*after the server had stopped waiting.*upstream token refused/),
+      );
+    });
+
+    // One deadline for whoever waits: the dispose of a driver the build
+    // refused goes on past it, without holding the operation (#197).
+    it('fails the operation at the build bound when the dispose of a refused driver would run past it', async () => {
+      jest.useFakeTimers();
+      jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const source = new FakeSource(new FakeProcess());
+      const driver = await driverOf(source);
+      const after = new FakeProcess('function', 3);
+      const handOver = new Subject<unknown>();
+      after.answerInvoke = () => handOver;
+      const call = after.call.bind(after);
+      jest
+        .spyOn(after, 'call')
+        .mockImplementation((target, op, args) =>
+          target.kind === 'driver' && op === 'dispose' ? new Observable(() => undefined) : call(target, op, args),
+        );
+      source.restart(after);
+      let settled = false;
+
+      const answer = firstValueFrom(driver.ping(pingRequest)).finally(() => {
+        settled = true;
+      });
+      const failed = expect(answer).rejects.toEqual(
+        new PluginDataGatewayBuildTimeoutError('acme-games', PLUGIN_DRIVER_BUILD_TIMEOUT_MS),
+      );
+      await jest.advanceTimersByTimeAsync(PLUGIN_DRIVER_BUILD_TIMEOUT_MS - 1_000);
+      handOver.next({ driverId: 3, operations: ['ping'] });
+      handOver.complete();
+      await jest.advanceTimersByTimeAsync(999);
+
+      expect(settled).toBe(false);
+
+      await jest.advanceTimersByTimeAsync(1);
+      await failed;
+    });
+
+    it("fails the operation when the new process's refused driver never lets go, and tries again with the next", async () => {
+      jest.useFakeTimers();
+      jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const source = new FakeSource(new FakeProcess());
+      const driver = await driverOf(source);
+      const after = new FakeProcess('function', 3);
+      const answerInvoke = after.answerInvoke;
+      after.answerInvoke = () => of({ driverId: 3, operations: ['ping'] });
+      const call = after.call.bind(after);
+      jest
+        .spyOn(after, 'call')
+        .mockImplementation((target, op, args) =>
+          target.kind === 'driver' && op === 'dispose' ? new Observable(() => undefined) : call(target, op, args),
+        );
+      source.restart(after);
+
+      const failed = expect(firstValueFrom(driver.ping(pingRequest))).rejects.toBeInstanceOf(
+        PluginDataGatewayBuildError,
+      );
+      await jest.advanceTimersByTimeAsync(REFUSED_DRIVER_DISPOSE_WAIT_MS);
+      await failed;
+
+      after.answerInvoke = answerInvoke;
+
+      await expect(firstValueFrom(driver.ping(pingRequest))).resolves.toEqual(
+        expect.objectContaining({ answeredBy: 3 }),
+      );
+    });
+
+    it('leaves no timer behind once the driver is built', async () => {
+      jest.useFakeTimers();
+      const source = new FakeSource(new FakeProcess());
+      const driver = await driverOf(source);
+      source.restart(new FakeProcess('function', 3));
+
+      await firstValueFrom(driver.ping(pingRequest));
+
+      expect(jest.getTimerCount()).toBe(0);
+    });
+  });
+
+  // The supervisor's source answers no process from a crash until the next
+  // process has loaded the plugin (#197).
+  describe('while no process runs the plugin', () => {
+    it('fails an operation with PluginProcessExitedError, and builds the driver again once the next process runs it', async () => {
+      const before = new FakeProcess();
+      const source = new FakeSource(before);
+      const driver = await driverOf(source);
+      source.crash();
+
+      await expect(firstValueFrom(driver.ping(pingRequest))).rejects.toThrow(PluginProcessExitedError);
+
+      const after = new FakeProcess('function', 9);
+      source.restart(after);
+
+      await expect(firstValueFrom(driver.ping(pingRequest))).resolves.toEqual(
+        expect.objectContaining({ answeredBy: 9 }),
+      );
+      expect(before.driverIdsCalled()).toEqual([]);
+    });
+
+    it('fails a build with PluginProcessExitedError, and builds once the next process runs the plugin', async () => {
+      const source = new FakeSource(new FakeProcess());
+      const product = dataGatewayProcessProduct(source);
+      if (!isDataGatewayDriverFactory(product)) {
+        throw new Error('Expected a driver factory');
+      }
+
+      source.crash();
+
+      await expect(product()).rejects.toThrow(PluginProcessExitedError);
+
+      source.restart(new FakeProcess('function', 9));
+
+      await expect(product()).resolves.toEqual(expect.objectContaining({ ping: expect.any(Function) }));
+    });
+
+    it('disposing a driver sends nothing, and is quiet: it went with its process', async () => {
+      const before = new FakeProcess();
+      const source = new FakeSource(before);
+      const driver = await driverOf(source);
+      source.crash();
+
+      await expect(driver.dispose?.()).resolves.toBeUndefined();
+
+      expect(before.sent.filter(({ op }) => op === 'dispose')).toEqual([]);
+    });
+  });
+
   // The controller answers it UNAVAILABLE, as for a process that exited.
   it('fails an operation with PluginProcessExitedError once the source has let go of the process', async () => {
     const child = new FakeProcess();
@@ -322,6 +612,10 @@ describe('dataGatewayProcessProduct (#197)', () => {
 
   describe('letting go (#1686)', () => {
     const disposals = (child: FakeProcess): SentCall[] => child.sent.filter(({ op }) => op === 'dispose');
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
 
     it('disposing a driver disposes it in its process, once', async () => {
       const child = new FakeProcess();
@@ -361,6 +655,67 @@ describe('dataGatewayProcessProduct (#197)', () => {
       jest.spyOn(child, 'call').mockReturnValue(throwError(() => new PluginProcessExitedError('acme-games')));
 
       await expect(driver.dispose()).resolves.toBeUndefined();
+    });
+
+    // The plugin DataGateway source stops waiting for a driver's dispose
+    // after the bound and warns; the call must not stay pending on the
+    // process after that, one more for every driver dropped (#1355, #197).
+    it("stops listening for a driver's dispose after PLUGIN_DISPOSE_TIMEOUT_MS, which tells the process, and settles quietly", async () => {
+      jest.useFakeTimers();
+      const child = new FakeProcess();
+      const driver = await driverOf(new FakeSource(child));
+      const stoppedListening = jest.fn();
+      jest.spyOn(child, 'call').mockReturnValue(new Observable(() => stoppedListening));
+      let settled = false;
+
+      const disposing = Promise.resolve(driver.dispose()).finally(() => {
+        settled = true;
+      });
+      await jest.advanceTimersByTimeAsync(PLUGIN_DISPOSE_TIMEOUT_MS - 1);
+
+      expect(settled).toBe(false);
+      expect(stoppedListening).not.toHaveBeenCalled();
+
+      await jest.advanceTimersByTimeAsync(1);
+
+      await expect(disposing).resolves.toBeUndefined();
+      expect(stoppedListening).toHaveBeenCalledTimes(1);
+    });
+
+    // The registry lets go of a driver whose DataGateway is switched off,
+    // while an operation may be building it again in a new process (#197).
+    it('disposing a driver while it is built again in a new process disposes of the one built there', async () => {
+      const source = new FakeSource(new FakeProcess());
+      const driver = await driverOf(source);
+      const after = new FakeProcess('function', 3);
+      const handOver = new Subject<unknown>();
+      after.answerInvoke = () => handOver;
+      source.restart(after);
+
+      const answered = firstValueFrom(driver.ping(pingRequest));
+      let disposed = false;
+      const disposing = Promise.resolve(driver.dispose()).then(() => {
+        disposed = true;
+      });
+      await Promise.resolve();
+
+      expect(disposed).toBe(false);
+
+      handOver.next({ driverId: 3, operations: DRIVER_NAMES });
+      handOver.complete();
+      await disposing;
+      await answered;
+
+      expect(after.sent).toContainEqual({ target: { kind: 'driver', driverId: 3 }, op: 'dispose', args: [] });
+    });
+
+    it("leaves no timer behind once a driver's dispose has settled", async () => {
+      jest.useFakeTimers();
+      const driver = await driverOf(new FakeSource(new FakeProcess()));
+
+      await driver.dispose();
+
+      expect(jest.getTimerCount()).toBe(0);
     });
 
     // Any other failure is the plugin's, and the gateway registry logs it.

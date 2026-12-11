@@ -1,6 +1,7 @@
 import { PluginCategory, roleLoading } from '@bge/database';
 import { dataGatewayProcessProduct, dataGatewayProductCheck } from '@bge/gateway-plugin-host';
 import { ConfigService } from '@nestjs/config';
+import * as path from 'node:path';
 import { coordinatorPluginModuleOptions } from './plugin-module.options';
 
 // The api's spec beside its own options pins the other side: between them,
@@ -24,6 +25,13 @@ describe("the coordinator's plugin runtime options", () => {
   // the driver factory that stands for it here (#197).
   it("registers the DataGateway driver proxy for a data-gateway plugin's separate process (#197)", () => {
     expect(options.processProducts).toEqual({ [PluginCategory.DataGateway]: dataGatewayProcessProduct });
+  });
+
+  // The build writes the bundle beside the coordinator's own, and a
+  // data-gateway plugin runs apart by default, so every way the coordinator
+  // runs names it: without it the loader refuses to boot (#197).
+  it("names the plugin child bundle its build writes beside the coordinator's own (#197)", () => {
+    expect(options.separateProcess).toEqual({ childEntrypoint: path.join(__dirname, 'plugin-child.cjs') });
   });
 
   // Its plugins load before its gRPC server listens, and a gateway worker

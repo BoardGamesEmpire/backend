@@ -36,7 +36,13 @@ The main application, the coordinator and at least one DataGateway must be runni
 
 ## Prerequisites
 
-- Node.js 22+
+- Node.js 22+. Data-gateway plugins need Node.js 25 or later: the
+  coordinator runs each in a child process that Node's permission model keeps
+  off the network, which older versions can't do. On Node.js 22–24 the
+  coordinator skips those plugins (the plugin inventory says why), and the
+  specs and e2e suites that fork a plugin's process skip and print why
+  ([ADR 0010](docs/adr/0010-plugins-run-in-a-child-process-without-network-access.md)).
+  CI and the Docker image run Node.js 26.
 - PostgreSQL 16+
 - Redis 7+
 - [buf CLI](https://buf.build/docs/installation) (for proto generation)

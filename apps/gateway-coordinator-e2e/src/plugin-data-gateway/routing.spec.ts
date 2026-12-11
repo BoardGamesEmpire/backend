@@ -8,6 +8,7 @@ import { FIRST_BUILD } from '../support/fixture-build';
 import type { PlacedPlugin, SeededPlugin } from '../support/plugin-on-disk';
 import { clearPluginRows, placeFixturePlugin, seedPluginRows, usePluginsRoot } from '../support/plugin-on-disk';
 import { readRoutedPlugin, useRelaySource } from '../support/relay-source';
+import { describeOnSupportedNode } from '../support/supported-node';
 import { useTestDatabase } from '../support/test-db';
 
 const SLUG = 'routing-gateway';
@@ -29,7 +30,7 @@ const THE_GAME_THEN_DONE = [
  * specs call it over gRPC, write the rows an admin's actions would write, and
  * read the rows it wrote.
  */
-describe('a plugin DataGateway the coordinator runs', () => {
+describeOnSupportedNode('a plugin DataGateway the coordinator runs', () => {
   const db = useTestDatabase();
   const pluginsRoot = usePluginsRoot();
 

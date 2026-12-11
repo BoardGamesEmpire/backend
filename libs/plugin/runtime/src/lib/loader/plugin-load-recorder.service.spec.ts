@@ -373,6 +373,163 @@ describe('PluginLoadRecorder', () => {
     });
   });
 
+  // A plugin in a separate process stays loaded while the server starts its
+  // process again after a crash. Until the new process has loaded it nothing
+  // runs it, and no other process may route to it.
+  describe('a plugin whose separate process has gone (#197)', () => {
+    /** The `ready` each upsert wrote, in order. */
+    const readiness = () => db.pluginProcessLoad.upsert.mock.calls.map(([args]) => args.create.ready);
+
+    it('marks a ready load not ready, and ready again once the loader or the supervisor says so', async () => {
+      await recorder.record('demo-sink', sha('a'), installedAt);
+      await recorder.markReady('demo-sink');
+      await recorder.markNotReady('demo-sink');
+
+      expect(readiness()).toEqual([false, true, false]);
+      expect(db.pluginProcessLoad.upsert).toHaveBeenLastCalledWith({
+        where: { processId_slug: { processId: recorder.processId, slug: 'demo-sink' } },
+        create: expect.objectContaining({ slug: 'demo-sink', sha256: sha('a'), installedAt, ready: false }),
+        update: expect.objectContaining({ sha256: sha('a'), installedAt, ready: false, notRunningReason: null }),
+      });
+
+      await recorder.markReady('demo-sink');
+
+      expect(readiness()).toEqual([false, true, false, true]);
+    });
+
+    // The plugin was loaded once, and stays so: its artifact directory is
+    // kept by the same record throughout.
+    it('keeps the original load time when it marks a load not ready', async () => {
+      await recorder.record('demo-sink', sha('a'), installedAt);
+      await recorder.markReady('demo-sink');
+      await recorder.markNotReady('demo-sink');
+
+      const loadedAt = db.pluginProcessLoad.upsert.mock.calls.map(([args]) => args.create.loadedAt);
+      expect(loadedAt[2]).toBe(loadedAt[0]);
+    });
+
+    it('writes nothing for a plugin it never recorded', async () => {
+      await recorder.markNotReady('demo-sink');
+
+      expect(db.pluginProcessLoad.upsert).not.toHaveBeenCalled();
+    });
+
+    it('writes nothing once shutdown has begun', async () => {
+      await recorder.record('demo-sink', sha('a'), installedAt);
+      await recorder.markReady('demo-sink');
+      await recorder.withdrawLoadRecords();
+      db.pluginProcessLoad.upsert.mockClear();
+
+      await recorder.markNotReady('demo-sink');
+
+      expect(db.pluginProcessLoad.upsert).not.toHaveBeenCalled();
+    });
+
+    it('a failed not-ready write rejects, and the next heartbeat writes it again though every row refreshes', async () => {
+      await recorder.record('demo-sink', sha('a'), installedAt);
+      await recorder.markReady('demo-sink');
+      db.pluginProcessLoad.upsert.mockRejectedValueOnce(new Error('db blip'));
+      await expect(recorder.markNotReady('demo-sink')).rejects.toThrow('db blip');
+      db.pluginProcessLoad.upsert.mockClear();
+      // The row is there, holding the `ready: true` written before.
+      db.pluginProcessLoad.updateMany.mockResolvedValue({ count: 1 });
+
+      await recorder.heartbeat();
+
+      expect(readiness()).toEqual([false]);
+    });
+
+    // One row that keeps failing must not keep another, of a plugin whose
+    // process has gone, saying ready until the first can be written (#197).
+    it("a heartbeat rewrite goes on past a row it can't write, and writes the not-ready rows after it", async () => {
+      await recorder.record('first-sink', sha('a'), installedAt);
+      await recorder.record('demo-sink', sha('b'), installedAt);
+      await recorder.markReady('demo-sink');
+      db.pluginProcessLoad.upsert.mockRejectedValueOnce(new Error('db blip'));
+      await expect(recorder.markNotReady('demo-sink')).rejects.toThrow('db blip');
+      db.pluginProcessLoad.upsert.mockClear();
+      db.pluginProcessLoad.upsert.mockImplementation((async (args: { create: { slug: string } }) => {
+        if (args.create.slug === 'first-sink') {
+          throw new Error('row locked');
+        }
+
+        return {};
+      }) as unknown as typeof db.pluginProcessLoad.upsert);
+      db.pluginProcessLoad.updateMany.mockResolvedValue({ count: 2 });
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+
+      await recorder.heartbeat();
+
+      expect(db.pluginProcessLoad.upsert.mock.calls.map(([args]) => [args.create.slug, args.create.ready])).toEqual([
+        ['first-sink', false],
+        ['demo-sink', false],
+      ]);
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('first-sink'), expect.stringContaining('row locked'));
+      error.mockRestore();
+    });
+
+    it('a heartbeat rewrite that reaches a record marked not ready writes it not ready', async () => {
+      await recorder.record('demo-sink', sha('a'), installedAt);
+      await recorder.markReady('demo-sink');
+      await recorder.markNotReady('demo-sink');
+      db.pluginProcessLoad.upsert.mockClear();
+      // The row has gone missing, so the heartbeat writes it again.
+      db.pluginProcessLoad.updateMany.mockResolvedValue({ count: 0 });
+
+      await recorder.heartbeat();
+
+      expect(readiness()).toEqual([false]);
+    });
+
+    // The supervisor doesn't wait for one write before the next: the process
+    // starts again a second after a crash, however slow the database is. Two
+    // writes of one row can land in either order, and the later one in the
+    // database need not be the later one asked for.
+    it('a write of a record while another of it is still in flight is written again by the next heartbeat', async () => {
+      await recorder.record('demo-sink', sha('a'), installedAt);
+      await recorder.markReady('demo-sink');
+      db.pluginProcessLoad.upsert.mockClear();
+      // The not-ready write is held open, and lands after the ready one.
+      const release = holdNextUpsert();
+      const markingNotReady = recorder.markNotReady('demo-sink');
+      await settle();
+
+      await recorder.markReady('demo-sink');
+      release();
+      await markingNotReady;
+      expect(readiness()).toEqual([false, true]);
+      db.pluginProcessLoad.upsert.mockClear();
+      db.pluginProcessLoad.updateMany.mockResolvedValue({ count: 1 });
+
+      await recorder.heartbeat();
+
+      expect(readiness()).toEqual([true]);
+
+      // And once: the two writes have landed, so nothing is left to repair.
+      db.pluginProcessLoad.upsert.mockClear();
+      await recorder.heartbeat();
+      expect(db.pluginProcessLoad.upsert).not.toHaveBeenCalled();
+    });
+
+    it("writes of different plugins' records in flight together need no rewrite", async () => {
+      await recorder.record('demo-sink', sha('a'), installedAt);
+      await recorder.record('other-sink', sha('b'), installedAt);
+      const release = holdNextUpsert();
+      const first = recorder.markReady('demo-sink');
+      await settle();
+
+      await recorder.markReady('other-sink');
+      release();
+      await first;
+      db.pluginProcessLoad.upsert.mockClear();
+      db.pluginProcessLoad.updateMany.mockResolvedValue({ count: 2 });
+
+      await recorder.heartbeat();
+
+      expect(db.pluginProcessLoad.upsert).not.toHaveBeenCalled();
+    });
+  });
+
   // The coordinator loads its plugins in Nest's bootstrap hooks, which run
   // before its gRPC server listens; a gateway worker that read a ready record
   // then would dial nothing and count the failure (#1083).

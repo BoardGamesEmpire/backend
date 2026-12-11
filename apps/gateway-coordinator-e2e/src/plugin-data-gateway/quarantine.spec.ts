@@ -3,6 +3,7 @@ import { useCoordinator } from '../support/coordinator';
 import type { SeededPlugin } from '../support/plugin-on-disk';
 import { clearPluginRows, placeFixturePlugin, seedPluginRows, usePluginsRoot } from '../support/plugin-on-disk';
 import { readRoutedPlugin, useRelaySource } from '../support/relay-source';
+import { describeOnSupportedNode } from '../support/supported-node';
 import { useTestDatabase } from '../support/test-db';
 
 const SLUG = 'not-a-factory-gateway';
@@ -13,7 +14,7 @@ const SLUG = 'not-a-factory-gateway';
  * checks that when it loads the plugin. One whose factory returns anything
  * else is quarantined, and the coordinator boots on without it.
  */
-describe('a data-gateway plugin whose factory returns no driver factory', () => {
+describeOnSupportedNode('a data-gateway plugin whose factory returns no driver factory', () => {
   const db = useTestDatabase();
   const pluginsRoot = usePluginsRoot();
 

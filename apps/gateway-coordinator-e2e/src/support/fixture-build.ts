@@ -13,6 +13,12 @@ export interface FixtureBuild {
   readonly actorProbeExternalId: string;
 
   /**
+   * A search whose query starts with this crashes the process of the
+   * `crash-on-search` entry (#197).
+   */
+  readonly crashQuery: string;
+
+  /**
    * The batch limit it declares for FetchGames: an interview answer, which
    * tells one build's answers from another's on the DataGateway's row.
    */
@@ -23,6 +29,25 @@ export interface FixtureBuild {
     readonly externalId: string;
     readonly title: string;
   };
+
+  /**
+   * FetchGame of this external ID blocks the event loop of the
+   * `hang-on-fetch` entry for good (#197).
+   */
+  readonly hangExternalId: string;
+
+  /**
+   * FetchGame of this external ID exhausts the heap of the `exhaust-memory`
+   * entry (#197).
+   */
+  readonly hoardExternalId: string;
+
+  /**
+   * FetchGame of this external ID answers with the process the plugin's code
+   * runs in, as JSON in the answer's `message`: its pid, its parent's pid,
+   * and whether Node lets it open network connections (#197).
+   */
+  readonly processProbeExternalId: string;
 
   /**
    * FetchGame of this external ID answers whether the plugin's server secret
@@ -50,6 +75,10 @@ export const FIRST_BUILD: FixtureBuild = {
   fetchGamesMaxIds: 50,
   actorProbeExternalId: 'who-is-acting',
   secretProbeExternalId: 'is-the-token-set',
+  processProbeExternalId: 'where-does-it-run',
+  crashQuery: 'crash the process',
+  hangExternalId: 'block-the-event-loop',
+  hoardExternalId: 'exhaust-the-heap',
   upstreamAccount: {
     username: 'fixture-user',
     externalId: 'Fixture-User',

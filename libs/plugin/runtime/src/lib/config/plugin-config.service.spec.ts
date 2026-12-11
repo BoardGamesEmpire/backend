@@ -249,6 +249,32 @@ describe('PluginConfigService', () => {
       }
     });
 
+    // The interval re-reads every plugin's row, and most find it as it was:
+    // a plugin in a separate process is sent its snapshot only when it
+    // changed (#197).
+    it('tells them nothing when the refresh reads the settings the snapshot holds', async () => {
+      service.prime('demo-sink', { apiKey: 'same', nested: { depth: 1 } });
+      db.plugin.findUnique.mockResolvedValue(makePluginRow({ config: { apiKey: 'same', nested: { depth: 1 } } }));
+
+      await service.refresh('demo-sink');
+
+      expect(refreshed).toEqual([]);
+      expect(service.snapshotFor('demo-sink')).toEqual({ apiKey: 'same', nested: { depth: 1 } });
+    });
+
+    it('tells them nothing when the refresh drops a snapshot nothing held', async () => {
+      const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      db.plugin.findUnique.mockResolvedValue(null);
+
+      try {
+        await service.refresh('demo-sink');
+
+        expect(refreshed).toEqual([]);
+      } finally {
+        warnSpy.mockRestore();
+      }
+    });
+
     it('tells them nothing when the refresh fails and the snapshot stays', async () => {
       const errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
       service.prime('demo-sink', { apiKey: 'old' });
@@ -273,7 +299,10 @@ describe('PluginConfigService', () => {
     it('stops telling a listener that has left, and keeps telling the others', async () => {
       const left: string[] = [];
       const leave = service.onRefreshed((slug) => left.push(slug));
-      db.plugin.findUnique.mockResolvedValue(makePluginRow({ config: {} }));
+      // Each refresh reads changed settings, so each has something to tell.
+      db.plugin.findUnique
+        .mockResolvedValueOnce(makePluginRow({ config: { apiKey: 'first' } }))
+        .mockResolvedValueOnce(makePluginRow({ config: { apiKey: 'second' } }));
 
       await service.refresh('demo-sink');
       leave();

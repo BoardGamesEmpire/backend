@@ -20,7 +20,14 @@ import {
   unitPluginsPath,
 } from './consent-act-fixtures';
 import type { BuiltArtifact } from './plugin-artifact-fixtures';
-import { ARTIFACTS_PATH, artifactRoutes, buildArtifact, exists, pluginsRoot } from './plugin-artifact-fixtures';
+import {
+  ARTIFACTS_PATH,
+  artifactRoutes,
+  buildArtifact,
+  exists,
+  freshPluginSlug,
+  pluginsRoot,
+} from './plugin-artifact-fixtures';
 
 /**
  * The install ingress end to end (#1094): a plugin artifact posted by upload,
@@ -359,10 +366,10 @@ describe('plugin install ingress (#1094)', () => {
     expect(await incoming()).toEqual([]);
   });
 
-  // No plugin category can run in a separate process yet, so a manifest that
-  // asks for one is refused with its other issues rather than accepted and
-  // quietly run in-process (#579, #197).
-  it('refuses a manifest that asks for a separate process, with EXECUTION_MODE_UNSUPPORTED, and keeps no artifact row (#579)', async () => {
+  // A feedback-sink plugin's category can't run in a separate process, so a
+  // manifest that asks for one is refused with its other issues rather than
+  // accepted and quietly run in-process (#579, #197).
+  it("refuses a manifest that asks for a separate process in a category that can't run apart, with EXECUTION_MODE_UNSUPPORTED, and keeps no artifact row (#579)", async () => {
     const admin = await actors.admin();
     const artifact = await buildArtifact({ manifest: { executionMode: 'separate-process' } });
 
@@ -377,6 +384,30 @@ describe('plugin install ingress (#1094)', () => {
     // Nothing waits under the checksum, so the install route has nothing to install.
     await install(admin, { sha256: artifact.sha256 }).expect(404);
     expect(await db.client.plugin.count({ where: { slug: artifact.slug } })).toBe(0);
+  });
+
+  // A data-gateway plugin can run in a separate process, so the request is
+  // accepted, and the plugin runs there with no override: the reading says
+  // so, worked out when read and never stored (#197).
+  it('accepts a data-gateway manifest that asks for a separate process, and reads it as running there (#197)', async () => {
+    const admin = await actors.admin();
+    const slug = freshPluginSlug('dg-apart');
+    const artifact = await buildArtifact({
+      slug,
+      manifest: { category: 'data-gateway', executionMode: 'separate-process', displayName: { en: `Apart ${slug}` } },
+    });
+
+    await upload(admin, artifact).expect(200);
+    await install(admin, { sha256: artifact.sha256 }).expect(201);
+
+    const detail = await request(baseUrl).get(`/api/plugins/${slug}`).set(admin.headers).expect(200);
+
+    expect(detail.body.plugin.executionMode).toEqual({
+      effective: 'SeparateProcess',
+      requested: 'SeparateProcess',
+      override: null,
+    });
+    expect((await db.client.plugin.findUniqueOrThrow({ where: { slug } })).executionModeOverride).toBeNull();
   });
 
   it("a body cut off before its closing boundary is a coded 400 with none of the parser's text, and keeps nothing (#1174)", async () => {

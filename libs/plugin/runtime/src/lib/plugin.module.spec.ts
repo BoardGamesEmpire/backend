@@ -24,6 +24,7 @@ import { MODULE_OPTIONS_TOKEN } from './plugin-module.options';
 import { PluginModule } from './plugin.module';
 import { PluginSecretService } from './secrets/plugin-secret.service';
 import { PluginProcessFactory } from './separate-process/plugin-process.factory';
+import { PluginProcessSupervisor } from './separate-process/plugin-process.supervisor';
 import { SeparateProcessPluginStarter } from './separate-process/separate-process.starter';
 
 /**
@@ -147,6 +148,13 @@ describe('PluginModule wiring for the plugin starters (#197)', () => {
         PluginProcessFactory,
       ]),
     );
+  });
+
+  // The supervisor keeps each plugin's process running and lets go of them
+  // at shutdown, which is the runtime's own business: nothing outside asks it.
+  it("provides the supervisor of the plugins' separate processes, and doesn't export it", () => {
+    expect(providers()).toContain(PluginProcessSupervisor);
+    expect(Reflect.getMetadata(MODULE_METADATA.EXPORTS, PluginModule)).not.toContain(PluginProcessSupervisor);
   });
 
   it('provides an in-process starter built over the plugin actor scope', () => {

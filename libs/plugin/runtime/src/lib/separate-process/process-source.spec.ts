@@ -1,7 +1,8 @@
 import { PluginProcessExitedError } from '../context/context.errors';
 import type { PluginProcess } from './plugin-process';
 import type { RefreshNotifier } from './process-source';
-import { singleProcessSource, SnapshotRefreshRelay } from './process-source';
+import { SnapshotRefreshRelay } from './process-source';
+import { singleProcessSource } from './testing/single-process-source.fixture';
 
 /** A refresh notifier a spec fires by hand, and how many listen to it. */
 class FakeNotifier implements RefreshNotifier {
@@ -127,5 +128,67 @@ describe('singleProcessSource (#197)', () => {
 
     expect(config.listening).toBe(0);
     expect(secrets.listening).toBe(0);
+  });
+});
+
+/**
+ * The relay across a restart of the plugin's process (#197): the server
+ * starts a new process after a crash, and a refresh must reach whichever
+ * process runs the plugin, or the next one once it does.
+ */
+describe('SnapshotRefreshRelay across a restart (#197)', () => {
+  let config: FakeNotifier;
+  let relay: SnapshotRefreshRelay;
+
+  beforeEach(() => {
+    config = new FakeNotifier();
+    relay = new SnapshotRefreshRelay('demo', [config]);
+  });
+
+  // The new process was sent the settings as they were when it started, so
+  // a refresh while it loads the plugin is one it has not seen.
+  it('holds a refresh heard while the next process loads the plugin, and pushes it to that one only', () => {
+    const [first, next] = [jest.fn(), jest.fn()];
+    relay.forwardTo(first);
+
+    relay.hold();
+    config.fire('demo');
+    config.fire('demo');
+
+    expect(first).not.toHaveBeenCalled();
+
+    relay.forwardTo(next);
+
+    expect(first).not.toHaveBeenCalled();
+    expect(next).toHaveBeenCalledTimes(1);
+
+    config.fire('demo');
+
+    expect(next).toHaveBeenCalledTimes(2);
+  });
+
+  it('pushes nothing to the next process when no refresh came while it loaded the plugin', () => {
+    const next = jest.fn();
+    relay.forwardTo(jest.fn());
+
+    relay.hold();
+    relay.forwardTo(next);
+
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  // A start too far along to stop hands its process over after the server
+  // let go of the plugin. That process is disposed of, and is sent nothing.
+  it('pushes nothing to a process handed over after it stopped, a refresh it held included', () => {
+    const late = jest.fn();
+    relay.hold();
+    config.fire('demo');
+
+    relay.stop();
+    relay.forwardTo(late);
+    config.fire('demo');
+
+    expect(late).not.toHaveBeenCalled();
+    expect(config.listening).toBe(0);
   });
 });

@@ -4,6 +4,7 @@ import { logFailure } from '@bge/logger';
 import type { PluginManifest } from '@boardgamesempire/plugin-manifest';
 import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
+import { isDeepStrictEqual } from 'node:util';
 import { PluginConfigEventsService } from '../config/plugin-config-events.service';
 import {
   PLUGIN_CONFIG_REFRESH_INTERVAL_MS,
@@ -151,10 +152,11 @@ export class PluginSecretSnapshotService implements OnModuleInit {
   }
 
   /**
-   * Hears of each refresh that swapped or dropped a loaded plugin's
+   * Hears of each refresh that changed or dropped a loaded plugin's
    * snapshot, by the plugin's slug, once `snapshotFor` answers the new one
-   * (#197). A refresh that failed, or lost to a later one, changed nothing
-   * and tells nobody, and neither does the loader's own `prime` or `evict`.
+   * (#197). A refresh that failed, lost to a later one, or read the values
+   * the snapshot already held, changed nothing and tells nobody, and neither
+   * does the loader's own `prime` or `evict`.
    * The function it returns stops the listener hearing more. A listener
    * that throws is logged and breaks neither the refresh nor the other
    * listeners.
@@ -268,16 +270,20 @@ export class PluginSecretSnapshotService implements OnModuleInit {
    * Swaps in what a refresh read, unless the slug was evicted meanwhile, was
    * primed again after the refresh started, or a refresh that started later
    * has already settled. A refresh that failed never settles, so it cannot
-   * throw away what an earlier one read. Answers whether it swapped.
+   * throw away what an earlier one read. Answers whether the values changed:
+   * every interval re-reads each plugin's secrets, and most find them as
+   * they were.
    */
   private settle(slug: string, refresh: number, values: Readonly<Record<string, string>>): boolean {
-    if (!this.snapshots.has(slug) || !this.isNewest(slug, refresh)) {
+    const previous = this.snapshots.get(slug);
+
+    if (previous === undefined || !this.isNewest(slug, refresh)) {
       return false;
     }
 
     this.snapshots.set(slug, values);
     this.settled.set(slug, refresh);
 
-    return true;
+    return !isDeepStrictEqual(previous, values);
   }
 }

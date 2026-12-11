@@ -62,19 +62,20 @@ export type RequestFrame = z.infer<typeof requestFrameSchema>;
 
 /**
  * An `http.fetch` request as the child sends it (#1083): the method is one
- * the server's HTTP client sends, or left out; each header is a pair of
- * strings; the body is a string or left out.
+ * the server's HTTP client sends, in any case, or left out; each header is a
+ * pair of strings; the body is a string or left out.
  *
  * The plugin contract types the method as GET or POST, but nothing holds a
- * JavaScript plugin to a type. In-process, the plugin's context refuses a
- * method the server's HTTP client doesn't send (TRACE, say) before anything
- * is counted, and the same methods are read here, so a plugin meets no
- * difference between the two execution modes (#197).
+ * JavaScript plugin to a type. In-process, the plugin's context reads the
+ * method in capitals and refuses one the server's HTTP client doesn't send
+ * (TRACE, say) before anything is counted. The same methods are read here,
+ * in capitals too, so a plugin meets no difference between the two
+ * execution modes (#197).
  */
 const httpFetchInitSchema = z.object({
   body: z.string().optional(),
   headers: z.array(z.tuple([z.string(), z.string()])),
-  method: z.enum(SAFE_HTTP_METHODS).optional(),
+  method: z.string().toUpperCase().pipe(z.enum(SAFE_HTTP_METHODS)).optional(),
 });
 
 /** The kinds that carry nothing: a unit is never named, it is the one the call acts for. */

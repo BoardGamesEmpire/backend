@@ -7,7 +7,7 @@ import {
   PluginCategory,
   PluginExecutionMode,
 } from '@bge/database';
-import { logFailure } from '@bge/logger';
+import { describeThrown, logFailure } from '@bge/logger';
 import type { PluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import { parsePluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import type { PluginManifest, PluginManifestValidationResult } from '@boardgamesempire/plugin-manifest';
@@ -41,6 +41,7 @@ import {
   PluginsRootWildcardError,
 } from './loader.errors';
 import { realpathOrNull } from './path-containment';
+import type { LoadedPlugin } from './plugin-definition';
 import { PluginDirectoryResolverService } from './plugin-directory-resolver.service';
 import { PluginInstanceRegistry } from './plugin-instance-registry';
 import { PluginLoadRecorder } from './plugin-load-recorder.service';
@@ -116,6 +117,9 @@ type ManifestReading = { readonly validated: PluginManifestValidationResult } | 
 export class PluginLoaderService implements OnApplicationBootstrap {
   private readonly logger = new Logger(PluginLoaderService.name);
 
+  /** The last pass of `loadAllEnabled` started, which the next one waits for. */
+  private loading: Promise<void> = Promise.resolve();
+
   constructor(
     private readonly db: DatabaseService,
     private readonly directories: PluginDirectoryResolverService,
@@ -143,8 +147,21 @@ export class PluginLoaderService implements OnApplicationBootstrap {
    * re-import modules, re-run factory side effects, or trip the registry's
    * duplicate guard (whose throw would otherwise be routed into
    * `quarantine()` and force-disable a perfectly healthy plugin).
+   *
+   * A pass starts once the one before it has ended, so two at once can't
+   * both find a slug unregistered while the first still loads it: a plugin
+   * in a separate process takes seconds to load (#197). Each pass runs in
+   * its caller's actor scope.
    */
   async loadAllEnabled(): Promise<void> {
+    const pass = this.loading.then(() => this.loadAllEnabledOnce());
+    // The next pass waits for this one, however it ends.
+    this.loading = pass.catch(() => undefined);
+
+    return pass;
+  }
+
+  private async loadAllEnabledOnce(): Promise<void> {
     await this.assertSeparateProcessesStartable();
 
     // `uninstalledAt: null` is belt-and-braces with the invariant that
@@ -508,23 +525,45 @@ export class PluginLoaderService implements OnApplicationBootstrap {
       throw new PluginProductShapeError(plugin.slug, productFault);
     }
 
-    this.registry.register(
-      plugin.slug,
-      {
-        dispose: started.dispose,
-        executionMode,
-        pluginId: plugin.id,
-        slug: plugin.slug,
-        category: plugin.category,
-        scope: plugin.scope,
-        sha256: directory.sha256,
-        installedAt: plugin.installedAt,
-        manifest,
-        instance: started.product,
-      },
-      { enabled: true },
-    );
+    const loaded: LoadedPlugin = {
+      dispose: started.dispose,
+      executionMode,
+      pluginId: plugin.id,
+      slug: plugin.slug,
+      category: plugin.category,
+      scope: plugin.scope,
+      sha256: directory.sha256,
+      installedAt: plugin.installedAt,
+      manifest,
+      instance: started.product,
+    };
 
+    try {
+      this.registry.register(plugin.slug, loaded, { enabled: true });
+    } catch (err) {
+      // The registry kept the copy it had, so nothing serves this one, and
+      // nothing would let go of it, or of its separate process (#197).
+      await started.dispose();
+
+      throw err;
+    }
+
+    try {
+      await this.completeLoad(plugin);
+    } catch (err) {
+      // A failure after `register` leaves this copy served and holding what
+      // its factory opened; it is let go of before the quarantine (#1686).
+      // Only this copy: never another the slug names by now (#197).
+      if (this.registry.get(plugin.slug) === loaded) {
+        await this.registry.drop(plugin.slug);
+      }
+
+      throw err;
+    }
+  }
+
+  /** What a load does once the plugin is registered: records it ready, and clears the self-healing flags. */
+  private async completeLoad(plugin: Plugin): Promise<void> {
     // Only now does the record say the load completed (#1083): until here a
     // failure keeps the record, and with it the directory, but no other
     // process may read the plugin as loaded.
@@ -534,7 +573,11 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     // proved it — so a clean load is what clears both self-healing flags,
     // in one recovery write.
     if (plugin.loadFailed || plugin.restartRequired) {
-      await this.clearSelfHealingFlags(plugin, plugin);
+      const cleared = await this.clearSelfHealingFlags(plugin, plugin);
+
+      if (!cleared) {
+        return;
+      }
 
       if (plugin.loadFailed) {
         this.logger.log(`Plugin '${plugin.slug}' recovered from a prior load failure`);
@@ -549,15 +592,24 @@ export class PluginLoaderService implements OnApplicationBootstrap {
   /**
    * Clears the self-healing flags set in `flags` in one write on the row: what
    * a clean load does with both, and a skip with `restartRequired` alone.
+   * Answers whether it wrote.
+   *
+   * A load failure is cleared only while the row is still switched on (#197).
+   * The boot read the failure, and a plugin in a separate process can crash
+   * its way into a new quarantine before a slow write of its record lets the
+   * load finish. That quarantine switched the row off, and its failure is
+   * the one a server admin must see, not one this load cleared.
    */
-  private async clearSelfHealingFlags(plugin: Plugin, flags: SelfHealingFlags): Promise<void> {
-    await this.db.plugin.update({
-      where: { id: plugin.id },
+  private async clearSelfHealingFlags(plugin: Plugin, flags: SelfHealingFlags): Promise<boolean> {
+    const { count } = await this.db.plugin.updateMany({
+      where: { id: plugin.id, ...(flags.loadFailed ? { enabled: true } : {}) },
       data: {
         ...(flags.loadFailed ? { loadFailed: false, loadError: null } : {}),
         ...(flags.restartRequired ? { restartRequired: false } : {}),
       },
     });
+
+    return count === 1;
   }
 
   /**
@@ -671,6 +723,95 @@ export class PluginLoaderService implements OnApplicationBootstrap {
   }
 
   /**
+   * Quarantines a plugin that had loaded and was running (#197): its
+   * separate process kept crashing, and the supervisor stopped starting it.
+   * `err` says so, and its message becomes the plugin's load error. Its row
+   * is read again, since it was last read at boot, and then quarantined as a
+   * load failure is: the plugin is let go of here, and switched off with the
+   * failure recorded.
+   *
+   * The switch-off is guarded on the artifact that ran, not the one the row
+   * names now: an update approved since the boot has moved the row on, and
+   * the old artifact's crashes say nothing about the new one. That row stays
+   * enabled, and the plugin is let go of all the same, since nothing runs
+   * it.
+   *
+   * The copy that crashed is named by `dispose`, the one its starter
+   * answered with, which the loader registered it by. A plugin the server
+   * has let go of already, or whose slug names another copy, is left alone:
+   * it was disabled or uninstalled while its last process crashed, and that
+   * switch is its own record. That is checked again once the row is read,
+   * which takes a while: only the copy whose process crashed is ever let go
+   * of here, never another the slug names by then. Nobody is in scope when a
+   * process crashes, so this opens a system actor scope of its own. It
+   * never rejects.
+   */
+  async quarantineRunning(slug: string, dispose: LoadedPlugin['dispose'], err: unknown): Promise<void> {
+    try {
+      await this.systemActorScope.run('plugin-process-quarantine', () => this.quarantineLoaded(slug, dispose, err));
+    } catch (quarantineErr) {
+      logFailure(this.logger, `Failed to quarantine plugin '${slug}', which stopped running`, quarantineErr);
+    }
+  }
+
+  private async quarantineLoaded(slug: string, dispose: LoadedPlugin['dispose'], err: unknown): Promise<void> {
+    const loaded = this.registry.get(slug);
+
+    if (loaded === undefined || loaded.dispose !== dispose) {
+      this.warnLetGoOfAlready(slug, err);
+
+      return;
+    }
+
+    let row: Plugin | null = null;
+
+    try {
+      row = await this.db.plugin.findUnique({ where: { id: loaded.pluginId } });
+    } catch (readErr) {
+      logFailure(
+        this.logger,
+        `Failed to read plugin '${slug}' to quarantine it; it is let go of all the same`,
+        readErr,
+      );
+    }
+
+    // Asked again after the read. From here to the drop nothing waits, so
+    // what is dropped below is the copy whose process crashed.
+    if (this.registry.get(slug) !== loaded) {
+      this.warnLetGoOfAlready(slug, err);
+
+      return;
+    }
+
+    // Nothing runs the plugin either way, so it is let go of first, as a
+    // load that failed after `register` is (see `loadOne`).
+    await this.registry.drop(slug);
+
+    if (row === null) {
+      // Nothing to write the failure on, or no way to: it is let go of as a
+      // quarantine would.
+      this.logger.warn(`Plugin '${slug}' stopped running — letting go of it: ${describeThrown(err)}`);
+      this.configService.evict(slug);
+      this.secretSnapshots.evict(slug);
+
+      return;
+    }
+
+    await this.quarantine(
+      { ...row, installedSha256: loaded.sha256, installedAt: loaded.installedAt },
+      err,
+      'stopped running',
+    );
+  }
+
+  private warnLetGoOfAlready(slug: string, err: unknown): void {
+    this.logger.warn(
+      `Plugin '${slug}' stopped running, and is not quarantined: the server has let go of it already ` +
+        `(${describeThrown(err)})`,
+    );
+  }
+
+  /**
    * The load-failure contract. Ordering is deliberate: persist the
    * quarantine FIRST (the durable state matters most), then emit — the
    * lifecycle listener writes provenance post-commit from these events,
@@ -678,21 +819,30 @@ export class PluginLoaderService implements OnApplicationBootstrap {
    * Its own failure is caught and logged: one broken quarantine must not
    * abort the remaining plugins' boot.
    *
-   * It disables the row only while the row still names the checksum this
-   * process tried to load (#1094). An update approved, or an uninstall and
-   * reinstall, while the load ran has moved the row on, and the old
-   * artifact failing says nothing about the one the row names now; that
-   * row is left as it is, with a warning, and nothing is emitted.
+   * It disables the row only while the row still names the install and the
+   * checksum this process tried to load, and isn't uninstalled (#1094,
+   * #197). An update approved, an uninstall, or an uninstall and reinstall,
+   * of the same artifact too, while the load ran or the plugin ran in a
+   * separate process, has moved the row on, and the old copy failing says
+   * nothing about the row now; that row is left as it is, with a warning,
+   * and nothing is emitted.
    *
    * The switch-off is guarded on the row still being enabled, and its
    * event is emitted only when this call made the switch: a row an admin
    * or another process switched off in the meantime keeps that switch as
    * its own record, and the loader must not claim it (#1153). The failure
    * itself is recorded either way.
+   *
+   * `what` says, for the log, what the plugin did: a plugin whose separate
+   * process kept crashing had loaded (#197).
    */
-  private async quarantine(plugin: Plugin, err: unknown): Promise<void> {
+  private async quarantine(
+    plugin: Plugin,
+    err: unknown,
+    what: 'failed to load' | 'stopped running' = 'failed to load',
+  ): Promise<void> {
     const message = err instanceof Error ? err.message : String(err);
-    logFailure(this.logger, `Plugin '${plugin.slug}' failed to load — quarantining`, err);
+    logFailure(this.logger, `Plugin '${plugin.slug}' ${what} — quarantining`, err);
 
     // The snapshots may have been primed before the failure; a quarantined
     // plugin must not keep serving config, hold decrypted secrets (#581), or
@@ -700,22 +850,27 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     this.configService.evict(plugin.slug);
     this.secretSnapshots.evict(plugin.slug);
 
-    // A failure after `register` leaves the plugin served and holding what its
-    // factory opened; drop lets go of it. Before `register` there is nothing
-    // to drop (#1686).
-    await this.registry.drop(plugin.slug);
+    // Nothing is dropped here: whoever registered the copy that failed has
+    // let go of it already, that copy and no other the slug names (#1686,
+    // #197). Before `register` there is nothing to drop.
 
     try {
       const initiatedAt = new Date();
       // One transaction: the switch-off and the failure record land together,
       // or, when the row has moved on, neither does (#1094).
+      const stillTheCopyThatFailed = {
+        id: plugin.id,
+        installedSha256: plugin.installedSha256,
+        installedAt: plugin.installedAt,
+        uninstalledAt: null,
+      };
       const { switchedOff, updated } = await this.db.$transaction(async (tx) => {
         const flipped = await tx.plugin.updateMany({
-          where: { id: plugin.id, installedSha256: plugin.installedSha256, enabled: true },
+          where: { ...stillTheCopyThatFailed, enabled: true },
           data: { enabled: false },
         });
         const row = await tx.plugin.update({
-          where: { id: plugin.id, installedSha256: plugin.installedSha256 },
+          where: stillTheCopyThatFailed,
           data: { loadFailed: true, loadError: message },
           select: { id: true, slug: true, enabled: true, loadFailed: true, loadError: true },
         });
@@ -747,9 +902,7 @@ export class PluginLoaderService implements OnApplicationBootstrap {
       }
     } catch (persistErr) {
       if (isPrismaDependentRecordNotFoundError(persistErr)) {
-        this.logger.warn(
-          `Left plugin '${plugin.slug}' enabled: its row no longer names the artifact that failed to load`,
-        );
+        this.logger.warn(`Left plugin '${plugin.slug}' as it is: its row no longer names the install that ${what}`);
         return;
       }
 
