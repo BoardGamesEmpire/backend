@@ -225,7 +225,8 @@ const body = { code, message } satisfies ErrorBody;
 Tests may cast. The exemption covers spec files (`*.spec.ts`,
 `*.e2e-spec.ts`), the e2e apps (`apps/*-e2e`), the image smoke test, the test
 support libs (`@bge/testing`, `testing-e2e`, the DataGateway driver contract
-tests) and `*.fixture.ts` files.
+tests), the live namespace's spec harness
+(`apps/api/src/app/gateways/live/testing/`) and `*.fixture.ts` files.
 
 Every cast that remains is one of three kinds:
 

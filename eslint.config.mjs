@@ -670,7 +670,7 @@ export const decoratorParserOptions = { emitDecoratorMetadata: true, experimenta
 // Test code may cast; everything else states or drops its casts (#1321). The
 // list is spec files, the e2e apps and test support: the image smoke test,
 // @bge/testing, the e2e harness in testing-e2e, the DataGateway driver
-// contract tests, and fixtures.
+// contract tests, fixtures, and the live namespace's spec harness (#1534).
 export const castExemptFiles = [
   '**/*.spec.ts',
   '**/*.e2e-spec.ts',
@@ -679,6 +679,7 @@ export const castExemptFiles = [
   'libs/common/testing/**',
   'libs/common/testing-e2e/**',
   'libs/gateway/driver/contract-testing/**',
+  'apps/api/src/app/gateways/live/testing/**',
   '**/*.fixture.ts',
 ];
 

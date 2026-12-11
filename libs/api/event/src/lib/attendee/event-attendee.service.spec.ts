@@ -413,6 +413,25 @@ describe('EventAttendeeService', () => {
         expect(emitted.actingUserId).toBe('user-host');
       });
 
+      // A listener that rebuilds the removed user's abilities on this event
+      // reads the cached graph; evicting after the emit lets it read the
+      // graph the removal replaced (#1534).
+      it("evicts the removed attendee's cached graph before announcing the removal (#1534)", async () => {
+        const order: string[] = [];
+        permissions.invalidateUser.mockImplementation(async () => {
+          order.push('evict');
+        });
+        emitter.emit.mockImplementation((name: string) => {
+          order.push(`emit:${name}`);
+        });
+
+        await service.removeAttendee('event-1', 'att-1');
+
+        expect(order).toContain('evict');
+        expect(order).toContain(`emit:${AttendeeRemovedEvent.eventName}`);
+        expect(order.indexOf('evict')).toBeLessThan(order.indexOf(`emit:${AttendeeRemovedEvent.eventName}`));
+      });
+
       // A removed attendee is out of the event, as one not attending is.
       it('pauses the nominations supplied from their list and deletes their scheduled games', async () => {
         db.eventGameNomination.updateManyAndReturn.mockImplementation((async (args: {

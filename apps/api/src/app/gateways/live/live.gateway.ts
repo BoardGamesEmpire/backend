@@ -1,19 +1,22 @@
 import { AuthService } from '@bge/auth';
 import { DEFAULT_THROTTLER_NAME } from '@bge/feedback';
+import { CodedHttpException } from '@bge/i18n';
 import type { LiveSubscribed } from '@bge/live';
 import {
+  isRefusal,
+  LIVE_TOPIC_UNAVAILABLE,
   LiveEvents,
   liveTopicInvalid,
   liveTopicLimitReached,
-  liveTopicNotFound,
   liveTopicRoom,
+  liveTopicUnavailable,
   MAX_LIVE_TOPICS_PER_SOCKET,
 } from '@bge/live';
-import type { BaseClientData } from '@bge/shared';
-import { HttpException, Logger, UseFilters, UsePipes } from '@nestjs/common';
+import { logFailure } from '@bge/logger';
+import type { HttpException } from '@nestjs/common';
+import { Logger, UseFilters, UsePipes } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { ConnectedSocket, MessageBody, SubscribeMessage, WebSocketGateway } from '@nestjs/websockets';
-import { Http } from '@status/codes';
 import type { Namespace, Socket } from 'socket.io';
 import { AuthenticatedGateway } from '../base/authenticated.gateway';
 import { WsFrameScope } from '../base/ws-frame-scope';
@@ -22,11 +25,12 @@ import { WsValidationPipe } from '../base/ws-validation.pipe';
 import { SubscribeLiveTopicDto, UnsubscribeLiveTopicDto } from './dto/live-topic-frame.dto';
 import { LiveFrameArrival, LiveFrameOrder } from './live-frame-order';
 import { LiveFrameFilter } from './live-frame.filter';
+import { followedLiveTopics } from './live-recheck-targets';
+import { LiveRecheck } from './live-recheck.service';
+import type { InFlightSubscribe } from './live-subscriptions';
+import { LiveSubscriptions } from './live-subscriptions';
 import { LiveTopicRegistry } from './live-topic.registry';
 import { SocketLivePublisher } from './socket-live.publisher';
-
-/** What every live topic's room name starts with, so a socket's live topics can be counted among its rooms. */
-const LIVE_TOPIC_ROOM_PREFIX = liveTopicRoom('');
 
 /**
  * How many subscribes, and separately how many unsubscribes, one user may send
@@ -38,6 +42,20 @@ const LIVE_TOPIC_ROOM_PREFIX = liveTopicRoom('');
  * stays the app's.
  */
 const LIVE_FRAMES_PER_WINDOW = 2 * MAX_LIVE_TOPICS_PER_SOCKET;
+
+/**
+ * How many times a subscribe asks its live topic's type before it gives up
+ * (#1534). It asks again whenever a re-check began while it waited for an
+ * answer, an allow or a refusal, since that answer may be older than the
+ * change the re-check is about: a grant can admit a subscriber whose first
+ * check refused them. A live topic re-checked that often is answered as
+ * unavailable, for the client to try again, rather than checked without end.
+ */
+const LIVE_SUBSCRIBE_ATTEMPTS = 3;
+
+/** One answer from a live topic's type to a subscribe: the state it allowed, or the refusal (#1534). */
+type SubscribeAnswer =
+  { readonly allowed: true; readonly state: unknown } | { readonly allowed: false; readonly refusal: HttpException };
 
 /** The live handlers' own limit on the `default` tier, in place of the app's (#1533). */
 const liveFrameThrottle = (): MethodDecorator =>
@@ -79,6 +97,12 @@ const liveFramePipe = (): WsValidationPipe =>
  * frame it numbers is ended once: by its handler, or, when a guard or the pipe
  * refuses it first, by `LiveFrameFilter`, bound here in place of
  * `WsErrorFilter`.
+ *
+ * A subscriber's access can change while they follow a live topic, and
+ * `LiveRecheck` then checks them again (#1534). A subscribe that such a
+ * re-check raced asks its type again before it joins, and every join and
+ * leave is recorded in `LiveSubscriptions`, so a re-check and a subscribe
+ * never undo one another.
  */
 @WebSocketGateway({
   namespace: 'live',
@@ -100,16 +124,22 @@ export class LiveGateway extends AuthenticatedGateway {
     frameScope: WsFrameScope,
     private readonly order: LiveFrameOrder,
     private readonly publisher: SocketLivePublisher,
+    private readonly recheck: LiveRecheck,
     private readonly registry: LiveTopicRegistry,
+    private readonly subscriptions: LiveSubscriptions,
     translator: WsTranslator,
   ) {
     super(authService, frameScope, translator);
   }
 
-  /** Authenticates the namespace's connections, then lets the publisher emit to it. */
+  /**
+   * Authenticates the namespace's connections, then lets the publisher emit to
+   * it (#1533) and the re-check find its sockets (#1534).
+   */
   override afterInit(namespace: Namespace): void {
     super.afterInit(namespace);
     this.publisher.attach(namespace);
+    this.recheck.attach(namespace);
   }
 
   /** Numbers the connection's live frames as they arrive, so the handlers can tell their order (#1533). */
@@ -139,6 +169,12 @@ export class LiveGateway extends AuthenticatedGateway {
    * was handled is overtaken before it starts, however long its guards took.
    * One whose type decides while the later frame is still in its guards acts
    * on that and answers, and the later frame then does what it does.
+   *
+   * A subscribe never joins on an answer older than a re-check of its live
+   * topic (#1534). When one began after the subscribe's abilities were
+   * primed, the type is asked again, about the subscriber's permissions as
+   * read fresh. A live topic re-checked during every attempt is refused as
+   * LIVE_TOPIC_UNAVAILABLE, and the client subscribes again.
    */
   @liveFrameThrottle()
   @UsePipes(liveFramePipe())
@@ -192,7 +228,7 @@ export class LiveGateway extends AuthenticatedGateway {
     pending.set(topic, arrival);
 
     try {
-      await this.checkAndJoin(client, liveTopicRoom(topic), arrival, correlationId, topic);
+      await this.checkAndJoin(client, arrival, correlationId, topic);
     } finally {
       if (pending.get(topic) === arrival) {
         pending.delete(topic);
@@ -209,21 +245,16 @@ export class LiveGateway extends AuthenticatedGateway {
 
     // An earlier subscribe still in flight is overtaken, so it no longer counts toward the cap.
     this.pendingSubscribes.get(client)?.delete(topic);
-    await client.leave(liveTopicRoom(topic));
+    await this.leave(client, topic);
     this.logger.debug(`Live unsubscribed: socketId=${client.id} topic=${topic}`);
   }
 
   /**
-   * The subscribe's work: the cap, the type's check, then the join and the
-   * answer, unless the socket has gone or a later frame overtook this one.
+   * The subscribe's work: the cap, then the type's check and the join, during
+   * which the subscribe is recorded as in flight, so a re-check that begins
+   * meanwhile can mark it (#1534).
    */
-  private async checkAndJoin(
-    client: Socket,
-    room: string,
-    arrival: number,
-    correlationId: string,
-    topic: string,
-  ): Promise<void> {
+  private async checkAndJoin(client: Socket, arrival: number, correlationId: string, topic: string): Promise<void> {
     // The cap counts the live topics still being subscribed as well as those
     // joined. A subscribe waits on its type before it joins, so counting rooms
     // alone would let subscribes sent together all pass before any of them
@@ -231,13 +262,62 @@ export class LiveGateway extends AuthenticatedGateway {
     // pending, every subscribe sees each earlier one, so joined and pending
     // together never pass the cap, and a join only turns a pending live topic
     // into a joined one (#1533).
-    if (!client.rooms.has(room) && this.claimedLiveTopicCount(client, room) >= MAX_LIVE_TOPICS_PER_SOCKET) {
+    if (
+      !client.rooms.has(liveTopicRoom(topic)) &&
+      this.claimedLiveTopicCount(client, topic) >= MAX_LIVE_TOPICS_PER_SOCKET
+    ) {
       throw liveTopicLimitReached(MAX_LIVE_TOPICS_PER_SOCKET);
     }
 
+    const type = this.registry.typeOf(topic);
+    if (!type) {
+      throw liveTopicInvalid();
+    }
+
+    const subscribe = this.subscriptions.beginSubscribe(client, topic, type.name, arrival);
+    try {
+      await this.authorizeAndJoin(client, arrival, correlationId, subscribe);
+    } finally {
+      this.subscriptions.endSubscribe(client, subscribe);
+    }
+  }
+
+  /**
+   * Asks the type, then joins and answers, unless the socket has gone or a
+   * later frame overtook this one (#1533). Asks again when a re-check began
+   * while it waited, as {@link LIVE_SUBSCRIBE_ATTEMPTS} says (#1534).
+   */
+  private async authorizeAndJoin(
+    client: Socket,
+    arrival: number,
+    correlationId: string,
+    subscribe: InFlightSubscribe,
+  ): Promise<void> {
+    const { topic } = subscribe;
     let state: unknown;
     try {
-      state = await this.authorize(client, topic);
+      for (let attempt = 1; ; attempt++) {
+        const answer = await this.answerOnce(client, subscribe);
+
+        // Read with no await after the answer, and none from here to the
+        // join. A re-check that begins from now on finds the socket in the
+        // room and checks it there; one that began during the wait marked
+        // this subscribe, whose answer may be older than the change (#1534).
+        if (!subscribe.stale) {
+          if (!answer.allowed) {
+            throw answer.refusal;
+          }
+
+          state = answer.state;
+          break;
+        }
+
+        if (attempt === LIVE_SUBSCRIBE_ATTEMPTS) {
+          throw liveTopicUnavailable();
+        }
+
+        this.logger.debug(`Live subscribe authorizing again after a re-check: socketId=${client.id} topic=${topic}`);
+      }
     } catch (error) {
       // Overtaken by a later frame about this live topic, whose outcome
       // stands: leaving would undo a later subscribe's join, and answering
@@ -249,7 +329,7 @@ export class LiveGateway extends AuthenticatedGateway {
 
       // Fails closed: a refused or failed re-subscribe leaves the room the
       // earlier subscribe joined. A no-op for a socket that wasn't in it.
-      await client.leave(room);
+      await this.leave(client, topic);
       throw error;
     }
 
@@ -271,7 +351,19 @@ export class LiveGateway extends AuthenticatedGateway {
       return;
     }
 
-    await client.join(room);
+    // The join is recorded before its promise is awaited: both adapters put
+    // the socket in the room as `join` is called, so a re-check that begins
+    // during the await already finds it there, and must find the join older
+    // than itself, not newer (#1534).
+    this.subscriptions.joined(client, topic, state);
+    try {
+      await client.join(liveTopicRoom(topic));
+    } catch (error) {
+      // The client is told the subscribe failed, so nothing of the join stays.
+      await this.leave(client, topic);
+      throw error;
+    }
+
     this.logger.debug(`Live subscribed: socketId=${client.id} topic=${topic}`);
 
     const subscribed: LiveSubscribed<unknown> = { topic, correlationId, state };
@@ -279,49 +371,72 @@ export class LiveGateway extends AuthenticatedGateway {
   }
 
   /**
-   * The state the live topic's type gives the subscriber, or the refusal to
-   * throw: LIVE_TOPIC_INVALID for a live topic no type parses, one
-   * LIVE_TOPIC_NOT_FOUND for every type's not-found, so a subscriber can't
-   * tell a missing resource from one they may not read, and the type's own
-   * exception as it is (#1533). The subscriber is read from the connection,
-   * never from whoever else is acting.
+   * {@link authorizeOnce}, with a refusal answered rather than thrown, so the
+   * subscribe can tell whether a re-check marked it while it was refused as
+   * well as while it was allowed (#1534). A check that couldn't decide still
+   * throws: asking again wouldn't change it.
    */
-  private async authorize(client: Socket, topic: string): Promise<unknown> {
-    const resolved = this.registry.resolve(topic);
-    if (!resolved) {
-      throw liveTopicInvalid();
+  private async answerOnce(client: Socket, subscribe: InFlightSubscribe): Promise<SubscribeAnswer> {
+    try {
+      return { allowed: true, state: await this.authorizeOnce(client, subscribe) };
+    } catch (error) {
+      if (isRefusal(error)) {
+        return { allowed: false, refusal: error };
+      }
+
+      throw error;
     }
-
-    const { actor, sessionId, userId }: BaseClientData = client.data;
-    const authorization = await resolved.type.authorize({ actor, sessionId, userId }, resolved.params);
-
-    if (authorization.allowed) {
-      return authorization.state;
-    }
-
-    throw authorization.refusal === 'not-found' ? liveTopicNotFound() : authorization.refusal;
   }
 
   /**
-   * Logs the failure of a subscribe a later frame overtook. A refusal, an
-   * HTTP exception below 500, is expected, so it stays at debug. Anything
-   * else, such as a bug or an outage, is logged as an error, a 5xx HTTP
-   * exception included, since the client is never told of it and nothing else
-   * would report it (#1533). It uses Nest's `(message, stack)` form, with the
-   * error's message in the first argument: nestjs-pino drops an Error passed
-   * whole, and drops any argument after the message other than the stack.
+   * One answer from the live topic's type, judged on the abilities primed for
+   * the frame, as a REST request is. A subscribe that a re-check marked has
+   * abilities that may be older than the change, so its subscriber is judged
+   * on permissions read fresh instead (#1534). The mark is cleared before the
+   * type is asked, so one found afterwards was made while it answered.
+   */
+  private authorizeOnce(client: Socket, subscribe: InFlightSubscribe): Promise<unknown> {
+    const { stale, topic } = subscribe;
+    subscribe.stale = false;
+
+    return stale ? this.recheck.authorizeFresh(client, topic) : this.recheck.authorize(client, topic);
+  }
+
+  /**
+   * Takes the socket out of a live topic's room, and drops what the live
+   * namespace held about it there, so a re-check still under way finds
+   * nothing to act on (#1534). A no-op for a socket that wasn't in the room.
+   */
+  private async leave(client: Socket, topic: string): Promise<void> {
+    this.subscriptions.forget(client, topic);
+    await client.leave(liveTopicRoom(topic));
+  }
+
+  /**
+   * Logs the failure of a subscribe a later frame overtook. A refusal is
+   * expected, so it stays at debug (#1533), and so does a subscribe that gave
+   * up because re-checks kept marking it: contention, not a fault (#1534).
+   * Anything else, such as a bug or an outage, is logged as an error, a 5xx
+   * HTTP exception included, since the client is never told of it and
+   * nothing else would report it (#1533).
    */
   private logOvertakenFailure(client: Socket, topic: string, error: unknown): void {
-    if (error instanceof HttpException && error.getStatus() < Http.InternalServerError) {
+    if (isRefusal(error)) {
       this.logger.debug(`Live subscribe refusal overtaken by a later frame: socketId=${client.id} topic=${topic}`);
 
       return;
     }
 
-    const { message, stack } = error instanceof Error ? error : { message: String(error), stack: undefined };
-    this.logger.error(
-      `Live subscribe failed unexpectedly, overtaken by a later frame: socketId=${client.id} topic=${topic}: ${message}`,
-      stack,
+    if (error instanceof CodedHttpException && error.code === LIVE_TOPIC_UNAVAILABLE) {
+      this.logger.debug(`Live subscribe gave up, overtaken by a later frame: socketId=${client.id} topic=${topic}`);
+
+      return;
+    }
+
+    logFailure(
+      this.logger,
+      `Live subscribe failed unexpectedly, overtaken by a later frame: socketId=${client.id} topic=${topic}`,
+      error,
     );
   }
 
@@ -340,17 +455,13 @@ export class LiveGateway extends AuthenticatedGateway {
 
   /**
    * How many live topics the socket follows or is subscribing to, other than
-   * the one in `exceptRoom`: its rooms that are a live topic's, with the live
-   * topics a subscribe to is in flight. A live topic both joined and being
-   * subscribed again counts once.
+   * `exceptTopic`: those whose rooms it is in, with the live topics a
+   * subscribe to is in flight. A live topic both joined and being subscribed
+   * again counts once.
    */
-  private claimedLiveTopicCount(client: Socket, exceptRoom: string): number {
-    const claimed = new Set([...client.rooms].filter((room) => room.startsWith(LIVE_TOPIC_ROOM_PREFIX)));
-    for (const topic of this.pendingSubscribes.get(client)?.keys() ?? []) {
-      claimed.add(liveTopicRoom(topic));
-    }
-
-    claimed.delete(exceptRoom);
+  private claimedLiveTopicCount(client: Socket, exceptTopic: string): number {
+    const claimed = new Set([...followedLiveTopics(client), ...(this.pendingSubscribes.get(client)?.keys() ?? [])]);
+    claimed.delete(exceptTopic);
 
     return claimed.size;
   }

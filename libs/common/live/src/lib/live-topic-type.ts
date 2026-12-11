@@ -17,13 +17,37 @@ export type LiveAuthorization<State> =
   { readonly allowed: true; readonly state: State } | { readonly allowed: false; readonly refusal: LiveRefusal };
 
 /**
+ * Whose access a domain event may have changed: one user on one live topic, everyone on it, or every live topic of
+ * the type that one user follows (#1534).
+ */
+export interface LiveRecheckTarget {
+  readonly topic?: string;
+  readonly userId?: string;
+}
+
+/**
+ * A domain event that may change a live topic type's `authorize` answer, and whom it affects (#1534).
+ *
+ * Whoever emits `event` evicts the affected users' cached permission graphs before emitting it, as
+ * `EventAttendeeService` does for a removed attendee. A re-check reads its subscribers' permissions fresh, but a
+ * subscribe or other frame that arrives after the re-check began reads the cache, and must find the changed
+ * permissions there, not the ones the change replaced.
+ */
+export interface LiveTopicAffectedBy {
+  readonly event: string;
+
+  /** Never throws for a payload of `event`; may return [] (#1534). */
+  targets(payload: unknown): readonly LiveRecheckTarget[];
+}
+
+/**
  * One kind of live topic, such as an event chat. It parses the live topic
  * strings it owns and decides, as the subscriber, whether they may follow one
  * (#1533).
  */
 export interface LiveTopicType<Params = unknown, State = unknown> {
-  /** Domain event names that may change `authorize`'s answer; read from #1534. */
-  readonly affectedBy: readonly string[];
+  /** The domain events that may change `authorize`'s answer, each naming whom it affects (#1534). */
+  readonly affectedBy: readonly LiveTopicAffectedBy[];
 
   authorize(subscriber: LiveSubscriber, params: Params): Promise<LiveAuthorization<State>>;
 

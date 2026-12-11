@@ -66,6 +66,9 @@ export type UserAbilityCheck = <TResource extends ModelResourceType>(
 export class AbilityService {
   private readonly logger = new Logger(AbilityService.name);
 
+  /** The user each ability from {@link loadFreshUserAbilities} was built for (#1534). */
+  private readonly freshAbilityUsers = new WeakMap<AppAbility, string>();
+
   constructor(
     private readonly auditContext: AuditContextService,
     private readonly abilityContext: AbilityContextInternalService,
@@ -293,6 +296,35 @@ export class AbilityService {
       });
   }
 
+  /**
+   * Each user's ability from one committed read of their graphs, never the
+   * cache, for judging users other than the actor at a moment their grants
+   * may just have changed (#1534): a live topic re-check runs as a domain
+   * event fires, the moment a cached graph is most likely to be stale and
+   * still hold the grant the event took away.
+   *
+   * A user missing from the read (deleted, or banned now) gets the ability of
+   * no graph: allowed nothing. Every id passed is in the map, so a caller
+   * never mistakes a missing entry for a user it did not ask about. The read
+   * holds every graph at once ({@link PermissionsService.loadUserRoleGraphs}),
+   * so a caller with many users passes a batch at a time.
+   *
+   * Nothing is primed: to judge a user inside their own actor scope, hand
+   * their ability to {@link primeCurrentUser}.
+   */
+  async loadFreshUserAbilities(userIds: readonly string[]): Promise<Map<string, AppAbility>> {
+    const graphs = await this.permissionsService.loadUserRoleGraphs(userIds);
+
+    return new Map(
+      userIds.map((userId) => {
+        const ability = this.abilityFactory.createForUser(graphs.get(userId) ?? null);
+        this.freshAbilityUsers.set(ability, userId);
+
+        return [userId, ability];
+      }),
+    );
+  }
+
   /** Whether every ability allows it, with a matcher failure refused rather than answered `false`. */
   private allows<TResource extends ModelResourceType>(
     abilities: readonly AppAbility[],
@@ -338,6 +370,35 @@ export class AbilityService {
 
     this.abilityContext.prime(abilities);
     this.logger.debug(`Primed ${abilities.length} ability set(s) for actor '${actor?.kind ?? 'none'}'`);
+  }
+
+  /**
+   * Primes the current scope with `ability`, a user ability built from a
+   * fresh read ({@link loadFreshUserAbilities}), so code run as that user
+   * judges them on their grants as committed now rather than as cached
+   * (#1534). A live topic re-check runs the live topic type's `authorize`
+   * this way, inside the subscriber's own actor scope.
+   *
+   * Throws unless both hold (#1534): the current actor is the user actor
+   * `userId` (the caller enters that user's scope first, and an ability is
+   * never primed into a scope that acts as anyone else), and `ability` was
+   * loaded by {@link loadFreshUserAbilities} for that same `userId` (so
+   * another user's ability, or one built any other way, is never primed).
+   * A programmer error, so a plain `Error` (a 500), not an authorization
+   * failure.
+   */
+  primeCurrentUser(userId: string, ability: AppAbility): void {
+    const actor = this.auditContext.getActor();
+
+    if (!actor || !isUserActor(actor) || actor.userId !== userId) {
+      throw new Error(`Cannot prime user '${userId}': the current actor is not that user`);
+    }
+
+    if (this.freshAbilityUsers.get(ability) !== userId) {
+      throw new Error(`Cannot prime user '${userId}': the ability was not loaded fresh for that user`);
+    }
+
+    this.abilityContext.prime([ability]);
   }
 
   /**
