@@ -21,9 +21,9 @@ and outbound HTTP) goes to the server and back. It is not a sandbox. It keeps
 a plugin from reaching what it shouldn't by accident, and a plugin that
 crashes, hangs or exhausts its JavaScript heap ends only its own process,
 which the server starts again. The heap cap doesn't cover `Buffer` or
-`ArrayBuffer` memory: the server's memory limit bounds that, for the server
-and every plugin together. Three crashes within ten minutes quarantine the
-plugin.
+`ArrayBuffer` memory: a memory limit set on the server's container bounds
+that, for the server and every plugin together, and without one nothing
+does. Three crashes within ten minutes quarantine the plugin.
 [ADR 0010](../../../docs/adr/0010-plugins-run-in-a-child-process-without-network-access.md)
 says why, and what it doesn't cover.
 

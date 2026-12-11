@@ -323,7 +323,7 @@ export class PluginLoadRecorder implements BeforeApplicationShutdown {
             try {
               await this.writeNow(slug, load, now);
             } catch (err) {
-              logFailure(this.logger, `Failed to write plugin '${slug}''s load record again`, err);
+              logFailure(this.logger, `Failed to write plugin '${slug}'s load record again`, err);
             }
           }
         } finally {

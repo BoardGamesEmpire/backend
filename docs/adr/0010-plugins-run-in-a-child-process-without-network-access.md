@@ -27,7 +27,7 @@ The image starts the launcher with `--disable-sigusr1`, so no process running as
 
 Stated plainly, because a reader may take a separate process for more than it is. #1669 keeps third-party secret stores out of plugins.
 
-- `--max-old-space-size` caps the JavaScript heap only, not `Buffer` or `ArrayBuffer` memory. The container's memory limit is the real cap.
+- `--max-old-space-size` caps the JavaScript heap only, not `Buffer` or `ArrayBuffer` memory. A memory limit set on the container is the only cap on that, shared by the server and every plugin; the Compose deployment sets none.
 - A child running as the same user can signal the server (`process.kill(process.ppid)`).
 - `node:sqlite`'s SQL-level file operations aren't checked by the permission model.
 - File descriptors a process already holds bypass the model.
