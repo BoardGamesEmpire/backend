@@ -279,8 +279,13 @@ export interface LiveHarness {
   /** Closes the app, and any socket a spec left open. Call it in `afterAll`. */
   close(): Promise<void>;
 
-  /** Connects a client to the `/live` namespace as `userId`. {@link LiveHarness.reset} disconnects it. */
-  connectedAs(userId: string): Promise<ClientSocket>;
+  /**
+   * Connects a client to `namespace`, the live namespace by default, as
+   * `userId`. {@link LiveHarness.reset} disconnects it, though it waits only
+   * for the live namespace to let its sockets go. Another namespace is there
+   * only if `startLiveHarness({ imports })` mounted it (#1537).
+   */
+  connectedAs(userId: string, namespace?: string): Promise<ClientSocket>;
 
   /** Every frame `socket` receives from now on, in order. */
   framesOf(socket: ClientSocket): Frame[];
@@ -461,8 +466,8 @@ export async function startLiveHarness(overrides?: {
       await app.close();
     },
 
-    async connectedAs(userId) {
-      const socket = io(`${baseUrl}/live`, {
+    async connectedAs(userId, namespaceName = 'live') {
+      const socket = io(`${baseUrl}/${namespaceName}`, {
         autoConnect: false,
         forceNew: true,
         reconnection: false,

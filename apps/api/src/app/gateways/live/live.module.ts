@@ -42,7 +42,7 @@ import { SocketLivePublisher } from './socket-live.publisher';
  * `LiveSweep` checks, every five minutes, what changes with no domain event:
  * the session of every authenticated namespace's sockets, and every live
  * subscription's access (#1537). Its interval runs on the `ScheduleModule`
- * AppModule mounts; where none is mounted, as in the specs, it never fires.
+ * AppModule mounts; where none is mounted, as in most specs, it never fires.
  */
 @Global()
 @Module({

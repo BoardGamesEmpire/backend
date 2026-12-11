@@ -2,16 +2,16 @@ import { AuditContextModule } from '@bge/actor-context';
 import { ActorContextTransportModule } from '@bge/actor-context-transport';
 import { AuthModule } from '@bge/auth';
 import { I18nConfigModule } from '@bge/i18n';
-import { LiveEvents } from '@bge/live';
+import { LiveEvents, liveTopicRoom } from '@bge/live';
 import { PermissionsService } from '@bge/permissions';
 import { WsErrorEvents } from '@bge/shared';
 import { Logger, Module } from '@nestjs/common';
+import { ScheduleModule, SchedulerRegistry } from '@nestjs/schedule';
 import { WebSocketGateway, WebSocketServer } from '@nestjs/websockets';
 import type { IncomingHttpHeaders } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Namespace } from 'socket.io';
 import type { Socket as ClientSocket } from 'socket.io-client';
-import { io } from 'socket.io-client';
 import { AuthenticatedGateway } from '../base/authenticated.gateway';
 import { WsFrameScope } from '../base/ws-frame-scope';
 import { WsTranslator } from '../base/ws-translator';
@@ -22,6 +22,7 @@ import { noteTopic, sessionIdOf, SHARED, startLiveHarness, tokenOf, until } from
 
 const ALICE = 'alice';
 const BOB = 'bob';
+const CAROL = 'carol';
 
 const SENTINEL: Frame = { event: 'sentinel', args: [{}] };
 
@@ -78,14 +79,12 @@ describe('LiveSweep (over a real socket) (#1537)', () => {
   let recheck: LiveRecheck;
   let searchNamespace: Namespace;
 
-  /** The clients a test connected to `games/search`, which the harness doesn't track. */
-  const searchSockets: ClientSocket[] = [];
-
   /** Releases the lookups a test held, so that a test which fails while they are held leaves no sweep running. */
   const releases: (() => void)[] = [];
 
   beforeAll(async () => {
-    harness = await startLiveHarness({ imports: [SearchNamespaceModule] });
+    // ScheduleModule as AppModule mounts it, so the spec can read the sweep's interval off the registry.
+    harness = await startLiveHarness({ imports: [ScheduleModule.forRoot(), SearchNamespaceModule] });
     ({ auth, note } = harness);
     liveSweep = harness.app.get(LiveSweep);
     permissions = harness.app.get(PermissionsService);
@@ -98,13 +97,9 @@ describe('LiveSweep (over a real socket) (#1537)', () => {
       release();
     }
 
-    for (const socket of searchSockets.splice(0)) {
-      socket.disconnect();
-    }
-
+    await harness.reset();
     // Every sweep walks this namespace too, so each test starts once it holds no earlier test's socket.
     await until(() => searchNamespace.sockets.size === 0);
-    await harness.reset();
   });
 
   afterAll(async () => {
@@ -117,24 +112,7 @@ describe('LiveSweep (over a real socket) (#1537)', () => {
   const subscribed = (socket: ClientSocket, topic: string) => harness.subscribed(socket, topic);
 
   /** Connects a client to `games/search` as `userId`, on the same session as their live sockets. */
-  const connectedToSearch = async (userId: string): Promise<ClientSocket> => {
-    const socket = io(`${harness.baseUrl}/games/search`, {
-      autoConnect: false,
-      forceNew: true,
-      reconnection: false,
-      transports: ['websocket'],
-      auth: { token: tokenOf(userId) },
-    });
-    searchSockets.push(socket);
-
-    await new Promise<void>((resolve, reject) => {
-      socket.once('connect', resolve);
-      socket.once('connect_error', reject);
-      socket.connect();
-    });
-
-    return socket;
-  };
+  const connectedToSearch = (userId: string): Promise<ClientSocket> => harness.connectedAs(userId, 'games/search');
 
   /** Why each socket was disconnected, in the order they were. */
   const disconnectReasons = (sockets: readonly ClientSocket[]): string[] => {
@@ -202,6 +180,47 @@ describe('LiveSweep (over a real socket) (#1537)', () => {
       // Every subscription is still checked, each on that one read.
       expect(note.subscribers.length - checkedBefore).toBe(3);
     });
+
+    it('sends topic:unavailable and takes the socket out of the room when a re-check fails (#1537)', async () => {
+      // As a re-check after a domain event does (#1534): a type that can't answer fails closed.
+      const errors = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      const alice = await connectedAs(ALICE);
+      const topic = noteTopic(ALICE, 'n');
+      await subscribed(alice, topic);
+      const frames = framesOf(alice);
+      note.fail.add('n');
+
+      await liveSweep.sweep();
+      await sentinel(alice, ALICE);
+
+      expect(frames).toEqual([
+        { event: LiveEvents.Unavailable, args: [{ topic, code: 'LIVE_TOPIC_UNAVAILABLE' }] },
+        SENTINEL,
+      ]);
+      expect(harness.membersOf(topic)).toEqual([]);
+      // The live topic failed, not the session: the socket stays open.
+      expect(alice.connected).toBe(true);
+      expect(errors).toHaveBeenCalledTimes(1);
+    });
+
+    it("re-checks no socket on another namespace, whatever rooms it's in (#1537)", async () => {
+      const search = await connectedToSearch(ALICE);
+      const topic = noteTopic(ALICE, 'n');
+      const serverSocket = searchNamespace.sockets.get(String(search.id));
+      // Only the live namespace's sockets follow live topics. One elsewhere in a room by that name follows none.
+      await serverSocket?.join(liveTopicRoom(topic));
+      const rechecked = jest.spyOn(recheck, 'recheckSubscriptions');
+      note.deny.add(`${ALICE}~n`);
+
+      await liveSweep.sweep();
+
+      const asked = rechecked.mock.calls.map(([pairs]) =>
+        pairs.map(({ client, topic }) => `${client.nsp.name} ${topic}`),
+      );
+      expect(asked).toEqual([[]]);
+      expect(note.subscribers).toEqual([]);
+      expect(serverSocket?.rooms.has(liveTopicRoom(topic))).toBe(true);
+    });
   });
 
   describe('the session half (#1537)', () => {
@@ -228,39 +247,64 @@ describe('LiveSweep (over a real socket) (#1537)', () => {
       expect(harness.membersOf(topic)).toEqual([]);
     });
 
-    it('looks each session up once, without refreshing it (#1537)', async () => {
+    it('looks each session up once, in the session store and without refreshing it (#1537)', async () => {
       await Promise.all([connectedAs(ALICE), connectedAs(ALICE), connectedToSearch(ALICE), connectedAs(BOB)]);
       const lookups = jest.spyOn(auth, 'getSessionFromHeaders');
 
       await liveSweep.sweep();
 
       // Alice's three sockets, on two namespaces, share one session. A lookup that refreshed it would keep a
-      // session alive for as long as a tab stayed open.
+      // session alive for as long as a tab stayed open, and one answered from the cookie cache would miss a
+      // session ended since the cookie was set.
+      const fromTheStore = { disableRefresh: true, disableCookieCache: true };
       expect(lookups.mock.calls).toHaveLength(2);
       expect(lookups.mock.calls).toEqual(
         expect.arrayContaining([
-          [{ authorization: `Bearer ${tokenOf(ALICE)}` }, { disableRefresh: true }],
-          [{ authorization: `Bearer ${tokenOf(BOB)}` }, { disableRefresh: true }],
+          [{ authorization: `Bearer ${tokenOf(ALICE)}` }, fromTheStore],
+          [{ authorization: `Bearer ${tokenOf(BOB)}` }, fromTheStore],
         ]),
       );
     });
 
-    it('keeps a socket whose session lookup failed (#1537)', async () => {
+    it('keeps a socket whose session lookup failed, and warns once for the sweep (#1537)', async () => {
       const warnings = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-      const alice = await connectedAs(ALICE);
+      const debug = jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
+      const [alice, aliceAgain, bob, carol] = await Promise.all([
+        connectedAs(ALICE),
+        connectedAs(ALICE),
+        connectedAs(BOB),
+        connectedAs(CAROL),
+      ]);
       const frames = framesOf(alice);
-      auth.failing = true;
+      // The store answers for Carol's session alone. Set as each lookup starts: the stub reads it before it awaits.
+      const lookUp = auth.getSessionFromHeaders.bind(auth);
+      const lookups = jest.spyOn(auth, 'getSessionFromHeaders').mockImplementation((headers: IncomingHttpHeaders) => {
+        auth.failing = headers.authorization !== `Bearer ${tokenOf(CAROL)}`;
+
+        return lookUp(headers);
+      });
 
       await liveSweep.sweep();
       await sentinel(alice, ALICE);
 
       expect(frames).toEqual([SENTINEL]);
-      expect(alice.connected).toBe(true);
+      expect([alice, aliceAgain, bob, carol].map(({ connected }) => connected)).toEqual([true, true, true, true]);
+      // One line for the sweep, not one per session: in an outage better-auth already logs each failure.
       expect(warnings.mock.calls).toEqual([
-        [expect.stringMatching(/userId=alice: errors\.auth\.session_unavailable$/)],
+        [
+          'Live sweep could not look up 2 of 3 sessions; their 3 sockets stay open until the next sweep: errors.auth.session_unavailable',
+        ],
       ]);
+      // Which sessions, for whoever turns debug on.
+      expect(debug.mock.calls).toEqual(
+        expect.arrayContaining([
+          ['Live sweep could not look up a session: userId=alice sessionId=sid-alice: errors.auth.session_unavailable'],
+          ['Live sweep could not look up a session: userId=bob sessionId=sid-bob: errors.auth.session_unavailable'],
+        ]),
+      );
 
       // Looked up again on the next sweep, which finds the session has ended since.
+      lookups.mockRestore();
       auth.failing = false;
       auth.ended.add(sessionIdOf(ALICE));
       await liveSweep.sweep();
@@ -304,6 +348,14 @@ describe('LiveSweep (over a real socket) (#1537)', () => {
   });
 
   describe('its schedule (#1537)', () => {
+    it('runs every five minutes, on an interval registered by name (#1537)', () => {
+      const tick = Object.getOwnPropertyDescriptor(LiveSweep.prototype, 'tick')?.value as object;
+
+      // Named, as every other interval in the repo is, so it can be found in the registry.
+      expect(harness.app.get(SchedulerRegistry).getIntervals()).toContain('live-sweep');
+      expect(Reflect.getMetadata('SCHEDULE_INTERVAL_OPTIONS', tick)).toEqual({ timeout: 300_000 });
+    });
+
     it('skips a tick while the previous sweep is still running (#1537)', async () => {
       const debug = jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
       await connectedAs(ALICE);
