@@ -70,13 +70,21 @@ export class AuthService {
    * body carries the stable code `SESSION_UNAVAILABLE` beside the message.
    * Every session read, over HTTP and WebSocket, comes through here.
    *
+   * better-auth extends a session older than `updateAge` each time it reads
+   * one. A caller that reads sessions only to learn whether they have ended,
+   * such as the periodic sweep over WebSocket connections, passes
+   * `disableRefresh` so the read leaves the session's expiry as it was and a
+   * connection kept open by the sweep alone still expires (#1537).
+   *
    * @param headers Inbound request headers
+   * @param options `disableRefresh` reads the session without extending it
    * @returns Session if resolvable, otherwise `null`
    */
-  async getSessionFromHeaders(headers: IncomingHttpHeaders) {
+  async getSessionFromHeaders(headers: IncomingHttpHeaders, options?: { readonly disableRefresh?: boolean }) {
     try {
       return await this.auth.api.getSession({
         headers: this.toFetchHeaders(headers),
+        ...(options?.disableRefresh ? { query: { disableRefresh: true } } : {}),
       });
     } catch (error) {
       if (error instanceof APIError && error.status === 'INTERNAL_SERVER_ERROR') {

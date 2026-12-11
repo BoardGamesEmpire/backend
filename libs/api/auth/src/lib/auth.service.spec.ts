@@ -53,6 +53,88 @@ describe('AuthService', () => {
       expect(headers.has('x-absent')).toBe(false);
     });
 
+    it('asks better-auth not to refresh the session when told to (#1537)', async () => {
+      // A periodic sweep looks every connection's session up. better-auth
+      // would extend each one older than `updateAge`, so a connection kept
+      // alive by the sweep alone would never expire.
+      const getSession = jest.fn().mockResolvedValue(null);
+
+      await serviceOver({ getSession }).getSessionFromHeaders({ cookie: SESSION_COOKIE }, { disableRefresh: true });
+
+      expect(getSession).toHaveBeenCalledWith(
+        expect.objectContaining({ headers: expect.any(Headers), query: { disableRefresh: true } }),
+      );
+    });
+
+    it('refreshes as before when not told (#1537)', async () => {
+      const getSession = jest.fn().mockResolvedValue(null);
+      const service = serviceOver({ getSession });
+
+      await service.getSessionFromHeaders({ cookie: SESSION_COOKIE });
+      await service.getSessionFromHeaders({ cookie: SESSION_COOKIE }, {});
+      await service.getSessionFromHeaders({ cookie: SESSION_COOKIE }, { disableRefresh: false });
+
+      for (const [argument] of getSession.mock.calls) {
+        expect(argument).not.toHaveProperty('query.disableRefresh', true);
+      }
+    });
+
+    describe('against a real better-auth instance (#1537)', () => {
+      /**
+       * A session due for refresh: it ends two `updateAge`s sooner than a
+       * freshly extended one would. better-auth takes the seeded expiry only
+       * when told to override every field.
+       */
+      const sessionDueForRefresh = async () => {
+        const secret = 'a-test-secret-that-is-long-enough-for-better-auth';
+        const auth = betterAuth({
+          telemetry: { enabled: false },
+          logger: { disabled: true },
+          secret,
+          baseURL: 'http://localhost:3000',
+          database: memoryAdapter({ user: [], session: [], account: [], verification: [] }),
+        });
+        const context = await auth.$context;
+        const user = await context.internalAdapter.createUser(
+          { email: 'bob@example.test', name: 'bob', emailVerified: false },
+          { method: 'email-password' },
+        );
+        const expiresAt = new Date(
+          Date.now() + (context.sessionConfig.expiresIn - 2 * context.sessionConfig.updateAge) * 1000,
+        );
+        const created = await context.internalAdapter.createSession(user.id, false, { expiresAt }, true);
+        const signature = createHmac('sha256', secret).update(created.token).digest('base64');
+
+        return {
+          context,
+          expiresAt,
+          headers: {
+            cookie: `${context.authCookies.sessionToken.name}=${encodeURIComponent(`${created.token}.${signature}`)}`,
+          },
+          service: new AuthService(auth as unknown as ReturnType<typeof authFactory>),
+          token: created.token,
+        };
+      };
+
+      it('leaves a session due for refresh unextended when told not to (#1537)', async () => {
+        const { context, expiresAt, headers, service, token } = await sessionDueForRefresh();
+
+        const found = await service.getSessionFromHeaders(headers, { disableRefresh: true });
+
+        expect(found?.session.expiresAt).toEqual(expiresAt);
+        expect((await context.internalAdapter.findSession(token))?.session.expiresAt).toEqual(expiresAt);
+      });
+
+      it('extends a session due for refresh when not told (#1537)', async () => {
+        const { context, expiresAt, headers, service, token } = await sessionDueForRefresh();
+
+        await service.getSessionFromHeaders(headers);
+
+        const stored = (await context.internalAdapter.findSession(token))?.session.expiresAt;
+        expect(stored?.getTime()).toBeGreaterThan(expiresAt.getTime());
+      });
+    });
+
     it('answers 503 in plain language when the session store cannot be read, rather than signing the caller out (#640)', async () => {
       // A failed Redis read used to resolve as a miss, so a signed-in caller
       // read as signed out. It now reaches better-auth, which answers with a
