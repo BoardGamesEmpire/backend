@@ -57,7 +57,7 @@ import type { UpdateEventDto } from './dto/update-event.dto';
 import { EventCreatedEvent, EventDeletedEvent, EventUpdatedEvent } from './events/event.events';
 import type { EventInviteCreation } from './invite/event-invite.service';
 import { EventInviteService } from './invite/event-invite.service';
-import { countLiveDates } from './occurrence/live-dates.util';
+import { countDatesInPlay } from './occurrence/dates-in-play.util';
 import { assertValidCreatedVotingPolicy } from './policy/effective-policy';
 import {
   eventPolicyReadArgs,
@@ -755,7 +755,7 @@ export class EventService {
         // The route's guard passes anyone holding the grant on any event. The
         // grant is checked against this row before the patch is judged, so a
         // caller it doesn't reach gets 403, never a 400 that tells them how
-        // many live dates the event has (#796). The write repeats it.
+        // many dates the event has in play (#796). The write repeats it.
         const updateCeiling = this.patchCeiling(dto);
         const entitled = (await tx.event.count({ where: { id, AND: updateCeiling } })) > 0;
         assert(entitled, new ForbiddenException(t('common.forbidden.update')));
@@ -766,12 +766,12 @@ export class EventService {
         if (
           dto.schedulingMode === EventSchedulingMode.Fixed &&
           existing.schedulingMode !== EventSchedulingMode.Fixed &&
-          (await countLiveDates(tx, id)) > 1
+          (await countDatesInPlay(tx, id)) > 1
         ) {
           throw new CodedHttpException(
             Http.BadRequest,
             'EVENT_FIXED_MODE_TOO_MANY_DATES',
-            t('errors.event.fixed_mode_live_dates'),
+            t('errors.event.fixed_mode_dates_in_play'),
           );
         }
 

@@ -830,7 +830,7 @@ describe('EventOccurrenceService', () => {
       expect(db.eventOccurrence.create).not.toHaveBeenCalled();
     });
 
-    it("counts only live dates toward a Fixed event's one date, so a cancelled or declined one leaves room (#966)", async () => {
+    it("counts only dates in play toward a Fixed event's one date, so a cancelled or declined one leaves room (#966)", async () => {
       db.event.findUnique.mockResolvedValue({ id: 'event-1', schedulingMode: EventSchedulingMode.Fixed } as never);
       db.event.findUniqueOrThrow.mockResolvedValue({ schedulingMode: EventSchedulingMode.Fixed } as never);
       db.eventOccurrence.count.mockResolvedValue(0);

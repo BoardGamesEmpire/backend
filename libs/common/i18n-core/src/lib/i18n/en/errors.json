@@ -92,7 +92,7 @@
     "not_found": "Event with ID {id} not found",
     "not_attendee": "You are not an attendee of this event.",
     "fixed_mode_single": "This event takes one date, so it can be created with one date at most. Send one date, or choose another scheduling mode.",
-    "fixed_mode_live_dates": "This event has more than one date still proposed or confirmed. Decline, cancel or remove dates until one is left, then switch to Fixed.",
+    "fixed_mode_dates_in_play": "This event has more than one date still proposed or confirmed. Decline, cancel or remove dates until one is left, then switch to Fixed.",
     "invitee_friends_only": "This server only lets you invite your friends to an event.",
     "invitee_friends_of_friends_only": "This server only lets you invite your friends and friends of friends to an event.",
     "invitee_refused": "You can't invite this person to this event.",

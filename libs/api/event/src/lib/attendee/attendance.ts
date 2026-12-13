@@ -16,7 +16,7 @@ import {
   NominationPausedEvent,
   NominationResumedEvent,
 } from '../nomination/events/nomination.events';
-import { LIVE_DATE_STATUSES } from '../occurrence/live-dates.util';
+import { DATES_IN_PLAY_STATUSES } from '../occurrence/dates-in-play.util';
 import { lockLiveEventDates } from '../utils/lock-live-event.util';
 import type { AssignableAttendeeRole } from './dto/add-attendee.dto';
 import { AttendeeAddedEvent } from './events/attendee.events';
@@ -67,7 +67,7 @@ export const ACTIVE_NOMINATION_STATUSES: NominationStatus[] = [...PAUSABLE_STATU
  */
 export function lineupStillAhead(now: Date): Prisma.EventGameWhereInput {
   const dateAhead = {
-    status: { in: [...LIVE_DATE_STATUSES] },
+    status: { in: [...DATES_IN_PLAY_STATUSES] },
     OR: [{ startDate: null }, { startDate: { gt: now } }],
   } satisfies Prisma.EventOccurrenceWhereInput;
 

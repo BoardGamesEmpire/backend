@@ -46,6 +46,7 @@ import { lockLiveEventDates, shareLiveEvent } from '../utils/lock-live-event.uti
 import { AVAILABILITY_VOTE_SLUG, countsAsVoter, voterGrantSelect } from '../vote/vote-grant';
 import { OccurrenceEvents } from './constants';
 import { OCCURRENCE_EDIT_FIELDS } from './constants/occurrence-edit-fields.constant';
+import { countDatesInPlay } from './dates-in-play.util';
 import { AddOccurrenceDto } from './dto/add-occurrence.dto';
 import { SubmitAvailabilityDto } from './dto/submit-availability.dto';
 import { UpdateEventOccurrenceDto } from './dto/update-event-occurrence.dto';
@@ -57,7 +58,6 @@ import {
   OccurrenceUpdatedEvent,
 } from './events/occurrence.events';
 import type { AvailabilitySummary, AvailabilitySummaryEntry } from './interfaces';
-import { countLiveDates } from './live-dates.util';
 import { occurrenceNotProposed, occurrenceTransitionRefused } from './occurrence-refusals';
 
 @Injectable()
@@ -268,7 +268,7 @@ export class EventOccurrenceService {
         if (locked.schedulingMode === EventSchedulingMode.Fixed) {
           // A cancelled or declined date no longer holds the event's one
           // date, so it can be given a new one (#966).
-          if ((await countLiveDates(tx, eventId)) >= 1) {
+          if ((await countDatesInPlay(tx, eventId)) >= 1) {
             throw new CodedHttpException(
               Http.BadRequest,
               'OCCURRENCE_FIXED_MODE_HAS_DATE',

@@ -1171,7 +1171,7 @@ describe('EventService', () => {
     });
 
     describe('a switch to Fixed (#796)', () => {
-      it('refuses a switch to Fixed while two dates are live (#796)', async () => {
+      it('refuses a switch to Fixed while two dates are in play (#796)', async () => {
         row = makeEvent({ id: 'event-1', schedulingMode: EventSchedulingMode.MultiDay });
         tx.eventOccurrence.count.mockResolvedValue(2);
 
@@ -1189,7 +1189,7 @@ describe('EventService', () => {
         expect(emitter.emit).not.toHaveBeenCalled();
       });
 
-      it('allows a switch to Fixed with one live date and any number of cancelled ones (#796)', async () => {
+      it('allows a switch to Fixed with one date in play and any number of cancelled ones (#796)', async () => {
         row = makeEvent({ id: 'event-1', schedulingMode: EventSchedulingMode.MultiDay });
         tx.eventOccurrence.count.mockResolvedValue(1);
 
@@ -1216,7 +1216,7 @@ describe('EventService', () => {
       // The route's guard passes anyone holding update:event on any event. The
       // grant is checked against this event's row before the dates are
       // counted, so a caller it doesn't reach gets 403, never a 400 that tells
-      // them how many live dates this event has (#796).
+      // them how many dates in play this event has (#796).
       it('answers 403 to a caller outside the update ceiling before counting the dates (#796)', async () => {
         row = makeEvent({ id: 'event-1', schedulingMode: EventSchedulingMode.MultiDay });
         tx.event.count.mockResolvedValue(0);
@@ -1817,7 +1817,7 @@ describe('EventService', () => {
       expect(written().occurrences).toBeUndefined();
     });
 
-    // The same code as a switch to Fixed with more than one live date, so a
+    // The same code as a switch to Fixed with more than one date in play, so a
     // client announces one rule one way (#966).
     it('refuses a fixed event with more than one occurrence before writing, with EVENT_FIXED_MODE_TOO_MANY_DATES', async () => {
       await expect(
