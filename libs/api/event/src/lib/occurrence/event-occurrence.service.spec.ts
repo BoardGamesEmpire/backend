@@ -1867,6 +1867,89 @@ describe('EventOccurrenceService', () => {
       expect(errorLog).not.toHaveBeenCalled();
     });
 
+    // The route's check is by type alone, so a grant on another event passes
+    // it: a host of event B confirming a date of event A. Whatever the date's
+    // status, that caller is told only 403, never the 400 that would say
+    // where the date is (#1747).
+    it.each([
+      ['confirmOccurrence', OccurrenceStatus.Confirmed, () => service.confirmOccurrence('event-1', 'occ-1')],
+      ['declineOccurrence', OccurrenceStatus.Confirmed, () => service.declineOccurrence('event-1', 'occ-1')],
+      ['cancelOccurrence', OccurrenceStatus.Proposed, () => service.cancelOccurrence('event-1', 'occ-1')],
+    ])(
+      '%s answers 403, not 400, for a date in the wrong status outside the caller’s ceiling (#1747)',
+      async (_, wrongStatus, run) => {
+        // A read within the ceiling finds nothing; one without it finds the
+        // date in a status the transition can't start from.
+        const date = { id: 'occ-1', status: wrongStatus, startDate: null, endDate: null };
+        db.eventOccurrence.findUnique.mockImplementation((({ where }: { where: object }) =>
+          Promise.resolve('AND' in where ? null : date)) as never);
+
+        const rejection: unknown = await run().catch((e: unknown) => e);
+
+        expect(rejection).toBeInstanceOf(ForbiddenException);
+        expect((rejection as ForbiddenException).getResponse()).toEqual(t('common.forbidden.update'));
+        expect(db.eventOccurrence.update).not.toHaveBeenCalled();
+        expect(emitter.emit).not.toHaveBeenCalled();
+        expect(errorLog).not.toHaveBeenCalled();
+      },
+    );
+
+    // A grant lost between the read before the lock and the one under it
+    // answers 403 too, before the event's cancel is read (#1747).
+    it("answers 403 before telling an unauthorized caller the event's cancel, under the lock (#1747)", async () => {
+      db.eventOccurrence.findUnique
+        .mockResolvedValueOnce({
+          id: 'occ-1',
+          status: OccurrenceStatus.Proposed,
+          startDate: null,
+          endDate: null,
+        } as never)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ id: 'occ-1' } as never);
+      eventIsCancelled();
+
+      const rejection: unknown = await service.confirmOccurrence('event-1', 'occ-1').catch((e: unknown) => e);
+
+      expect(rejection).toBeInstanceOf(ForbiddenException);
+      expect(db.eventOccurrence.update).not.toHaveBeenCalled();
+      expect(db.$queryRaw.mock.calls.some(([query]) => isCancelRead(query))).toBe(false);
+    });
+
+    it('answers 404 for a date not in the event, within the ceiling or not (#1747)', async () => {
+      db.eventOccurrence.findUnique.mockResolvedValue(null);
+
+      await expect(service.confirmOccurrence('event-1', 'occ-1')).rejects.toThrow(NotFoundException);
+      expect(db.eventOccurrence.update).not.toHaveBeenCalled();
+    });
+
+    it('reads the date within the ceiling on the column the change writes (#1747)', async () => {
+      db.eventOccurrence.findUnique.mockResolvedValue({
+        id: 'occ-1',
+        status: OccurrenceStatus.Proposed,
+        startDate: null,
+        endDate: null,
+      } as never);
+      db.eventOccurrence.update.mockResolvedValue(makeEventOccurrence({ id: 'occ-1', eventId: 'event-1' }));
+
+      await service.declineOccurrence('event-1', 'occ-1');
+
+      // Before the lock and again under it.
+      const ceiled = db.eventOccurrence.findUnique.mock.calls.filter(
+        ([args]) => (args as { where: { AND?: unknown } }).where.AND !== undefined,
+      );
+      expect(ceiled).toHaveLength(2);
+
+      for (const [args] of ceiled) {
+        expect(args).toEqual(expect.objectContaining({ where: { id: 'occ-1', eventId: 'event-1', AND: [COND] } }));
+      }
+
+      expect(abilityService.getCurrentResourceConditions).toHaveBeenCalledWith(
+        ResourceType.EventOccurrence,
+        Action.update,
+        'declinedAt',
+      );
+    });
+
     it('still logs an unexpected failure with its message and stack, and rethrows it unchanged (#238)', async () => {
       const failure = new Error('db down');
       db.eventOccurrence.findUnique.mockResolvedValue({ id: 'occ-1', status: OccurrenceStatus.Proposed } as never);

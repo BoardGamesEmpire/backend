@@ -5,8 +5,10 @@ import type { AppAbility } from '@bge/permissions';
 import { CHECK_POLICIES_KEY, PoliciesGuard } from '@bge/permissions';
 import { ListScopeNotComposedError } from '@bge/shared';
 import { createTestingModuleWithDb, makeEventOccurrence, paginationQuery } from '@bge/testing';
+import { HTTP_CODE_METADATA } from '@nestjs/common/constants';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { DECORATORS } from '@nestjs/swagger';
+import { Http } from '@status/codes';
 import { ClsServiceManager } from 'nestjs-cls';
 import 'reflect-metadata';
 import { firstValueFrom } from 'rxjs';
@@ -104,6 +106,21 @@ describe('EventOccurrenceController', () => {
 
     expect(operation.description).toContain(OCCURRENCE_LIVE_DESCRIPTION);
   });
+
+  // These POST routes set no status of their own, so Nest answers 201, and
+  // the document says so: a client generated from it expects the code the
+  // route sends (#1747).
+  it.each(['confirm', 'decline', 'cancel', 'submitAvailability'] as const)(
+    'documents the 201 that %s answers (#1747)',
+    (name) => {
+      const handler = EventOccurrenceController.prototype[name];
+      const responses = Reflect.getMetadata(DECORATORS.API_RESPONSE, handler) as Record<string, unknown>;
+
+      expect(Reflect.getMetadata(HTTP_CODE_METADATA, handler)).toBeUndefined();
+      expect(responses).toHaveProperty(String(Http.Created));
+      expect(responses).not.toHaveProperty(String(Http.Ok));
+    },
+  );
 
   // A permission bound only to status columns passed a field-less check, and
   // the edit got as far as the write's ceiling before it was refused (#979).

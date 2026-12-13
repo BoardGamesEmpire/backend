@@ -553,6 +553,17 @@ export class EventOccurrenceService {
   /**
    * Moves a date from a status in `allowedFrom` to `newStatus`.
    *
+   * `field` is the timestamp column this change writes. The write's ceiling
+   * is built from it, as `status` is in all three permissions' lists and can't
+   * tell them apart (#979).
+   *
+   * The caller's authority is decided before any of the date's state is.
+   * The route's check is by type alone, so a grant on another event passes
+   * it; every read of the date here carries the write's ceiling, so a caller
+   * who may not make this change gets 403 whatever the date's status, never a
+   * 400 that tells them where it is, as a removal answers (#677, #1747). A
+   * date not in the event answers 404. The write repeats the ceiling.
+   *
    * The write takes the event's row lock, `FOR NO KEY UPDATE`, as every
    * write to its dates does, the event's cancel included, and reads the
    * date's status again under it. The status read first answers the common
@@ -562,13 +573,10 @@ export class EventOccurrenceService {
    * event is reopened, rather than reviving the date (#795). The write
    * repeats the status it read.
    *
-   * `field` is the timestamp column this change writes. The write's ceiling
-   * is built from it, as `status` is in all three permissions' lists and can't
-   * tell them apart (#979).
-   *
    * With `refuseOnCancelledEvent`, it also reads the event's cancel under
-   * the lock ({@link assertEventNotCancelled}), so a confirm on a cancelled
-   * event answers 400.
+   * the lock ({@link assertEventNotCancelled}), after the ceiling, so a
+   * confirm on a cancelled event answers 400 to a caller who may confirm the
+   * date.
    *
    * With `refuseOncePassed`, a date that has passed answers 400, so a
    * confirm can't record a past date as one that is still ahead (#1005). The
@@ -591,13 +599,39 @@ export class EventOccurrenceService {
   ): Promise<OccurrenceDetail> {
     const initiatedAt = new Date();
     const actingUserId = resolveActingUserIdOrNull(this.abilityService);
-    const readStatus = (client: Prisma.TransactionClient) =>
-      client.eventOccurrence.findUnique({
-        where: { id: occurrenceId, eventId },
+    // Status transitions are mutations → filter by `update`, not `read`, and
+    // by the column this change writes, so a grant bound to another status
+    // column doesn't pass it (#979).
+    // eslint-disable-next-line no-restricted-syntax -- single-row read and write by id, not a collection read
+    const ceiling = this.abilityService.getCurrentResourceConditions(
+      ResourceType.EventOccurrence,
+      Action.update,
+      field,
+    );
+
+    // The date's status, read within the ceiling. A date outside it answers
+    // 403 when it is in the event and 404 when it isn't, so nothing of its
+    // state reaches a caller who may not change it (#1747). A date that lost
+    // a race to its removal answers 404, as one arriving second would (#1064).
+    const readStatus = async (client: Prisma.TransactionClient) => {
+      const date = await client.eventOccurrence.findUnique({
+        where: { id: occurrenceId, eventId, AND: ceiling },
         select: { id: true, ...EVENT_STATUS_DATE_SELECT },
       });
 
-    const transition = { eventId, occurrenceId, allowedFrom, newStatus };
+      if (date) {
+        return date;
+      }
+
+      const present = await client.eventOccurrence.findUnique({
+        where: { id: occurrenceId, eventId },
+        select: { id: true },
+      });
+      assert(present, new NotFoundException(t('errors.occurrence.not_found', { occurrenceId, eventId })));
+      throw new ForbiddenException(t('common.forbidden.update'));
+    };
+
+    const transition = { allowedFrom, newStatus };
     const existing = await readStatus(this.db);
     assertTransitionAllowed(existing, transition);
 
@@ -617,11 +651,12 @@ export class EventOccurrenceService {
         // behind the event's delete answers 404 (#1065).
         await lockLiveEventDates(tx, eventId);
 
+        const current = await readStatus(tx);
+
         if (refuseOnCancelledEvent) {
           await assertEventNotCancelled(tx, eventId);
         }
 
-        const current = await readStatus(tx);
         assertTransitionAllowed(current, transition);
 
         if (refuseOncePassed) {
@@ -635,11 +670,7 @@ export class EventOccurrenceService {
           where: {
             id: occurrenceId,
             status: current.status,
-            // Status transitions are mutations → filter by `update`, not `read`,
-            // and by the column this change writes, so a grant bound to
-            // another status column doesn't pass it (#979).
-            // eslint-disable-next-line no-restricted-syntax -- single-row write by id, not a collection read
-            AND: this.abilityService.getCurrentResourceConditions(ResourceType.EventOccurrence, Action.update, field),
+            AND: ceiling,
           },
           data: { status: newStatus, ...extraData },
           include: { policy: { include: POLICY_VIEW_INCLUDE } },
@@ -965,12 +996,10 @@ export function toOccurrenceDetail(
 /** The timestamp column each status change writes, which its permission is bound to (#979). */
 type OccurrenceStatusField = 'confirmedAt' | 'declinedAt' | 'cancelledAt';
 
-/** A date status transition: the date, the statuses it may start from, and the one it moves to. */
+/** A date status transition: the statuses it may start from, and the one it moves to. */
 interface StatusTransition {
   allowedFrom: OccurrenceStatus[];
-  eventId: string;
   newStatus: OccurrenceStatus;
-  occurrenceId: string;
 }
 
 /**
@@ -1004,12 +1033,11 @@ function assertTakesVotes(date: OccurrenceVoteState, now: Date): void {
   assertDateNotPassed(date, now, 'vote_date_passed');
 }
 
-/** 404 for a date not in the event, 400 for one whose status the transition can't start from. */
-function assertTransitionAllowed<TOccurrence extends { status: OccurrenceStatus }>(
-  occurrence: TOccurrence | null,
-  { eventId, occurrenceId, allowedFrom, newStatus }: StatusTransition,
-): asserts occurrence is TOccurrence {
-  assert(occurrence, new NotFoundException(t('errors.occurrence.not_found', { occurrenceId, eventId })));
+/** 400 for a date whose status the transition can't start from. */
+function assertTransitionAllowed(
+  occurrence: { status: OccurrenceStatus },
+  { allowedFrom, newStatus }: StatusTransition,
+): void {
   assert(
     allowedFrom.includes(occurrence.status),
     // The status and the target are fields, not words in the message, and the

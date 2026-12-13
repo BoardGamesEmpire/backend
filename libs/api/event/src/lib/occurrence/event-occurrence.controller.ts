@@ -161,7 +161,7 @@ export class EventOccurrenceController {
       `(#979). ${OCCURRENCE_POLICY_DESCRIPTION} ${OCCURRENCE_LIVE_DESCRIPTION}`,
   })
   @ApiParam({ name: 'occurrenceId', type: String })
-  @ApiResponse({ status: Http.Ok, description: 'Occurrence confirmed' })
+  @ApiResponse({ status: Http.Created, description: 'Occurrence confirmed' })
   @ApiResponse({
     status: Http.BadRequest,
     description:
@@ -182,7 +182,7 @@ export class EventOccurrenceController {
       `(#979). ${OCCURRENCE_POLICY_DESCRIPTION} ${OCCURRENCE_LIVE_DESCRIPTION}`,
   })
   @ApiParam({ name: 'occurrenceId', type: String })
-  @ApiResponse({ status: Http.Ok, description: 'Occurrence declined' })
+  @ApiResponse({ status: Http.Created, description: 'Occurrence declined' })
   @ApiResponse({
     status: Http.BadRequest,
     description: 'The date is not proposed (code OCCURRENCE_TRANSITION_NOT_ALLOWED)',
@@ -202,7 +202,7 @@ export class EventOccurrenceController {
       `(#979). ${OCCURRENCE_POLICY_DESCRIPTION} ${OCCURRENCE_LIVE_DESCRIPTION}`,
   })
   @ApiParam({ name: 'occurrenceId', type: String })
-  @ApiResponse({ status: Http.Ok, description: 'Occurrence cancelled' })
+  @ApiResponse({ status: Http.Created, description: 'Occurrence cancelled' })
   @ApiResponse({
     status: Http.BadRequest,
     description: 'The date is not confirmed (code OCCURRENCE_TRANSITION_NOT_ALLOWED)',
@@ -221,7 +221,7 @@ export class EventOccurrenceController {
 
   @ApiOperation({ summary: 'Submit or update your availability for a proposed occurrence' })
   @ApiParam({ name: 'occurrenceId', type: String })
-  @ApiResponse({ status: Http.Ok, description: 'Availability recorded' })
+  @ApiResponse({ status: Http.Created, description: 'Availability recorded' })
   @ApiResponse({
     status: Http.BadRequest,
     description:

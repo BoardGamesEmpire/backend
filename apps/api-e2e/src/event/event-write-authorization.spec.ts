@@ -639,6 +639,50 @@ describe('event write authorization', () => {
     );
   });
 
+  describe("changing a date's status (#1747)", () => {
+    const POLL = { schedulingMode: EventSchedulingMode.Poll };
+
+    const transition = (
+      actor: AuthenticatedActor,
+      eventId: string,
+      occurrenceId: string,
+      to: 'confirm' | 'decline' | 'cancel',
+    ) =>
+      request(baseUrl).post(`${EVENTS_PATH}/${eventId}/occurrences/${occurrenceId}/${to}`).set(actor.headers).send({});
+
+    const statusOf = async (occurrenceId: string) =>
+      (await db.client.eventOccurrence.findUniqueOrThrow({ where: { id: occurrenceId }, select: { status: true } }))
+        .status;
+
+    // Each target date is in a status its change can't start from, which a
+    // caller allowed to make the change would be told with a 400. The host of
+    // another event passes the route's type-level check through their own
+    // event's grant, and is told only 403, so the answer says nothing of the
+    // date (#1747).
+    it("refuses the host of one event another event's date, whatever its status, and changes nothing", async () => {
+      const host = await actors.user();
+      const victim = await actors.user();
+      const ownId = await createdEventId(host, POLL);
+      const targetId = await createdEventId(victim, POLL);
+      const ownOccurrence = await addedOccurrenceId(host, ownId);
+      const confirmedTarget = await addedOccurrenceId(victim, targetId);
+      const proposedTarget = await addedOccurrenceId(victim, targetId);
+      await transition(victim, targetId, confirmedTarget, 'confirm').expect(201);
+
+      await transition(host, targetId, confirmedTarget, 'confirm').expect(403);
+      await transition(host, targetId, confirmedTarget, 'decline').expect(403);
+      await transition(host, targetId, proposedTarget, 'cancel').expect(403);
+      expect(await statusOf(confirmedTarget)).toBe(OccurrenceStatus.Confirmed);
+      expect(await statusOf(proposedTarget)).toBe(OccurrenceStatus.Proposed);
+
+      // Control: the same host confirms and then cancels their own event's date.
+      await transition(host, ownId, ownOccurrence, 'confirm').expect(201);
+      await transition(host, ownId, ownOccurrence, 'cancel').expect(201);
+      // Control: the target's own host is told the date's status with a 400.
+      await transition(victim, targetId, proposedTarget, 'cancel').expect(400);
+    });
+  });
+
   describe('deleting an event (#567)', () => {
     // Hosting decides who deletes an event, not authorship: the host deletes
     // it whoever created it, and a creator who no longer hosts it doesn't. A
