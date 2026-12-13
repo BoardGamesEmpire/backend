@@ -45,7 +45,7 @@ import { io } from 'socket.io-client';
 import { createThrottlers } from '../../lib/throttlers';
 import { WsErrorFilter } from '../filters';
 import { GameSearchGateway } from '../game/search.gateway';
-import { AuthenticatedGateway } from './authenticated.gateway';
+import { AuthenticatedGateway, authenticatedNamespaces } from './authenticated.gateway';
 import { WsFrameScope } from './ws-frame-scope';
 import { WsSessionGuard } from './ws-session';
 import { WsTranslator } from './ws-translator';
@@ -590,6 +590,38 @@ describe('AuthenticatedGateway (over a real socket)', () => {
         [socket.id, userRoom(USER_WITH_TWO_SESSIONS), sessionRoom(sessionIdOf(USER_WITH_TWO_SESSIONS))].sort(),
       );
       expect(rooms.filter((room) => room.includes(tokenOf(USER_WITH_TWO_SESSIONS)))).toEqual([]);
+    });
+  });
+
+  describe('the namespaces a gateway authenticates', () => {
+    /**
+     * The periodic session sweep walks this list (#1537). This server
+     * registers several authenticated namespaces, and a later test adds one,
+     * so it asserts membership, not how long the list is.
+     */
+    it('lists the namespace once its gateway is initialised (#1537)', () => {
+      const { namespace } = app.get(MarkedGateway);
+
+      expect(authenticatedNamespaces()).toContain(namespace);
+    });
+
+    it('does not list a namespace whose gateway never authenticates it (#1537)', () => {
+      const { namespace } = app.get(MarkedGateway);
+      const unauthenticated = namespace.server.of('/unauthenticated');
+
+      expect(authenticatedNamespaces()).not.toContain(unauthenticated);
+    });
+
+    it("returns a snapshot that a namespace added later doesn't change (#1537)", () => {
+      const gateway = app.get(MarkedGateway);
+      const before = authenticatedNamespaces();
+      // Nothing ever connects to it, so the middleware it gains here is inert.
+      const added = gateway.namespace.server.of('/added-after-snapshot');
+
+      gateway.afterInit(added);
+
+      expect(authenticatedNamespaces()).toContain(added);
+      expect(before).not.toContain(added);
     });
   });
 
