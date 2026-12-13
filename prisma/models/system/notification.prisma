@@ -103,6 +103,13 @@ enum NotificationType {
   EventOccurrenceCanceled
   EventOccurrenceDeclined
   EventOccurrenceRescheduled
+
+  /**
+   * A host opened a date (#1747). Goes to the attendees attending, except the
+   * host who opened it. Payload: { eventId, eventTitle, occurrenceId, occurrenceLabel }
+   */
+  EventOccurrenceOpened
+
   EventRsvpReceived
   EventCreated
 

@@ -112,6 +112,10 @@
     "title": "A date for {eventTitle} was cancelled",
     "body": "Date: {occurrenceLabel}"
   },
+  "event_occurrence_opened": {
+    "title": "{eventTitle} has started",
+    "body": "{occurrenceLabel} is open now."
+  },
   "event_occurrence_rescheduled": {
     "title": "A date for {eventTitle} was rescheduled",
     "body": "Date: {occurrenceLabel}"

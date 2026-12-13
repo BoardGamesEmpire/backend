@@ -32,7 +32,7 @@ import {
   NominationCreatedEvent,
   NominationResolvedEvent,
 } from '../nomination/events/nomination.events';
-import { OccurrenceStatusChangedEvent } from '../occurrence/events/occurrence.events';
+import { OccurrenceLiveChangedEvent, OccurrenceStatusChangedEvent } from '../occurrence/events/occurrence.events';
 import { EventNotificationListener } from './event-notification.listener';
 
 const makeCreatedEvent = (overrides: Partial<Parameters<typeof makeEvent>[0]> = {}, invitedUserIds: string[] = []) =>
@@ -845,6 +845,116 @@ describe('EventNotificationListener', () => {
 
       await listener.onOccurrenceConfirmed(change('user-host'));
 
+      expect(notifications.createMany).not.toHaveBeenCalled();
+    });
+  });
+
+  /**
+   * #1747. Only a host's open of a date tells anyone: the attendees whose RSVP
+   * is Attending, not the person who opened it. A check-in that made the date
+   * live, a reopen and an end tell nobody. Until #680 the RSVP is the event's.
+   */
+  describe('a date opened', () => {
+    const live = { id: 'occ-1', eventId: 'ev-1', openedAt: null, endedAt: null, reopenedAt: null };
+
+    const opened = (via: 'host' | 'check_in', actingUserId: string | null = 'user-host') =>
+      new OccurrenceLiveChangedEvent(
+        live,
+        { ...live, openedAt: new Date() },
+        { occurrenceLabel: 'Saturday evening', actingUserId, via },
+        new Date(),
+      );
+
+    beforeEach(() => {
+      db.event.findUnique.mockResolvedValue(makeEvent({ id: 'ev-1', title: 'Game Night', createdById: 'u-creator' }));
+    });
+
+    it('reads only the attendees not removed, with an account, whose RSVP is Attending (#1747, #680)', async () => {
+      db.eventAttendee.findMany.mockResolvedValue([]);
+
+      await listener.onOccurrenceOpened(opened('host'));
+
+      expect(db.eventAttendee.findMany).toHaveBeenCalledWith({
+        where: { eventId: 'ev-1', removedAt: null, userId: { not: null }, status: EventParticipationStatus.Attending },
+        select: { userId: true },
+      });
+    });
+
+    it('tells the attendees attending, once each, and not the host who opened it (#1747)', async () => {
+      db.eventAttendee.findMany.mockResolvedValue([
+        { userId: 'user-a' },
+        { userId: 'user-host' },
+        { userId: 'user-a' },
+        { userId: 'user-b' },
+      ] as never);
+
+      await listener.onOccurrenceOpened(opened('host'));
+
+      expect(notifications.createMany).toHaveBeenCalledWith(
+        ['user-a', 'user-b'].map((userId) => ({
+          userId,
+          type: NotificationType.EventOccurrenceOpened,
+          payload: {
+            eventId: 'ev-1',
+            eventTitle: 'Game Night',
+            occurrenceId: 'occ-1',
+            occurrenceLabel: 'Saturday evening',
+          },
+        })),
+      );
+    });
+
+    it('never addresses an attendee without an account (#1747)', async () => {
+      db.eventAttendee.findMany.mockResolvedValue([{ userId: 'user-a' }, { userId: null }] as never);
+
+      await listener.onOccurrenceOpened(opened('host'));
+
+      expect(notifications.createMany).toHaveBeenCalledWith([expect.objectContaining({ userId: 'user-a' })]);
+    });
+
+    it('tells nobody when a check-in made the date live (#1747)', async () => {
+      db.eventAttendee.findMany.mockResolvedValue([{ userId: 'user-a' }] as never);
+
+      await listener.onOccurrenceOpened(opened('check_in'));
+
+      expect(db.eventAttendee.findMany).not.toHaveBeenCalled();
+      expect(notifications.createMany).not.toHaveBeenCalled();
+    });
+
+    it('tells nobody when the only attendee attending is the host who opened it (#1747)', async () => {
+      db.eventAttendee.findMany.mockResolvedValue([{ userId: 'user-host' }] as never);
+
+      await listener.onOccurrenceOpened(opened('host'));
+
+      expect(notifications.createMany).not.toHaveBeenCalled();
+    });
+
+    it('still tells everyone attending when the actor is not a user (#1747)', async () => {
+      db.eventAttendee.findMany.mockResolvedValue([{ userId: 'user-a' }, { userId: 'user-host' }] as never);
+
+      await listener.onOccurrenceOpened(opened('host', null));
+
+      expect(notifications.createMany).toHaveBeenCalledWith([
+        expect.objectContaining({ userId: 'user-a' }),
+        expect.objectContaining({ userId: 'user-host' }),
+      ]);
+    });
+
+    it('sends nothing when the event is gone (#1747)', async () => {
+      db.event.findUnique.mockResolvedValue(null);
+
+      await listener.onOccurrenceOpened(opened('host'));
+
+      expect(notifications.createMany).not.toHaveBeenCalled();
+    });
+
+    it('logs and does not throw when the read fails, since a listener never throws into emit (#1747)', async () => {
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      db.eventAttendee.findMany.mockRejectedValue(new Error('db down'));
+
+      await expect(listener.onOccurrenceOpened(opened('host'))).resolves.toBeUndefined();
+
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('db down'), expect.any(String));
       expect(notifications.createMany).not.toHaveBeenCalled();
     });
   });
