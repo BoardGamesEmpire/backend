@@ -82,7 +82,10 @@
     "confirmed": "Occurrence confirmed",
     "declined": "Occurrence declined",
     "cancelled": "Occurrence cancelled",
-    "availability_recorded": "Availability recorded"
+    "availability_recorded": "Availability recorded",
+    "opened": "Date opened",
+    "ended": "Date ended",
+    "reopened": "Date reopened"
   },
   "attendee": {
     "added": "Attendee added successfully",

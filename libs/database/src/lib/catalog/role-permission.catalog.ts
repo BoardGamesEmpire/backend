@@ -215,6 +215,8 @@ const EVENT_HOST: readonly PermissionSlug[] = [
   'update:event_occurrence:cancel',
   'update:event_occurrence:confirm',
   'update:event_occurrence:decline',
+  // The host and co-hosts open, end and reopen a date (#1747).
+  'update:event_occurrence:open',
   'update:event_occurrence',
 
   // Availability
@@ -561,6 +563,9 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'read:event:participant',
     'update:event_attendee:status',
     'update:event_chat_message:own',
+    // An organizer runs the night with the hosts: they open, end and reopen
+    // a date, though they don't confirm, decline or cancel one (#979, #1747).
+    'update:event_occurrence:open',
     'update:event_occurrence',
     'update:event',
   ],

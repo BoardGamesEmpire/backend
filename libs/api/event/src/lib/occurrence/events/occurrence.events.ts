@@ -103,6 +103,47 @@ export class OccurrenceStatusChangedEvent extends MutationEvent<EventOccurrence>
   }
 }
 
+/** The live columns a date's open, end and reopen change, plus `eventId`, which listeners key off (#1747). */
+type OccurrenceLiveSnapshot = Readonly<Pick<EventOccurrence, 'id' | 'eventId' | 'openedAt' | 'endedAt' | 'reopenedAt'>>;
+
+/**
+ * How a date's live state changed (#1747): a host's open, end or reopen. One
+ * class serves all three, so there is deliberately NO static `eventName`, as
+ * with {@link OccurrenceStatusChangedEvent}: the emit site picks the
+ * `OccurrenceEvents` member and the audit listener records whichever name was
+ * emitted.
+ */
+export class OccurrenceLiveChangedEvent extends MutationEvent<EventOccurrence> {
+  declare readonly before: OccurrenceLiveSnapshot;
+  declare readonly after: OccurrenceLiveSnapshot;
+  readonly subject = ResourceType.EventOccurrence;
+  readonly subjectId: string;
+  readonly occurrenceLabel: string | null;
+  readonly actingUserId: string | null;
+  readonly via: OccurrenceLiveChangeVia;
+
+  constructor(
+    before: OccurrenceLiveSnapshot,
+    after: OccurrenceLiveSnapshot,
+    /**
+     * Context for listeners, kept out of the audit entry: the date's label,
+     * the user who acted, or `null` when the actor is not a user (#802), and
+     * the way the change came, since only a host's open tells anyone (#1747).
+     */
+    context: { actingUserId: string | null; occurrenceLabel: string | null; via: OccurrenceLiveChangeVia },
+    initiatedAt: Date,
+  ) {
+    super(before, after, initiatedAt);
+    this.subjectId = after.id;
+    this.occurrenceLabel = context.occurrenceLabel;
+    this.actingUserId = context.actingUserId;
+    this.via = context.via;
+  }
+}
+
+/** The way a date's live state changed: a host's action, or a check-in that made it live (#1747, #1748). */
+export type OccurrenceLiveChangeVia = 'host' | 'check_in';
+
 type AvailabilityVoteSnapshot = Readonly<Partial<EventAvailabilityVote> & Pick<EventAvailabilityVote, 'id'>>;
 
 /**

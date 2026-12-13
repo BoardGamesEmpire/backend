@@ -17,9 +17,10 @@ import { EventOccurrenceService } from './event-occurrence.service';
 /**
  * What an occurrence's `policy` holds, on every route that answers with one
  * (#796, #1211). A date's policy has no read permission of its own, so it is
- * served under the event policy's.
+ * served under the event policy's. The live routes answer with a date too
+ * (#1747).
  */
-const OCCURRENCE_POLICY_DESCRIPTION =
+export const OCCURRENCE_POLICY_DESCRIPTION =
   '`policy` is the date’s own policy, only what the date overrides of the event’s: a field that is `null`, ' +
   'or a list that is empty, is the event’s, and `platformTypesUnrestricted`, `platformsUnrestricted` and ' +
   '`capacityUnrestricted` set to `true` mean no restriction of that kind on that date. `policy` is `null` when ' +

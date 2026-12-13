@@ -948,5 +948,45 @@ describe('event write authorization', () => {
       await changeStatus(editOnly, eventId, date.id, 'confirm').expect(403);
       expect((await dateOf(eventId)).status).toBe(OccurrenceStatus.Proposed);
     });
+
+    // The open permission is bound to the live columns, and the edit and
+    // cancel permissions list none of them, so an event moderator's two date
+    // permissions don't open a date, and the open alone neither edits nor
+    // cancels one (#1747).
+    it("refuses an API key scoped to an event moderator's date permissions opening a date, and one scoped to only the open an edit or a cancel (#1747)", async () => {
+      const host = await actors.user();
+      const eventId = await createdEventId(host, {
+        schedulingMode: EventSchedulingMode.Fixed,
+        occurrences: [{ startDate: hoursFromNow(1) }],
+      });
+      const date = await dateOf(eventId);
+      const moderatorGrants = await mintApiKey(baseUrl, db.client, host, {
+        slugs: ['update:event_occurrence', 'update:event_occurrence:cancel'],
+        resourceType: ResourceType.EventOccurrence,
+      });
+      const openOnly = await mintApiKey(baseUrl, db.client, host, {
+        slugs: ['update:event_occurrence:open'],
+        resourceType: ResourceType.EventOccurrence,
+      });
+      const open = (caller: { headers: Readonly<Record<string, string>> }) =>
+        request(baseUrl)
+          .post(datePath(eventId, date.id, '/open'))
+          .set(caller.headers);
+      const openedAt = async () =>
+        (await db.client.eventOccurrence.findUniqueOrThrow({ where: { id: date.id }, select: { openedAt: true } }))
+          .openedAt;
+
+      await open(moderatorGrants).expect(403);
+      expect(await openedAt()).toBeNull();
+
+      await editLabel(openOnly, eventId, date.id).expect(403);
+      await changeStatus(openOnly, eventId, date.id, 'cancel').expect(403);
+      expect(await dateOf(eventId)).toEqual(date);
+
+      // Control: each key does what its own permissions cover.
+      await editLabel(moderatorGrants, eventId, date.id).expect(200);
+      await open(openOnly).expect(201);
+      expect(await openedAt()).not.toBeNull();
+    });
   });
 });

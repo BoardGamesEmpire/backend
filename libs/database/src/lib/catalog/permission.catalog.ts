@@ -1177,6 +1177,22 @@ export const PERMISSION_CATALOG = [
     riskLevel: RiskLevel.Medium,
     reason: "Cancel a confirmed occurrence on your household's events",
   }),
+  // #1747. Opening, ending and reopening a date run the night, so one
+  // permission covers all three, and the hosts hold it: the host, co-hosts and
+  // organizers. Event moderators keep to the chat, so they don't, though they
+  // edit and cancel dates. It is bound to the columns the three write, which
+  // no edit or status permission lists, and `status` isn't among them, so
+  // neither kind passes the routes' checks. There is no household variant: a
+  // household's owners and admins gain nothing on the night (#1746 §6.1).
+  permission({
+    action: Action.update,
+    subject: ResourceType.EventOccurrence,
+    fields: ['openedAt', 'openedById', 'endedAt', 'endedById', 'reopenedAt', 'reopenedById'],
+    conditions: { eventId: '{{ eventId }}' },
+    slug: 'update:event_occurrence:open',
+    riskLevel: RiskLevel.Medium,
+    reason: 'Open, end and reopen a date of an event',
+  }),
 
   // ─── EventAvailabilityVote ──────────────────────────
   permission({
