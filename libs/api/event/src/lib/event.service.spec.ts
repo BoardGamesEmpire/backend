@@ -265,6 +265,19 @@ describe('EventService', () => {
       expect(db.eventOccurrence.findMany).not.toHaveBeenCalled();
     });
 
+    // Each embedded date carries its live state, and a live one puts its
+    // event on, on one clock read in the page's transaction (#1747).
+    it('serves each embedded date with its live state, and a row Ongoing while one of its dates is live (#1747)', async () => {
+      const opened = { ...futureDate(), openedAt: new Date(Date.now() - 60 * 60 * 1000) };
+      db.event.findMany.mockResolvedValue([{ ...makeEvent({ id: 'event-1' }), occurrences: [opened] }] as never);
+
+      const { rows } = await read();
+
+      expect(db.systemSetting.findFirst).toHaveBeenCalledWith({ select: { liveDateAutoEndHours: true } });
+      expect(rows[0].status).toBe(EventStatus.Ongoing);
+      expect(rows[0].occurrences).toEqual([expect.objectContaining({ id: opened.id, liveState: 'Live' })]);
+    });
+
     // Asking is not enough: the query has to use the answer. The ceiling stays
     // ANDed in, because for an `apiKey` actor it carries the key ∩ owner floor.
     // `liveEventWhere` stays because a soft delete keeps the attendee rows, and
@@ -637,7 +650,7 @@ describe('EventService', () => {
       await expect(service.getEventById('event-1')).resolves.toEqual({
         ...event,
         status: EventStatus.Planning,
-        occurrences: [occurrence],
+        occurrences: [{ ...occurrence, liveState: 'NotOpen', endsAt: null }],
         attendees: [],
         policy: asPolicyView(policy),
         occurrencePolicies: [],
@@ -761,7 +774,7 @@ describe('EventService', () => {
       expect(db.eventAttendee.findMany).toHaveBeenCalledWith(
         expect.objectContaining({ where: { eventId: 'event-1', removedAt: null, AND: [COND] } }),
       );
-      expect(batchTransactionCall(db).operations).toHaveLength(6);
+      expect(batchTransactionCall(db).operations).toHaveLength(7);
     });
 
     // An actor whose occurrence ceiling clips the dates still gets the
@@ -780,11 +793,36 @@ describe('EventService', () => {
       expect(detail.status).toBe(EventStatus.Scheduled);
     });
 
-    it('takes the seven reads from one REPEATABLE READ snapshot (#1211)', async () => {
+    // A date opened ahead of its start is live, and puts its event on: the
+    // served date and the status are worked out on one clock, whose auto-end
+    // hours come from the same snapshot (#1747).
+    it('serves each date with its live state, and reads the event Ongoing while one is live (#1747)', async () => {
+      const hour = 60 * 60 * 1000;
+      const openedAt = new Date(Date.now() - hour);
+      const opened = makeEventOccurrence({
+        id: 'occ-1',
+        eventId: 'event-1',
+        startDate: new Date(Date.now() + hour),
+        endDate: new Date(Date.now() + 2 * hour),
+        openedAt,
+      });
+      db.systemSetting.findFirst.mockResolvedValue({ liveDateAutoEndHours: 6 } as never);
+      db.eventOccurrence.findMany.mockResolvedValueOnce([opened]).mockResolvedValueOnce([opened]);
+
+      const detail = await service.getEventById('event-1');
+
+      expect(db.systemSetting.findFirst).toHaveBeenCalledWith({ select: { liveDateAutoEndHours: true } });
+      expect(detail.occurrences).toEqual([
+        { ...opened, liveState: 'Live', endsAt: new Date(openedAt.getTime() + 6 * hour) },
+      ]);
+      expect(detail.status).toBe(EventStatus.Ongoing);
+    });
+
+    it('takes the eight reads, the auto-end hours among them, from one REPEATABLE READ snapshot (#1211, #1747)', async () => {
       await service.getEventById('event-1');
 
       const { operations, options } = batchTransactionCall(db);
-      expect(operations).toHaveLength(7);
+      expect(operations).toHaveLength(8);
       expect(options).toEqual({ isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
     });
 
@@ -2010,11 +2048,11 @@ describe('EventService', () => {
     it('replays the event already under the key, before any check, lock or write', async () => {
       db.event.findUnique.mockResolvedValue(original);
 
-      // Its one date, in 2024, has passed (#795).
+      // Its one date, in 2024, has passed (#795). Nobody opened it (#1747).
       await expect(service.createEvent(retry)).resolves.toEqual({
         ...original,
         status: EventStatus.Completed,
-        occurrences: [occurrence],
+        occurrences: [{ ...occurrence, liveState: 'NotOpen', endsAt: null }],
         attendees: [],
         policy: asPolicyView(policy),
       });
@@ -2038,7 +2076,7 @@ describe('EventService', () => {
       expect(db.event.findUnique).toHaveBeenLastCalledWith({ where: { id: 'event-1' } });
       expect(db.eventOccurrence.findMany).toHaveBeenCalledWith({
         where: { eventId: 'event-1' },
-        select: { status: true, startDate: true, endDate: true },
+        select: EVENT_STATUS_DATE_SELECT,
       });
     });
 

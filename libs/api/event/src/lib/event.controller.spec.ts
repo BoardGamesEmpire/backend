@@ -6,6 +6,7 @@ import { CHECK_POLICIES_KEY, PoliciesGuard } from '@bge/permissions';
 import { ListScopeNotComposedError } from '@bge/shared';
 import { createTestingModuleWithDb, makeEvent, paginationQuery } from '@bge/testing';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { DECORATORS } from '@nestjs/swagger';
 import { ClsServiceManager } from 'nestjs-cls';
 import 'reflect-metadata';
 import { firstValueFrom } from 'rxjs';
@@ -14,6 +15,7 @@ import type { CreateEventDto } from './dto/create-event.dto';
 import type { UpdateEventDto } from './dto/update-event.dto';
 import { EventController } from './event.controller';
 import { EventService } from './event.service';
+import { EVENT_LIVE_STATUS_DESCRIPTION, OCCURRENCE_LIVE_DESCRIPTION } from './occurrence/event-occurrence.controller';
 import type { EventListRow } from './utils/event-attendance.util';
 import type { EventWithStatus } from './utils/event-status.util';
 
@@ -46,6 +48,20 @@ describe('EventController', () => {
   });
 
   afterEach(() => jest.clearAllMocks());
+
+  // Every event route that answers with the event's dates says what their
+  // live fields mean (#1747). The delete answers without its dates.
+  it.each(['getEvents', 'browseEvents', 'getEventById', 'createEvent', 'updateEvent'] as const)(
+    'documents liveState and endsAt on %s (#1747)',
+    (name) => {
+      const operation = Reflect.getMetadata(DECORATORS.API_OPERATION, EventController.prototype[name]) as {
+        description: string;
+      };
+
+      expect(operation.description).toContain(OCCURRENCE_LIVE_DESCRIPTION);
+      expect(operation.description).toContain(EVENT_LIVE_STATUS_DESCRIPTION);
+    },
+  );
 
   describe('getEvents', () => {
     it('delegates to EventService.getEvents and wraps the rows in the paginated envelope', async () => {
@@ -248,9 +264,9 @@ describe('EventController', () => {
   });
 });
 
-/** An event as the lists serve it, with the acting user's attendance (#867). */
+/** An event as the lists serve it, with the acting user's attendance (#867) and its dates (#1747). */
 function stubListRow(overrides: Partial<Event> = {}): EventListRow {
-  return { ...stubEvent(overrides), attendance: null };
+  return { ...stubEvent(overrides), attendance: null, occurrences: [] };
 }
 
 /** An event as the service serves it, with its worked-out status (#795). */

@@ -259,9 +259,12 @@ describe('EventOccurrenceService', () => {
       expect(db.eventOccurrence.count).toHaveBeenCalledWith({ where: { eventId: 'event-1', AND: [COND] } });
       expect(page).toEqual({ rows: [], total: 7 });
 
+      // The fourth is the auto-end hours each row's live state is worked out
+      // with (#1747).
       const { operations, options } = batchTransactionCall(db);
-      expect(operations).toHaveLength(3);
+      expect(operations).toHaveLength(4);
       expect(db.eventPolicy.count).toHaveBeenCalledWith({ where: { eventId: 'event-1', AND: [COND] } });
+      expect(db.systemSetting.findFirst).toHaveBeenCalledWith({ select: { liveDateAutoEndHours: true } });
       expect(options).toEqual({ isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
     });
   });
@@ -297,9 +300,43 @@ describe('EventOccurrenceService', () => {
       await service.getOccurrence('event-1', 'occ-1');
 
       const { operations, options } = batchTransactionCall(db);
-      expect(operations).toHaveLength(2);
+      expect(operations).toHaveLength(3);
       expect(db.eventPolicy.count).toHaveBeenCalledWith({ where: { eventId: 'event-1', AND: [COND] } });
+      expect(db.systemSetting.findFirst).toHaveBeenCalledWith({ select: { liveDateAutoEndHours: true } });
       expect(options).toEqual({ isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+    });
+
+    // The state is worked out on read, from the row and the server's
+    // auto-end hours, which the read takes in the same snapshot (#1747).
+    it('serves an opened date as Live, ending at the later of its scheduled end and the auto-end hours after it opened (#1747)', async () => {
+      const hour = 60 * 60 * 1000;
+      const openedAt = new Date(Date.now() - hour);
+      db.event.count.mockResolvedValue(1);
+      db.systemSetting.findFirst.mockResolvedValue({ liveDateAutoEndHours: 6 } as never);
+      db.eventOccurrence.findUnique.mockResolvedValue(
+        makeEventOccurrence({
+          id: 'occ-1',
+          eventId: 'event-1',
+          startDate: openedAt,
+          endDate: new Date(openedAt.getTime() + 2 * hour),
+          openedAt,
+        }),
+      );
+
+      const detail = await service.getOccurrence('event-1', 'occ-1');
+
+      expect(detail).toEqual(
+        expect.objectContaining({ liveState: 'Live', endsAt: new Date(openedAt.getTime() + 6 * hour) }),
+      );
+    });
+
+    it('serves a date nobody has opened as NotOpen, with no end (#1747)', async () => {
+      db.event.count.mockResolvedValue(1);
+      db.eventOccurrence.findUnique.mockResolvedValue(makeEventOccurrence({ id: 'occ-1', eventId: 'event-1' }));
+
+      const detail = await service.getOccurrence('event-1', 'occ-1');
+
+      expect(detail).toEqual(expect.objectContaining({ liveState: 'NotOpen', endsAt: null }));
     });
   });
 
@@ -588,6 +625,78 @@ describe('EventOccurrenceService', () => {
         expect(emitter.emit).not.toHaveBeenCalled();
       },
     );
+  });
+
+  /**
+   * #1747. A write answers with the date's live state, worked out from the row
+   * it wrote on the clock it read in its transaction, so the answer agrees
+   * with a read made just after.
+   */
+  describe('the live state on the occurrence writes (#1747)', () => {
+    const hour = 60 * 60 * 1000;
+
+    beforeEach(() => {
+      db.event.findUnique.mockResolvedValue({
+        id: 'event-1',
+        schedulingMode: EventSchedulingMode.MultiDay,
+        householdId: null,
+      } as never);
+      db.systemSetting.findFirst.mockResolvedValue({ liveDateAutoEndHours: 6 } as never);
+    });
+
+    it('answers a new date as not open, with no end, on the server setting (#1747)', async () => {
+      db.eventOccurrence.create.mockResolvedValue(makeEventOccurrence({ id: 'occ-1', eventId: 'event-1' }));
+
+      const added = await service.addOccurrence('event-1', { label: 'Day 1' });
+
+      expect(added).toEqual(expect.objectContaining({ liveState: 'NotOpen', endsAt: null }));
+      expect(db.systemSetting.findFirst).toHaveBeenCalledWith({ select: { liveDateAutoEndHours: true } });
+    });
+
+    // Moving a live date's end later moves when it ends.
+    it('answers an edit of a live date with the live state of the row as written (#1747)', async () => {
+      const openedAt = new Date(Date.now() - hour);
+      const before = makeEventOccurrence({
+        id: 'occ-1',
+        eventId: 'event-1',
+        startDate: openedAt,
+        endDate: new Date(openedAt.getTime() + 2 * hour),
+        openedAt,
+      });
+      const endDate = new Date(openedAt.getTime() + 10 * hour);
+      db.eventOccurrence.findUnique.mockResolvedValue(before);
+      db.eventOccurrence.update.mockResolvedValue({ ...before, endDate, policy: null } as never);
+
+      const updated = await service.updateOccurrence('event-1', 'occ-1', { endDate });
+
+      expect(updated).toEqual(expect.objectContaining({ liveState: 'Live', endsAt: endDate }));
+    });
+
+    // A live date that is cancelled reads as ended from its cancel, so what
+    // happened at it stays readable.
+    it('answers a cancel of a live date as ended at its cancel (#1747)', async () => {
+      const openedAt = new Date(Date.now() - hour);
+      const cancelledAt = new Date();
+      const live = makeEventOccurrence({
+        id: 'occ-1',
+        eventId: 'event-1',
+        status: OccurrenceStatus.Confirmed,
+        startDate: openedAt,
+        endDate: new Date(openedAt.getTime() + 2 * hour),
+        openedAt,
+      });
+      db.eventOccurrence.findUnique.mockResolvedValue(live);
+      db.eventOccurrence.update.mockResolvedValue({
+        ...live,
+        status: OccurrenceStatus.Cancelled,
+        cancelledAt,
+        policy: null,
+      } as never);
+
+      const cancelled = await service.cancelOccurrence('event-1', 'occ-1');
+
+      expect(cancelled).toEqual(expect.objectContaining({ liveState: 'Ended', endsAt: cancelledAt }));
+    });
   });
 
   /**
@@ -2211,6 +2320,38 @@ describe('EventOccurrenceService', () => {
             { attendeeId: 'att-2', response: AvailabilityResponse.Available, eligible: false },
           ],
         }),
+      ]);
+    });
+
+    // Each entry carries a date, so it says whether the date is live, worked
+    // out on one clock for the whole summary, as the date's own read does
+    // (#1747).
+    it('gives each date its live state and end, on the server setting (#1747)', async () => {
+      const hour = 60 * 60 * 1000;
+      const openedAt = new Date(Date.now() - hour);
+      db.systemSetting.findFirst.mockResolvedValue({ liveDateAutoEndHours: 6 } as never);
+      db.eventOccurrence.findMany.mockResolvedValue([
+        makeEventOccurrence({
+          id: 'occ-1',
+          eventId: 'event-1',
+          startDate: new Date(Date.now() + hour),
+          endDate: new Date(Date.now() + 2 * hour),
+          openedAt,
+        }),
+        makeEventOccurrence({ id: 'occ-2', eventId: 'event-1' }),
+      ]);
+
+      const summary = await service.getAvailabilitySummary('event-1');
+
+      expect(db.systemSetting.findFirst).toHaveBeenCalledTimes(1);
+      expect(db.systemSetting.findFirst).toHaveBeenCalledWith({ select: { liveDateAutoEndHours: true } });
+      expect(summary.occurrences).toEqual([
+        expect.objectContaining({
+          occurrenceId: 'occ-1',
+          liveState: 'Live',
+          endsAt: new Date(openedAt.getTime() + 6 * hour),
+        }),
+        expect.objectContaining({ occurrenceId: 'occ-2', liveState: 'NotOpen', endsAt: null }),
       ]);
     });
 

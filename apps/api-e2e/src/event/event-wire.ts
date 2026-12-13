@@ -42,7 +42,8 @@ export interface EventAttendanceWire {
 
 /**
  * An event as every event route serves it: the row, plus the `status` worked
- * out from its cancel, archive and confirmed dates, never stored (#795).
+ * out from its cancel, archive and confirmed dates, never stored (#795). A
+ * live date makes it `Ongoing` (#1747).
  */
 export type EventWire = Wire<Event> & {
   readonly status: EventStatus;
@@ -189,11 +190,27 @@ export type EventPolicyWire = Wire<EventPolicy> & PolicyListsWire;
 export type OccurrencePolicyWire = Wire<EventOccurrencePolicy> & PolicyListsWire;
 
 /**
- * An occurrence as its routes serve it, with its votes, its games and its own
- * policy. The policy is `null` for a date with no policy row yet, and for a
- * caller who may not read the event's policy (#1211).
+ * The two fields every served date carries, worked out on read and never
+ * stored (#1747): whether it is live, and when it ends or ended. Restated
+ * rather than imported from `@bge/event`, since the suite checks the wire
+ * contract and not the service's own type.
  */
-export type EventOccurrenceWire = Wire<EventOccurrence> & {
+export interface LiveFieldsWire {
+  /** An ISO time, or `null` while the date is not open. */
+  readonly endsAt: string | null;
+
+  readonly liveState: 'NotOpen' | 'Live' | 'Ended';
+}
+
+/** A date as an event read embeds it: the row with its live state (#1747). */
+export type EventDateWire = Wire<EventOccurrence> & LiveFieldsWire;
+
+/**
+ * An occurrence as its routes serve it, with its votes, its games, its own
+ * policy and its live state (#1747). The policy is `null` for a date with no
+ * policy row yet, and for a caller who may not read the event's policy (#1211).
+ */
+export type EventOccurrenceWire = EventDateWire & {
   readonly availabilityVotes: readonly OccurrenceVoteWire[];
   readonly games: readonly LineupGameWire[];
   readonly policy: OccurrencePolicyWire | null;
@@ -214,7 +231,7 @@ export type EventDetailWire = EventReadWire &
 /** The embeds a create's replay shares with the event read. */
 export interface EventEmbedsWire {
   readonly attendees: readonly EventAttendeeWire[];
-  readonly occurrences: readonly Wire<EventOccurrence>[];
+  readonly occurrences: readonly EventDateWire[];
   readonly policy: EventPolicyWire | null;
 }
 
@@ -309,9 +326,9 @@ export type OfferResultWire =
 
 /**
  * One occurrence's entry in the availability summary, restated to the fields
- * a spec asserts on.
+ * a spec asserts on. It carries its date's live state and end (#1747).
  */
-export interface AvailabilitySummaryEntryWire {
+export interface AvailabilitySummaryEntryWire extends LiveFieldsWire {
   readonly available: number;
   readonly maybe: number;
   readonly occurrenceId: string;

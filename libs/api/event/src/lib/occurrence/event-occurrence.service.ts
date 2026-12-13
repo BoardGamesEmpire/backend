@@ -37,7 +37,7 @@ import { assertEventNotCancelled } from '../lifecycle/event-lifecycle.helpers';
 import type { LineupGame } from '../lineup/lineup-game';
 import { LINEUP_GAME_SELECT, withSuppliers } from '../lineup/lineup-game';
 import { canReadEventPolicy, eventPolicyReadArgs, serveOccurrencePolicy } from '../policy/policy-ceiling';
-import type { OccurrencePolicyView } from '../policy/policy-view';
+import type { OccurrencePolicyRow, OccurrencePolicyView } from '../policy/policy-view';
 import { POLICY_VIEW_INCLUDE } from '../policy/policy-view';
 import type { DateWindow } from '../utils/date-end.util';
 import { hasDatePassed } from '../utils/date-end.util';
@@ -58,6 +58,8 @@ import {
   OccurrenceUpdatedEvent,
 } from './events/occurrence.events';
 import type { AvailabilitySummary, AvailabilitySummaryEntry } from './interfaces';
+import type { LiveClock, LiveFields } from './live-state';
+import { deriveLiveState, LIVE_CLOCK_SETTING_SELECT, readLiveClock, toLiveClock, withLiveState } from './live-state';
 import { occurrenceNotProposed, occurrenceTransitionRefused } from './occurrence-refusals';
 
 @Injectable()
@@ -99,14 +101,18 @@ export class EventOccurrenceService {
    * The scope is the path's event, composed with the caller's ceiling (#512).
    * Each occurrence's votes and games come from reads of their own, after the
    * page: see {@link withVotesAndGames}.
+   *
+   * Each row's live state is worked out on one clock, whose setting is read in
+   * the page's snapshot (#1747).
    */
   async getOccurrences(eventId: string, pagination: PaginationQueryDto): Promise<PaginatedRows<OccurrenceDetail>> {
+    const now = new Date();
     await assertEventExists(this.db, eventId);
 
     const where = this.scopeComposer.compose(ResourceType.EventOccurrence, Action.read, { eventId });
 
     // The policy's ceiling is read in the same snapshot as the page it gates.
-    const [occurrences, total, policiesReadable] = await this.db.$transaction(
+    const [occurrences, total, policiesReadable, liveSetting] = await this.db.$transaction(
       [
         this.db.eventOccurrence.findMany({
           where,
@@ -119,16 +125,19 @@ export class EventOccurrenceService {
         this.db.eventOccurrence.count({ where }),
 
         this.db.eventPolicy.count({ where: eventPolicyReadArgs(this.abilityService, eventId).where }),
+
+        this.db.systemSetting.findFirst({ select: LIVE_CLOCK_SETTING_SELECT }),
       ],
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
 
     const canReadPolicy = policiesReadable > 0;
+    const clock = toLiveClock(liveSetting, now);
 
     return {
       rows: await this.withVotesAndGames(
         occurrences.map((occurrence) => ({
-          ...occurrence,
+          ...withLiveState(occurrence, clock),
           policy: serveOccurrencePolicy(occurrence.policy, canReadPolicy),
         })),
       ),
@@ -137,11 +146,13 @@ export class EventOccurrenceService {
   }
 
   async getOccurrence(eventId: string, occurrenceId: string): Promise<OccurrenceDetail> {
+    const now = new Date();
     await assertEventExists(this.db, eventId);
 
     // The policy's ceiling is read in the same snapshot as the date it gates,
-    // as the page's is.
-    const [occurrence, policiesReadable] = await this.db.$transaction(
+    // as the page's is, and so is the setting its live state is worked out
+    // with (#1747).
+    const [occurrence, policiesReadable, liveSetting] = await this.db.$transaction(
       [
         this.db.eventOccurrence.findUnique({
           where: {
@@ -154,6 +165,8 @@ export class EventOccurrenceService {
         }),
 
         this.db.eventPolicy.count({ where: eventPolicyReadArgs(this.abilityService, eventId).where }),
+
+        this.db.systemSetting.findFirst({ select: LIVE_CLOCK_SETTING_SELECT }),
       ],
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
@@ -161,7 +174,10 @@ export class EventOccurrenceService {
     assert(occurrence, new NotFoundException(t('errors.occurrence.not_found', { occurrenceId, eventId })));
 
     const [detail] = await this.withVotesAndGames([
-      { ...occurrence, policy: serveOccurrencePolicy(occurrence.policy, policiesReadable > 0) },
+      {
+        ...withLiveState(occurrence, toLiveClock(liveSetting, now)),
+        policy: serveOccurrencePolicy(occurrence.policy, policiesReadable > 0),
+      },
     ]);
     return detail;
   }
@@ -249,7 +265,10 @@ export class EventOccurrenceService {
       event: { householdId: event.householdId },
     });
 
-    const { written: occurrence, removedGames } = await this.db.$transaction((tx) =>
+    const {
+      written: { occurrence, clock },
+      removedGames,
+    } = await this.db.$transaction((tx) =>
       writeEventDates(tx, eventId, initiatedAt, async () => {
         // A cancelled event takes no new date (#795). Read under the date
         // write's lock, which a cancel also takes.
@@ -281,7 +300,7 @@ export class EventOccurrenceService {
           dto.status ??
           (locked.schedulingMode === EventSchedulingMode.Poll ? OccurrenceStatus.Proposed : OccurrenceStatus.Confirmed);
 
-        return tx.eventOccurrence.create({
+        const created = await tx.eventOccurrence.create({
           data: {
             event: { connect: { id: eventId } },
             label: dto.label,
@@ -292,6 +311,8 @@ export class EventOccurrenceService {
             sortOrder: dto.sortOrder ?? 0,
           },
         });
+
+        return { occurrence: created, clock: await readLiveClock(tx, initiatedAt) };
       }),
     );
 
@@ -319,8 +340,9 @@ export class EventOccurrenceService {
     // as one that didn't, inviting a retry that adds the occurrence twice.
     //
     // It has no policy row either, so the policy is `null` without a ceiling
-    // read (#1211).
-    return { ...occurrence, policy: null, availabilityVotes: [], games: [] };
+    // read (#1211). Nobody has opened it, but its live state is worked out
+    // like any other date's, so the answer can't drift from a read (#1747).
+    return { ...withLiveState(occurrence, clock), policy: null, availabilityVotes: [], games: [] };
   }
 
   async updateOccurrence(
@@ -347,7 +369,7 @@ export class EventOccurrenceService {
 
     try {
       const {
-        written: { existing, updated, canReadPolicy },
+        written: { existing, updated, canReadPolicy, clock },
         removedGames,
       } = await this.db.$transaction((tx) =>
         writeEventDates(tx, eventId, initiatedAt, async () => {
@@ -383,7 +405,9 @@ export class EventOccurrenceService {
             include: { policy: { include: POLICY_VIEW_INCLUDE } },
           });
 
-          return { existing, updated, canReadPolicy };
+          // A new start or end moves a live date's scheduled end, so its
+          // live state is worked out from the row as written (#1747).
+          return { existing, updated, canReadPolicy, clock: await readLiveClock(tx, initiatedAt) };
         }),
       );
 
@@ -400,12 +424,11 @@ export class EventOccurrenceService {
       emitGamesNobodyBrings(this.eventEmitter, eventId, removedGames, actingUserId, initiatedAt);
 
       const removedIds = new Set(removedGames.map((game) => game.id));
-      return {
-        ...updated,
-        policy: serveOccurrencePolicy(updated.policy, canReadPolicy),
-        availabilityVotes,
-        games: games.filter((game) => !removedIds.has(game.id)),
-      };
+      return toOccurrenceDetail(
+        updated,
+        { availabilityVotes, canReadPolicy, games: games.filter((game) => !removedIds.has(game.id)) },
+        clock,
+      );
     } catch (error) {
       // A refusal the route is specified to produce: rethrown, not logged as a failure (#238).
       if (error instanceof HttpException && error.getStatus() < 500) {
@@ -444,7 +467,7 @@ export class EventOccurrenceService {
 
     try {
       const {
-        written: { removed, canReadPolicy },
+        written: { removed, canReadPolicy, clock },
         removedGames,
       } = await this.db.$transaction((tx) =>
         writeEventDates(tx, eventId, initiatedAt, async () => {
@@ -489,7 +512,8 @@ export class EventOccurrenceService {
             include: { policy: { include: POLICY_VIEW_INCLUDE } },
           });
 
-          return { removed, canReadPolicy };
+          // The date as it was when it went, live state included (#1747).
+          return { removed, canReadPolicy, clock: await readLiveClock(tx, initiatedAt) };
         }),
       );
       // Date first, then its games, so the audit order reads the way it happened.
@@ -509,7 +533,7 @@ export class EventOccurrenceService {
       );
       emitGamesNobodyBrings(this.eventEmitter, eventId, removedGames, actingUserId, initiatedAt);
 
-      return { ...removed, policy: serveOccurrencePolicy(removed.policy, canReadPolicy), availabilityVotes, games };
+      return toOccurrenceDetail(removed, { availabilityVotes, canReadPolicy, games }, clock);
     } catch (error) {
       // A refusal the route is specified to produce: rethrown, not logged as a failure (#238).
       if (error instanceof HttpException && error.getStatus() < 500) {
@@ -649,7 +673,7 @@ export class EventOccurrenceService {
     const [{ availabilityVotes, games }] = await this.withVotesAndGames([existing]);
 
     try {
-      const { before, updated, canReadPolicy } = await this.db.$transaction(async (tx) => {
+      const { before, updated, canReadPolicy, clock } = await this.db.$transaction(async (tx) => {
         // The row lock a date write takes, so a transition takes its turn
         // with them. A share first would not do: two transitions each holding
         // one and waiting to raise it would wait on each other. One queued
@@ -684,7 +708,9 @@ export class EventOccurrenceService {
           include: { policy: { include: POLICY_VIEW_INCLUDE } },
         });
 
-        return { before: current, updated: written, canReadPolicy };
+        // A cancelled date that was live reads as ended from its cancel, so
+        // its live state is worked out from the row as written (#1747).
+        return { before: current, updated: written, canReadPolicy, clock: await readLiveClock(tx, initiatedAt) };
       });
 
       const domainEvent =
@@ -704,7 +730,7 @@ export class EventOccurrenceService {
         ),
       );
 
-      return { ...updated, policy: serveOccurrencePolicy(updated.policy, canReadPolicy), availabilityVotes, games };
+      return toOccurrenceDetail(updated, { availabilityVotes, canReadPolicy, games }, clock);
     } catch (error) {
       // A refusal the route is specified to produce: rethrown, not logged as a failure (#238).
       if (error instanceof HttpException && error.getStatus() < 500) {
@@ -741,7 +767,7 @@ export class EventOccurrenceService {
 
     const occurrence = await this.db.eventOccurrence.findUnique({
       where: { id: occurrenceId, eventId },
-      select: { id: true, ...EVENT_STATUS_DATE_SELECT },
+      select: { id: true, ...OCCURRENCE_VOTE_STATE_SELECT },
     });
 
     assert(occurrence, new NotFoundException(t('errors.occurrence.not_found', { occurrenceId, eventId })));
@@ -842,11 +868,15 @@ export class EventOccurrenceService {
    * cast between the reads. Every user role binds all three reads to the same
    * event or household; an API key holding a subset of them is the caller
    * this protects.
+   *
+   * Each entry carries its date's live state and end, all worked out on one
+   * clock read beside the dates (#1747).
    */
   async getAvailabilitySummary(eventId: string): Promise<AvailabilitySummary> {
+    const now = new Date();
     await assertEventExists(this.db, eventId);
 
-    const [attendees, occurrences, votes] = await Promise.all([
+    const [attendees, occurrences, votes, clock] = await Promise.all([
       this.db.eventAttendee.findMany({
         where: this.scopeComposer.compose(ResourceType.EventAttendee, Action.read, { eventId, ...NOT_REMOVED }),
         select: { id: true, status: true, removedAt: true, ...voterGrantSelect(AVAILABILITY_VOTE_SLUG) },
@@ -861,6 +891,8 @@ export class EventOccurrenceService {
         }),
         select: { occurrenceId: true, attendeeId: true, response: true },
       }),
+
+      readLiveClock(this.db, now),
     ]);
 
     // An attendee who is not attending keeps their votes, and the summary
@@ -934,6 +966,7 @@ export class EventOccurrenceService {
         startDate: occ.startDate,
         endDate: occ.endDate,
         status: occ.status,
+        ...deriveLiveState(occ, clock),
         available,
         maybe,
         unavailable,
@@ -1012,15 +1045,37 @@ const OCCURRENCE_GAME_ORDER = [
 
 /**
  * An occurrence as every occurrence route serves it, reads and writes alike:
- * the shape it had when the votes and games were embedded in it.
+ * the shape it had when the votes and games were embedded in it, plus its
+ * live state, worked out on read and never stored (#1747).
  */
-export type OccurrenceDetail = EventOccurrence & {
-  availabilityVotes: OccurrenceVote[];
-  games: LineupGame[];
-  policy: OccurrencePolicyView | null;
-};
+export type OccurrenceDetail = EventOccurrence &
+  LiveFields & {
+    availabilityVotes: OccurrenceVote[];
+    games: LineupGame[];
+    policy: OccurrencePolicyView | null;
+  };
 
 type VotesAndGames = Pick<OccurrenceDetail, 'availabilityVotes' | 'games'>;
+
+/**
+ * A date as a write answers with it (#1747): the row it wrote, with its live
+ * state worked out on `clock`, its own policy served under the event policy's
+ * ceiling (#1211), and the votes and games read for it before the write. The
+ * clock is the one the write read in its transaction, so the answer and a
+ * read made just after agree.
+ */
+export function toOccurrenceDetail(
+  row: EventOccurrence & { policy: OccurrencePolicyRow | null },
+  { availabilityVotes, canReadPolicy, games }: VotesAndGames & { canReadPolicy: boolean },
+  clock: LiveClock,
+): OccurrenceDetail {
+  return {
+    ...withLiveState(row, clock),
+    policy: serveOccurrencePolicy(row.policy, canReadPolicy),
+    availabilityVotes,
+    games,
+  };
+}
 
 /**
  * Rows grouped under the occurrence each belongs to, in the order given, each
@@ -1065,8 +1120,13 @@ function assertDateNotPassed(date: DateWindow, now: Date, key: 'vote_date_passed
   }
 }
 
-/** The columns a vote's checks read from its date. */
-type OccurrenceVoteState = Pick<EventOccurrence, 'status' | 'startDate' | 'endDate'>;
+/**
+ * The columns a vote's checks read from its date. Its own, not the event
+ * status's, which now reads whether the date is live too (#1747).
+ */
+const OCCURRENCE_VOTE_STATE_SELECT = { status: true, startDate: true, endDate: true } as const;
+
+type OccurrenceVoteState = Pick<EventOccurrence, keyof typeof OCCURRENCE_VOTE_STATE_SELECT>;
 
 /**
  * 400 for a date that takes no votes: one that isn't Proposed, or one that

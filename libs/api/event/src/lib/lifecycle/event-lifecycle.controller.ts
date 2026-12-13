@@ -49,8 +49,9 @@ export class EventLifecycleController {
     summary: 'Archive an event',
     description:
       'Puts a cancelled event, or one whose dates have all passed, away. It is left out of `GET /events` ' +
-      'unless `?includeArchived=true`, and stays readable by id. A live event is cancelled first. ' +
-      'Nobody is told. For its host and co-host.',
+      'unless `?includeArchived=true`, and stays readable by id. An event still on is cancelled first. While ' +
+      'one of its dates is live it is still on, even past its last scheduled end (#1747). Nobody is told. For ' +
+      'its host and co-host.',
   })
   @ApiResponse({ status: Http.Ok, description: 'Event archived, or already archived' })
   @ApiResponse({ status: Http.BadRequest, description: 'The event is neither cancelled nor finished' })

@@ -1,4 +1,5 @@
-import type { Prisma } from '@bge/database';
+import type { EventOccurrence, Prisma } from '@bge/database';
+import type { LiveFields } from '../occurrence/live-state';
 import type { EventPolicyView } from '../policy/policy-view';
 import { POLICY_VIEW_INCLUDE } from '../policy/policy-view';
 import { ATTENDEE_ORDER } from './attendee-order.constant';
@@ -34,8 +35,12 @@ export const EVENT_CREATE_INCLUDE = {
 /**
  * The create reads the policy with its lists embedded as join rows; what is
  * served is the `EventPolicyView` (#1268), the same shape every policy answer
- * has.
+ * has. Each date carries its live state, worked out on read (#1747).
  */
-export type CreatedEvent = Omit<Prisma.EventGetPayload<{ include: typeof EVENT_CREATE_INCLUDE }>, 'policy'> & {
+export type CreatedEvent = Omit<
+  Prisma.EventGetPayload<{ include: typeof EVENT_CREATE_INCLUDE }>,
+  'occurrences' | 'policy'
+> & {
+  occurrences: (EventOccurrence & LiveFields)[];
   policy: EventPolicyView | null;
 };

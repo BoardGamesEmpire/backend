@@ -6,13 +6,15 @@ import { CHECK_POLICIES_KEY, PoliciesGuard } from '@bge/permissions';
 import { ListScopeNotComposedError } from '@bge/shared';
 import { createTestingModuleWithDb, makeEventOccurrence, paginationQuery } from '@bge/testing';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { DECORATORS } from '@nestjs/swagger';
 import { ClsServiceManager } from 'nestjs-cls';
 import 'reflect-metadata';
 import { firstValueFrom } from 'rxjs';
-import { EventOccurrenceController } from './event-occurrence.controller';
+import { EventOccurrenceController, OCCURRENCE_LIVE_DESCRIPTION } from './event-occurrence.controller';
 import type { OccurrenceDetail } from './event-occurrence.service';
 import { EventOccurrenceService } from './event-occurrence.service';
 import type { AvailabilitySummary } from './interfaces';
+import { OccurrenceLiveState } from './live-state';
 
 describe('EventOccurrenceController', () => {
   let controller: EventOccurrenceController;
@@ -81,6 +83,26 @@ describe('EventOccurrenceController', () => {
     it(`asks for update on the date's ${field} column (#979)`, () => {
       expect(askedBy(handler)).toEqual([[Action.update, ResourceType.EventOccurrence, field]]);
     });
+  });
+
+  // Every route that answers with a date says what its live fields mean,
+  // since the server works them out and a client can't see how (#1747).
+  it.each([
+    'getOccurrences',
+    'getOccurrence',
+    'addOccurrence',
+    'updateOccurrence',
+    'removeOccurrence',
+    'confirm',
+    'decline',
+    'cancel',
+    'getAvailabilitySummary',
+  ] as const)('documents liveState and endsAt on %s (#1747)', (name) => {
+    const operation = Reflect.getMetadata(DECORATORS.API_OPERATION, EventOccurrenceController.prototype[name]) as {
+      description: string;
+    };
+
+    expect(operation.description).toContain(OCCURRENCE_LIVE_DESCRIPTION);
   });
 
   // A permission bound only to status columns passed a field-less check, and
@@ -302,6 +324,8 @@ describe('EventOccurrenceController', () => {
             startDate: null,
             endDate: null,
             status: OccurrenceStatus.Proposed,
+            liveState: OccurrenceLiveState.NotOpen,
+            endsAt: null,
             available: 3,
             maybe: 1,
             unavailable: 0,
@@ -322,10 +346,12 @@ describe('EventOccurrenceController', () => {
   });
 });
 
-/** An occurrence as every occurrence route serves it, with its policy, votes and games. */
+/** An occurrence as every occurrence route serves it, with its policy, votes, games and live state (#1747). */
 function stubOccDetail(overrides: Partial<EventOccurrence> = {}): OccurrenceDetail {
   return {
     ...makeEventOccurrence({ eventId: 'event-1', ...overrides }),
+    endsAt: null,
+    liveState: OccurrenceLiveState.NotOpen,
     policy: null,
     availabilityVotes: [],
     games: [],

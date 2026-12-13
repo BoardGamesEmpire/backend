@@ -1,4 +1,4 @@
-import type { Prisma } from '@bge/database';
+import type { Prisma, SystemSetting } from '@bge/database';
 
 /**
  * What a date's live state is worked out against (#1747): the time of the read
@@ -18,6 +18,27 @@ export type LiveClock = {
 export const DEFAULT_LIVE_DATE_AUTO_END_HOURS = 12;
 
 /**
+ * The settings column the {@link LiveClock} is built from (#1747). A batch
+ * `$transaction([...])` takes only Prisma's own queries, so a batch read can't
+ * call {@link readLiveClock}: it puts `systemSetting.findFirst({ select:
+ * LIVE_CLOCK_SETTING_SELECT })` in its batch, beside the dates it reads, and
+ * builds the clock with {@link toLiveClock}.
+ */
+export const LIVE_CLOCK_SETTING_SELECT = { liveDateAutoEndHours: true } as const;
+
+/**
+ * The {@link LiveClock} at `now`, from the settings row read with
+ * {@link LIVE_CLOCK_SETTING_SELECT}, or `null` when the server has none yet
+ * (#1747).
+ */
+export function toLiveClock(
+  settings: Pick<SystemSetting, 'liveDateAutoEndHours'> | null | undefined,
+  now: Date,
+): LiveClock {
+  return { autoEndHours: settings?.liveDateAutoEndHours ?? DEFAULT_LIVE_DATE_AUTO_END_HOURS, now };
+}
+
+/**
  * Reads the {@link LiveClock} for one request (#1747). It takes a transaction
  * client too, so a write can work out a date's state on the clock it decides
  * under. The setting is read on every call and never cached, so an admin's
@@ -27,7 +48,5 @@ export async function readLiveClock(
   client: Pick<Prisma.TransactionClient, 'systemSetting'>,
   now: Date = new Date(),
 ): Promise<LiveClock> {
-  const settings = await client.systemSetting.findFirst({ select: { liveDateAutoEndHours: true } });
-
-  return { autoEndHours: settings?.liveDateAutoEndHours ?? DEFAULT_LIVE_DATE_AUTO_END_HOURS, now };
+  return toLiveClock(await client.systemSetting.findFirst({ select: LIVE_CLOCK_SETTING_SELECT }), now);
 }

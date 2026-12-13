@@ -15,6 +15,8 @@ import { BadRequestException, ForbiddenException, Injectable, Logger } from '@ne
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import assert from 'node:assert';
 import { eventWebhookIds } from '../event.service';
+import type { LiveClock } from '../occurrence/live-state';
+import { readLiveClock } from '../occurrence/live-state';
 import type { EventStatusDate, EventWithStatus } from '../utils/event-status.util';
 import { deriveEventStatus, EVENT_STATUS_DATE_SELECT, withEventStatus } from '../utils/event-status.util';
 import { lockLiveEvent } from '../utils/lock-live-event.util';
@@ -39,13 +41,15 @@ interface Transition {
 
 /**
  * Write for a transition, given the event and its dates as read under its
- * lock: the event as written, or `null` when the event is already where the
- * request asks it to go.
+ * lock, and the clock their status is worked out on (#1747): the event as
+ * written, or `null` when the event is already where the request asks it to
+ * go.
  */
 type TransitionWrite = (
   tx: Prisma.TransactionClient,
   existing: Event,
   dates: readonly EventStatusDate[],
+  clock: LiveClock,
 ) => Promise<Event | null>;
 
 /** The statuses an event can be archived from: put away once it is over, one way or the other (#795). */
@@ -85,7 +89,7 @@ export class EventLifecycleService {
     const ceiling = this.cancelCeiling();
     const reason = dto.reason ?? null;
 
-    const { before, event, changed, served } = await this.transition(id, ceiling, async (tx, existing) => {
+    const { before, event, changed, served } = await this.transition(id, ceiling, initiatedAt, async (tx, existing) => {
       // Already cancelled, archived since or not: the event is where the
       // cancel asks it to go, so a retry answers with it.
       if (existing.cancelledAt !== null) {
@@ -153,7 +157,7 @@ export class EventLifecycleService {
     const userId = this.abilityService.getActingUserId();
     const ceiling = this.cancelCeiling();
 
-    const { before, event, changed, served } = await this.transition(id, ceiling, async (tx, existing) => {
+    const { before, event, changed, served } = await this.transition(id, ceiling, initiatedAt, async (tx, existing) => {
       // Not cancelled, archived since or not: the event is where the reopen
       // asks it to go, so a retry answers with it, as a cancel's does.
       if (existing.cancelledAt === null) {
@@ -199,21 +203,28 @@ export class EventLifecycleService {
     const initiatedAt = new Date();
     const ceiling = this.archiveCeiling();
 
-    const { before, event, changed, served } = await this.transition(id, ceiling, async (tx, existing, dates) => {
-      if (existing.archivedAt !== null) {
-        return null;
-      }
+    const { before, event, changed, served } = await this.transition(
+      id,
+      ceiling,
+      initiatedAt,
+      async (tx, existing, dates, clock) => {
+        if (existing.archivedAt !== null) {
+          return null;
+        }
 
-      assert(
-        ARCHIVABLE.includes(deriveEventStatus(existing, dates, initiatedAt)),
-        new BadRequestException(t('errors.event.not_archivable')),
-      );
+        // A live date keeps the event Ongoing, so it can't be put away until
+        // the date ends (#1747).
+        assert(
+          ARCHIVABLE.includes(deriveEventStatus(existing, dates, clock)),
+          new BadRequestException(t('errors.event.not_archivable')),
+        );
 
-      return tx.event.update({
-        where: { id, archivedAt: null, AND: ceiling },
-        data: { archivedAt: initiatedAt },
-      });
-    });
+        return tx.event.update({
+          where: { id, archivedAt: null, AND: ceiling },
+          data: { archivedAt: initiatedAt },
+        });
+      },
+    );
 
     if (changed) {
       this.eventEmitter.emit(
@@ -233,7 +244,7 @@ export class EventLifecycleService {
     const initiatedAt = new Date();
     const ceiling = this.archiveCeiling();
 
-    const { before, event, changed, served } = await this.transition(id, ceiling, (tx, existing) =>
+    const { before, event, changed, served } = await this.transition(id, ceiling, initiatedAt, (tx, existing) =>
       existing.archivedAt === null
         ? Promise.resolve(null)
         : tx.event.update({
@@ -286,8 +297,16 @@ export class EventLifecycleService {
    * commit: a read that failed there would report a transition that happened
    * as one that didn't. No transition changes a date the status counts but
    * cancel, and a cancelled event reads Cancelled whatever its dates.
+   *
+   * The clock the status is worked out on is read beside the dates, at
+   * `initiatedAt`, so the write's judgement and the answer agree (#1747).
    */
-  private async transition(id: string, ceiling: Prisma.EventWhereInput[], write: TransitionWrite): Promise<Transition> {
+  private async transition(
+    id: string,
+    ceiling: Prisma.EventWhereInput[],
+    initiatedAt: Date,
+    write: TransitionWrite,
+  ): Promise<Transition> {
     try {
       return await this.db.$transaction(async (tx) => {
         const existing = await lockLiveEvent(tx, id);
@@ -296,14 +315,15 @@ export class EventLifecycleService {
         assert(entitled, new ForbiddenException(t('common.forbidden.update')));
 
         const dates = await tx.eventOccurrence.findMany({ where: { eventId: id }, select: EVENT_STATUS_DATE_SELECT });
-        const written = await write(tx, existing, dates);
+        const clock = await readLiveClock(tx, initiatedAt);
+        const written = await write(tx, existing, dates, clock);
         const event = written ?? existing;
 
         return {
           before: existing,
           event,
           changed: written !== null,
-          served: withEventStatus(event, dates, new Date()),
+          served: withEventStatus(event, dates, clock),
         };
       });
     } catch (error) {

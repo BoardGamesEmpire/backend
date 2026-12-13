@@ -146,6 +146,29 @@ describe('pageUpcomingEvents (#962)', () => {
     ]);
   });
 
+  // Each date a row embeds carries its live state, worked out at `now` with
+  // the auto-end hours read on the page's transaction, and a date opened
+  // ahead of its start puts its event on (#1747).
+  it("serves each row's dates with their live state, on the page's clock (#1747)", async () => {
+    const opened = makeEventOccurrence({
+      eventId: 'a',
+      startDate: hoursFromNow(1),
+      endDate: hoursFromNow(3),
+      openedAt: hoursFromNow(-1),
+    });
+    groupBy.mockResolvedValue([{ eventId: 'a' }]);
+    db.systemSetting.findFirst.mockResolvedValue({ liveDateAutoEndHours: 6 } as never);
+    db.event.findMany.mockResolvedValue([
+      { ...makeEvent({ id: 'a' }), occurrences: [opened], policy: makeEventPolicy('a') },
+    ] as never);
+
+    const { rows } = await page();
+
+    expect(db.systemSetting.findFirst).toHaveBeenCalledWith({ select: { liveDateAutoEndHours: true } });
+    expect(rows[0].occurrences).toEqual([{ ...opened, liveState: 'Live', endsAt: hoursFromNow(5) }]);
+    expect(rows[0].status).toBe(EventStatus.Ongoing);
+  });
+
   it('reads no rows and no attendance for an empty page, and still counts', async () => {
     db.event.count.mockResolvedValue(7);
 

@@ -18,7 +18,13 @@ import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
 import { arrangeListEntry, hoursFromNow } from './event-fixtures';
 import { createEventClient, EVENTS_PATH } from './event-request';
-import { eventGameEnvelope, listOccurrencesEnvelope, nominationEnvelope, occurrenceEnvelope } from './event-wire';
+import {
+  eventDetailEnvelope,
+  eventGameEnvelope,
+  listOccurrencesEnvelope,
+  nominationEnvelope,
+  occurrenceEnvelope,
+} from './event-wire';
 
 /**
  * What the occurrence routes serve, over the real routes (#558).
@@ -120,6 +126,27 @@ describe('event occurrences', () => {
       'PATCH /api/events/:eventId/occurrences/:occurrenceId',
     );
     expect(updated).toEqual(expect.objectContaining({ id: added.id, label: 'Saturday evening', games: [] }));
+  });
+
+  // Worked out on read and never stored: a date nobody has opened is not
+  // open, and has no end yet. The event's own read serves its dates the same
+  // way (#1747).
+  it('serves a fresh date as not open, with no end, on its own read and on the event read (#1747)', async () => {
+    const host = await actors.user();
+    const eventId = await createdEventId(host);
+    const added = await addedOccurrence(host, eventId);
+
+    const read = occurrenceEnvelope(
+      await readOccurrence(host, eventId, added.id).expect(200),
+      'GET /api/events/:eventId/occurrences/:occurrenceId',
+    );
+    expect(read).toEqual(expect.objectContaining({ id: added.id, liveState: 'NotOpen', endsAt: null }));
+
+    const event = eventDetailEnvelope(
+      await request(baseUrl).get(`${EVENTS_PATH}/${eventId}`).set(host.headers).expect(200),
+      'GET /api/events/:id',
+    );
+    expect(event.occurrences[0]).toEqual(expect.objectContaining({ id: added.id, liveState: 'NotOpen', endsAt: null }));
   });
 
   it('serves a game put on the occurrence with its platform game, game and platform', async () => {

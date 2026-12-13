@@ -8,10 +8,12 @@ import { makeEvent, paginationQuery } from '@bge/testing';
 import type { ExecutionContext } from '@nestjs/common';
 import { NotFoundException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { DECORATORS } from '@nestjs/swagger';
 import { ClsServiceManager } from 'nestjs-cls';
 import { firstValueFrom } from 'rxjs';
 import type { EventService } from './event.service';
 import { HouseholdEventsController } from './household-events.controller';
+import { EVENT_LIVE_STATUS_DESCRIPTION, OCCURRENCE_LIVE_DESCRIPTION } from './occurrence/event-occurrence.controller';
 
 describe('HouseholdEventsController (#506)', () => {
   let service: jest.Mocked<Pick<EventService, 'getHouseholdEvents'>>;
@@ -51,7 +53,7 @@ describe('HouseholdEventsController (#506)', () => {
   });
 
   it('delegates to the service and wraps the rows in the paginated envelope', async () => {
-    const row = { ...makeEvent({ id: 'event-1' }), status: EventStatus.Scheduled, attendance: null };
+    const row = { ...makeEvent({ id: 'event-1' }), status: EventStatus.Scheduled, attendance: null, occurrences: [] };
     service.getHouseholdEvents.mockResolvedValue({ rows: [row], total: 1 });
     const query = paginationQuery({ limit: 10 });
 
@@ -62,6 +64,17 @@ describe('HouseholdEventsController (#506)', () => {
       events: [row],
       pagination: { page: 1, limit: 10, total: 1, totalPages: 1, hasMore: false },
     });
+  });
+
+  // Each row embeds every date of its event (#1747).
+  it('documents liveState and endsAt (#1747)', () => {
+    const operation = Reflect.getMetadata(
+      DECORATORS.API_OPERATION,
+      HouseholdEventsController.prototype.getHouseholdEvents,
+    ) as { description: string };
+
+    expect(operation.description).toContain(OCCURRENCE_LIVE_DESCRIPTION);
+    expect(operation.description).toContain(EVENT_LIVE_STATUS_DESCRIPTION);
   });
 
   // The service composes the `Event` scope, so the envelope must name `Event`

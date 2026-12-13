@@ -457,10 +457,15 @@ describe('EventLifecycleService', () => {
 
   describe('archiveEvent', () => {
     const hoursFromNow = (hours: number) => new Date(Date.now() + hours * 60 * 60 * 1000);
-    const confirmed = (startDate: Date, endDate: Date | null = null) => ({
+    // Nobody opened it, unless `live` says when (#1747).
+    const confirmed = (startDate: Date, endDate: Date | null = null, live: { openedAt?: Date } = {}) => ({
       status: OccurrenceStatus.Confirmed,
       startDate,
       endDate,
+      openedAt: live.openedAt ?? null,
+      endedAt: null,
+      reopenedAt: null,
+      cancelledAt: null,
     });
 
     it('archives a cancelled event, requiring the state it read (#795)', async () => {
@@ -492,11 +497,17 @@ describe('EventLifecycleService', () => {
       expect(tx.event.update).toHaveBeenCalled();
     });
 
-    // A live event is cancelled first, then archived.
+    // A live event is cancelled first, then archived. A date still live past
+    // its scheduled end keeps its event Ongoing, on the clock read under the
+    // lock, so the event can't be put away mid-night (#1747).
     it.each<[string, () => unknown[]]>([
       ['Planning, with no dates', () => []],
       ['Scheduled', () => [confirmed(hoursFromNow(24))]],
       ['Ongoing', () => [confirmed(hoursFromNow(-1), hoursFromNow(1))]],
+      [
+        'Ongoing on a date live past its scheduled end (#1747)',
+        () => [confirmed(hoursFromNow(-3), hoursFromNow(-2), { openedAt: hoursFromNow(-3) })],
+      ],
     ])('refuses an event that is %s with 400 (#795)', async (_, dates) => {
       tx.eventOccurrence.findMany.mockResolvedValue(dates() as never);
 

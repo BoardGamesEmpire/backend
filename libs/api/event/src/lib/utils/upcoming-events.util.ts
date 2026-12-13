@@ -2,10 +2,11 @@ import type { DatabaseService } from '@bge/database';
 import { liveEventWhere, OccurrenceStatus, Prisma } from '@bge/database';
 import type { PaginatedRows } from '@bge/shared';
 import { OCCURRENCE_ORDER } from '../constants/occurrence-order.constant';
+import { readLiveClock } from '../occurrence/live-state';
 import { dateNotPassedWhere } from './date-end.util';
 import type { EventListRow, OwnAttendeeWhere } from './event-attendance.util';
 import { readEventAttendance, withEventAttendance } from './event-attendance.util';
-import { withEventStatus } from './event-status.util';
+import { withDatesLiveState, withEventStatus } from './event-status.util';
 
 /**
  * A date that hasn't ended at `now`: Confirmed, and not passed by
@@ -63,8 +64,13 @@ export function upcomingEventWhere(now: Date): Prisma.EventWhereInput {
  * the `ownAttendeeWhere` the list hands over, which is `null` for an actor with
  * no user (#867).
  *
- * The ids, the count, the rows and the attendance come from one REPEATABLE READ
- * transaction, so `total` describes the page served (#372).
+ * Each date carries its live state, and every row is worked out on one clock
+ * at `now` (#1747). A live date makes its event Ongoing, so a row still reads
+ * Scheduled or Ongoing.
+ *
+ * The ids, the count, the rows, the attendance and the clock's setting come
+ * from one REPEATABLE READ transaction, so `total` describes the page served
+ * (#372).
  *
  * Shared with each list of upcoming events, not with their scopes: browsing
  * (#962), a household's events (#506) and the public events (#820) each pass
@@ -103,11 +109,13 @@ export async function pageUpcomingEvents(
         include: { occurrences: { orderBy: OCCURRENCE_ORDER }, policy: true },
       });
 
+      const clock = await readLiveClock(tx, now);
+
       // The snapshot holds every id the page named, so each one finds its row.
       const byId = new Map(events.map((event) => [event.id, event]));
       const rows = ids.flatMap((id) => {
         const event = byId.get(id);
-        return event ? [withEventStatus(event, event.occurrences, now)] : [];
+        return event ? [withEventStatus(withDatesLiveState(event, clock), event.occurrences, clock)] : [];
       });
 
       const attendance = await readEventAttendance(tx, ids, ownAttendeeWhere);
