@@ -1,42 +1,35 @@
 import type { Prisma } from '@bge/database';
-import {
-  Action,
-  DatabaseService,
-  isPrismaDependentRecordNotFoundError,
-  OccurrenceStatus,
-  ResourceType,
-} from '@bge/database';
+import { Action, DatabaseService, OccurrenceStatus, ResourceType } from '@bge/database';
 import { t } from '@bge/i18n';
-import { logFailure } from '@bge/logger';
 import { AbilityService, resolveActingUserIdOrNull, ScopeComposer } from '@bge/permissions';
-import { ForbiddenException, HttpException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import assert from 'node:assert';
 import { canReadEventPolicy } from '../../policy/policy-ceiling';
 import { POLICY_VIEW_INCLUDE } from '../../policy/policy-view';
 import { lockLiveEventDates } from '../../utils/lock-live-event.util';
 import { OccurrenceEvents } from '../constants';
-import type { OccurrenceDetail } from '../event-occurrence.service';
-import { toOccurrenceDetail } from '../event-occurrence.service';
+import { readDateWithinCeiling, rethrowDateWriteFailure } from '../date-write';
 import { OccurrenceLiveChangedEvent } from '../events/occurrence.events';
-import type { LiveClock, LiveStateDate } from '../live-state';
+import type { LiveStateDate } from '../live-state';
 import {
   deriveLiveState,
   LIVE_STATE_DATE_SELECT,
   OccurrenceLiveState,
-  openWindow,
   openWindowPosition,
   readLiveClock,
 } from '../live-state';
+import type { OccurrenceDetail } from '../occurrence-detail';
+import { toOccurrenceDetail } from '../occurrence-detail';
 import { withVotesAndGames } from '../votes-and-games';
-import { assertDateNotEnded } from './assert-date-not-ended';
+import { assertLiveStateNotEnded } from './assert-date-not-ended';
 import {
   occurrenceAlreadyLive,
   occurrenceNotConfirmed,
   occurrenceNotEnded,
   occurrenceNotLive,
   occurrenceOpenTooEarly,
-  occurrenceOpenWindowPassed,
+  occurrenceOpenTooLate,
 } from './live-refusals';
 
 /**
@@ -94,10 +87,10 @@ export class OccurrenceLiveService {
    *
    * The write takes the event's row lock, `FOR NO KEY UPDATE`, as every write
    * to its dates does, the event's cancel included, and reads the date and the
-   * clock under it, so the checks judge the date the write meets, at the time
-   * of that read, since the lock may have waited. Two hosts opening at once
-   * take turns, and the second is told the date is live already, rather than
-   * moving when it went live.
+   * setting under it, so the checks judge the date the write meets. They judge
+   * it at `initiatedAt`, and the write stamps that time, as `readLiveClock`
+   * sets out. Two hosts opening at once take turns, and the second is told the
+   * date is live already, rather than moving when it went live.
    *
    * The ceiling is built from the column the change stamps, which the route's
    * check names too. The open permission lists the live columns, and the edit
@@ -113,7 +106,6 @@ export class OccurrenceLiveService {
   private async change(eventId: string, occurrenceId: string, change: LiveChange): Promise<OccurrenceDetail> {
     const initiatedAt = new Date();
     const actingUserId = resolveActingUserIdOrNull(this.abilityService);
-    const notFound = () => new NotFoundException(t('errors.occurrence.not_found', { occurrenceId, eventId }));
 
     // Only the id: this read answers 404 and names the date whose votes and
     // games are read next. Its state is read under the lock, within the
@@ -122,7 +114,7 @@ export class OccurrenceLiveService {
       where: { id: occurrenceId, eventId },
       select: { id: true },
     });
-    assert(found, notFound());
+    assert(found, new NotFoundException(t('errors.occurrence.not_found', { occurrenceId, eventId })));
 
     // Read before the write, which changes neither, so a failed read leaves
     // the date as it was.
@@ -139,25 +131,17 @@ export class OccurrenceLiveService {
           change.column,
         );
 
-        const current = await tx.eventOccurrence.findFirst({
-          where: { id: occurrenceId, eventId, AND: ceiling },
-          select: { id: true, ...LIVE_STATE_DATE_SELECT },
-        });
+        const current = await readDateWithinCeiling(
+          tx,
+          { eventId, occurrenceId },
+          ceiling,
+          { id: true, ...LIVE_STATE_DATE_SELECT },
+          'common.forbidden.update',
+        );
 
-        if (!current) {
-          // A date that lost a race to its removal answers 404, as one
-          // arriving second would (#1064). One the caller may not change
-          // answers 403, whatever its state.
-          const present = await tx.eventOccurrence.findFirst({
-            where: { id: occurrenceId, eventId },
-            select: { id: true },
-          });
-          assert(present, notFound());
-          throw new ForbiddenException(t('common.forbidden.update'));
-        }
-
-        const clock = await readLiveClock(tx);
-        change.check(current, clock);
+        const clock = await readLiveClock(tx, initiatedAt);
+        // Worked out once, so every check of the change reads the same state.
+        change.check(current, deriveLiveState(current, clock).liveState, clock.now);
 
         // Under the lock, as the status changes read it (#1211).
         const canReadPolicy = await canReadEventPolicy(tx, this.abilityService, eventId);
@@ -188,7 +172,7 @@ export class OccurrenceLiveService {
             endedAt: updated.endedAt,
             reopenedAt: updated.reopenedAt,
           },
-          { occurrenceLabel: updated.label, actingUserId, via: 'host' },
+          { occurrenceLabel: updated.label, actingUserId },
           initiatedAt,
         ),
       );
@@ -197,32 +181,23 @@ export class OccurrenceLiveService {
       // just after agree.
       return toOccurrenceDetail(updated, { availabilityVotes, canReadPolicy, games }, clock);
     } catch (error) {
-      // A refusal the route is specified to produce: rethrown, not logged as a failure (#238).
-      if (error instanceof HttpException && error.getStatus() < 500) {
-        throw error;
-      }
-
-      if (isPrismaDependentRecordNotFoundError(error)) {
-        this.logger.debug(
-          `${change.verb} occurrence ${occurrenceId} of event ${eventId}: the scoped write matched no row`,
-        );
-        throw new ForbiddenException(t('common.forbidden.update'));
-      }
-
-      logFailure(
+      rethrowDateWriteFailure(
         this.logger,
-        `Error ${change.verb.toLowerCase()} occurrence ${occurrenceId} of event ${eventId}`,
         error,
+        `${change.verb} occurrence ${occurrenceId} of event ${eventId}`,
+        'common.forbidden.update',
       );
-      throw error;
     }
   }
 }
 
 /** One of a host's three changes to a date's live state (#1747). */
 interface LiveChange {
-  /** Refuses the change, by throwing, for the date as it reads on `clock`. */
-  check(date: LiveStateDate, clock: LiveClock): void;
+  /**
+   * Refuses the change, by throwing, for the date whose live state is
+   * `liveState` at `now`.
+   */
+  check(date: LiveStateDate, liveState: OccurrenceLiveState, now: Date): void;
 
   /** The column the change stamps: the route checks it, and the write's ceiling is built from it. */
   column: 'openedAt' | 'endedAt' | 'reopenedAt';
@@ -256,27 +231,24 @@ function assertConfirmed(date: LiveStateDate): void {
 }
 
 const OPEN: LiveChange = {
-  check(date, clock) {
+  check(date, liveState, now) {
     assertConfirmed(date);
     // Opening an ended date again would move when it went live; a reopening
     // starts its automatic end over instead.
-    assertDateNotEnded(date, clock);
+    assertLiveStateNotEnded(date, liveState);
 
-    if (deriveLiveState(date, clock).liveState === OccurrenceLiveState.Live) {
+    if (liveState === OccurrenceLiveState.Live) {
       throw occurrenceAlreadyLive();
     }
 
-    // A position other than `Open` comes with its bound; `openWindow` types
-    // both as nullable only for a date with no start, which is always `Open`.
-    const { closesAt, opensAt } = openWindow(date);
-    const position = openWindowPosition(date, clock.now);
+    const window = openWindowPosition(date, now);
 
-    if (position === 'TooEarly' && opensAt !== null) {
-      throw occurrenceOpenTooEarly(opensAt);
+    if (window.position === 'TooEarly') {
+      throw occurrenceOpenTooEarly(window.opensAt);
     }
 
-    if (position === 'Passed' && closesAt !== null) {
-      throw occurrenceOpenWindowPassed(closesAt);
+    if (window.position === 'Passed') {
+      throw occurrenceOpenTooLate(window.closesAt);
     }
   },
   column: 'openedAt',
@@ -287,10 +259,10 @@ const OPEN: LiveChange = {
 };
 
 const END: LiveChange = {
-  check(date, clock) {
-    assertDateNotEnded(date, clock);
+  check(date, liveState) {
+    assertLiveStateNotEnded(date, liveState);
 
-    if (deriveLiveState(date, clock).liveState !== OccurrenceLiveState.Live) {
+    if (liveState !== OccurrenceLiveState.Live) {
       throw occurrenceNotLive();
     }
   },
@@ -304,10 +276,10 @@ const END: LiveChange = {
 // A reopening clears the end and stamps its own time, which the automatic
 // end then counts from (#1747).
 const REOPEN: LiveChange = {
-  check(date, clock) {
+  check(date, liveState) {
     assertConfirmed(date);
 
-    if (deriveLiveState(date, clock).liveState !== OccurrenceLiveState.Ended) {
+    if (liveState !== OccurrenceLiveState.Ended) {
       throw occurrenceNotEnded();
     }
   },

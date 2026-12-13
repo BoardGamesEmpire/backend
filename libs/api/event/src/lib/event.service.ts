@@ -79,7 +79,7 @@ import {
   withEventAttendance,
 } from './utils/event-attendance.util';
 import type { EventWithStatus } from './utils/event-status.util';
-import { EVENT_STATUS_DATE_SELECT, withDatesLiveState, withEventStatus } from './utils/event-status.util';
+import { EVENT_STATUS_DATE_SELECT, withEventStatus, withStatusAndLiveDates } from './utils/event-status.util';
 import { lockLiveEvent, shareLiveEvent } from './utils/lock-live-event.util';
 import { rsvpDateFor } from './utils/rsvp-date.util';
 import { pageUpcomingEvents } from './utils/upcoming-events.util';
@@ -192,7 +192,7 @@ export class EventService {
 
         return {
           rows: withEventAttendance(
-            rows.map((row) => withEventStatus(withDatesLiveState(row, clock), row.occurrences, clock)),
+            rows.map((row) => withStatusAndLiveDates(row, clock)),
             attendance,
           ),
           total,
@@ -594,7 +594,7 @@ export class EventService {
           const clock = await readLiveClock(tx, initiatedAt);
 
           return {
-            event: { ...withDatesLiveState(row, clock), policy: toEventPolicyViewOrNull(row.policy) },
+            event: { ...row, policy: toEventPolicyViewOrNull(row.policy) },
             invited,
             clock,
           };
@@ -604,7 +604,7 @@ export class EventService {
         sent.softOverages = created.invited.flatMap(({ softOverages }) => softOverages);
 
         // The create read back every date it made, with no ceiling.
-        return withEventStatus(created.event, created.event.occurrences, created.clock);
+        return withStatusAndLiveDates(created.event, created.clock);
       },
     });
 
@@ -846,7 +846,7 @@ export class EventService {
       }
 
       // The update read back every date, with no ceiling.
-      return withEventStatus({ ...withDatesLiveState(updated, clock), policy }, updated.occurrences, clock);
+      return withStatusAndLiveDates({ ...updated, policy }, clock);
     } catch (error) {
       // A refusal the route is specified to produce: rethrown, not logged as a failure (#238).
       if (error instanceof HttpException && error.getStatus() < 500) {

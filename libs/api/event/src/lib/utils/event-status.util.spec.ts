@@ -2,7 +2,7 @@ import { EventStatus, OccurrenceStatus } from '@bge/database';
 import { makeEventOccurrence } from '@bge/testing';
 import type { LiveClock } from '../occurrence/live-state';
 import type { EventStatusDate } from './event-status.util';
-import { deriveEventStatus, withDatesLiveState, withEventStatus } from './event-status.util';
+import { deriveEventStatus, withEventStatus, withStatusAndLiveDates } from './event-status.util';
 
 describe('deriveEventStatus', () => {
   const now = new Date('2026-06-15T12:00:00.000Z');
@@ -183,10 +183,10 @@ describe('withEventStatus', () => {
   });
 });
 
-describe('withDatesLiveState', () => {
+describe('withStatusAndLiveDates', () => {
   // A read that embeds an event's dates serves each with its live state, on
-  // the clock the event's status is worked out on (#1747).
-  it('adds each embedded date its live state on the clock given, leaving the event as it was (#1747)', () => {
+  // the clock the event's status is worked out on, so the two agree (#1747).
+  it('adds each embedded date its live state and the event its status, on the one clock given, leaving the event as it was (#1747)', () => {
     const now = new Date('2026-12-12T20:00:00.000Z');
     const clock: LiveClock = { autoEndHours: 12, now };
     const opened = makeEventOccurrence({
@@ -196,14 +196,33 @@ describe('withDatesLiveState', () => {
       openedAt: new Date('2026-12-12T19:00:00.000Z'),
     });
     const unopened = makeEventOccurrence({ eventId: 'event-1' });
-    const event = { id: 'event-1', title: 'Game night', occurrences: [opened, unopened] };
+    const event = {
+      id: 'event-1',
+      title: 'Game night',
+      cancelledAt: null,
+      archivedAt: null,
+      occurrences: [opened, unopened],
+    };
 
-    expect(withDatesLiveState(event, clock)).toEqual({
+    expect(withStatusAndLiveDates(event, clock)).toEqual({
       ...event,
       occurrences: [
         { ...opened, liveState: 'Live', endsAt: new Date('2026-12-13T07:00:00.000Z') },
         { ...unopened, liveState: 'NotOpen', endsAt: null },
       ],
+      status: EventStatus.Ongoing,
     });
+    // Past the date's end on the same clock, the date and the event both read
+    // as over.
+    const later: LiveClock = { ...clock, now: new Date('2026-12-13T07:00:00.000Z') };
+    expect(withStatusAndLiveDates(event, later)).toEqual(
+      expect.objectContaining({
+        occurrences: [
+          expect.objectContaining({ liveState: 'Ended' }),
+          expect.objectContaining({ liveState: 'NotOpen' }),
+        ],
+        status: EventStatus.Completed,
+      }),
+    );
   });
 });

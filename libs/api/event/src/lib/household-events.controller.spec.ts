@@ -13,7 +13,10 @@ import { ClsServiceManager } from 'nestjs-cls';
 import { firstValueFrom } from 'rxjs';
 import type { EventService } from './event.service';
 import { HouseholdEventsController } from './household-events.controller';
-import { EVENT_LIVE_STATUS_DESCRIPTION, OCCURRENCE_LIVE_DESCRIPTION } from './occurrence/event-occurrence.controller';
+import {
+  EVENT_LIVE_STATUS_DESCRIPTION,
+  OCCURRENCE_LIVE_DESCRIPTION,
+} from './occurrence/constants/occurrence-descriptions.constant';
 
 describe('HouseholdEventsController (#506)', () => {
   let service: jest.Mocked<Pick<EventService, 'getHouseholdEvents'>>;

@@ -535,8 +535,6 @@ describe('EventOccurrenceService', () => {
       db.eventOccurrence.create.mockResolvedValue(row);
       db.eventOccurrence.update.mockResolvedValue(row);
       db.eventOccurrence.delete.mockResolvedValue(row);
-      // The status read a removal makes under the event's lock.
-      db.eventOccurrence.findFirst.mockResolvedValue({ status: OccurrenceStatus.Proposed } as never);
       db.eventAvailabilityVote.findMany.mockResolvedValue([vote('v1', 'occ-1')] as never);
       // The answer's read finds the game. A date write's read after the
       // write, for the games nobody is bringing, finds none.
@@ -782,7 +780,6 @@ describe('EventOccurrenceService', () => {
       beforeEach(() => {
         db.eventOccurrence.findUnique.mockResolvedValue(row(status));
         db.eventOccurrence[op].mockResolvedValue(row(status));
-        db.eventOccurrence.findFirst.mockResolvedValue({ status } as never);
       });
 
       const run = () =>
@@ -1183,8 +1180,17 @@ describe('EventOccurrenceService', () => {
   });
 
   describe('removeOccurrence', () => {
+    /**
+     * The date's reads by id: the one within the delete conditions, under the
+     * lock, finds `withinCeiling`; the rest (the one before the lock, and the
+     * one that tells a date outside the ceiling from one gone) find `row`.
+     */
+    const readsOfDate = (withinCeiling: object | null, row: object | null = { id: 'occ-1' }) =>
+      db.eventOccurrence.findUnique.mockImplementation((async ({ where }: { where: object }) =>
+        'AND' in where ? withinCeiling : row) as never);
+
     beforeEach(() => {
-      db.eventOccurrence.findFirst.mockResolvedValue({ status: OccurrenceStatus.Proposed } as never);
+      readsOfDate({ status: OccurrenceStatus.Proposed });
     });
 
     it('filters by DELETE conditions', async () => {
@@ -1242,8 +1248,7 @@ describe('EventOccurrenceService', () => {
     });
 
     it('refuses a Confirmed date 400 and removes nothing (#677)', async () => {
-      db.eventOccurrence.findUnique.mockResolvedValue({ id: 'occ-1' } as EventOccurrence);
-      db.eventOccurrence.findFirst.mockResolvedValue({ status: OccurrenceStatus.Confirmed } as never);
+      readsOfDate({ status: OccurrenceStatus.Confirmed });
 
       await expect(service.removeOccurrence('event-1', 'occ-1')).rejects.toThrow(BadRequestException);
 
@@ -1252,23 +1257,24 @@ describe('EventOccurrenceService', () => {
     });
 
     it('reads the status under the lock, with the delete conditions (#677)', async () => {
-      db.eventOccurrence.findUnique.mockResolvedValue({ id: 'occ-1' } as EventOccurrence);
       db.eventOccurrence.delete.mockResolvedValue(makeEventOccurrence({ id: 'occ-1', eventId: 'event-1' }));
 
       await service.removeOccurrence('event-1', 'occ-1');
 
-      expect(db.eventOccurrence.findFirst).toHaveBeenCalledWith({
+      expect(db.eventOccurrence.findUnique).toHaveBeenCalledWith({
         where: { id: 'occ-1', eventId: 'event-1', AND: [COND] },
         select: { status: true },
       });
+      const ceiled = db.eventOccurrence.findUnique.mock.calls.findIndex(([args]) => 'AND' in args.where);
       expect(db.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
-        db.eventOccurrence.findFirst.mock.invocationCallOrder[0],
+        db.eventOccurrence.findUnique.mock.invocationCallOrder[ceiled],
       );
     });
 
     it('answers 404 when the date is gone by the time the lock is held (#1064)', async () => {
-      db.eventOccurrence.findUnique.mockResolvedValue({ id: 'occ-1' } as EventOccurrence);
-      db.eventOccurrence.findFirst.mockResolvedValue(null);
+      // Found before the lock, and by neither read under it.
+      readsOfDate(null, null);
+      db.eventOccurrence.findUnique.mockResolvedValueOnce({ id: 'occ-1' } as EventOccurrence);
 
       await expect(service.removeOccurrence('event-1', 'occ-1')).rejects.toThrow(NotFoundException);
 
@@ -1278,12 +1284,9 @@ describe('EventOccurrenceService', () => {
     });
 
     it("answers 403 before reading the status of a date outside the caller's grant (#677)", async () => {
-      db.eventOccurrence.findUnique.mockResolvedValue({ id: 'occ-1' } as EventOccurrence);
       // The grant-filtered read finds nothing; the unfiltered one finds a
       // Confirmed date, whose status the caller must not learn.
-      db.eventOccurrence.findFirst
-        .mockResolvedValueOnce(null)
-        .mockResolvedValueOnce({ status: OccurrenceStatus.Confirmed } as never);
+      readsOfDate(null, { id: 'occ-1', status: OccurrenceStatus.Confirmed });
 
       const rejection = await service.removeOccurrence('event-1', 'occ-1').catch((error: unknown) => error);
 
@@ -1384,11 +1387,13 @@ describe('EventOccurrenceService', () => {
         schedulingMode: EventSchedulingMode.MultiDay,
         householdId: null,
       } as never);
-      db.eventOccurrence.findUnique.mockResolvedValue(row);
+      // A removal's status read, within its ceiling, finds the date Proposed,
+      // which a removal takes.
+      db.eventOccurrence.findUnique.mockImplementation((async ({ where }: { where: object }) =>
+        'AND' in where ? { ...row, status: OccurrenceStatus.Proposed } : row) as never);
       db.eventOccurrence.create.mockResolvedValue(row);
       db.eventOccurrence.update.mockResolvedValue(row);
       db.eventOccurrence.delete.mockResolvedValue(row);
-      db.eventOccurrence.findFirst.mockResolvedValue({ status: OccurrenceStatus.Proposed } as never);
     });
 
     // FOR NO KEY UPDATE conflicts with the FOR SHARE a supplier leaving, or
@@ -2412,12 +2417,13 @@ describe('EventOccurrenceService', () => {
     it('gives each date its live state and end, on the server setting (#1747)', async () => {
       const hour = 60 * 60 * 1000;
       const openedAt = new Date(Date.now() - hour);
+      const startDate = new Date(Date.now() + hour);
       db.systemSetting.findFirst.mockResolvedValue({ liveDateAutoEndHours: 6 } as never);
       db.eventOccurrence.findMany.mockResolvedValue([
         makeEventOccurrence({
           id: 'occ-1',
           eventId: 'event-1',
-          startDate: new Date(Date.now() + hour),
+          startDate,
           endDate: new Date(Date.now() + 2 * hour),
           openedAt,
         }),
@@ -2428,11 +2434,12 @@ describe('EventOccurrenceService', () => {
 
       expect(db.systemSetting.findFirst).toHaveBeenCalledTimes(1);
       expect(db.systemSetting.findFirst).toHaveBeenCalledWith({ select: { liveDateAutoEndHours: true } });
+      // Opened before it started, so it ends the hours after its start (#1747).
       expect(summary.occurrences).toEqual([
         expect.objectContaining({
           occurrenceId: 'occ-1',
           liveState: 'Live',
-          endsAt: new Date(openedAt.getTime() + 6 * hour),
+          endsAt: new Date(startDate.getTime() + 6 * hour),
         }),
         expect.objectContaining({ occurrenceId: 'occ-2', liveState: 'NotOpen', endsAt: null }),
       ]);

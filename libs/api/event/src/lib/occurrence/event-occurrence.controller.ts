@@ -7,46 +7,16 @@ import { ApiBearerAuth, ApiOperation, ApiParam, ApiResponse, ApiSecurity, ApiTag
 import { Http } from '@status/codes';
 import { from } from 'rxjs';
 import { map, tap } from 'rxjs/operators';
+import {
+  OCCURRENCE_LIVE_DESCRIPTION,
+  OCCURRENCE_POLICY_DESCRIPTION,
+} from './constants/occurrence-descriptions.constant';
 import { OCCURRENCE_EDIT_FIELDS } from './constants/occurrence-edit-fields.constant';
 import { AddOccurrenceDto } from './dto/add-occurrence.dto';
 import { CancelOccurrenceDto } from './dto/cancel-occurrence.dto';
 import { SubmitAvailabilityDto } from './dto/submit-availability.dto';
 import { UpdateEventOccurrenceDto } from './dto/update-event-occurrence.dto';
 import { EventOccurrenceService } from './event-occurrence.service';
-
-/**
- * What an occurrence's `policy` holds, on every route that answers with one
- * (#796, #1211). A date's policy has no read permission of its own, so it is
- * served under the event policy's. The live routes answer with a date too
- * (#1747).
- */
-export const OCCURRENCE_POLICY_DESCRIPTION =
-  '`policy` is the date’s own policy, only what the date overrides of the event’s: a field that is `null`, ' +
-  'or a list that is empty, is the event’s, and `platformTypesUnrestricted`, `platformsUnrestricted` and ' +
-  '`capacityUnrestricted` set to `true` mean no restriction of that kind on that date. `policy` is `null` when ' +
-  'the actor doesn’t have permission to read the event’s policy, or when the date has no policy of its own ' +
-  'and takes everything from the event’s (#796, #1211).';
-
-/**
- * What a date's `liveState` and `endsAt` say, on every route that serves a
- * date, the event routes included (#1747). The server works both out on each
- * read and stores neither.
- */
-export const OCCURRENCE_LIVE_DESCRIPTION =
-  'Each date carries `liveState` and `endsAt`, which the server works out on every read and never stores ' +
-  '(#1747). `liveState` is `NotOpen` until a host opens the date, `Live` while it runs, and `Ended` once a ' +
-  'host ends it, it is cancelled, or it ends on its own. `endsAt` is when the date ends or ended, and `null` ' +
-  'while it is `NotOpen`. A date ends on its own at the later of its scheduled end and a number of hours ' +
-  'after it went live, or that many hours after a host reopens it. The hours are the server’s ' +
-  '`liveDateAutoEndHours` setting, and a change to it applies from the next read, to dates that are live ' +
-  'right now too.';
-
-/**
- * What a live date does to its event, for the routes that serve an event
- * (#1747). The occurrence routes serve no event status, so they leave it out.
- */
-export const EVENT_LIVE_STATUS_DESCRIPTION =
-  'While one of its dates is live, an event’s `status` is `Ongoing`, before its scheduled start too.';
 
 @ApiBearerAuth()
 @ApiSecurity('api_key')

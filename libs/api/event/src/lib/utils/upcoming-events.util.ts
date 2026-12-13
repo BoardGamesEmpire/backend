@@ -6,7 +6,7 @@ import { readLiveClock } from '../occurrence/live-state';
 import { dateNotPassedWhere } from './date-end.util';
 import type { EventListRow, OwnAttendeeWhere } from './event-attendance.util';
 import { readEventAttendance, withEventAttendance } from './event-attendance.util';
-import { withDatesLiveState, withEventStatus } from './event-status.util';
+import { withStatusAndLiveDates } from './event-status.util';
 
 /**
  * A date that hasn't ended at `now`: Confirmed, and not passed by
@@ -115,7 +115,7 @@ export async function pageUpcomingEvents(
       const byId = new Map(events.map((event) => [event.id, event]));
       const rows = ids.flatMap((id) => {
         const event = byId.get(id);
-        return event ? [withEventStatus(withDatesLiveState(event, clock), event.occurrences, clock)] : [];
+        return event ? [withStatusAndLiveDates(event, clock)] : [];
       });
 
       const attendance = await readEventAttendance(tx, ids, ownAttendeeWhere);

@@ -10,7 +10,7 @@ import {
   occurrenceNotEnded,
   occurrenceNotLive,
   occurrenceOpenTooEarly,
-  occurrenceOpenWindowPassed,
+  occurrenceOpenTooLate,
 } from './live-refusals';
 
 const opensAt = new Date('2026-12-12T07:00:00.000Z');
@@ -54,14 +54,14 @@ describe('live date refusals (#1747)', () => {
     });
   });
 
-  it('occurrenceOpenWindowPassed is a 400 carrying when the window closed (#1747)', () => {
-    const refusal = occurrenceOpenWindowPassed(closesAt);
+  it('occurrenceOpenTooLate is a 400 carrying when the window closed (#1747)', () => {
+    const refusal = occurrenceOpenTooLate(closesAt);
 
     expect(refusal.getStatus()).toBe(Http.BadRequest);
     expect(refusal.getResponse()).toMatchObject({
-      code: 'OCCURRENCE_OPEN_WINDOW_PASSED',
+      code: 'OCCURRENCE_OPEN_TOO_LATE',
       closesAt,
-      message: t('errors.occurrence.live.open_window_passed', { hours: OPEN_WINDOW_HOURS.afterEnd }),
+      message: t('errors.occurrence.live.open_too_late', { hours: OPEN_WINDOW_HOURS.afterEnd }),
     });
   });
 

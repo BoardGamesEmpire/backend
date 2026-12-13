@@ -12,7 +12,10 @@ import { CreateEventDto } from './dto/create-event.dto';
 import { ListEventsQueryDto } from './dto/list-events.query.dto';
 import { UpdateEventDto } from './dto/update-event.dto';
 import { EventService } from './event.service';
-import { EVENT_LIVE_STATUS_DESCRIPTION, OCCURRENCE_LIVE_DESCRIPTION } from './occurrence/event-occurrence.controller';
+import {
+  EVENT_LIVE_STATUS_DESCRIPTION,
+  OCCURRENCE_LIVE_DESCRIPTION,
+} from './occurrence/constants/occurrence-descriptions.constant';
 
 @ApiBearerAuth()
 @ApiSecurity('api_key')
@@ -32,8 +35,8 @@ export class EventController {
       'declined is listed too. An open invite is no row, so an event the caller is only invited to is not ' +
       'listed until they accept the invite (#742). Newest first, soft-deleted events excluded. ' +
       'Archived events are left out unless `?includeArchived=true`, and stay readable by id (#795). Each event ' +
-      'carries a `status` worked out from its cancel, archive and confirmed dates, and from whether one of its ' +
-      'dates is live (#1747). Each event carries `attendance`, ' +
+      'carries a `status` worked out from its cancel, archive and confirmed dates. Each event carries ' +
+      '`attendance`, ' +
       'the acting user\u2019s own attendee row: `attendeeId`, `status` (their RSVP), `role` and `rsvpDate`. It is ' +
       '`null` when the actor can\u2019t read that row, as with an API key without permission to read attendees. ' +
       '**Breaking change (#512).** This route previously widened with the caller: a household member also received every event ' +

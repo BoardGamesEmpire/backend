@@ -6,7 +6,10 @@ import { ApiBearerAuth, ApiOperation, ApiParam, ApiResponse, ApiSecurity, ApiTag
 import { Http } from '@status/codes';
 import { from } from 'rxjs';
 import { map } from 'rxjs/operators';
-import { OCCURRENCE_LIVE_DESCRIPTION, OCCURRENCE_POLICY_DESCRIPTION } from '../event-occurrence.controller';
+import {
+  OCCURRENCE_LIVE_DESCRIPTION,
+  OCCURRENCE_POLICY_DESCRIPTION,
+} from '../constants/occurrence-descriptions.constant';
 import { OPEN_WINDOW_HOURS } from '../live-state';
 import { OccurrenceLiveService } from './occurrence-live.service';
 
@@ -52,7 +55,7 @@ export class OccurrenceLiveController {
     description:
       'The date isn’t confirmed (code OCCURRENCE_NOT_CONFIRMED, with its status as `state`), it is live already (code ' +
       'OCCURRENCE_ALREADY_LIVE), it has ended and is reopened instead (code OCCURRENCE_ENDED), or it is outside ' +
-      'its window (code OCCURRENCE_OPEN_TOO_EARLY, with `opensAt`, or OCCURRENCE_OPEN_WINDOW_PASSED, with `closesAt`)',
+      'its window (code OCCURRENCE_OPEN_TOO_EARLY, with `opensAt`, or OCCURRENCE_OPEN_TOO_LATE, with `closesAt`)',
   })
   @ApiResponse({ status: Http.Forbidden, description: FORBIDDEN_DESCRIPTION })
   @ApiResponse({ status: Http.NotFound, description: 'Date not found' })

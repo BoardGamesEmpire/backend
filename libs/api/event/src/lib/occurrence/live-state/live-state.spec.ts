@@ -67,6 +67,19 @@ describe('deriveLiveState (#1747)', () => {
     });
   });
 
+  it('counts the auto-end hours from the start of a date with no end that a host opened early, so it does not end at its start (#1747)', () => {
+    // Opened 12 hours early, the earliest a host may open it: counting from the
+    // open would end it at its start.
+    const row = date({
+      openedAt: new Date('2026-12-12T07:00:00.000Z'),
+      startDate: new Date('2026-12-12T19:00:00.000Z'),
+    });
+    expect(deriveLiveState(row, CLOCK)).toEqual({
+      endsAt: new Date('2026-12-13T07:00:00.000Z'),
+      liveState: OccurrenceLiveState.Live,
+    });
+  });
+
   it('ends a date with no start the auto-end hours after it went live (#1747)', () => {
     const row = date({ openedAt: new Date('2026-12-12T19:00:00.000Z') });
 
@@ -144,6 +157,34 @@ describe('deriveLiveState (#1747)', () => {
     });
   });
 
+  it('keeps the end of a date that ended on its own before its event was cancelled, so the cancel does not move it (#1747)', () => {
+    const row = date({
+      cancelledAt: new Date('2026-12-12T10:00:00.000Z'),
+      endDate: new Date('2026-12-05T23:00:00.000Z'),
+      openedAt: new Date('2026-12-05T19:00:00.000Z'),
+      startDate: new Date('2026-12-05T19:00:00.000Z'),
+      status: OccurrenceStatus.Cancelled,
+    });
+    expect(deriveLiveState(row, CLOCK)).toEqual({
+      endsAt: new Date('2026-12-06T07:00:00.000Z'),
+      liveState: OccurrenceLiveState.Ended,
+    });
+  });
+
+  it('keeps the end of a reopened date that ran out before its event was cancelled (#1747)', () => {
+    const row = date({
+      cancelledAt: new Date('2026-12-12T10:00:00.000Z'),
+      openedAt: new Date('2026-12-05T19:00:00.000Z'),
+      reopenedAt: new Date('2026-12-06T08:00:00.000Z'),
+      startDate: new Date('2026-12-05T19:00:00.000Z'),
+      status: OccurrenceStatus.Cancelled,
+    });
+    expect(deriveLiveState(row, CLOCK)).toEqual({
+      endsAt: new Date('2026-12-06T20:00:00.000Z'),
+      liveState: OccurrenceLiveState.Ended,
+    });
+  });
+
   it('falls back to ending a live date that is no longer confirmed when it went live if it has no cancellation time, a defensive case no path reaches today (#1747)', () => {
     // Declining accepts only a Proposed date, and every cancellation stamps cancelledAt.
     const openedAt = new Date('2026-12-12T19:00:00.000Z');
@@ -200,23 +241,22 @@ describe('openWindowPosition (#1747)', () => {
   const opensAt = new Date('2026-12-12T07:00:00.000Z');
   const closesAt = new Date('2026-12-13T11:00:00.000Z');
 
-  it('is too early until the window opens (#1747)', () => {
-    expect(openWindowPosition(scheduled, new Date(opensAt.getTime() - 1))).toBe('TooEarly');
+  it('is too early until the window opens, and says when it does (#1747)', () => {
+    expect(openWindowPosition(scheduled, new Date(opensAt.getTime() - 1))).toEqual({ position: 'TooEarly', opensAt });
   });
 
   it('is open from the moment the window opens (#1747)', () => {
-    expect(openWindowPosition(scheduled, opensAt)).toBe('Open');
+    expect(openWindowPosition(scheduled, opensAt)).toEqual({ position: 'Open' });
   });
 
-  it('has passed from the moment the window closes, since the window excludes its close (#1747)', () => {
-    expect(openWindowPosition(scheduled, new Date(closesAt.getTime() - 1))).toBe('Open');
-    expect(openWindowPosition(scheduled, closesAt)).toBe('Passed');
+  it('has passed from the moment the window closes, since the window excludes its close, and says when it closed (#1747)', () => {
+    expect(openWindowPosition(scheduled, new Date(closesAt.getTime() - 1))).toEqual({ position: 'Open' });
+    expect(openWindowPosition(scheduled, closesAt)).toEqual({ position: 'Passed', closesAt });
   });
 
   it('is always open for a date with no start (#1747)', () => {
     const unscheduled = { endDate: null, startDate: null };
-
-    expect(openWindowPosition(unscheduled, new Date('2000-01-01T00:00:00.000Z'))).toBe('Open');
-    expect(openWindowPosition(unscheduled, new Date('2100-01-01T00:00:00.000Z'))).toBe('Open');
+    expect(openWindowPosition(unscheduled, new Date('2000-01-01T00:00:00.000Z'))).toEqual({ position: 'Open' });
+    expect(openWindowPosition(unscheduled, new Date('2100-01-01T00:00:00.000Z'))).toEqual({ position: 'Open' });
   });
 });

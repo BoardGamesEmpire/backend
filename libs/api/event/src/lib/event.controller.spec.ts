@@ -15,7 +15,10 @@ import type { CreateEventDto } from './dto/create-event.dto';
 import type { UpdateEventDto } from './dto/update-event.dto';
 import { EventController } from './event.controller';
 import { EventService } from './event.service';
-import { EVENT_LIVE_STATUS_DESCRIPTION, OCCURRENCE_LIVE_DESCRIPTION } from './occurrence/event-occurrence.controller';
+import {
+  EVENT_LIVE_STATUS_DESCRIPTION,
+  OCCURRENCE_LIVE_DESCRIPTION,
+} from './occurrence/constants/occurrence-descriptions.constant';
 import type { EventListRow } from './utils/event-attendance.util';
 import type { EventWithStatus } from './utils/event-status.util';
 

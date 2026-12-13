@@ -48,15 +48,16 @@ export const OPEN_WINDOW_HOURS = { beforeStart: 12, afterEnd: 12 } as const;
  * Works out whether a date is live and when it ends (#1747), from its row and
  * the {@link LiveClock}. A date goes live at `openedAt`, stamped by a host's
  * open. It ends when a host ends it, when it stops being Confirmed, or on its
- * own: after a reopening, `autoEndHours` after `reopenedAt`; otherwise at the
- * later of its scheduled end ({@link dateEnd}) and `autoEndHours` after it
- * went live, so a long convention day stays live until it ends. The end is
- * worked out on every read, so a change to the setting applies to dates that
- * are live right now.
+ * own ({@link automaticEnd}). The end is worked out on every read, so a change
+ * to the setting applies to dates that are live right now.
+ *
+ * A live date that stops being Confirmed (it is cancelled, or its event is)
+ * ends at the earlier of its cancellation and the end it would have had, so a
+ * cancel doesn't move the end of a date that already ended on its own, and
+ * what happened at it stays readable either way.
  */
 export function deriveLiveState(date: LiveStateDate, clock: LiveClock): LiveFields {
   const went = date.openedAt;
-
   if (went === null) {
     return { endsAt: null, liveState: OccurrenceLiveState.NotOpen };
   }
@@ -65,22 +66,48 @@ export function deriveLiveState(date: LiveStateDate, clock: LiveClock): LiveFiel
     return { endsAt: date.endedAt, liveState: OccurrenceLiveState.Ended };
   }
 
-  // A live date that is cancelled, or whose event is, reads as ended from its
-  // cancellation, so what happened at it stays readable.
+  const automatic = automaticEnd({ ...date, openedAt: went }, clock.autoEndHours);
+
   if (date.status !== OccurrenceStatus.Confirmed) {
-    return { endsAt: date.cancelledAt ?? went, liveState: OccurrenceLiveState.Ended };
+    // Every cancellation stamps cancelledAt, and declining accepts only a
+    // Proposed date, so the fallback to when it went live is defensive.
+    const endsAt =
+      date.cancelledAt === null ? went : new Date(Math.min(date.cancelledAt.getTime(), automatic.getTime()));
+    return { endsAt, liveState: OccurrenceLiveState.Ended };
   }
 
-  const autoEndMs = clock.autoEndHours * HOUR_MS;
-  const endsAt =
-    date.reopenedAt !== null
-      ? new Date(date.reopenedAt.getTime() + autoEndMs)
-      : new Date(Math.max(dateEnd(date)?.getTime() ?? -Infinity, went.getTime() + autoEndMs));
-
   return {
-    endsAt,
-    liveState: clock.now.getTime() < endsAt.getTime() ? OccurrenceLiveState.Live : OccurrenceLiveState.Ended,
+    endsAt: automatic,
+    liveState: clock.now.getTime() < automatic.getTime() ? OccurrenceLiveState.Live : OccurrenceLiveState.Ended,
   };
+}
+
+/**
+ * When a live date ends on its own (#1747). After a reopening, `autoEndHours`
+ * after `reopenedAt`. Otherwise at the later of its scheduled end
+ * ({@link dateEnd}) and `autoEndHours` after it went live or started,
+ * whichever of those is later, so a long convention day stays live until it
+ * ends.
+ *
+ * Counting from the later of the open and the start, rather than from the
+ * open alone, is deliberate (#1747): a host may open a date 12 hours before
+ * its start ({@link OPEN_WINDOW_HOURS}), and a date with no end, opened that
+ * early, would otherwise end at its start. The hours are a fallback length
+ * for the night once it begins.
+ */
+function automaticEnd(
+  date: Pick<LiveStateDate, 'startDate' | 'endDate' | 'reopenedAt'> & { openedAt: Date },
+  autoEndHours: number,
+): Date {
+  const autoEndMs = autoEndHours * HOUR_MS;
+
+  if (date.reopenedAt !== null) {
+    return new Date(date.reopenedAt.getTime() + autoEndMs);
+  }
+
+  const countsFrom = Math.max(date.openedAt.getTime(), date.startDate?.getTime() ?? -Infinity);
+
+  return new Date(Math.max(dateEnd(date)?.getTime() ?? -Infinity, countsFrom + autoEndMs));
 }
 
 /** A date with {@link deriveLiveState}'s fields added, for a read that serves it (#1747). */
@@ -107,8 +134,13 @@ export function openWindow(date: DateWindow): { closesAt: Date | null; opensAt: 
   };
 }
 
-/** Where a moment falls against a date's {@link openWindow} (#1747). */
-export type OpenWindowPosition = 'TooEarly' | 'Open' | 'Passed';
+/**
+ * Where a moment falls against a date's {@link openWindow} (#1747). A position
+ * outside the window carries the bound it is outside of, so a refusal can say
+ * when the window opens or closed.
+ */
+export type OpenWindowPosition =
+  { opensAt: Date; position: 'TooEarly' } | { closesAt: Date; position: 'Passed' } | { position: 'Open' };
 
 /**
  * Where `now` falls against a date's {@link openWindow} (#1747): before
@@ -120,12 +152,12 @@ export function openWindowPosition(date: DateWindow, now: Date): OpenWindowPosit
   const { closesAt, opensAt } = openWindow(date);
 
   if (opensAt !== null && now.getTime() < opensAt.getTime()) {
-    return 'TooEarly';
+    return { position: 'TooEarly', opensAt };
   }
 
   if (closesAt !== null && now.getTime() >= closesAt.getTime()) {
-    return 'Passed';
+    return { position: 'Passed', closesAt };
   }
 
-  return 'Open';
+  return { position: 'Open' };
 }

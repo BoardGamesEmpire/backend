@@ -8,7 +8,10 @@ import { Http } from '@status/codes';
 import { from } from 'rxjs';
 import { map } from 'rxjs/operators';
 import { EventService } from './event.service';
-import { EVENT_LIVE_STATUS_DESCRIPTION, OCCURRENCE_LIVE_DESCRIPTION } from './occurrence/event-occurrence.controller';
+import {
+  EVENT_LIVE_STATUS_DESCRIPTION,
+  OCCURRENCE_LIVE_DESCRIPTION,
+} from './occurrence/constants/occurrence-descriptions.constant';
 
 /**
  * A household's upcoming events, addressed under the household (#506). The

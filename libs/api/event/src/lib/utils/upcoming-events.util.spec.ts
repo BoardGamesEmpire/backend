@@ -165,7 +165,8 @@ describe('pageUpcomingEvents (#962)', () => {
     const { rows } = await page();
 
     expect(db.systemSetting.findFirst).toHaveBeenCalledWith({ select: { liveDateAutoEndHours: true } });
-    expect(rows[0].occurrences).toEqual([{ ...opened, liveState: 'Live', endsAt: hoursFromNow(5) }]);
+    // Opened before it started, so it ends the hours after its start (#1747).
+    expect(rows[0].occurrences).toEqual([{ ...opened, liveState: 'Live', endsAt: hoursFromNow(7) }]);
     expect(rows[0].status).toBe(EventStatus.Ongoing);
   });
 

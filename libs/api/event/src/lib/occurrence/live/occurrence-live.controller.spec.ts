@@ -11,9 +11,9 @@ import {
   EVENT_LIVE_STATUS_DESCRIPTION,
   OCCURRENCE_LIVE_DESCRIPTION,
   OCCURRENCE_POLICY_DESCRIPTION,
-} from '../event-occurrence.controller';
-import type { OccurrenceDetail } from '../event-occurrence.service';
+} from '../constants/occurrence-descriptions.constant';
 import { OccurrenceLiveState } from '../live-state';
+import type { OccurrenceDetail } from '../occurrence-detail';
 import { OccurrenceLiveController } from './occurrence-live.controller';
 import { OccurrenceLiveService } from './occurrence-live.service';
 

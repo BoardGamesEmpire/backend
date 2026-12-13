@@ -1,4 +1,4 @@
--- (1747): a date's live facts, and how long a live date lasts. A date is live
+-- #1747: a date's live facts, and how long a live date lasts. A date is live
 -- from `opened_at` until it ends, by a host or on its own, and a reopening
 -- clears the end. Each user column is emptied if the account is deleted, and
 -- the date stays.

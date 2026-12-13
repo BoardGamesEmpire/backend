@@ -71,7 +71,8 @@ model SystemSetting {
 
   /// How long a live date lasts, in hours (#1747). A live date ends on its own
   /// at the later of its scheduled end and this many hours after it went live
-  /// (after a reopening, this many hours after the reopening). Nothing stores
+  /// or started, whichever is later (after a reopening, this many hours after
+  /// the reopening). Nothing stores
   /// that end: each read works it out from this column, so a change applies on
   /// the next read, including to dates live now.
   liveDateAutoEndHours Int @default(12) @map("live_date_auto_end_hours")

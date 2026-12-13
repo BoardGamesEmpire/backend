@@ -12,11 +12,12 @@ import { Http } from '@status/codes';
 import { ClsServiceManager } from 'nestjs-cls';
 import 'reflect-metadata';
 import { firstValueFrom } from 'rxjs';
-import { EventOccurrenceController, OCCURRENCE_LIVE_DESCRIPTION } from './event-occurrence.controller';
-import type { OccurrenceDetail } from './event-occurrence.service';
+import { OCCURRENCE_LIVE_DESCRIPTION } from './constants/occurrence-descriptions.constant';
+import { EventOccurrenceController } from './event-occurrence.controller';
 import { EventOccurrenceService } from './event-occurrence.service';
 import type { AvailabilitySummary } from './interfaces';
 import { OccurrenceLiveState } from './live-state';
+import type { OccurrenceDetail } from './occurrence-detail';
 
 describe('EventOccurrenceController', () => {
   let controller: EventOccurrenceController;

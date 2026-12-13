@@ -59,9 +59,11 @@ const INVITEE_POLICIES = [Reach.Public, Reach.FriendsOfFriends, Reach.Friends] a
 export const PASSWORD_RESET_LINK_LIFETIME_MINUTES = { min: 15, max: 10_080 } as const;
 
 /**
- * How long a live date may run past its scheduled end before the server reads
- * it as ended, in hours: at least one, and at most three days (#1747). The
- * default lives in the schema. A CHECK constraint holds the column to the same
+ * How long a live date lasts, in hours: at least one, and at most three days
+ * (#1747). A live date ends on its own at the later of its scheduled end and
+ * this many hours after it went live or started, whichever is later; once a
+ * host reopens it, this many hours after the reopening. The default lives in
+ * the schema. A CHECK constraint holds the column to the same
  * range (migration 20261211120000_live_date), so a change here needs a
  * migration too.
  */
@@ -299,7 +301,7 @@ export class UpdateSystemSettingsDto {
 
   @ApiPropertyOptional({
     description:
-      'How long a live date lasts, in hours. A live date ends on its own at the later of its scheduled end and this many hours after it went live. A change applies on the next read, including to dates live now.',
+      'How long a live date lasts, in hours. A live date ends on its own at the later of its scheduled end and this many hours after it went live or started, whichever is later; once a host reopens it, this many hours after the reopening. A change applies on the next read, including to dates live now.',
     minimum: LIVE_DATE_AUTO_END_HOURS.min,
     maximum: LIVE_DATE_AUTO_END_HOURS.max,
   })

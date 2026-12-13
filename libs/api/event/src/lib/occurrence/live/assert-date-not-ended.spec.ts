@@ -3,7 +3,8 @@ import { OccurrenceStatus } from '@bge/database';
 import { CodedHttpException, t } from '@bge/i18n';
 import { makeEventOccurrence } from '@bge/testing';
 import type { LiveClock } from '../live-state';
-import { assertDateNotEnded } from './assert-date-not-ended';
+import { OccurrenceLiveState } from '../live-state';
+import { assertDateNotEnded, assertLiveStateNotEnded } from './assert-date-not-ended';
 
 const HOUR = 60 * 60 * 1000;
 const now = new Date('2026-12-12T20:00:00.000Z');
@@ -77,5 +78,27 @@ describe('assertDateNotEnded (#1747)', () => {
       code: 'OCCURRENCE_ENDED',
       message: t('errors.occurrence.live.ended_cancelled'),
     });
+  });
+});
+
+// For a caller that has worked out the live state already, so all its checks
+// read one state (#1747).
+describe('assertLiveStateNotEnded (#1747)', () => {
+  it('lets a date that is not open or is live through (#1747)', () => {
+    expect(() => assertLiveStateNotEnded(date(), OccurrenceLiveState.NotOpen)).not.toThrow();
+    expect(() => assertLiveStateNotEnded(date(), OccurrenceLiveState.Live)).not.toThrow();
+  });
+
+  it('refuses an ended date with OCCURRENCE_ENDED, worded for its status (#1747)', () => {
+    expect(
+      (refusalOf(() => assertLiveStateNotEnded(date(), OccurrenceLiveState.Ended)) as CodedHttpException).getResponse(),
+    ).toMatchObject({ code: 'OCCURRENCE_ENDED', message: t('errors.occurrence.live.ended') });
+    expect(
+      (
+        refusalOf(() =>
+          assertLiveStateNotEnded(date({ status: OccurrenceStatus.Cancelled }), OccurrenceLiveState.Ended),
+        ) as CodedHttpException
+      ).getResponse(),
+    ).toMatchObject({ code: 'OCCURRENCE_ENDED', message: t('errors.occurrence.live.ended_cancelled') });
   });
 });

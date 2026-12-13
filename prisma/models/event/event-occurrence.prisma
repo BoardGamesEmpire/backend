@@ -49,7 +49,8 @@ model EventOccurrence {
   /// ends, by a host (`endedAt`) or on its own at the time the server works out
   /// from `liveDateAutoEndHours`. The audit log keeps the history.
   openedAt   DateTime? @map("opened_at") @db.Timestamptz(3)
-  /// Empty when a check-in opened the date (#1748).
+  /// Empty when the actor who opened the date isn't a user (#802), or once
+  /// that user's account is deleted.
   openedBy   User?     @relation("OccurrenceOpenedBy", fields: [openedById], references: [id], onDelete: SetNull)
   openedById String?   @map("opened_by_id")
 
@@ -58,7 +59,8 @@ model EventOccurrence {
   endedById String?   @map("ended_by_id")
 
   /// A reopening clears `endedAt` and `endedById`, and the automatic end counts
-  /// from `reopenedAt` instead of `openedAt`. `openedAt` is not moved.
+  /// from `reopenedAt` alone, instead of from the later of `openedAt` and
+  /// `startDate`. `openedAt` is not moved.
   reopenedAt   DateTime? @map("reopened_at") @db.Timestamptz(3)
   reopenedBy   User?     @relation("OccurrenceReopenedBy", fields: [reopenedById], references: [id], onDelete: SetNull)
   reopenedById String?   @map("reopened_by_id")

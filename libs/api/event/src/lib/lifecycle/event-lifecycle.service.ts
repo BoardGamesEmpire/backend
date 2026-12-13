@@ -194,7 +194,7 @@ export class EventLifecycleService {
 
   /**
    * Puts a cancelled or finished event away: it leaves `GET /events` unless
-   * asked for, and stays readable by id. A live event is cancelled first.
+   * asked for, and stays readable by id. An event still on is cancelled first.
    * The status judged is from the dates {@link transition} reads under the
    * event's lock, which a date write also takes, so it is the one the write
    * meets. Audited, and nobody is told: no notification and no webhook.

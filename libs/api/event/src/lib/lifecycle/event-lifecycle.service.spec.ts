@@ -497,7 +497,7 @@ describe('EventLifecycleService', () => {
       expect(tx.event.update).toHaveBeenCalled();
     });
 
-    // A live event is cancelled first, then archived. A date still live past
+    // An event still on is cancelled first, then archived. A date still live past
     // its scheduled end keeps its event Ongoing, on the clock read under the
     // lock, so the event can't be put away mid-night (#1747).
     it.each<[string, () => unknown[]]>([

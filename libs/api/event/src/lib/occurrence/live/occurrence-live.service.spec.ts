@@ -156,13 +156,12 @@ describe('OccurrenceLiveService (#1747)', () => {
       return row;
     }) as never;
     db.eventOccurrence.findUnique.mockImplementation(read);
-    db.eventOccurrence.findFirst.mockImplementation(read);
   };
 
   /** The date is in the event, but the caller's ceiling matches none of it. */
   const ceilingMatchesNothing = (row: EventOccurrence) => {
     dateIs(row);
-    db.eventOccurrence.findFirst.mockImplementation((async (args: { where: object }) =>
+    db.eventOccurrence.findUnique.mockImplementation((async (args: { where: object }) =>
       'AND' in args.where ? null : { id: row.id }) as never);
   };
 
@@ -247,7 +246,7 @@ describe('OccurrenceLiveService (#1747)', () => {
       // The read under the lock carries the ceiling, and the write repeats it
       // with the state the change needs: an open's `openedAt` is stamped once
       // and never moved, even by a writer that doesn't take the lock (#1747, #1748).
-      expect(db.eventOccurrence.findFirst).toHaveBeenCalledWith({
+      expect(db.eventOccurrence.findUnique).toHaveBeenCalledWith({
         where: { id: 'occ-1', eventId: 'event-1', AND: [COND] },
         select: expect.objectContaining({ id: true, status: true, openedAt: true, endedAt: true, reopenedAt: true }),
       });
@@ -260,7 +259,7 @@ describe('OccurrenceLiveService (#1747)', () => {
     });
 
     it.each(actions)(
-      '$name emits after the commit, with the live columns before and after and the host as the way (#1747)',
+      '$name emits after the commit, with the live columns before and after, and nothing about the way it came (#1747)',
       async ({ name, domainEvent, row }) => {
         const before = row();
         dateIs(before);
@@ -290,7 +289,9 @@ describe('OccurrenceLiveService (#1747)', () => {
         });
         expect(emitted.occurrenceLabel).toBe('Saturday');
         expect(emitted.actingUserId).toBe(MOCK_ACTING_USER_ID);
-        expect(emitted.via).toBe('host');
+        // Only a host changes a date's live state in this release; the way it
+        // came arrives with the check-in that is the other way (#1748).
+        expect(emitted).not.toHaveProperty('via');
       },
     );
 
@@ -338,7 +339,8 @@ describe('OccurrenceLiveService (#1747)', () => {
     // second would (#1064).
     it.each(actions)('$name answers 404 for a date removed before it held the lock (#1747)', async ({ name, row }) => {
       dateIs(row());
-      db.eventOccurrence.findFirst.mockResolvedValue(null);
+      // Found before the lock, and by neither read under it.
+      db.eventOccurrence.findUnique.mockResolvedValue(null).mockResolvedValueOnce({ id: 'occ-1' } as never);
 
       await expect(service[name]('event-1', 'occ-1')).rejects.toThrow(
         new NotFoundException(t('errors.occurrence.not_found', { occurrenceId: 'occ-1', eventId: 'event-1' })),
@@ -364,7 +366,7 @@ describe('OccurrenceLiveService (#1747)', () => {
         await expect(service[name]('event-1', 'occ-1')).rejects.toThrow(
           new ForbiddenException(t('common.forbidden.update')),
         );
-        expect(db.eventOccurrence.findFirst).toHaveBeenCalledWith(
+        expect(db.eventOccurrence.findUnique).toHaveBeenCalledWith(
           expect.objectContaining({ where: { id: 'occ-1', eventId: 'event-1', AND: [COND] } }),
         );
         expect(db.eventOccurrence.update).not.toHaveBeenCalled();
@@ -403,6 +405,28 @@ describe('OccurrenceLiveService (#1747)', () => {
       },
     );
 
+    // One rule for the time a write works with: the time the request began,
+    // which the domain event carries as `initiatedAt`. The date is judged on
+    // it and stamped with it, so the stamp and the audit agree even when the
+    // event's lock waited (#1747).
+    it.each(actions)(
+      '$name judges and stamps the date at the time the request began, even when the lock waited (#1747)',
+      async ({ name, column, row }) => {
+        dateIs(row());
+        db.$queryRaw.mockImplementation((async (query: unknown) => {
+          order.push(rawQueryText(query));
+          jest.setSystemTime(new Date(NOW.getTime() + 30 * 60_000));
+          return [];
+        }) as never);
+
+        await service[name]('event-1', 'occ-1');
+
+        const [{ data }] = db.eventOccurrence.update.mock.calls[0] as [{ data: Record<string, unknown> }];
+        expect(data[column]).toEqual(NOW);
+        expect(emitter.emit.mock.calls[0][1].initiatedAt).toEqual(NOW);
+      },
+    );
+
     // getActingUserId answers 403 for an actor with no user behind it.
     it.each(actions)(
       '$name stamps no user, and names none, when the actor is not a user (#1747)',
@@ -431,9 +455,10 @@ describe('OccurrenceLiveService (#1747)', () => {
         expect.objectContaining({ data: { openedAt: NOW, openedById: MOCK_ACTING_USER_ID } }),
       );
       // The later of its scheduled end, in five hours, and twelve hours after
-      // it went live.
+      // its start, in an hour: it went live before it started, so the hours
+      // count from the start (#1747).
       expect(opened).toEqual(
-        expect.objectContaining({ id: 'occ-1', liveState: 'Live', endsAt: at(12), openedAt: NOW }),
+        expect.objectContaining({ id: 'occ-1', liveState: 'Live', endsAt: at(13), openedAt: NOW }),
       );
     });
 
@@ -492,10 +517,10 @@ describe('OccurrenceLiveService (#1747)', () => {
       });
     });
 
-    it('refuses a date whose window has passed with OCCURRENCE_OPEN_WINDOW_PASSED and when it closed (#1747)', async () => {
+    it('refuses a date whose window has passed with OCCURRENCE_OPEN_TOO_LATE and when it closed (#1747)', async () => {
       dateIs(date({ startDate: at(-15), endDate: at(-13) }));
 
-      await expectRefused(() => service.openOccurrence('event-1', 'occ-1'), 'OCCURRENCE_OPEN_WINDOW_PASSED', {
+      await expectRefused(() => service.openOccurrence('event-1', 'occ-1'), 'OCCURRENCE_OPEN_TOO_LATE', {
         closesAt: at(-1),
       });
     });
@@ -506,7 +531,11 @@ describe('OccurrenceLiveService (#1747)', () => {
     // than moving when the date went live (#1747).
     it('judges the date only as it reads under the lock, refusing a second open (#1747)', async () => {
       dateIs(date());
-      db.eventOccurrence.findFirst.mockImplementation((async () => {
+      db.eventOccurrence.findUnique.mockImplementation((async (args: { where: object }) => {
+        if (!('AND' in args.where)) {
+          return { id: 'occ-1' };
+        }
+
         order.push('locked date');
         return date({ openedAt: at(-0.01) });
       }) as never);

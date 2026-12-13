@@ -45,11 +45,11 @@ export function occurrenceOpenTooEarly(opensAt: Date): CodedHttpException {
 }
 
 /** 400 for an open once the date's window has closed (#1747). `closesAt` says when it did. */
-export function occurrenceOpenWindowPassed(closesAt: Date): CodedHttpException {
+export function occurrenceOpenTooLate(closesAt: Date): CodedHttpException {
   return new CodedHttpException(
     Http.BadRequest,
-    'OCCURRENCE_OPEN_WINDOW_PASSED',
-    t('errors.occurrence.live.open_window_passed', { hours: OPEN_WINDOW_HOURS.afterEnd }),
+    'OCCURRENCE_OPEN_TOO_LATE',
+    t('errors.occurrence.live.open_too_late', { hours: OPEN_WINDOW_HOURS.afterEnd }),
     { fields: { closesAt } },
   );
 }

@@ -7,24 +7,15 @@ import {
   EventOccurrence,
   EventParticipationStatus,
   EventSchedulingMode,
-  isPrismaDependentRecordNotFoundError,
   liveEventWhere,
   OccurrenceStatus,
   Prisma,
   ResourceType,
 } from '@bge/database';
 import { CodedHttpException, t } from '@bge/i18n';
-import { logFailure } from '@bge/logger';
 import { AbilityService, resolveActingUserIdOrNull, ScopeComposer } from '@bge/permissions';
 import type { PaginatedRows, PaginationQueryDto } from '@bge/shared';
-import {
-  BadRequestException,
-  ForbiddenException,
-  HttpException,
-  Injectable,
-  Logger,
-  NotFoundException,
-} from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Http } from '@status/codes';
 import assert from 'node:assert';
@@ -35,7 +26,6 @@ import { OCCURRENCE_ORDER } from '../constants/occurrence-order.constant';
 import { assertEventExists, resolveActingAttendeeId } from '../event-access.helpers';
 import { assertEventNotCancelled } from '../lifecycle/event-lifecycle.helpers';
 import { canReadEventPolicy, eventPolicyReadArgs, serveOccurrencePolicy } from '../policy/policy-ceiling';
-import type { OccurrencePolicyRow, OccurrencePolicyView } from '../policy/policy-view';
 import { POLICY_VIEW_INCLUDE } from '../policy/policy-view';
 import type { DateWindow } from '../utils/date-end.util';
 import { hasDatePassed } from '../utils/date-end.util';
@@ -44,6 +34,7 @@ import { lockLiveEventDates, shareLiveEvent } from '../utils/lock-live-event.uti
 import { AVAILABILITY_VOTE_SLUG, countsAsVoter, voterGrantSelect } from '../vote/vote-grant';
 import { OccurrenceEvents } from './constants';
 import { OCCURRENCE_EDIT_FIELDS } from './constants/occurrence-edit-fields.constant';
+import { readDateWithinCeiling, rethrowDateWriteFailure } from './date-write';
 import { countDatesInPlay } from './dates-in-play.util';
 import { AddOccurrenceDto } from './dto/add-occurrence.dto';
 import { SubmitAvailabilityDto } from './dto/submit-availability.dto';
@@ -56,10 +47,10 @@ import {
   OccurrenceUpdatedEvent,
 } from './events/occurrence.events';
 import type { AvailabilitySummary, AvailabilitySummaryEntry } from './interfaces';
-import type { LiveClock, LiveFields } from './live-state';
 import { deriveLiveState, LIVE_CLOCK_SETTING_SELECT, readLiveClock, toLiveClock, withLiveState } from './live-state';
+import type { OccurrenceDetail } from './occurrence-detail';
+import { toOccurrenceDetail } from './occurrence-detail';
 import { occurrenceNotProposed, occurrenceTransitionRefused } from './occurrence-refusals';
-import type { VotesAndGames } from './votes-and-games';
 import { groupByOccurrence, withVotesAndGames } from './votes-and-games';
 
 @Injectable()
@@ -367,18 +358,12 @@ export class EventOccurrenceService {
         clock,
       );
     } catch (error) {
-      // A refusal the route is specified to produce: rethrown, not logged as a failure (#238).
-      if (error instanceof HttpException && error.getStatus() < 500) {
-        throw error;
-      }
-
-      if (isPrismaDependentRecordNotFoundError(error)) {
-        this.logger.debug(`Updating occurrence ${occurrenceId} for event ${eventId}: the scoped write matched no row`);
-        throw new ForbiddenException(t('common.forbidden.update'));
-      }
-
-      logFailure(this.logger, `Error updating occurrence ${occurrenceId} for event ${eventId}`, error);
-      throw error;
+      rethrowDateWriteFailure(
+        this.logger,
+        error,
+        `Updating occurrence ${occurrenceId} for event ${eventId}`,
+        'common.forbidden.update',
+      );
     }
   }
 
@@ -420,21 +405,15 @@ export class EventOccurrenceService {
           // are told it is off before it disappears (#677). A removal that lost
           // a race to another removal answers 404, as one arriving second would
           // (#1064).
-          const current = await tx.eventOccurrence.findFirst({
-            where: { id: occurrenceId, eventId, AND: deleteConditions },
-            select: { status: true },
-          });
-
-          if (!current) {
-            // The grant is checked before the status, so a caller who may not
-            // remove the date learns nothing of it: 403, never 400 (#677).
-            const present = await tx.eventOccurrence.findFirst({
-              where: { id: occurrenceId, eventId },
-              select: { id: true },
-            });
-            assert(present, new NotFoundException(t('errors.occurrence.not_found', { occurrenceId, eventId })));
-            throw new ForbiddenException(t('common.forbidden.remove'));
-          }
+          // The grant is checked before the status, so a caller who may not
+          // remove the date learns nothing of it: 403, never 400 (#677).
+          const current = await readDateWithinCeiling(
+            tx,
+            { eventId, occurrenceId },
+            deleteConditions,
+            { status: true },
+            'common.forbidden.remove',
+          );
 
           assert(
             current.status !== OccurrenceStatus.Confirmed,
@@ -472,18 +451,12 @@ export class EventOccurrenceService {
 
       return toOccurrenceDetail(removed, { availabilityVotes, canReadPolicy, games }, clock);
     } catch (error) {
-      // A refusal the route is specified to produce: rethrown, not logged as a failure (#238).
-      if (error instanceof HttpException && error.getStatus() < 500) {
-        throw error;
-      }
-
-      if (isPrismaDependentRecordNotFoundError(error)) {
-        this.logger.debug(`Removing occurrence ${occurrenceId} from event ${eventId}: the scoped write matched no row`);
-        throw new ForbiddenException(t('common.forbidden.remove'));
-      }
-
-      logFailure(this.logger, `Error removing occurrence ${occurrenceId} from event ${eventId}`, error);
-      throw error;
+      rethrowDateWriteFailure(
+        this.logger,
+        error,
+        `Removing occurrence ${occurrenceId} from event ${eventId}`,
+        'common.forbidden.remove',
+      );
     }
   }
 
@@ -609,27 +582,16 @@ export class EventOccurrenceService {
       field,
     );
 
-    // The date's status, read within the ceiling. A date outside it answers
-    // 403 when it is in the event and 404 when it isn't, so nothing of its
-    // state reaches a caller who may not change it (#1747). A date that lost
-    // a race to its removal answers 404, as one arriving second would (#1064).
-    const readStatus = async (client: Prisma.TransactionClient) => {
-      const date = await client.eventOccurrence.findUnique({
-        where: { id: occurrenceId, eventId, AND: ceiling },
-        select: { id: true, ...EVENT_STATUS_DATE_SELECT },
-      });
-
-      if (date) {
-        return date;
-      }
-
-      const present = await client.eventOccurrence.findUnique({
-        where: { id: occurrenceId, eventId },
-        select: { id: true },
-      });
-      assert(present, new NotFoundException(t('errors.occurrence.not_found', { occurrenceId, eventId })));
-      throw new ForbiddenException(t('common.forbidden.update'));
-    };
+    // The date's status, read within the ceiling, so nothing of its state
+    // reaches a caller who may not change it (#1747).
+    const readStatus = (client: Prisma.TransactionClient) =>
+      readDateWithinCeiling(
+        client,
+        { eventId, occurrenceId },
+        ceiling,
+        { id: true, ...EVENT_STATUS_DATE_SELECT },
+        'common.forbidden.update',
+      );
 
     const transition = { allowedFrom, newStatus };
     const existing = await readStatus(this.db);
@@ -700,18 +662,12 @@ export class EventOccurrenceService {
 
       return toOccurrenceDetail(updated, { availabilityVotes, canReadPolicy, games }, clock);
     } catch (error) {
-      // A refusal the route is specified to produce: rethrown, not logged as a failure (#238).
-      if (error instanceof HttpException && error.getStatus() < 500) {
-        throw error;
-      }
-
-      if (isPrismaDependentRecordNotFoundError(error)) {
-        this.logger.debug(`Transitioning occurrence ${occurrenceId} to ${newStatus}: the scoped write matched no row`);
-        throw new ForbiddenException(t('common.forbidden.update'));
-      }
-
-      logFailure(this.logger, `Error transitioning occurrence ${occurrenceId} to ${newStatus}`, error);
-      throw error;
+      rethrowDateWriteFailure(
+        this.logger,
+        error,
+        `Transitioning occurrence ${occurrenceId} to ${newStatus}`,
+        'common.forbidden.update',
+      );
     }
   }
 
@@ -960,37 +916,6 @@ export class EventOccurrenceService {
       occurrences: occurrenceEntries,
     } satisfies AvailabilitySummary;
   }
-}
-
-/**
- * An occurrence as every occurrence route serves it, reads and writes alike:
- * the shape it had when the votes and games were embedded in it, plus its
- * live state, worked out on read and never stored (#1747).
- */
-export type OccurrenceDetail = EventOccurrence &
-  LiveFields &
-  VotesAndGames & {
-    policy: OccurrencePolicyView | null;
-  };
-
-/**
- * A date as a write answers with it (#1747): the row it wrote, with its live
- * state worked out on `clock`, its own policy served under the event policy's
- * ceiling (#1211), and the votes and games read for it before the write. The
- * clock is the one the write read in its transaction, so the answer and a
- * read made just after agree.
- */
-export function toOccurrenceDetail(
-  row: EventOccurrence & { policy: OccurrencePolicyRow | null },
-  { availabilityVotes, canReadPolicy, games }: VotesAndGames & { canReadPolicy: boolean },
-  clock: LiveClock,
-): OccurrenceDetail {
-  return {
-    ...withLiveState(row, clock),
-    policy: serveOccurrencePolicy(row.policy, canReadPolicy),
-    availabilityVotes,
-    games,
-  };
 }
 
 /** The timestamp column each status change writes, which its permission is bound to (#979). */

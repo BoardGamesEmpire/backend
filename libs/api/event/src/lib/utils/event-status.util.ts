@@ -92,14 +92,21 @@ export function withEventStatus<T extends Pick<Event, 'cancelledAt' | 'archivedA
 }
 
 /**
- * `event` with each date it embeds carrying its live state, worked out on
- * `clock` (#1747), for a response that serves the event with its dates. Pass
- * the same clock to {@link withEventStatus}, so the dates and the status
- * agree.
+ * `event` as a response serves it with its dates (#1747): each date it embeds
+ * carrying its live state, and the event its {@link deriveEventStatus status},
+ * both worked out on the one `clock`, so a live date and an Ongoing event
+ * always agree. Every response that serves an event with its dates goes
+ * through here.
  */
-export function withDatesLiveState<T extends { occurrences: readonly EventOccurrence[] }>(
+export function withStatusAndLiveDates<
+  T extends Pick<Event, 'cancelledAt' | 'archivedAt'> & { occurrences: readonly EventOccurrence[] },
+>(
   event: T,
   clock: LiveClock,
-): Omit<T, 'occurrences'> & { occurrences: (EventOccurrence & LiveFields)[] } {
-  return { ...event, occurrences: event.occurrences.map((date) => withLiveState(date, clock)) };
+): Omit<T, 'occurrences'> & { occurrences: (EventOccurrence & LiveFields)[]; status: EventStatus } {
+  return {
+    ...event,
+    occurrences: event.occurrences.map((date) => withLiveState(date, clock)),
+    status: deriveEventStatus(event, event.occurrences, clock),
+  };
 }

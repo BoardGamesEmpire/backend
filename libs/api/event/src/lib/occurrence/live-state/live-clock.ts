@@ -28,8 +28,8 @@ export const LIVE_CLOCK_SETTING_SELECT = { liveDateAutoEndHours: true } as const
 
 /**
  * The {@link LiveClock} at `now`, from the settings row read with
- * {@link LIVE_CLOCK_SETTING_SELECT}, or `null` when the server has none yet
- * (#1747).
+ * {@link LIVE_CLOCK_SETTING_SELECT} (#1747). When the server has no settings
+ * row yet, the hours are {@link DEFAULT_LIVE_DATE_AUTO_END_HOURS}.
  */
 export function toLiveClock(
   settings: Pick<SystemSetting, 'liveDateAutoEndHours'> | null | undefined,
@@ -43,6 +43,13 @@ export function toLiveClock(
  * client too, so a write can work out a date's state on the clock it decides
  * under. The setting is read on every call and never cached, so an admin's
  * change applies to the next read, including dates that are live right now.
+ *
+ * Which `now` to pass is one rule for every caller (#1747). A read passes the
+ * time it began. A write passes its `initiatedAt`, the time the request began,
+ * which its domain event carries too: it reads the setting in its transaction,
+ * after any lock it waited for, but judges and stamps the date at
+ * `initiatedAt`, so a stamp such as `openedAt` equals the audit entry's time
+ * and the answer agrees with the decision.
  */
 export async function readLiveClock(
   client: Pick<Prisma.TransactionClient, 'systemSetting'>,

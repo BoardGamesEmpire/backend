@@ -1,5 +1,5 @@
 import type { MockDatabaseService } from '@bge/testing';
-import { createMockDatabaseService } from '@bge/testing';
+import { createMockDatabaseService, schemaColumnDefaults } from '@bge/testing';
 import { DEFAULT_LIVE_DATE_AUTO_END_HOURS, LIVE_CLOCK_SETTING_SELECT, readLiveClock, toLiveClock } from './live-clock';
 
 describe('readLiveClock (#1747)', () => {
@@ -18,11 +18,20 @@ describe('readLiveClock (#1747)', () => {
     expect(db.systemSetting.findFirst).toHaveBeenCalledWith({ select: { liveDateAutoEndHours: true } });
   });
 
-  it('falls back to 12 hours when no settings row exists yet (#1747)', async () => {
+  it('falls back to the default hours when no settings row exists yet (#1747)', async () => {
     db.systemSetting.findFirst.mockResolvedValue(null);
 
-    await expect(readLiveClock(db as never, now)).resolves.toEqual({ autoEndHours: 12, now });
-    expect(DEFAULT_LIVE_DATE_AUTO_END_HOURS).toBe(12);
+    await expect(readLiveClock(db as never, now)).resolves.toEqual({
+      autoEndHours: DEFAULT_LIVE_DATE_AUTO_END_HOURS,
+      now,
+    });
+  });
+
+  // The fallback stands in for the row's column default, so it is pinned to
+  // the schema: a schema change that moves the default fails here rather than
+  // leaving the copy behind (#1747, #1544).
+  it("falls back to the settings column's schema default (#1747)", () => {
+    expect(DEFAULT_LIVE_DATE_AUTO_END_HOURS).toBe(schemaColumnDefaults('SystemSetting').liveDateAutoEndHours);
   });
 
   it('reads the clock when no time is passed in (#1747)', async () => {
@@ -55,7 +64,7 @@ describe('toLiveClock (#1747)', () => {
     expect(toLiveClock({ liveDateAutoEndHours: 3 }, now)).toEqual({ autoEndHours: 3, now });
   });
 
-  it('falls back to 12 hours when no settings row exists yet (#1747)', () => {
+  it('falls back to the default hours when no settings row exists yet (#1747)', () => {
     expect(toLiveClock(null, now)).toEqual({ autoEndHours: DEFAULT_LIVE_DATE_AUTO_END_HOURS, now });
   });
 });

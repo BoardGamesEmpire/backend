@@ -155,7 +155,7 @@
         "cancelled": "This date was cancelled, so it can't go live."
       },
       "open_too_early": "It's too early to open this date. A date can be opened from {hours} hours before it starts.",
-      "open_window_passed": "It's too late to open this date. A date can be opened until {hours} hours after its scheduled end. If it's still happening, move it to a later time first.",
+      "open_too_late": "It's too late to open this date. A date can be opened until {hours} hours after its scheduled end. If it's still happening, move it to a later time first.",
       "already_live": "This date is already live, so there's nothing to open.",
       "ended": "This date has ended. A host can reopen it.",
       "ended_cancelled": "This date was cancelled, so it has ended.",
