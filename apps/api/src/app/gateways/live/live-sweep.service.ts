@@ -20,9 +20,20 @@ import { LiveRecheck } from './live-recheck.service';
  */
 export const LIVE_SWEEP_INTERVAL_MS = 5 * 60_000;
 
+/** The name the sweep's interval is registered under in `SchedulerRegistry` (#1537). */
+export const LIVE_SWEEP_INTERVAL_NAME = 'live-sweep';
+
+/**
+ * The live namespace's name as socket.io gives it, `LiveGateway`'s
+ * `namespace: 'live'` with the leading slash socket.io adds (#1537). The
+ * access half re-checks only sockets on this namespace. The sweep specs'
+ * access re-checks fail if the two ever differ.
+ */
+const LIVE_NAMESPACE_NAME = '/live';
+
 /**
  * How many sessions a sweep looks up at once (#1537). A sweep reads the
- * session of every socket on the instance from the session store, which
+ * session of every socket on this api process from the session store, which
  * every request reads its own session from too. Started all at once, a
  * sweep of thousands of sessions would queue the requests being served
  * behind it; a few at a time, it still finishes far inside its interval.
@@ -34,8 +45,23 @@ interface SessionSweep {
   /** The refusals under way, each of which resolves once its socket is closed. Never reject. */
   readonly closing: Promise<void>[];
 
+  /** The sessions whose lookup failed, which the sweep reports in one line. */
+  readonly failed: FailedLookups;
+
   /** The sockets whose session has ended, which the access half passes over. */
   readonly refused: Set<Socket>;
+}
+
+/** The session lookups of one sweep that failed. */
+interface FailedLookups {
+  /** What the first failed lookup threw, which the sweep's one warning names. */
+  first?: unknown;
+
+  /** How many sessions could not be looked up. */
+  sessions: number;
+
+  /** How many sockets those sessions hold, which stay open. */
+  sockets: number;
 }
 
 /**
@@ -58,9 +84,11 @@ interface SessionSweep {
  *
  * A lookup never refreshes the session: better-auth extends a session it
  * reads once it is older than `updateAge`, so a sweep that refreshed would
- * keep the session of any open tab alive for good.
+ * keep the session of any open tab alive for good. Nor is it answered from
+ * a copy cached in a cookie: the session store alone says a session has
+ * ended.
  *
- * Each api instance sweeps its own sockets.
+ * Each api process sweeps its own sockets.
  */
 @Injectable()
 export class LiveSweep {
@@ -81,7 +109,7 @@ export class LiveSweep {
    * the catch here logs one it didn't foresee, since an unhandled rejection
    * would end the process.
    */
-  @Interval(LIVE_SWEEP_INTERVAL_MS)
+  @Interval(LIVE_SWEEP_INTERVAL_NAME, LIVE_SWEEP_INTERVAL_MS)
   tick(): void {
     void this.sweep().catch((error: unknown) => logFailure(this.logger, 'Live sweep failed', error));
   }
@@ -149,7 +177,7 @@ export class LiveSweep {
    * close.
    */
   private async sweepSessions(sockets: ReadonlyMap<string, readonly Socket[]>): Promise<SessionSweep> {
-    const sweep: SessionSweep = { closing: [], refused: new Set() };
+    const sweep: SessionSweep = { closing: [], failed: { sessions: 0, sockets: 0 }, refused: new Set() };
 
     // One queue of sessions, shared by a fixed number of workers. Each takes the next session when its last lookup
     // is done, so no more run at once than there are workers.
@@ -161,6 +189,7 @@ export class LiveSweep {
     };
 
     await Promise.all(Array.from({ length: LIVE_SWEEP_SESSION_CONCURRENCY }, worker));
+    this.warnOfFailedLookups(sweep.failed, sockets.size);
 
     return sweep;
   }
@@ -178,17 +207,29 @@ export class LiveSweep {
 
     if (credential) {
       try {
-        const session = await this.authService.getSessionFromHeaders(credential.headers, { disableRefresh: true });
+        // Read from the session store, never a copy cached in a cookie, and without extending the session.
+        const session = await this.authService.getSessionFromHeaders(credential.headers, {
+          disableCookieCache: true,
+          disableRefresh: true,
+        });
         if (this.authService.isValidSession(session)) {
           return;
         }
       } catch (error) {
-        // The session may well be live: it is retried on the next sweep. Warn, not error: nothing is lost, and the
-        // store's failure is logged where it happens.
-        const { userId }: Partial<BaseClientData> = first.data;
-        this.logger.warn(
-          `Live sweep could not look up a session; its ${sockets.length} sockets stay open until the next sweep: userId=${userId}: ${describeThrown(error)}`,
+        // The session may well be live: it is retried on the next sweep. Counted here and warned of once for the
+        // sweep; which session it was goes to debug.
+        const { sessionId, userId }: Partial<BaseClientData> = first.data;
+        this.logger.debug(
+          `Live sweep could not look up a session: userId=${userId} sessionId=${sessionId}: ${describeThrown(error)}`,
         );
+
+        const { failed } = sweep;
+        if (failed.sessions === 0) {
+          failed.first = error;
+        }
+
+        failed.sessions++;
+        failed.sockets += sockets.length;
 
         return;
       }
@@ -197,6 +238,23 @@ export class LiveSweep {
     for (const client of sockets) {
       this.refuse(client, sweep);
     }
+  }
+
+  /**
+   * Warns once of all the session lookups of a sweep that failed, naming
+   * the first failure. Warn, not error: nothing is lost, as each session is
+   * looked up again on the next sweep. One line, not one per session: in a
+   * session store outage better-auth already logs every failed read, and a
+   * line per session every five minutes would say nothing more (#1537).
+   */
+  private warnOfFailedLookups(failed: FailedLookups, sessions: number): void {
+    if (failed.sessions === 0) {
+      return;
+    }
+
+    this.logger.warn(
+      `Live sweep could not look up ${failed.sessions} of ${sessions} sessions; their ${failed.sockets} sockets stay open until the next sweep: ${describeThrown(failed.first)}`,
+    );
   }
 
   /**
@@ -227,9 +285,13 @@ export class LiveSweep {
   }
 
   /**
-   * Every live subscription of the sockets the session half kept. Only the
-   * live namespace joins its sockets to live topics' rooms, so a socket on
-   * any other namespace follows none.
+   * Every live subscription of the sockets the session half kept, on the live
+   * namespace alone. A live subscription is a room the live namespace joined
+   * after a live topic type allowed the subscriber, so a socket elsewhere
+   * follows no live topic, even in a room whose name looks like one: no
+   * other namespace's code is held to that check, and re-checking one there
+   * would ask a live topic type to judge a room it never let anyone into
+   * (#1537).
    */
   private liveSubscriptions(
     sockets: ReadonlyMap<string, readonly Socket[]>,
@@ -237,7 +299,7 @@ export class LiveSweep {
   ): { client: Socket; topic: string }[] {
     return [...sockets.values()]
       .flat()
-      .filter((client) => client.connected && !refused.has(client))
+      .filter((client) => client.nsp.name === LIVE_NAMESPACE_NAME && client.connected && !refused.has(client))
       .flatMap((client) => followedLiveTopics(client).map((topic) => ({ client, topic })));
   }
 }

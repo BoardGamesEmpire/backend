@@ -16,12 +16,15 @@ const TRUSTED = 'https://app.example';
 const UNTRUSTED = 'https://evil.example';
 const SESSION_COOKIE = `${AUTH_COOKIE_PREFIX}.session_token=the-token.signature`;
 
+/** The secret every real better-auth instance here signs with, and the specs sign their session cookies with. */
+const TEST_SECRET = 'a-test-secret-that-is-long-enough-for-better-auth';
+
 /** A real better-auth instance, so the origins are matched as better-auth matches them over HTTP. */
 const serviceWith = (advanced: { disableCSRFCheck?: boolean; disableOriginCheck: boolean }) =>
   new AuthService(
     betterAuth({
       telemetry: { enabled: false },
-      secret: 'a-test-secret-that-is-long-enough-for-better-auth',
+      secret: TEST_SECRET,
       baseURL: 'http://localhost:3000',
       trustedOrigins: [TRUSTED, 'https://*.preview.example'],
       advanced,
@@ -66,6 +69,36 @@ describe('AuthService', () => {
       );
     });
 
+    it('asks better-auth to read the session store, not the cookie cache, when told to (#1537)', async () => {
+      // The sweep re-validates sessions against the store: a cached copy
+      // would still hold a session ended since the cookie was set. The app's
+      // better-auth sets no cookie cache today, so this pins what is passed
+      // rather than a read that would differ.
+      const getSession = jest.fn().mockResolvedValue(null);
+
+      await serviceOver({ getSession }).getSessionFromHeaders(
+        { cookie: SESSION_COOKIE },
+        { disableRefresh: true, disableCookieCache: true },
+      );
+
+      expect(getSession).toHaveBeenCalledWith(
+        expect.objectContaining({ query: { disableRefresh: true, disableCookieCache: true } }),
+      );
+    });
+
+    it('reads the cookie cache as before when not told (#1537)', async () => {
+      const getSession = jest.fn().mockResolvedValue(null);
+      const service = serviceOver({ getSession });
+
+      await service.getSessionFromHeaders({ cookie: SESSION_COOKIE });
+      await service.getSessionFromHeaders({ cookie: SESSION_COOKIE }, { disableRefresh: true });
+      await service.getSessionFromHeaders({ cookie: SESSION_COOKIE }, { disableCookieCache: false });
+
+      for (const [argument] of getSession.mock.calls) {
+        expect(argument).not.toHaveProperty('query.disableCookieCache', true);
+      }
+    });
+
     it('refreshes as before when not told (#1537)', async () => {
       const getSession = jest.fn().mockResolvedValue(null);
       const service = serviceOver({ getSession });
@@ -86,11 +119,10 @@ describe('AuthService', () => {
        * when told to override every field.
        */
       const sessionDueForRefresh = async () => {
-        const secret = 'a-test-secret-that-is-long-enough-for-better-auth';
         const auth = betterAuth({
           telemetry: { enabled: false },
           logger: { disabled: true },
-          secret,
+          secret: TEST_SECRET,
           baseURL: 'http://localhost:3000',
           database: memoryAdapter({ user: [], session: [], account: [], verification: [] }),
         });
@@ -103,7 +135,7 @@ describe('AuthService', () => {
           Date.now() + (context.sessionConfig.expiresIn - 2 * context.sessionConfig.updateAge) * 1000,
         );
         const created = await context.internalAdapter.createSession(user.id, false, { expiresAt }, true);
-        const signature = createHmac('sha256', secret).update(created.token).digest('base64');
+        const signature = createHmac('sha256', TEST_SECRET).update(created.token).digest('base64');
 
         return {
           context,
@@ -139,11 +171,10 @@ describe('AuthService', () => {
       // A failed Redis read used to resolve as a miss, so a signed-in caller
       // read as signed out. It now reaches better-auth, which answers with a
       // bare 500.
-      const secret = 'a-test-secret-that-is-long-enough-for-better-auth';
       const auth = betterAuth({
         telemetry: { enabled: false },
         logger: { disabled: true },
-        secret,
+        secret: TEST_SECRET,
         baseURL: 'http://localhost:3000',
         secondaryStorage: {
           get: () => Promise.reject(new Error('Connection is closed.')),
@@ -156,7 +187,7 @@ describe('AuthService', () => {
         },
       });
       const name = (await auth.$context).authCookies.sessionToken.name;
-      const signature = createHmac('sha256', secret).update('the-token').digest('base64');
+      const signature = createHmac('sha256', TEST_SECRET).update('the-token').digest('base64');
       const service = new AuthService(auth as unknown as ReturnType<typeof authFactory>);
 
       const failure = await service
@@ -355,7 +386,7 @@ describe('AuthService', () => {
     const serviceOverMemory = () => {
       const auth = betterAuth({
         telemetry: { enabled: false },
-        secret: 'a-test-secret-that-is-long-enough-for-better-auth',
+        secret: TEST_SECRET,
         baseURL: 'http://localhost:3000',
         database: memoryAdapter({ user: [], session: [], account: [], verification: [] }),
         user: { additionalFields: { privateNote: { type: 'string', required: false, returned: false } } },
