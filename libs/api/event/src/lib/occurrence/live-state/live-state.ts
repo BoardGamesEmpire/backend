@@ -1,4 +1,4 @@
-import type { EventOccurrence } from '@bge/database';
+import type { EventOccurrence, Prisma } from '@bge/database';
 import { OccurrenceStatus } from '@bge/database';
 import type { DateWindow } from '../../utils/date-end.util';
 import { dateEnd } from '../../utils/date-end.util';
@@ -108,6 +108,35 @@ function automaticEnd(
   const countsFrom = Math.max(date.openedAt.getTime(), date.startDate?.getTime() ?? -Infinity);
 
   return new Date(Math.max(dateEnd(date)?.getTime() ?? -Infinity, countsFrom + autoEndMs));
+}
+
+/**
+ * {@link deriveLiveState}'s query form for a date that is Live at the clock
+ * (#1747): Confirmed, opened, not ended by a host, and its
+ * {@link automaticEnd} still ahead. Prisma can't call the helper, so the two
+ * must change together.
+ *
+ * The automatic end is ahead when, after a reopening, the reopening is less
+ * than the auto-end hours ago; otherwise when the open or the start is less
+ * than the hours ago, or the scheduled end is ahead. A date whose end is
+ * before its start ends at its start ({@link dateEnd}), and a start ahead of
+ * `now` is less than the hours ago, so the `endDate` arm can test the column.
+ */
+export function liveDateWhere(clock: LiveClock): Prisma.EventOccurrenceWhereInput {
+  const hoursAgo = new Date(clock.now.getTime() - clock.autoEndHours * HOUR_MS);
+
+  return {
+    status: OccurrenceStatus.Confirmed,
+    openedAt: { not: null },
+    endedAt: null,
+    OR: [
+      { reopenedAt: { gt: hoursAgo } },
+      {
+        reopenedAt: null,
+        OR: [{ openedAt: { gt: hoursAgo } }, { startDate: { gt: hoursAgo } }, { endDate: { gt: clock.now } }],
+      },
+    ],
+  };
 }
 
 /** A date with {@link deriveLiveState}'s fields added, for a read that serves it (#1747). */

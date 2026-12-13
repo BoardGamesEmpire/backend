@@ -93,6 +93,12 @@ export class EventOccurrenceController {
   })
   @ApiParam({ name: 'occurrenceId', type: String })
   @ApiResponse({ status: Http.Ok, description: 'Occurrence updated' })
+  @ApiResponse({
+    status: Http.BadRequest,
+    description:
+      'The request moves the start or end of a date that has ended (code OCCURRENCE_ENDED): a host reopens it ' +
+      'first (#1747)',
+  })
   // A permission bound only to status columns can edit none of these, so it
   // is refused here rather than by the write's ceiling (#979).
   @CheckPolicies((ability) =>

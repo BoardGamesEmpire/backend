@@ -5,6 +5,7 @@ export {
   OPEN_WINDOW_HOURS,
   OccurrenceLiveState,
   deriveLiveState,
+  liveDateWhere,
   openWindow,
   openWindowPosition,
   withLiveState,

@@ -1,4 +1,4 @@
-import { EventSchedulingMode, EventStatus, OccurrenceStatus, ResourceType, SystemRole } from '@bge/database';
+import { EventSchedulingMode, EventStatus, OccurrenceStatus, Reach, ResourceType, SystemRole } from '@bge/database';
 import type { Actors, AuthenticatedActor } from '@bge/testing-e2e';
 import { createActors, pollUntil } from '@bge/testing-e2e';
 import request from 'supertest';
@@ -7,9 +7,9 @@ import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
 import { hoursFromNow } from './event-fixtures';
 import { inviteAndAccept } from './event-join';
-import { createEventClient, EVENTS_PATH } from './event-request';
+import { BROWSE_PATH, createEventClient, EVENTS_PATH } from './event-request';
 import type { EventOccurrenceWire } from './event-wire';
-import { eventEnvelope, occurrenceEnvelope } from './event-wire';
+import { eventEnvelope, listEventsEnvelope, occurrenceEnvelope } from './event-wire';
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -244,6 +244,42 @@ describe('opening, ending and reopening a date (#1747)', () => {
     expect((await liveColumnsOf(date.id)).endedAt).toEqual(new Date(ended.endedAt ?? ''));
   });
 
+  // A new time could make an ended date live again with no reopening on the
+  // record, so an ended date refuses one, and takes any other edit (#1747).
+  it('refuses moving the end of an ended date with OCCURRENCE_ENDED, and takes a new label', async () => {
+    const host = await actors.user();
+    const { eventId, date } = await arrange(host);
+    await acted(host, eventId, date.id, 'open');
+    await acted(host, eventId, date.id, 'end');
+    const patch = (body: object) =>
+      request(baseUrl).patch(`${EVENTS_PATH}/${eventId}/occurrences/${date.id}`).set(host.headers).send(body);
+
+    const refused = await patch({ endDate: hoursFromNow(30) }).expect(400);
+
+    expect(refused.body.code).toBe('OCCURRENCE_ENDED');
+    expect((await db.client.eventOccurrence.findUniqueOrThrow({ where: { id: date.id } })).endDate).toEqual(
+      date.endDate,
+    );
+
+    const relabelled = occurrenceEnvelope(
+      await patch({ label: 'Recap' }).expect(200),
+      'PATCH /api/events/:eventId/occurrences/:occurrenceId',
+    );
+    expect(relabelled.liveState).toBe('Ended');
+  });
+
+  // An archived event is put away: none of its dates goes live (#1747).
+  it('refuses opening a date of an archived event with EVENT_ARCHIVED, leaving it not open', async () => {
+    const host = await actors.user();
+    const { eventId, date } = await arrange(host);
+    await db.client.event.update({ where: { id: eventId }, data: { archivedAt: new Date() } });
+
+    const refused = await act(host, eventId, date.id, 'open').expect(400);
+
+    expect(refused.body.code).toBe('EVENT_ARCHIVED');
+    expect((await liveColumnsOf(date.id)).openedAt).toBeNull();
+  });
+
   it('reopens an ended date, Live for the setting’s hours from the reopening, and refuses reopening it again with OCCURRENCE_NOT_ENDED', async () => {
     const host = await actors.user();
     const { eventId, date } = await arrange(host);
@@ -280,6 +316,34 @@ describe('opening, ending and reopening a date (#1747)', () => {
     await acted(host, eventId, date.id, 'open');
 
     expect(await statusOf()).toBe(EventStatus.Ongoing);
+  });
+
+  // The lists of upcoming events agree with the status: a date that is live
+  // past its scheduled end keeps its event Ongoing, and on browse, which
+  // pages upcoming events as the household and public lists do (#1747).
+  it('keeps an event on browse, Ongoing, while its date is live past its scheduled end', async () => {
+    const [host, viewer] = await Promise.all([actors.user(), actors.user()]);
+    const { eventId, date } = await arrange(host, { reach: Reach.Public });
+    await acted(host, eventId, date.id, 'open');
+    const browsed = async () =>
+      listEventsEnvelope(
+        await request(baseUrl).get(`${BROWSE_PATH}?limit=100`).set(viewer.headers).expect(200),
+        'GET /api/events/browse?limit=100',
+      ).events.find(({ id }) => id === eventId);
+    // Moved back in time on the row: started two hours ago, its scheduled end
+    // an hour ago, opened at its start, so it runs the setting's hours.
+    expect(await autoEndHours()).toBeGreaterThan(2);
+    const movedBack = { startDate: hoursFromNow(-2), endDate: hoursFromNow(-1) };
+    await db.client.eventOccurrence.update({
+      where: { id: date.id },
+      data: { ...movedBack, openedAt: movedBack.startDate },
+    });
+
+    expect((await browsed())?.status).toBe(EventStatus.Ongoing);
+
+    // Control: once a host ends it, the date has passed and the event leaves.
+    await acted(host, eventId, date.id, 'end');
+    expect(await browsed()).toBeUndefined();
   });
 
   // The row keeps only the latest of each, and the audit log keeps every one,

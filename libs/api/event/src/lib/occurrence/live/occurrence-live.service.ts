@@ -5,6 +5,7 @@ import { AbilityService, resolveActingUserIdOrNull, ScopeComposer } from '@bge/p
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import assert from 'node:assert';
+import { assertEventNotArchived } from '../../lifecycle/event-lifecycle.helpers';
 import { canReadEventPolicy } from '../../policy/policy-ceiling';
 import { POLICY_VIEW_INCLUDE } from '../../policy/policy-view';
 import { lockLiveEventDates } from '../../utils/lock-live-event.util';
@@ -139,6 +140,10 @@ export class OccurrenceLiveService {
           'common.forbidden.update',
         );
 
+        // An archived event is put away, so none of its dates goes live or
+        // ends (#1747). After the ceiling, as every refusal of state is.
+        await assertEventNotArchived(tx, eventId);
+
         const clock = await readLiveClock(tx, initiatedAt);
         // Worked out once, so every check of the change reads the same state.
         change.check(current, deriveLiveState(current, clock).liveState, clock.now);
@@ -232,10 +237,13 @@ function assertConfirmed(date: LiveStateDate): void {
 
 const OPEN: LiveChange = {
   check(date, liveState, now) {
-    assertConfirmed(date);
     // Opening an ended date again would move when it went live; a reopening
-    // starts its automatic end over instead.
+    // starts its automatic end over instead. Judged before the status, so a
+    // date cancelled while it was live is told it has ended, in the words for
+    // a cancelled date, where "it can't go live" would be wrong of a date that
+    // did, as a check-in answers it (#1747).
     assertLiveStateNotEnded(date, liveState);
+    assertConfirmed(date);
 
     if (liveState === OccurrenceLiveState.Live) {
       throw occurrenceAlreadyLive();

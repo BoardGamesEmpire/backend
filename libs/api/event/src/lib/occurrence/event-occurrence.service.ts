@@ -48,6 +48,7 @@ import {
 } from './events/occurrence.events';
 import type { AvailabilitySummary, AvailabilitySummaryEntry } from './interfaces';
 import { deriveLiveState, LIVE_CLOCK_SETTING_SELECT, readLiveClock, toLiveClock, withLiveState } from './live-state';
+import { assertDateNotEnded } from './live/assert-date-not-ended';
 import type { OccurrenceDetail } from './occurrence-detail';
 import { toOccurrenceDetail } from './occurrence-detail';
 import { occurrenceNotProposed, occurrenceTransitionRefused } from './occurrence-refusals';
@@ -317,6 +318,23 @@ export class EventOccurrenceService {
           // the same state: an event made private meanwhile is read as it now
           // is (#1211).
           const canReadPolicy = await canReadEventPolicy(tx, this.abilityService, eventId);
+          const clock = await readLiveClock(tx, initiatedAt);
+
+          // A new start or end would move when an ended date ends on its own,
+          // and could make it live again with no reopening on the record, so
+          // an ended date refuses it: a host reopens it first (#1747). The
+          // grant is checked before the state, so a caller who may not edit
+          // the date learns nothing of it: 403, never 400.
+          if (movesSchedule(existing, dto)) {
+            await readDateWithinCeiling(
+              tx,
+              { eventId, occurrenceId },
+              this.editCeiling(dto),
+              { id: true },
+              'common.forbidden.update',
+            );
+            assertDateNotEnded(existing, clock);
+          }
 
           const updated = await tx.eventOccurrence.update({
             where: {
@@ -335,7 +353,7 @@ export class EventOccurrenceService {
 
           // A new start or end moves a live date's scheduled end, so its
           // live state is worked out from the row as written (#1747).
-          return { existing, updated, canReadPolicy, clock: await readLiveClock(tx, initiatedAt) };
+          return { existing, updated, canReadPolicy, clock };
         }),
       );
 
@@ -969,4 +987,16 @@ function assertTransitionAllowed(
     // list of statuses it could start from stays out of it (#1114).
     occurrenceTransitionRefused(occurrence.status, newStatus),
   );
+}
+
+/**
+ * Whether a patch moves a date's start or end: names either with a value other
+ * than the one stored (#1747). A patch that re-sends the stored times moves
+ * nothing.
+ */
+function movesSchedule(existing: DateWindow, dto: Pick<UpdateEventOccurrenceDto, 'startDate' | 'endDate'>): boolean {
+  const moves = (key: keyof DateWindow) =>
+    dto[key] !== undefined && (dto[key]?.getTime() ?? null) !== (existing[key]?.getTime() ?? null);
+
+  return moves('startDate') || moves('endDate');
 }

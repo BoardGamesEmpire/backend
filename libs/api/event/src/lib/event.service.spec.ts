@@ -55,6 +55,7 @@ import { ListEventsQueryDto } from './dto/list-events.query.dto';
 import { EventService } from './event.service';
 import { EventCreatedEvent, EventDeletedEvent, EventUpdatedEvent } from './events/event.events';
 import { EventInviteService } from './invite/event-invite.service';
+import { toLiveClock } from './occurrence/live-state';
 import { POLICY_VIEW_INCLUDE } from './policy/policy-view';
 import { EVENT_ATTENDANCE_SELECT } from './utils/event-attendance.util';
 import { EVENT_STATUS_DATE_SELECT } from './utils/event-status.util';
@@ -444,11 +445,15 @@ describe('EventService', () => {
       await browse({ page: 2 });
 
       const composed = { ...browseEventScope(MOCK_ACTING_USER_ID), AND: [COND] };
-      const upcoming = { AND: [upcomingEventWhere(NOW), composed] };
+      const upcoming = { AND: [upcomingEventWhere(toLiveClock(null, NOW)), composed] };
       const standing = { AND: [{ ...liveEventWhere(), cancelledAt: null, archivedAt: null }, composed] };
       expect(abilityService.getCurrentResourceConditions).toHaveBeenCalledWith(ResourceType.Event, Action.read);
       expect(groupBy).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { ...upcomingDateWhere(NOW), event: { is: standing } }, skip: 20, take: 20 }),
+        expect.objectContaining({
+          where: { ...upcomingDateWhere(toLiveClock(null, NOW)), event: { is: standing } },
+          skip: 20,
+          take: 20,
+        }),
       );
       expect(db.event.count).toHaveBeenCalledWith({ where: upcoming });
     });
@@ -526,9 +531,15 @@ describe('EventService', () => {
       const composed = { ...SCOPE, AND: [COND] };
       const standing = { AND: [{ ...liveEventWhere(), cancelledAt: null, archivedAt: null }, composed] };
       expect(groupBy).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { ...upcomingDateWhere(NOW), event: { is: standing } }, skip: 20, take: 20 }),
+        expect.objectContaining({
+          where: { ...upcomingDateWhere(toLiveClock(null, NOW)), event: { is: standing } },
+          skip: 20,
+          take: 20,
+        }),
       );
-      expect(db.event.count).toHaveBeenCalledWith({ where: { AND: [upcomingEventWhere(NOW), composed] } });
+      expect(db.event.count).toHaveBeenCalledWith({
+        where: { AND: [upcomingEventWhere(toLiveClock(null, NOW)), composed] },
+      });
     });
 
     it("reads the acting user's own attendee rows on the page (#867)", async () => {

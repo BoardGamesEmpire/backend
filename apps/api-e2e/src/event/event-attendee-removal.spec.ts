@@ -408,6 +408,19 @@ describe('leaving an event', () => {
       await removeGame(leaver, eventId, leaverId, played.entryId).expect(200);
       expect(await scheduledGameExists(played.id)).toBe(true);
     });
+
+    // A host may open a date before its start, and its night then runs on its
+    // lineup, so a date that went live has started whatever its start (#1747).
+    it('keeps the lineup of a date a host opened before its start', async () => {
+      const { leaver, eventId, leaverId } = await arrangeEvent();
+      const occurrenceId = await confirmedDate(eventId, new Date(Date.now() + DAY / 24));
+      await db.client.eventOccurrence.update({ where: { id: occurrenceId }, data: { openedAt: new Date() } });
+      const opened = await inLineupOf(eventId, occurrenceId, leaver);
+
+      await rsvp(leaver, eventId, leaverId, EventParticipationStatus.NotAttending).expect(200);
+
+      expect(await scheduledGameExists(opened.id)).toBe(true);
+    });
   });
 
   /**

@@ -989,7 +989,7 @@ describe('EventOccurrenceService', () => {
       abilityService.getCurrentResourceConditions.mockImplementation((_type, _action, field) =>
         field === 'label' ? [labelCondition] : field === 'startDate' ? [startDateCondition] : [COND],
       );
-      db.eventOccurrence.findUnique.mockResolvedValue({ id: 'occ-1' } as EventOccurrence);
+      db.eventOccurrence.findUnique.mockResolvedValue(makeEventOccurrence({ id: 'occ-1', eventId: 'event-1' }));
       db.eventOccurrence.update.mockResolvedValue({ id: 'occ-1' } as EventOccurrence);
 
       await service.updateOccurrence('event-1', 'occ-1', { label: 'x', startDate: new Date('2031-01-01') });
@@ -1106,6 +1106,62 @@ describe('EventOccurrenceService', () => {
         await service.updateOccurrence('event-1', 'occ-1', { location: 'Garden' });
 
         expect(emitter.emit).not.toHaveBeenCalledWith(OccurrenceUpdatedEvent.eventName, expect.anything());
+      });
+    });
+
+    // A new start or end could make an ended date live again with no
+    // reopening on the record, so an ended date refuses one (#1747).
+    describe('a date that has ended (#1747)', () => {
+      const HOUR = 60 * 60 * 1000;
+      const ended = () =>
+        makeEventOccurrence({
+          id: 'occ-1',
+          eventId: 'event-1',
+          startDate: new Date(Date.now() - 20 * HOUR),
+          endDate: new Date(Date.now() - 16 * HOUR),
+          openedAt: new Date(Date.now() - 20 * HOUR),
+          endedAt: new Date(Date.now() - 15 * HOUR),
+        });
+
+      it('refuses moving its end with OCCURRENCE_ENDED, and writes nothing (#1747)', async () => {
+        db.eventOccurrence.findUnique.mockResolvedValue(ended());
+
+        const rejection: unknown = await service
+          .updateOccurrence('event-1', 'occ-1', { endDate: new Date(Date.now() + 24 * HOUR) })
+          .catch((e: unknown) => e);
+
+        expect(rejection).toBeInstanceOf(CodedHttpException);
+        expect((rejection as CodedHttpException).getResponse()).toMatchObject({ code: 'OCCURRENCE_ENDED' });
+        expect(db.eventOccurrence.update).not.toHaveBeenCalled();
+      });
+
+      // The grant is checked first, so a caller who may not edit the date
+      // learns nothing of its state.
+      it('answers 403 before the state to a caller whose grant does not cover the date (#1747)', async () => {
+        db.eventOccurrence.findUnique
+          .mockResolvedValueOnce(ended())
+          .mockResolvedValueOnce(ended())
+          .mockResolvedValueOnce(null)
+          .mockResolvedValueOnce({ id: 'occ-1' } as EventOccurrence);
+
+        await expect(
+          service.updateOccurrence('event-1', 'occ-1', { startDate: new Date(Date.now() + 24 * HOUR) }),
+        ).rejects.toBeInstanceOf(ForbiddenException);
+        expect(db.eventOccurrence.update).not.toHaveBeenCalled();
+      });
+
+      it('takes a change that leaves its times as they are (#1747)', async () => {
+        const row = ended();
+        db.eventOccurrence.findUnique.mockResolvedValue(row);
+        db.eventOccurrence.update.mockResolvedValue({ ...row, label: 'Recap', policy: null } as never);
+
+        await service.updateOccurrence('event-1', 'occ-1', {
+          label: 'Recap',
+          startDate: row.startDate ?? undefined,
+          endDate: row.endDate ?? undefined,
+        });
+
+        expect(db.eventOccurrence.update).toHaveBeenCalled();
       });
     });
 

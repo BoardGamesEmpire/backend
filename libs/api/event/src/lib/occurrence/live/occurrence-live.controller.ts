@@ -53,9 +53,10 @@ export class OccurrenceLiveController {
   @ApiResponse({
     status: Http.BadRequest,
     description:
-      'The date isn’t confirmed (code OCCURRENCE_NOT_CONFIRMED, with its status as `state`), it is live already (code ' +
-      'OCCURRENCE_ALREADY_LIVE), it has ended and is reopened instead (code OCCURRENCE_ENDED), or it is outside ' +
-      'its window (code OCCURRENCE_OPEN_TOO_EARLY, with `opensAt`, or OCCURRENCE_OPEN_TOO_LATE, with `closesAt`)',
+      'The event is archived (code EVENT_ARCHIVED), the date has ended and is reopened instead (code ' +
+      'OCCURRENCE_ENDED), it isn’t confirmed (code OCCURRENCE_NOT_CONFIRMED, with its status as `state`), it is ' +
+      'live already (code OCCURRENCE_ALREADY_LIVE), or it is outside its window (code OCCURRENCE_OPEN_TOO_EARLY, ' +
+      'with `opensAt`, or OCCURRENCE_OPEN_TOO_LATE, with `closesAt`)',
   })
   @ApiResponse({ status: Http.Forbidden, description: FORBIDDEN_DESCRIPTION })
   @ApiResponse({ status: Http.NotFound, description: 'Date not found' })
@@ -75,7 +76,9 @@ export class OccurrenceLiveController {
   @ApiResponse({ status: Http.Created, description: 'Date ended' })
   @ApiResponse({
     status: Http.BadRequest,
-    description: 'Nobody has opened the date (code OCCURRENCE_NOT_LIVE), or it has ended (code OCCURRENCE_ENDED)',
+    description:
+      'The event is archived (code EVENT_ARCHIVED), nobody has opened the date (code OCCURRENCE_NOT_LIVE), or it ' +
+      'has ended (code OCCURRENCE_ENDED)',
   })
   @ApiResponse({ status: Http.Forbidden, description: FORBIDDEN_DESCRIPTION })
   @ApiResponse({ status: Http.NotFound, description: 'Date not found' })
@@ -98,8 +101,8 @@ export class OccurrenceLiveController {
   @ApiResponse({
     status: Http.BadRequest,
     description:
-      'The date isn’t confirmed (code OCCURRENCE_NOT_CONFIRMED, with its status as `state`), or it hasn’t ended (code ' +
-      'OCCURRENCE_NOT_ENDED)',
+      'The event is archived (code EVENT_ARCHIVED), the date isn’t confirmed (code OCCURRENCE_NOT_CONFIRMED, with ' +
+      'its status as `state`), or it hasn’t ended (code OCCURRENCE_NOT_ENDED)',
   })
   @ApiResponse({ status: Http.Forbidden, description: FORBIDDEN_DESCRIPTION })
   @ApiResponse({ status: Http.NotFound, description: 'Date not found' })

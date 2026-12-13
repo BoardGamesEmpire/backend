@@ -1,7 +1,14 @@
 import { OccurrenceStatus } from '@bge/database';
 import type { LiveClock } from './live-clock';
 import type { LiveStateDate } from './live-state';
-import { deriveLiveState, OccurrenceLiveState, openWindow, openWindowPosition, withLiveState } from './live-state';
+import {
+  deriveLiveState,
+  liveDateWhere,
+  OccurrenceLiveState,
+  openWindow,
+  openWindowPosition,
+  withLiveState,
+} from './live-state';
 
 const NOW = new Date('2026-12-12T20:00:00.000Z');
 const CLOCK: LiveClock = { autoEndHours: 12, now: NOW };
@@ -192,6 +199,26 @@ describe('deriveLiveState (#1747)', () => {
     expect(deriveLiveState(date({ openedAt, status: OccurrenceStatus.Declined }), CLOCK)).toEqual({
       endsAt: openedAt,
       liveState: OccurrenceLiveState.Ended,
+    });
+  });
+});
+
+describe('liveDateWhere (#1747)', () => {
+  // deriveLiveState's query form: an upcoming list keeps an event whose date
+  // is live past its scheduled end, as its status reads Ongoing (#1747).
+  it('matches a Confirmed date that went live, was not ended, and whose automatic end is still ahead (#1747)', () => {
+    const hoursAgo = new Date('2026-12-12T08:00:00.000Z');
+    expect(liveDateWhere(CLOCK)).toEqual({
+      status: OccurrenceStatus.Confirmed,
+      openedAt: { not: null },
+      endedAt: null,
+      OR: [
+        { reopenedAt: { gt: hoursAgo } },
+        {
+          reopenedAt: null,
+          OR: [{ openedAt: { gt: hoursAgo } }, { startDate: { gt: hoursAgo } }, { endDate: { gt: NOW } }],
+        },
+      ],
     });
   });
 });

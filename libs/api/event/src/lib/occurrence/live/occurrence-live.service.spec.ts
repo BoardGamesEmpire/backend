@@ -375,6 +375,27 @@ describe('OccurrenceLiveService (#1747)', () => {
       },
     );
 
+    // An archived event is put away, so none of its dates goes live or ends,
+    // and the archive answers before the date's state (#1747).
+    it.each(actions)('$name refuses a date of an archived event with EVENT_ARCHIVED (#1747)', async ({ name, row }) => {
+      dateIs(row());
+      db.event.findUnique.mockResolvedValue({ archivedAt: at(-24) } as never);
+
+      await expectRefused(() => service[name]('event-1', 'occ-1'), 'EVENT_ARCHIVED', {
+        message: t('errors.event.archived'),
+      });
+      expect(db.event.findUnique).toHaveBeenCalledWith({ where: { id: 'event-1' }, select: { archivedAt: true } });
+    });
+
+    it('answers 403 before EVENT_ARCHIVED to a caller whose ceiling matches nothing (#1747)', async () => {
+      ceilingMatchesNothing(date());
+      db.event.findUnique.mockResolvedValue({ archivedAt: at(-24) } as never);
+
+      await expect(service.openOccurrence('event-1', 'occ-1')).rejects.toThrow(
+        new ForbiddenException(t('common.forbidden.update')),
+      );
+    });
+
     // The checks before the write passed, so a write that finds no row was
     // refused by its ceiling alone: 403, logged at debug (#238, #1747).
     it.each(actions)(
@@ -507,6 +528,17 @@ describe('OccurrenceLiveService (#1747)', () => {
       dateIs(liveDate({ startDate: at(-13), endDate: at(-12), openedAt: at(-13) }));
 
       await expectRefused(() => service.openOccurrence('event-1', 'occ-1'), 'OCCURRENCE_ENDED');
+    });
+
+    // It did go live, so "it can't go live" would be wrong: the end answers
+    // before the status, in the words for a cancelled date, as a check-in's
+    // refusal does (#1747).
+    it('refuses a live date that was cancelled with OCCURRENCE_ENDED, in the words for a cancelled date (#1747)', async () => {
+      dateIs(liveDate({ status: OccurrenceStatus.Cancelled, cancelledAt: at(-0.1) }));
+
+      await expectRefused(() => service.openOccurrence('event-1', 'occ-1'), 'OCCURRENCE_ENDED', {
+        message: t('errors.occurrence.live.ended_cancelled'),
+      });
     });
 
     it('refuses a date before its window opens with OCCURRENCE_OPEN_TOO_EARLY and when it opens (#1747)', async () => {
