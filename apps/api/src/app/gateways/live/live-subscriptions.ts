@@ -2,8 +2,8 @@ import type { LiveRecheckTarget } from '@bge/live';
 import { liveTopicRoom } from '@bge/live';
 import type { BaseClientData } from '@bge/shared';
 import { Injectable } from '@nestjs/common';
-import { isDeepStrictEqual } from 'node:util';
 import type { Socket } from 'socket.io';
+import { Encoder, PacketType } from 'socket.io-parser';
 import { latestLiveFrameArrival } from './live-frame-order';
 
 /**
@@ -30,8 +30,8 @@ interface FollowedLiveTopic {
   /** The sequence number of the socket's latest join of the live topic, 0 for none seen (#1534). */
   joinedAt: number;
 
-  /** The state last sent for the live topic, if any was. Wrapped so a sent `undefined` still counts (#1534). */
-  lastSent?: { readonly state: unknown };
+  /** The state last sent for the live topic, if any was (#1534). */
+  lastSent?: SentState;
 
   /** The ticket of the latest re-check that began for the socket on the live topic, if one did (#1534). */
   latestTicket?: number;
@@ -47,19 +47,60 @@ let sequence = 0;
 const nextInSequence = (): number => ++sequence;
 
 /**
- * `state` as the client receives it (#1534). socket.io sends a frame's data
- * as JSON, so an own `toJSON` answers for its object, and functions and
- * `undefined` fields are left out. A raw `ArrayBuffer`, which socket.io sends
- * as binary but JSON gives as `{}`, is kept as its bytes, so a change to them
- * still counts. The copy is plain data, unchanged by a type that later
- * changes the object it answered with in place.
+ * `state` as the client receives it (#1534): the frame socket.io would send
+ * for it, its text plus a copy of each binary attachment's bytes.
  */
-function asSent(state: unknown): unknown {
-  const json = JSON.stringify(state, (_key, value: unknown) =>
-    value instanceof ArrayBuffer ? Array.from(new Uint8Array(value)) : value,
-  );
+interface SentState {
+  readonly attachments: readonly (Blob | Uint8Array)[];
+  readonly text: string;
+}
 
-  return json === undefined ? undefined : JSON.parse(json);
+/** The encoder socket.io uses by default, and the only one the api configures (#1534). */
+const encoder = new Encoder();
+
+/**
+ * Encodes `state` as socket.io-parser does when it sends a `{ topic, state }`
+ * frame (#1534). Encoding a payload with the same `state` key gives an own
+ * `toJSON` the key the client's frame gives it. socket.io sends an
+ * `ArrayBuffer`, any view of one and a `Blob` as binary attachments, kept
+ * apart from the JSON, so a byte array and a JSON array never look the same.
+ * The bytes are copied, so a type that later changes the object it answered
+ * with in place can't change what counts as sent. A `Blob` can't change.
+ */
+function asSent(state: unknown): SentState {
+  const [text, ...attachments]: unknown[] = encoder.encode({ type: PacketType.EVENT, nsp: '/', data: [{ state }] });
+
+  return { attachments: attachments.map(copyAttachment), text: String(text) };
+}
+
+/** socket.io-parser attaches only these three kinds; a view keeps only the bytes it covers (#1534). */
+function copyAttachment(attachment: unknown): Blob | Uint8Array {
+  if (attachment instanceof Blob) {
+    return attachment;
+  }
+
+  if (ArrayBuffer.isView(attachment)) {
+    return new Uint8Array(attachment.buffer, attachment.byteOffset, attachment.byteLength).slice();
+  }
+
+  if (attachment instanceof ArrayBuffer) {
+    return new Uint8Array(attachment).slice();
+  }
+
+  throw new TypeError('socket.io-parser attached something that is not binary');
+}
+
+/** Whether the client received the same frame for both (#1534). Two `Blob`s are the same only when they are one. */
+function sameSent(a: SentState, b: SentState): boolean {
+  return (
+    a.text === b.text &&
+    a.attachments.length === b.attachments.length &&
+    a.attachments.every((attachment, index) => sameAttachment(attachment, b.attachments[index]))
+  );
+}
+
+function sameAttachment(a: Blob | Uint8Array, b: Blob | Uint8Array): boolean {
+  return a instanceof Uint8Array && b instanceof Uint8Array ? Buffer.compare(a, b) === 0 : a === b;
 }
 
 /**
@@ -148,7 +189,7 @@ export class LiveSubscriptions {
     followed.set(topic, {
       ...followed.get(topic),
       joinedAt: nextInSequence(),
-      lastSent: { state: asSent(state) },
+      lastSent: asSent(state),
     });
   }
 
@@ -160,12 +201,12 @@ export class LiveSubscriptions {
   takeStateChange(client: Socket, topic: string, state: unknown): boolean {
     const followed = this.sockets.get(client)?.get(topic);
     const sent = asSent(state);
-    if (followed?.lastSent && isDeepStrictEqual(followed.lastSent.state, sent)) {
+    if (followed?.lastSent && sameSent(followed.lastSent, sent)) {
       return false;
     }
 
     if (followed) {
-      followed.lastSent = { state: sent };
+      followed.lastSent = sent;
     }
 
     return true;

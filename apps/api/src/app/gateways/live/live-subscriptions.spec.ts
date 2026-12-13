@@ -251,6 +251,42 @@ describe('LiveSubscriptions (#1534)', () => {
     expect(subscriptions.takeStateChange(socket, 'note:a', { cover: new Uint8Array([1, 3]).buffer })).toBe(true);
   });
 
+  // socket.io sends any view of an ArrayBuffer as binary too, only the bytes
+  // the view covers. JSON would give a DataView as {} (#1534).
+  it('compares a view of binary state by the bytes it covers (#1534)', () => {
+    const socket = fakeSocket('ana');
+    const bytes = new Uint8Array([9, 1, 2, 9]);
+    subscriptions.joined(socket, 'note:a', { cover: new DataView(bytes.buffer, 1, 2) });
+
+    expect(subscriptions.takeStateChange(socket, 'note:a', { cover: new Uint8Array([1, 2]) })).toBe(false);
+
+    bytes[2] = 3;
+
+    expect(subscriptions.takeStateChange(socket, 'note:a', { cover: new DataView(bytes.buffer, 1, 2) })).toBe(true);
+    expect(subscriptions.takeStateChange(socket, 'note:a', { cover: new DataView(bytes.buffer, 0, 3) })).toBe(true);
+  });
+
+  // The client receives binary as an attachment and a JSON array as JSON,
+  // so the two differ even with the same bytes (#1534).
+  it('counts binary state that becomes a JSON array of its bytes as a change (#1534)', () => {
+    const socket = fakeSocket('ana');
+    subscriptions.joined(socket, 'note:a', { cover: new Uint8Array([1, 2]).buffer });
+
+    expect(subscriptions.takeStateChange(socket, 'note:a', { cover: [1, 2] })).toBe(true);
+    expect(subscriptions.takeStateChange(socket, 'note:a', { cover: new Uint8Array([1, 2]).buffer })).toBe(true);
+  });
+
+  // A state frame carries the state under `state`, so an own toJSON is
+  // called with that key, and its answer for that key is what was sent (#1534).
+  it('compares a state with an own toJSON by its answer for the frame key (#1534)', () => {
+    const socket = fakeSocket('ana');
+    const note = (body: string) => ({ toJSON: (key: string) => ({ body: key === 'state' ? body : 'fixed' }) });
+    subscriptions.joined(socket, 'note:a', note('A'));
+
+    expect(subscriptions.takeStateChange(socket, 'note:a', note('A'))).toBe(false);
+    expect(subscriptions.takeStateChange(socket, 'note:a', note('B'))).toBe(true);
+  });
+
   it('keeps an undefined state, and counts a defined one after it as a change (#1534)', () => {
     const socket = fakeSocket('ana');
     subscriptions.joined(socket, 'note:a', undefined);
