@@ -58,6 +58,15 @@ const INVITEE_POLICIES = [Reach.Public, Reach.FriendsOfFriends, Reach.Friends] a
  */
 export const PASSWORD_RESET_LINK_LIFETIME_MINUTES = { min: 15, max: 10_080 } as const;
 
+/**
+ * How long a live date may run past its scheduled end before the server reads
+ * it as ended, in hours: at least one, and at most three days (#1747). The
+ * default lives in the schema. A CHECK constraint holds the column to the same
+ * range (migration 20261211120000_live_date), so a change here needs a
+ * migration too.
+ */
+export const LIVE_DATE_AUTO_END_HOURS = { min: 1, max: 72 } as const;
+
 /** Long enough for any host name (253), a user name or an address (254). */
 const MAX_MAIL_SETTING_LENGTH = 255;
 
@@ -287,6 +296,18 @@ export class UpdateSystemSettingsDto {
   @Min(PASSWORD_RESET_LINK_LIFETIME_MINUTES.min, { message: i18nValidationMessage('validation.min') })
   @Max(PASSWORD_RESET_LINK_LIFETIME_MINUTES.max, { message: i18nValidationMessage('validation.max') })
   passwordResetLinkLifetimeMinutes?: number;
+
+  @ApiPropertyOptional({
+    description:
+      'How long a live date lasts, in hours. A live date ends on its own at the later of its scheduled end and this many hours after it went live. A change applies on the next read, including to dates live now.',
+    minimum: LIVE_DATE_AUTO_END_HOURS.min,
+    maximum: LIVE_DATE_AUTO_END_HOURS.max,
+  })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsInt({ message: i18nValidationMessage('validation.isInt') })
+  @Min(LIVE_DATE_AUTO_END_HOURS.min, { message: i18nValidationMessage('validation.min') })
+  @Max(LIVE_DATE_AUTO_END_HOURS.max, { message: i18nValidationMessage('validation.max') })
+  liveDateAutoEndHours?: number;
 
   @ApiPropertyOptional({
     description:

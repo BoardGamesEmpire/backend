@@ -78,6 +78,12 @@ model User {
 
   occurrencesCancelled EventOccurrence[] @relation("CancelledBy")
 
+  // The dates this user opened, ended or reopened (#1747). Deleting the
+  // account keeps the date and empties the field.
+  occurrencesOpened   EventOccurrence[] @relation("OccurrenceOpenedBy")
+  occurrencesEnded    EventOccurrence[] @relation("OccurrenceEndedBy")
+  occurrencesReopened EventOccurrence[] @relation("OccurrenceReopenedBy")
+
   // Event chat (#1543). Deleting the account keeps its messages without an
   // author (#1277) and removes its reactions.
   chatMessagesAuthored EventChatMessage[]  @relation("EventChatMessagesAuthored")

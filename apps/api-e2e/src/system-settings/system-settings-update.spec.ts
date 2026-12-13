@@ -13,11 +13,11 @@ import { createTestDatabase } from '../support/test-db';
  *
  * Every setting can be changed through the PATCH, within the bounds its reader
  * can act on. Anything else answers 400 or 404, never a 500 from the database.
- * The database holds the day counts to the same bounds, so a write that skips
- * the PATCH is refused too. Neither route publishes the signing secret or the
- * row bookkeeping. The e2e row's `mediaSigningSecret` is null, because no seed
- * sets it, so the tests assert the keys are absent rather than checking a
- * value.
+ * The database holds the day counts and the live date length to the same
+ * bounds, so a write that skips the PATCH is refused too. Neither route
+ * publishes the signing secret or the row bookkeeping. The e2e row's
+ * `mediaSigningSecret` is null, because no seed sets it, so the tests assert
+ * the keys are absent rather than checking a value.
  *
  * Implicit conversion runs before validation, so some wrong types are not
  * refused here (#623). A string sent for a boolean becomes `true`, and `true`
@@ -48,6 +48,7 @@ describe('system settings update', () => {
     reviewGatewayMechanics: true,
     householdInviteePolicy: true,
     eventInviteePolicy: true,
+    liveDateAutoEndHours: true,
   } as const;
 
   /**
@@ -68,6 +69,7 @@ describe('system settings update', () => {
   const DAY_COUNTS = ['feedbackReportRetentionDays', 'contributionReclaimDays', 'auditLogRetentionDays'];
   const MAX_DAYS = 36_500;
   const MAX_NAME_LENGTH = 100;
+  const LIVE_DATE_MAX_HOURS = 72;
 
   /** `a`, unless the row already holds it, so the write always changes the value. */
   const differentFrom = <T>(current: T, a: T, b: T) => (current === a ? b : a);
@@ -150,6 +152,7 @@ describe('system settings update', () => {
         reviewGatewayMechanics: !original.reviewGatewayMechanics,
         householdInviteePolicy: differentFrom(original.householdInviteePolicy, Reach.Friends, Reach.Public),
         eventInviteePolicy: differentFrom(original.eventInviteePolicy, Reach.Friends, Reach.Public),
+        liveDateAutoEndHours: differentFrom(original.liveDateAutoEndHours, 6, 7),
         providerLinkingPolicy: differentFrom(
           original.providerLinkingPolicy,
           ProviderLinkingPolicy.AutomaticWhenVerified,
@@ -267,6 +270,14 @@ describe('system settings update', () => {
       }
     });
 
+    it('answers 400 to a live date length below one hour, past three days, or fractional (#1747)', async () => {
+      const admin = await actors.admin();
+
+      for (const value of [0, -1, LIVE_DATE_MAX_HOURS + 1, 1.5]) {
+        await expectRefused(admin, { liveDateAutoEndHours: value });
+      }
+    });
+
     it.each(NOT_NULLABLE)('answers 400 to null for %s, whose column is not nullable', async (key) => {
       await expectRefused(await actors.admin(), { [key]: null });
     });
@@ -308,5 +319,15 @@ describe('system settings update', () => {
         await expect(readSettings()).resolves.toEqual(original);
       },
     );
+
+    it('refuses a live date length below one hour or past three days, from a write that skips the PATCH (#1747)', async () => {
+      for (const value of [0, LIVE_DATE_MAX_HOURS + 1]) {
+        await expect(
+          db.client.systemSetting.update({ where: { id: original.id }, data: { liveDateAutoEndHours: value } }),
+        ).rejects.toThrow(/system_settings_live_date_auto_end_hours_range/);
+      }
+
+      await expect(readSettings()).resolves.toEqual(original);
+    });
   });
 });
