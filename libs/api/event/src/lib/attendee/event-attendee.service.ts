@@ -334,6 +334,12 @@ export class EventAttendeeService {
         return { removed, revokedInvites, changes: await syncSuppliedGames(tx, removed, initiatedAt) };
       });
 
+      // The event just left this user's ability surface. Without the eviction
+      // a removed co-host keeps co-hosting until the cached graph expires. It
+      // goes before the announcements: a listener that builds the user's
+      // abilities must not read the graph the removal replaced (#1534).
+      await this.permissions.invalidateUser(removed.userId);
+
       const snapshot = {
         id: removed.id,
         eventId: removed.eventId,
@@ -361,9 +367,6 @@ export class EventAttendeeService {
       );
       this.invites.emit(revokedInvites);
 
-      // The event just left this user's ability surface. Without the eviction
-      // a removed co-host keeps co-hosting until the cached graph expires.
-      await this.permissions.invalidateUser(removed.userId);
       taken = removed;
     } catch (error) {
       // A refusal the route is specified to produce: rethrown, not logged as a failure (#238).

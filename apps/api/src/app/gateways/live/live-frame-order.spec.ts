@@ -1,6 +1,6 @@
 import { LiveEvents } from '@bge/live';
 import type { Event, Socket } from 'socket.io';
-import { liveFrameArrivalOf, LiveFrameOrder } from './live-frame-order';
+import { latestLiveFrameArrival, liveFrameArrivalOf, LiveFrameOrder } from './live-frame-order';
 
 /** A socket that only records the middleware `watch` installs, so a spec can hand it frames. */
 function fakeSocket() {
@@ -123,5 +123,20 @@ describe('LiveFrameOrder (#1533)', () => {
     order.releaseBody(socket, { topic: 'note:b' });
 
     expect(order.isLatest(socket, 'note:b', later)).toBe(true);
+  });
+
+  // A re-check records this when it begins, so a subscribe whose frame arrived
+  // at or before it knows its primed ability may predate the re-check (#1534).
+  it('answers the arrival number given last, across every socket (#1534)', () => {
+    const first = fakeSocket();
+    const second = fakeSocket();
+    order.watch(first.socket);
+    order.watch(second.socket);
+
+    first.arrive(LiveEvents.Subscribe, { topic: 'note:a' });
+    const latest = arrivalOf(second.arrive(LiveEvents.Unsubscribe, { topic: 'note:b' }));
+    first.arrive('search', { query: 'catan' });
+
+    expect(latestLiveFrameArrival()).toBe(latest);
   });
 });

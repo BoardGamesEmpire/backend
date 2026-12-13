@@ -18,6 +18,16 @@ const liveFrameArrivals = new WeakMap<object, number>();
 /** Counts arrivals across every socket, so a number is never given twice. */
 let liveFrameArrivalCount = 0;
 
+/**
+ * The arrival number given last, across every socket (#1534). A frame's
+ * abilities are primed when its guards run, so a re-check records this when
+ * it begins: a subscribe whose frame arrived at or before that number may
+ * hold an ability primed before the re-check, and has to authorize afresh.
+ */
+export function latestLiveFrameArrival(): number {
+  return liveFrameArrivalCount;
+}
+
 /** Whether a frame's body can carry an arrival number: only an object can be a WeakMap key (#1533). */
 const isNumberable = (body: unknown): body is object => typeof body === 'object' && body !== null;
 

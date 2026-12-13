@@ -1,4 +1,4 @@
-import type { LiveTopicType } from '@bge/live';
+import type { LiveTopicAffectedBy, LiveTopicType } from '@bge/live';
 import { RegisterLiveTopicType } from '@bge/live';
 import type { OnModuleInit } from '@nestjs/common';
 import { Injectable } from '@nestjs/common';
@@ -15,6 +15,7 @@ import { DiscoveryService } from '@nestjs/core';
  */
 @Injectable()
 export class LiveTopicRegistry implements OnModuleInit {
+  private byEvent: ReadonlyMap<string, readonly AffectedByEntry[]> = new Map();
   private types: readonly LiveTopicType[] = [];
 
   constructor(private readonly discovery: DiscoveryService) {}
@@ -38,7 +39,7 @@ export class LiveTopicRegistry implements OnModuleInit {
       const instance: unknown = wrapper.instance;
       if (!isLiveTopicType(instance)) {
         throw new Error(
-          `${wrapper.name} is marked with @RegisterLiveTopicType() but is not a live topic type. It needs a non-empty name, parse and authorize methods, and affectedBy as an array of strings.`,
+          `${wrapper.name} is marked with @RegisterLiveTopicType() but is not a live topic type. It needs a non-empty name, parse and authorize methods, and affectedBy as an array of { event, targets } entries, each with a string event and a targets function.`,
         );
       }
 
@@ -56,6 +57,17 @@ export class LiveTopicRegistry implements OnModuleInit {
     }
 
     this.types = [...found];
+    this.byEvent = groupByEvent(this.types);
+  }
+
+  /** Every `affectedBy` entry of every type, grouped by the domain event it names, for the re-check to look up (#1534). */
+  affectedByEvent(): ReadonlyMap<string, readonly AffectedByEntry[]> {
+    return this.byEvent;
+  }
+
+  /** The registered type of that name, or null when none has it: another api process names a type by its name (#1534). */
+  byName(name: string): LiveTopicType | null {
+    return this.types.find((type) => type.name === name) ?? null;
   }
 
   /**
@@ -78,6 +90,44 @@ export class LiveTopicRegistry implements OnModuleInit {
 
     return matches[0] ?? null;
   }
+
+  /** The type that owns `topic`, or null when none does; throws as `resolve` does on an overlap (#1534). */
+  typeOf(topic: string): LiveTopicType | null {
+    return this.resolve(topic)?.type ?? null;
+  }
+}
+
+/** One type's claim that a domain event may change its `authorize` answer (#1534). */
+interface AffectedByEntry {
+  readonly entry: LiveTopicAffectedBy;
+  readonly type: LiveTopicType;
+}
+
+function groupByEvent(types: readonly LiveTopicType[]): ReadonlyMap<string, readonly AffectedByEntry[]> {
+  const grouped = new Map<string, AffectedByEntry[]>();
+
+  for (const type of types) {
+    for (const entry of type.affectedBy) {
+      const entries = grouped.get(entry.event) ?? [];
+
+      entries.push({ entry, type });
+      grouped.set(entry.event, entries);
+    }
+  }
+
+  return grouped;
+}
+
+function isAffectedBy(value: unknown): value is LiveTopicAffectedBy {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'event' in value &&
+    typeof value.event === 'string' &&
+    value.event.length > 0 &&
+    'targets' in value &&
+    typeof value.targets === 'function'
+  );
 }
 
 /** Checks every member a live topic type claims, since a marked provider's shape is not checked anywhere else (#1533). */
@@ -94,6 +144,6 @@ function isLiveTopicType(value: unknown): value is LiveTopicType {
     typeof value.authorize === 'function' &&
     'affectedBy' in value &&
     Array.isArray(value.affectedBy) &&
-    value.affectedBy.every((event: unknown) => typeof event === 'string')
+    value.affectedBy.every(isAffectedBy)
   );
 }

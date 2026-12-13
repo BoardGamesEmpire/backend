@@ -609,6 +609,7 @@
   "live_topic": {
     "not_found": "This live topic can't be found.",
     "invalid": "This isn't a live topic the server offers.",
-    "limit_reached": "One connection can follow at most {max} live topics. Stop following one before adding another."
+    "limit_reached": "One connection can follow at most {max} live topics. Stop following one before adding another.",
+    "unavailable": "This live topic can't be checked right now. Try following it again in a moment."
   }
 }

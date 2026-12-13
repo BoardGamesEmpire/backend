@@ -18,9 +18,10 @@ import { AbilityContextInternalService } from './services/ability-context-intern
  * uses to read the current actor; `ClsModule` (global) supplies `ClsService`.
  *
  * `AbilityContextInternalService` is the internal CLS writer — a provider but
- * deliberately NOT exported. The only writer is `AbilityService.primeCurrentActor()`,
- * so no module outside this lib injects it; transports prime by calling the public
- * `AbilityService`. `AbilityContextMiddleware` is exported so the application can
+ * deliberately NOT exported. The only writers are
+ * `AbilityService.primeCurrentActor()` and `AbilityService.primeCurrentUser()`,
+ * so no module outside this lib injects it; transports prime by calling the
+ * public `AbilityService`. `AbilityContextMiddleware` is exported so the application can
  * apply it (after `HttpActorMiddleware`) in its `configure()`.
  *
  * `ScopeComposer` is exported alongside `AbilityService`, and depends on it —

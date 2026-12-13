@@ -1,49 +1,21 @@
-import { AuditContextModule } from '@bge/actor-context';
-import { ActorContextTransportModule, WsActorScope } from '@bge/actor-context-transport';
-import { AuthModule, AuthService } from '@bge/auth';
-import { DatabaseModule, DatabaseService } from '@bge/database';
+import { AuthService } from '@bge/auth';
 import { databaseUnreachable } from '@bge/database/testing';
-import {
-  ClsLocaleResolver,
-  CodedHttpException,
-  DatabaseUnavailableException,
-  FALLBACK_LOCALE,
-  I18N_CATALOG_DIR,
-  I18nConfigModule,
-  LocaleResolutionService,
-  t,
-} from '@bge/i18n';
-import type { LiveAuthorization, LivePublisher, LiveSubscribed, LiveSubscriber, LiveTopicType } from '@bge/live';
-import {
-  LIVE_PUBLISHER,
-  LiveEvents,
-  liveTopicRoom,
-  MAX_LIVE_TOPIC_LENGTH,
-  MAX_LIVE_TOPICS_PER_SOCKET,
-  RegisterLiveTopicType,
-  userRoom,
-} from '@bge/live';
-import type { UserWithRoles } from '@bge/permissions';
-import { PERMISSIONS_CACHE, PermissionsModule, PermissionsService, PoliciesGuard } from '@bge/permissions';
+import { DatabaseUnavailableException } from '@bge/i18n';
+import type { LiveAuthorization, LivePublisher, LiveSubscribed } from '@bge/live';
+import { LiveEvents, liveTopicRoom, MAX_LIVE_TOPIC_LENGTH, MAX_LIVE_TOPICS_PER_SOCKET } from '@bge/live';
+import { PoliciesGuard } from '@bge/permissions';
 import type { WsErrorPayload } from '@bge/shared';
 import { WsErrorEvents } from '@bge/shared';
 import type { ExecutionContext, INestApplication } from '@nestjs/common';
-import { Inject, Injectable, Logger, Module } from '@nestjs/common';
-import { Test } from '@nestjs/testing';
-import { ThrottlerModule, ThrottlerStorageService } from '@nestjs/throttler';
-import { ClsModule } from 'nestjs-cls';
-import { I18nModule } from 'nestjs-i18n';
+import { Logger } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import type { IncomingHttpHeaders } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Namespace } from 'socket.io';
 import type { Socket as ClientSocket } from 'socket.io-client';
-import { io } from 'socket.io-client';
-import { createThrottlers } from '../../lib/throttlers';
 import { LiveFrameOrder } from './live-frame-order';
-import { LiveModule } from './live.module';
 import { SocketLivePublisher } from './socket-live.publisher';
+import type { Frame, LiveHarness, NoteState, NoteTopicType, SubscribeAnswer } from './testing/live-harness';
+import { noteTopic, PublishingFeature, sessionIdOf, startLiveHarness, until } from './testing/live-harness';
 
 const OWNER = 'user-owner';
 const OTHER = 'user-other';
@@ -64,296 +36,41 @@ const NOT_FOUND = "This live topic can't be found.";
 const INVALID = "This isn't a live topic the server offers.";
 
 /**
- * The app's defaults. The live handlers carry a limit of their own, sized to
- * the cap, so the cap tests' 201 subscribes pass where the app's 20 would
- * refuse the 21st (#1533). The counts are cleared after each test.
- */
-const THROTTLE_CONFIG: Record<string, number> = {
-  'throttle.ttlMs': 60_000,
-  'throttle.limit': 20,
-  'throttle.trustedProxyHops': 0,
-};
-
-const tokenOf = (userId: string): string => `token-${userId}`;
-
-/** The id of `userId`'s session, which shares nothing with its token. */
-const sessionIdOf = (userId: string): string => `sid-${userId}`;
-
-/** Each bearer token names the user of the same name, and their one session. */
-class StubAuthService {
-  async getSessionFromHeaders(headers: IncomingHttpHeaders) {
-    const userId = headers.authorization?.replace(/^Bearer token-/, '');
-    if (!userId) {
-      return null;
-    }
-
-    return {
-      user: { id: userId, isAnonymous: false },
-      session: { id: sessionIdOf(userId), expiresAt: new Date(Date.now() + 60_000) },
-    };
-  }
-
-  isValidSession(session: unknown): boolean {
-    return session !== null && session !== undefined;
-  }
-}
-
-/** A note's live topic: `note:<owner>~<name>`, owned by `<owner>`. */
-const noteTopic = (owner: string, name: string): string => `note:${owner}~${name}`;
-
-interface NoteParams {
-  readonly id: string;
-}
-
-/** What a subscriber is told of a note. A spec that checks again marks the fresh answer. */
-interface NoteState {
-  readonly checkedAgain?: true;
-  readonly owner: true;
-}
-
-/**
- * A live topic type that exists only in this spec (#1533), so the gateway's
- * delivery and refusals are shown without a production type. A note belongs
- * to the user its id names; a note named `locked` refuses even its owner with
- * a code of its own, and an id naming no owner is a note that doesn't exist.
- */
-@Injectable()
-@RegisterLiveTopicType()
-class NoteTopicType implements LiveTopicType<NoteParams, NoteState> {
-  readonly affectedBy: readonly string[] = [];
-  readonly name = 'note';
-
-  /** Every subscriber `authorize` was given, in order. */
-  readonly subscribers: LiveSubscriber[] = [];
-
-  async authorize(subscriber: LiveSubscriber, { id }: NoteParams): Promise<LiveAuthorization<NoteState>> {
-    this.subscribers.push(subscriber);
-    const [owner, name] = id.split('~');
-
-    if (!name || owner !== subscriber.userId) {
-      return { allowed: false, refusal: 'not-found' };
-    }
-
-    if (name === 'locked') {
-      return {
-        allowed: false,
-        refusal: new CodedHttpException(403, 'NOTE_LOCKED', t('common.forbidden.action')),
-      };
-    }
-
-    return { allowed: true, state: { owner: true } };
-  }
-
-  parse(topic: string): NoteParams | null {
-    const match = /^note:([\w~-]+)$/.exec(topic);
-
-    return match ? { id: match[1] } : null;
-  }
-}
-
-@Module({ providers: [{ provide: DatabaseService, useValue: {} }], exports: [DatabaseService] })
-class StubDatabaseModule {}
-
-/** Stands in for AuthModule, which LiveModule imports, with the stub session lookup. */
-@Module({ providers: [{ provide: AuthService, useValue: new StubAuthService() }], exports: [AuthService] })
-class StubAuthModule {}
-
-/** Stands in for ActorContextTransportModule, which LiveModule imports, with the real frame scope alone. */
-@Module({ imports: [AuditContextModule], providers: [WsActorScope], exports: [WsActorScope] })
-class StubActorContextTransportModule {}
-
-/** Stands in for I18nConfigModule, which LiveModule imports: every connection reads in the fallback locale. */
-@Module({
-  providers: [
-    { provide: LocaleResolutionService, useValue: { resolve: async (): Promise<string> => FALLBACK_LOCALE } },
-  ],
-  exports: [LocaleResolutionService],
-})
-class StubI18nConfigModule {}
-
-/**
- * A feature that publishes, as a provider in a `libs/api/*` feature lib would:
- * it knows only `@bge/live`'s token, and its module imports nothing of the
- * live namespace's (#1533).
- */
-@Injectable()
-class PublishingFeature {
-  constructor(@Inject(LIVE_PUBLISHER) readonly publisher: LivePublisher) {}
-}
-
-/** Not global, and imports nothing, so `LIVE_PUBLISHER` reaches it only if LiveModule is global. */
-@Module({ providers: [PublishingFeature] })
-class PublishingFeatureModule {}
-
-/** A role graph with no grants: no live handler asks `PoliciesGuard` for one (#1533). */
-const roleGraph = (userId: string): UserWithRoles =>
-  ({ id: userId, householdMember: [], eventsAttended: [], permissions: [], roles: [] }) as unknown as UserWithRoles;
-
-interface Frame {
-  readonly args: unknown[];
-  readonly event: string;
-}
-
-/**
  * The live namespace over a real socket.io server and client (#1533). A live
  * topic type decides who may follow its live topics, as the subscriber, and
  * the gateway is the boundary that enforces it: only a socket the type allowed
  * is ever in a live topic's room, so only it hears a publish.
  */
 describe('LiveGateway (over a real socket) (#1533)', () => {
+  let harness: LiveHarness;
   let app: INestApplication;
-  let baseUrl: string;
   let namespace: Namespace;
   let note: NoteTopicType;
   let publisher: LivePublisher;
   let attachedPublisher: unknown;
-  const sockets: ClientSocket[] = [];
-  const throttlerStorage = new ThrottlerStorageService();
 
   beforeAll(async () => {
-    // The publisher is attached the namespace the gateway initialised, which
-    // the spec reads through to inspect a room's members.
-    const attach = jest.spyOn(SocketLivePublisher.prototype, 'attach');
-
-    const moduleRef = await Test.createTestingModule({
-      imports: [
-        ClsModule.forRoot({ global: true }),
-        AuditContextModule,
-        PermissionsModule,
-        I18nModule.forRoot({
-          fallbackLanguage: FALLBACK_LOCALE,
-          loaderOptions: { path: I18N_CATALOG_DIR, watch: false },
-          resolvers: [ClsLocaleResolver],
-        }),
-        ThrottlerModule.forRoot({
-          throttlers: createThrottlers({ getOrThrow: <T>(key: string) => THROTTLE_CONFIG[key] as T }),
-          storage: throttlerStorage,
-        }),
-        // As AppModule mounts it.
-        LiveModule,
-        PublishingFeatureModule,
-      ],
-      providers: [NoteTopicType],
-    })
-      .overrideModule(DatabaseModule)
-      .useModule(StubDatabaseModule)
-      .overrideModule(AuthModule)
-      .useModule(StubAuthModule)
-      .overrideModule(ActorContextTransportModule)
-      .useModule(StubActorContextTransportModule)
-      .overrideModule(I18nConfigModule)
-      .useModule(StubI18nConfigModule)
-      .overrideProvider(PermissionsService)
-      .useValue({ getUserRoleGraph: async (userId: string) => roleGraph(userId) })
-      .overrideProvider(PERMISSIONS_CACHE)
-      .useValue({})
-      .compile();
-
-    app = moduleRef.createNestApplication({ logger: false });
-    await app.listen(0, '127.0.0.1');
-    baseUrl = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}`;
-    namespace = attach.mock.calls[0][0];
-    attachedPublisher = attach.mock.contexts[0];
-    attach.mockRestore();
-    note = app.get(NoteTopicType);
-    publisher = app.get<LivePublisher>(LIVE_PUBLISHER);
+    harness = await startLiveHarness();
+    ({ app, attachedPublisher, namespace, note, publisher } = harness);
   });
 
   afterEach(async () => {
-    for (const socket of sockets.splice(0)) {
-      socket.disconnect();
-    }
-
-    // Tests reuse live topics, so each starts once the server has let every
-    // earlier socket go and no room still holds one.
-    for (let attempt = 0; attempt < 100 && namespace.sockets.size > 0; attempt++) {
-      await delay(10);
-    }
-
-    expect(namespace.sockets.size).toBe(0);
-    throttlerStorage.onApplicationShutdown();
-    throttlerStorage.storage.clear();
-    note.subscribers.length = 0;
-    jest.restoreAllMocks();
+    await harness.reset();
   });
 
   afterAll(async () => {
-    await app.close();
+    await harness.close();
   });
 
-  const connectedAs = async (userId: string): Promise<ClientSocket> => {
-    const socket = io(`${baseUrl}/live`, {
-      autoConnect: false,
-      forceNew: true,
-      reconnection: false,
-      transports: ['websocket'],
-      auth: { token: tokenOf(userId) },
-    });
-    sockets.push(socket);
+  const connectedAs = (userId: string): Promise<ClientSocket> => harness.connectedAs(userId);
+  const framesOf = (socket: ClientSocket): Frame[] => harness.framesOf(socket);
 
-    await new Promise<void>((resolve, reject) => {
-      socket.once('connect', resolve);
-      socket.once('connect_error', reject);
-      socket.connect();
-    });
-
-    return socket;
-  };
-
-  /** Every frame `socket` receives from now on, in order. */
-  const framesOf = (socket: ClientSocket): Frame[] => {
-    const frames: Frame[] = [];
-    socket.onAny((event: string, ...args: unknown[]) => frames.push({ event, args }));
-
-    return frames;
-  };
-
-  /**
-   * Sends a subscribe and resolves with its answer: `topic:subscribed` or the
-   * refusal on `exception`, told apart by the frame's correlation id.
-   */
-  const subscribe = (
-    socket: ClientSocket,
-    frame: Record<string, unknown>,
-  ): Promise<{ refused: WsErrorPayload } | { subscribed: LiveSubscribed<unknown> }> =>
-    new Promise((resolve) => {
-      const ours = (payload: { correlationId?: unknown }) => payload.correlationId === frame['correlationId'];
-      const onSubscribed = (payload: LiveSubscribed<unknown>) => {
-        if (ours(payload)) {
-          stop();
-          resolve({ subscribed: payload });
-        }
-      };
-
-      const onRefused = (payload: WsErrorPayload) => {
-        if (ours(payload)) {
-          stop();
-          resolve({ refused: payload });
-        }
-      };
-
-      const stop = () => {
-        socket.off(LiveEvents.Subscribed, onSubscribed);
-        socket.off(WsErrorEvents.Exception, onRefused);
-      };
-
-      socket.on(LiveEvents.Subscribed, onSubscribed);
-      socket.on(WsErrorEvents.Exception, onRefused);
-      socket.emit(LiveEvents.Subscribe, frame);
-    });
-
-  const subscribeTo = (socket: ClientSocket, topic: string) =>
-    subscribe(socket, { correlationId: randomUUID(), topic });
-
-  /** Subscribes and fails the test unless it is answered `topic:subscribed`. */
-  const subscribed = async (socket: ClientSocket, topic: string): Promise<LiveSubscribed<unknown>> => {
-    const answer = await subscribeTo(socket, topic);
-    if (!('subscribed' in answer)) {
-      throw new Error(`Subscribe to ${topic} refused: ${JSON.stringify(answer.refused)}`);
-    }
-
-    return answer.subscribed;
-  };
+  const membersOf = (topic: string): string[] => harness.membersOf(topic);
+  const sentinel = (socket: ClientSocket, userId: string): Promise<void> => harness.sentinel(socket, userId);
+  const subscribe = (socket: ClientSocket, frame: Record<string, unknown>): Promise<SubscribeAnswer> =>
+    harness.subscribe(socket, frame);
+  const subscribed = (socket: ClientSocket, topic: string): Promise<LiveSubscribed<unknown>> =>
+    harness.subscribed(socket, topic);
 
   /** Subscribes and fails the test unless it is refused. */
   const refused = async (socket: ClientSocket, frame: Record<string, unknown>): Promise<WsErrorPayload> => {
@@ -363,29 +80,6 @@ describe('LiveGateway (over a real socket) (#1533)', () => {
     }
 
     return answer.refused;
-  };
-
-  /**
-   * Sends `socket`'s user a sentinel through their own `user:` room and waits
-   * for it. A socket hears its frames in order, so anything published before
-   * it has arrived by the time it does.
-   */
-  const sentinel = async (socket: ClientSocket, userId: string): Promise<void> => {
-    const arrived = new Promise<void>((resolve) => socket.once('sentinel', () => resolve()));
-    namespace.to(userRoom(userId)).emit('sentinel', {});
-    await arrived;
-  };
-
-  /** The socket ids in a live topic's room, as the adapter holds them, whether or not they are connected. */
-  const membersOf = (topic: string): string[] => [...(namespace.adapter.rooms.get(liveTopicRoom(topic)) ?? [])];
-
-  /** Resolves once `predicate` holds, polling briefly. */
-  const until = async (predicate: () => boolean): Promise<void> => {
-    for (let attempt = 0; attempt < 100 && !predicate(); attempt++) {
-      await delay(10);
-    }
-
-    expect(predicate()).toBe(true);
   };
 
   /**
