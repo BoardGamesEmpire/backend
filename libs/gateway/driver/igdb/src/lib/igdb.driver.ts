@@ -6,7 +6,7 @@ import type { Observable } from 'rxjs';
 import { defer, EMPTY, from, merge, of } from 'rxjs';
 import { catchError, endWith, expand, filter, map, mergeMap, reduce, shareReplay, tap } from 'rxjs/operators';
 import type { IgdbRequest } from './client/igdb-client.interface';
-import { IgdbCaller } from './igdb-caller';
+import { DEFAULT_RATE_LIMIT_RETRY_MS, IgdbCaller, isRateLimit } from './igdb-caller';
 import {
   IGDB_CONTENT_TYPES,
   IGDB_PLATFORM_TYPES,
@@ -57,8 +57,11 @@ export interface IgdbDriverOptions {
  */
 export class IgdbDriver implements DataGatewayDriver {
   private readonly caller: IgdbCaller;
+  private readonly rateLimitRetryMs: number;
 
   constructor(private readonly options: IgdbDriverOptions) {
+    // A throttled call reports the wait the caller's own retry used (#1770).
+    this.rateLimitRetryMs = options.timing?.rateLimitRetryMs ?? DEFAULT_RATE_LIMIT_RETRY_MS;
     this.caller = new IgdbCaller({
       fetch: options.fetch,
       clientId: options.clientId,
@@ -66,7 +69,7 @@ export class IgdbDriver implements DataGatewayDriver {
       tokenUrl: options.tokenUrl,
       baseUrl: options.baseUrl,
       logger: options.logger,
-      rateLimitRetryMs: options.timing?.rateLimitRetryMs,
+      rateLimitRetryMs: this.rateLimitRetryMs,
     });
   }
 
@@ -206,6 +209,20 @@ export class IgdbDriver implements DataGatewayDriver {
         }),
 
         catchError((err) => {
+          // A 429 the caller's retry couldn't absorb ends the search throttled (#1770).
+          if (isRateLimit(err)) {
+            this.logger.warn(`searchGames was throttled by IGDB for query '${request.query}'`);
+
+            return [
+              {
+                correlationId: request.correlationId,
+                status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
+                retryAfterMs: this.rateLimitRetryMs,
+              },
+              { correlationId: request.correlationId, status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE },
+            ] satisfies proto.GatewaySearchResult[];
+          }
+
           const message = err instanceof Error ? err.message : String(err);
           this.logger.error(`searchGames failed for query '${request.query}': ${message}`);
 
@@ -269,6 +286,16 @@ export class IgdbDriver implements DataGatewayDriver {
 
     return merge(noGames$, game$).pipe(
       catchError((err) => {
+        if (isRateLimit(err)) {
+          this.logger.warn(`fetchGame was throttled by IGDB for externalId '${request.externalId}'`);
+
+          return of({
+            correlationId: request.correlationId,
+            status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
+            retryAfterMs: this.rateLimitRetryMs,
+          } satisfies proto.FetchGameResponse);
+        }
+
         const message = err instanceof Error ? err.message : String(err);
         this.logger.error(`fetchGame failed for externalId '${request.externalId}': ${message}`);
 
@@ -297,6 +324,16 @@ export class IgdbDriver implements DataGatewayDriver {
       }),
 
       catchError((err) => {
+        if (isRateLimit(err)) {
+          this.logger.warn(`fetchExpansions was throttled by IGDB for baseExternalId '${request.baseExternalId}'`);
+
+          return of({
+            correlationId: request.correlationId,
+            status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
+            retryAfterMs: this.rateLimitRetryMs,
+          } satisfies proto.GatewaySearchResult);
+        }
+
         const message = err instanceof Error ? err.message : String(err);
         this.logger.error(`fetchExpansions failed for baseExternalId '${request.baseExternalId}': ${message}`);
 

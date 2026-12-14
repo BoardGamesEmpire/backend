@@ -1,0 +1,123 @@
+import type { DriverLogger } from '@boardgamesempire/gateway-driver-contract';
+import { createFakeFetch } from '@boardgamesempire/gateway-driver-contract-testing';
+import * as proto from '@boardgamesempire/proto-gateway';
+import { firstValueFrom } from 'rxjs';
+import { toArray } from 'rxjs/operators';
+import { BoardGameGeekDriver } from './boardgamegeek.driver';
+
+const silent: DriverLogger = {
+  debug: () => undefined,
+  info: () => undefined,
+  warn: () => undefined,
+  error: () => undefined,
+};
+
+type DriverOptions = ConstructorParameters<typeof BoardGameGeekDriver>[0];
+
+const driverOver = (fetch: DriverOptions['fetch']) =>
+  new BoardGameGeekDriver({
+    fetch,
+    apiKey: 'test-key',
+    version: '0.0.0-test',
+    logger: silent,
+    timing: { rateLimitRetryMs: 1 },
+  });
+
+/** Every 429 names no wait, so the caller retries after its own 1ms, and is refused again. */
+const alwaysThrottled = () => createFakeFetch(() => ({ status: 429, statusText: 'Too Many Requests' }));
+
+/** A 429 asking for longer than the caller's 30-second cap, which it doesn't retry. */
+const throttledPastTheCap = () =>
+  createFakeFetch(() => ({ status: 429, statusText: 'Too Many Requests', headers: { 'retry-after': '120' } }));
+
+const search = (driver: BoardGameGeekDriver) =>
+  firstValueFrom(driver.searchGames({ correlationId: 'c', query: 'catan' }).pipe(toArray()));
+
+const fetchGame = (driver: BoardGameGeekDriver) =>
+  firstValueFrom(driver.fetchGame({ correlationId: 'c', externalId: '13' }));
+
+const fetchExpansions = (driver: BoardGameGeekDriver) =>
+  firstValueFrom(driver.fetchExpansions({ correlationId: 'c', baseExternalId: '13' }).pipe(toArray()));
+
+// A 429 the caller's one retry can't absorb is throttled, not an error, so
+// the server waits and asks again rather than read it as a failure (#1770).
+describe('BoardGameGeekDriver when BGG throttles past its retry (#1770)', () => {
+  describe('a 429 on the retry', () => {
+    it('answers a search RATE_LIMITED with the wait it used, then SOURCE_DONE', async () => {
+      const fetch = alwaysThrottled();
+
+      await expect(search(driverOver(fetch))).resolves.toEqual([
+        { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED, retryAfterMs: 1 },
+        { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE },
+      ]);
+      expect(fetch.requests).toHaveLength(2);
+    });
+
+    it('answers a fetch RATE_LIMITED with the wait it used, and no game', async () => {
+      await expect(fetchGame(driverOver(alwaysThrottled()))).resolves.toEqual({
+        correlationId: 'c',
+        status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
+        retryAfterMs: 1,
+      });
+    });
+
+    it('answers an expansion list RATE_LIMITED with the wait it used, alone', async () => {
+      await expect(fetchExpansions(driverOver(alwaysThrottled()))).resolves.toEqual([
+        { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED, retryAfterMs: 1 },
+      ]);
+    });
+  });
+
+  describe('a Retry-After past the cap', () => {
+    it('answers a search RATE_LIMITED with the wait BGG asked for, then SOURCE_DONE', async () => {
+      const fetch = throttledPastTheCap();
+
+      await expect(search(driverOver(fetch))).resolves.toEqual([
+        { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED, retryAfterMs: 120_000 },
+        { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE },
+      ]);
+      expect(fetch.requests).toHaveLength(1);
+    });
+
+    it('answers a fetch RATE_LIMITED with the wait BGG asked for', async () => {
+      await expect(fetchGame(driverOver(throttledPastTheCap()))).resolves.toEqual({
+        correlationId: 'c',
+        status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
+        retryAfterMs: 120_000,
+      });
+    });
+
+    it('answers an expansion list RATE_LIMITED with the wait BGG asked for', async () => {
+      await expect(fetchExpansions(driverOver(throttledPastTheCap()))).resolves.toEqual([
+        { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED, retryAfterMs: 120_000 },
+      ]);
+    });
+  });
+
+  describe('other failures', () => {
+    const failing = () => createFakeFetch(() => ({ status: 500, statusText: 'Internal Server Error' }));
+
+    it('still answer a search ERROR', async () => {
+      const frames = await search(driverOver(failing()));
+
+      expect(frames.map(({ status }) => status)).toEqual([proto.ResultStatus.RESULT_STATUS_ERROR]);
+    });
+
+    it('still answer a fetch ERROR', async () => {
+      await expect(fetchGame(driverOver(failing()))).resolves.toMatchObject({
+        status: proto.ResultStatus.RESULT_STATUS_ERROR,
+      });
+    });
+
+    it('still answer a malformed external id ERROR', async () => {
+      const driver = driverOver(alwaysThrottled());
+
+      await expect(
+        firstValueFrom(driver.fetchGame({ correlationId: 'c', externalId: 'not-a-number' })),
+      ).resolves.toMatchObject({ status: proto.ResultStatus.RESULT_STATUS_ERROR });
+      await expect(
+        firstValueFrom(driver.fetchExpansions({ correlationId: 'c', baseExternalId: 'not-a-number' }).pipe(toArray())),
+      ).resolves.toEqual([expect.objectContaining({ status: proto.ResultStatus.RESULT_STATUS_ERROR })]);
+    });
+  });
+});

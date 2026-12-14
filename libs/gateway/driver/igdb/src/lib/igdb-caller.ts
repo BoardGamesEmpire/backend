@@ -11,6 +11,9 @@ import { IgdbQuery } from './client/igdb-query';
 const UNAUTHORIZED = 401;
 const TOO_MANY_REQUESTS = 429;
 
+/** The wait before retrying a 429; IGDB names none and allows 4 requests a second. */
+export const DEFAULT_RATE_LIMIT_RETRY_MS = 1000;
+
 export interface IgdbCallerOptions {
   /** IGDB's API. Defaults to `https://api.igdb.com/v4`. */
   baseUrl?: string;
@@ -70,9 +73,9 @@ export class IgdbCaller {
           return from(this.refreshAccessToken()).pipe(switchMap(() => attempt()));
         }
 
-        if (err instanceof IgdbHttpError && err.status === TOO_MANY_REQUESTS) {
+        if (isRateLimit(err)) {
           this.options.logger.warn('Rate limit exceeded, retrying request...');
-          return timer(this.options.rateLimitRetryMs ?? 1000).pipe(switchMap(() => attempt()));
+          return timer(this.options.rateLimitRetryMs ?? DEFAULT_RATE_LIMIT_RETRY_MS).pipe(switchMap(() => attempt()));
         }
 
         return throwError(() => err);
@@ -114,4 +117,9 @@ export class IgdbCaller {
     this.accessToken = token.access_token;
     this.options.logger.info('IGDB access token refreshed');
   }
+}
+
+/** A 429 as the query throws it, which a call that still sees one answers throttled (#1770). */
+export function isRateLimit(err: unknown): err is IgdbHttpError {
+  return err instanceof IgdbHttpError && err.status === TOO_MANY_REQUESTS;
 }
