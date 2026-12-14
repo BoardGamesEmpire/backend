@@ -426,27 +426,49 @@ describe('OccurrenceLiveService (#1747)', () => {
       },
     );
 
-    // One rule for the time a write works with: the time the request began,
-    // which the domain event carries as `initiatedAt`. The date is judged on
-    // it and stamped with it, so the stamp and the audit agree even when the
-    // event's lock waited (#1747).
+    // One rule for the time a change works with: the time it took the event's
+    // lock, which the domain event carries as `initiatedAt`. The date is
+    // judged on it and stamped with it, so the stamp and the audit agree, and
+    // no stamp is earlier than a change that committed while the lock waited
+    // (#1747).
     it.each(actions)(
-      '$name judges and stamps the date at the time the request began, even when the lock waited (#1747)',
+      '$name judges and stamps the date at the time it took the event’s lock, after the lock waited (#1747)',
       async ({ name, column, row }) => {
+        const locked = new Date(NOW.getTime() + 30 * 60_000);
         dateIs(row());
         db.$queryRaw.mockImplementation((async (query: unknown) => {
           order.push(rawQueryText(query));
-          jest.setSystemTime(new Date(NOW.getTime() + 30 * 60_000));
+          jest.setSystemTime(locked);
           return [];
         }) as never);
 
         await service[name]('event-1', 'occ-1');
 
         const [{ data }] = db.eventOccurrence.update.mock.calls[0] as [{ data: Record<string, unknown> }];
-        expect(data[column]).toEqual(NOW);
-        expect(emitter.emit.mock.calls[0][1].initiatedAt).toEqual(NOW);
+        expect(data[column]).toEqual(locked);
+        expect(emitter.emit.mock.calls[0][1].initiatedAt).toEqual(locked);
       },
     );
+
+    // The race the rule closes: an end that waited on the lock while a host
+    // reopened the date stamps its end after that reopening, never before
+    // it, so the date doesn't read as ended before it was reopened (#1747).
+    it('ends a date reopened while the end waited on the lock no earlier than the reopening (#1747)', async () => {
+      const reopenedAt = new Date(NOW.getTime() + 10 * 60_000);
+      const locked = new Date(NOW.getTime() + 11 * 60_000);
+      dateIs(liveDate({ reopenedAt, reopenedById: 'user-host' }));
+      db.$queryRaw.mockImplementation((async (query: unknown) => {
+        order.push(rawQueryText(query));
+        jest.setSystemTime(locked);
+        return [];
+      }) as never);
+
+      const ended = await service.endOccurrence('event-1', 'occ-1');
+
+      expect(ended.endedAt).toEqual(locked);
+      expect(ended.endsAt).toEqual(locked);
+      expect(ended.endedAt?.getTime()).toBeGreaterThan(reopenedAt.getTime());
+    });
 
     // getActingUserId answers 403 for an actor with no user behind it.
     it.each(actions)(

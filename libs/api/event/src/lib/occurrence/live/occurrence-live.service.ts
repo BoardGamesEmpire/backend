@@ -89,9 +89,11 @@ export class OccurrenceLiveService {
    * The write takes the event's row lock, `FOR NO KEY UPDATE`, as every write
    * to its dates does, the event's cancel included, and reads the date and the
    * setting under it, so the checks judge the date the write meets. They judge
-   * it at `initiatedAt`, and the write stamps that time, as `readLiveClock`
-   * sets out. Two hosts opening at once take turns, and the second is told the
-   * date is live already, rather than moving when it went live.
+   * it at `decidedAt`, the time the lock was taken, and the write stamps that
+   * time, as `readLiveClock` sets out: a change that committed while this one
+   * waited is never stamped after this one's, so an end can't precede the
+   * reopening it ends. Two hosts opening at once take turns, and the second is
+   * told the date is live already, rather than moving when it went live.
    *
    * The ceiling is built from the column the change stamps, which the route's
    * check names too. The open permission lists the live columns, and the edit
@@ -105,7 +107,6 @@ export class OccurrenceLiveService {
    * a writer that doesn't take the event's lock.
    */
   private async change(eventId: string, occurrenceId: string, change: LiveChange): Promise<OccurrenceDetail> {
-    const initiatedAt = new Date();
     const actingUserId = resolveActingUserIdOrNull(this.abilityService);
 
     // Only the id: this read answers 404 and names the date whose votes and
@@ -124,6 +125,7 @@ export class OccurrenceLiveService {
     try {
       const { before, updated, canReadPolicy, clock } = await this.db.$transaction(async (tx) => {
         await lockLiveEventDates(tx, eventId);
+        const decidedAt = new Date();
 
         // eslint-disable-next-line no-restricted-syntax -- single-row read and write by id, not a collection read
         const ceiling = this.abilityService.getCurrentResourceConditions(
@@ -144,7 +146,7 @@ export class OccurrenceLiveService {
         // ends (#1747). After the ceiling, as every refusal of state is.
         await assertEventNotArchived(tx, eventId);
 
-        const clock = await readLiveClock(tx, initiatedAt);
+        const clock = await readLiveClock(tx, decidedAt);
         // Worked out once, so every check of the change reads the same state.
         change.check(current, deriveLiveState(current, clock).liveState, clock.now);
 
@@ -178,7 +180,7 @@ export class OccurrenceLiveService {
             reopenedAt: updated.reopenedAt,
           },
           { occurrenceLabel: updated.label, actingUserId },
-          initiatedAt,
+          clock.now,
         ),
       );
 

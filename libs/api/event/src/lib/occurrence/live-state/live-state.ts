@@ -121,6 +121,8 @@ function automaticEnd(
  * than the hours ago, or the scheduled end is ahead. A date whose end is
  * before its start ends at its start ({@link dateEnd}), and a start ahead of
  * `now` is less than the hours ago, so the `endDate` arm can test the column.
+ * That arm needs a start: a date with no start has no scheduled end, whatever
+ * its `endDate` holds, so its hours count from the open alone.
  */
 export function liveDateWhere(clock: LiveClock): Prisma.EventOccurrenceWhereInput {
   const hoursAgo = new Date(clock.now.getTime() - clock.autoEndHours * HOUR_MS);
@@ -133,7 +135,11 @@ export function liveDateWhere(clock: LiveClock): Prisma.EventOccurrenceWhereInpu
       { reopenedAt: { gt: hoursAgo } },
       {
         reopenedAt: null,
-        OR: [{ openedAt: { gt: hoursAgo } }, { startDate: { gt: hoursAgo } }, { endDate: { gt: clock.now } }],
+        OR: [
+          { openedAt: { gt: hoursAgo } },
+          { startDate: { gt: hoursAgo } },
+          { startDate: { not: null }, endDate: { gt: clock.now } },
+        ],
       },
     ],
   };

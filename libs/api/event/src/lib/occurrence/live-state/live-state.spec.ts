@@ -216,7 +216,11 @@ describe('liveDateWhere (#1747)', () => {
         { reopenedAt: { gt: hoursAgo } },
         {
           reopenedAt: null,
-          OR: [{ openedAt: { gt: hoursAgo } }, { startDate: { gt: hoursAgo } }, { endDate: { gt: NOW } }],
+          OR: [
+            { openedAt: { gt: hoursAgo } },
+            { startDate: { gt: hoursAgo } },
+            { startDate: { not: null }, endDate: { gt: NOW } },
+          ],
         },
       ],
     });

@@ -346,6 +346,34 @@ describe('opening, ending and reopening a date (#1747)', () => {
     expect(await browsed()).toBeUndefined();
   });
 
+  // A date with no start has no scheduled end, whatever its endDate column
+  // holds, so it runs the setting's hours from its open and then leaves the
+  // lists, as its state reads Ended (#1747).
+  it('drops an event from browse once its date with no start has run the setting’s hours, even with an end ahead', async () => {
+    const [host, viewer] = await Promise.all([actors.user(), actors.user()]);
+    const { eventId, date } = await arrange(host, { reach: Reach.Public });
+    await acted(host, eventId, date.id, 'open');
+    const browsed = async () =>
+      listEventsEnvelope(
+        await request(baseUrl).get(`${BROWSE_PATH}?limit=100`).set(viewer.headers).expect(200),
+        'GET /api/events/browse?limit=100',
+      ).events.find(({ id }) => id === eventId);
+    const hours = await autoEndHours();
+    // The start taken off the row, its end two days ahead.
+    await db.client.eventOccurrence.update({
+      where: { id: date.id },
+      data: { startDate: null, endDate: hoursFromNow(48) },
+    });
+
+    // Control: just opened, the date is live and keeps its event listed.
+    expect((await browsed())?.status).toBe(EventStatus.Ongoing);
+
+    // Opened more than the setting's hours ago, it has ended on its own.
+    await db.client.eventOccurrence.update({ where: { id: date.id }, data: { openedAt: hoursFromNow(-(hours + 1)) } });
+
+    expect(await browsed()).toBeUndefined();
+  });
+
   // The row keeps only the latest of each, and the audit log keeps every one,
   // through the domain events (#1747).
   it('records each open, end and reopen in the audit log, with the live columns before and after', async () => {
