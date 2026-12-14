@@ -1745,7 +1745,7 @@ describe('EventGameNominationService', () => {
     expect(db.eventGame.create).not.toHaveBeenCalled();
   });
 
-  it('nominate emits a NominationCreatedEvent with the created row snapshot', async () => {
+  it('nominate emits a NominationCreatedEvent with the created row snapshot, and the nominator as the acting user (#1783)', async () => {
     db.eventPolicy.findUnique.mockResolvedValue({
       gameAdditionMode: 'RequiresVote',
       votingWindowHours: null,
@@ -1771,6 +1771,7 @@ describe('EventGameNominationService', () => {
       status: NominationStatus.Open,
       votingDeadline: null,
     });
+    expect(emitted.actingUserId).toBe('user-1');
   });
 
   // A Direct-mode nomination passes as it is made, and its game joins the

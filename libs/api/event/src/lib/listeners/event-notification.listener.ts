@@ -1,4 +1,10 @@
-import { DatabaseService, InviteType, NominationStatus, NotificationType } from '@bge/database';
+import {
+  DatabaseService,
+  EventParticipationStatus,
+  InviteType,
+  NominationStatus,
+  NotificationType,
+} from '@bge/database';
 import { SHOWN_NAME_SELECT, shownName } from '@bge/household';
 import type { InviteAcceptedEvent, InviteCreatedEvent, InviteDeclinedEvent, InviteSnapshot } from '@bge/invites';
 import { InviteEvents } from '@bge/invites';
@@ -10,7 +16,6 @@ import { OnEvent } from '@nestjs/event-emitter';
 import { AttendeeEvents } from '../attendee/constants';
 import type { AttendeeRemovedEvent, AttendeeStatusUpdatedEvent } from '../attendee/events/attendee.events';
 import { EventEvents } from '../constants/event-events.constant';
-import { NOT_REMOVED } from '../constants/not-removed.constant';
 import type { EventCreatedEvent, EventDeletedEvent } from '../events/event.events';
 import { receivedEventInviteWhere } from '../invite/received-event-invites';
 import type { EventCancelledEvent, EventReopenedEvent } from '../lifecycle/events/event-lifecycle.events';
@@ -296,9 +301,15 @@ export class EventNotificationListener {
     return user ? shownName(user) : null;
   }
 
+  /**
+   * Tells the attendees still coming, except the nominator, who is the one
+   * acting. Attendees who answered not attending hear nothing, as with the
+   * lineup's additions and removals (#1783).
+   */
   @OnEvent(NominationEvent.NominationCreated, { async: true })
   async onNominationCreated(event: NominationCreatedEvent): Promise<void> {
-    const { id: nominationId, eventId, platformGameId, nominatedById } = event.after;
+    const { actingUserId } = event;
+    const { id: nominationId, eventId, platformGameId } = event.after;
 
     try {
       const [eventRecord, platformGame] = await Promise.all([
@@ -318,28 +329,22 @@ export class EventNotificationListener {
         );
       }
 
-      // Notify all attendees except the nominator
-      const attendees = await this.db.eventAttendee.findMany({
-        where: { eventId, userId: { not: null }, ...NOT_REMOVED },
-        select: { userId: true, id: true },
-      });
+      const recipients = withoutActor(await usersStillComing(this.db, eventId), actingUserId);
 
-      const inputs: CreateNotificationInput[] = attendees
-        .filter((a) => a.id !== nominatedById && a.userId)
-        .map((a) => ({
-          userId: a.userId!,
-          type: NotificationType.GameNominated,
-          payload: {
-            eventId,
-            eventTitle: eventRecord.title,
-            nominationId,
-            nominatedGameSubtitle: platformGame.game.subtitle,
-            nominatedGameTitle: platformGame.game.title,
-          },
-        }));
-
-      if (inputs.length > 0) {
-        await this.notifications.createMany(inputs);
+      if (recipients.length > 0) {
+        await this.notifications.createMany(
+          recipients.map((userId) => ({
+            userId,
+            type: NotificationType.GameNominated,
+            payload: {
+              eventId,
+              eventTitle: eventRecord.title,
+              nominationId,
+              nominatedGameSubtitle: platformGame.game.subtitle,
+              nominatedGameTitle: platformGame.game.title,
+            },
+          })),
+        );
       }
     } catch (err) {
       logFailure(this.logger, `Failed to notify on NominationCreated nominationId=${nominationId}`, err);
@@ -355,7 +360,7 @@ export class EventNotificationListener {
         where: { id: nominationId },
         select: {
           nominatedById: true,
-          nominatedBy: { select: { userId: true, removedAt: true } },
+          nominatedBy: { select: { userId: true, removedAt: true, status: true } },
           platformGame: {
             select: {
               id: true,
@@ -377,6 +382,14 @@ export class EventNotificationListener {
       if (nomination.nominatedBy.removedAt !== null) {
         return this.logger.debug(
           `Nominator was removed, skipping NominationResolved notification, nominationId=${nominationId}`,
+        );
+      }
+
+      // A nominator who has since answered not attending likely no longer
+      // cares how their nomination ended (#1783).
+      if (nomination.nominatedBy.status === EventParticipationStatus.NotAttending) {
+        return this.logger.debug(
+          `Nominator is not attending, skipping NominationResolved notification, nominationId=${nominationId}`,
         );
       }
 
@@ -419,16 +432,18 @@ export class EventNotificationListener {
   }
 
   /**
-   * Tells every attendee with an account who was not removed, except the
-   * person acting: the adder, or the host who approved or resolved a
-   * nomination, never its nominator then (#1781).
+   * Tells the attendees still coming, as a removal does, except the person
+   * acting (#1781) and the nominator of the game's nomination, whom its
+   * approval or pass already told that the game is in the lineup (#1783).
+   * On a direct add, and on a nomination passed as it was made, the two are
+   * the same person.
    */
   @OnEvent(NominationEvent.GameAddedToEvent, { async: true })
   async onGameAdded(event: GameAddedToEventEvent): Promise<void> {
     // The row's own eventId is null for occurrence-scoped games — use the
     // context field, which always carries the parent event id.
     const { eventId, actingUserId } = event;
-    const { platformGameId } = event.after;
+    const { platformGameId, nominationId } = event.after;
 
     try {
       const titles = await this.lineupGameTitles('GameAddedToEvent', eventId, platformGameId);
@@ -437,7 +452,11 @@ export class EventNotificationListener {
         return;
       }
 
-      const recipients = withoutActor(await usersNotRemoved(this.db, eventId), actingUserId);
+      const [stillComing, nominatorUserId] = await Promise.all([
+        usersStillComing(this.db, eventId),
+        this.nominatorUserId(nominationId),
+      ]);
+      const recipients = withoutActor(stillComing, actingUserId).filter((userId) => userId !== nominatorUserId);
 
       if (recipients.length > 0) {
         await this.notifications.createMany(
@@ -456,6 +475,20 @@ export class EventNotificationListener {
     } catch (err) {
       logFailure(this.logger, `Failed to notify on GameAddedToEvent eventId=${eventId}`, err);
     }
+  }
+
+  /** The user behind a nomination's nominator, or `null` for a game added without one (#1783). */
+  private async nominatorUserId(nominationId: string | null): Promise<string | null> {
+    if (nominationId === null) {
+      return null;
+    }
+
+    const nomination = await this.db.eventGameNomination.findUnique({
+      where: { id: nominationId },
+      select: { nominatedBy: { select: { userId: true } } },
+    });
+
+    return nomination?.nominatedBy.userId ?? null;
   }
 
   /**

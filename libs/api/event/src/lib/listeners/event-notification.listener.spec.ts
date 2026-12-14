@@ -13,13 +13,7 @@ import type { InviteSnapshot } from '@bge/invites';
 import { InviteAcceptedEvent, InviteCreatedEvent, InviteDeclinedEvent } from '@bge/invites';
 import { LineupRemovalReason, NotificationsService } from '@bge/notifications-service';
 import type { MockDatabaseService } from '@bge/testing';
-import {
-  createTestingModuleWithDb,
-  makeEvent,
-  makeEventAttendee,
-  makeHouseholdMember,
-  makePlatformGame,
-} from '@bge/testing';
+import { createTestingModuleWithDb, makeEvent, makeHouseholdMember, makePlatformGame } from '@bge/testing';
 import { Logger } from '@nestjs/common';
 import { AttendeeEvents } from '../attendee/constants';
 import { AttendeeRemovedEvent, AttendeeStatusUpdatedEvent } from '../attendee/events/attendee.events';
@@ -307,20 +301,8 @@ describe('EventNotificationListener', () => {
   });
 
   describe('onNominationCreated', () => {
-    it('notifies all attendees except the nominator', async () => {
-      db.event.findUnique.mockResolvedValue(makeEvent({ title: 'Game Night', createdById: 'user-host', id: 'ev-1' }));
-      db.platformGame.findUnique.mockResolvedValue(
-        stubPlatformGameWithGame({
-          id: 'plat-game-1',
-        }),
-      );
-      db.eventAttendee.findMany.mockResolvedValue([
-        makeEventAttendee({ id: 'att-nominator', userId: 'user-a', eventId: 'ev-1' }),
-        makeEventAttendee({ id: 'att-other', userId: 'user-b', eventId: 'ev-1' }),
-        makeEventAttendee({ id: 'att-another', userId: 'user-c', eventId: 'ev-1' }),
-      ]);
-
-      const event = new NominationCreatedEvent(
+    const nominationOf = (actingUserId: string | null) =>
+      new NominationCreatedEvent(
         {
           id: 'nom-1',
           eventId: 'ev-1',
@@ -331,55 +313,62 @@ describe('EventNotificationListener', () => {
           status: NominationStatus.Open,
           votingDeadline: null,
         },
+        actingUserId,
         new Date(),
       );
 
-      await listener.onNominationCreated(event);
+    beforeEach(() => {
+      db.event.findUnique.mockResolvedValue(makeEvent({ title: 'Game Night', createdById: 'user-host', id: 'ev-1' }));
+    });
 
-      expect(notifications.createMany).toHaveBeenCalledWith(
-        expect.arrayContaining([
-          expect.objectContaining({
-            userId: 'user-b',
-            type: NotificationType.GameNominated,
-          }),
-          expect.objectContaining({
-            userId: 'user-c',
-            type: NotificationType.GameNominated,
-          }),
-        ]),
-      );
+    // An attendee who answered not attending hears of nominations no more
+    // than of the lineup's additions and removals, and the nominator is the
+    // one acting (#1783).
+    it('tells the attendees still coming, except the nominator (#1783)', async () => {
+      db.platformGame.findUnique.mockResolvedValue(stubPlatformGameWithGame({ id: 'plat-game-1' }));
+      db.eventAttendee.findMany.mockResolvedValue([
+        { userId: 'user-a' },
+        { userId: 'user-b' },
+        { userId: 'user-c' },
+      ] as never);
 
-      // Should NOT include the nominator
-      const calls = notifications.createMany.mock.calls[0][0];
-      expect(calls.every((c: { userId: string }) => c.userId !== 'user-a')).toBe(true);
+      await listener.onNominationCreated(nominationOf('user-a'));
+
+      expect(db.eventAttendee.findMany).toHaveBeenCalledWith({
+        where: {
+          eventId: 'ev-1',
+          removedAt: null,
+          userId: { not: null },
+          status: { not: EventParticipationStatus.NotAttending },
+        },
+        select: { userId: true },
+      });
+      expect(notifications.createMany).toHaveBeenCalledWith([
+        expect.objectContaining({ userId: 'user-b', type: NotificationType.GameNominated }),
+        expect.objectContaining({ userId: 'user-c', type: NotificationType.GameNominated }),
+      ]);
+    });
+
+    it('leaves nobody out when the actor is not a user (#1783)', async () => {
+      db.platformGame.findUnique.mockResolvedValue(stubPlatformGameWithGame({ id: 'plat-game-1' }));
+      db.eventAttendee.findMany.mockResolvedValue([{ userId: 'user-a' }, { userId: 'user-b' }] as never);
+
+      await listener.onNominationCreated(nominationOf(null));
+
+      expect(notifications.createMany).toHaveBeenCalledWith([
+        expect.objectContaining({ userId: 'user-a' }),
+        expect.objectContaining({ userId: 'user-b' }),
+      ]);
     });
 
     // Two editions can share a title, so the subtitle tells them apart (#1306).
     it.each(['Asia', null])('carries the game subtitle %s as nominatedGameSubtitle (#1306)', async (subtitle) => {
-      db.event.findUnique.mockResolvedValue(makeEvent({ title: 'Game Night', createdById: 'user-host', id: 'ev-1' }));
       db.platformGame.findUnique.mockResolvedValue(
         stubPlatformGameWithGame({ id: 'plat-game-1' }, { id: 'game-1', title: 'Wingspan', subtitle }) as never,
       );
-      db.eventAttendee.findMany.mockResolvedValue([
-        makeEventAttendee({ id: 'att-nominator', userId: 'user-a', eventId: 'ev-1' }),
-        makeEventAttendee({ id: 'att-other', userId: 'user-b', eventId: 'ev-1' }),
-      ]);
+      db.eventAttendee.findMany.mockResolvedValue([{ userId: 'user-a' }, { userId: 'user-b' }] as never);
 
-      await listener.onNominationCreated(
-        new NominationCreatedEvent(
-          {
-            id: 'nom-1',
-            eventId: 'ev-1',
-            occurrenceId: null,
-            platformGameId: 'plat-game-1',
-            nominatedById: 'att-nominator',
-            suppliedFromId: 'gl-1',
-            status: NominationStatus.Open,
-            votingDeadline: null,
-          },
-          new Date(),
-        ),
-      );
+      await listener.onNominationCreated(nominationOf('user-a'));
 
       expect(db.platformGame.findUnique).toHaveBeenCalledWith({
         where: { id: 'plat-game-1' },
@@ -414,7 +403,7 @@ describe('EventNotificationListener', () => {
       db.eventGameNomination.findUnique.mockResolvedValue({
         nominatedById: 'att-1',
         ...(<any>{
-          nominatedBy: { userId: 'user-nominator', removedAt: null },
+          nominatedBy: { userId: 'user-nominator', removedAt: null, status: EventParticipationStatus.Attending },
           platformGame: { game: { title: 'Wingspan', subtitle: null } },
         }),
         platformGameId: 'plat-game-1',
@@ -478,7 +467,7 @@ describe('EventNotificationListener', () => {
     it.each(['Asia', null])('carries the game subtitle %s as nominatedGameSubtitle (#1306)', async (subtitle) => {
       db.eventGameNomination.findUnique.mockResolvedValue({
         nominatedById: 'att-1',
-        nominatedBy: { userId: 'user-nominator', removedAt: null },
+        nominatedBy: { userId: 'user-nominator', removedAt: null, status: EventParticipationStatus.Attending },
         platformGame: { game: { title: 'Wingspan', subtitle } },
         platformGameId: 'plat-game-1',
       } as never);
@@ -515,7 +504,7 @@ describe('EventNotificationListener', () => {
     it('does not notify a nominator a host has removed', async () => {
       db.eventGameNomination.findUnique.mockResolvedValue({
         nominatedById: 'att-1',
-        nominatedBy: { userId: 'user-nominator', removedAt: new Date() },
+        nominatedBy: { userId: 'user-nominator', removedAt: new Date(), status: EventParticipationStatus.Attending },
         platformGame: { game: { title: 'Wingspan', subtitle: null } },
         platformGameId: 'plat-game-1',
       } as never);
@@ -524,6 +513,31 @@ describe('EventNotificationListener', () => {
 
       expect(notifications.create).not.toHaveBeenCalled();
     });
+
+    // A nominator who has since answered not attending likely no longer
+    // cares how the nomination ended (#1783).
+    it.each([NominationStatus.Approved, NominationStatus.Rejected, NominationStatus.QuorumNotMet])(
+      'does not tell a nominator who answered not attending that it was %s (#1783)',
+      async (status) => {
+        db.eventGameNomination.findUnique.mockResolvedValue({
+          nominatedById: 'att-1',
+          nominatedBy: { userId: 'user-nominator', removedAt: null, status: EventParticipationStatus.NotAttending },
+          platformGame: { game: { title: 'Wingspan', subtitle: null } },
+          platformGameId: 'plat-game-1',
+        } as never);
+
+        await listener.onNominationResolved(makeResolvedEvent(status, null));
+
+        expect(db.eventGameNomination.findUnique).toHaveBeenCalledWith(
+          expect.objectContaining({
+            select: expect.objectContaining({
+              nominatedBy: { select: { userId: true, removedAt: true, status: true } },
+            }),
+          }),
+        );
+        expect(notifications.create).not.toHaveBeenCalled();
+      },
+    );
   });
 
   /**
@@ -1198,7 +1212,7 @@ describe('EventNotificationListener', () => {
     // A date's game names its event through the context field, the row's own
     // eventId being null, so both read the same event.
     it.each([null, 'occ-1'])(
-      'tells every attendee with an account except whoever added it, naming the game with its subtitle (occurrenceId %s) (#1271)',
+      'tells the attendees still coming except whoever added it, naming the game with its subtitle (occurrenceId %s) (#1271, #1783)',
       async (occurrenceId) => {
         db.eventAttendee.findMany.mockResolvedValue([
           { userId: 'user-a' },
@@ -1214,9 +1228,16 @@ describe('EventNotificationListener', () => {
           select: { id: true, game: { select: { title: true, subtitle: true } } },
         });
         expect(db.eventAttendee.findMany).toHaveBeenCalledWith({
-          where: { eventId: 'ev-1', removedAt: null, userId: { not: null } },
+          where: {
+            eventId: 'ev-1',
+            removedAt: null,
+            userId: { not: null },
+            status: { not: EventParticipationStatus.NotAttending },
+          },
           select: { userId: true },
         });
+        // A direct add has no nomination, so there is no nominator to read.
+        expect(db.eventGameNomination.findUnique).not.toHaveBeenCalled();
         expect(notifications.createMany).toHaveBeenCalledWith(
           ['user-a', 'user-b'].map((userId) => ({
             userId,
@@ -1233,32 +1254,39 @@ describe('EventNotificationListener', () => {
       },
     );
 
-    // #1781: approve and resolve named the nominator as the one adding the
-    // game, so the host who acted heard of it and the nominator didn't.
-    it('leaves out the host who approved or resolved a nomination, and tells the nominator (#1781)', async () => {
-      db.eventAttendee.findMany.mockResolvedValue([
-        { userId: 'user-nominator' },
-        { userId: 'user-host' },
-        { userId: 'user-b' },
-      ] as never);
+    describe('for a nomination a host approved or resolved', () => {
+      beforeEach(() => {
+        db.eventGameNomination.findUnique.mockResolvedValue({ nominatedBy: { userId: 'user-nominator' } } as never);
+      });
 
-      await listener.onGameAdded(elevation('user-host'));
+      // #1781: approve and resolve named the nominator as the one adding the
+      // game, so the host who acted heard of it. The nominator hears of it
+      // through the approval or pass alone (#1783).
+      it('leaves out both the host who acted and the nominator (#1781, #1783)', async () => {
+        db.eventAttendee.findMany.mockResolvedValue([
+          { userId: 'user-nominator' },
+          { userId: 'user-host' },
+          { userId: 'user-b' },
+        ] as never);
 
-      expect(notifications.createMany).toHaveBeenCalledWith([
-        expect.objectContaining({ userId: 'user-nominator', type: NotificationType.GameAddedToEvent }),
-        expect.objectContaining({ userId: 'user-b', type: NotificationType.GameAddedToEvent }),
-      ]);
-    });
+        await listener.onGameAdded(elevation('user-host'));
 
-    it('leaves nobody out when the actor is not a user (#1781)', async () => {
-      db.eventAttendee.findMany.mockResolvedValue([{ userId: 'user-nominator' }, { userId: 'user-host' }] as never);
+        expect(db.eventGameNomination.findUnique).toHaveBeenCalledWith({
+          where: { id: 'nom-1' },
+          select: { nominatedBy: { select: { userId: true } } },
+        });
+        expect(notifications.createMany).toHaveBeenCalledWith([
+          expect.objectContaining({ userId: 'user-b', type: NotificationType.GameAddedToEvent }),
+        ]);
+      });
 
-      await listener.onGameAdded(elevation(null));
+      it('still leaves out the nominator when the actor is not a user (#1781, #1783)', async () => {
+        db.eventAttendee.findMany.mockResolvedValue([{ userId: 'user-nominator' }, { userId: 'user-host' }] as never);
 
-      expect(notifications.createMany).toHaveBeenCalledWith([
-        expect.objectContaining({ userId: 'user-nominator' }),
-        expect.objectContaining({ userId: 'user-host' }),
-      ]);
+        await listener.onGameAdded(elevation(null));
+
+        expect(notifications.createMany).toHaveBeenCalledWith([expect.objectContaining({ userId: 'user-host' })]);
+      });
     });
 
     it("tells nobody when the event or the game can't be found, and logs it (#1271)", async () => {

@@ -235,6 +235,7 @@ export class EventGameNominationService {
           status: nomination.status,
           votingDeadline: nomination.votingDeadline,
         },
+        actingUserId,
         initiatedAt,
       ),
     );

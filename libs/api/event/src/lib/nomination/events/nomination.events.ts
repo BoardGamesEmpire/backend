@@ -11,10 +11,10 @@ import { NominationEvent } from '../constants';
  * Payloads carry ROW STATE (before/after snapshots) plus listener-facing
  * context fields; the acting actor, source, and correlationId live in CLS and
  * are read at handle time. The one exception is the acting user's id on
- * {@link GameAddedToEventEvent} and {@link GameRemovedFromEventEvent}, a
- * context field for the listener that spares them the notification, as the
- * attendee events carry it (#769, #1781). All
- * events here are audited by default (opt out per class with
+ * {@link NominationCreatedEvent}, {@link GameAddedToEventEvent} and
+ * {@link GameRemovedFromEventEvent}, a context field for the listener that
+ * spares them the notification, as the attendee events carry it (#769,
+ * #1781, #1783). All events here are audited by default (opt out per class with
  * `@Auditable(false)`); only before/after reach the audit row, so context
  * fields stay out of persistence.
  */
@@ -40,7 +40,15 @@ export class NominationCreatedEvent extends MutationEvent<EventGameNomination> {
   readonly subject = ResourceType.EventGameNomination;
   readonly subjectId: string;
 
-  constructor(after: NominationCreatedSnapshot, initiatedAt: Date) {
+  constructor(
+    after: NominationCreatedSnapshot,
+    /**
+     * The user who nominated, left out of the notification (#1783). `null`
+     * when the actor is not a user. Context for listeners, not audited.
+     */
+    public readonly actingUserId: string | null,
+    initiatedAt: Date,
+  ) {
     super(null, after, initiatedAt);
     this.subjectId = after.id;
   }
