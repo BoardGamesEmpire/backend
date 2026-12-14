@@ -11,9 +11,10 @@ import { NominationEvent } from '../constants';
  * Payloads carry ROW STATE (before/after snapshots) plus listener-facing
  * context fields; the acting actor, source, and correlationId live in CLS and
  * are read at handle time. The one exception is the acting user's id on
+ * {@link NominationCreatedEvent}, {@link GameAddedToEventEvent} and
  * {@link GameRemovedFromEventEvent}, a context field for the listener that
- * spares them the notification, as the attendee events carry it (#769). All
- * events here are audited by default (opt out per class with
+ * spares them the notification, as the attendee events carry it (#769,
+ * #1781, #1783). All events here are audited by default (opt out per class with
  * `@Auditable(false)`); only before/after reach the audit row, so context
  * fields stay out of persistence.
  */
@@ -39,7 +40,15 @@ export class NominationCreatedEvent extends MutationEvent<EventGameNomination> {
   readonly subject = ResourceType.EventGameNomination;
   readonly subjectId: string;
 
-  constructor(after: NominationCreatedSnapshot, initiatedAt: Date) {
+  constructor(
+    after: NominationCreatedSnapshot,
+    /**
+     * The user who nominated, left out of the notification (#1783). `null`
+     * when the actor is not a user. Context for listeners, not audited.
+     */
+    public readonly actingUserId: string | null,
+    initiatedAt: Date,
+  ) {
     super(null, after, initiatedAt);
     this.subjectId = after.id;
   }
@@ -160,12 +169,12 @@ export class GameAddedToEventEvent extends MutationEvent<EventGame> {
     /** Parent event id — the row's own `eventId` is null for occurrence-scoped games. */
     public readonly eventId: string,
     /**
-     * Attendee the addition is attributed to: the direct adder (also on the
-     * row as `addedById`), or the nominator when elevated from a nomination
-     * (row `addedById` is null). Context for notification exclusion — not
-     * the CLS actor.
+     * The user who acted: the direct adder, the nominator of a nomination
+     * passed as it was made, or whoever approved or resolved it, never the
+     * nominator then (#1781). `null` when the actor is not a user. Context
+     * for listeners, not audited.
      */
-    public readonly addedByAttendeeId: string,
+    public readonly actingUserId: string | null,
     initiatedAt: Date,
   ) {
     super(null, after, initiatedAt);

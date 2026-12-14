@@ -16,7 +16,7 @@ import {
 } from '@bge/database';
 import { t } from '@bge/i18n';
 import { logFailure } from '@bge/logger';
-import { AbilityService, ScopeComposer } from '@bge/permissions';
+import { AbilityService, resolveActingUserIdOrNull, ScopeComposer } from '@bge/permissions';
 import type { PaginatedRows, PaginationQueryDto } from '@bge/shared';
 import {
   BadRequestException,
@@ -133,6 +133,7 @@ export class EventGameNominationService {
 
   async nominate(eventId: string, dto: NominateGameDto): Promise<NominationDetail> {
     const initiatedAt = new Date();
+    const actingUserId = resolveActingUserIdOrNull(this.abilityService);
     const event = await requireEvent(this.db, eventId);
 
     // An occurrence named in the body has to be one of this event's: the
@@ -234,12 +235,13 @@ export class EventGameNominationService {
           status: nomination.status,
           votingDeadline: nomination.votingDeadline,
         },
+        actingUserId,
         initiatedAt,
       ),
     );
 
     if (elevated) {
-      this.emitGameAdded(elevated, eventId, nomination.nominatedById);
+      this.emitGameAdded(elevated, eventId, actingUserId);
     }
 
     return detail;
@@ -520,6 +522,7 @@ export class EventGameNominationService {
     nominationId: string,
   ): Promise<{ nomination: NominationDetail; resolution: ResolutionResult }> {
     const initiatedAt = new Date();
+    const actingUserId = resolveActingUserIdOrNull(this.abilityService);
     const nomination = await this.db.eventGameNomination.findUnique({
       where: { id: nominationId, eventId },
       select: {
@@ -566,7 +569,7 @@ export class EventGameNominationService {
       );
 
       if (elevated) {
-        this.emitGameAdded(elevated, eventId, updated.nominatedById);
+        this.emitGameAdded(elevated, eventId, actingUserId);
       }
 
       return { nomination: detail, resolution: decision.resolution };
@@ -602,6 +605,7 @@ export class EventGameNominationService {
     decision: NominationStatus,
   ): Promise<NominationDetail> {
     const initiatedAt = new Date();
+    const actingUserId = resolveActingUserIdOrNull(this.abilityService);
     if (decision !== NominationStatus.Approved && decision !== NominationStatus.Rejected) {
       throw new BadRequestException(t('errors.nomination.invalid_resolution'));
     }
@@ -642,7 +646,7 @@ export class EventGameNominationService {
       );
 
       if (elevated) {
-        this.emitGameAdded(elevated, eventId, updated.nominatedById);
+        this.emitGameAdded(elevated, eventId, actingUserId);
       }
 
       return detail;
@@ -668,6 +672,7 @@ export class EventGameNominationService {
 
   async directAddGame(eventId: string, dto: DirectAddGameDto): Promise<LineupGame> {
     const initiatedAt = new Date();
+    const actingUserId = resolveActingUserIdOrNull(this.abilityService);
     const event = await requireEvent(this.db, eventId);
 
     // An occurrence-level game carries no eventId of its own: its event is the
@@ -724,7 +729,7 @@ export class EventGameNominationService {
 
     this.eventEmitter.emit(
       GameAddedToEventEvent.eventName,
-      new GameAddedToEventEvent(this.toEventGameSnapshot(eventGame), eventId, attendeeId, initiatedAt),
+      new GameAddedToEventEvent(this.toEventGameSnapshot(eventGame), eventId, actingUserId, initiatedAt),
     );
 
     return lineupGame;
@@ -766,14 +771,19 @@ export class EventGameNominationService {
     return { eventGame, initiatedAt };
   }
 
-  /** Emits the {@link GameAddedToEventEvent} for a nomination's game added to the lineup, once its transaction has committed. */
-  private emitGameAdded(elevated: LineupAddition, eventId: string, nominatedById: string): void {
+  /**
+   * Emits the {@link GameAddedToEventEvent} for a nomination's game added to
+   * the lineup, once its transaction has committed. It names the user who
+   * acted, not the nominator: a host who approves or resolves someone else's
+   * nomination is the one left out of the notification (#1781).
+   */
+  private emitGameAdded(elevated: LineupAddition, eventId: string, actingUserId: string | null): void {
     this.eventEmitter.emit(
       GameAddedToEventEvent.eventName,
       new GameAddedToEventEvent(
         this.toEventGameSnapshot(elevated.eventGame),
         eventId,
-        nominatedById,
+        actingUserId,
         elevated.initiatedAt,
       ),
     );
