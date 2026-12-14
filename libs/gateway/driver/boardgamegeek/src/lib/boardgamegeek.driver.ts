@@ -288,6 +288,20 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
       }),
 
       catchError((err) => {
+        // A 429 the caller's retry couldn't absorb ends the search throttled (#1770).
+        if (isRateLimit(err)) {
+          this.logger.warn(`searchGames was throttled by BGG for query '${request.query}'`);
+
+          return [
+            {
+              correlationId: request.correlationId,
+              status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
+              retryAfterMs: err.retryAfterMs ?? this.rateLimitRetryMs,
+            },
+            { correlationId: request.correlationId, status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE },
+          ] satisfies proto.GatewaySearchResult[];
+        }
+
         const message = err instanceof Error ? err.message : String(err);
         this.logger.error(`searchGames failed for query '${request.query}': ${message}`);
 
@@ -480,6 +494,16 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
       }),
 
       catchError((err) => {
+        if (isRateLimit(err)) {
+          this.logger.warn(`fetchGame was throttled by BGG for externalId '${request.externalId}'`);
+
+          return of({
+            correlationId: request.correlationId,
+            status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
+            retryAfterMs: err.retryAfterMs ?? this.rateLimitRetryMs,
+          } satisfies proto.FetchGameResponse);
+        }
+
         const message = err instanceof Error ? err.message : String(err);
         this.logger.error(`fetchGame failed for externalId '${request.externalId}': ${message}`);
 
@@ -507,7 +531,8 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
    * If the base thing is missing or has no outbound expansion links,
    * only SOURCE_DONE is emitted (no error). If any single batch fails
    * after its retry is exhausted, the whole stream fails with an ERROR
-   * frame — partial-success is not modeled at this layer.
+   * frame, or a RATE_LIMITED one for a 429 (#1770) — partial-success is
+   * not modeled at this layer.
    */
   fetchExpansions(request: proto.FetchExpansionsRequest): Observable<proto.GatewaySearchResult> {
     return defer(() => {
@@ -537,6 +562,16 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
       }),
 
       catchError((err) => {
+        if (isRateLimit(err)) {
+          this.logger.warn(`fetchExpansions was throttled by BGG for baseExternalId '${request.baseExternalId}'`);
+
+          return of({
+            correlationId: request.correlationId,
+            status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
+            retryAfterMs: err.retryAfterMs ?? this.rateLimitRetryMs,
+          } satisfies proto.GatewaySearchResult);
+        }
+
         const message = err instanceof Error ? err.message : String(err);
         this.logger.error(`fetchExpansions failed for baseExternalId '${request.baseExternalId}': ${message}`);
 
