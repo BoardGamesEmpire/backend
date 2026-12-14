@@ -1335,20 +1335,21 @@ describe('GameService', () => {
   });
 
   it('deleteGame → delete (and blocks when in a collection)', async () => {
-    db.game.count.mockResolvedValue(1);
+    db.game.findFirst.mockResolvedValue({ id: 'game-1' } as Game);
     db.gameCollection.count.mockResolvedValue(0);
     db.game.delete.mockResolvedValue({ id: 'game-1' } as Game);
 
     await service.deleteGame('game-1');
 
     expect(abilityService.getCurrentResourceConditions).toHaveBeenCalledWith(ResourceType.Game, Action.delete);
+    expect(db.game.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'game-1', AND: [COND] } }));
     expect(db.game.delete).toHaveBeenCalledWith(
       expect.objectContaining({ where: expect.objectContaining({ id: 'game-1', AND: [COND] }) }),
     );
   });
 
   it('deleteGame is blocked when the game is part of a collection', async () => {
-    db.game.count.mockResolvedValue(1);
+    db.game.findFirst.mockResolvedValue({ id: 'game-1' } as Game);
     db.gameCollection.count.mockResolvedValue(2);
 
     await expect(service.deleteGame('game-1')).rejects.toThrow(BadRequestException);
@@ -1357,8 +1358,30 @@ describe('GameService', () => {
     expect(errorLog).not.toHaveBeenCalled();
   });
 
-  it('deleteGame answers 403 when the delete conditions refuse the delete, logged at debug (#238)', async () => {
+  it('deleteGame answers 403, not 400, to a caller who may not delete a game someone holds (#1779)', async () => {
+    // The collection rule would tell the caller that someone holds the game,
+    // so the delete conditions are read first.
+    db.game.findFirst.mockResolvedValue(null);
     db.game.count.mockResolvedValue(1);
+    db.gameCollection.count.mockResolvedValue(2);
+
+    await expect(service.deleteGame('game-1')).rejects.toThrow(new ForbiddenException(t('common.forbidden.delete')));
+    expect(db.gameCollection.count).not.toHaveBeenCalled();
+    expect(db.game.delete).not.toHaveBeenCalled();
+    expect(errorLog).not.toHaveBeenCalled();
+  });
+
+  it('deleteGame answers 404 for an unknown id, before the collection rule (#1779)', async () => {
+    db.game.findFirst.mockResolvedValue(null);
+    db.game.count.mockResolvedValue(0);
+
+    await expect(service.deleteGame('game-1')).rejects.toThrow(NotFoundException);
+    expect(db.gameCollection.count).not.toHaveBeenCalled();
+    expect(db.game.delete).not.toHaveBeenCalled();
+  });
+
+  it('deleteGame answers 403 when the delete conditions refuse the delete, logged at debug (#238)', async () => {
+    db.game.findFirst.mockResolvedValue({ id: 'game-1' } as Game);
     db.gameCollection.count.mockResolvedValue(0);
     db.game.delete.mockRejectedValue(dependentRecordNotFound());
 
@@ -1395,7 +1418,7 @@ describe('GameService', () => {
     {
       name: 'deleteGame',
       fail: (failure: Error) => {
-        db.game.count.mockResolvedValue(1);
+        db.game.findFirst.mockResolvedValue({ id: 'game-1' } as Game);
         db.gameCollection.count.mockResolvedValue(0);
         db.game.delete.mockRejectedValue(failure);
       },

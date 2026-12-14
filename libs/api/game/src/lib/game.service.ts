@@ -475,10 +475,22 @@ export class GameService {
   }
 
   async deleteGame(id: string) {
+    // eslint-disable-next-line no-restricted-syntax -- single-row delete by id, not a collection read
+    const deleteConditions = this.abilityService.getCurrentResourceConditions(ResourceType.Game, Action.delete);
+
     try {
-      const existing = await this.db.game.count({ where: { id } });
-      if (existing === 0) {
-        throw new NotFoundException(t('errors.game.not_found', { id }));
+      // Read through the delete conditions, so a caller who may not delete the
+      // game hears 403 before the collection rule below can answer 400 and
+      // tell them that someone holds it (#1779). The write binds the same
+      // conditions again.
+      const existing = await this.db.game.findFirst({ where: { id, AND: deleteConditions }, select: { id: true } });
+      if (existing === null) {
+        const exists = await this.db.game.count({ where: { id } });
+        if (exists === 0) {
+          throw new NotFoundException(t('errors.game.not_found', { id }));
+        }
+
+        throw new ForbiddenException(t('common.forbidden.delete'));
       }
 
       // Tombstoned (removed) collection entries don't block deletion — only
@@ -498,8 +510,7 @@ export class GameService {
       return await this.db.game.delete({
         where: {
           id,
-          // eslint-disable-next-line no-restricted-syntax -- single-row delete by id, not a collection read
-          AND: this.abilityService.getCurrentResourceConditions(ResourceType.Game, Action.delete),
+          AND: deleteConditions,
         },
       });
     } catch (error) {
