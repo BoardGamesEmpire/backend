@@ -10,6 +10,7 @@ import { authenticatedNamespaces } from '../base/authenticated.gateway';
 import { connectionCredential } from '../base/ws-session';
 import { WsTranslator } from '../base/ws-translator';
 import { refuseSocket, wsErrorPayload } from '../filters';
+import { LiveDeadlineMissed, withDeadline } from './live-deadline';
 import { followedLiveTopics } from './live-recheck-targets';
 import { LiveRecheck } from './live-recheck.service';
 
@@ -40,6 +41,16 @@ const LIVE_NAMESPACE_NAME = '/live';
  */
 export const LIVE_SWEEP_SESSION_CONCURRENCY = 10;
 
+/**
+ * How long a sweep waits for one session lookup (#1537). The session store
+ * shares the cache's Redis client, which sets no command timeout, so a store
+ * that keeps the connection open and stops answering would otherwise hold
+ * the sweep, and its access half with it, until it answered. A lookup past
+ * it counts as one that failed: its sockets stay open. Generous, as a
+ * re-check's deadline is, so that only a stalled lookup reaches it.
+ */
+export const LIVE_SWEEP_LOOKUP_DEADLINE_MS = 30_000;
+
 /** What a sweep's session half leaves for the rest of the sweep. */
 interface SessionSweep {
   /** The refusals under way, each of which resolves once its socket is closed. Never reject. */
@@ -50,6 +61,14 @@ interface SessionSweep {
 
   /** The sockets whose session has ended, which the access half passes over. */
   readonly refused: Set<Socket>;
+
+  /**
+   * Set once a lookup misses its deadline. The sessions not yet looked up
+   * then count as failed without a lookup: a store that left one lookup
+   * unanswered likely leaves the rest so too, and waiting out a deadline for
+   * each would hold the access half for as long.
+   */
+  stalled: boolean;
 }
 
 /** The session lookups of one sweep that failed. */
@@ -75,9 +94,10 @@ interface FailedLookups {
  *   `live`. Each session is looked up once, however many sockets share it,
  *   through the credential its connection authenticated with. A socket whose
  *   session has ended is told so and closed, with the 401 `WsSessionGuard`
- *   refuses a frame with. A lookup that fails keeps its sockets, as
- *   `WsSessionGuard` keeps a socket whose frame's lookup fails, and the next
- *   sweep looks the session up again.
+ *   refuses a frame with. A lookup that fails, or misses its deadline, keeps
+ *   its sockets, as `WsSessionGuard` keeps a socket whose frame's lookup
+ *   fails, and the next sweep looks the session up again. Once one misses its
+ *   deadline, the sessions left are passed over until the next sweep.
  * - **Access**, on the live namespace alone. Every live subscription of a
  *   socket the session half kept is re-checked, on permissions read fresh,
  *   each user's read once (`LiveRecheck.recheckSubscriptions`).
@@ -173,18 +193,27 @@ export class LiveSweep {
   /**
    * Looks each session up, {@link LIVE_SWEEP_SESSION_CONCURRENCY} at a time,
    * and starts closing the sockets of each that has ended. Resolves once
-   * every session has been looked up, without waiting for those sockets to
-   * close.
+   * every session has been looked up, or passed over after a lookup
+   * stalled, without waiting for those sockets to close.
    */
   private async sweepSessions(sockets: ReadonlyMap<string, readonly Socket[]>): Promise<SessionSweep> {
-    const sweep: SessionSweep = { closing: [], failed: { sessions: 0, sockets: 0 }, refused: new Set() };
+    const sweep: SessionSweep = {
+      closing: [],
+      failed: { sessions: 0, sockets: 0 },
+      refused: new Set(),
+      stalled: false,
+    };
 
     // One queue of sessions, shared by a fixed number of workers. Each takes the next session when its last lookup
     // is done, so no more run at once than there are workers.
     const queue = sockets.values();
     const worker = async (): Promise<void> => {
       for (const theirs of queue) {
-        await this.sweepSession(theirs, sweep);
+        if (sweep.stalled) {
+          this.countFailedLookup(sweep.failed, theirs);
+        } else {
+          await this.sweepSession(theirs, sweep);
+        }
       }
     };
 
@@ -199,7 +228,8 @@ export class LiveSweep {
    * authenticated with, and closes its sockets if it has ended. The sockets
    * of one session share its credential, whichever channel each sent it on.
    * A socket with no credential has no session to find, as `WsSessionGuard`
-   * judges it. Never rejects.
+   * judges it. A lookup that misses {@link LIVE_SWEEP_LOOKUP_DEADLINE_MS}
+   * fails, and marks the sweep stalled. Never rejects.
    */
   private async sweepSession(sockets: readonly Socket[], sweep: SessionSweep): Promise<void> {
     const [first] = sockets;
@@ -207,11 +237,13 @@ export class LiveSweep {
 
     if (credential) {
       try {
-        // Read from the session store, never a copy cached in a cookie, and without extending the session.
-        const session = await this.authService.getSessionFromHeaders(credential.headers, {
+        // Read from the session store, never a copy cached in a cookie, and without extending the session. The
+        // deadline ends the wait, not the read, which settles whenever the store answers.
+        const lookup = this.authService.getSessionFromHeaders(credential.headers, {
           disableCookieCache: true,
           disableRefresh: true,
         });
+        const session = await withDeadline(lookup, LIVE_SWEEP_LOOKUP_DEADLINE_MS, 'Live sweep session lookup');
         if (this.authService.isValidSession(session)) {
           return;
         }
@@ -223,13 +255,11 @@ export class LiveSweep {
           `Live sweep could not look up a session: userId=${userId} sessionId=${sessionId}: ${describeThrown(error)}`,
         );
 
-        const { failed } = sweep;
-        if (failed.sessions === 0) {
-          failed.first = error;
+        if (error instanceof LiveDeadlineMissed) {
+          sweep.stalled = true;
         }
 
-        failed.sessions++;
-        failed.sockets += sockets.length;
+        this.countFailedLookup(sweep.failed, sockets, error);
 
         return;
       }
@@ -238,6 +268,20 @@ export class LiveSweep {
     for (const client of sockets) {
       this.refuse(client, sweep);
     }
+  }
+
+  /**
+   * Counts a session the sweep could not look up, whose sockets stay open.
+   * `error` is what the lookup threw. A session passed over after a lookup
+   * stalled has none, and the stall was counted first.
+   */
+  private countFailedLookup(failed: FailedLookups, sockets: readonly Socket[], error?: unknown): void {
+    if (failed.sessions === 0) {
+      failed.first = error;
+    }
+
+    failed.sessions++;
+    failed.sockets += sockets.length;
   }
 
   /**

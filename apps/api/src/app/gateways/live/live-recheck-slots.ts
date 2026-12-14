@@ -1,3 +1,5 @@
+import { withDeadline } from './live-deadline';
+
 /**
  * The slots the live re-checks on an api process share, and the deadline
  * each call gets once it holds one (#1534). A call waits for a free slot,
@@ -45,7 +47,7 @@ export class LiveRecheckSlots {
       () => this.give(),
     );
 
-    return this.withDeadline(running);
+    return withDeadline(running, this.deadlineMs, 'Live re-check');
   }
 
   /** Hands the slot to the oldest call waiting for one, or frees it. */
@@ -67,17 +69,5 @@ export class LiveRecheckSlots {
     }
 
     return new Promise((resolve) => this.waiting.push(resolve));
-  }
-
-  private withDeadline<T>(running: Promise<T>): Promise<T> {
-    let timer: NodeJS.Timeout | undefined;
-    const expiry = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(
-        () => reject(new Error(`Live re-check did not answer within ${this.deadlineMs}ms`)),
-        this.deadlineMs,
-      );
-    });
-
-    return Promise.race([running, expiry]).finally(() => clearTimeout(timer));
   }
 }

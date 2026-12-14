@@ -125,12 +125,14 @@ export abstract class AuthenticatedGateway implements OnGatewayInit, OnGatewayCo
    * Closes a connection the handshake middleware never authenticated, which
    * happens only when a subclass overrides `afterInit` without calling the
    * base's. Left open, it would hear everything the namespace broadcasts.
+   * Only this namespace's socket is closed: another namespace sharing the
+   * connection was authenticated on its own (#1537).
    */
   handleConnection(client: Socket): void {
     const { userId, correlationId, actor }: Partial<BaseClientData> = client.data;
     if (!actor) {
       this.logger.error(`WS connection was never authenticated: socketId=${client.id}`);
-      client.disconnect(true);
+      client.disconnect();
       return;
     }
 

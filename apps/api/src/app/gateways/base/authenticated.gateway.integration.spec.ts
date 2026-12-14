@@ -41,7 +41,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { Observable } from 'rxjs';
 import type { Namespace } from 'socket.io';
 import type { Socket as ClientSocket } from 'socket.io-client';
-import { io } from 'socket.io-client';
+import { io, Manager } from 'socket.io-client';
 import { createThrottlers } from '../../lib/throttlers';
 import { WsErrorFilter } from '../filters';
 import { GameSearchGateway } from '../game/search.gateway';
@@ -1017,6 +1017,26 @@ describe('AuthenticatedGateway (over a real socket)', () => {
 
       expect(await closed).toBe('io server disconnect');
       expect(logged).toHaveBeenCalledWith(expect.stringContaining('never authenticated'));
+      logged.mockRestore();
+    });
+
+    it('closes only that socket, not another namespace on the same connection (#1537)', async () => {
+      const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      const manager = new Manager(baseUrl, { autoConnect: false, reconnection: false, transports: ['websocket'] });
+      const search = manager.socket('/games/search', { auth: { token: tokenOf(USER_A) } });
+      const unauthenticated = manager.socket('/unauthenticated', { auth: { token: tokenOf(USER_A) } });
+      sockets.push(search, unauthenticated);
+      await connected(search);
+      const closed = new Promise<string>((resolve) => unauthenticated.once('disconnect', resolve));
+
+      unauthenticated.connect();
+
+      expect(await closed).toBe('io server disconnect');
+      // The connection under both is still open, and the search socket on it still served.
+      const answered = new Promise<unknown>((resolve) => search.once(WsErrorEvents.Exception, resolve));
+      search.emit('search:start', { correlationId: 'not-a-search' });
+      await answered;
+      expect(search.connected).toBe(true);
       logged.mockRestore();
     });
 

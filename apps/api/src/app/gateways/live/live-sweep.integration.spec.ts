@@ -12,11 +12,12 @@ import type { IncomingHttpHeaders } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Namespace } from 'socket.io';
 import type { Socket as ClientSocket } from 'socket.io-client';
+import { Manager } from 'socket.io-client';
 import { AuthenticatedGateway } from '../base/authenticated.gateway';
 import { WsFrameScope } from '../base/ws-frame-scope';
 import { WsTranslator } from '../base/ws-translator';
 import { LiveRecheck } from './live-recheck.service';
-import { LIVE_SWEEP_SESSION_CONCURRENCY, LiveSweep } from './live-sweep.service';
+import { LIVE_SWEEP_LOOKUP_DEADLINE_MS, LIVE_SWEEP_SESSION_CONCURRENCY, LiveSweep } from './live-sweep.service';
 import type { Frame, LiveHarness, NoteTopicType, StubAuthService } from './testing/live-harness';
 import { noteTopic, sessionIdOf, SHARED, startLiveHarness, tokenOf, until } from './testing/live-harness';
 
@@ -247,6 +248,40 @@ describe('LiveSweep (over a real socket) (#1537)', () => {
       expect(harness.membersOf(topic)).toEqual([]);
     });
 
+    it('closes only the refused socket, not another namespace on the same connection (#1537)', async () => {
+      // One connection carrying two sessions, as after signing in as someone else without a reload.
+      const manager = new Manager(harness.baseUrl, {
+        autoConnect: false,
+        reconnection: false,
+        transports: ['websocket'],
+      });
+      const live = manager.socket('/live', { auth: { token: tokenOf(ALICE) } });
+      const search = manager.socket('/games/search', { auth: { token: tokenOf(BOB) } });
+      releases.push(() => [live, search].forEach((socket) => socket.disconnect()));
+      for (const socket of [live, search]) {
+        await new Promise<void>((resolve, reject) => {
+          socket.once('connect', resolve);
+          socket.once('connect_error', reject);
+          socket.connect();
+        });
+      }
+
+      const searchFrames = framesOf(search);
+      auth.ended.add(sessionIdOf(ALICE));
+
+      await liveSweep.sweep();
+      await until(() => !live.connected);
+
+      // Bob's socket is still on the server, and the connection under it still carries its frames.
+      const serverSearch = searchNamespace.sockets.get(String(search.id));
+      expect(serverSearch).toBeDefined();
+      const arrived = new Promise<void>((resolve) => search.once('sentinel', () => resolve()));
+      serverSearch?.emit('sentinel', {});
+      await arrived;
+      expect(searchFrames).toEqual([SENTINEL]);
+      expect(search.connected).toBe(true);
+    });
+
     it('looks each session up once, in the session store and without refreshing it (#1537)', async () => {
       await Promise.all([connectedAs(ALICE), connectedAs(ALICE), connectedToSearch(ALICE), connectedAs(BOB)]);
       const lookups = jest.spyOn(auth, 'getSessionFromHeaders');
@@ -344,6 +379,102 @@ describe('LiveSweep (over a real socket) (#1537)', () => {
       await swept;
 
       expect(held.started()).toBe(users.length);
+    });
+
+    it('closes a socket whose session has ended without waiting for the access half (#1537)', async () => {
+      const [alice, bob] = await Promise.all([connectedAs(ALICE), connectedAs(BOB)]);
+      await subscribed(bob, noteTopic(BOB, 'n'));
+      auth.ended.add(sessionIdOf(ALICE));
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      releases.push(() => release());
+      const rechecking = jest.spyOn(recheck, 'recheckSubscriptions').mockImplementation(() => gate);
+
+      const swept = liveSweep.sweep();
+      await until(() => rechecking.mock.calls.length === 1);
+
+      // The refusal closes its socket on its own clock, while the re-check of Bob's live topic still runs.
+      await until(() => !alice.connected);
+      release();
+      await swept;
+    });
+
+    describe('a session lookup that never answers (#1537)', () => {
+      /** Every lookup from now on starts and never answers, as from a session store that stopped answering. */
+      const stallLookups = (only?: string): { started(): number } => {
+        let started = 0;
+        const lookUp = auth.getSessionFromHeaders.bind(auth);
+        jest.spyOn(auth, 'getSessionFromHeaders').mockImplementation((headers: IncomingHttpHeaders) => {
+          if (only !== undefined && headers.authorization !== `Bearer ${tokenOf(only)}`) {
+            return lookUp(headers);
+          }
+
+          started++;
+
+          return new Promise(() => undefined);
+        });
+
+        return { started: () => started };
+      };
+
+      afterEach(() => {
+        jest.useRealTimers();
+      });
+
+      /** Fakes only the deadline's timers, once the sockets are connected: the sockets' own I/O still runs. */
+      const fakeDeadlines = (): void => {
+        jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate'] });
+      };
+
+      it(`keeps the sockets of a session not looked up within ${LIVE_SWEEP_LOOKUP_DEADLINE_MS}ms, and still re-checks live topics (#1537)`, async () => {
+        const warnings = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+        const [alice, bob] = await Promise.all([connectedAs(ALICE), connectedAs(BOB)]);
+        const topic = noteTopic(BOB, 'n');
+        await subscribed(bob, topic);
+        const frames = framesOf(alice);
+        stallLookups(ALICE);
+        note.deny.add(`${BOB}~n`);
+        fakeDeadlines();
+
+        const swept = liveSweep.sweep();
+        await jest.advanceTimersByTimeAsync(LIVE_SWEEP_LOOKUP_DEADLINE_MS - 1);
+        expect(harness.membersOf(topic)).toEqual([bob.id]);
+
+        await jest.advanceTimersByTimeAsync(1);
+        await swept;
+        jest.useRealTimers();
+        await sentinel(alice, ALICE);
+
+        expect(frames).toEqual([SENTINEL]);
+        expect(alice.connected).toBe(true);
+        expect(harness.membersOf(topic)).toEqual([]);
+        expect(warnings.mock.calls).toEqual([
+          [
+            `Live sweep could not look up 1 of 2 sessions; their 1 sockets stay open until the next sweep: Live sweep session lookup did not answer within ${LIVE_SWEEP_LOOKUP_DEADLINE_MS}ms`,
+          ],
+        ]);
+      });
+
+      it('looks no further session up once one misses its deadline (#1537)', async () => {
+        const warnings = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+        const users = Array.from({ length: LIVE_SWEEP_SESSION_CONCURRENCY + 2 }, (_, index) => `user-${index}`);
+        await Promise.all(users.map(connectedAs));
+        const stalled = stallLookups();
+        fakeDeadlines();
+
+        const swept = liveSweep.sweep();
+        await jest.advanceTimersByTimeAsync(LIVE_SWEEP_LOOKUP_DEADLINE_MS);
+        await swept;
+
+        // A store that left one lookup unanswered would likely leave the rest so too. The sweep moves on to the
+        // access half rather than wait out a deadline for every remaining session.
+        expect(stalled.started()).toBe(LIVE_SWEEP_SESSION_CONCURRENCY);
+        expect(warnings.mock.calls).toEqual([
+          [
+            `Live sweep could not look up ${users.length} of ${users.length} sessions; their ${users.length} sockets stay open until the next sweep: Live sweep session lookup did not answer within ${LIVE_SWEEP_LOOKUP_DEADLINE_MS}ms`,
+          ],
+        ]);
+      });
     });
   });
 
