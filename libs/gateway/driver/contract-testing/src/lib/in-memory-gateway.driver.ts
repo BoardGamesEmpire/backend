@@ -23,7 +23,10 @@ export interface InMemoryGatewayFixtures {
   /** The coverage describe declares, none unless set. */
   coverage?: proto.Coverage;
 
-  /** fetchExpansions streams these per base externalId, then completes. */
+  /**
+   * fetchExpansions streams these (as RESULT frames) per base externalId,
+   * then SOURCE_DONE, which alone answers a base externalId with none (#1778).
+   */
   expansionsByBaseExternalId?: Record<string, proto.GameSearchData[]>;
 
   /**
@@ -68,8 +71,9 @@ export interface InMemoryGatewayFixtures {
 
   /**
    * When set, searchGames and fetchExpansions answer throttled, with this
-   * many milliseconds to wait: one RATE_LIMITED frame instead of results,
-   * and a search still ends with SOURCE_DONE (#925).
+   * many milliseconds to wait: one RATE_LIMITED frame instead of results.
+   * A search still ends with SOURCE_DONE, and an expansion list is that
+   * frame alone (#925).
    */
   throttledStreamRetryAfterMs?: number;
 
@@ -344,12 +348,20 @@ export class InMemoryGatewayDriver implements DataGatewayDriver {
 
     const expansions = this.fixtures.expansionsByBaseExternalId?.[request.baseExternalId] ?? [];
 
-    return from(
-      expansions.map((game): proto.GatewaySearchResult => ({
+    // SOURCE_DONE even when there are none: the coordinator caches a list,
+    // and tells the client the source is finished, only on it (#1778).
+    return concat(
+      from(
+        expansions.map((game): proto.GatewaySearchResult => ({
+          correlationId: request.correlationId,
+          status: proto.ResultStatus.RESULT_STATUS_RESULT,
+          game,
+        })),
+      ),
+      of<proto.GatewaySearchResult>({
         correlationId: request.correlationId,
-        status: proto.ResultStatus.RESULT_STATUS_RESULT,
-        game,
-      })),
+        status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE,
+      }),
     );
   }
 

@@ -430,17 +430,27 @@ export function runDataGatewayDriverContract(description: string, setup: Setup, 
     });
 
     describe('when it declares fetch expansions', () => {
+      // The coordinator caches an expansion list, and tells the client the
+      // source is finished, only on SOURCE_DONE. A list that fails ends with
+      // ERROR (#536), and a throttled one is a lone RATE_LIMITED frame (#1778).
       itWhenDeclared(
         proto.Capability.CAPABILITY_FETCH_EXPANSIONS,
-        'fetchExpansions returns a terminating stream',
+        'fetchExpansions terminates with SOURCE_DONE or ERROR, or answers a lone RATE_LIMITED frame',
         async () => {
           const frames = await lastValueFrom(
             ctx.driver
               .fetchExpansions({ correlationId: 'contract-expansions', baseExternalId: ctx.knownExternalId })
               .pipe(toArray()),
           );
+          const statuses = frames.map((frame) => frame.status);
 
-          expect(Array.isArray(frames)).toBe(true);
+          if (statuses.length === 1 && statuses[0] === proto.ResultStatus.RESULT_STATUS_RATE_LIMITED) {
+            return;
+          }
+
+          expect([proto.ResultStatus.RESULT_STATUS_SOURCE_DONE, proto.ResultStatus.RESULT_STATUS_ERROR]).toContain(
+            statuses[statuses.length - 1],
+          );
         },
       );
     });

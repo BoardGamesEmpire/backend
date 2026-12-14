@@ -28,9 +28,10 @@ import type { GatewayInboundEvent } from './types.js';
  *    that `describe` declares exactly those, and runs only their cases.
  *  - Streaming RPCs (`searchGames`, `fetchGames`, `fetchExpansions`) emit
  *    zero or more frames and terminate the stream. `searchGames` and
- *    `fetchExpansions` send RESULT frames, and search streams end with a
- *    SOURCE_DONE frame; `fetchGames` sends one answer per external ID
- *    (below).
+ *    `fetchExpansions` send RESULT frames, and both end with a SOURCE_DONE
+ *    frame; an expansion list that fails ends with an ERROR frame instead,
+ *    and a throttled one is a lone RATE_LIMITED frame (#1778). `fetchGames`
+ *    sends one answer per external ID (below).
  *  - A clean "no such game" on `fetchGame` is a RESPONSE with `game` unset —
  *    never a thrown/errored Observable. Consumers rely on this to distinguish
  *    healthy not-found interactions from transport failures (auto-disable
