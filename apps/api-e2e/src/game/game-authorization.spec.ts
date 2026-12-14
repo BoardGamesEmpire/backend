@@ -1,5 +1,5 @@
 import type { DatabaseService } from '@bge/database';
-import { FriendshipStatus, Reach } from '@bge/database';
+import { FriendshipStatus, GameMedium, Reach } from '@bge/database';
 import { ServiceAccountService } from '@bge/services';
 import type { Actors, AuthenticatedActor } from '@bge/testing-e2e';
 import { arrangeExtendedNetwork, arrangeFriendship, befriend, createActors } from '@bge/testing-e2e';
@@ -536,6 +536,45 @@ describe('game authorization', () => {
         await updateGame(user, imported.id, { reach }).expect(403);
       },
     );
+  });
+
+  describe('deleting a game', () => {
+    const deleteGame = (actor: AuthenticatedActor, id: string) =>
+      request(baseUrl).delete(`${GAMES_PATH}/${id}`).set(actor.headers);
+
+    /** A game with a live copy in `collectorId`'s collection. */
+    const arrangeCollectedGame = async (createdById: string, collectorId: string) => {
+      const game = await arrangeGame(createdById, Reach.Public);
+      const platformGame = await db.client.platformGame.create({
+        data: { gameId: game.id, platformId: (await tabletopPlatform(db.client)).id },
+        select: { id: true },
+      });
+      await db.client.gameCollection.create({
+        data: { userId: collectorId, platformGameId: platformGame.id, medium: GameMedium.Physical },
+      });
+
+      return game;
+    };
+
+    // Copies in other users' collections are not the caller's to see, so a
+    // caller holding only `delete:game:own` hears 403 for someone else's game
+    // whatever the collections hold, as `updateGame` does (#1769).
+    it('answers 403, not 400, to a caller who may not delete a game that sits in a collection (#1769)', async () => {
+      const [creator, collector, other] = await Promise.all([actors.user(), actors.user(), actors.user()]);
+      const game = await arrangeCollectedGame(creator.user.id, collector.user.id);
+
+      await deleteGame(other, game.id).expect(403);
+
+      // The control: the creator may delete it, and hears the in-collection rule.
+      await deleteGame(creator, game.id).expect(400);
+      expect(await db.client.game.count({ where: { id: game.id } })).toBe(1);
+    });
+
+    it('answers 404 for an id no game has', async () => {
+      const user = await actors.user();
+
+      await deleteGame(user, randomUUID()).expect(404);
+    });
   });
 
   describe('contributing media to a game', () => {
