@@ -330,6 +330,15 @@ export class GameService {
   }
 
   /**
+   * The permission-agnostic probe that tells 404 from 403 once a scoped read
+   * or write found nothing. A soft-deleted game is out of every Game read
+   * grant, so it answers 404 like a missing one, not 403 (#299, #1769).
+   */
+  private liveGameCount(id: string): Promise<number> {
+    return this.db.game.count({ where: { id, deletedAt: null } });
+  }
+
+  /**
    * The failure of a read of one game by id, as `GET /games/:id` answers it:
    * 404 when no game has the id, 403 when one does but the actor may not
    * read it. Any other error is rethrown.
@@ -349,7 +358,7 @@ export class GameService {
     // debug; anything else is a failure (#238).
     if (isPrismaDependentRecordNotFoundError(error)) {
       this.logger.debug(`Fetching game with id ${id}: the scoped read matched no row`);
-      const exists = await this.db.game.count({ where: { id } });
+      const exists = await this.liveGameCount(id);
       if (exists === 0) {
         throw new NotFoundException(t('errors.game.not_found', { id }));
       }
@@ -415,7 +424,7 @@ export class GameService {
         },
       });
       if (existing === null) {
-        const exists = await this.db.game.count({ where: { id } });
+        const exists = await this.liveGameCount(id);
         if (exists === 0) {
           throw new NotFoundException(t('errors.game.not_found', { id }));
         }
@@ -488,7 +497,7 @@ export class GameService {
         select: { id: true },
       });
       if (deletable === null) {
-        const exists = await this.db.game.count({ where: { id } });
+        const exists = await this.liveGameCount(id);
         if (exists === 0) {
           throw new NotFoundException(t('errors.game.not_found', { id }));
         }

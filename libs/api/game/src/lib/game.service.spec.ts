@@ -392,6 +392,8 @@ describe('GameService', () => {
     db.game.count.mockResolvedValue(0);
 
     await expect(service.getGame('game-1')).rejects.toThrow(NotFoundException);
+    // A soft-deleted game answers 404 too: no read grant reaches it (#299, #1769).
+    expect(db.game.count).toHaveBeenCalledWith({ where: { id: 'game-1', deletedAt: null } });
   });
 
   it('getGame throws Forbidden when the row exists but is not readable', async () => {
@@ -1252,6 +1254,7 @@ describe('GameService', () => {
     db.game.count.mockResolvedValue(0);
 
     await expect(service.updateGame('game-1', { title: 'New' })).rejects.toThrow(NotFoundException);
+    expect(db.game.count).toHaveBeenCalledWith({ where: { id: 'game-1', deletedAt: null } });
     expect(db.game.update).not.toHaveBeenCalled();
     // The 404 it raised is the route's answer, not a failure (#238).
     expect(errorLog).not.toHaveBeenCalled();
@@ -1381,6 +1384,7 @@ describe('GameService', () => {
     await expect(service.deleteGame('game-1')).rejects.toThrow(
       new NotFoundException(t('errors.game.not_found', { id: 'game-1' })),
     );
+    expect(db.game.count).toHaveBeenCalledWith({ where: { id: 'game-1', deletedAt: null } });
     expect(db.gameCollection.count).not.toHaveBeenCalled();
     expect(db.game.delete).not.toHaveBeenCalled();
   });
