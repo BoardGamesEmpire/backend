@@ -11,6 +11,9 @@ import { IgdbQuery } from './client/igdb-query';
 const UNAUTHORIZED = 401;
 const TOO_MANY_REQUESTS = 429;
 
+/** The wait before retrying a 429 whose `Retry-After` names none. */
+export const DEFAULT_RATE_LIMIT_RETRY_MS = 1000;
+
 export interface IgdbCallerOptions {
   /** IGDB's API. Defaults to `https://api.igdb.com/v4`. */
   baseUrl?: string;
@@ -23,7 +26,10 @@ export interface IgdbCallerOptions {
 
   logger: DriverLogger;
 
-  /** The wait before retrying a 429. Defaults to 1 second. */
+  /** The longest `Retry-After` a 429 is waited out for; longer fails at once (#1777). Defaults to 30 seconds. */
+  maxRateLimitWaitMs?: number;
+
+  /** The wait before retrying a 429 whose `Retry-After` names none. Defaults to 1 second. */
   rateLimitRetryMs?: number;
 
   /** Where the access token comes from. Defaults to Twitch's endpoint. */
@@ -70,9 +76,15 @@ export class IgdbCaller {
           return from(this.refreshAccessToken()).pipe(switchMap(() => attempt()));
         }
 
-        if (err instanceof IgdbHttpError && err.status === TOO_MANY_REQUESTS) {
-          this.options.logger.warn('Rate limit exceeded, retrying request...');
-          return timer(this.options.rateLimitRetryMs ?? 1000).pipe(switchMap(() => attempt()));
+        if (isRateLimit(err)) {
+          const waitMs = err.retryAfterMs ?? this.options.rateLimitRetryMs ?? DEFAULT_RATE_LIMIT_RETRY_MS;
+          if (waitMs > (this.options.maxRateLimitWaitMs ?? 30_000)) {
+            this.options.logger.warn(`Rate limit exceeded, IGDB asked for ${waitMs}ms, longer than the caller waits`);
+            return throwError(() => err);
+          }
+
+          this.options.logger.warn(`Rate limit exceeded, retrying request in ${waitMs}ms...`);
+          return timer(waitMs).pipe(switchMap(() => attempt()));
         }
 
         return throwError(() => err);
@@ -114,4 +126,9 @@ export class IgdbCaller {
     this.accessToken = token.access_token;
     this.options.logger.info('IGDB access token refreshed');
   }
+}
+
+/** A 429 as the query throws it (#1777). */
+export function isRateLimit(err: unknown): err is IgdbHttpError {
+  return err instanceof IgdbHttpError && err.status === TOO_MANY_REQUESTS;
 }

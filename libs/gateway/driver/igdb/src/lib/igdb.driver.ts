@@ -6,7 +6,8 @@ import type { Observable } from 'rxjs';
 import { defer, EMPTY, from, merge, of } from 'rxjs';
 import { catchError, endWith, expand, filter, map, mergeMap, reduce, shareReplay, tap } from 'rxjs/operators';
 import type { IgdbRequest } from './client/igdb-client.interface';
-import { IgdbCaller } from './igdb-caller';
+import type { IgdbHttpError } from './client/igdb-http.error';
+import { DEFAULT_RATE_LIMIT_RETRY_MS, IgdbCaller, isRateLimit } from './igdb-caller';
 import {
   IGDB_CONTENT_TYPES,
   IGDB_PLATFORM_TYPES,
@@ -206,6 +207,10 @@ export class IgdbDriver implements DataGatewayDriver {
         }),
 
         catchError((err) => {
+          if (isRateLimit(err)) {
+            return of(this.throttled('searchGames', request.correlationId, err));
+          }
+
           const message = err instanceof Error ? err.message : String(err);
           this.logger.error(`searchGames failed for query '${request.query}': ${message}`);
 
@@ -269,6 +274,10 @@ export class IgdbDriver implements DataGatewayDriver {
 
     return merge(noGames$, game$).pipe(
       catchError((err) => {
+        if (isRateLimit(err)) {
+          return of(this.throttled('fetchGame', request.correlationId, err));
+        }
+
         const message = err instanceof Error ? err.message : String(err);
         this.logger.error(`fetchGame failed for externalId '${request.externalId}': ${message}`);
 
@@ -297,6 +306,10 @@ export class IgdbDriver implements DataGatewayDriver {
       }),
 
       catchError((err) => {
+        if (isRateLimit(err)) {
+          return of(this.throttled('fetchExpansions', request.correlationId, err));
+        }
+
         const message = err instanceof Error ? err.message : String(err);
         this.logger.error(`fetchExpansions failed for baseExternalId '${request.baseExternalId}': ${message}`);
 
@@ -314,6 +327,14 @@ export class IgdbDriver implements DataGatewayDriver {
   /** Nothing to release: the driver holds no connection, and the fetch it was handed isn't its own (#1082). */
   dispose(): void {
     return undefined;
+  }
+
+  /** A 429 the caller couldn't get past, answered as throttled with IGDB's wait or the caller's (ADR 0003, #1777). */
+  private throttled(rpc: string, correlationId: string, err: IgdbHttpError) {
+    this.logger.warn(`${rpc} was throttled by IGDB`);
+    const retryAfterMs = err.retryAfterMs ?? this.options.timing?.rateLimitRetryMs ?? DEFAULT_RATE_LIMIT_RETRY_MS;
+
+    return { correlationId, status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED, retryAfterMs } as const;
   }
 
   /**

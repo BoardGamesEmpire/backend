@@ -73,6 +73,24 @@ describe('IgdbQuery', () => {
     expect(failure).toMatchObject({ status: 502, endpoint: '/games', message: 'IGDB answered 502 for /games' });
   });
 
+  // The caller waits as long as IGDB asks, and a throttled answer relays it (#1777).
+  it.each<[Record<string, string>, number | undefined]>([
+    [{ 'retry-after': '120' }, 120_000],
+    [{ 'retry-after': '0' }, 0],
+    [{ 'retry-after': 'Wed, 21 Oct 2026 07:28:00 GMT' }, undefined],
+    [{}, undefined],
+  ])('reads a 429 with headers %p as a wait of %p ms', async (headers, expected) => {
+    const fetch = createFakeFetch(() => ({ status: 429, statusText: 'Too Many Requests', headers }));
+
+    const failure = await query(fetch)
+      .fields('id')
+      .request('/games')
+      .catch((err: unknown) => err);
+
+    expect(failure).toBeInstanceOf(IgdbHttpError);
+    expect(failure).toMatchObject({ status: 429, retryAfterMs: expected });
+  });
+
   it('stops when its signal aborts', async () => {
     const controller = new AbortController();
     const pending = query(createFakeFetch(() => neverReply()))

@@ -162,6 +162,40 @@ describe('IgdbCaller', () => {
       expect(request).toHaveBeenCalledTimes(2);
       expect(tokenRequests()).toHaveLength(1);
     });
+
+    it("waits as long as the 429's Retry-After asks before the retry (#1777)", async () => {
+      const request: IgdbRequest<IgdbGame[]> = jest
+        .fn()
+        .mockRejectedValueOnce(new IgdbHttpError(429, '/games', 3000))
+        .mockResolvedValue(MOCK_GAMES);
+
+      const result$ = firstValueFrom(caller.call(request));
+
+      await jest.advanceTimersByTimeAsync(2999);
+      expect(request).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(1);
+
+      await expect(result$).resolves.toEqual(MOCK_GAMES);
+      expect(request).toHaveBeenCalledTimes(2);
+    });
+
+    it('fails at once, without a retry, when Retry-After asks for longer than the caller waits (#1777)', async () => {
+      const request = makeFailingRequest(new IgdbHttpError(429, '/games', 30_001));
+
+      await expect(firstValueFrom(caller.call(request))).rejects.toMatchObject({ status: 429, retryAfterMs: 30_001 });
+      expect(request).toHaveBeenCalledTimes(1);
+    });
+
+    it('fails with the second 429 when the retry is throttled too', async () => {
+      const request = makeFailingRequest(new IgdbHttpError(429, '/games'));
+
+      const result$ = firstValueFrom(caller.call(request));
+      const settled = expect(result$).rejects.toMatchObject({ status: 429 });
+      await jest.advanceTimersByTimeAsync(1000);
+
+      await settled;
+      expect(request).toHaveBeenCalledTimes(2);
+    });
   });
 
   describe('call — concurrent 401 race condition', () => {

@@ -17,6 +17,12 @@ export interface IgdbQueryOptions {
   fetch: UpstreamFetch;
 }
 
+/** A `Retry-After` given in seconds, as milliseconds. A date, or nothing, gives undefined (#1777). */
+const retryAfterMs = (header: string | null): number | undefined => {
+  const seconds = header === null || header.trim() === '' ? NaN : Number(header);
+  return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : undefined;
+};
+
 /** The clauses a query can set once, by name. */
 type Clause = 'fields' | 'search' | 'sort' | 'limit' | 'offset';
 
@@ -105,7 +111,7 @@ export class IgdbQuery implements IGDBClient {
 
     if (!response.ok) {
       await discardBody(response);
-      throw new IgdbHttpError(response.status, endpoint);
+      throw new IgdbHttpError(response.status, endpoint, retryAfterMs(response.headers.get('retry-after')));
     }
 
     // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- data from outside the process; parse it through a schema (#1322)

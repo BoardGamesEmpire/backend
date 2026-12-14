@@ -11,6 +11,7 @@ import { defer, EMPTY, from, of, throwError } from 'rxjs';
 import { catchError, endWith, map, mergeMap, tap, timeout, toArray } from 'rxjs/operators';
 import { BggCaller, DEFAULT_RATE_LIMIT_RETRY_MS, isRateLimit } from './bgg-caller';
 import { createBggClient } from './client/bgg-client';
+import type { BggHttpError } from './client/bgg-http.error';
 import { BggThingType, DEFAULT_BGG_SEARCH_TYPES, MAX_THINGS_PER_BATCH } from './constants';
 import { decodeText } from './mappers/decode-text';
 import {
@@ -288,6 +289,10 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
       }),
 
       catchError((err) => {
+        if (isRateLimit(err)) {
+          return of(this.throttled('searchGames', request.correlationId, err));
+        }
+
         const message = err instanceof Error ? err.message : String(err);
         this.logger.error(`searchGames failed for query '${request.query}': ${message}`);
 
@@ -480,6 +485,10 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
       }),
 
       catchError((err) => {
+        if (isRateLimit(err)) {
+          return of(this.throttled('fetchGame', request.correlationId, err));
+        }
+
         const message = err instanceof Error ? err.message : String(err);
         this.logger.error(`fetchGame failed for externalId '${request.externalId}': ${message}`);
 
@@ -537,6 +546,10 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
       }),
 
       catchError((err) => {
+        if (isRateLimit(err)) {
+          return of(this.throttled('fetchExpansions', request.correlationId, err));
+        }
+
         const message = err instanceof Error ? err.message : String(err);
         this.logger.error(`fetchExpansions failed for baseExternalId '${request.baseExternalId}': ${message}`);
 
@@ -552,6 +565,14 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
   /** Nothing to release: the driver holds no connection, and the fetch it was handed isn't its own (#1082). */
   dispose(): void {
     return undefined;
+  }
+
+  /** A 429 the caller couldn't get past, answered as throttled with BGG's wait or the caller's (ADR 0003, #1777). */
+  private throttled(rpc: string, correlationId: string, err: BggHttpError) {
+    this.logger.warn(`${rpc} was throttled by BGG`);
+    const retryAfterMs = err.retryAfterMs ?? this.rateLimitRetryMs;
+
+    return { correlationId, status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED, retryAfterMs } as const;
   }
 
   /**
