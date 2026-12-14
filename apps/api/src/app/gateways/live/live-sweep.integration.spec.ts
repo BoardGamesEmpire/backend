@@ -400,21 +400,29 @@ describe('LiveSweep (over a real socket) (#1537)', () => {
     });
 
     describe('a session lookup that never answers (#1537)', () => {
-      /** Every lookup from now on starts and never answers, as from a session store that stopped answering. */
-      const stallLookups = (only?: string): { started(): number } => {
+      /**
+       * Every lookup from now on starts and doesn't answer until `release`, as from a session store that stopped
+       * answering. A test that never releases them has them released after it: an unanswered lookup keeps its place
+       * in the sweep's limit, which the next test would find taken.
+       */
+      const stallLookups = (only?: string): HeldLookups => {
+        let release: () => void = () => undefined;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        releases.push(() => release());
         let started = 0;
         const lookUp = auth.getSessionFromHeaders.bind(auth);
-        jest.spyOn(auth, 'getSessionFromHeaders').mockImplementation((headers: IncomingHttpHeaders) => {
+        jest.spyOn(auth, 'getSessionFromHeaders').mockImplementation(async (headers: IncomingHttpHeaders) => {
           if (only !== undefined && headers.authorization !== `Bearer ${tokenOf(only)}`) {
             return lookUp(headers);
           }
 
           started++;
+          await gate;
 
-          return new Promise(() => undefined);
+          return lookUp(headers);
         });
 
-        return { started: () => started };
+        return { release: () => release(), started: () => started };
       };
 
       afterEach(() => {
@@ -475,6 +483,36 @@ describe('LiveSweep (over a real socket) (#1537)', () => {
           ],
         ]);
       });
+
+      it(`holds a lookup past its deadline to the limit of ${LIVE_SWEEP_SESSION_CONCURRENCY} until it answers, across sweeps (#1537)`, async () => {
+        const warnings = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+        const users = Array.from({ length: LIVE_SWEEP_SESSION_CONCURRENCY + 2 }, (_, index) => `user-${index}`);
+        await Promise.all(users.map(connectedAs));
+        const stalled = stallLookups();
+        fakeDeadlines();
+
+        const first = liveSweep.sweep();
+        await jest.advanceTimersByTimeAsync(LIVE_SWEEP_LOOKUP_DEADLINE_MS);
+        await first;
+
+        // The deadline ended the first sweep's wait, not its lookups. The next sweep finds the limit taken by them,
+        // so it starts none, rather than add as many again to a store that has answered none.
+        const second = liveSweep.sweep();
+        await jest.advanceTimersByTimeAsync(LIVE_SWEEP_LOOKUP_DEADLINE_MS);
+        await second;
+        jest.useRealTimers();
+        expect(stalled.started()).toBe(LIVE_SWEEP_SESSION_CONCURRENCY);
+        expect(warnings.mock.calls[1]).toEqual([
+          `Live sweep could not look up ${users.length} of ${users.length} sessions; their ${users.length} sockets stay open until the next sweep: ${LIVE_SWEEP_SESSION_CONCURRENCY} session lookups from an earlier sweep have not answered`,
+        ]);
+
+        // Once they answer, the next sweep looks every session up.
+        stalled.release();
+        await delay(0);
+        await liveSweep.sweep();
+        expect(stalled.started()).toBe(LIVE_SWEEP_SESSION_CONCURRENCY + users.length);
+        expect(warnings).toHaveBeenCalledTimes(2);
+      });
     });
   });
 
@@ -487,7 +525,7 @@ describe('LiveSweep (over a real socket) (#1537)', () => {
       expect(Reflect.getMetadata('SCHEDULE_INTERVAL_OPTIONS', tick)).toEqual({ timeout: 300_000 });
     });
 
-    it('skips a tick while the previous sweep is still running (#1537)', async () => {
+    it('skips a tick while the previous sweep is still looking sessions up (#1537)', async () => {
       const debug = jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
       await connectedAs(ALICE);
       const sweeps = jest.spyOn(liveSweep, 'sweep');
@@ -498,7 +536,7 @@ describe('LiveSweep (over a real socket) (#1537)', () => {
       liveSweep.tick();
 
       expect(held.started()).toBe(1);
-      expect(debug).toHaveBeenCalledWith('Live sweep skipped: the previous sweep is still running');
+      expect(debug).toHaveBeenCalledWith('Live sweep skipped: the previous sweep is still looking sessions up');
 
       held.release();
       await Promise.all(sweeps.mock.results.map(({ value }) => value));
@@ -507,6 +545,36 @@ describe('LiveSweep (over a real socket) (#1537)', () => {
       liveSweep.tick();
       await sweeps.mock.results[2].value;
       expect(held.started()).toBe(2);
+    });
+
+    it("looks sessions up while the previous sweep's access half still waits, and skips only its own (#1537)", async () => {
+      const debug = jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
+      const [alice, bob] = await Promise.all([connectedAs(ALICE), connectedAs(BOB)]);
+      await subscribed(bob, noteTopic(BOB, 'n'));
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      releases.push(() => release());
+      // A re-check that waits as one does on a database that stopped answering.
+      const rechecking = jest.spyOn(recheck, 'recheckSubscriptions').mockImplementation(() => gate);
+
+      const first = liveSweep.sweep();
+      await until(() => rechecking.mock.calls.length === 1);
+
+      // Closing an ended session needs only the session store, so it doesn't wait on the database.
+      auth.ended.add(sessionIdOf(ALICE));
+      await liveSweep.sweep();
+      await until(() => !alice.connected);
+      expect(rechecking).toHaveBeenCalledTimes(1);
+      expect(debug).toHaveBeenCalledWith(
+        'Live sweep skipped its access half: the previous sweep is still re-checking live topics',
+      );
+
+      release();
+      await first;
+
+      // Once that re-check has finished, the next sweep re-checks live topics again.
+      await liveSweep.sweep();
+      expect(rechecking).toHaveBeenCalledTimes(2);
     });
 
     it('logs a sweep that fails, and still runs the next one (#1537)', async () => {

@@ -38,6 +38,10 @@ const LIVE_NAMESPACE_NAME = '/live';
  * every request reads its own session from too. Started all at once, a
  * sweep of thousands of sessions would queue the requests being served
  * behind it; a few at a time, it still finishes far inside its interval.
+ *
+ * The limit is the process's, not one sweep's: a lookup that missed
+ * {@link LIVE_SWEEP_LOOKUP_DEADLINE_MS} counts against it until it answers,
+ * so a store that stopped answering is never sent more than this many.
  */
 export const LIVE_SWEEP_SESSION_CONCURRENCY = 10;
 
@@ -63,8 +67,9 @@ interface SessionSweep {
   readonly refused: Set<Socket>;
 
   /**
-   * Set once a lookup misses its deadline. The sessions not yet looked up
-   * then count as failed without a lookup: a store that left one lookup
+   * Set once a lookup misses its deadline, or when an earlier sweep's
+   * lookups leave the limit no room. The sessions not yet looked up then
+   * count as failed without a lookup: a store that left one lookup
    * unanswered likely leaves the rest so too, and waiting out a deadline for
    * each would hold the access half for as long.
    */
@@ -73,7 +78,7 @@ interface SessionSweep {
 
 /** The session lookups of one sweep that failed. */
 interface FailedLookups {
-  /** What the first failed lookup threw, which the sweep's one warning names. */
+  /** Why the first lookup failed, which the sweep's one warning names. */
   first?: unknown;
 
   /** How many sessions could not be looked up. */
@@ -102,6 +107,12 @@ interface FailedLookups {
  *   socket the session half kept is re-checked, on permissions read fresh,
  *   each user's read once (`LiveRecheck.recheckSubscriptions`).
  *
+ * Each half waits for its own previous run, not the other's. Closing an
+ * ended session needs only the session store, so a database that stopped
+ * answering, which holds a re-check for as long, doesn't keep ended
+ * sessions open: the session half still runs on every tick, and only the
+ * access half is skipped while the previous one waits.
+ *
  * A lookup never refreshes the session: better-auth extends a session it
  * reads once it is older than `updateAge`, so a sweep that refreshed would
  * keep the session of any open tab alive for good. Nor is it answered from
@@ -114,8 +125,18 @@ interface FailedLookups {
 export class LiveSweep {
   private readonly logger = new Logger(LiveSweep.name);
 
-  /** Set while a sweep runs, so that no second one starts before it ends. */
-  private running = false;
+  /** Set while a sweep's session half runs, so that no second one starts before it ends. */
+  private lookingUpSessions = false;
+
+  /** Set while a sweep's access half runs, so that no second one starts before it ends. */
+  private recheckingAccess = false;
+
+  /**
+   * Session lookups started on this process that have not answered, past
+   * their deadline or not. A sweep starts only as many at once as
+   * {@link LIVE_SWEEP_SESSION_CONCURRENCY} leaves room for.
+   */
+  private unansweredLookups = 0;
 
   constructor(
     private readonly authService: AuthService,
@@ -137,30 +158,55 @@ export class LiveSweep {
   /**
    * Sessions on every authenticated namespace, then live subscriptions. Never rejects.
    *
-   * While another sweep is still running, as when the session store or the
-   * database is slow, it does nothing: the sweep under way covers the same
-   * sockets, and a second would only add to the load that slowed the first.
+   * While the previous sweep is still looking sessions up, as when the
+   * session store is slow, it does nothing: the sweep under way covers the
+   * same sockets, and a second would only add to the load that slowed the
+   * first. While the previous sweep is still re-checking live topics, as when
+   * the database is slow, it looks sessions up and skips the access half,
+   * for the same reason.
    */
   async sweep(): Promise<void> {
-    if (this.running) {
-      this.logger.debug('Live sweep skipped: the previous sweep is still running');
+    if (this.lookingUpSessions) {
+      this.logger.debug('Live sweep skipped: the previous sweep is still looking sessions up');
       return;
     }
 
-    this.running = true;
+    this.lookingUpSessions = true;
+    let sockets: Map<string, Socket[]>;
+    let sessions: SessionSweep;
     try {
-      const sockets = this.socketsBySession();
-      const { closing, refused } = await this.sweepSessions(sockets);
+      sockets = this.socketsBySession();
+      sessions = await this.sweepSessions(sockets);
+    } catch (error) {
+      logFailure(this.logger, 'Live sweep failed', error);
+      return;
+    } finally {
+      this.lookingUpSessions = false;
+    }
 
-      await this.recheck.recheckSubscriptions(this.liveSubscriptions(sockets, refused));
-      await Promise.all(closing);
+    try {
+      await this.recheckAccess(this.liveSubscriptions(sockets, sessions.refused));
+      await Promise.all(sessions.closing);
       this.logger.debug(
-        `Live sweep checked ${sockets.size} sessions, and found ${refused.size} sockets whose session had ended`,
+        `Live sweep checked ${sockets.size} sessions, and found ${sessions.refused.size} sockets whose session had ended`,
       );
     } catch (error) {
       logFailure(this.logger, 'Live sweep failed', error);
+    }
+  }
+
+  /** Re-checks the live subscriptions the session half kept, unless the previous sweep is still re-checking. */
+  private async recheckAccess(subscriptions: { client: Socket; topic: string }[]): Promise<void> {
+    if (this.recheckingAccess) {
+      this.logger.debug('Live sweep skipped its access half: the previous sweep is still re-checking live topics');
+      return;
+    }
+
+    this.recheckingAccess = true;
+    try {
+      await this.recheck.recheckSubscriptions(subscriptions);
     } finally {
-      this.running = false;
+      this.recheckingAccess = false;
     }
   }
 
@@ -191,10 +237,11 @@ export class LiveSweep {
   }
 
   /**
-   * Looks each session up, {@link LIVE_SWEEP_SESSION_CONCURRENCY} at a time,
-   * and starts closing the sockets of each that has ended. Resolves once
-   * every session has been looked up, or passed over after a lookup
-   * stalled, without waiting for those sockets to close.
+   * Looks each session up, as many at a time as
+   * {@link LIVE_SWEEP_SESSION_CONCURRENCY} leaves room for, and starts
+   * closing the sockets of each that has ended. Resolves once every session
+   * has been looked up, or passed over after a lookup stalled, without
+   * waiting for those sockets to close.
    */
   private async sweepSessions(sockets: ReadonlyMap<string, readonly Socket[]>): Promise<SessionSweep> {
     const sweep: SessionSweep = {
@@ -204,8 +251,18 @@ export class LiveSweep {
       stalled: false,
     };
 
-    // One queue of sessions, shared by a fixed number of workers. Each takes the next session when its last lookup
-    // is done, so no more run at once than there are workers.
+    // Lookups an earlier sweep stopped waiting for still hold their place in the limit. With none left, every
+    // session is passed over until a sweep finds room.
+    const room = LIVE_SWEEP_SESSION_CONCURRENCY - this.unansweredLookups;
+    if (room <= 0) {
+      sweep.stalled = true;
+      sweep.failed.first = new Error(
+        `${this.unansweredLookups} session lookups from an earlier sweep have not answered`,
+      );
+    }
+
+    // One queue of sessions, shared by as many workers as there is room for. Each takes the next session when its
+    // last lookup is done, and a lookup past its deadline marks the sweep stalled, so no worker has two unanswered.
     const queue = sockets.values();
     const worker = async (): Promise<void> => {
       for (const theirs of queue) {
@@ -217,7 +274,7 @@ export class LiveSweep {
       }
     };
 
-    await Promise.all(Array.from({ length: LIVE_SWEEP_SESSION_CONCURRENCY }, worker));
+    await Promise.all(Array.from({ length: Math.max(room, 1) }, worker));
     this.warnOfFailedLookups(sweep.failed, sockets.size);
 
     return sweep;
@@ -243,6 +300,16 @@ export class LiveSweep {
           disableCookieCache: true,
           disableRefresh: true,
         });
+
+        // The lookup holds its place in the limit until it answers, deadline or not. The rejection reaches the
+        // sweep through the deadline's race.
+        this.unansweredLookups++;
+        const answered = (): void => {
+          this.unansweredLookups--;
+        };
+
+        void lookup.then(answered, answered);
+
         const session = await withDeadline(lookup, LIVE_SWEEP_LOOKUP_DEADLINE_MS, 'Live sweep session lookup');
         if (this.authService.isValidSession(session)) {
           return;
@@ -272,13 +339,11 @@ export class LiveSweep {
 
   /**
    * Counts a session the sweep could not look up, whose sockets stay open.
-   * `error` is what the lookup threw. A session passed over after a lookup
-   * stalled has none, and the stall was counted first.
+   * `error` is what the lookup threw. A session passed over after the sweep
+   * stalled has none, and why it stalled was recorded first.
    */
   private countFailedLookup(failed: FailedLookups, sockets: readonly Socket[], error?: unknown): void {
-    if (failed.sessions === 0) {
-      failed.first = error;
-    }
+    failed.first ??= error;
 
     failed.sessions++;
     failed.sockets += sockets.length;
