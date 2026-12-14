@@ -330,6 +330,15 @@ export class GameService {
   }
 
   /**
+   * The permission-agnostic probe that tells 404 from 403 once a scoped read
+   * or write found nothing. A soft-deleted game is out of every Game read
+   * grant, so it answers 404 like a missing one, not 403 (#299, #1769).
+   */
+  private liveGameCount(id: string): Promise<number> {
+    return this.db.game.count({ where: { id, deletedAt: null } });
+  }
+
+  /**
    * The failure of a read of one game by id, as `GET /games/:id` answers it:
    * 404 when no game has the id, 403 when one does but the actor may not
    * read it. Any other error is rethrown.
@@ -349,7 +358,7 @@ export class GameService {
     // debug; anything else is a failure (#238).
     if (isPrismaDependentRecordNotFoundError(error)) {
       this.logger.debug(`Fetching game with id ${id}: the scoped read matched no row`);
-      const exists = await this.db.game.count({ where: { id } });
+      const exists = await this.liveGameCount(id);
       if (exists === 0) {
         throw new NotFoundException(t('errors.game.not_found', { id }));
       }
@@ -415,7 +424,7 @@ export class GameService {
         },
       });
       if (existing === null) {
-        const exists = await this.db.game.count({ where: { id } });
+        const exists = await this.liveGameCount(id);
         if (exists === 0) {
           throw new NotFoundException(t('errors.game.not_found', { id }));
         }
@@ -476,9 +485,24 @@ export class GameService {
 
   async deleteGame(id: string) {
     try {
-      const existing = await this.db.game.count({ where: { id } });
-      if (existing === 0) {
-        throw new NotFoundException(t('errors.game.not_found', { id }));
+      // eslint-disable-next-line no-restricted-syntax -- single-row delete by id, not a collection read
+      const deleteConditions = this.abilityService.getCurrentResourceConditions(ResourceType.Game, Action.delete);
+
+      // Read through the delete conditions, so a caller who may not delete the
+      // game hears 403 before the rule below can answer 400: copies in other
+      // users' collections are not theirs to learn of (#1769). The delete
+      // binds the same conditions again.
+      const deletable = await this.db.game.findFirst({
+        where: { id, AND: deleteConditions },
+        select: { id: true },
+      });
+      if (deletable === null) {
+        const exists = await this.liveGameCount(id);
+        if (exists === 0) {
+          throw new NotFoundException(t('errors.game.not_found', { id }));
+        }
+
+        throw new ForbiddenException(t('common.forbidden.delete'));
       }
 
       // Tombstoned (removed) collection entries don't block deletion — only
@@ -498,8 +522,7 @@ export class GameService {
       return await this.db.game.delete({
         where: {
           id,
-          // eslint-disable-next-line no-restricted-syntax -- single-row delete by id, not a collection read
-          AND: this.abilityService.getCurrentResourceConditions(ResourceType.Game, Action.delete),
+          AND: deleteConditions,
         },
       });
     } catch (error) {
