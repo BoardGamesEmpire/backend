@@ -1165,7 +1165,26 @@ describe('EventNotificationListener', () => {
           role: ScheduledGameRole.Primary,
         },
         'ev-1',
-        'att-host',
+        'user-host',
+        new Date(),
+      );
+
+    // A nomination's game joins the lineup with no adder on the row, and the
+    // nominator is not the one acting when a host approves or resolves it.
+    const elevation = (actingUserId: string | null) =>
+      new GameAddedToEventEvent(
+        {
+          id: 'lg-1',
+          eventId: 'ev-1',
+          occurrenceId: null,
+          platformGameId: 'pg-1',
+          suppliedById: 'att-supplier',
+          nominationId: 'nom-1',
+          addedById: null,
+          role: ScheduledGameRole.Primary,
+        },
+        'ev-1',
+        actingUserId,
         new Date(),
       );
 
@@ -1182,9 +1201,9 @@ describe('EventNotificationListener', () => {
       'tells every attendee with an account except whoever added it, naming the game with its subtitle (occurrenceId %s) (#1271)',
       async (occurrenceId) => {
         db.eventAttendee.findMany.mockResolvedValue([
-          { id: 'att-a', userId: 'user-a' },
-          { id: 'att-host', userId: 'user-host' },
-          { id: 'att-b', userId: 'user-b' },
+          { userId: 'user-a' },
+          { userId: 'user-host' },
+          { userId: 'user-b' },
         ] as never);
 
         await listener.onGameAdded(addition(occurrenceId));
@@ -1195,8 +1214,8 @@ describe('EventNotificationListener', () => {
           select: { id: true, game: { select: { title: true, subtitle: true } } },
         });
         expect(db.eventAttendee.findMany).toHaveBeenCalledWith({
-          where: { eventId: 'ev-1', userId: { not: null }, removedAt: null },
-          select: { userId: true, id: true },
+          where: { eventId: 'ev-1', removedAt: null, userId: { not: null } },
+          select: { userId: true },
         });
         expect(notifications.createMany).toHaveBeenCalledWith(
           ['user-a', 'user-b'].map((userId) => ({
@@ -1214,6 +1233,34 @@ describe('EventNotificationListener', () => {
       },
     );
 
+    // #1781: approve and resolve named the nominator as the one adding the
+    // game, so the host who acted heard of it and the nominator didn't.
+    it('leaves out the host who approved or resolved a nomination, and tells the nominator (#1781)', async () => {
+      db.eventAttendee.findMany.mockResolvedValue([
+        { userId: 'user-nominator' },
+        { userId: 'user-host' },
+        { userId: 'user-b' },
+      ] as never);
+
+      await listener.onGameAdded(elevation('user-host'));
+
+      expect(notifications.createMany).toHaveBeenCalledWith([
+        expect.objectContaining({ userId: 'user-nominator', type: NotificationType.GameAddedToEvent }),
+        expect.objectContaining({ userId: 'user-b', type: NotificationType.GameAddedToEvent }),
+      ]);
+    });
+
+    it('leaves nobody out when the actor is not a user (#1781)', async () => {
+      db.eventAttendee.findMany.mockResolvedValue([{ userId: 'user-nominator' }, { userId: 'user-host' }] as never);
+
+      await listener.onGameAdded(elevation(null));
+
+      expect(notifications.createMany).toHaveBeenCalledWith([
+        expect.objectContaining({ userId: 'user-nominator' }),
+        expect.objectContaining({ userId: 'user-host' }),
+      ]);
+    });
+
     it("tells nobody when the event or the game can't be found, and logs it (#1271)", async () => {
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
       db.event.findUnique.mockResolvedValue(null);
@@ -1227,7 +1274,7 @@ describe('EventNotificationListener', () => {
     });
 
     it('tells nobody when whoever added it is the only attendee with an account (#1271)', async () => {
-      db.eventAttendee.findMany.mockResolvedValue([{ id: 'att-host', userId: 'user-host' }] as never);
+      db.eventAttendee.findMany.mockResolvedValue([{ userId: 'user-host' }] as never);
 
       await listener.onGameAdded(addition());
 
@@ -1237,7 +1284,7 @@ describe('EventNotificationListener', () => {
     it('logs a failed write rather than throwing it (#1271)', async () => {
       const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
       const failure = new Error('db down');
-      db.eventAttendee.findMany.mockResolvedValue([{ id: 'att-a', userId: 'user-a' }] as never);
+      db.eventAttendee.findMany.mockResolvedValue([{ userId: 'user-a' }] as never);
       notifications.createMany.mockRejectedValue(failure);
 
       await expect(listener.onGameAdded(addition())).resolves.toBeUndefined();

@@ -498,6 +498,7 @@ describe('EventGameNominationService', () => {
   });
 
   it('resolveNomination adds a nomination that passes to the lineup, and emits NominationResolved then GameAddedToEvent', async () => {
+    abilityService.getActingUserId.mockReturnValue('user-host');
     db.eventGameNomination.findUnique.mockResolvedValue(openNomination());
     db.eventGameVote.findMany.mockResolvedValue([{ voteType: VoteType.For, attendeeId: 'att-in' }] as never);
     db.eventAttendee.findMany.mockResolvedValue([
@@ -528,7 +529,9 @@ describe('EventGameNominationService', () => {
     const [gameName, gameEvent] = emitter.emit.mock.calls[1];
     expect(gameName).toBe(GameAddedToEventEvent.eventName);
     expect(gameEvent.subjectId).toBe('eg-1');
-    expect(gameEvent.addedByAttendeeId).toBe('att-nominator');
+    // The user who resolved it, not the nominator, is left out of the
+    // notification (#1781).
+    expect(gameEvent.actingUserId).toBe('user-host');
   });
 
   // #798: the outcome was read off the threshold alone, so a nomination short
@@ -1062,6 +1065,7 @@ describe('EventGameNominationService', () => {
   });
 
   it('hostApprove emits NominationResolved (update) and then GameAddedToEvent (create)', async () => {
+    abilityService.getActingUserId.mockReturnValue('user-host');
     db.eventGameNomination.findUnique.mockResolvedValue({
       id: 'nom-1',
       status: NominationStatus.AwaitingApproval,
@@ -1092,8 +1096,9 @@ describe('EventGameNominationService', () => {
     expect(gameEvent.action).toBe('create');
     expect(gameEvent.subjectId).toBe('eg-1');
     expect(gameEvent.eventId).toBe('event-1');
-    // Row addedById is null for elevated games — the nominator arrives as context.
-    expect(gameEvent.addedByAttendeeId).toBe('att-nominator');
+    // The host who approved it acts, not the nominator, so the host is the
+    // one left out of the notification (#1781).
+    expect(gameEvent.actingUserId).toBe('user-host');
     expect(gameEvent.after).toEqual(
       expect.objectContaining({ id: 'eg-1', platformGameId: 'pg-1', nominationId: 'nom-1', addedById: null }),
     );
@@ -1798,7 +1803,7 @@ describe('EventGameNominationService', () => {
     ]);
     const [, gameEvent] = emitter.emit.mock.calls[1];
     expect(gameEvent.subjectId).toBe('eg-1');
-    expect(gameEvent.addedByAttendeeId).toBe('att-1');
+    expect(gameEvent.actingUserId).toBe('user-1');
   });
 
   // The lineup game is read in the transaction that added it, after the add,
@@ -1947,7 +1952,7 @@ describe('EventGameNominationService', () => {
     expect(emitter.emit).not.toHaveBeenCalled();
   });
 
-  it('directAddGame emits a GameAddedToEventEvent with the acting attendee as context', async () => {
+  it('directAddGame emits a GameAddedToEventEvent with the acting user as context (#1781)', async () => {
     db.eventPolicy.findUnique.mockResolvedValue({
       gameAdditionMode: GameAdditionMode.Direct,
       votingWindowHours: null,
@@ -1973,7 +1978,7 @@ describe('EventGameNominationService', () => {
     expect(emitted.action).toBe('create');
     expect(emitted.subjectId).toBe('eg-1');
     expect(emitted.eventId).toBe('event-1');
-    expect(emitted.addedByAttendeeId).toBe('att-1');
+    expect(emitted.actingUserId).toBe('user-1');
     expect(emitted.before).toBeNull();
     expect(emitted.after).toEqual({
       id: 'eg-1',

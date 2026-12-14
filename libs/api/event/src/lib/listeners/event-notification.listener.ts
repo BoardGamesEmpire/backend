@@ -418,11 +418,16 @@ export class EventNotificationListener {
     }
   }
 
+  /**
+   * Tells every attendee with an account who was not removed, except the
+   * person acting: the adder, or the host who approved or resolved a
+   * nomination, never its nominator then (#1781).
+   */
   @OnEvent(NominationEvent.GameAddedToEvent, { async: true })
   async onGameAdded(event: GameAddedToEventEvent): Promise<void> {
     // The row's own eventId is null for occurrence-scoped games — use the
     // context field, which always carries the parent event id.
-    const { eventId, addedByAttendeeId } = event;
+    const { eventId, actingUserId } = event;
     const { platformGameId } = event.after;
 
     try {
@@ -432,26 +437,21 @@ export class EventNotificationListener {
         return;
       }
 
-      const attendees = await this.db.eventAttendee.findMany({
-        where: { eventId, userId: { not: null }, ...NOT_REMOVED },
-        select: { userId: true, id: true },
-      });
+      const recipients = withoutActor(await usersNotRemoved(this.db, eventId), actingUserId);
 
-      const inputs: CreateNotificationInput[] = attendees
-        .filter((attendee) => attendee.id !== addedByAttendeeId && attendee.userId)
-        .map((attendee) => ({
-          userId: attendee.userId!,
-          type: NotificationType.GameAddedToEvent,
-          payload: {
-            eventId,
-            eventTitle: titles.eventTitle,
-            nominatedGameTitle: titles.gameTitle,
-            nominatedGameSubtitle: titles.gameSubtitle,
-          },
-        }));
-
-      if (inputs.length > 0) {
-        await this.notifications.createMany(inputs);
+      if (recipients.length > 0) {
+        await this.notifications.createMany(
+          recipients.map((userId) => ({
+            userId,
+            type: NotificationType.GameAddedToEvent,
+            payload: {
+              eventId,
+              eventTitle: titles.eventTitle,
+              nominatedGameTitle: titles.gameTitle,
+              nominatedGameSubtitle: titles.gameSubtitle,
+            },
+          })),
+        );
       }
     } catch (err) {
       logFailure(this.logger, `Failed to notify on GameAddedToEvent eventId=${eventId}`, err);
