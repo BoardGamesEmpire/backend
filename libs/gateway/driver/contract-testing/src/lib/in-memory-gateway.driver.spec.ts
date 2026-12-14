@@ -274,6 +274,27 @@ describe('InMemoryGatewayDriver search filter', () => {
   });
 });
 
+// The coordinator caches an expansion list only once SOURCE_DONE arrives, so
+// the reference driver ends every list with one, empty or not (#1778).
+describe('InMemoryGatewayDriver fetchExpansions', () => {
+  const driver = new InMemoryGatewayDriver({ expansionsByBaseExternalId: { 'bgg-13': [searchHit] } });
+  const expansions = (baseExternalId: string) =>
+    lastValueFrom(driver.fetchExpansions({ correlationId: 'c', baseExternalId }).pipe(toArray()));
+
+  it('streams the base game’s expansions as RESULT frames, then SOURCE_DONE (#1778)', async () => {
+    await expect(expansions('bgg-13')).resolves.toEqual([
+      { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_RESULT, game: searchHit },
+      { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE },
+    ]);
+  });
+
+  it('answers a base game with no expansions SOURCE_DONE alone (#1778)', async () => {
+    await expect(expansions('no-such-id')).resolves.toEqual([
+      { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE },
+    ]);
+  });
+});
+
 // A throttled DataGateway answers in-band, never as an errored stream (#925).
 describe('InMemoryGatewayDriver throttling', () => {
   const driver = () => new InMemoryGatewayDriver({ games: [knownGame], throttledExternalIds: { slow: 5_000 } });

@@ -1401,6 +1401,7 @@ describe('GatewayGameSearchService', () => {
           inSystem: true,
           gameId: 'game-seafarers',
         },
+        { correlationId: 'corr-3', gatewayId: 'bgg', status: SOURCE_DONE },
       ]);
     });
 
@@ -1549,6 +1550,20 @@ describe('GatewayGameSearchService', () => {
         expect.objectContaining({ gatewayId: 'bgg', status: RESULT, game: seafarers }),
         { correlationId: 'corr-3', gatewayId: 'bgg', status: SOURCE_DONE },
       ]);
+    });
+
+    // The reference driver ends its list with SOURCE_DONE as BGG and IGDB do,
+    // so a DataGateway built on it has its lists cached too (#1778).
+    it('caches an expansion list from the in-memory reference driver', async () => {
+      const bgg = new InMemoryGatewayDriver({ expansionsByBaseExternalId: { '13': [seafarers] } });
+      registry.register('bgg', bgg);
+      const asked = jest.spyOn(bgg, 'fetchExpansions');
+
+      await collect(service.fetchExpansions(expansionsRequest()));
+      await collect(service.fetchExpansions(expansionsRequest()));
+
+      expect(cache.set).toHaveBeenCalledWith('bge:expansions:bgg:13:en::', [seafarers], expect.any(Number));
+      expect(asked).toHaveBeenCalledTimes(1);
     });
 
     // The two empty slots are limit and offset, so a later paged request is
