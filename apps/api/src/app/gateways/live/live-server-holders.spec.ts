@@ -21,15 +21,21 @@ const ALLOWED_OUTSIDE_GATEWAYS: ReadonlyMap<string, string> = new Map([
     join('libs', 'api', 'actor-context-transport', 'src', 'lib', 'services', 'ws-actor-scope.service.ts'),
     'takes a Socket to read the frame actor from its data, and emits nothing',
   ],
+  [
+    join('libs', 'common', 'live-emitter', 'src', 'lib', 'caught-emitter.ts'),
+    "the worker processes' emitter, held only by their LIVE_PUBLISHER: the lib's index does not export it (#1538)",
+  ],
 ]);
 
 /**
- * A module specifier of socket.io or one of its subpaths, in an import,
- * re-export, dynamic import or require. `socket.io-client` has a hyphen after
- * the name, so it is not matched, and neither is a string that only happens to
+ * A module specifier of socket.io or one of its subpaths, or of a package in
+ * the `@socket.io/` scope, in an import, re-export, dynamic import or require.
+ * The scope holds the adapters and emitters, and an emitter can emit to any
+ * room without a server (#1538). `socket.io-client` has a hyphen after the
+ * name, so it is not matched, and neither is a string that only happens to
  * read `'socket.io'`, such as a route name.
  */
-const SOCKET_IO_SPECIFIER = /\b(?:from|import|require)\s*\(?\s*['"]socket\.io(?:\/[^'"]*)?['"]/;
+const SOCKET_IO_SPECIFIER = /\b(?:from|import|require)\s*\(?\s*['"](?:socket\.io(?:\/[^'"]*)?|@socket\.io\/[^'"]+)['"]/;
 
 function* sourceFiles(directory: string): Generator<string> {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -88,6 +94,11 @@ describe('socket.io references', () => {
     ['a dynamic import', "type S = import('socket.io').Server;"],
     ['a require', "const io = require('socket.io');"],
     ['a subpath', "import { Namespace } from 'socket.io/dist/namespace';"],
+    ['an emitter of the @socket.io scope', "import { Emitter } from '@socket.io/redis-streams-emitter';"],
+    [
+      'a subpath of the @socket.io scope',
+      "import { MessageType } from '@socket.io/redis-streams-emitter/dist/adapter-types';",
+    ],
     ['an injected server', '@WebSocketServer()\nserver!: unknown;'],
   ])('sees %s', (_, source) => {
     expect(referencesSocketIo(source)).toBe(true);
