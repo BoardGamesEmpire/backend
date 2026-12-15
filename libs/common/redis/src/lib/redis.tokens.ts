@@ -45,13 +45,16 @@ export const QUEUE_REDIS_CLIENT = Symbol('QUEUE_REDIS_CLIENT');
  * Used by:
  *   - `LiveEmitterModule` (`@bge/live-emitter`), whose publisher writes live
  *     topic frames to that stream from the worker processes
+ *   - live presence (`LivePresenceModule`, `LiveEmitterModule`): the api
+ *     records which live topics its sockets follow, and any process reads
+ *     whether a live topic has a follower (#1538)
  *
  * Not the adapter's connection: `@socket.io/redis-streams-adapter` takes a
  * node-redis client, which stays with `RedisIoAdapter` in the api.
  *
  * Connects to the database configured by `redis.websocket` (env:
- * REDIS_WEBSOCKET_*), with `maxRetriesPerRequest: 3`. A frame is a hint, so a
- * write that can't reach Redis fails fast.
+ * REDIS_WEBSOCKET_*), with `maxRetriesPerRequest: 3`. A frame is a hint, and so
+ * is presence, so a call that can't reach Redis fails fast.
  *
  * Only registered if `RedisModule.forRootAsync` was configured with a `sockets`
  * connection.

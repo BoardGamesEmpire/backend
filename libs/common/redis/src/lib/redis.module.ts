@@ -22,9 +22,10 @@ import { CACHE_REDIS_CLIENT, QUEUE_REDIS_CLIENT, SOCKETS_REDIS_CLIENT } from './
  *   - `QUEUE_REDIS_CLIENT` — for BullMQ `Queue` / `FlowProducer` instances.
  *     Configured with `maxRetriesPerRequest: null` per BullMQ requirements.
  *   - `SOCKETS_REDIS_CLIENT` — an iovalkey client on the sockets database, for
- *     publishing live topic frames from processes without a Socket.IO server
- *     (#1538). Configured with `maxRetriesPerRequest: 3`: a frame is a hint,
- *     so a write fails fast.
+ *     publishing live topic frames from processes without a Socket.IO server,
+ *     and for reading and recording a live topic's presence (#1538).
+ *     Configured with `maxRetriesPerRequest: 3`: a frame and a presence entry
+ *     are hints, so a call fails fast.
  *
  * Each connection is independently optional — only the providers for the
  * connections you configure are registered. This allows worker processes
@@ -34,7 +35,7 @@ import { CACHE_REDIS_CLIENT, QUEUE_REDIS_CLIENT, SOCKETS_REDIS_CLIENT } from './
  * Deliberately does NOT manage the Socket.IO streams adapter connection —
  * that adapter requires `node-redis` rather than iovalkey and remains owned
  * by `RedisIoAdapter`. The sockets client here points at the same database but
- * only publishes frames; it never subscribes. See docs/REDIS.md for the full
+ * only publishes frames and keeps presence entries; it never subscribes. See docs/REDIS.md for the full
  * connection topology.
  */
 @Module({})

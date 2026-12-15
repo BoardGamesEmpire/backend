@@ -3,3 +3,6 @@
 // outside publishes through `LIVE_PUBLISHER` (#1533, #1538).
 export * from './lib/emitter-live.publisher';
 export * from './lib/live-emitter.module';
+export * from './lib/live-presence.module';
+export * from './lib/live-presence.recorder';
+export * from './lib/redis-live.presence';

@@ -48,6 +48,9 @@
       "path": "../../libs/common/live/tsconfig.lib.json"
     },
     {
+      "path": "../../libs/common/live-emitter/tsconfig.lib.json"
+    },
+    {
       "path": "../../libs/common/testing/tsconfig.lib.json"
     },
     {

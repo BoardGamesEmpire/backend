@@ -54,7 +54,8 @@ export interface BgeRedisAsyncConnectionOptions {
  *
  * At least one connection must be configured.
  *
- * `sockets` is the iovalkey client on the Socket.IO adapter's database (#1538).
+ * `sockets` is the iovalkey client on the Socket.IO adapter's database, for live
+ * topic frames and live presence (#1538).
  *
  * @example Gateway coordinator — cache and queue
  * ```typescript
@@ -94,7 +95,8 @@ export interface BgeRedisModuleAsyncOptions {
 
   /**
    * The sockets database, for a process that publishes live topic frames
-   * without a Socket.IO server (#1538). Most processes configure none.
+   * without a Socket.IO server, and for the api and any process that reads or
+   * records a live topic's presence (#1538). Most processes configure none.
    */
   sockets?: BgeRedisAsyncConnectionOptions;
 }

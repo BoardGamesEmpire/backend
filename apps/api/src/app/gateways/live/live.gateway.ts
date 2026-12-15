@@ -13,6 +13,7 @@ import {
   liveTopicUnavailable,
   MAX_LIVE_TOPICS_PER_SOCKET,
 } from '@bge/live';
+import { LivePresenceRecorder } from '@bge/live-emitter';
 import { logFailure } from '@bge/logger';
 import type { HttpException } from '@nestjs/common';
 import { Logger, UseFilters, UsePipes } from '@nestjs/common';
@@ -125,6 +126,7 @@ export class LiveGateway extends AuthenticatedGateway {
     override readonly authService: AuthService,
     frameScope: WsFrameScope,
     private readonly order: LiveFrameOrder,
+    private readonly presence: LivePresenceRecorder,
     private readonly publisher: SocketLivePublisher,
     private readonly recheck: LiveRecheck,
     private readonly registry: LiveTopicRegistry,
@@ -136,12 +138,14 @@ export class LiveGateway extends AuthenticatedGateway {
 
   /**
    * Authenticates the namespace's connections, then lets the publisher emit to
-   * it (#1533) and the re-check find its sockets (#1534).
+   * it (#1533), the re-check find its sockets (#1534) and presence record who
+   * follows which live topic from its rooms (#1538).
    */
   override afterInit(namespace: Namespace): void {
     super.afterInit(namespace);
     this.publisher.attach(namespace);
     this.recheck.attach(namespace);
+    this.presence.attach(namespace);
   }
 
   /** Numbers the connection's live frames as they arrive, so the handlers can tell their order (#1533). */

@@ -1,18 +1,19 @@
 import { InitiatorType, JobStatus, JobType, ResourceType } from '@bge/database';
 import { importBatchTopic, ImportJobOrigin, ImportLiveFrames, JobNames, QueueNames } from '@bge/game-import';
 import type { LiveFrame, LiveSubscribed } from '@bge/live';
-import { LIVE_NAMESPACE, LIVE_TOPIC_NOT_FOUND, LiveEvents } from '@bge/live';
+import { LIVE_NAMESPACE, LIVE_TOPIC_NOT_FOUND, LiveEvents, livePresenceKey } from '@bge/live';
 import { wrapJobData } from '@bge/queue-actor-context';
 import type { WsErrorPayload } from '@bge/shared';
 import { WsErrorEvents } from '@bge/shared';
 import type { Actors, SessionActor } from '@bge/testing-e2e';
-import { createActors } from '@bge/testing-e2e';
+import { createActors, pollUntil } from '@bge/testing-e2e';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Socket } from 'socket.io-client';
 import request from 'supertest';
 import { batchEnvelope } from '../game-import/import-wire';
 import { requireBaseUrl } from '../support/e2e-env';
+import { connectToHarnessRedis } from '../support/redis-reset';
 import { connect, nextEvent, openSocket } from '../support/socket';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
@@ -124,6 +125,33 @@ describe('WebSocket live import topic (#1541)', () => {
       { attempts: 1 },
     );
   };
+
+  /**
+   * How many unexpired presence entries a live topic has on the sockets
+   * database, which is what `LIVE_PRESENCE` reads: one `ZCOUNT` from now on
+   * (#1538). The helper's connection is for the cache database, so it is
+   * pointed at the sockets one.
+   */
+  const presenceCount = async (topic: string): Promise<number> => {
+    const client = connectToHarnessRedis({ ...process.env, REDIS_DATABASE: process.env['REDIS_WEBSOCKET_DATABASE'] });
+
+    try {
+      return await client.zcount(livePresenceKey(topic), Date.now(), '+inf');
+    } finally {
+      await client.quit();
+    }
+  };
+
+  /** Waits for a live topic's presence count to reach `expected`. */
+  const presenceReaches = (topic: string, expected: number): Promise<number> =>
+    pollUntil(
+      async () => {
+        const count = await presenceCount(topic);
+
+        return count === expected ? count : undefined;
+      },
+      { description: `presence of ${topic} to be ${expected}` },
+    );
 
   /** Collects every import frame `socket` receives, whatever its live topic. */
   const importFramesOn = (socket: Socket): string[] => {
@@ -246,5 +274,36 @@ describe('WebSocket live import topic (#1541)', () => {
     });
 
     await request(baseUrl).get(`/api/games/import/${batchId}`).set(owner.credentials.headers).expect(404);
+  });
+
+  describe('presence (#1538)', () => {
+    it('counts the api instance while a socket follows the batch, and stops when it unsubscribes', async () => {
+      const owner = await actors.user();
+      const batch = await arrangeBatch(owner.user.id);
+      const topic = importBatchTopic(batch.batchId);
+      const socket = await connectedSocket(owner);
+      expect(await presenceCount(topic)).toBe(0);
+
+      await subscribe(socket, topic);
+      await presenceReaches(topic, 1);
+
+      socket.emit(LiveEvents.Unsubscribe, { topic });
+      await presenceReaches(topic, 0);
+    });
+
+    // The adapter's `delete-room` still fires when a socket leaves its rooms by
+    // disconnecting, which is how presence needs no hook in the disconnect path.
+    it('stops counting the api instance when the last socket disconnects without unsubscribing', async () => {
+      const owner = await actors.user();
+      const batch = await arrangeBatch(owner.user.id);
+      const topic = importBatchTopic(batch.batchId);
+      const socket = await connectedSocket(owner);
+      await subscribe(socket, topic);
+      await presenceReaches(topic, 1);
+
+      socket.disconnect();
+
+      await presenceReaches(topic, 0);
+    });
   });
 });
