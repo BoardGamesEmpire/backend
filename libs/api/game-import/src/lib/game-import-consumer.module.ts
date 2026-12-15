@@ -9,6 +9,7 @@ import { Module } from '@nestjs/common';
 import { FlowProducerNames, QueueNames } from './constants/queue.constants';
 import { GameWatchListener } from './listeners/game-watch.listener';
 import { ImportActivityListener } from './listeners/import-activity.listener';
+import { ImportLiveListener } from './listeners/import-live.listener';
 import { NotificationListener } from './listeners/notification.listener';
 import { GameImportProcessor } from './processors/game-import.processor';
 import { BaseGameLinkService } from './services/base-game-link.service';
@@ -19,6 +20,10 @@ import { PersonUpsertService } from './services/person.service';
 import { PlatformUpsertService } from './services/platform.service';
 import { ReleaseGraphResolver } from './services/release-graph.resolver';
 
+/**
+ * Consumer-side module, imported by apps/worker. ImportLiveListener needs
+ * `LIVE_PUBLISHER`, which the app provides through `LiveEmitterModule` (#1538).
+ */
 @Module({
   imports: [
     AuditContextModule,
@@ -44,6 +49,7 @@ import { ReleaseGraphResolver } from './services/release-graph.resolver';
     GameWatchListener,
     ImportBatchCompletionService,
     ImportActivityListener,
+    ImportLiveListener,
     NotificationListener,
     PersonUpsertService,
     PlatformUpsertService,

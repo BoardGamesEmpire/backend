@@ -21,7 +21,7 @@ describe('GameImportStatusService', () => {
    */
   let db: {
     $transaction: jest.Mock;
-    job: { count: jest.Mock; findMany: jest.Mock };
+    job: { count: jest.Mock; findFirst: jest.Mock; findMany: jest.Mock };
   };
   let ability: MockAbilityService;
   let compose: jest.SpyInstance;
@@ -31,7 +31,11 @@ describe('GameImportStatusService', () => {
 
   beforeEach(() => {
     db = {
-      job: { findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(0) },
+      job: {
+        findMany: jest.fn().mockResolvedValue([]),
+        findFirst: jest.fn().mockResolvedValue(null),
+        count: jest.fn().mockResolvedValue(0),
+      },
       $transaction: jest.fn((run: (tx: unknown) => Promise<unknown>) => run(db)),
     };
     ability = createMockAbilityService();
@@ -63,6 +67,40 @@ describe('GameImportStatusService', () => {
     expect(compose).toHaveBeenCalledWith(ResourceType.Job, Action.read, {
       batchId: 'batch-1',
       type: JobType.GameImport,
+    });
+  });
+
+  /**
+   * #1541. The import progress live topic admits exactly whom the status route
+   * admits, so both build the one `where`: a second copy could drift.
+   */
+  describe('isBatchReadable', () => {
+    it('reads the batch through the same composed where as the status route', async () => {
+      db.job.findMany.mockResolvedValue([]);
+      await service.getBatchStatus('batch-1').catch(() => undefined);
+      const statusCall = compose.mock.calls[0];
+      compose.mockClear();
+      db.job.findFirst.mockResolvedValue({ id: 'job-1' });
+
+      await service.isBatchReadable('batch-1');
+
+      expect(compose.mock.calls[0]).toEqual(statusCall);
+      expect(db.job.findFirst).toHaveBeenCalledWith({
+        where: { batchId: 'batch-1', type: JobType.GameImport, AND: [COND] },
+        select: { id: true },
+      });
+    });
+
+    it('is true when the composed read finds a job of the batch', async () => {
+      db.job.findFirst.mockResolvedValue({ id: 'job-1' });
+
+      await expect(service.isBatchReadable('batch-1')).resolves.toBe(true);
+    });
+
+    it('is false for an unknown batch, and for one whose jobs the actor may not read', async () => {
+      db.job.findFirst.mockResolvedValue(null);
+
+      await expect(service.isBatchReadable('nope')).resolves.toBe(false);
     });
   });
 

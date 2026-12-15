@@ -19,7 +19,7 @@ import type {
   LiveTopicAffectedBy,
   LiveTopicType,
 } from '@bge/live';
-import { LIVE_PUBLISHER, LiveEvents, liveTopicRoom, RegisterLiveTopicType, userRoom } from '@bge/live';
+import { LIVE_NAMESPACE, LIVE_PUBLISHER, LiveEvents, liveTopicRoom, RegisterLiveTopicType, userRoom } from '@bge/live';
 import type { UserWithRoles } from '@bge/permissions';
 import { PERMISSIONS_CACHE, PermissionsModule, PermissionsService } from '@bge/permissions';
 import type { WsErrorPayload } from '@bge/shared';
@@ -466,7 +466,7 @@ export async function startLiveHarness(overrides?: {
       await app.close();
     },
 
-    async connectedAs(userId, namespaceName = 'live') {
+    async connectedAs(userId, namespaceName = LIVE_NAMESPACE) {
       const socket = io(`${baseUrl}/${namespaceName}`, {
         autoConnect: false,
         forceNew: true,

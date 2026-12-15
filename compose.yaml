@@ -128,6 +128,9 @@ services:
     environment:
       <<: *bge-environment
       BGE_ROLES: worker
+      # Where it publishes live topic frames, such as an import's progress
+      # (#1538).
+      REDIS_WEBSOCKET_HOST: redis
       # The api's key: the worker decrypts what the api encrypted.
       DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:-}
     volumes:
@@ -139,6 +142,8 @@ services:
     environment:
       <<: *bge-environment
       BGE_ROLES: gateway-fetch
+      # Where it publishes live topic frames (#1538).
+      REDIS_WEBSOCKET_HOST: redis
       # A plugin DataGateway runs in the coordinator, and this role reaches it
       # there (#1083).
       GATEWAY_COORDINATOR_HOST: coordinator

@@ -1,12 +1,12 @@
 import { Inject, Injectable, Logger, OnApplicationShutdown, Optional } from '@nestjs/common';
 import type { Redis } from 'iovalkey';
-import { CACHE_REDIS_CLIENT, QUEUE_REDIS_CLIENT } from './redis.tokens';
+import { CACHE_REDIS_CLIENT, QUEUE_REDIS_CLIENT, SOCKETS_REDIS_CLIENT } from './redis.tokens';
 
 /**
  * Coordinates graceful shutdown of the shared ioredis clients owned by
  * `RedisModule`.
  *
- * Both clients are injected as `@Optional()` because `RedisModule` allows
+ * All three clients are injected as `@Optional()` because `RedisModule` allows
  * each connection to be independently configured. A process that only
  * registers the queue connection will have a `null` cache here, and the
  * shutdown logic skips it.
@@ -25,6 +25,7 @@ export class RedisLifecycleManager implements OnApplicationShutdown {
   constructor(
     @Optional() @Inject(CACHE_REDIS_CLIENT) private readonly cache: Redis | null = null,
     @Optional() @Inject(QUEUE_REDIS_CLIENT) private readonly queue: Redis | null = null,
+    @Optional() @Inject(SOCKETS_REDIS_CLIENT) private readonly sockets: Redis | null = null,
   ) {}
 
   async onApplicationShutdown(signal?: string): Promise<void> {
@@ -35,6 +36,10 @@ export class RedisLifecycleManager implements OnApplicationShutdown {
 
     if (this.queue) {
       clients.push(['queue', this.queue] as const);
+    }
+
+    if (this.sockets) {
+      clients.push(['sockets', this.sockets] as const);
     }
 
     if (clients.length === 0) {

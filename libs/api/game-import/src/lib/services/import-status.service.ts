@@ -78,7 +78,7 @@ export class GameImportStatusService {
    */
   async getBatchStatus(batchId: string): Promise<ImportBatchStatusResponseDto> {
     const jobs = await this.db.job.findMany({
-      where: this.scopeComposer.compose(ResourceType.Job, Action.read, { batchId, type: JobType.GameImport }),
+      where: this.readableBatchJobsWhere(batchId),
       orderBy: BATCH_JOB_ORDER,
       select: JOB_SELECT,
     });
@@ -88,6 +88,18 @@ export class GameImportStatusService {
     }
 
     return this.toBatchDto(batchId, jobs);
+  }
+
+  /**
+   * Whether the acting actor may read any job of the batch: the question
+   * `getBatchStatus` answers with a 404, asked as a yes or no. The import
+   * progress live topic admits whoever it says yes to (#1541). It reads the
+   * ambient ability, which the live namespace primes as the subscriber.
+   */
+  async isBatchReadable(batchId: string): Promise<boolean> {
+    const job = await this.db.job.findFirst({ where: this.readableBatchJobsWhere(batchId), select: { id: true } });
+
+    return job !== null;
   }
 
   /**
@@ -192,6 +204,15 @@ export class GameImportStatusService {
         timeout: 15_000,
       },
     );
+  }
+
+  /**
+   * The one access function for a batch's jobs, which `getBatchStatus` and
+   * `isBatchReadable` both read through, so the REST route and the live topic
+   * can't drift apart (#1541).
+   */
+  private readableBatchJobsWhere(batchId: string) {
+    return this.scopeComposer.compose(ResourceType.Job, Action.read, { batchId, type: JobType.GameImport });
   }
 
   private toBatchDto(batchId: string, jobs: JobRow[]): ImportBatchStatusResponseDto {

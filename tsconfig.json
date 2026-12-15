@@ -157,6 +157,9 @@
       "path": "./libs/common/live"
     },
     {
+      "path": "./libs/common/live-emitter"
+    },
+    {
       "path": "./libs/api/quota"
     },
     {

@@ -1,5 +1,6 @@
 import { AuthService } from '@bge/auth';
 import { t } from '@bge/i18n';
+import { LIVE_NAMESPACE_PATH } from '@bge/live';
 import { describeThrown, logFailure } from '@bge/logger';
 import type { BaseClientData } from '@bge/shared';
 import { Injectable, Logger } from '@nestjs/common';
@@ -23,14 +24,6 @@ export const LIVE_SWEEP_INTERVAL_MS = 5 * 60_000;
 
 /** The name the sweep's interval is registered under in `SchedulerRegistry` (#1537). */
 export const LIVE_SWEEP_INTERVAL_NAME = 'live-sweep';
-
-/**
- * The live namespace's name as socket.io gives it, `LiveGateway`'s
- * `namespace: 'live'` with the leading slash socket.io adds (#1537). The
- * access half re-checks only sockets on this namespace. The sweep specs'
- * access re-checks fail if the two ever differ.
- */
-const LIVE_NAMESPACE_NAME = '/live';
 
 /**
  * How many sessions a sweep looks up at once (#1537). A sweep reads the
@@ -406,9 +399,10 @@ export class LiveSweep {
     sockets: ReadonlyMap<string, readonly Socket[]>,
     refused: ReadonlySet<Socket>,
   ): { client: Socket; topic: string }[] {
+    // The access half re-checks only sockets on the live namespace (#1537).
     return [...sockets.values()]
       .flat()
-      .filter((client) => client.nsp.name === LIVE_NAMESPACE_NAME && client.connected && !refused.has(client))
+      .filter((client) => client.nsp.name === LIVE_NAMESPACE_PATH && client.connected && !refused.has(client))
       .flatMap((client) => followedLiveTopics(client).map((topic) => ({ client, topic })));
   }
 }

@@ -8,12 +8,12 @@ import {
   BgeRedisModuleAsyncOptions,
 } from './redis-connection.config';
 import { RedisLifecycleManager } from './redis-lifecycle.service';
-import { CACHE_REDIS_CLIENT, QUEUE_REDIS_CLIENT } from './redis.tokens';
+import { CACHE_REDIS_CLIENT, QUEUE_REDIS_CLIENT, SOCKETS_REDIS_CLIENT } from './redis.tokens';
 
 /**
  * Global module providing shared iovalkey clients for the BGE backend.
  *
- * Provides up to two injection tokens, each registered independently:
+ * Provides up to three injection tokens, each registered independently:
  *
  *   - `CACHE_REDIS_CLIENT` — for the cache (via @keyv/valkey), gateway
  *     config events pub/sub, rate-limit counters (#341), and the Redis
@@ -21,6 +21,10 @@ import { CACHE_REDIS_CLIENT, QUEUE_REDIS_CLIENT } from './redis.tokens';
  *     with `maxRetriesPerRequest: 3` for fail-fast cache semantics.
  *   - `QUEUE_REDIS_CLIENT` — for BullMQ `Queue` / `FlowProducer` instances.
  *     Configured with `maxRetriesPerRequest: null` per BullMQ requirements.
+ *   - `SOCKETS_REDIS_CLIENT` — an iovalkey client on the sockets database, for
+ *     publishing live topic frames from processes without a Socket.IO server
+ *     (#1538). Configured with `maxRetriesPerRequest: 3`: a frame is a hint,
+ *     so a write fails fast.
  *
  * Each connection is independently optional — only the providers for the
  * connections you configure are registered. This allows worker processes
@@ -29,13 +33,17 @@ import { CACHE_REDIS_CLIENT, QUEUE_REDIS_CLIENT } from './redis.tokens';
  *
  * Deliberately does NOT manage the Socket.IO streams adapter connection —
  * that adapter requires `node-redis` rather than iovalkey and remains owned
- * by `RedisIoAdapter`. See docs/REDIS.md for the full connection topology.
+ * by `RedisIoAdapter`. The sockets client here points at the same database but
+ * only publishes frames; it never subscribes. See docs/REDIS.md for the full
+ * connection topology.
  */
 @Module({})
 export class RedisModule {
   static forRootAsync(options: BgeRedisModuleAsyncOptions): DynamicModule {
-    if (!options.cache && !options.queue) {
-      throw new Error('RedisModule.forRootAsync requires at least one of `cache` or `queue` to be configured.');
+    if (!options.cache && !options.queue && !options.sockets) {
+      throw new Error(
+        'RedisModule.forRootAsync requires at least one of `cache`, `queue` or `sockets` to be configured.',
+      );
     }
 
     const providers: Provider[] = [];
@@ -51,6 +59,11 @@ export class RedisModule {
       imports.push(...(options.queue.imports ?? []));
     }
 
+    if (options.sockets) {
+      providers.push(this.buildClientProvider(SOCKETS_REDIS_CLIENT, options.sockets, { maxRetriesPerRequest: 3 }));
+      imports.push(...(options.sockets.imports ?? []));
+    }
+
     providers.push(RedisLifecycleManager);
 
     const exports_: Array<symbol> = [];
@@ -60,6 +73,10 @@ export class RedisModule {
 
     if (options.queue) {
       exports_.push(QUEUE_REDIS_CLIENT);
+    }
+
+    if (options.sockets) {
+      exports_.push(SOCKETS_REDIS_CLIENT);
     }
 
     return {

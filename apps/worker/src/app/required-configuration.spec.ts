@@ -9,5 +9,5 @@ describeRequiredConfiguration('worker', {
     production: ['DATA_ENCRYPTION_KEY'],
     staging: ['DATA_ENCRYPTION_KEY', 'MEDIA_LOCAL_DISK_ROOT'],
   },
-  malformed: { REDIS_PORT: 'not a port', REDIS_BULLMQ_PORT: 'not a port' },
+  malformed: { REDIS_PORT: 'not a port', REDIS_BULLMQ_PORT: 'not a port', REDIS_WEBSOCKET_PORT: 'not a port' },
 });

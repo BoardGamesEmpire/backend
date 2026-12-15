@@ -54,6 +54,8 @@ export interface BgeRedisAsyncConnectionOptions {
  *
  * At least one connection must be configured.
  *
+ * `sockets` is the iovalkey client on the Socket.IO adapter's database (#1538).
+ *
  * @example API process — both connections
  * ```typescript
  * RedisModule.forRootAsync({
@@ -81,4 +83,10 @@ export interface BgeRedisAsyncConnectionOptions {
 export interface BgeRedisModuleAsyncOptions {
   cache?: BgeRedisAsyncConnectionOptions;
   queue?: BgeRedisAsyncConnectionOptions;
+
+  /**
+   * The sockets database, for a process that publishes live topic frames
+   * without a Socket.IO server (#1538). Most processes configure none.
+   */
+  sockets?: BgeRedisAsyncConnectionOptions;
 }
