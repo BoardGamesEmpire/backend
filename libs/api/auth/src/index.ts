@@ -8,7 +8,7 @@ export { APP_SIGN_IN_FLOW_KEY } from './lib/app-sign-in/app-sign-in-hand-off';
 export { APP_SIGN_IN_START_PATH } from './lib/app-sign-in/app-sign-in-paths';
 export * from './lib/auth-factory';
 export { createAuthNodeHandler, type AuthNodeHandlerOptions } from './lib/auth-node-handler';
-export { createRedisAuthStorage, type CompleteAuthStorage } from './lib/auth-storage';
+export { createRedisAuthStorage, type CompleteAuthStorage, type SessionEnding } from './lib/auth-storage';
 export * from './lib/auth.module';
 export * from './lib/auth.service';
 export { authConfigValidationSchema } from './lib/configuration/auth.config';

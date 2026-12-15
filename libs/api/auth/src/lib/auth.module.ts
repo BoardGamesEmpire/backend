@@ -17,6 +17,7 @@ import { createRedisAuthStorage } from './auth-storage';
 import { AuthService } from './auth.service';
 import authConfig from './configuration/auth.config';
 import { AUTH_INSTANCE, AUTH_REQUEST_HANDLER, MAX_REQUEST_BODY_BYTES } from './constants';
+import { SessionEndedEvent } from './events/auth.events';
 import type { AuthType } from './interfaces';
 import { UsernameVariantNotificationListener } from './listeners/username-variant-notification.listener';
 import { UserProvisioningListener } from './provisioning/user-provisioning.listener';
@@ -74,7 +75,9 @@ import { fallbackLocaleRenderer } from './setting-gates';
         authFactory(
           databaseClient,
           configService,
-          createRedisAuthStorage(cacheClient),
+          createRedisAuthStorage(cacheClient, (ending) =>
+            eventEmitter.emit(SessionEndedEvent.eventName, new SessionEndedEvent(ending)),
+          ),
           eventEmitter,
           auditContext,
           systemActorScope,

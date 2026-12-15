@@ -1,6 +1,6 @@
 import type { Redis } from '@bge/redis';
 import Keyv from 'keyv';
-import type { CompleteAuthStorage } from './auth-storage';
+import type { CompleteAuthStorage, SessionEnding } from './auth-storage';
 import { createAuthStorage, createRedisAuthStorage } from './auth-storage';
 import type { StorageFailureRecord } from './storage-failure-record';
 import { withStorageFailureRecord } from './storage-failure-record';
@@ -247,7 +247,7 @@ describe('createRedisAuthStorage', () => {
     it.each<[string, FailingCommand, (storage: CompleteAuthStorage) => unknown]>([
       ['get', 'getError', (storage) => storage.get('session-token')],
       ['set', 'setError', (storage) => storage.set('session-token', 'session', 60)],
-      ['delete', 'unlinkError', (storage) => storage.delete('session-token')],
+      ['delete', 'getdelError', (storage) => storage.delete('session-token')],
       ['increment', 'evalError', (storage) => storage.increment('198.51.100.4/sign-in/email', 10)],
       ['getAndDelete', 'getdelError', (storage) => storage.getAndDelete('verification:abc')],
     ])('notes a failed %s in the request and rethrows the original error (#894)', async (_, command, call) => {
@@ -293,6 +293,208 @@ describe('createRedisAuthStorage', () => {
       const { client } = recordingClient({ getError: error });
 
       await expect(createRedisAuthStorage(client).get('session-token')).rejects.toBe(error);
+    });
+  });
+});
+
+describe('createRedisAuthStorage session endings (#1535)', () => {
+  /**
+   * A client that keeps what `set` wrote and answers `GETDEL` as Redis does,
+   * rejecting either when asked to.
+   */
+  function client({ getdelError, setError }: { getdelError?: Error; setError?: Error } = {}) {
+    const commands: unknown[][] = [];
+    const values = new Map<unknown, unknown>();
+    const redis = {
+      options: { family: 4 },
+      on: () => redis,
+      async set(...args: unknown[]) {
+        commands.push(['set', ...args]);
+        if (setError) {
+          throw setError;
+        }
+
+        values.set(args[0], args[1]);
+        return 'OK';
+      },
+      async getdel(key: string) {
+        commands.push(['getdel', key]);
+        if (getdelError) {
+          throw getdelError;
+        }
+
+        const value = values.get(key) ?? null;
+        values.delete(key);
+        return value;
+      },
+    };
+
+    return { redis: redis as unknown as Redis, commands, values };
+  }
+
+  const session = JSON.stringify({
+    session: { id: 's1', userId: 'u1', token: 'tok' },
+    user: { id: 'u1', email: 'a@example.com' },
+  });
+
+  function setup(options: { getdelError?: Error; setError?: Error } = {}) {
+    const onSessionEnded = jest.fn<void, [SessionEnding]>();
+    const { redis, commands, values } = client(options);
+
+    return { onSessionEnded, commands, values, storage: createRedisAuthStorage(redis, onSessionEnded) };
+  }
+
+  describe('delete', () => {
+    it("takes the session in one GETDEL and reports its end by the session's id and user (#1535)", async () => {
+      const { storage, onSessionEnded, commands } = setup();
+      await storage.set('tok', session, 60);
+
+      await storage.delete('tok');
+
+      expect(commands.at(-1)).toEqual(['getdel', 'namespace:api:cache:auth_tok']);
+      expect(onSessionEnded).toHaveBeenCalledTimes(1);
+      expect(onSessionEnded).toHaveBeenCalledWith({ kind: 'session', sessionId: 's1', userId: 'u1' });
+    });
+
+    it('carries no token in what it reports (#1535)', async () => {
+      const { storage, onSessionEnded } = setup();
+      await storage.set('tok', session, 60);
+
+      await storage.delete('tok');
+
+      expect(JSON.stringify(onSessionEnded.mock.calls)).not.toContain('tok');
+    });
+
+    it.each<[string, string, string]>([
+      ["a user's list of sessions", 'active-sessions-u1', JSON.stringify([{ token: 'tok', expiresAt: 1 }])],
+      ['a verification value', 'verification:abc', '{"value":"u1"}'],
+      ['a value without a session', 'other', JSON.stringify({ user: { id: 'u1' } })],
+      ['a session without a string id', 'other', JSON.stringify({ session: { id: 1, userId: 'u1' } })],
+      ['a session without a string user', 'other', JSON.stringify({ session: { id: 's1' } })],
+      ['a session with an empty id', 'other', JSON.stringify({ session: { id: '', userId: 'u1' } })],
+      ['a session with an empty user', 'other', JSON.stringify({ session: { id: 's1', userId: '' } })],
+      ['a value that is not JSON', 'other', 'not json'],
+    ])('reports nothing for %s (#1535)', async (_, key, value) => {
+      const { storage, onSessionEnded } = setup();
+      await storage.set(key, value, 60);
+
+      await expect(storage.delete(key)).resolves.toBeUndefined();
+
+      expect(onSessionEnded).not.toHaveBeenCalled();
+    });
+
+    it('reports nothing for a key that is not there (#1535)', async () => {
+      const { storage, onSessionEnded } = setup();
+
+      await storage.delete('missing');
+
+      expect(onSessionEnded).not.toHaveBeenCalled();
+    });
+
+    it('reports nothing for an envelope it cannot parse (#1535)', async () => {
+      const { storage, onSessionEnded, values } = setup();
+      values.set('namespace:api:cache:auth_tok', '{{{');
+
+      await expect(storage.delete('tok')).resolves.toBeUndefined();
+
+      expect(onSessionEnded).not.toHaveBeenCalled();
+    });
+
+    it('notes a failed GETDEL, rethrows it and reports nothing (#1535)', async () => {
+      const error = new Error('Connection is closed.');
+      const { storage, onSessionEnded } = setup({ getdelError: error });
+      const record: StorageFailureRecord = { databaseUnavailable: false, failed: false };
+
+      await expect(withStorageFailureRecord(record, async () => storage.delete('tok'))).rejects.toBe(error);
+
+      expect(record.failed).toBe(true);
+      expect(onSessionEnded).not.toHaveBeenCalled();
+    });
+
+    it('does not fail the delete when the listener throws (#1535)', async () => {
+      const { storage, onSessionEnded } = setup();
+      onSessionEnded.mockImplementation(() => {
+        throw new Error('listener failed');
+      });
+      await storage.set('tok', session, 60);
+
+      await expect(storage.delete('tok')).resolves.toBeUndefined();
+
+      expect(onSessionEnded).toHaveBeenCalledTimes(1);
+    });
+
+    it('deletes without a listener (#1535)', async () => {
+      const { redis } = client();
+      const storage = createRedisAuthStorage(redis);
+      await storage.set('tok', session, 60);
+
+      await expect(storage.delete('tok')).resolves.toBeUndefined();
+    });
+  });
+
+  describe('set', () => {
+    it("reports a user's sessions ended before the time the key holds, after the write (#1535)", async () => {
+      const { storage, onSessionEnded, commands } = setup();
+
+      await storage.set('revoked-sessions-before-u1', '1765700000000', 86_400);
+
+      expect(commands[0]).toEqual([
+        'set',
+        'namespace:api:cache:auth_revoked-sessions-before-u1',
+        expect.any(String),
+        'PX',
+        86_400_000,
+      ]);
+      expect(onSessionEnded).toHaveBeenCalledTimes(1);
+      expect(onSessionEnded).toHaveBeenCalledWith({ kind: 'user', userId: 'u1', revokedBefore: 1765700000000 });
+    });
+
+    it('reports nothing when the write fails, and rethrows it (#1535)', async () => {
+      const error = new Error('Connection is closed.');
+      const { storage, onSessionEnded } = setup({ setError: error });
+
+      await expect(storage.set('revoked-sessions-before-u1', '1765700000000', 86_400)).rejects.toBe(error);
+
+      expect(onSessionEnded).not.toHaveBeenCalled();
+    });
+
+    it('reports nothing when a TTL with no time left writes nothing (#1535)', async () => {
+      const { storage, onSessionEnded, commands } = setup();
+
+      await storage.set('revoked-sessions-before-u1', '1765700000000', 0);
+
+      expect(commands).toEqual([]);
+      expect(onSessionEnded).not.toHaveBeenCalled();
+    });
+
+    it.each(['not a number', '', 'NaN', 'Infinity'])('reports nothing for the value %j (#1535)', async (value) => {
+      const { storage, onSessionEnded } = setup();
+
+      await storage.set('revoked-sessions-before-u1', value, 86_400);
+
+      expect(onSessionEnded).not.toHaveBeenCalled();
+    });
+
+    it('reports nothing for any other key (#1535)', async () => {
+      const { storage, onSessionEnded } = setup();
+
+      await storage.set('tok', session, 60);
+      await storage.set('active-sessions-u1', '[]', 60);
+      await storage.set('verification:abc', '1765700000000', 60);
+
+      expect(onSessionEnded).not.toHaveBeenCalled();
+    });
+
+    it('does not fail the write when the listener throws (#1535)', async () => {
+      const { storage, onSessionEnded, commands } = setup();
+      onSessionEnded.mockImplementation(() => {
+        throw new Error('listener failed');
+      });
+
+      await expect(storage.set('revoked-sessions-before-u1', '1765700000000', 86_400)).resolves.toBeUndefined();
+
+      expect(commands).toHaveLength(1);
+      expect(onSessionEnded).toHaveBeenCalledTimes(1);
     });
   });
 });

@@ -52,6 +52,26 @@ end
 return count`;
 
 /**
+ * The key better-auth writes the time it ended all of a user's sessions under:
+ * `revokedBeforeKey` in its `internal-adapter.mjs`. A session created before
+ * that time is dead. The prefix is better-auth's, so a change there needs a
+ * change here (#1535).
+ */
+const REVOKED_BEFORE_PREFIX = 'revoked-sessions-before-';
+
+/**
+ * What the storage saw of a session's end (#1535). Neither carries a token:
+ * the key a session lives under is the token itself.
+ *
+ * - `session`: one session was deleted, such as a sign-out.
+ * - `user`: all of a user's sessions ended at or before `revokedBefore`, in
+ *   epoch milliseconds, such as a password change or a ban.
+ */
+export type SessionEnding =
+  | { readonly kind: 'session'; readonly sessionId: string; readonly userId: string }
+  | { readonly kind: 'user'; readonly revokedBefore: number; readonly userId: string };
+
+/**
  * better-auth's secondary storage over a Keyv store of its own (#640).
  *
  * - **TTLs are converted.** better-auth gives every TTL in seconds, and Keyv
@@ -141,12 +161,56 @@ export function createAuthStorage(store: Keyv): AuthStorage {
  *   It returns what `get` would: the value inside Keyv's envelope, or nothing
  *   once the envelope's expiry has passed or when the value can't be read.
  *   Only the Redis call is noted as a storage failure (#894).
+ * - **A session's end is reported** (#1535). better-auth deletes a session by
+ *   its token without reading it, so `delete` takes the value with `GETDEL`,
+ *   the command `getAndDelete` sends, and reports a value shaped like a
+ *   session (`{ session: { id, userId } }`) once it is gone. The shape, not
+ *   the key, says it is a session: the key is the token. A write of
+ *   better-auth's revoked-before time reports the end of all of a user's
+ *   sessions, after the write lands. `onSessionEnded` is called after the
+ *   storage call has succeeded, and a throw from it is swallowed, since
+ *   better-auth must not see a failed sign-out because a listener failed.
  */
-export function createRedisAuthStorage(client: Redis): CompleteAuthStorage {
+export function createRedisAuthStorage(
+  client: Redis,
+  onSessionEnded?: (ending: SessionEnding) => void,
+): CompleteAuthStorage {
   const store = createCacheStore(client, STORE_NAMESPACE, { throwOnErrors: true });
+  const base = createAuthStorage(store);
+
+  function report(ending: SessionEnding | undefined): void {
+    if (!ending || !onSessionEnded) {
+      return;
+    }
+
+    try {
+      onSessionEnded(ending);
+    } catch {
+      // The storage has no logger, and the session is already ended: a
+      // listener's failure must not reach better-auth as a failed call.
+    }
+  }
 
   return {
-    ...createAuthStorage(store),
+    ...base,
+
+    set: async (key, value, ttl) => {
+      await base.set(key, value, ttl);
+
+      if (ttl === undefined || ttl > 0) {
+        report(revokedBeforeEnding(key, value));
+      }
+    },
+
+    delete: async (key) => {
+      const raw = await noting(() => client.getdel(physicalKey(key)))();
+      if (raw === null) {
+        return;
+      }
+
+      const envelope = await readEnvelope(store, raw);
+      report(envelope ? sessionEndingOf(envelope.value) : undefined);
+    },
 
     increment: noting(async (key, ttl) => {
       // Rounded up, because PEXPIRE takes whole milliseconds and a window such
@@ -168,6 +232,53 @@ export function createRedisAuthStorage(client: Redis): CompleteAuthStorage {
       return envelope.value;
     },
   };
+}
+
+/** The end of a user's sessions that a write of `value` under `key` states, if it is better-auth's revoked-before time. */
+function revokedBeforeEnding(key: string, value: string): SessionEnding | undefined {
+  if (!key.startsWith(REVOKED_BEFORE_PREFIX) || key.length === REVOKED_BEFORE_PREFIX.length || value.trim() === '') {
+    return undefined;
+  }
+
+  const revokedBefore = Number(value);
+  if (!Number.isFinite(revokedBefore)) {
+    return undefined;
+  }
+
+  return { kind: 'user', userId: key.slice(REVOKED_BEFORE_PREFIX.length), revokedBefore };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+/**
+ * The session `value` holds, if it is shaped like one: better-auth's
+ * `{ session: { id, userId }, user }` as a JSON string. Nothing else counts, so
+ * a list of sessions or a verification value ends none.
+ */
+function sessionEndingOf(value: unknown): SessionEnding | undefined {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return undefined;
+  }
+
+  if (!isRecord(parsed) || !isRecord(parsed.session)) {
+    return undefined;
+  }
+
+  const { id, userId } = parsed.session;
+  if (typeof id !== 'string' || typeof userId !== 'string' || id === '' || userId === '') {
+    return undefined;
+  }
+
+  return { kind: 'session', sessionId: id, userId };
 }
 
 /**
