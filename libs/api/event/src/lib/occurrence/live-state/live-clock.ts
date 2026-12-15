@@ -47,11 +47,12 @@ export function toLiveClock(
  * Which `now` to pass is one rule for every caller (#1747). A read passes the
  * time it began. A write that only judges a date, refusing one that has ended,
  * passes its `initiatedAt`, the time the request began. A write that stamps a
- * date's live state, such as `openedAt` or `endedAt`, passes the time it took
- * the event's lock, and its domain event carries that time too. Writes that
- * stamp take turns on that lock, so each stamp is later than the ones it saw,
- * and an end never precedes the reopening it ends. The stamp equals the audit
- * entry's time, and the answer agrees with the decision.
+ * date's live state, such as `openedAt` or `endedAt`, or its status, such as
+ * a cancel's `cancelledAt`, passes the time it took the event's lock, and its
+ * domain event carries that time too. Writes that stamp take turns on that
+ * lock, so each stamp is later than the ones it saw: an end never precedes
+ * the reopening it ends, nor a cancel the open it follows. The stamp equals
+ * the audit entry's time, and the answer agrees with the decision.
  */
 export async function readLiveClock(
   client: Pick<Prisma.TransactionClient, 'systemSetting'>,

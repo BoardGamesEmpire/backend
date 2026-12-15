@@ -1875,6 +1875,98 @@ describe('EventOccurrenceService', () => {
       expect(rawQueryText(lock)).toMatch(/^SELECT id FROM events WHERE id = \? FOR NO KEY UPDATE$/);
     });
 
+    // A status change stamps the date at the time it took the event's lock,
+    // as a host's open does, and its domain event, and so the audit entry,
+    // carries that time. A cancel that waited on the lock while a host opened
+    // the date is stamped after that open, so the date never reads as ending
+    // before it went live (#1747).
+    it.each([
+      {
+        name: 'confirmOccurrence',
+        from: OccurrenceStatus.Proposed,
+        column: 'confirmedAt',
+        run: () => service.confirmOccurrence('event-1', 'occ-1'),
+      },
+      {
+        name: 'declineOccurrence',
+        from: OccurrenceStatus.Proposed,
+        column: 'declinedAt',
+        run: () => service.declineOccurrence('event-1', 'occ-1'),
+      },
+      {
+        name: 'cancelOccurrence',
+        from: OccurrenceStatus.Confirmed,
+        column: 'cancelledAt',
+        run: () => service.cancelOccurrence('event-1', 'occ-1'),
+      },
+    ])(
+      '$name stamps the date at the time it took the event’s lock, after the lock waited (#1747)',
+      async ({ from, column, run }) => {
+        const requested = new Date('2026-11-15T12:00:00Z');
+        const locked = new Date(requested.getTime() + 30 * 60_000);
+        jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] }).setSystemTime(requested);
+
+        try {
+          db.eventOccurrence.findUnique.mockResolvedValue({ id: 'occ-1', status: from, startDate: null } as never);
+          db.eventOccurrence.update.mockResolvedValue(makeEventOccurrence({ id: 'occ-1', eventId: 'event-1' }));
+          db.$queryRaw.mockImplementation(((query: unknown) => {
+            if (/FOR NO KEY UPDATE$/.test(rawQueryText(query))) {
+              jest.setSystemTime(locked);
+            }
+
+            return Promise.resolve(isCancelRead(query) ? [{ cancelledAt: null }] : []);
+          }) as never);
+
+          await run();
+
+          const [[{ data }]] = db.eventOccurrence.update.mock.calls as unknown as [[{ data: Record<string, unknown> }]];
+          expect(data[column]).toEqual(locked);
+          expect(emitter.emit.mock.calls[0][1].initiatedAt).toEqual(locked);
+        } finally {
+          jest.useRealTimers();
+        }
+      },
+    );
+
+    // The race the rule closes: a cancel that waited on the lock while a host
+    // opened the date reads as ending at its cancel, after the open (#1747).
+    it('answers a cancel that waited on a host’s open as ended no earlier than the open (#1747)', async () => {
+      const requested = new Date('2026-11-15T12:00:00Z');
+      const openedAt = new Date(requested.getTime() + 10 * 60_000);
+      const locked = new Date(requested.getTime() + 11 * 60_000);
+      const hour = 60 * 60 * 1000;
+      jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] }).setSystemTime(requested);
+
+      try {
+        const confirmed = makeEventOccurrence({
+          id: 'occ-1',
+          eventId: 'event-1',
+          status: OccurrenceStatus.Confirmed,
+          startDate: openedAt,
+          endDate: new Date(openedAt.getTime() + 2 * hour),
+        });
+        db.eventOccurrence.findUnique
+          .mockResolvedValueOnce(confirmed)
+          .mockResolvedValueOnce({ ...confirmed, openedAt } as never);
+        db.eventOccurrence.update.mockImplementation(((args: { data: Partial<EventOccurrence> }) =>
+          Promise.resolve({ ...confirmed, openedAt, ...args.data, policy: null })) as never);
+        db.$queryRaw.mockImplementation(((query: unknown) => {
+          if (/FOR NO KEY UPDATE$/.test(rawQueryText(query))) {
+            jest.setSystemTime(locked);
+          }
+
+          return Promise.resolve([]);
+        }) as never);
+
+        const cancelled = await service.cancelOccurrence('event-1', 'occ-1');
+
+        expect(cancelled).toEqual(expect.objectContaining({ liveState: 'Ended', endsAt: locked }));
+        expect(cancelled.endsAt?.getTime()).toBeGreaterThan(openedAt.getTime());
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     // Read first as Proposed; under the lock it is Declined, as the event's
     // cancel left it, though the event has been reopened since. Confirming it
     // would revive a date the cancel declined.

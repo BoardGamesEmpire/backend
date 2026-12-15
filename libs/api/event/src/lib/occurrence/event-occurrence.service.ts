@@ -485,7 +485,7 @@ export class EventOccurrenceService {
       occurrenceId,
       [OccurrenceStatus.Proposed],
       OccurrenceStatus.Confirmed,
-      { confirmedAt: new Date() },
+      (decidedAt) => ({ confirmedAt: decidedAt }),
       { field: 'confirmedAt', refuseOnCancelledEvent: true, refuseOncePassed: true },
     );
   }
@@ -496,7 +496,7 @@ export class EventOccurrenceService {
       occurrenceId,
       [OccurrenceStatus.Proposed],
       OccurrenceStatus.Declined,
-      { declinedAt: new Date() },
+      (decidedAt) => ({ declinedAt: decidedAt }),
       { field: 'declinedAt' },
     );
   }
@@ -512,11 +512,11 @@ export class EventOccurrenceService {
       occurrenceId,
       [OccurrenceStatus.Confirmed],
       OccurrenceStatus.Cancelled,
-      {
-        cancelledAt: new Date(),
+      (decidedAt) => ({
+        cancelledAt: decidedAt,
         cancelledById: this.abilityService.getActingUserId(),
         cancelReason: reason ?? null,
-      },
+      }),
       { field: 'cancelledAt' },
     );
   }
@@ -573,15 +573,21 @@ export class EventOccurrenceService {
    * confirm can't record a past date as one that is still ahead (#1005). The
    * status check comes first, so a date in the wrong status keeps its own
    * answer. The early read judges the date at `initiatedAt`; the one under
-   * the lock judges it at the time of that read, since the lock may have
-   * waited.
+   * the lock judges it at `decidedAt`, the time the lock was taken, since the
+   * lock may have waited.
+   *
+   * `stamps` builds the change's columns from `decidedAt`, which its domain
+   * event carries too, as `readLiveClock` sets out for a write that stamps a
+   * date: a host's open that committed while this change waited is never
+   * stamped after it, so a cancelled date can't read as ending before it went
+   * live (#1747).
    */
   private async transitionStatus(
     eventId: string,
     occurrenceId: string,
     allowedFrom: OccurrenceStatus[],
     newStatus: OccurrenceStatus,
-    extraData: Record<string, unknown> = {},
+    stamps: (decidedAt: Date) => Record<string, unknown>,
     {
       field,
       refuseOnCancelledEvent = false,
@@ -630,6 +636,7 @@ export class EventOccurrenceService {
         // one and waiting to raise it would wait on each other. One queued
         // behind the event's delete answers 404 (#1065).
         await lockLiveEventDates(tx, eventId);
+        const decidedAt = new Date();
 
         const current = await readStatus(tx);
 
@@ -640,7 +647,7 @@ export class EventOccurrenceService {
         assertTransitionAllowed(current, transition);
 
         if (refuseOncePassed) {
-          assertDateNotPassed(current, new Date(), 'confirm_date_passed');
+          assertDateNotPassed(current, decidedAt, 'confirm_date_passed');
         }
 
         // Under the lock, as updateOccurrence reads it (#1211).
@@ -652,13 +659,13 @@ export class EventOccurrenceService {
             status: current.status,
             AND: ceiling,
           },
-          data: { status: newStatus, ...extraData },
+          data: { status: newStatus, ...stamps(decidedAt) },
           include: { policy: { include: POLICY_VIEW_INCLUDE } },
         });
 
         // A cancelled date that was live reads as ended from its cancel, so
         // its live state is worked out from the row as written (#1747).
-        return { before: current, updated: written, canReadPolicy, clock: await readLiveClock(tx, initiatedAt) };
+        return { before: current, updated: written, canReadPolicy, clock: await readLiveClock(tx, decidedAt) };
       });
 
       const domainEvent =
@@ -674,7 +681,7 @@ export class EventOccurrenceService {
           { id: occurrenceId, eventId, status: before.status },
           { id: updated.id, eventId: updated.eventId, status: updated.status },
           { occurrenceLabel: updated.label, actingUserId },
-          initiatedAt,
+          clock.now,
         ),
       );
 

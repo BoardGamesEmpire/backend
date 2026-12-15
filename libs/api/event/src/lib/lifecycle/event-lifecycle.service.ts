@@ -30,11 +30,13 @@ import {
 
 /**
  * A transition's outcome: the event before and after, whether this request
- * changed it, and the event as served, with its status.
+ * changed it, the event as served, with its status, and the time it was
+ * judged at.
  */
 interface Transition {
   readonly before: Event;
   readonly changed: boolean;
+  readonly decidedAt: Date;
   readonly event: Event;
   readonly served: EventWithStatus;
 }
@@ -82,56 +84,65 @@ export class EventLifecycleService {
    *
    * One `EventCancelled` domain event goes out, not one per date: one audit
    * row, one webhook, and one notification to each attendee.
+   *
+   * The event and its dates are stamped at the time the cancel took the
+   * event's lock, which the domain event carries too, as `readLiveClock` sets
+   * out for a write that stamps a date: a host's open that committed while
+   * the cancel waited is never stamped after it, so a cancelled date can't
+   * read as ending before it went live (#1747).
    */
   async cancelEvent(id: string, dto: CancelEventDto): Promise<EventWithStatus> {
-    const initiatedAt = new Date();
     const userId = this.abilityService.getActingUserId();
     const ceiling = this.cancelCeiling();
     const reason = dto.reason ?? null;
 
-    const { before, event, changed, served } = await this.transition(id, ceiling, initiatedAt, async (tx, existing) => {
-      // Already cancelled, archived since or not: the event is where the
-      // cancel asks it to go, so a retry answers with it.
-      if (existing.cancelledAt !== null) {
-        return null;
-      }
+    const { before, event, changed, served, decidedAt } = await this.transition(
+      id,
+      ceiling,
+      null,
+      async (tx, existing, _dates, { now }) => {
+        // Already cancelled, archived since or not: the event is where the
+        // cancel asks it to go, so a retry answers with it.
+        if (existing.cancelledAt !== null) {
+          return null;
+        }
 
-      assertNotArchived(existing);
+        assertNotArchived(existing);
 
-      const cancelled = await tx.event.update({
-        where: { id, cancelledAt: null, AND: ceiling },
-        data: { cancelledAt: initiatedAt, cancelledById: userId, cancelReason: reason },
-      });
+        const cancelled = await tx.event.update({
+          where: { id, cancelledAt: null, AND: ceiling },
+          data: { cancelledAt: now, cancelledById: userId, cancelReason: reason },
+        });
 
-      await tx.eventOccurrence.updateMany({
-        where: { eventId: id, status: OccurrenceStatus.Confirmed },
-        data: {
-          status: OccurrenceStatus.Cancelled,
-          cancelledAt: initiatedAt,
-          cancelledById: userId,
-          cancelReason: reason,
-        },
-      });
+        await tx.eventOccurrence.updateMany({
+          where: { eventId: id, status: OccurrenceStatus.Confirmed },
+          data: {
+            status: OccurrenceStatus.Cancelled,
+            cancelledAt: now,
+            cancelledById: userId,
+            cancelReason: reason,
+          },
+        });
 
-      await tx.eventOccurrence.updateMany({
-        where: { eventId: id, status: OccurrenceStatus.Proposed },
-        data: { status: OccurrenceStatus.Declined, declinedAt: initiatedAt },
-      });
+        await tx.eventOccurrence.updateMany({
+          where: { eventId: id, status: OccurrenceStatus.Proposed },
+          data: { status: OccurrenceStatus.Declined, declinedAt: now },
+        });
 
-      return cancelled;
-    });
+        return cancelled;
+      },
+    );
 
     if (changed) {
       this.eventEmitter.emit(
         EventCancelledEvent.eventName,
-        new EventCancelledEvent(cancelSnapshot(before), cancelSnapshot(event), userId, initiatedAt),
+        new EventCancelledEvent(cancelSnapshot(before), cancelSnapshot(event), userId, decidedAt),
       );
 
       // No `occurrenceId`: an event can be cancelled, reopened and cancelled
       // again, and nothing here names one cancel apart from the next. The
-      // event id is shared by all of them, and the time is taken before the
-      // lock, so two requests started in the same millisecond can each commit
-      // a cancel under it. Either would dedup a later cancel against an
+      // event id is shared by all of them, and a cancel, a reopen and a
+      // second cancel can each take the lock in the same millisecond. Either would dedup a later cancel against an
       // earlier one and drop its delivery. Without one, each emit is its own
       // delivery, which the envelope's contract allows.
       this.eventEmitter.emit(
@@ -298,13 +309,16 @@ export class EventLifecycleService {
    * as one that didn't. No transition changes a date the status counts but
    * cancel, and a cancelled event reads Cancelled whatever its dates.
    *
-   * The clock the status is worked out on is read beside the dates, at
-   * `initiatedAt`, so the write's judgement and the answer agree (#1747).
+   * The clock the status is worked out on is read beside the dates, so the
+   * write's judgement and the answer agree (#1747). It is read at
+   * `initiatedAt`, the time the request began, or, for a write that stamps
+   * the event's dates and passes `null`, at the time the lock was taken, as
+   * `readLiveClock` sets out.
    */
   private async transition(
     id: string,
     ceiling: Prisma.EventWhereInput[],
-    initiatedAt: Date,
+    initiatedAt: Date | null,
     write: TransitionWrite,
   ): Promise<Transition> {
     try {
@@ -315,7 +329,7 @@ export class EventLifecycleService {
         assert(entitled, new ForbiddenException(t('common.forbidden.update')));
 
         const dates = await tx.eventOccurrence.findMany({ where: { eventId: id }, select: EVENT_STATUS_DATE_SELECT });
-        const clock = await readLiveClock(tx, initiatedAt);
+        const clock = await readLiveClock(tx, initiatedAt ?? new Date());
         const written = await write(tx, existing, dates, clock);
         const event = written ?? existing;
 
@@ -324,6 +338,7 @@ export class EventLifecycleService {
           event,
           changed: written !== null,
           served: withEventStatus(event, dates, clock),
+          decidedAt: clock.now,
         };
       });
     } catch (error) {
