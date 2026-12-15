@@ -77,13 +77,34 @@ export class WsConnectionRefusal extends Error {
 }
 
 /**
+ * Sockets {@link refuseSocket} is closing or has closed. A socket is refused
+ * once: a second refusal inside the flush window, such as the live sweep's
+ * just after a sign-out closed the socket, would have a screen reader
+ * announce the same error twice (#1535).
+ */
+const refused = new WeakSet<Socket>();
+
+/** Whether {@link refuseSocket} is already closing `client`, or has closed it (#1535). */
+export function isRefused(client: Socket): boolean {
+  return refused.has(client);
+}
+
+/**
  * Tells a connected client why on `auth:error`, then closes the socket: this
  * namespace's socket alone, not the connection under it (#1537). Sockets on
  * other namespaces can share that connection, and each answers to the session
  * it authenticated with, which may still be live. socket.io's client closes
  * the connection itself once no namespace is left on it.
+ *
+ * Does nothing for a socket it is already refusing, or has refused, whoever
+ * asked first (#1535).
  */
 export async function refuseSocket(client: Socket, payload: WsErrorPayload): Promise<void> {
+  if (refused.has(client)) {
+    return;
+  }
+
+  refused.add(client);
   client.emit(WsErrorEvents.AuthError, payload);
   await setTimeout(AUTH_ERROR_FLUSH_MS);
   client.disconnect();

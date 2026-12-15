@@ -88,6 +88,8 @@ export function buildWsClientData(
     data: {
       userId: user.id,
       sessionId: session.session.id,
+      sessionCreatedAt: session.session.createdAt.getTime(),
+      sessionExpiresAt: session.session.expiresAt.getTime(),
       actor: { kind: 'user', userId: user.id },
       correlationId: resolveCorrelationId({
         traceparent: headers[TRACEPARENT_HEADER],

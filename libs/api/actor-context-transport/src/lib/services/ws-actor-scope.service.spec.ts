@@ -13,6 +13,8 @@ const socketOf = (userId: string, locale = 'en'): Socket =>
       actor: { kind: 'user', userId },
       correlationId: `connection-of-${userId}`,
       locale,
+      sessionCreatedAt: 0,
+      sessionExpiresAt: 0,
       sessionId: `session-of-${userId}`,
     } satisfies BaseClientData,
   }) as unknown as Socket;

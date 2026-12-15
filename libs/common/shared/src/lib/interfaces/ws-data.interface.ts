@@ -24,6 +24,20 @@ export interface BaseClientData {
   readonly locale: string;
 
   /**
+   * When the connection's session was created, in epoch milliseconds. A
+   * user-wide end, such as a password change, ends only the sessions created
+   * before it, so a socket signed in since stays open (#1535).
+   */
+  readonly sessionCreatedAt: number;
+
+  /**
+   * When the connection's session expires, in epoch milliseconds, as the
+   * handshake read it. The socket reads its session again then, and closes if
+   * it has ended (#1535).
+   */
+  readonly sessionExpiresAt: number;
+
+  /**
    * The id of the session the connection authenticated with, which names the
    * room of that session's sockets, so ending the session can reach them
    * (#1533). Never its token: room names travel through the adapter's Redis

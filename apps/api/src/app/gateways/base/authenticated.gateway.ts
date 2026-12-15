@@ -1,9 +1,10 @@
+import type { SessionEnding } from '@bge/auth';
 import { AuthService } from '@bge/auth';
 import { describeDatabaseError } from '@bge/database';
 import type { I18nMessage, I18nPath } from '@bge/i18n';
 import { asDatabaseUnavailable, isI18nMessage, t } from '@bge/i18n';
 import { sessionRoom, userRoom } from '@bge/live';
-import { logFailure } from '@bge/logger';
+import { describeThrown, logFailure } from '@bge/logger';
 import { PoliciesGuard } from '@bge/permissions';
 import type { BaseClientData } from '@bge/shared';
 import type { WsRefusalReason } from '@bge/utils';
@@ -12,23 +13,35 @@ import { HttpException, Logger, UseFilters, UseGuards } from '@nestjs/common';
 import { OnGatewayConnection, OnGatewayInit } from '@nestjs/websockets';
 import { Http } from '@status/codes';
 import type { Namespace, Socket } from 'socket.io';
-import { WsConnectionRefusal, WsErrorFilter } from '../filters';
+import { z } from 'zod';
+import { isRefused, refuseSocket, WsConnectionRefusal, WsErrorFilter, wsErrorPayload } from '../filters';
+import { RecentEndings, SESSION_ENDED_EVENT, sessionEndingSchema, socketsEnding } from './session-endings';
 import { WsFrameScope, WsFrameScopeGuard } from './ws-frame-scope';
 import { connectionCredential, WsSessionGuard } from './ws-session';
 import { WsThrottlerGuard } from './ws-throttler.guard';
 import { WsTranslator } from './ws-translator';
 
+/** What an authenticated namespace does when a session ends (#1535). */
+interface SessionEnds {
+  /** Closes the namespace's sockets, on this process, whose session `ending` ends. */
+  readonly end: (ending: SessionEnding) => void;
+
+  /** The endings the namespace handled lately, to refuse a socket of one as it connects. */
+  readonly recent: RecentEndings;
+}
+
 /**
  * Namespaces whose connections are already authenticated, so that gateways
  * sharing a namespace do not each authenticate every connection, and so that
- * {@link authenticatedNamespaces} can list them.
+ * {@link authenticatedNamespaces} can list them, each with what it does when a
+ * session ends (#1535).
  *
- * Held strongly, since a `WeakSet` cannot be iterated. A namespace lives as
+ * Held strongly, since a `WeakMap` cannot be iterated. A namespace lives as
  * long as its server, so holding it leaks nothing in production. A spec that
- * closes its server leaves an empty namespace behind, which a sweep passes over
- * (#1537).
+ * closes its server leaves an empty namespace behind, which a sweep, and a
+ * session's end, passes over (#1537).
  */
-const authenticated = new Set<Namespace>();
+const authenticated = new Map<Namespace, SessionEnds>();
 
 /**
  * Every namespace whose connections an {@link AuthenticatedGateway}
@@ -36,8 +49,68 @@ const authenticated = new Set<Namespace>();
  * namespace added while a caller iterates it is not in the array.
  */
 export function authenticatedNamespaces(): readonly Namespace[] {
-  return [...authenticated];
+  return [...authenticated.keys()];
 }
+
+const sessionEndsLogger = new Logger('SessionEnds');
+
+/** Set once the adapter has refused to tell the other api processes of a session's end, which is logged once. */
+let peersUnreachableLogged = false;
+
+/**
+ * Ends `ending`'s sockets on every authenticated namespace of this process,
+ * and tells the other api processes, so that each ends its own (#1535).
+ *
+ * A socket of the ended session is told so and closed, with the 401
+ * `WsSessionGuard` refuses a frame with; one still connecting is refused as it
+ * connects. The other api processes are told through the adapter, on each
+ * namespace, and each ends that namespace's sockets alone. The in-memory
+ * adapter of a single process has no other process to tell.
+ */
+export function endSessionOnEveryNamespace(ending: SessionEnding): void {
+  for (const [namespace, { end }] of authenticated) {
+    try {
+      end(ending);
+    } catch (error) {
+      logFailure(sessionEndsLogger, `Could not close the sockets of an ended session on ${namespace.name}`, error);
+    }
+
+    tellPeers(namespace, ending);
+  }
+}
+
+/**
+ * Sends `ending` to the other api processes on `namespace`. The adapter is
+ * called directly, as the namespace's `serverSideEmit` does, because the
+ * namespace drops what it returns: a cluster adapter's write to Redis returns
+ * a promise, which would otherwise reject unhandled. Never throws.
+ */
+function tellPeers(namespace: Namespace, ending: SessionEnding): void {
+  try {
+    void Promise.resolve(namespace.adapter.serverSideEmit([SESSION_ENDED_EVENT, ending])).catch((error: unknown) =>
+      sessionEndsLogger.warn(
+        `Could not tell the other api processes that a session ended on ${namespace.name}; the live sweep closes their sockets: ${describeThrown(error)}`,
+      ),
+    );
+  } catch (error) {
+    if (!peersUnreachableLogged) {
+      peersUnreachableLogged = true;
+      sessionEndsLogger.debug(
+        `The adapter refused to tell the other api processes that a session ended, which is logged once: ${describeThrown(error)}`,
+      );
+    }
+  }
+}
+
+/**
+ * The longest delay `setTimeout` takes. A longer one overflows and fires at
+ * once, so a session that expires later is read again after this long, and
+ * its timer armed again (#1535).
+ */
+export const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
+
+/** Each socket's expiry timer, replaced each time it is armed again (#1535). */
+const expiryTimers = new WeakMap<Socket, NodeJS.Timeout>();
 
 /** What the client is told for each session `buildWsClientData` refuses. */
 const REFUSAL_KEYS: Record<WsRefusalReason, I18nPath> = {
@@ -98,6 +171,11 @@ class HandshakeRefusal extends Error {
  * session guard comes next, so a frame whose session has ended is refused
  * before its abilities are looked up, and the scope guard primes them before
  * `PoliciesGuard` reads them.
+ *
+ * A socket is closed as its session ends, not only at its next frame (#1535):
+ * on the session storage's word, through {@link endSessionOnEveryNamespace},
+ * or, for a session that expired with no word, when its expiry timer reads
+ * the session again.
  */
 @UseGuards(WsThrottlerGuard, WsSessionGuard, WsFrameScopeGuard, PoliciesGuard)
 @UseFilters(WsErrorFilter)
@@ -110,14 +188,50 @@ export abstract class AuthenticatedGateway implements OnGatewayInit, OnGatewayCo
     protected readonly translator: WsTranslator,
   ) {}
 
+  /**
+   * Authenticates each of the namespace's connections, and closes its sockets
+   * whose session ends, whether this api process saw the end or another one did
+   * (#1535). Only the first gateway on a namespace registers either.
+   */
   afterInit(namespace: Namespace): void {
     if (authenticated.has(namespace)) {
       return;
     }
 
-    authenticated.add(namespace);
+    const recent = new RecentEndings();
+    const end = (ending: SessionEnding): void => {
+      recent.remember(ending);
+      for (const client of socketsEnding(namespace, ending)) {
+        this.closeEndedSession(client);
+      }
+    };
+
+    authenticated.set(namespace, { end, recent });
     namespace.use((client, next) => {
       void this.admit(client).then(next);
+    });
+
+    // Armed once the socket is accepted, not in the middleware: a socket that never connects never disconnects
+    // either, and would keep its timer, and itself, until the session expired.
+    namespace.on('connection', (client: Socket) => {
+      const { sessionExpiresAt }: Partial<BaseClientData> = client.data;
+      if (sessionExpiresAt !== undefined) {
+        this.armExpiry(client, sessionExpiresAt);
+      }
+    });
+
+    // Another api process saw the session end. It reached this one through the adapter's Redis stream, so it is
+    // parsed first, and it goes no further: each process tells the others only what it saw itself.
+    namespace.on(SESSION_ENDED_EVENT, (payload: unknown) => {
+      const parsed = sessionEndingSchema.safeParse(payload);
+      if (!parsed.success) {
+        this.logger.warn(
+          `Dropped a ${SESSION_ENDED_EVENT} message on ${namespace.name} that fails its schema: ${z.prettifyError(parsed.error)}`,
+        );
+        return;
+      }
+
+      end(parsed.data);
     });
   }
 
@@ -127,6 +241,14 @@ export abstract class AuthenticatedGateway implements OnGatewayInit, OnGatewayCo
    * base's. Left open, it would hear everything the namespace broadcasts.
    * Only this namespace's socket is closed: another namespace sharing the
    * connection was authenticated on its own (#1537).
+   *
+   * Also closes a socket whose session ended during its handshake: after the
+   * handshake read the session, and before the socket was accepted, where an
+   * end finds it in no room, or in its rooms but not yet among the
+   * namespace's sockets. The namespace remembers
+   * each end for a moment, by session and by user, to refuse it here (#1535).
+   * A socket already being closed, as by another gateway on the same
+   * namespace, is passed over without a word.
    */
   handleConnection(client: Socket): void {
     const { userId, correlationId, actor }: Partial<BaseClientData> = client.data;
@@ -136,7 +258,111 @@ export abstract class AuthenticatedGateway implements OnGatewayInit, OnGatewayCo
       return;
     }
 
+    if (isRefused(client)) {
+      return;
+    }
+
+    if (authenticated.get(client.nsp)?.recent.ends(client.data)) {
+      this.closeEndedSession(client);
+      return;
+    }
+
     this.logger.log(`WS connected: socketId=${client.id} userId=${userId} correlationId=${correlationId}`);
+  }
+
+  /**
+   * Tells a socket its session has ended and closes it, as the live sweep and
+   * `WsErrorFilter` answer the 401 `WsSessionGuard` refuses a frame with: the
+   * same copy, in the connection's locale (#1535). A socket that has
+   * disconnected, or that is already being refused, whatever refused it, is
+   * sent nothing: `refuseSocket` refuses a socket once.
+   */
+  private closeEndedSession(client: Socket): void {
+    if (!client.connected || isRefused(client)) {
+      return;
+    }
+
+    const { userId }: Partial<BaseClientData> = client.data;
+    this.logger.log(`Closing a socket whose session has ended: socketId=${client.id} userId=${userId}`);
+
+    const message = this.translator.forClient(client, t('errors.auth.session_invalid'));
+    void refuseSocket(client, wsErrorPayload(Http.Unauthorized, message)).catch((error: unknown) =>
+      logFailure(this.logger, `Could not close a socket whose session has ended: socketId=${client.id}`, error),
+    );
+  }
+
+  /**
+   * Reads the socket's session again once it expires, at `expiresAt` in epoch
+   * milliseconds, and closes the socket if it has ended (#1535). An expired
+   * session has no hook to announce it, and the live sweep may not reach it
+   * for minutes.
+   *
+   * Arming again replaces the socket's timer, and the one disconnect listener
+   * registered the first time clears whichever is current. A socket that
+   * disconnected while its session was read again is armed no more: its
+   * listener has already run, and a new timer would hold it until the session
+   * expired. The timer holds the process open for no socket.
+   */
+  private armExpiry(client: Socket, expiresAt: number): void {
+    if (!client.connected) {
+      return;
+    }
+
+    const delay = Math.min(Math.max(expiresAt - Date.now(), 0), MAX_TIMER_DELAY_MS);
+    const armedBefore = expiryTimers.has(client);
+    const timer = setTimeout(() => {
+      void this.checkExpiry(client).catch((error: unknown) =>
+        logFailure(this.logger, `Could not check an expired session: socketId=${client.id}`, error),
+      );
+    }, delay);
+
+    timer.unref();
+    expiryTimers.set(client, timer);
+    if (!armedBefore) {
+      client.once('disconnect', () => clearTimeout(expiryTimers.get(client)));
+    }
+  }
+
+  /**
+   * Reads the socket's session again, through the credential its connection
+   * authenticated with, from the session store and without extending it, as
+   * the live sweep does. A session that has ended, or is no longer the
+   * socket's, or whose expiry wasn't extended, closes the socket; one that was
+   * extended arms the timer again for its new expiry. A read that fails keeps
+   * the socket, which the live sweep reads again.
+   */
+  private async checkExpiry(client: Socket): Promise<void> {
+    if (!client.connected) {
+      return;
+    }
+
+    const { sessionId, userId }: Partial<BaseClientData> = client.data;
+    const credential = connectionCredential(client.handshake);
+    let session: Awaited<ReturnType<AuthService['getSessionFromHeaders']>> = null;
+    if (credential) {
+      try {
+        session = await this.authService.getSessionFromHeaders(credential.headers, {
+          disableCookieCache: true,
+          disableRefresh: true,
+        });
+      } catch (error) {
+        this.logger.warn(
+          `Could not read the session of a socket whose session expired; the live sweep reads it again: socketId=${client.id} userId=${userId}: ${describeThrown(error)}`,
+        );
+        return;
+      }
+    }
+
+    const expiresAt =
+      this.authService.isValidSession(session) && session.session.id === sessionId
+        ? session.session.expiresAt.getTime()
+        : undefined;
+    if (expiresAt !== undefined && expiresAt > Date.now()) {
+      this.armExpiry(client, expiresAt);
+      return;
+    }
+
+    this.closeEndedSession(client);
   }
 
   /**

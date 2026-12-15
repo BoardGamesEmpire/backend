@@ -13,6 +13,7 @@ import { LiveSubscriptions } from './live-subscriptions';
 import { LiveSweep } from './live-sweep.service';
 import { LiveTopicRegistry } from './live-topic.registry';
 import { LiveGateway } from './live.gateway';
+import { SessionEndRelay } from './session-end.relay';
 import { SocketLivePublisher } from './socket-live.publisher';
 
 /**
@@ -43,6 +44,10 @@ import { SocketLivePublisher } from './socket-live.publisher';
  * the session of every authenticated namespace's sockets, and every live
  * subscription's access (#1537). Its interval runs on the `ScheduleModule`
  * AppModule mounts; where none is mounted, as in most specs, it never fires.
+ *
+ * `SessionEndRelay` closes the sockets of a session as the session storage
+ * announces its end, on every authenticated namespace, and tells the other
+ * api processes (#1535). It listens on the global `EventEmitter2`.
  */
 @Global()
 @Module({
@@ -54,6 +59,7 @@ import { SocketLivePublisher } from './socket-live.publisher';
     LiveRecheck,
     LiveSubscriptions,
     LiveSweep,
+    SessionEndRelay,
     LiveTopicRegistry,
     SocketLivePublisher,
     { provide: LIVE_PUBLISHER, useExisting: SocketLivePublisher },
