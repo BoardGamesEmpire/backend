@@ -24,11 +24,12 @@ import type { UserWithRoles } from '@bge/permissions';
 import { PERMISSIONS_CACHE, PermissionsModule, PermissionsService } from '@bge/permissions';
 import type { WsErrorPayload } from '@bge/shared';
 import { WsErrorEvents } from '@bge/shared';
-import type { INestApplication } from '@nestjs/common';
+import type { INestApplication, ModuleMetadata } from '@nestjs/common';
 import { Inject, Injectable, Module } from '@nestjs/common';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import { Test } from '@nestjs/testing';
 import { ThrottlerModule, ThrottlerStorageService } from '@nestjs/throttler';
+import { Http } from '@status/codes';
 import { ClsModule } from 'nestjs-cls';
 import { I18nModule } from 'nestjs-i18n';
 import { randomUUID } from 'node:crypto';
@@ -65,11 +66,30 @@ export const tokenOf = (userId: string): string => `token-${userId}`;
 /** The id of `userId`'s session, which shares nothing with its token. */
 export const sessionIdOf = (userId: string): string => `sid-${userId}`;
 
-/** Each bearer token names the user of the same name, and their one session. */
+/**
+ * Each bearer token names the user of the same name, and their one session.
+ *
+ * The sweep's specs end a session, or make the session store fail, with no
+ * hook announcing it (#1537). {@link LiveHarness.reset} clears both.
+ */
 export class StubAuthService {
+  /** The ids of sessions a lookup no longer finds, as when one expired or was revoked with no hook. */
+  readonly ended = new Set<string>();
+
+  /** When set, every lookup throws the 503 `AuthService` answers when the session store can't be read. */
+  failing = false;
+
   async getSessionFromHeaders(headers: IncomingHttpHeaders) {
+    if (this.failing) {
+      throw new CodedHttpException(
+        Http.ServiceUnavailable,
+        'SESSION_UNAVAILABLE',
+        t('errors.auth.session_unavailable'),
+      );
+    }
+
     const userId = headers.authorization?.replace(/^Bearer token-/, '');
-    if (!userId) {
+    if (!userId || this.ended.has(sessionIdOf(userId))) {
       return null;
     }
 
@@ -251,13 +271,21 @@ export interface LiveHarness {
   /** The publisher the gateway attached the namespace to, which `LIVE_PUBLISHER` resolves to. */
   attachedPublisher: unknown;
 
+  /** The stub every session lookup goes to, whose `ended` and `failing` a spec sets per test (#1537). */
+  auth: StubAuthService;
+
   baseUrl: string;
 
   /** Closes the app, and any socket a spec left open. Call it in `afterAll`. */
   close(): Promise<void>;
 
-  /** Connects a client to the `/live` namespace as `userId`. {@link LiveHarness.reset} disconnects it. */
-  connectedAs(userId: string): Promise<ClientSocket>;
+  /**
+   * Connects a client to `namespace`, the live namespace by default, as
+   * `userId`. {@link LiveHarness.reset} disconnects it, though it waits only
+   * for the live namespace to let its sockets go. Another namespace is there
+   * only if `startLiveHarness({ imports })` mounted it (#1537).
+   */
+  connectedAs(userId: string, namespace?: string): Promise<ClientSocket>;
 
   /** Every frame `socket` receives from now on, in order. */
   framesOf(socket: ClientSocket): Frame[];
@@ -278,9 +306,10 @@ export interface LiveHarness {
   /**
    * Puts the app back as a spec found it: disconnects every client, waits for
    * the server to let them go, clears the throttle counts, the note type's
-   * recorded subscribers and per-test knobs, and restores every mock. The
-   * note type's `affectedBy` stays as the harness was started with. Call it
-   * in `afterEach`.
+   * recorded subscribers and per-test knobs, the sessions `auth` was told
+   * have ended and its `failing`, and restores every mock. The note type's
+   * `affectedBy` stays as the harness was started with. Call it in
+   * `afterEach`.
    */
   reset(): Promise<void>;
 
@@ -310,9 +339,15 @@ export interface LiveHarness {
  * here, before the app boots, because the live namespace reads every type's
  * `affectedBy` once, at boot, and listens for the domain events it names
  * from then on: one set on `note.affectedBy` later would register nothing.
+ *
+ * `overrides.imports` are mounted beside the live namespace, as another
+ * authenticated namespace's module is in AppModule, for the sweep's specs,
+ * which walk every authenticated namespace (#1537). The modules this
+ * harness stubs are stubbed for them too.
  */
 export async function startLiveHarness(overrides?: {
   affectedBy?: readonly LiveTopicAffectedBy[];
+  imports?: NonNullable<ModuleMetadata['imports']>;
   permissions?: Partial<PermissionsService>;
 }): Promise<LiveHarness> {
   const throttlerStorage = new ThrottlerStorageService();
@@ -342,6 +377,7 @@ export async function startLiveHarness(overrides?: {
       // As AppModule mounts it.
       LiveModule,
       PublishingFeatureModule,
+      ...(overrides?.imports ?? []),
     ],
     providers: [NoteTopicType],
   })
@@ -380,6 +416,7 @@ export async function startLiveHarness(overrides?: {
   namespace.adapter.serverSideEmit = (): void => undefined;
   const note = app.get(NoteTopicType);
   const publisher = app.get<LivePublisher>(LIVE_PUBLISHER);
+  const auth = app.get<AuthService, StubAuthService>(AuthService);
 
   const disconnectAll = (): void => {
     for (const socket of sockets.splice(0)) {
@@ -417,6 +454,7 @@ export async function startLiveHarness(overrides?: {
   return {
     app,
     attachedPublisher,
+    auth,
     baseUrl,
     namespace,
     note,
@@ -428,8 +466,8 @@ export async function startLiveHarness(overrides?: {
       await app.close();
     },
 
-    async connectedAs(userId) {
-      const socket = io(`${baseUrl}/live`, {
+    async connectedAs(userId, namespaceName = 'live') {
+      const socket = io(`${baseUrl}/${namespaceName}`, {
         autoConnect: false,
         forceNew: true,
         reconnection: false,
@@ -493,6 +531,8 @@ export async function startLiveHarness(overrides?: {
       note.fail.clear();
       note.permits = undefined;
       note.stateOf = undefined;
+      auth.ended.clear();
+      auth.failing = false;
       jest.restoreAllMocks();
     },
 

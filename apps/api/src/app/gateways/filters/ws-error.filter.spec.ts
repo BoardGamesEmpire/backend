@@ -152,7 +152,7 @@ describe('WsErrorFilter', () => {
         pattern: 'search:start',
         correlationId: 'corr-1',
       });
-      expect(client.disconnect).toHaveBeenCalledWith(true);
+      expect(client.disconnect).toHaveBeenCalledWith();
       expect(logged).toHaveBeenCalledWith(
         `Could not render 'errors.auth.session_invalid' in 'en': ${malformed.message}`,
         malformed.stack,
@@ -334,7 +334,7 @@ describe('WsErrorFilter', () => {
       pattern: 'search:start',
       correlationId: 'corr-1',
     });
-    expect(client.disconnect).toHaveBeenCalledWith(true);
+    expect(client.disconnect).toHaveBeenCalledWith();
   });
 
   it("tells a frame whose session has ended in the session guard's copy, before it disconnects", async () => {
@@ -350,7 +350,7 @@ describe('WsErrorFilter', () => {
       pattern: 'search:start',
       correlationId: 'corr-1',
     });
-    expect(client.disconnect).toHaveBeenCalledWith(true);
+    expect(client.disconnect).toHaveBeenCalledWith();
     expect(client.emit.mock.invocationCallOrder[0]).toBeLessThan(client.disconnect.mock.invocationCallOrder[0]);
   });
 

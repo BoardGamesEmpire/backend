@@ -10,6 +10,7 @@ import { WsTranslator } from '../base/ws-translator';
 import { LiveFrameOrder } from './live-frame-order';
 import { LiveRecheck } from './live-recheck.service';
 import { LiveSubscriptions } from './live-subscriptions';
+import { LiveSweep } from './live-sweep.service';
 import { LiveTopicRegistry } from './live-topic.registry';
 import { LiveGateway } from './live.gateway';
 import { SocketLivePublisher } from './socket-live.publisher';
@@ -37,6 +38,11 @@ import { SocketLivePublisher } from './socket-live.publisher';
  * `AbilityService`, and this module imports neither's module: both are
  * global, mounted by AppModule. Importing `EventEmitterModule.forRoot()`
  * here would make a second emitter, on which no service emits.
+ *
+ * `LiveSweep` checks, every five minutes, what changes with no domain event:
+ * the session of every authenticated namespace's sockets, and every live
+ * subscription's access (#1537). Its interval runs on the `ScheduleModule`
+ * AppModule mounts; where none is mounted, as in most specs, it never fires.
  */
 @Global()
 @Module({
@@ -47,6 +53,7 @@ import { SocketLivePublisher } from './socket-live.publisher';
     LiveFrameOrder,
     LiveRecheck,
     LiveSubscriptions,
+    LiveSweep,
     LiveTopicRegistry,
     SocketLivePublisher,
     { provide: LIVE_PUBLISHER, useExisting: SocketLivePublisher },

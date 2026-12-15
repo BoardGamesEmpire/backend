@@ -20,9 +20,24 @@ import { WsTranslator } from './ws-translator';
 
 /**
  * Namespaces whose connections are already authenticated, so that gateways
- * sharing a namespace do not each authenticate every connection.
+ * sharing a namespace do not each authenticate every connection, and so that
+ * {@link authenticatedNamespaces} can list them.
+ *
+ * Held strongly, since a `WeakSet` cannot be iterated. A namespace lives as
+ * long as its server, so holding it leaks nothing in production. A spec that
+ * closes its server leaves an empty namespace behind, which a sweep passes over
+ * (#1537).
  */
-const authenticatedNamespaces = new WeakSet<Namespace>();
+const authenticated = new Set<Namespace>();
+
+/**
+ * Every namespace whose connections an {@link AuthenticatedGateway}
+ * authenticates, for the periodic session sweep to walk (#1537). A snapshot: a
+ * namespace added while a caller iterates it is not in the array.
+ */
+export function authenticatedNamespaces(): readonly Namespace[] {
+  return [...authenticated];
+}
 
 /** What the client is told for each session `buildWsClientData` refuses. */
 const REFUSAL_KEYS: Record<WsRefusalReason, I18nPath> = {
@@ -96,11 +111,11 @@ export abstract class AuthenticatedGateway implements OnGatewayInit, OnGatewayCo
   ) {}
 
   afterInit(namespace: Namespace): void {
-    if (authenticatedNamespaces.has(namespace)) {
+    if (authenticated.has(namespace)) {
       return;
     }
 
-    authenticatedNamespaces.add(namespace);
+    authenticated.add(namespace);
     namespace.use((client, next) => {
       void this.admit(client).then(next);
     });
@@ -110,12 +125,14 @@ export abstract class AuthenticatedGateway implements OnGatewayInit, OnGatewayCo
    * Closes a connection the handshake middleware never authenticated, which
    * happens only when a subclass overrides `afterInit` without calling the
    * base's. Left open, it would hear everything the namespace broadcasts.
+   * Only this namespace's socket is closed: another namespace sharing the
+   * connection was authenticated on its own (#1537).
    */
   handleConnection(client: Socket): void {
     const { userId, correlationId, actor }: Partial<BaseClientData> = client.data;
     if (!actor) {
       this.logger.error(`WS connection was never authenticated: socketId=${client.id}`);
-      client.disconnect(true);
+      client.disconnect();
       return;
     }
 

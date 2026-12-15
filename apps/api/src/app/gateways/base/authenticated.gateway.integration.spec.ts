@@ -41,11 +41,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { Observable } from 'rxjs';
 import type { Namespace } from 'socket.io';
 import type { Socket as ClientSocket } from 'socket.io-client';
-import { io } from 'socket.io-client';
+import { io, Manager } from 'socket.io-client';
 import { createThrottlers } from '../../lib/throttlers';
 import { WsErrorFilter } from '../filters';
 import { GameSearchGateway } from '../game/search.gateway';
-import { AuthenticatedGateway } from './authenticated.gateway';
+import { AuthenticatedGateway, authenticatedNamespaces } from './authenticated.gateway';
 import { WsFrameScope } from './ws-frame-scope';
 import { WsSessionGuard } from './ws-session';
 import { WsTranslator } from './ws-translator';
@@ -593,6 +593,38 @@ describe('AuthenticatedGateway (over a real socket)', () => {
     });
   });
 
+  describe('the namespaces a gateway authenticates', () => {
+    /**
+     * The periodic session sweep walks this list (#1537). This server
+     * registers several authenticated namespaces, and a later test adds one,
+     * so it asserts membership, not how long the list is.
+     */
+    it('lists the namespace once its gateway is initialised (#1537)', () => {
+      const { namespace } = app.get(MarkedGateway);
+
+      expect(authenticatedNamespaces()).toContain(namespace);
+    });
+
+    it('does not list a namespace whose gateway never authenticates it (#1537)', () => {
+      const { namespace } = app.get(MarkedGateway);
+      const unauthenticated = namespace.server.of('/unauthenticated');
+
+      expect(authenticatedNamespaces()).not.toContain(unauthenticated);
+    });
+
+    it("returns a snapshot that a namespace added later doesn't change (#1537)", () => {
+      const gateway = app.get(MarkedGateway);
+      const before = authenticatedNamespaces();
+      // Nothing ever connects to it, so the middleware it gains here is inert.
+      const added = gateway.namespace.server.of('/added-after-snapshot');
+
+      gateway.afterInit(added);
+
+      expect(authenticatedNamespaces()).toContain(added);
+      expect(before).not.toContain(added);
+    });
+  });
+
   describe('a connected socket', () => {
     it("reads with its own user's abilities, never another socket's", async () => {
       const [mine, theirs] = await Promise.all([connected(socketAs(USER_A)), connected(socketAs(USER_B))]);
@@ -985,6 +1017,26 @@ describe('AuthenticatedGateway (over a real socket)', () => {
 
       expect(await closed).toBe('io server disconnect');
       expect(logged).toHaveBeenCalledWith(expect.stringContaining('never authenticated'));
+      logged.mockRestore();
+    });
+
+    it('closes only that socket, not another namespace on the same connection (#1537)', async () => {
+      const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      const manager = new Manager(baseUrl, { autoConnect: false, reconnection: false, transports: ['websocket'] });
+      const search = manager.socket('/games/search', { auth: { token: tokenOf(USER_A) } });
+      const unauthenticated = manager.socket('/unauthenticated', { auth: { token: tokenOf(USER_A) } });
+      sockets.push(search, unauthenticated);
+      await connected(search);
+      const closed = new Promise<string>((resolve) => unauthenticated.once('disconnect', resolve));
+
+      unauthenticated.connect();
+
+      expect(await closed).toBe('io server disconnect');
+      // The connection under both is still open, and the search socket on it still served.
+      const answered = new Promise<unknown>((resolve) => search.once(WsErrorEvents.Exception, resolve));
+      search.emit('search:start', { correlationId: 'not-a-search' });
+      await answered;
+      expect(search.connected).toBe(true);
       logged.mockRestore();
     });
 

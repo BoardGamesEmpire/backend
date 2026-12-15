@@ -76,11 +76,17 @@ export class WsConnectionRefusal extends Error {
   }
 }
 
-/** Tells a connected client why on `auth:error`, then closes the socket. */
+/**
+ * Tells a connected client why on `auth:error`, then closes the socket: this
+ * namespace's socket alone, not the connection under it (#1537). Sockets on
+ * other namespaces can share that connection, and each answers to the session
+ * it authenticated with, which may still be live. socket.io's client closes
+ * the connection itself once no namespace is left on it.
+ */
 export async function refuseSocket(client: Socket, payload: WsErrorPayload): Promise<void> {
   client.emit(WsErrorEvents.AuthError, payload);
   await setTimeout(AUTH_ERROR_FLUSH_MS);
-  client.disconnect(true);
+  client.disconnect();
 }
 
 function correlationIdOf(data: unknown): string | undefined {
