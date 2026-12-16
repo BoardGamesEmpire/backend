@@ -33,6 +33,7 @@ runDataGatewayDriverContract('BoardGameGeekDriver', () => ({
   capabilities: [
     proto.Capability.CAPABILITY_SEARCH,
     proto.Capability.CAPABILITY_FETCH,
+    proto.Capability.CAPABILITY_FETCH_GAMES,
     proto.Capability.CAPABILITY_FETCH_EXPANSIONS,
     proto.Capability.CAPABILITY_FETCH_FAMILY_GAMES,
     proto.Capability.CAPABILITY_LIST_LANGUAGES,

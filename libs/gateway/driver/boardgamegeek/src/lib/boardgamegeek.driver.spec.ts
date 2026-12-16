@@ -76,11 +76,12 @@ describe('BoardGameGeekDriver', () => {
       expect((await describeOnce({})).correlationId).toEqual(expect.any(String));
     });
 
-    it('declares search, fetch, fetch expansions, fetch family games, the lists of languages, platforms, categories and mechanics, and finding an upstream account', async () => {
+    it('declares search, fetch, fetch games, fetch expansions, fetch family games, the lists of languages, platforms, categories and mechanics, and finding an upstream account', async () => {
       expect(new Set((await describeOnce({})).capabilities)).toEqual(
         new Set([
           proto.Capability.CAPABILITY_SEARCH,
           proto.Capability.CAPABILITY_FETCH,
+          proto.Capability.CAPABILITY_FETCH_GAMES,
           proto.Capability.CAPABILITY_FETCH_EXPANSIONS,
           proto.Capability.CAPABILITY_FETCH_FAMILY_GAMES,
           proto.Capability.CAPABILITY_LIST_LANGUAGES,
@@ -90,6 +91,12 @@ describe('BoardGameGeekDriver', () => {
           proto.Capability.CAPABILITY_FIND_UPSTREAM_ACCOUNT,
         ]),
       );
+    });
+
+    // One /thing call holds up to MAX_THINGS_PER_BATCH ids, BGG's own limit (#928).
+    it('declares the most ids one fetch of games takes as what one /thing call holds (#928)', async () => {
+      expect((await describeOnce({})).fetchGamesMaxIds).toBe(MAX_THINGS_PER_BATCH);
+      expect(MAX_THINGS_PER_BATCH).toBe(20);
     });
 
     it('declares list platforms', async () => {
@@ -181,13 +188,137 @@ describe('BoardGameGeekDriver', () => {
     });
   });
 
-  // Not served until #928 sizes its batch limit; describe doesn't declare it,
-  // so the server never asks (#925).
-  describe('fetchGames', () => {
-    it('answers UNIMPLEMENTED', async () => {
-      await expect(
-        firstValueFrom(driver.fetchGames({ correlationId: 'corr-fetch-games', externalIds: ['126163'] })),
-      ).rejects.toMatchObject({ code: 12, message: 'FetchGames is not served by this DataGateway' });
+  // One /thing call serves the whole call, so a batched fetch costs BGG one
+  // request (#928).
+  describe('fetchGames (#928)', () => {
+    const fetchGames = (externalIds: string[]) =>
+      firstValueFrom(driver.fetchGames({ correlationId: 'corr-fetch-games', externalIds }).pipe(toArray()));
+
+    const thing = (id: number): BggThing => ({ ...CATAN_THING, id });
+
+    it('asks BGG once for the ids, answering each found one with its game and a missing one NOT_FOUND', async () => {
+      bggCaller.call.mockReturnValue(of([thing(1), thing(3)]));
+
+      const answers = await fetchGames(['1', '2', '3']);
+
+      expect(bggCaller.call).toHaveBeenCalledTimes(1);
+      expect(answers.map(({ externalId, status }) => [externalId, status])).toEqual([
+        ['1', proto.ResultStatus.RESULT_STATUS_RESULT],
+        ['2', proto.ResultStatus.RESULT_STATUS_NOT_FOUND],
+        ['3', proto.ResultStatus.RESULT_STATUS_RESULT],
+      ]);
+      expect(answers[0].game?.externalId).toBe('1');
+      expect(answers[1].game).toBeUndefined();
+      expect(answers.every(({ correlationId }) => correlationId === 'corr-fetch-games')).toBe(true);
+    });
+
+    it('answers a repeated id once', async () => {
+      bggCaller.call.mockReturnValue(of([thing(1)]));
+
+      const answers = await fetchGames(['1', '1', '1']);
+
+      expect(answers).toHaveLength(1);
+    });
+
+    // BGG's answer for a thing it doesn't hold is an absent item, which is the
+    // same as fetchGame's miss (#970).
+    it('answers NOT_FOUND for every id when BGG holds none', async () => {
+      bggCaller.call.mockReturnValue(of([]));
+
+      const answers = await fetchGames(['8', '9']);
+
+      expect(answers.map(({ status }) => status)).toEqual([
+        proto.ResultStatus.RESULT_STATUS_NOT_FOUND,
+        proto.ResultStatus.RESULT_STATUS_NOT_FOUND,
+      ]);
+    });
+
+    // A malformed id answers NOT_FOUND on its own and stays out of the call, so
+    // one bad id can't hold up the rest of the group (#970).
+    it('answers a malformed id NOT_FOUND without asking BGG for it, and fetches the rest', async () => {
+      bggCaller.call.mockReturnValue(of([thing(5)]));
+
+      const answers = await fetchGames(['5', 'not-a-number', '0x10']);
+
+      expect(bggCaller.call).toHaveBeenCalledTimes(1);
+      const byId = new Map(answers.map((answer) => [answer.externalId, answer]));
+      expect(byId.get('5')?.status).toBe(proto.ResultStatus.RESULT_STATUS_RESULT);
+      expect(byId.get('not-a-number')?.status).toBe(proto.ResultStatus.RESULT_STATUS_NOT_FOUND);
+      expect(byId.get('not-a-number')?.message).toContain('not-a-number');
+      expect(byId.get('0x10')?.status).toBe(proto.ResultStatus.RESULT_STATUS_NOT_FOUND);
+    });
+
+    it('asks BGG for the well-formed ids alone', async () => {
+      bggCaller.call.mockReturnValue(of([]));
+
+      await fetchGames(['5', 'bad', '6']);
+
+      const [bggRequest] = bggCaller.call.mock.calls[0];
+      const query = jest.fn().mockResolvedValue([]);
+      await firstValueFrom((bggRequest as BggRequest<unknown>)({ thing: { query } } as never));
+      expect(query).toHaveBeenCalledWith(
+        expect.objectContaining({ id: [5, 6], stats: 1, versions: 1 }),
+        expect.anything(),
+      );
+    });
+
+    it('asks BGG nothing when every id is malformed', async () => {
+      const answers = await fetchGames(['x', 'y']);
+
+      expect(bggCaller.call).not.toHaveBeenCalled();
+      expect(answers.map(({ status }) => status)).toEqual([
+        proto.ResultStatus.RESULT_STATUS_NOT_FOUND,
+        proto.ResultStatus.RESULT_STATUS_NOT_FOUND,
+      ]);
+    });
+
+    it('completes with none and asks BGG nothing for no ids', async () => {
+      await expect(fetchGames([])).resolves.toEqual([]);
+      expect(bggCaller.call).not.toHaveBeenCalled();
+    });
+
+    it('takes exactly its limit in distinct ids', async () => {
+      const ids = Array.from({ length: MAX_THINGS_PER_BATCH }, (_, index) => String(index + 1));
+      bggCaller.call.mockReturnValue(of(ids.map((id) => thing(Number(id)))));
+
+      await expect(fetchGames(ids)).resolves.toHaveLength(MAX_THINGS_PER_BATCH);
+    });
+
+    // Truncating would leave ids unanswered with nothing to say so (#925).
+    it('refuses more distinct ids than its limit with INVALID_ARGUMENT, before asking BGG', async () => {
+      const ids = Array.from({ length: MAX_THINGS_PER_BATCH + 1 }, (_, index) => String(index + 1));
+
+      await expect(fetchGames(ids)).rejects.toMatchObject({ code: 3 });
+      expect(bggCaller.call).not.toHaveBeenCalled();
+    });
+
+    it('counts distinct ids, not repeats, against its limit', async () => {
+      const ids = Array.from({ length: MAX_THINGS_PER_BATCH }, (_, index) => String(index + 1));
+      bggCaller.call.mockReturnValue(of(ids.map((id) => thing(Number(id)))));
+
+      await expect(fetchGames([...ids, ...ids])).resolves.toHaveLength(MAX_THINGS_PER_BATCH);
+    });
+
+    it('errors the stream when the call to BGG fails', async () => {
+      bggCaller.call.mockReturnValue(throwError(() => new Error('API down')));
+
+      await expect(fetchGames(['1', '2'])).rejects.toThrow('API down');
+      expect(logger.error).toHaveBeenCalled();
+    });
+
+    // One unreadable thing is about that game, so it answers ERROR on its own
+    // and the others still go through (#928).
+    it('answers a thing it cannot read ERROR, and the others with their games', async () => {
+      const unreadable = { ...CATAN_THING, id: 2, links: 'oops' } as unknown as BggThing;
+      bggCaller.call.mockReturnValue(of([thing(1), unreadable]));
+
+      const answers = await fetchGames(['1', '2']);
+
+      expect(answers.map(({ status }) => status)).toEqual([
+        proto.ResultStatus.RESULT_STATUS_RESULT,
+        proto.ResultStatus.RESULT_STATUS_ERROR,
+      ]);
+      expect(answers[1].game).toBeUndefined();
     });
   });
 

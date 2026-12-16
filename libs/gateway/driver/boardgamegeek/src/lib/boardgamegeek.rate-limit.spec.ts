@@ -41,6 +41,9 @@ const fetchFamilyGames = (driver: BoardGameGeekDriver) =>
     driver.fetchFamilyGames({ correlationId: 'c', familyExternalId: '60542', limit: 20, offset: 0 }).pipe(toArray()),
   );
 
+const fetchGames = (driver: BoardGameGeekDriver) =>
+  firstValueFrom(driver.fetchGames({ correlationId: 'c', externalIds: ['13', '14', 'not-a-number'] }).pipe(toArray()));
+
 const fetchExpansions = (driver: BoardGameGeekDriver) =>
   firstValueFrom(driver.fetchExpansions({ correlationId: 'c', baseExternalId: '13' }).pipe(toArray()));
 
@@ -64,6 +67,30 @@ describe('BoardGameGeekDriver when BGG throttles past its retry (#1770)', () => 
         status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
         retryAfterMs: 1,
       });
+    });
+
+    // The one call is throttled, so every id in it is asked for again later (#928).
+    it('answers each id of a batched fetch RATE_LIMITED with the wait it used, and a malformed one NOT_FOUND', async () => {
+      const fetch = alwaysThrottled();
+
+      const answers = await fetchGames(driverOver(fetch));
+
+      expect(answers).toEqual([
+        expect.objectContaining({ externalId: 'not-a-number', status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND }),
+        {
+          correlationId: 'c',
+          externalId: '13',
+          status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
+          retryAfterMs: 1,
+        },
+        {
+          correlationId: 'c',
+          externalId: '14',
+          status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
+          retryAfterMs: 1,
+        },
+      ]);
+      expect(fetch.requests).toHaveLength(2);
     });
 
     it('answers an expansion list RATE_LIMITED with the wait it used, alone', async () => {
@@ -98,6 +125,15 @@ describe('BoardGameGeekDriver when BGG throttles past its retry (#1770)', () => 
       });
     });
 
+    it('answers each id of a batched fetch RATE_LIMITED with the wait BGG asked for (#928)', async () => {
+      const answers = await fetchGames(driverOver(throttledPastTheCap()));
+
+      expect(answers.filter(({ status }) => status === proto.ResultStatus.RESULT_STATUS_RATE_LIMITED)).toEqual([
+        expect.objectContaining({ externalId: '13', retryAfterMs: 120_000 }),
+        expect.objectContaining({ externalId: '14', retryAfterMs: 120_000 }),
+      ]);
+    });
+
     it('answers an expansion list RATE_LIMITED with the wait BGG asked for', async () => {
       await expect(fetchExpansions(driverOver(throttledPastTheCap()))).resolves.toEqual([
         { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED, retryAfterMs: 120_000 },
@@ -118,6 +154,12 @@ describe('BoardGameGeekDriver when BGG throttles past its retry (#1770)', () => 
       await expect(fetchGame(driverOver(failing()))).resolves.toMatchObject({
         status: proto.ResultStatus.RESULT_STATUS_ERROR,
       });
+    });
+
+    // An outage isn't about one game: it errors the stream, so no id reads as
+    // not found and the failing upstream isn't reported healthy (#928, #970).
+    it('error a batched fetch', async () => {
+      await expect(fetchGames(driverOver(failing()))).rejects.toThrow();
     });
 
     it('answer a malformed external id NOT_FOUND on a fetch and ERROR on an expansion fetch (#970)', async () => {
