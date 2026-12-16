@@ -1,11 +1,47 @@
 import { SOCKET_IO_STREAM } from '@bge/live';
+import { describeThrown } from '@bge/logger';
 import type { INestApplicationContext } from '@nestjs/common';
+import { Logger } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import { IoAdapter } from '@nestjs/platform-socket.io';
 import { createAdapter } from '@socket.io/redis-streams-adapter';
-import type { RedisClientOptions } from 'redis';
+import type { RedisClientOptions, RedisClientType } from 'redis';
 import { createClient } from 'redis';
 import type { ServerOptions } from 'socket.io';
+
+const logger = new Logger('RedisIoAdapter');
+
+/**
+ * Makes `client`'s `PUBLISH` resolve, and log, when Redis refuses it, rather
+ * than reject (#1535).
+ *
+ * The streams adapter sends some messages with `PUBLISH`, a server-side emit
+ * among them, and drops the promise the client returns. A refused `PUBLISH`,
+ * such as one in flight when the connection to Redis drops, would reject with
+ * nothing to handle it, and Node ends the process on an unhandled rejection.
+ * A sign-out tells the other api processes this way, and so does a live
+ * topic's re-check, so either could take the api down with Redis. The message
+ * is lost either way: the other processes miss it, as they would any message
+ * sent while Redis is away, and the live sweep catches up.
+ */
+export function resolveRefusedPublish<Client extends Pick<RedisClientType, 'publish'>>(client: Client): Client {
+  const publish = client.publish.bind(client);
+  // Defined, not assigned: the client's type marks its commands read-only.
+  Object.defineProperty(client, 'publish', {
+    configurable: true,
+    writable: true,
+    value: async (...args: Parameters<typeof publish>): Promise<number> => {
+      try {
+        return await publish(...args);
+      } catch (error) {
+        logger.warn(`Could not publish to the other api processes over Redis: ${describeThrown(error)}`);
+        return 0;
+      }
+    },
+  });
+
+  return client;
+}
 
 export class RedisIoAdapter extends IoAdapter {
   private adapterConstructor!: ReturnType<typeof createAdapter>;
@@ -29,7 +65,7 @@ export class RedisIoAdapter extends IoAdapter {
     // One stream, not a sharded set: the emitter the worker processes publish
     // through (0.1.1) has no `streamCount` and writes only to the base stream,
     // so sharding the adapter would cut off every publish from them (#1538).
-    this.adapterConstructor = createAdapter(redisClient, {
+    this.adapterConstructor = createAdapter(resolveRefusedPublish(redisClient), {
       maxLen: SOCKET_IO_STREAM.maxLen,
       streamCount: 1,
       streamName: SOCKET_IO_STREAM.name,
