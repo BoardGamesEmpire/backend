@@ -20,6 +20,13 @@ export const APP_SIGN_IN_FLOW_KEY = 'appSignInFlow';
  */
 export const APP_LINK_SESSION_KEY = 'appLinkSession';
 
+/**
+ * The key the provider a link ticket was minted for rides under in the OAuth
+ * server context (#1049). better-auth's callback takes the provider from its
+ * path, not the state, so the linking gate refuses a link through any other.
+ */
+export const APP_LINK_PROVIDER_KEY = 'appLinkProvider';
+
 /** What the hand-off reads of the callback request, and what it acts through. */
 export interface AppSignInHandOff {
   /**

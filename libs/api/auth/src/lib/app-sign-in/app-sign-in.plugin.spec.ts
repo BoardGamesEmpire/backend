@@ -451,7 +451,7 @@ describe('appSignIn', () => {
         .find((record: Record<string, unknown>) => 'oauthState' in record);
       expect(stateValue).toMatchObject({
         link: { userId: user.id, email: user.email },
-        serverContext: { appSignInFlow: expect.any(String), appLinkSession: session.id },
+        serverContext: { appSignInFlow: expect.any(String), appLinkSession: session.id, appLinkProvider: 'github' },
       });
       expect(stateValue.link).not.toHaveProperty('encryptedSessionToken');
 
@@ -475,6 +475,7 @@ describe('appSignIn', () => {
 
       const all = written.join('\n');
       expect(all).not.toContain('appLinkSession');
+      expect(all).not.toContain('appLinkProvider');
       expect(all).not.toContain('\\"link\\"');
     });
   });

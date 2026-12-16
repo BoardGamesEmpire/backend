@@ -31,7 +31,7 @@ const A_DAY_AND_AN_HOUR_MS = 25 * 60 * 60 * 1000;
 /** What the app is told, by code: the message catalog's sentences, as the client sees them. */
 const MESSAGES = {
   APP_SIGN_IN_LINK_TICKET_INVALID:
-    'This request to link a sign-in provider has expired or was already used. Start linking again from the app',
+    'This request to link a sign-in provider has expired, was already used, or was for another provider. Start linking again from the app',
   LINK_CODE_INVALID:
     'This request to finish linking a sign-in provider is no longer valid. Start linking again from the app',
   PROVIDER_LINK_NEEDS_RECENT_SIGN_IN: 'Linking a sign-in provider needs a recent sign-in. Sign in again, then link it',
@@ -367,6 +367,40 @@ describe('linking a sign-in provider from a native app (#1049)', () => {
       iss: await issuer(),
     });
     await expect(linkedRows(actor.user.id, claims.sub)).resolves.toBe(0);
+  });
+
+  // better-auth's callback takes the provider from its path, and the state
+  // names none, so the browser holding the state could finish a link ticket's
+  // flow at another provider's callback. The two fakes share an issuer and a
+  // token endpoint, so only the link ticket's provider tells them apart (#1049).
+  it('refuses with APP_SIGN_IN_LINK_TICKET_INVALID, linking nothing, a flow finished at another provider than the link ticket’s (#1049)', async () => {
+    const actor = await actors.user();
+    const claims = freshClaims();
+    const { linkTicket, pair } = await mintedFor(actor, LENIENT_FAKE_PROVIDER_ID);
+    const start = await startAppSignIn(baseUrl, {
+      linkTicket,
+      pair,
+      providerId: LENIENT_FAKE_PROVIDER_ID,
+      state: 'kept',
+    });
+    const authorize = new URL(start.location);
+    authorize.searchParams.set('ticket', await registerTicket(fakeProviderUrl(), claims));
+    const callbackUrl = await nextLocation(baseUrl, authorize);
+    const substituted = new URL(callbackUrl);
+    substituted.pathname = substituted.pathname.replace(/\/fake-lenient$/, `/${FAKE_PROVIDER_ID}`);
+    expect(substituted.pathname).not.toBe(callbackUrl.pathname);
+
+    const cookies = cookiePairs(start.setCookie).join('; ');
+    const next = await nextLocation(baseUrl, substituted, cookies);
+    const app = next.pathname === APP_SIGN_IN_RETURN_PATH ? await nextLocation(baseUrl, next, cookies) : next;
+
+    expect(queryOf(app)).toEqual({
+      error: 'APP_SIGN_IN_LINK_TICKET_INVALID',
+      error_description: MESSAGES.APP_SIGN_IN_LINK_TICKET_INVALID,
+      state: 'kept',
+      iss: await issuer(),
+    });
+    await expect(db.client.account.count({ where: { accountId: claims.sub } })).resolves.toBe(0);
   });
 
   it('refuses a provider identity already linked to another user with account_already_linked_to_different_user (#1049)', async () => {

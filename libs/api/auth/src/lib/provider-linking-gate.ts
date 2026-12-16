@@ -1,8 +1,8 @@
 import type { PrismaClient } from '@bge/database';
 import { ProviderLinkingPolicy } from '@bge/database';
 import type { I18nPath } from '@bge/i18n';
-import { APP_SIGN_IN_UNAVAILABLE } from './app-sign-in/app-sign-in-codes';
-import { APP_LINK_SESSION_KEY, APP_SIGN_IN_FLOW_KEY } from './app-sign-in/app-sign-in-hand-off';
+import { APP_SIGN_IN_LINK_TICKET_INVALID, APP_SIGN_IN_UNAVAILABLE } from './app-sign-in/app-sign-in-codes';
+import { APP_LINK_PROVIDER_KEY, APP_LINK_SESSION_KEY, APP_SIGN_IN_FLOW_KEY } from './app-sign-in/app-sign-in-hand-off';
 
 /**
  * better-auth's own code for a link it refuses. The gate answers with it too,
@@ -17,6 +17,7 @@ const NEEDS_SIGN_IN: I18nPath = 'errors.auth.provider_link_needs_sign_in';
 const EMAIL_UNVERIFIED: I18nPath = 'errors.auth.provider_link_email_unverified';
 const SESSION_ENDED: I18nPath = 'errors.auth.provider_link_session_ended';
 const LINK_UNAVAILABLE: I18nPath = 'errors.auth.app_sign_in_link_unavailable';
+const LINK_TICKET_INVALID: I18nPath = 'errors.auth.app_sign_in_link_ticket_invalid';
 
 /** The action better-auth names when it is about to link a sign-in provider to an existing user. */
 const LINK_ACCOUNT = 'link-account';
@@ -69,7 +70,7 @@ export interface ProviderLinkingGateDeps {
  * The link is refused with `unable_to_link_account` unless that session is
  * still one of the user's live sessions, so an app that signed out while the
  * person was at the provider links nothing. A link inside an app sign-in's
- * flow that carries no session id is refused too, as is one whose sessions
+ * flow that carries no session id or provider is refused too, as is one whose sessions
  * can't be read, both with `APP_SIGN_IN_UNAVAILABLE`, since neither is the
  * person's doing. `/link-social` gets this check
  * from better-auth, from the encrypted session token it puts in `link`; the
@@ -79,12 +80,18 @@ export interface ProviderLinkingGateDeps {
  * Without better-auth's context to read sessions through, the link is refused
  * the same way.
  *
+ * Such a link is also refused, with `APP_SIGN_IN_LINK_TICKET_INVALID`, unless
+ * it is through the provider the link ticket was minted for, which the start
+ * route puts in the server context too. better-auth's callback takes the
+ * provider from its path, and the OAuth state names none, so a browser
+ * holding the state could otherwise finish it at another provider (#1049).
+ *
  * On the callback, better-auth hands the client a refusal's code as the
  * redirect's `error` and its message as `error_description`.
  */
 export function createProviderLinkingGate(deps: ProviderLinkingGateDeps): (
   data: {
-    readonly source: { readonly action: string };
+    readonly source: { readonly action: string; readonly oauth?: { readonly providerId?: unknown } };
     readonly user: { readonly emailVerified?: unknown };
   },
   ctx?: LinkingGateContext,
@@ -103,12 +110,18 @@ export function createProviderLinkingGate(deps: ProviderLinkingGateDeps): (
         return undefined;
       }
 
-      // A link inside an app sign-in's flow without the session id would
-      // have no binding at all, so it is refused rather than let through. That,
-      // and no context to read sessions through, is this server's fault, not
-      // the person's: the app hears an outage, not that it was signed out.
-      if (ctx === undefined || typeof sessionId !== 'string') {
+      // A link inside an app sign-in's flow without the session id or the
+      // link ticket's provider would lack its binding, so it is refused rather
+      // than let through. That, and no context to read sessions through, is
+      // this server's fault, not the person's: the app hears an outage, not
+      // that it was signed out.
+      const ticketProvider = state?.serverContext?.[APP_LINK_PROVIDER_KEY];
+      if (ctx === undefined || typeof sessionId !== 'string' || typeof ticketProvider !== 'string') {
         return refusal(LINK_UNAVAILABLE, APP_SIGN_IN_UNAVAILABLE);
+      }
+
+      if (source.oauth?.providerId !== ticketProvider) {
+        return refusal(LINK_TICKET_INVALID, APP_SIGN_IN_LINK_TICKET_INVALID);
       }
 
       // A read that fails is an outage the app can retry. Thrown, better-auth

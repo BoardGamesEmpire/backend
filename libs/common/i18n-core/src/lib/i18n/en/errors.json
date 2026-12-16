@@ -311,7 +311,7 @@
     "app_sign_in_code_invalid": "This sign-in code is no longer valid. Start the sign-in again from the app",
     "app_sign_in_unavailable": "Signing in from the app couldn't start just now. Try again in a few minutes",
     "app_sign_in_provider_not_found": "That sign-in provider isn't available on this server, so the sign-in was stopped. Choose another way to sign in, or try again later",
-    "app_sign_in_link_ticket_invalid": "This request to link a sign-in provider has expired or was already used. Start linking again from the app",
+    "app_sign_in_link_ticket_invalid": "This request to link a sign-in provider has expired, was already used, or was for another provider. Start linking again from the app",
     "app_sign_in_link_taken": "That sign-in provider account is already linked to another user on this server, so it wasn't linked to yours",
     "app_sign_in_link_code_invalid": "This request to finish linking a sign-in provider is no longer valid. Start linking again from the app",
     "app_sign_in_link_unavailable": "Linking a sign-in provider couldn't finish just now. Try again in a few minutes",

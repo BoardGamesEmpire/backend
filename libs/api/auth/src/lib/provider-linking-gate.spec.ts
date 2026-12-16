@@ -38,8 +38,11 @@ const gateOver = (
   return { gate: createProviderLinkingGate(deps), deps };
 };
 
-/** What better-auth hands the gate for a link: the provider's claims, mapped, and the action. */
-const linking = (user: { readonly emailVerified?: unknown }) => ({ user, source: { action: 'link-account' } });
+/** What better-auth hands the gate for a link: the provider's claims, mapped, the action and the provider. */
+const linking = (user: { readonly emailVerified?: unknown }, providerId = 'fake') => ({
+  user,
+  source: { action: 'link-account', oauth: { providerId } },
+});
 
 describe('createProviderLinkingGate', () => {
   it('leaves every action but link-account alone (#913)', async () => {
@@ -129,7 +132,15 @@ describe('createProviderLinkingGate: a link ticket’s session (#1049)', () => {
   };
 
   /** A link started from a link ticket: `link`, and the minting session's id in the server context. */
-  const TICKET_LINK_STATE = { ...LINK_STATE, serverContext: { appSignInFlow: 'flow-1', appLinkSession: 's1' } };
+  const TICKET_LINK_STATE = {
+    ...LINK_STATE,
+    serverContext: { appSignInFlow: 'flow-1', appLinkSession: 's1', appLinkProvider: 'fake' },
+  };
+
+  const LINK_TICKET_INVALID = {
+    error: 'APP_SIGN_IN_LINK_TICKET_INVALID',
+    errorDescription: render('errors.auth.app_sign_in_link_ticket_invalid'),
+  };
 
   /** better-auth's context as the gate reads it, with the user's live sessions. */
   const contextWith = (ids: readonly string[]) => {
@@ -163,6 +174,26 @@ describe('createProviderLinkingGate: a link ticket’s session (#1049)', () => {
 
     await expect(gate(linking({ emailVerified: true }), ctx)).resolves.toEqual(UNAVAILABLE);
     expect(listSessions).not.toHaveBeenCalled();
+  });
+
+  // better-auth's callback takes the provider from its path, and the state
+  // names none, so the browser holding the state could finish the link at
+  // another provider than the link ticket's (#1049).
+  it('refuses a link through another provider than the link ticket’s with APP_SIGN_IN_LINK_TICKET_INVALID (#1049)', async () => {
+    const { gate } = gateOver(ProviderLinkingPolicy.SignedIn, TICKET_LINK_STATE);
+    const { listSessions, ctx } = contextWith(['s1']);
+
+    await expect(gate(linking({ emailVerified: true }, 'other'), ctx)).resolves.toEqual(LINK_TICKET_INVALID);
+    expect(listSessions).not.toHaveBeenCalled();
+  });
+
+  it('refuses a link whose state lacks the link ticket’s provider with APP_SIGN_IN_UNAVAILABLE (#1049)', async () => {
+    const { gate } = gateOver(ProviderLinkingPolicy.SignedIn, {
+      ...LINK_STATE,
+      serverContext: { appSignInFlow: 'flow-1', appLinkSession: 's1' },
+    });
+
+    await expect(gate(linking({ emailVerified: true }), contextWith(['s1']).ctx)).resolves.toEqual(UNAVAILABLE);
   });
 
   it('lets a link through while its minting session is live (#1049)', async () => {

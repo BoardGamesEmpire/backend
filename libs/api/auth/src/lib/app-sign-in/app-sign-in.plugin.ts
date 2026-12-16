@@ -36,7 +36,12 @@ import {
   APP_SIGN_IN_UNAVAILABLE,
   PROVIDER_NOT_FOUND,
 } from './app-sign-in-codes';
-import { APP_LINK_SESSION_KEY, APP_SIGN_IN_FLOW_KEY, handOffAppSignIn } from './app-sign-in-hand-off';
+import {
+  APP_LINK_PROVIDER_KEY,
+  APP_LINK_SESSION_KEY,
+  APP_SIGN_IN_FLOW_KEY,
+  handOffAppSignIn,
+} from './app-sign-in-hand-off';
 import { APP_SIGN_IN_PATHS, appSignInReturnPage } from './app-sign-in-paths';
 import type { AppSignInStore } from './app-sign-in-store';
 import { createAppSignInStore } from './app-sign-in-store';
@@ -364,7 +369,9 @@ export function appSignIn(options: AppSignInOptions) {
             });
             await addOAuthServerContext({
               [APP_SIGN_IN_FLOW_KEY]: flowId,
-              ...(link === undefined ? {} : { [APP_LINK_SESSION_KEY]: link.sessionId }),
+              ...(link === undefined
+                ? {}
+                : { [APP_LINK_SESSION_KEY]: link.sessionId, [APP_LINK_PROVIDER_KEY]: provider.id }),
             });
 
             // As better-auth's social sign-in starts its redirect flow, with
