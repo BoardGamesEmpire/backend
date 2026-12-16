@@ -3,13 +3,13 @@ import { DataGatewayCapability, InitiatorType, JobStatus, ResourceType } from '@
 import type { GatewayRegistryService } from '@bge/gateway-registry';
 import { GatewayRoutingRefusedError } from '@bge/gateway-registry';
 import type { JobActorMeta } from '@bge/queue-actor-context';
-import { wrapJobData } from '@bge/queue-actor-context';
+import { extractJobMeta, wrapJobData } from '@bge/queue-actor-context';
 import { WebhookEventType } from '@bge/webhooks';
-import { DataGatewayThrottledError } from '@boardgamesempire/gateway-driver-contract';
 import * as proto from '@boardgamesempire/proto-gateway';
 import { NotFoundException } from '@nestjs/common';
 import type { EventEmitter2 } from '@nestjs/event-emitter';
 import type { Job } from 'bullmq';
+import { DelayedError } from 'bullmq';
 import { of, throwError } from 'rxjs';
 import { JobNames } from '../constants/queue.constants';
 import { ImportJobFailedEvent, ImportJobStartedEvent } from '../events/import.events';
@@ -17,11 +17,16 @@ import type { GameFetchJobPayload } from '../interfaces/import-job.interface';
 import { ImportJobOrigin } from '../interfaces/import-job.interface';
 import type { ImportBatchCompletionService } from '../services/batch-completion.service';
 import { GatewayFetchFailedError } from '../utils/gateway-fetch-failed.error';
+import { GatewayThrottledTooLongError } from '../utils/gateway-throttled-too-long.error';
+import type { ThrottleState } from '../utils/throttle-decision';
 import { GameFetchProcessor } from './game-fetch.processor';
 
 describe('GameFetchProcessor', () => {
   let processor: GameFetchProcessor;
-  let db: { job: { findFirst: jest.Mock; update: jest.Mock; updateMany: jest.Mock } };
+  let db: {
+    job: { findFirst: jest.Mock; update: jest.Mock; updateMany: jest.Mock };
+    systemSetting: { findUnique: jest.Mock };
+  };
   let gatewayRegistry: jest.Mocked<Pick<GatewayRegistryService, 'resolve' | 'reportSuccess' | 'reportFailure'>>;
   let events: { emit: jest.Mock };
   let batchCompletion: { checkAndEmit: jest.Mock };
@@ -41,15 +46,25 @@ describe('GameFetchProcessor', () => {
   };
   const meta: JobActorMeta = { actor: { kind: 'user', userId: 'user-7' }, correlationId: 'corr-1' };
 
-  const makeJob = (over: { attempts?: number; attemptsMade?: number } = {}): Job<GameFetchJobPayload> =>
+  const makeJob = (
+    over: { attempts?: number; attemptsMade?: number; throttle?: ThrottleState } = {},
+  ): Job<GameFetchJobPayload> =>
     ({
       name: 'GameFetch',
       id: '1',
       queueName: 'gateway-fetch',
-      data: wrapJobData(payload, meta),
+      data: wrapJobData(over.throttle ? { ...payload, throttle: over.throttle } : payload, meta),
       attemptsMade: over.attemptsMade ?? 0,
       opts: { attempts: over.attempts ?? 5 },
+      updateData: jest.fn().mockResolvedValue(undefined),
+      moveToDelayed: jest.fn().mockResolvedValue(undefined),
     }) as unknown as Job<GameFetchJobPayload>;
+
+  const NOW = 1_800_000_000_000;
+  const SECOND = 1000;
+  const HOUR = 3_600 * SECOND;
+  const throttledAnswer = (retryAfterMs?: number) =>
+    of({ correlationId: 'corr-1', status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED, retryAfterMs });
 
   beforeEach(() => {
     db = {
@@ -58,7 +73,9 @@ describe('GameFetchProcessor', () => {
         update: jest.fn().mockResolvedValue(undefined),
         findFirst: jest.fn().mockResolvedValue(null),
       },
+      systemSetting: { findUnique: jest.fn().mockResolvedValue({ gatewayThrottleMaxWaitHours: 24 }) },
     };
+    jest.spyOn(Date, 'now').mockReturnValue(NOW);
     fetchGame = jest.fn();
     gatewayRegistry = {
       resolve: jest.fn().mockResolvedValue({ fetchGame }),
@@ -79,7 +96,10 @@ describe('GameFetchProcessor', () => {
     (processor as unknown as { auditContext: { runWith: typeof runWith } }).auditContext = { runWith };
   });
 
-  afterEach(() => jest.clearAllMocks());
+  afterEach(() => {
+    jest.restoreAllMocks();
+    jest.clearAllMocks();
+  });
 
   describe('process', () => {
     it('opens a CLS scope with the job actor, fetches, reports success, and returns the game', async () => {
@@ -118,20 +138,124 @@ describe('GameFetchProcessor', () => {
       );
     });
 
-    // A throttled answer carries no game, so it once read as "not found" and
-    // reported success. A throttled DataGateway is healthy: the job fails as
-    // throttled, for BullMQ to retry, and nothing is reported (#925).
-    it('a throttled answer fails the job as throttled and reports nothing', async () => {
-      fetchGame.mockReturnValue(
-        of({ correlationId: 'corr-1', status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED, retryAfterMs: 10_000 }),
-      );
+    describe('a throttled answer (#928)', () => {
+      // A throttled answer carries no game, so it once read as "not found" and
+      // reported success. A throttled DataGateway is healthy: the job waits and
+      // asks again, and nothing is reported (#925).
+      it('delays the job until the wait it asked for, without reporting', async () => {
+        fetchGame.mockReturnValue(throttledAnswer(30 * SECOND));
+        const job = makeJob();
 
-      const failure = await processor.process(makeJob()).catch((err: unknown) => err);
+        const failure = await processor.process(job, 'token-1').catch((err: unknown) => err);
 
-      expect(failure).toBeInstanceOf(DataGatewayThrottledError);
-      expect((failure as DataGatewayThrottledError).retryAfterMs).toBe(10_000);
-      expect(gatewayRegistry.reportSuccess).not.toHaveBeenCalled();
-      expect(gatewayRegistry.reportFailure).not.toHaveBeenCalled();
+        expect(failure).toBeInstanceOf(DelayedError);
+        expect(job.updateData).toHaveBeenCalledWith({
+          ...job.data,
+          throttle: { throttledSince: NOW, throttleCount: 1 },
+        });
+        expect(job.moveToDelayed).toHaveBeenCalledWith(NOW + 30 * SECOND, 'token-1');
+        expect(gatewayRegistry.reportSuccess).not.toHaveBeenCalled();
+        expect(gatewayRegistry.reportFailure).not.toHaveBeenCalled();
+      });
+
+      // The envelope rides in the job's data. updateData replaces the data, so
+      // a payload that drops it makes the delayed job's next run refused as
+      // unrecoverable, and the row stays Running.
+      it('keeps the job data envelope, so the delayed job runs again as the same actor', async () => {
+        fetchGame.mockReturnValueOnce(throttledAnswer(30 * SECOND));
+        const job = makeJob();
+        await processor.process(job, 'token-1').catch(() => undefined);
+        const [updated] = (job.updateData as jest.Mock).mock.calls[0];
+
+        expect(extractJobMeta(updated)).toEqual(meta);
+
+        // The next run, from the data the job was left with.
+        const woken = { ...job, data: updated } as Job<GameFetchJobPayload>;
+        const game = { title: 'Catan', externalId: 'ext-1' } as proto.GameData;
+        fetchGame.mockReturnValueOnce(of({ game }));
+
+        await expect(processor.process(woken, 'token-2')).resolves.toBe(game);
+      });
+
+      // BullMQ counts a failed attempt, so retrying a throttle would spend the
+      // job's attempts and fail it for a DataGateway that did nothing wrong. A
+      // delay keeps attemptsMade, so even the last attempt is delayed.
+      it('is delayed even on its last attempt, after earlier attempts failed for other reasons', async () => {
+        fetchGame.mockReturnValue(throttledAnswer(30 * SECOND));
+        const job = makeJob({ attemptsMade: 2, attempts: 3 });
+
+        const failure = await processor.process(job, 'token-1').catch((err: unknown) => err);
+
+        expect(failure).toBeInstanceOf(DelayedError);
+        expect(job.moveToDelayed).toHaveBeenCalledWith(NOW + 30 * SECOND, 'token-1');
+      });
+
+      it('keeps when the first throttle came, and counts the throttles in a row', async () => {
+        fetchGame.mockReturnValue(throttledAnswer(30 * SECOND));
+        const throttle = { throttledSince: NOW - 2 * HOUR, throttleCount: 4 };
+        const job = makeJob({ throttle });
+
+        await processor.process(job, 'token-1').catch(() => undefined);
+
+        expect(job.updateData).toHaveBeenCalledWith(
+          expect.objectContaining({ throttle: { throttledSince: NOW - 2 * HOUR, throttleCount: 5 } }),
+        );
+      });
+
+      it('backs off from 5 seconds when the DataGateway names no wait', async () => {
+        fetchGame.mockReturnValue(throttledAnswer(undefined));
+        const job = makeJob();
+
+        await processor.process(job, 'token-1').catch(() => undefined);
+
+        expect(job.moveToDelayed).toHaveBeenCalledWith(NOW + 5 * SECOND, 'token-1');
+      });
+
+      it('reads the longest throttled wait from the system settings at each throttle', async () => {
+        fetchGame.mockReturnValue(throttledAnswer(30 * SECOND));
+
+        await processor.process(makeJob(), 'token-1').catch(() => undefined);
+
+        expect(db.systemSetting.findUnique).toHaveBeenCalledWith({
+          where: { singleton: true },
+          select: { gatewayThrottleMaxWaitHours: true },
+        });
+      });
+
+      it('gives up past the longest throttled wait, without delaying or reporting', async () => {
+        db.systemSetting.findUnique.mockResolvedValue({ gatewayThrottleMaxWaitHours: 1 });
+        fetchGame.mockReturnValue(throttledAnswer(30 * SECOND));
+        const job = makeJob({ throttle: { throttledSince: NOW - 2 * HOUR, throttleCount: 9 } });
+
+        const failure = await processor.process(job, 'token-1').catch((err: unknown) => err);
+
+        expect(failure).toBeInstanceOf(GatewayThrottledTooLongError);
+        expect(job.updateData).not.toHaveBeenCalled();
+        expect(job.moveToDelayed).not.toHaveBeenCalled();
+        expect(gatewayRegistry.reportSuccess).not.toHaveBeenCalled();
+        expect(gatewayRegistry.reportFailure).not.toHaveBeenCalled();
+      });
+
+      // Waiting first would hold the job for days only to fail it when it woke.
+      it('fails at once when the wait asked for alone is longer than the limit', async () => {
+        fetchGame.mockReturnValue(throttledAnswer(72 * HOUR));
+        const job = makeJob();
+
+        const failure = await processor.process(job, 'token-1').catch((err: unknown) => err);
+
+        expect(failure).toBeInstanceOf(GatewayThrottledTooLongError);
+        expect(job.moveToDelayed).not.toHaveBeenCalled();
+      });
+
+      it('reads a missing settings row as the column default of 24 hours', async () => {
+        db.systemSetting.findUnique.mockResolvedValue(null);
+        fetchGame.mockReturnValueOnce(throttledAnswer(23 * HOUR));
+        const within = makeJob();
+        await expect(processor.process(within, 'token-1')).rejects.toBeInstanceOf(DelayedError);
+
+        fetchGame.mockReturnValueOnce(throttledAnswer(25 * HOUR));
+        await expect(processor.process(makeJob(), 'token-1')).rejects.toBeInstanceOf(GatewayThrottledTooLongError);
+      });
     });
 
     // The coordinator makes its own routing decision on a call the gateway

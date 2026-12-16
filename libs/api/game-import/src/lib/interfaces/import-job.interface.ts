@@ -1,5 +1,6 @@
 import type { InitiatorType } from '@bge/database';
 import type { ImportErrorCode } from '../utils/sanitize-import-error';
+import type { ThrottleState } from '../utils/throttle-decision';
 
 /**
  * Why an import job is in its import batch (#971). Whether its game is an
@@ -54,6 +55,13 @@ interface JobContext {
 export interface GameFetchJobPayload extends JobContext {
   externalId: string;
   locale?: string;
+
+  /**
+   * Set once a throttled DataGateway has delayed the job, and kept in the job's
+   * data so the wait is measured across the delays (#928). The job's producer
+   * never sets it.
+   */
+  throttle?: ThrottleState;
 }
 
 export interface ExpansionFetchJobPayload extends GameFetchJobPayload {

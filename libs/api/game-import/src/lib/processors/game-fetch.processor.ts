@@ -8,7 +8,7 @@ import * as proto from '@boardgamesempire/proto-gateway';
 import { OnWorkerEvent, Processor } from '@nestjs/bullmq';
 import { Logger, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { Job } from 'bullmq';
+import { DelayedError, Job } from 'bullmq';
 import { firstValueFrom } from 'rxjs';
 import { QueueNames } from '../constants/queue.constants';
 import { ImportJobStartedEvent } from '../events/import.events';
@@ -20,7 +20,17 @@ import type {
 import { ImportBatchCompletionService } from '../services/batch-completion.service';
 import { emitJobFailedEvents } from '../utils/emit-job-failed';
 import { GatewayFetchFailedError } from '../utils/gateway-fetch-failed.error';
+import { GatewayThrottledTooLongError } from '../utils/gateway-throttled-too-long.error';
 import { sanitizeImportError } from '../utils/sanitize-import-error';
+import { decideThrottle } from '../utils/throttle-decision';
+
+/**
+ * The longest throttled wait when the system settings row is missing: the
+ * column's own default (#928).
+ */
+const DEFAULT_GATEWAY_THROTTLE_MAX_WAIT_HOURS = 24;
+
+const MS_PER_HOUR = 3_600_000;
 
 /**
  * Consumes fetch jobs in the gateway-worker. Each job calls a specific gateway's
@@ -54,7 +64,10 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
     super();
   }
 
-  protected async processJob(job: Job<GameFetchJobPayload | ExpansionFetchJobPayload>): Promise<proto.GameData> {
+  protected async processJob(
+    job: Job<GameFetchJobPayload | ExpansionFetchJobPayload>,
+    token?: string,
+  ): Promise<proto.GameData> {
     const initiatedAt = new Date();
     const { jobId, batchId, gatewayId, externalId, locale, correlationId, origin } = job.data;
 
@@ -140,12 +153,12 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
       return response.game;
     } catch (err) {
       // A throttled DataGateway is healthy: it paced its upstream. Nothing is
-      // reported, so it never counts toward auto-disable, and the job fails
-      // for BullMQ's retry to try again later, until #928 delays the job by
-      // the wait the DataGateway asked for instead (#925).
+      // reported, so it never counts toward auto-disable. The job waits the
+      // time the DataGateway asked for, or gives up past the longest throttled
+      // wait (#925, #928).
       if (err instanceof DataGatewayThrottledError) {
         this.logger.warn(`${job.name} jobId=${jobId} externalId=${externalId} — ${err.message}`);
-        throw err;
+        await this.delayThrottledJob(job, err, token);
       }
 
       // The process the call was relayed to refused it after the routing
@@ -171,6 +184,48 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
 
       throw err;
     }
+  }
+
+  /**
+   * Moves a throttled job back to delayed until the wait it was asked for, then
+   * throws `DelayedError`, which tells BullMQ the job neither completed nor
+   * failed. A delay doesn't raise `attemptsMade`, so a throttle never spends
+   * the job's retries, the last one included. Past the longest throttled wait
+   * it throws `GatewayThrottledTooLongError` instead, which fails the job with
+   * no retry (#928).
+   *
+   * The data is replaced whole, so the `__meta` envelope is carried over: a job
+   * without it is refused as unrecoverable when it wakes.
+   */
+  private async delayThrottledJob(
+    job: Job<GameFetchJobPayload | ExpansionFetchJobPayload>,
+    throttled: DataGatewayThrottledError,
+    token: string | undefined,
+  ): Promise<never> {
+    const { gatewayId, throttle, jobId, externalId } = job.data;
+    const settings = await this.db.systemSetting.findUnique({
+      where: { singleton: true },
+      select: { gatewayThrottleMaxWaitHours: true },
+    });
+    const maxWaitHours = settings?.gatewayThrottleMaxWaitHours ?? DEFAULT_GATEWAY_THROTTLE_MAX_WAIT_HOURS;
+    const decision = decideThrottle(Date.now(), throttled.retryAfterMs, throttle, maxWaitHours * MS_PER_HOUR);
+
+    if (decision.kind === 'give-up') {
+      this.logger.warn(
+        `${job.name} jobId=${jobId} externalId=${externalId} — gave up: the wait would pass the longest throttled wait of ${maxWaitHours}h`,
+      );
+      throw new GatewayThrottledTooLongError(gatewayId, maxWaitHours);
+    }
+
+    await job.updateData({ ...job.data, throttle: decision.state });
+    await job.moveToDelayed(decision.until, token);
+
+    this.logger.log(
+      `${job.name} jobId=${jobId} externalId=${externalId} — delayed until ${new Date(decision.until).toISOString()} ` +
+        `(throttle ${decision.state.throttleCount} in a row)`,
+    );
+
+    throw new DelayedError();
   }
 
   @OnWorkerEvent('failed')

@@ -145,6 +145,13 @@ The server sends email through an SMTP server you choose: password reset links, 
 - **A reset link works for `passwordResetLinkLifetimeMinutes`**: 1440 minutes (24 hours) by default, at least 15 and at most 10080 (a week). The email tells the user how long they have, and a link works only once.
 - **To check the settings**, a server admin sends a test email with `POST /api/system-settings/mail-test`. It goes to the server admin's own address, and a notification then says whether it was sent or why not.
 
+## Waiting for a busy DataGateway
+
+A DataGateway can answer that its game source is busy, and say how long to wait. An import's fetch waits that long, then asks again, and the waiting uses up none of the import's retries (#928). A DataGateway that names no wait is asked again after 5 seconds, then 10, doubling up to 5 minutes. A busy DataGateway is healthy, so waiting never counts toward switching it off.
+
+- **An import gives up after `gatewayThrottleMaxWaitHours`**: 24 hours by default, at least 1 and at most 168 (a week). The time is counted from the import's first wait, and the import fails right away if the next wait would end past it. It then fails with `GATEWAY_THROTTLED` ("The game source stayed busy for too long. Try the import again later.") and the user can import the game again. A server admin sets it with `PATCH /api/system-settings/:id`, and a change applies to the next wait, with no restart.
+- While an import waits, its status still reads Running (#1805).
+
 ## Your server's privacy policy
 
 As the operator, you are responsible for the privacy policy your server gives the people who use it (#934). The server ships a standard privacy policy in English. It says what the server itself keeps about people, why, and where it sends it. It can't say how people reach you, or how long you keep logs and backups, so read it, and replace it where it doesn't fit how you run the server.
