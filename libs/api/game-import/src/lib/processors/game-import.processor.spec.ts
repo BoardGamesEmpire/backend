@@ -248,6 +248,25 @@ describe('GameImportProcessor', () => {
     expect(expansionSpawner.spawn).toHaveBeenCalledWith(expect.anything(), apiKeyMeta);
   });
 
+  it('passes a background import on to the expansions it spawns, and not otherwise (#928)', async () => {
+    gameUpsert.upsert.mockResolvedValue({
+      gameId: 'game-1',
+      gameCreated: true,
+      sourceCreated: true,
+      platformGames: [],
+      baseGameIds: [],
+      isExpansion: false,
+    });
+
+    await processor.process(
+      makeJob(JobNames.GameImport, { ...basePayload, expansionExternalIds: ['exp-a'], background: true }),
+    );
+    await processor.process(makeJob(JobNames.GameImport, { ...basePayload, expansionExternalIds: ['exp-a'] }));
+
+    expect(expansionSpawner.spawn.mock.calls[0][0]).toMatchObject({ background: true });
+    expect(expansionSpawner.spawn.mock.calls[1][0].background).toBeFalsy();
+  });
+
   it('does not spawn when a base requested no expansions', async () => {
     gameUpsert.upsert.mockResolvedValue({
       gameId: 'game-1',
@@ -503,6 +522,14 @@ describe('GameImportProcessor', () => {
         );
       },
     );
+
+    it('passes a background import on to the base game it adds, and not otherwise (#928)', async () => {
+      await processor.process(makeJob(JobNames.GameImport, { ...basePayload, background: true }));
+      await processor.process(makeJob(JobNames.GameImport, basePayload));
+
+      expect(expansionSpawner.spawnBaseGame.mock.calls[0][0]).toMatchObject({ background: true });
+      expect(expansionSpawner.spawnBaseGame.mock.calls[1][0].background).toBeFalsy();
+    });
 
     it('never adds a base game for an added base game', async () => {
       await processor.process(makeJob(JobNames.GameImport, { ...basePayload, origin: ImportJobOrigin.AddedBaseGame }));

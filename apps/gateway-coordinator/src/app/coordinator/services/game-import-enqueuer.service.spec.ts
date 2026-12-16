@@ -1,5 +1,6 @@
 import type { Actor, AuditContextService } from '@bge/actor-context';
 import type { DatabaseService } from '@bge/database';
+import { BACKGROUND_JOB_PRIORITY } from '@bge/game-import';
 import { extractJobMeta } from '@bge/queue-actor-context';
 import type { FlowJob, FlowProducer } from 'bullmq';
 import type { StartGameImportInput } from './game-import-enqueuer.service';
@@ -73,6 +74,24 @@ describe('GameImportEnqueuerService', () => {
     expect(create.mock.calls[0][0].data.payload).toEqual(expect.objectContaining({ origin: 'Requested' }));
     expect((flow.data as { origin?: string }).origin).toBe('Requested');
     expect((flow.children?.[0]?.data as { origin?: string }).origin).toBe('Requested');
+  });
+
+  it('enqueues a background import at the background priority on both nodes, carrying the flag (#928)', async () => {
+    await service.enqueue({ ...baseInput, background: true });
+
+    const flow = add.mock.calls[0][0] as FlowJob;
+    expect(flow.opts?.priority).toBe(BACKGROUND_JOB_PRIORITY);
+    expect(flow.children?.[0]?.opts?.priority).toBe(BACKGROUND_JOB_PRIORITY);
+    expect(flow.data).toMatchObject({ background: true });
+    expect(flow.children?.[0]?.data).toMatchObject({ background: true });
+  });
+
+  it('enqueues a user-started import with no priority (#928)', async () => {
+    await service.enqueue(baseInput);
+
+    const flow = add.mock.calls[0][0] as FlowJob;
+    expect(flow.opts).not.toHaveProperty('priority');
+    expect(flow.children?.[0]?.opts).not.toHaveProperty('priority');
   });
 
   it('falls back to a user actor from userId when CLS holds none (#650)', async () => {

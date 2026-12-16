@@ -194,6 +194,7 @@ export class GameImportProcessor extends ActorAwareWorkerHost<
 
     await this.expansionSpawner.spawn(
       {
+        background: data.background,
         baseJobId: data.jobId,
         batchId: data.batchId,
         correlationId: data.correlationId,
@@ -222,6 +223,7 @@ export class GameImportProcessor extends ActorAwareWorkerHost<
 
     await this.expansionSpawner.spawnBaseGame(
       {
+        background: data.background,
         parentJobId: data.jobId,
         batchId: data.batchId,
         correlationId: data.correlationId,

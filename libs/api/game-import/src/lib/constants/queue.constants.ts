@@ -31,6 +31,14 @@ export enum JobNames {
 }
 
 /**
+ * The BullMQ priority of a background import's jobs, such as a sync or a
+ * re-import sweep (#928). BullMQ runs a job with no priority before every
+ * prioritized one, whatever the number, so a user-started import sets none and
+ * always runs first. A prioritized job keeps its priority when a delay ends.
+ */
+export const BACKGROUND_JOB_PRIORITY = 10;
+
+/**
  * BullMQ FlowProducer names — DI identifiers, not Redis keys.
  */
 export enum FlowProducerNames {

@@ -23,6 +23,15 @@ export enum ImportJobOrigin {
  */
 interface JobContext {
   /**
+   * Whether the import runs as background traffic, after the ones a user
+   * started: set by a producer such as a sync or a re-import sweep, and
+   * inherited by the flows the job spawns. It is the producer's call, not
+   * something read off who started the job, since a user's own sync is
+   * user-initiated and still background (#928).
+   */
+  background?: boolean;
+
+  /**
    * Groups base + all expansion children
    */
   batchId: string;
