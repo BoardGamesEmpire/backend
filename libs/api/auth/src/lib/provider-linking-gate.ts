@@ -1,6 +1,7 @@
 import type { PrismaClient } from '@bge/database';
 import { ProviderLinkingPolicy } from '@bge/database';
 import type { I18nPath } from '@bge/i18n';
+import { APP_LINK_SESSION_KEY } from './app-sign-in/app-sign-in-hand-off';
 
 /**
  * better-auth's own code for a link it refuses. The gate answers with it too,
@@ -8,15 +9,22 @@ import type { I18nPath } from '@bge/i18n';
  */
 const NOT_LINKED = 'account_not_linked';
 
+/** better-auth's code for a link whose starting session has ended, which its own check answers with too. */
+const UNABLE_TO_LINK = 'unable_to_link_account';
+
 const NEEDS_SIGN_IN: I18nPath = 'errors.auth.provider_link_needs_sign_in';
 const EMAIL_UNVERIFIED: I18nPath = 'errors.auth.provider_link_email_unverified';
+const SESSION_ENDED: I18nPath = 'errors.auth.provider_link_session_ended';
 
 /** The action better-auth names when it is about to link a sign-in provider to an existing user. */
 const LINK_ACCOUNT = 'link-account';
 
 export interface ProviderLinkingGateDeps {
   /** better-auth's OAuth state for this request: getOAuthState from 'better-auth/api'. */
-  readonly readOAuthState: () => Promise<{ readonly link?: unknown } | null>;
+  readonly readOAuthState: () => Promise<{
+    readonly link?: unknown;
+    readonly serverContext?: Readonly<Record<string, unknown>>;
+  } | null>;
 
   /** The row's policy, or null when the row is missing. */
   readonly readPolicy: () => Promise<ProviderLinkingPolicy | null>;
@@ -54,20 +62,43 @@ export interface ProviderLinkingGateDeps {
  * sign-in, with no restart. A missing row refuses. A read that fails rejects,
  * and better-auth refuses a sign-in whose gate throws.
  *
+ * An explicit link started from a link ticket (#1049) carries, in the
+ * state's server context, the id of the app session that minted the ticket.
+ * The link is refused with `unable_to_link_account` unless that session is
+ * still one of the user's live sessions, so an app that signed out while the
+ * person was at the provider links nothing. `/link-social` gets this check
+ * from better-auth, from the encrypted session token it puts in `link`; the
+ * key that token needs isn't exported, so a link ticket's link carries the
+ * id instead, and the check is made here. The server context is written by
+ * the server after the client's `additionalData`, so a client can't set it.
+ * Without better-auth's context to read sessions through, the link is refused.
+ *
  * On the callback, better-auth hands the client a refusal's code as the
  * redirect's `error` and its message as `error_description`.
  */
-export function createProviderLinkingGate(
-  deps: ProviderLinkingGateDeps,
-): (data: {
-  readonly source: { readonly action: string };
-  readonly user: { readonly emailVerified?: unknown };
-}) => Promise<{ error: string; errorDescription: string } | undefined> {
-  const refusal = (message: I18nPath) => ({ error: NOT_LINKED, errorDescription: deps.render(message) });
+export function createProviderLinkingGate(deps: ProviderLinkingGateDeps): (
+  data: {
+    readonly source: { readonly action: string };
+    readonly user: { readonly emailVerified?: unknown };
+  },
+  ctx?: LinkingGateContext,
+) => Promise<{ error: string; errorDescription: string } | undefined> {
+  const refusal = (message: I18nPath, error = NOT_LINKED) => ({ error, errorDescription: deps.render(message) });
 
-  return async ({ user, source }) => {
-    if (source.action !== LINK_ACCOUNT || (await deps.readOAuthState())?.link) {
+  return async ({ user, source }, ctx) => {
+    if (source.action !== LINK_ACCOUNT) {
       return undefined;
+    }
+
+    const state = await deps.readOAuthState();
+    if (isLink(state?.link)) {
+      const sessionId = state?.serverContext?.[APP_LINK_SESSION_KEY];
+      if (sessionId === undefined) {
+        return undefined;
+      }
+
+      const live = ctx === undefined ? [] : await ctx.context.internalAdapter.listSessions(state.link.userId);
+      return live.some((session) => session.id === sessionId) ? undefined : refusal(SESSION_ENDED, UNABLE_TO_LINK);
     }
 
     if ((await deps.readPolicy()) !== ProviderLinkingPolicy.AutomaticWhenVerified) {
@@ -76,6 +107,18 @@ export function createProviderLinkingGate(
 
     return user.emailVerified === true ? undefined : refusal(EMAIL_UNVERIFIED);
   };
+}
+
+/** The slice of better-auth's context the gate reads a link ticket's session through. */
+export interface LinkingGateContext {
+  readonly context: {
+    readonly internalAdapter: { listSessions(userId: string): Promise<readonly { readonly id: string }[]> };
+  };
+}
+
+/** Whether `link` is better-auth's link, with the user it links to. */
+function isLink(link: unknown): link is { readonly userId: string } {
+  return typeof link === 'object' && link !== null && 'userId' in link && typeof link.userId === 'string';
 }
 
 /** Reads the provider linking policy off the settings row, afresh on each call (#913). */

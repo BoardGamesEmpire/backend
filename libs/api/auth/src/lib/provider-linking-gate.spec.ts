@@ -116,6 +116,55 @@ describe('createProviderLinkingGate', () => {
   });
 });
 
+describe('createProviderLinkingGate: a link ticket’s session (#1049)', () => {
+  const SESSION_ENDED = {
+    error: 'unable_to_link_account',
+    errorDescription: render('errors.auth.provider_link_session_ended'),
+  };
+
+  /** A link started from a link ticket: `link`, and the minting session's id in the server context. */
+  const TICKET_LINK_STATE = { ...LINK_STATE, serverContext: { appSignInFlow: 'flow-1', appLinkSession: 's1' } };
+
+  /** better-auth's context as the gate reads it, with the user's live sessions. */
+  const contextWith = (ids: readonly string[]) => {
+    const listSessions = jest.fn<Promise<{ id: string }[]>, [string]>(async () => ids.map((id) => ({ id })));
+
+    return { listSessions, ctx: { context: { internalAdapter: { listSessions } } } };
+  };
+
+  // The app signed out while the person was at the provider: the link the
+  // ticket stood for goes with the session (#1049).
+  it('refuses a link whose minting session has ended, with unable_to_link_account and a message (#1049)', async () => {
+    const { gate } = gateOver(ProviderLinkingPolicy.SignedIn, TICKET_LINK_STATE);
+    const { listSessions, ctx } = contextWith(['s2']);
+
+    await expect(gate(linking({ emailVerified: true }), ctx)).resolves.toEqual(SESSION_ENDED);
+    expect(listSessions).toHaveBeenCalledWith('u');
+  });
+
+  it('lets a link through while its minting session is live (#1049)', async () => {
+    const { gate } = gateOver(ProviderLinkingPolicy.SignedIn, TICKET_LINK_STATE);
+
+    await expect(gate(linking({ emailVerified: false }), contextWith(['s0', 's1']).ctx)).resolves.toBeUndefined();
+  });
+
+  it('refuses a link with a session id when better-auth passes no context (#1049)', async () => {
+    const { gate } = gateOver(ProviderLinkingPolicy.SignedIn, TICKET_LINK_STATE);
+
+    await expect(gate(linking({ emailVerified: true }))).resolves.toEqual(SESSION_ENDED);
+  });
+
+  // `/link-social` carries better-auth's own encrypted session token, which
+  // its link branch checks; the gate leaves that link to it.
+  it('leaves a /link-social link, with no session id, to better-auth’s own check (#1049)', async () => {
+    const { gate } = gateOver(ProviderLinkingPolicy.SignedIn, LINK_STATE);
+    const { listSessions, ctx } = contextWith([]);
+
+    await expect(gate(linking({ emailVerified: true }), ctx)).resolves.toBeUndefined();
+    expect(listSessions).not.toHaveBeenCalled();
+  });
+});
+
 describe('providerLinkingPolicyReader', () => {
   const prismaReading = (row: { providerLinkingPolicy: ProviderLinkingPolicy } | null) => ({
     systemSetting: { findUnique: jest.fn().mockResolvedValue(row) },
