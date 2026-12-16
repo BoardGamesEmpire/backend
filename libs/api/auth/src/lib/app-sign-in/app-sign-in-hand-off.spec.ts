@@ -332,7 +332,7 @@ describe('handOffAppSignIn', () => {
     const PENDING = {
       userId: 'user-a',
       sessionId: 'session-1',
-      account: { providerId: 'authentik', accountId: 'sub-1', accessToken: 'access' },
+      account: { providerId: 'authentik', accountId: 'sub-1', scope: 'openid' },
     };
 
     /** The callback's input once the hook held the link back: better-auth answered unable_to_link_account. */

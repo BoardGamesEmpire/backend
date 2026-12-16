@@ -62,22 +62,19 @@ const optionalString = z.string().optional().catch(undefined);
 
 /**
  * The account better-auth checked and was about to write for a link ticket's
- * link (#1049), as its fields reach the account create hook: tokens already
- * as better-auth stores them, and expiry times as ISO strings. Parsed both
- * from the hook's input and from storage, so what is kept is only these
- * fields.
+ * link (#1049): the provider identity and the scopes granted. Parsed both
+ * from the account create hook's input and from storage, so what is kept is
+ * only these fields.
+ *
+ * Never the provider's tokens. Nothing on this server reads them after the
+ * callback, and a pending link waits in the shared auth store, where a
+ * credential held for an abandoned link would outlive any need for it. An
+ * older pending link would also, on confirmation, write its tokens over a
+ * newer flow's. The linked row gets the tokens at the next sign-in through
+ * the provider, as better-auth stores them on every sign-in.
  */
 export const pendingAccountSchema = z
-  .object({
-    accessToken: optionalString,
-    accessTokenExpiresAt: optionalString,
-    accountId: z.string(),
-    idToken: optionalString,
-    providerId: z.string(),
-    refreshToken: optionalString,
-    refreshTokenExpiresAt: optionalString,
-    scope: optionalString,
-  })
+  .object({ accountId: z.string(), providerId: z.string(), scope: optionalString })
   .readonly();
 
 export type PendingAccount = z.infer<typeof pendingAccountSchema>;
@@ -151,6 +148,16 @@ export interface AppSignInStore {
 }
 
 const sha256Hex = (value: string): string => createHash('sha256').update(value).digest('hex');
+
+/**
+ * Only a pending account's own fields, so nothing else a caller's object
+ * carries, a provider token above all, reaches the store (#1049).
+ */
+const storedAccount = ({ accountId, providerId, scope }: PendingAccount): PendingAccount => ({
+  accountId,
+  providerId,
+  scope,
+});
 
 function toFlow(record: JsonObject | null): AppSignInFlow | null {
   const returnAddress =
@@ -260,7 +267,7 @@ export function createAppSignInStore(store: VerificationStore, now: () => number
       await save(`${PENDING_LINK_PREFIX}${flowId}`, {
         userId: record.userId,
         sessionId: record.sessionId,
-        account: record.account,
+        account: storedAccount(record.account),
       });
     },
 
@@ -274,7 +281,7 @@ export function createAppSignInStore(store: VerificationStore, now: () => number
         userId: record.userId,
         sessionId: record.sessionId,
         codeChallenge: record.codeChallenge,
-        account: record.account,
+        account: storedAccount(record.account),
       });
       return code;
     },

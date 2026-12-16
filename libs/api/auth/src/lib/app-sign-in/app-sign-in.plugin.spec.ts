@@ -458,7 +458,7 @@ describe('appSignIn', () => {
   });
 
   describe('link', () => {
-    const ACCOUNT = { providerId: 'github', accountId: 'gh-1', accessToken: 'access', scope: 'read:user' };
+    const ACCOUNT = { providerId: 'github', accountId: 'gh-1', scope: 'read:user' };
 
     /** A POST to the link route, with `body` as JSON. */
     const postLink = (auth: Instance, headers: Record<string, string>, body: unknown): Promise<Response> =>
@@ -499,6 +499,11 @@ describe('appSignIn', () => {
       expect(response.headers.get('cache-control')).toBe('no-store');
       await expect(response.json()).resolves.toEqual({ providerId: 'github' });
       await expect(accountsOf(auth, user.id)).resolves.toEqual(['gh-1']);
+      // No provider token: a pending link never keeps one, and the next
+      // sign-in through the provider stores them.
+      const [written] = await (await auth.$context).internalAdapter.findAccounts(user.id);
+      expect(written).toMatchObject({ scope: 'read:user' });
+      expect(written.accessToken ?? null).toBeNull();
 
       const again = await postLink(auth, headers, { code, code_verifier: VERIFIER });
       expect(again.status).toBe(400);
@@ -603,7 +608,7 @@ describe('appSignIn', () => {
       const { user, headers, code, context } = await pendingLink(auth);
       const create = context.internalAdapter.createAccount.bind(context.internalAdapter);
       jest.spyOn(context.internalAdapter, 'createAccount').mockImplementationOnce(async () => {
-        await create({ ...ACCOUNT, accessToken: 'raced-access', userId: user.id });
+        await create({ ...ACCOUNT, accessToken: 'raced-access', scope: 'user:email', userId: user.id });
         throw uniqueViolationWithoutMeta();
       });
 
@@ -613,7 +618,11 @@ describe('appSignIn', () => {
       await expect(response.json()).resolves.toEqual({ providerId: 'github' });
       const accounts = await context.internalAdapter.findAccounts(user.id);
       expect(accounts).toHaveLength(1);
-      expect(accounts[0]).toMatchObject({ accountId: 'gh-1', accessToken: 'access' });
+      expect(accounts[0]).toMatchObject({
+        accountId: 'gh-1',
+        accessToken: 'raced-access',
+        scope: 'user:email,read:user',
+      });
     });
 
     // The user unlinked the provider between the read and the update:
@@ -634,9 +643,10 @@ describe('appSignIn', () => {
       });
     });
 
-    // As better-auth's own link branch does, the row takes the newer flow's
-    // tokens, and its scopes grow by the new ones (#1049).
-    it('answers 200 without a second row when the identity is already the user’s, taking the newer tokens (#1049)', async () => {
+    // As better-auth's own link branch does, the row's scopes grow by the new
+    // ones. Its tokens stay: a pending link holds none, so an older one can't
+    // overwrite a newer flow's (#1049).
+    it('answers 200 without a second row when the identity is already the user’s, growing its scopes and keeping its tokens (#1049)', async () => {
       const auth = createInstance();
       const { user, headers, code, context } = await pendingLink(auth);
       await context.internalAdapter.createAccount({
@@ -653,7 +663,7 @@ describe('appSignIn', () => {
       const accounts = await context.internalAdapter.findAccounts(user.id);
       expect(accounts).toHaveLength(1);
       expect(accounts[0]).toMatchObject({
-        accessToken: 'access',
+        accessToken: 'older-access',
         refreshToken: 'older-refresh',
         scope: 'user:email,read:user',
       });

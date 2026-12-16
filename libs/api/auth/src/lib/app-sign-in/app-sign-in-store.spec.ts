@@ -242,15 +242,29 @@ describe('createAppSignInStore', () => {
   });
 
   /** The account better-auth checked and was about to write, as the hook keeps it (#1049). */
-  const PENDING_ACCOUNT = {
-    providerId: 'authentik',
-    accountId: 'sub-1',
-    accessToken: 'access',
-    refreshToken: 'refresh',
-    idToken: 'id-token',
-    accessTokenExpiresAt: '2026-11-03T13:00:00.000Z',
-    scope: 'openid,email',
-  };
+  const PENDING_ACCOUNT = { providerId: 'authentik', accountId: 'sub-1', scope: 'openid,email' };
+
+  // A pending link waits in the shared auth store, so it never holds the
+  // provider's tokens, whatever the caller's object carries (#1049).
+  it('stores a pending link and a link code without the provider’s tokens (#1049)', async () => {
+    const { store, records } = memoryVerificationStore(now);
+    const appSignIn = createAppSignInStore(store, now);
+    const withTokens = { ...PENDING_ACCOUNT, accessToken: 'access', refreshToken: 'refresh', idToken: 'id-token' };
+
+    await appSignIn.savePendingLink('flow-1', { userId: 'user-1', sessionId: 'session-1', account: withTokens });
+    await appSignIn.issueLinkCode({
+      userId: 'user-1',
+      sessionId: 'session-1',
+      codeChallenge: 'challenge',
+      account: withTokens,
+    });
+
+    const stored = [...records.values()].map((record) => record.value);
+    expect(stored).toHaveLength(2);
+    for (const value of stored) {
+      expect(value).not.toMatch(/access|refresh|id-token/);
+    }
+  });
 
   // The pending link waits from the callback's hook until its hand-off, in
   // the same request, keyed by the flow, once (#1049).

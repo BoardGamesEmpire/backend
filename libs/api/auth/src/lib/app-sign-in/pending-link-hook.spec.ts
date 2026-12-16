@@ -32,8 +32,9 @@ function setUp(state: Awaited<ReturnType<PendingLinkHookDeps['readOAuthState']>>
 }
 
 describe('createPendingLinkHook', () => {
-  // The write stops, and the checked account waits for the app (#1049).
-  it('holds a link ticket’s link back as a pending link by its flow, and stops the write (#1049)', async () => {
+  // The write stops, and the checked account waits for the app, without the
+  // provider's tokens (#1049).
+  it('holds a link ticket’s link back as a pending link by its flow, without the provider’s tokens, and stops the write (#1049)', async () => {
     const { hook, context, appSignIn, markHoldBackFailed } = setUp(LINK_TICKET_STATE);
 
     await expect(hook(ACCOUNT, context)).resolves.toBe(false);
@@ -42,15 +43,7 @@ describe('createPendingLinkHook', () => {
     await expect(appSignIn.takePendingLink('flow-1')).resolves.toEqual({
       userId: 'user-a',
       sessionId: 'session-1',
-      account: {
-        providerId: 'authentik',
-        accountId: 'sub-1',
-        accessToken: 'access',
-        refreshToken: 'refresh',
-        idToken: 'id-token',
-        accessTokenExpiresAt: '2026-11-03T13:00:00.000Z',
-        scope: 'openid,email',
-      },
+      account: { providerId: 'authentik', accountId: 'sub-1', scope: 'openid,email' },
     });
   });
 

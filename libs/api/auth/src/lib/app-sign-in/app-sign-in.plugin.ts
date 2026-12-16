@@ -627,15 +627,6 @@ export function appSignIn(options: AppSignInOptions) {
               code: ACCOUNT_ALREADY_LINKED_TO_DIFFERENT_USER,
               message: message(ACCOUNT_ALREADY_LINKED_TO_DIFFERENT_USER),
             });
-          const tokens = {
-            accessToken: account.accessToken,
-            refreshToken: account.refreshToken,
-            idToken: account.idToken,
-            accessTokenExpiresAt:
-              account.accessTokenExpiresAt === undefined ? undefined : new Date(account.accessTokenExpiresAt),
-            refreshTokenExpiresAt:
-              account.refreshTokenExpiresAt === undefined ? undefined : new Date(account.refreshTokenExpiresAt),
-          };
           const writeLink = async (): Promise<void> => {
             // Another user may have linked the identity since the callback
             // checked it.
@@ -648,11 +639,10 @@ export function appSignIn(options: AppSignInOptions) {
             }
 
             if (existing === null) {
-              const created = await ctx.context.internalAdapter.createAccount({
-                ...account,
-                ...tokens,
-                userId: issued.userId,
-              });
+              // The row starts without the provider's tokens, which a pending
+              // link never keeps; the next sign-in through the provider
+              // stores them, as better-auth does on every sign-in (#1049).
+              const created = await ctx.context.internalAdapter.createAccount({ ...account, userId: issued.userId });
               if (created === null) {
                 throw new Error('The account create hook refused the confirmed link');
               }
@@ -660,21 +650,16 @@ export function appSignIn(options: AppSignInOptions) {
               return;
             }
 
-            // Already this user's, from an earlier flow: the row takes this
-            // flow's newer tokens, as better-auth's own link branch does.
+            // Already this user's, from an earlier flow: its scopes grow by
+            // this flow's, as better-auth's own link branch does, and its
+            // tokens stay as the row's own flow left them (#1049).
             // better-auth types the result as never null, but its adapters
             // answer null for a row removed since the read, as when the user
             // unlinked the provider meanwhile: nothing was written, so the
             // link isn't confirmed (#1049).
-            const updated: Account | null = await ctx.context.internalAdapter.updateAccount(
-              existing.id,
-              Object.fromEntries(
-                Object.entries({
-                  ...tokens,
-                  scope: mergeScopes(existing.scope, account.scope?.split(',')) || undefined,
-                }).filter(([, value]) => value !== undefined),
-              ),
-            );
+            const updated: Account | null = await ctx.context.internalAdapter.updateAccount(existing.id, {
+              scope: mergeScopes(existing.scope, account.scope?.split(',')) || null,
+            });
             if (updated === null) {
               throw new Error('The account was removed before the confirmed link could update it');
             }
@@ -687,7 +672,7 @@ export function appSignIn(options: AppSignInOptions) {
               // The unique key on (provider, account id) settles a race the
               // read can't: another link or a first sign-in wrote the identity
               // between the read and the write. Reading again tells whose it
-              // is: the same user's row takes this flow's tokens, as if the
+              // is: the same user's row takes this flow's scopes, as if the
               // read had found it, and another user's is refused (#1049).
               if (!isPrismaUniqueConstraintError(error)) {
                 throw error;

@@ -28,14 +28,9 @@ export interface PendingLinkHookDeps {
 /** The account fields better-auth writes for a link, as the hook receives them. */
 type AccountData = Readonly<Record<string, unknown>>;
 
-/** The account as a pending link keeps it, expiry times as ISO strings, or `null` when it lacks its provider or id. */
+/** The account as a pending link keeps it, without the provider's tokens, or `null` when it lacks its provider or id. */
 function toPendingAccount(account: AccountData): PendingAccount | null {
-  const iso = (value: unknown) => (value instanceof Date ? value.toISOString() : undefined);
-  const result = pendingAccountSchema.safeParse({
-    ...account,
-    accessTokenExpiresAt: iso(account['accessTokenExpiresAt']),
-    refreshTokenExpiresAt: iso(account['refreshTokenExpiresAt']),
-  });
+  const result = pendingAccountSchema.safeParse(account);
 
   return result.success ? result.data : null;
 }
