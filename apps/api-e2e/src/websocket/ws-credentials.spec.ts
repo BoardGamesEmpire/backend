@@ -5,6 +5,7 @@ import { createActors } from '@bge/testing-e2e';
 import { randomUUID } from 'node:crypto';
 import type { Socket } from 'socket.io-client';
 import { requireBaseUrl } from '../support/e2e-env';
+import { expireStoredSession } from '../support/session-store';
 import { connect, nextEvent, openSocket } from '../support/socket';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
@@ -198,7 +199,9 @@ describe('WebSocket credentials', () => {
     });
   });
 
-  it("refuses a frame once its connection's session is revoked, though its Authorization header names a live one", async () => {
+  // Ended with no word, as Redis expires a session, so that the frame is what
+  // finds it ended: a session a route ends closes its socket at once (#1535).
+  it("refuses a frame once its connection's session expires, though its Authorization header names a live one", async () => {
     const user = await actors.user();
     const live = await signIn(user);
     const socket = socketWith(user.credentials, { authorization: live.credentials.headers.Authorization });
@@ -207,8 +210,7 @@ describe('WebSocket credentials', () => {
     // Control: while both sessions are live the socket is served.
     await searches(socket);
 
-    const signedOut = await fetch(`${baseUrl}/api/auth/sign-out`, { method: 'POST', headers: user.headers });
-    expect(signedOut.status).toBe(200);
+    await expireStoredSession(user.credentials.token);
     const sessionOf = async (headers: SessionCredentials['headers']) =>
       (await fetch(`${baseUrl}/api/auth/get-session`, { headers })).json();
     expect(await sessionOf(user.headers)).toBeNull();

@@ -3,8 +3,10 @@ import { WsErrorEvents } from '@bge/shared';
 import type { Actors, SessionActor } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
 import type { Socket } from 'socket.io-client';
+import { apiCacheHas } from '../support/api-cache';
 import { postToAuth, signInAgain } from '../support/auth-routes';
 import { requireBaseUrl } from '../support/e2e-env';
+import { unlistStoredSession } from '../support/session-store';
 import { connect, nextEvent, openSocket } from '../support/socket';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
@@ -16,9 +18,10 @@ const BAN_USER_PATH = '/api/auth/admin/ban-user';
 const REMOVE_USER_PATH = '/api/auth/admin/remove-user';
 
 /**
- * How soon an ended session's socket must close. The live sweep runs every 5
- * minutes, and `games/search` has none, so a close inside this bound is the
- * session storage's report reaching the socket (#1535).
+ * How soon an ended session's socket must close. The live sweep, which reads
+ * the sessions of every authenticated namespace's sockets, runs every 5
+ * minutes, so a close inside this bound is the session storage's report
+ * reaching the socket (#1535).
  */
 const CLOSE_WITHIN_MS = 5_000;
 
@@ -62,10 +65,10 @@ async function within<T>(promise: Promise<T>, ms: number, what: string): Promise
  * a 401 and disconnects them.
  *
  * An admin's ending of all a user's sessions (revoke, ban, remove) reaches
- * the sockets here through better-auth's delete of each session; the
- * user-wide report it also writes is proven by the gateway's integration
- * spec. A session that expires is covered there too: e2e can't shorten a
- * 7-day session.
+ * the sockets through better-auth's delete of each session, and through the
+ * revoked-before time it also writes, which one test below isolates. A
+ * session that expires is covered in the gateway's integration spec: e2e
+ * can't shorten a 7-day session.
  */
 describe.each(['games/search', 'live'])('a socket on %s closes when its session ends (#1535)', (namespace) => {
   const baseUrl = requireBaseUrl(process.env);
@@ -100,23 +103,30 @@ describe.each(['games/search', 'live'])('a socket on %s closes when its session 
 
   /**
    * Waits for `socket` to be refused with a 401 on `auth:error` and then
-   * disconnected by the server. Call it before ending the session: the refusal
-   * can arrive before the HTTP answer does.
+   * disconnected by the server, both within {@link CLOSE_WITHIN_MS} of this
+   * call. Call it before ending the session: the refusal can arrive before the
+   * HTTP answer does.
    */
   const closing = (socket: Socket): (() => Promise<void>) => {
-    const refused = nextEvent<WsErrorPayload>(socket, WsErrorEvents.AuthError);
-    const closed = nextEvent<string>(socket, 'disconnect');
-    // Settled here so a test that fails before awaiting them leaves no unhandled rejection.
-    refused.catch(() => undefined);
-    closed.catch(() => undefined);
+    const both = within(
+      Promise.all([
+        nextEvent<WsErrorPayload>(socket, WsErrorEvents.AuthError),
+        nextEvent<string>(socket, 'disconnect'),
+      ]),
+      CLOSE_WITHIN_MS,
+      `'${WsErrorEvents.AuthError}' and 'disconnect'`,
+    );
+    // Settled here so a test that fails before awaiting it leaves no unhandled rejection.
+    both.catch(() => undefined);
 
     return async () => {
-      expect(await within(refused, CLOSE_WITHIN_MS, `'${WsErrorEvents.AuthError}'`)).toMatchObject({
+      const [refused, reason] = await both;
+      expect(refused).toMatchObject({
         statusCode: 401,
         error: 'Unauthorized',
         message: 'Session expired or invalid',
       });
-      expect(await within(closed, CLOSE_WITHIN_MS, "'disconnect'")).toBe('io server disconnect');
+      expect(reason).toBe('io server disconnect');
       expect(socket.connected).toBe(false);
     };
   };
@@ -185,6 +195,24 @@ describe.each(['games/search', 'live'])('a socket on %s closes when its session 
 
     expect(response.status).toBe(200);
     await closed();
+  });
+
+  // better-auth also deletes each session on its list of the user's, which
+  // would close the socket by itself. Left off the list, the session is ended
+  // by the revoked-before time alone, so only the storage's report of the time
+  // can close it, read from the key and value better-auth really writes.
+  it("closes the socket of a session an admin's revoke of all the user's sessions deletes no key of (#1535)", async () => {
+    const headers = await ownerHeaders();
+    const { socket, user } = await victim();
+    await unlistStoredSession(user.user.id, user.credentials.token);
+    const closed = closing(socket);
+
+    const response = await postToAuth(baseUrl, REVOKE_USER_SESSIONS_PATH).set(headers).send({ userId: user.user.id });
+
+    expect(response.status).toBe(200);
+    await closed();
+    // The revoke deleted nothing of the session's, so the time closed it.
+    expect(await apiCacheHas(`auth_${sessionTokenOf(user.credentials.token)}`)).toBe(true);
   });
 
   // Every end the revoke reports reaches the sockets before this sign-in's
