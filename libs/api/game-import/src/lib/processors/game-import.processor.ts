@@ -22,6 +22,7 @@ import { ExpansionSpawnerService } from '../services/expansion-spawner.service';
 import { GameUpsertService } from '../services/game.service';
 import { emitJobFailedEvents } from '../utils/emit-job-failed';
 import { extractGameDataFromChildren } from '../utils/extract-game-data';
+import { isFinalFailure } from '../utils/is-final-failure';
 import { ImportErrorCode, importErrorMessage, sanitizeImportError } from '../utils/sanitize-import-error';
 
 /**
@@ -241,10 +242,9 @@ export class GameImportProcessor extends ActorAwareWorkerHost<
   async onFailed(job: Job<GameImportJobPayload | ExpansionImportJobPayload>, error: Error): Promise<void> {
     const { jobId, batchId, gatewayId, externalId, origin } = job.data;
 
-    const attempts = job.opts.attempts ?? 1;
-    if (attempts > 1 && job.attemptsMade < attempts) {
+    if (!isFinalFailure(job, error)) {
       return this.logger.warn(
-        `Import job failed but will retry: jobId=${jobId} attemptsMade=${job.attemptsMade} attempts=${attempts} error=${error.message}`,
+        `Import job failed but will retry: jobId=${jobId} attemptsMade=${job.attemptsMade} attempts=${job.opts.attempts ?? 1} error=${error.message}`,
       );
     }
 

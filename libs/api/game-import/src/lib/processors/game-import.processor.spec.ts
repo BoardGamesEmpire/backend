@@ -5,6 +5,7 @@ import { wrapJobData } from '@bge/queue-actor-context';
 import { WebhookEventType } from '@bge/webhooks';
 import type { EventEmitter2 } from '@nestjs/event-emitter';
 import type { Job } from 'bullmq';
+import { UnrecoverableError } from 'bullmq';
 import { JobNames } from '../constants/queue.constants';
 import { ImportJobCompletedEvent, ImportJobFailedEvent } from '../events/import.events';
 import type { GameImportJobPayload, ImportJobResult } from '../interfaces/import-job.interface';
@@ -711,6 +712,21 @@ describe('GameImportProcessor', () => {
 
       expect(events.emit).not.toHaveBeenCalled();
       expect(batchCompletion.checkAndEmit).not.toHaveBeenCalled();
+    });
+
+    // BullMQ doesn't retry an unrecoverable failure, such as the envelope
+    // rejection in ActorAwareWorkerHost.process, so an early attempt is the last
+    // and the row must not stay Running (#928).
+    it('treats an unrecoverable import failure as final on an early attempt (#928)', async () => {
+      await processor.onFailed(
+        makeJob(JobNames.GameImport, basePayload, { attemptsMade: 1, attempts: 3 }),
+        new UnrecoverableError('Job games-import#1 missing __meta envelope'),
+      );
+
+      expect(db.job.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ status: JobStatus.Failed }) }),
+      );
+      expect(events.emit).toHaveBeenCalledWith(ImportJobFailedEvent.eventName, expect.any(ImportJobFailedEvent));
     });
 
     it('only warns while retries remain', async () => {

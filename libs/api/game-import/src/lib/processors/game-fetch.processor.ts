@@ -8,7 +8,7 @@ import * as proto from '@boardgamesempire/proto-gateway';
 import { OnWorkerEvent, Processor } from '@nestjs/bullmq';
 import { Logger, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { DelayedError, Job, UnrecoverableError } from 'bullmq';
+import { DelayedError, Job } from 'bullmq';
 import { firstValueFrom } from 'rxjs';
 import { QueueNames } from '../constants/queue.constants';
 import { ImportJobStartedEvent } from '../events/import.events';
@@ -21,6 +21,7 @@ import { ImportBatchCompletionService } from '../services/batch-completion.servi
 import { emitJobFailedEvents } from '../utils/emit-job-failed';
 import { GatewayFetchFailedError } from '../utils/gateway-fetch-failed.error';
 import { GatewayThrottledTooLongError } from '../utils/gateway-throttled-too-long.error';
+import { isFinalFailure } from '../utils/is-final-failure';
 import { sanitizeImportError } from '../utils/sanitize-import-error';
 import { decideThrottle } from '../utils/throttle-decision';
 
@@ -31,19 +32,6 @@ import { decideThrottle } from '../utils/throttle-decision';
 const DEFAULT_GATEWAY_THROTTLE_MAX_WAIT_HOURS = 24;
 
 const MS_PER_HOUR = 3_600_000;
-
-/**
- * Whether a failed attempt is the job's last: its attempts are spent, or the
- * error is one BullMQ doesn't retry. BullMQ reads an error as unrecoverable by
- * its class or by its name (#928).
- */
-function isFinalFailure(job: Job, error: Error): boolean {
-  return (
-    job.attemptsMade >= (job.opts.attempts ?? 1) ||
-    error instanceof UnrecoverableError ||
-    error.name === 'UnrecoverableError'
-  );
-}
 
 /**
  * Consumes fetch jobs in the gateway-worker. Each job calls a specific gateway's
