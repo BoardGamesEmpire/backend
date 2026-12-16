@@ -127,7 +127,9 @@ describe('createProviderLinkingGate: a link ticket’s session (#1049)', () => {
 
   /** better-auth's context as the gate reads it, with the user's live sessions. */
   const contextWith = (ids: readonly string[]) => {
-    const listSessions = jest.fn<Promise<{ id: string }[]>, [string]>(async () => ids.map((id) => ({ id })));
+    const listSessions = jest.fn<Promise<{ id: string }[]>, [string, { onlyActiveSessions: boolean }]>(async () =>
+      ids.map((id) => ({ id })),
+    );
 
     return { listSessions, ctx: { context: { internalAdapter: { listSessions } } } };
   };
@@ -139,7 +141,20 @@ describe('createProviderLinkingGate: a link ticket’s session (#1049)', () => {
     const { listSessions, ctx } = contextWith(['s2']);
 
     await expect(gate(linking({ emailVerified: true }), ctx)).resolves.toEqual(SESSION_ENDED);
-    expect(listSessions).toHaveBeenCalledWith('u');
+    expect(listSessions).toHaveBeenCalledWith('u', { onlyActiveSessions: true });
+  });
+
+  // Without the session id, a link inside an app sign-in's flow would have no
+  // binding at all, so it fails closed (#1049).
+  it('refuses a link in an app sign-in’s flow that carries no session id (#1049)', async () => {
+    const { gate } = gateOver(ProviderLinkingPolicy.SignedIn, {
+      ...LINK_STATE,
+      serverContext: { appSignInFlow: 'flow-1' },
+    });
+    const { listSessions, ctx } = contextWith(['s1']);
+
+    await expect(gate(linking({ emailVerified: true }), ctx)).resolves.toEqual(SESSION_ENDED);
+    expect(listSessions).not.toHaveBeenCalled();
   });
 
   it('lets a link through while its minting session is live (#1049)', async () => {

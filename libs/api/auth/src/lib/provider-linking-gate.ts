@@ -1,7 +1,7 @@
 import type { PrismaClient } from '@bge/database';
 import { ProviderLinkingPolicy } from '@bge/database';
 import type { I18nPath } from '@bge/i18n';
-import { APP_LINK_SESSION_KEY } from './app-sign-in/app-sign-in-hand-off';
+import { APP_LINK_SESSION_KEY, APP_SIGN_IN_FLOW_KEY } from './app-sign-in/app-sign-in-hand-off';
 
 /**
  * better-auth's own code for a link it refuses. The gate answers with it too,
@@ -63,10 +63,11 @@ export interface ProviderLinkingGateDeps {
  * and better-auth refuses a sign-in whose gate throws.
  *
  * An explicit link started from a link ticket (#1049) carries, in the
- * state's server context, the id of the app session that minted the ticket.
+ * state's server context, the id of the app session that minted the link ticket.
  * The link is refused with `unable_to_link_account` unless that session is
  * still one of the user's live sessions, so an app that signed out while the
- * person was at the provider links nothing. `/link-social` gets this check
+ * person was at the provider links nothing. A link inside an app sign-in's
+ * flow that carries no session id is refused too. `/link-social` gets this check
  * from better-auth, from the encrypted session token it puts in `link`; the
  * key that token needs isn't exported, so a link ticket's link carries the
  * id instead, and the check is made here. The server context is written by
@@ -93,11 +94,16 @@ export function createProviderLinkingGate(deps: ProviderLinkingGateDeps): (
     const state = await deps.readOAuthState();
     if (isLink(state?.link)) {
       const sessionId = state?.serverContext?.[APP_LINK_SESSION_KEY];
-      if (sessionId === undefined) {
+      if (sessionId === undefined && state?.serverContext?.[APP_SIGN_IN_FLOW_KEY] === undefined) {
         return undefined;
       }
 
-      const live = ctx === undefined ? [] : await ctx.context.internalAdapter.listSessions(state.link.userId);
+      // A link inside an app sign-in's flow without the session id would
+      // have no binding at all, so it is refused rather than let through.
+      const live =
+        ctx === undefined || typeof sessionId !== 'string'
+          ? []
+          : await ctx.context.internalAdapter.listSessions(state.link.userId, { onlyActiveSessions: true });
       return live.some((session) => session.id === sessionId) ? undefined : refusal(SESSION_ENDED, UNABLE_TO_LINK);
     }
 
@@ -112,7 +118,12 @@ export function createProviderLinkingGate(deps: ProviderLinkingGateDeps): (
 /** The slice of better-auth's context the gate reads a link ticket's session through. */
 export interface LinkingGateContext {
   readonly context: {
-    readonly internalAdapter: { listSessions(userId: string): Promise<readonly { readonly id: string }[]> };
+    readonly internalAdapter: {
+      listSessions(
+        userId: string,
+        options: { readonly onlyActiveSessions: boolean },
+      ): Promise<readonly { readonly id: string }[]>;
+    };
   };
 }
 

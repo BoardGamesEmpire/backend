@@ -361,7 +361,7 @@ describe('appSignIn', () => {
       expect(again.headers.get('location')).toBe(TICKET_REFUSED);
     });
 
-    it('refuses a repeated or overlong ticket without reading the store (#1049)', async () => {
+    it('refuses a repeated or overlong link ticket without reading the store (#1049)', async () => {
       const auth = createInstance();
       const { store, linkTicket } = await minted(auth);
 
@@ -373,7 +373,7 @@ describe('appSignIn', () => {
       const overlong = await get(auth, startPath({ ...VALID_START, ticket: 't'.repeat(65) }));
       expect(overlong.headers.get('location')).toBe(TICKET_REFUSED);
 
-      // Neither request used the real ticket up.
+      // Neither request used the real link ticket up.
       await expect(store.redeemLinkTicket(linkTicket)).resolves.not.toBeNull();
     });
 
@@ -410,7 +410,7 @@ describe('appSignIn', () => {
       expect(flow).toMatchObject({ kind: 'link', codeChallenge: CHALLENGE, state: 'app-state' });
     });
 
-    it('starts a sign-in with no link and no session id when no ticket is sent (#1049)', async () => {
+    it('starts a sign-in with no link and no session id when no link ticket is sent (#1049)', async () => {
       const base = memoryAuthStorage(new Keyv({ throwOnErrors: true }));
       const written: string[] = [];
       const storage: CompleteAuthStorage = {

@@ -161,8 +161,8 @@ async function findProvider<P extends { readonly id: string }>(
  * - `token` exchanges the code and the app's PKCE verifier for a session.
  * - `link-ticket` lets a signed-in app link a sign-in provider (#1049). It
  *   mints a single-use link ticket from the app's own session, and `start`,
- *   given the ticket, starts better-auth's link for the ticket's user, so the
- *   browser needs no session. The callback's link branch writes the account,
+ *   given the link ticket, starts better-auth's link for the link ticket's
+ *   user, so the browser needs no session. The callback's link branch writes the account,
  *   and the hook sends the browser to the app with no code.
  *
  * The only return address is the official app's, `bge://oauth` (#1048 is
@@ -251,8 +251,8 @@ export function appSignIn(options: AppSignInOptions) {
               }),
             );
 
-          // A link ticket turns the sign-in into a link for the ticket's user
-          // (#1049). It is used up as it is read, whatever the outcome, and a
+          // A link ticket turns the sign-in into a link for its user (#1049).
+          // It is used up as it is read, whatever the outcome, and a link
           // ticket for another provider or another challenge is refused like
           // an unknown one.
           let link: { readonly email: string; readonly sessionId: string; readonly userId: string } | undefined;
@@ -471,10 +471,12 @@ export function appSignIn(options: AppSignInOptions) {
           // so a link ticket is minted only from a recent sign-in, by the
           // rule `/link-social` follows (#913). The session read is the one
           // this route resolved, bearer credential included.
-          const { freshAge } = ctx.context.sessionConfig;
           if (
-            freshAge !== 0 &&
-            isSessionStale({ signedInAt: new Date(session.createdAt), now: Date.now(), freshAgeSeconds: freshAge })
+            isSessionStale({
+              signedInAt: new Date(session.createdAt),
+              now: Date.now(),
+              freshAgeSeconds: ctx.context.sessionConfig.freshAge,
+            })
           ) {
             throw new APIError('FORBIDDEN', {
               code: PROVIDER_LINK_NEEDS_RECENT_SIGN_IN,
