@@ -21,7 +21,7 @@ export const OCCURRENCE_LIVE_DESCRIPTION =
   '(#1747). `liveState` is `NotOpen` until a host opens the date, `Live` while it runs, and `Ended` once a ' +
   'host ends it, it is cancelled, or it ends on its own. `endsAt` is when the date ends or ended, and `null` ' +
   'while it is `NotOpen`. A date ends on its own at the later of its scheduled end and a number of hours ' +
-  'after it went live or started, whichever is later; once a host reopens it, that many hours after the ' +
+  'after it went live; once a host reopens it, that many hours after the ' +
   'reopening. The hours are the server’s ' +
   '`liveDateAutoEndHours` setting, and a change to it applies from the next read, to dates that are live ' +
   'right now too.';

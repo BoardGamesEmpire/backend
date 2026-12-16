@@ -90,8 +90,8 @@ describe('opening, ending and reopening a date (#1747)', () => {
       select: { openedAt: true, openedById: true, endedAt: true, reopenedAt: true },
     });
 
-  // The date starts after it went live, so the hours count from its start (#1747).
-  it('opens a Confirmed date that starts in an hour: it is Live until the later of its end and the setting’s hours after its start', async () => {
+  // The date starts after it went live, and the hours still count from the open (#1747).
+  it('opens a Confirmed date that starts in an hour: it is Live until the later of its end and the setting’s hours after the open', async () => {
     const host = await actors.user();
     const { eventId, date } = await arrange(host);
     const hours = await autoEndHours();
@@ -101,10 +101,7 @@ describe('opening, ending and reopening a date (#1747)', () => {
     expect(opened.liveState).toBe('Live');
     expect(opened.openedAt).not.toBeNull();
     expect(ms(opened.endsAt)).toBe(
-      Math.max(
-        date.endDate?.getTime() ?? 0,
-        Math.max(ms(opened.openedAt) ?? 0, date.startDate?.getTime() ?? 0) + hours * HOUR_MS,
-      ),
+      Math.max(date.endDate?.getTime() ?? 0, (ms(opened.openedAt) ?? 0) + hours * HOUR_MS),
     );
     expect(await liveColumnsOf(date.id)).toEqual(
       expect.objectContaining({ openedAt: new Date(opened.openedAt ?? ''), openedById: host.user.id }),

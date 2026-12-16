@@ -498,10 +498,9 @@ describe('OccurrenceLiveService (#1747)', () => {
         expect.objectContaining({ data: { openedAt: NOW, openedById: MOCK_ACTING_USER_ID } }),
       );
       // The later of its scheduled end, in five hours, and twelve hours after
-      // its start, in an hour: it went live before it started, so the hours
-      // count from the start (#1747).
+      // it went live: the hours count from the open, not the start (#1747).
       expect(opened).toEqual(
-        expect.objectContaining({ id: 'occ-1', liveState: 'Live', endsAt: at(13), openedAt: NOW }),
+        expect.objectContaining({ id: 'occ-1', liveState: 'Live', endsAt: at(12), openedAt: NOW }),
       );
     });
 

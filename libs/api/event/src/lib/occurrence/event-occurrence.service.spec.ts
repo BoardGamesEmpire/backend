@@ -2582,12 +2582,12 @@ describe('EventOccurrenceService', () => {
 
       expect(db.systemSetting.findFirst).toHaveBeenCalledTimes(1);
       expect(db.systemSetting.findFirst).toHaveBeenCalledWith({ select: { liveDateAutoEndHours: true } });
-      // Opened before it started, so it ends the hours after its start (#1747).
+      // The hours count from the open, not the start (#1747).
       expect(summary.occurrences).toEqual([
         expect.objectContaining({
           occurrenceId: 'occ-1',
           liveState: 'Live',
-          endsAt: new Date(startDate.getTime() + 6 * hour),
+          endsAt: new Date(openedAt.getTime() + 6 * hour),
         }),
         expect.objectContaining({ occurrenceId: 'occ-2', liveState: 'NotOpen', endsAt: null }),
       ]);

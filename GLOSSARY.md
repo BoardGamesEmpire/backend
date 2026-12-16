@@ -533,7 +533,7 @@ A date of an event that is proposed or confirmed, so neither declined nor cancel
 _Avoid_: live date (that is a date that has gone live)
 
 **Live date**:
-A date of an event that a host has opened and that has not yet ended. It ends when a host ends it, when it is cancelled, or on its own: at the later of its scheduled end and a number of hours, which a server setting decides, after it went live or started, whichever is later. A host can reopen an ended date that is still confirmed; after a reopening, the automatic end counts that many hours from the reopening.
+A date of an event that a host has opened and that has not yet ended. It ends when a host ends it, when it is cancelled, or on its own: at the later of its scheduled end and a number of hours, which a server setting decides, after it went live. A host can reopen an ended date that is still confirmed; after a reopening, the automatic end counts that many hours from the reopening.
 _Avoid_: active event, live event (an event has many dates); live, for a date that is only in play
 
 **Scheduling mode**:

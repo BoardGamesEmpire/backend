@@ -806,8 +806,8 @@ describe('EventService', () => {
 
     // A date opened ahead of its start is live, and puts its event on: the
     // served date and the status are worked out on one clock, whose auto-end
-    // hours come from the same snapshot. Opened before it started, it ends
-    // the hours after its start (#1747).
+    // hours come from the same snapshot. The hours count from the open, not
+    // the start (#1747).
     it('serves each date with its live state, and reads the event Ongoing while one is live (#1747)', async () => {
       const hour = 60 * 60 * 1000;
       const openedAt = new Date(Date.now() - hour);
@@ -825,7 +825,7 @@ describe('EventService', () => {
 
       expect(db.systemSetting.findFirst).toHaveBeenCalledWith({ select: { liveDateAutoEndHours: true } });
       expect(detail.occurrences).toEqual([
-        { ...opened, liveState: 'Live', endsAt: new Date((opened.startDate?.getTime() ?? 0) + 6 * hour) },
+        { ...opened, liveState: 'Live', endsAt: new Date(openedAt.getTime() + 6 * hour) },
       ]);
       expect(detail.status).toBe(EventStatus.Ongoing);
     });

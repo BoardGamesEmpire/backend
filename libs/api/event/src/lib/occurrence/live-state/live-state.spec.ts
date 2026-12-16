@@ -74,15 +74,27 @@ describe('deriveLiveState (#1747)', () => {
     });
   });
 
-  it('counts the auto-end hours from the start of a date with no end that a host opened early, so it does not end at its start (#1747)', () => {
-    // Opened 12 hours early, the earliest a host may open it: counting from the
-    // open would end it at its start.
+  it('counts the auto-end hours from the open, not the start, so a date with no end that a host opened 12 hours early ends at its start (#1747)', () => {
+    // Opened 12 hours early, the earliest a host may open it.
     const row = date({
       openedAt: new Date('2026-12-12T07:00:00.000Z'),
       startDate: new Date('2026-12-12T19:00:00.000Z'),
     });
+
     expect(deriveLiveState(row, CLOCK)).toEqual({
-      endsAt: new Date('2026-12-13T07:00:00.000Z'),
+      endsAt: new Date('2026-12-12T19:00:00.000Z'),
+      liveState: OccurrenceLiveState.Ended,
+    });
+  });
+
+  it('keeps a date with no end that a host opened early live until its start, when that is later than the auto-end hours after it went live (#1747)', () => {
+    const row = date({
+      openedAt: new Date('2026-12-12T07:00:00.000Z'),
+      startDate: new Date('2026-12-12T21:00:00.000Z'),
+    });
+
+    expect(deriveLiveState(row, CLOCK)).toEqual({
+      endsAt: new Date('2026-12-12T21:00:00.000Z'),
       liveState: OccurrenceLiveState.Live,
     });
   });
@@ -218,8 +230,7 @@ describe('liveDateWhere (#1747)', () => {
           reopenedAt: null,
           OR: [
             { openedAt: { gt: hoursAgo } },
-            { startDate: { gt: hoursAgo } },
-            { startDate: { not: null }, endDate: { gt: NOW } },
+            { startDate: { not: null }, OR: [{ startDate: { gt: NOW } }, { endDate: { gt: NOW } }] },
           ],
         },
       ],

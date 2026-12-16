@@ -1,7 +1,7 @@
 import type { EventOccurrence, Prisma } from '@bge/database';
 import { OccurrenceStatus } from '@bge/database';
 import type { DateWindow } from '../../utils/date-end.util';
-import { dateEnd } from '../../utils/date-end.util';
+import { dateEnd, dateNotPassedWhere } from '../../utils/date-end.util';
 import type { LiveClock } from './live-clock';
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -85,15 +85,9 @@ export function deriveLiveState(date: LiveStateDate, clock: LiveClock): LiveFiel
 /**
  * When a live date ends on its own (#1747). After a reopening, `autoEndHours`
  * after `reopenedAt`. Otherwise at the later of its scheduled end
- * ({@link dateEnd}) and `autoEndHours` after it went live or started,
- * whichever of those is later, so a long convention day stays live until it
- * ends.
- *
- * Counting from the later of the open and the start, rather than from the
- * open alone, is deliberate (#1747): a host may open a date 12 hours before
- * its start ({@link OPEN_WINDOW_HOURS}), and a date with no end, opened that
- * early, would otherwise end at its start. The hours are a fallback length
- * for the night once it begins.
+ * ({@link dateEnd}) and `autoEndHours` after it went live, so a long
+ * convention day stays live until it ends. A date with no end that a host
+ * opened more than `autoEndHours` before its start ends at its start.
  */
 function automaticEnd(
   date: Pick<LiveStateDate, 'startDate' | 'endDate' | 'reopenedAt'> & { openedAt: Date },
@@ -105,9 +99,7 @@ function automaticEnd(
     return new Date(date.reopenedAt.getTime() + autoEndMs);
   }
 
-  const countsFrom = Math.max(date.openedAt.getTime(), date.startDate?.getTime() ?? -Infinity);
-
-  return new Date(Math.max(dateEnd(date)?.getTime() ?? -Infinity, countsFrom + autoEndMs));
+  return new Date(Math.max(dateEnd(date)?.getTime() ?? -Infinity, date.openedAt.getTime() + autoEndMs));
 }
 
 /**
@@ -117,12 +109,9 @@ function automaticEnd(
  * must change together.
  *
  * The automatic end is ahead when, after a reopening, the reopening is less
- * than the auto-end hours ago; otherwise when the open or the start is less
- * than the hours ago, or the scheduled end is ahead. A date whose end is
- * before its start ends at its start ({@link dateEnd}), and a start ahead of
- * `now` is less than the hours ago, so the `endDate` arm can test the column.
- * That arm needs a start: a date with no start has no scheduled end, whatever
- * its `endDate` holds, so its hours count from the open alone.
+ * than the auto-end hours ago; otherwise when the open is less than the hours
+ * ago, or the date has not passed ({@link dateNotPassedWhere}, the query form
+ * of its scheduled end being ahead).
  */
 export function liveDateWhere(clock: LiveClock): Prisma.EventOccurrenceWhereInput {
   const hoursAgo = new Date(clock.now.getTime() - clock.autoEndHours * HOUR_MS);
@@ -135,11 +124,7 @@ export function liveDateWhere(clock: LiveClock): Prisma.EventOccurrenceWhereInpu
       { reopenedAt: { gt: hoursAgo } },
       {
         reopenedAt: null,
-        OR: [
-          { openedAt: { gt: hoursAgo } },
-          { startDate: { gt: hoursAgo } },
-          { startDate: { not: null }, endDate: { gt: clock.now } },
-        ],
+        OR: [{ openedAt: { gt: hoursAgo } }, dateNotPassedWhere(clock.now)],
       },
     ],
   };
