@@ -72,6 +72,10 @@
     "edited": "Message edited",
     "deleted": "Message deleted"
   },
+  "event_check_in": {
+    "checked_in": "Checked in",
+    "undone": "Check-in undone"
+  },
   "occurrence_policy": {
     "updated": "Occurrence policy updated"
   },

@@ -2,6 +2,7 @@ import type {
   Event,
   EventAttendee,
   EventAvailabilityVote,
+  EventCheckIn,
   EventGame,
   EventGameNomination,
   EventGameVote,
@@ -245,6 +246,17 @@ export interface ListOccurrencesEnvelope {
 
 export interface ListAttendeesEnvelope {
   readonly attendees: readonly EventAttendeeWire[];
+  readonly total: number;
+}
+
+/**
+ * A check-in as its routes serve it (#1748): the row, and the attendee it
+ * names, `null` for an actor who can't read the event's attendees.
+ */
+export type CheckInWire = Wire<EventCheckIn> & { readonly attendee: AttendeeSummaryWire | null };
+
+export interface ListCheckInsEnvelope {
+  readonly checkIns: readonly CheckInWire[];
   readonly total: number;
 }
 
@@ -587,6 +599,37 @@ export function listAttendeesEnvelope(response: HttpResponseLike, request: Reque
   const { rows, total } = paginatedEnvelope('attendees', withId<EventAttendeeWire>, ROW_WITH_ID, response, request);
 
   return { attendees: rows, total };
+}
+
+/** What a row must be for {@link checkInRow}. */
+const CHECK_IN_ROW = "an object with a string id, and an 'attendee' object or null";
+
+/**
+ * A check-in: an id, and its `attendee`, an object or `null`, since the
+ * attendee is what a dropped read or a renamed key breaks (#1748). The other
+ * fields are compared against definite values by the specs.
+ */
+function checkInRow(value: unknown): CheckInWire | undefined {
+  const row = withId<Wire<EventCheckIn> & { readonly attendee?: unknown }>(value);
+
+  return row !== undefined && (row.attendee === null || isRecord(row.attendee)) ? (row as CheckInWire) : undefined;
+}
+
+/**
+ * `POST /api/events/:eventId/occurrences/:occurrenceId/check-ins` and
+ * `DELETE .../check-ins/:checkInId`: `{ message, checkIn }` (#1748).
+ */
+export function checkInEnvelope(response: HttpResponseLike, request: RequestDescription): CheckInWire {
+  const checkIn = isRecord(response.body) ? checkInRow(response.body['checkIn']) : undefined;
+
+  return checkIn ?? fail(`it carried no 'checkIn' that is ${CHECK_IN_ROW}`, request, response);
+}
+
+/** `GET /api/events/:eventId/occurrences/:occurrenceId/check-ins`: `{ checkIns: [...], pagination }` (#1748). */
+export function listCheckInsEnvelope(response: HttpResponseLike, request: RequestDescription): ListCheckInsEnvelope {
+  const { rows, total } = paginatedEnvelope('checkIns', checkInRow, CHECK_IN_ROW, response, request);
+
+  return { checkIns: rows, total };
 }
 
 /**

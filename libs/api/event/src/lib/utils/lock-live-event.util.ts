@@ -43,16 +43,25 @@ export async function lockLiveEvent(tx: Prisma.TransactionClient, id: string): P
  * through. A household's delete reads no event rows, so it needs no lock: a
  * write that read the household live counts as happening before it.
  *
- * It also holds the event's dates as they are while the caller judges which
- * lineups are still ahead (#551). A write to the dates (`writeEventDates`)
- * and a host's removal of a lineup game (`LineupService.removeLineupGame`,
- * through {@link lockLiveEvent}) take the row `FOR NO KEY UPDATE`, which
- * conflicts with this: whichever comes second waits, then sees the first.
+ * It also holds the event's dates as they are, but for one column (below),
+ * while the caller judges which lineups are still ahead (#551). A write to
+ * the dates (`writeEventDates`) and a host's removal of a lineup game
+ * (`LineupService.removeLineupGame`, through {@link lockLiveEvent}) take the
+ * row `FOR NO KEY UPDATE`, which conflicts with this: whichever comes second
+ * waits, then sees the first.
  * Without it, a supplier could leave while a date that has started is moved
  * to a start still to come. Their leaving would read the date as started and
  * keep their game in its lineup, and the move, reading before they left,
  * would see them in the event, so the lineup would end up ahead, holding a
  * game nobody is bringing.
+ *
+ * The one column a share doesn't hold is a date's `openedAt`. A check-in
+ * takes only this share, and the first check-in to a date nobody has opened
+ * stamps it (#1748). So under a share a date's schedule and status stay as
+ * read, and a live date can't be ended or reopened, since a host's open, end
+ * and reopen each take the row `FOR NO KEY UPDATE`. But a date read as not
+ * open can go live before the caller commits. A write that needs a date to
+ * stay not open takes {@link lockLiveEventDates} instead.
  *
  * Shares never wait on each other, so writes beneath one event run side by
  * side.
@@ -103,6 +112,24 @@ export async function lockLiveEvent(tx: Prisma.TransactionClient, id: string): P
  *   that user cancelled can wait on each other, which ends as a retryable
  *   deadlock for one of them.
  *   Sends and edits are refused in a cancelled event, so they can't.
+ * - A check-in (`EventCheckInService.checkIn`, #1748): this as a share, then
+ *   the check-in's row. Its insert takes `FOR KEY SHARE`, through its foreign
+ *   keys, on the date's row, the attendee's and the acting user's. Last comes
+ *   the date's row itself, for the `openedAt` stamp, as an `UPDATE` takes it.
+ *   The stamp changes no key column, so it conflicts with no key share: two
+ *   first check-ins each hold one on the date, and neither waits on the
+ *   other's. The second waits only for the first's stamp, then matches no
+ *   row. The stamp does wait for an availability vote
+ *   (`submitAvailability`), which holds the date's row `FOR SHARE` after this
+ *   share, and that vote waits on nothing a check-in holds. An undo takes
+ *   this as a share, then the check-in's row. One limit: a self check-in's
+ *   insert takes the attendee's row, then the acting user's, as key shares
+ *   through its foreign keys, while deleting that user's account takes the
+ *   user's row, then empties the attendee's `user_id`, a key column, which
+ *   needs the attendee's row `FOR UPDATE`. The two racing can deadlock, and
+ *   Postgres aborts one of them (40P01); the event's row plays no part.
+ *   Taking the user's row `FOR KEY SHARE` first, as a chat write does, would
+ *   close it (#1748).
  * - None of these can wait on another in a cycle: each takes the event's row
  *   as a share, and shares never wait on each other.
  * - Removing a date writes to the nominations that name it while holding the

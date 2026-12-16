@@ -9,6 +9,8 @@ import { EventAttendeeController } from './attendee/event-attendee.controller';
 import { EventAttendeeService } from './attendee/event-attendee.service';
 import { ChatMessageService } from './chat/chat-message.service';
 import { EventChatController } from './chat/event-chat.controller';
+import { EventCheckInController } from './check-in/event-check-in.controller';
+import { EventCheckInService } from './check-in/event-check-in.service';
 import { EventController } from './event.controller';
 import { EventService } from './event.service';
 import { HouseholdEventsController } from './household-events.controller';
@@ -58,6 +60,7 @@ import { EventPolicyService } from './policy/event-policy.service';
     EventGameNominationController,
     EventOccurrenceController,
     OccurrenceLiveController,
+    EventCheckInController,
     OfferedGameController,
     LineupController,
     EventPolicyController,
@@ -71,6 +74,7 @@ import { EventPolicyService } from './policy/event-policy.service';
     EventGameNominationService,
     EventOccurrenceService,
     OccurrenceLiveService,
+    EventCheckInService,
     EventNotificationListener,
     OfferedGameService,
     LineupService,

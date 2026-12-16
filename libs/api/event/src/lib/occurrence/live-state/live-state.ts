@@ -47,9 +47,10 @@ export const OPEN_WINDOW_HOURS = { beforeStart: 12, afterEnd: 12 } as const;
 /**
  * Works out whether a date is live and when it ends (#1747), from its row and
  * the {@link LiveClock}. A date goes live at `openedAt`, stamped by a host's
- * open. It ends when a host ends it, when it stops being Confirmed, or on its
- * own ({@link automaticEnd}). The end is worked out on every read, so a change
- * to the setting applies to dates that are live right now.
+ * open or the first check-in (#1748). It ends when a host ends it, when it
+ * stops being Confirmed, or on its own ({@link automaticEnd}). The end is
+ * worked out on every read, so a change to the setting applies to dates that
+ * are live right now.
  *
  * A live date that stops being Confirmed (it is cancelled, or its event is)
  * ends at the earlier of its cancellation and the end it would have had, so a

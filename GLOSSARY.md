@@ -545,7 +545,7 @@ A date of an event that is proposed or confirmed, so neither declined nor cancel
 _Avoid_: live date (that is a date that has gone live)
 
 **Live date**:
-A date of an event that a host has opened and that has not yet ended. It ends when a host ends it, when it is cancelled, or on its own: at the later of its scheduled end and a number of hours, which a server setting decides, after it went live. A host can reopen an ended date that is still confirmed; after a reopening, the automatic end counts that many hours from the reopening.
+A date of an event that a host has opened, or that its first check-in has opened, and that has not yet ended. It ends when a host ends it, when it is cancelled, or on its own: at the later of its scheduled end and a number of hours, which a server setting decides, after it went live. A host can reopen an ended date that is still confirmed; after a reopening, the automatic end counts that many hours from the reopening.
 _Avoid_: active event, live event (an event has many dates); live, for a date that is only in play
 
 **Scheduling mode**:
@@ -570,6 +570,10 @@ _Avoid_: participant (an event role), invitee
 **RSVP**:
 An attendee's answer to an event: attending, maybe, or not attending. Before answering they are simply invited.
 _Avoid_: participation status, attendee status; confirmed (to mean attending)
+
+**Check-in**:
+An attendee's recorded arrival at one date of an event, made by the attendee themselves or by a host. It is a record of its own beside the RSVP, and never changes it. The first check-in to a date nobody has opened makes it a live date.
+_Avoid_: attendance (for the RSVP), RSVP
 
 **Event policy**:
 An event's rules: who may invite, how many may come, which games are allowed, how games get chosen, how voting works, and who may read and post in the event chat. An occurrence can override them for its day, except who may invite and who may read and post in the event chat. The event's occurrence override scope limits how far it may change which games are allowed and how many may come.

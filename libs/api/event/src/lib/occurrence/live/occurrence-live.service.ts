@@ -183,7 +183,7 @@ export class OccurrenceLiveService {
             endedAt: updated.endedAt,
             reopenedAt: updated.reopenedAt,
           },
-          { occurrenceLabel: updated.label, actingUserId },
+          { occurrenceLabel: updated.label, actingUserId, via: 'host' },
           clock.now,
         ),
       );

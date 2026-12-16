@@ -865,17 +865,18 @@ describe('EventNotificationListener', () => {
 
   /**
    * #1747. Only a host's open of a date tells anyone: the attendees whose RSVP
-   * is Attending, not the person who opened it. A reopen and an end tell
-   * nobody. Until #680 the RSVP is the event's.
+   * is Attending, not the person who opened it. A check-in that made the date
+   * live, a reopen and an end tell nobody (#1748). Until #680 the RSVP is the
+   * event's.
    */
   describe('a date opened', () => {
     const live = { id: 'occ-1', eventId: 'ev-1', openedAt: null, endedAt: null, reopenedAt: null };
 
-    const opened = (actingUserId: string | null = 'user-host') =>
+    const opened = (actingUserId: string | null = 'user-host', via: 'host' | 'check_in' = 'host') =>
       new OccurrenceLiveChangedEvent(
         live,
         { ...live, openedAt: new Date() },
-        { occurrenceLabel: 'Saturday evening', actingUserId },
+        { occurrenceLabel: 'Saturday evening', actingUserId, via },
         new Date(),
       );
 
@@ -924,6 +925,18 @@ describe('EventNotificationListener', () => {
       await listener.onOccurrenceOpened(opened());
 
       expect(notifications.createMany).toHaveBeenCalledWith([expect.objectContaining({ userId: 'user-a' })]);
+    });
+
+    // Someone arriving early would otherwise notify everyone attending: the
+    // first check-in opens the date, and tells nobody (#1747, #1748).
+    it('tells nobody when a check-in made the date live, and reads no audience for it (#1748)', async () => {
+      db.eventAttendee.findMany.mockResolvedValue([{ userId: 'user-a' }, { userId: 'user-b' }] as never);
+
+      await listener.onOccurrenceOpened(opened('user-arriving', 'check_in'));
+
+      expect(db.event.findUnique).not.toHaveBeenCalled();
+      expect(db.eventAttendee.findMany).not.toHaveBeenCalled();
+      expect(notifications.createMany).not.toHaveBeenCalled();
     });
 
     it('tells nobody when the only attendee attending is the host who opened it (#1747)', async () => {

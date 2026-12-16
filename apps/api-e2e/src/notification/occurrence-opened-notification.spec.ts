@@ -87,4 +87,56 @@ describe('a host opens a date: the attendees attending are told (#1747)', () => 
     expect(openedNotices(await unreadWhen(baseUrl, maybe, () => true), eventId)).toEqual([]);
     expect(openedNotices(await unreadWhen(baseUrl, host, () => true), eventId)).toEqual([]);
   });
+
+  // The first check-in to a date nobody has opened makes it live, and tells
+  // nobody: someone arriving early would otherwise notify everyone attending
+  // (#1748). The host then opens the event's other date, and each attendee is
+  // waited on until that notice arrives, so the list read then would hold the
+  // first date's notice too, had the check-in sent one.
+  it('tells nobody when a check-in makes a date live', async () => {
+    const host = await actors.user();
+    const attending = await actors.user();
+    const arriving = await actors.user();
+    const eventId = await createdEventId(host, {
+      title: 'Saturday game day',
+      schedulingMode: EventSchedulingMode.MultiDay,
+      occurrences: [
+        { label: 'Morning', startDate: hoursFromNow(1), endDate: hoursFromNow(5) },
+        { label: 'Evening', startDate: hoursFromNow(6), endDate: hoursFromNow(10) },
+      ],
+    });
+    const [morning, evening] = await db.client.eventOccurrence.findMany({
+      where: { eventId },
+      orderBy: { startDate: 'asc' },
+    });
+    await inviteAndAccept(baseUrl, host, attending, eventId);
+    await inviteAndAccept(baseUrl, host, arriving, eventId);
+
+    await request(baseUrl)
+      .post(`${EVENTS_PATH}/${eventId}/occurrences/${morning.id}/check-ins`)
+      .set(arriving.headers)
+      .send({})
+      .expect(201);
+    // The check-in did open the date, so its open is what went unannounced.
+    const { openedAt } = await db.client.eventOccurrence.findUniqueOrThrow({ where: { id: morning.id } });
+    expect(openedAt).not.toBeNull();
+
+    await request(baseUrl)
+      .post(`${EVENTS_PATH}/${eventId}/occurrences/${evening.id}/open`)
+      .set(host.headers)
+      .expect(201);
+
+    for (const attendee of [attending, arriving]) {
+      const told = openedNotices(
+        await unreadWhen(baseUrl, attendee, (list) =>
+          openedNotices(list, eventId).some((notice) => notice.payload?.['occurrenceId'] === evening.id),
+        ),
+        eventId,
+      );
+
+      expect(told.map((notice) => notice.payload?.['occurrenceId'])).toEqual([evening.id]);
+    }
+
+    expect(openedNotices(await unreadWhen(baseUrl, host, () => true), eventId)).toEqual([]);
+  });
 });
