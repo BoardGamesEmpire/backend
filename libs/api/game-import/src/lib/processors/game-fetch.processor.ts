@@ -22,7 +22,7 @@ import { emitJobFailedEvents } from '../utils/emit-job-failed';
 import { GatewayFetchFailedError } from '../utils/gateway-fetch-failed.error';
 import { GatewayGameNotFoundError } from '../utils/gateway-game-not-found.error';
 import { GatewayThrottledTooLongError } from '../utils/gateway-throttled-too-long.error';
-import { isDelayedError, isFinalFailure } from '../utils/is-final-failure';
+import { isDelayedError, isFinalFailure, willFailFinally } from '../utils/is-final-failure';
 import { sanitizeImportError } from '../utils/sanitize-import-error';
 import { decideThrottle } from '../utils/throttle-decision';
 
@@ -74,6 +74,21 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
       return await this.fetchOne(job, token);
     } catch (err) {
       await this.endThrottleRun(job, err);
+
+      // A failure that ends the job fails its row here, before the job fails.
+      // Its parent import job fails as soon as this one does, and fails the
+      // same row as INTERNAL_ERROR: written first, the row carries this
+      // failure's own code, such as NOT_FOUND or GATEWAY_THROTTLED, and the
+      // parent finds it Failed already (#928). Guarded, so a failed write
+      // never hides the fetch's error; onFailed then tries the write again.
+      if (willFailFinally(job, err)) {
+        const error = err instanceof Error ? err : new Error(String(err));
+
+        await guardWorkerEvent(this.logger, `game fetch job ${job.data.jobId} terminal-failure handling`, () =>
+          this.failRow(job, error),
+        );
+      }
+
       throw err;
     }
   }
@@ -267,7 +282,7 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
 
   @OnWorkerEvent('failed')
   async onFailed(job: Job<GameFetchJobPayload | ExpansionFetchJobPayload>, error: Error): Promise<void> {
-    const { jobId, batchId, gatewayId, externalId, origin } = job.data;
+    const { jobId } = job.data;
 
     // Only mark the DB job as failed after all retry attempts are exhausted.
     // BullMQ fires this event on every failed attempt; check attemptsMade vs
@@ -280,62 +295,76 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
       return;
     }
 
-    // Start of the terminal-failure unit of work (guarded write + emits).
-    const initiatedAt = new Date();
-
     // Attribute the failure DB write to the originating actor, mirroring the
     // CLS scope opened around the successful fetch path in processJob. Guarded
     // so an error in the bookkeeping/emit path can't escape this `failed`
-    // listener as an unhandled rejection and crash the worker.
+    // listener as an unhandled rejection and crash the worker. processJob has
+    // usually failed the row already, and this write finds it Failed; it
+    // covers a failure thrown before processJob ran, or a write there that
+    // failed.
     await guardWorkerEvent(this.logger, `game fetch job ${jobId} terminal-failure handling`, () =>
-      this.runInActorScope(job, async () => {
-        this.logger.error(`${job.name} jobId=${jobId} failed permanently`, error.stack);
-
-        const sanitized = sanitizeImportError(error, 'fetch');
-        const persistedFailure: PersistedJobFailure = { errorCode: sanitized.code, error: sanitized.message };
-
-        // Guarded transition: this Job row is shared with the parent import
-        // job, whose deferred cascade failure (failParentOnFailure sets a
-        // `defa` marker and re-queues it) fires GameImportProcessor.onFailed
-        // in another process — possibly before this handler's write lands.
-        // Whichever handler wins the Pending/Running → Failed transition
-        // emits the failure events; the loser must not double-emit.
-        //
-        // `error` (raw, DB column only) is for operator debugging via direct
-        // DB access. `result` (sanitized) is what GET /games/import/:batchId
-        // — deliberately not owner-scoped — actually returns.
-        const transitioned = await this.db.job.updateMany({
-          where: { id: jobId, status: { in: [JobStatus.Pending, JobStatus.Running] } },
-          data: {
-            status: JobStatus.Failed,
-            error: error.message,
-            // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma's InputJsonValue needs an index signature, which an interface lacks, so the types aren't comparable and the cast goes through unknown (#1321)
-            result: persistedFailure as unknown as Prisma.InputJsonValue,
-          },
-        });
-
-        if (transitioned.count === 0) {
-          // The import-side cascade handler won the race: it already persisted
-          // its sanitized {errorCode,error} to Job.result AND emitted the
-          // webhook / notification off it. Backfill ONLY the raw Job.error
-          // column (operator/debug) with the real gateway error — deliberately
-          // NOT result. Rewriting the classification here (fetch → GATEWAY_ERROR
-          // over the winner's INTERNAL_ERROR) would make the REST status
-          // endpoint disagree with the already-emitted webhook/notification,
-          // breaking the guarantee that every external surface shares one
-          // classification. Consistency wins over the marginally more accurate
-          // code; the real cause is preserved in Job.error for operators.
-          await this.db.job.updateMany({
-            where: { id: jobId, status: JobStatus.Failed },
-            data: { error: error.message },
-          });
-          return;
-        }
-
-        emitJobFailedEvents(this.events, { jobId, batchId, gatewayId, externalId, origin }, sanitized, initiatedAt);
-
-        await this.batchCompletion.checkAndEmit(batchId);
-      }),
+      this.runInActorScope(job, () => this.failRow(job, error)),
     );
+  }
+
+  /**
+   * Fails the job's row with the failure's sanitized code, then emits the
+   * failure events, once: the write is guarded, and only the handler that
+   * moves the row to Failed emits. The caller opens the actor scope.
+   */
+  private async failRow(job: Job<GameFetchJobPayload | ExpansionFetchJobPayload>, error: Error): Promise<void> {
+    // Start of the terminal-failure unit of work (guarded write + emits).
+    const initiatedAt = new Date();
+    const { jobId, batchId, gatewayId, externalId, origin } = job.data;
+
+    this.logger.error(`${job.name} jobId=${jobId} failed permanently`, error.stack);
+
+    const sanitized = sanitizeImportError(error, 'fetch');
+    const persistedFailure: PersistedJobFailure = { errorCode: sanitized.code, error: sanitized.message };
+
+    // Guarded transition: this Job row is shared with the parent import
+    // job, whose deferred cascade failure (failParentOnFailure sets a
+    // `defa` marker and re-queues it) fires GameImportProcessor.onFailed
+    // in another process. processJob writes before the job fails, so the
+    // parent finds the row Failed; a failure from outside processJob can
+    // still lose that race. Whichever handler wins the Pending/Running →
+    // Failed transition emits the failure events; the loser must not
+    // double-emit, and onFailed after processJob's write is a loser too.
+    //
+    // `error` (raw, DB column only) is for operator debugging via direct
+    // DB access. `result` (sanitized) is what GET /games/import/:batchId
+    // — deliberately not owner-scoped — actually returns.
+    const transitioned = await this.db.job.updateMany({
+      where: { id: jobId, status: { in: [JobStatus.Pending, JobStatus.Running] } },
+      data: {
+        status: JobStatus.Failed,
+        error: error.message,
+        // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma's InputJsonValue needs an index signature, which an interface lacks, so the types aren't comparable and the cast goes through unknown (#1321)
+        result: persistedFailure as unknown as Prisma.InputJsonValue,
+      },
+    });
+
+    if (transitioned.count === 0) {
+      // processJob failed the row already, or the import-side cascade
+      // handler won the race. The winner already persisted
+      // its sanitized {errorCode,error} to Job.result AND emitted the
+      // webhook / notification off it. Backfill ONLY the raw Job.error
+      // column (operator/debug) with the real gateway error — deliberately
+      // NOT result. Rewriting the classification here (fetch → GATEWAY_ERROR
+      // over the winner's INTERNAL_ERROR) would make the REST status
+      // endpoint disagree with the already-emitted webhook/notification,
+      // breaking the guarantee that every external surface shares one
+      // classification. Consistency wins over the marginally more accurate
+      // code; the real cause is preserved in Job.error for operators.
+      await this.db.job.updateMany({
+        where: { id: jobId, status: JobStatus.Failed },
+        data: { error: error.message },
+      });
+      return;
+    }
+
+    emitJobFailedEvents(this.events, { jobId, batchId, gatewayId, externalId, origin }, sanitized, initiatedAt);
+
+    await this.batchCompletion.checkAndEmit(batchId);
   }
 }

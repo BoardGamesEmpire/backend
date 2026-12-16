@@ -268,7 +268,11 @@ export class GameImportProcessor extends ActorAwareWorkerHost<
         // marker and the worker fails it here). When the fetch processor
         // already marked this row Failed with the real gateway error, skip —
         // don't overwrite it with the vaguer "child ... failed" message or
-        // re-emit events for an already-terminal job.
+        // re-emit events for an already-terminal job. It marks the row before
+        // its job fails, so a cascade from a failure it threw always finds the
+        // row Failed, with the failure's own code (#928). The write here is
+        // for a fetch job that failed without its processor's catch, such as
+        // one that stalled too often.
         //
         // `error` (raw, DB column only) is for operator debugging via direct
         // DB access. `result` (sanitized) is what GET /games/import/:batchId

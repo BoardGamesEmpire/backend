@@ -380,6 +380,76 @@ describe('GameFetchProcessor', () => {
       expect(gatewayRegistry.reportSuccess).not.toHaveBeenCalled();
     });
 
+    // The parent import job fails as soon as its fetch child does, and failed
+    // the shared row INTERNAL_ERROR when its handler won the race. Written
+    // before the job fails, the row keeps the fetch's own code (#928).
+    describe('a failure that ends the job (#928)', () => {
+      const failedWrite = (errorCode: string) =>
+        expect.objectContaining({
+          where: { id: 'job-1', status: { in: [JobStatus.Pending, JobStatus.Running] } },
+          data: expect.objectContaining({ status: JobStatus.Failed, result: expect.objectContaining({ errorCode }) }),
+        });
+
+      it('fails the row NOT_FOUND before the job fails', async () => {
+        fetchGame.mockReturnValue(
+          of({ correlationId: 'corr-1', status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND, message: 'nope' }),
+        );
+
+        await expect(processor.process(makeJob())).rejects.toBeInstanceOf(GatewayGameNotFoundError);
+
+        expect(db.job.updateMany).toHaveBeenCalledWith(failedWrite('NOT_FOUND'));
+        expect(events.emit).toHaveBeenCalledWith(ImportJobFailedEvent.eventName, expect.any(ImportJobFailedEvent));
+        expect(batchCompletion.checkAndEmit).toHaveBeenCalledWith('batch-1');
+      });
+
+      it('fails the row GATEWAY_THROTTLED before the job fails when it gives up', async () => {
+        fetchGame.mockReturnValue(throttledAnswer(72 * HOUR));
+
+        await expect(processor.process(makeJob())).rejects.toBeInstanceOf(GatewayThrottledTooLongError);
+
+        expect(db.job.updateMany).toHaveBeenCalledWith(failedWrite('GATEWAY_THROTTLED'));
+      });
+
+      it('fails the row GATEWAY_ERROR on the last attempt', async () => {
+        fetchGame.mockReturnValue(throwError(() => new Error('14 UNAVAILABLE')));
+
+        await expect(processor.process(makeJob({ attemptsMade: 4, attempts: 5 }))).rejects.toThrow('14 UNAVAILABLE');
+
+        expect(db.job.updateMany).toHaveBeenCalledWith(failedWrite('GATEWAY_ERROR'));
+      });
+
+      it('leaves the row Running while a retry remains', async () => {
+        fetchGame.mockReturnValue(throwError(() => new Error('14 UNAVAILABLE')));
+
+        await expect(processor.process(makeJob({ attemptsMade: 1, attempts: 5 }))).rejects.toThrow('14 UNAVAILABLE');
+
+        expect(db.job.updateMany).not.toHaveBeenCalledWith(failedWrite('GATEWAY_ERROR'));
+      });
+
+      it('leaves the row Running when a throttle delays its last attempt', async () => {
+        fetchGame.mockReturnValue(throttledAnswer(30 * SECOND));
+
+        await expect(processor.process(makeJob({ attemptsMade: 4, attempts: 5 }), 'token-1')).rejects.toBeInstanceOf(
+          DelayedError,
+        );
+
+        expect(db.job.updateMany).not.toHaveBeenCalledWith(
+          expect.objectContaining({ data: expect.objectContaining({ status: JobStatus.Failed }) }),
+        );
+      });
+
+      it('still throws the fetch’s own error when the row write fails', async () => {
+        fetchGame.mockReturnValue(
+          of({ correlationId: 'corr-1', status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND, message: 'nope' }),
+        );
+        db.job.updateMany.mockImplementation(({ data }: { data: { status?: JobStatus } }) =>
+          data.status === JobStatus.Failed ? Promise.reject(new Error('db down')) : Promise.resolve({ count: 1 }),
+        );
+
+        await expect(processor.process(makeJob())).rejects.toBeInstanceOf(GatewayGameNotFoundError);
+      });
+    });
+
     it('asks the gateway registry for the job’s DataGateway to fetch', async () => {
       fetchGame.mockReturnValue(of({ game: { title: 'Catan' } as proto.GameData }));
 

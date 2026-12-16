@@ -27,3 +27,20 @@ export function isFinalFailure(job: Pick<Job, 'attemptsMade' | 'opts'>, error: E
 export function isDelayedError(error: unknown): boolean {
   return error instanceof DelayedError || (error instanceof Error && error.name === 'DelayedError');
 }
+
+/**
+ * Whether an error a processor is about to throw will fail the job for good:
+ * {@link isFinalFailure}, asked before BullMQ counts the attempt. A
+ * `DelayedError` never does, since it moves the job back to delayed. A
+ * processor asks this to finish a failure before its job fails (#928).
+ */
+export function willFailFinally(job: Pick<Job, 'attemptsMade' | 'opts'>, error: unknown): boolean {
+  if (isDelayedError(error)) {
+    return false;
+  }
+
+  return isFinalFailure(
+    { attemptsMade: job.attemptsMade + 1, opts: job.opts },
+    error instanceof Error ? error : new Error(String(error)),
+  );
+}
