@@ -102,9 +102,13 @@ export class OccurrenceLiveService {
    * is: the read under the lock carries it, so a caller who may not change
    * this date gets 403, never a 400 that tells them whether it is live, as a
    * removal answers (#677). The write repeats it, and repeats the state the
-   * change needs, as a status change's write repeats the status it read: an
-   * open's `openedAt` is stamped once and never moved (#1747, #1748), even by
-   * a writer that doesn't take the event's lock.
+   * change needs, as a status change's write repeats the status it read, so an
+   * open's `openedAt` is stamped once and never moved (#1747). The lock already
+   * keeps every other writer of the live columns out while this one runs: a
+   * check-in, which stamps the open of a date nobody opened, holds the event's
+   * row as a share (`shareLiveEvent`, #1748), and a share and this lock take
+   * turns. So the repeated state is a second guard, not the one the change
+   * relies on.
    */
   private async change(eventId: string, occurrenceId: string, change: LiveChange): Promise<OccurrenceDetail> {
     const actingUserId = resolveActingUserIdOrNull(this.abilityService);
