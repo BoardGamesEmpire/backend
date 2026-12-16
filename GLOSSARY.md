@@ -145,6 +145,10 @@ _Avoid_: account-linking policy, implicit linking (better-auth's term)
 How a native app signs in through a sign-in provider: it opens the provider in a browser through the server, and exchanges the single-use code the server hands back for a session of its own.
 _Avoid_: native login, mobile OAuth, deep-link sign-in
 
+**Link ticket**:
+A single-use, short-lived token a signed-in native app asks the server for, then opens app sign-in with, so the server links a sign-in provider to that app's user without a session in the browser.
+_Avoid_: link token, link code
+
 **Session**:
 A signed-in period of use by a registered or anonymous user.
 _Avoid_: session for a play or a search
