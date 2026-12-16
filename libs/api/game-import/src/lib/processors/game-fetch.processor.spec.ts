@@ -202,6 +202,37 @@ describe('GameFetchProcessor', () => {
         );
       });
 
+      // A count that outlived a failed call grew the next backoff and kept the
+      // give-up clock from the first throttle hours before (#928).
+      it('starts the count again when an attempt ends in a failed call, not a throttle', async () => {
+        fetchGame.mockReturnValue(
+          of({ correlationId: 'corr-1', status: proto.ResultStatus.RESULT_STATUS_ERROR, message: 'upstream 500' }),
+        );
+        const job = makeJob({ throttle: { throttledSince: NOW - 2 * HOUR, throttleCount: 4 } });
+
+        await expect(processor.process(job, 'token-1')).rejects.toBeInstanceOf(GatewayFetchFailedError);
+
+        expect(job.updateData).toHaveBeenCalledWith(expect.objectContaining({ throttle: undefined }));
+        expect(extractJobMeta(jest.mocked(job.updateData).mock.calls[0][0])).toEqual(meta);
+      });
+
+      it('leaves the job data alone when a failed attempt had no throttle count', async () => {
+        fetchGame.mockReturnValue(throwError(() => new Error('14 UNAVAILABLE')));
+        const job = makeJob();
+
+        await expect(processor.process(job, 'token-1')).rejects.toThrow('14 UNAVAILABLE');
+
+        expect(job.updateData).not.toHaveBeenCalled();
+      });
+
+      it('still fails with the attempt’s own error when the count cannot be reset', async () => {
+        fetchGame.mockReturnValue(throwError(() => new Error('14 UNAVAILABLE')));
+        const job = makeJob({ throttle: { throttledSince: NOW - HOUR, throttleCount: 2 } });
+        jest.mocked(job.updateData).mockRejectedValue(new Error('redis down'));
+
+        await expect(processor.process(job, 'token-1')).rejects.toThrow('14 UNAVAILABLE');
+      });
+
       it('backs off from 5 seconds when the DataGateway names no wait', async () => {
         fetchGame.mockReturnValue(throttledAnswer(undefined));
         const job = makeJob();

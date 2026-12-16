@@ -67,8 +67,9 @@ export interface GameFetchJobPayload extends JobContext {
 
   /**
    * Set once a throttled DataGateway has delayed the job, and kept in the job's
-   * data so the wait is measured across the delays (#928). The job's producer
-   * never sets it.
+   * data so the wait is measured across the delays (#928). Cleared when an
+   * attempt ends any other way, so it covers throttles in a row only. The job's
+   * producer never sets it.
    */
   throttle?: ThrottleState;
 }

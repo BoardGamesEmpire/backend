@@ -1,5 +1,5 @@
 import type { Job } from 'bullmq';
-import { UnrecoverableError } from 'bullmq';
+import { DelayedError, UnrecoverableError } from 'bullmq';
 
 /**
  * Whether a failed attempt is the job's last: it has no retries, its attempts
@@ -18,4 +18,12 @@ export function isFinalFailure(job: Pick<Job, 'attemptsMade' | 'opts'>, error: E
     error instanceof UnrecoverableError ||
     error.name === 'UnrecoverableError'
   );
+}
+
+/**
+ * Whether a processor's error moves the job back to delayed rather than failing
+ * it. BullMQ reads a `DelayedError` by its class or by its name.
+ */
+export function isDelayedError(error: unknown): boolean {
+  return error instanceof DelayedError || (error instanceof Error && error.name === 'DelayedError');
 }

@@ -22,7 +22,7 @@ import { emitJobFailedEvents } from '../utils/emit-job-failed';
 import { GatewayFetchFailedError } from '../utils/gateway-fetch-failed.error';
 import { GatewayGameNotFoundError } from '../utils/gateway-game-not-found.error';
 import { GatewayThrottledTooLongError } from '../utils/gateway-throttled-too-long.error';
-import { isFinalFailure } from '../utils/is-final-failure';
+import { isDelayedError, isFinalFailure } from '../utils/is-final-failure';
 import { sanitizeImportError } from '../utils/sanitize-import-error';
 import { decideThrottle } from '../utils/throttle-decision';
 
@@ -69,6 +69,18 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
   protected async processJob(
     job: Job<GameFetchJobPayload | ExpansionFetchJobPayload>,
     token?: string,
+  ): Promise<proto.GameData> {
+    try {
+      return await this.fetchOne(job, token);
+    } catch (err) {
+      await this.endThrottleRun(job, err);
+      throw err;
+    }
+  }
+
+  private async fetchOne(
+    job: Job<GameFetchJobPayload | ExpansionFetchJobPayload>,
+    token: string | undefined,
   ): Promise<proto.GameData> {
     const initiatedAt = new Date();
     const { jobId, batchId, gatewayId, externalId, locale, correlationId, origin } = job.data;
@@ -226,6 +238,31 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
     );
 
     throw new DelayedError();
+  }
+
+  /**
+   * Starts the throttle count again when an attempt ends other than in a
+   * throttle, such as a failed call that BullMQ retries. The backoff doubles,
+   * and the longest throttled wait is counted, over throttles in a row only, so
+   * the next throttle starts from 5 seconds and a fresh clock (#928). Its
+   * retries bound how often a job can start the clock again.
+   */
+  private async endThrottleRun(job: Job<GameFetchJobPayload | ExpansionFetchJobPayload>, err: unknown): Promise<void> {
+    if (!job.data.throttle || isDelayedError(err) || err instanceof GatewayThrottledTooLongError) {
+      return;
+    }
+
+    try {
+      await job.updateData({ ...job.data, throttle: undefined });
+    } catch (updateErr) {
+      // The attempt's own error is the one to report: a count left over only
+      // makes the next throttle wait longer.
+      this.logger.warn(
+        `${job.name} jobId=${job.data.jobId} — couldn't reset the throttle count: ${
+          updateErr instanceof Error ? updateErr.message : String(updateErr)
+        }`,
+      );
+    }
   }
 
   @OnWorkerEvent('failed')
