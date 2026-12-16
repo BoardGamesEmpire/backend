@@ -18,13 +18,14 @@ import type { ImportBatchCompletionService } from '../services/batch-completion.
 import { GatewayFetchFailedError } from '../utils/gateway-fetch-failed.error';
 import { GatewayGameNotFoundError } from '../utils/gateway-game-not-found.error';
 import { GatewayThrottledTooLongError } from '../utils/gateway-throttled-too-long.error';
+import { ImportAlreadyFailedError } from '../utils/import-already-failed.error';
 import type { ThrottleState } from '../utils/throttle-decision';
 import { GameFetchProcessor } from './game-fetch.processor';
 
 describe('GameFetchProcessor', () => {
   let processor: GameFetchProcessor;
   let db: {
-    job: { findFirst: jest.Mock; update: jest.Mock; updateMany: jest.Mock };
+    job: { findFirst: jest.Mock; findUnique: jest.Mock; update: jest.Mock; updateMany: jest.Mock };
     systemSetting: { findUnique: jest.Mock };
   };
   let gatewayRegistry: jest.Mocked<Pick<GatewayRegistryService, 'resolve' | 'reportSuccess' | 'reportFailure'>>;
@@ -58,6 +59,7 @@ describe('GameFetchProcessor', () => {
       opts: { attempts: over.attempts ?? 5 },
       updateData: jest.fn().mockResolvedValue(undefined),
       moveToDelayed: jest.fn().mockResolvedValue(undefined),
+      extendLock: jest.fn().mockResolvedValue(1),
     }) as unknown as Job<GameFetchJobPayload>;
 
   const NOW = 1_800_000_000_000;
@@ -72,6 +74,7 @@ describe('GameFetchProcessor', () => {
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         update: jest.fn().mockResolvedValue(undefined),
         findFirst: jest.fn().mockResolvedValue(null),
+        findUnique: jest.fn().mockResolvedValue({ status: JobStatus.Running }),
       },
       systemSetting: { findUnique: jest.fn().mockResolvedValue({ gatewayThrottleMaxWaitHours: 24 }) },
     };
@@ -447,6 +450,120 @@ describe('GameFetchProcessor', () => {
         );
 
         await expect(processor.process(makeJob())).rejects.toBeInstanceOf(GatewayGameNotFoundError);
+      });
+    });
+
+    // A worker that fails the row and stops before BullMQ records the failure
+    // leaves the job to BullMQ's stalled-job check, which runs it again. A
+    // fetch that succeeded then would import a game the import reported as
+    // failed (#928).
+    describe('an attempt run again after its row failed (#928)', () => {
+      beforeEach(() => {
+        db.job.updateMany.mockResolvedValue({ count: 0 });
+      });
+
+      it('fails without fetching when the row is Failed already', async () => {
+        db.job.findUnique.mockResolvedValue({ status: JobStatus.Failed });
+
+        const failure = await processor
+          .process(makeJob({ attemptsMade: 2, attempts: 3 }), 'token-1')
+          .catch((err: unknown) => err);
+
+        expect(failure).toBeInstanceOf(ImportAlreadyFailedError);
+        expect(failure).toBeInstanceOf(UnrecoverableError);
+        expect(gatewayRegistry.resolve).not.toHaveBeenCalled();
+        expect(fetchGame).not.toHaveBeenCalled();
+        expect(gatewayRegistry.reportFailure).not.toHaveBeenCalled();
+      });
+
+      it('leaves the failed row, its raw error and its events as the earlier attempt wrote them', async () => {
+        db.job.findUnique.mockResolvedValue({ status: JobStatus.Failed });
+
+        await processor.process(makeJob(), 'token-1').catch(() => undefined);
+        await processor.onFailed(makeJob({ attemptsMade: 1 }), new ImportAlreadyFailedError('job-1'));
+
+        // Only the Pending → Running transition, which found nothing to move.
+        expect(db.job.updateMany).toHaveBeenCalledTimes(1);
+        expect(events.emit).not.toHaveBeenCalled();
+        expect(batchCompletion.checkAndEmit).not.toHaveBeenCalled();
+      });
+
+      it('fetches as a retry does when the row is still Running', async () => {
+        const game = { title: 'Catan', externalId: 'ext-1' } as proto.GameData;
+        fetchGame.mockReturnValue(of({ game }));
+
+        await expect(processor.process(makeJob({ attemptsMade: 1 }), 'token-1')).resolves.toBe(game);
+
+        expect(db.job.findUnique).toHaveBeenCalledWith({ where: { id: 'job-1' }, select: { status: true } });
+      });
+    });
+
+    // BullMQ's stalled-job check queues a job again when its lock lapses, while
+    // the attempt that lost it can still be running. That attempt's writes
+    // would land over a newer attempt's (#928).
+    describe('an attempt that lost its lock (#928)', () => {
+      const lostLock = (job: Job<GameFetchJobPayload>) => {
+        jest.mocked(job.extendLock).mockResolvedValue(0);
+        return job;
+      };
+
+      it('does not fail the row when its failure would end the job', async () => {
+        fetchGame.mockReturnValue(throwError(() => new Error('14 UNAVAILABLE')));
+        const job = lostLock(makeJob({ attemptsMade: 4, attempts: 5 }));
+
+        await expect(processor.process(job, 'token-1')).rejects.toThrow('14 UNAVAILABLE');
+
+        expect(job.extendLock).toHaveBeenCalledWith('token-1', expect.any(Number));
+        expect(db.job.updateMany).not.toHaveBeenCalledWith(
+          expect.objectContaining({ data: expect.objectContaining({ status: JobStatus.Failed }) }),
+        );
+        expect(events.emit).not.toHaveBeenCalledWith(ImportJobFailedEvent.eventName, expect.anything());
+      });
+
+      it('does not save its throttle count over the newer attempt’s', async () => {
+        fetchGame.mockReturnValue(throttledAnswer(30 * SECOND));
+        const job = lostLock(makeJob({ throttle: { throttledSince: NOW - HOUR, throttleCount: 2 } }));
+
+        await processor.process(job, 'token-1').catch(() => undefined);
+
+        expect(job.updateData).not.toHaveBeenCalled();
+        // moveToDelayed refuses a stale token itself.
+        expect(job.moveToDelayed).toHaveBeenCalledWith(NOW + 30 * SECOND, 'token-1');
+      });
+
+      it('does not start the throttle count again', async () => {
+        fetchGame.mockReturnValue(throwError(() => new Error('14 UNAVAILABLE')));
+        const job = lostLock(makeJob({ throttle: { throttledSince: NOW - HOUR, throttleCount: 2 } }));
+
+        await expect(processor.process(job, 'token-1')).rejects.toThrow('14 UNAVAILABLE');
+
+        expect(job.updateData).not.toHaveBeenCalled();
+      });
+
+      it('writes nothing when the lock cannot be checked', async () => {
+        fetchGame.mockReturnValue(throwError(() => new Error('14 UNAVAILABLE')));
+        const job = makeJob({
+          attemptsMade: 4,
+          attempts: 5,
+          throttle: { throttledSince: NOW - HOUR, throttleCount: 2 },
+        });
+        jest.mocked(job.extendLock).mockRejectedValue(new Error('redis down'));
+
+        await expect(processor.process(job, 'token-1')).rejects.toThrow('14 UNAVAILABLE');
+
+        expect(job.updateData).not.toHaveBeenCalled();
+        expect(db.job.updateMany).not.toHaveBeenCalledWith(
+          expect.objectContaining({ data: expect.objectContaining({ status: JobStatus.Failed }) }),
+        );
+      });
+
+      it('does not ask for the lock when an attempt has nothing to write', async () => {
+        fetchGame.mockReturnValue(throwError(() => new Error('14 UNAVAILABLE')));
+        const job = makeJob({ attemptsMade: 1, attempts: 5 });
+
+        await expect(processor.process(job, 'token-1')).rejects.toThrow('14 UNAVAILABLE');
+
+        expect(job.extendLock).not.toHaveBeenCalled();
       });
     });
 

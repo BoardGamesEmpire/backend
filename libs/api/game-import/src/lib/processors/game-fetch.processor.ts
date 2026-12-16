@@ -22,6 +22,7 @@ import { emitJobFailedEvents } from '../utils/emit-job-failed';
 import { GatewayFetchFailedError } from '../utils/gateway-fetch-failed.error';
 import { GatewayGameNotFoundError } from '../utils/gateway-game-not-found.error';
 import { GatewayThrottledTooLongError } from '../utils/gateway-throttled-too-long.error';
+import { ImportAlreadyFailedError } from '../utils/import-already-failed.error';
 import { isDelayedError, isFinalFailure, willFailFinally } from '../utils/is-final-failure';
 import { sanitizeImportError } from '../utils/sanitize-import-error';
 import { decideThrottle } from '../utils/throttle-decision';
@@ -33,6 +34,12 @@ import { decideThrottle } from '../utils/throttle-decision';
 const DEFAULT_GATEWAY_THROTTLE_MAX_WAIT_HOURS = 24;
 
 const MS_PER_HOUR = 3_600_000;
+
+/**
+ * How long a lock check extends the job's lock: BullMQ's default
+ * `lockDuration`, which the gateway fetch worker keeps.
+ */
+const LOCK_CHECK_EXTENSION_MS = 30_000;
 
 /**
  * Consumes fetch jobs in the gateway-worker. Each job calls a specific gateway's
@@ -73,7 +80,24 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
     try {
       return await this.fetchOne(job, token);
     } catch (err) {
-      await this.endThrottleRun(job, err);
+      const ending = willFailFinally(job, err);
+      const resetsThrottle = this.endsThrottleRun(job, err);
+
+      // An attempt that lost its lock writes nothing: BullMQ's stalled-job
+      // check has queued the job again, and another attempt may be running.
+      // Its failed row would outlast a newer attempt that imports the game, and
+      // its reset would restart that attempt's longest throttled wait. Its
+      // throw fails to move the job, so onFailed never runs for it (#928).
+      if ((ending || resetsThrottle) && !(await this.holdsLock(job, token))) {
+        this.logger.warn(
+          `${job.name} jobId=${job.data.jobId} — lost its lock; leaving the job to the attempt that holds it`,
+        );
+        throw err;
+      }
+
+      if (resetsThrottle) {
+        await this.endThrottleRun(job);
+      }
 
       // A failure that ends the job fails its row here, before the job fails.
       // Its parent import job fails as soon as this one does, and fails the
@@ -81,7 +105,7 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
       // failure's own code, such as NOT_FOUND or GATEWAY_THROTTLED, and the
       // parent finds it Failed already (#928). Guarded, so a failed write
       // never hides the fetch's error; onFailed then tries the write again.
-      if (willFailFinally(job, err)) {
+      if (ending) {
         const error = err instanceof Error ? err : new Error(String(err));
 
         await guardWorkerEvent(this.logger, `game fetch job ${job.data.jobId} terminal-failure handling`, () =>
@@ -109,6 +133,18 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
       where: { id: jobId, status: JobStatus.Pending },
       data: { status: JobStatus.Running, startedAt: new Date(), bullmqJobId: job.id?.toString() },
     });
+
+    // A row already Failed means an earlier attempt failed it and then
+    // stopped before BullMQ recorded the failure, so BullMQ ran the job again.
+    // The failure stands: this attempt fails at once rather than fetch a game
+    // the import has already reported as failed (#928).
+    if (transitioned.count === 0) {
+      const row = await this.db.job.findUnique({ where: { id: jobId }, select: { status: true } });
+
+      if (row?.status === JobStatus.Failed) {
+        throw new ImportAlreadyFailedError(jobId);
+      }
+    }
 
     if (transitioned.count === 1) {
       // Actor / source / correlationId ride CLS (restored per job by
@@ -244,7 +280,13 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
       throw new GatewayThrottledTooLongError(gatewayId, maxWaitHours);
     }
 
-    await job.updateData({ ...job.data, throttle: decision.state });
+    // Only an attempt that holds the job's lock saves the count: a stale one
+    // would write over a newer attempt's. moveToDelayed then refuses the stale
+    // attempt's token (#928).
+    if (await this.holdsLock(job, token)) {
+      await job.updateData({ ...job.data, throttle: decision.state });
+    }
+
     await job.moveToDelayed(decision.until, token);
 
     this.logger.log(
@@ -262,11 +304,7 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
    * the next throttle starts from 5 seconds and a fresh clock (#928). Its
    * retries bound how often a job can start the clock again.
    */
-  private async endThrottleRun(job: Job<GameFetchJobPayload | ExpansionFetchJobPayload>, err: unknown): Promise<void> {
-    if (!job.data.throttle || isDelayedError(err) || err instanceof GatewayThrottledTooLongError) {
-      return;
-    }
-
+  private async endThrottleRun(job: Job<GameFetchJobPayload | ExpansionFetchJobPayload>): Promise<void> {
     try {
       await job.updateData({ ...job.data, throttle: undefined });
     } catch (updateErr) {
@@ -277,6 +315,39 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
           updateErr instanceof Error ? updateErr.message : String(updateErr)
         }`,
       );
+    }
+  }
+
+  /** Whether an attempt that just ended had a throttle count to start again. */
+  private endsThrottleRun(job: Job<GameFetchJobPayload | ExpansionFetchJobPayload>, err: unknown): boolean {
+    return Boolean(job.data.throttle) && !isDelayedError(err) && !(err instanceof GatewayThrottledTooLongError);
+  }
+
+  /**
+   * Whether this attempt still holds the job's lock. BullMQ's stalled-job
+   * check queues a job again when its lock lapses, while the attempt that
+   * lost it can still be running. `extendLock` answers 1 only to the lock's
+   * holder, and the extension keeps the lock from lapsing before the write
+   * that follows. A job processed without a token can't be checked, and is
+   * taken as held (#928).
+   */
+  private async holdsLock(
+    job: Job<GameFetchJobPayload | ExpansionFetchJobPayload>,
+    token: string | undefined,
+  ): Promise<boolean> {
+    if (!token) {
+      return true;
+    }
+
+    try {
+      return (await job.extendLock(token, LOCK_CHECK_EXTENSION_MS)) === 1;
+    } catch (err) {
+      this.logger.warn(
+        `${job.name} jobId=${job.data.jobId} — couldn't check the job's lock: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      return false;
     }
   }
 
@@ -313,6 +384,12 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
    * moves the row to Failed emits. The caller opens the actor scope.
    */
   private async failRow(job: Job<GameFetchJobPayload | ExpansionFetchJobPayload>, error: Error): Promise<void> {
+    // The row already holds the failure an earlier attempt wrote, with its raw
+    // error. Backfilling this attempt's would hide the real cause (#928).
+    if (error instanceof ImportAlreadyFailedError) {
+      return;
+    }
+
     // Start of the terminal-failure unit of work (guarded write + emits).
     const initiatedAt = new Date();
     const { jobId, batchId, gatewayId, externalId, origin } = job.data;
