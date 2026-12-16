@@ -21,7 +21,12 @@ const CHALLENGE = 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM';
  * there and signs a `state` cookie, as it does in the api.
  */
 function createInstance(
-  options: { readonly errorURL?: string; readonly freshAge?: number; readonly storage?: CompleteAuthStorage } = {},
+  options: {
+    readonly errorURL?: string;
+    readonly freshAge?: number;
+    readonly providerIds?: readonly string[];
+    readonly storage?: CompleteAuthStorage;
+  } = {},
 ) {
   return betterAuth({
     telemetry: { enabled: false },
@@ -39,7 +44,10 @@ function createInstance(
     session: { freshAge: options.freshAge ?? 60 * 60 * 24 },
     // The bearer plugin, as in the api, so a native app's session token
     // reaches the link ticket route (#1049).
-    plugins: [appSignIn({ render: (key) => `rendered:${key}`, issuer: ORIGIN }), bearer()],
+    plugins: [
+      appSignIn({ render: (key) => `rendered:${key}`, issuer: ORIGIN, providerIds: options.providerIds }),
+      bearer(),
+    ],
   });
 }
 
@@ -276,6 +284,23 @@ describe('appSignIn', () => {
         providerId: 'github',
         codeChallenge: CHALLENGE,
       });
+    });
+
+    // genericOAuth retries a failed startup discovery only for a request
+    // that names the provider in a body it parsed or the query; `start` does
+    // (#1049).
+    it('mints a link ticket for a configured provider that isn’t built yet, as one whose discovery failed at startup (#1049)', async () => {
+      const auth = createInstance({ providerIds: ['github', 'discovering'] });
+      const { context, headers } = await signedInApp(auth);
+
+      const response = await postLinkTicket(auth, headers, { ...VALID_MINT, provider: 'discovering' });
+
+      expect(response.status).toBe(200);
+      const { ticket } = (await response.json()) as { ticket: string };
+      await expect(createAppSignInStore(context.internalAdapter).redeemLinkTicket(ticket)).resolves.toMatchObject({
+        providerId: 'discovering',
+      });
+      expect((await postLinkTicket(auth, headers, { ...VALID_MINT, provider: 'nope' })).status).toBe(404);
     });
 
     it('mints from any session when freshAge is 0 (#1049)', async () => {

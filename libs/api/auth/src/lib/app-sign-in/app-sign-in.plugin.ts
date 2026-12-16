@@ -86,6 +86,13 @@ export interface AppSignInOptions {
   /** This server's issuer, the `auth.url` discovery publishes, sent to the app as `iss` (RFC 9207). */
   readonly issuer: string;
 
+  /**
+   * The ids of the sign-in providers the operator configured, built or not.
+   * A provider whose discovery failed at startup is configured but not built
+   * yet, and a link ticket may still name it (#1049).
+   */
+  readonly providerIds?: readonly string[];
+
   /** Renders a key from the message catalog, in the fallback locale. */
   readonly render: (key: I18nPath) => string;
 }
@@ -198,6 +205,7 @@ async function findProvider<P extends { readonly id: string }>(
  */
 export function appSignIn(options: AppSignInOptions) {
   const message = (code: AppSignInErrorCode): string => options.render(APP_SIGN_IN_MESSAGES[code]);
+  const configuredProviderIds: ReadonlySet<string> = new Set(options.providerIds);
 
   /**
    * The server's error page, for a request with no app address to answer:
@@ -527,8 +535,15 @@ export function appSignIn(options: AppSignInOptions) {
             });
           }
 
+          // A provider whose discovery failed at startup isn't built yet.
+          // genericOAuth retries its discovery for a request that names it in
+          // the body or the query, but this route reads its own body, so no
+          // retry runs here. The link ticket needs only the configured id:
+          // `start` names the provider in its query, which retries discovery,
+          // and refuses the provider there if it still fails (#1049).
           const provider = await findProvider(ctx.context.socialProviders, providerId);
-          if (provider === undefined) {
+          const linkedProviderId = provider?.id ?? (configuredProviderIds.has(providerId) ? providerId : undefined);
+          if (linkedProviderId === undefined) {
             throw new APIError('NOT_FOUND', { code: PROVIDER_NOT_FOUND, message: message(PROVIDER_NOT_FOUND) });
           }
 
@@ -537,7 +552,7 @@ export function appSignIn(options: AppSignInOptions) {
             linkTicket = await createAppSignInStore(ctx.context.internalAdapter).issueLinkTicket({
               userId: session.userId,
               sessionId: session.id,
-              providerId: provider.id,
+              providerId: linkedProviderId,
               codeChallenge,
             });
           } catch (error) {
