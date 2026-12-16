@@ -248,7 +248,7 @@ export class IgdbDriver implements DataGatewayDriver {
 
   fetchGame(request: proto.FetchGameRequest): Observable<proto.FetchGameResponse> {
     // Deferred, so a malformed external ID, which fetchGameRequest refuses when
-    // it's built, lands in catchError as an ERROR frame (#1067).
+    // it's built, lands in catchError (#1067), which answers it NOT_FOUND (#970).
     const gameRequest$ = defer(() => this.caller.call(fetchGameRequest(request.externalId, request.locale))).pipe(
       tap((games) =>
         this.logger.info(`fetchGame found ${games.length} results for externalId '${request.externalId}'`),
@@ -318,7 +318,8 @@ export class IgdbDriver implements DataGatewayDriver {
   }
 
   fetchExpansions(request: proto.FetchExpansionsRequest): Observable<proto.GatewaySearchResult> {
-    // Deferred, as fetchGame is: a malformed base external ID answers an ERROR frame (#1067).
+    // Deferred, as fetchGame's request is, so a malformed base external ID lands
+    // in catchError, which ends the list with an ERROR frame (#1067).
     return defer(() => this.caller.call(fetchExpansionsRequest(request.baseExternalId, request.locale))).pipe(
       mergeMap((games) => from(games)),
       map((game) => ({

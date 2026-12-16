@@ -82,8 +82,8 @@ function toSearchData(game: proto.GameData): proto.GameSearchData {
 /**
  * Answers every RPC from the fixtures in `../fixtures/catalog`, the way the
  * real gateways answer them: results stream one frame per game and end with
- * SOURCE_DONE, and a game it does not know is an ERROR frame, not a gRPC
- * error.
+ * SOURCE_DONE, and a game it does not know is a NOT_FOUND answer, not a gRPC
+ * error (#970).
  */
 @Injectable()
 export class StubGatewayDriver implements DataGatewayDriver {

@@ -32,10 +32,12 @@ import type { GatewayInboundEvent } from './types.js';
  *    frame; an expansion list that fails ends with an ERROR frame instead,
  *    and a throttled one is a lone RATE_LIMITED frame (#1778). `fetchGames`
  *    sends one answer per external ID (below).
- *  - A clean "no such game" on `fetchGame` is a RESPONSE with `game` unset —
- *    never a thrown/errored Observable. Consumers rely on this to distinguish
- *    healthy not-found interactions from transport failures (auto-disable
- *    tracking exempts the former).
+ *  - A clean "no such game" on `fetchGame` is a RESPONSE with `game` unset
+ *    and status `RESULT_STATUS_NOT_FOUND`, and so is an external ID that
+ *    can't name a game — never a thrown/errored Observable. Consumers rely on
+ *    NOT_FOUND to tell a healthy miss from a failed call: auto-disable
+ *    tracking exempts NOT_FOUND, and counts any other status with no game,
+ *    such as ERROR, as a failed call (#970).
  *  - A throttled call, one whose upstream budget is spent, answers
  *    `RESULT_STATUS_RATE_LIMITED` with `retry_after_ms` and no game, in-band
  *    on a stream frame or a response, never as an errored Observable.
