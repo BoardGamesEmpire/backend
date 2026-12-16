@@ -1,5 +1,6 @@
 import { generateRandomString } from 'better-auth/crypto';
 import { createHash } from 'node:crypto';
+import * as z from 'zod';
 import type { JsonObject } from './json-object';
 import { parseJsonObject } from './json-object';
 import { parseAppReturnAddress } from './return-address';
@@ -57,36 +58,53 @@ export interface LinkTicketRecord {
   readonly userId: string;
 }
 
+/** A field better-auth may leave empty: any value that isn't a string reads as absent. */
+const optionalString = z.string().optional().catch(undefined);
+
 /**
  * The account better-auth checked and was about to write for a link ticket's
  * link (#1049), as its fields reach the account create hook: tokens already
- * as better-auth stores them, and expiry times as ISO strings.
+ * as better-auth stores them, and expiry times as ISO strings. Parsed both
+ * from the hook's input and from storage, so what is kept is only these
+ * fields.
  */
-export interface PendingAccount {
-  readonly accessToken?: string;
-  readonly accessTokenExpiresAt?: string;
-  readonly accountId: string;
-  readonly idToken?: string;
-  readonly providerId: string;
-  readonly refreshToken?: string;
-  readonly refreshTokenExpiresAt?: string;
-  readonly scope?: string;
-}
+export const pendingAccountSchema = z
+  .object({
+    accessToken: optionalString,
+    accessTokenExpiresAt: optionalString,
+    accountId: z.string(),
+    idToken: optionalString,
+    providerId: z.string(),
+    refreshToken: optionalString,
+    refreshTokenExpiresAt: optionalString,
+    scope: optionalString,
+  })
+  .readonly();
 
-/** A link the callback checked and held back for the app to confirm (#1049). */
-export interface PendingLinkRecord {
-  readonly account: PendingAccount;
+export type PendingAccount = z.infer<typeof pendingAccountSchema>;
 
-  /** The session that minted the link ticket, which must confirm the link. */
-  readonly sessionId: string;
+/**
+ * A link the callback checked and held back for the app to confirm (#1049).
+ * `sessionId` is the session that minted the link ticket, which must confirm
+ * the link.
+ */
+const pendingLinkRecordSchema = z
+  .object({ account: pendingAccountSchema, sessionId: z.string(), userId: z.string() })
+  .readonly();
 
-  readonly userId: string;
-}
+export type PendingLinkRecord = z.infer<typeof pendingLinkRecordSchema>;
 
 /** What a link code stands for: the pending link, and the challenge the app's verifier must match (#1049). */
-export interface LinkCodeRecord extends PendingLinkRecord {
-  readonly codeChallenge: string;
-}
+const linkCodeRecordSchema = z
+  .object({
+    account: pendingAccountSchema,
+    codeChallenge: z.string(),
+    sessionId: z.string(),
+    userId: z.string(),
+  })
+  .readonly();
+
+export type LinkCodeRecord = z.infer<typeof linkCodeRecordSchema>;
 
 /**
  * The slice of better-auth's internal adapter the records go through: its
@@ -165,59 +183,11 @@ function toCodeRecord(record: JsonObject | null): AppSignInCodeRecord | null {
   return { userId: record['userId'], codeChallenge: record['codeChallenge'] };
 }
 
-const OPTIONAL_ACCOUNT_FIELDS = [
-  'accessToken',
-  'accessTokenExpiresAt',
-  'idToken',
-  'refreshToken',
-  'refreshTokenExpiresAt',
-  'scope',
-] as const;
+/** `record` as `schema` reads it, or `null` when it doesn't fit. */
+function parsed<T>(schema: z.ZodType<T>, record: JsonObject | null): T | null {
+  const result = schema.safeParse(record);
 
-function toPendingAccount(value: unknown): PendingAccount | null {
-  if (
-    typeof value !== 'object' ||
-    value === null ||
-    !('providerId' in value) ||
-    typeof value.providerId !== 'string' ||
-    !('accountId' in value) ||
-    typeof value.accountId !== 'string'
-  ) {
-    return null;
-  }
-
-  const account: Record<string, string> = { providerId: value.providerId, accountId: value.accountId };
-  for (const field of OPTIONAL_ACCOUNT_FIELDS) {
-    const fieldValue: unknown = field in value ? Reflect.get(value, field) : undefined;
-    if (typeof fieldValue === 'string') {
-      account[field] = fieldValue;
-    }
-  }
-
-  return { ...account, providerId: value.providerId, accountId: value.accountId };
-}
-
-function toPendingLinkRecord(record: JsonObject | null): PendingLinkRecord | null {
-  const account = toPendingAccount(record?.['account']);
-  if (
-    record === null ||
-    account === null ||
-    typeof record['userId'] !== 'string' ||
-    typeof record['sessionId'] !== 'string'
-  ) {
-    return null;
-  }
-
-  return { userId: record['userId'], sessionId: record['sessionId'], account };
-}
-
-function toLinkCodeRecord(record: JsonObject | null): LinkCodeRecord | null {
-  const pending = toPendingLinkRecord(record);
-  if (pending === null || typeof record?.['codeChallenge'] !== 'string') {
-    return null;
-  }
-
-  return { ...pending, codeChallenge: record['codeChallenge'] };
+  return result.success ? result.data : null;
 }
 
 function toLinkTicketRecord(record: JsonObject | null): LinkTicketRecord | null {
@@ -315,7 +285,7 @@ export function createAppSignInStore(store: VerificationStore, now: () => number
     },
 
     async takePendingLink(flowId) {
-      return toPendingLinkRecord(await take(`${PENDING_LINK_PREFIX}${flowId}`));
+      return parsed(pendingLinkRecordSchema, await take(`${PENDING_LINK_PREFIX}${flowId}`));
     },
 
     async issueLinkCode(record) {
@@ -330,7 +300,7 @@ export function createAppSignInStore(store: VerificationStore, now: () => number
     },
 
     async redeemLinkCode(code) {
-      return toLinkCodeRecord(await take(`${LINK_CODE_PREFIX}${sha256Hex(code)}`));
+      return parsed(linkCodeRecordSchema, await take(`${LINK_CODE_PREFIX}${sha256Hex(code)}`));
     },
 
     async redeemLinkTicket(linkTicket) {

@@ -1,6 +1,6 @@
 import { APP_LINK_SESSION_KEY, APP_SIGN_IN_FLOW_KEY } from './app-sign-in-hand-off';
 import type { PendingAccount, VerificationStore } from './app-sign-in-store';
-import { createAppSignInStore } from './app-sign-in-store';
+import { createAppSignInStore, pendingAccountSchema } from './app-sign-in-store';
 
 /** better-auth's request context, as the hook reaches the store and the logger through it. */
 export interface PendingLinkHookContext {
@@ -11,6 +11,13 @@ export interface PendingLinkHookContext {
 }
 
 export interface PendingLinkHookDeps {
+  /**
+   * Records, for this request, that a pending link couldn't be kept, so the
+   * callback's hand-off answers the app with a retryable outage rather than
+   * better-auth's bare refusal.
+   */
+  readonly markHoldBackFailed: () => Promise<void>;
+
   /** better-auth's OAuth state for this request: getOAuthState from 'better-auth/api'. */
   readonly readOAuthState: () => Promise<{
     readonly link?: unknown;
@@ -21,32 +28,16 @@ export interface PendingLinkHookDeps {
 /** The account fields better-auth writes for a link, as the hook receives them. */
 type AccountData = Readonly<Record<string, unknown>>;
 
-const STRING_FIELDS = ['accessToken', 'idToken', 'refreshToken', 'scope'] as const;
-const DATE_FIELDS = ['accessTokenExpiresAt', 'refreshTokenExpiresAt'] as const;
-
-/** The account as a pending link keeps it, or `null` when it lacks its provider or id. */
+/** The account as a pending link keeps it, expiry times as ISO strings, or `null` when it lacks its provider or id. */
 function toPendingAccount(account: AccountData): PendingAccount | null {
-  const { providerId, accountId } = account;
-  if (typeof providerId !== 'string' || typeof accountId !== 'string') {
-    return null;
-  }
+  const iso = (value: unknown) => (value instanceof Date ? value.toISOString() : undefined);
+  const result = pendingAccountSchema.safeParse({
+    ...account,
+    accessTokenExpiresAt: iso(account['accessTokenExpiresAt']),
+    refreshTokenExpiresAt: iso(account['refreshTokenExpiresAt']),
+  });
 
-  const kept: Record<string, string> = {};
-  for (const field of STRING_FIELDS) {
-    const value = account[field];
-    if (typeof value === 'string') {
-      kept[field] = value;
-    }
-  }
-
-  for (const field of DATE_FIELDS) {
-    const value = account[field];
-    if (value instanceof Date) {
-      kept[field] = value.toISOString();
-    }
-  }
-
-  return { ...kept, providerId, accountId };
+  return result.success ? result.data : null;
 }
 
 /**
@@ -62,12 +53,12 @@ function toPendingAccount(account: AccountData): PendingAccount | null {
  * the device that opened the browser, and the app confirms it with its PKCE
  * verifier and its own session.
  *
- * Only a link inside an app sign-in's flow, whose state carries both the flow
- * and the link ticket's session, is held. Every other write passes: a first
+ * Only a link inside an app sign-in's flow is held. Every other write passes: a first
  * sign-in's, a link from `/link-social`, a link a sign-in makes itself, and
  * the confirm route's own. A link ticket's link is never written here, even
- * when the pending link can't be stored: better-auth then answers
- * `unable_to_link_account`.
+ * when the pending link can't be kept: better-auth then answers
+ * `unable_to_link_account`, and `markHoldBackFailed` lets the hand-off tell
+ * the app it was an outage.
  */
 export function createPendingLinkHook(
   deps: PendingLinkHookDeps,
@@ -75,14 +66,18 @@ export function createPendingLinkHook(
   return async (account, context) => {
     const state = await deps.readOAuthState();
     const flowId = state?.serverContext?.[APP_SIGN_IN_FLOW_KEY];
-    const sessionId = state?.serverContext?.[APP_LINK_SESSION_KEY];
-    if (typeof flowId !== 'string' || typeof sessionId !== 'string' || !state?.link) {
+    if (typeof flowId !== 'string' || !state?.link) {
       return undefined;
     }
 
+    // A link inside an app sign-in's flow is a link ticket's, and is never
+    // written here, even one whose state lacks the session id: the linking
+    // gate refuses that one first, and this doesn't rely on it (#1049).
+    const sessionId = state.serverContext?.[APP_LINK_SESSION_KEY];
     const pending = toPendingAccount(account);
     const userId = account['userId'];
-    if (context == null || pending === null || typeof userId !== 'string') {
+    if (context == null || pending === null || typeof userId !== 'string' || typeof sessionId !== 'string') {
+      await deps.markHoldBackFailed();
       return false;
     }
 
@@ -95,6 +90,7 @@ export function createPendingLinkHook(
     } catch (error) {
       // eslint-disable-next-line bge/no-dropped-log-error -- better-auth's logger, not Nest's: betterAuthLogger moves an Error argument into err (#1426)
       context.context.logger.error('Could not hold back the link of an app sign-in', error);
+      await deps.markHoldBackFailed();
     }
 
     return false;

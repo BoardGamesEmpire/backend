@@ -207,7 +207,7 @@ export function mintLinkTicket(baseUrl: string, headers: Record<string, string>,
 }
 
 /**
- * A native app's confirmation of a held-back link (#1049): a POST of the link
+ * A native app's confirmation of a pending link (#1049): a POST of the link
  * code and its PKCE verifier, with its bearer credential in `headers`, as the
  * app sends it.
  */

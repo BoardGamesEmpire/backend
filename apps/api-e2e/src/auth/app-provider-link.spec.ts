@@ -31,7 +31,8 @@ const A_DAY_AND_AN_HOUR_MS = 25 * 60 * 60 * 1000;
 const MESSAGES = {
   APP_SIGN_IN_LINK_TICKET_INVALID:
     'This request to link a sign-in provider has expired or was already used. Start linking again from the app',
-  APP_SIGN_IN_CODE_INVALID: 'This sign-in code is no longer valid. Start the sign-in again from the app',
+  LINK_CODE_INVALID:
+    'This request to finish linking a sign-in provider is no longer valid. Start linking again from the app',
   PROVIDER_LINK_NEEDS_RECENT_SIGN_IN: 'Linking a sign-in provider needs a recent sign-in. Sign in again, then link it',
   oauth_provider_not_found:
     "That sign-in provider isn't available on this server, so the sign-in was stopped. Choose another way to sign in, or try again later",
@@ -217,7 +218,7 @@ describe('linking a sign-in provider from a native app (#1049)', () => {
 
   it('refuses a link code confirmed with a wrong verifier or from another session of the same user, linking nothing (#1049)', async () => {
     const actor = await actors.user();
-    const refusal = { code: 'APP_SIGN_IN_CODE_INVALID', message: MESSAGES.APP_SIGN_IN_CODE_INVALID };
+    const refusal = { code: 'APP_SIGN_IN_CODE_INVALID', message: MESSAGES.LINK_CODE_INVALID };
 
     const wrongVerifier = await linkThroughTicket(actor, freshClaims());
     const first = await confirmLink(baseUrl, actor.headers, {

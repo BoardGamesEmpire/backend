@@ -1,4 +1,4 @@
-import { hasRequestState } from '@better-auth/core/context';
+import { defineRequestState, hasRequestState } from '@better-auth/core/context';
 import type { I18nPath } from '@bge/i18n';
 import {
   addOAuthServerContext,
@@ -63,6 +63,16 @@ const looseQuery = z.record(z.string(), z.unknown());
 
 /** A body a server-side call passes to the token route, whatever it is, for the same reason. */
 const looseBody = z.unknown();
+
+/** The link route's body: the link code the callback sent the app, and the app's PKCE verifier (#1049). */
+const linkBodySchema = z.object({ code: z.string().max(CODE_MAX_LENGTH), code_verifier: z.string() });
+
+/**
+ * Whether, in this request, the account create hook held a link ticket's link
+ * back but couldn't keep it (#1049). Set by the hook, read by the callback's
+ * hand-off, both inside the callback's request.
+ */
+const holdBack = defineRequestState(() => ({ failed: false }));
 
 /** The one media type the token route reads, as better-auth's own routes read it. */
 const JSON_MEDIA_TYPE = 'application/json';
@@ -169,7 +179,7 @@ async function findProvider<P extends { readonly id: string }>(
  *   user, so the browser needs no session. The callback's link branch checks
  *   the link, an account create hook holds it back ({@link createPendingLinkHook}),
  *   and the callback hook sends the browser to the app with a link code.
- * - `link` writes a held-back link once the app confirms it with the link
+ * - `link` writes a pending link once the app confirms it with the link
  *   code, its PKCE verifier and the session that minted the link ticket. A
  *   link ticket opened in someone else's browser so links nothing (#1049).
  *
@@ -212,6 +222,9 @@ export function appSignIn(options: AppSignInOptions) {
             create: {
               before: createPendingLinkHook({
                 readOAuthState: async () => ((await hasRequestState()) ? getOAuthState() : null),
+                markHoldBackFailed: async () => {
+                  (await holdBack.get()).failed = true;
+                },
               }),
             },
           },
@@ -340,7 +353,8 @@ export function appSignIn(options: AppSignInOptions) {
             // the return page as every address the callback may send the
             // browser to. The callback hook hands a sign-in over before it would.
             // A link carries `link` as `/link-social` writes it, so the
-            // callback's link branch writes the account. It leaves out
+            // callback's link branch checks it, and the account create hook
+            // holds it back for the app to confirm. It leaves out
             // `encryptedSessionToken`: better-auth doesn't export the key it
             // needs, so the linking gate checks the session instead (#1049).
             const returnPage = appSignInReturnPage(flowId);
@@ -546,27 +560,23 @@ export function appSignIn(options: AppSignInOptions) {
         },
         async (ctx) => {
           const { session } = ctx.context.session;
-          const body = (await tokenRequestBody(ctx.request, ctx.body)) ?? {};
-          const code = body['code'];
-          const verifier = body['code_verifier'];
-
-          if (
-            typeof code !== 'string' ||
-            code.length > CODE_MAX_LENGTH ||
-            typeof verifier !== 'string' ||
-            !isCodeVerifier(verifier)
-          ) {
+          const body = linkBodySchema.safeParse(await tokenRequestBody(ctx.request, ctx.body));
+          if (!body.success || !isCodeVerifier(body.data.code_verifier)) {
             throw new APIError('BAD_REQUEST', {
               code: APP_SIGN_IN_REQUEST_INVALID,
               message: message(APP_SIGN_IN_REQUEST_INVALID),
             });
           }
 
+          const { code, code_verifier: verifier } = body.data;
+
+          // The stable codes are a sign-in's, so a client handles them the
+          // same way; the messages speak of a link (#1049).
           const unavailable = (error: unknown, what: string) => {
             ctx.context.logger.error(what, error);
             return new APIError('SERVICE_UNAVAILABLE', {
               code: APP_SIGN_IN_UNAVAILABLE,
-              message: message(APP_SIGN_IN_UNAVAILABLE),
+              message: options.render('errors.auth.app_sign_in_link_unavailable'),
             });
           };
 
@@ -588,7 +598,7 @@ export function appSignIn(options: AppSignInOptions) {
           ) {
             throw new APIError('BAD_REQUEST', {
               code: APP_SIGN_IN_CODE_INVALID,
-              message: message(APP_SIGN_IN_CODE_INVALID),
+              message: options.render('errors.auth.app_sign_in_link_code_invalid'),
             });
           }
 
@@ -648,6 +658,7 @@ export function appSignIn(options: AppSignInOptions) {
               // redirect it throws, are merged into these afterwards.
               responseHeaders: ctx.context.responseHeaders,
               forgetNewSession: () => ctx.context.setNewSession(null),
+              holdBackFailed: (await hasRequestState()) && (await holdBack.get()).failed,
               credentialCookies: [
                 cookies.sessionToken.name,
                 cookies.sessionData.name,

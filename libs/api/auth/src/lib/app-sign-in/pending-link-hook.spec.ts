@@ -25,17 +25,19 @@ function setUp(state: Awaited<ReturnType<PendingLinkHookDeps['readOAuthState']>>
   const { store, records } = memoryVerificationStore();
   const logger = { error: jest.fn() };
   const context: PendingLinkHookContext = { context: { internalAdapter: store, logger } };
-  const hook = createPendingLinkHook({ readOAuthState: async () => state });
+  const markHoldBackFailed = jest.fn<Promise<void>, []>().mockResolvedValue(undefined);
+  const hook = createPendingLinkHook({ readOAuthState: async () => state, markHoldBackFailed });
 
-  return { hook, context, records, logger, appSignIn: createAppSignInStore(store) };
+  return { hook, context, records, logger, markHoldBackFailed, appSignIn: createAppSignInStore(store) };
 }
 
 describe('createPendingLinkHook', () => {
   // The write stops, and the checked account waits for the app (#1049).
   it('holds a link ticket’s link back as a pending link by its flow, and stops the write (#1049)', async () => {
-    const { hook, context, appSignIn } = setUp(LINK_TICKET_STATE);
+    const { hook, context, appSignIn, markHoldBackFailed } = setUp(LINK_TICKET_STATE);
 
     await expect(hook(ACCOUNT, context)).resolves.toBe(false);
+    expect(markHoldBackFailed).not.toHaveBeenCalled();
 
     await expect(appSignIn.takePendingLink('flow-1')).resolves.toEqual({
       userId: 'user-a',
@@ -57,6 +59,7 @@ describe('createPendingLinkHook', () => {
     ['a sign-in’s state', { serverContext: { appSignInFlow: 'flow-1' } }],
     ['a /link-social link', { link: LINK_TICKET_STATE.link }],
     ['an app sign-in flow with no link', { serverContext: LINK_TICKET_STATE.serverContext }],
+    ['a link outside any app sign-in flow', { link: LINK_TICKET_STATE.link, serverContext: { appLinkSession: 's' } }],
   ])('lets every other write through: %s (#1049)', async (_case, state) => {
     const { hook, context, records } = setUp(state);
 
@@ -67,8 +70,8 @@ describe('createPendingLinkHook', () => {
 
   // A link ticket's link is never written at the callback, whatever goes
   // wrong; better-auth then answers unable_to_link_account (#1049).
-  it('stops the write even when the pending link can’t be kept (#1049)', async () => {
-    const { hook, context, logger } = setUp(LINK_TICKET_STATE);
+  it('stops the write, and marks the hold-back failed, even when the pending link can’t be kept (#1049)', async () => {
+    const { hook, context, logger, markHoldBackFailed } = setUp(LINK_TICKET_STATE);
     const failing: PendingLinkHookContext = {
       context: {
         ...context.context,
@@ -83,6 +86,20 @@ describe('createPendingLinkHook', () => {
     await expect(hook(ACCOUNT, null)).resolves.toBe(false);
     await expect(hook({ ...ACCOUNT, accountId: undefined }, context)).resolves.toBe(false);
 
+    expect(markHoldBackFailed).toHaveBeenCalledTimes(3);
     expect(logger.error).toHaveBeenCalledWith('Could not hold back the link of an app sign-in', expect.any(Error));
+  });
+
+  // The linking gate refuses a link ticket's link with no session id first;
+  // the hook doesn't rely on that (#1049).
+  it('never lets a link in an app sign-in flow through, even with no session id (#1049)', async () => {
+    const { hook, context, records } = setUp({
+      link: LINK_TICKET_STATE.link,
+      serverContext: { appSignInFlow: 'flow-1' },
+    });
+
+    await expect(hook(ACCOUNT, context)).resolves.toBe(false);
+
+    expect(records.size).toBe(0);
   });
 });

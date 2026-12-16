@@ -146,8 +146,16 @@ How a native app signs in through a sign-in provider: it opens the provider in a
 _Avoid_: native login, mobile OAuth, deep-link sign-in
 
 **Link ticket**:
-A single-use, short-lived token a signed-in native app asks the server for, then opens app sign-in with, so the server links a sign-in provider to that app's user without a session in the browser.
-_Avoid_: link token, link code
+A single-use, short-lived token a signed-in native app asks the server for, then opens app sign-in with, so the server can link a sign-in provider to that app's user without a session in the browser. Nothing is linked until the app confirms the link with its link code.
+_Avoid_: link token
+
+**Pending link**:
+A link a link ticket started that passed every check at the provider's callback but is not yet written: the server keeps it until the app confirms it, and drops it if the app never does.
+_Avoid_: held-back link, unconfirmed account
+
+**Link code**:
+The single-use code the server sends the native app for a pending link. The app confirms the link with it, its PKCE verifier and the session that asked for the link ticket.
+_Avoid_: link ticket (the request that starts a link), sign-in code (an app sign-in's)
 
 **Session**:
 A signed-in period of use by a registered or anonymous user.

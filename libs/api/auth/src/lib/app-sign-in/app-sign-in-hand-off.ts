@@ -47,6 +47,12 @@ export interface AppSignInHandOff {
    */
   readonly forgetNewSession: () => void;
 
+  /**
+   * Whether the account create hook held a link ticket's link back but
+   * couldn't keep it, so better-auth's refusal was an outage (#1049).
+   */
+  readonly holdBackFailed: boolean;
+
   /** This server's issuer, the one discovery publishes, sent to the app as `iss`. */
   readonly issuer: string;
 
@@ -184,12 +190,17 @@ function refusedAtApp(handOff: AppSignInHandOff, flow: AppSignInFlow, code: AppS
   });
 }
 
+/** A pending link the hand-off couldn't keep or read: the app is told to try again (#1049). */
+const HOLD_BACK_LOST = 'lost';
+
 /**
  * A link ticket's link that better-auth held back (#1049). The account create
  * hook stopped the write after every check passed, so better-auth answered
  * `unable_to_link_account` to the flow's return page; the pending link, kept
- * by the flow, tells that apart from a real refusal. With none, the refusal
- * is left for the return page to carry to the app.
+ * by the flow, tells that apart from a real refusal. A hold-back that
+ * couldn't be kept, or read here, is an outage the app hears as
+ * APP_SIGN_IN_UNAVAILABLE. With neither, the refusal is real, and is left
+ * for the return page to carry to the app.
  */
 async function handOffPendingLink(handOff: AppSignInHandOff, flowId: string): Promise<string | undefined> {
   let pending: PendingLinkRecord | null;
@@ -197,11 +208,15 @@ async function handOffPendingLink(handOff: AppSignInHandOff, flowId: string): Pr
     pending = await handOff.store.takePendingLink(flowId);
   } catch (error) {
     // eslint-disable-next-line bge/no-dropped-log-error -- better-auth's logger, not Nest's: betterAuthLogger moves an Error argument into err (#1426)
-    handOff.logger.error('Could not read the held-back link of an app sign-in', error);
-    return undefined;
+    handOff.logger.error('Could not read the pending link of an app sign-in', error);
+    return handOffLink(handOff, flowId, HOLD_BACK_LOST);
   }
 
-  return pending === null ? undefined : handOffLink(handOff, flowId, pending);
+  if (pending !== null) {
+    return handOffLink(handOff, flowId, pending);
+  }
+
+  return handOff.holdBackFailed ? handOffLink(handOff, flowId, HOLD_BACK_LOST) : undefined;
 }
 
 /**
@@ -209,7 +224,7 @@ async function handOffPendingLink(handOff: AppSignInHandOff, flowId: string): Pr
  * the app with its `state` and this server's issuer. Only a link flow is
  * answered so, so a sign-in can never read as a link.
  *
- * A held-back link (`pending`) goes to the app as a single-use link code
+ * A pending link (`pending`) goes to the app as a single-use link code
  * bound to the flow's PKCE challenge: the app confirms it with its verifier
  * and the session that minted the link ticket, and only then is the account
  * written. A link ticket opened in someone else's browser thus links nothing,
@@ -222,7 +237,7 @@ async function handOffPendingLink(handOff: AppSignInHandOff, flowId: string): Pr
 async function handOffLink(
   handOff: AppSignInHandOff,
   flowId: string,
-  pending: PendingLinkRecord | null,
+  pending: PendingLinkRecord | typeof HOLD_BACK_LOST | null,
 ): Promise<string> {
   let flow: AppSignInFlow | null;
   try {
@@ -243,6 +258,10 @@ async function handOffLink(
 
   if (pending === null) {
     return appReturnUrl(flow.returnAddress, { state: flow.state, iss: handOff.issuer });
+  }
+
+  if (pending === HOLD_BACK_LOST) {
+    return refusedAtApp(handOff, flow, APP_SIGN_IN_UNAVAILABLE);
   }
 
   let code: string;

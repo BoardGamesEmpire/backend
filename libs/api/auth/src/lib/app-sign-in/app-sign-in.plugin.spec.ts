@@ -377,8 +377,9 @@ describe('appSignIn', () => {
       await expect(store.redeemLinkTicket(linkTicket)).resolves.not.toBeNull();
     });
 
-    // better-auth's callback link branch writes the account from `link`. Its
-    // session check needs an encrypted token whose key isn't exported, so the
+    // better-auth's callback link branch checks the link from `link`, and the
+    // account create hook holds it back for the app to confirm. Its session
+    // check needs an encrypted token whose key isn't exported, so the
     // session's id rides the server context for the linking gate (#1049).
     it('starts a link: a link flow, the flow and session ids in the server context, and link in the state, with no encrypted session token (#1049)', async () => {
       const base = memoryAuthStorage(new Keyv({ throwOnErrors: true }));
@@ -444,7 +445,7 @@ describe('appSignIn', () => {
       );
 
     /** A signed-in app and a link code the callback issued for its session. */
-    const heldBack = async (auth: Instance, email?: string) => {
+    const pendingLink = async (auth: Instance, email?: string) => {
       const signedIn = await signedInApp(auth, email);
       const store = createAppSignInStore(signedIn.context.internalAdapter);
       const code = await store.issueLinkCode({
@@ -462,9 +463,9 @@ describe('appSignIn', () => {
 
     // The account is written only now, from the app that holds the verifier
     // and the session that minted the link ticket (#1049).
-    it('writes the held-back account when the app confirms with the code, its verifier and the minting session (#1049)', async () => {
+    it('writes the pending link’s account when the app confirms with the code, its verifier and the minting session (#1049)', async () => {
       const auth = createInstance();
-      const { user, headers, code } = await heldBack(auth);
+      const { user, headers, code } = await pendingLink(auth);
 
       const response = await postLink(auth, headers, { code, code_verifier: VERIFIER });
 
@@ -481,9 +482,12 @@ describe('appSignIn', () => {
     // One code for every refusal; each uses the code up (#1049).
     it('refuses a wrong verifier, another session of the same user and another user, with APP_SIGN_IN_CODE_INVALID, linking nothing (#1049)', async () => {
       const auth = createInstance();
-      const refusal = { code: 'APP_SIGN_IN_CODE_INVALID', message: 'rendered:errors.auth.app_sign_in_code_invalid' };
+      const refusal = {
+        code: 'APP_SIGN_IN_CODE_INVALID',
+        message: 'rendered:errors.auth.app_sign_in_link_code_invalid',
+      };
 
-      const wrongVerifier = await heldBack(auth, 'wrong-verifier@example.test');
+      const wrongVerifier = await pendingLink(auth, 'wrong-verifier@example.test');
       const first = await postLink(auth, wrongVerifier.headers, {
         code: wrongVerifier.code,
         code_verifier: 'w'.repeat(43),
@@ -493,7 +497,7 @@ describe('appSignIn', () => {
       const used = await postLink(auth, wrongVerifier.headers, { code: wrongVerifier.code, code_verifier: VERIFIER });
       await expect(used.json()).resolves.toEqual(refusal);
 
-      const otherSession = await heldBack(auth, 'other-session@example.test');
+      const otherSession = await pendingLink(auth, 'other-session@example.test');
       const newer = await otherSession.context.internalAdapter.createSession(otherSession.user.id);
       const fromNewer = await postLink(
         auth,
@@ -502,7 +506,7 @@ describe('appSignIn', () => {
       );
       await expect(fromNewer.json()).resolves.toEqual(refusal);
 
-      const victim = await heldBack(auth, 'held-back-for@example.test');
+      const victim = await pendingLink(auth, 'pending-for@example.test');
       const someoneElse = await signedInApp(auth, 'someone-else@example.test');
       const fromSomeoneElse = await postLink(auth, someoneElse.headers, { code: victim.code, code_verifier: VERIFIER });
       await expect(fromSomeoneElse.json()).resolves.toEqual(refusal);
@@ -514,7 +518,7 @@ describe('appSignIn', () => {
 
     it('refuses no session with 401 and a body it can’t read with APP_SIGN_IN_REQUEST_INVALID, keeping the code (#1049)', async () => {
       const auth = createInstance();
-      const { headers, code } = await heldBack(auth);
+      const { headers, code } = await pendingLink(auth);
 
       expect((await postLink(auth, {}, { code, code_verifier: VERIFIER })).status).toBe(401);
       const malformed = await postLink(auth, headers, { code });
@@ -528,7 +532,7 @@ describe('appSignIn', () => {
     // app's confirmation (#1049).
     it('answers 409 account_already_linked_to_different_user when another user linked the identity since (#1049)', async () => {
       const auth = createInstance();
-      const { user, headers, code, context } = await heldBack(auth);
+      const { user, headers, code, context } = await pendingLink(auth);
       const other = await signedInApp(auth, 'linked-first@example.test');
       await context.internalAdapter.createAccount({ ...ACCOUNT, userId: other.user.id });
 
@@ -544,7 +548,7 @@ describe('appSignIn', () => {
 
     it('answers 200 without a second row when the identity is already the user’s (#1049)', async () => {
       const auth = createInstance();
-      const { user, headers, code, context } = await heldBack(auth);
+      const { user, headers, code, context } = await pendingLink(auth);
       await context.internalAdapter.createAccount({ ...ACCOUNT, userId: user.id });
 
       const response = await postLink(auth, headers, { code, code_verifier: VERIFIER });
