@@ -192,6 +192,11 @@ describe('linking a sign-in provider from a native app (#1049)', () => {
 
     await expect(linkedRows(actor.user.id, claims.sub)).resolves.toBe(1);
     await expect(linkedRows(someoneElse.user.id, claims.sub)).resolves.toBe(0);
+    // The browser keeps its cookie as well as its session: a callback that
+    // cleared the cookie would sign the browser out while the session lived.
+    expect(cookiePairs(result.callback.setCookie).filter((pair) => CREDENTIAL_COOKIE.test(pair.split('=')[0]))).toEqual(
+      [],
+    );
     await expect(sessionUserOf({ Cookie: browserCookie })).resolves.toBe(someoneElse.user.id);
   });
 
