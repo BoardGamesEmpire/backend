@@ -146,6 +146,54 @@ describe('RecentEndings', () => {
     expect(jest.getTimerCount()).toBe(1);
   });
 
+  // A handshake can spend longer than the time on its locale lookup, after it
+  // read its session, and must still find the end when it is checked.
+  it('keeps an end past its time while a handshake that began before it runs (#1535)', () => {
+    jest.useFakeTimers();
+    const recent = new RecentEndings();
+    const finish = recent.handshake();
+
+    recent.remember(sessionEnding('session-1'));
+    recent.remember(userEnding(1000));
+    jest.advanceTimersByTime(3 * CONNECTING_REFUSAL_TTL_MS);
+    expect(recent.ends(data(0, 'session-1'))).toBe(true);
+    expect(recent.ends(data(999, 'session-2'))).toBe(true);
+
+    finish();
+    jest.advanceTimersByTime(CONNECTING_REFUSAL_TTL_MS);
+    expect(recent.ends(data(0, 'session-1'))).toBe(false);
+    expect(recent.ends(data(999, 'session-2'))).toBe(false);
+  });
+
+  // It read a session the end had already removed, so it was refused then.
+  it('forgets an end on time while only handshakes that began after it run (#1535)', () => {
+    jest.useFakeTimers();
+    const recent = new RecentEndings();
+
+    recent.remember(sessionEnding('session-1'));
+    recent.handshake();
+    jest.advanceTimersByTime(CONNECTING_REFUSAL_TTL_MS);
+
+    expect(recent.ends(data(0, 'session-1'))).toBe(false);
+  });
+
+  it('marks a handshake finished however often it is told (#1535)', () => {
+    jest.useFakeTimers();
+    const recent = new RecentEndings();
+    const first = recent.handshake();
+    const second = recent.handshake();
+
+    recent.remember(sessionEnding('session-1'));
+    first();
+    first();
+    jest.advanceTimersByTime(CONNECTING_REFUSAL_TTL_MS);
+    expect(recent.ends(data(0, 'session-1'))).toBe(true);
+
+    second();
+    jest.advanceTimersByTime(CONNECTING_REFUSAL_TTL_MS);
+    expect(recent.ends(data(0, 'session-1'))).toBe(false);
+  });
+
   it('holds the process open with none of its timers (#1535)', () => {
     const scheduled = jest.spyOn(global, 'setTimeout');
     const recent = new RecentEndings();

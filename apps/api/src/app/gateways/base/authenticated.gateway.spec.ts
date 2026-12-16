@@ -53,6 +53,7 @@ const connection = ({
       auth: token === null ? {} : { token },
       headers: { ...(acceptLanguage && { 'accept-language': acceptLanguage }), ...headers },
     },
+    conn: { once: jest.fn(), off: jest.fn() },
     data: {},
     join: jest.fn(),
     onAny: jest.fn(),

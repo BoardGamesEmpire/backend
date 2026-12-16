@@ -52,7 +52,7 @@ import {
   endSessionOnEveryNamespace,
   MAX_TIMER_DELAY_MS,
 } from './authenticated.gateway';
-import { SESSION_ENDED_EVENT } from './session-endings';
+import { CONNECTING_REFUSAL_TTL_MS, SESSION_ENDED_EVENT } from './session-endings';
 import { WsFrameScope } from './ws-frame-scope';
 import { WsSessionGuard } from './ws-session';
 import { WsTranslator } from './ws-translator';
@@ -815,6 +815,51 @@ describe('AuthenticatedGateway (over a real socket)', () => {
       await resolving;
       expect(auth.lookups).toHaveLength(1);
       endSessionOnEveryNamespace({ kind: 'session', sessionId: sessionIdOf(user), userId: user });
+      releaseLocale();
+
+      const socketId = await accepted;
+      expect(await closing).toEqual(ended);
+      expect(logged).not.toHaveBeenCalledWith(expect.stringContaining(`WS connected: socketId=${socketId} `));
+    });
+
+    // A locale lookup has no deadline of its own, so a handshake can outlast
+    // the time an end is remembered for. The end is kept until it finishes.
+    it('closes a socket whose handshake read the session before it ended and ran longer than an end is remembered', async () => {
+      const user = 'user-ending-before-a-slow-join';
+      const logged = spy(jest.spyOn(Logger.prototype, 'log'));
+      // The record's timers are captured rather than waited out, so the test can let their time pass at once.
+      const forgets: (() => void)[] = [];
+      const schedule = global.setTimeout;
+      spy(
+        jest.spyOn(global, 'setTimeout').mockImplementation(((callback: () => void, ms?: number) => {
+          if (ms === CONNECTING_REFUSAL_TTL_MS) {
+            forgets.push(callback);
+            return schedule(() => undefined, 2 ** 31 - 1).unref();
+          }
+
+          return schedule(callback, ms);
+        }) as typeof setTimeout),
+      );
+      let releaseLocale: () => void = () => undefined;
+      let localeStarted: () => void = () => undefined;
+      const resolving = new Promise<void>((resolve) => (localeStarted = resolve));
+      const held = new Promise<void>((resolve) => (releaseLocale = resolve));
+      resolveLocale.mockImplementationOnce(async () => {
+        localeStarted();
+        await held;
+        return FALLBACK_LOCALE;
+      });
+      const socket = socketAs(user, 'marked');
+      const closing = closedFor(socket);
+      const accepted = new Promise<string | undefined>((resolve) => socket.once('connect', () => resolve(socket.id)));
+
+      socket.connect();
+      await resolving;
+      endSessionOnEveryNamespace({ kind: 'session', sessionId: sessionIdOf(user), userId: user });
+      // One end on each namespace, whose time passes twice while the handshake runs.
+      expect(forgets).not.toHaveLength(0);
+      forgets.splice(0).forEach((forget) => forget());
+      forgets.splice(0).forEach((forget) => forget());
       releaseLocale();
 
       const socketId = await accepted;

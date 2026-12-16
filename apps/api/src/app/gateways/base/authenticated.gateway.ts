@@ -82,8 +82,11 @@ export function endSessionOnEveryNamespace(ending: SessionEnding): void {
 /**
  * Sends `ending` to the other api processes on `namespace`. The adapter is
  * called directly, as the namespace's `serverSideEmit` does, because the
- * namespace drops what it returns: a cluster adapter's write to Redis returns
- * a promise, which would otherwise reject unhandled. Never throws.
+ * namespace drops what it returns: a cluster adapter that writes to Redis
+ * returns a promise, which would otherwise reject unhandled. The streams
+ * adapter the api runs returns one that resolves at once, and drops the
+ * `PUBLISH` it starts, which `RedisIoAdapter` makes resolve when Redis
+ * refuses it. Never throws.
  */
 function tellPeers(namespace: Namespace, ending: SessionEnding): void {
   try {
@@ -111,6 +114,12 @@ export const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
 
 /** Each socket's expiry timer, replaced each time it is armed again (#1535). */
 const expiryTimers = new WeakMap<Socket, NodeJS.Timeout>();
+
+/**
+ * What marks each accepted socket's handshake finished in its namespace's
+ * {@link RecentEndings}, once `handleConnection` has checked it (#1535).
+ */
+const handshakesRunning = new WeakMap<Socket, () => void>();
 
 /** What the client is told for each session `buildWsClientData` refuses. */
 const REFUSAL_KEYS: Record<WsRefusalReason, I18nPath> = {
@@ -208,7 +217,26 @@ export abstract class AuthenticatedGateway implements OnGatewayInit, OnGatewayCo
 
     authenticated.set(namespace, { end, recent });
     namespace.use((client, next) => {
-      void this.admit(client).then(next);
+      // Marked from before the session is read until `handleConnection` checks the socket against the ends,
+      // so none it must be refused for is forgotten first. A refused handshake, or one whose connection closes
+      // before socket.io accepts it, never reaches `handleConnection`, so each of those finishes it too.
+      const finish = recent.handshake();
+      const finished = (): void => {
+        finish();
+        client.conn.off('close', finished);
+      };
+
+      client.conn.once('close', finished);
+
+      void this.admit(client).then((refusal) => {
+        if (refusal) {
+          finished();
+        } else {
+          handshakesRunning.set(client, finished);
+        }
+
+        next(refusal);
+      });
     });
 
     // Armed once the socket is accepted, not in the middleware: a socket that never connects never disconnects
@@ -246,7 +274,8 @@ export abstract class AuthenticatedGateway implements OnGatewayInit, OnGatewayCo
    * handshake read the session, and before the socket was accepted, where an
    * end finds it in no room, or in its rooms but not yet among the
    * namespace's sockets. The namespace remembers
-   * each end for a moment, by session and by user, to refuse it here (#1535).
+   * each end for a moment, by session and by user, to refuse it here, and
+   * for as long as a handshake that began before it runs (#1535).
    * A socket already being closed, as by another gateway on the same
    * namespace, is passed over without a word.
    */
@@ -258,11 +287,15 @@ export abstract class AuthenticatedGateway implements OnGatewayInit, OnGatewayCo
       return;
     }
 
+    const ended = authenticated.get(client.nsp)?.recent.ends(client.data) ?? false;
+    handshakesRunning.get(client)?.();
+    handshakesRunning.delete(client);
+
     if (isRefused(client)) {
       return;
     }
 
-    if (authenticated.get(client.nsp)?.recent.ends(client.data)) {
+    if (ended) {
       this.closeEndedSession(client);
       return;
     }

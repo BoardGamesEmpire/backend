@@ -54,7 +54,12 @@ describe('the WebSocket error envelope (#1260)', () => {
 });
 
 describe('refuseSocket', () => {
-  const socket = () => ({ emit: jest.fn(), disconnect: jest.fn() }) as unknown as Socket;
+  const socket = () => {
+    const rooms = new Set(['socket-1', 'user:u1', 'live:topic']);
+    const leave = jest.fn((room: string) => void rooms.delete(room));
+
+    return { id: 'socket-1', rooms, emit: jest.fn(), leave, disconnect: jest.fn() } as unknown as Socket;
+  };
 
   it('tells the client why, then disconnects it', async () => {
     const client = socket();
@@ -78,6 +83,28 @@ describe('refuseSocket', () => {
     expect(client.emit).toHaveBeenCalledTimes(1);
     expect(client.emit).toHaveBeenCalledWith(WsErrorEvents.AuthError, wsErrorPayload(401, 'signed out'));
     expect(client.disconnect).toHaveBeenCalledTimes(1);
+  });
+
+  // A broadcast sent while auth:error flushes would otherwise reach a socket whose session has ended.
+  it('takes the socket out of its rooms as it tells it, all but its own (#1535)', () => {
+    const client = socket();
+
+    void refuseSocket(client, wsErrorPayload(401, 'gone'));
+
+    expect(client.emit).toHaveBeenCalledWith(WsErrorEvents.AuthError, wsErrorPayload(401, 'gone'));
+    expect([...client.rooms]).toEqual(['socket-1']);
+    expect(client.disconnect).not.toHaveBeenCalled();
+  });
+
+  // The live sweep awaits every refusal it asked for as the socket's closing.
+  it('resolves a second refusal only once the socket is closed (#1535)', async () => {
+    const client = socket();
+
+    const first = refuseSocket(client, wsErrorPayload(401, 'signed out'));
+    await refuseSocket(client, wsErrorPayload(401, 'swept'));
+
+    expect(client.disconnect).toHaveBeenCalledTimes(1);
+    await first;
   });
 
   it('refuses each socket on its own (#1535)', async () => {

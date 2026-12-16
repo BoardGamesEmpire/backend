@@ -18,7 +18,8 @@ export const SESSION_ENDED_EVENT = 'bge:session-ended';
  * just before the end reaches its rooms only after the rest of its handshake,
  * a locale lookup among it, and is accepted a tick later, so the end has to
  * outlast that, not just a tick. Each entry is dropped after it, so that the
- * record stays small.
+ * record stays small, unless a handshake that began before the end is still
+ * running: the entry is kept until it finishes, however long it takes.
  */
 export const CONNECTING_REFUSAL_TTL_MS = 10_000;
 
@@ -90,6 +91,12 @@ interface Remembered<T> {
  * in any room. Remembering the end by session and by user, rather than by the
  * sockets it found, covers that socket too, and reads nothing from Redis.
  *
+ * Each handshake is marked from its start until its socket is checked, or it
+ * is refused, or its connection closes ({@link handshake}). An end is kept
+ * past its time while a handshake that began before it is still marked, so a
+ * handshake slower than the time can't outlast the end it must be refused
+ * for.
+ *
  * A user-wide end keeps the latest revoked-before time per user, the greatest
  * one, as better-auth does: every session created before an earlier time was
  * created before the later one too. Remembering an end again restarts its
@@ -99,7 +106,27 @@ export class RecentEndings {
   private readonly sessions = new Map<string, Remembered<true>>();
   private readonly users = new Map<string, Remembered<number>>();
 
-  /** Remembers `ending` for {@link CONNECTING_REFUSAL_TTL_MS}. */
+  /**
+   * Orders handshakes and ends: each is numbered as it begins or is
+   * remembered, so a handshake numbered below an end began before it.
+   */
+  private sequence = 0;
+
+  /** The numbers of the handshakes still running, oldest first, as a `Set` keeps them. */
+  private readonly handshakes = new Set<number>();
+
+  /**
+   * Marks a handshake as running, from before it reads its session. The
+   * function returned marks it finished, and may be called more than once.
+   */
+  handshake(): () => void {
+    const started = ++this.sequence;
+    this.handshakes.add(started);
+
+    return () => void this.handshakes.delete(started);
+  }
+
+  /** Remembers `ending` for {@link CONNECTING_REFUSAL_TTL_MS}, or until the handshakes running before it finish. */
   remember(ending: SessionEnding): void {
     if (ending.kind === 'session') {
       this.keep(this.sessions, ending.sessionId, true);
@@ -119,8 +146,26 @@ export class RecentEndings {
 
   private keep<T>(entries: Map<string, Remembered<T>>, key: string, value: T): void {
     clearTimeout(entries.get(key)?.timer);
-    const timer = setTimeout(() => entries.delete(key), CONNECTING_REFUSAL_TTL_MS);
-    timer.unref();
-    entries.set(key, { timer, value });
+    const remembered = ++this.sequence;
+    const arm = (): void => {
+      const timer = setTimeout(() => {
+        if (this.runningSince(remembered)) {
+          arm();
+        } else {
+          entries.delete(key);
+        }
+      }, CONNECTING_REFUSAL_TTL_MS);
+      timer.unref();
+      entries.set(key, { timer, value });
+    };
+
+    arm();
+  }
+
+  /** Whether a handshake that began before the end numbered `remembered` is still running. */
+  private runningSince(remembered: number): boolean {
+    const oldest = this.handshakes.values().next();
+
+    return !oldest.done && oldest.value < remembered;
   }
 }

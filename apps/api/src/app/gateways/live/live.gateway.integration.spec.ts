@@ -12,6 +12,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Namespace } from 'socket.io';
 import type { Socket as ClientSocket } from 'socket.io-client';
+import { endSessionOnEveryNamespace } from '../base/authenticated.gateway';
 import { LiveFrameOrder } from './live-frame-order';
 import { SocketLivePublisher } from './socket-live.publisher';
 import type { Frame, LiveHarness, NoteState, NoteTopicType, SubscribeAnswer } from './testing/live-harness';
@@ -436,6 +437,28 @@ describe('LiveGateway (over a real socket) (#1533)', () => {
 
       expect(membersOf(topic)).toEqual([]);
       expect(await namespace.in(liveTopicRoom(topic)).fetchSockets()).toEqual([]);
+    });
+
+    // A socket being refused stays connected while its auth:error flushes, so
+    // checking only `connected` would join it to a room it would hear until
+    // the disconnect (#1535).
+    it('never joins a socket whose session ended while authorize ran (#1535)', async () => {
+      // A user of its own: each namespace remembers the end, and would refuse the user's next socket.
+      const user = 'user-ending-mid-subscribe';
+      const socket = await connectedAs(user);
+      const topic = noteTopic(user, 'groceries');
+      const held = holdNextAuthorize();
+      const told = new Promise<WsErrorPayload>((resolve) => socket.once(WsErrorEvents.AuthError, resolve));
+
+      socket.emit(LiveEvents.Subscribe, { correlationId: randomUUID(), topic });
+      await held.started;
+      endSessionOnEveryNamespace({ kind: 'session', sessionId: sessionIdOf(user), userId: user });
+      expect(await told).toMatchObject({ statusCode: 401 });
+      held.release();
+      await held.answered;
+
+      expect(socket.connected).toBe(true);
+      expect(membersOf(topic)).toEqual([]);
     });
 
     // A later frame about the same live topic decides, so an older allow that

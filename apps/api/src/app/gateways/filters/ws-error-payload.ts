@@ -77,12 +77,14 @@ export class WsConnectionRefusal extends Error {
 }
 
 /**
- * Sockets {@link refuseSocket} is closing or has closed. A socket is refused
- * once: a second refusal inside the flush window, such as the live sweep's
- * just after a sign-out closed the socket, would have a screen reader
- * announce the same error twice (#1535).
+ * Sockets {@link refuseSocket} is closing or has closed, each with the closing
+ * it began. A socket is refused once: a second refusal inside the flush
+ * window, such as the live sweep's just after a sign-out closed the socket,
+ * would have a screen reader announce the same error twice (#1535). A second
+ * caller is handed the first closing, so its promise too resolves only once
+ * the socket is closed.
  */
-const refused = new WeakSet<Socket>();
+const refused = new WeakMap<Socket, Promise<void>>();
 
 /** Whether {@link refuseSocket} is already closing `client`, or has closed it (#1535). */
 export function isRefused(client: Socket): boolean {
@@ -96,16 +98,32 @@ export function isRefused(client: Socket): boolean {
  * it authenticated with, which may still be live. socket.io's client closes
  * the connection itself once no namespace is left on it.
  *
- * Does nothing for a socket it is already refusing, or has refused, whoever
- * asked first (#1535).
+ * The socket leaves its rooms as it is told, so nothing broadcast while the
+ * refusal flushes reaches it (#1535). `auth:error` goes to the socket itself,
+ * not through a room, so it is still delivered.
+ *
+ * For a socket it is already refusing, or has refused, whoever asked first,
+ * it sends nothing and resolves with that first closing (#1535).
  */
-export async function refuseSocket(client: Socket, payload: WsErrorPayload): Promise<void> {
-  if (refused.has(client)) {
-    return;
+export function refuseSocket(client: Socket, payload: WsErrorPayload): Promise<void> {
+  const closing = refused.get(client);
+  if (closing) {
+    return closing;
   }
 
-  refused.add(client);
+  const refusing = closeRefused(client, payload);
+  refused.set(client, refusing);
+  return refusing;
+}
+
+async function closeRefused(client: Socket, payload: WsErrorPayload): Promise<void> {
   client.emit(WsErrorEvents.AuthError, payload);
+  for (const room of client.rooms) {
+    if (room !== client.id) {
+      void client.leave(room);
+    }
+  }
+
   await setTimeout(AUTH_ERROR_FLUSH_MS);
   client.disconnect();
 }

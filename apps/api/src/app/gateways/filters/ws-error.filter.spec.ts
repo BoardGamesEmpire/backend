@@ -437,7 +437,13 @@ describe('WsErrorFilter', () => {
  * was sent on, and its raw payload.
  */
 function hostFor(pattern: string, data: unknown) {
-  const client = { id: 'socket-1', emit: jest.fn(), disconnect: jest.fn() };
+  const client = {
+    id: 'socket-1',
+    rooms: new Set(['socket-1']),
+    emit: jest.fn(),
+    leave: jest.fn(),
+    disconnect: jest.fn(),
+  };
   const host = {
     switchToWs: () => ({ getClient: () => client, getPattern: () => pattern, getData: () => data }),
   } as unknown as ArgumentsHost;
