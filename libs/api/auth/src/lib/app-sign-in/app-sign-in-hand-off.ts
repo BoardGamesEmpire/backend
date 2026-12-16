@@ -1,7 +1,7 @@
 import type { AppSignInErrorCode } from './app-sign-in-codes';
 import { APP_SIGN_IN_FLOW_INVALID, APP_SIGN_IN_UNAVAILABLE } from './app-sign-in-codes';
 import { appSignInReturnPage } from './app-sign-in-paths';
-import type { AppSignInFlow, AppSignInStore } from './app-sign-in-store';
+import type { AppSignInFlow, AppSignInStore, PendingLinkRecord } from './app-sign-in-store';
 import { appReturnUrl } from './return-address';
 import { withoutSessionCredentials } from './session-credentials';
 
@@ -76,8 +76,8 @@ export interface AppSignInHandOff {
  * browser goes next, or `undefined` to leave the callback's response as it
  * is. That is the answer when the callback isn't an app sign-in's, or created
  * no session, which then passes untouched, and when the sign-in was refused.
- * A link started from a link ticket creates no session either; one that went
- * through is finished by {@link handOffLink} (#1049).
+ * A link started from a link ticket creates no session either, and is
+ * finished by {@link handOffLink} (#1049).
  *
  * The session the callback created belongs to the app, not the browser. Its
  * credentials come off the response, and the request forgets it created one,
@@ -109,10 +109,16 @@ export async function handOffAppSignIn(handOff: AppSignInHandOff): Promise<strin
 
   if (created === null) {
     const link = handOff.oauthState?.['link'];
-    const linked =
-      typeof link === 'object' && link !== null && handOff.callbackLocation === appSignInReturnPage(flowId);
+    if (typeof link !== 'object' || link === null) {
+      return undefined;
+    }
 
-    return linked ? handOffLink(handOff, flowId) : undefined;
+    const returnPage = appSignInReturnPage(flowId);
+    if (handOff.callbackLocation === returnPage) {
+      return handOffLink(handOff, flowId, null);
+    }
+
+    return handOff.callbackLocation?.startsWith(`${returnPage}&`) ? handOffPendingLink(handOff, flowId) : undefined;
   }
 
   if (handOff.responseHeaders !== undefined) {
@@ -179,18 +185,45 @@ function refusedAtApp(handOff: AppSignInHandOff, flow: AppSignInFlow, code: AppS
 }
 
 /**
- * Finishes a link started from a link ticket (#1049). better-auth's callback
- * link branch has written the account, created no session, and sent the
- * browser to the flow's return page; a refused link goes there too, with
- * `error` appended, and is left for the page to carry to the app. So this is
- * reached only for a link that went through.
- *
- * The app already holds the only session involved, so it gets no code: the
- * browser goes to the app with its `state` and this server's issuer, and the
- * app refreshes its linked providers. Only a link flow is answered so, so a
- * sign-in can never read as a finished link.
+ * A link ticket's link that better-auth held back (#1049). The account create
+ * hook stopped the write after every check passed, so better-auth answered
+ * `unable_to_link_account` to the flow's return page; the pending link, kept
+ * by the flow, tells that apart from a real refusal. With none, the refusal
+ * is left for the return page to carry to the app.
  */
-async function handOffLink(handOff: AppSignInHandOff, flowId: string): Promise<string> {
+async function handOffPendingLink(handOff: AppSignInHandOff, flowId: string): Promise<string | undefined> {
+  let pending: PendingLinkRecord | null;
+  try {
+    pending = await handOff.store.takePendingLink(flowId);
+  } catch (error) {
+    // eslint-disable-next-line bge/no-dropped-log-error -- better-auth's logger, not Nest's: betterAuthLogger moves an Error argument into err (#1426)
+    handOff.logger.error('Could not read the held-back link of an app sign-in', error);
+    return undefined;
+  }
+
+  return pending === null ? undefined : handOffLink(handOff, flowId, pending);
+}
+
+/**
+ * Finishes a link started from a link ticket (#1049), sending the browser to
+ * the app with its `state` and this server's issuer. Only a link flow is
+ * answered so, so a sign-in can never read as a link.
+ *
+ * A held-back link (`pending`) goes to the app as a single-use link code
+ * bound to the flow's PKCE challenge: the app confirms it with its verifier
+ * and the session that minted the link ticket, and only then is the account
+ * written. A link ticket opened in someone else's browser thus links nothing,
+ * since the code reaches only the device that opened the browser.
+ *
+ * Without one, better-auth's link branch wrote nothing new either: the
+ * identity was already linked to this user, and it only refreshed the row's
+ * tokens. The app gets no code, which means "already linked".
+ */
+async function handOffLink(
+  handOff: AppSignInHandOff,
+  flowId: string,
+  pending: PendingLinkRecord | null,
+): Promise<string> {
   let flow: AppSignInFlow | null;
   try {
     flow = await handOff.store.takeFlow(flowId);
@@ -208,5 +241,18 @@ async function handOffLink(handOff: AppSignInHandOff, flowId: string): Promise<s
     return refusedAtApp(handOff, flow, APP_SIGN_IN_FLOW_INVALID);
   }
 
-  return appReturnUrl(flow.returnAddress, { state: flow.state, iss: handOff.issuer });
+  if (pending === null) {
+    return appReturnUrl(flow.returnAddress, { state: flow.state, iss: handOff.issuer });
+  }
+
+  let code: string;
+  try {
+    code = await handOff.store.issueLinkCode({ ...pending, codeChallenge: flow.codeChallenge });
+  } catch (error) {
+    // eslint-disable-next-line bge/no-dropped-log-error -- better-auth's logger, not Nest's: betterAuthLogger moves an Error argument into err (#1426)
+    handOff.logger.error('Could not store the link code of an app sign-in', error);
+    return refusedAtApp(handOff, flow, APP_SIGN_IN_UNAVAILABLE);
+  }
+
+  return appReturnUrl(flow.returnAddress, { code, state: flow.state, iss: handOff.issuer });
 }

@@ -430,6 +430,130 @@ describe('appSignIn', () => {
     });
   });
 
+  describe('link', () => {
+    const ACCOUNT = { providerId: 'github', accountId: 'gh-1', accessToken: 'access', scope: 'read:user' };
+
+    /** A POST to the link route, with `body` as JSON. */
+    const postLink = (auth: Instance, headers: Record<string, string>, body: unknown): Promise<Response> =>
+      auth.handler(
+        new Request(`${ORIGIN}/api/auth${APP_SIGN_IN_PATHS.link}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', ...headers },
+          body: JSON.stringify(body),
+        }),
+      );
+
+    /** A signed-in app and a link code the callback issued for its session. */
+    const heldBack = async (auth: Instance, email?: string) => {
+      const signedIn = await signedInApp(auth, email);
+      const store = createAppSignInStore(signedIn.context.internalAdapter);
+      const code = await store.issueLinkCode({
+        userId: signedIn.user.id,
+        sessionId: signedIn.session.id,
+        codeChallenge: CHALLENGE,
+        account: ACCOUNT,
+      });
+
+      return { ...signedIn, store, code };
+    };
+
+    const accountsOf = async (auth: Instance, userId: string) =>
+      (await (await auth.$context).internalAdapter.findAccounts(userId)).map((account) => account.accountId);
+
+    // The account is written only now, from the app that holds the verifier
+    // and the session that minted the link ticket (#1049).
+    it('writes the held-back account when the app confirms with the code, its verifier and the minting session (#1049)', async () => {
+      const auth = createInstance();
+      const { user, headers, code } = await heldBack(auth);
+
+      const response = await postLink(auth, headers, { code, code_verifier: VERIFIER });
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get('cache-control')).toBe('no-store');
+      await expect(response.json()).resolves.toEqual({ providerId: 'github' });
+      await expect(accountsOf(auth, user.id)).resolves.toEqual(['gh-1']);
+
+      const again = await postLink(auth, headers, { code, code_verifier: VERIFIER });
+      expect(again.status).toBe(400);
+      await expect(again.json()).resolves.toMatchObject({ code: 'APP_SIGN_IN_CODE_INVALID' });
+    });
+
+    // One code for every refusal; each uses the code up (#1049).
+    it('refuses a wrong verifier, another session of the same user and another user, with APP_SIGN_IN_CODE_INVALID, linking nothing (#1049)', async () => {
+      const auth = createInstance();
+      const refusal = { code: 'APP_SIGN_IN_CODE_INVALID', message: 'rendered:errors.auth.app_sign_in_code_invalid' };
+
+      const wrongVerifier = await heldBack(auth, 'wrong-verifier@example.test');
+      const first = await postLink(auth, wrongVerifier.headers, {
+        code: wrongVerifier.code,
+        code_verifier: 'w'.repeat(43),
+      });
+      expect(first.status).toBe(400);
+      await expect(first.json()).resolves.toEqual(refusal);
+      const used = await postLink(auth, wrongVerifier.headers, { code: wrongVerifier.code, code_verifier: VERIFIER });
+      await expect(used.json()).resolves.toEqual(refusal);
+
+      const otherSession = await heldBack(auth, 'other-session@example.test');
+      const newer = await otherSession.context.internalAdapter.createSession(otherSession.user.id);
+      const fromNewer = await postLink(
+        auth,
+        { authorization: `Bearer ${newer.token}` },
+        { code: otherSession.code, code_verifier: VERIFIER },
+      );
+      await expect(fromNewer.json()).resolves.toEqual(refusal);
+
+      const victim = await heldBack(auth, 'held-back-for@example.test');
+      const someoneElse = await signedInApp(auth, 'someone-else@example.test');
+      const fromSomeoneElse = await postLink(auth, someoneElse.headers, { code: victim.code, code_verifier: VERIFIER });
+      await expect(fromSomeoneElse.json()).resolves.toEqual(refusal);
+
+      for (const { user } of [wrongVerifier, otherSession, victim, someoneElse]) {
+        await expect(accountsOf(auth, user.id)).resolves.toEqual([]);
+      }
+    });
+
+    it('refuses no session with 401 and a body it can’t read with APP_SIGN_IN_REQUEST_INVALID, keeping the code (#1049)', async () => {
+      const auth = createInstance();
+      const { headers, code } = await heldBack(auth);
+
+      expect((await postLink(auth, {}, { code, code_verifier: VERIFIER })).status).toBe(401);
+      const malformed = await postLink(auth, headers, { code });
+      expect(malformed.status).toBe(400);
+      await expect(malformed.json()).resolves.toMatchObject({ code: 'APP_SIGN_IN_REQUEST_INVALID' });
+
+      expect((await postLink(auth, headers, { code, code_verifier: VERIFIER })).status).toBe(200);
+    });
+
+    // Someone else linked the identity between the callback's check and the
+    // app's confirmation (#1049).
+    it('answers 409 account_already_linked_to_different_user when another user linked the identity since (#1049)', async () => {
+      const auth = createInstance();
+      const { user, headers, code, context } = await heldBack(auth);
+      const other = await signedInApp(auth, 'linked-first@example.test');
+      await context.internalAdapter.createAccount({ ...ACCOUNT, userId: other.user.id });
+
+      const response = await postLink(auth, headers, { code, code_verifier: VERIFIER });
+
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toEqual({
+        code: 'account_already_linked_to_different_user',
+        message: 'rendered:errors.auth.app_sign_in_link_taken',
+      });
+      await expect(accountsOf(auth, user.id)).resolves.toEqual([]);
+    });
+
+    it('answers 200 without a second row when the identity is already the user’s (#1049)', async () => {
+      const auth = createInstance();
+      const { user, headers, code, context } = await heldBack(auth);
+      await context.internalAdapter.createAccount({ ...ACCOUNT, userId: user.id });
+
+      const response = await postLink(auth, headers, { code, code_verifier: VERIFIER });
+
+      expect(response.status).toBe(200);
+      await expect(accountsOf(auth, user.id)).resolves.toEqual(['gh-1']);
+    });
+  });
+
   describe('return', () => {
     /** Starts a sign-in, then cancels it at the provider: where the callback sends the browser. */
     const cancelledAtProvider = async (auth: Instance, error: string, description?: string): Promise<URL> => {
@@ -621,13 +745,14 @@ describe('appSignIn', () => {
 
   // better-auth's own sign-in limit, which matches only paths starting with
   // `/sign-in` (#1019).
-  it('limits start, token and link ticket to three requests in ten seconds, and nothing else (#1019, #1049)', () => {
+  it('limits start, token, link ticket and link to three requests in ten seconds, and nothing else (#1019, #1049)', () => {
     const rules = appSignIn({ render: (key) => key, issuer: ORIGIN }).rateLimit;
     const ruleFor = (path: string) => rules.find((rule) => rule.pathMatcher(path));
 
     expect(ruleFor('/app-sign-in/start')).toMatchObject({ window: 10, max: 3 });
     expect(ruleFor('/app-sign-in/token')).toMatchObject({ window: 10, max: 3 });
     expect(ruleFor('/app-sign-in/link-ticket')).toMatchObject({ window: 10, max: 3 });
+    expect(ruleFor('/app-sign-in/link')).toMatchObject({ window: 10, max: 3 });
     for (const path of ['/app-sign-in/return', '/app-sign-in/start/x', '/app-sign-in', '/sign-in/social']) {
       expect(ruleFor(path)).toBeUndefined();
     }

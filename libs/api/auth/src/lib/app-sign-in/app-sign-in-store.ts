@@ -20,6 +20,8 @@ const RANDOM_LENGTH = 32;
 const FLOW_PREFIX = 'app-sign-in-flow:';
 const CODE_PREFIX = 'app-sign-in-code:';
 const LINK_TICKET_PREFIX = 'app-link-ticket:';
+const PENDING_LINK_PREFIX = 'app-link-pending:';
+const LINK_CODE_PREFIX = 'app-link-code:';
 
 /** A native app's sign-in request, kept while the person signs in at the provider (#1019). */
 export interface AppSignInFlow {
@@ -56,6 +58,37 @@ export interface LinkTicketRecord {
 }
 
 /**
+ * The account better-auth checked and was about to write for a link ticket's
+ * link (#1049), as its fields reach the account create hook: tokens already
+ * as better-auth stores them, and expiry times as ISO strings.
+ */
+export interface PendingAccount {
+  readonly accessToken?: string;
+  readonly accessTokenExpiresAt?: string;
+  readonly accountId: string;
+  readonly idToken?: string;
+  readonly providerId: string;
+  readonly refreshToken?: string;
+  readonly refreshTokenExpiresAt?: string;
+  readonly scope?: string;
+}
+
+/** A link the callback checked and held back for the app to confirm (#1049). */
+export interface PendingLinkRecord {
+  readonly account: PendingAccount;
+
+  /** The session that minted the link ticket, which must confirm the link. */
+  readonly sessionId: string;
+
+  readonly userId: string;
+}
+
+/** What a link code stands for: the pending link, and the challenge the app's verifier must match (#1049). */
+export interface LinkCodeRecord extends PendingLinkRecord {
+  readonly codeChallenge: string;
+}
+
+/**
  * The slice of better-auth's internal adapter the records go through: its
  * verification store, which is Redis here. A record is taken out with
  * `consumeVerificationValue`, once, and one past its expiry reads as gone.
@@ -69,6 +102,9 @@ export interface AppSignInStore {
   /** Records a single-use code standing for `record`, and returns the code. Only its hash is stored. */
   issueCode(record: AppSignInCodeRecord): Promise<string>;
 
+  /** Records a single-use link code standing for `record`, and returns the code. Only its hash is stored. */
+  issueLinkCode(record: LinkCodeRecord): Promise<string>;
+
   /** Records a single-use link ticket standing for `record`, and returns it. Only its hash is stored. */
   issueLinkTicket(record: LinkTicketRecord): Promise<string>;
 
@@ -78,14 +114,23 @@ export interface AppSignInStore {
   /** The record a code stands for, once: a second redeem, an unknown code or one that expired finds nothing. */
   redeemCode(code: string): Promise<AppSignInCodeRecord | null>;
 
+  /** The record a link code stands for, once: a second redeem, an unknown code or one that expired finds nothing. */
+  redeemLinkCode(code: string): Promise<LinkCodeRecord | null>;
+
   /** The record a link ticket stands for, once: a second redeem, an unknown ticket or one that expired finds nothing. */
   redeemLinkTicket(linkTicket: string): Promise<LinkTicketRecord | null>;
+
+  /** Holds a checked link back, by its flow, until the callback's hand-off. */
+  savePendingLink(flowId: string, record: PendingLinkRecord): Promise<void>;
 
   /**
    * The flow, once: a second take, or one after it expired, finds nothing.
    * So does a flow whose address is no longer one the server sends sign-ins to.
    */
   takeFlow(flowId: string): Promise<AppSignInFlow | null>;
+
+  /** The link held back for the flow, once. */
+  takePendingLink(flowId: string): Promise<PendingLinkRecord | null>;
 }
 
 const sha256Hex = (value: string): string => createHash('sha256').update(value).digest('hex');
@@ -120,6 +165,61 @@ function toCodeRecord(record: JsonObject | null): AppSignInCodeRecord | null {
   return { userId: record['userId'], codeChallenge: record['codeChallenge'] };
 }
 
+const OPTIONAL_ACCOUNT_FIELDS = [
+  'accessToken',
+  'accessTokenExpiresAt',
+  'idToken',
+  'refreshToken',
+  'refreshTokenExpiresAt',
+  'scope',
+] as const;
+
+function toPendingAccount(value: unknown): PendingAccount | null {
+  if (
+    typeof value !== 'object' ||
+    value === null ||
+    !('providerId' in value) ||
+    typeof value.providerId !== 'string' ||
+    !('accountId' in value) ||
+    typeof value.accountId !== 'string'
+  ) {
+    return null;
+  }
+
+  const account: Record<string, string> = { providerId: value.providerId, accountId: value.accountId };
+  for (const field of OPTIONAL_ACCOUNT_FIELDS) {
+    const fieldValue: unknown = field in value ? Reflect.get(value, field) : undefined;
+    if (typeof fieldValue === 'string') {
+      account[field] = fieldValue;
+    }
+  }
+
+  return { ...account, providerId: value.providerId, accountId: value.accountId };
+}
+
+function toPendingLinkRecord(record: JsonObject | null): PendingLinkRecord | null {
+  const account = toPendingAccount(record?.['account']);
+  if (
+    record === null ||
+    account === null ||
+    typeof record['userId'] !== 'string' ||
+    typeof record['sessionId'] !== 'string'
+  ) {
+    return null;
+  }
+
+  return { userId: record['userId'], sessionId: record['sessionId'], account };
+}
+
+function toLinkCodeRecord(record: JsonObject | null): LinkCodeRecord | null {
+  const pending = toPendingLinkRecord(record);
+  if (pending === null || typeof record?.['codeChallenge'] !== 'string') {
+    return null;
+  }
+
+  return { ...pending, codeChallenge: record['codeChallenge'] };
+}
+
 function toLinkTicketRecord(record: JsonObject | null): LinkTicketRecord | null {
   if (
     record === null ||
@@ -148,7 +248,9 @@ function toLinkTicketRecord(record: JsonObject | null): LinkTicketRecord | null 
  *
  * A link ticket (#1049) is kept from the app's request for one until the
  * start route reads it. It is single use too, and lives
- * {@link LINK_TICKET_LIFETIME_MS}.
+ * {@link LINK_TICKET_LIFETIME_MS}. A link the callback held back is kept by
+ * its flow until the hand-off, and its link code until the app confirms it;
+ * both live {@link APP_SIGN_IN_LIFETIME_MS}.
  */
 export function createAppSignInStore(store: VerificationStore, now: () => number = Date.now): AppSignInStore {
   const save = async (identifier: string, value: object, lifetimeMs = APP_SIGN_IN_LIFETIME_MS): Promise<void> => {
@@ -202,6 +304,33 @@ export function createAppSignInStore(store: VerificationStore, now: () => number
         LINK_TICKET_LIFETIME_MS,
       );
       return linkTicket;
+    },
+
+    async savePendingLink(flowId, record) {
+      await save(`${PENDING_LINK_PREFIX}${flowId}`, {
+        userId: record.userId,
+        sessionId: record.sessionId,
+        account: record.account,
+      });
+    },
+
+    async takePendingLink(flowId) {
+      return toPendingLinkRecord(await take(`${PENDING_LINK_PREFIX}${flowId}`));
+    },
+
+    async issueLinkCode(record) {
+      const code = generateRandomString(RANDOM_LENGTH);
+      await save(`${LINK_CODE_PREFIX}${sha256Hex(code)}`, {
+        userId: record.userId,
+        sessionId: record.sessionId,
+        codeChallenge: record.codeChallenge,
+        account: record.account,
+      });
+      return code;
+    },
+
+    async redeemLinkCode(code) {
+      return toLinkCodeRecord(await take(`${LINK_CODE_PREFIX}${sha256Hex(code)}`));
     },
 
     async redeemLinkTicket(linkTicket) {

@@ -240,4 +240,68 @@ describe('createAppSignInStore', () => {
 
     await expect(appSignIn.takeFlow(otherFlowId)).resolves.toBeNull();
   });
+
+  /** The account better-auth checked and was about to write, as the hook keeps it (#1049). */
+  const PENDING_ACCOUNT = {
+    providerId: 'authentik',
+    accountId: 'sub-1',
+    accessToken: 'access',
+    refreshToken: 'refresh',
+    idToken: 'id-token',
+    accessTokenExpiresAt: '2026-11-03T13:00:00.000Z',
+    scope: 'openid,email',
+  };
+
+  // The pending link waits from the callback's hook until its hand-off, in
+  // the same request, keyed by the flow, once (#1049).
+  it('keeps a pending link by its flow, and gives it back once (#1049)', async () => {
+    const { store, records } = memoryVerificationStore(now);
+    const appSignIn = createAppSignInStore(store, now);
+    const pending = { userId: 'user-1', sessionId: 'session-1', account: PENDING_ACCOUNT };
+
+    await appSignIn.savePendingLink('flow-1', pending);
+
+    expect([...records.keys()]).toEqual(['app-link-pending:flow-1']);
+    await expect(appSignIn.takePendingLink('flow-1')).resolves.toEqual(pending);
+    await expect(appSignIn.takePendingLink('flow-1')).resolves.toBeNull();
+  });
+
+  // The app confirms with this code; only its hash is stored, as a sign-in
+  // code's is, and it lives as long (#1049).
+  it('issues a link code, stores only its hash, redeems it once and not after ten minutes (#1049)', async () => {
+    const { store, records } = memoryVerificationStore(now);
+    const appSignIn = createAppSignInStore(store, now);
+    const record = { userId: 'user-1', sessionId: 'session-1', codeChallenge: CHALLENGE, account: PENDING_ACCOUNT };
+
+    const code = await appSignIn.issueLinkCode(record);
+
+    expect(code).toMatch(/^[A-Za-z0-9_-]{32}$/);
+    expect([...records.keys()]).toEqual([`app-link-code:${sha256Hex(code)}`]);
+    expect([...records.values()][0].expiresAt.getTime()).toBe(clock + APP_SIGN_IN_LIFETIME_MS);
+    await expect(appSignIn.redeemLinkCode(code)).resolves.toEqual(record);
+    await expect(appSignIn.redeemLinkCode(code)).resolves.toBeNull();
+
+    const late = await appSignIn.issueLinkCode(record);
+    clock += APP_SIGN_IN_LIFETIME_MS + 1;
+    await expect(appSignIn.redeemLinkCode(late)).resolves.toBeNull();
+  });
+
+  it('reads a pending link or link code without its account’s provider or id as nothing (#1049)', async () => {
+    const { store, records } = memoryVerificationStore(now);
+    const appSignIn = createAppSignInStore(store, now);
+    await appSignIn.savePendingLink('flow-1', { userId: 'u', sessionId: 's', account: PENDING_ACCOUNT });
+    const code = await appSignIn.issueLinkCode({
+      userId: 'u',
+      sessionId: 's',
+      codeChallenge: CHALLENGE,
+      account: PENDING_ACCOUNT,
+    });
+    for (const [identifier, record] of records) {
+      const value = JSON.parse(record.value) as { account: Record<string, unknown> };
+      records.set(identifier, { ...record, value: JSON.stringify({ ...value, account: { accountId: 'sub-1' } }) });
+    }
+
+    await expect(appSignIn.takePendingLink('flow-1')).resolves.toBeNull();
+    await expect(appSignIn.redeemLinkCode(code)).resolves.toBeNull();
+  });
 });

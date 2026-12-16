@@ -1,3 +1,4 @@
+import { hasRequestState } from '@better-auth/core/context';
 import type { I18nPath } from '@bge/i18n';
 import {
   addOAuthServerContext,
@@ -18,6 +19,7 @@ import { NEEDS_RECENT_SIGN_IN_MESSAGE, PROVIDER_LINK_NEEDS_RECENT_SIGN_IN } from
 import { isSessionStale } from '../session-freshness';
 import type { AppSignInErrorCode } from './app-sign-in-codes';
 import {
+  ACCOUNT_ALREADY_LINKED_TO_DIFFERENT_USER,
   APP_SIGN_IN_CODE_INVALID,
   APP_SIGN_IN_FLOW_INVALID,
   APP_SIGN_IN_LINK_TICKET_INVALID,
@@ -29,9 +31,11 @@ import {
 } from './app-sign-in-codes';
 import { APP_LINK_SESSION_KEY, APP_SIGN_IN_FLOW_KEY, handOffAppSignIn } from './app-sign-in-hand-off';
 import { APP_SIGN_IN_PATHS, appSignInReturnPage } from './app-sign-in-paths';
+import type { AppSignInStore } from './app-sign-in-store';
 import { createAppSignInStore } from './app-sign-in-store';
 import type { JsonObject } from './json-object';
 import { isJsonObject, parseJsonObject } from './json-object';
+import { createPendingLinkHook } from './pending-link-hook';
 import { isCodeVerifier, isS256Challenge, verifierMatchesChallenge } from './pkce';
 import { appReturnUrl, parseAppReturnAddress } from './return-address';
 
@@ -162,8 +166,12 @@ async function findProvider<P extends { readonly id: string }>(
  * - `link-ticket` lets a signed-in app link a sign-in provider (#1049). It
  *   mints a single-use link ticket from the app's own session, and `start`,
  *   given the link ticket, starts better-auth's link for the link ticket's
- *   user, so the browser needs no session. The callback's link branch writes the account,
- *   and the hook sends the browser to the app with no code.
+ *   user, so the browser needs no session. The callback's link branch checks
+ *   the link, an account create hook holds it back ({@link createPendingLinkHook}),
+ *   and the callback hook sends the browser to the app with a link code.
+ * - `link` writes a held-back link once the app confirms it with the link
+ *   code, its PKCE verifier and the session that minted the link ticket. A
+ *   link ticket opened in someone else's browser so links nothing (#1049).
  *
  * The only return address is the official app's, `bge://oauth` (#1048 is
  * third-party apps), and every redirect to the app carries `iss`, this
@@ -193,6 +201,23 @@ export function appSignIn(options: AppSignInOptions) {
 
   return {
     id: 'app-sign-in',
+
+    // A link ticket's link is written only once the app confirms it (#1049).
+    // An account created outside any better-auth request, such as by the
+    // server's own code, has no OAuth state to read, and is no link's.
+    init: () => ({
+      options: {
+        databaseHooks: {
+          account: {
+            create: {
+              before: createPendingLinkHook({
+                readOAuthState: async () => ((await hasRequestState()) ? getOAuthState() : null),
+              }),
+            },
+          },
+        },
+      },
+    }),
 
     endpoints: {
       appSignInStart: createAuthEndpoint(
@@ -509,6 +534,103 @@ export function appSignIn(options: AppSignInOptions) {
           return ctx.json({ ticket: linkTicket });
         },
       ),
+
+      appSignInLink: createAuthEndpoint(
+        APP_SIGN_IN_PATHS.link,
+        {
+          method: 'POST',
+          body: looseBody,
+          disableBody: true,
+          use: [sensitiveSessionMiddleware],
+          metadata: { noStore: true },
+        },
+        async (ctx) => {
+          const { session } = ctx.context.session;
+          const body = (await tokenRequestBody(ctx.request, ctx.body)) ?? {};
+          const code = body['code'];
+          const verifier = body['code_verifier'];
+
+          if (
+            typeof code !== 'string' ||
+            code.length > CODE_MAX_LENGTH ||
+            typeof verifier !== 'string' ||
+            !isCodeVerifier(verifier)
+          ) {
+            throw new APIError('BAD_REQUEST', {
+              code: APP_SIGN_IN_REQUEST_INVALID,
+              message: message(APP_SIGN_IN_REQUEST_INVALID),
+            });
+          }
+
+          const unavailable = (error: unknown, what: string) => {
+            ctx.context.logger.error(what, error);
+            return new APIError('SERVICE_UNAVAILABLE', {
+              code: APP_SIGN_IN_UNAVAILABLE,
+              message: message(APP_SIGN_IN_UNAVAILABLE),
+            });
+          };
+
+          // Redeeming uses the link code up, whatever follows, as the token
+          // route does a sign-in code. Only the session that minted the link
+          // ticket may confirm: the link stood for its authority (#1049).
+          let issued: Awaited<ReturnType<AppSignInStore['redeemLinkCode']>>;
+          try {
+            issued = await createAppSignInStore(ctx.context.internalAdapter).redeemLinkCode(code);
+          } catch (error) {
+            throw unavailable(error, 'Could not read the link code of an app sign-in');
+          }
+
+          if (
+            issued === null ||
+            !verifierMatchesChallenge(verifier, issued.codeChallenge) ||
+            issued.sessionId !== session.id ||
+            issued.userId !== session.userId
+          ) {
+            throw new APIError('BAD_REQUEST', {
+              code: APP_SIGN_IN_CODE_INVALID,
+              message: message(APP_SIGN_IN_CODE_INVALID),
+            });
+          }
+
+          const { account } = issued;
+          try {
+            // Another user may have linked the identity since the callback
+            // checked it.
+            const existing = await ctx.context.internalAdapter.findAccountByKey({
+              providerId: account.providerId,
+              accountId: account.accountId,
+            });
+            if (existing !== null && existing.userId !== issued.userId) {
+              throw new APIError('CONFLICT', {
+                code: ACCOUNT_ALREADY_LINKED_TO_DIFFERENT_USER,
+                message: message(ACCOUNT_ALREADY_LINKED_TO_DIFFERENT_USER),
+              });
+            }
+
+            if (existing === null) {
+              const created = await ctx.context.internalAdapter.createAccount({
+                ...account,
+                userId: issued.userId,
+                accessTokenExpiresAt:
+                  account.accessTokenExpiresAt === undefined ? undefined : new Date(account.accessTokenExpiresAt),
+                refreshTokenExpiresAt:
+                  account.refreshTokenExpiresAt === undefined ? undefined : new Date(account.refreshTokenExpiresAt),
+              });
+              if (created === null) {
+                throw new Error('The account create hook refused the confirmed link');
+              }
+            }
+          } catch (error) {
+            if (isAPIError(error)) {
+              throw error;
+            }
+
+            throw unavailable(error, 'Could not write the confirmed link of an app sign-in');
+          }
+
+          return ctx.json({ providerId: account.providerId });
+        },
+      ),
     },
 
     hooks: {
@@ -561,6 +683,7 @@ export function appSignIn(options: AppSignInOptions) {
       { pathMatcher: (path: string) => path === APP_SIGN_IN_PATHS.start, window: 10, max: 3 },
       { pathMatcher: (path: string) => path === APP_SIGN_IN_PATHS.token, window: 10, max: 3 },
       { pathMatcher: (path: string) => path === APP_SIGN_IN_PATHS.linkTicket, window: 10, max: 3 },
+      { pathMatcher: (path: string) => path === APP_SIGN_IN_PATHS.link, window: 10, max: 3 },
     ],
   } satisfies BetterAuthPlugin;
 }
