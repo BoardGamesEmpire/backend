@@ -1,4 +1,5 @@
 import { betterAuth } from 'better-auth';
+import { bearer } from 'better-auth/plugins';
 import Keyv from 'keyv';
 import type { CompleteAuthStorage } from '../auth-storage';
 import { memoryAuthStorage } from '../memory-auth-storage.fixture';
@@ -18,7 +19,9 @@ const CHALLENGE = 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM';
  * in memory here and Redis in the api, so better-auth keeps the OAuth state
  * there and signs a `state` cookie, as it does in the api.
  */
-function createInstance(options: { readonly errorURL?: string; readonly storage?: CompleteAuthStorage } = {}) {
+function createInstance(
+  options: { readonly errorURL?: string; readonly freshAge?: number; readonly storage?: CompleteAuthStorage } = {},
+) {
   return betterAuth({
     telemetry: { enabled: false },
     logger: { disabled: true },
@@ -28,8 +31,14 @@ function createInstance(options: { readonly errorURL?: string; readonly storage?
     advanced: { cookiePrefix: 'bge_auth_' },
     ...(options.errorURL === undefined ? {} : { onAPIError: { errorURL: options.errorURL } }),
     secondaryStorage: options.storage ?? memoryAuthStorage(new Keyv({ throwOnErrors: true })),
-    socialProviders: { github: { clientId: 'client-id', clientSecret: 'client-secret' } },
-    plugins: [appSignIn({ render: (key) => `rendered:${key}`, issuer: ORIGIN })],
+    socialProviders: {
+      github: { clientId: 'client-id', clientSecret: 'client-secret' },
+      gitlab: { clientId: 'client-id', clientSecret: 'client-secret' },
+    },
+    session: { freshAge: options.freshAge ?? 60 * 60 * 24 },
+    // The bearer plugin, as in the api, so a native app's session token
+    // reaches the link ticket route (#1049).
+    plugins: [appSignIn({ render: (key) => `rendered:${key}`, issuer: ORIGIN }), bearer()],
   });
 }
 
@@ -49,6 +58,44 @@ const VALID_START = {
   code_challenge_method: 'S256',
   state: 'app-state',
 };
+
+/** A registered user and a session of theirs, as a native app holds one after app sign-in (#1049). */
+async function signedInApp(auth: Instance, email = 'linking-user@example.test') {
+  const context = await auth.$context;
+  const user = await context.internalAdapter.createUser(
+    { email, name: email.split('@')[0], emailVerified: true },
+    { method: 'admin' },
+  );
+  const session = await context.internalAdapter.createSession(user.id);
+
+  return { context, user, session, headers: { authorization: `Bearer ${session.token}` } };
+}
+
+/**
+ * Moves a session's sign-in back by `ms`, in the secondary storage it lives
+ * in: better-auth's `updateSession` keeps `createdAt` as it was.
+ */
+async function backdateSession(auth: Instance, token: string, ms: number): Promise<void> {
+  const storage = (await auth.$context).secondaryStorage;
+  const stored = storage === undefined ? null : await storage.get(token);
+  if (storage === undefined || typeof stored !== 'string') {
+    throw new Error('the session is not in the secondary storage');
+  }
+
+  const record = JSON.parse(stored) as { session: { createdAt: string } };
+  record.session.createdAt = new Date(new Date(record.session.createdAt).getTime() - ms).toISOString();
+  await storage.set(token, JSON.stringify(record));
+}
+
+/** A POST to the link ticket route, with `body` sent as JSON unless a string is given. */
+const postLinkTicket = (auth: Instance, headers: Record<string, string>, body: unknown): Promise<Response> =>
+  auth.handler(
+    new Request(`${ORIGIN}/api/auth${APP_SIGN_IN_PATHS.linkTicket}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: typeof body === 'string' ? body : JSON.stringify(body),
+    }),
+  );
 
 /** Where a redirect sends the browser. */
 const locationOf = (response: Response): URL => new URL(response.headers.get('location') ?? '', ORIGIN);
@@ -167,6 +214,219 @@ describe('appSignIn', () => {
       expect(response.headers.getSetCookie()).toEqual([expect.stringMatching(/^bge_auth_\.state=/)]);
       expect(response.headers.get('cache-control')).toBe('no-store');
       expect(response.headers.get('pragma')).toBe('no-cache');
+    });
+  });
+
+  describe('link ticket', () => {
+    const VALID_MINT = { provider: 'github', code_challenge: CHALLENGE };
+
+    // The order a client meets them in: no session, a request it can't read,
+    // a session too old to link from, then the provider (#1049).
+    it('refuses no session with 401, a malformed body with APP_SIGN_IN_REQUEST_INVALID, a stale session with PROVIDER_LINK_NEEDS_RECENT_SIGN_IN and an unknown provider with oauth_provider_not_found, in that order (#1049)', async () => {
+      const auth = createInstance();
+      const { session, headers } = await signedInApp(auth);
+
+      expect((await postLinkTicket(auth, {}, VALID_MINT)).status).toBe(401);
+
+      for (const body of [
+        { code_challenge: CHALLENGE },
+        { provider: 'github', code_challenge: 'plain-challenge' },
+        '{"provider":',
+      ]) {
+        const malformed = await postLinkTicket(auth, headers, body);
+        expect(malformed.status).toBe(400);
+        await expect(malformed.json()).resolves.toEqual({
+          code: 'APP_SIGN_IN_REQUEST_INVALID',
+          message: 'rendered:errors.auth.app_sign_in_request_invalid',
+        });
+      }
+
+      const unknownProvider = await postLinkTicket(auth, headers, { ...VALID_MINT, provider: 'nope' });
+      expect(unknownProvider.status).toBe(404);
+      await expect(unknownProvider.json()).resolves.toEqual({
+        code: 'oauth_provider_not_found',
+        message: 'rendered:errors.auth.app_sign_in_provider_not_found',
+      });
+
+      // Exactly freshAge old counts as stale, by better-auth's rule.
+      await backdateSession(auth, session.token, 60 * 60 * 24 * 1000);
+      for (const body of [VALID_MINT, { ...VALID_MINT, provider: 'nope' }]) {
+        const stale = await postLinkTicket(auth, headers, body);
+        expect(stale.status).toBe(403);
+        await expect(stale.json()).resolves.toEqual({
+          code: 'PROVIDER_LINK_NEEDS_RECENT_SIGN_IN',
+          message: 'rendered:errors.auth.provider_link_needs_recent_sign_in',
+        });
+      }
+    });
+
+    it('mints a link ticket bound to the session’s user and id, the provider and the challenge (#1049)', async () => {
+      const auth = createInstance();
+      const { context, user, session, headers } = await signedInApp(auth);
+
+      const response = await postLinkTicket(auth, headers, VALID_MINT);
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get('cache-control')).toBe('no-store');
+      const { ticket } = (await response.json()) as { ticket: string };
+      await expect(createAppSignInStore(context.internalAdapter).redeemLinkTicket(ticket)).resolves.toEqual({
+        userId: user.id,
+        sessionId: session.id,
+        providerId: 'github',
+        codeChallenge: CHALLENGE,
+      });
+    });
+
+    it('mints from any session when freshAge is 0 (#1049)', async () => {
+      const auth = createInstance({ freshAge: 0 });
+      const { session, headers } = await signedInApp(auth);
+      await backdateSession(auth, session.token, 1000 * 60 ** 3);
+
+      expect((await postLinkTicket(auth, headers, VALID_MINT)).status).toBe(200);
+    });
+
+    it('answers 503 APP_SIGN_IN_UNAVAILABLE when the link ticket can’t be stored (#1049)', async () => {
+      const base = memoryAuthStorage(new Keyv({ throwOnErrors: true }));
+      const storage: CompleteAuthStorage = {
+        ...base,
+        async set(key, value, ttl) {
+          if (key.includes('app-link-ticket:')) {
+            throw new Error('the verification store is unreachable');
+          }
+
+          await base.set(key, value, ttl);
+        },
+      };
+      const auth = createInstance({ storage });
+      const { headers } = await signedInApp(auth);
+
+      const response = await postLinkTicket(auth, headers, VALID_MINT);
+
+      expect(response.status).toBe(503);
+      await expect(response.json()).resolves.toEqual({
+        code: 'APP_SIGN_IN_UNAVAILABLE',
+        message: 'rendered:errors.auth.app_sign_in_unavailable',
+      });
+    });
+  });
+
+  describe('start with a link ticket', () => {
+    const refusedWith = (code: string, description: string) =>
+      `bge://oauth?error=${code}&error_description=rendered%3A${description}&state=app-state&iss=${encodeURIComponent(ORIGIN)}`;
+    const TICKET_REFUSED = refusedWith(
+      'APP_SIGN_IN_LINK_TICKET_INVALID',
+      'errors.auth.app_sign_in_link_ticket_invalid',
+    );
+
+    /** A new signed-in user's link ticket, for github and the test challenge unless `overrides` says otherwise. */
+    const minted = async (auth: Instance, overrides: { codeChallenge?: string; providerId?: string } = {}) => {
+      const signedIn = await signedInApp(auth);
+      const store = createAppSignInStore(signedIn.context.internalAdapter);
+      const linkTicket = await store.issueLinkTicket({
+        userId: signedIn.user.id,
+        sessionId: signedIn.session.id,
+        providerId: overrides.providerId ?? 'github',
+        codeChallenge: overrides.codeChallenge ?? CHALLENGE,
+      });
+
+      return { ...signedIn, store, linkTicket };
+    };
+
+    // Used up as it is read, whatever the outcome, so a refused one can't be
+    // tried again (#1049).
+    it('uses a link ticket up, and refuses it with APP_SIGN_IN_LINK_TICKET_INVALID when unknown, used, for another provider or another challenge, or its user is gone (#1049)', async () => {
+      const auth = createInstance();
+
+      const unknown = await get(auth, startPath({ ...VALID_START, ticket: 'x'.repeat(32) }));
+      expect(unknown.headers.get('location')).toBe(TICKET_REFUSED);
+
+      for (const overrides of [{ providerId: 'gitlab' }, { codeChallenge: 'A'.repeat(43) }]) {
+        const { store, linkTicket } = await minted(auth, overrides);
+        const refused = await get(auth, startPath({ ...VALID_START, ticket: linkTicket }));
+        expect(refused.headers.get('location')).toBe(TICKET_REFUSED);
+        expect(refused.headers.getSetCookie()).toEqual([]);
+        await expect(store.redeemLinkTicket(linkTicket)).resolves.toBeNull();
+      }
+
+      const gone = await minted(auth);
+      await gone.context.internalAdapter.deleteUser(gone.user.id);
+      expect((await get(auth, startPath({ ...VALID_START, ticket: gone.linkTicket }))).headers.get('location')).toBe(
+        TICKET_REFUSED,
+      );
+
+      const { linkTicket } = await minted(auth);
+      const first = await get(auth, startPath({ ...VALID_START, ticket: linkTicket }));
+      expect(locationOf(first).origin).toBe('https://github.com');
+      const again = await get(auth, startPath({ ...VALID_START, ticket: linkTicket }));
+      expect(again.headers.get('location')).toBe(TICKET_REFUSED);
+    });
+
+    it('refuses a repeated or overlong ticket without reading the store (#1049)', async () => {
+      const auth = createInstance();
+      const { store, linkTicket } = await minted(auth);
+
+      const repeated = await get(auth, `${startPath({ ...VALID_START, ticket: linkTicket })}&ticket=${linkTicket}`);
+      expect(repeated.headers.get('location')).toBe(
+        refusedWith('APP_SIGN_IN_REQUEST_INVALID', 'errors.auth.app_sign_in_request_invalid'),
+      );
+
+      const overlong = await get(auth, startPath({ ...VALID_START, ticket: 't'.repeat(65) }));
+      expect(overlong.headers.get('location')).toBe(TICKET_REFUSED);
+
+      // Neither request used the real ticket up.
+      await expect(store.redeemLinkTicket(linkTicket)).resolves.not.toBeNull();
+    });
+
+    // better-auth's callback link branch writes the account from `link`. Its
+    // session check needs an encrypted token whose key isn't exported, so the
+    // session's id rides the server context for the linking gate (#1049).
+    it('starts a link: a link flow, the flow and session ids in the server context, and link in the state, with no encrypted session token (#1049)', async () => {
+      const base = memoryAuthStorage(new Keyv({ throwOnErrors: true }));
+      const written = new Map<string, string>();
+      const storage: CompleteAuthStorage = {
+        ...base,
+        async set(key, value, ttl) {
+          written.set(key, String(value));
+          await base.set(key, value, ttl);
+        },
+      };
+      const auth = createInstance({ storage });
+      const { user, session, linkTicket, store } = await minted(auth);
+
+      const response = await get(auth, startPath({ ...VALID_START, ticket: linkTicket }));
+
+      expect(locationOf(response).origin).toBe('https://github.com');
+      const stateValue = [...written.values()]
+        .map((value) => JSON.parse(value) as Record<string, unknown>)
+        .map((record) => (typeof record['value'] === 'string' ? JSON.parse(record['value']) : record))
+        .find((record: Record<string, unknown>) => 'oauthState' in record);
+      expect(stateValue).toMatchObject({
+        link: { userId: user.id, email: user.email },
+        serverContext: { appSignInFlow: expect.any(String), appLinkSession: session.id },
+      });
+      expect(stateValue.link).not.toHaveProperty('encryptedSessionToken');
+
+      const flow = await store.takeFlow(stateValue.serverContext.appSignInFlow);
+      expect(flow).toMatchObject({ kind: 'link', codeChallenge: CHALLENGE, state: 'app-state' });
+    });
+
+    it('starts a sign-in with no link and no session id when no ticket is sent (#1049)', async () => {
+      const base = memoryAuthStorage(new Keyv({ throwOnErrors: true }));
+      const written: string[] = [];
+      const storage: CompleteAuthStorage = {
+        ...base,
+        async set(key, value, ttl) {
+          written.push(String(value));
+          await base.set(key, value, ttl);
+        },
+      };
+      const auth = createInstance({ storage });
+
+      await get(auth, startPath(VALID_START));
+
+      const all = written.join('\n');
+      expect(all).not.toContain('appLinkSession');
+      expect(all).not.toContain('\\"link\\"');
     });
   });
 
@@ -361,12 +621,13 @@ describe('appSignIn', () => {
 
   // better-auth's own sign-in limit, which matches only paths starting with
   // `/sign-in` (#1019).
-  it('limits start and token to three requests in ten seconds, and nothing else (#1019)', () => {
+  it('limits start, token and link ticket to three requests in ten seconds, and nothing else (#1019, #1049)', () => {
     const rules = appSignIn({ render: (key) => key, issuer: ORIGIN }).rateLimit;
     const ruleFor = (path: string) => rules.find((rule) => rule.pathMatcher(path));
 
     expect(ruleFor('/app-sign-in/start')).toMatchObject({ window: 10, max: 3 });
     expect(ruleFor('/app-sign-in/token')).toMatchObject({ window: 10, max: 3 });
+    expect(ruleFor('/app-sign-in/link-ticket')).toMatchObject({ window: 10, max: 3 });
     for (const path of ['/app-sign-in/return', '/app-sign-in/start/x', '/app-sign-in', '/sign-in/social']) {
       expect(ruleFor(path)).toBeUndefined();
     }

@@ -12,6 +12,14 @@ export const APP_SIGN_IN_CODE_INVALID = 'APP_SIGN_IN_CODE_INVALID';
 export const APP_SIGN_IN_UNAVAILABLE = 'APP_SIGN_IN_UNAVAILABLE';
 
 /**
+ * A link ticket the start route won't take (#1049): unknown, used, expired,
+ * minted for another provider or another PKCE challenge, or for a user who is
+ * gone. One code for all of them: which check failed helps someone probing
+ * link tickets more than it helps the user.
+ */
+export const APP_SIGN_IN_LINK_TICKET_INVALID = 'APP_SIGN_IN_LINK_TICKET_INVALID';
+
+/**
  * better-auth's code for an unknown provider in a redirect
  * (`OAUTH_CALLBACK_ERROR_CODES.PROVIDER_NOT_FOUND`), which clients already
  * handle. better-auth doesn't export the constant, and sends no message with
@@ -25,6 +33,7 @@ export type AppSignInErrorCode =
   | typeof APP_SIGN_IN_FLOW_INVALID
   | typeof APP_SIGN_IN_CODE_INVALID
   | typeof APP_SIGN_IN_UNAVAILABLE
+  | typeof APP_SIGN_IN_LINK_TICKET_INVALID
   | typeof PROVIDER_NOT_FOUND;
 
 /** Each code's message, by its key in the message catalog. */
@@ -34,5 +43,6 @@ export const APP_SIGN_IN_MESSAGES: Readonly<Record<AppSignInErrorCode, I18nPath>
   [APP_SIGN_IN_FLOW_INVALID]: 'errors.auth.app_sign_in_flow_invalid',
   [APP_SIGN_IN_CODE_INVALID]: 'errors.auth.app_sign_in_code_invalid',
   [APP_SIGN_IN_UNAVAILABLE]: 'errors.auth.app_sign_in_unavailable',
+  [APP_SIGN_IN_LINK_TICKET_INVALID]: 'errors.auth.app_sign_in_link_ticket_invalid',
   [PROVIDER_NOT_FOUND]: 'errors.auth.app_sign_in_provider_not_found',
 };

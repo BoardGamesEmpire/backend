@@ -7,23 +7,27 @@ import {
   getOAuthState,
   isAPIError,
   NO_STORE_HEADERS,
+  sensitiveSessionMiddleware,
 } from 'better-auth/api';
 import { setSessionCookie } from 'better-auth/cookies';
 import { parseUserOutput } from 'better-auth/db';
 import { generateIdTokenNonce, generateState, getOAuthCallbackPath } from 'better-auth/oauth2';
 import type { BetterAuthPlugin } from 'better-auth/types';
 import * as z from 'zod';
+import { NEEDS_RECENT_SIGN_IN_MESSAGE, PROVIDER_LINK_NEEDS_RECENT_SIGN_IN } from '../provider-link-freshness';
+import { isSessionStale } from '../session-freshness';
 import type { AppSignInErrorCode } from './app-sign-in-codes';
 import {
   APP_SIGN_IN_CODE_INVALID,
   APP_SIGN_IN_FLOW_INVALID,
+  APP_SIGN_IN_LINK_TICKET_INVALID,
   APP_SIGN_IN_MESSAGES,
   APP_SIGN_IN_REQUEST_INVALID,
   APP_SIGN_IN_RETURN_ADDRESS_REFUSED,
   APP_SIGN_IN_UNAVAILABLE,
   PROVIDER_NOT_FOUND,
 } from './app-sign-in-codes';
-import { APP_SIGN_IN_FLOW_KEY, handOffAppSignIn } from './app-sign-in-hand-off';
+import { APP_LINK_SESSION_KEY, APP_SIGN_IN_FLOW_KEY, handOffAppSignIn } from './app-sign-in-hand-off';
 import { APP_SIGN_IN_PATHS, appSignInReturnPage } from './app-sign-in-paths';
 import { createAppSignInStore } from './app-sign-in-store';
 import type { JsonObject } from './json-object';
@@ -43,7 +47,7 @@ const STATE_MAX_LENGTH = 1024;
 const ERROR_MAX_LENGTH = 128;
 const ERROR_DESCRIPTION_MAX_LENGTH = 1024;
 
-/** The longest code the token route reads, in characters. The server issues 32. */
+/** The longest code the token route reads, and link ticket the start route reads, in characters. The server issues 32. */
 const CODE_MAX_LENGTH = 64;
 
 /**
@@ -155,6 +159,11 @@ async function findProvider<P extends { readonly id: string }>(
  * - `return` is the flow's error address: it carries a provider-leg error to
  *   the app.
  * - `token` exchanges the code and the app's PKCE verifier for a session.
+ * - `link-ticket` lets a signed-in app link a sign-in provider (#1049). It
+ *   mints a single-use link ticket from the app's own session, and `start`,
+ *   given the ticket, starts better-auth's link for the ticket's user, so the
+ *   browser needs no session. The callback's link branch writes the account,
+ *   and the hook sends the browser to the app with no code.
  *
  * The only return address is the official app's, `bge://oauth` (#1048 is
  * third-party apps), and every redirect to the app carries `iss`, this
@@ -203,12 +212,14 @@ export function appSignIn(options: AppSignInOptions) {
           const rawState = query['state'];
           const state = typeof rawState === 'string' && rawState.length <= STATE_MAX_LENGTH ? rawState : undefined;
           const codeChallenge = singleValue(query, 'code_challenge');
+          const rawLinkTicket = query['ticket'];
 
           if (
             singleValue(query, 'code_challenge_method') !== 'S256' ||
             codeChallenge === undefined ||
             !isS256Challenge(codeChallenge) ||
-            (rawState !== undefined && state === undefined)
+            (rawState !== undefined && state === undefined) ||
+            (rawLinkTicket !== undefined && typeof rawLinkTicket !== 'string')
           ) {
             throw ctx.redirect(
               toApp(address, {
@@ -231,6 +242,57 @@ export function appSignIn(options: AppSignInOptions) {
           }
 
           const store = createAppSignInStore(ctx.context.internalAdapter);
+          const unavailable = () =>
+            ctx.redirect(
+              toApp(address, {
+                error: APP_SIGN_IN_UNAVAILABLE,
+                error_description: message(APP_SIGN_IN_UNAVAILABLE),
+                state,
+              }),
+            );
+
+          // A link ticket turns the sign-in into a link for the ticket's user
+          // (#1049). It is used up as it is read, whatever the outcome, and a
+          // ticket for another provider or another challenge is refused like
+          // an unknown one.
+          let link: { readonly email: string; readonly sessionId: string; readonly userId: string } | undefined;
+          if (typeof rawLinkTicket === 'string') {
+            const refuseLinkTicket = () =>
+              ctx.redirect(
+                toApp(address, {
+                  error: APP_SIGN_IN_LINK_TICKET_INVALID,
+                  error_description: message(APP_SIGN_IN_LINK_TICKET_INVALID),
+                  state,
+                }),
+              );
+
+            if (rawLinkTicket.length > CODE_MAX_LENGTH) {
+              throw refuseLinkTicket();
+            }
+
+            let record: Awaited<ReturnType<typeof store.redeemLinkTicket>>;
+            let user: { readonly email: string; readonly id: string } | null;
+            try {
+              record = await store.redeemLinkTicket(rawLinkTicket);
+              user = record === null ? null : await ctx.context.internalAdapter.findUserById(record.userId);
+            } catch (error) {
+              // eslint-disable-next-line bge/no-dropped-log-error -- better-auth's logger, not Nest's: betterAuthLogger moves an Error argument into err (#1426)
+              ctx.context.logger.error('Could not read the link ticket of an app sign-in', error);
+              throw unavailable();
+            }
+
+            if (
+              record === null ||
+              user === null ||
+              record.providerId !== provider.id ||
+              record.codeChallenge !== codeChallenge
+            ) {
+              throw refuseLinkTicket();
+            }
+
+            link = { userId: user.id, email: user.email, sessionId: record.sessionId };
+          }
+
           let flowId: string | undefined;
           let authorization: URL;
 
@@ -242,12 +304,20 @@ export function appSignIn(options: AppSignInOptions) {
               returnAddress: address,
               codeChallenge,
               ...(state === undefined ? {} : { state }),
+              ...(link === undefined ? {} : { kind: 'link' as const }),
             });
-            await addOAuthServerContext({ [APP_SIGN_IN_FLOW_KEY]: flowId });
+            await addOAuthServerContext({
+              [APP_SIGN_IN_FLOW_KEY]: flowId,
+              ...(link === undefined ? {} : { [APP_LINK_SESSION_KEY]: link.sessionId }),
+            });
 
             // As better-auth's social sign-in starts its redirect flow, with
             // the return page as every address the callback may send the
             // browser to. The callback hook hands a sign-in over before it would.
+            // A link carries `link` as `/link-social` writes it, so the
+            // callback's link branch writes the account. It leaves out
+            // `encryptedSessionToken`: better-auth doesn't export the key it
+            // needs, so the linking gate checks the session instead (#1049).
             const returnPage = appSignInReturnPage(flowId);
             const idTokenNonce = generateIdTokenNonce(provider);
             const { state: providerState, codeVerifier } = await generateState(
@@ -255,7 +325,10 @@ export function appSignIn(options: AppSignInOptions) {
                 ...ctx,
                 body: { callbackURL: returnPage, errorCallbackURL: returnPage, newUserCallbackURL: returnPage },
               },
-              { idTokenNonce },
+              {
+                idTokenNonce,
+                ...(link === undefined ? {} : { link: { userId: link.userId, email: link.email } }),
+              },
             );
             authorization = await provider.createAuthorizationURL({
               state: providerState,
@@ -273,13 +346,7 @@ export function appSignIn(options: AppSignInOptions) {
               });
             }
 
-            throw ctx.redirect(
-              toApp(address, {
-                error: APP_SIGN_IN_UNAVAILABLE,
-                error_description: message(APP_SIGN_IN_UNAVAILABLE),
-                state,
-              }),
-            );
+            throw unavailable();
           }
 
           throw ctx.redirect(authorization.toString());
@@ -377,6 +444,69 @@ export function appSignIn(options: AppSignInOptions) {
           return ctx.json({ token: session.token, user: parseUserOutput(ctx.context.options, user) });
         },
       ),
+
+      appSignInLinkTicket: createAuthEndpoint(
+        APP_SIGN_IN_PATHS.linkTicket,
+        {
+          method: 'POST',
+          body: looseBody,
+          disableBody: true,
+          use: [sensitiveSessionMiddleware],
+          metadata: { noStore: true },
+        },
+        async (ctx) => {
+          const { session } = ctx.context.session;
+          const body = (await tokenRequestBody(ctx.request, ctx.body)) ?? {};
+          const providerId = body['provider'];
+          const codeChallenge = body['code_challenge'];
+
+          if (typeof providerId !== 'string' || typeof codeChallenge !== 'string' || !isS256Challenge(codeChallenge)) {
+            throw new APIError('BAD_REQUEST', {
+              code: APP_SIGN_IN_REQUEST_INVALID,
+              message: message(APP_SIGN_IN_REQUEST_INVALID),
+            });
+          }
+
+          // A linked provider is a way to sign in as the user from then on,
+          // so a link ticket is minted only from a recent sign-in, by the
+          // rule `/link-social` follows (#913). The session read is the one
+          // this route resolved, bearer credential included.
+          const { freshAge } = ctx.context.sessionConfig;
+          if (
+            freshAge !== 0 &&
+            isSessionStale({ signedInAt: new Date(session.createdAt), now: Date.now(), freshAgeSeconds: freshAge })
+          ) {
+            throw new APIError('FORBIDDEN', {
+              code: PROVIDER_LINK_NEEDS_RECENT_SIGN_IN,
+              message: options.render(NEEDS_RECENT_SIGN_IN_MESSAGE),
+            });
+          }
+
+          const provider = await findProvider(ctx.context.socialProviders, providerId);
+          if (provider === undefined) {
+            throw new APIError('NOT_FOUND', { code: PROVIDER_NOT_FOUND, message: message(PROVIDER_NOT_FOUND) });
+          }
+
+          let linkTicket: string;
+          try {
+            linkTicket = await createAppSignInStore(ctx.context.internalAdapter).issueLinkTicket({
+              userId: session.userId,
+              sessionId: session.id,
+              providerId: provider.id,
+              codeChallenge,
+            });
+          } catch (error) {
+            // eslint-disable-next-line bge/no-dropped-log-error -- better-auth's logger, not Nest's: betterAuthLogger moves an Error argument into err (#1426)
+            ctx.context.logger.error('Could not store the link ticket of an app sign-in', error);
+            throw new APIError('SERVICE_UNAVAILABLE', {
+              code: APP_SIGN_IN_UNAVAILABLE,
+              message: message(APP_SIGN_IN_UNAVAILABLE),
+            });
+          }
+
+          return ctx.json({ ticket: linkTicket });
+        },
+      ),
     },
 
     hooks: {
@@ -423,10 +553,12 @@ export function appSignIn(options: AppSignInOptions) {
     },
 
     // better-auth's own limit for its sign-in routes, which starts with
-    // `/sign-in` and so misses these. The return page keeps the default.
+    // `/sign-in` and so misses these. The link ticket route gets the same
+    // (#1049). The return page keeps the default.
     rateLimit: [
       { pathMatcher: (path: string) => path === APP_SIGN_IN_PATHS.start, window: 10, max: 3 },
       { pathMatcher: (path: string) => path === APP_SIGN_IN_PATHS.token, window: 10, max: 3 },
+      { pathMatcher: (path: string) => path === APP_SIGN_IN_PATHS.linkTicket, window: 10, max: 3 },
     ],
   } satisfies BetterAuthPlugin;
 }

@@ -6,7 +6,8 @@ import { isSessionStale } from './session-freshness';
 /** The stable code a link refused for a stale session carries, so a client can announce or rephrase it. */
 export const PROVIDER_LINK_NEEDS_RECENT_SIGN_IN = 'PROVIDER_LINK_NEEDS_RECENT_SIGN_IN';
 
-const NEEDS_RECENT_SIGN_IN_MESSAGE: I18nPath = 'errors.auth.provider_link_needs_recent_sign_in';
+/** The refusal's message, by its key in the message catalog; app sign-in's link ticket route refuses with it too (#1049). */
+export const NEEDS_RECENT_SIGN_IN_MESSAGE: I18nPath = 'errors.auth.provider_link_needs_recent_sign_in';
 
 /** better-auth's route that starts linking a sign-in provider to the signed-in user. */
 const LINK_SOCIAL_PATH = '/link-social';

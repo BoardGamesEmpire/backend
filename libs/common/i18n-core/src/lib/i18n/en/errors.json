@@ -309,6 +309,7 @@
     "app_sign_in_code_invalid": "This sign-in code is no longer valid. Start the sign-in again from the app",
     "app_sign_in_unavailable": "Signing in from the app couldn't start just now. Try again in a few minutes",
     "app_sign_in_provider_not_found": "That sign-in provider isn't available on this server, so the sign-in was stopped. Choose another way to sign in, or try again later",
+    "app_sign_in_link_ticket_invalid": "This request to link a sign-in provider has expired or was already used. Start linking again from the app",
     "sign_out_failed": "Your session could not be ended, so you are still signed in. Try again in a moment",
     "session_unavailable": "Your session could not be checked just now. Try again in a moment",
     "unavailable": "Sign-in and accounts are unavailable just now. Try again in a moment",

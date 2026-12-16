@@ -5,6 +5,7 @@ export const APP_SIGN_IN_PATHS = {
   start: '/app-sign-in/start',
   return: '/app-sign-in/return',
   token: '/app-sign-in/token',
+  linkTicket: '/app-sign-in/link-ticket',
 } as const;
 
 /**

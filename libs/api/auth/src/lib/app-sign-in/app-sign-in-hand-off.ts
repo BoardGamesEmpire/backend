@@ -12,6 +12,14 @@ import { withoutSessionCredentials } from './session-credentials';
  */
 export const APP_SIGN_IN_FLOW_KEY = 'appSignInFlow';
 
+/**
+ * The key the id of the session that minted a link ticket rides under in the
+ * OAuth server context (#1049). The linking gate refuses the link unless that
+ * session is still live when the link is written. better-auth's own check
+ * needs its `encryptedSessionToken`, whose key derivation it doesn't export.
+ */
+export const APP_LINK_SESSION_KEY = 'appLinkSession';
+
 /** What the hand-off reads of the callback request, and what it acts through. */
 export interface AppSignInHandOff {
   /**
