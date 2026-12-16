@@ -6,6 +6,7 @@ import { cookiePairs, fakeProviderUrl, registerTicket } from './sign-in-provider
 export const APP_SIGN_IN_START_PATH = '/api/auth/app-sign-in/start';
 export const APP_SIGN_IN_RETURN_PATH = '/api/auth/app-sign-in/return';
 export const APP_SIGN_IN_TOKEN_PATH = '/api/auth/app-sign-in/token';
+export const APP_SIGN_IN_LINK_TICKET_PATH = '/api/auth/app-sign-in/link-ticket';
 
 /** The official app's return address (#1019). */
 export const APP_RETURN_ADDRESS = 'bge://oauth';
@@ -24,8 +25,18 @@ export interface AppSignInRequest {
   /** The browser's own cookies, sent with every step, as a browser already signed in sends them. */
   readonly cookies?: string;
 
+  /**
+   * A link ticket the app minted, sent as `ticket`, so the start route starts
+   * a link for its user rather than a sign-in (#1049). Not the fake
+   * provider's own ticket.
+   */
+  readonly linkTicket?: string;
+
   /** `code_challenge_method`; `S256` unless set. */
   readonly method?: string;
+
+  /** The PKCE pair whose challenge is sent; a fresh one unless set. A link ticket is bound to its challenge (#1049). */
+  readonly pair?: { readonly challenge: string; readonly verifier: string };
 
   /** The listed provider to sign in through; the strict fake unless set. */
   readonly providerId?: string;
@@ -85,7 +96,7 @@ export async function nextLocation(baseUrl: string, url: string | URL, cookies?:
  * without following its redirect.
  */
 export async function startAppSignIn(baseUrl: string, options: AppSignInRequest = {}): Promise<StartedAppSignIn> {
-  const pair = pkcePair();
+  const pair = options.pair ?? pkcePair();
   const query =
     options.query ??
     new URLSearchParams({
@@ -94,6 +105,7 @@ export async function startAppSignIn(baseUrl: string, options: AppSignInRequest 
       code_challenge: pair.challenge,
       code_challenge_method: options.method ?? 'S256',
       ...(options.state === undefined ? {} : { state: options.state }),
+      ...(options.linkTicket === undefined ? {} : { ticket: options.linkTicket }),
     }).toString();
 
   const response = await browserGet(`${baseUrl}${APP_SIGN_IN_START_PATH}?${query}`, options.cookies);
@@ -179,4 +191,16 @@ export function postAppSignInToken(baseUrl: string, contentType: string, body: s
 /** The app's exchange of its code and verifier for a session (#1019), as JSON. */
 export function exchangeAppSignInCode(baseUrl: string, body: unknown): Promise<Response> {
   return postAppSignInToken(baseUrl, 'application/json', JSON.stringify(body));
+}
+
+/**
+ * A native app's request for a link ticket (#1049): a POST with its bearer
+ * credential in `headers`, and no cookie or `Origin`, as the app sends it.
+ */
+export function mintLinkTicket(baseUrl: string, headers: Record<string, string>, body: unknown): Promise<Response> {
+  return fetch(`${baseUrl}${APP_SIGN_IN_LINK_TICKET_PATH}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'user-agent': APP_USER_AGENT, ...headers },
+    body: JSON.stringify(body),
+  });
 }
