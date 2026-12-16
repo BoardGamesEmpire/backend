@@ -7,6 +7,7 @@ export const APP_SIGN_IN_START_PATH = '/api/auth/app-sign-in/start';
 export const APP_SIGN_IN_RETURN_PATH = '/api/auth/app-sign-in/return';
 export const APP_SIGN_IN_TOKEN_PATH = '/api/auth/app-sign-in/token';
 export const APP_SIGN_IN_LINK_TICKET_PATH = '/api/auth/app-sign-in/link-ticket';
+export const APP_SIGN_IN_LINK_PATH = '/api/auth/app-sign-in/link';
 
 /** The official app's return address (#1019). */
 export const APP_RETURN_ADDRESS = 'bge://oauth';
@@ -199,6 +200,19 @@ export function exchangeAppSignInCode(baseUrl: string, body: unknown): Promise<R
  */
 export function mintLinkTicket(baseUrl: string, headers: Record<string, string>, body: unknown): Promise<Response> {
   return fetch(`${baseUrl}${APP_SIGN_IN_LINK_TICKET_PATH}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'user-agent': APP_USER_AGENT, ...headers },
+    body: JSON.stringify(body),
+  });
+}
+
+/**
+ * A native app's confirmation of a held-back link (#1049): a POST of the link
+ * code and its PKCE verifier, with its bearer credential in `headers`, as the
+ * app sends it.
+ */
+export function confirmLink(baseUrl: string, headers: Record<string, string>, body: unknown): Promise<Response> {
+  return fetch(`${baseUrl}${APP_SIGN_IN_LINK_PATH}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'user-agent': APP_USER_AGENT, ...headers },
     body: JSON.stringify(body),

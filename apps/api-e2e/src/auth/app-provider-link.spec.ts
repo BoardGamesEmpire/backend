@@ -6,6 +6,7 @@ import type { StartedAppSignIn } from '../support/app-sign-in';
 import {
   APP_SIGN_IN_RETURN_PATH,
   appSignInThroughProvider,
+  confirmLink,
   exchangeAppSignInCode,
   mintLinkTicket,
   nextLocation,
@@ -14,6 +15,7 @@ import {
 } from '../support/app-sign-in';
 import { postToAuth } from '../support/auth-routes';
 import { FAKE_PROVIDER_ID, LENIENT_FAKE_PROVIDER_ID, requireBaseUrl } from '../support/e2e-env';
+import { expireStoredLinkTicket } from '../support/link-ticket-expiry';
 import { ageStoredSession } from '../support/session-age';
 import { cookiePairs, fakeProviderUrl, registerTicket, sessionCookieOf } from '../support/sign-in-provider';
 import type { TestDatabase } from '../support/test-db';
@@ -29,6 +31,7 @@ const A_DAY_AND_AN_HOUR_MS = 25 * 60 * 60 * 1000;
 const MESSAGES = {
   APP_SIGN_IN_LINK_TICKET_INVALID:
     'This request to link a sign-in provider has expired or was already used. Start linking again from the app',
+  APP_SIGN_IN_CODE_INVALID: 'This sign-in code is no longer valid. Start the sign-in again from the app',
   PROVIDER_LINK_NEEDS_RECENT_SIGN_IN: 'Linking a sign-in provider needs a recent sign-in. Sign in again, then link it',
   oauth_provider_not_found:
     "That sign-in provider isn't available on this server, so the sign-in was stopped. Choose another way to sign in, or try again later",
@@ -52,8 +55,10 @@ const sessionToken = (credential: string) => decodeURIComponent(credential).spli
  * Linking a sign-in provider from a native app (#1049), end to end: the app
  * mints a link ticket from its own bearer session, opens app sign-in's start
  * route with it in a browser that holds no session of the app's user, and the
- * person signs in at the fake provider. better-auth's callback writes the
- * link, and the browser goes back to `bge://oauth` with no code.
+ * person signs in at the fake provider. better-auth's callback checks the
+ * link and holds it back; the browser goes to `bge://oauth` with a link code,
+ * and the app confirms it with its verifier and its session, which writes the
+ * link.
  */
 describe('linking a sign-in provider from a native app (#1049)', () => {
   const baseUrl = requireBaseUrl(process.env);
@@ -103,16 +108,27 @@ describe('linking a sign-in provider from a native app (#1049)', () => {
     return { linkTicket: ticket, pair };
   };
 
-  /** Links `claims`' identity to `actor` through a link ticket, as the app and its browser would. */
+  /**
+   * Takes `claims`' identity through a link ticket for `actor`, as the app and
+   * its browser would, up to the return to the app: nothing confirmed yet.
+   */
   const linkThroughTicket = async (actor: SessionActor, claims: Record<string, unknown>, cookies?: string) => {
     const { linkTicket, pair } = await mintedFor(actor);
-
-    return appSignInThroughProvider(baseUrl, claims, {
+    const result = await appSignInThroughProvider(baseUrl, claims, {
       linkTicket,
       pair,
       state: 'kept',
       ...(cookies === undefined ? {} : { cookies }),
     });
+
+    return { ...result, verifier: pair.verifier, code: result.appLocation.searchParams.get('code') };
+  };
+
+  /** Links `claims`' identity to `actor` and confirms it from the app, expecting both steps to succeed. */
+  const linkAndConfirm = async (actor: SessionActor, claims: Record<string, unknown>) => {
+    const { code, verifier } = await linkThroughTicket(actor, claims);
+    const confirmed = await confirmLink(baseUrl, actor.headers, { code, code_verifier: verifier });
+    expect(confirmed.status).toBe(200);
   };
 
   /**
@@ -130,18 +146,24 @@ describe('linking a sign-in provider from a native app (#1049)', () => {
     return next.pathname === APP_SIGN_IN_RETURN_PATH ? nextLocation(baseUrl, next, cookies) : next;
   };
 
-  it('links a provider for the app’s user, returns state and iss with no code, and leaves no session in the browser (#1049)', async () => {
+  it('links a provider for the app’s user once the app confirms the link code, leaving no session in the browser (#1049)', async () => {
     const actor = await actors.user();
     const claims = freshClaims();
 
     const result = await linkThroughTicket(actor, claims);
 
     expect(isAppAddress(result.appLocation)).toBe(true);
-    expect(queryOf(result.appLocation)).toEqual({ state: 'kept', iss: await issuer() });
+    expect(queryOf(result.appLocation)).toEqual({ code: expect.any(String), state: 'kept', iss: await issuer() });
     expect(cookiePairs(result.callback.setCookie).filter((pair) => CREDENTIAL_COOKIE.test(pair.split('=')[0]))).toEqual(
       [],
     );
     expect(result.callback.headers.get('set-auth-token')).toBeNull();
+    await expect(linkedRows(actor.user.id, claims.sub)).resolves.toBe(0);
+
+    const confirmed = await confirmLink(baseUrl, actor.headers, { code: result.code, code_verifier: result.verifier });
+
+    expect(confirmed.status).toBe(200);
+    await expect(confirmed.json()).resolves.toEqual({ providerId: FAKE_PROVIDER_ID });
     await expect(linkedRows(actor.user.id, claims.sub)).resolves.toBe(1);
     await expect(db.client.user.count({ where: { email: claims.email } })).resolves.toBe(0);
 
@@ -155,7 +177,7 @@ describe('linking a sign-in provider from a native app (#1049)', () => {
 
   // The link ticket names the user; the browser's own session has no say in
   // it, and survives the link (#1049).
-  it('links to the ticket’s user even when the browser is signed in as someone else, and keeps the browser’s session (#1049)', async () => {
+  it('links to the link ticket’s user even when the browser is signed in as someone else, and keeps the browser’s session (#1049)', async () => {
     const actor = await actors.user();
     const someoneElse = await actors.user();
     const signedIn = await postToAuth(baseUrl, SIGN_IN_PATH)
@@ -165,11 +187,74 @@ describe('linking a sign-in provider from a native app (#1049)', () => {
     const claims = freshClaims();
 
     const result = await linkThroughTicket(actor, claims, browserCookie);
+    await confirmLink(baseUrl, actor.headers, { code: result.code, code_verifier: result.verifier });
 
-    expect(queryOf(result.appLocation)).toEqual({ state: 'kept', iss: await issuer() });
     await expect(linkedRows(actor.user.id, claims.sub)).resolves.toBe(1);
     await expect(linkedRows(someoneElse.user.id, claims.sub)).resolves.toBe(0);
     await expect(sessionUserOf({ Cookie: browserCookie })).resolves.toBe(someoneElse.user.id);
+  });
+
+  /**
+   * The attack the confirmation step closes (#1049): someone mints a link
+   * ticket from their own session and gets another person's browser to open
+   * it. That person is already signed in at the provider, so the provider
+   * answers with no click. The link code goes to `bge://oauth` on the other
+   * person's device, never to the one who minted the link ticket, and nothing
+   * is written without it.
+   */
+  it('writes nothing when a link ticket is opened in someone else’s browser and never confirmed (#1049)', async () => {
+    const attacker = await actors.user();
+    const victimClaims = freshClaims();
+
+    const result = await linkThroughTicket(attacker, victimClaims);
+
+    expect(queryOf(result.appLocation)).toEqual({ code: expect.any(String), state: 'kept', iss: await issuer() });
+    await expect(linkedRows(attacker.user.id, victimClaims.sub)).resolves.toBe(0);
+    await expect(
+      db.client.account.count({ where: { providerId: FAKE_PROVIDER_ID, accountId: victimClaims.sub } }),
+    ).resolves.toBe(0);
+  });
+
+  it('refuses a link code confirmed with a wrong verifier or from another session of the same user, linking nothing (#1049)', async () => {
+    const actor = await actors.user();
+    const refusal = { code: 'APP_SIGN_IN_CODE_INVALID', message: MESSAGES.APP_SIGN_IN_CODE_INVALID };
+
+    const wrongVerifier = await linkThroughTicket(actor, freshClaims());
+    const first = await confirmLink(baseUrl, actor.headers, {
+      code: wrongVerifier.code,
+      code_verifier: 'w'.repeat(43),
+    });
+    expect(first.status).toBe(400);
+    await expect(first.json()).resolves.toEqual(refusal);
+
+    const otherSession = await linkThroughTicket(actor, freshClaims());
+    const signedInAgain = await postToAuth(baseUrl, SIGN_IN_PATH)
+      .send({ email: actor.user.email, password: actor.password })
+      .expect(200);
+    const fromOtherSession = await confirmLink(
+      baseUrl,
+      { Cookie: sessionCookieOf(signedInAgain.headers['set-cookie']), Origin: baseUrl },
+      { code: otherSession.code, code_verifier: otherSession.verifier },
+    );
+    expect(fromOtherSession.status).toBe(400);
+    await expect(fromOtherSession.json()).resolves.toEqual(refusal);
+
+    await expect(
+      db.client.account.count({ where: { userId: actor.user.id, providerId: FAKE_PROVIDER_ID } }),
+    ).resolves.toBe(0);
+  });
+
+  // Linking an identity the user already has writes nothing new: there is
+  // nothing to confirm (#1049).
+  it('returns state and iss with no code when the identity is already linked to the user (#1049)', async () => {
+    const actor = await actors.user();
+    const claims = freshClaims();
+    await linkAndConfirm(actor, claims);
+
+    const again = await linkThroughTicket(actor, claims);
+
+    expect(queryOf(again.appLocation)).toEqual({ state: 'kept', iss: await issuer() });
+    await expect(linkedRows(actor.user.id, claims.sub)).resolves.toBe(1);
   });
 
   it('refuses a used link ticket, and one for another provider or another challenge, with APP_SIGN_IN_LINK_TICKET_INVALID (#1049)', async () => {
@@ -195,6 +280,13 @@ describe('linking a sign-in provider from a native app (#1049)', () => {
     const otherChallenge = await startAppSignIn(baseUrl, { linkTicket, pair: pkcePair(), state: 'kept' });
     expect(queryOf(otherChallenge.location)).toEqual(refused);
     expect(otherChallenge.setCookie).toEqual([]);
+
+    // Two minutes is too long to wait: the stored link ticket's expiry is
+    // moved into the past, so only better-auth's own expiry check refuses it.
+    const expiring = await mintedFor(actor);
+    await expireStoredLinkTicket(expiring.linkTicket);
+    const expired = await startAppSignIn(baseUrl, { ...expiring, state: 'kept' });
+    expect(queryOf(expired.location)).toEqual(refused);
   });
 
   it('refuses to mint without a session (401), from a session a day old (403 PROVIDER_LINK_NEEDS_RECENT_SIGN_IN), and for an unknown provider (404) (#1049)', async () => {
@@ -246,7 +338,7 @@ describe('linking a sign-in provider from a native app (#1049)', () => {
     const first = await actors.user();
     const second = await actors.user();
     const claims = freshClaims();
-    await linkThroughTicket(first, claims);
+    await linkAndConfirm(first, claims);
 
     const result = await linkThroughTicket(second, claims);
 
