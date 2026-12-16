@@ -84,6 +84,10 @@ model User {
   occurrencesEnded    EventOccurrence[] @relation("OccurrenceEndedBy")
   occurrencesReopened EventOccurrence[] @relation("OccurrenceReopenedBy")
 
+  // The check-ins this user made, of themselves or, as a host, of someone else
+  // (#1748). Deleting the account keeps the check-in and empties the field.
+  checkInsMade EventCheckIn[] @relation("CheckedInBy")
+
   // Event chat (#1543). Deleting the account keeps its messages without an
   // author (#1277) and removes its reactions.
   chatMessagesAuthored EventChatMessage[]  @relation("EventChatMessagesAuthored")

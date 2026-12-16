@@ -137,6 +137,9 @@ const HOUSEHOLD_OWNER: readonly PermissionSlug[] = [
   'delete:household',
   'manage:attendee_game_list:household',
   'manage:event_attendee:household',
+  // Owners and admins read the attendees through the manage above, and
+  // check-ins are read as widely as the attendee list (#1748).
+  'read:event_check_in:household',
   'manage:household_member',
   // Plugin unit administration (#59 C4): household owners AND admins —
   // deliberately absent from every non-admin household role.
@@ -218,6 +221,13 @@ const EVENT_HOST: readonly PermissionSlug[] = [
   // The host and co-hosts open, end and reopen a date (#1747).
   'update:event_occurrence:open',
   'update:event_occurrence',
+
+  // Check-ins: the host and co-hosts check themselves in, check in anyone on
+  // the list, undo any check-in, and read them (#1748).
+  'create:event_check_in:self',
+  'create:event_check_in',
+  'delete:event_check_in',
+  'read:event_check_in',
 
   // Availability
   'create:event_availability_vote',
@@ -514,6 +524,8 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'create:play_record:household',
     'read:attendee_game_list:household',
     'read:event_attendee:household',
+    // Check-ins are read as widely as the attendee list (#1748).
+    'read:event_check_in:household',
     'read:event_availability_vote:household',
     'read:event_game_nomination:household',
     'read:event_game_vote:household',
@@ -546,15 +558,19 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'create:event_attendee:attending-role',
     'create:event_availability_vote',
     'create:event_chat_message',
+    'create:event_check_in',
+    'create:event_check_in:self',
     'create:event_invite',
     'create:event_occurrence',
     'delete:attendee_game_list',
     'delete:event_attendee:attending-role',
     'delete:event_chat_message:own',
+    'delete:event_check_in',
     'read:attendee_game_list',
     'read:event_attendee',
     'read:event_availability_vote',
     'read:event_chat_message',
+    'read:event_check_in',
     'read:event_game_nomination',
     'read:event_game_vote',
     'read:event_game',
@@ -572,6 +588,7 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
   [SystemRole.EventModerator]: [
     'create:event_attendee:attending-role',
     'create:event_chat_message',
+    'create:event_check_in:self',
     'delete:event_attendee:attending-role',
     'delete:event_chat_message:own',
     'delete:event_chat_message',
@@ -582,6 +599,7 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'read:event_attendee',
     'read:event_availability_vote',
     'read:event_chat_message',
+    'read:event_check_in',
     'read:event_game_nomination',
     'read:event_game_vote',
     'read:event_game',
@@ -599,6 +617,7 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'create:attendee_game_list',
     'create:event_availability_vote',
     'create:event_chat_message',
+    'create:event_check_in:self',
     'create:event_game_nomination',
     'create:event_game_vote',
     'create:event_invite',
@@ -611,6 +630,7 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'read:event_attendee',
     'read:event_availability_vote',
     'read:event_chat_message',
+    'read:event_check_in',
     'read:event_game_nomination',
     'read:event_game_vote',
     'read:event_game',
@@ -626,12 +646,14 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'create:attendee_game_list',
     'create:event_availability_vote',
     'create:event_chat_message',
+    'create:event_check_in:self',
     'delete:attendee_game_list',
     'delete:event_chat_message:own',
     'read:attendee_game_list',
     'read:event_attendee',
     'read:event_availability_vote',
     'read:event_chat_message',
+    'read:event_check_in',
     'read:event_game_nomination',
     'read:event_game_vote',
     'read:event_game',
@@ -646,12 +668,14 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     // policy decides whether spectators post, and the chat's access check
     // reads it (#1543, #1544).
     'create:event_chat_message',
+    'create:event_check_in:self',
     'create:session_player:observer:join',
     'delete:event_chat_message:own',
     'read:attendee_game_list',
     'read:event_attendee',
     'read:event_availability_vote',
     'read:event_chat_message',
+    'read:event_check_in',
     'read:event_game_nomination',
     'read:event_game_vote',
     'read:event_game',

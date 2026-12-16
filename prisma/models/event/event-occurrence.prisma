@@ -33,6 +33,9 @@ model EventOccurrence {
   // Chat messages tagged with this occurrence (#1543).
   chatMessages EventChatMessage[]
 
+  // Who was checked in to this date (#1748).
+  checkIns EventCheckIn[]
+
   // Set when status transitions from Proposed → Confirmed.
   // Null on occurrences created directly as Confirmed (Fixed/MultiDay modes).
   confirmedAt DateTime? @map("confirmed_at") @db.Timestamptz(3)

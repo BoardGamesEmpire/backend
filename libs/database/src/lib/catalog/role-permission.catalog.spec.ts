@@ -1095,6 +1095,126 @@ describe('the shipped catalogs', () => {
       ).toEqual([]);
     });
 
+    describe('check-ins to a date (#1748)', () => {
+      const EVENT_ROLES = Object.values(SystemRole)
+        .filter((role) => ROLE_SCOPE[role] === 'event')
+        .sort();
+      const DATE_IN_EVENT = { occurrence: { is: { eventId: '{{ eventId }}' } } };
+
+      // Every role that attends an event checks itself in, the hosts included,
+      // and only on its own attendee row in the event the role was rendered
+      // for: bound to the user alone, a role held in one event would check its
+      // holder in to a date of any other event they attend (#432, #458). The
+      // date is bound to the same event, so the rule refuses an attendee row
+      // of one event checking in to another event's date (#1748).
+      it('give create:event_check_in:self to every event role, on their own attendee row and a date of the event (#1748)', () => {
+        expect(entryOf('create:event_check_in:self')).toMatchObject({
+          action: Action.create,
+          subject: ResourceType.EventCheckIn,
+          riskLevel: RiskLevel.Low,
+        });
+        expect(entryOf('create:event_check_in:self')?.conditions).toStrictEqual({
+          attendee: { is: { userId: '{{ user.id }}', eventId: '{{ eventId }}' } },
+          occurrence: { is: { eventId: '{{ eventId }}' } },
+        });
+        expect(EVENT_ROLES).toEqual(
+          [
+            SystemRole.EventCoHost,
+            SystemRole.EventGuest,
+            SystemRole.EventHost,
+            SystemRole.EventModerator,
+            SystemRole.EventOrganizer,
+            SystemRole.EventParticipant,
+            SystemRole.EventSpectator,
+          ].sort(),
+        );
+        expect(holdersOf('create:event_check_in:self')).toEqual(EVENT_ROLES);
+      });
+
+      // The hosts check in anyone on the list, and undo any check-in. An event
+      // moderator keeps to the chat, and a household's roles gain nothing on
+      // the night, so neither holds them (#1746).
+      it.each([
+        ['create:event_check_in', Action.create],
+        ['delete:event_check_in', Action.delete],
+      ])('give %s to the host, co-host and organizer alone, bound to a date of the event (#1748)', (slug, action) => {
+        expect(entryOf(slug)).toMatchObject({
+          action,
+          subject: ResourceType.EventCheckIn,
+          riskLevel: RiskLevel.Medium,
+        });
+        expect(entryOf(slug)?.conditions).toStrictEqual(DATE_IN_EVENT);
+        expect(holdersOf(slug)).toEqual(
+          [SystemRole.EventCoHost, SystemRole.EventHost, SystemRole.EventOrganizer].sort(),
+        );
+      });
+
+      // Check-ins are read as widely as the attendee list, and no wider
+      // (#1746): the roles that hold each check-in read are exactly the roles
+      // that read the attendees, through the attendee read or the manage that
+      // covers it, so a change to either list fails here until the other
+      // follows. A household owner and admin read the attendees only through
+      // their manage grant (#1748).
+      it.each([
+        ['read:event_check_in', ['read:event_attendee', 'manage:event_attendee'], DATE_IN_EVENT],
+        [
+          'read:event_check_in:household',
+          ['read:event_attendee:household', 'manage:event_attendee:household'],
+          { occurrence: { is: { event: { is: { householdId: '{{ householdId }}' } } } } },
+        ],
+      ])(
+        'give %s to exactly the roles that read the attendees through %j (#1748)',
+        (slug, attendeeReads, conditions) => {
+          const attendeeReaders = [...new Set(attendeeReads.flatMap((read) => holdersOf(read)))].sort();
+
+          expect(entryOf(slug)).toMatchObject({
+            action: Action.read,
+            subject: ResourceType.EventCheckIn,
+            riskLevel: RiskLevel.Medium,
+          });
+          expect(entryOf(slug)?.conditions).toStrictEqual(conditions);
+          expect(attendeeReads.map((read) => entryOf(read)?.subject)).toEqual([
+            ResourceType.EventAttendee,
+            ResourceType.EventAttendee,
+          ]);
+          expect(attendeeReaders.length).toBeGreaterThan(0);
+          expect(holdersOf(slug)).toEqual(attendeeReaders);
+        },
+      );
+
+      // The household owner and admin read the attendees through the manage
+      // alone, so they are the case the attendee read by itself would miss.
+      it('give read:event_check_in:household to the household owner and admin, who manage the attendees (#1748)', () => {
+        expect(holdersOf('read:event_check_in:household')).toEqual(
+          [SystemRole.HouseholdAdmin, SystemRole.HouseholdMember, SystemRole.HouseholdOwner].sort(),
+        );
+      });
+
+      it('name no other permission on a check-in (#1748)', () => {
+        expect(
+          PERMISSION_CATALOG.filter(({ subject }) => subject === ResourceType.EventCheckIn)
+            .map(({ slug }) => slug)
+            .sort(),
+        ).toEqual(
+          [
+            'create:event_check_in',
+            'create:event_check_in:self',
+            'delete:event_check_in',
+            'read:event_check_in',
+            'read:event_check_in:household',
+          ].sort(),
+        );
+      });
+
+      // A household's members read check-ins as they read the attendee list,
+      // so the type can't be attendance-only: the ability factory would deny
+      // it to the household pass (#1543).
+      it('leave a check-in off the attendance-only types, as the attendee is (#1748)', () => {
+        expect(isAttendanceOnly(ResourceType.EventCheckIn)).toBe(false);
+        expect(isAttendanceOnly(ResourceType.EventAttendee)).toBe(false);
+      });
+    });
+
     it('grant create on household roles to nobody: adding a member writes its role row itself (#168)', () => {
       const creates = PERMISSION_CATALOG.filter(
         ({ action, subject }) => subject === ResourceType.HouseholdRole && action === Action.create,

@@ -1787,6 +1787,66 @@ describe('AbilityFactory', () => {
       },
     );
 
+    describe('checking in to a date (#1748)', () => {
+      // The whole composed role, rendered through one attendance in ev-1. The
+      // subject is the one the check-in path builds: the date and the attendee
+      // being checked in, with each one's event.
+      const attendingAs = (roleName: SystemRole) =>
+        factory.createForUser(
+          makeUser({
+            id: 'user-1',
+            eventsAttended: [
+              {
+                eventId: 'ev-1',
+                role: makeRole(roleName, [...ROLE_PERMISSION_CATALOG[roleName]].map(catalogPermission)),
+              },
+            ],
+          }),
+        );
+      const checkIn = (userId: string | null, eventId: string, occurrenceEventId = eventId) =>
+        subject(ResourceType.EventCheckIn, {
+          occurrenceId: 'occ-1',
+          attendeeId: 'att-1',
+          attendee: { userId, eventId },
+          occurrence: { eventId: occurrenceEventId },
+        });
+
+      // Bound to the actor's own attendee row in the event the role was
+      // rendered for, so a participant checks in nobody else, and their role
+      // in one event checks them in to no date of another (#432, #458).
+      it('lets a participant check themselves in to a date of the event they attend, and nobody else', () => {
+        const ability = attendingAs(SystemRole.EventParticipant);
+
+        expect(ability.can(Action.create, checkIn('user-1', 'ev-1'))).toBe(true);
+        expect(ability.can(Action.create, checkIn('user-2', 'ev-1'))).toBe(false);
+        expect(ability.can(Action.create, checkIn(null, 'ev-1'))).toBe(false);
+        expect(ability.can(Action.create, checkIn('user-1', 'ev-2'))).toBe(false);
+        expect(ability.can(Action.delete, checkIn('user-1', 'ev-1'))).toBe(false);
+      });
+
+      // The self grant binds the date as well as the attendee row, so the rule
+      // itself refuses the actor's row in one event checking in to a date of
+      // another, not only the check-in path's lookup (#1748).
+      it("refuses a participant's own attendee row checking in to a date of another event", () => {
+        const ability = attendingAs(SystemRole.EventParticipant);
+
+        expect(ability.can(Action.create, checkIn('user-1', 'ev-1', 'ev-1'))).toBe(true);
+        expect(ability.can(Action.create, checkIn('user-1', 'ev-1', 'ev-2'))).toBe(false);
+      });
+
+      // The host checks in anyone on the list, a guest without an account
+      // included, and undoes any check-in, on a date of their own event only.
+      it('lets a host check in and undo anyone on a date of their event, and nobody on another', () => {
+        const ability = attendingAs(SystemRole.EventHost);
+
+        expect(ability.can(Action.create, checkIn('user-2', 'ev-1'))).toBe(true);
+        expect(ability.can(Action.create, checkIn(null, 'ev-1'))).toBe(true);
+        expect(ability.can(Action.delete, checkIn('user-2', 'ev-1'))).toBe(true);
+        expect(ability.can(Action.create, checkIn('user-2', 'ev-2'))).toBe(false);
+        expect(ability.can(Action.delete, checkIn('user-2', 'ev-2'))).toBe(false);
+      });
+    });
+
     it('answers a create for an occurrence of the attended event, and refuses one for another event', () => {
       // What the occurrence create path asks, with the subject it builds from
       // the path parameter and the parent event row.

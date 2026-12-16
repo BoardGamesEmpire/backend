@@ -1,0 +1,30 @@
+/**
+ * A check-in: an attendee was at a date of an event (#1748). Check-in is
+ * attendance, not consent, and it never changes the attendee's RSVP: the two
+ * are separate facts (#1746). One row per date and attendee. Undoing a
+ * check-in deletes the row, and the audit log keeps it.
+ */
+model EventCheckIn {
+  id String @id @default(cuid(2))
+
+  occurrence   EventOccurrence @relation(fields: [occurrenceId], references: [id], onDelete: Cascade)
+  occurrenceId String          @map("occurrence_id")
+
+  // A guest without an account is checked in through their attendee row,
+  // which has no user (#1748).
+  attendee   EventAttendee @relation(fields: [attendeeId], references: [id], onDelete: Cascade)
+  attendeeId String        @map("attendee_id")
+
+  checkedInAt DateTime @default(now()) @map("checked_in_at") @db.Timestamptz(3)
+
+  // The attendee themselves, or a host who checked them in. Deleting the
+  // account keeps the check-in and empties the field.
+  checkedInBy   User?   @relation("CheckedInBy", fields: [checkedInById], references: [id], onDelete: SetNull)
+  checkedInById String? @map("checked_in_by_id")
+
+  @@unique([occurrenceId, attendeeId])
+  // "The dates this attendee was checked in to". The unique above leads on
+  // `occurrence_id`, so it cannot serve a lookup by attendee alone.
+  @@index([attendeeId])
+  @@map("event_check_ins")
+}

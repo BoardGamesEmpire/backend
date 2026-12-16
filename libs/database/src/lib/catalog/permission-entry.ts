@@ -66,6 +66,7 @@ export type SubjectWhereInput = ForEverySubject<{
   EventAttendeeGameList: Prisma.EventAttendeeGameListWhereInput;
   EventAvailabilityVote: Prisma.EventAvailabilityVoteWhereInput;
   EventChatMessage: Prisma.EventChatMessageWhereInput;
+  EventCheckIn: Prisma.EventCheckInWhereInput;
   EventGame: Prisma.EventGameWhereInput;
   EventGameNomination: Prisma.EventGameNominationWhereInput;
   EventGameVote: Prisma.EventGameVoteWhereInput;
@@ -151,6 +152,7 @@ export type SubjectScalarField = ForEverySubject<{
   EventAttendeeGameList: Prisma.EventAttendeeGameListScalarFieldEnum;
   EventAvailabilityVote: Prisma.EventAvailabilityVoteScalarFieldEnum;
   EventChatMessage: Prisma.EventChatMessageScalarFieldEnum;
+  EventCheckIn: Prisma.EventCheckInScalarFieldEnum;
   EventGame: Prisma.EventGameScalarFieldEnum;
   EventGameNomination: Prisma.EventGameNominationScalarFieldEnum;
   EventGameVote: Prisma.EventGameVoteScalarFieldEnum;
