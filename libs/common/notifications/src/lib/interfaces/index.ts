@@ -414,6 +414,7 @@ export type NotificationPayloadMap = {
   [NotificationType.EventOccurrenceCanceled]: OccurrenceChangePayload;
   [NotificationType.EventOccurrenceConfirmed]: OccurrenceChangePayload;
   [NotificationType.EventOccurrenceDeclined]: OccurrenceChangePayload;
+  [NotificationType.EventOccurrenceOpened]: OccurrenceChangePayload;
 
   // Occurrence lifecycle — Confirmed/Canceled/Declined are emitted today;
   // Proposed/Rescheduled are not yet, but share the same shape.

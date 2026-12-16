@@ -1,4 +1,5 @@
 import type { AvailabilityResponse, OccurrenceStatus } from '@bge/database';
+import type { LiveFields } from '../live-state';
 
 /** Event-level attendee context shared across all occurrences. */
 export interface AttendeeContext {
@@ -20,8 +21,11 @@ export interface AttendeeContext {
   total: number;
 }
 
-/** Aggregated availability for a single occurrence. */
-export interface AvailabilitySummaryEntry {
+/**
+ * Aggregated availability for a single occurrence, with the date's live state
+ * and end, worked out on read like every served date's (#1747).
+ */
+export interface AvailabilitySummaryEntry extends LiveFields {
   available: number;
   endDate: Date | null;
   label: string | null;

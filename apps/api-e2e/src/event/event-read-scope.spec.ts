@@ -258,6 +258,8 @@ describe('event read scope', () => {
       });
       // The attendee added by name holds no account to vote from.
       expect(own.eligibleVoters).toBe(2);
+      // The entry names a date nobody has opened, so it isn't live and has no
+      // end yet (#1747).
       expect(own.occurrences).toEqual([
         expect.objectContaining({
           occurrenceId: occurrence.id,
@@ -267,6 +269,8 @@ describe('event read scope', () => {
           totalVotes: 2,
           pendingVotes: 0,
           participationRate: 1,
+          liveState: 'NotOpen',
+          endsAt: null,
         }),
       ]);
       expect(own.occurrences[0]?.voters).toContainEqual({

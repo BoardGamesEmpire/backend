@@ -75,6 +75,11 @@ export const EVENT_DESCRIBERS = {
     'notifications.event_occurrence_declined.body',
   ),
 
+  [NotificationType.EventOccurrenceOpened]: describeOccurrenceChange(
+    'notifications.event_occurrence_opened.title',
+    'notifications.event_occurrence_opened.body',
+  ),
+
   [NotificationType.EventOccurrenceProposed]: describeOccurrenceChange(
     'notifications.event_occurrence_proposed.title',
     'notifications.event_occurrence_proposed.body',

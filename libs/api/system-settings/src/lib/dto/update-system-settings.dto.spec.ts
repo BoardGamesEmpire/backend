@@ -1,7 +1,11 @@
 import { validationCatalogKeys } from '@bge/testing';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
-import { PASSWORD_RESET_LINK_LIFETIME_MINUTES, UpdateSystemSettingsDto } from './update-system-settings.dto';
+import {
+  LIVE_DATE_AUTO_END_HOURS,
+  PASSWORD_RESET_LINK_LIFETIME_MINUTES,
+  UpdateSystemSettingsDto,
+} from './update-system-settings.dto';
 
 type PlainPayload = Record<string, unknown>;
 
@@ -204,6 +208,32 @@ describe('UpdateSystemSettingsDto', () => {
 
     it('bounds the link lifetime at 15 minutes to 7 days (#654)', () => {
       expect(PASSWORD_RESET_LINK_LIFETIME_MINUTES).toEqual({ min: 15, max: 10_080 });
+    });
+  });
+
+  describe('live date auto-end hours (#1747)', () => {
+    it('bounds the length at 1 to 72 hours, as the CHECK constraint does', () => {
+      expect(LIVE_DATE_AUTO_END_HOURS).toEqual({ min: 1, max: 72 });
+    });
+
+    it.each([1, 12, 72])('accepts %d hours', async (hours) => {
+      expect(await keysFor({ liveDateAutoEndHours: hours })).toEqual({});
+    });
+
+    it.each([0, 73, 1.5, -1, 'twelve', null])('refuses %p hours', async (hours) => {
+      const { errors } = await validateAsThePipeDoes({ liveDateAutoEndHours: hours });
+      expect(errors.map((error) => error.property)).toEqual(['liveDateAutoEndHours']);
+    });
+
+    // The global pipe converts implicitly, so a numeric string arrives as the
+    // number it spells and is then held to the same bounds.
+    it('reads a numeric string as the number it spells, then bounds it', async () => {
+      const { dto, errors } = await validateAsThePipeDoes({ liveDateAutoEndHours: '12' });
+      expect(errors).toEqual([]);
+      expect(dto.liveDateAutoEndHours).toBe(12);
+
+      const { errors: tooLong } = await validateAsThePipeDoes({ liveDateAutoEndHours: '73' });
+      expect(tooLong.map((error) => error.property)).toEqual(['liveDateAutoEndHours']);
     });
   });
 });

@@ -528,6 +528,14 @@ _Avoid_: occurrence, for one event in the series
 **Occurrence**:
 One scheduled date of an event: its single date, one day of a multi-day event, or a date proposed while attendees vote on availability.
 
+**Date in play**:
+A date of an event that is proposed or confirmed, so neither declined nor cancelled.
+_Avoid_: live date (that is a date that has gone live)
+
+**Live date**:
+A date of an event that a host has opened and that has not yet ended. It ends when a host ends it, when it is cancelled, or on its own: at the later of its scheduled end and a number of hours, which a server setting decides, after it went live. A host can reopen an ended date that is still confirmed; after a reopening, the automatic end counts that many hours from the reopening.
+_Avoid_: active event, live event (an event has many dates); live, for a date that is only in play
+
 **Scheduling mode**:
 How an event's dates are settled: one fixed date, several fixed dates, or an availability poll.
 _Avoid_: event mode

@@ -53,6 +53,7 @@ describe('system settings read shape', () => {
         'smtpUser',
         'mailFromAddress',
         'passwordResetLinkLifetimeMinutes',
+        'liveDateAutoEndHours',
       ].sort(),
     );
   });

@@ -27,8 +27,8 @@ import type {
   NominationResolvedEvent,
 } from '../nomination/events/nomination.events';
 import { OccurrenceEvents } from '../occurrence/constants/index';
-import type { OccurrenceStatusChangedEvent } from '../occurrence/events/occurrence.events';
-import { hostUserIds, usersNotRemoved, usersStillComing, withoutActor } from './notification-audience';
+import type { OccurrenceLiveChangedEvent, OccurrenceStatusChangedEvent } from '../occurrence/events/occurrence.events';
+import { hostUserIds, usersAttending, usersNotRemoved, usersStillComing, withoutActor } from './notification-audience';
 
 /** An event invite's snapshot, which therefore names its event. */
 type EventInviteSnapshot = InviteSnapshot & { readonly eventId: string };
@@ -654,14 +654,25 @@ export class EventNotificationListener {
   }
 
   /**
-   * Tells the attendees still coming about a date's confirm, decline or
-   * cancel, except the person acting (#802). The date's label rides on the
-   * domain event, so a date deleted right after its cancel still gets its
+   * #1747. A host's open of a date tells the attendees attending, except the
+   * host who opened it. An end or a reopen is not listened for at all.
+   */
+  @OnEvent(OccurrenceEvents.OccurrenceOpened, { async: true })
+  async onOccurrenceOpened(event: OccurrenceLiveChangedEvent): Promise<void> {
+    await this.notifyAttendeesOfOccurrenceChange(event, NotificationType.EventOccurrenceOpened, usersAttending);
+  }
+
+  /**
+   * Tells an audience about a date's change, except the person acting (#802):
+   * the attendees still coming about a confirm, decline or cancel, and the
+   * attendees attending about a host's open (#1747). The date's label rides on
+   * the domain event, so a date deleted right after its cancel still gets its
    * notification (#677).
    */
   private async notifyAttendeesOfOccurrenceChange(
-    event: OccurrenceStatusChangedEvent,
+    event: OccurrenceStatusChangedEvent | OccurrenceLiveChangedEvent,
     type: NotificationType,
+    audience: (db: DatabaseService, eventId: string) => Promise<string[]> = usersStillComing,
   ): Promise<void> {
     const { id: occurrenceId, eventId } = event.after;
 
@@ -673,11 +684,11 @@ export class EventNotificationListener {
 
       if (!eventRecord) {
         return this.logger.warn(
-          `Event not found for OccurrenceStatusChanged notification, eventId=${eventId}, occurrenceId=${occurrenceId}`,
+          `Event not found for ${type} notification, eventId=${eventId}, occurrenceId=${occurrenceId}`,
         );
       }
 
-      const recipients = withoutActor(await usersStillComing(this.db, eventId), event.actingUserId);
+      const recipients = withoutActor(await audience(this.db, eventId), event.actingUserId);
 
       if (recipients.length > 0) {
         await this.notifications.createMany(
@@ -694,7 +705,7 @@ export class EventNotificationListener {
         );
       }
     } catch (err) {
-      logFailure(this.logger, `Failed to notify occurrence change occurrenceId=${occurrenceId}`, err);
+      logFailure(this.logger, `Failed to notify ${type} occurrenceId=${occurrenceId}`, err);
     }
   }
 }

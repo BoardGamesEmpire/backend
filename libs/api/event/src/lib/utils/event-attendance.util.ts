@@ -1,4 +1,5 @@
-import type { EventParticipationStatus, Prisma } from '@bge/database';
+import type { EventOccurrence, EventParticipationStatus, Prisma } from '@bge/database';
+import type { LiveFields } from '../occurrence/live-state';
 import type { EventWithStatus } from './event-status.util';
 
 /**
@@ -81,5 +82,11 @@ export function withEventAttendance<T extends { id: string }>(
   return rows.map((row) => ({ ...row, attendance: attendance.get(row.id) ?? null }));
 }
 
-/** An event as a list serves it: the row, its status and the acting user's attendance. */
-export type EventListRow = EventWithStatus & { attendance: EventAttendance | null };
+/**
+ * An event as a list serves it: the row, its status, the acting user's
+ * attendance, and every one of its dates with its live state (#1747).
+ */
+export type EventListRow = EventWithStatus & {
+  attendance: EventAttendance | null;
+  occurrences: (EventOccurrence & LiveFields)[];
+};

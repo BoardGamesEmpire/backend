@@ -24,6 +24,8 @@ import { EventGameNominationController } from './nomination/event-game-nominatio
 import { EventGameNominationService } from './nomination/event-game-nomination.service';
 import { EventOccurrenceController } from './occurrence/event-occurrence.controller';
 import { EventOccurrenceService } from './occurrence/event-occurrence.service';
+import { OccurrenceLiveController } from './occurrence/live/occurrence-live.controller';
+import { OccurrenceLiveService } from './occurrence/live/occurrence-live.service';
 import { OfferedGameController } from './offered-game/offered-game.controller';
 import { OfferedGameService } from './offered-game/offered-game.service';
 import { EventPolicyController } from './policy/event-policy.controller';
@@ -55,6 +57,7 @@ import { EventPolicyService } from './policy/event-policy.service';
     EventAttendeeController,
     EventGameNominationController,
     EventOccurrenceController,
+    OccurrenceLiveController,
     OfferedGameController,
     LineupController,
     EventPolicyController,
@@ -67,6 +70,7 @@ import { EventPolicyService } from './policy/event-policy.service';
     EventAttendeeService,
     EventGameNominationService,
     EventOccurrenceService,
+    OccurrenceLiveService,
     EventNotificationListener,
     OfferedGameService,
     LineupService,

@@ -639,6 +639,50 @@ describe('event write authorization', () => {
     );
   });
 
+  describe("changing a date's status (#1747)", () => {
+    const POLL = { schedulingMode: EventSchedulingMode.Poll };
+
+    const transition = (
+      actor: AuthenticatedActor,
+      eventId: string,
+      occurrenceId: string,
+      to: 'confirm' | 'decline' | 'cancel',
+    ) =>
+      request(baseUrl).post(`${EVENTS_PATH}/${eventId}/occurrences/${occurrenceId}/${to}`).set(actor.headers).send({});
+
+    const statusOf = async (occurrenceId: string) =>
+      (await db.client.eventOccurrence.findUniqueOrThrow({ where: { id: occurrenceId }, select: { status: true } }))
+        .status;
+
+    // Each target date is in a status its change can't start from, which a
+    // caller allowed to make the change would be told with a 400. The host of
+    // another event passes the route's type-level check through their own
+    // event's grant, and is told only 403, so the answer says nothing of the
+    // date (#1747).
+    it("refuses the host of one event another event's date, whatever its status, and changes nothing", async () => {
+      const host = await actors.user();
+      const victim = await actors.user();
+      const ownId = await createdEventId(host, POLL);
+      const targetId = await createdEventId(victim, POLL);
+      const ownOccurrence = await addedOccurrenceId(host, ownId);
+      const confirmedTarget = await addedOccurrenceId(victim, targetId);
+      const proposedTarget = await addedOccurrenceId(victim, targetId);
+      await transition(victim, targetId, confirmedTarget, 'confirm').expect(201);
+
+      await transition(host, targetId, confirmedTarget, 'confirm').expect(403);
+      await transition(host, targetId, confirmedTarget, 'decline').expect(403);
+      await transition(host, targetId, proposedTarget, 'cancel').expect(403);
+      expect(await statusOf(confirmedTarget)).toBe(OccurrenceStatus.Confirmed);
+      expect(await statusOf(proposedTarget)).toBe(OccurrenceStatus.Proposed);
+
+      // Control: the same host confirms and then cancels their own event's date.
+      await transition(host, ownId, ownOccurrence, 'confirm').expect(201);
+      await transition(host, ownId, ownOccurrence, 'cancel').expect(201);
+      // Control: the target's own host is told the date's status with a 400.
+      await transition(victim, targetId, proposedTarget, 'cancel').expect(400);
+    });
+  });
+
   describe('deleting an event (#567)', () => {
     // Hosting decides who deletes an event, not authorship: the host deletes
     // it whoever created it, and a creator who no longer hosts it doesn't. A
@@ -947,6 +991,46 @@ describe('event write authorization', () => {
       expect((await dateOf(eventId)).label).toBe('Edited');
       await changeStatus(editOnly, eventId, date.id, 'confirm').expect(403);
       expect((await dateOf(eventId)).status).toBe(OccurrenceStatus.Proposed);
+    });
+
+    // The open permission is bound to the live columns, and the edit and
+    // cancel permissions list none of them, so an event moderator's two date
+    // permissions don't open a date, and the open alone neither edits nor
+    // cancels one (#1747).
+    it("refuses an API key scoped to an event moderator's date permissions opening a date, and one scoped to only the open an edit or a cancel (#1747)", async () => {
+      const host = await actors.user();
+      const eventId = await createdEventId(host, {
+        schedulingMode: EventSchedulingMode.Fixed,
+        occurrences: [{ startDate: hoursFromNow(1) }],
+      });
+      const date = await dateOf(eventId);
+      const moderatorGrants = await mintApiKey(baseUrl, db.client, host, {
+        slugs: ['update:event_occurrence', 'update:event_occurrence:cancel'],
+        resourceType: ResourceType.EventOccurrence,
+      });
+      const openOnly = await mintApiKey(baseUrl, db.client, host, {
+        slugs: ['update:event_occurrence:open'],
+        resourceType: ResourceType.EventOccurrence,
+      });
+      const open = (caller: { headers: Readonly<Record<string, string>> }) =>
+        request(baseUrl)
+          .post(datePath(eventId, date.id, '/open'))
+          .set(caller.headers);
+      const openedAt = async () =>
+        (await db.client.eventOccurrence.findUniqueOrThrow({ where: { id: date.id }, select: { openedAt: true } }))
+          .openedAt;
+
+      await open(moderatorGrants).expect(403);
+      expect(await openedAt()).toBeNull();
+
+      await editLabel(openOnly, eventId, date.id).expect(403);
+      await changeStatus(openOnly, eventId, date.id, 'cancel').expect(403);
+      expect(await dateOf(eventId)).toEqual(date);
+
+      // Control: each key does what its own permissions cover.
+      await editLabel(moderatorGrants, eventId, date.id).expect(200);
+      await open(openOnly).expect(201);
+      expect(await openedAt()).not.toBeNull();
     });
   });
 });

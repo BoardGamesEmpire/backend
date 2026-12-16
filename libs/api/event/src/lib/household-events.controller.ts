@@ -8,6 +8,10 @@ import { Http } from '@status/codes';
 import { from } from 'rxjs';
 import { map } from 'rxjs/operators';
 import { EventService } from './event.service';
+import {
+  EVENT_LIVE_STATUS_DESCRIPTION,
+  OCCURRENCE_LIVE_DESCRIPTION,
+} from './occurrence/constants/occurrence-descriptions.constant';
 
 /**
  * A household's upcoming events, addressed under the household (#506). The
@@ -49,7 +53,7 @@ export class HouseholdEventsController {
       'was removed, or when the actor doesn’t have permission to read attendees, so `null` alone doesn’t mean ' +
       'the user can join. A missing or deleted household answers 404, except to an actor without permission to ' +
       'read households, such as an API key scoped to events or a plugin, which gets an empty list. Paginated: ' +
-      '`?page=` (1-based) and `?limit=`, with a `pagination` envelope.',
+      `\`?page=\` (1-based) and \`?limit=\`, with a \`pagination\` envelope. ${OCCURRENCE_LIVE_DESCRIPTION} ${EVENT_LIVE_STATUS_DESCRIPTION}`,
   })
   @ApiParam({ name: 'householdId', type: String })
   @ApiPaginatedEnvelope('events')

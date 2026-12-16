@@ -202,6 +202,45 @@ describe('EventLifecycleService', () => {
       expect(db.eventOccurrence.updateMany).not.toHaveBeenCalled();
     });
 
+    // The cancel stamps the event and its dates at the time it took the
+    // event's lock, and its domain event carries that time. A cancel that
+    // waited on the lock while a host opened a date is stamped after that
+    // open, so the date never reads as ending before it went live (#1747).
+    it('stamps the event and its dates at the time it took the event’s lock, after the lock waited (#1747)', async () => {
+      const requested = new Date('2026-11-15T12:00:00Z');
+      const locked = new Date(requested.getTime() + 30 * 60_000);
+      jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] }).setSystemTime(requested);
+
+      try {
+        tx.$queryRaw.mockImplementation((() => {
+          jest.setSystemTime(locked);
+          return Promise.resolve([]);
+        }) as never);
+
+        await service.cancelEvent(EVENT_ID, { reason: 'rain' });
+
+        expect(tx.event.update).toHaveBeenCalledWith(
+          expect.objectContaining({ data: expect.objectContaining({ cancelledAt: locked }) }),
+        );
+        expect(tx.eventOccurrence.updateMany).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: { eventId: EVENT_ID, status: OccurrenceStatus.Confirmed },
+            data: expect.objectContaining({ cancelledAt: locked }),
+          }),
+        );
+        expect(tx.eventOccurrence.updateMany).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: { eventId: EVENT_ID, status: OccurrenceStatus.Proposed },
+            data: expect.objectContaining({ declinedAt: locked }),
+          }),
+        );
+        const [[, domainEvent]] = emitted(EventEvents.EventCancelled);
+        expect(domainEvent.initiatedAt).toEqual(locked);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('writes no reason when none is given (#795)', async () => {
       await service.cancelEvent(EVENT_ID, {});
 
@@ -457,10 +496,15 @@ describe('EventLifecycleService', () => {
 
   describe('archiveEvent', () => {
     const hoursFromNow = (hours: number) => new Date(Date.now() + hours * 60 * 60 * 1000);
-    const confirmed = (startDate: Date, endDate: Date | null = null) => ({
+    // Nobody opened it, unless `live` says when (#1747).
+    const confirmed = (startDate: Date, endDate: Date | null = null, live: { openedAt?: Date } = {}) => ({
       status: OccurrenceStatus.Confirmed,
       startDate,
       endDate,
+      openedAt: live.openedAt ?? null,
+      endedAt: null,
+      reopenedAt: null,
+      cancelledAt: null,
     });
 
     it('archives a cancelled event, requiring the state it read (#795)', async () => {
@@ -492,11 +536,17 @@ describe('EventLifecycleService', () => {
       expect(tx.event.update).toHaveBeenCalled();
     });
 
-    // A live event is cancelled first, then archived.
+    // An event still on is cancelled first, then archived. A date still live past
+    // its scheduled end keeps its event Ongoing, on the clock read under the
+    // lock, so the event can't be put away mid-night (#1747).
     it.each<[string, () => unknown[]]>([
       ['Planning, with no dates', () => []],
       ['Scheduled', () => [confirmed(hoursFromNow(24))]],
       ['Ongoing', () => [confirmed(hoursFromNow(-1), hoursFromNow(1))]],
+      [
+        'Ongoing on a date live past its scheduled end (#1747)',
+        () => [confirmed(hoursFromNow(-3), hoursFromNow(-2), { openedAt: hoursFromNow(-3) })],
+      ],
     ])('refuses an event that is %s with 400 (#795)', async (_, dates) => {
       tx.eventOccurrence.findMany.mockResolvedValue(dates() as never);
 

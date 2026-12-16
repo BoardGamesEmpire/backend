@@ -1591,14 +1591,17 @@ describe('AbilityFactory', () => {
             eventsAttended: [{ eventId: 'ev-1', role: makeRole(roleName, slugs.map(catalogPermission)) }],
           }),
         );
+      // Each role's date grants as the catalog gives them, the open included
+      // (#1747), so the open is shown to pass none of the status changes.
       const host = attendingAs('EventHost', [
         'update:event_occurrence',
         'update:event_occurrence:confirm',
         'update:event_occurrence:decline',
         'update:event_occurrence:cancel',
+        'update:event_occurrence:open',
       ]);
       const moderator = attendingAs('EventModerator', ['update:event_occurrence', 'update:event_occurrence:cancel']);
-      const organizer = attendingAs('EventOrganizer', ['update:event_occurrence']);
+      const organizer = attendingAs('EventOrganizer', ['update:event_occurrence', 'update:event_occurrence:open']);
 
       expect(host.can(Action.update, 'EventOccurrence', 'confirmedAt')).toBe(true);
       expect(host.can(Action.update, 'EventOccurrence', 'declinedAt')).toBe(true);
@@ -1611,6 +1614,66 @@ describe('AbilityFactory', () => {
       expect(organizer.can(Action.update, 'EventOccurrence', 'cancelledAt')).toBe(false);
       expect(organizer.can(Action.update, 'EventOccurrence', 'label')).toBe(true);
       expect(organizer.can(Action.update, 'EventOccurrence')).toBe(true);
+    });
+
+    // The open is bound to the six live columns, and no edit or status grant
+    // lists any of them, so an event moderator, who edits and cancels a date,
+    // can't open, end or reopen it, and the open alone edits and cancels
+    // nothing (#1747).
+    it('lets an event host and organizer open, end and reopen a date, and keeps an event moderator from it (#1747)', () => {
+      const attendingAs = (roleName: string, slugs: PermissionSlug[]) =>
+        factory.createForUser(
+          makeUser({
+            id: 'user-1',
+            eventsAttended: [{ eventId: 'ev-1', role: makeRole(roleName, slugs.map(catalogPermission)) }],
+          }),
+        );
+      const host = attendingAs('EventHost', [
+        'update:event_occurrence',
+        'update:event_occurrence:confirm',
+        'update:event_occurrence:decline',
+        'update:event_occurrence:cancel',
+        'update:event_occurrence:open',
+      ]);
+      const organizer = attendingAs('EventOrganizer', ['update:event_occurrence', 'update:event_occurrence:open']);
+      const moderator = attendingAs('EventModerator', ['update:event_occurrence', 'update:event_occurrence:cancel']);
+      const openOnly = attendingAs('EventHost', ['update:event_occurrence:open']);
+      const liveColumns = ['openedAt', 'endedAt', 'reopenedAt'] as const;
+
+      for (const column of liveColumns) {
+        expect(host.can(Action.update, 'EventOccurrence', column)).toBe(true);
+        expect(organizer.can(Action.update, 'EventOccurrence', column)).toBe(true);
+        expect(moderator.can(Action.update, 'EventOccurrence', column)).toBe(false);
+        expect(openOnly.can(Action.update, asEntity('EventOccurrence', { eventId: 'ev-1' }), column)).toBe(true);
+        expect(openOnly.can(Action.update, asEntity('EventOccurrence', { eventId: 'ev-2' }), column)).toBe(false);
+      }
+
+      // Control: the moderator's grants still edit and cancel the date.
+      expect(moderator.can(Action.update, 'EventOccurrence', 'label')).toBe(true);
+      expect(moderator.can(Action.update, 'EventOccurrence', 'cancelledAt')).toBe(true);
+      expect(openOnly.can(Action.update, 'EventOccurrence', 'label')).toBe(false);
+      expect(openOnly.can(Action.update, 'EventOccurrence', 'status')).toBe(false);
+      expect(openOnly.can(Action.update, 'EventOccurrence', 'cancelledAt')).toBe(false);
+    });
+
+    // There is no household variant, so a household owner's date grants pass
+    // none of it (#1746, #1747).
+    it("keeps a household owner's date grants from opening a date of the household's events (#1747)", () => {
+      const householdDate = asEntity('EventOccurrence', { eventId: 'ev-1', event: { householdId: 'hh-1' } });
+      const ability = factory.createForUser(
+        householdMemberOf('hh-1', 'HouseholdOwner', [
+          'update:event_occurrence:household',
+          'update:event_occurrence:confirm:household',
+          'update:event_occurrence:decline:household',
+          'update:event_occurrence:cancel:household',
+        ]),
+      );
+
+      expect(ability.can(Action.update, householdDate, 'openedAt')).toBe(false);
+      expect(ability.can(Action.update, householdDate, 'endedAt')).toBe(false);
+      expect(ability.can(Action.update, householdDate, 'reopenedAt')).toBe(false);
+      // Control: the same grants cancel the date.
+      expect(ability.can(Action.update, householdDate, 'cancelledAt')).toBe(true);
     });
 
     it("lets a household owner confirm a date on the household's events only (#979)", () => {

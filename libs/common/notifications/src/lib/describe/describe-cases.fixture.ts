@@ -658,6 +658,29 @@ export const DESCRIBE_CASES: readonly AnyDescribeCase[] = [
     text: { title: 'A date for Game night was confirmed' },
   },
   {
+    type: NotificationType.EventOccurrenceOpened,
+    name: 'with a label',
+    payload: OCCURRENCE,
+    expected: {
+      message: {
+        title: t('notifications.event_occurrence_opened.title', { eventTitle: 'Game night' }),
+        body: t('notifications.event_occurrence_opened.body', { occurrenceLabel: 'Session 2' }),
+      },
+      target: OCCURRENCE_TARGET,
+    },
+    text: { title: 'Game night has started', body: 'Session 2 is open now.' },
+  },
+  {
+    type: NotificationType.EventOccurrenceOpened,
+    name: 'without a label',
+    payload: { ...OCCURRENCE, occurrenceLabel: null },
+    expected: {
+      message: { title: t('notifications.event_occurrence_opened.title', { eventTitle: 'Game night' }) },
+      target: OCCURRENCE_TARGET,
+    },
+    text: { title: 'Game night has started' },
+  },
+  {
     type: NotificationType.EventOccurrenceDeclined,
     name: 'with a label',
     payload: OCCURRENCE,

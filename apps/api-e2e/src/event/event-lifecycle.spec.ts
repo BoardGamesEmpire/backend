@@ -256,7 +256,7 @@ describe('event cancel, reopen and archive (#795)', () => {
           .set(host.headers)
           .send({ startDate: hoursFromNow(48) });
 
-      // Control: while its one date is live, a second is refused.
+      // Control: while its one date is in play, a second is refused.
       expect((await addDate().expect(400)).body.code).toBe('OCCURRENCE_FIXED_MODE_HAS_DATE');
 
       await cancel(host, eventId).expect(200);

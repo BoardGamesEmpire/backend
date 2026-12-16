@@ -45,6 +45,26 @@ model EventOccurrence {
 
   cancelReason String? @map("cancel_reason")
 
+  /// The date's live facts (#1747). The date is live from `openedAt` until it
+  /// ends, by a host (`endedAt`) or on its own at the time the server works out
+  /// from `liveDateAutoEndHours`. The audit log keeps the history.
+  openedAt   DateTime? @map("opened_at") @db.Timestamptz(3)
+  /// Empty when the actor who opened the date isn't a user (#802), or once
+  /// that user's account is deleted.
+  openedBy   User?     @relation("OccurrenceOpenedBy", fields: [openedById], references: [id], onDelete: SetNull)
+  openedById String?   @map("opened_by_id")
+
+  endedAt   DateTime? @map("ended_at") @db.Timestamptz(3)
+  endedBy   User?     @relation("OccurrenceEndedBy", fields: [endedById], references: [id], onDelete: SetNull)
+  endedById String?   @map("ended_by_id")
+
+  /// A reopening clears `endedAt` and `endedById`, and the automatic end counts
+  /// from `reopenedAt` alone, whatever the scheduled end and `openedAt` are.
+  /// `openedAt` is not moved.
+  reopenedAt   DateTime? @map("reopened_at") @db.Timestamptz(3)
+  reopenedBy   User?     @relation("OccurrenceReopenedBy", fields: [reopenedById], references: [id], onDelete: SetNull)
+  reopenedById String?   @map("reopened_by_id")
+
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 

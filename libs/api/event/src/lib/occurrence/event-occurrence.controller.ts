@@ -7,24 +7,16 @@ import { ApiBearerAuth, ApiOperation, ApiParam, ApiResponse, ApiSecurity, ApiTag
 import { Http } from '@status/codes';
 import { from } from 'rxjs';
 import { map, tap } from 'rxjs/operators';
+import {
+  OCCURRENCE_LIVE_DESCRIPTION,
+  OCCURRENCE_POLICY_DESCRIPTION,
+} from './constants/occurrence-descriptions.constant';
 import { OCCURRENCE_EDIT_FIELDS } from './constants/occurrence-edit-fields.constant';
 import { AddOccurrenceDto } from './dto/add-occurrence.dto';
 import { CancelOccurrenceDto } from './dto/cancel-occurrence.dto';
 import { SubmitAvailabilityDto } from './dto/submit-availability.dto';
 import { UpdateEventOccurrenceDto } from './dto/update-event-occurrence.dto';
 import { EventOccurrenceService } from './event-occurrence.service';
-
-/**
- * What an occurrence's `policy` holds, on every route that answers with one
- * (#796, #1211). A date's policy has no read permission of its own, so it is
- * served under the event policy's.
- */
-const OCCURRENCE_POLICY_DESCRIPTION =
-  '`policy` is the date’s own policy, only what the date overrides of the event’s: a field that is `null`, ' +
-  'or a list that is empty, is the event’s, and `platformTypesUnrestricted`, `platformsUnrestricted` and ' +
-  '`capacityUnrestricted` set to `true` mean no restriction of that kind on that date. `policy` is `null` when ' +
-  'the actor doesn’t have permission to read the event’s policy, or when the date has no policy of its own ' +
-  'and takes everything from the event’s (#796, #1211).';
 
 @ApiBearerAuth()
 @ApiSecurity('api_key')
@@ -43,7 +35,7 @@ export class EventOccurrenceController {
       'In `sortOrder`, then id. **Paginated since #372** — this read used to return every occurrence of ' +
       'the event: `?page=` (1-based) and `?limit=`, with a `pagination` envelope carrying `total`, ' +
       '`totalPages` and `hasMore`. A client that assumed one complete list must now page. See #230; the ' +
-      `row shape is modelled in #402. ${OCCURRENCE_POLICY_DESCRIPTION}`,
+      `row shape is modelled in #402. ${OCCURRENCE_POLICY_DESCRIPTION} ${OCCURRENCE_LIVE_DESCRIPTION}`,
   })
   @ApiPaginatedEnvelope('occurrences')
   @ApiResponse({ status: Http.NotFound, description: 'Event not found' })
@@ -55,7 +47,10 @@ export class EventOccurrenceController {
     );
   }
 
-  @ApiOperation({ summary: 'Get a single occurrence', description: OCCURRENCE_POLICY_DESCRIPTION })
+  @ApiOperation({
+    summary: 'Get a single occurrence',
+    description: `${OCCURRENCE_POLICY_DESCRIPTION} ${OCCURRENCE_LIVE_DESCRIPTION}`,
+  })
   @ApiParam({ name: 'occurrenceId', type: String })
   @ApiResponse({ status: Http.Ok, description: 'Occurrence retrieved' })
   @ApiResponse({ status: Http.NotFound, description: 'Occurrence not found' })
@@ -71,7 +66,7 @@ export class EventOccurrenceController {
     summary: 'Add an occurrence to the event',
     description:
       'A new date has no policy of its own until its policy is first changed, so its `policy` is `null`: it ' +
-      'takes everything from the event’s (#796, #1211).',
+      `takes everything from the event’s (#796, #1211). ${OCCURRENCE_LIVE_DESCRIPTION}`,
   })
   @ApiResponse({ status: Http.Created, description: 'Occurrence added' })
   @ApiResponse({
@@ -94,11 +89,16 @@ export class EventOccurrenceController {
     description:
       'Each field the request sends needs a permission that covers it: label, startDate, endDate, location and ' +
       "sortOrder are covered by `update:event_occurrence`, or its `:household` variant on a household's event " +
-      '(#979). ' +
-      OCCURRENCE_POLICY_DESCRIPTION,
+      `(#979). ${OCCURRENCE_POLICY_DESCRIPTION} ${OCCURRENCE_LIVE_DESCRIPTION}`,
   })
   @ApiParam({ name: 'occurrenceId', type: String })
   @ApiResponse({ status: Http.Ok, description: 'Occurrence updated' })
+  @ApiResponse({
+    status: Http.BadRequest,
+    description:
+      'The request moves the start or end of a date that has ended (code OCCURRENCE_ENDED): a host reopens it ' +
+      'first (#1747)',
+  })
   // A permission bound only to status columns can edit none of these, so it
   // is refused here rather than by the write's ceiling (#979).
   @CheckPolicies((ability) =>
@@ -115,7 +115,10 @@ export class EventOccurrenceController {
     );
   }
 
-  @ApiOperation({ summary: 'Remove an occurrence from the event', description: OCCURRENCE_POLICY_DESCRIPTION })
+  @ApiOperation({
+    summary: 'Remove an occurrence from the event',
+    description: `${OCCURRENCE_POLICY_DESCRIPTION} ${OCCURRENCE_LIVE_DESCRIPTION}`,
+  })
   @ApiParam({ name: 'occurrenceId', type: String })
   @ApiResponse({ status: Http.Ok, description: 'Occurrence removed' })
   @CheckPolicies((ability) => ability.can(Action.delete, ResourceType.EventOccurrence))
@@ -131,11 +134,10 @@ export class EventOccurrenceController {
     summary: 'Confirm a proposed occurrence (Poll mode → Confirmed)',
     description:
       `Needs the \`update:event_occurrence:confirm\` permission, or its \`:household\` variant on a household's event ` +
-      '(#979). ' +
-      OCCURRENCE_POLICY_DESCRIPTION,
+      `(#979). ${OCCURRENCE_POLICY_DESCRIPTION} ${OCCURRENCE_LIVE_DESCRIPTION}`,
   })
   @ApiParam({ name: 'occurrenceId', type: String })
-  @ApiResponse({ status: Http.Ok, description: 'Occurrence confirmed' })
+  @ApiResponse({ status: Http.Created, description: 'Occurrence confirmed' })
   @ApiResponse({
     status: Http.BadRequest,
     description:
@@ -153,11 +155,10 @@ export class EventOccurrenceController {
     summary: 'Decline a proposed occurrence (Poll mode → Declined)',
     description:
       `Needs the \`update:event_occurrence:decline\` permission, or its \`:household\` variant on a household's event ` +
-      '(#979). ' +
-      OCCURRENCE_POLICY_DESCRIPTION,
+      `(#979). ${OCCURRENCE_POLICY_DESCRIPTION} ${OCCURRENCE_LIVE_DESCRIPTION}`,
   })
   @ApiParam({ name: 'occurrenceId', type: String })
-  @ApiResponse({ status: Http.Ok, description: 'Occurrence declined' })
+  @ApiResponse({ status: Http.Created, description: 'Occurrence declined' })
   @ApiResponse({
     status: Http.BadRequest,
     description: 'The date is not proposed (code OCCURRENCE_TRANSITION_NOT_ALLOWED)',
@@ -174,11 +175,10 @@ export class EventOccurrenceController {
     summary: 'Cancel a confirmed occurrence',
     description:
       `Needs the \`update:event_occurrence:cancel\` permission, or its \`:household\` variant on a household's event ` +
-      '(#979). ' +
-      OCCURRENCE_POLICY_DESCRIPTION,
+      `(#979). ${OCCURRENCE_POLICY_DESCRIPTION} ${OCCURRENCE_LIVE_DESCRIPTION}`,
   })
   @ApiParam({ name: 'occurrenceId', type: String })
-  @ApiResponse({ status: Http.Ok, description: 'Occurrence cancelled' })
+  @ApiResponse({ status: Http.Created, description: 'Occurrence cancelled' })
   @ApiResponse({
     status: Http.BadRequest,
     description: 'The date is not confirmed (code OCCURRENCE_TRANSITION_NOT_ALLOWED)',
@@ -197,7 +197,7 @@ export class EventOccurrenceController {
 
   @ApiOperation({ summary: 'Submit or update your availability for a proposed occurrence' })
   @ApiParam({ name: 'occurrenceId', type: String })
-  @ApiResponse({ status: Http.Ok, description: 'Availability recorded' })
+  @ApiResponse({ status: Http.Created, description: 'Availability recorded' })
   @ApiResponse({
     status: Http.BadRequest,
     description:
@@ -220,7 +220,10 @@ export class EventOccurrenceController {
     );
   }
 
-  @ApiOperation({ summary: 'Get aggregated availability summary for all occurrences' })
+  @ApiOperation({
+    summary: 'Get aggregated availability summary for all occurrences',
+    description: `Each entry names its date and carries the date’s live state. ${OCCURRENCE_LIVE_DESCRIPTION}`,
+  })
   @ApiResponse({ status: Http.Ok, description: 'Availability summary retrieved' })
   @CheckPolicies((ability) => ability.can(Action.read, ResourceType.EventAvailabilityVote))
   @Get('summary/availability')

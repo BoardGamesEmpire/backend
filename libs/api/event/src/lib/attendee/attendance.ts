@@ -16,7 +16,7 @@ import {
   NominationPausedEvent,
   NominationResumedEvent,
 } from '../nomination/events/nomination.events';
-import { LIVE_DATE_STATUSES } from '../occurrence/live-dates.util';
+import { DATES_IN_PLAY_STATUSES } from '../occurrence/dates-in-play.util';
 import { lockLiveEventDates } from '../utils/lock-live-event.util';
 import type { AssignableAttendeeRole } from './dto/add-attendee.dto';
 import { AttendeeAddedEvent } from './events/attendee.events';
@@ -57,7 +57,9 @@ export const ACTIVE_NOMINATION_STATUSES: NominationStatus[] = [...PAUSABLE_STATU
  * The lineup games still ahead: a date's, while that date may still happen
  * and has not started, and the event's own, while any of its dates is like
  * that or it has none yet. A date may still happen while it is proposed or
- * confirmed, and has not started while its start is unset or to come.
+ * confirmed, and has not started while it never went live and its start is
+ * unset or to come. A date a host opened early has started: its night is
+ * running on that lineup (#1747).
  *
  * Only these leave with a supplier who is out of the event, and only these
  * hold a game on its supplier's offered games (#551). A date that has started
@@ -67,7 +69,8 @@ export const ACTIVE_NOMINATION_STATUSES: NominationStatus[] = [...PAUSABLE_STATU
  */
 export function lineupStillAhead(now: Date): Prisma.EventGameWhereInput {
   const dateAhead = {
-    status: { in: [...LIVE_DATE_STATUSES] },
+    status: { in: [...DATES_IN_PLAY_STATUSES] },
+    openedAt: null,
     OR: [{ startDate: null }, { startDate: { gt: now } }],
   } satisfies Prisma.EventOccurrenceWhereInput;
 

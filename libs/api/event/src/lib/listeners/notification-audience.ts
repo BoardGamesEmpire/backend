@@ -35,6 +35,18 @@ export function usersStillComing(db: DatabaseService, eventId: string): Promise<
 }
 
 /**
+ * The users behind an event's attendees who have an account, were not removed
+ * and whose RSVP is Attending (#1747). Each user once. Invited, Maybe and
+ * Declined are left out.
+ *
+ * The RSVP is the event-wide one. Once #680 lands a per-date RSVP, this
+ * becomes "attending that date", the way {@link usersStillComing} will.
+ */
+export function usersAttending(db: DatabaseService, eventId: string): Promise<string[]> {
+  return attendeeUserIds(db, eventId, { status: EventParticipationStatus.Attending });
+}
+
+/**
  * Every attendee with an account who was not removed, whatever their RSVP,
  * Invited and Declined included. Each user once. This is the rule #795 uses
  * for the whole event (#802).

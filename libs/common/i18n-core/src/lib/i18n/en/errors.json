@@ -92,7 +92,7 @@
     "not_found": "Event with ID {id} not found",
     "not_attendee": "You are not an attendee of this event.",
     "fixed_mode_single": "This event takes one date, so it can be created with one date at most. Send one date, or choose another scheduling mode.",
-    "fixed_mode_live_dates": "This event has more than one date still proposed or confirmed. Decline, cancel or remove dates until one is left, then switch to Fixed.",
+    "fixed_mode_dates_in_play": "This event has more than one date still proposed or confirmed. Decline, cancel or remove dates until one is left, then switch to Fixed.",
     "invitee_friends_only": "This server only lets you invite your friends to an event.",
     "invitee_friends_of_friends_only": "This server only lets you invite your friends and friends of friends to an event.",
     "invitee_refused": "You can't invite this person to this event.",
@@ -147,7 +147,21 @@
       "cancelled": "This date has been cancelled."
     },
     "vote_date_passed": "This date has already passed, so it no longer takes availability votes. The host can move it to a later time so it takes votes again.",
-    "confirm_date_passed": "This date has already passed, so it can't be confirmed. Move it to a later time. To record a date that happened, decline this one and add a confirmed date."
+    "confirm_date_passed": "This date has already passed, so it can't be confirmed. Move it to a later time. To record a date that happened, decline this one and add a confirmed date.",
+    "live": {
+      "not_confirmed": {
+        "proposed": "This date hasn't been confirmed yet, so it can't go live.",
+        "declined": "This date was declined, so it can't go live.",
+        "cancelled": "This date was cancelled, so it can't go live."
+      },
+      "open_too_early": "It's too early to open this date. A date can be opened from {hours} hours before it starts.",
+      "open_too_late": "It's too late to open this date. A date can be opened until {hours} hours after its scheduled end. If it's still happening, move it to a later time first.",
+      "already_live": "This date is already live, so there's nothing to open.",
+      "ended": "This date has ended. A host can reopen it.",
+      "ended_cancelled": "This date was cancelled, so it has ended.",
+      "not_live": "This date hasn't been opened, so there's nothing to end.",
+      "not_ended": "This date hasn't ended, so there's nothing to reopen."
+    }
   },
   "attendee": {
     "not_found": "Attendee {attendeeId} not found for event {eventId}",

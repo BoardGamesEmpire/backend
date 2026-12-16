@@ -85,6 +85,7 @@ describe('describeNotification (#1608)', () => {
         [
           NotificationType.EventOccurrenceProposed,
           NotificationType.EventOccurrenceConfirmed,
+          NotificationType.EventOccurrenceOpened,
           NotificationType.EventOccurrenceDeclined,
           NotificationType.EventOccurrenceCanceled,
           NotificationType.EventOccurrenceRescheduled,

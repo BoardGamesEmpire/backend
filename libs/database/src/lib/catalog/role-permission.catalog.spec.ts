@@ -1052,6 +1052,49 @@ describe('the shipped catalogs', () => {
       );
     });
 
+    // Opening, ending and reopening a date run the night, which is the hosts'
+    // to do (#1747). An event moderator keeps to the chat, and a household's
+    // roles gain nothing on the night, so neither holds it, and nothing on a
+    // household binds it (#1746).
+    it('give update:event_occurrence:open to the host, co-host and organizer alone, bound to the event (#1747)', () => {
+      expect(entryOf('update:event_occurrence:open')).toMatchObject({
+        action: Action.update,
+        subject: ResourceType.EventOccurrence,
+        riskLevel: RiskLevel.Medium,
+        fields: ['openedAt', 'openedById', 'endedAt', 'endedById', 'reopenedAt', 'reopenedById'],
+      });
+      expect(entryOf('update:event_occurrence:open')?.conditions).toStrictEqual({ eventId: '{{ eventId }}' });
+      expect(holdersOf('update:event_occurrence:open')).toEqual(
+        [SystemRole.EventCoHost, SystemRole.EventHost, SystemRole.EventOrganizer].sort(),
+      );
+      expect(
+        PERMISSION_CATALOG.map(({ slug }) => slug).filter((slug) => slug.startsWith('update:event_occurrence:open')),
+      ).toEqual(['update:event_occurrence:open']);
+    });
+
+    // The routes check the column each writes, so a grant listing one of the
+    // open's columns, or listing none at all, would pass them. The edit and
+    // status permissions list none of these, and none of the open's columns
+    // is `status` (#979, #1747).
+    it("keep every other update on a date off the open's columns, and every update on a date bound to columns (#1747)", () => {
+      const openFields: readonly string[] = entryOf('update:event_occurrence:open')?.fields ?? [];
+      const otherUpdates = PERMISSION_CATALOG.filter(
+        ({ action, subject, slug }) =>
+          subject === ResourceType.EventOccurrence &&
+          action === Action.update &&
+          slug !== 'update:event_occurrence:open',
+      );
+
+      expect(openFields).not.toContain('status');
+      expect(otherUpdates.length).toBeGreaterThan(0);
+      expect(otherUpdates.filter(({ fields }) => fields === undefined || fields.length === 0)).toEqual([]);
+      expect(
+        otherUpdates.flatMap(({ slug, fields = [] }) =>
+          fields.filter((field) => openFields.includes(field)).map((field) => `${slug}: ${field}`),
+        ),
+      ).toEqual([]);
+    });
+
     it('grant create on household roles to nobody: adding a member writes its role row itself (#168)', () => {
       const creates = PERMISSION_CATALOG.filter(
         ({ action, subject }) => subject === ResourceType.HouseholdRole && action === Action.create,

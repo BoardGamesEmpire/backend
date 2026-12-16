@@ -1,4 +1,5 @@
 import { changedKeys, pickSnapshot } from '@bge/actor-context';
+import type { EventOccurrence } from '@bge/database';
 import {
   Action,
   createOrReplay,
@@ -57,7 +58,9 @@ import type { UpdateEventDto } from './dto/update-event.dto';
 import { EventCreatedEvent, EventDeletedEvent, EventUpdatedEvent } from './events/event.events';
 import type { EventInviteCreation } from './invite/event-invite.service';
 import { EventInviteService } from './invite/event-invite.service';
-import { countLiveDates } from './occurrence/live-dates.util';
+import { countDatesInPlay } from './occurrence/dates-in-play.util';
+import type { LiveFields } from './occurrence/live-state';
+import { LIVE_CLOCK_SETTING_SELECT, readLiveClock, toLiveClock, withLiveState } from './occurrence/live-state';
 import { assertValidCreatedVotingPolicy } from './policy/effective-policy';
 import {
   eventPolicyReadArgs,
@@ -76,7 +79,7 @@ import {
   withEventAttendance,
 } from './utils/event-attendance.util';
 import type { EventWithStatus } from './utils/event-status.util';
-import { EVENT_STATUS_DATE_SELECT, withEventStatus } from './utils/event-status.util';
+import { EVENT_STATUS_DATE_SELECT, withEventStatus, withStatusAndLiveDates } from './utils/event-status.util';
 import { lockLiveEvent, shareLiveEvent } from './utils/lock-live-event.util';
 import { rsvpDateFor } from './utils/rsvp-date.util';
 import { pageUpcomingEvents } from './utils/upcoming-events.util';
@@ -128,6 +131,8 @@ export class EventService {
    *
    * Each row's `status` comes from its embedded occurrences, which are every
    * date of the event, so the list needs no read of its own for it (#795).
+   * Each date carries its live state, and every row is worked out on one
+   * clock, whose setting is read in the page's snapshot (#1747).
    *
    * `resolveScopeSubjectId` refuses `plugin`, `system` and `external` actors:
    * "the events I attend" has no meaning without a user, and the refusal must
@@ -183,9 +188,11 @@ export class EventService {
           this.ownAttendeeWhere(userId),
         );
 
+        const clock = await readLiveClock(tx, now);
+
         return {
           rows: withEventAttendance(
-            rows.map((row) => withEventStatus(row, row.occurrences, now)),
+            rows.map((row) => withStatusAndLiveDates(row, clock)),
             attendance,
           ),
           total,
@@ -310,10 +317,15 @@ export class EventService {
    * dates, with no ceiling (#795). The status is a fact about the event, so
    * whoever reads the event gets it, whatever their occurrence ceiling; a
    * staff member or friend whose ceiling clips the dates would otherwise see
-   * a status the event doesn't have. Only the three columns it needs are
-   * read, and every occurrence read grant mirrors an event read grant today.
+   * a status the event doesn't have. Only the columns it needs are read, and
+   * every occurrence read grant mirrors an event read grant today. A live
+   * date makes the event Ongoing (#1747), so these columns say whether each
+   * date is live too.
    *
-   * A seventh read is the acting user's own attendee row, under the attendee
+   * A seventh read is the server's auto-end hours, so each served date's live
+   * state and the event's status come from one clock (#1747).
+   *
+   * An eighth read is the acting user's own attendee row, under the attendee
    * ceiling (#867). It doesn't search `attendees`, which #404 may cap: a search
    * would then give some attendees `null`. `attendance` is `null` for an acting
    * user who doesn't attend or was removed, or an actor who can't read the row.
@@ -335,7 +347,7 @@ export class EventService {
     const now = new Date();
     const ownAttendeeWhere = this.ownAttendeeWhere(resolveActingUserIdOrNull(this.abilityService));
 
-    const [event, occurrences, attendees, policyRow, occurrencePolicyRows, statusDates, ownRows] =
+    const [event, occurrences, attendees, policyRow, occurrencePolicyRows, statusDates, liveSetting, ownRows] =
       await this.db.$transaction(
         [
           this.db.event.findUnique({
@@ -371,6 +383,8 @@ export class EventService {
 
           this.db.eventOccurrence.findMany({ where: { eventId: id }, select: EVENT_STATUS_DATE_SELECT }),
 
+          this.db.systemSetting.findFirst({ select: LIVE_CLOCK_SETTING_SELECT }),
+
           ...(ownAttendeeWhere
             ? [this.db.eventAttendee.findMany({ where: ownAttendeeWhere([id]), select: EVENT_ATTENDANCE_SELECT })]
             : []),
@@ -385,10 +399,11 @@ export class EventService {
     const ownRow = ownRows?.[0];
 
     const servedOccurrenceIds = new Set(occurrences.map(({ id: occurrenceId }) => occurrenceId));
+    const clock = toLiveClock(liveSetting, now);
 
     return {
-      ...withEventStatus(event, statusDates, now),
-      occurrences,
+      ...withEventStatus(event, statusDates, clock),
+      occurrences: occurrences.map((date) => withLiveState(date, clock)),
       attendees,
       policy: toEventPolicyViewOrNull(policyRow),
       occurrencePolicies: serveOccurrencePolicies(
@@ -574,14 +589,22 @@ export class EventService {
             );
           }
 
-          return { event: { ...row, policy: toEventPolicyViewOrNull(row.policy) }, invited };
+          // The create's dates are new, so none is live, but each is served
+          // on the clock a read would use (#1747).
+          const clock = await readLiveClock(tx, initiatedAt);
+
+          return {
+            event: { ...row, policy: toEventPolicyViewOrNull(row.policy) },
+            invited,
+            clock,
+          };
         });
 
         sent.events = created.invited.flatMap(({ events }) => events);
         sent.softOverages = created.invited.flatMap(({ softOverages }) => softOverages);
 
         // The create read back every date it made, with no ceiling.
-        return withEventStatus(created.event, created.event.occurrences, initiatedAt);
+        return withStatusAndLiveDates(created.event, created.clock);
       },
     });
 
@@ -703,8 +726,9 @@ export class EventService {
     // snapshot, as `getEventById` reads them (#795). The row read above came
     // first, so a cancel committed since would pair its not-yet-cancelled row
     // with the cancel's dates: a status the event had neither before nor after.
+    // The auto-end hours join the snapshot too, as there (#1747).
     const now = new Date();
-    const [row, occurrences, attendees, policyRow, statusDates] = await this.db.$transaction(
+    const [row, occurrences, attendees, policyRow, statusDates, liveSetting] = await this.db.$transaction(
       [
         this.db.event.findUnique({ where: { id: event.id } }),
 
@@ -725,6 +749,8 @@ export class EventService {
         this.db.eventPolicy.findUnique(eventPolicyReadArgs(this.abilityService, event.id)),
 
         this.db.eventOccurrence.findMany({ where: { eventId: event.id }, select: EVENT_STATUS_DATE_SELECT }),
+
+        this.db.systemSetting.findFirst({ select: LIVE_CLOCK_SETTING_SELECT }),
       ],
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
@@ -734,10 +760,17 @@ export class EventService {
     // only if the household's row was removed outright since, outside the
     // API, and the foreign key cascaded to the event; its dates went with it,
     // and the row read above still names the create.
+    const clock = toLiveClock(liveSetting, now);
+
     return withEventStatus(
-      { ...(row ?? event), occurrences, attendees, policy: toEventPolicyViewOrNull(policyRow) },
+      {
+        ...(row ?? event),
+        occurrences: occurrences.map((date) => withLiveState(date, clock)),
+        attendees,
+        policy: toEventPolicyViewOrNull(policyRow),
+      },
       statusDates,
-      now,
+      clock,
     );
   }
 
@@ -746,7 +779,7 @@ export class EventService {
     assert(Object.keys(dto).length > 0, new BadRequestException(t('common.at_least_one_field')));
 
     try {
-      const { existing, updated, policy } = await this.db.$transaction(async (tx) => {
+      const { existing, updated, policy, clock } = await this.db.$transaction(async (tx) => {
         // The before-snapshot is the row read under the lock, so it is the
         // state the write replaces, even when another write to the event went
         // first (#731).
@@ -755,7 +788,7 @@ export class EventService {
         // The route's guard passes anyone holding the grant on any event. The
         // grant is checked against this row before the patch is judged, so a
         // caller it doesn't reach gets 403, never a 400 that tells them how
-        // many live dates the event has (#796). The write repeats it.
+        // many dates the event has in play (#796). The write repeats it.
         const updateCeiling = this.patchCeiling(dto);
         const entitled = (await tx.event.count({ where: { id, AND: updateCeiling } })) > 0;
         assert(entitled, new ForbiddenException(t('common.forbidden.update')));
@@ -766,12 +799,12 @@ export class EventService {
         if (
           dto.schedulingMode === EventSchedulingMode.Fixed &&
           existing.schedulingMode !== EventSchedulingMode.Fixed &&
-          (await countLiveDates(tx, id)) > 1
+          (await countDatesInPlay(tx, id)) > 1
         ) {
           throw new CodedHttpException(
             Http.BadRequest,
             'EVENT_FIXED_MODE_TOO_MANY_DATES',
-            t('errors.event.fixed_mode_live_dates'),
+            t('errors.event.fixed_mode_dates_in_play'),
           );
         }
 
@@ -785,7 +818,7 @@ export class EventService {
         // writer who may update the event but not read its policy gets a null.
         const policy = await readEventPolicyView(tx, this.abilityService, id);
 
-        return { existing, updated, policy };
+        return { existing, updated, policy, clock: await readLiveClock(tx, initiatedAt) };
       });
 
       // The audit row records only the columns whose values changed, before
@@ -813,7 +846,7 @@ export class EventService {
       }
 
       // The update read back every date, with no ceiling.
-      return withEventStatus({ ...updated, policy }, updated.occurrences, initiatedAt);
+      return withStatusAndLiveDates({ ...updated, policy }, clock);
     } catch (error) {
       // A refusal the route is specified to produce: rethrown, not logged as a failure (#238).
       if (error instanceof HttpException && error.getStatus() < 500) {
@@ -850,6 +883,7 @@ export class EventService {
       const {
         deleted: { occurrences: dates, ...event },
         revoked,
+        clock,
       } = await this.db.$transaction(async (tx) => {
         await lockLiveEvent(tx, id);
 
@@ -867,7 +901,11 @@ export class EventService {
           include: { occurrences: { select: EVENT_STATUS_DATE_SELECT } },
         });
 
-        return { deleted, revoked: await this.invites.revokeOutstandingWithin(tx, { eventId: id }) };
+        return {
+          deleted,
+          revoked: await this.invites.revokeOutstandingWithin(tx, { eventId: id }),
+          clock: await readLiveClock(tx, initiatedAt),
+        };
       });
 
       // Each invitee hears their invite was revoked only once the delete has
@@ -896,7 +934,7 @@ export class EventService {
         }),
       );
 
-      return withEventStatus(event, dates, initiatedAt);
+      return withEventStatus(event, dates, clock);
     } catch (error) {
       // A refusal the route is specified to produce: rethrown, not logged as a failure (#238).
       if (error instanceof HttpException && error.getStatus() < 500) {
@@ -966,11 +1004,11 @@ export function eventWebhookIds(event: Pick<Event, 'id' | 'householdId'>): {
 /**
  * `GET /events/:id`. The shape is the one the event read embedded before
  * #560, so the route's response is unchanged; only who gets each part is.
+ * Each date carries its live state, worked out on read (#1747).
  */
 export type EventDetail = Prisma.EventGetPayload<{
   include: {
     attendees: { include: typeof ATTENDEE_USER_AND_ROLE_INCLUDE };
-    occurrences: true;
   };
 }> & {
   attendance: EventAttendance | null;
@@ -981,6 +1019,7 @@ export type EventDetail = Prisma.EventGetPayload<{
    */
   occurrencePolicies: OccurrencePolicyView[];
 
+  occurrences: (EventOccurrence & LiveFields)[];
   policy: EventPolicyView | null;
   status: EventStatus;
 };

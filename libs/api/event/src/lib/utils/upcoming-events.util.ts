@@ -2,19 +2,26 @@ import type { DatabaseService } from '@bge/database';
 import { liveEventWhere, OccurrenceStatus, Prisma } from '@bge/database';
 import type { PaginatedRows } from '@bge/shared';
 import { OCCURRENCE_ORDER } from '../constants/occurrence-order.constant';
+import type { LiveClock } from '../occurrence/live-state';
+import { liveDateWhere, readLiveClock } from '../occurrence/live-state';
 import { dateNotPassedWhere } from './date-end.util';
 import type { EventListRow, OwnAttendeeWhere } from './event-attendance.util';
 import { readEventAttendance, withEventAttendance } from './event-attendance.util';
-import { withEventStatus } from './event-status.util';
+import { withStatusAndLiveDates } from './event-status.util';
 
 /**
- * A date that hasn't ended at `now`: Confirmed, and not passed by
- * {@link dateNotPassedWhere}, the query form of the rule `deriveEventStatus`
- * shares, so an event with such a date reads Scheduled or Ongoing (#962,
- * #1005).
+ * A date that hasn't ended at the clock's `now`: Confirmed, and either not
+ * passed by {@link dateNotPassedWhere} or live by {@link liveDateWhere}. These
+ * are the query forms of the rules `deriveEventStatus` shares, so an event
+ * with such a date reads Scheduled or Ongoing (#962, #1005). A date that is
+ * live past its scheduled end keeps its event on every upcoming list until it
+ * ends, as it keeps the event Ongoing (#1747).
  */
-export function upcomingDateWhere(now: Date): Prisma.EventOccurrenceWhereInput {
-  return { status: OccurrenceStatus.Confirmed, ...dateNotPassedWhere(now) };
+export function upcomingDateWhere(clock: LiveClock): Prisma.EventOccurrenceWhereInput {
+  return {
+    status: OccurrenceStatus.Confirmed,
+    OR: [dateNotPassedWhere(clock.now), liveDateWhere(clock)],
+  };
 }
 
 /**
@@ -28,12 +35,12 @@ function standingEventWhere(): Prisma.EventWhereInput {
 }
 
 /**
- * An upcoming event at `now`: live, not cancelled, not archived, with a date
+ * An upcoming event at the clock's `now`: live, not cancelled, not archived, with a date
  * that hasn't ended. An event with no date, a poll still choosing one, is left
  * out (#962).
  */
-export function upcomingEventWhere(now: Date): Prisma.EventWhereInput {
-  return { ...standingEventWhere(), occurrences: { some: upcomingDateWhere(now) } };
+export function upcomingEventWhere(clock: LiveClock): Prisma.EventWhereInput {
+  return { ...standingEventWhere(), occurrences: { some: upcomingDateWhere(clock) } };
 }
 
 /**
@@ -44,7 +51,7 @@ export function upcomingEventWhere(now: Date): Prisma.EventWhereInput {
  * and the status those dates give it.
  *
  * `where` is the read's composed clause: which events, its scope limited by
- * the ceiling. The helper adds when, `upcomingEventWhere(now)`, to the page
+ * the ceiling. The helper adds when, `upcomingEventWhere(clock)`, to the page
  * and the count alike, so they describe one population whatever `where` a list
  * hands over, and every row reads Scheduled or Ongoing at the `now` its status
  * is worked out at.
@@ -63,8 +70,13 @@ export function upcomingEventWhere(now: Date): Prisma.EventWhereInput {
  * the `ownAttendeeWhere` the list hands over, which is `null` for an actor with
  * no user (#867).
  *
- * The ids, the count, the rows and the attendance come from one REPEATABLE READ
- * transaction, so `total` describes the page served (#372).
+ * Each date carries its live state, and every row is worked out on one clock
+ * at `now` (#1747). A live date makes its event Ongoing, so a row still reads
+ * Scheduled or Ongoing.
+ *
+ * The ids, the count, the rows, the attendance and the clock's setting come
+ * from one REPEATABLE READ transaction, so `total` describes the page served
+ * (#372).
  *
  * Shared with each list of upcoming events, not with their scopes: browsing
  * (#962), a household's events (#506) and the public events (#820) each pass
@@ -77,14 +89,17 @@ export async function pageUpcomingEvents(
   now: Date,
   ownAttendeeWhere: OwnAttendeeWhere | null,
 ): Promise<PaginatedRows<EventListRow>> {
-  const upcoming: Prisma.EventWhereInput = { AND: [upcomingEventWhere(now), where] };
   const standing: Prisma.EventWhereInput = { AND: [standingEventWhere(), where] };
 
   return db.$transaction(
     async (tx) => {
+      // Read first: which dates are live, so upcoming, depends on its hours (#1747).
+      const clock = await readLiveClock(tx, now);
+      const upcoming: Prisma.EventWhereInput = { AND: [upcomingEventWhere(clock), where] };
+
       const groups = await tx.eventOccurrence.groupBy({
         by: ['eventId'],
-        where: { ...upcomingDateWhere(now), event: { is: standing } },
+        where: { ...upcomingDateWhere(clock), event: { is: standing } },
         _min: { startDate: true },
         orderBy: [{ _min: { startDate: 'asc' } }, { eventId: 'asc' }],
         skip: page.skip,
@@ -107,7 +122,7 @@ export async function pageUpcomingEvents(
       const byId = new Map(events.map((event) => [event.id, event]));
       const rows = ids.flatMap((id) => {
         const event = byId.get(id);
-        return event ? [withEventStatus(event, event.occurrences, now)] : [];
+        return event ? [withStatusAndLiveDates(event, clock)] : [];
       });
 
       const attendance = await readEventAttendance(tx, ids, ownAttendeeWhere);

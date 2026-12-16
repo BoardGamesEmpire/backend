@@ -3,12 +3,20 @@ import { EventParticipationStatus, EventStatus, liveEventWhere, OccurrenceStatus
 import type { MockDatabaseService } from '@bge/testing';
 import { createMockDatabaseService, makeEvent, makeEventOccurrence, makeEventPolicy } from '@bge/testing';
 import { OCCURRENCE_ORDER } from '../constants/occurrence-order.constant';
+import type { LiveClock } from '../occurrence/live-state';
+import { DEFAULT_LIVE_DATE_AUTO_END_HOURS, liveDateWhere } from '../occurrence/live-state';
 import type { OwnAttendeeWhere } from './event-attendance.util';
 import { EVENT_ATTENDANCE_SELECT } from './event-attendance.util';
 import { pageUpcomingEvents, upcomingDateWhere, upcomingEventWhere } from './upcoming-events.util';
 
 const now = new Date('2026-11-01T12:00:00Z');
 const hoursFromNow = (hours: number) => new Date(now.getTime() + hours * 60 * 60 * 1000);
+
+/** The clock a page reads when the server has no settings row: the default hours, at `now`. */
+const clock: LiveClock = {
+  autoEndHours: DEFAULT_LIVE_DATE_AUTO_END_HOURS,
+  now,
+};
 
 /** A composed where, as a service hands it over: which events, saying nothing of when. */
 const WHERE = { id: 'sentinel-where' } satisfies Prisma.EventWhereInput;
@@ -17,7 +25,7 @@ const WHERE = { id: 'sentinel-where' } satisfies Prisma.EventWhereInput;
 const OWN_WHERE = { id: 'sentinel-own-where' } satisfies Prisma.EventAttendeeWhereInput;
 
 /** The events the helper pages: the upcoming ones among `WHERE`. */
-const UPCOMING = { AND: [upcomingEventWhere(now), WHERE] };
+const UPCOMING = { AND: [upcomingEventWhere(clock), WHERE] };
 
 /** The events a date that hasn't ended may belong to: those among `WHERE` that can still take place. */
 const STANDING = { AND: [{ ...liveEventWhere(), cancelledAt: null, archivedAt: null }, WHERE] };
@@ -30,11 +38,17 @@ describe('upcomingDateWhere (#962)', () => {
   // A date with no end ends at its start, so `startDate > now` covers it. An
   // end before its start is clamped up to the start, which the same branch
   // covers.
-  it('counts a Confirmed date with a start whose start or end is still ahead', () => {
-    expect(upcomingDateWhere(now)).toEqual({
+  //
+  // A date that is live past its scheduled end keeps its event Ongoing, so it
+  // counts too, or the event would read Ongoing and be missing from the
+  // lists (#1747).
+  it('counts a Confirmed date with a start whose start or end is still ahead, or a date that is live (#962, #1747)', () => {
+    expect(upcomingDateWhere(clock)).toEqual({
       status: OccurrenceStatus.Confirmed,
-      startDate: { not: null },
-      OR: [{ startDate: { gt: now } }, { endDate: { gt: now } }],
+      OR: [
+        { startDate: { not: null }, OR: [{ startDate: { gt: now } }, { endDate: { gt: now } }] },
+        liveDateWhere(clock),
+      ],
     });
   });
 });
@@ -43,11 +57,11 @@ describe('upcomingEventWhere (#962)', () => {
   // An event with no date, a poll still choosing one, has no such date and is
   // left out.
   it('declares a live, uncancelled, unarchived event with such a date', () => {
-    expect(upcomingEventWhere(now)).toEqual({
+    expect(upcomingEventWhere(clock)).toEqual({
       ...liveEventWhere(),
       cancelledAt: null,
       archivedAt: null,
-      occurrences: { some: upcomingDateWhere(now) },
+      occurrences: { some: upcomingDateWhere(clock) },
     });
   });
 });
@@ -84,7 +98,7 @@ describe('pageUpcomingEvents (#962)', () => {
 
     expect(groupBy).toHaveBeenCalledWith({
       by: ['eventId'],
-      where: { ...upcomingDateWhere(now), event: { is: STANDING } },
+      where: { ...upcomingDateWhere(clock), event: { is: STANDING } },
       _min: { startDate: true },
       orderBy: [{ _min: { startDate: 'asc' } }, { eventId: 'asc' }],
       skip: 25,
@@ -112,7 +126,7 @@ describe('pageUpcomingEvents (#962)', () => {
     expect(groupBy).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
-          ...upcomingDateWhere(now),
+          ...upcomingDateWhere(clock),
           event: { is: { AND: [expect.objectContaining(liveEventWhere()), WHERE] } },
         },
       }),
@@ -144,6 +158,44 @@ describe('pageUpcomingEvents (#962)', () => {
       { id: 'b', status: EventStatus.Ongoing },
       { id: 'a', status: EventStatus.Scheduled },
     ]);
+  });
+
+  // Each date a row embeds carries its live state, worked out at `now` with
+  // the auto-end hours read on the page's transaction, and a date opened
+  // ahead of its start puts its event on (#1747).
+  it("serves each row's dates with their live state, on the page's clock (#1747)", async () => {
+    const opened = makeEventOccurrence({
+      eventId: 'a',
+      startDate: hoursFromNow(1),
+      endDate: hoursFromNow(3),
+      openedAt: hoursFromNow(-1),
+    });
+    groupBy.mockResolvedValue([{ eventId: 'a' }]);
+    db.systemSetting.findFirst.mockResolvedValue({ liveDateAutoEndHours: 6 } as never);
+    db.event.findMany.mockResolvedValue([
+      { ...makeEvent({ id: 'a' }), occurrences: [opened], policy: makeEventPolicy('a') },
+    ] as never);
+
+    const { rows } = await page();
+
+    expect(db.systemSetting.findFirst).toHaveBeenCalledWith({ select: { liveDateAutoEndHours: true } });
+    // The hours count from the open, not the start (#1747).
+    expect(rows[0].occurrences).toEqual([{ ...opened, liveState: 'Live', endsAt: hoursFromNow(5) }]);
+    expect(rows[0].status).toBe(EventStatus.Ongoing);
+  });
+
+  // Which dates are live depends on the setting's hours, so the page and the
+  // count are cut on the clock read on the page's transaction (#1747).
+  it("cuts the page and the count with the live dates on the page's clock (#1747)", async () => {
+    db.systemSetting.findFirst.mockResolvedValue({ liveDateAutoEndHours: 6 } as never);
+    const sixHours: LiveClock = { autoEndHours: 6, now };
+
+    await page();
+
+    expect(groupBy).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { ...upcomingDateWhere(sixHours), event: { is: STANDING } } }),
+    );
+    expect(db.event.count).toHaveBeenCalledWith({ where: { AND: [upcomingEventWhere(sixHours), WHERE] } });
   });
 
   it('reads no rows and no attendance for an empty page, and still counts', async () => {

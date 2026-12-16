@@ -55,6 +55,7 @@ import { ListEventsQueryDto } from './dto/list-events.query.dto';
 import { EventService } from './event.service';
 import { EventCreatedEvent, EventDeletedEvent, EventUpdatedEvent } from './events/event.events';
 import { EventInviteService } from './invite/event-invite.service';
+import { toLiveClock } from './occurrence/live-state';
 import { POLICY_VIEW_INCLUDE } from './policy/policy-view';
 import { EVENT_ATTENDANCE_SELECT } from './utils/event-attendance.util';
 import { EVENT_STATUS_DATE_SELECT } from './utils/event-status.util';
@@ -265,6 +266,19 @@ describe('EventService', () => {
       expect(db.eventOccurrence.findMany).not.toHaveBeenCalled();
     });
 
+    // Each embedded date carries its live state, and a live one puts its
+    // event on, on one clock read in the page's transaction (#1747).
+    it('serves each embedded date with its live state, and a row Ongoing while one of its dates is live (#1747)', async () => {
+      const opened = { ...futureDate(), openedAt: new Date(Date.now() - 60 * 60 * 1000) };
+      db.event.findMany.mockResolvedValue([{ ...makeEvent({ id: 'event-1' }), occurrences: [opened] }] as never);
+
+      const { rows } = await read();
+
+      expect(db.systemSetting.findFirst).toHaveBeenCalledWith({ select: { liveDateAutoEndHours: true } });
+      expect(rows[0].status).toBe(EventStatus.Ongoing);
+      expect(rows[0].occurrences).toEqual([expect.objectContaining({ id: opened.id, liveState: 'Live' })]);
+    });
+
     // Asking is not enough: the query has to use the answer. The ceiling stays
     // ANDed in, because for an `apiKey` actor it carries the key ∩ owner floor.
     // `liveEventWhere` stays because a soft delete keeps the attendee rows, and
@@ -431,11 +445,15 @@ describe('EventService', () => {
       await browse({ page: 2 });
 
       const composed = { ...browseEventScope(MOCK_ACTING_USER_ID), AND: [COND] };
-      const upcoming = { AND: [upcomingEventWhere(NOW), composed] };
+      const upcoming = { AND: [upcomingEventWhere(toLiveClock(null, NOW)), composed] };
       const standing = { AND: [{ ...liveEventWhere(), cancelledAt: null, archivedAt: null }, composed] };
       expect(abilityService.getCurrentResourceConditions).toHaveBeenCalledWith(ResourceType.Event, Action.read);
       expect(groupBy).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { ...upcomingDateWhere(NOW), event: { is: standing } }, skip: 20, take: 20 }),
+        expect.objectContaining({
+          where: { ...upcomingDateWhere(toLiveClock(null, NOW)), event: { is: standing } },
+          skip: 20,
+          take: 20,
+        }),
       );
       expect(db.event.count).toHaveBeenCalledWith({ where: upcoming });
     });
@@ -513,9 +531,15 @@ describe('EventService', () => {
       const composed = { ...SCOPE, AND: [COND] };
       const standing = { AND: [{ ...liveEventWhere(), cancelledAt: null, archivedAt: null }, composed] };
       expect(groupBy).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { ...upcomingDateWhere(NOW), event: { is: standing } }, skip: 20, take: 20 }),
+        expect.objectContaining({
+          where: { ...upcomingDateWhere(toLiveClock(null, NOW)), event: { is: standing } },
+          skip: 20,
+          take: 20,
+        }),
       );
-      expect(db.event.count).toHaveBeenCalledWith({ where: { AND: [upcomingEventWhere(NOW), composed] } });
+      expect(db.event.count).toHaveBeenCalledWith({
+        where: { AND: [upcomingEventWhere(toLiveClock(null, NOW)), composed] },
+      });
     });
 
     it("reads the acting user's own attendee rows on the page (#867)", async () => {
@@ -637,7 +661,7 @@ describe('EventService', () => {
       await expect(service.getEventById('event-1')).resolves.toEqual({
         ...event,
         status: EventStatus.Planning,
-        occurrences: [occurrence],
+        occurrences: [{ ...occurrence, liveState: 'NotOpen', endsAt: null }],
         attendees: [],
         policy: asPolicyView(policy),
         occurrencePolicies: [],
@@ -761,7 +785,7 @@ describe('EventService', () => {
       expect(db.eventAttendee.findMany).toHaveBeenCalledWith(
         expect.objectContaining({ where: { eventId: 'event-1', removedAt: null, AND: [COND] } }),
       );
-      expect(batchTransactionCall(db).operations).toHaveLength(6);
+      expect(batchTransactionCall(db).operations).toHaveLength(7);
     });
 
     // An actor whose occurrence ceiling clips the dates still gets the
@@ -780,11 +804,37 @@ describe('EventService', () => {
       expect(detail.status).toBe(EventStatus.Scheduled);
     });
 
-    it('takes the seven reads from one REPEATABLE READ snapshot (#1211)', async () => {
+    // A date opened ahead of its start is live, and puts its event on: the
+    // served date and the status are worked out on one clock, whose auto-end
+    // hours come from the same snapshot. The hours count from the open, not
+    // the start (#1747).
+    it('serves each date with its live state, and reads the event Ongoing while one is live (#1747)', async () => {
+      const hour = 60 * 60 * 1000;
+      const openedAt = new Date(Date.now() - hour);
+      const opened = makeEventOccurrence({
+        id: 'occ-1',
+        eventId: 'event-1',
+        startDate: new Date(Date.now() + hour),
+        endDate: new Date(Date.now() + 2 * hour),
+        openedAt,
+      });
+      db.systemSetting.findFirst.mockResolvedValue({ liveDateAutoEndHours: 6 } as never);
+      db.eventOccurrence.findMany.mockResolvedValueOnce([opened]).mockResolvedValueOnce([opened]);
+
+      const detail = await service.getEventById('event-1');
+
+      expect(db.systemSetting.findFirst).toHaveBeenCalledWith({ select: { liveDateAutoEndHours: true } });
+      expect(detail.occurrences).toEqual([
+        { ...opened, liveState: 'Live', endsAt: new Date(openedAt.getTime() + 6 * hour) },
+      ]);
+      expect(detail.status).toBe(EventStatus.Ongoing);
+    });
+
+    it('takes the eight reads, the auto-end hours among them, from one REPEATABLE READ snapshot (#1211, #1747)', async () => {
       await service.getEventById('event-1');
 
       const { operations, options } = batchTransactionCall(db);
-      expect(operations).toHaveLength(7);
+      expect(operations).toHaveLength(8);
       expect(options).toEqual({ isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
     });
 
@@ -1171,7 +1221,7 @@ describe('EventService', () => {
     });
 
     describe('a switch to Fixed (#796)', () => {
-      it('refuses a switch to Fixed while two dates are live (#796)', async () => {
+      it('refuses a switch to Fixed while two dates are in play (#796)', async () => {
         row = makeEvent({ id: 'event-1', schedulingMode: EventSchedulingMode.MultiDay });
         tx.eventOccurrence.count.mockResolvedValue(2);
 
@@ -1189,7 +1239,7 @@ describe('EventService', () => {
         expect(emitter.emit).not.toHaveBeenCalled();
       });
 
-      it('allows a switch to Fixed with one live date and any number of cancelled ones (#796)', async () => {
+      it('allows a switch to Fixed with one date in play and any number of cancelled ones (#796)', async () => {
         row = makeEvent({ id: 'event-1', schedulingMode: EventSchedulingMode.MultiDay });
         tx.eventOccurrence.count.mockResolvedValue(1);
 
@@ -1216,7 +1266,7 @@ describe('EventService', () => {
       // The route's guard passes anyone holding update:event on any event. The
       // grant is checked against this event's row before the dates are
       // counted, so a caller it doesn't reach gets 403, never a 400 that tells
-      // them how many live dates this event has (#796).
+      // them how many dates in play this event has (#796).
       it('answers 403 to a caller outside the update ceiling before counting the dates (#796)', async () => {
         row = makeEvent({ id: 'event-1', schedulingMode: EventSchedulingMode.MultiDay });
         tx.event.count.mockResolvedValue(0);
@@ -1817,7 +1867,7 @@ describe('EventService', () => {
       expect(written().occurrences).toBeUndefined();
     });
 
-    // The same code as a switch to Fixed with more than one live date, so a
+    // The same code as a switch to Fixed with more than one date in play, so a
     // client announces one rule one way (#966).
     it('refuses a fixed event with more than one occurrence before writing, with EVENT_FIXED_MODE_TOO_MANY_DATES', async () => {
       await expect(
@@ -2010,11 +2060,11 @@ describe('EventService', () => {
     it('replays the event already under the key, before any check, lock or write', async () => {
       db.event.findUnique.mockResolvedValue(original);
 
-      // Its one date, in 2024, has passed (#795).
+      // Its one date, in 2024, has passed (#795). Nobody opened it (#1747).
       await expect(service.createEvent(retry)).resolves.toEqual({
         ...original,
         status: EventStatus.Completed,
-        occurrences: [occurrence],
+        occurrences: [{ ...occurrence, liveState: 'NotOpen', endsAt: null }],
         attendees: [],
         policy: asPolicyView(policy),
       });
@@ -2038,7 +2088,7 @@ describe('EventService', () => {
       expect(db.event.findUnique).toHaveBeenLastCalledWith({ where: { id: 'event-1' } });
       expect(db.eventOccurrence.findMany).toHaveBeenCalledWith({
         where: { eventId: 'event-1' },
-        select: { status: true, startDate: true, endDate: true },
+        select: EVENT_STATUS_DATE_SELECT,
       });
     });
 

@@ -44,6 +44,8 @@ export const SYSTEM_SETTINGS_SELECT = {
   smtpUser: true,
   mailFromAddress: true,
   passwordResetLinkLifetimeMinutes: true,
+
+  liveDateAutoEndHours: true,
 } as const satisfies Prisma.SystemSettingSelect;
 
 /**

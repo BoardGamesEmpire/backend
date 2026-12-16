@@ -75,6 +75,7 @@
   "update:event_occurrence:decline:household": "Decline a proposed date of your household's events.",
   "update:event_occurrence:cancel": "Cancel a confirmed date of an event you help run.",
   "update:event_occurrence:cancel:household": "Cancel a confirmed date of your household's events.",
+  "update:event_occurrence:open": "Open, end and reopen a date of an event you help run.",
   "read:event_availability_vote": "View the availability votes, and their summary, for an event you attend.",
   "read:event_availability_vote:household": "View the availability votes for your household's events.",
   "create:event_availability_vote": "Submit or change your availability vote on a proposed date of an event you attend.",

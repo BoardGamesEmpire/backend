@@ -5,14 +5,19 @@ import type { AppAbility } from '@bge/permissions';
 import { CHECK_POLICIES_KEY, PoliciesGuard } from '@bge/permissions';
 import { ListScopeNotComposedError } from '@bge/shared';
 import { createTestingModuleWithDb, makeEventOccurrence, paginationQuery } from '@bge/testing';
+import { HTTP_CODE_METADATA } from '@nestjs/common/constants';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { DECORATORS } from '@nestjs/swagger';
+import { Http } from '@status/codes';
 import { ClsServiceManager } from 'nestjs-cls';
 import 'reflect-metadata';
 import { firstValueFrom } from 'rxjs';
+import { OCCURRENCE_LIVE_DESCRIPTION } from './constants/occurrence-descriptions.constant';
 import { EventOccurrenceController } from './event-occurrence.controller';
-import type { OccurrenceDetail } from './event-occurrence.service';
 import { EventOccurrenceService } from './event-occurrence.service';
 import type { AvailabilitySummary } from './interfaces';
+import { OccurrenceLiveState } from './live-state';
+import type { OccurrenceDetail } from './occurrence-detail';
 
 describe('EventOccurrenceController', () => {
   let controller: EventOccurrenceController;
@@ -82,6 +87,41 @@ describe('EventOccurrenceController', () => {
       expect(askedBy(handler)).toEqual([[Action.update, ResourceType.EventOccurrence, field]]);
     });
   });
+
+  // Every route that answers with a date says what its live fields mean,
+  // since the server works them out and a client can't see how (#1747).
+  it.each([
+    'getOccurrences',
+    'getOccurrence',
+    'addOccurrence',
+    'updateOccurrence',
+    'removeOccurrence',
+    'confirm',
+    'decline',
+    'cancel',
+    'getAvailabilitySummary',
+  ] as const)('documents liveState and endsAt on %s (#1747)', (name) => {
+    const operation = Reflect.getMetadata(DECORATORS.API_OPERATION, EventOccurrenceController.prototype[name]) as {
+      description: string;
+    };
+
+    expect(operation.description).toContain(OCCURRENCE_LIVE_DESCRIPTION);
+  });
+
+  // These POST routes set no status of their own, so Nest answers 201, and
+  // the document says so: a client generated from it expects the code the
+  // route sends (#1747).
+  it.each(['confirm', 'decline', 'cancel', 'submitAvailability'] as const)(
+    'documents the 201 that %s answers (#1747)',
+    (name) => {
+      const handler = EventOccurrenceController.prototype[name];
+      const responses = Reflect.getMetadata(DECORATORS.API_RESPONSE, handler) as Record<string, unknown>;
+
+      expect(Reflect.getMetadata(HTTP_CODE_METADATA, handler)).toBeUndefined();
+      expect(responses).toHaveProperty(String(Http.Created));
+      expect(responses).not.toHaveProperty(String(Http.Ok));
+    },
+  );
 
   // A permission bound only to status columns passed a field-less check, and
   // the edit got as far as the write's ceiling before it was refused (#979).
@@ -302,6 +342,8 @@ describe('EventOccurrenceController', () => {
             startDate: null,
             endDate: null,
             status: OccurrenceStatus.Proposed,
+            liveState: OccurrenceLiveState.NotOpen,
+            endsAt: null,
             available: 3,
             maybe: 1,
             unavailable: 0,
@@ -322,10 +364,12 @@ describe('EventOccurrenceController', () => {
   });
 });
 
-/** An occurrence as every occurrence route serves it, with its policy, votes and games. */
+/** An occurrence as every occurrence route serves it, with its policy, votes, games and live state (#1747). */
 function stubOccDetail(overrides: Partial<EventOccurrence> = {}): OccurrenceDetail {
   return {
     ...makeEventOccurrence({ eventId: 'event-1', ...overrides }),
+    endsAt: null,
+    liveState: OccurrenceLiveState.NotOpen,
     policy: null,
     availabilityVotes: [],
     games: [],

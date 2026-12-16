@@ -69,12 +69,20 @@ model SystemSetting {
   /// How long a password reset link works, in minutes.
   passwordResetLinkLifetimeMinutes Int @default(1440) @map("password_reset_link_lifetime_minutes")
 
+  /// How long a live date lasts, in hours (#1747). A live date ends on its own
+  /// at the later of its scheduled end and this many hours after it went live
+  /// (after a reopening, this many hours after the reopening). Nothing stores
+  /// that end: each read works it out from this column, so a change applies on
+  /// the next read, including to dates live now.
+  liveDateAutoEndHours Int @default(12) @map("live_date_auto_end_hours")
+
   // The three day counts (feedbackReportRetentionDays, contributionReclaimDays
   // and auditLogRetentionDays) are held to 1..36500 by CHECK constraints in
   // hand-written migration SQL (20261005000000_system_setting_day_bounds),
   // because Prisma cannot express them here. Null still passes for
   // auditLogRetentionDays. passwordResetLinkLifetimeMinutes (15..10080) and
-  // smtpPort (1..65535) are held the same way, in 20261107120000_outgoing_mail.
+  // smtpPort (1..65535) are held the same way, in 20261107120000_outgoing_mail,
+  // and liveDateAutoEndHours (1..72) in 20261211120000_live_date.
   @@map("system_settings")
 }
 
