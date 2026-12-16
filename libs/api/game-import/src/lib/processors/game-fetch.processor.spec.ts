@@ -6,7 +6,6 @@ import type { JobActorMeta } from '@bge/queue-actor-context';
 import { extractJobMeta, wrapJobData } from '@bge/queue-actor-context';
 import { WebhookEventType } from '@bge/webhooks';
 import * as proto from '@boardgamesempire/proto-gateway';
-import { NotFoundException } from '@nestjs/common';
 import type { EventEmitter2 } from '@nestjs/event-emitter';
 import type { Job } from 'bullmq';
 import { DelayedError, UnrecoverableError } from 'bullmq';
@@ -17,6 +16,7 @@ import type { GameFetchJobPayload } from '../interfaces/import-job.interface';
 import { ImportJobOrigin } from '../interfaces/import-job.interface';
 import type { ImportBatchCompletionService } from '../services/batch-completion.service';
 import { GatewayFetchFailedError } from '../utils/gateway-fetch-failed.error';
+import { GatewayGameNotFoundError } from '../utils/gateway-game-not-found.error';
 import { GatewayThrottledTooLongError } from '../utils/gateway-throttled-too-long.error';
 import type { ThrottleState } from '../utils/throttle-decision';
 import { GameFetchProcessor } from './game-fetch.processor';
@@ -328,7 +328,7 @@ describe('GameFetchProcessor', () => {
         of({ correlationId: 'corr-1', status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND, message: 'nope' }),
       );
 
-      await expect(processor.process(makeJob())).rejects.toBeInstanceOf(NotFoundException);
+      await expect(processor.process(makeJob())).rejects.toBeInstanceOf(GatewayGameNotFoundError);
       expect(gatewayRegistry.reportFailure).not.toHaveBeenCalled();
       expect(gatewayRegistry.reportSuccess).toHaveBeenCalledWith('bgg');
     });
@@ -344,7 +344,7 @@ describe('GameFetchProcessor', () => {
       const failure = await processor.process(makeJob()).catch((err: unknown) => err);
 
       expect(failure).toBeInstanceOf(GatewayFetchFailedError);
-      expect(failure).not.toBeInstanceOf(NotFoundException);
+      expect(failure).not.toBeInstanceOf(GatewayGameNotFoundError);
       expect(gatewayRegistry.reportFailure).toHaveBeenCalledWith('bgg', failure);
       expect(gatewayRegistry.reportSuccess).not.toHaveBeenCalled();
     });
@@ -416,6 +416,24 @@ describe('GameFetchProcessor', () => {
       });
       expect(events.emit).toHaveBeenCalledWith(ImportJobFailedEvent.eventName, expect.any(ImportJobFailedEvent));
       expect(batchCompletion.checkAndEmit).toHaveBeenCalledWith('batch-1');
+    });
+
+    // Asking again for a missing game gets the same answer and spends the
+    // upstream's budget: NOT_FOUND fails the row on its first attempt (#970).
+    it('marks the row Failed with NOT_FOUND on its first attempt, which BullMQ does not retry', async () => {
+      const error = new GatewayGameNotFoundError('bgg', 'ext-1', 'nope');
+      expect(error).toBeInstanceOf(UnrecoverableError);
+
+      await processor.onFailed(makeJob({ attemptsMade: 1, attempts: 3 }), error);
+
+      expect(db.job.updateMany).toHaveBeenCalledWith({
+        where: { id: 'job-1', status: { in: [JobStatus.Pending, JobStatus.Running] } },
+        data: {
+          status: JobStatus.Failed,
+          error: expect.stringContaining('ext-1'),
+          result: { errorCode: 'NOT_FOUND', error: 'The requested game could not be found on the gateway.' },
+        },
+      });
     });
 
     // The envelope rejections in ActorAwareWorkerHost.process are unrecoverable

@@ -6,7 +6,7 @@ import { webhookEnvelope, WebhookEventType } from '@bge/webhooks';
 import { DataGatewayThrottledError, throttledError } from '@boardgamesempire/gateway-driver-contract';
 import * as proto from '@boardgamesempire/proto-gateway';
 import { OnWorkerEvent, Processor } from '@nestjs/bullmq';
-import { Logger, NotFoundException } from '@nestjs/common';
+import { Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { DelayedError, Job } from 'bullmq';
 import { firstValueFrom } from 'rxjs';
@@ -20,6 +20,7 @@ import type {
 import { ImportBatchCompletionService } from '../services/batch-completion.service';
 import { emitJobFailedEvents } from '../utils/emit-job-failed';
 import { GatewayFetchFailedError } from '../utils/gateway-fetch-failed.error';
+import { GatewayGameNotFoundError } from '../utils/gateway-game-not-found.error';
 import { GatewayThrottledTooLongError } from '../utils/gateway-throttled-too-long.error';
 import { isFinalFailure } from '../utils/is-final-failure';
 import { sanitizeImportError } from '../utils/sanitize-import-error';
@@ -143,10 +144,7 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
           throw new GatewayFetchFailedError(response.status, response.message);
         }
 
-        throw new NotFoundException(
-          `FetchGame returned no game data for gatewayId=${gatewayId} externalId=${externalId}. ` +
-            `Status: ${response.status}${response.message ? ` — ${response.message}` : ''}`,
-        );
+        throw new GatewayGameNotFoundError(gatewayId, externalId, response.message);
       }
 
       this.gatewayRegistry.reportSuccess(gatewayId);
@@ -171,13 +169,14 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
         throw err;
       }
 
-      // A clean NOT_FOUND answer (the NotFoundException thrown above) means the
-      // gateway answered correctly — the external id simply doesn't exist there.
-      // That is a HEALTHY interaction, not a gateway failure: counting it toward
-      // auto-disable would let a handful of bad ids (retried per BullMQ attempts)
-      // trip the failure threshold and disable a perfectly healthy gateway for
-      // every user. Only genuine call/transport errors feed failure tracking.
-      if (err instanceof NotFoundException) {
+      // A clean NOT_FOUND answer (the GatewayGameNotFoundError thrown above)
+      // means the gateway answered correctly — the external id simply doesn't
+      // exist there. That is a HEALTHY interaction, not a gateway failure:
+      // counting it toward auto-disable would let a handful of bad ids trip the
+      // failure threshold and disable a perfectly healthy gateway for every
+      // user. Only genuine call/transport errors feed failure tracking. The
+      // error is unrecoverable, so the id isn't asked for again (#970).
+      if (err instanceof GatewayGameNotFoundError) {
         this.gatewayRegistry.reportSuccess(gatewayId);
       } else {
         await this.gatewayRegistry.reportFailure(gatewayId, err);

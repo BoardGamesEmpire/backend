@@ -1,6 +1,7 @@
 import type { I18nMessage, I18nPath } from '@bge/i18n';
 import { t } from '@bge/i18n';
 import { NotFoundException } from '@nestjs/common';
+import { GatewayGameNotFoundError } from './gateway-game-not-found.error';
 import { GatewayThrottledTooLongError } from './gateway-throttled-too-long.error';
 
 /**
@@ -80,7 +81,7 @@ export interface SanitizedImportError {
 
 /**
  * Which processor observed the failure — resolves the fallback code when the
- * error isn't a recognized NotFoundException.
+ * error isn't a recognized not-found or throttled one.
  */
 export type ImportErrorOrigin = 'fetch' | 'persist';
 
@@ -89,7 +90,7 @@ function importErrorCode(error: unknown, origin: ImportErrorOrigin): ImportError
     return ImportErrorCode.GatewayThrottled;
   }
 
-  if (error instanceof NotFoundException) {
+  if (error instanceof GatewayGameNotFoundError || error instanceof NotFoundException) {
     return ImportErrorCode.NotFound;
   }
 

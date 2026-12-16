@@ -1,4 +1,5 @@
 import { NotFoundException } from '@nestjs/common';
+import { GatewayGameNotFoundError } from './gateway-game-not-found.error';
 import { GatewayThrottledTooLongError } from './gateway-throttled-too-long.error';
 import { ImportErrorCode, importErrorMessage, sanitizeImportError } from './sanitize-import-error';
 
@@ -13,6 +14,13 @@ describe('sanitizeImportError', () => {
     expect(sanitizeImportError(error, 'persist')).toEqual({
       code: ImportErrorCode.NotFound,
       message: expect.any(String),
+    });
+  });
+
+  it('classifies a NOT_FOUND answer from a DataGateway as NOT_FOUND (#970)', () => {
+    expect(sanitizeImportError(new GatewayGameNotFoundError('bgg', '123'), 'fetch')).toEqual({
+      code: ImportErrorCode.NotFound,
+      message: 'The requested game could not be found on the gateway.',
     });
   });
 
