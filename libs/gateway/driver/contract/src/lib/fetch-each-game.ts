@@ -11,7 +11,10 @@ import { GRPC_STATUS_INVALID_ARGUMENT, grpcStatusError } from './driver-observab
  * any fetch, never truncated. Once a fetch answers throttled, every later ID
  * answers throttled with the same wait, without asking the upstream again. A
  * fetch that fails errors the stream: the answers already sent stand, and
- * the IDs not yet answered get none.
+ * the IDs not yet answered get none. A fetch that answers with no game and a
+ * status other than NOT_FOUND or RATE_LIMITED has failed, so it errors the
+ * stream too. Passed on as that ID's answer, it would read as a missing game
+ * and report a failing upstream healthy (#970).
  */
 export function fetchEachGame(
   request: proto.FetchGamesRequest,
@@ -53,8 +56,10 @@ export function fetchEachGame(
           take(1),
           throwIfEmpty(() => new Error(`FetchGame answered nothing for external ID ${externalId}`)),
           map((response) => {
-            if (response.status === proto.ResultStatus.RESULT_STATUS_RATE_LIMITED && !response.game) {
+            if (!response.game && response.status === proto.ResultStatus.RESULT_STATUS_RATE_LIMITED) {
               throttled = response;
+            } else if (!response.game && response.status !== proto.ResultStatus.RESULT_STATUS_NOT_FOUND) {
+              throw new Error(`FetchGame failed for external ID ${externalId}: ${response.message ?? 'no message'}`);
             }
 
             return answer(externalId, response);

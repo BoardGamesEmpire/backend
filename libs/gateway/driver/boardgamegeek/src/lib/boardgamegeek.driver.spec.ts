@@ -670,12 +670,13 @@ describe('BoardGameGeekDriver', () => {
       expect(response.correlationId).toBe('c');
     });
 
-    it('returns ERROR status when no thing is found', async () => {
+    it('returns NOT_FOUND status when no thing is found (#970)', async () => {
       bggCaller.call.mockReturnValue(of(undefined));
 
       const response = await firstValueFrom(driver.fetchGame({ correlationId: 'c', externalId: '999999' }));
 
-      expect(response.status).toBe(proto.ResultStatus.RESULT_STATUS_ERROR);
+      expect(response.status).toBe(proto.ResultStatus.RESULT_STATUS_NOT_FOUND);
+      expect(response.game).toBeUndefined();
       expect(response.message).toContain('999999');
     });
 
@@ -688,10 +689,11 @@ describe('BoardGameGeekDriver', () => {
       expect(response.message).toContain('API down');
     });
 
-    it('returns ERROR with a parse-error message when externalId is malformed', async () => {
+    it('returns NOT_FOUND with a parse-error message when externalId is malformed (#970)', async () => {
+      // No game can have the ID, so it isn't a failed call and must not count toward auto-disable.
       const response = await firstValueFrom(driver.fetchGame({ correlationId: 'c', externalId: 'not-a-number' }));
 
-      expect(response.status).toBe(proto.ResultStatus.RESULT_STATUS_ERROR);
+      expect(response.status).toBe(proto.ResultStatus.RESULT_STATUS_NOT_FOUND);
       expect(response.message).toContain('not-a-number');
       expect(bggCaller.call).not.toHaveBeenCalled();
     });

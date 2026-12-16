@@ -22,6 +22,7 @@ const {
   RESULT_STATUS_RESULT: RESULT,
   RESULT_STATUS_SOURCE_DONE: SOURCE_DONE,
   RESULT_STATUS_ERROR: ERROR,
+  RESULT_STATUS_NOT_FOUND: NOT_FOUND,
   RESULT_STATUS_UNAVAILABLE: UNAVAILABLE,
   RESULT_STATUS_RATE_LIMITED: RATE_LIMITED,
   RESULT_STATUS_UNFILTERABLE: UNFILTERABLE,
@@ -1121,7 +1122,7 @@ describe('GatewayGameSearchService', () => {
       expect(response).toEqual({ correlationId: 'corr-2', gatewayId: 'bgg', status: RESULT, game: catanData });
     });
 
-    it('passes a gateway’s clean not-found through as its answer', async () => {
+    it('passes a gateway’s clean not-found through as its NOT_FOUND answer (#970)', async () => {
       registry.register('bgg', new InMemoryGatewayDriver({ games: [catanData] }));
 
       const response = await lastValueFrom(service.fetchGame(fetchRequest('bgg', '999')));
@@ -1129,7 +1130,7 @@ describe('GatewayGameSearchService', () => {
       expect(response).toEqual({
         correlationId: 'corr-2',
         gatewayId: 'bgg',
-        status: ERROR,
+        status: NOT_FOUND,
         message: 'No game found for externalId 999',
       });
     });

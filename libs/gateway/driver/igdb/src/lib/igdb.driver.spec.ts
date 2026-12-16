@@ -445,12 +445,12 @@ describe('IgdbDriver', () => {
       expect(response.correlationId).toBe('c');
     });
 
-    it('answers an empty fetch, as for an update, with the no-game ERROR frame (#1396)', async () => {
+    it('answers an empty fetch, as for an update, with the no-game NOT_FOUND frame (#1396, #970)', async () => {
       igdbService.call.mockReturnValue(of([]));
 
       const response = await firstValueFrom(driver.fetchGame({ correlationId: 'c', externalId: '9999' }));
 
-      expect(response.status).toBe(proto.ResultStatus.RESULT_STATUS_ERROR);
+      expect(response.status).toBe(proto.ResultStatus.RESULT_STATUS_NOT_FOUND);
       expect(response.message).toBe("No game found for externalId '9999'");
     });
 
@@ -463,13 +463,13 @@ describe('IgdbDriver', () => {
       expect(response.message).toContain('API down');
     });
 
-    it('answers ERROR for a malformed external ID without calling IGDB', async () => {
+    it('answers NOT_FOUND for a malformed external ID without calling IGDB (#970)', async () => {
       // The external ID comes from a user's request, and IGDB's query language doesn't escape it (#1067).
       igdbService.call.mockReturnValue(of([BASE_GAME]));
 
       const response = await firstValueFrom(driver.fetchGame({ correlationId: 'c', externalId: "1' | id > 0" }));
 
-      expect(response.status).toBe(proto.ResultStatus.RESULT_STATUS_ERROR);
+      expect(response.status).toBe(proto.ResultStatus.RESULT_STATUS_NOT_FOUND);
       expect(response.message).toMatch(/expected positive integer/);
       expect(igdbService.call).not.toHaveBeenCalled();
     });

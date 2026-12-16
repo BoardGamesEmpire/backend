@@ -1,5 +1,5 @@
 import type { DataGatewayDriver, DriverLogger, UpstreamFetch } from '@boardgamesempire/gateway-driver-contract';
-import { unsupportedOperation } from '@boardgamesempire/gateway-driver-contract';
+import { InvalidExternalIdError, unsupportedOperation } from '@boardgamesempire/gateway-driver-contract';
 import * as proto from '@boardgamesempire/proto-gateway';
 import { randomUUID } from 'node:crypto';
 import type { Observable } from 'rxjs';
@@ -262,7 +262,7 @@ export class IgdbDriver implements DataGatewayDriver {
       filter((games) => games.length === 0),
       map<IgdbGame[], proto.FetchGameResponse>(() => ({
         correlationId: request.correlationId,
-        status: proto.ResultStatus.RESULT_STATUS_ERROR,
+        status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND,
         message: `No game found for externalId '${request.externalId}'`,
       })),
     );
@@ -286,6 +286,15 @@ export class IgdbDriver implements DataGatewayDriver {
 
     return merge(noGames$, game$).pipe(
       catchError((err) => {
+        // No game can have an ID that doesn't parse: a miss, not a failed call (#970).
+        if (err instanceof InvalidExternalIdError) {
+          return of({
+            correlationId: request.correlationId,
+            status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND,
+            message: err.message,
+          } satisfies proto.FetchGameResponse);
+        }
+
         if (isRateLimit(err)) {
           this.logger.warn(`fetchGame was throttled by IGDB for externalId '${request.externalId}'`);
 

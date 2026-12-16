@@ -7,22 +7,32 @@ import { fetchEachGame } from './fetch-each-game.js';
 const {
   RESULT_STATUS_RESULT: RESULT,
   RESULT_STATUS_ERROR: ERROR,
+  RESULT_STATUS_NOT_FOUND: NOT_FOUND,
   RESULT_STATUS_RATE_LIMITED: RATE_LIMITED,
 } = proto.ResultStatus;
 
 const game = (externalId: string) => ({ externalId, title: externalId }) as proto.GameData;
 
-/** A fetchGame that finds `found`, throttles `throttled` with its wait, and answers every other id not found. */
+/**
+ * A fetchGame that finds `found`, throttles `throttled` with its wait, answers
+ * `erroring` ids ERROR with no game (a failed call, #970), and answers every
+ * other id NOT_FOUND.
+ */
 function fakeFetchGame({
   found = [] as string[],
   throttled = {} as Record<string, number>,
   failing = [] as string[],
+  erroring = [] as string[],
 } = {}) {
   return jest.fn((request: proto.FetchGameRequest): Observable<proto.FetchGameResponse> => {
     const { correlationId, externalId } = request;
 
     if (failing.includes(externalId)) {
       return throwError(() => new Error(`upstream failed on ${externalId}`));
+    }
+
+    if (erroring.includes(externalId)) {
+      return of({ correlationId, status: ERROR, message: `Upstream answered an error for ${externalId}` });
     }
 
     if (externalId in throttled) {
@@ -33,7 +43,7 @@ function fakeFetchGame({
       return of({ correlationId, status: RESULT, game: game(externalId) });
     }
 
-    return of({ correlationId, status: ERROR, message: `No game found for externalId ${externalId}` });
+    return of({ correlationId, status: NOT_FOUND, message: `No game found for externalId ${externalId}` });
   });
 }
 
@@ -103,12 +113,29 @@ describe('fetchEachGame', () => {
     expect(answers.map((answer) => answer.externalId)).toEqual(['1', '2']);
   });
 
-  it('answers an id it can’t find with no game, and the status the fetch gave', async () => {
+  it('passes a NOT_FOUND answer through as that id’s answer (#970)', async () => {
     const answers = await collect(fetchEachGame(request(['999']), fakeFetchGame(), 50));
 
     expect(answers).toEqual([
-      { correlationId: 'batch-1', externalId: '999', status: ERROR, message: 'No game found for externalId 999' },
+      { correlationId: 'batch-1', externalId: '999', status: NOT_FOUND, message: 'No game found for externalId 999' },
     ]);
+  });
+
+  it('errors the stream on an answer with no game that is neither not found nor throttled (#970)', async () => {
+    const fetchGame = fakeFetchGame({ found: ['a', 'c'], erroring: ['b'] });
+    const answers: proto.FetchGamesResponse[] = [];
+
+    const failure = await new Promise((resolve) =>
+      fetchEachGame(request(['a', 'b', 'c']), fetchGame, 50).subscribe({
+        next: (answer) => answers.push(answer),
+        error: resolve,
+        complete: () => resolve(undefined),
+      }),
+    );
+
+    expect(answers.map((answer) => answer.externalId)).toEqual(['a']);
+    expect(failure).toEqual(new Error('FetchGame failed for external ID b: Upstream answered an error for b'));
+    expect(fetchGame).not.toHaveBeenCalledWith(expect.objectContaining({ externalId: 'c' }));
   });
 
   it('answers every later id throttled, with the same wait and without asking, once a fetch is throttled', async () => {

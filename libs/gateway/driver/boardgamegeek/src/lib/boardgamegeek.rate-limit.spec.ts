@@ -109,12 +109,12 @@ describe('BoardGameGeekDriver when BGG throttles past its retry (#1770)', () => 
       });
     });
 
-    it('still answer a malformed external id ERROR', async () => {
+    it('answer a malformed external id NOT_FOUND on a fetch and ERROR on an expansion fetch (#970)', async () => {
       const driver = driverOver(alwaysThrottled());
 
       await expect(
         firstValueFrom(driver.fetchGame({ correlationId: 'c', externalId: 'not-a-number' })),
-      ).resolves.toMatchObject({ status: proto.ResultStatus.RESULT_STATUS_ERROR });
+      ).resolves.toMatchObject({ status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND });
       await expect(
         firstValueFrom(driver.fetchExpansions({ correlationId: 'c', baseExternalId: 'not-a-number' }).pipe(toArray())),
       ).resolves.toEqual([expect.objectContaining({ status: proto.ResultStatus.RESULT_STATUS_ERROR })]);

@@ -301,10 +301,15 @@ message FetchGameRequest {
   optional TrafficClass traffic_class = 4;
 }
 
-// With a game, it was found. RESULT_STATUS_RATE_LIMITED with no game means
-// the DataGateway is throttled (#925). Any other status with no game is
-// read as not found for now, though a DataGateway may also answer a failed
-// upstream call that way. #970 tells the two apart.
+// With a game, it was found (RESULT_STATUS_RESULT). With no game, the status
+// says why:
+//   - RESULT_STATUS_NOT_FOUND: the upstream has no game for the external ID,
+//     or the ID can't name one. A healthy answer (#970).
+//   - RESULT_STATUS_RATE_LIMITED: the DataGateway is throttled, with
+//     retry_after_ms when it knows the wait (#925).
+//   - RESULT_STATUS_ERROR: the call failed, such as an upstream error, a
+//     timeout or a response it couldn't read. A consumer counts it toward
+//     auto-disable and never reads it as a missing game (#970).
 message FetchGameResponse {
   string correlation_id = 1;
   ResultStatus status = 2;
