@@ -16,6 +16,7 @@ import { ImportJobFailedEvent, ImportJobStartedEvent } from '../events/import.ev
 import type { GameFetchJobPayload } from '../interfaces/import-job.interface';
 import { ImportJobOrigin } from '../interfaces/import-job.interface';
 import type { ImportBatchCompletionService } from '../services/batch-completion.service';
+import { GatewayFetchFailedError } from '../utils/gateway-fetch-failed.error';
 import { GameFetchProcessor } from './game-fetch.processor';
 
 describe('GameFetchProcessor', () => {
@@ -195,15 +196,33 @@ describe('GameFetchProcessor', () => {
       expect(events.emit).not.toHaveBeenCalled();
     });
 
-    it('treats a clean "no game found" as a healthy interaction — throws NotFound, reports success, never a failure', async () => {
+    it('reads a NOT_FOUND answer as not found and reports success (#970)', async () => {
       // The gateway answered correctly; the id just doesn't exist there. This
       // must NOT count toward auto-disable, or a few bad ids would disable a
       // healthy gateway for everyone.
-      fetchGame.mockReturnValue(of({ game: undefined, message: 'nope' }));
+      fetchGame.mockReturnValue(
+        of({ correlationId: 'corr-1', status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND, message: 'nope' }),
+      );
 
       await expect(processor.process(makeJob())).rejects.toBeInstanceOf(NotFoundException);
       expect(gatewayRegistry.reportFailure).not.toHaveBeenCalled();
       expect(gatewayRegistry.reportSuccess).toHaveBeenCalledWith('bgg');
+    });
+
+    // The DataGateway's own error answer once read as "not found" and reported
+    // success, hiding a failing upstream from auto-disable (#970).
+    it.each([
+      ['ERROR', proto.ResultStatus.RESULT_STATUS_ERROR],
+      ['UNAVAILABLE', proto.ResultStatus.RESULT_STATUS_UNAVAILABLE],
+    ])('reads an %s answer with no game as a failed call and reports failure (#970)', async (_name, status) => {
+      fetchGame.mockReturnValue(of({ correlationId: 'corr-1', status, message: 'upstream 500' }));
+
+      const failure = await processor.process(makeJob()).catch((err: unknown) => err);
+
+      expect(failure).toBeInstanceOf(GatewayFetchFailedError);
+      expect(failure).not.toBeInstanceOf(NotFoundException);
+      expect(gatewayRegistry.reportFailure).toHaveBeenCalledWith('bgg', failure);
+      expect(gatewayRegistry.reportSuccess).not.toHaveBeenCalled();
     });
 
     it('asks the gateway registry for the job’s DataGateway to fetch', async () => {
@@ -337,6 +356,21 @@ describe('GameFetchProcessor', () => {
         expect.objectContaining({ data: expect.objectContaining({ origin: 'ChosenExpansion' }) }),
       );
       expect(batchCompletion.checkAndEmit).toHaveBeenCalledWith('batch-1');
+    });
+
+    it('classifies a failed DataGateway call as GATEWAY_ERROR on its final attempt (#970)', async () => {
+      await processor.onFailed(
+        makeJob({ attemptsMade: 5, attempts: 5 }),
+        new GatewayFetchFailedError(proto.ResultStatus.RESULT_STATUS_ERROR, 'upstream 500'),
+      );
+
+      expect(db.job.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            result: { errorCode: 'GATEWAY_ERROR', error: 'Fetching game data from the gateway failed.' },
+          }),
+        }),
+      );
     });
 
     it('sanitizes the webhook payload — raw gateway/transport error text never reaches subscribers', async () => {

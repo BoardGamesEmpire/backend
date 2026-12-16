@@ -19,6 +19,7 @@ import type {
 } from '../interfaces/import-job.interface';
 import { ImportBatchCompletionService } from '../services/batch-completion.service';
 import { emitJobFailedEvents } from '../utils/emit-job-failed';
+import { GatewayFetchFailedError } from '../utils/gateway-fetch-failed.error';
 import { sanitizeImportError } from '../utils/sanitize-import-error';
 
 /**
@@ -113,14 +114,21 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
         }),
       );
 
-      // Checked before the not-found case: a throttled answer carries no game
-      // either, and must never read as "not found" (#925).
+      // An answer with no game is read by its status. Throttled is checked
+      // first: it carries no game either, and must never read as "not found"
+      // (#925). NOT_FOUND is a missing game, a healthy answer. Any other
+      // status says the call failed, and must never read as "not found" either:
+      // that would report a failing DataGateway healthy (#970).
       const throttled = throttledError(response);
       if (throttled) {
         throw throttled;
       }
 
       if (!response.game) {
+        if (response.status !== proto.ResultStatus.RESULT_STATUS_NOT_FOUND) {
+          throw new GatewayFetchFailedError(response.status, response.message);
+        }
+
         throw new NotFoundException(
           `FetchGame returned no game data for gatewayId=${gatewayId} externalId=${externalId}. ` +
             `Status: ${response.status}${response.message ? ` — ${response.message}` : ''}`,
@@ -149,7 +157,7 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
         throw err;
       }
 
-      // A clean "no game found" (the NotFoundException thrown above) means the
+      // A clean NOT_FOUND answer (the NotFoundException thrown above) means the
       // gateway answered correctly — the external id simply doesn't exist there.
       // That is a HEALTHY interaction, not a gateway failure: counting it toward
       // auto-disable would let a handful of bad ids (retried per BullMQ attempts)
