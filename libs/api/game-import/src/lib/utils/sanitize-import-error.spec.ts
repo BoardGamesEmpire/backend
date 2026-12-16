@@ -24,7 +24,7 @@ describe('sanitizeImportError', () => {
   it('classifies giving up on a throttled DataGateway as GATEWAY_THROTTLED, not a gateway error (#928)', () => {
     expect(sanitizeImportError(new GatewayThrottledTooLongError('bgg', 24), 'fetch')).toEqual({
       code: ImportErrorCode.GatewayThrottled,
-      message: 'The game source stayed busy for too long. Try the import again later.',
+      message: 'The DataGateway stayed busy for too long. Try the import again later.',
     });
   });
 

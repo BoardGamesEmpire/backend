@@ -147,9 +147,9 @@ The server sends email through an SMTP server you choose: password reset links, 
 
 ## Waiting for a busy DataGateway
 
-A DataGateway can answer that its game source is busy, and say how long to wait. An import's fetch waits that long, then asks again, and the waiting uses up none of the import's retries (#928). A DataGateway that names no wait is asked again after 5 seconds, then 10, doubling up to 5 minutes. A busy DataGateway is healthy, so waiting never counts toward switching it off.
+A DataGateway can answer that its upstream is busy, and say how long to wait. An import's fetch waits that long, then asks again, and the waiting uses up none of the import's retries (#928). A DataGateway that names no wait is asked again after 5 seconds, then 10, doubling up to 5 minutes. A busy DataGateway is healthy, so waiting never counts toward switching it off.
 
-- **An import gives up after `gatewayThrottleMaxWaitHours`**: 24 hours by default, at least 1 and at most 168 (a week). The time is counted from the import's first wait, and the import fails right away if the next wait would end past it. It then fails with `GATEWAY_THROTTLED` ("The game source stayed busy for too long. Try the import again later.") and the user can import the game again. A server admin sets it with `PATCH /api/system-settings/:id`, and a change applies to the next wait, with no restart.
+- **An import gives up after `gatewayThrottleMaxWaitHours`**: 24 hours by default, at least 1 and at most 168 (a week). The time is counted from the import's first wait, and the import fails right away if the next wait would end past it. It then fails with `GATEWAY_THROTTLED` ("The DataGateway stayed busy for too long. Try the import again later.") and the user can import the game again. A server admin sets it with `PATCH /api/system-settings/:id`, and a change applies to the next wait, with no restart.
 - While an import waits, its status still reads Running (#1805).
 
 ## Your server's privacy policy

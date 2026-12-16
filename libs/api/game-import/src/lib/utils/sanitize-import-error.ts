@@ -38,7 +38,7 @@ const SAFE_MESSAGE: Record<ImportErrorCode, string> = {
   [ImportErrorCode.GatewayError]: 'Fetching game data from the gateway failed.',
   [ImportErrorCode.InternalError]: 'The import failed due to an internal error.',
   [ImportErrorCode.BaseImportFailed]: 'Skipped because the import that added it to the batch failed.',
-  [ImportErrorCode.GatewayThrottled]: 'The game source stayed busy for too long. Try the import again later.',
+  [ImportErrorCode.GatewayThrottled]: 'The DataGateway stayed busy for too long. Try the import again later.',
 };
 
 /**

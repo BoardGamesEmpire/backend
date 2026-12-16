@@ -410,7 +410,7 @@ describe('GameFetchProcessor', () => {
           error: expect.stringContaining('throttled'),
           result: {
             errorCode: 'GATEWAY_THROTTLED',
-            error: 'The game source stayed busy for too long. Try the import again later.',
+            error: 'The DataGateway stayed busy for too long. Try the import again later.',
           },
         },
       });

@@ -11,7 +11,10 @@ export class GatewayFetchFailedError extends Error {
     readonly status: proto.ResultStatus,
     message?: string,
   ) {
-    super(`FetchGame failed with status ${proto.ResultStatus[status] ?? status}${message ? ` — ${message}` : ''}`);
+    super(
+      `The DataGateway answered the fetch with no game and status ${proto.ResultStatus[status] ?? status}` +
+        (message ? ` — ${message}` : ''),
+    );
     this.name = 'GatewayFetchFailedError';
   }
 }
