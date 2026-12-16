@@ -6,12 +6,12 @@ import { ImportBatchLiveTopic } from './import-batch.live-topic';
 const SUBSCRIBER = { actor: { type: 'user' }, sessionId: 's1', userId: 'u1' } as unknown as LiveSubscriber;
 
 describe('ImportBatchLiveTopic (#1541)', () => {
-  let isBatchReadable: jest.Mock;
+  let isWholeBatchReadable: jest.Mock;
   let topic: ImportBatchLiveTopic;
 
   beforeEach(() => {
-    isBatchReadable = jest.fn();
-    topic = new ImportBatchLiveTopic({ isBatchReadable } as unknown as GameImportStatusService);
+    isWholeBatchReadable = jest.fn();
+    topic = new ImportBatchLiveTopic({ isWholeBatchReadable } as unknown as GameImportStatusService);
   });
 
   describe('parse', () => {
@@ -32,15 +32,15 @@ describe('ImportBatchLiveTopic (#1541)', () => {
   });
 
   describe('authorize', () => {
-    it('allows a subscriber who can read the batch, with no state to send', async () => {
-      isBatchReadable.mockResolvedValue(true);
+    it('allows a subscriber who can read every job of the batch, with no state to send', async () => {
+      isWholeBatchReadable.mockResolvedValue(true);
 
       await expect(topic.authorize(SUBSCRIBER, { batchId: 'b1' })).resolves.toEqual({ allowed: true, state: null });
-      expect(isBatchReadable).toHaveBeenCalledWith('b1');
+      expect(isWholeBatchReadable).toHaveBeenCalledWith('b1');
     });
 
-    it('refuses as not-found when the batch is unknown or unreadable, so a refusal tells nothing about which', async () => {
-      isBatchReadable.mockResolvedValue(false);
+    it('refuses as not-found when the batch is unknown or any of it is unreadable, so a refusal tells nothing about which', async () => {
+      isWholeBatchReadable.mockResolvedValue(false);
 
       await expect(topic.authorize(SUBSCRIBER, { batchId: 'b1' })).resolves.toEqual({
         allowed: false,

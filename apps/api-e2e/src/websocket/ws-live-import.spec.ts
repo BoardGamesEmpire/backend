@@ -1,4 +1,4 @@
-import { InitiatorType, JobStatus, JobType } from '@bge/database';
+import { InitiatorType, JobStatus, JobType, ResourceType } from '@bge/database';
 import { importBatchTopic, ImportJobOrigin, ImportLiveFrames, JobNames, QueueNames } from '@bge/game-import';
 import type { LiveFrame, LiveSubscribed } from '@bge/live';
 import { LIVE_NAMESPACE, LIVE_TOPIC_NOT_FOUND, LiveEvents } from '@bge/live';
@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Socket } from 'socket.io-client';
 import request from 'supertest';
+import { batchEnvelope } from '../game-import/import-wire';
 import { requireBaseUrl } from '../support/e2e-env';
 import { connect, nextEvent, openSocket } from '../support/socket';
 import type { TestDatabase } from '../support/test-db';
@@ -170,6 +171,62 @@ describe('WebSocket live import topic (#1541)', () => {
     await sleep(Date.now() - startedAt + 1_000);
 
     expect(idleFrames).toEqual([]);
+  });
+
+  /**
+   * A frame goes to every subscriber of the batch, whichever job it names, so
+   * it can't leave out a job one of them may not read, as REST does. An actor
+   * denied one job of the batch keeps the REST read, clipped, and is refused
+   * the topic (#1541).
+   *
+   * The denial is arranged before the actor's socket connects, so the first
+   * ability built for them already holds it.
+   */
+  it('a subscriber denied one job of the batch is refused the topic, and REST still serves them the rest (#1541)', async () => {
+    const [owner, granter] = await Promise.all([actors.user(), actors.user()]);
+    const batch = await arrangeBatch(owner.user.id);
+    const { id: expansionId } = await db.client.job.create({
+      data: {
+        type: JobType.GameImport,
+        status: JobStatus.Pending,
+        initiatorType: InitiatorType.User,
+        userId: owner.user.id,
+        batchId: batch.batchId,
+        parentJobId: batch.jobId,
+        payload: { correlationId: randomUUID(), externalId: 'ext-2', origin: ImportJobOrigin.ChosenExpansion },
+      },
+      select: { id: true },
+    });
+    const readJob = await db.client.permission.findFirstOrThrow({ where: { slug: 'read:job' }, select: { id: true } });
+    await db.client.userPermission.create({
+      data: {
+        userId: owner.user.id,
+        permissionId: readJob.id,
+        resourceType: ResourceType.Job,
+        resourceId: expansionId,
+        inverted: true,
+        grantedById: granter.user.id,
+      },
+    });
+
+    const socket = await connectedSocket(owner);
+    const correlationId = randomUUID();
+    const refused = nextEvent<WsErrorPayload>(socket, WsErrorEvents.Exception);
+    socket.emit(LiveEvents.Subscribe, { topic: importBatchTopic(batch.batchId), correlationId });
+
+    expect(await refused).toMatchObject({
+      statusCode: 404,
+      code: LIVE_TOPIC_NOT_FOUND,
+      pattern: LiveEvents.Subscribe,
+      correlationId,
+    });
+
+    // The control: REST admits them, and leaves out the job they are denied.
+    const read = batchEnvelope(
+      await request(baseUrl).get(`/api/games/import/${batch.batchId}`).set(owner.credentials.headers).expect(200),
+      'GET /api/games/import/:batchId with one job denied',
+    );
+    expect(read.jobs.map((job) => job.jobId)).toEqual([batch.jobId]);
   });
 
   it('an unknown batch is refused with the not-found code, as REST answers 404 (#1541)', async () => {

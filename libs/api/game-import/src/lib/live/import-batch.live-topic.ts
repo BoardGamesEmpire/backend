@@ -8,10 +8,16 @@ import { IMPORT_LIVE_TOPIC_TYPE } from './import-live.constants';
 const TOPIC_PREFIX = `${IMPORT_LIVE_TOPIC_TYPE}:`;
 
 /**
- * The live topic of one import batch, `import:<batchId>` (#1541). It admits
- * exactly whom `GET /games/import/:batchId` admits, through the one query both
- * share, `GameImportStatusService.isBatchReadable`. A batch the subscriber may
- * not read is refused as `'not-found'`, the same answer as an unknown one.
+ * The live topic of one import batch, `import:<batchId>` (#1541). It admits a
+ * subscriber who may read every job of the batch, now and later, through
+ * `GameImportStatusService.isWholeBatchReadable`. Anyone else is refused as
+ * `'not-found'`, the same answer as an unknown batch.
+ *
+ * `GET /games/import/:batchId` admits more people: anyone who may read one job
+ * of the batch, shown only the jobs they may read. A frame goes to every
+ * subscriber, whichever job it names, so it can't leave a job out per reader.
+ * An actor whose access is pinned to some of the batch's jobs keeps the REST
+ * read and doesn't get the topic.
  *
  * `authorize` reads the ambient ability, which the live namespace primes as the
  * subscriber, never the authority of whoever started the import (#1533). The
@@ -30,7 +36,7 @@ export class ImportBatchLiveTopic implements LiveTopicType<{ batchId: string }, 
   constructor(private readonly importStatus: GameImportStatusService) {}
 
   async authorize(_subscriber: LiveSubscriber, { batchId }: { batchId: string }): Promise<LiveAuthorization<null>> {
-    return (await this.importStatus.isBatchReadable(batchId))
+    return (await this.importStatus.isWholeBatchReadable(batchId))
       ? { allowed: true, state: null }
       : { allowed: false, refusal: 'not-found' };
   }
