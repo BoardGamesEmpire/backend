@@ -71,8 +71,10 @@ export class GameImportProcessor extends ActorAwareWorkerHost<
     const { jobId, batchId, gatewayId, origin } = job.data;
 
     // GameData is the return value of this job's fetch child, run by the
-    // gateway-worker. BullMQ stores it under the child's queue:jobId key.
-    const gameData = extractGameDataFromChildren(await job.getChildrenValues());
+    // gateway-worker. BullMQ stores it under the child's queue:jobId key. A
+    // job a batched fetch added has no fetch child and carries the game in
+    // its payload instead (#928).
+    const gameData = job.data.gameData ?? extractGameDataFromChildren(await job.getChildrenValues());
 
     this.logger.log(`${origin} game import: jobId=${jobId} externalId=${gameData.externalId}`);
 

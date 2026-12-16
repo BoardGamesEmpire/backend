@@ -28,6 +28,13 @@ export enum JobNames {
   ExpansionImport = 'expansion.import',
   GameFetch = 'game.fetch',
   ExpansionFetch = 'expansion.fetch',
+
+  /**
+   * A batched fetch: one FetchGames call for many games of one DataGateway,
+   * each game its own import batch. It hands each answered game to its own
+   * import job (#928).
+   */
+  GamesFetch = 'games.fetch',
 }
 
 /**

@@ -35,12 +35,24 @@ export const FETCH_JOB_OPTS: JobsOptions = {
 };
 
 /**
- * The priority a flow's nodes take: the background priority for a background
- * import, and no `priority` key at all otherwise. BullMQ runs a job with no
- * priority (or priority 0) before every prioritized one, so a user-started
- * import sets none and always runs first (#928).
+ * Options for a batched fetch job (`JobNames.GamesFetch`), with
+ * {@link priorityOpts} added at enqueue. It retries a failed FetchGames call as
+ * a fetch node does. It has no parent, so nothing to fail on failure: its
+ * `failed` handler fails the Job rows of the games it still holds (#928).
  */
-function priorityOpts(payload: { background?: boolean }): Pick<JobsOptions, 'priority'> {
+export const BATCHED_FETCH_JOB_OPTS: JobsOptions = {
+  ...KEEP_HISTORY,
+  attempts: 3,
+  backoff: { type: 'exponential', delay: 2_000 },
+};
+
+/**
+ * The priority an import's jobs take: the background priority for a
+ * background import, and no `priority` key at all otherwise. BullMQ runs a job
+ * with no priority (or priority 0) before every prioritized one, so a
+ * user-started import sets none and always runs first (#928).
+ */
+export function priorityOpts(payload: { background?: boolean }): Pick<JobsOptions, 'priority'> {
   return payload.background ? { priority: BACKGROUND_JOB_PRIORITY } : {};
 }
 

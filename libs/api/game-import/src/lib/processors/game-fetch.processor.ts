@@ -1,45 +1,42 @@
-import { DatabaseService, DataGatewayCapability, JobStatus, Prisma } from '@bge/database';
+import { DatabaseService, DataGatewayCapability, JobStatus } from '@bge/database';
 import { GatewayRegistryService, GatewayRoutingRefusedError } from '@bge/gateway-registry';
 import { ActorAwareWorkerHost } from '@bge/queue-actor-context';
 import { guardWorkerEvent } from '@bge/utils';
-import { webhookEnvelope, WebhookEventType } from '@bge/webhooks';
 import { DataGatewayThrottledError, throttledError } from '@boardgamesempire/gateway-driver-contract';
 import * as proto from '@boardgamesempire/proto-gateway';
 import { OnWorkerEvent, Processor } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { DelayedError, Job } from 'bullmq';
+import { Job } from 'bullmq';
 import { firstValueFrom } from 'rxjs';
-import { QueueNames } from '../constants/queue.constants';
-import { ImportJobStartedEvent } from '../events/import.events';
+import { JobNames, QueueNames } from '../constants/queue.constants';
 import type {
+  BatchedFetchJobPayload,
   ExpansionFetchJobPayload,
   GameFetchJobPayload,
-  PersistedJobFailure,
 } from '../interfaces/import-job.interface';
-import { ImportBatchCompletionService } from '../services/batch-completion.service';
-import { emitJobFailedEvents } from '../utils/emit-job-failed';
+import { batchedFetchGameContext, BatchedFetchService } from '../services/batched-fetch.service';
+import { FetchJobFailureService } from '../services/fetch-job-failure.service';
 import { GatewayFetchFailedError } from '../utils/gateway-fetch-failed.error';
 import { GatewayGameNotFoundError } from '../utils/gateway-game-not-found.error';
 import { GatewayThrottledTooLongError } from '../utils/gateway-throttled-too-long.error';
+import { holdsLock } from '../utils/holds-lock';
 import { ImportAlreadyFailedError } from '../utils/import-already-failed.error';
 import { isFinalFailure, willFailFinally } from '../utils/is-final-failure';
-import { sanitizeImportError } from '../utils/sanitize-import-error';
-import { decideThrottle } from '../utils/throttle-decision';
+import { startFetchJobRow } from '../utils/start-fetch-job-row';
+import { decideThrottleWait, delayJobUntil } from '../utils/throttle-wait';
+
+type SingleFetchJob = Job<GameFetchJobPayload | ExpansionFetchJobPayload>;
+type FetchQueueJob = SingleFetchJob | Job<BatchedFetchJobPayload>;
 
 /**
- * The longest throttled wait when the system settings row is missing: the
- * column's own default (#928).
+ * Whether a job on the fetch queue is a batched fetch. A job's name is the
+ * one its producer gave it, and a `games.fetch` job carries a batched fetch's
+ * payload (#928).
  */
-const DEFAULT_GATEWAY_THROTTLE_MAX_WAIT_HOURS = 24;
-
-const MS_PER_HOUR = 3_600_000;
-
-/**
- * How long a lock check extends the job's lock: BullMQ's default
- * `lockDuration`, which the gateway fetch worker keeps.
- */
-const LOCK_CHECK_EXTENSION_MS = 30_000;
+function isBatchedFetchJob(job: FetchQueueJob): job is Job<BatchedFetchJobPayload> {
+  return job.name === JobNames.GamesFetch;
+}
 
 /**
  * Consumes fetch jobs in the gateway-worker. Each job calls a specific gateway's
@@ -56,11 +53,16 @@ const LOCK_CHECK_EXTENSION_MS = 30_000;
  * Reports success/failure to the registry to feed auto-disable tracking.
  * failParentOnFailure on the flow's child opts ensures a persistent fetch
  * failure cascades to the parent import.
+ *
+ * A batched fetch job (`JobNames.GamesFetch`) runs on the same queue, through
+ * BatchedFetchService: one FetchGames call for many games, each handed to its
+ * own import job. It has no parent, so its `failed` handler fails the rows of
+ * the games it still holds (#928).
  */
 @Processor(QueueNames.GatewayFetch)
 export class GameFetchProcessor extends ActorAwareWorkerHost<
-  GameFetchJobPayload | ExpansionFetchJobPayload,
-  proto.GameData
+  GameFetchJobPayload | ExpansionFetchJobPayload | BatchedFetchJobPayload,
+  proto.GameData | undefined
 > {
   private readonly logger = new Logger(GameFetchProcessor.name);
 
@@ -68,25 +70,33 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
     private readonly db: DatabaseService,
     private readonly gatewayRegistry: GatewayRegistryService,
     private readonly events: EventEmitter2,
-    private readonly batchCompletion: ImportBatchCompletionService,
+    private readonly failure: FetchJobFailureService,
+    private readonly batchedFetch: BatchedFetchService,
   ) {
     super();
   }
 
-  protected async processJob(
-    job: Job<GameFetchJobPayload | ExpansionFetchJobPayload>,
-    token?: string,
-  ): Promise<proto.GameData> {
+  protected async processJob(job: FetchQueueJob, token?: string): Promise<proto.GameData | undefined> {
     try {
+      // A batched fetch hands its games to their import jobs itself, so it
+      // returns nothing for a parent to read (#928).
+      if (isBatchedFetchJob(job)) {
+        await this.batchedFetch.run(job, token);
+        return undefined;
+      }
+
       return await this.fetchOne(job, token);
     } catch (err) {
-      const ending = willFailFinally(job, err);
+      // A batched fetch has no parent: its onFailed fails its games' rows.
+      if (isBatchedFetchJob(job) || !willFailFinally(job, err)) {
+        throw err;
+      }
 
       // An attempt that lost its lock writes nothing: BullMQ's stalled-job
       // check has queued the job again, and another attempt may be running.
       // Its failed row would outlast a newer attempt that imports the game. Its
       // throw fails to move the job, so onFailed never runs for it (#928).
-      if (ending && !(await this.holdsLock(job, token))) {
+      if (!(await holdsLock(job, token, this.logger))) {
         this.logger.warn(
           `${job.name} jobId=${job.data.jobId} — lost its lock; leaving the job to the attempt that holds it`,
         );
@@ -99,22 +109,17 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
       // failure's own code, such as NOT_FOUND or GATEWAY_THROTTLED, and the
       // parent finds it Failed already (#928). Guarded, so a failed write
       // never hides the fetch's error; onFailed then tries the write again.
-      if (ending) {
-        const error = err instanceof Error ? err : new Error(String(err));
+      const error = err instanceof Error ? err : new Error(String(err));
 
-        await guardWorkerEvent(this.logger, `game fetch job ${job.data.jobId} terminal-failure handling`, () =>
-          this.failRow(job, error),
-        );
-      }
+      await guardWorkerEvent(this.logger, `game fetch job ${job.data.jobId} terminal-failure handling`, () =>
+        this.failSingleFetchRow(job, error),
+      );
 
       throw err;
     }
   }
 
-  private async fetchOne(
-    job: Job<GameFetchJobPayload | ExpansionFetchJobPayload>,
-    token: string | undefined,
-  ): Promise<proto.GameData> {
+  private async fetchOne(job: SingleFetchJob, token: string | undefined): Promise<proto.GameData> {
     const initiatedAt = new Date();
     const { jobId, batchId, gatewayId, externalId, locale, correlationId, origin } = job.data;
 
@@ -123,44 +128,20 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
     // Transition Job row Pending → Running idempotently. Multiple retries
     // still leave the row in Running; only the first attempt actually changes
     // status — and only that first transition emits the started events.
-    const transitioned = await this.db.job.updateMany({
-      where: { id: jobId, status: JobStatus.Pending },
-      data: { status: JobStatus.Running, startedAt: new Date(), bullmqJobId: job.id?.toString() },
-    });
+    const status = await startFetchJobRow(
+      this.db,
+      this.events,
+      { jobId, batchId, gatewayId, externalId, origin },
+      job.id?.toString(),
+      initiatedAt,
+    );
 
     // A row already Failed means an earlier attempt failed it and then
     // stopped before BullMQ recorded the failure, so BullMQ ran the job again.
     // The failure stands: this attempt fails at once rather than fetch a game
     // the import has already reported as failed (#928).
-    if (transitioned.count === 0) {
-      const row = await this.db.job.findUnique({ where: { id: jobId }, select: { status: true } });
-
-      if (row?.status === JobStatus.Failed) {
-        throw new ImportAlreadyFailedError(jobId);
-      }
-    }
-
-    if (transitioned.count === 1) {
-      // Actor / source / correlationId ride CLS (restored per job by
-      // ActorAwareWorkerHost), so the event carries only row state + context.
-      this.events.emit(
-        ImportJobStartedEvent.eventName,
-        new ImportJobStartedEvent(
-          { id: jobId, status: JobStatus.Pending },
-          { id: jobId, status: JobStatus.Running },
-          { batchId, gatewayId, externalId, origin },
-          initiatedAt,
-        ),
-      );
-
-      this.events.emit(
-        WebhookEventType.ImportJobStarted,
-        webhookEnvelope({
-          subjectId: jobId,
-          occurrenceId: jobId,
-          data: { jobId, batchId, gatewayId, externalId, origin },
-        }),
-      );
+    if (status === JobStatus.Failed) {
+      throw new ImportAlreadyFailedError(jobId);
     }
 
     // Resolve (lazily connecting on a cache miss) outside the try below:
@@ -255,21 +236,15 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
    * without it is refused as unrecoverable when it wakes.
    */
   private async delayThrottledJob(
-    job: Job<GameFetchJobPayload | ExpansionFetchJobPayload>,
+    job: SingleFetchJob,
     throttled: DataGatewayThrottledError,
     token: string | undefined,
   ): Promise<never> {
     const { gatewayId, throttle, jobId, externalId } = job.data;
-    const settings = await this.db.systemSetting.findUnique({
-      where: { singleton: true },
-      select: { gatewayThrottleMaxWaitHours: true },
-    });
-    const maxWaitHours = settings?.gatewayThrottleMaxWaitHours ?? DEFAULT_GATEWAY_THROTTLE_MAX_WAIT_HOURS;
-    const decision = decideThrottle(
-      Date.now(),
+    const { decision, maxWaitHours } = await decideThrottleWait(
+      this.db,
       throttled.retryAfterMs,
       throttle,
-      maxWaitHours * MS_PER_HOUR,
       job.attemptsMade,
     );
 
@@ -280,67 +255,29 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
       throw new GatewayThrottledTooLongError(gatewayId, maxWaitHours);
     }
 
-    // An attempt that lost its lock leaves the count alone, so it can't write
-    // over a newer attempt's, and moveToDelayed then refuses its token. The
-    // check and the save are two calls, and BullMQ offers no save that checks
-    // the token. The check extends the lock, so only a pause longer than that
-    // extension between the two lets a lapsed attempt's count land (#928).
-    if (await this.holdsLock(job, token)) {
-      await job.updateData({ ...job.data, throttle: decision.state });
-    }
-
-    await job.moveToDelayed(decision.until, token);
-
     this.logger.log(
       `${job.name} jobId=${jobId} externalId=${externalId} — delayed until ${new Date(decision.until).toISOString()} ` +
         `(throttle ${decision.state.throttleCount} in a row)`,
     );
 
-    throw new DelayedError();
-  }
-
-  /**
-   * Whether this attempt still holds the job's lock. BullMQ's stalled-job
-   * check queues a job again when its lock lapses, while the attempt that
-   * lost it can still be running. `extendLock` answers 1 only to the lock's
-   * holder. The extension keeps the lock through the write that follows,
-   * unless the process pauses for longer than the extension in between: the
-   * check narrows the window for a stale write, and can't close it. A job
-   * processed without a token can't be checked, and is taken as held (#928).
-   */
-  private async holdsLock(
-    job: Job<GameFetchJobPayload | ExpansionFetchJobPayload>,
-    token: string | undefined,
-  ): Promise<boolean> {
-    if (!token) {
-      return true;
-    }
-
-    try {
-      return (await job.extendLock(token, LOCK_CHECK_EXTENSION_MS)) === 1;
-    } catch (err) {
-      this.logger.warn(
-        `${job.name} jobId=${job.data.jobId} — couldn't check the job's lock: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
-      );
-      return false;
-    }
+    return delayJobUntil(job, { ...job.data, throttle: decision.state }, decision.until, token, this.logger);
   }
 
   @OnWorkerEvent('failed')
-  async onFailed(job: Job<GameFetchJobPayload | ExpansionFetchJobPayload>, error: Error): Promise<void> {
-    const { jobId } = job.data;
-
+  async onFailed(job: FetchQueueJob, error: Error): Promise<void> {
     // Only mark the DB job as failed after all retry attempts are exhausted.
     // BullMQ fires this event on every failed attempt; check attemptsMade vs
     // attempts to distinguish the final failure. An unrecoverable failure is
     // final on any attempt (#928).
     if (!isFinalFailure(job, error)) {
       this.logger.warn(
-        `${job.name} jobId=${jobId} attempt ${job.attemptsMade}/${job.opts.attempts ?? 1} failed: ${error.message}`,
+        `${job.name} id=${job.id} attempt ${job.attemptsMade}/${job.opts.attempts ?? 1} failed: ${error.message}`,
       );
       return;
+    }
+
+    if (isBatchedFetchJob(job)) {
+      return this.onBatchedFetchFailed(job, error);
     }
 
     // Attribute the failure DB write to the originating actor, mirroring the
@@ -350,75 +287,46 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
     // usually failed the row already, and this write finds it Failed; it
     // covers a failure thrown before processJob ran, or a write there that
     // failed.
-    await guardWorkerEvent(this.logger, `game fetch job ${jobId} terminal-failure handling`, () =>
-      this.runInActorScope(job, () => this.failRow(job, error)),
+    await guardWorkerEvent(this.logger, `game fetch job ${job.data.jobId} terminal-failure handling`, () =>
+      this.runInActorScope(job, () => this.failSingleFetchRow(job, error)),
     );
   }
 
   /**
-   * Fails the job's row with the failure's sanitized code, then emits the
+   * Fails a fetch job's row with the failure's sanitized code, then emits the
    * failure events, once: the write is guarded, and only the handler that
    * moves the row to Failed emits. The caller opens the actor scope.
    */
-  private async failRow(job: Job<GameFetchJobPayload | ExpansionFetchJobPayload>, error: Error): Promise<void> {
-    // The row already holds the failure an earlier attempt wrote, with its raw
-    // error. Backfilling this attempt's would hide the real cause (#928).
-    if (error instanceof ImportAlreadyFailedError) {
-      return;
-    }
-
-    // Start of the terminal-failure unit of work (guarded write + emits).
-    const initiatedAt = new Date();
+  private async failSingleFetchRow(job: SingleFetchJob, error: Error): Promise<void> {
     const { jobId, batchId, gatewayId, externalId, origin } = job.data;
 
-    this.logger.error(`${job.name} jobId=${jobId} failed permanently`, error.stack);
-
-    const sanitized = sanitizeImportError(error, 'fetch');
-    const persistedFailure: PersistedJobFailure = { errorCode: sanitized.code, error: sanitized.message };
-
-    // Guarded transition: this Job row is shared with the parent import
-    // job, whose deferred cascade failure (failParentOnFailure sets a
-    // `defa` marker and re-queues it) fires GameImportProcessor.onFailed
-    // in another process. processJob writes before the job fails, so the
-    // parent finds the row Failed; a failure from outside processJob can
-    // still lose that race. Whichever handler wins the Pending/Running →
-    // Failed transition emits the failure events; the loser must not
-    // double-emit, and onFailed after processJob's write is a loser too.
-    //
-    // `error` (raw, DB column only) is for operator debugging via direct
-    // DB access. `result` (sanitized) is what GET /games/import/:batchId
-    // — deliberately not owner-scoped — actually returns.
-    const transitioned = await this.db.job.updateMany({
-      where: { id: jobId, status: { in: [JobStatus.Pending, JobStatus.Running] } },
-      data: {
-        status: JobStatus.Failed,
-        error: error.message,
-        // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma's InputJsonValue needs an index signature, which an interface lacks, so the types aren't comparable and the cast goes through unknown (#1321)
-        result: persistedFailure as unknown as Prisma.InputJsonValue,
-      },
-    });
-
-    if (transitioned.count === 0) {
-      // processJob failed the row already, or the import-side cascade
-      // handler won the race. The winner already persisted
-      // its sanitized {errorCode,error} to Job.result AND emitted the
-      // webhook / notification off it. Backfill ONLY the raw Job.error
-      // column (operator/debug) with the real gateway error — deliberately
-      // NOT result. Rewriting the classification here (fetch → GATEWAY_ERROR
-      // over the winner's INTERNAL_ERROR) would make the REST status
-      // endpoint disagree with the already-emitted webhook/notification,
-      // breaking the guarantee that every external surface shares one
-      // classification. Consistency wins over the marginally more accurate
-      // code; the real cause is preserved in Job.error for operators.
-      await this.db.job.updateMany({
-        where: { id: jobId, status: JobStatus.Failed },
-        data: { error: error.message },
-      });
-      return;
+    // The row already holds the failure an earlier attempt wrote, and the log
+    // has it; FetchJobFailureService leaves the row alone too (#928).
+    if (!(error instanceof ImportAlreadyFailedError)) {
+      this.logger.error(`${job.name} jobId=${jobId} failed permanently`, error.stack);
     }
 
-    emitJobFailedEvents(this.events, { jobId, batchId, gatewayId, externalId, origin }, sanitized, initiatedAt);
+    await this.failure.fail({ jobId, batchId, gatewayId, externalId, origin }, error);
+  }
 
-    await this.batchCompletion.checkAndEmit(batchId);
+  /**
+   * Fails the row of each game a batched fetch still holds. The job narrows
+   * its games before it fails, so a game it handed off or failed already is
+   * not among them. Each row is guarded on its own, so one failed write
+   * leaves no other row Running (#928).
+   */
+  private async onBatchedFetchFailed(job: Job<BatchedFetchJobPayload>, error: Error): Promise<void> {
+    this.logger.error(
+      `${job.name} id=${job.id} failed permanently with ${job.data.games.length} game(s) left`,
+      error.stack,
+    );
+
+    for (const game of job.data.games) {
+      await guardWorkerEvent(
+        this.logger,
+        `batched fetch job ${job.id} game ${game.jobId} terminal-failure handling`,
+        () => this.runInActorScope(job, () => this.failure.fail(batchedFetchGameContext(job.data, game), error)),
+      );
+    }
   }
 }

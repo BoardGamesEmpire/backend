@@ -1,0 +1,427 @@
+import { DatabaseService, DataGatewayCapability } from '@bge/database';
+import { GatewayRegistryService, GatewayRoutingRefusedError } from '@bge/gateway-registry';
+import type { JobActorMeta } from '@bge/queue-actor-context';
+import { extractJobMeta, wrapJobData } from '@bge/queue-actor-context';
+import type { DataGatewayDriver } from '@boardgamesempire/gateway-driver-contract';
+import { GRPC_STATUS_INVALID_ARGUMENT, throttledError } from '@boardgamesempire/gateway-driver-contract';
+import * as proto from '@boardgamesempire/proto-gateway';
+import { InjectFlowProducer, InjectQueue } from '@nestjs/bullmq';
+import { Injectable, Logger } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { FlowProducer, Job, Queue } from 'bullmq';
+import { FlowProducerNames, JobNames, QueueNames } from '../constants/queue.constants';
+import { buildBaseFlow, IMPORT_JOB_OPTS, priorityOpts } from '../flows/import-flow.builder';
+import type {
+  BatchedFetchGame,
+  BatchedFetchJobPayload,
+  GameImportJobPayload,
+} from '../interfaces/import-job.interface';
+import { ImportJobOrigin } from '../interfaces/import-job.interface';
+import type { JobFailureContext } from '../utils/emit-job-failed';
+import { GatewayFetchFailedError } from '../utils/gateway-fetch-failed.error';
+import { GatewayGameNotFoundError } from '../utils/gateway-game-not-found.error';
+import { GatewayThrottledTooLongError } from '../utils/gateway-throttled-too-long.error';
+import { startFetchJobRow } from '../utils/start-fetch-job-row';
+import { decideThrottleWait, delayJobUntil } from '../utils/throttle-wait';
+import { FetchJobFailureService } from './fetch-job-failure.service';
+
+/** What one FetchGames call left the job holding, and why. */
+interface CallOutcome {
+  /** A failed call: the stream's error, or the first game answered ERROR. Unset when nothing failed. */
+  failure?: unknown;
+
+  /**
+   * Whether the call was refused through no fault of the DataGateway: the
+   * process it was relayed to refused it partway (#1083), or the driver
+   * refused it as too many ids (#928).
+   */
+  refused: boolean;
+
+  /** The games the call left unanswered, throttled or answered ERROR, in the job's order. */
+  remaining: BatchedFetchGame[];
+
+  /** The waits the throttled games asked for; undefined where one named none. */
+  throttledWaits: (number | undefined)[];
+}
+
+/**
+ * Runs a batched fetch job (`JobNames.GamesFetch`) in the gateway worker: one
+ * FetchGames call for many games of one DataGateway (#928).
+ *
+ * Each game answered is handed to its own import job, with the game in its
+ * payload and no fetch child. A game answered not found fails its row, a
+ * healthy answer. The games left (throttled, answered ERROR, or never answered
+ * because the stream errored) stay in the job, which narrows its data to them
+ * before it fails for BullMQ's retry or delays itself until the longest wait
+ * the throttled ones asked for. A game the job handed off or failed is no
+ * longer in its data, so a retry never adds its import job twice and the
+ * job's `failed` handler never fails its row.
+ */
+@Injectable()
+export class BatchedFetchService {
+  private readonly logger = new Logger(BatchedFetchService.name);
+
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly gatewayRegistry: GatewayRegistryService,
+    private readonly events: EventEmitter2,
+    private readonly failure: FetchJobFailureService,
+    @InjectQueue(QueueNames.GamesImport)
+    private readonly importQueue: Queue,
+    @InjectFlowProducer(FlowProducerNames.GamesImport)
+    private readonly flowProducer: FlowProducer,
+  ) {}
+
+  async run(job: Job<BatchedFetchJobPayload>, token: string | undefined): Promise<void> {
+    const initiatedAt = new Date();
+    const { gatewayId, games } = job.data;
+    const meta = extractJobMeta(job.data);
+
+    if (!meta) {
+      // Unreachable in practice: ActorAwareWorkerHost.process rejects a job
+      // lacking the envelope before this runs. The import jobs it adds would
+      // lose the actor.
+      throw new Error(`Batched fetch job ${job.id} has no actor meta envelope`);
+    }
+
+    this.logger.log(`${job.name} id=${job.id} gatewayId=${gatewayId} — fetching ${games.length} game(s)`);
+
+    for (const game of games) {
+      await startFetchJobRow(
+        this.db,
+        this.events,
+        batchedFetchGameContext(job.data, game),
+        job.id?.toString(),
+        initiatedAt,
+      );
+    }
+
+    // As for a fetch job, a resolve that fails for any other reason fails the
+    // job for BullMQ to retry, and connect() already counts it.
+    const driver = await this.resolveDriver(gatewayId);
+    if (!driver) {
+      await this.fallBackToOrdinaryFlows(job, games, meta);
+      return;
+    }
+
+    const outcome = await this.fetchGames(job, driver, meta);
+
+    if (outcome.refused) {
+      // The answers that came stand. The DataGateway did nothing wrong, so
+      // nothing is reported, and the games left import the ordinary way.
+      await this.fallBackToOrdinaryFlows(job, outcome.remaining, meta);
+      return;
+    }
+
+    if (outcome.remaining.length === 0) {
+      this.gatewayRegistry.reportSuccess(gatewayId);
+      this.logger.log(`${job.name} id=${job.id} gatewayId=${gatewayId} — fetch complete`);
+      return;
+    }
+
+    if (outcome.failure !== undefined) {
+      await job.updateData({ ...job.data, games: outcome.remaining });
+      await this.gatewayRegistry.reportFailure(gatewayId, outcome.failure);
+      this.logger.warn(
+        `${job.name} id=${job.id} gatewayId=${gatewayId} — the call failed; ${outcome.remaining.length} game(s) left for a retry`,
+      );
+
+      throw outcome.failure;
+    }
+
+    await this.waitOutThrottle(job, outcome, token);
+  }
+
+  /**
+   * The driver, or null when the gateway registry won't route FetchGames to
+   * the DataGateway: it declared FetchGames when the games were enqueued and
+   * no longer does, an admin switched it off, or the DataGateway is refused
+   * for any other reason. The games then import the ordinary way, where a
+   * refusal is handled per game. A refusal never counts toward auto-disable.
+   */
+  private async resolveDriver(gatewayId: string): Promise<DataGatewayDriver | null> {
+    try {
+      return await this.gatewayRegistry.resolve(gatewayId, DataGatewayCapability.FetchGames);
+    } catch (err) {
+      if (err instanceof GatewayRoutingRefusedError) {
+        this.logger.warn(`Batched fetch for gatewayId=${gatewayId} refused: ${err.message}`);
+        return null;
+      }
+
+      throw err;
+    }
+  }
+
+  /**
+   * Calls FetchGames once, collects its answers until the stream ends or
+   * errors, then acts on each. An answer with a game hands the game off, whatever its status (#925). One with no
+   * game is read by its status: throttled, NOT_FOUND (a missing game, a
+   * healthy answer), or anything else, a failed call for that game that never
+   * reads as not found (#970).
+   */
+  private async fetchGames(
+    job: Job<BatchedFetchJobPayload>,
+    driver: DataGatewayDriver,
+    meta: JobActorMeta,
+  ): Promise<CallOutcome> {
+    const { games, correlationId, locale } = job.data;
+    const settled = new Set<string>();
+    const throttledWaits: (number | undefined)[] = [];
+    let failure: unknown;
+    let refused = false;
+
+    const answers: proto.FetchGamesResponse[] = [];
+    try {
+      await driver
+        .fetchGames({
+          correlationId,
+          externalIds: [...new Set(games.map(({ externalId }) => externalId))],
+          locale,
+          // Every import is background, even one a user started: the queue's
+          // priority, not the traffic class, puts user-started imports first
+          // (#925, #928).
+          trafficClass: proto.TrafficClass.TRAFFIC_CLASS_BACKGROUND,
+        })
+        .forEach((answer) => answers.push(answer));
+    } catch (err) {
+      // The answers already sent stand; an id with none is asked for again.
+      if (err instanceof GatewayRoutingRefusedError || isTooManyIdsRefusal(err)) {
+        this.logger.warn(`${job.name} id=${job.id} — refused: ${err instanceof Error ? err.message : String(err)}`);
+        refused = true;
+      } else {
+        failure = err;
+      }
+    }
+
+    try {
+      for (const answer of answers) {
+        const answerFailure = await this.settle(job, answer, meta, settled, throttledWaits);
+        failure ??= answerFailure;
+      }
+    } catch (err) {
+      // Adding an import job or failing a row threw. Narrow the job to the
+      // games not yet settled before failing it, so neither its retry nor its
+      // `failed` handler touches a game already handed off.
+      await job
+        .updateData({ ...job.data, games: games.filter(({ jobId }) => !settled.has(jobId)) })
+        .catch((narrowError: unknown) =>
+          this.logger.error(
+            `${job.name} id=${job.id} — couldn't narrow its games after a failure: ${String(narrowError)}`,
+          ),
+        );
+
+      throw err;
+    }
+
+    const remaining = games.filter(({ jobId }) => !settled.has(jobId));
+    const unanswered = remaining.filter(
+      ({ externalId }) => !answers.some((answer) => answer.externalId === externalId),
+    );
+
+    // A stream that ends without answering every id broke the FetchGames
+    // contract, so the call failed. It wasn't throttled: waiting would read a
+    // broken DataGateway as a busy one.
+    if (failure === undefined && !refused && unanswered.length > 0) {
+      failure = new Error(
+        `FetchGames for gatewayId=${job.data.gatewayId} ended without answering ${unanswered.length} external id(s)`,
+      );
+    }
+
+    return { failure, remaining, refused, throttledWaits };
+  }
+
+  /**
+   * Acts on one answer. Marks each game it settles (handed off or failed not
+   * found), notes a throttled wait, and returns the failure for a game
+   * answered ERROR, or undefined.
+   */
+  private async settle(
+    job: Job<BatchedFetchJobPayload>,
+    answer: proto.FetchGamesResponse,
+    meta: JobActorMeta,
+    settled: Set<string>,
+    throttledWaits: (number | undefined)[],
+  ): Promise<GatewayFetchFailedError | undefined> {
+    const answered = job.data.games.filter(({ externalId }) => externalId === answer.externalId);
+
+    if (answer.game) {
+      for (const game of answered) {
+        await this.handOff(job, game, answer.game, meta);
+        settled.add(game.jobId);
+      }
+
+      return undefined;
+    }
+
+    const throttled = throttledError(answer);
+    if (throttled) {
+      throttledWaits.push(throttled.retryAfterMs);
+      return undefined;
+    }
+
+    if (answer.status === proto.ResultStatus.RESULT_STATUS_NOT_FOUND) {
+      for (const game of answered) {
+        await this.failure.fail(
+          batchedFetchGameContext(job.data, game),
+          new GatewayGameNotFoundError(job.data.gatewayId, game.externalId, answer.message),
+        );
+        settled.add(game.jobId);
+      }
+
+      return undefined;
+    }
+
+    // One game the DataGateway couldn't read, such as one its mapper threw
+    // on. The call failed for that game, which stays for the retry (#970).
+    return new GatewayFetchFailedError(answer.status, answer.message);
+  }
+
+  /**
+   * Adds the game's import job, with the game in its payload: one BullMQ flow
+   * child can't feed several import jobs. Its BullMQ jobId is its Job row id,
+   * as in an ordinary flow, so adding it again finds the job already there.
+   */
+  private async handOff(
+    job: Job<BatchedFetchJobPayload>,
+    game: BatchedFetchGame,
+    gameData: proto.GameData,
+    meta: JobActorMeta,
+  ): Promise<void> {
+    const payload: GameImportJobPayload = { ...this.importPayload(job, game), gameData };
+
+    await this.importQueue.add(JobNames.GameImport, wrapJobData(payload, meta), {
+      jobId: game.jobId,
+      ...IMPORT_JOB_OPTS,
+      ...priorityOpts(payload),
+    });
+  }
+
+  /**
+   * Imports each game the ordinary way: one flow per game, an import job with
+   * its own fetch child. The rows are already Running, so the fetch jobs emit
+   * no second started event.
+   *
+   * The job narrows its games to these first, so a retry after a failed
+   * addBulk never adds a handed-off game's import job again or fails a
+   * settled row (#928).
+   */
+  private async fallBackToOrdinaryFlows(
+    job: Job<BatchedFetchJobPayload>,
+    games: readonly BatchedFetchGame[],
+    meta: JobActorMeta,
+  ): Promise<void> {
+    if (games.length === 0) {
+      return;
+    }
+
+    if (games.length !== job.data.games.length) {
+      await job.updateData({ ...job.data, games: [...games] });
+    }
+
+    await this.flowProducer.addBulk(games.map((game) => buildBaseFlow(this.importPayload(job, game), meta)));
+
+    this.logger.log(
+      `${job.name} id=${job.id} gatewayId=${job.data.gatewayId} — fell back to ${games.length} ordinary flow(s)`,
+    );
+  }
+
+  /**
+   * Delays the job until the longest wait its throttled games asked for, or
+   * gives up past the longest throttled wait. Either way the job holds only
+   * the games still unanswered first, so the `failed` handler of a job that
+   * gave up fails only those (#928).
+   *
+   * A call that settled any game wasn't throttled in a row with the one
+   * before: the upstream answered, so the count starts again, with the
+   * backoff from 5 seconds and a fresh clock for the longest throttled wait.
+   */
+  private async waitOutThrottle(
+    job: Job<BatchedFetchJobPayload>,
+    outcome: CallOutcome,
+    token: string | undefined,
+  ): Promise<never> {
+    const { gatewayId, games, throttle } = job.data;
+    const waits = outcome.throttledWaits.filter((wait): wait is number => wait !== undefined);
+    const longest = waits.length > 0 ? Math.max(...waits) : undefined;
+    const settledAny = outcome.remaining.length < games.length;
+    const { decision, maxWaitHours } = await decideThrottleWait(
+      this.db,
+      longest,
+      settledAny ? undefined : throttle,
+      job.attemptsMade,
+    );
+
+    if (decision.kind === 'give-up') {
+      await job.updateData({ ...job.data, games: outcome.remaining });
+      this.logger.warn(
+        `${job.name} id=${job.id} gatewayId=${gatewayId} — gave up on ${outcome.remaining.length} game(s): ` +
+          `the wait would pass the longest throttled wait of ${maxWaitHours}h`,
+      );
+
+      throw new GatewayThrottledTooLongError(gatewayId, maxWaitHours);
+    }
+
+    this.logger.log(
+      `${job.name} id=${job.id} gatewayId=${gatewayId} — ${outcome.remaining.length} game(s) delayed until ` +
+        `${new Date(decision.until).toISOString()} (throttle ${decision.state.throttleCount} in a row)`,
+    );
+
+    return delayJobUntil(
+      job,
+      { ...job.data, games: outcome.remaining, throttle: decision.state },
+      decision.until,
+      token,
+      this.logger,
+    );
+  }
+
+  /**
+   * The ordinary import payload for one game. Every game of a batched fetch
+   * is the game its import batch asked for.
+   */
+  private importPayload(job: Job<BatchedFetchJobPayload>, game: BatchedFetchGame): GameImportJobPayload {
+    const { background, correlationId, gatewayId, initiatorType, locale, userId } = job.data;
+
+    return {
+      jobId: game.jobId,
+      background,
+      batchId: game.batchId,
+      correlationId,
+      gatewayId,
+      externalId: game.externalId,
+      initiatorType,
+      userId,
+      locale,
+      origin: ImportJobOrigin.Requested,
+    };
+  }
+}
+
+/**
+ * The event context of one game of a batched fetch. Every game of a batched
+ * fetch is the game its import batch asked for (#928).
+ */
+export function batchedFetchGameContext(
+  data: Pick<BatchedFetchJobPayload, 'gatewayId'>,
+  game: BatchedFetchGame,
+): JobFailureContext {
+  return {
+    jobId: game.jobId,
+    batchId: game.batchId,
+    gatewayId: data.gatewayId,
+    externalId: game.externalId,
+    origin: ImportJobOrigin.Requested,
+  };
+}
+
+/**
+ * Whether a FetchGames call was refused as too many ids. The job was grouped
+ * by the limit the DataGateway declared when it was enqueued; an operator can
+ * lower it since (IGDB_FETCH_GAMES_MAX_IDS), and the driver then refuses the
+ * call with INVALID_ARGUMENT. That is no fault of the DataGateway, so it must
+ * never count toward auto-disable or fail the games (#928). The code arrives
+ * on the error, from a driver in this process or over gRPC alike.
+ */
+function isTooManyIdsRefusal(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && 'code' in err && err.code === GRPC_STATUS_INVALID_ARGUMENT;
+}

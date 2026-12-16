@@ -12,9 +12,11 @@ import { DelayedError, UnrecoverableError } from 'bullmq';
 import { of, throwError } from 'rxjs';
 import { JobNames } from '../constants/queue.constants';
 import { ImportJobFailedEvent, ImportJobStartedEvent } from '../events/import.events';
-import type { GameFetchJobPayload } from '../interfaces/import-job.interface';
+import type { BatchedFetchJobPayload, GameFetchJobPayload } from '../interfaces/import-job.interface';
 import { ImportJobOrigin } from '../interfaces/import-job.interface';
 import type { ImportBatchCompletionService } from '../services/batch-completion.service';
+import type { BatchedFetchService } from '../services/batched-fetch.service';
+import { FetchJobFailureService } from '../services/fetch-job-failure.service';
 import { GatewayFetchFailedError } from '../utils/gateway-fetch-failed.error';
 import { GatewayGameNotFoundError } from '../utils/gateway-game-not-found.error';
 import { GatewayThrottledTooLongError } from '../utils/gateway-throttled-too-long.error';
@@ -33,6 +35,7 @@ describe('GameFetchProcessor', () => {
   let batchCompletion: { checkAndEmit: jest.Mock };
   let runWith: jest.Mock;
   let fetchGame: jest.Mock;
+  let batchedFetch: { run: jest.Mock };
 
   const payload: GameFetchJobPayload = {
     jobId: 'job-1',
@@ -89,11 +92,18 @@ describe('GameFetchProcessor', () => {
     batchCompletion = { checkAndEmit: jest.fn().mockResolvedValue(undefined) };
     runWith = jest.fn((_init: unknown, fn: () => unknown) => fn());
 
+    batchedFetch = { run: jest.fn().mockResolvedValue(undefined) };
+
     processor = new GameFetchProcessor(
       db as unknown as DatabaseService,
       gatewayRegistry as unknown as GatewayRegistryService,
       events as unknown as EventEmitter2,
-      batchCompletion as unknown as ImportBatchCompletionService,
+      new FetchJobFailureService(
+        db as unknown as DatabaseService,
+        events as unknown as EventEmitter2,
+        batchCompletion as unknown as ImportBatchCompletionService,
+      ),
+      batchedFetch as unknown as BatchedFetchService,
     );
     // ActorAwareWorkerHost injects auditContext as a property; set it directly.
     (processor as unknown as { auditContext: { runWith: typeof runWith } }).auditContext = { runWith };
@@ -784,6 +794,139 @@ describe('GameFetchProcessor', () => {
             error: 'Fetching game data from the gateway failed.',
           }),
         }),
+      );
+    });
+  });
+  describe('a batched fetch job (#928)', () => {
+    const batchedPayload: BatchedFetchJobPayload = {
+      gatewayId: 'bgg',
+      correlationId: 'corr-1',
+      initiatorType: InitiatorType.User,
+      userId: 'user-7',
+      games: [
+        { jobId: 'job-1', batchId: 'batch-1', externalId: 'ext-1' },
+        { jobId: 'job-2', batchId: 'batch-2', externalId: 'ext-2' },
+      ],
+    };
+    const makeBatchedJob = (
+      over: { attempts?: number; attemptsMade?: number; throttle?: ThrottleState } = {},
+    ): Job<BatchedFetchJobPayload> =>
+      ({
+        name: JobNames.GamesFetch,
+        id: '42',
+        queueName: 'gateway-fetch',
+        data: wrapJobData(over.throttle ? { ...batchedPayload, throttle: over.throttle } : batchedPayload, meta),
+        attemptsMade: over.attemptsMade ?? 0,
+        opts: { attempts: over.attempts ?? 3 },
+        updateData: jest.fn().mockResolvedValue(undefined),
+      }) as unknown as Job<BatchedFetchJobPayload>;
+
+    // The retry's attempt number tells its throttles apart from this
+    // attempt's, so there is no reset to write (#928).
+    it('leaves the throttle count alone when the run fails other than in a throttle', async () => {
+      batchedFetch.run.mockRejectedValue(new Error('14 UNAVAILABLE'));
+      const job = makeBatchedJob({ throttle: { attempt: 0, throttledSince: NOW - 2 * HOUR, throttleCount: 4 } });
+
+      await expect(processor.process(job, 'token-1')).rejects.toThrow('14 UNAVAILABLE');
+
+      expect(job.updateData).not.toHaveBeenCalled();
+    });
+
+    // It has no parent to race, so its onFailed fails the rows of the games it
+    // still holds, on its own.
+    it('fails no row itself when its last attempt fails', async () => {
+      batchedFetch.run.mockRejectedValue(new Error('14 UNAVAILABLE'));
+
+      await expect(processor.process(makeBatchedJob({ attemptsMade: 2, attempts: 3 }), 'token-1')).rejects.toThrow(
+        '14 UNAVAILABLE',
+      );
+
+      expect(db.job.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('runs a batched fetch inside the actor scope, and fetches no single game', async () => {
+      const job = makeBatchedJob();
+
+      await expect(processor.process(job, 'token-1')).resolves.toBeUndefined();
+
+      expect(batchedFetch.run).toHaveBeenCalledWith(job, 'token-1');
+      expect(runWith).toHaveBeenCalledWith(
+        expect.objectContaining({ actor: { kind: 'user', userId: 'user-7' }, correlationId: 'corr-1' }),
+        expect.any(Function),
+      );
+      expect(gatewayRegistry.resolve).not.toHaveBeenCalled();
+      expect(db.job.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('fails no row while retries remain', async () => {
+      await processor.onFailed(makeBatchedJob({ attemptsMade: 1, attempts: 3 }), new Error('14 UNAVAILABLE'));
+
+      expect(db.job.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("fails each game's row it still holds once its attempts are spent, inside the actor scope", async () => {
+      await processor.onFailed(makeBatchedJob({ attemptsMade: 3, attempts: 3 }), new Error('14 UNAVAILABLE'));
+
+      for (const jobId of ['job-1', 'job-2']) {
+        expect(db.job.updateMany).toHaveBeenCalledWith({
+          where: { id: jobId, status: { in: [JobStatus.Pending, JobStatus.Running] } },
+          data: {
+            status: JobStatus.Failed,
+            error: '14 UNAVAILABLE',
+            result: { errorCode: 'GATEWAY_ERROR', error: 'Fetching game data from the gateway failed.' },
+          },
+        });
+      }
+
+      expect(runWith).toHaveBeenCalledWith(
+        expect.objectContaining({ actor: { kind: 'user', userId: 'user-7' } }),
+        expect.any(Function),
+      );
+      expect(batchCompletion.checkAndEmit).toHaveBeenCalledWith('batch-1');
+      expect(batchCompletion.checkAndEmit).toHaveBeenCalledWith('batch-2');
+      const failed = events.emit.mock.calls
+        .filter(([name]) => name === ImportJobFailedEvent.eventName)
+        .map(([, event]) => (event as ImportJobFailedEvent).subjectId);
+      expect(failed).toEqual(['job-1', 'job-2']);
+    });
+
+    it("fails each game's row with GATEWAY_THROTTLED when it gives up on its first attempt", async () => {
+      await processor.onFailed(
+        makeBatchedJob({ attemptsMade: 1, attempts: 3 }),
+        new GatewayThrottledTooLongError('bgg', 24),
+      );
+
+      expect(db.job.updateMany).toHaveBeenCalledTimes(2);
+      expect(db.job.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'job-2', status: { in: [JobStatus.Pending, JobStatus.Running] } },
+          data: expect.objectContaining({ result: expect.objectContaining({ errorCode: 'GATEWAY_THROTTLED' }) }),
+        }),
+      );
+    });
+
+    // An envelope rejection is unrecoverable on any attempt; waiting for the
+    // attempts to run out would leave every row Running for good.
+    it("fails each game's row on an unrecoverable failure while attempts remain", async () => {
+      await processor.onFailed(
+        makeBatchedJob({ attemptsMade: 1, attempts: 3 }),
+        new UnrecoverableError('Job gateway-fetch#42 missing __meta envelope'),
+      );
+
+      expect(db.job.updateMany).toHaveBeenCalledTimes(2);
+      expect(db.job.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: 'job-1', status: { in: [JobStatus.Pending, JobStatus.Running] } } }),
+      );
+    });
+
+    // One row's failed write must not leave the others Running.
+    it("fails the other games' rows when one row's write throws", async () => {
+      db.job.updateMany.mockRejectedValueOnce(new Error('connection reset'));
+
+      await processor.onFailed(makeBatchedJob({ attemptsMade: 3, attempts: 3 }), new Error('14 UNAVAILABLE'));
+
+      expect(db.job.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: 'job-2', status: { in: [JobStatus.Pending, JobStatus.Running] } } }),
       );
     });
   });
