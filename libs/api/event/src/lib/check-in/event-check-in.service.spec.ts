@@ -476,6 +476,31 @@ describe('EventCheckInService (#1748)', () => {
   });
 
   describe('checkIn: which dates take it', () => {
+    // An archived event is put away, so none of its dates takes a check-in,
+    // which could make one live (#1748).
+    it('refuses a date of an archived event with EVENT_ARCHIVED, after the authority (#1748)', async () => {
+      db.event.findUnique.mockResolvedValue({ archivedAt: new Date(NOW.getTime() - 60_000) } as never);
+
+      await expectRefused(checkInOther, 400, 'EVENT_ARCHIVED', { message: t('errors.event.archived') });
+      expect(order.indexOf('authority')).toBeGreaterThanOrEqual(0);
+    });
+
+    // Checked first, as the list checks it, so a missing event answers 404
+    // rather than the 403 of a caller who attends nothing there (#1748).
+    it.each([
+      { who: 'the acting user', run: () => checkInSelf() },
+      { who: 'another attendee', run: () => checkInOther() },
+    ])(
+      'answers 404 for an event that does not exist, checking in $who, before any authority (#1748)',
+      async ({ run }) => {
+        db.event.count.mockResolvedValue(0);
+
+        await expect(run()).rejects.toThrow(new NotFoundException(t('errors.event.not_found', { id: 'event-1' })));
+        expect(order).not.toContain('authority');
+        expect(order).not.toContain('attendee');
+      },
+    );
+
     // A host's open, end and reopen take the event's row `FOR NO KEY UPDATE`,
     // which a share conflicts with, so each takes turns with a check-in.
     // Check-ins share the lock, so they don't wait on each other (#1748).
@@ -956,6 +981,15 @@ describe('EventCheckInService (#1748)', () => {
 
   describe('undoCheckIn', () => {
     const existing = checkInRow();
+
+    it('answers 404 for an event that does not exist, before the check-in is read (#1748)', async () => {
+      db.event.count.mockResolvedValue(0);
+
+      await expect(service.undoCheckIn('event-1', 'occ-1', existing.id)).rejects.toThrow(
+        new NotFoundException(t('errors.event.not_found', { id: 'event-1' })),
+      );
+      expect(db.eventCheckIn.findUnique).not.toHaveBeenCalled();
+    });
 
     /** The check-in the reads find, within the caller's ceiling or not, and the one the delete removes. */
     const checkInIs = (row: EventCheckIn | null, { withinCeiling = true } = {}) => {

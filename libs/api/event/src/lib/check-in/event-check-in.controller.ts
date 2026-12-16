@@ -76,7 +76,7 @@ export class EventCheckInController {
   @ApiResponse({
     status: Http.BadRequest,
     description:
-      'The date doesn’t take the check-in yet (code CHECK_IN_NOT_OPEN_YET, with `opensAt`, which is `null` for ' +
+      'The event is archived (code EVENT_ARCHIVED). The date doesn’t take the check-in yet (code CHECK_IN_NOT_OPEN_YET, with `opensAt`, which is `null` for ' +
       'your own check-in to a date with no start), or nobody opened it and it is too late for a first check-in ' +
       '(code CHECK_IN_TOO_LATE, with `closesAt`). The date has ended, which a date cancelled while it was live ' +
       'has too (code OCCURRENCE_ENDED), or it isn’t confirmed (code OCCURRENCE_NOT_CONFIRMED, with its status as ' +

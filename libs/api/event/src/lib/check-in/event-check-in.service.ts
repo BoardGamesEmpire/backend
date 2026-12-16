@@ -15,6 +15,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import assert from 'node:assert';
 import { readableAttendees } from '../attendee/attendee-summary';
 import { assertEventExists, resolveActingAttendeeId } from '../event-access.helpers';
+import { assertEventNotArchived } from '../lifecycle/event-lifecycle.helpers';
 import { OccurrenceEvents } from '../occurrence/constants';
 import type { DateRef } from '../occurrence/date-write';
 import { readWithinCeiling, rethrowDateWriteFailure } from '../occurrence/date-write';
@@ -129,6 +130,9 @@ export class EventCheckInService {
    */
   async checkIn(eventId: string, occurrenceId: string, dto: CreateCheckInDto): Promise<CheckInView> {
     const initiatedAt = new Date();
+    // A missing event answers 404 first, as the list does, rather than the
+    // 403 of a caller who attends nothing there.
+    await assertEventExists(this.db, eventId);
     const { attendee, by, actingUserId } = await this.resolveTarget(eventId, occurrenceId, dto);
 
     let written: { checkIn: CheckInView; date: DateUnderLock; opened: boolean };
@@ -149,6 +153,10 @@ export class EventCheckInService {
           select: DATE_UNDER_LOCK_SELECT,
         });
         assert(date, new NotFoundException(t('errors.occurrence.not_found', { occurrenceId, eventId })));
+
+        // An archived event is put away, so none of its dates takes a
+        // check-in, which could make one live (#1748).
+        await assertEventNotArchived(tx, eventId);
 
         const clock = await readLiveClock(tx, initiatedAt);
         assertDateTakesCheckIn(date, clock, by);
@@ -362,6 +370,8 @@ export class EventCheckInService {
    */
   async undoCheckIn(eventId: string, occurrenceId: string, checkInId: string): Promise<CheckInView> {
     const initiatedAt = new Date();
+    // A missing event answers 404 with its own message, as the list does.
+    await assertEventExists(this.db, eventId);
     let undone: CheckInView;
 
     try {
