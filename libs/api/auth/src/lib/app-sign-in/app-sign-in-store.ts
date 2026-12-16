@@ -51,12 +51,11 @@ export interface AppSignInCodeRecord {
  * link is written, and the provider and PKCE challenge the start request must
  * name.
  */
-export interface LinkTicketRecord {
-  readonly codeChallenge: string;
-  readonly providerId: string;
-  readonly sessionId: string;
-  readonly userId: string;
-}
+const linkTicketRecordSchema = z
+  .object({ codeChallenge: z.string(), providerId: z.string(), sessionId: z.string(), userId: z.string() })
+  .readonly();
+
+export type LinkTicketRecord = z.infer<typeof linkTicketRecordSchema>;
 
 /** A field better-auth may leave empty: any value that isn't a string reads as absent. */
 const optionalString = z.string().optional().catch(undefined);
@@ -190,25 +189,6 @@ function parsed<T>(schema: z.ZodType<T>, record: JsonObject | null): T | null {
   return result.success ? result.data : null;
 }
 
-function toLinkTicketRecord(record: JsonObject | null): LinkTicketRecord | null {
-  if (
-    record === null ||
-    typeof record['userId'] !== 'string' ||
-    typeof record['sessionId'] !== 'string' ||
-    typeof record['providerId'] !== 'string' ||
-    typeof record['codeChallenge'] !== 'string'
-  ) {
-    return null;
-  }
-
-  return {
-    userId: record['userId'],
-    sessionId: record['sessionId'],
-    providerId: record['providerId'],
-    codeChallenge: record['codeChallenge'],
-  };
-}
-
 /**
  * The records an app sign-in keeps in better-auth's verification store
  * (#1019): the flow, from the app's request until the callback, and the code,
@@ -304,7 +284,7 @@ export function createAppSignInStore(store: VerificationStore, now: () => number
     },
 
     async redeemLinkTicket(linkTicket) {
-      return toLinkTicketRecord(await take(`${LINK_TICKET_PREFIX}${sha256Hex(linkTicket)}`));
+      return parsed(linkTicketRecordSchema, await take(`${LINK_TICKET_PREFIX}${sha256Hex(linkTicket)}`));
     },
   };
 }

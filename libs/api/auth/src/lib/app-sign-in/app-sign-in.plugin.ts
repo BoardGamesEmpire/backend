@@ -66,6 +66,9 @@ const looseQuery = z.record(z.string(), z.unknown());
 /** A body a server-side call passes to the token route, whatever it is, for the same reason. */
 const looseBody = z.unknown();
 
+/** The link ticket route's body: the provider to link and the app's PKCE challenge (#1049). */
+const linkTicketBodySchema = z.object({ provider: z.string(), code_challenge: z.string() });
+
 /** The link route's body: the link code the callback sent the app, and the app's PKCE verifier (#1049). */
 const linkBodySchema = z.object({ code: z.string().max(CODE_MAX_LENGTH), code_verifier: z.string() });
 
@@ -497,16 +500,15 @@ export function appSignIn(options: AppSignInOptions) {
         },
         async (ctx) => {
           const { session } = ctx.context.session;
-          const body = (await tokenRequestBody(ctx.request, ctx.body)) ?? {};
-          const providerId = body['provider'];
-          const codeChallenge = body['code_challenge'];
-
-          if (typeof providerId !== 'string' || typeof codeChallenge !== 'string' || !isS256Challenge(codeChallenge)) {
+          const body = linkTicketBodySchema.safeParse(await tokenRequestBody(ctx.request, ctx.body));
+          if (!body.success || !isS256Challenge(body.data.code_challenge)) {
             throw new APIError('BAD_REQUEST', {
               code: APP_SIGN_IN_REQUEST_INVALID,
               message: message(APP_SIGN_IN_REQUEST_INVALID),
             });
           }
+
+          const { provider: providerId, code_challenge: codeChallenge } = body.data;
 
           // A linked provider is a way to sign in as the user from then on,
           // so a link ticket is minted only from a recent sign-in, by the

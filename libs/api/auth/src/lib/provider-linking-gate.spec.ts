@@ -122,6 +122,12 @@ describe('createProviderLinkingGate: a link ticket’s session (#1049)', () => {
     errorDescription: render('errors.auth.provider_link_session_ended'),
   };
 
+  /** A refusal that is this server's fault: the app hears an outage it can retry, not that it was signed out. */
+  const UNAVAILABLE = {
+    error: 'APP_SIGN_IN_UNAVAILABLE',
+    errorDescription: render('errors.auth.app_sign_in_link_unavailable'),
+  };
+
   /** A link started from a link ticket: `link`, and the minting session's id in the server context. */
   const TICKET_LINK_STATE = { ...LINK_STATE, serverContext: { appSignInFlow: 'flow-1', appLinkSession: 's1' } };
 
@@ -131,7 +137,9 @@ describe('createProviderLinkingGate: a link ticket’s session (#1049)', () => {
       ids.map((id) => ({ id })),
     );
 
-    return { listSessions, ctx: { context: { internalAdapter: { listSessions } } } };
+    const logger = { error: jest.fn() };
+
+    return { listSessions, logger, ctx: { context: { internalAdapter: { listSessions }, logger } } };
   };
 
   // The app signed out while the person was at the provider: the link the
@@ -145,15 +153,15 @@ describe('createProviderLinkingGate: a link ticket’s session (#1049)', () => {
   });
 
   // Without the session id, a link inside an app sign-in's flow would have no
-  // binding at all, so it fails closed (#1049).
-  it('refuses a link in an app sign-in’s flow that carries no session id (#1049)', async () => {
+  // binding at all, so it fails closed, as this server's fault (#1049).
+  it('refuses a link in an app sign-in’s flow that carries no session id with APP_SIGN_IN_UNAVAILABLE (#1049)', async () => {
     const { gate } = gateOver(ProviderLinkingPolicy.SignedIn, {
       ...LINK_STATE,
       serverContext: { appSignInFlow: 'flow-1' },
     });
     const { listSessions, ctx } = contextWith(['s1']);
 
-    await expect(gate(linking({ emailVerified: true }), ctx)).resolves.toEqual(SESSION_ENDED);
+    await expect(gate(linking({ emailVerified: true }), ctx)).resolves.toEqual(UNAVAILABLE);
     expect(listSessions).not.toHaveBeenCalled();
   });
 
@@ -163,10 +171,22 @@ describe('createProviderLinkingGate: a link ticket’s session (#1049)', () => {
     await expect(gate(linking({ emailVerified: false }), contextWith(['s0', 's1']).ctx)).resolves.toBeUndefined();
   });
 
-  it('refuses a link with a session id when better-auth passes no context (#1049)', async () => {
+  it('refuses a link with a session id when better-auth passes no context, with APP_SIGN_IN_UNAVAILABLE (#1049)', async () => {
     const { gate } = gateOver(ProviderLinkingPolicy.SignedIn, TICKET_LINK_STATE);
 
-    await expect(gate(linking({ emailVerified: true }))).resolves.toEqual(SESSION_ENDED);
+    await expect(gate(linking({ emailVerified: true }))).resolves.toEqual(UNAVAILABLE);
+  });
+
+  // Thrown, the failure would reach the app as better-auth's
+  // `validation_failed`, which reads as permanent (#1049).
+  it('refuses with APP_SIGN_IN_UNAVAILABLE, and logs, when the sessions can’t be read (#1049)', async () => {
+    const { gate } = gateOver(ProviderLinkingPolicy.SignedIn, TICKET_LINK_STATE);
+    const { listSessions, logger, ctx } = contextWith([]);
+    const failure = new Error('connection lost');
+    listSessions.mockRejectedValue(failure);
+
+    await expect(gate(linking({ emailVerified: true }), ctx)).resolves.toEqual(UNAVAILABLE);
+    expect(logger.error).toHaveBeenCalledWith(expect.any(String), failure);
   });
 
   // `/link-social` carries better-auth's own encrypted session token, which
