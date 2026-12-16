@@ -59,8 +59,8 @@ model EventOccurrence {
   endedById String?   @map("ended_by_id")
 
   /// A reopening clears `endedAt` and `endedById`, and the automatic end counts
-  /// from `reopenedAt` alone, instead of from the later of `openedAt` and
-  /// `startDate`. `openedAt` is not moved.
+  /// from `reopenedAt` alone, whatever the scheduled end and `openedAt` are.
+  /// `openedAt` is not moved.
   reopenedAt   DateTime? @map("reopened_at") @db.Timestamptz(3)
   reopenedBy   User?     @relation("OccurrenceReopenedBy", fields: [reopenedById], references: [id], onDelete: SetNull)
   reopenedById String?   @map("reopened_by_id")
