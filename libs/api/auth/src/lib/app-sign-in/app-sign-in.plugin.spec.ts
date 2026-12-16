@@ -1,6 +1,6 @@
 import { uniqueViolationWithoutMeta } from '@bge/database/testing';
 import { betterAuth } from 'better-auth';
-import { bearer } from 'better-auth/plugins';
+import { anonymous, bearer } from 'better-auth/plugins';
 import Keyv from 'keyv';
 import type { CompleteAuthStorage } from '../auth-storage';
 import { memoryAuthStorage } from '../memory-auth-storage.fixture';
@@ -47,6 +47,8 @@ function createInstance(
     plugins: [
       appSignIn({ render: (key) => `rendered:${key}`, issuer: ORIGIN, providerIds: options.providerIds }),
       bearer(),
+      // As in the api, so a user can be anonymous (#1049).
+      anonymous(),
     ],
   });
 }
@@ -301,6 +303,26 @@ describe('appSignIn', () => {
         providerId: 'discovering',
       });
       expect((await postLinkTicket(auth, headers, { ...VALID_MINT, provider: 'nope' })).status).toBe(404);
+    });
+
+    // Linking never registers an anonymous user, so a link ticket isn't
+    // minted for one, however fresh the session (#1049).
+    it('refuses an anonymous user with PROVIDER_LINK_NEEDS_REGISTRATION (#1049)', async () => {
+      const auth = createInstance();
+      const context = await auth.$context;
+      const user = await context.internalAdapter.createUser(
+        { email: 'temp@anonymous.example.test', name: 'Anonymous', emailVerified: false, isAnonymous: true },
+        { method: 'anonymous' },
+      );
+      const session = await context.internalAdapter.createSession(user.id);
+
+      const response = await postLinkTicket(auth, { authorization: `Bearer ${session.token}` }, VALID_MINT);
+
+      expect(response.status).toBe(403);
+      await expect(response.json()).resolves.toEqual({
+        code: 'PROVIDER_LINK_NEEDS_REGISTRATION',
+        message: 'rendered:errors.auth.provider_link_needs_registration',
+      });
     });
 
     it('mints from any session when freshAge is 0 (#1049)', async () => {

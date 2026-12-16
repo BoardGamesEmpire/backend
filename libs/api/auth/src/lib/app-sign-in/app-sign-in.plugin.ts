@@ -18,6 +18,11 @@ import { generateIdTokenNonce, generateState, getOAuthCallbackPath } from 'bette
 import type { Account, BetterAuthPlugin } from 'better-auth/types';
 import * as z from 'zod';
 import { NEEDS_RECENT_SIGN_IN_MESSAGE, PROVIDER_LINK_NEEDS_RECENT_SIGN_IN } from '../provider-link-freshness';
+import {
+  isAnonymousUser,
+  NEEDS_REGISTRATION_MESSAGE,
+  PROVIDER_LINK_NEEDS_REGISTRATION,
+} from '../provider-link-registration';
 import { isSessionStale } from '../session-freshness';
 import type { AppSignInErrorCode } from './app-sign-in-codes';
 import {
@@ -507,7 +512,7 @@ export function appSignIn(options: AppSignInOptions) {
           metadata: { noStore: true },
         },
         async (ctx) => {
-          const { session } = ctx.context.session;
+          const { session, user } = ctx.context.session;
           const body = linkTicketBodySchema.safeParse(await tokenRequestBody(ctx.request, ctx.body));
           if (!body.success || !isS256Challenge(body.data.code_challenge)) {
             throw new APIError('BAD_REQUEST', {
@@ -517,6 +522,15 @@ export function appSignIn(options: AppSignInOptions) {
           }
 
           const { provider: providerId, code_challenge: codeChallenge } = body.data;
+
+          // Only a registered user may link a sign-in provider, as on
+          // `/link-social`: linking never registers an anonymous user (#1049).
+          if (isAnonymousUser(user)) {
+            throw new APIError('FORBIDDEN', {
+              code: PROVIDER_LINK_NEEDS_REGISTRATION,
+              message: options.render(NEEDS_REGISTRATION_MESSAGE),
+            });
+          }
 
           // A linked provider is a way to sign in as the user from then on,
           // so a link ticket is minted only from a recent sign-in, by the

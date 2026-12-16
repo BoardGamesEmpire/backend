@@ -303,6 +303,7 @@
     "provider_link_needs_sign_in": "That email address already belongs to a user on this server. Sign in another way, then link this sign-in provider from your sign-in methods",
     "provider_link_email_unverified": "Your sign-in provider hasn't confirmed your email address, so the provider can't be linked automatically. Sign in another way, then link the provider from your sign-in methods",
     "provider_link_needs_recent_sign_in": "Linking a sign-in provider needs a recent sign-in. Sign in again, then link it",
+    "provider_link_needs_registration": "Only a registered user can link a sign-in provider. Create an account, then link it",
     "provider_link_session_ended": "You were signed out of the app before the link finished, so the provider wasn't linked. Sign in again, then link it",
     "app_sign_in_return_address_refused": "The app asked to receive your sign-in at an address this server doesn't send sign-ins to, so the sign-in was stopped. Update the app, then try again",
     "app_sign_in_request_invalid": "The app's sign-in request was incomplete or couldn't be read, so the sign-in was stopped. Start again from the app",

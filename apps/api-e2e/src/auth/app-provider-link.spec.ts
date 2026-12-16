@@ -1,5 +1,5 @@
 import type { Actors, SessionActor } from '@bge/testing-e2e';
-import { createActors } from '@bge/testing-e2e';
+import { createActors, SIGN_IN_ANONYMOUS_PATH } from '@bge/testing-e2e';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import type { StartedAppSignIn } from '../support/app-sign-in';
@@ -25,6 +25,7 @@ const DISCOVERY_PATH = '/.well-known/bge-identity';
 const GET_SESSION_PATH = '/api/auth/get-session';
 const SIGN_IN_PATH = '/api/auth/sign-in/email';
 const SIGN_OUT_PATH = '/api/auth/sign-out';
+const LINK_SOCIAL_PATH = '/api/auth/link-social';
 const A_DAY_AND_AN_HOUR_MS = 25 * 60 * 60 * 1000;
 
 /** What the app is told, by code: the message catalog's sentences, as the client sees them. */
@@ -34,6 +35,8 @@ const MESSAGES = {
   LINK_CODE_INVALID:
     'This request to finish linking a sign-in provider is no longer valid. Start linking again from the app',
   PROVIDER_LINK_NEEDS_RECENT_SIGN_IN: 'Linking a sign-in provider needs a recent sign-in. Sign in again, then link it',
+  PROVIDER_LINK_NEEDS_REGISTRATION:
+    'Only a registered user can link a sign-in provider. Create an account, then link it',
   oauth_provider_not_found:
     "That sign-in provider isn't available on this server, so the sign-in was stopped. Choose another way to sign in, or try again later",
   unable_to_link_account:
@@ -317,6 +320,32 @@ describe('linking a sign-in provider from a native app (#1049)', () => {
       code: 'PROVIDER_LINK_NEEDS_RECENT_SIGN_IN',
       message: MESSAGES.PROVIDER_LINK_NEEDS_RECENT_SIGN_IN,
     });
+  });
+
+  // Linking never registers an anonymous user, who would keep the anonymous
+  // role while a provider signed in to them. Neither route starts a link for
+  // one, the app's or the browser's (#1049).
+  it('refuses an anonymous user a link ticket and /link-social with PROVIDER_LINK_NEEDS_REGISTRATION (#1049)', async () => {
+    const signedIn = await postToAuth(baseUrl, SIGN_IN_ANONYMOUS_PATH).send({}).expect(200);
+    const token = signedIn.headers['set-auth-token'];
+    const cookie = sessionCookieOf(signedIn.headers['set-cookie']);
+    expect(typeof token).toBe('string');
+    expect(cookie).not.toBe('');
+    const refusal = { code: 'PROVIDER_LINK_NEEDS_REGISTRATION', message: MESSAGES.PROVIDER_LINK_NEEDS_REGISTRATION };
+
+    const mint = await mintLinkTicket(
+      baseUrl,
+      { authorization: `Bearer ${token}` },
+      { provider: FAKE_PROVIDER_ID, code_challenge: pkcePair().challenge },
+    );
+    expect(mint.status).toBe(403);
+    await expect(mint.json()).resolves.toEqual(refusal);
+
+    const linkSocial = await postToAuth(baseUrl, LINK_SOCIAL_PATH)
+      .set('Cookie', cookie)
+      .send({ provider: FAKE_PROVIDER_ID, callbackURL: '/' });
+    expect(linkSocial.status).toBe(403);
+    expect(linkSocial.body).toEqual(refusal);
   });
 
   // The link ticket stood for the app's session: once the app signs out, the
