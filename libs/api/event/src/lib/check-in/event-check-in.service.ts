@@ -125,17 +125,18 @@ export class EventCheckInService {
    * check-in and the check-in judges the date they left. Check-ins share the
    * lock and don't wait on each other; two first check-ins are settled by the
    * write that makes the date live ({@link checkInWithin}). The date is
-   * judged, and the check-in stamped, at the time the request began, as
-   * `readLiveClock` sets out.
+   * judged, and the check-in stamped, at the time the share was taken, as
+   * `readLiveClock` sets out for a write that stamps a date's live state: a
+   * host's reopen that committed while the check-in waited is never stamped
+   * after it.
    */
   async checkIn(eventId: string, occurrenceId: string, dto: CreateCheckInDto): Promise<CheckInView> {
-    const initiatedAt = new Date();
     // A missing event answers 404 first, as the list does, rather than the
     // 403 of a caller who attends nothing there.
     await assertEventExists(this.db, eventId);
     const { attendee, by, actingUserId } = await this.resolveTarget(eventId, occurrenceId, dto);
 
-    let written: { checkIn: CheckInView; date: DateUnderLock; opened: boolean };
+    let written: { checkIn: CheckInView; date: DateUnderLock; decidedAt: Date; opened: boolean };
 
     try {
       written = await this.db.$transaction(async (tx) => {
@@ -147,6 +148,7 @@ export class EventCheckInService {
         }
 
         await shareLiveEvent(tx, eventId);
+        const decidedAt = new Date();
 
         const date = await tx.eventOccurrence.findUnique({
           where: { id: occurrenceId, eventId },
@@ -158,7 +160,7 @@ export class EventCheckInService {
         // check-in, which could make one live (#1748).
         await assertEventNotArchived(tx, eventId);
 
-        const clock = await readLiveClock(tx, initiatedAt);
+        const clock = await readLiveClock(tx, decidedAt);
         assertDateTakesCheckIn(date, clock, by);
 
         // Read before the write, so the write's row locks are held no
@@ -175,6 +177,7 @@ export class EventCheckInService {
         return {
           checkIn: { ...outcome.checkIn, attendee: named.get(attendee.id) ?? null },
           date,
+          decidedAt,
           opened: outcome.opened,
         };
       });
@@ -187,12 +190,12 @@ export class EventCheckInService {
       );
     }
 
-    const { checkIn, date, opened } = written;
+    const { checkIn, date, decidedAt, opened } = written;
 
-    this.eventEmitter.emit(CheckedInEvent.eventName, new CheckedInEvent(snapshotOf(checkIn), initiatedAt));
+    this.eventEmitter.emit(CheckedInEvent.eventName, new CheckedInEvent(snapshotOf(checkIn), decidedAt));
 
     if (opened) {
-      this.emitOpened(eventId, date, checkIn, actingUserId, initiatedAt);
+      this.emitOpened(eventId, date, checkIn, actingUserId, decidedAt);
     }
 
     return checkIn;

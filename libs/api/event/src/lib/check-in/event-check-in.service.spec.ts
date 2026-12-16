@@ -566,11 +566,29 @@ describe('EventCheckInService (#1748)', () => {
       expect(order).toContain('SELECT id FROM events WHERE id = ? FOR SHARE');
     });
 
-    // A write judges and stamps at the time its request began, the time its
-    // domain event carries, however long it waited for the lock (#1747).
-    it('judges the date, and stamps the check-in, at the time the request began (#1748)', async () => {
-      // The opening window closes half an hour after the request begins, and
-      // the wait for the lock outlasts it.
+    // A write that stamps a date's live state judges and stamps at the time
+    // it took the event's lock, the time its domain event carries, so no
+    // stamp is earlier than a change that committed while it waited (#1747).
+    it('judges the date, and stamps the check-in, at the time it took the share, after the lock waited (#1748)', async () => {
+      db.$queryRaw.mockImplementation((async (query: unknown) => {
+        order.push(rawQueryText(query));
+        jest.setSystemTime(at(0.5));
+        return [];
+      }) as never);
+
+      const checkIn = await checkInOther();
+
+      expect(checkIn.checkedInAt).toEqual(at(0.5));
+      expect(stored?.openedAt).toEqual(at(0.5));
+      expect(emitted(CheckInEvents.CheckedIn)[0].initiatedAt).toEqual(at(0.5));
+      expect(emitted(OccurrenceEvents.OccurrenceOpened)[0].initiatedAt).toEqual(at(0.5));
+    });
+
+    // The wait can outlast the opening window, and the check-in is judged
+    // when the share was taken, so the window that closed while it waited
+    // refuses it (#1747).
+    it('refuses a check-in that waited on the lock past the close of the opening window (#1748)', async () => {
+      // The window closes half an hour after the request begins.
       stored = date({ startDate: at(-20), endDate: at(-11.5) });
       db.$queryRaw.mockImplementation((async (query: unknown) => {
         order.push(rawQueryText(query));
@@ -578,11 +596,7 @@ describe('EventCheckInService (#1748)', () => {
         return [];
       }) as never);
 
-      const checkIn = await checkInOther();
-
-      expect(checkIn.checkedInAt).toEqual(NOW);
-      expect(stored?.openedAt).toEqual(NOW);
-      expect(emitted(CheckInEvents.CheckedIn)[0].initiatedAt).toEqual(NOW);
+      await expectRefused(checkInOther, 400, 'CHECK_IN_TOO_LATE', { closesAt: at(0.5) });
     });
 
     it('answers 404 for a date that isn’t in the event, writing nothing (#1748)', async () => {

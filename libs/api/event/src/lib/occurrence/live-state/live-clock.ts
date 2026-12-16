@@ -65,10 +65,12 @@ export function toLiveClock(
  * passes its `initiatedAt`, the time the request began. A write that stamps a
  * date's live state, such as `openedAt` or `endedAt`, or its status, such as
  * a cancel's `cancelledAt`, passes the time it took the event's lock, and its
- * domain event carries that time too. Writes that stamp take turns on that
- * lock, so each stamp is later than the ones it saw: an end never precedes
- * the reopening it ends, nor a cancel the open it follows. The stamp equals
- * the audit entry's time, and the answer agrees with the decision.
+ * domain event carries that time too. A host's open, end and reopen, and a
+ * cancel, take turns on that lock, and a check-in's share waits on them
+ * (#1748), so each stamp is later than the host's changes it saw: an end
+ * never precedes the reopening it ends, a cancel the open it follows, nor a
+ * check-in the reopening it follows. The stamp equals the audit entry's time,
+ * and the answer agrees with the decision.
  */
 export async function readLiveClock(
   client: Pick<Prisma.TransactionClient, 'systemSetting'>,
