@@ -24,7 +24,7 @@ export function isFinalFailure(job: Pick<Job, 'attemptsMade' | 'opts'>, error: E
  * Whether a processor's error moves the job back to delayed rather than failing
  * it. BullMQ reads a `DelayedError` by its class or by its name.
  */
-export function isDelayedError(error: unknown): boolean {
+function isDelayedError(error: unknown): boolean {
   return error instanceof DelayedError || (error instanceof Error && error.name === 'DelayedError');
 }
 

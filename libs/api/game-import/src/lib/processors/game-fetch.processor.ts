@@ -23,7 +23,7 @@ import { GatewayFetchFailedError } from '../utils/gateway-fetch-failed.error';
 import { GatewayGameNotFoundError } from '../utils/gateway-game-not-found.error';
 import { GatewayThrottledTooLongError } from '../utils/gateway-throttled-too-long.error';
 import { ImportAlreadyFailedError } from '../utils/import-already-failed.error';
-import { isDelayedError, isFinalFailure, willFailFinally } from '../utils/is-final-failure';
+import { isFinalFailure, willFailFinally } from '../utils/is-final-failure';
 import { sanitizeImportError } from '../utils/sanitize-import-error';
 import { decideThrottle } from '../utils/throttle-decision';
 
@@ -81,22 +81,16 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
       return await this.fetchOne(job, token);
     } catch (err) {
       const ending = willFailFinally(job, err);
-      const resetsThrottle = this.endsThrottleRun(job, err);
 
       // An attempt that lost its lock writes nothing: BullMQ's stalled-job
       // check has queued the job again, and another attempt may be running.
-      // Its failed row would outlast a newer attempt that imports the game, and
-      // its reset would restart that attempt's longest throttled wait. Its
+      // Its failed row would outlast a newer attempt that imports the game. Its
       // throw fails to move the job, so onFailed never runs for it (#928).
-      if ((ending || resetsThrottle) && !(await this.holdsLock(job, token))) {
+      if (ending && !(await this.holdsLock(job, token))) {
         this.logger.warn(
           `${job.name} jobId=${job.data.jobId} — lost its lock; leaving the job to the attempt that holds it`,
         );
         throw err;
-      }
-
-      if (resetsThrottle) {
-        await this.endThrottleRun(job);
       }
 
       // A failure that ends the job fails its row here, before the job fails.
@@ -271,7 +265,13 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
       select: { gatewayThrottleMaxWaitHours: true },
     });
     const maxWaitHours = settings?.gatewayThrottleMaxWaitHours ?? DEFAULT_GATEWAY_THROTTLE_MAX_WAIT_HOURS;
-    const decision = decideThrottle(Date.now(), throttled.retryAfterMs, throttle, maxWaitHours * MS_PER_HOUR);
+    const decision = decideThrottle(
+      Date.now(),
+      throttled.retryAfterMs,
+      throttle,
+      maxWaitHours * MS_PER_HOUR,
+      job.attemptsMade,
+    );
 
     if (decision.kind === 'give-up') {
       this.logger.warn(
@@ -280,9 +280,11 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
       throw new GatewayThrottledTooLongError(gatewayId, maxWaitHours);
     }
 
-    // Only an attempt that holds the job's lock saves the count: a stale one
-    // would write over a newer attempt's. moveToDelayed then refuses the stale
-    // attempt's token (#928).
+    // An attempt that lost its lock leaves the count alone, so it can't write
+    // over a newer attempt's, and moveToDelayed then refuses its token. The
+    // check and the save are two calls, and BullMQ offers no save that checks
+    // the token. The check extends the lock, so only a pause longer than that
+    // extension between the two lets a lapsed attempt's count land (#928).
     if (await this.holdsLock(job, token)) {
       await job.updateData({ ...job.data, throttle: decision.state });
     }
@@ -298,38 +300,13 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
   }
 
   /**
-   * Starts the throttle count again when an attempt ends other than in a
-   * throttle, such as a failed call that BullMQ retries. The backoff doubles,
-   * and the longest throttled wait is counted, over throttles in a row only, so
-   * the next throttle starts from 5 seconds and a fresh clock (#928). Its
-   * retries bound how often a job can start the clock again.
-   */
-  private async endThrottleRun(job: Job<GameFetchJobPayload | ExpansionFetchJobPayload>): Promise<void> {
-    try {
-      await job.updateData({ ...job.data, throttle: undefined });
-    } catch (updateErr) {
-      // The attempt's own error is the one to report: a count left over only
-      // makes the next throttle wait longer.
-      this.logger.warn(
-        `${job.name} jobId=${job.data.jobId} — couldn't reset the throttle count: ${
-          updateErr instanceof Error ? updateErr.message : String(updateErr)
-        }`,
-      );
-    }
-  }
-
-  /** Whether an attempt that just ended had a throttle count to start again. */
-  private endsThrottleRun(job: Job<GameFetchJobPayload | ExpansionFetchJobPayload>, err: unknown): boolean {
-    return Boolean(job.data.throttle) && !isDelayedError(err) && !(err instanceof GatewayThrottledTooLongError);
-  }
-
-  /**
    * Whether this attempt still holds the job's lock. BullMQ's stalled-job
    * check queues a job again when its lock lapses, while the attempt that
    * lost it can still be running. `extendLock` answers 1 only to the lock's
-   * holder, and the extension keeps the lock from lapsing before the write
-   * that follows. A job processed without a token can't be checked, and is
-   * taken as held (#928).
+   * holder. The extension keeps the lock through the write that follows,
+   * unless the process pauses for longer than the extension in between: the
+   * check narrows the window for a stale write, and can't close it. A job
+   * processed without a token can't be checked, and is taken as held (#928).
    */
   private async holdsLock(
     job: Job<GameFetchJobPayload | ExpansionFetchJobPayload>,

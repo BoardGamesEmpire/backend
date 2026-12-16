@@ -1,5 +1,5 @@
 import { DelayedError, UnrecoverableError } from 'bullmq';
-import { isDelayedError, isFinalFailure, willFailFinally } from './is-final-failure';
+import { isFinalFailure, willFailFinally } from './is-final-failure';
 
 const job = (attemptsMade: number, attempts?: number) => ({ attemptsMade, opts: { attempts } });
 
@@ -27,18 +27,6 @@ describe('isFinalFailure (#928)', () => {
   });
 });
 
-describe('isDelayedError (#928)', () => {
-  it('is true for a DelayedError, by its class or by its name, as BullMQ reads it', () => {
-    expect(isDelayedError(new DelayedError())).toBe(true);
-    expect(isDelayedError(Object.assign(new Error('another copy'), { name: 'DelayedError' }))).toBe(true);
-  });
-
-  it('is false for any other error', () => {
-    expect(isDelayedError(new Error('boom'))).toBe(false);
-    expect(isDelayedError(new UnrecoverableError('never retried'))).toBe(false);
-  });
-});
-
 // Asked by a processor before it throws, so before BullMQ counts the attempt.
 describe('willFailFinally (#928)', () => {
   it('is false while a retry remains after this attempt', () => {
@@ -50,8 +38,9 @@ describe('willFailFinally (#928)', () => {
     expect(willFailFinally(job(0, 3), new UnrecoverableError('never retried'))).toBe(true);
   });
 
-  it('is false for a DelayedError, even on the last attempt', () => {
+  it('is false for a DelayedError, by its class or by its name as BullMQ reads it, even on the last attempt', () => {
     expect(willFailFinally(job(2, 3), new DelayedError())).toBe(false);
+    expect(willFailFinally(job(2, 3), Object.assign(new Error('another copy'), { name: 'DelayedError' }))).toBe(false);
   });
 
   it('reads a thrown non-Error by the attempts alone', () => {

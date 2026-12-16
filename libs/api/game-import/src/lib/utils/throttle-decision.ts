@@ -8,9 +8,11 @@ const BACKOFF_CEILING_MS = 300_000;
 
 /**
  * What a fetch job remembers between throttles, in its data: when the first
- * throttle in a row came, and how many there have been (#928).
+ * throttle in a row came, how many there have been, and the job's
+ * `attemptsMade` while they came (#928).
  */
 export interface ThrottleState {
+  attempt: number;
   throttleCount: number;
   throttledSince: number;
 }
@@ -27,13 +29,22 @@ export type ThrottleDecision = { kind: 'delay'; state: ThrottleState; until: num
  * throttle plus `maxWaitMs`, the longest throttled wait. Judging the wait
  * before taking it means a wait that alone passes the limit fails at once,
  * where waiting first would hold the job for days to fail it then (#928).
+ *
+ * Throttles are in a row while `attempt`, the job's `attemptsMade`, stays the
+ * same. A delay keeps `attemptsMade`, and an attempt that fails and is retried
+ * raises it, so a state saved under another attempt starts the count again.
+ * Nothing has to clear the state when an attempt ends other than in a
+ * throttle, so an attempt that lost its lock has no reset to write over a
+ * newer attempt's count (#928).
  */
 export function decideThrottle(
   now: number,
   retryAfterMs: number | undefined,
-  previous: ThrottleState | undefined,
+  saved: ThrottleState | undefined,
   maxWaitMs: number,
+  attempt: number,
 ): ThrottleDecision {
+  const previous = saved?.attempt === attempt ? saved : undefined;
   const throttledSince = previous?.throttledSince ?? now;
   const throttleCount = (previous?.throttleCount ?? 0) + 1;
   const wait =
@@ -42,5 +53,5 @@ export function decideThrottle(
 
   return until > throttledSince + maxWaitMs
     ? { kind: 'give-up' }
-    : { kind: 'delay', state: { throttleCount, throttledSince }, until };
+    : { kind: 'delay', state: { attempt, throttleCount, throttledSince }, until };
 }
