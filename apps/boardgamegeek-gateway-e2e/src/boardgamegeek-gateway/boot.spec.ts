@@ -40,6 +40,7 @@ describe('the BoardGameGeek gateway over gRPC', () => {
       capabilities: [
         'CAPABILITY_SEARCH',
         'CAPABILITY_FETCH',
+        'CAPABILITY_FETCH_GAMES',
         'CAPABILITY_FETCH_EXPANSIONS',
         'CAPABILITY_FETCH_FAMILY_GAMES',
         'CAPABILITY_LIST_LANGUAGES',
@@ -56,6 +57,7 @@ describe('the BoardGameGeek gateway over gRPC', () => {
       },
       contentFormat: 'CONTENT_FORMAT_PLAIN_TEXT',
       upstream: 'UPSTREAM_BOARDGAMEGEEK',
+      fetchGamesMaxIds: 20,
     });
 
     // Coverage's lists are sets: their order follows the thing types it asks for, and means nothing.

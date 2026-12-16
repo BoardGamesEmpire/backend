@@ -1,0 +1,813 @@
+[
+  {
+    "id": 14593,
+    "age_ratings": [
+      {
+        "id": 205432,
+        "organization": 5,
+        "rating_category": 24
+      },
+      {
+        "id": 23050,
+        "synopsis": "This game was rated PEGI 7 for mild violence to fantasy characters and pictures or sounds likely to be scary to young children. It is not suitable for persons below 7 years of age. ",
+        "organization": 2,
+        "rating_category": 9
+      },
+      {
+        "id": 84852,
+        "synopsis": "Mild Violence, Mild Themes, Scary Scenes",
+        "organization": 7,
+        "rating_category": 35
+      },
+      {
+        "id": 68161,
+        "organization": 3,
+        "rating_category": 14
+      },
+      {
+        "id": 84851,
+        "organization": 4,
+        "rating_category": 20
+      },
+      {
+        "id": 95707,
+        "organization": 6,
+        "rating_category": 29
+      },
+      {
+        "id": 188507,
+        "organization": 1,
+        "rating_category": 4
+      }
+    ],
+    "bundles": [
+      116151
+    ],
+    "cover": {
+      "id": 533941,
+      "url": "//images.igdb.com/igdb/image/upload/t_thumb/cobfzp.jpg"
+    },
+    "external_games": [
+      {
+        "id": 77292,
+        "uid": "1308320804",
+        "external_game_source": 5
+      },
+      {
+        "id": 189954,
+        "uid": "UCtSeOW9EdOW6AlhlcWpYqag",
+        "external_game_source": 10
+      },
+      {
+        "id": 281231,
+        "uid": "490147",
+        "external_game_source": 14
+      },
+      {
+        "id": 112739,
+        "uid": "48412",
+        "external_game_source": 3
+      },
+      {
+        "id": 3133114,
+        "uid": "9MW9469V91LM",
+        "external_game_source": 54
+      },
+      {
+        "id": 2175741,
+        "uid": "232654",
+        "external_game_source": 36
+      },
+      {
+        "id": 2924282,
+        "uid": "amzn1.adg.product.7e589b03-c4d6-43f3-9224-9bdf10f6989f",
+        "external_game_source": 23
+      },
+      {
+        "id": 3001946,
+        "uid": "amzn1.adg.product.a1584183-9c48-4a33-aa64-89aec9293992",
+        "external_game_source": 23
+      },
+      {
+        "id": 3202837,
+        "uid": "amzn1.adg.product.a1584183-9c48-4a33-aa64-89aec9293992",
+        "external_game_source": 22
+      },
+      {
+        "id": 2159792,
+        "uid": "9PKM22F7C9K5",
+        "external_game_source": 11
+      },
+      {
+        "id": 2083282,
+        "uid": "9MW9469V91LM",
+        "external_game_source": 11
+      },
+      {
+        "id": 8579,
+        "uid": "367520",
+        "external_game_source": 1
+      },
+      {
+        "id": 3217532,
+        "uid": "B07NMJK3GG",
+        "external_game_source": 20
+      },
+      {
+        "id": 1931250,
+        "uid": "B07XSRNZJ8",
+        "external_game_source": 20
+      },
+      {
+        "id": 1865827,
+        "uid": "B07P6QCPS8",
+        "external_game_source": 20
+      },
+      {
+        "id": 1931500,
+        "uid": "B07SG7MQZF",
+        "external_game_source": 20
+      },
+      {
+        "id": 1928647,
+        "uid": "B07FCVQFHV",
+        "external_game_source": 20
+      },
+      {
+        "id": 1931326,
+        "uid": "B07G7NLNRC",
+        "external_game_source": 20
+      },
+      {
+        "id": 1933135,
+        "uid": "B07QBLYTYX",
+        "external_game_source": 20
+      },
+      {
+        "id": 1937988,
+        "uid": "B07KJ3NJ52",
+        "external_game_source": 20
+      },
+      {
+        "id": 1936716,
+        "uid": "B07PZ28QKL",
+        "external_game_source": 20
+      },
+      {
+        "id": 1935013,
+        "uid": "B07XSRXRQT",
+        "external_game_source": 20
+      },
+      {
+        "id": 1929161,
+        "uid": "B07QHXM3JY",
+        "external_game_source": 20
+      }
+    ],
+    "first_release_date": 1487894400,
+    "franchises": [
+      {
+        "id": 8542,
+        "name": "Hollow Knight",
+        "url": "https://www.igdb.com/franchises/hollow-knight"
+      }
+    ],
+    "genres": [
+      {
+        "id": 8,
+        "name": "Platform"
+      },
+      {
+        "id": 31,
+        "name": "Adventure"
+      },
+      {
+        "id": 32,
+        "name": "Indie"
+      }
+    ],
+    "involved_companies": [
+      {
+        "id": 228860,
+        "company": {
+          "id": 7263,
+          "name": "Team Cherry",
+          "websites": [
+            {
+              "id": 734,
+              "url": "http://teamcherry.com.au/"
+            }
+          ]
+        },
+        "developer": true,
+        "publisher": true
+      }
+    ],
+    "name": "Hollow Knight",
+    "platforms": [
+      {
+        "id": 169,
+        "abbreviation": "Series X|S",
+        "name": "Xbox Series X|S",
+        "platform_type": 1
+      },
+      {
+        "id": 48,
+        "abbreviation": "PS4",
+        "name": "PlayStation 4",
+        "platform_type": 1
+      },
+      {
+        "id": 3,
+        "abbreviation": "Linux",
+        "name": "Linux",
+        "platform_type": 4
+      },
+      {
+        "id": 508,
+        "abbreviation": "Switch 2",
+        "name": "Nintendo Switch 2",
+        "platform_type": 1
+      },
+      {
+        "id": 6,
+        "abbreviation": "PC",
+        "name": "PC (Microsoft Windows)",
+        "platform_type": 4
+      },
+      {
+        "id": 167,
+        "abbreviation": "PS5",
+        "name": "PlayStation 5",
+        "platform_type": 1
+      },
+      {
+        "id": 14,
+        "abbreviation": "Mac",
+        "name": "Mac",
+        "platform_type": 4
+      },
+      {
+        "id": 41,
+        "abbreviation": "WiiU",
+        "name": "Wii U",
+        "platform_type": 1
+      },
+      {
+        "id": 49,
+        "abbreviation": "XONE",
+        "name": "Xbox One",
+        "platform_type": 1
+      },
+      {
+        "id": 130,
+        "abbreviation": "Switch",
+        "name": "Nintendo Switch",
+        "platform_type": 1
+      }
+    ],
+    "release_dates": [
+      {
+        "id": 607803,
+        "date": 1528761600,
+        "human": "Jun 12, 2018",
+        "platform": {
+          "id": 130,
+          "abbreviation": "Switch",
+          "name": "Nintendo Switch",
+          "platform_type": 1
+        }
+      },
+      {
+        "id": 716337,
+        "date": 1514678400,
+        "human": "2017",
+        "platform": {
+          "id": 41,
+          "abbreviation": "WiiU",
+          "name": "Wii U",
+          "platform_type": 1
+        }
+      },
+      {
+        "id": 499738,
+        "date": 1487894400,
+        "human": "Feb 24, 2017",
+        "platform": {
+          "id": 3,
+          "abbreviation": "Linux",
+          "name": "Linux",
+          "platform_type": 4
+        }
+      },
+      {
+        "id": 714898,
+        "date": 1537833600,
+        "human": "Sep 25, 2018",
+        "platform": {
+          "id": 49,
+          "abbreviation": "XONE",
+          "name": "Xbox One",
+          "platform_type": 1
+        }
+      },
+      {
+        "id": 499739,
+        "date": 1491868800,
+        "human": "Apr 11, 2017",
+        "platform": {
+          "id": 14,
+          "abbreviation": "Mac",
+          "name": "Mac",
+          "platform_type": 4
+        }
+      },
+      {
+        "id": 714899,
+        "date": 1537833600,
+        "human": "Sep 25, 2018",
+        "platform": {
+          "id": 48,
+          "abbreviation": "PS4",
+          "name": "PlayStation 4",
+          "platform_type": 1
+        }
+      },
+      {
+        "id": 499741,
+        "date": 1487894400,
+        "human": "Feb 24, 2017",
+        "platform": {
+          "id": 6,
+          "abbreviation": "PC",
+          "name": "PC (Microsoft Windows)",
+          "platform_type": 4
+        }
+      },
+      {
+        "id": 867729,
+        "date": 1770249600,
+        "human": "Feb 05, 2026",
+        "platform": {
+          "id": 508,
+          "abbreviation": "Switch 2",
+          "name": "Nintendo Switch 2",
+          "platform_type": 1
+        }
+      },
+      {
+        "id": 867816,
+        "date": 1770249600,
+        "human": "Feb 05, 2026",
+        "platform": {
+          "id": 167,
+          "abbreviation": "PS5",
+          "name": "PlayStation 5",
+          "platform_type": 1
+        }
+      },
+      {
+        "id": 867817,
+        "date": 1770249600,
+        "human": "Feb 05, 2026",
+        "platform": {
+          "id": 169,
+          "abbreviation": "Series X|S",
+          "name": "Xbox Series X|S",
+          "platform_type": 1
+        }
+      }
+    ],
+    "summary": "A 2D metroidvania with an emphasis on close combat and exploration in which the player enters the once-prosperous now-bleak insect kingdom of Hallownest, travels through its various districts, meets friendly inhabitants, fights hostile ones and uncovers the kingdom\u0027s history while improving their combat abilities and movement arsenal by fighting bosses and accessing out-of-the-way areas.",
+    "themes": [
+      {
+        "id": 1,
+        "name": "Action"
+      },
+      {
+        "id": 17,
+        "name": "Fantasy"
+      }
+    ],
+    "total_rating": 91.52221756815293,
+    "total_rating_count": 2310,
+    "url": "https://www.igdb.com/games/hollow-knight",
+    "language_supports": [
+      {
+        "id": 30196,
+        "language": {
+          "id": 12,
+          "name": "French",
+          "native_name": "Français",
+          "locale": "fr-FR",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6a477f36-9248-eae8-6626-5932d6384dbe"
+        }
+      },
+      {
+        "id": 30192,
+        "language": {
+          "id": 7,
+          "name": "English",
+          "native_name": "English (US)",
+          "locale": "en-US",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e2f64b8d-425f-28a3-3552-217aa1a955eb"
+        }
+      },
+      {
+        "id": 30193,
+        "language": {
+          "id": 7,
+          "name": "English",
+          "native_name": "English (US)",
+          "locale": "en-US",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e2f64b8d-425f-28a3-3552-217aa1a955eb"
+        }
+      },
+      {
+        "id": 30194,
+        "language": {
+          "id": 12,
+          "name": "French",
+          "native_name": "Français",
+          "locale": "fr-FR",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6a477f36-9248-eae8-6626-5932d6384dbe"
+        }
+      },
+      {
+        "id": 30197,
+        "language": {
+          "id": 27,
+          "name": "German",
+          "native_name": "Deutsch",
+          "locale": "de-DE",
+          "created_at": 1666085793,
+          "updated_at": 1666085793,
+          "checksum": "fc4eae54-cc3c-bcaa-bbc8-580c87d5951c"
+        }
+      },
+      {
+        "id": 30198,
+        "language": {
+          "id": 27,
+          "name": "German",
+          "native_name": "Deutsch",
+          "locale": "de-DE",
+          "created_at": 1666085793,
+          "updated_at": 1666085793,
+          "checksum": "fc4eae54-cc3c-bcaa-bbc8-580c87d5951c"
+        }
+      },
+      {
+        "id": 30200,
+        "language": {
+          "id": 9,
+          "name": "Spanish (Spain)",
+          "native_name": "Español (España)",
+          "locale": "es-ES",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "62657819-b6f2-2beb-786e-78455af2de8f"
+        }
+      },
+      {
+        "id": 30217,
+        "language": {
+          "id": 22,
+          "name": "Russian",
+          "native_name": "Русский",
+          "locale": "ru-RU",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "a9cb4d56-9180-df0b-cd5f-ad8c9b820b64"
+        }
+      },
+      {
+        "id": 30218,
+        "language": {
+          "id": 16,
+          "name": "Japanese",
+          "native_name": "日本語",
+          "locale": "ja-JP",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6e46a214-1fc9-e097-bf2b-b5d3f1187a48"
+        }
+      },
+      {
+        "id": 30219,
+        "language": {
+          "id": 16,
+          "name": "Japanese",
+          "native_name": "日本語",
+          "locale": "ja-JP",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6e46a214-1fc9-e097-bf2b-b5d3f1187a48"
+        }
+      },
+      {
+        "id": 30220,
+        "language": {
+          "id": 16,
+          "name": "Japanese",
+          "native_name": "日本語",
+          "locale": "ja-JP",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6e46a214-1fc9-e097-bf2b-b5d3f1187a48"
+        }
+      },
+      {
+        "id": 30213,
+        "language": {
+          "id": 21,
+          "name": "Portuguese (Brazil)",
+          "native_name": "Português (Brasil)",
+          "locale": "pt-BR",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "c62e5a15-99dc-0cd8-de04-fe6021ca78f8"
+        }
+      },
+      {
+        "id": 30216,
+        "language": {
+          "id": 22,
+          "name": "Russian",
+          "native_name": "Русский",
+          "locale": "ru-RU",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "a9cb4d56-9180-df0b-cd5f-ad8c9b820b64"
+        }
+      },
+      {
+        "id": 30204,
+        "language": {
+          "id": 17,
+          "name": "Korean",
+          "native_name": "한국어",
+          "locale": "ko-KR",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "9ba648bf-f5fa-fa3c-3c6a-2fc7e1510cd6"
+        }
+      },
+      {
+        "id": 30203,
+        "language": {
+          "id": 17,
+          "name": "Korean",
+          "native_name": "한국어",
+          "locale": "ko-KR",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "9ba648bf-f5fa-fa3c-3c6a-2fc7e1510cd6"
+        }
+      },
+      {
+        "id": 30207,
+        "language": {
+          "id": 2,
+          "name": "Chinese (Simplified)",
+          "native_name": "简体中文",
+          "locale": "zh-CN",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "ddcc7457-8939-17a3-9826-ef92d0d72371"
+        }
+      },
+      {
+        "id": 30191,
+        "language": {
+          "id": 7,
+          "name": "English",
+          "native_name": "English (US)",
+          "locale": "en-US",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e2f64b8d-425f-28a3-3552-217aa1a955eb"
+        }
+      },
+      {
+        "id": 30195,
+        "language": {
+          "id": 12,
+          "name": "French",
+          "native_name": "Français",
+          "locale": "fr-FR",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6a477f36-9248-eae8-6626-5932d6384dbe"
+        }
+      },
+      {
+        "id": 30208,
+        "language": {
+          "id": 2,
+          "name": "Chinese (Simplified)",
+          "native_name": "简体中文",
+          "locale": "zh-CN",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "ddcc7457-8939-17a3-9826-ef92d0d72371"
+        }
+      },
+      {
+        "id": 30209,
+        "language": {
+          "id": 15,
+          "name": "Italian",
+          "native_name": "Italiano",
+          "locale": "it-IT",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "52074797-ab02-c337-a805-a3e9969fc0eb"
+        }
+      },
+      {
+        "id": 30210,
+        "language": {
+          "id": 15,
+          "name": "Italian",
+          "native_name": "Italiano",
+          "locale": "it-IT",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "52074797-ab02-c337-a805-a3e9969fc0eb"
+        }
+      },
+      {
+        "id": 30199,
+        "language": {
+          "id": 27,
+          "name": "German",
+          "native_name": "Deutsch",
+          "locale": "de-DE",
+          "created_at": 1666085793,
+          "updated_at": 1666085793,
+          "checksum": "fc4eae54-cc3c-bcaa-bbc8-580c87d5951c"
+        }
+      },
+      {
+        "id": 30205,
+        "language": {
+          "id": 17,
+          "name": "Korean",
+          "native_name": "한국어",
+          "locale": "ko-KR",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "9ba648bf-f5fa-fa3c-3c6a-2fc7e1510cd6"
+        }
+      },
+      {
+        "id": 30201,
+        "language": {
+          "id": 9,
+          "name": "Spanish (Spain)",
+          "native_name": "Español (España)",
+          "locale": "es-ES",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "62657819-b6f2-2beb-786e-78455af2de8f"
+        }
+      },
+      {
+        "id": 30202,
+        "language": {
+          "id": 9,
+          "name": "Spanish (Spain)",
+          "native_name": "Español (España)",
+          "locale": "es-ES",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "62657819-b6f2-2beb-786e-78455af2de8f"
+        }
+      },
+      {
+        "id": 30211,
+        "language": {
+          "id": 15,
+          "name": "Italian",
+          "native_name": "Italiano",
+          "locale": "it-IT",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "52074797-ab02-c337-a805-a3e9969fc0eb"
+        }
+      },
+      {
+        "id": 30212,
+        "language": {
+          "id": 21,
+          "name": "Portuguese (Brazil)",
+          "native_name": "Português (Brasil)",
+          "locale": "pt-BR",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "c62e5a15-99dc-0cd8-de04-fe6021ca78f8"
+        }
+      },
+      {
+        "id": 30214,
+        "language": {
+          "id": 21,
+          "name": "Portuguese (Brazil)",
+          "native_name": "Português (Brasil)",
+          "locale": "pt-BR",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "c62e5a15-99dc-0cd8-de04-fe6021ca78f8"
+        }
+      },
+      {
+        "id": 30215,
+        "language": {
+          "id": 22,
+          "name": "Russian",
+          "native_name": "Русский",
+          "locale": "ru-RU",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "a9cb4d56-9180-df0b-cd5f-ad8c9b820b64"
+        }
+      },
+      {
+        "id": 30206,
+        "language": {
+          "id": 2,
+          "name": "Chinese (Simplified)",
+          "native_name": "简体中文",
+          "locale": "zh-CN",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "ddcc7457-8939-17a3-9826-ef92d0d72371"
+        }
+      },
+      {
+        "id": 516033,
+        "language": {
+          "id": 20,
+          "name": "Portuguese (Portugal)",
+          "native_name": "Português (Portugal)",
+          "locale": "pt-PT",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "0ba51fb0-09a1-8603-583d-0c0f635854c4"
+        }
+      },
+      {
+        "id": 1619734,
+        "language": {
+          "id": 3,
+          "name": "Chinese (Traditional)",
+          "native_name": "繁體中文",
+          "locale": "zh-TW",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e7a793e9-d117-bc98-a000-67e444c0893d"
+        }
+      },
+      {
+        "id": 1619735,
+        "language": {
+          "id": 3,
+          "name": "Chinese (Traditional)",
+          "native_name": "繁體中文",
+          "locale": "zh-TW",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e7a793e9-d117-bc98-a000-67e444c0893d"
+        }
+      },
+      {
+        "id": 1619736,
+        "language": {
+          "id": 3,
+          "name": "Chinese (Traditional)",
+          "native_name": "繁體中文",
+          "locale": "zh-TW",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e7a793e9-d117-bc98-a000-67e444c0893d"
+        }
+      }
+    ],
+    "collections": [
+      {
+        "id": 5702,
+        "name": "Hollow Knight"
+      }
+    ],
+    "game_type": 0
+  }
+]

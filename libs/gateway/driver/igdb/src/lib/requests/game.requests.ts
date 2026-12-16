@@ -215,6 +215,27 @@ export function fetchGameRequest(externalId: string, locale?: string): IgdbReque
 }
 
 /**
+ * Fetch several games by their IGDB numeric ids in one query, returning full
+ * GameData fields: `where id = (1,2)`, with a limit of as many rows as ids,
+ * since IGDB answers 10 when none is given. Updates are left out, as a single
+ * fetch leaves them (#1396), so an id naming one has no row in the answer. The
+ * caller keeps the ids distinct and their number within IGDB's limit of 500.
+ * A malformed id throws here, when the request is built, before any call; the
+ * driver answers it NOT_FOUND and leaves it out first (#928, #970).
+ */
+export function fetchGamesRequest(externalIds: readonly string[], locale?: string): IgdbRequest<IgdbGame[]> {
+  const ids = externalIds.map(parseIgdbExternalId);
+
+  return (client: IGDBClient, signal: AbortSignal) => {
+    const builder = client.fields(GAME_FETCH_FIELDS);
+    return includeLanguageFilter(builder, locale, `id = (${ids.join(',')}) & ${NOT_AN_UPDATE}`)
+      .limit(ids.length)
+      .request<IgdbGame>(GAMES_ENDPOINT, signal)
+      .then((response) => response.data);
+  };
+}
+
+/**
  * One page of the expansions and DLC of a base game, by id so the pages
  * neither overlap nor skip a game, as many as IGDB answers at once (#1092).
  * The driver asks for the next page until one comes back short.

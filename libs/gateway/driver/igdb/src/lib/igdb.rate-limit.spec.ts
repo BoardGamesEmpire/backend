@@ -61,6 +61,33 @@ describe('IgdbDriver when IGDB throttles past its retry (#1770)', () => {
     });
   });
 
+  // The one query is throttled, so every id in it is asked for again later (#928).
+  it('answers each id of a batched fetch RATE_LIMITED with the configured wait, and a malformed one NOT_FOUND', async () => {
+    const fetch = throttled();
+    const driver = await started(fetch);
+
+    await expect(
+      firstValueFrom(
+        driver.fetchGames({ correlationId: 'c', externalIds: ['14593', '1942', 'not-a-number'] }).pipe(toArray()),
+      ),
+    ).resolves.toEqual([
+      expect.objectContaining({ externalId: 'not-a-number', status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND }),
+      {
+        correlationId: 'c',
+        externalId: '14593',
+        status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
+        retryAfterMs: 1,
+      },
+      {
+        correlationId: 'c',
+        externalId: '1942',
+        status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
+        retryAfterMs: 1,
+      },
+    ]);
+    expect(fetch.requests.filter(({ url }) => url.host === 'api.igdb.com')).toHaveLength(2);
+  });
+
   it('answers an expansion list RATE_LIMITED with the configured wait, alone', async () => {
     const driver = await started(throttled());
 
@@ -120,6 +147,16 @@ describe('IgdbDriver when IGDB throttles past its retry (#1770)', () => {
       await expect(
         firstValueFrom(driver.fetchGame({ correlationId: 'c', externalId: '14593' })),
       ).resolves.toMatchObject({ status: proto.ResultStatus.RESULT_STATUS_ERROR });
+    });
+
+    // An outage isn't about one game: it errors the stream, so no id reads as
+    // not found and the failing upstream isn't reported healthy (#928, #970).
+    it('error a batched fetch', async () => {
+      const driver = await started(igdbAnswering({ status: 500, statusText: 'Internal Server Error' }));
+
+      await expect(
+        firstValueFrom(driver.fetchGames({ correlationId: 'c', externalIds: ['14593', '1942'] }).pipe(toArray())),
+      ).rejects.toThrow();
     });
 
     it('answer a malformed external id NOT_FOUND (#970)', async () => {
