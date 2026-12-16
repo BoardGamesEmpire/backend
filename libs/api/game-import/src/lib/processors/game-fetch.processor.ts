@@ -8,7 +8,7 @@ import * as proto from '@boardgamesempire/proto-gateway';
 import { OnWorkerEvent, Processor } from '@nestjs/bullmq';
 import { Logger, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { DelayedError, Job } from 'bullmq';
+import { DelayedError, Job, UnrecoverableError } from 'bullmq';
 import { firstValueFrom } from 'rxjs';
 import { QueueNames } from '../constants/queue.constants';
 import { ImportJobStartedEvent } from '../events/import.events';
@@ -31,6 +31,19 @@ import { decideThrottle } from '../utils/throttle-decision';
 const DEFAULT_GATEWAY_THROTTLE_MAX_WAIT_HOURS = 24;
 
 const MS_PER_HOUR = 3_600_000;
+
+/**
+ * Whether a failed attempt is the job's last: its attempts are spent, or the
+ * error is one BullMQ doesn't retry. BullMQ reads an error as unrecoverable by
+ * its class or by its name (#928).
+ */
+function isFinalFailure(job: Job, error: Error): boolean {
+  return (
+    job.attemptsMade >= (job.opts.attempts ?? 1) ||
+    error instanceof UnrecoverableError ||
+    error.name === 'UnrecoverableError'
+  );
+}
 
 /**
  * Consumes fetch jobs in the gateway-worker. Each job calls a specific gateway's
@@ -234,8 +247,9 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
 
     // Only mark the DB job as failed after all retry attempts are exhausted.
     // BullMQ fires this event on every failed attempt; check attemptsMade vs
-    // attempts to distinguish the final failure.
-    if (job.attemptsMade < (job.opts.attempts ?? 1)) {
+    // attempts to distinguish the final failure. An unrecoverable failure is
+    // final on any attempt (#928).
+    if (!isFinalFailure(job, error)) {
       this.logger.warn(
         `${job.name} jobId=${jobId} attempt ${job.attemptsMade}/${job.opts.attempts ?? 1} failed: ${error.message}`,
       );

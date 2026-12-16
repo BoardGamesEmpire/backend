@@ -9,7 +9,7 @@ import * as proto from '@boardgamesempire/proto-gateway';
 import { NotFoundException } from '@nestjs/common';
 import type { EventEmitter2 } from '@nestjs/event-emitter';
 import type { Job } from 'bullmq';
-import { DelayedError } from 'bullmq';
+import { DelayedError, UnrecoverableError } from 'bullmq';
 import { of, throwError } from 'rxjs';
 import { JobNames } from '../constants/queue.constants';
 import { ImportJobFailedEvent, ImportJobStartedEvent } from '../events/import.events';
@@ -395,6 +395,50 @@ describe('GameFetchProcessor', () => {
       await processor.onFailed(makeJob({ attemptsMade: 2, attempts: 5 }), new Error('boom'));
       expect(db.job.update).not.toHaveBeenCalled();
       expect(runWith).not.toHaveBeenCalled();
+    });
+
+    // BullMQ doesn't retry an unrecoverable failure, so the first attempt is the
+    // last. Waiting for attemptsMade to reach attempts would leave the row
+    // Running for good (#928).
+    it('marks the row Failed with GATEWAY_THROTTLED when it gives up on its first attempt (#928)', async () => {
+      await processor.onFailed(makeJob({ attemptsMade: 1, attempts: 3 }), new GatewayThrottledTooLongError('bgg', 24));
+
+      expect(db.job.updateMany).toHaveBeenCalledWith({
+        where: { id: 'job-1', status: { in: [JobStatus.Pending, JobStatus.Running] } },
+        data: {
+          status: JobStatus.Failed,
+          error: expect.stringContaining('throttled'),
+          result: {
+            errorCode: 'GATEWAY_THROTTLED',
+            error: 'The game source stayed busy for too long. Try the import again later.',
+          },
+        },
+      });
+      expect(events.emit).toHaveBeenCalledWith(ImportJobFailedEvent.eventName, expect.any(ImportJobFailedEvent));
+      expect(batchCompletion.checkAndEmit).toHaveBeenCalledWith('batch-1');
+    });
+
+    // The envelope rejections in ActorAwareWorkerHost.process are unrecoverable
+    // too, and left their rows Running while attempts remained (#928).
+    it('treats a missing envelope (UnrecoverableError) as final', async () => {
+      await processor.onFailed(
+        makeJob({ attemptsMade: 1, attempts: 3 }),
+        new UnrecoverableError('Job gateway-fetch#1 missing __meta envelope'),
+      );
+
+      expect(db.job.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ status: JobStatus.Failed }) }),
+      );
+    });
+
+    it('treats an error that only carries the name UnrecoverableError as final, as BullMQ does', async () => {
+      const error = Object.assign(new Error('from another copy of bullmq'), { name: 'UnrecoverableError' });
+
+      await processor.onFailed(makeJob({ attemptsMade: 1, attempts: 3 }), error);
+
+      expect(db.job.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ status: JobStatus.Failed }) }),
+      );
     });
 
     it('marks the Job row Failed once attempts are exhausted, inside the actor scope', async () => {
