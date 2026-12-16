@@ -189,6 +189,24 @@ describe('assertDateTakesCheckIn (#1748)', () => {
       expect(refusalOf(row, 'self')).toBeUndefined();
       expect(refusalOf(row, 'host')).toBeUndefined();
     });
+
+    // Check-ins share the event's lock, so a host's first check-in can open
+    // the date after an attendee's read its clock. That open came later, so
+    // the attendee's is judged as one to a date nobody had opened, and is
+    // refused when it is too early (#1748).
+    it('judges a check-in on a date opened after its clock as one to a date nobody has opened (#1748)', () => {
+      const row = date({ startDate: at(3), endDate: at(7), openedAt: new Date(NOW.getTime() + 1) });
+
+      expect(refusalOf(row, 'self')).toMatchObject({ status: 400, code: 'CHECK_IN_NOT_OPEN_YET', opensAt: at(1) });
+      expect(refusalOf(row, 'host')).toBeUndefined();
+    });
+
+    it('takes a check-in by anyone to a date opened at the same instant as its clock (#1748)', () => {
+      const row = date({ startDate: at(3), endDate: at(7), openedAt: NOW });
+
+      expect(refusalOf(row, 'self')).toBeUndefined();
+      expect(refusalOf(row, 'host')).toBeUndefined();
+    });
   });
 
   describe('a date that takes no check-in', () => {

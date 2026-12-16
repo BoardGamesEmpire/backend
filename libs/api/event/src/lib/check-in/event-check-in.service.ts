@@ -118,14 +118,18 @@ export class EventCheckInService {
    * anyone in to this event's dates learns whether an attendee id is in it.
    *
    * The acting user's row is held `FOR KEY SHARE` first, then the event's
-   * row as a share, in the order `shareLiveEvent` sets out, and the date is
-   * read under that share. A host's open, end and reopen, a change to a
+   * row as a share, then the attendee's row as a share, in the order
+   * `shareLiveEvent` sets out. The attendee is read again under its share,
+   * which an RSVP and a removal each wait on, since each updates the row: one
+   * that committed after the first read is refused here, and none can land
+   * before the check-in commits. The date is read under the event's share. A
+   * host's open, end and reopen, a change to a
    * date's status, and the event's cancel all take the event's row `FOR NO
    * KEY UPDATE`, which a share conflicts with, so each takes turns with a
    * check-in and the check-in judges the date they left. Check-ins share the
    * lock and don't wait on each other; two first check-ins are settled by the
    * write that makes the date live ({@link checkInWithin}). The date is
-   * judged, and the check-in stamped, at the time the share was taken, as
+   * judged, and the check-in stamped, at the time the shares were taken, as
    * `readLiveClock` sets out for a write that stamps a date's live state: a
    * host's reopen that committed while the check-in waited is never stamped
    * after it.
@@ -141,13 +145,15 @@ export class EventCheckInService {
     try {
       written = await this.db.$transaction(async (tx) => {
         // First, as a chat write takes it: the account's deletion locks this
-        // row before the attendee's, and the insert below would otherwise
-        // take the two the other way round (#1748).
+        // row before the attendee's, and the attendee's share below would
+        // otherwise take the two the other way round (#1748).
         if (actingUserId !== null) {
           await tx.$queryRaw(Prisma.sql`SELECT id FROM users WHERE id = ${actingUserId} FOR KEY SHARE`);
         }
 
         await shareLiveEvent(tx, eventId);
+        const current = await shareAttendee(tx, attendee.id, eventId);
+        assertAttendeeTakesCheckIn(current, by);
         const decidedAt = new Date();
 
         const date = await tx.eventOccurrence.findUnique({
@@ -168,7 +174,13 @@ export class EventCheckInService {
         // leaves no check-in the caller was never told of.
         const named = await readableAttendees(tx, this.scopeComposer, [attendee.id]);
 
-        const outcome = await this.checkInWithin(tx, { eventId, occurrenceId }, attendee, actingUserId, clock);
+        const outcome = await this.checkInWithin(
+          tx,
+          { eventId, occurrenceId },
+          { ...attendee, removedAt: current.removedAt },
+          actingUserId,
+          clock,
+        );
 
         if (!outcome.created) {
           throw checkInAlreadyExists();
@@ -253,16 +265,10 @@ export class EventCheckInService {
 
     assert(attendee, new NotFoundException(t('errors.attendee.not_found', { attendeeId, eventId })));
 
-    if (attendee.removedAt !== null) {
-      throw checkInAttendeeRemoved();
-    }
-
-    // The RSVP is the event-wide one until each date has its own (#680), and
-    // it stops only the attendee themselves: a host who sees them arrive
-    // checks them in whatever they answered.
-    if (by === 'self' && attendee.status === EventParticipationStatus.NotAttending) {
-      throw checkInNotAttending(attendee.status);
-    }
+    // Refused here before any lock is taken, and again under the attendee's
+    // share in the write, where an RSVP or a removal that came between is
+    // seen.
+    assertAttendeeTakesCheckIn(attendee, by);
 
     return { actingUserId, attendee, by };
   }
@@ -303,13 +309,14 @@ export class EventCheckInService {
    * domain events once its transaction commits. Nothing here announces
    * anything.
    *
-   * `attendee` is the attendee's row as the caller read it: an attendee of
-   * the date's event who hasn't been removed. Nothing in the database ties a
+   * `attendee` is the attendee's row as the caller read it under its share,
+   * taken after the event's: an attendee of the date's event who hasn't been
+   * removed. The share keeps a removal from landing before the caller
+   * commits, since a removal updates the row. Nothing in the database ties a
    * check-in's attendee to its date's event, since the two are separate keys,
    * so this is asserted here rather than left to each caller: one that passes
    * an attendee of another event, or a removed one, fails loudly and writes
-   * nothing. The row is the caller's read, so a removal that lands after it
-   * isn't seen, and the check-in then counts as made just before the removal.
+   * nothing.
    *
    * An attendee who is checked in already is skipped, never raised: a failed
    * unique key would end the caller's transaction, so the write is `ON
@@ -361,15 +368,19 @@ export class EventCheckInService {
    * as they were.
    *
    * The check-in is read within the caller's delete ceiling, under the
-   * event's row lock as a share, before anything of the date's state, so a
+   * event's row lock as a share and its own row's lock, before anything of
+   * the date's state, so a
    * caller who may not undo it gets 403 and never a 400 that tells them the
    * date has ended (#677). One outside the ceiling answers 403 when it is one
    * of this date's, and 404 when it isn't. The date is then judged under the
    * same share, which a host's end and reopen and a cancel each wait on, at
-   * the time the request began, as `readLiveClock` sets out. Undos don't wait
-   * on each other, so the delete repeats the ceiling and the date, and one
-   * that lost a race to another answers 404, as one arriving second would
-   * (#1064).
+   * the time the request began, as `readLiveClock` sets out. The check-in's
+   * row is locked before it is read, as the delete would lock it, so the row
+   * read is the row deleted: the answer and the audit log's entry carry what
+   * was deleted, even when the account that made the check-in is deleted
+   * meanwhile, which empties `checkedInById`. A second undo of the same
+   * check-in waits on that lock, then finds no check-in and answers 404, as
+   * one arriving second would (#1064). The delete still repeats the ceiling.
    */
   async undoCheckIn(eventId: string, occurrenceId: string, checkInId: string): Promise<CheckInView> {
     const initiatedAt = new Date();
@@ -380,6 +391,7 @@ export class EventCheckInService {
     try {
       undone = await this.db.$transaction(async (tx) => {
         await shareLiveEvent(tx, eventId);
+        await tx.$queryRaw(Prisma.sql`SELECT id FROM event_check_ins WHERE id = ${checkInId} FOR UPDATE`);
 
         // eslint-disable-next-line no-restricted-syntax -- single-row read and delete by id, not a collection read
         const ceiling = this.abilityService.getCurrentResourceConditions(ResourceType.EventCheckIn, Action.delete);
@@ -438,6 +450,45 @@ type DateUnderLock = Prisma.EventOccurrenceGetPayload<{ select: typeof DATE_UNDE
 
 /** The attendee's row as {@link EventCheckInService.checkIn} reads it, within the date's event. */
 type CheckInTarget = Pick<EventAttendee, 'id' | 'eventId' | 'userId' | 'status' | 'removedAt'>;
+
+/** What a check-in reads again of its attendee, under the row's share. */
+type AttendeeUnderLock = Pick<EventAttendee, 'status' | 'removedAt'>;
+
+/**
+ * Takes the attendee's row `FOR SHARE`, after the event's share, and reads it
+ * again under it (#1748). An RSVP and a removal each take the event's share,
+ * then update this row, so they take the two in the same order as a check-in,
+ * and either waits for the other. The read before the transaction was not
+ * locked: a change that committed since then is seen here.
+ */
+async function shareAttendee(
+  tx: Prisma.TransactionClient,
+  attendeeId: string,
+  eventId: string,
+): Promise<AttendeeUnderLock> {
+  const [current] = await tx.$queryRaw<AttendeeUnderLock[]>(
+    Prisma.sql`SELECT status, removed_at AS "removedAt" FROM event_attendees WHERE id = ${attendeeId} AND event_id = ${eventId} FOR SHARE`,
+  );
+  assert(current, new NotFoundException(t('errors.attendee.not_found', { attendeeId, eventId })));
+
+  return current;
+}
+
+/**
+ * The attendee's own refusals (#1748): a removed attendee is checked in by
+ * nobody. The RSVP is the event-wide one until each date has its own (#680),
+ * and it stops only the attendee themselves: a host who sees them arrive
+ * checks them in whatever they answered.
+ */
+function assertAttendeeTakesCheckIn(attendee: AttendeeUnderLock, by: CheckInBy): void {
+  if (attendee.removedAt !== null) {
+    throw checkInAttendeeRemoved();
+  }
+
+  if (by === 'self' && attendee.status === EventParticipationStatus.NotAttending) {
+    throw checkInNotAttending(attendee.status);
+  }
+}
 
 /** A check-in's own columns, as the audit log keeps them: without the attendee it is served with. */
 function snapshotOf(checkIn: EventCheckIn): EventCheckIn {

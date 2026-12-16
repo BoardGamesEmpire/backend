@@ -23,6 +23,9 @@ import { EventCheckInService } from './event-check-in.service';
 import { CheckedInEvent, CheckInUndoneEvent } from './events/check-in.events';
 
 const COND = { id: 'sentinel-condition' };
+/** The attendee's row, read again under its share (#1748). */
+const ATTENDEE_SHARE =
+  'SELECT status, removed_at AS "removedAt" FROM event_attendees WHERE id = ? AND event_id = ? FOR SHARE';
 const HOUR = 60 * 60 * 1000;
 const NOW = new Date('2026-12-12T18:00:00.000Z');
 const at = (hours: number) => new Date(NOW.getTime() + hours * HOUR);
@@ -103,6 +106,24 @@ describe('EventCheckInService (#1748)', () => {
   // The check-ins already made to occ-1, by attendee.
   let checkedIn: Map<string, EventCheckIn>;
 
+  /**
+   * A row lock, recorded in order. The attendee's share reads the row again,
+   * as `attendees` holds it when the lock is taken.
+   */
+  const lockRow = (query: unknown) => {
+    const text = rawQueryText(query);
+    order.push(text);
+
+    if (!text.startsWith('SELECT status, removed_at')) {
+      return [];
+    }
+
+    const [id, eventId] = (query as Prisma.Sql).values;
+    return attendees
+      .filter((attendee) => attendee.id === id && attendee.eventId === eventId)
+      .map(({ status, removedAt }) => ({ status, removedAt }));
+  };
+
   beforeEach(async () => {
     errorLog = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     abilityService = createMockAbilityService();
@@ -143,10 +164,7 @@ describe('EventCheckInService (#1748)', () => {
       order.push('commit');
       return result;
     }) as never);
-    db.$queryRaw.mockImplementation((async (query: unknown) => {
-      order.push(rawQueryText(query));
-      return [];
-    }) as never);
+    db.$queryRaw.mockImplementation((async (query: unknown) => lockRow(query)) as never);
     // The event is live, before the list's read and under the write's lock (#1065).
     db.event.count.mockResolvedValue(1);
     db.systemSetting.findFirst.mockImplementation((async () => {
@@ -258,6 +276,26 @@ describe('EventCheckInService (#1748)', () => {
 
   const checkInSelf = () => service.checkIn('event-1', 'occ-1', {});
   const checkInOther = (attendeeId = 'att-other') => service.checkIn('event-1', 'occ-1', { attendeeId });
+
+  /**
+   * Each lock after the acting user's waits: the event's share until half an
+   * hour after the request began, the attendee's until an hour after. A
+   * clock read between the locks reads a time the write must not use.
+   */
+  const waitOnEachLock = () => {
+    db.$queryRaw.mockImplementation((async (query: unknown) => {
+      const rows = lockRow(query);
+      const text = rawQueryText(query);
+
+      if (text === 'SELECT id FROM events WHERE id = ? FOR SHARE') {
+        jest.setSystemTime(at(0.5));
+      } else if (text === ATTENDEE_SHARE) {
+        jest.setSystemTime(at(1));
+      }
+
+      return rows;
+    }) as never);
+  };
 
   describe('checkIn: who is checked in, and by whose authority', () => {
     // The route's check judges a check-in by type alone, and an event role is
@@ -473,6 +511,48 @@ describe('EventCheckInService (#1748)', () => {
         select: ATTENDEE_SUMMARY_SELECT,
       });
     });
+
+    /** While the event's share waits, `change` commits to the attendees. */
+    const commitWhileWaiting = (change: () => void) => {
+      db.$queryRaw.mockImplementation((async (query: unknown) => {
+        if (rawQueryText(query) === 'SELECT id FROM events WHERE id = ? FOR SHARE') {
+          change();
+        }
+
+        return lockRow(query);
+      }) as never);
+    };
+
+    // An RSVP and a removal take the event's share, then update the
+    // attendee's row, and the first read isn't locked. The attendee's share
+    // waits for either one, and reads the row it left (#1748).
+    it('refuses a check-in of an attendee removed after the first read, reading them again under their share (#1748)', async () => {
+      commitWhileWaiting(() => {
+        attendees = [ownAttendee(), otherAttendee({ removedAt: at(0) })];
+      });
+
+      await expectRefused(checkInOther, 400, 'CHECK_IN_ATTENDEE_REMOVED');
+      expect(order.filter((step) => /FOR /.test(step))).toContain(ATTENDEE_SHARE);
+      expect(db.eventOccurrence.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('refuses an attendee checking themselves in whose RSVP changed to Not attending after the first read (#1748, #680)', async () => {
+      commitWhileWaiting(() => {
+        attendees = [ownAttendee({ status: EventParticipationStatus.NotAttending }), otherAttendee()];
+      });
+
+      await expectRefused(checkInSelf, 400, 'CHECK_IN_NOT_ATTENDING', {
+        state: EventParticipationStatus.NotAttending,
+      });
+    });
+
+    it('lets a host check in an attendee whose RSVP changed to Not attending after the first read (#1748, #680)', async () => {
+      commitWhileWaiting(() => {
+        attendees = [ownAttendee(), otherAttendee({ status: EventParticipationStatus.NotAttending })];
+      });
+
+      await expect(checkInOther()).resolves.toMatchObject({ attendeeId: 'att-other' });
+    });
   });
 
   describe('checkIn: which dates take it', () => {
@@ -538,14 +618,15 @@ describe('EventCheckInService (#1748)', () => {
       ['an attendee checking themselves in', () => service.checkIn('event-1', 'occ-1', {})],
       ['a host checking someone else in', () => service.checkIn('event-1', 'occ-1', { attendeeId: 'att-other' })],
     ])(
-      "takes the acting user's row FOR KEY SHARE as the first lock, before the event's share, for %s (#1748)",
+      "takes the acting user's row FOR KEY SHARE as the first lock, before the event's share and the attendee's, for %s (#1748)",
       async (_, run) => {
         await run();
 
-        const locks = order.filter((step) => /^SELECT id FROM \w+ WHERE id = \? FOR /.test(step));
+        const locks = order.filter((step) => /^SELECT .+ FOR /.test(step));
         expect(locks).toEqual([
           'SELECT id FROM users WHERE id = ? FOR KEY SHARE',
           'SELECT id FROM events WHERE id = ? FOR SHARE',
+          ATTENDEE_SHARE,
         ]);
         const userLock = db.$queryRaw.mock.calls
           .map(([query]) => query as Prisma.Sql)
@@ -567,36 +648,29 @@ describe('EventCheckInService (#1748)', () => {
     });
 
     // A write that stamps a date's live state judges and stamps at the time
-    // it took the event's lock, the time its domain event carries, so no
-    // stamp is earlier than a change that committed while it waited (#1747).
-    it('judges the date, and stamps the check-in, at the time it took the share, after the lock waited (#1748)', async () => {
-      db.$queryRaw.mockImplementation((async (query: unknown) => {
-        order.push(rawQueryText(query));
-        jest.setSystemTime(at(0.5));
-        return [];
-      }) as never);
+    // it took its locks, the time its domain event carries, so no stamp is
+    // earlier than a change that committed while it waited (#1747).
+    it('judges the date, and stamps the check-in, at the time it took the shares, after the locks waited (#1748)', async () => {
+      waitOnEachLock();
 
       const checkIn = await checkInOther();
 
-      expect(checkIn.checkedInAt).toEqual(at(0.5));
-      expect(stored?.openedAt).toEqual(at(0.5));
-      expect(emitted(CheckInEvents.CheckedIn)[0].initiatedAt).toEqual(at(0.5));
-      expect(emitted(OccurrenceEvents.OccurrenceOpened)[0].initiatedAt).toEqual(at(0.5));
+      expect(checkIn.checkedInAt).toEqual(at(1));
+      expect(stored?.openedAt).toEqual(at(1));
+      expect(emitted(CheckInEvents.CheckedIn)[0].initiatedAt).toEqual(at(1));
+      expect(emitted(OccurrenceEvents.OccurrenceOpened)[0].initiatedAt).toEqual(at(1));
     });
 
     // The wait can outlast the opening window, and the check-in is judged
-    // when the share was taken, so the window that closed while it waited
+    // when the shares were taken, so the window that closed while it waited
     // refuses it (#1747).
-    it('refuses a check-in that waited on the lock past the close of the opening window (#1748)', async () => {
-      // The window closes half an hour after the request begins.
-      stored = date({ startDate: at(-20), endDate: at(-11.5) });
-      db.$queryRaw.mockImplementation((async (query: unknown) => {
-        order.push(rawQueryText(query));
-        jest.setSystemTime(at(1));
-        return [];
-      }) as never);
+    it('refuses a check-in that waited on the locks past the close of the opening window (#1748)', async () => {
+      // The window closes three quarters of an hour after the request
+      // begins: after the event's share is taken, and before the attendee's.
+      stored = date({ startDate: at(-20), endDate: at(-11.25) });
+      waitOnEachLock();
 
-      await expectRefused(checkInOther, 400, 'CHECK_IN_TOO_LATE', { closesAt: at(0.5) });
+      await expectRefused(checkInOther, 400, 'CHECK_IN_TOO_LATE', { closesAt: at(0.75) });
     });
 
     it('answers 404 for a date that isn’t in the event, writing nothing (#1748)', async () => {
@@ -610,10 +684,13 @@ describe('EventCheckInService (#1748)', () => {
     });
 
     it("answers the event's 404 from under the lock when the event is deleted, writing nothing (#1065, #1748)", async () => {
-      db.event.count.mockResolvedValue(0);
+      // There before the transaction, and gone once the share is taken.
+      db.event.count.mockResolvedValueOnce(1).mockResolvedValueOnce(0);
 
       await expect(checkInSelf()).rejects.toBeInstanceOf(NotFoundException);
 
+      expect(order).toContain('SELECT id FROM events WHERE id = ? FOR SHARE');
+      expect(db.event.count).toHaveBeenCalledTimes(2);
       expect(db.eventOccurrence.findUnique).not.toHaveBeenCalled();
       expect(checkedIn.size).toBe(0);
       expect(errorLog).not.toHaveBeenCalled();
@@ -1022,14 +1099,23 @@ describe('EventCheckInService (#1748)', () => {
       }) as never);
     };
 
-    it("shares the event's row lock, then reads the check-in within the delete ceiling, then the date and the clock, then deletes it (#1748)", async () => {
+    // The check-in's row is locked as the delete would lock it, before it is
+    // read, so the row read is the row deleted: a change to it, such as its
+    // maker's account being deleted, waits for the undo (#1748).
+    it("shares the event's row lock, locks the check-in's row, then reads it within the delete ceiling, then the date and the clock, then deletes it (#1748)", async () => {
       checkInIs(existing);
 
       await service.undoCheckIn('event-1', 'occ-1', 'ci-1');
 
       const lock = order.findIndex((step) => /^SELECT id FROM events WHERE id = \? FOR SHARE$/.test(step));
       expect(lock).toBeGreaterThanOrEqual(0);
-      expect(order.indexOf('check-in')).toBeGreaterThan(lock);
+      const rowLock = order.indexOf('SELECT id FROM event_check_ins WHERE id = ? FOR UPDATE');
+      expect(rowLock).toBeGreaterThan(lock);
+      expect(order.indexOf('check-in')).toBeGreaterThan(rowLock);
+      const rowLockQuery = db.$queryRaw.mock.calls
+        .map(([query]) => query as Prisma.Sql)
+        .find((query) => rawQueryText(query).startsWith('SELECT id FROM event_check_ins'));
+      expect(rowLockQuery?.values).toEqual(['ci-1']);
       expect(order.indexOf('date')).toBeGreaterThan(order.indexOf('check-in'));
       expect(order.indexOf('clock')).toBeGreaterThan(order.indexOf('check-in'));
       expect(order.indexOf('delete')).toBeGreaterThan(order.indexOf('date'));
@@ -1209,10 +1295,15 @@ describe('EventCheckInService (#1748)', () => {
     });
 
     it("answers the event's 404 from under the lock when the event is deleted (#1065, #1748)", async () => {
-      db.event.count.mockResolvedValue(0);
+      // There before the transaction, and gone once the share is taken.
+      db.event.count.mockResolvedValueOnce(1).mockResolvedValueOnce(0);
       checkInIs(existing);
 
       await expect(service.undoCheckIn('event-1', 'occ-1', 'ci-1')).rejects.toBeInstanceOf(NotFoundException);
+
+      expect(order).toContain('SELECT id FROM events WHERE id = ? FOR SHARE');
+      expect(db.event.count).toHaveBeenCalledTimes(2);
+      expect(db.eventCheckIn.findUnique).not.toHaveBeenCalled();
 
       expect(db.eventCheckIn.deleteMany).not.toHaveBeenCalled();
     });

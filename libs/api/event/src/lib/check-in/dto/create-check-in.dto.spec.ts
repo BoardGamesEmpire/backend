@@ -36,6 +36,13 @@ describe('CreateCheckInDto (#1748)', () => {
     );
   });
 
+  // Leaving the attendee out is the only way to check yourself in. A `null`
+  // would otherwise be taken for one left out, and check in the caller
+  // instead of the attendee they meant (#1748).
+  it('refuses a null attendee id (#1748)', async () => {
+    await expect(parse({ attendeeId: null })).resolves.toEqual(expect.objectContaining({ failed: ['attendeeId'] }));
+  });
+
   it('refuses an empty attendee id (#1748)', async () => {
     await expect(parse({ attendeeId: '' })).resolves.toEqual(expect.objectContaining({ failed: ['attendeeId'] }));
   });

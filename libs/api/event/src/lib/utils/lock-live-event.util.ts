@@ -113,22 +113,26 @@ export async function lockLiveEvent(tx: Prisma.TransactionClient, id: string): P
  *   deadlock for one of them.
  *   Sends and edits are refused in a cancelled event, so they can't.
  * - A check-in (`EventCheckInService.checkIn`, #1748): the acting user's row
- *   `FOR KEY SHARE`, then this as a share, then the check-in's row. Its
- *   insert takes `FOR KEY SHARE`, through its foreign keys, on the date's
- *   row, the attendee's and the acting user's, which it holds already. Last
- *   comes the date's row itself, for the `openedAt` stamp, as an `UPDATE`
- *   takes it. The stamp changes no key column, so it conflicts with no key
- *   share: two first check-ins each hold one on the date, and neither waits
- *   on the other's. The second waits only for the first's stamp, then
+ *   `FOR KEY SHARE`, then this as a share, then the attendee's row
+ *   `FOR SHARE`, then the check-in's row. An RSVP and a removal take this,
+ *   then the attendee's row, in the same order, so the attendee's share
+ *   makes each wait for the other, and a check-in never writes for an
+ *   attendee removed after it read them. The insert takes `FOR KEY SHARE`,
+ *   through its foreign keys, on the date's row, the attendee's and the
+ *   acting user's, which it holds already. Last comes the date's row
+ *   itself, for the `openedAt` stamp, as an `UPDATE` takes it. The stamp
+ *   changes no key column, so it conflicts with no key share: two first
+ *   check-ins each hold one on the date, and neither waits on the other's. The second waits only for the first's stamp, then
  *   matches no row. The stamp does wait for an availability vote
  *   (`submitAvailability`), which holds the date's row `FOR SHARE` after this
  *   share, and that vote waits on nothing a check-in holds. The user's row
  *   comes first for the reason a chat write's does: deleting the account
  *   locks it, then empties the attendee's `user_id`, a key column, which
  *   needs the attendee's row `FOR UPDATE`. Holding the user's row before the
- *   insert reaches the attendee's means a check-in and that deletion take
- *   the two rows in the same order, so one waits for the other. An undo
- *   takes this as a share, then the check-in's row.
+ *   attendee's means a check-in and that deletion take the two rows in the
+ *   same order, so one waits for the other. An undo
+ *   takes this as a share, then the check-in's row `FOR UPDATE`, before it
+ *   reads the check-in.
  * - None of these can wait on another in a cycle: each takes the event's row
  *   as a share, and shares never wait on each other.
  * - Removing a date writes to the nominations that name it while holding the

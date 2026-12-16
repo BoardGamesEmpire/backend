@@ -736,11 +736,16 @@ describe('checking in to a date (#1748)', () => {
     expect(made.map((checkedIn) => checkedIn.checkedInAt)).toContain(openedAt?.toISOString());
 
     await act(host, eventId, date.id, 'end').expect(201);
+    // The audit listener writes each entry on its own, so the end's landing
+    // doesn't mean the open's has: wait for the open too (#1748).
     await pollUntil(
       async () => {
-        const [ended, created] = await Promise.all([
+        const [ended, opened, created] = await Promise.all([
           db.client.auditLog.count({
             where: { event: 'event.occurrence.ended', subject: ResourceType.EventOccurrence, subjectId: date.id },
+          }),
+          db.client.auditLog.count({
+            where: { event: 'event.occurrence.opened', subject: ResourceType.EventOccurrence, subjectId: date.id },
           }),
           db.client.auditLog.count({
             where: {
@@ -751,10 +756,10 @@ describe('checking in to a date (#1748)', () => {
           }),
         ]);
 
-        return ended === 1 && created === 3 ? true : undefined;
+        return ended === 1 && opened >= 1 && created === 3 ? true : undefined;
       },
       {
-        description: `the audit entries for the three check-ins to date ${date.id} and its end`,
+        description: `the audit entries for the three check-ins to date ${date.id}, its open and its end`,
         timeoutMs: AUDIT_ROW_LANDS_MS,
       },
     );

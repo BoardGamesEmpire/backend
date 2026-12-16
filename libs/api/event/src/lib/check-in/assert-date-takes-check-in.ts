@@ -25,9 +25,14 @@ import { checkInNotOpenYet, checkInTooLate } from './check-in-refusals';
  * takes a host's check-in at any time and an attendee's own only once it is
  * live. Outside those times the refusal is a check-in's own, too early or too
  * late, never the open's.
+ *
+ * The date is judged as it stood at `clock.now`. Check-ins share the event's
+ * lock, so another first check-in can open the date after this one read its
+ * clock and before it read the date. That open is later than this check-in,
+ * so the check-in is judged as one to a date nobody has opened.
  */
 export function assertDateTakesCheckIn(date: LiveStateDate, clock: LiveClock, by: CheckInBy): void {
-  const { liveState } = deriveLiveState(date, clock);
+  const { liveState } = deriveLiveState(openedBy(date, clock.now), clock);
   assertLiveStateNotEnded(date, liveState);
 
   assertConfirmed(date);
@@ -55,4 +60,9 @@ export function assertDateTakesCheckIn(date: LiveStateDate, clock: LiveClock, by
   if (window.position === 'TooEarly') {
     throw checkInNotOpenYet(window.opensAt, by, hours.beforeStart);
   }
+}
+
+/** `date` as it stood at `now`: an open stamped later than `now` hadn't happened yet (#1748). */
+function openedBy(date: LiveStateDate, now: Date): LiveStateDate {
+  return date.openedAt !== null && date.openedAt.getTime() > now.getTime() ? { ...date, openedAt: null } : date;
 }
