@@ -77,6 +77,16 @@ export const LIVE_DATE_AUTO_END_HOURS = { min: 1, max: 72 } as const;
  */
 export const GATEWAY_THROTTLE_MAX_WAIT_HOURS = { min: 1, max: 168 } as const;
 
+/**
+ * How long before a date starts an attendee can check themselves in to it
+ * while nobody has opened it, in hours: from the start itself to 12 hours
+ * before, the earliest a host may open a date (#1747, #1748). Their check-in
+ * makes the date live. The default lives in the schema. A CHECK constraint
+ * holds the column to the same range (migration
+ * 20261211140000_self_check_in_hours), so a change here needs a migration too.
+ */
+export const SELF_CHECK_IN_HOURS_BEFORE_START = { min: 0, max: 12 } as const;
+
 /** Long enough for any host name (253), a user name or an address (254). */
 const MAX_MAIL_SETTING_LENGTH = 255;
 
@@ -329,6 +339,18 @@ export class UpdateSystemSettingsDto {
   @Min(LIVE_DATE_AUTO_END_HOURS.min, { message: i18nValidationMessage('validation.min') })
   @Max(LIVE_DATE_AUTO_END_HOURS.max, { message: i18nValidationMessage('validation.max') })
   liveDateAutoEndHours?: number;
+
+  @ApiPropertyOptional({
+    description:
+      'How long before a date starts an attendee can check themselves in to it while nobody has opened it, in hours. Their check-in makes the date live, so this is how early one arrival can start the night. 0 means from the start. Once a date is live, attendees check themselves in at any time. A change applies to the next check-in.',
+    minimum: SELF_CHECK_IN_HOURS_BEFORE_START.min,
+    maximum: SELF_CHECK_IN_HOURS_BEFORE_START.max,
+  })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsInt({ message: i18nValidationMessage('validation.isInt') })
+  @Min(SELF_CHECK_IN_HOURS_BEFORE_START.min, { message: i18nValidationMessage('validation.min') })
+  @Max(SELF_CHECK_IN_HOURS_BEFORE_START.max, { message: i18nValidationMessage('validation.max') })
+  selfCheckInHoursBeforeStart?: number;
 
   @ApiPropertyOptional({
     description:

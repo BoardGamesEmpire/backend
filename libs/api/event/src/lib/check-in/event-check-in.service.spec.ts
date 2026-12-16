@@ -1,6 +1,6 @@
 import type { EventAttendee, EventCheckIn, EventOccurrence } from '@bge/database';
 import { Action, EventParticipationStatus, OccurrenceStatus, Prisma, ResourceType } from '@bge/database';
-import { CodedHttpException } from '@bge/i18n';
+import { CodedHttpException, t } from '@bge/i18n';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
 import type { MockAbilityService, MockDatabaseService } from '@bge/testing';
 import {
@@ -63,7 +63,7 @@ const otherAttendee = (overrides: Partial<EventAttendee> = {}) =>
     ...overrides,
   });
 
-/** A guest a host added by name: an attendee row with no account. */
+/** An attendee without an account, whom a host added by name: an attendee row with no user. */
 const guest = (overrides: Partial<EventAttendee> = {}) =>
   makeEventAttendee({ id: 'att-guest', eventId: 'event-1', userId: null, guestName: 'Sam', ...overrides });
 
@@ -406,7 +406,9 @@ describe('EventCheckInService (#1748)', () => {
         otherAttendee({ status: EventParticipationStatus.NotAttending }),
       ];
 
-      await expectRefused(checkInSelf, 400, 'CHECK_IN_NOT_ATTENDING');
+      await expectRefused(checkInSelf, 400, 'CHECK_IN_NOT_ATTENDING', {
+        state: EventParticipationStatus.NotAttending,
+      });
       expect(db.$transaction).not.toHaveBeenCalled();
 
       const checkIn = await checkInOther();
@@ -424,10 +426,11 @@ describe('EventCheckInService (#1748)', () => {
       },
     );
 
-    // A guest added by name has no user, so nobody can be them: only a host's
-    // grant, which binds no attendee, checks them in. The subject carries the
-    // null user, which no self grant matches (#488, #1748).
-    it('a guest without an account is checked in by a host (#1748)', async () => {
+    // An attendee without an account has no user, so nobody can be them:
+    // only a host's grant, which binds no attendee, checks them in. The
+    // subject carries the null user, which no self grant matches (#488,
+    // #1748).
+    it('an attendee without an account is checked in by a host (#1748)', async () => {
       const checkIn = await checkInOther('att-guest');
 
       expect(abilityService.assertCurrentActorCan).toHaveBeenCalledWith(Action.create, ResourceType.EventCheckIn, {
@@ -500,6 +503,42 @@ describe('EventCheckInService (#1748)', () => {
           cancelledAt: true,
         }),
       });
+    });
+
+    // The insert takes the acting user's row as a key share through its
+    // foreign key, and the account's deletion locks that row before the
+    // attendee's. Taking the user's row first, as a chat write does, keeps
+    // the two from waiting on each other (#1748).
+    it.each([
+      ['an attendee checking themselves in', () => service.checkIn('event-1', 'occ-1', {})],
+      ['a host checking someone else in', () => service.checkIn('event-1', 'occ-1', { attendeeId: 'att-other' })],
+    ])(
+      "takes the acting user's row FOR KEY SHARE as the first lock, before the event's share, for %s (#1748)",
+      async (_, run) => {
+        await run();
+
+        const locks = order.filter((step) => /^SELECT id FROM \w+ WHERE id = \? FOR /.test(step));
+        expect(locks).toEqual([
+          'SELECT id FROM users WHERE id = ? FOR KEY SHARE',
+          'SELECT id FROM events WHERE id = ? FOR SHARE',
+        ]);
+        const userLock = db.$queryRaw.mock.calls
+          .map(([query]) => query as Prisma.Sql)
+          .find((query) => rawQueryText(query).startsWith('SELECT id FROM users'));
+        expect(userLock?.values).toEqual([MOCK_ACTING_USER_ID]);
+      },
+    );
+
+    // An actor who isn't a user has no row to hold (#802).
+    it('takes no user row for an actor who is not a user (#802, #1748)', async () => {
+      abilityService.getActingUserId.mockImplementation(() => {
+        throw new ForbiddenException('not a user');
+      });
+
+      await checkInOther();
+
+      expect(order.some((step) => /FROM users/.test(step))).toBe(false);
+      expect(order).toContain('SELECT id FROM events WHERE id = ? FOR SHARE');
     });
 
     // A write judges and stamps at the time its request began, the time its
@@ -581,6 +620,33 @@ describe('EventCheckInService (#1748)', () => {
       await expectRefused(checkInSelf, 400, 'CHECK_IN_NOT_OPEN_YET', { opensAt: at(1) });
 
       await expect(checkInOther()).resolves.toMatchObject({ attendeeId: 'att-other' });
+    });
+
+    // How early an attendee checks themselves in is the server's setting,
+    // read with the clock in the write's transaction, so an admin's change
+    // applies to the next check-in (#1748).
+    it('reads how early an attendee checks themselves in from the server setting, in the same read as the clock (#1748)', async () => {
+      stored = date({ startDate: at(3), endDate: at(7) });
+      db.systemSetting.findFirst.mockImplementation((async () => {
+        order.push('clock');
+        return { liveDateAutoEndHours: 12, selfCheckInHoursBeforeStart: 4 };
+      }) as never);
+
+      await expect(checkInSelf()).resolves.toMatchObject({ attendeeId: 'att-self' });
+      expect(db.systemSetting.findFirst).toHaveBeenCalledTimes(1);
+      expect(db.systemSetting.findFirst).toHaveBeenCalledWith({
+        select: { liveDateAutoEndHours: true, selfCheckInHoursBeforeStart: true },
+      });
+    });
+
+    it('refuses an attendee checking themselves in before the setting’s hours, saying when they can (#1748)', async () => {
+      stored = date({ startDate: at(1), endDate: at(5) });
+      db.systemSetting.findFirst.mockResolvedValue({
+        liveDateAutoEndHours: 12,
+        selfCheckInHoursBeforeStart: 0,
+      } as never);
+
+      await expectRefused(checkInSelf, 400, 'CHECK_IN_NOT_OPEN_YET', { opensAt: at(1) });
     });
 
     it('refuses an attendee checking themselves in to a date with no start until it is live, with a null opensAt (#1748)', async () => {
@@ -796,6 +862,19 @@ describe('EventCheckInService (#1748)', () => {
       expect(emitted(OccurrenceEvents.OccurrenceOpened)[0].actingUserId).toBeNull();
     });
 
+    // A check-in is a create, so a write its ceiling alone refused says so
+    // in a create's words (#1748).
+    it('answers 403 in a create’s words when the write matched no row, emitting nothing (#1748)', async () => {
+      db.eventCheckIn.createManyAndReturn.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('No record was found.', { code: 'P2025', clientVersion: 'test' }),
+      );
+
+      await expect(checkInSelf()).rejects.toThrow(new ForbiddenException(t('common.forbidden.create')));
+
+      expect(emitter.emit).not.toHaveBeenCalled();
+      expect(errorLog).not.toHaveBeenCalled();
+    });
+
     it('logs a failed write as a failure and rethrows it, emitting nothing (#238, #1748)', async () => {
       const failure = new Error('connection lost');
       db.eventCheckIn.createManyAndReturn.mockRejectedValue(failure);
@@ -808,7 +887,7 @@ describe('EventCheckInService (#1748)', () => {
   });
 
   describe('checkInWithin', () => {
-    const clock = { autoEndHours: 12, now: NOW };
+    const clock = { autoEndHours: 12, selfCheckInHoursBeforeStart: 2, now: NOW };
 
     // For a caller that checks an attendee in as part of its own write, such
     // as taking a seat (#1751): a duplicate is skipped, never raised, since a
@@ -816,7 +895,7 @@ describe('EventCheckInService (#1748)', () => {
     it('checks the attendee in when they aren’t already, and says whether it made the date live (#1748)', async () => {
       const outcome = await service.checkInWithin(
         db as unknown as Prisma.TransactionClient,
-        { id: 'occ-1', eventId: 'event-1' },
+        { eventId: 'event-1', occurrenceId: 'occ-1' },
         otherAttendee(),
         'user-host',
         clock,
@@ -842,7 +921,7 @@ describe('EventCheckInService (#1748)', () => {
 
       const outcome = await service.checkInWithin(
         db as unknown as Prisma.TransactionClient,
-        { id: 'occ-1', eventId: 'event-1' },
+        { eventId: 'event-1', occurrenceId: 'occ-1' },
         otherAttendee(),
         'user-host',
         clock,
@@ -863,7 +942,7 @@ describe('EventCheckInService (#1748)', () => {
       await expect(
         service.checkInWithin(
           db as unknown as Prisma.TransactionClient,
-          { id: 'occ-1', eventId: 'event-1' },
+          { eventId: 'event-1', occurrenceId: 'occ-1' },
           attendee,
           'user-host',
           clock,
@@ -895,7 +974,7 @@ describe('EventCheckInService (#1748)', () => {
       }) as never);
     };
 
-    it("shares the event's row lock, then deletes the check-in within the delete ceiling (#1748)", async () => {
+    it("shares the event's row lock, then reads the check-in within the delete ceiling, then the date and the clock, then deletes it (#1748)", async () => {
       checkInIs(existing);
 
       await service.undoCheckIn('event-1', 'occ-1', 'ci-1');
@@ -903,7 +982,15 @@ describe('EventCheckInService (#1748)', () => {
       const lock = order.findIndex((step) => /^SELECT id FROM events WHERE id = \? FOR SHARE$/.test(step));
       expect(lock).toBeGreaterThanOrEqual(0);
       expect(order.indexOf('check-in')).toBeGreaterThan(lock);
-      expect(order.indexOf('delete')).toBeGreaterThan(order.indexOf('check-in'));
+      expect(order.indexOf('date')).toBeGreaterThan(order.indexOf('check-in'));
+      expect(order.indexOf('clock')).toBeGreaterThan(order.indexOf('check-in'));
+      expect(order.indexOf('delete')).toBeGreaterThan(order.indexOf('date'));
+      expect(order.indexOf('delete')).toBeGreaterThan(order.indexOf('clock'));
+      expect(order.some((step) => /FOR NO KEY UPDATE/.test(step))).toBe(false);
+      expect(db.eventOccurrence.findUnique).toHaveBeenCalledWith({
+        where: { id: 'occ-1', eventId: 'event-1' },
+        select: expect.objectContaining({ status: true, openedAt: true, endedAt: true, cancelledAt: true }),
+      });
       expect(abilityService.getCurrentResourceConditions).toHaveBeenCalledWith(
         ResourceType.EventCheckIn,
         Action.delete,
@@ -917,7 +1004,7 @@ describe('EventCheckInService (#1748)', () => {
       });
     });
 
-    it('answers with the check-in it removed and its attendee, and emits its removal after the commit (#1748)', async () => {
+    it('answers with the check-in it removed and its attendee, and emits its undo after the commit (#1748)', async () => {
       checkInIs(existing);
 
       const removed = await service.undoCheckIn('event-1', 'occ-1', 'ci-1');
@@ -927,7 +1014,7 @@ describe('EventCheckInService (#1748)', () => {
       expect(emitter.emit).toHaveBeenCalledTimes(1);
       const [name, event] = emitter.emit.mock.calls[0];
       expect(name).toBe(CheckInEvents.CheckInUndone);
-      expect(name).toBe('event.check_in.removed');
+      expect(name).toBe('event.check_in.undone');
       expect(event).toBeInstanceOf(CheckInUndoneEvent);
       expect(event.action).toBe('delete');
       expect(event.subject).toBe(ResourceType.EventCheckIn);
@@ -955,14 +1042,82 @@ describe('EventCheckInService (#1748)', () => {
       expect(emitter.emit.mock.calls.map(([name]) => name)).toEqual([CheckInEvents.CheckInUndone]);
     });
 
-    // A host corrects the record after the night too: an undo reads nothing
-    // of the date's state, so an ended date doesn't refuse it (#1748).
-    it('undoes a check-in to a date that has ended (#1748)', async () => {
+    // An ended date takes no change but a play, and an undo goes through the
+    // shared guard every other change does: a host reopens the date to
+    // correct who came (#1747, #1748).
+    it('refuses an undo of a check-in to a date a host ended with OCCURRENCE_ENDED, deleting nothing (#1748)', async () => {
       stored = liveDate({ endedAt: at(0) });
       checkInIs(existing);
 
+      const refusal = await refusalOf(() => service.undoCheckIn('event-1', 'occ-1', 'ci-1'));
+
+      expect(refusal.getStatus()).toBe(400);
+      expect(refusal.getResponse()).toMatchObject({
+        code: 'OCCURRENCE_ENDED',
+        message: t('errors.occurrence.live.ended'),
+      });
+      expect(db.eventCheckIn.deleteMany).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
+      expect(errorLog).not.toHaveBeenCalled();
+    });
+
+    // A date cancelled while it was live ended with its cancel, and can't be
+    // reopened, so the refusal says so in the cancelled wording (#1747, #1748).
+    it('refuses an undo of a check-in to a date cancelled while live with OCCURRENCE_ENDED in the cancelled wording (#1748)', async () => {
+      stored = liveDate({ status: OccurrenceStatus.Cancelled, cancelledAt: at(0) });
+      checkInIs(existing);
+
+      const refusal = await refusalOf(() => service.undoCheckIn('event-1', 'occ-1', 'ci-1'));
+
+      expect(refusal.getResponse()).toMatchObject({
+        code: 'OCCURRENCE_ENDED',
+        message: t('errors.occurrence.live.ended_cancelled'),
+      });
+      expect(db.eventCheckIn.deleteMany).not.toHaveBeenCalled();
+    });
+
+    // Nothing writes the end of a date that runs out on its own, so the
+    // guard works it out from the setting, as every read does (#1747).
+    it('refuses an undo of a check-in to a date past its automatic end with OCCURRENCE_ENDED (#1748)', async () => {
+      stored = date({ startDate: at(-2), endDate: null, openedAt: at(-2) });
+      db.systemSetting.findFirst.mockResolvedValue({ liveDateAutoEndHours: 1 } as never);
+      checkInIs(existing);
+
+      const refusal = await refusalOf(() => service.undoCheckIn('event-1', 'occ-1', 'ci-1'));
+
+      expect(refusal.getResponse()).toMatchObject({ code: 'OCCURRENCE_ENDED' });
+      expect(db.eventCheckIn.deleteMany).not.toHaveBeenCalled();
+    });
+
+    // A write judges the date at the time its request began, however long it
+    // waited for the lock (#1747).
+    it('judges the date at the time the request began (#1748)', async () => {
+      // The date ends on its own ten hours after the request begins, and the
+      // wait for the lock outlasts it.
+      stored = date({ startDate: at(-2), endDate: null, openedAt: at(-2) });
+      checkInIs(existing);
+      db.$queryRaw.mockImplementation((async (query: unknown) => {
+        order.push(rawQueryText(query));
+        jest.setSystemTime(at(11));
+        return [];
+      }) as never);
+
       await expect(service.undoCheckIn('event-1', 'occ-1', 'ci-1')).resolves.toMatchObject({ id: 'ci-1' });
+      expect(emitted(CheckInEvents.CheckInUndone)[0].initiatedAt).toEqual(NOW);
+    });
+
+    // The actor's authority is decided before the date's state, so a caller
+    // who may not undo the check-in learns nothing of the date from a 400
+    // (#677, #1748).
+    it('answers 403 before anything about the date, to a caller outside the ceiling of a check-in to an ended date (#1748)', async () => {
+      stored = liveDate({ endedAt: at(0) });
+      checkInIs(existing, { withinCeiling: false });
+
+      await expect(service.undoCheckIn('event-1', 'occ-1', 'ci-1')).rejects.toBeInstanceOf(ForbiddenException);
+
       expect(db.eventOccurrence.findUnique).not.toHaveBeenCalled();
+      expect(db.systemSetting.findFirst).not.toHaveBeenCalled();
+      expect(db.eventCheckIn.deleteMany).not.toHaveBeenCalled();
     });
 
     it('answers 404 CHECK_IN_NOT_FOUND for a check-in that isn’t one of the date’s, deleting nothing (#1748)', async () => {

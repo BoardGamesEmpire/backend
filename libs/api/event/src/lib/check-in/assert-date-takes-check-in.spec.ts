@@ -6,7 +6,7 @@ import type { CheckInBy } from './check-in-refusals';
 
 const HOUR = 60 * 60 * 1000;
 const NOW = new Date('2026-12-12T18:00:00.000Z');
-const CLOCK: LiveClock = { autoEndHours: 12, now: NOW };
+const CLOCK: LiveClock = { autoEndHours: 12, selfCheckInHoursBeforeStart: 2, now: NOW };
 const at = (hours: number) => new Date(NOW.getTime() + hours * HOUR);
 
 /** A Confirmed date nobody has opened, which starts in an hour and runs four, with `overrides`. */
@@ -70,6 +70,57 @@ describe('assertDateTakesCheckIn (#1748)', () => {
       expect(refusalOf(row, 'self', { ...CLOCK, now: new Date(NOW.getTime() - 1) })).toMatchObject({
         code: 'CHECK_IN_NOT_OPEN_YET',
         opensAt: NOW,
+      });
+    });
+
+    // How early an attendee checks themselves in is the server's setting,
+    // read with the clock, so an admin's change applies to the next check-in
+    // (#1748).
+    it('counts the attendee’s own hours from the setting: at 4, takes one exactly 4 hours before the start and refuses one a moment sooner, saying 4 hours (#1748)', () => {
+      const clock = { ...CLOCK, selfCheckInHoursBeforeStart: 4 };
+      const row = date({ startDate: at(4), endDate: at(8) });
+
+      expect(refusalOf(row, 'self', clock)).toBeUndefined();
+      expect(refusalOf(row, 'self', { ...clock, now: new Date(NOW.getTime() - 1) })).toMatchObject({
+        code: 'CHECK_IN_NOT_OPEN_YET',
+        opensAt: NOW,
+        message: t('errors.event_check_in.not_open_yet.self', { hours: 4 }),
+      });
+    });
+
+    // At 0 an attendee waits for the start, and the message says so rather
+    // than "0 hours before" (#1748).
+    it('at 0 hours, takes the attendee’s own check-in from the start, and refuses one a moment sooner in words for the start (#1748)', () => {
+      const clock = { ...CLOCK, selfCheckInHoursBeforeStart: 0 };
+      const row = date({ startDate: NOW, endDate: at(4) });
+
+      expect(refusalOf(row, 'self', clock)).toBeUndefined();
+      expect(refusalOf(row, 'self', { ...clock, now: new Date(NOW.getTime() - 1) })).toMatchObject({
+        code: 'CHECK_IN_NOT_OPEN_YET',
+        opensAt: NOW,
+        message: t('errors.event_check_in.not_open_yet.self_at_start'),
+      });
+    });
+
+    it('at 1 hour, says "an hour" rather than "1 hours" (#1748)', () => {
+      const row = date({ startDate: at(2), endDate: at(6) });
+
+      expect(refusalOf(row, 'self', { ...CLOCK, selfCheckInHoursBeforeStart: 1 })).toMatchObject({
+        code: 'CHECK_IN_NOT_OPEN_YET',
+        opensAt: at(1),
+        message: t('errors.event_check_in.not_open_yet.self_one_hour'),
+      });
+    });
+
+    // The setting moves only the attendee's own bound: a host's stays the
+    // opening window's (#1747, #1748).
+    it("leaves a host's bound at the opening window whatever the setting (#1748)", () => {
+      const row = date({ startDate: at(13), endDate: at(17) });
+
+      expect(refusalOf(row, 'host', { ...CLOCK, selfCheckInHoursBeforeStart: 12 })).toMatchObject({
+        code: 'CHECK_IN_NOT_OPEN_YET',
+        opensAt: at(1),
+        message: t('errors.event_check_in.not_open_yet.host', { hours: 12 }),
       });
     });
 
@@ -170,7 +221,7 @@ describe('assertDateTakesCheckIn (#1748)', () => {
 
         // Control: on the default 12 hours the same date is live.
         expect(refusalOf(row, by)).toBeUndefined();
-        expect(refusalOf(row, by, { autoEndHours: 1, now: NOW })).toMatchObject({
+        expect(refusalOf(row, by, { ...CLOCK, autoEndHours: 1 })).toMatchObject({
           status: 400,
           code: 'OCCURRENCE_ENDED',
         });

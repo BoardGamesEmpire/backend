@@ -10,18 +10,21 @@ import {
 import { t } from '@bge/i18n';
 import { AbilityService, resolveActingUserIdOrNull, ScopeComposer } from '@bge/permissions';
 import type { PaginatedRows, PaginationQueryDto } from '@bge/shared';
-import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import assert from 'node:assert';
 import { readableAttendees } from '../attendee/attendee-summary';
 import { assertEventExists, resolveActingAttendeeId } from '../event-access.helpers';
 import { OccurrenceEvents } from '../occurrence/constants';
-import { rethrowDateWriteFailure } from '../occurrence/date-write';
-import { OccurrenceLiveChangedEvent } from '../occurrence/events/occurrence.events';
+import type { DateRef } from '../occurrence/date-write';
+import { readWithinCeiling, rethrowDateWriteFailure } from '../occurrence/date-write';
+import { liveSnapshotOf, OccurrenceLiveChangedEvent } from '../occurrence/events/occurrence.events';
 import type { LiveClock } from '../occurrence/live-state';
 import { LIVE_STATE_DATE_SELECT, readLiveClock } from '../occurrence/live-state';
+import { assertDateNotEnded } from '../occurrence/live/assert-date-not-ended';
 import { shareLiveEvent } from '../utils/lock-live-event.util';
 import { assertDateTakesCheckIn } from './assert-date-takes-check-in';
+import type { CheckInBy } from './check-in-refusals';
 import {
   checkInAlreadyExists,
   checkInAttendeeRemoved,
@@ -113,17 +116,93 @@ export class EventCheckInService {
    * an attendee who isn't in the event too, so only a caller who may check
    * anyone in to this event's dates learns whether an attendee id is in it.
    *
-   * The date is read under the event's row lock, taken as a share. A host's
-   * open, end and reopen, a change to a date's status, and the event's cancel
-   * all take that row `FOR NO KEY UPDATE`, which a share conflicts with, so
-   * each takes turns with a check-in and the check-in judges the date they
-   * left. Check-ins share the lock and don't wait on each other; two first
-   * check-ins are settled by the write that makes the date live
-   * ({@link checkInWithin}). The date is judged, and the check-in stamped, at
-   * the time the request began, as `readLiveClock` sets out.
+   * The acting user's row is held `FOR KEY SHARE` first, then the event's
+   * row as a share, in the order `shareLiveEvent` sets out, and the date is
+   * read under that share. A host's open, end and reopen, a change to a
+   * date's status, and the event's cancel all take the event's row `FOR NO
+   * KEY UPDATE`, which a share conflicts with, so each takes turns with a
+   * check-in and the check-in judges the date they left. Check-ins share the
+   * lock and don't wait on each other; two first check-ins are settled by the
+   * write that makes the date live ({@link checkInWithin}). The date is
+   * judged, and the check-in stamped, at the time the request began, as
+   * `readLiveClock` sets out.
    */
   async checkIn(eventId: string, occurrenceId: string, dto: CreateCheckInDto): Promise<CheckInView> {
     const initiatedAt = new Date();
+    const { attendee, by, actingUserId } = await this.resolveTarget(eventId, occurrenceId, dto);
+
+    let written: { checkIn: CheckInView; date: DateUnderLock; opened: boolean };
+
+    try {
+      written = await this.db.$transaction(async (tx) => {
+        // First, as a chat write takes it: the account's deletion locks this
+        // row before the attendee's, and the insert below would otherwise
+        // take the two the other way round (#1748).
+        if (actingUserId !== null) {
+          await tx.$queryRaw(Prisma.sql`SELECT id FROM users WHERE id = ${actingUserId} FOR KEY SHARE`);
+        }
+
+        await shareLiveEvent(tx, eventId);
+
+        const date = await tx.eventOccurrence.findUnique({
+          where: { id: occurrenceId, eventId },
+          select: DATE_UNDER_LOCK_SELECT,
+        });
+        assert(date, new NotFoundException(t('errors.occurrence.not_found', { occurrenceId, eventId })));
+
+        const clock = await readLiveClock(tx, initiatedAt);
+        assertDateTakesCheckIn(date, clock, by);
+
+        // Read before the write, so the write's row locks are held no
+        // longer than the write, and in its transaction, so a failed read
+        // leaves no check-in the caller was never told of.
+        const named = await readableAttendees(tx, this.scopeComposer, [attendee.id]);
+
+        const outcome = await this.checkInWithin(tx, { eventId, occurrenceId }, attendee, actingUserId, clock);
+
+        if (!outcome.created) {
+          throw checkInAlreadyExists();
+        }
+
+        return {
+          checkIn: { ...outcome.checkIn, attendee: named.get(attendee.id) ?? null },
+          date,
+          opened: outcome.opened,
+        };
+      });
+    } catch (error) {
+      rethrowDateWriteFailure(
+        this.logger,
+        error,
+        `Checking attendee ${attendee.id} in to occurrence ${occurrenceId} of event ${eventId}`,
+        'common.forbidden.create',
+      );
+    }
+
+    const { checkIn, date, opened } = written;
+
+    this.eventEmitter.emit(CheckedInEvent.eventName, new CheckedInEvent(snapshotOf(checkIn), initiatedAt));
+
+    if (opened) {
+      this.emitOpened(eventId, date, checkIn, actingUserId, initiatedAt);
+    }
+
+    return checkIn;
+  }
+
+  /**
+   * Who {@link checkIn} checks in, by whose rules, and on whose authority
+   * (#1748): the attendee's row, read within the date's event, `self` or
+   * `host`, and the acting user, or `null` when the actor is not a user
+   * (#802). It refuses a caller who may not check this attendee in with 403,
+   * then an attendee who isn't in the event with 404, then the attendee's own
+   * refusals, all before anything of the date is read.
+   */
+  private async resolveTarget(
+    eventId: string,
+    occurrenceId: string,
+    dto: CreateCheckInDto,
+  ): Promise<{ actingUserId: string | null; attendee: CheckInTarget; by: CheckInBy }> {
     const actingUserId = resolveActingUserIdOrNull(this.abilityService);
 
     // Nobody named is the acting user, who has an attendee row only as an
@@ -138,8 +217,8 @@ export class EventCheckInService {
       select: { id: true, eventId: true, userId: true, status: true, removedAt: true },
     });
 
-    // A guest added by name has no user, so nobody checks in as them. Nor as
-    // an attendee who isn't in the event.
+    // An attendee without an account has no user, so nobody checks in as
+    // them. Nor as an attendee who isn't in the event.
     const attendeeUserId = attendee?.userId ?? null;
     const by = attendeeUserId !== null && attendeeUserId === actingUserId ? 'self' : 'host';
 
@@ -148,7 +227,7 @@ export class EventCheckInService {
     // lets a participant of any event check in anyone anywhere. Bind it to
     // the row about to be written: the self grant names the actor's own
     // attendee row and the event, a host's the date's event (#458). The date
-    // is read below as one of this event's, so the subject can say so here.
+    // is read later as one of this event's, so the subject can say so here.
     //
     // It runs before the 404 below, on a subject that has no user when the
     // attendee isn't in the event. No self grant matches that, so only a
@@ -171,83 +250,42 @@ export class EventCheckInService {
     // it stops only the attendee themselves: a host who sees them arrive
     // checks them in whatever they answered.
     if (by === 'self' && attendee.status === EventParticipationStatus.NotAttending) {
-      throw checkInNotAttending();
+      throw checkInNotAttending(attendee.status);
     }
 
-    let written: { checkIn: CheckInView; date: DateUnderLock; opened: boolean };
+    return { actingUserId, attendee, by };
+  }
 
-    try {
-      written = await this.db.$transaction(async (tx) => {
-        await shareLiveEvent(tx, eventId);
-
-        const date = await tx.eventOccurrence.findUnique({
-          where: { id: occurrenceId, eventId },
-          select: DATE_UNDER_LOCK_SELECT,
-        });
-        assert(date, new NotFoundException(t('errors.occurrence.not_found', { occurrenceId, eventId })));
-
-        const clock = await readLiveClock(tx, initiatedAt);
-        assertDateTakesCheckIn(date, clock, by);
-
-        // Read before the write, so the write's row locks are held no
-        // longer than the write, and in its transaction, so a failed read
-        // leaves no check-in the caller was never told of.
-        const named = await readableAttendees(tx, this.scopeComposer, [attendee.id]);
-
-        const outcome = await this.checkInWithin(tx, { id: occurrenceId, eventId }, attendee, actingUserId, clock);
-
-        if (!outcome.created) {
-          throw checkInAlreadyExists();
-        }
-
-        return {
-          checkIn: { ...outcome.checkIn, attendee: named.get(attendee.id) ?? null },
-          date,
-          opened: outcome.opened,
-        };
-      });
-    } catch (error) {
-      rethrowDateWriteFailure(
-        this.logger,
-        error,
-        `Checking attendee ${attendee.id} in to occurrence ${occurrenceId} of event ${eventId}`,
-        'common.forbidden.update',
-      );
-    }
-
-    const { checkIn, date, opened } = written;
-
-    this.eventEmitter.emit(CheckedInEvent.eventName, new CheckedInEvent(snapshotOf(checkIn), initiatedAt));
-
-    if (opened) {
-      // The same event a host's open emits, so the audit log and every
-      // listener see one kind of open. `via` tells them apart: this one
-      // notifies nobody (#1747).
-      this.eventEmitter.emit(
-        OccurrenceEvents.OccurrenceOpened,
-        new OccurrenceLiveChangedEvent(
-          { id: occurrenceId, eventId, openedAt: date.openedAt, endedAt: date.endedAt, reopenedAt: date.reopenedAt },
-          {
-            id: occurrenceId,
-            eventId,
-            openedAt: checkIn.checkedInAt,
-            endedAt: date.endedAt,
-            reopenedAt: date.reopenedAt,
-          },
-          { occurrenceLabel: date.label, actingUserId, via: 'check_in' },
-          initiatedAt,
-        ),
-      );
-    }
-
-    return checkIn;
+  /**
+   * Announces that a check-in made the date live (#1748), once its write has
+   * committed. It is the same event a host's open emits, so the audit log and
+   * every listener see one kind of open. `via` tells them apart: this one
+   * notifies nobody (#1747).
+   */
+  private emitOpened(
+    eventId: string,
+    date: DateUnderLock,
+    checkIn: CheckInView,
+    actingUserId: string | null,
+    initiatedAt: Date,
+  ): void {
+    this.eventEmitter.emit(
+      OccurrenceEvents.OccurrenceOpened,
+      new OccurrenceLiveChangedEvent(
+        liveSnapshotOf({ ...date, eventId }),
+        liveSnapshotOf({ ...date, eventId, openedAt: checkIn.checkedInAt }),
+        { occurrenceLabel: date.label, actingUserId, via: 'check_in' },
+        initiatedAt,
+      ),
+    );
   }
 
   /**
    * Writes a check-in inside the caller's transaction, and makes the date
    * live when it is the first to a date nobody has opened (#1748). For
    * {@link checkIn}, and for a write that checks an attendee in as part of
-   * its own.
+   * its own, such as taking a seat at a table (#1751), whose caller runs
+   * {@link assertDateTakesCheckIn} itself first.
    *
    * The caller holds the event's row lock, has checked that the date takes a
    * check-in at `clock.now` ({@link assertDateTakesCheckIn}), and emits the
@@ -274,18 +312,18 @@ export class EventCheckInService {
    */
   async checkInWithin(
     tx: Prisma.TransactionClient,
-    occurrence: { eventId: string; id: string },
+    { eventId, occurrenceId }: DateRef,
     attendee: Pick<EventAttendee, 'eventId' | 'id' | 'removedAt'>,
     checkedInById: string | null,
     clock: LiveClock,
   ): Promise<CheckInOutcome> {
     assert(
-      attendee.eventId === occurrence.eventId && attendee.removedAt === null,
-      `A check-in needs a current attendee of the date's event: attendee ${attendee.id} isn't one of event ${occurrence.eventId}`,
+      attendee.eventId === eventId && attendee.removedAt === null,
+      `A check-in needs a current attendee of the date's event: attendee ${attendee.id} is another event's, or was removed from event ${eventId}`,
     );
 
     const [checkIn] = await tx.eventCheckIn.createManyAndReturn({
-      data: [{ occurrenceId: occurrence.id, attendeeId: attendee.id, checkedInAt: clock.now, checkedInById }],
+      data: [{ occurrenceId, attendeeId: attendee.id, checkedInAt: clock.now, checkedInById }],
       skipDuplicates: true,
     });
 
@@ -294,7 +332,7 @@ export class EventCheckInService {
     }
 
     const { count } = await tx.eventOccurrence.updateMany({
-      where: { id: occurrence.id, eventId: occurrence.eventId, status: OccurrenceStatus.Confirmed, openedAt: null },
+      where: { id: occurrenceId, eventId, status: OccurrenceStatus.Confirmed, openedAt: null },
       data: { openedAt: clock.now },
     });
 
@@ -304,14 +342,23 @@ export class EventCheckInService {
   /**
    * Undoes a check-in, which deletes it (#1748). The date stays as it is: one
    * that went live on this check-in stays live, since it did go live and a
-   * host can end it. Nothing of the date's state is read, so a host can
-   * correct who came after the date has ended.
+   * host can end it.
+   *
+   * An ended date takes no undo, as it takes no other change but a play
+   * (`assertDateNotEnded`, #1747): a host reopens it to correct who came. A
+   * date cancelled while it was live can't be reopened, so its check-ins stay
+   * as they were.
    *
    * The check-in is read within the caller's delete ceiling, under the
-   * event's row lock as a share. One outside the ceiling answers 403 when it
-   * is one of this date's, and 404 when it isn't. Undos don't wait on each
-   * other, so the delete repeats the ceiling and the date, and one that lost
-   * a race to another answers 404, as one arriving second would (#1064).
+   * event's row lock as a share, before anything of the date's state, so a
+   * caller who may not undo it gets 403 and never a 400 that tells them the
+   * date has ended (#677). One outside the ceiling answers 403 when it is one
+   * of this date's, and 404 when it isn't. The date is then judged under the
+   * same share, which a host's end and reopen and a cancel each wait on, at
+   * the time the request began, as `readLiveClock` sets out. Undos don't wait
+   * on each other, so the delete repeats the ceiling and the date, and one
+   * that lost a race to another answers 404, as one arriving second would
+   * (#1064).
    */
   async undoCheckIn(eventId: string, occurrenceId: string, checkInId: string): Promise<CheckInView> {
     const initiatedAt = new Date();
@@ -325,13 +372,23 @@ export class EventCheckInService {
         const ceiling = this.abilityService.getCurrentResourceConditions(ResourceType.EventCheckIn, Action.delete);
         const ofDate = { id: checkInId, occurrenceId, occurrence: { is: { eventId } } };
 
-        const existing = await tx.eventCheckIn.findUnique({ where: { ...ofDate, AND: ceiling } });
+        const existing = await readWithinCeiling(
+          {
+            withinCeiling: () => tx.eventCheckIn.findUnique({ where: { ...ofDate, AND: ceiling } }),
+            present: () => tx.eventCheckIn.findUnique({ where: ofDate, select: { id: true } }),
+          },
+          checkInNotFound,
+          'common.forbidden.remove',
+        );
 
-        if (!existing) {
-          const present = await tx.eventCheckIn.findUnique({ where: ofDate, select: { id: true } });
-          assert(present, checkInNotFound());
-          throw new ForbiddenException(t('common.forbidden.remove'));
-        }
+        // The check-in is one of this date's, and the share keeps the date
+        // from being removed, so the date is there to read.
+        const date = await tx.eventOccurrence.findUnique({
+          where: { id: occurrenceId, eventId },
+          select: LIVE_STATE_DATE_SELECT,
+        });
+        assert(date, new NotFoundException(t('errors.occurrence.not_found', { occurrenceId, eventId })));
+        assertDateNotEnded(date, await readLiveClock(tx, initiatedAt));
 
         // Read before the delete, in its transaction, so a failed read
         // leaves the check-in where it was.
@@ -365,6 +422,9 @@ const DATE_UNDER_LOCK_SELECT = {
 } as const satisfies Prisma.EventOccurrenceSelect;
 
 type DateUnderLock = Prisma.EventOccurrenceGetPayload<{ select: typeof DATE_UNDER_LOCK_SELECT }>;
+
+/** The attendee's row as {@link EventCheckInService.checkIn} reads it, within the date's event. */
+type CheckInTarget = Pick<EventAttendee, 'id' | 'eventId' | 'userId' | 'status' | 'removedAt'>;
 
 /** A check-in's own columns, as the audit log keeps them: without the attendee it is served with. */
 function snapshotOf(checkIn: EventCheckIn): EventCheckIn {

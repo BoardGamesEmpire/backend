@@ -107,6 +107,16 @@ export class OccurrenceStatusChangedEvent extends MutationEvent<EventOccurrence>
 type OccurrenceLiveSnapshot = Readonly<Pick<EventOccurrence, 'id' | 'eventId' | 'openedAt' | 'endedAt' | 'reopenedAt'>>;
 
 /**
+ * A date's {@link OccurrenceLiveSnapshot}, taken from a row that may carry
+ * more, so the audit entry keeps the live columns alone (#1747, #1748).
+ */
+export function liveSnapshotOf(row: Pick<EventOccurrence, keyof OccurrenceLiveSnapshot>): OccurrenceLiveSnapshot {
+  const { id, eventId, openedAt, endedAt, reopenedAt } = row;
+
+  return { id, eventId, openedAt, endedAt, reopenedAt };
+}
+
+/**
  * How a date's live state changed (#1747): a host's open, end or reopen, or
  * the first check-in to a date nobody has opened, which opens it (#1748). One
  * class serves them all, so there is deliberately NO static `eventName`, as

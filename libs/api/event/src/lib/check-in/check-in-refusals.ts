@@ -1,8 +1,8 @@
+import type { EventParticipationStatus } from '@bge/database';
 import type { I18nMessage } from '@bge/i18n';
 import { CodedHttpException, t } from '@bge/i18n';
 import { Http } from '@status/codes';
 import { OPEN_WINDOW_HOURS } from '../occurrence/live-state';
-import { SELF_CHECK_IN_HOURS_BEFORE_START } from './constants';
 
 /**
  * Whose rules a check-in follows (#1748): `self` when the acting user checks
@@ -15,26 +15,38 @@ export type CheckInBy = 'self' | 'host';
  * one (#1748). `opensAt` says when it does, and is null for an attendee
  * checking themselves in to a date with no start, which only a host's open or
  * a host's check-in makes live. The message says how long before the start
- * that is, never a time, since an event has no time zone to write one in
- * (#980): the attendee's own hours for `self`, the opening window's for
- * `host`.
+ * that is, `hoursBeforeStart`, never a time, since an event has no time zone
+ * to write one in (#980): the server's setting for `self`, the opening
+ * window's for `host`.
  */
-export function checkInNotOpenYet(opensAt: Date | null, by: CheckInBy): CodedHttpException {
-  return new CodedHttpException(Http.BadRequest, 'CHECK_IN_NOT_OPEN_YET', notOpenYetMessage(opensAt, by), {
-    fields: { opensAt },
-  });
+export function checkInNotOpenYet(opensAt: Date | null, by: CheckInBy, hoursBeforeStart: number): CodedHttpException {
+  return new CodedHttpException(
+    Http.BadRequest,
+    'CHECK_IN_NOT_OPEN_YET',
+    notOpenYetMessage(opensAt, by, hoursBeforeStart),
+    { fields: { opensAt } },
+  );
 }
 
-function notOpenYetMessage(opensAt: Date | null, by: CheckInBy): I18nMessage {
+function notOpenYetMessage(opensAt: Date | null, by: CheckInBy, hoursBeforeStart: number): I18nMessage {
   if (by === 'host') {
-    return t('errors.event_check_in.not_open_yet.host', { hours: OPEN_WINDOW_HOURS.beforeStart });
+    return t('errors.event_check_in.not_open_yet.host', { hours: hoursBeforeStart });
   }
 
   if (opensAt === null) {
     return t('errors.event_check_in.not_open_yet.self_no_start');
   }
 
-  return t('errors.event_check_in.not_open_yet.self', { hours: SELF_CHECK_IN_HOURS_BEFORE_START });
+  // The setting may be 0 or 1, which "{hours} hours before" would put wrongly.
+  if (hoursBeforeStart === 0) {
+    return t('errors.event_check_in.not_open_yet.self_at_start');
+  }
+
+  if (hoursBeforeStart === 1) {
+    return t('errors.event_check_in.not_open_yet.self_one_hour');
+  }
+
+  return t('errors.event_check_in.not_open_yet.self', { hours: hoursBeforeStart });
 }
 
 /**
@@ -67,9 +79,15 @@ export function checkInAttendeeRemoved(): CodedHttpException {
   );
 }
 
-/** 400 for an attendee whose RSVP says they aren't attending checking themselves in (#1748). */
-export function checkInNotAttending(): CodedHttpException {
-  return new CodedHttpException(Http.BadRequest, 'CHECK_IN_NOT_ATTENDING', t('errors.event_check_in.not_attending'));
+/**
+ * 400 for an attendee whose RSVP says they aren't attending checking
+ * themselves in (#1748). `state` carries the RSVP, as every refusal carries a
+ * record's status (#1114).
+ */
+export function checkInNotAttending(state: EventParticipationStatus): CodedHttpException {
+  return new CodedHttpException(Http.BadRequest, 'CHECK_IN_NOT_ATTENDING', t('errors.event_check_in.not_attending'), {
+    fields: { state },
+  });
 }
 
 /** 404 for an undo of a check-in that isn't one of the date's (#1748). */

@@ -1,5 +1,5 @@
 import type { Prisma } from '@bge/database';
-import { Action, DatabaseService, OccurrenceStatus, ResourceType } from '@bge/database';
+import { Action, DatabaseService, ResourceType } from '@bge/database';
 import { t } from '@bge/i18n';
 import { AbilityService, resolveActingUserIdOrNull, ScopeComposer } from '@bge/permissions';
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
@@ -11,7 +11,7 @@ import { POLICY_VIEW_INCLUDE } from '../../policy/policy-view';
 import { lockLiveEventDates } from '../../utils/lock-live-event.util';
 import { OccurrenceEvents } from '../constants';
 import { readDateWithinCeiling, rethrowDateWriteFailure } from '../date-write';
-import { OccurrenceLiveChangedEvent } from '../events/occurrence.events';
+import { liveSnapshotOf, OccurrenceLiveChangedEvent } from '../events/occurrence.events';
 import type { LiveStateDate } from '../live-state';
 import {
   deriveLiveState,
@@ -25,8 +25,8 @@ import { toOccurrenceDetail } from '../occurrence-detail';
 import { withVotesAndGames } from '../votes-and-games';
 import { assertLiveStateNotEnded } from './assert-date-not-ended';
 import {
+  assertConfirmed,
   occurrenceAlreadyLive,
-  occurrenceNotConfirmed,
   occurrenceNotEnded,
   occurrenceNotLive,
   occurrenceOpenTooEarly,
@@ -169,20 +169,8 @@ export class OccurrenceLiveService {
       this.eventEmitter.emit(
         change.domainEvent,
         new OccurrenceLiveChangedEvent(
-          {
-            id: occurrenceId,
-            eventId,
-            openedAt: before.openedAt,
-            endedAt: before.endedAt,
-            reopenedAt: before.reopenedAt,
-          },
-          {
-            id: updated.id,
-            eventId: updated.eventId,
-            openedAt: updated.openedAt,
-            endedAt: updated.endedAt,
-            reopenedAt: updated.reopenedAt,
-          },
+          liveSnapshotOf({ ...before, eventId }),
+          liveSnapshotOf(updated),
           { occurrenceLabel: updated.label, actingUserId, via: 'host' },
           clock.now,
         ),
@@ -229,16 +217,6 @@ interface LiveChange {
 
   /** How the log lines name the change. */
   verb: 'Opening' | 'Ending' | 'Reopening';
-}
-
-/**
- * The date's status alone decides whether it can go live: a cancelled event's
- * dates are Cancelled, under the same lock (#795, #1747).
- */
-function assertConfirmed(date: LiveStateDate): void {
-  if (date.status !== OccurrenceStatus.Confirmed) {
-    throw occurrenceNotConfirmed(date.status);
-  }
 }
 
 const OPEN: LiveChange = {

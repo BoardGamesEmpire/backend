@@ -4,6 +4,7 @@ import { validate } from 'class-validator';
 import {
   LIVE_DATE_AUTO_END_HOURS,
   PASSWORD_RESET_LINK_LIFETIME_MINUTES,
+  SELF_CHECK_IN_HOURS_BEFORE_START,
   UpdateSystemSettingsDto,
 } from './update-system-settings.dto';
 
@@ -264,6 +265,34 @@ describe('UpdateSystemSettingsDto', () => {
 
       const { errors: tooLong } = await validateAsThePipeDoes({ liveDateAutoEndHours: '73' });
       expect(tooLong.map((error) => error.property)).toEqual(['liveDateAutoEndHours']);
+    });
+  });
+
+  describe('self check-in hours before the start (#1748)', () => {
+    // No earlier than a host may open the date, 12 hours before its start
+    // (#1747): an attendee's own check-in opens the date too.
+    it('bounds the hours at 0 to 12, as the CHECK constraint does', () => {
+      expect(SELF_CHECK_IN_HOURS_BEFORE_START).toEqual({ min: 0, max: 12 });
+    });
+
+    it.each([0, 2, 12])('accepts %d hours', async (hours) => {
+      expect(await keysFor({ selfCheckInHoursBeforeStart: hours })).toEqual({});
+    });
+
+    it.each([-1, 13, 1.5, 'two', null])('refuses %p hours', async (hours) => {
+      const { errors } = await validateAsThePipeDoes({ selfCheckInHoursBeforeStart: hours });
+      expect(errors.map((error) => error.property)).toEqual(['selfCheckInHoursBeforeStart']);
+    });
+
+    // The global pipe converts implicitly, so a numeric string arrives as the
+    // number it spells and is then held to the same bounds.
+    it('reads a numeric string as the number it spells, then bounds it', async () => {
+      const { dto, errors } = await validateAsThePipeDoes({ selfCheckInHoursBeforeStart: '2' });
+      expect(errors).toEqual([]);
+      expect(dto.selfCheckInHoursBeforeStart).toBe(2);
+
+      const { errors: tooEarly } = await validateAsThePipeDoes({ selfCheckInHoursBeforeStart: '13' });
+      expect(tooEarly.map((error) => error.property)).toEqual(['selfCheckInHoursBeforeStart']);
     });
   });
 });

@@ -7,15 +7,14 @@ import { ApiBearerAuth, ApiOperation, ApiParam, ApiResponse, ApiSecurity, ApiTag
 import { Http } from '@status/codes';
 import { from } from 'rxjs';
 import { map } from 'rxjs/operators';
-import { OPEN_WINDOW_HOURS } from '../occurrence/live-state';
-import { SELF_CHECK_IN_HOURS_BEFORE_START } from './constants';
+import { DEFAULT_SELF_CHECK_IN_HOURS_BEFORE_START, OPEN_WINDOW_HOURS } from '../occurrence/live-state';
 import { CreateCheckInDto } from './dto/create-check-in.dto';
 import { EventCheckInService } from './event-check-in.service';
 
 /** What a check-in carries, on every route that answers with one (#1748). */
 const CHECK_IN_DESCRIPTION =
   'A check-in carries `checkedInAt`, `checkedInById` (the user who made it, `null` when the actor wasn’t a user ' +
-  'or their account is deleted) and `attendee`: the attendee’s id, RSVP, guest name and user, or `null` when ' +
+  'or their account is deleted) and `attendee`: the attendee’s id, RSVP, `guestName` and user, or `null` when ' +
   'the actor doesn’t have permission to read the event’s attendees. A check-in is a record of its own, and ' +
   'never changes the attendee’s RSVP.';
 
@@ -61,14 +60,16 @@ export class EventCheckInController {
     summary: 'Check an attendee in to a date',
     description:
       'With no `attendeeId`, or with your own, you check yourself in, which every event role may do ' +
-      '(`create:event_check_in:self`). Naming anyone else, a guest without an account included, needs ' +
+      '(`create:event_check_in:self`). Naming anyone else, an attendee without an account included, needs ' +
       '`create:event_check_in`, which the host, co-hosts and organizers hold. Only a confirmed date that hasn’t ' +
       'ended takes a check-in. A live date takes one at any time. The first check-in to a date nobody has ' +
       'opened makes it live, without notifying anyone, so it has to come when the date may go live: you can ' +
-      `check yourself in from ${SELF_CHECK_IN_HOURS_BEFORE_START} hours before the start, and a host can check ` +
-      `anyone in from ${OPEN_WINDOW_HOURS.beforeStart} hours before the start, both until ` +
-      `${OPEN_WINDOW_HOURS.afterEnd} hours after the scheduled end; after that it is too late (CHECK_IN_TOO_LATE). A date with no start takes a host’s ` +
-      'check-in at any time, and your own only once it is live. You can’t check yourself in while your RSVP ' +
+      'check yourself in from as many hours before the start as the server’s `selfCheckInHoursBeforeStart` ' +
+      `setting says (by default ${DEFAULT_SELF_CHECK_IN_HOURS_BEFORE_START} hours), and a host can check ` +
+      `anyone else in from ${OPEN_WINDOW_HOURS.beforeStart} hours before the start, both until ` +
+      `${OPEN_WINDOW_HOURS.afterEnd} hours after the scheduled end; after that it is too late ` +
+      '(CHECK_IN_TOO_LATE). A date with no start takes a host’s check-in of anyone else at any time, and your ' +
+      'own only once it is live. You can’t check yourself in while your RSVP ' +
       `says you aren’t attending, though a host can check you in. ${CHECK_IN_DESCRIPTION}`,
   })
   @ApiResponse({ status: Http.Created, description: 'Checked in' })
@@ -80,7 +81,8 @@ export class EventCheckInController {
       '(code CHECK_IN_TOO_LATE, with `closesAt`). The date has ended, which a date cancelled while it was live ' +
       'has too (code OCCURRENCE_ENDED), or it isn’t confirmed (code OCCURRENCE_NOT_CONFIRMED, with its status as ' +
       '`state`). Or the attendee was removed from the event (code CHECK_IN_ATTENDEE_REMOVED), or your RSVP says ' +
-      'you aren’t attending (code CHECK_IN_NOT_ATTENDING)',
+      'you aren’t attending (code CHECK_IN_NOT_ATTENDING, with your RSVP as `state`). Or `attendeeId` isn’t a ' +
+      'non-empty string, or the body has a property it doesn’t take (a validation error)',
   })
   @ApiResponse({
     status: Http.Forbidden,
@@ -114,12 +116,20 @@ export class EventCheckInController {
     summary: 'Undo a check-in',
     description:
       'Deletes the check-in. Needs `delete:event_check_in`, which the host, co-hosts and organizers hold. A date ' +
-      'that went live on this check-in stays live: a host ends it. A check-in to a date that has ended can ' +
-      `still be undone. ${CHECK_IN_DESCRIPTION}`,
+      'that went live on this check-in stays live: a host ends it. A date that has ended takes no undo: a host ' +
+      'reopens it first. A date cancelled while it was live can’t be reopened, so its check-ins stay as they ' +
+      `were. ${CHECK_IN_DESCRIPTION}`,
   })
   @ApiParam({ name: 'checkInId', type: String })
   @ApiResponse({ status: Http.Ok, description: 'Check-in undone' })
-  @ApiResponse({ status: Http.Forbidden, description: 'The actor may not undo this check-in' })
+  @ApiResponse({
+    status: Http.BadRequest,
+    description: 'The date has ended, which a date cancelled while it was live has too (code OCCURRENCE_ENDED)',
+  })
+  @ApiResponse({
+    status: Http.Forbidden,
+    description: 'The actor may not undo this check-in. This is answered before anything about the date’s state.',
+  })
   @ApiResponse({
     status: Http.NotFound,
     description: 'Event not found, or the check-in isn’t one of this date’s (code CHECK_IN_NOT_FOUND)',

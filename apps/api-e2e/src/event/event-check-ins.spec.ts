@@ -101,7 +101,7 @@ describe('checking in to a date (#1748)', () => {
     return { eventId, date };
   };
 
-  /** A guest without an account, added to the event by name and email. */
+  /** An attendee without an account, added to the event by name and email. */
   const guestAddedBy = async (host: AuthenticatedActor, eventId: string) =>
     attendeeEnvelope(
       await request(baseUrl)
@@ -112,7 +112,7 @@ describe('checking in to a date (#1748)', () => {
       'POST /api/events/:eventId/attendees',
     ).id;
 
-  const act = (actor: AuthenticatedActor, eventId: string, occurrenceId: string, action: 'open' | 'end') =>
+  const act = (actor: AuthenticatedActor, eventId: string, occurrenceId: string, action: 'open' | 'end' | 'reopen') =>
     request(baseUrl).post(`${EVENTS_PATH}/${eventId}/occurrences/${occurrenceId}/${action}`).set(actor.headers);
 
   /** The date as the occurrence route serves it to `actor`. */
@@ -132,6 +132,16 @@ describe('checking in to a date (#1748)', () => {
     });
 
   const checkInsOf = (occurrenceId: string) => db.client.eventCheckIn.findMany({ where: { occurrenceId } });
+
+  /**
+   * How long before the start an attendee checks themselves in, the server's
+   * setting (#1748). Read rather than assumed: the settings row is kept
+   * between spec files, and its default is 2. These tests need it at least
+   * one hour and under three.
+   */
+  const selfCheckInHours = async () =>
+    (await db.client.systemSetting.findFirst({ select: { selfCheckInHoursBeforeStart: true } }))
+      ?.selfCheckInHoursBeforeStart ?? 2;
 
   // The first check-in to a date nobody has opened makes it live, at the time
   // of the check-in. Nobody opened it, so who opened it stays empty (#1748).
@@ -193,7 +203,9 @@ describe('checking in to a date (#1748)', () => {
     const refused = await checkIn(participant, eventId, date.id).expect(400);
 
     expect(refused.body.code).toBe('CHECK_IN_NOT_OPEN_YET');
-    expect(refused.body.opensAt).toBe(new Date((date.startDate?.getTime() ?? 0) - 2 * HOUR_MS).toISOString());
+    expect(refused.body.opensAt).toBe(
+      new Date((date.startDate?.getTime() ?? 0) - (await selfCheckInHours()) * HOUR_MS).toISOString(),
+    );
     expect(await checkInsOf(date.id)).toEqual([]);
     expect((await liveColumnsOf(date.id)).openedAt).toBeNull();
   });
@@ -239,8 +251,8 @@ describe('checking in to a date (#1748)', () => {
     expect((await liveColumnsOf(date.id)).openedAt).toEqual(new Date(first.checkedInAt));
   });
 
-  // A guest added by name has no account, so only a host checks them in.
-  it('lets a host check in a guest without an account: 201', async () => {
+  // An attendee added by name has no account, so only a host checks them in.
+  it('lets a host check in an attendee without an account: 201', async () => {
     const host = await actors.user();
     const { eventId, date } = await arrange(host);
     const guestId = await guestAddedBy(host, eventId);
@@ -275,7 +287,7 @@ describe('checking in to a date (#1748)', () => {
   });
 
   // A participant's grant is bound to their own attendee row, so it checks in
-  // nobody else, a guest included. An event moderator keeps to the chat on
+  // nobody else, an attendee without an account included. An event moderator keeps to the chat on
   // the night (#1746), and holds only the same grant.
   it.each([
     ['participant', SystemRole.EventParticipant],
@@ -359,7 +371,7 @@ describe('checking in to a date (#1748)', () => {
   // Whether an attendee id is in an event is for that event's hosts to learn.
   // Anyone else is refused before the lookup's answer, whoever the id names
   // (#1748).
-  it('answers 403, never 404, to a host of another event and to a participant who name an attendee who isn’t in the event', async () => {
+  it('answers 403, never 404, to a host of another event and to a participant who names an attendee who isn’t in the event', async () => {
     const host = await actors.user();
     const otherHost = await actors.user();
     const participant = await actors.user();
@@ -434,7 +446,10 @@ describe('checking in to a date (#1748)', () => {
     expect(await checkInsOf(date.id)).toEqual([expect.objectContaining({ id: made.id })]);
   });
 
-  it('refuses a check-in once a host has ended the date with OCCURRENCE_ENDED, and still lets the host undo one', async () => {
+  // An ended date takes no change but a play: a check-in and an undo alike
+  // go through the shared guard, and a host's reopening is the way back
+  // (#1747, #1748).
+  it('refuses a check-in and an undo once a host has ended the date with OCCURRENCE_ENDED, and takes the undo once a host reopens it', async () => {
     const host = await actors.user();
     const participant = await actors.user();
     const late = await actors.user();
@@ -451,7 +466,11 @@ describe('checking in to a date (#1748)', () => {
     expect(byHost.body.code).toBe('OCCURRENCE_ENDED');
     expect(await checkInsOf(date.id)).toEqual([expect.objectContaining({ id: made.id })]);
 
-    // A host corrects who came after the night too.
+    const undoAfterEnd = await undo(host, eventId, date.id, made.id).expect(400);
+    expect(undoAfterEnd.body.code).toBe('OCCURRENCE_ENDED');
+    expect(await checkInsOf(date.id)).toEqual([expect.objectContaining({ id: made.id })]);
+
+    await act(host, eventId, date.id, 'reopen').expect(201);
     await undo(host, eventId, date.id, made.id).expect(200);
     expect(await checkInsOf(date.id)).toEqual([]);
   });
@@ -506,6 +525,53 @@ describe('checking in to a date (#1748)', () => {
     expect(await checkInsOf(neverLive.date.id)).toEqual([]);
   });
 
+  // An event's cancel moves its Confirmed dates to Cancelled under the same
+  // lock, so the date's status alone answers: a date nobody had opened never
+  // went live, and is not confirmed (#795, #1747, #1748).
+  it('refuses a self check-in and a host check-in once the event is cancelled with OCCURRENCE_NOT_CONFIRMED', async () => {
+    const host = await actors.user();
+    const participant = await actors.user();
+    const late = await actors.user();
+    const { eventId, date } = await arrange(host);
+    await inviteAndAccept(baseUrl, host, participant, eventId);
+    const { attendeeId: lateId } = await inviteAndAccept(baseUrl, host, late, eventId);
+    await request(baseUrl).post(`${EVENTS_PATH}/${eventId}/cancel`).set(host.headers).send({}).expect(200);
+
+    const own = await checkIn(participant, eventId, date.id).expect(400);
+    const byHost = await checkIn(host, eventId, date.id, lateId).expect(400);
+
+    expect(own.body).toMatchObject({ code: 'OCCURRENCE_NOT_CONFIRMED', state: OccurrenceStatus.Cancelled });
+    expect(byHost.body).toMatchObject({ code: 'OCCURRENCE_NOT_CONFIRMED', state: OccurrenceStatus.Cancelled });
+    expect(await checkInsOf(date.id)).toEqual([]);
+    expect((await liveColumnsOf(date.id)).openedAt).toBeNull();
+  });
+
+  // Only Not attending stops an attendee checking themselves in (#680): one
+  // who hasn't answered, whose RSVP is Invited, checks in like one attending.
+  // No route adds a registered user as Invited, since each joins by accepting
+  // an invite, so the attendee moves their answer back to Invited.
+  it('lets an attendee whose RSVP is Invited check themselves in: 201', async () => {
+    const host = await actors.user();
+    const participant = await actors.user();
+    const { eventId, date } = await arrange(host);
+    const { attendeeId } = await inviteAndAccept(baseUrl, host, participant, eventId);
+    await request(baseUrl)
+      .patch(`${attendeesPath(eventId)}/${attendeeId}/status`)
+      .set(participant.headers)
+      .send({ status: EventParticipationStatus.Invited })
+      .expect(200);
+
+    const made = await checkedIn(participant, eventId, date.id);
+
+    expect(made).toEqual(
+      expect.objectContaining({
+        attendeeId,
+        checkedInById: participant.user.id,
+        attendee: expect.objectContaining({ status: EventParticipationStatus.Invited }),
+      }),
+    );
+  });
+
   // Until each date has its own RSVP (#680), the event's RSVP decides, and it
   // stops only the attendee themselves.
   it('refuses an attendee whose RSVP is Not attending checking themselves in with CHECK_IN_NOT_ATTENDING, and lets a host check them in', async () => {
@@ -521,7 +587,10 @@ describe('checking in to a date (#1748)', () => {
 
     const refused = await checkIn(participant, eventId, date.id).expect(400);
 
-    expect(refused.body.code).toBe('CHECK_IN_NOT_ATTENDING');
+    expect(refused.body).toMatchObject({
+      code: 'CHECK_IN_NOT_ATTENDING',
+      state: EventParticipationStatus.NotAttending,
+    });
     expect(await checkInsOf(date.id)).toEqual([]);
 
     const made = await checkedIn(host, eventId, date.id, attendeeId);
@@ -712,7 +781,7 @@ describe('checking in to a date (#1748)', () => {
     const made = await checkedIn(participant, eventId, date.id);
     await undo(host, eventId, date.id, made.id).expect(200);
 
-    const names = ['event.check_in.created', 'event.check_in.removed'];
+    const names = ['event.check_in.created', 'event.check_in.undone'];
     const rows = await pollUntil(
       async () => {
         const found = await db.client.auditLog.findMany({
@@ -727,7 +796,7 @@ describe('checking in to a date (#1748)', () => {
 
     expect(rows.map((row) => [row.event, row.action, row.actorUserId])).toEqual([
       ['event.check_in.created', 'create', participant.user.id],
-      ['event.check_in.removed', 'delete', host.user.id],
+      ['event.check_in.undone', 'delete', host.user.id],
     ]);
     const snapshot = expect.objectContaining({
       id: made.id,

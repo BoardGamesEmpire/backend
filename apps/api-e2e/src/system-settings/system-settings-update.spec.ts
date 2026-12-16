@@ -13,8 +13,9 @@ import { createTestDatabase } from '../support/test-db';
  *
  * Every setting can be changed through the PATCH, within the bounds its reader
  * can act on. Anything else answers 400 or 404, never a 500 from the database.
- * The database holds the day counts and the live date length to the same
- * bounds, so a write that skips the PATCH is refused too. Neither route
+ * The database holds the day counts, the live date length and the self
+ * check-in hours to the same bounds, so a write that skips the PATCH is
+ * refused too. Neither route
  * publishes the signing secret or the row bookkeeping. The e2e row's
  * `mediaSigningSecret` is null, because no seed sets it, so the tests assert
  * the keys are absent rather than checking a value.
@@ -50,6 +51,7 @@ describe('system settings update', () => {
     eventInviteePolicy: true,
     liveDateAutoEndHours: true,
     gatewayThrottleMaxWaitHours: true,
+    selfCheckInHoursBeforeStart: true,
   } as const;
 
   /**
@@ -71,6 +73,7 @@ describe('system settings update', () => {
   const MAX_DAYS = 36_500;
   const MAX_NAME_LENGTH = 100;
   const LIVE_DATE_MAX_HOURS = 72;
+  const SELF_CHECK_IN_MAX_HOURS = 12;
 
   /** `a`, unless the row already holds it, so the write always changes the value. */
   const differentFrom = <T>(current: T, a: T, b: T) => (current === a ? b : a);
@@ -155,6 +158,7 @@ describe('system settings update', () => {
         eventInviteePolicy: differentFrom(original.eventInviteePolicy, Reach.Friends, Reach.Public),
         liveDateAutoEndHours: differentFrom(original.liveDateAutoEndHours, 6, 7),
         gatewayThrottleMaxWaitHours: differentFrom(original.gatewayThrottleMaxWaitHours, 48, 72),
+        selfCheckInHoursBeforeStart: differentFrom(original.selfCheckInHoursBeforeStart, 0, 5),
         providerLinkingPolicy: differentFrom(
           original.providerLinkingPolicy,
           ProviderLinkingPolicy.AutomaticWhenVerified,
@@ -280,6 +284,14 @@ describe('system settings update', () => {
       }
     });
 
+    it('answers 400 to self check-in hours below zero, past twelve, or fractional (#1748)', async () => {
+      const admin = await actors.admin();
+
+      for (const value of [-1, SELF_CHECK_IN_MAX_HOURS + 1, 1.5]) {
+        await expectRefused(admin, { selfCheckInHoursBeforeStart: value });
+      }
+    });
+
     it.each(NOT_NULLABLE)('answers 400 to null for %s, whose column is not nullable', async (key) => {
       await expectRefused(await actors.admin(), { [key]: null });
     });
@@ -327,6 +339,16 @@ describe('system settings update', () => {
         await expect(
           db.client.systemSetting.update({ where: { id: original.id }, data: { liveDateAutoEndHours: value } }),
         ).rejects.toThrow(/system_settings_live_date_auto_end_hours_range/);
+      }
+
+      await expect(readSettings()).resolves.toEqual(original);
+    });
+
+    it('refuses self check-in hours below zero or past twelve, from a write that skips the PATCH (#1748)', async () => {
+      for (const value of [-1, SELF_CHECK_IN_MAX_HOURS + 1]) {
+        await expect(
+          db.client.systemSetting.update({ where: { id: original.id }, data: { selfCheckInHoursBeforeStart: value } }),
+        ).rejects.toThrow(/system_settings_self_check_in_hours_before_start_range/);
       }
 
       await expect(readSettings()).resolves.toEqual(original);

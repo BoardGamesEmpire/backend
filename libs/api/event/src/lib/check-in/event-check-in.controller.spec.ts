@@ -9,9 +9,8 @@ import { DECORATORS } from '@nestjs/swagger';
 import { ClsServiceManager } from 'nestjs-cls';
 import 'reflect-metadata';
 import { firstValueFrom } from 'rxjs';
-import { OPEN_WINDOW_HOURS } from '../occurrence/live-state';
+import { DEFAULT_SELF_CHECK_IN_HOURS_BEFORE_START, OPEN_WINDOW_HOURS } from '../occurrence/live-state';
 import type { CheckInView } from './check-in-view';
-import { SELF_CHECK_IN_HOURS_BEFORE_START } from './constants';
 import { EventCheckInController } from './event-check-in.controller';
 import { EventCheckInService } from './event-check-in.service';
 
@@ -113,14 +112,16 @@ describe('EventCheckInController (#1748)', () => {
     await expect(envelope).rejects.toThrow(`intrinsic scope for '${ResourceType.EventCheckIn}'`);
   });
 
-  // The hours are the code's own constants, so the description can't drift
-  // from what the service refuses (#1747, #1748).
+  // The hours are the code's own constants, and the attendee's own the
+  // setting's default, so the description can't drift from what the service
+  // refuses (#1747, #1748).
   it('checkIn documents when a date takes a check-in, by an attendee and by a host (#1748)', () => {
     const operation = Reflect.getMetadata(DECORATORS.API_OPERATION, EventCheckInController.prototype.checkIn) as {
       description: string;
     };
 
-    expect(operation.description).toContain(`${SELF_CHECK_IN_HOURS_BEFORE_START} hours before`);
+    expect(operation.description).toContain('selfCheckInHoursBeforeStart');
+    expect(operation.description).toContain(`by default ${DEFAULT_SELF_CHECK_IN_HOURS_BEFORE_START} hours`);
     expect(operation.description).toContain(`${OPEN_WINDOW_HOURS.beforeStart} hours before`);
     expect(operation.description).toContain('RSVP');
   });
@@ -146,6 +147,19 @@ describe('EventCheckInController (#1748)', () => {
     }
 
     expect(responses['400'].description).not.toContain('OCCURRENCE_OPEN_TOO_LATE');
+    // The body's own validation answers 400 too, for a bad `attendeeId`.
+    expect(responses['400'].description).toContain('`attendeeId`');
     expect(responses['409'].description).toContain('CHECK_IN_ALREADY_EXISTS');
+  });
+
+  // An undo goes through the shared ended guard, so the route documents the
+  // code a client meets after the night (#1747, #1748).
+  it('undoCheckIn documents that an ended date refuses it with OCCURRENCE_ENDED (#1748)', () => {
+    const responses = Reflect.getMetadata(
+      DECORATORS.API_RESPONSE,
+      EventCheckInController.prototype.undoCheckIn,
+    ) as Record<string, { description: string }>;
+
+    expect(responses['400'].description).toContain('OCCURRENCE_ENDED');
   });
 });

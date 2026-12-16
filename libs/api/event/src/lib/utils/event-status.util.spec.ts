@@ -6,7 +6,7 @@ import { deriveEventStatus, withEventStatus, withStatusAndLiveDates } from './ev
 
 describe('deriveEventStatus', () => {
   const now = new Date('2026-06-15T12:00:00.000Z');
-  const clock: LiveClock = { autoEndHours: 12, now };
+  const clock: LiveClock = { autoEndHours: 12, selfCheckInHoursBeforeStart: 2, now };
   const live = { cancelledAt: null, archivedAt: null };
 
   const hoursFromNow = (hours: number) => new Date(now.getTime() + hours * 60 * 60 * 1000);
@@ -160,7 +160,11 @@ describe('deriveEventStatus', () => {
 
 describe('withEventStatus', () => {
   it('returns the event with the status worked out from its dates, leaving its fields as they were (#795)', () => {
-    const clock: LiveClock = { autoEndHours: 12, now: new Date('2026-06-15T12:00:00.000Z') };
+    const clock: LiveClock = {
+      autoEndHours: 12,
+      selfCheckInHoursBeforeStart: 2,
+      now: new Date('2026-06-15T12:00:00.000Z'),
+    };
     const event = { id: 'event-1', title: 'Game night', cancelledAt: null, archivedAt: null };
 
     expect(
@@ -188,7 +192,7 @@ describe('withStatusAndLiveDates', () => {
   // the clock the event's status is worked out on, so the two agree (#1747).
   it('adds each embedded date its live state and the event its status, on the one clock given, leaving the event as it was (#1747)', () => {
     const now = new Date('2026-12-12T20:00:00.000Z');
-    const clock: LiveClock = { autoEndHours: 12, now };
+    const clock: LiveClock = { autoEndHours: 12, selfCheckInHoursBeforeStart: 2, now };
     const opened = makeEventOccurrence({
       eventId: 'event-1',
       startDate: new Date('2026-12-12T19:00:00.000Z'),

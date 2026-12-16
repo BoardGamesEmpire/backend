@@ -124,6 +124,8 @@
   "event_check_in": {
     "not_open_yet": {
       "self": "It's too early to check in. You can check yourself in from {hours} hours before this date starts, or as soon as a host opens it.",
+      "self_at_start": "It's too early to check in. You can check yourself in once this date starts, or as soon as a host opens it.",
+      "self_one_hour": "It's too early to check in. You can check yourself in from an hour before this date starts, or as soon as a host opens it.",
       "self_no_start": "This date has no start time, so you can check in as soon as a host opens it.",
       "host": "It's too early to check anyone in. A date takes its first check-in from {hours} hours before it starts."
     },
