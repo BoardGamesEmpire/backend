@@ -15,7 +15,7 @@ import {
 import { setSessionCookie } from 'better-auth/cookies';
 import { parseUserOutput } from 'better-auth/db';
 import { generateIdTokenNonce, generateState, getOAuthCallbackPath } from 'better-auth/oauth2';
-import type { BetterAuthPlugin } from 'better-auth/types';
+import type { Account, BetterAuthPlugin } from 'better-auth/types';
 import * as z from 'zod';
 import { NEEDS_RECENT_SIGN_IN_MESSAGE, PROVIDER_LINK_NEEDS_RECENT_SIGN_IN } from '../provider-link-freshness';
 import { isSessionStale } from '../session-freshness';
@@ -621,7 +621,7 @@ export function appSignIn(options: AppSignInOptions) {
             refreshTokenExpiresAt:
               account.refreshTokenExpiresAt === undefined ? undefined : new Date(account.refreshTokenExpiresAt),
           };
-          try {
+          const writeLink = async (): Promise<void> => {
             // Another user may have linked the identity since the callback
             // checked it.
             const existing = await ctx.context.internalAdapter.findAccountByKey({
@@ -641,29 +641,48 @@ export function appSignIn(options: AppSignInOptions) {
               if (created === null) {
                 throw new Error('The account create hook refused the confirmed link');
               }
-            } else {
-              // Already this user's, from an earlier flow: the row takes this
-              // flow's newer tokens, as better-auth's own link branch does.
-              await ctx.context.internalAdapter.updateAccount(
-                existing.id,
-                Object.fromEntries(
-                  Object.entries({
-                    ...tokens,
-                    scope: mergeScopes(existing.scope, account.scope?.split(',')) || undefined,
-                  }).filter(([, value]) => value !== undefined),
-                ),
-              );
+
+              return;
+            }
+
+            // Already this user's, from an earlier flow: the row takes this
+            // flow's newer tokens, as better-auth's own link branch does.
+            // better-auth types the result as never null, but its adapters
+            // answer null for a row removed since the read, as when the user
+            // unlinked the provider meanwhile: nothing was written, so the
+            // link isn't confirmed (#1049).
+            const updated: Account | null = await ctx.context.internalAdapter.updateAccount(
+              existing.id,
+              Object.fromEntries(
+                Object.entries({
+                  ...tokens,
+                  scope: mergeScopes(existing.scope, account.scope?.split(',')) || undefined,
+                }).filter(([, value]) => value !== undefined),
+              ),
+            );
+            if (updated === null) {
+              throw new Error('The account was removed before the confirmed link could update it');
+            }
+          };
+
+          try {
+            try {
+              await writeLink();
+            } catch (error) {
+              // The unique key on (provider, account id) settles a race the
+              // read can't: another link or a first sign-in wrote the identity
+              // between the read and the write. Reading again tells whose it
+              // is: the same user's row takes this flow's tokens, as if the
+              // read had found it, and another user's is refused (#1049).
+              if (!isPrismaUniqueConstraintError(error)) {
+                throw error;
+              }
+
+              await writeLink();
             }
           } catch (error) {
             if (isAPIError(error)) {
               throw error;
-            }
-
-            // The unique key on (provider, account id) settles a race the
-            // read above can't: another link or a first sign-in wrote the
-            // identity between the read and the write (#1049).
-            if (isPrismaUniqueConstraintError(error)) {
-              throw linkedToSomeoneElse();
             }
 
             throw unavailable(error, 'Could not write the confirmed link of an app sign-in');

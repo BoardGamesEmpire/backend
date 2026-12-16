@@ -548,11 +548,17 @@ describe('appSignIn', () => {
     });
 
     // The read found nothing, but another write landed before this one: the
-    // unique key on (provider, account id) refuses it (#1049).
-    it('answers 409 account_already_linked_to_different_user when the write loses a race on the identity (#1049)', async () => {
+    // unique key on (provider, account id) refuses it, and a second read
+    // finds whose it is (#1049).
+    it('answers 409 account_already_linked_to_different_user when another user’s write wins a race on the identity (#1049)', async () => {
       const auth = createInstance();
       const { user, headers, code, context } = await pendingLink(auth);
-      jest.spyOn(context.internalAdapter, 'createAccount').mockRejectedValueOnce(uniqueViolationWithoutMeta());
+      const other = await signedInApp(auth, 'raced-in@example.test');
+      const create = context.internalAdapter.createAccount.bind(context.internalAdapter);
+      jest.spyOn(context.internalAdapter, 'createAccount').mockImplementationOnce(async () => {
+        await create({ ...ACCOUNT, userId: other.user.id });
+        throw uniqueViolationWithoutMeta();
+      });
 
       const response = await postLink(auth, headers, { code, code_verifier: VERIFIER });
 
@@ -562,6 +568,45 @@ describe('appSignIn', () => {
         message: 'rendered:errors.auth.app_sign_in_link_taken',
       });
       await expect(accountsOf(auth, user.id)).resolves.toEqual([]);
+    });
+
+    // Two confirmations for the same user, or a sign-in's write, can race on
+    // the identity: the loser takes the update path the read would have
+    // found, rather than calling its own user someone else (#1049).
+    it('answers 200 and updates the row when the same user’s write wins a race on the identity (#1049)', async () => {
+      const auth = createInstance();
+      const { user, headers, code, context } = await pendingLink(auth);
+      const create = context.internalAdapter.createAccount.bind(context.internalAdapter);
+      jest.spyOn(context.internalAdapter, 'createAccount').mockImplementationOnce(async () => {
+        await create({ ...ACCOUNT, accessToken: 'raced-access', userId: user.id });
+        throw uniqueViolationWithoutMeta();
+      });
+
+      const response = await postLink(auth, headers, { code, code_verifier: VERIFIER });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual({ providerId: 'github' });
+      const accounts = await context.internalAdapter.findAccounts(user.id);
+      expect(accounts).toHaveLength(1);
+      expect(accounts[0]).toMatchObject({ accountId: 'gh-1', accessToken: 'access' });
+    });
+
+    // The user unlinked the provider between the read and the update:
+    // better-auth answers null, and nothing was written (#1049).
+    it('answers 503 APP_SIGN_IN_UNAVAILABLE when the user’s row is gone before the update (#1049)', async () => {
+      const auth = createInstance();
+      const { user, headers, code, context } = await pendingLink(auth);
+      await context.internalAdapter.createAccount({ ...ACCOUNT, userId: user.id });
+      // Typed as never null, but the Prisma adapter answers null for a missing row.
+      jest.spyOn(context.internalAdapter, 'updateAccount').mockResolvedValueOnce(null as never);
+
+      const response = await postLink(auth, headers, { code, code_verifier: VERIFIER });
+
+      expect(response.status).toBe(503);
+      await expect(response.json()).resolves.toEqual({
+        code: 'APP_SIGN_IN_UNAVAILABLE',
+        message: 'rendered:errors.auth.app_sign_in_link_unavailable',
+      });
     });
 
     // As better-auth's own link branch does, the row takes the newer flow's
