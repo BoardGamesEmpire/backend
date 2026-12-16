@@ -49,6 +49,7 @@ describe('system settings update', () => {
     householdInviteePolicy: true,
     eventInviteePolicy: true,
     liveDateAutoEndHours: true,
+    gatewayThrottleMaxWaitHours: true,
   } as const;
 
   /**
@@ -153,6 +154,7 @@ describe('system settings update', () => {
         householdInviteePolicy: differentFrom(original.householdInviteePolicy, Reach.Friends, Reach.Public),
         eventInviteePolicy: differentFrom(original.eventInviteePolicy, Reach.Friends, Reach.Public),
         liveDateAutoEndHours: differentFrom(original.liveDateAutoEndHours, 6, 7),
+        gatewayThrottleMaxWaitHours: differentFrom(original.gatewayThrottleMaxWaitHours, 48, 72),
         providerLinkingPolicy: differentFrom(
           original.providerLinkingPolicy,
           ProviderLinkingPolicy.AutomaticWhenVerified,
