@@ -1,4 +1,6 @@
 import { defineRequestState, hasRequestState } from '@better-auth/core/context';
+import { mergeScopes } from '@better-auth/core/oauth2';
+import { isPrismaUniqueConstraintError } from '@bge/database';
 import type { I18nPath } from '@bge/i18n';
 import {
   addOAuthServerContext,
@@ -603,6 +605,20 @@ export function appSignIn(options: AppSignInOptions) {
           }
 
           const { account } = issued;
+          const linkedToSomeoneElse = () =>
+            new APIError('CONFLICT', {
+              code: ACCOUNT_ALREADY_LINKED_TO_DIFFERENT_USER,
+              message: message(ACCOUNT_ALREADY_LINKED_TO_DIFFERENT_USER),
+            });
+          const tokens = {
+            accessToken: account.accessToken,
+            refreshToken: account.refreshToken,
+            idToken: account.idToken,
+            accessTokenExpiresAt:
+              account.accessTokenExpiresAt === undefined ? undefined : new Date(account.accessTokenExpiresAt),
+            refreshTokenExpiresAt:
+              account.refreshTokenExpiresAt === undefined ? undefined : new Date(account.refreshTokenExpiresAt),
+          };
           try {
             // Another user may have linked the identity since the callback
             // checked it.
@@ -611,28 +627,41 @@ export function appSignIn(options: AppSignInOptions) {
               accountId: account.accountId,
             });
             if (existing !== null && existing.userId !== issued.userId) {
-              throw new APIError('CONFLICT', {
-                code: ACCOUNT_ALREADY_LINKED_TO_DIFFERENT_USER,
-                message: message(ACCOUNT_ALREADY_LINKED_TO_DIFFERENT_USER),
-              });
+              throw linkedToSomeoneElse();
             }
 
             if (existing === null) {
               const created = await ctx.context.internalAdapter.createAccount({
                 ...account,
+                ...tokens,
                 userId: issued.userId,
-                accessTokenExpiresAt:
-                  account.accessTokenExpiresAt === undefined ? undefined : new Date(account.accessTokenExpiresAt),
-                refreshTokenExpiresAt:
-                  account.refreshTokenExpiresAt === undefined ? undefined : new Date(account.refreshTokenExpiresAt),
               });
               if (created === null) {
                 throw new Error('The account create hook refused the confirmed link');
               }
+            } else {
+              // Already this user's, from an earlier flow: the row takes this
+              // flow's newer tokens, as better-auth's own link branch does.
+              await ctx.context.internalAdapter.updateAccount(
+                existing.id,
+                Object.fromEntries(
+                  Object.entries({
+                    ...tokens,
+                    scope: mergeScopes(existing.scope, account.scope?.split(',')) || undefined,
+                  }).filter(([, value]) => value !== undefined),
+                ),
+              );
             }
           } catch (error) {
             if (isAPIError(error)) {
               throw error;
+            }
+
+            // The unique key on (provider, account id) settles a race the
+            // read above can't: another link or a first sign-in wrote the
+            // identity between the read and the write (#1049).
+            if (isPrismaUniqueConstraintError(error)) {
+              throw linkedToSomeoneElse();
             }
 
             throw unavailable(error, 'Could not write the confirmed link of an app sign-in');

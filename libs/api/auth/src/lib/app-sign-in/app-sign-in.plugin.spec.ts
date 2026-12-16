@@ -1,3 +1,4 @@
+import { uniqueViolationWithoutMeta } from '@bge/database/testing';
 import { betterAuth } from 'better-auth';
 import { bearer } from 'better-auth/plugins';
 import Keyv from 'keyv';
@@ -546,15 +547,46 @@ describe('appSignIn', () => {
       await expect(accountsOf(auth, user.id)).resolves.toEqual([]);
     });
 
-    it('answers 200 without a second row when the identity is already the user’s (#1049)', async () => {
+    // The read found nothing, but another write landed before this one: the
+    // unique key on (provider, account id) refuses it (#1049).
+    it('answers 409 account_already_linked_to_different_user when the write loses a race on the identity (#1049)', async () => {
       const auth = createInstance();
       const { user, headers, code, context } = await pendingLink(auth);
-      await context.internalAdapter.createAccount({ ...ACCOUNT, userId: user.id });
+      jest.spyOn(context.internalAdapter, 'createAccount').mockRejectedValueOnce(uniqueViolationWithoutMeta());
+
+      const response = await postLink(auth, headers, { code, code_verifier: VERIFIER });
+
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toEqual({
+        code: 'account_already_linked_to_different_user',
+        message: 'rendered:errors.auth.app_sign_in_link_taken',
+      });
+      await expect(accountsOf(auth, user.id)).resolves.toEqual([]);
+    });
+
+    // As better-auth's own link branch does, the row takes the newer flow's
+    // tokens, and its scopes grow by the new ones (#1049).
+    it('answers 200 without a second row when the identity is already the user’s, taking the newer tokens (#1049)', async () => {
+      const auth = createInstance();
+      const { user, headers, code, context } = await pendingLink(auth);
+      await context.internalAdapter.createAccount({
+        ...ACCOUNT,
+        accessToken: 'older-access',
+        refreshToken: 'older-refresh',
+        scope: 'user:email',
+        userId: user.id,
+      });
 
       const response = await postLink(auth, headers, { code, code_verifier: VERIFIER });
 
       expect(response.status).toBe(200);
-      await expect(accountsOf(auth, user.id)).resolves.toEqual(['gh-1']);
+      const accounts = await context.internalAdapter.findAccounts(user.id);
+      expect(accounts).toHaveLength(1);
+      expect(accounts[0]).toMatchObject({
+        accessToken: 'access',
+        refreshToken: 'older-refresh',
+        scope: 'user:email,read:user',
+      });
     });
   });
 
