@@ -10,6 +10,12 @@
   "include": ["jest.config.ts", "src/**/*.ts"],
   "references": [
     {
+      "path": "../../libs/common/live-emitter"
+    },
+    {
+      "path": "../../libs/common/live"
+    },
+    {
       "path": "../../libs/common/shared"
     },
     {
@@ -25,10 +31,10 @@
       "path": "../../libs/common/env"
     },
     {
-      "path": "../../libs/plugin/contract"
+      "path": "../../libs/common/actor-context"
     },
     {
-      "path": "../../libs/common/actor-context"
+      "path": "../../libs/plugin/contract"
     },
     {
       "path": "../../libs/plugin/artifacts"
@@ -80,9 +86,6 @@
     },
     {
       "path": "../../libs/database"
-    },
-    {
-      "path": "../../libs/common/live"
     }
   ]
 }

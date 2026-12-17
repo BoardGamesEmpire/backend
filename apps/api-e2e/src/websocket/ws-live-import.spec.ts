@@ -1,18 +1,20 @@
 import { InitiatorType, JobStatus, JobType, ResourceType } from '@bge/database';
 import { importBatchTopic, ImportJobOrigin, ImportLiveFrames, JobNames, QueueNames } from '@bge/game-import';
 import type { LiveFrame, LiveSubscribed } from '@bge/live';
-import { LIVE_NAMESPACE, LIVE_TOPIC_NOT_FOUND, LiveEvents } from '@bge/live';
+import { LIVE_NAMESPACE, LIVE_PRESENCE_TTL_MS, LIVE_TOPIC_NOT_FOUND, LiveEvents, livePresenceKey } from '@bge/live';
+import { RedisLivePresence } from '@bge/live-emitter';
 import { wrapJobData } from '@bge/queue-actor-context';
 import type { WsErrorPayload } from '@bge/shared';
 import { WsErrorEvents } from '@bge/shared';
 import type { Actors, SessionActor } from '@bge/testing-e2e';
-import { createActors } from '@bge/testing-e2e';
+import { createActors, pollUntil } from '@bge/testing-e2e';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Socket } from 'socket.io-client';
 import request from 'supertest';
 import { batchEnvelope } from '../game-import/import-wire';
 import { requireBaseUrl } from '../support/e2e-env';
+import { connectToHarnessRedis } from '../support/redis-reset';
 import { connect, nextEvent, openSocket } from '../support/socket';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
@@ -124,6 +126,48 @@ describe('WebSocket live import topic (#1541)', () => {
       { attempts: 1 },
     );
   };
+
+  /**
+   * Runs `use` with a connection to the sockets database (#1538). The helper's
+   * connection is for the cache database, so it is pointed at the sockets one.
+   */
+  const withSocketsRedis = async <T>(use: (client: ReturnType<typeof connectToHarnessRedis>) => Promise<T>) => {
+    const client = connectToHarnessRedis({ ...process.env, REDIS_DATABASE: process.env['REDIS_WEBSOCKET_DATABASE'] });
+
+    try {
+      return await use(client);
+    } finally {
+      await client.quit();
+    }
+  };
+
+  /**
+   * How many unexpired presence entries a live topic has on the sockets
+   * database (#1538): a `ZCOUNT` from Redis's own now on, as `LIVE_PRESENCE`'s
+   * script counts them.
+   */
+  const presenceCount = (topic: string): Promise<number> =>
+    withSocketsRedis(async (client) => {
+      const [seconds, micros] = await client.time();
+      const now = Number(seconds) * 1000 + Math.floor(Number(micros) / 1000);
+
+      return client.zcount(livePresenceKey(topic), now, '+inf');
+    });
+
+  /** What `LIVE_PRESENCE` answers for a live topic, its script run on the real server (#1538). */
+  const isWatched = (topic: string): Promise<boolean> =>
+    withSocketsRedis((client) => new RedisLivePresence(client).isWatched(topic));
+
+  /** Waits for a live topic's presence count to reach `expected`. */
+  const presenceReaches = (topic: string, expected: number): Promise<number> =>
+    pollUntil(
+      async () => {
+        const count = await presenceCount(topic);
+
+        return count === expected ? count : undefined;
+      },
+      { description: `presence of ${topic} to be ${expected}` },
+    );
 
   /** Collects every import frame `socket` receives, whatever its live topic. */
   const importFramesOn = (socket: Socket): string[] => {
@@ -246,5 +290,62 @@ describe('WebSocket live import topic (#1541)', () => {
     });
 
     await request(baseUrl).get(`/api/games/import/${batchId}`).set(owner.credentials.headers).expect(404);
+  });
+
+  describe('presence (#1538)', () => {
+    it('counts the api instance while a socket follows the batch, and stops when it unsubscribes', async () => {
+      const owner = await actors.user();
+      const batch = await arrangeBatch(owner.user.id);
+      const topic = importBatchTopic(batch.batchId);
+      const socket = await connectedSocket(owner);
+      expect(await presenceCount(topic)).toBe(0);
+
+      await subscribe(socket, topic);
+      await presenceReaches(topic, 1);
+      expect(await isWatched(topic)).toBe(true);
+
+      socket.emit(LiveEvents.Unsubscribe, { topic });
+      await presenceReaches(topic, 0);
+      expect(await isWatched(topic)).toBe(false);
+    });
+
+    // An instance that died without cleaning up leaves an entry that no longer
+    // counts. While another instance keeps the key alive nothing else removes
+    // it, and each api start brings a new instance id, so the write drops it.
+    it('drops an expired entry of another instance when it records this one, without counting it first', async () => {
+      const owner = await actors.user();
+      const batch = await arrangeBatch(owner.user.id);
+      const topic = importBatchTopic(batch.batchId);
+      const key = livePresenceKey(topic);
+      await withSocketsRedis(async (client) => {
+        await client.zadd(key, 1, 'dead-instance');
+        await client.pexpire(key, LIVE_PRESENCE_TTL_MS);
+      });
+      expect(await presenceCount(topic)).toBe(0);
+      expect(await isWatched(topic)).toBe(false);
+
+      const socket = await connectedSocket(owner);
+      await subscribe(socket, topic);
+      await presenceReaches(topic, 1);
+
+      const members = await withSocketsRedis((client) => client.zrange(key, '0', '-1'));
+      expect(members).not.toContain('dead-instance');
+      expect(members).toHaveLength(1);
+    });
+
+    // The adapter's `delete-room` still fires when a socket leaves its rooms by
+    // disconnecting, which is how presence needs no hook in the disconnect path.
+    it('stops counting the api instance when the last socket disconnects without unsubscribing', async () => {
+      const owner = await actors.user();
+      const batch = await arrangeBatch(owner.user.id);
+      const topic = importBatchTopic(batch.batchId);
+      const socket = await connectedSocket(owner);
+      await subscribe(socket, topic);
+      await presenceReaches(topic, 1);
+
+      socket.disconnect();
+
+      await presenceReaches(topic, 0);
+    });
   });
 });

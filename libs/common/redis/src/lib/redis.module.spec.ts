@@ -5,7 +5,7 @@ import { Test } from '@nestjs/testing';
 import type { Redis, RedisOptions } from 'iovalkey';
 import type { BgeRedisConnectionConfig, BgeRedisModuleAsyncOptions } from './redis-connection.config';
 import { RedisLifecycleManager } from './redis-lifecycle.service';
-import { RedisModule } from './redis.module';
+import { RedisModule, SOCKETS_COMMAND_TIMEOUT_MS } from './redis.module';
 import { CACHE_REDIS_CLIENT, QUEUE_REDIS_CLIENT, SOCKETS_REDIS_CLIENT } from './redis.tokens';
 
 // ---------------------------------------------------------------------------
@@ -210,6 +210,16 @@ describe('RedisModule.forRootAsync — sockets (#1538)', () => {
 
     expect(sockets.options.maxRetriesPerRequest).toBe(3);
     expect(sockets.options.db).toBe(1);
+  });
+
+  // maxRetriesPerRequest bounds a disconnected client only. Without a command
+  // timeout, a Redis that holds the connection open without answering leaves a
+  // presence read waiting for good, so its fail-open answer never comes.
+  it('times out a command Redis does not answer, so a presence read can fail open on a hung connection', async () => {
+    const module = await buildTestModule(socketsOnly());
+    const sockets = module.get<FakeRedisClient>(SOCKETS_REDIS_CLIENT);
+
+    expect(sockets.options.commandTimeout).toBe(SOCKETS_COMMAND_TIMEOUT_MS);
   });
 
   it('does not provide SOCKETS_REDIS_CLIENT when sockets is not configured', async () => {

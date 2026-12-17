@@ -112,8 +112,8 @@ import { apiPluginModuleOptions } from './plugin-module.options';
     DbPoolMetricsRecorderModule,
     SecureHttpModule,
 
-    // Shared Redis clients (iovalkey). Owns the lifecycle of the cache and
-    // queue connections used across the application.
+    // Shared Redis clients (iovalkey). Owns the lifecycle of the cache, queue
+    // and sockets connections used across the application.
     RedisModule.forRootAsync({
       cache: {
         inject: [ConfigService],
@@ -122,6 +122,12 @@ import { apiPluginModuleOptions } from './plugin-module.options';
       queue: {
         inject: [ConfigService],
         useFactory: (config: ConfigService) => config.getOrThrow('redis.queue'),
+      },
+      // The sockets database, where live presence is written and read (#1538).
+      // The adapter's own node-redis connection stays with `RedisIoAdapter`.
+      sockets: {
+        inject: [ConfigService],
+        useFactory: (config: ConfigService) => config.getOrThrow('redis.websocket'),
       },
     }),
 

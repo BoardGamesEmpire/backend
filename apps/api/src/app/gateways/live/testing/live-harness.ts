@@ -22,9 +22,10 @@ import type {
 import { LIVE_NAMESPACE, LIVE_PUBLISHER, LiveEvents, liveTopicRoom, RegisterLiveTopicType, userRoom } from '@bge/live';
 import type { UserWithRoles } from '@bge/permissions';
 import { PERMISSIONS_CACHE, PermissionsModule, PermissionsService } from '@bge/permissions';
+import { SOCKETS_REDIS_CLIENT } from '@bge/redis';
 import type { WsErrorPayload } from '@bge/shared';
 import { WsErrorEvents } from '@bge/shared';
-import type { INestApplication, ModuleMetadata } from '@nestjs/common';
+import type { DynamicModule, INestApplication, ModuleMetadata } from '@nestjs/common';
 import { Inject, Injectable, Module } from '@nestjs/common';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import { Test } from '@nestjs/testing';
@@ -204,6 +205,104 @@ export class NoteTopicType implements LiveTopicType<NoteParams, NoteState> {
 @Module({ providers: [{ provide: DatabaseService, useValue: {} }], exports: [DatabaseService] })
 class StubDatabaseModule {}
 
+/** One write of live presence, as the fake sockets client received it (#1538). */
+export interface PresenceWrite {
+  readonly command: 'zadd' | 'zrem';
+  readonly key: string;
+  readonly member: string;
+}
+
+/**
+ * The sockets database's client for the specs (#1538): just the calls live
+ * presence makes, kept in memory, so a spec reads what the api wrote and what
+ * `LIVE_PRESENCE` answers from it. `pipeline()` applies its commands when
+ * `exec` is called, in order, as Redis would.
+ *
+ * Presence reads and writes run as Lua scripts. This fake doesn't run Lua: it
+ * tells them apart by their arguments, as the two scripts take them. A write
+ * names the instance and how long its entry lasts; a count names only the key.
+ * Like the scripts, it takes "now" from one clock, here this process's, and a
+ * write first drops the entries that have expired.
+ */
+export class FakeSocketsClient {
+  /** Key, then member, then the score: when the entry expires. */
+  readonly sets = new Map<string, Map<string, number>>();
+
+  /** Every presence write, in the order it was sent. */
+  readonly writes: PresenceWrite[] = [];
+
+  pipeline() {
+    const commands: Array<() => unknown> = [];
+    const chain = {
+      eval: (script: string, keyCount: number, key: string, ...argv: Array<string | number>) => {
+        commands.push(() => this.evaluate(key, argv));
+        return chain;
+      },
+      exec: async (): Promise<unknown[]> => commands.map((run) => [null, run()]),
+      zrem: (key: string, member: string) => {
+        commands.push(() => this.remove(key, member));
+        return chain;
+      },
+    };
+
+    return chain;
+  }
+
+  async eval(script: string, keyCount: number, key: string, ...argv: Array<string | number>): Promise<number> {
+    return this.evaluate(key, argv);
+  }
+
+  async zrem(key: string, member: string): Promise<number> {
+    return this.remove(key, member);
+  }
+
+  /** Forgets every entry and write, between specs. */
+  clear(): void {
+    this.sets.clear();
+    this.writes.length = 0;
+  }
+
+  /** A presence script: a write when it names an instance and a TTL, a count when it names only the key. */
+  private evaluate(key: string, argv: ReadonlyArray<string | number>): number {
+    const now = Date.now();
+    const entries = this.sets.get(key) ?? new Map<string, number>();
+    if (argv.length === 0) {
+      return [...entries.values()].filter((expiresAt) => expiresAt >= now).length;
+    }
+
+    const [member, ttl] = argv;
+    for (const [held, expiresAt] of entries) {
+      if (expiresAt < now) {
+        entries.delete(held);
+      }
+    }
+
+    this.writes.push({ command: 'zadd', key, member: String(member) });
+    this.sets.set(key, entries.set(String(member), now + Number(ttl)));
+
+    return 1;
+  }
+
+  private remove(key: string, member: string): number {
+    this.writes.push({ command: 'zrem', key, member });
+
+    return this.sets.get(key)?.delete(member) ? 1 : 0;
+  }
+}
+
+/** Stands in for the sockets connection `RedisModule` provides in the app, which LiveModule's presence needs. */
+@Module({})
+class StubSocketsRedisModule {
+  static of(client: FakeSocketsClient): DynamicModule {
+    return {
+      exports: [SOCKETS_REDIS_CLIENT],
+      global: true,
+      module: StubSocketsRedisModule,
+      providers: [{ provide: SOCKETS_REDIS_CLIENT, useValue: client }],
+    };
+  }
+}
+
 /** Stands in for AuthModule, which LiveModule imports, with the stub session lookup. */
 @Module({ providers: [{ provide: AuthService, useValue: new StubAuthService() }], exports: [AuthService] })
 class StubAuthModule {}
@@ -323,6 +422,9 @@ export interface LiveHarness {
   /** The server's end of a connected client socket. */
   serverSocketOf(socket: ClientSocket): Socket;
 
+  /** The sockets database's client the api's presence writes to, kept in memory (#1538). */
+  sockets: FakeSocketsClient;
+
   /** Sends a subscribe and resolves with its answer, told apart by the frame's correlation id. */
   subscribe(socket: ClientSocket, frame: Record<string, unknown>): Promise<SubscribeAnswer>;
 
@@ -351,6 +453,7 @@ export async function startLiveHarness(overrides?: {
   permissions?: Partial<PermissionsService>;
 }): Promise<LiveHarness> {
   const throttlerStorage = new ThrottlerStorageService();
+  const socketsClient = new FakeSocketsClient();
   const sockets: ClientSocket[] = [];
 
   // The publisher is attached the namespace the gateway initialised, which
@@ -361,6 +464,7 @@ export async function startLiveHarness(overrides?: {
     imports: [
       ClsModule.forRoot({ global: true }),
       AuditContextModule,
+      StubSocketsRedisModule.of(socketsClient),
       // The app's one emitter, global as AppModule mounts it: LiveModule
       // imports none of its own, so the re-check listens where services emit (#1534).
       EventEmitterModule.forRoot(),
@@ -459,6 +563,7 @@ export async function startLiveHarness(overrides?: {
     namespace,
     note,
     publisher,
+    sockets: socketsClient,
     subscribe,
 
     async close() {
@@ -533,6 +638,7 @@ export async function startLiveHarness(overrides?: {
       note.stateOf = undefined;
       auth.ended.clear();
       auth.failing = false;
+      socketsClient.clear();
       jest.restoreAllMocks();
     },
 

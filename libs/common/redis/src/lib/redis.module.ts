@@ -11,6 +11,19 @@ import { RedisLifecycleManager } from './redis-lifecycle.service';
 import { CACHE_REDIS_CLIENT, QUEUE_REDIS_CLIENT, SOCKETS_REDIS_CLIENT } from './redis.tokens';
 
 /**
+ * How long a command on the sockets client may wait for its reply before it
+ * rejects with "Command timed out" (#1538). `maxRetriesPerRequest` bounds a
+ * disconnected client only; a connection Redis holds open without answering
+ * would otherwise leave a presence read, a presence cleanup at shutdown or a
+ * frame's publish waiting for good. Each of those already treats a rejection
+ * as a failure it logs and gets past: a read answers "watched", a write warns.
+ *
+ * Generous against a Redis answering in about a millisecond, and short enough
+ * that a hung one costs a publisher a second, not its job.
+ */
+export const SOCKETS_COMMAND_TIMEOUT_MS = 1_000;
+
+/**
  * Global module providing shared iovalkey clients for the BGE backend.
  *
  * Provides up to three injection tokens, each registered independently:
@@ -22,9 +35,11 @@ import { CACHE_REDIS_CLIENT, QUEUE_REDIS_CLIENT, SOCKETS_REDIS_CLIENT } from './
  *   - `QUEUE_REDIS_CLIENT` — for BullMQ `Queue` / `FlowProducer` instances.
  *     Configured with `maxRetriesPerRequest: null` per BullMQ requirements.
  *   - `SOCKETS_REDIS_CLIENT` — an iovalkey client on the sockets database, for
- *     publishing live topic frames from processes without a Socket.IO server
- *     (#1538). Configured with `maxRetriesPerRequest: 3`: a frame is a hint,
- *     so a write fails fast.
+ *     publishing live topic frames from processes without a Socket.IO server,
+ *     and for reading and recording a live topic's presence (#1538).
+ *     Configured with `maxRetriesPerRequest: 3` and a command timeout of
+ *     {@link SOCKETS_COMMAND_TIMEOUT_MS}: a frame and a presence entry are
+ *     hints, so a call fails fast, also when Redis stops answering.
  *
  * Each connection is independently optional — only the providers for the
  * connections you configure are registered. This allows worker processes
@@ -34,8 +49,8 @@ import { CACHE_REDIS_CLIENT, QUEUE_REDIS_CLIENT, SOCKETS_REDIS_CLIENT } from './
  * Deliberately does NOT manage the Socket.IO streams adapter connection —
  * that adapter requires `node-redis` rather than iovalkey and remains owned
  * by `RedisIoAdapter`. The sockets client here points at the same database but
- * only publishes frames; it never subscribes. See docs/REDIS.md for the full
- * connection topology.
+ * only publishes frames and keeps presence entries; it never subscribes. See
+ * docs/REDIS.md for the full connection topology.
  */
 @Module({})
 export class RedisModule {
@@ -60,7 +75,12 @@ export class RedisModule {
     }
 
     if (options.sockets) {
-      providers.push(this.buildClientProvider(SOCKETS_REDIS_CLIENT, options.sockets, { maxRetriesPerRequest: 3 }));
+      providers.push(
+        this.buildClientProvider(SOCKETS_REDIS_CLIENT, options.sockets, {
+          commandTimeout: SOCKETS_COMMAND_TIMEOUT_MS,
+          maxRetriesPerRequest: 3,
+        }),
+      );
       imports.push(...(options.sockets.imports ?? []));
     }
 

@@ -3,6 +3,7 @@ import { ActorContextTransportModule } from '@bge/actor-context-transport';
 import { AuthModule } from '@bge/auth';
 import { I18nConfigModule } from '@bge/i18n';
 import { LIVE_PUBLISHER } from '@bge/live';
+import { LivePresenceModule } from '@bge/live-emitter';
 import { Global, Module } from '@nestjs/common';
 import { DiscoveryModule } from '@nestjs/core';
 import { WsFrameScope } from '../base/ws-frame-scope';
@@ -48,10 +49,23 @@ import { SocketLivePublisher } from './socket-live.publisher';
  * `SessionEndRelay` closes the sockets of a session as the session storage
  * announces its end, on every authenticated namespace, and tells the other
  * api processes (#1535). It listens on the global `EventEmitter2`.
+ *
+ * `LivePresenceModule` lets any process ask whether anyone follows a live
+ * topic (#1538). It provides `LIVE_PRESENCE`, which this global module passes
+ * on by exporting the module, and the recorder the gateway attaches to its
+ * namespace, so this instance's followers are written to Redis. It needs
+ * `SOCKETS_REDIS_CLIENT`, which AppModule configures.
  */
 @Global()
 @Module({
-  imports: [ActorContextTransportModule, AuditContextModule, AuthModule, DiscoveryModule, I18nConfigModule],
+  imports: [
+    ActorContextTransportModule,
+    AuditContextModule,
+    AuthModule,
+    DiscoveryModule,
+    I18nConfigModule,
+    LivePresenceModule,
+  ],
   providers: [
     WsFrameScope,
     WsTranslator,
@@ -65,6 +79,6 @@ import { SocketLivePublisher } from './socket-live.publisher';
     { provide: LIVE_PUBLISHER, useExisting: SocketLivePublisher },
     LiveGateway,
   ],
-  exports: [LIVE_PUBLISHER],
+  exports: [LIVE_PUBLISHER, LivePresenceModule],
 })
 export class LiveModule {}
