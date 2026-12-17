@@ -48,7 +48,8 @@ export interface VocabularyAdapter<K extends VocabularyKind> {
     origin: VocabularyLinkOrigin,
   ): Promise<string>;
 
-  findBySlug(db: DatabaseService, slug: string): Promise<string | undefined>;
+  /** The record of the slug, or for families of the slug and the entry's kind (#1395). */
+  findBySlug(db: DatabaseService, slug: string, entry: EntryOf<K>): Promise<string | undefined>;
 
   /** The DataGateway's link for the entry, if it has one. */
   findLink(db: DatabaseService, gatewayId: string, externalId: string): Promise<LinkResolution | null>;
@@ -58,6 +59,12 @@ export interface VocabularyAdapter<K extends VocabularyKind> {
 
   /** The setting that parks a miss as Pending, or null: families have none. */
   reviewSetting: ReviewSetting | null;
+
+  /**
+   * An extra `AND ...` the pg_trgm lookup appends, to keep a similar name from
+   * matching a record of another kind (#1395). Only families have one.
+   */
+  similarityScope?(entry: EntryOf<K>): Prisma.Sql;
 
   /** The record table for the pg_trgm lookup (a constant identifier), or null: platforms match by slug only. */
   similarityTable: Prisma.Sql | null;
@@ -516,7 +523,14 @@ const families: VocabularyAdapter<'family'> = {
       .findUnique({ where: key(gatewayId, externalId), select: { familyId: true } })
       .then((row) => row && { status: VocabularyLinkStatus.Resolved, recordId: row.familyId }),
 
-  findBySlug: (db, slug) => db.family.findUnique({ where: { slug }, select: { id: true } }).then((row) => row?.id),
+  findBySlug: (db, slug, entry) =>
+    db.family
+      .findUnique({ where: { slug_familyType: { slug, familyType: entry.kind } }, select: { id: true } })
+      .then((row) => row?.id),
+
+  // The table is unaliased and the column is family_type, as the e2e spec for
+  // family kinds proves against Postgres (#1395).
+  similarityScope: (entry) => Prisma.sql`AND family_type = CAST(${entry.kind} AS "family_types")`,
 
   createWithLink: (db, gatewayId, entry, slug) =>
     db.family
@@ -524,6 +538,7 @@ const families: VocabularyAdapter<'family'> = {
         data: {
           name: entry.name,
           slug,
+          familyType: entry.kind,
           gatewayLinks: { create: { gatewayId, externalId: entry.externalId, externalName: entry.name } },
         },
         select: { id: true },

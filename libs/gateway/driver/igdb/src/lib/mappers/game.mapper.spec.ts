@@ -1,7 +1,7 @@
 import * as proto from '@boardgamesempire/proto-gateway';
 import { GameType, IGDB_STEAM_EXTERNAL_GAME_SOURCE, PlatformType, Region } from '../constants';
 import type { IgdbGame } from '../types';
-import { toGameData, toGameSearchData, toSearchNarrowing, utcYearStart } from './game.mapper';
+import { IGDB_FAMILY_PREFIX, toGameData, toGameSearchData, toSearchNarrowing, utcYearStart } from './game.mapper';
 
 // The proto GameReleaseData.release_date field is contractually an ISO 8601 date
 // string ("2007-09-25"). These tests assert its shape. The exact date, read in
@@ -376,6 +376,59 @@ describe('game.mapper', () => {
     it('sends none for a game with no external games', () => {
       expect(toGameData(withExternalGames(undefined)).crossReferences).toEqual([]);
       expect(toGameSearchData(withExternalGames(undefined)).crossReferences).toEqual([]);
+    });
+  });
+
+  // IGDB numbers its franchises and its collections separately, so franchise 7
+  // and collection 7 are two families that share a number (#1395).
+  describe('families (#1395)', () => {
+    it('sends a franchise as a universe and a collection as a series, each id prefixed by its resource', () => {
+      const data = toGameData({
+        id: 1,
+        name: 'Catan',
+        franchises: [{ id: 7, name: 'Catan' }],
+        collections: [{ id: 7, name: 'Catan' }],
+      });
+
+      expect(data.families).toEqual([
+        { externalId: 'franchise:7', name: 'Catan', kind: proto.FamilyKind.FAMILY_KIND_UNIVERSE },
+        { externalId: 'collection:7', name: 'Catan', kind: proto.FamilyKind.FAMILY_KIND_SERIES },
+      ]);
+    });
+
+    it('names the prefixes the family-games lookup reads back', () => {
+      expect(IGDB_FAMILY_PREFIX).toEqual({ collection: 'collection:', franchise: 'franchise:' });
+    });
+
+    // IGDB keeps a game's main franchise in `franchise` and its other
+    // franchises in `franchises`, so a game in one franchise has only the first.
+    it('sends the main franchise as a universe, with the other franchises', () => {
+      const data = toGameData({
+        id: 3,
+        name: 'Catan Universe',
+        franchise: { id: 7, name: 'Catan' },
+        franchises: [{ id: 9, name: 'Klaus Teuber' }],
+      });
+
+      expect(data.families).toEqual([
+        { externalId: 'franchise:7', name: 'Catan', kind: proto.FamilyKind.FAMILY_KIND_UNIVERSE },
+        { externalId: 'franchise:9', name: 'Klaus Teuber', kind: proto.FamilyKind.FAMILY_KIND_UNIVERSE },
+      ]);
+    });
+
+    it('sends a main franchise listed among the others once', () => {
+      const data = toGameData({
+        id: 4,
+        name: 'Catan',
+        franchise: { id: 7, name: 'Catan' },
+        franchises: [{ id: 7, name: 'Catan' }],
+      });
+
+      expect(data.families.map((family) => family.externalId)).toEqual(['franchise:7']);
+    });
+
+    it('sends no family for a game with neither', () => {
+      expect(toGameData({ id: 2, name: 'Hollow Knight' }).families).toEqual([]);
     });
   });
 });

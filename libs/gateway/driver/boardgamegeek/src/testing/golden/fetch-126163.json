@@ -146,64 +146,14 @@
     ],
     "families": [
       {
-        "externalId": "73184",
-        "name": "Calendars",
-        "familyType": "Components"
-      },
-      {
-        "externalId": "61274",
-        "name": "Gears",
-        "familyType": "Components"
-      },
-      {
-        "externalId": "12803",
-        "name": "Guatemala",
-        "familyType": "Country"
-      },
-      {
-        "externalId": "10642",
-        "name": "Mexico",
-        "familyType": "Country"
-      },
-      {
-        "externalId": "70360",
-        "name": "Board Game Arena",
-        "familyType": "Digital Implementations"
-      },
-      {
-        "externalId": "70361",
-        "name": "Boiteajeux",
-        "familyType": "Digital Implementations"
-      },
-      {
         "externalId": "60542",
-        "name": "Tzolk'in – The Mayan Calendar",
-        "familyType": "Game"
-      },
-      {
-        "externalId": "113768",
-        "name": "Games with expansions that change player count",
-        "familyType": "Players"
+        "kind": "FAMILY_KIND_UNIVERSE",
+        "name": "Tzolk'in – The Mayan Calendar"
       },
       {
         "externalId": "111632",
-        "name": "T games (Daniele Tascini)",
-        "familyType": "Series"
-      },
-      {
-        "externalId": "62428",
-        "name": "Mayans",
-        "familyType": "Theme"
-      },
-      {
-        "externalId": "43639",
-        "name": "Native Americans / First Peoples",
-        "familyType": "Theme"
-      },
-      {
-        "externalId": "18319",
-        "name": "Tropical",
-        "familyType": "Theme"
+        "kind": "FAMILY_KIND_SERIES",
+        "name": "T games (Daniele Tascini)"
       }
     ],
     "averageRating": 7.84173,

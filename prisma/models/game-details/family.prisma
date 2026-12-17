@@ -1,8 +1,8 @@
 model Family {
   id String @id @default(cuid(2))
 
-  name        String  @unique
-  slug        String  @unique
+  name        String
+  slug        String
   description String?
 
   publisher   Publisher? @relation(fields: [publisherId], references: [id])
@@ -11,7 +11,7 @@ model Family {
   logoUrl String? @map("logo_url")
   website String?
 
-  familyType FamilyType @default(Series) @map("family_type")
+  familyType FamilyType @map("family_type")
 
   parentFamily   Family?  @relation("FamilyHierarchy", fields: [parentFamilyId], references: [id])
   parentFamilyId String?  @map("parent_family_id")
@@ -27,6 +27,7 @@ model Family {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
+  @@unique([slug, familyType])
   @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, name: "idx_families_name_trgm")
   @@map("families")
 }
@@ -75,14 +76,11 @@ model GameFamily {
   @@map("game_families")
 }
 
+// A family's identity is its slug and kind: the same name can be a series and a
+// universe (#1395).
 enum FamilyType {
   Series
   Universe
-  Reimplementation
-  System
-  Brand
-  Collection
-  Publisher
 
   @@map("family_types")
 }

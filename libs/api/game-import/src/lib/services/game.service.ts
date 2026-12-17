@@ -7,8 +7,9 @@ import {
   Prisma,
   Reach,
 } from '@bge/database';
-import { toStoredContentType } from '@bge/gateway-registry';
+import { toStoredContentType, toStoredFamilyType } from '@bge/gateway-registry';
 import { ServiceAccountService } from '@bge/services';
+import type { FamilyEntry } from '@bge/vocabulary';
 import { VocabularyLinkService } from '@bge/vocabulary';
 import type { GameData } from '@boardgamesempire/proto-gateway';
 import { DlcData } from '@boardgamesempire/proto-gateway';
@@ -281,9 +282,28 @@ export class GameUpsertService {
     );
   }
 
+  /**
+   * A family is a series or a universe, which the DataGateway sends as its
+   * kind. One sent without a kind, or with a kind this server doesn't know, is
+   * no family: it is skipped with a warning, so a DataGateway sending a topic
+   * as a family is found and fixed (#1395).
+   */
   private upsertFamilies(gameId: string, families: GameData['families'], gatewayId: string) {
+    const entries = families.flatMap((family): FamilyEntry[] => {
+      const kind = toStoredFamilyType(family.kind);
+      if (kind === undefined) {
+        this.logger.warn(
+          `DataGateway ${gatewayId} sent a family without a kind this server knows ` +
+            `(externalId='${family.externalId}', name='${family.name}'); skipping it`,
+        );
+        return [];
+      }
+
+      return [{ externalId: family.externalId, name: family.name, kind }];
+    });
+
     return this.linkResolved(
-      families,
+      entries,
       (family) => this.vocabulary.resolveForImport('family', gatewayId, family),
       (familyIds) =>
         this.db.gameFamily.createMany({

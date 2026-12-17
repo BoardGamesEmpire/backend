@@ -31,10 +31,11 @@ const isBlank = (value: string | undefined): boolean => !value?.trim();
  *  1. An existing link decides, and is never rewritten. A Resolved one gives
  *     its record; a Pending or Ignored one gives none, so import leaves the
  *     entry out until an admin settles it (#715).
- *  2. A record with the entry's slug is linked to.
+ *  2. A record with the entry's slug is linked to. A family needs the same
+ *     slug and kind: a series never links to a universe (#1395).
  *  3. Except for platforms, which match by slug only, the record of the most
  *     similar name is linked to, when its similarity is above 0.85 and it
- *     isn't frozen.
+ *     isn't frozen. A family looks only among families of its own kind.
  *  4. While the vocabulary's review setting is on, the entry waits as a
  *     Pending link with no record. Families have no review setting.
  *  5. Otherwise the record and its Resolved link are created together, as
@@ -53,7 +54,9 @@ export class VocabularyLinkService {
 
   /**
    * The record an imported entry resolves to, or null while its link is
-   * Pending or Ignored. A new link is written with origin Import.
+   * Pending or Ignored. A new link is written with origin Import. An entry
+   * with no external id or name can't be linked, and resolves to null: its
+   * blank name would slug to '' and match any other blank one (#1395).
    */
   async resolveForImport<K extends VocabularyKind>(
     kind: K,
@@ -61,6 +64,10 @@ export class VocabularyLinkService {
     entry: EntryOf<K>,
   ): Promise<string | null> {
     const adapter: VocabularyAdapter<K> = ADAPTERS[kind];
+    if (this.unlinkable(adapter, gatewayId, entry, 'sent')) {
+      return null;
+    }
+
     // Read only once the entry has missed every match.
     const review = () => this.reviewRequired(adapter);
 
@@ -89,11 +96,7 @@ export class VocabularyLinkService {
 
     for (const entry of entries) {
       signal?.throwIfAborted();
-      if (isBlank(entry.externalId) || isBlank(entry.name)) {
-        this.logger.warn(
-          `DataGateway ${gatewayId} listed a ${adapter.label.toLowerCase()} it can't be linked by ` +
-            `(externalId='${entry.externalId}', name='${entry.name}'); skipping it`,
-        );
+      if (this.unlinkable(adapter, gatewayId, entry, 'listed')) {
         skipped++;
         continue;
       }
@@ -127,7 +130,7 @@ export class VocabularyLinkService {
 
     const { entry } = stored;
     const slug = toSlug(entry.name);
-    const recordId = (await this.match(adapter, slug, entry.name)) ?? (await this.createRecord(adapter, entry, slug));
+    const recordId = (await this.match(adapter, slug, entry)) ?? (await this.createRecord(adapter, entry, slug));
 
     if (!(await adapter.settlePending(this.db, linkId, recordId))) {
       return { accepted: false, reason: 'not_pending' };
@@ -135,6 +138,24 @@ export class VocabularyLinkService {
 
     this.logger.log(`Accepted Pending ${adapter.label.toLowerCase()} link ${linkId} ('${entry.name}') as ${recordId}`);
     return { accepted: true, recordId };
+  }
+
+  /** Whether the entry lacks an external id or name to be linked by; warns if so. */
+  private unlinkable<K extends VocabularyKind>(
+    adapter: VocabularyAdapter<K>,
+    gatewayId: string,
+    entry: EntryOf<K>,
+    verb: 'listed' | 'sent',
+  ): boolean {
+    if (!isBlank(entry.externalId) && !isBlank(entry.name)) {
+      return false;
+    }
+
+    this.logger.warn(
+      `DataGateway ${gatewayId} ${verb} a ${adapter.label.toLowerCase()} it can't be linked by ` +
+        `(externalId='${entry.externalId}', name='${entry.name}'); skipping it`,
+    );
+    return true;
   }
 
   private async resolve<K extends VocabularyKind>(
@@ -151,7 +172,7 @@ export class VocabularyLinkService {
     }
 
     const slug = toSlug(entry.name);
-    const matched = await this.match(adapter, slug, entry.name);
+    const matched = await this.match(adapter, slug, entry);
     if (matched) {
       const link = await this.link(
         adapter,
@@ -178,20 +199,23 @@ export class VocabularyLinkService {
     return { outcome: 'created', recordId: recordOf(created) };
   }
 
-  /** A record of the same slug or, unless the vocabulary matches by slug only, a similar name. */
+  /**
+   * A record of the same slug or, unless the vocabulary matches by slug only, a
+   * similar name. A family matches only a family of its own kind (#1395).
+   */
   private async match<K extends VocabularyKind>(
     adapter: VocabularyAdapter<K>,
     slug: string,
-    name: string,
+    entry: EntryOf<K>,
   ): Promise<string | undefined> {
-    const bySlug = await adapter.findBySlug(this.db, slug);
+    const bySlug = await adapter.findBySlug(this.db, slug, entry);
     if (bySlug || !adapter.similarityTable) {
       return bySlug;
     }
 
-    const similar = await this.findSimilar(adapter.similarityTable, name);
+    const similar = await this.findSimilar(adapter.similarityTable, entry.name, adapter.similarityScope?.(entry));
     if (similar) {
-      this.logger.debug(`${adapter.label} matched by a similar name: '${name}' → id=${similar}`);
+      this.logger.debug(`${adapter.label} matched by a similar name: '${entry.name}' → id=${similar}`);
     }
 
     return similar;
@@ -245,7 +269,7 @@ export class VocabularyLinkService {
         throw error;
       }
 
-      const winner = await adapter.findBySlug(this.db, slug);
+      const winner = await adapter.findBySlug(this.db, slug, entry);
       if (winner) {
         return this.link(
           adapter,
@@ -274,7 +298,7 @@ export class VocabularyLinkService {
     try {
       return await adapter.createRecord(this.db, entry, slug);
     } catch (error) {
-      const winner = isPrismaUniqueConstraintError(error) ? await adapter.findBySlug(this.db, slug) : undefined;
+      const winner = isPrismaUniqueConstraintError(error) ? await adapter.findBySlug(this.db, slug, entry) : undefined;
       if (winner) {
         return winner;
       }
@@ -283,11 +307,16 @@ export class VocabularyLinkService {
     }
   }
 
-  private async findSimilar(table: Prisma.Sql, name: string): Promise<string | undefined> {
+  private async findSimilar(
+    table: Prisma.Sql,
+    name: string,
+    scope: Prisma.Sql = Prisma.empty,
+  ): Promise<string | undefined> {
     const rows = await this.db.$queryRaw<Array<{ id: string }>>(Prisma.sql`
       SELECT id FROM ${table}
       WHERE similarity(name, ${name}) > 0.85
         AND frozen_at IS NULL
+        ${scope}
       ORDER BY similarity(name, ${name}) DESC
       LIMIT 1
     `);

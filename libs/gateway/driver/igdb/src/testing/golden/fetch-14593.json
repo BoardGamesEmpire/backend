@@ -27,7 +27,7 @@
       }
     ],
     "artists": [],
-    "averageRating": 91.52298810492486,
+    "averageRating": 91.52221756815293,
     "baseGameExternalIds": [],
     "crossReferences": [
       {
@@ -66,9 +66,14 @@
     "externalId": "14593",
     "families": [
       {
-        "externalId": "5702",
-        "name": "Hollow Knight",
-        "familyType": "collection"
+        "externalId": "franchise:8542",
+        "kind": "FAMILY_KIND_UNIVERSE",
+        "name": "Hollow Knight"
+      },
+      {
+        "externalId": "collection:5702",
+        "kind": "FAMILY_KIND_SERIES",
+        "name": "Hollow Knight"
       }
     ],
     "imageUrl": "https://images.igdb.com/igdb/image/upload/t_cover_big_2x/cobfzp.jpg",
@@ -144,7 +149,7 @@
         "website": "http://teamcherry.com.au/"
       }
     ],
-    "ratingsCount": 2290,
+    "ratingsCount": 2310,
     "releases": [
       {
         "externalId": "607803",

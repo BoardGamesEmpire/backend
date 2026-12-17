@@ -1,3 +1,4 @@
+import * as proto from '@boardgamesempire/proto-gateway';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { parseThings } from '../client/bgg-xml';
@@ -44,10 +45,28 @@ describe('the game mapper on a live BGG response (#716)', () => {
     expect(thingToGameData(thing).description).toContain('to let the time work for you – but');
   });
 
-  it('decodes a family’s name before splitting off its type', () => {
+  it('decodes a family’s name before splitting off its prefix', () => {
     const family = thingToGameData(thing).families.find((entry) => entry.externalId === '60542');
 
-    expect(family).toEqual({ externalId: '60542', familyType: 'Game', name: `Tzolk'in – The Mayan Calendar` });
+    expect(family).toEqual({
+      externalId: '60542',
+      kind: proto.FamilyKind.FAMILY_KIND_UNIVERSE,
+      name: `Tzolk'in – The Mayan Calendar`,
+    });
+  });
+
+  // The response carries Theme ("Mayans"), Components ("Gears"), Country and more.
+  it('sends only the series and universe families of the response (#1395)', () => {
+    const families = thingToGameData(thing).families;
+
+    expect(families).toEqual([
+      {
+        externalId: '60542',
+        kind: proto.FamilyKind.FAMILY_KIND_UNIVERSE,
+        name: `Tzolk'in – The Mayan Calendar`,
+      },
+      { externalId: '111632', kind: proto.FamilyKind.FAMILY_KIND_SERIES, name: 'T games (Daniele Tascini)' },
+    ]);
   });
 
   it('sends a description with no markup, so plain text stays its content format', () => {

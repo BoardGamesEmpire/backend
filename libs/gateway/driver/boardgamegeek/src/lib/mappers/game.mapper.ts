@@ -199,7 +199,7 @@ function linksOfType(thing: Pick<BggThing, 'links'>, type: BggLinkType): BggLink
 }
 
 /** A designer, artist, publisher, mechanic, category or family link: BGG's id and its name. */
-interface NamedLink {
+export interface NamedLink {
   externalId: string;
   name: string;
 }
@@ -218,20 +218,37 @@ function namedLinksOfType(thing: Pick<BggThing, 'links'>, type: BggLinkType): Na
 }
 
 /**
- * Maps a BGG family link to proto FamilyData. BGG encodes a sub-classification
- * in the value's "<Type>: <name>" prefix; the prefix is parsed into familyType.
- * The name arrives decoded, so the split sees the text a person reads (#716).
+ * The prefixes of BGG's family names that group related games, and the kind
+ * each is sent as. BGG files most families under topics and its own metadata
+ * (Theme, Components, Players, Admin and some forty more), which no
+ * DataGateway sends: a family needs a kind, a series or a universe (#1395).
  */
-function toFamilyData({ externalId, name: value }: NamedLink): proto.FamilyData {
-  const colonIndex = value.indexOf(':');
-  const familyType = colonIndex > 0 ? value.slice(0, colonIndex).trim() : undefined;
-  const name = colonIndex > 0 ? value.slice(colonIndex + 1).trim() : value;
+export const BGG_FAMILY_KINDS: Readonly<Record<string, proto.FamilyKind>> = {
+  Game: proto.FamilyKind.FAMILY_KIND_UNIVERSE,
+  Series: proto.FamilyKind.FAMILY_KIND_SERIES,
+  Setting: proto.FamilyKind.FAMILY_KIND_UNIVERSE,
+};
 
-  return {
-    externalId,
-    name,
-    familyType,
-  } satisfies proto.FamilyData;
+/**
+ * Maps a BGG family link to proto FamilyData, or to nothing when the family has
+ * no kind. BGG encodes a sub-classification in the value's "<Prefix>: <name>"
+ * prefix; the prefix is matched exactly, so "game:" and "Games:" are no kind,
+ * and only a prefix in `BGG_FAMILY_KINDS` makes a family. The split is at the
+ * first colon, so "Game: Star Wars: Rebellion" keeps its own colon. A family
+ * with no name left after the prefix is no family. The name arrives decoded,
+ * so the split sees the text a person reads (#716, #1395).
+ */
+export function toFamilyData({ externalId, name: value }: NamedLink): proto.FamilyData | undefined {
+  const colonIndex = value.indexOf(':');
+  if (colonIndex <= 0) {
+    return undefined;
+  }
+
+  const prefix = value.slice(0, colonIndex).trim();
+  const name = value.slice(colonIndex + 1).trim();
+  const kind = Object.hasOwn(BGG_FAMILY_KINDS, prefix) ? BGG_FAMILY_KINDS[prefix] : undefined;
+
+  return kind !== undefined && name ? { externalId, kind, name } : undefined;
 }
 
 /**
@@ -457,7 +474,7 @@ export function thingToGameData(thing: BggThing, locale?: string): proto.GameDat
   const publishers: proto.PublisherData[] = namedLinksOfType(thing, BggLinkType.BoardGamePublisher);
   const mechanics: proto.MechanicData[] = namedLinksOfType(thing, BggLinkType.BoardGameMechanic);
   const categories: proto.CategoryData[] = namedLinksOfType(thing, BggLinkType.BoardGameCategory);
-  const families = namedLinksOfType(thing, BggLinkType.BoardGameFamily).map(toFamilyData);
+  const families = namedLinksOfType(thing, BggLinkType.BoardGameFamily).flatMap((link) => toFamilyData(link) ?? []);
 
   return {
     externalId: String(thing.id),

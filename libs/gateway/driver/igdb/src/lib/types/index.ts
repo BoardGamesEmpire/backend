@@ -250,6 +250,9 @@ export interface IgdbGame {
    */
   first_release_date?: number;
 
+  /** The game's main franchise. `franchises` lists only its others. */
+  franchise?: IgdbNamedEntity;
+
   franchises?: IgdbNamedEntity[];
   game_status?: IgdbGameStatus;
   game_type?: IgdbGameType;

@@ -1,4 +1,4 @@
-import { PlatformType, Prisma, VocabularyLinkOrigin, VocabularyLinkStatus } from '@bge/database';
+import { FamilyType, PlatformType, Prisma, VocabularyLinkOrigin, VocabularyLinkStatus } from '@bge/database';
 import type { MockDatabaseService } from '@bge/testing';
 import { createTestingModuleWithDb } from '@bge/testing';
 import { VocabularyLinkService } from './vocabulary-link.service';
@@ -15,6 +15,7 @@ const PC = { externalId: '6', name: 'PC (Microsoft Windows)', abbreviation: 'PC'
 const TABLETOP = { externalId: 'tabletop', name: 'Tabletop', platformType: PlatformType.Tabletop };
 const STRATEGY = { externalId: '15', name: 'Strategy' };
 const WORKER_PLACEMENT = { externalId: '2082', name: 'Worker Placement' };
+const CATAN_UNIVERSE = { externalId: '30', name: 'Catan', kind: FamilyType.Universe };
 
 /** As Prisma answers a create-only upsert that wrote its row: the row as written. */
 const asWritten =
@@ -106,6 +107,18 @@ describe('VocabularyLinkService', () => {
         expectNoWrites();
       },
     );
+
+    // A blank name slugs to '', and would match any other blank one (#1395).
+    it.each([
+      ['name', { externalId: '15', name: '  ' }],
+      ['external id', { externalId: '', name: 'Strategy' }],
+    ])('resolves an imported entry with a blank %s to null, and writes nothing', async (_, entry) => {
+      await expect(service.resolveForImport('category', GW, entry)).resolves.toBeNull();
+
+      expect(db.categoryGatewayLink.findUnique).not.toHaveBeenCalled();
+      expect(db.category.findUnique).not.toHaveBeenCalled();
+      expectNoWrites();
+    });
 
     it('keeps an existing link of any status when a list job meets it again', async () => {
       db.platformGatewayLink.findUnique
@@ -309,15 +322,16 @@ describe('VocabularyLinkService', () => {
     it('never parks a family: families have no review setting', async () => {
       db.systemSetting.findFirst.mockResolvedValue(REVIEW_ON as never);
 
-      await expect(service.resolveForImport('family', GW, { externalId: '3', name: 'Catan' })).resolves.toBe(
-        'record-new',
-      );
+      await expect(
+        service.resolveForImport('family', GW, { externalId: '3', name: 'Catan', kind: FamilyType.Series }),
+      ).resolves.toBe('record-new');
 
       expect(db.family.create).toHaveBeenCalledWith(
         expect.objectContaining({
           data: {
             name: 'Catan',
             slug: 'catan',
+            familyType: FamilyType.Series,
             gatewayLinks: { create: { gatewayId: GW, externalId: '3', externalName: 'Catan' } },
           },
         }),
@@ -485,6 +499,111 @@ describe('VocabularyLinkService', () => {
         reason: 'not_pending',
       });
       expectNoWrites();
+    });
+  });
+
+  // A family's identity is its slug and its kind: the same name can be a series
+  // and a universe (#1395).
+  describe('families have a kind (#1395)', () => {
+    /** The one raw query the match ran: the similar-name lookup. */
+    const rawQuery = (): Prisma.Sql => {
+      const query: unknown = db.$queryRaw.mock.calls[0]?.[0];
+      if (!(query instanceof Prisma.Sql)) {
+        throw new Error('no similar-name query ran');
+      }
+
+      return query;
+    };
+
+    type SlugAndKind = { where: { slug_familyType: { familyType: FamilyType } } };
+
+    const slugAndKind = (slug: string, kind: FamilyType) =>
+      expect.objectContaining({ where: { slug_familyType: { slug, familyType: kind } } });
+
+    it('looks a family up by its slug and its kind', async () => {
+      await service.resolveForImport('family', GW, CATAN_UNIVERSE);
+
+      expect(db.family.findUnique).toHaveBeenCalledWith(slugAndKind('catan', FamilyType.Universe));
+    });
+
+    it('gives a series and a universe of one name two records, resolved at once', async () => {
+      db.family.create.mockImplementation((async (args: { data: { familyType: FamilyType } }) => ({
+        id: `family-${args.data.familyType}`,
+      })) as never);
+
+      const ids = await Promise.all([
+        service.resolveForImport('family', GW, { externalId: 'franchise:7', name: 'Catan', kind: FamilyType.Universe }),
+        service.resolveForImport('family', GW, { externalId: 'collection:7', name: 'Catan', kind: FamilyType.Series }),
+      ]);
+
+      expect(ids).toEqual(['family-Universe', 'family-Series']);
+      expect(db.family.create).toHaveBeenCalledTimes(2);
+      expect(db.family.findUnique).toHaveBeenCalledWith(slugAndKind('catan', FamilyType.Universe));
+      expect(db.family.findUnique).toHaveBeenCalledWith(slugAndKind('catan', FamilyType.Series));
+    });
+
+    it('links an IGDB franchise to the universe BGG created under the same name', async () => {
+      db.family.findUnique.mockImplementation((async (args: SlugAndKind) =>
+        args.where.slug_familyType.familyType === FamilyType.Universe ? { id: 'bgg-catan' } : null) as never);
+
+      await expect(
+        service.resolveForImport('family', 'gw-igdb', {
+          externalId: 'franchise:7',
+          name: 'Catan',
+          kind: FamilyType.Universe,
+        }),
+      ).resolves.toBe('bgg-catan');
+
+      expect(db.family.create).not.toHaveBeenCalled();
+      expect(db.familyGatewayLink.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { gatewayId_externalId: { gatewayId: 'gw-igdb', externalId: 'franchise:7' } },
+          create: expect.objectContaining({ familyId: 'bgg-catan', externalId: 'franchise:7' }),
+        }),
+      );
+    });
+
+    it('does not match a universe to a series of the same slug, and makes the universe its own record', async () => {
+      db.family.findUnique.mockImplementation((async (args: SlugAndKind) =>
+        args.where.slug_familyType.familyType === FamilyType.Series ? { id: 'catan-series' } : null) as never);
+
+      await expect(service.resolveForImport('family', GW, CATAN_UNIVERSE)).resolves.toBe('record-new');
+
+      expect(db.family.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ familyType: FamilyType.Universe }) }),
+      );
+    });
+
+    it('links to the winner of the same slug and kind when another writer creates it first', async () => {
+      db.family.findUnique
+        .mockResolvedValueOnce(null) // the slug and kind miss
+        .mockResolvedValueOnce({ id: 'family-raced' } as never); // the winner, read again after the race
+      db.family.create.mockRejectedValue(uniqueViolation());
+
+      await expect(service.resolveForImport('family', GW, CATAN_UNIVERSE)).resolves.toBe('family-raced');
+
+      expect(db.family.findUnique).toHaveBeenLastCalledWith(slugAndKind('catan', FamilyType.Universe));
+    });
+
+    // The raw query is mocked here, so this pins what it asks. The api e2e
+    // spec for family kinds runs it against Postgres.
+    it('looks for a similar name among families of the same kind only', async () => {
+      await service.resolveForImport('family', GW, {
+        externalId: '31',
+        name: 'Warhammer 40.000',
+        kind: FamilyType.Series,
+      });
+
+      const query = rawQuery();
+
+      expect(query.sql).toContain('family_type = CAST(? AS "family_types")');
+      expect(query.values).toEqual(['Warhammer 40.000', FamilyType.Series, 'Warhammer 40.000']);
+    });
+
+    it('asks no kind of a vocabulary that has none', async () => {
+      await service.resolveForImport('category', GW, STRATEGY);
+
+      expect(rawQuery().sql).not.toContain('family_type');
     });
   });
 });
