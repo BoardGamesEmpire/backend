@@ -1,0 +1,2339 @@
+[
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "game": {
+      "externalId": "1101",
+      "title": "Metroid",
+      "contentType": "CONTENT_TYPE_EXPANDED_EDITION",
+      "yearPublished": 1987,
+      "thumbnailUrl": "https://images.igdb.com/igdb/image/upload/t_cover_big/co1xe8.jpg",
+      "sourceUrl": "https://www.igdb.com/games/metroid",
+      "averageRating": 65.77920523353973,
+      "summary": "It's you against the evil Mother Brain in the thrilling battle of Metroid! You're inside the fortress planet Zebes. The planet of endless secret passageways where the Metroid are multiplying. Left alone the Metroid are harmless. But in the wrong hands they could destroy the galaxy. It's up to you to prevent the Mother Brain that controls Zebes from using the Metroid for evil purposes. But that won't be easy. You'll have to use your spacesuit to absorb valuable energy for your search to gain the use of power items like the Ice Beam, Wave Beam, High Jump Boots and Varia. If you survive, it will be you and your acquired powers against the Mother Brain.",
+      "availablePlatforms": [
+        {
+          "externalId": "52",
+          "name": "Arcade",
+          "abbreviation": "Arcade",
+          "platformType": "PLATFORM_TYPE_ARCADE"
+        },
+        {
+          "externalId": "37",
+          "name": "Nintendo 3DS",
+          "abbreviation": "3DS",
+          "platformType": "PLATFORM_TYPE_PORTABLE"
+        },
+        {
+          "externalId": "5",
+          "name": "Wii",
+          "abbreviation": "Wii",
+          "platformType": "PLATFORM_TYPE_CONSOLE"
+        },
+        {
+          "externalId": "41",
+          "name": "Wii U",
+          "abbreviation": "WiiU",
+          "platformType": "PLATFORM_TYPE_CONSOLE"
+        },
+        {
+          "externalId": "18",
+          "name": "Nintendo Entertainment System",
+          "abbreviation": "NES",
+          "platformType": "PLATFORM_TYPE_CONSOLE"
+        }
+      ],
+      "availableReleases": [
+        {
+          "externalId": "52",
+          "platform": {
+            "externalId": "52",
+            "name": "Arcade",
+            "abbreviation": "Arcade",
+            "platformType": "PLATFORM_TYPE_ARCADE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "1987-08-01",
+          "releaseYear": 1987,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            }
+          ]
+        },
+        {
+          "externalId": "37",
+          "platform": {
+            "externalId": "37",
+            "name": "Nintendo 3DS",
+            "abbreviation": "3DS",
+            "platformType": "PLATFORM_TYPE_PORTABLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "1987-08-01",
+          "releaseYear": 1987,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            }
+          ]
+        },
+        {
+          "externalId": "5",
+          "platform": {
+            "externalId": "5",
+            "name": "Wii",
+            "abbreviation": "Wii",
+            "platformType": "PLATFORM_TYPE_CONSOLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "1987-08-01",
+          "releaseYear": 1987,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            }
+          ]
+        },
+        {
+          "externalId": "41",
+          "platform": {
+            "externalId": "41",
+            "name": "Wii U",
+            "abbreviation": "WiiU",
+            "platformType": "PLATFORM_TYPE_CONSOLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "1987-08-01",
+          "releaseYear": 1987,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            }
+          ]
+        },
+        {
+          "externalId": "18",
+          "platform": {
+            "externalId": "18",
+            "name": "Nintendo Entertainment System",
+            "abbreviation": "NES",
+            "platformType": "PLATFORM_TYPE_CONSOLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "1987-08-01",
+          "releaseYear": 1987,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            }
+          ]
+        }
+      ],
+      "baseGameExternalIds": [
+        "342602"
+      ],
+      "crossReferences": []
+    }
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "game": {
+      "externalId": "1102",
+      "title": "Metroid II: Return of Samus",
+      "contentType": "CONTENT_TYPE_BASE_GAME",
+      "yearPublished": 1991,
+      "thumbnailUrl": "https://images.igdb.com/igdb/image/upload/t_cover_big/co1wwx.jpg",
+      "sourceUrl": "https://www.igdb.com/games/metroid-ii-return-of-samus",
+      "averageRating": 66.51618602432552,
+      "summary": "A Sinister Planet Threatens the Galaxy!\n\nBattle through a sprawling underworld, seeking out every last Metroid, and build up your arsenal by discovering mysterious artefacts.\n\nEnjoy new abilities like the Spider Ball, and powerful new weapons like the Plasma Beam, as you attempt to eradicate the Metroids once and for all.",
+      "availablePlatforms": [
+        {
+          "externalId": "37",
+          "name": "Nintendo 3DS",
+          "abbreviation": "3DS",
+          "platformType": "PLATFORM_TYPE_PORTABLE"
+        },
+        {
+          "externalId": "33",
+          "name": "Game Boy",
+          "abbreviation": "Game Boy",
+          "platformType": "PLATFORM_TYPE_PORTABLE"
+        }
+      ],
+      "availableReleases": [
+        {
+          "externalId": "37",
+          "platform": {
+            "externalId": "37",
+            "name": "Nintendo 3DS",
+            "abbreviation": "3DS",
+            "platformType": "PLATFORM_TYPE_PORTABLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "1991-11-01",
+          "releaseYear": 1991,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            }
+          ]
+        },
+        {
+          "externalId": "33",
+          "platform": {
+            "externalId": "33",
+            "name": "Game Boy",
+            "abbreviation": "Game Boy",
+            "platformType": "PLATFORM_TYPE_PORTABLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "1991-11-01",
+          "releaseYear": 1991,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            }
+          ]
+        }
+      ],
+      "baseGameExternalIds": [],
+      "crossReferences": []
+    }
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "game": {
+      "externalId": "1103",
+      "title": "Super Metroid",
+      "contentType": "CONTENT_TYPE_BASE_GAME",
+      "yearPublished": 1994,
+      "thumbnailUrl": "https://images.igdb.com/igdb/image/upload/t_cover_big/co5osy.jpg",
+      "sourceUrl": "https://www.igdb.com/games/super-metroid",
+      "averageRating": 96.14520686834055,
+      "summary": "The Space Pirates, merciless agents of the evil Mother Brain, have stolen the last Metroid from a research station, and once again Mother Brain threatens the safety of the galaxy! Samus Aran must don her awesome array of high-tech weaponry to retrieve the deadly Metroid hidden deep within the cave-riddled planet Zebes. Super Metroid features excellent graphics, with a huge variety of enemies and worlds to explore. The side-view action will be familiar to many players, only now there are new weapons and items, including the Grappling Beam, which allows Samus to swing across large chasms, and the X-Ray Scope, which reveals secret passages.",
+      "availablePlatforms": [
+        {
+          "externalId": "19",
+          "name": "Super Nintendo Entertainment System",
+          "abbreviation": "SNES",
+          "platformType": "PLATFORM_TYPE_CONSOLE"
+        },
+        {
+          "externalId": "5",
+          "name": "Wii",
+          "abbreviation": "Wii",
+          "platformType": "PLATFORM_TYPE_CONSOLE"
+        },
+        {
+          "externalId": "41",
+          "name": "Wii U",
+          "abbreviation": "WiiU",
+          "platformType": "PLATFORM_TYPE_CONSOLE"
+        },
+        {
+          "externalId": "137",
+          "name": "New Nintendo 3DS",
+          "abbreviation": "New 3DS",
+          "platformType": "PLATFORM_TYPE_PORTABLE"
+        },
+        {
+          "externalId": "58",
+          "name": "Super Famicom",
+          "abbreviation": "SFAM",
+          "platformType": "PLATFORM_TYPE_CONSOLE"
+        }
+      ],
+      "availableReleases": [
+        {
+          "externalId": "19",
+          "platform": {
+            "externalId": "19",
+            "name": "Super Nintendo Entertainment System",
+            "abbreviation": "SNES",
+            "platformType": "PLATFORM_TYPE_CONSOLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "1994-03-19",
+          "releaseYear": 1994,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            },
+            {
+              "ietfTag": "fr",
+              "iso6393": "fra",
+              "iso6391": "fr",
+              "name": "French"
+            },
+            {
+              "ietfTag": "de",
+              "iso6393": "deu",
+              "iso6391": "de",
+              "name": "German"
+            },
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            }
+          ]
+        },
+        {
+          "externalId": "5",
+          "platform": {
+            "externalId": "5",
+            "name": "Wii",
+            "abbreviation": "Wii",
+            "platformType": "PLATFORM_TYPE_CONSOLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "1994-03-19",
+          "releaseYear": 1994,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            },
+            {
+              "ietfTag": "fr",
+              "iso6393": "fra",
+              "iso6391": "fr",
+              "name": "French"
+            },
+            {
+              "ietfTag": "de",
+              "iso6393": "deu",
+              "iso6391": "de",
+              "name": "German"
+            },
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            }
+          ]
+        },
+        {
+          "externalId": "41",
+          "platform": {
+            "externalId": "41",
+            "name": "Wii U",
+            "abbreviation": "WiiU",
+            "platformType": "PLATFORM_TYPE_CONSOLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "1994-03-19",
+          "releaseYear": 1994,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            },
+            {
+              "ietfTag": "fr",
+              "iso6393": "fra",
+              "iso6391": "fr",
+              "name": "French"
+            },
+            {
+              "ietfTag": "de",
+              "iso6393": "deu",
+              "iso6391": "de",
+              "name": "German"
+            },
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            }
+          ]
+        },
+        {
+          "externalId": "137",
+          "platform": {
+            "externalId": "137",
+            "name": "New Nintendo 3DS",
+            "abbreviation": "New 3DS",
+            "platformType": "PLATFORM_TYPE_PORTABLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "1994-03-19",
+          "releaseYear": 1994,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            },
+            {
+              "ietfTag": "fr",
+              "iso6393": "fra",
+              "iso6391": "fr",
+              "name": "French"
+            },
+            {
+              "ietfTag": "de",
+              "iso6393": "deu",
+              "iso6391": "de",
+              "name": "German"
+            },
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            }
+          ]
+        },
+        {
+          "externalId": "58",
+          "platform": {
+            "externalId": "58",
+            "name": "Super Famicom",
+            "abbreviation": "SFAM",
+            "platformType": "PLATFORM_TYPE_CONSOLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "1994-03-19",
+          "releaseYear": 1994,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            },
+            {
+              "ietfTag": "fr",
+              "iso6393": "fra",
+              "iso6391": "fr",
+              "name": "French"
+            },
+            {
+              "ietfTag": "de",
+              "iso6393": "deu",
+              "iso6391": "de",
+              "name": "German"
+            },
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            }
+          ]
+        }
+      ],
+      "baseGameExternalIds": [],
+      "crossReferences": []
+    }
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "game": {
+      "externalId": "1104",
+      "title": "Metroid Fusion",
+      "contentType": "CONTENT_TYPE_BASE_GAME",
+      "yearPublished": 2002,
+      "thumbnailUrl": "https://images.igdb.com/igdb/image/upload/t_cover_big/co3w49.jpg",
+      "sourceUrl": "https://www.igdb.com/games/metroid-fusion",
+      "averageRating": 84.72919794691468,
+      "summary": "Metroid Fusion is a side-scrolling action-adventure game that combines exploration, combat, and progression within a structured environment. Players navigate distinct sectors, acquire new abilities, and unlock access to previously restricted areas as they advance.\nThe game emphasizes guided objectives alongside ability-based traversal, with a focus on atmospheric tension, evolving threats, and progression through upgrades.",
+      "availablePlatforms": [
+        {
+          "externalId": "37",
+          "name": "Nintendo 3DS",
+          "abbreviation": "3DS",
+          "platformType": "PLATFORM_TYPE_PORTABLE"
+        },
+        {
+          "externalId": "41",
+          "name": "Wii U",
+          "abbreviation": "WiiU",
+          "platformType": "PLATFORM_TYPE_CONSOLE"
+        },
+        {
+          "externalId": "24",
+          "name": "Game Boy Advance",
+          "abbreviation": "GBA",
+          "platformType": "PLATFORM_TYPE_PORTABLE"
+        }
+      ],
+      "availableReleases": [
+        {
+          "externalId": "37",
+          "platform": {
+            "externalId": "37",
+            "name": "Nintendo 3DS",
+            "abbreviation": "3DS",
+            "platformType": "PLATFORM_TYPE_PORTABLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "2002-11-17",
+          "releaseYear": 2002,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "zh-Hans",
+              "iso6393": "zho",
+              "iso6391": "zh",
+              "name": "Chinese (Simplified)"
+            },
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            },
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            },
+            {
+              "ietfTag": "fr",
+              "iso6393": "fra",
+              "iso6391": "fr",
+              "name": "French"
+            },
+            {
+              "ietfTag": "de",
+              "iso6393": "deu",
+              "iso6391": "de",
+              "name": "German"
+            },
+            {
+              "ietfTag": "it",
+              "iso6393": "ita",
+              "iso6391": "it",
+              "name": "Italian"
+            },
+            {
+              "ietfTag": "es-ES",
+              "iso6393": "spa",
+              "iso6391": "es",
+              "name": "Spanish (Spain)"
+            }
+          ]
+        },
+        {
+          "externalId": "41",
+          "platform": {
+            "externalId": "41",
+            "name": "Wii U",
+            "abbreviation": "WiiU",
+            "platformType": "PLATFORM_TYPE_CONSOLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "2002-11-17",
+          "releaseYear": 2002,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "zh-Hans",
+              "iso6393": "zho",
+              "iso6391": "zh",
+              "name": "Chinese (Simplified)"
+            },
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            },
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            },
+            {
+              "ietfTag": "fr",
+              "iso6393": "fra",
+              "iso6391": "fr",
+              "name": "French"
+            },
+            {
+              "ietfTag": "de",
+              "iso6393": "deu",
+              "iso6391": "de",
+              "name": "German"
+            },
+            {
+              "ietfTag": "it",
+              "iso6393": "ita",
+              "iso6391": "it",
+              "name": "Italian"
+            },
+            {
+              "ietfTag": "es-ES",
+              "iso6393": "spa",
+              "iso6391": "es",
+              "name": "Spanish (Spain)"
+            }
+          ]
+        },
+        {
+          "externalId": "24",
+          "platform": {
+            "externalId": "24",
+            "name": "Game Boy Advance",
+            "abbreviation": "GBA",
+            "platformType": "PLATFORM_TYPE_PORTABLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "2002-11-17",
+          "releaseYear": 2002,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "zh-Hans",
+              "iso6393": "zho",
+              "iso6391": "zh",
+              "name": "Chinese (Simplified)"
+            },
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            },
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            },
+            {
+              "ietfTag": "fr",
+              "iso6393": "fra",
+              "iso6391": "fr",
+              "name": "French"
+            },
+            {
+              "ietfTag": "de",
+              "iso6393": "deu",
+              "iso6391": "de",
+              "name": "German"
+            },
+            {
+              "ietfTag": "it",
+              "iso6393": "ita",
+              "iso6391": "it",
+              "name": "Italian"
+            },
+            {
+              "ietfTag": "es-ES",
+              "iso6393": "spa",
+              "iso6391": "es",
+              "name": "Spanish (Spain)"
+            }
+          ]
+        }
+      ],
+      "baseGameExternalIds": [],
+      "crossReferences": []
+    }
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "game": {
+      "externalId": "1105",
+      "title": "Metroid Prime",
+      "contentType": "CONTENT_TYPE_BASE_GAME",
+      "yearPublished": 2002,
+      "thumbnailUrl": "https://images.igdb.com/igdb/image/upload/t_cover_big/co3w4w.jpg",
+      "sourceUrl": "https://www.igdb.com/games/metroid-prime",
+      "averageRating": 93.21447903882901,
+      "summary": "A 3D exploration-focused metroidvania with first-person shooting mechanics and the first 3D entry in the Metroid series, Metroid Prime follows Samus Aran after the events of Metroid (1986) as she boards a Space Pirate frigate, then chases her escaping archrival Ridley into the intricately structured Tallon IV, a planet full of deadly wildlife and former home to the advanced and ancient Chozo race.",
+      "availablePlatforms": [
+        {
+          "externalId": "21",
+          "name": "Nintendo GameCube",
+          "abbreviation": "NGC",
+          "platformType": "PLATFORM_TYPE_CONSOLE"
+        }
+      ],
+      "availableReleases": [
+        {
+          "externalId": "21",
+          "platform": {
+            "externalId": "21",
+            "name": "Nintendo GameCube",
+            "abbreviation": "NGC",
+            "platformType": "PLATFORM_TYPE_CONSOLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "2002-11-17",
+          "releaseYear": 2002,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            },
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            },
+            {
+              "ietfTag": "fr",
+              "iso6393": "fra",
+              "iso6391": "fr",
+              "name": "French"
+            },
+            {
+              "ietfTag": "en-GB",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (UK)"
+            },
+            {
+              "ietfTag": "de",
+              "iso6393": "deu",
+              "iso6391": "de",
+              "name": "German"
+            },
+            {
+              "ietfTag": "it",
+              "iso6393": "ita",
+              "iso6391": "it",
+              "name": "Italian"
+            },
+            {
+              "ietfTag": "es-ES",
+              "iso6393": "spa",
+              "iso6391": "es",
+              "name": "Spanish (Spain)"
+            }
+          ]
+        }
+      ],
+      "baseGameExternalIds": [],
+      "crossReferences": []
+    }
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "game": {
+      "externalId": "1107",
+      "title": "Metroid: Zero Mission",
+      "contentType": "CONTENT_TYPE_REMAKE",
+      "yearPublished": 2004,
+      "thumbnailUrl": "https://images.igdb.com/igdb/image/upload/t_cover_big/co1vci.jpg",
+      "sourceUrl": "https://www.igdb.com/games/metroid-zero-mission",
+      "averageRating": 90.34958684820592,
+      "summary": "The full story of Samus Aran's first mission finally unfolds...\n\nThe first Metroid game just scratched the surface of the cataclysmic events on planet Zebes, and at long last the rest of the tale has come to light. Experience the first of Samus's legendary adventures through all-new cut-scenes and action sequences as the bounty hunter races through the deeps toward her showdown with the leader of the Space Pirates. But will the end of Mother Brain really mean the end of the story...?\n\nCompletion of the game unlocks an emulated version of the original Metroid game. Zero Mission also allow players to unlock the Metroid Fusion picture gallery by linking between Zero Mission and Fusion cartridges via the Game Boy Advance Game Link Cable.",
+      "availablePlatforms": [
+        {
+          "externalId": "41",
+          "name": "Wii U",
+          "abbreviation": "WiiU",
+          "platformType": "PLATFORM_TYPE_CONSOLE"
+        },
+        {
+          "externalId": "24",
+          "name": "Game Boy Advance",
+          "abbreviation": "GBA",
+          "platformType": "PLATFORM_TYPE_PORTABLE"
+        }
+      ],
+      "availableReleases": [
+        {
+          "externalId": "41",
+          "platform": {
+            "externalId": "41",
+            "name": "Wii U",
+            "abbreviation": "WiiU",
+            "platformType": "PLATFORM_TYPE_CONSOLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "2004-02-09",
+          "releaseYear": 2004,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "zh-Hans",
+              "iso6393": "zho",
+              "iso6391": "zh",
+              "name": "Chinese (Simplified)"
+            },
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            },
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            },
+            {
+              "ietfTag": "fr",
+              "iso6393": "fra",
+              "iso6391": "fr",
+              "name": "French"
+            },
+            {
+              "ietfTag": "de",
+              "iso6393": "deu",
+              "iso6391": "de",
+              "name": "German"
+            },
+            {
+              "ietfTag": "it",
+              "iso6393": "ita",
+              "iso6391": "it",
+              "name": "Italian"
+            },
+            {
+              "ietfTag": "es-ES",
+              "iso6393": "spa",
+              "iso6391": "es",
+              "name": "Spanish (Spain)"
+            }
+          ]
+        },
+        {
+          "externalId": "24",
+          "platform": {
+            "externalId": "24",
+            "name": "Game Boy Advance",
+            "abbreviation": "GBA",
+            "platformType": "PLATFORM_TYPE_PORTABLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "2004-02-09",
+          "releaseYear": 2004,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "zh-Hans",
+              "iso6393": "zho",
+              "iso6391": "zh",
+              "name": "Chinese (Simplified)"
+            },
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            },
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            },
+            {
+              "ietfTag": "fr",
+              "iso6393": "fra",
+              "iso6391": "fr",
+              "name": "French"
+            },
+            {
+              "ietfTag": "de",
+              "iso6393": "deu",
+              "iso6391": "de",
+              "name": "German"
+            },
+            {
+              "ietfTag": "it",
+              "iso6393": "ita",
+              "iso6391": "it",
+              "name": "Italian"
+            },
+            {
+              "ietfTag": "es-ES",
+              "iso6393": "spa",
+              "iso6391": "es",
+              "name": "Spanish (Spain)"
+            }
+          ]
+        }
+      ],
+      "baseGameExternalIds": [
+        "1101"
+      ],
+      "crossReferences": []
+    }
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "game": {
+      "externalId": "1108",
+      "title": "Metroid Prime 2: Echoes",
+      "contentType": "CONTENT_TYPE_BASE_GAME",
+      "yearPublished": 2004,
+      "thumbnailUrl": "https://images.igdb.com/igdb/image/upload/t_cover_big/cobbn6.jpg",
+      "sourceUrl": "https://www.igdb.com/games/metroid-prime-2-echoes",
+      "averageRating": 82.88739307429854,
+      "summary": "An exploration-driven 3D metroidvania/first-person shooter hybrid and sequel to Metroid Prime (2002) in which Samus lands on Aether, an intricate planet torn into light and dark versions of itself, to help its remaining inhabitants defend against the invaders from its dark incarnation by traversing both the light and dark worlds, acquiring new power-ups and braving oppressive environments.",
+      "availablePlatforms": [
+        {
+          "externalId": "21",
+          "name": "Nintendo GameCube",
+          "abbreviation": "NGC",
+          "platformType": "PLATFORM_TYPE_CONSOLE"
+        }
+      ],
+      "availableReleases": [
+        {
+          "externalId": "21",
+          "platform": {
+            "externalId": "21",
+            "name": "Nintendo GameCube",
+            "abbreviation": "NGC",
+            "platformType": "PLATFORM_TYPE_CONSOLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "2004-11-15",
+          "releaseYear": 2004,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            },
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            },
+            {
+              "ietfTag": "de",
+              "iso6393": "deu",
+              "iso6391": "de",
+              "name": "German"
+            },
+            {
+              "ietfTag": "it",
+              "iso6393": "ita",
+              "iso6391": "it",
+              "name": "Italian"
+            },
+            {
+              "ietfTag": "es-ES",
+              "iso6393": "spa",
+              "iso6391": "es",
+              "name": "Spanish (Spain)"
+            },
+            {
+              "ietfTag": "en-GB",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (UK)"
+            },
+            {
+              "ietfTag": "fr",
+              "iso6393": "fra",
+              "iso6391": "fr",
+              "name": "French"
+            }
+          ]
+        }
+      ],
+      "baseGameExternalIds": [],
+      "crossReferences": []
+    }
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "game": {
+      "externalId": "1110",
+      "title": "Metroid Prime Hunters",
+      "contentType": "CONTENT_TYPE_BASE_GAME",
+      "yearPublished": 2006,
+      "thumbnailUrl": "https://images.igdb.com/igdb/image/upload/t_cover_big/co7j9t.jpg",
+      "sourceUrl": "https://www.igdb.com/games/metroid-prime-hunters",
+      "averageRating": 78.31347935672842,
+      "summary": "Metroid Prime Hunters is a first-person action-adventure game that combines exploration, shooting, and competitive multiplayer gameplay. Set across interconnected locations, it features objective-based progression alongside encounters with rival bounty hunters, each with distinct abilities and weapons.\nThe game emphasizes fast-paced combat, environmental navigation, and upgrade-driven progression, with both single-player and multiplayer modes supporting a variety of playstyles.",
+      "availablePlatforms": [
+        {
+          "externalId": "41",
+          "name": "Wii U",
+          "abbreviation": "WiiU",
+          "platformType": "PLATFORM_TYPE_CONSOLE"
+        },
+        {
+          "externalId": "20",
+          "name": "Nintendo DS",
+          "abbreviation": "NDS",
+          "platformType": "PLATFORM_TYPE_PORTABLE"
+        }
+      ],
+      "availableReleases": [
+        {
+          "externalId": "41",
+          "platform": {
+            "externalId": "41",
+            "name": "Wii U",
+            "abbreviation": "WiiU",
+            "platformType": "PLATFORM_TYPE_CONSOLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "2006-03-20",
+          "releaseYear": 2006,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "fr",
+              "iso6393": "fra",
+              "iso6391": "fr",
+              "name": "French"
+            },
+            {
+              "ietfTag": "de",
+              "iso6393": "deu",
+              "iso6391": "de",
+              "name": "German"
+            },
+            {
+              "ietfTag": "it",
+              "iso6393": "ita",
+              "iso6391": "it",
+              "name": "Italian"
+            },
+            {
+              "ietfTag": "es-ES",
+              "iso6393": "spa",
+              "iso6391": "es",
+              "name": "Spanish (Spain)"
+            },
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            },
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            }
+          ]
+        },
+        {
+          "externalId": "20",
+          "platform": {
+            "externalId": "20",
+            "name": "Nintendo DS",
+            "abbreviation": "NDS",
+            "platformType": "PLATFORM_TYPE_PORTABLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "2006-03-20",
+          "releaseYear": 2006,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "fr",
+              "iso6393": "fra",
+              "iso6391": "fr",
+              "name": "French"
+            },
+            {
+              "ietfTag": "de",
+              "iso6393": "deu",
+              "iso6391": "de",
+              "name": "German"
+            },
+            {
+              "ietfTag": "it",
+              "iso6393": "ita",
+              "iso6391": "it",
+              "name": "Italian"
+            },
+            {
+              "ietfTag": "es-ES",
+              "iso6393": "spa",
+              "iso6391": "es",
+              "name": "Spanish (Spain)"
+            },
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            },
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            }
+          ]
+        }
+      ],
+      "baseGameExternalIds": [],
+      "crossReferences": []
+    }
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "game": {
+      "externalId": "1111",
+      "title": "Metroid Prime 3: Corruption",
+      "contentType": "CONTENT_TYPE_BASE_GAME",
+      "yearPublished": 2007,
+      "thumbnailUrl": "https://images.igdb.com/igdb/image/upload/t_cover_big/cobaun.jpg",
+      "sourceUrl": "https://www.igdb.com/games/metroid-prime-3-corruption",
+      "averageRating": 86.80304347080539,
+      "summary": "The trilogy closes as corruption creeps over the universe… and into Samus Aran. Using the Wii Remote and Nunchuk, players control Samus as she partners with other bounty hunters, shoots down enemies, and explores alien worlds in a harrowing mission to stop the mutagenic Phazon from spreading across the galaxy.",
+      "availablePlatforms": [
+        {
+          "externalId": "5",
+          "name": "Wii",
+          "abbreviation": "Wii",
+          "platformType": "PLATFORM_TYPE_CONSOLE"
+        }
+      ],
+      "availableReleases": [
+        {
+          "externalId": "5",
+          "platform": {
+            "externalId": "5",
+            "name": "Wii",
+            "abbreviation": "Wii",
+            "platformType": "PLATFORM_TYPE_CONSOLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "2007-08-27",
+          "releaseYear": 2007,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            },
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            },
+            {
+              "ietfTag": "fr",
+              "iso6393": "fra",
+              "iso6391": "fr",
+              "name": "French"
+            },
+            {
+              "ietfTag": "de",
+              "iso6393": "deu",
+              "iso6391": "de",
+              "name": "German"
+            },
+            {
+              "ietfTag": "it",
+              "iso6393": "ita",
+              "iso6391": "it",
+              "name": "Italian"
+            },
+            {
+              "ietfTag": "es-ES",
+              "iso6393": "spa",
+              "iso6391": "es",
+              "name": "Spanish (Spain)"
+            }
+          ]
+        }
+      ],
+      "baseGameExternalIds": [],
+      "crossReferences": []
+    }
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "game": {
+      "externalId": "1112",
+      "title": "Metroid Prime: Trilogy",
+      "contentType": "CONTENT_TYPE_BUNDLE",
+      "yearPublished": 2009,
+      "thumbnailUrl": "https://images.igdb.com/igdb/image/upload/t_cover_big/co404a.jpg",
+      "sourceUrl": "https://www.igdb.com/games/metroid-prime-trilogy",
+      "averageRating": 91.18435565989577,
+      "summary": "In this compilation that bundles all three landmark Metroid Prime games, experience the danger and high-intense action of facing space alone as you play skilled bounty hunter, Samus Aran.\n\nIn Metroid Prime, explore the world of Tallon IV and witness the deadly experiments performed by the remaining Space Pirates. In Metroid Prime 2, investigate the hostile activities between twin planets Aether and Dark Aether, and learn of their shared energy source that is vital to their survival. In Metroid Prime 3, discover the dangers of a sentient virus that has almost obliterated the Galactic Federation's network, and face the darkness within...",
+      "availablePlatforms": [
+        {
+          "externalId": "5",
+          "name": "Wii",
+          "abbreviation": "Wii",
+          "platformType": "PLATFORM_TYPE_CONSOLE"
+        },
+        {
+          "externalId": "41",
+          "name": "Wii U",
+          "abbreviation": "WiiU",
+          "platformType": "PLATFORM_TYPE_CONSOLE"
+        }
+      ],
+      "availableReleases": [
+        {
+          "externalId": "5",
+          "platform": {
+            "externalId": "5",
+            "name": "Wii",
+            "abbreviation": "Wii",
+            "platformType": "PLATFORM_TYPE_CONSOLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "2009-08-24",
+          "releaseYear": 2009,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            },
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            },
+            {
+              "ietfTag": "fr",
+              "iso6393": "fra",
+              "iso6391": "fr",
+              "name": "French"
+            },
+            {
+              "ietfTag": "de",
+              "iso6393": "deu",
+              "iso6391": "de",
+              "name": "German"
+            },
+            {
+              "ietfTag": "it",
+              "iso6393": "ita",
+              "iso6391": "it",
+              "name": "Italian"
+            },
+            {
+              "ietfTag": "es-ES",
+              "iso6393": "spa",
+              "iso6391": "es",
+              "name": "Spanish (Spain)"
+            }
+          ]
+        },
+        {
+          "externalId": "41",
+          "platform": {
+            "externalId": "41",
+            "name": "Wii U",
+            "abbreviation": "WiiU",
+            "platformType": "PLATFORM_TYPE_CONSOLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "2009-08-24",
+          "releaseYear": 2009,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            },
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            },
+            {
+              "ietfTag": "fr",
+              "iso6393": "fra",
+              "iso6391": "fr",
+              "name": "French"
+            },
+            {
+              "ietfTag": "de",
+              "iso6393": "deu",
+              "iso6391": "de",
+              "name": "German"
+            },
+            {
+              "ietfTag": "it",
+              "iso6393": "ita",
+              "iso6391": "it",
+              "name": "Italian"
+            },
+            {
+              "ietfTag": "es-ES",
+              "iso6393": "spa",
+              "iso6391": "es",
+              "name": "Spanish (Spain)"
+            }
+          ]
+        }
+      ],
+      "baseGameExternalIds": [],
+      "crossReferences": []
+    }
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "game": {
+      "externalId": "1113",
+      "title": "Metroid: Other M",
+      "contentType": "CONTENT_TYPE_BASE_GAME",
+      "yearPublished": 2010,
+      "thumbnailUrl": "https://images.igdb.com/igdb/image/upload/t_cover_big/cobc4u.jpg",
+      "sourceUrl": "https://www.igdb.com/games/metroid-other-m",
+      "averageRating": 75.05283117390977,
+      "summary": "A part of the Metroid series, it features gameplay in both first- and third-person perspectives, and is the first installment of the franchise to feature melee attacks which could only be executed when an enemy's health was reduced to a certain degree.\nThe game gave significant focus on plot and characterization, with extensive usage of cinematics and voice acting.\n\nThe regular gameplay features a third person perspective, where players hold the Wii Remote horizontally. Samus can jump, fire the arm cannon, and turn into a morph ball, which can roll into narrow passages and drop energy bombs. While gameplay is similar to early Metroid titles, the game's environments are three-dimensional and movement is not limited to a two-dimensional plane. Other M is the first in the series to feature a melee combat system. With well-timed button presses, players can use special techniques such as the Sense Move, which allows them to dodge enemy attacks, and the Overblast, where Samus jumps on the enemy and fires a charged shot at point-blank range.\n\nWhen the Wii Remote is pointed towards the screen, the angle switches to a first-person view, where players can lock onto targets and fire missiles; however, players cannot move in this perspective. There are several instances where players will have to constantly switch between play modes; for example, fighting off a horde of flying enemies in third person, while switching to first person to destroy their spawn points. Additionally, the first-person mode is also used in exploration, such as locating hidden items.",
+      "availablePlatforms": [
+        {
+          "externalId": "5",
+          "name": "Wii",
+          "abbreviation": "Wii",
+          "platformType": "PLATFORM_TYPE_CONSOLE"
+        },
+        {
+          "externalId": "41",
+          "name": "Wii U",
+          "abbreviation": "WiiU",
+          "platformType": "PLATFORM_TYPE_CONSOLE"
+        }
+      ],
+      "availableReleases": [
+        {
+          "externalId": "5",
+          "platform": {
+            "externalId": "5",
+            "name": "Wii",
+            "abbreviation": "Wii",
+            "platformType": "PLATFORM_TYPE_CONSOLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "2010-08-31",
+          "releaseYear": 2010,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            },
+            {
+              "ietfTag": "fr",
+              "iso6393": "fra",
+              "iso6391": "fr",
+              "name": "French"
+            },
+            {
+              "ietfTag": "de",
+              "iso6393": "deu",
+              "iso6391": "de",
+              "name": "German"
+            },
+            {
+              "ietfTag": "it",
+              "iso6393": "ita",
+              "iso6391": "it",
+              "name": "Italian"
+            },
+            {
+              "ietfTag": "es-ES",
+              "iso6393": "spa",
+              "iso6391": "es",
+              "name": "Spanish (Spain)"
+            },
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            }
+          ]
+        },
+        {
+          "externalId": "41",
+          "platform": {
+            "externalId": "41",
+            "name": "Wii U",
+            "abbreviation": "WiiU",
+            "platformType": "PLATFORM_TYPE_CONSOLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "2010-08-31",
+          "releaseYear": 2010,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            },
+            {
+              "ietfTag": "fr",
+              "iso6393": "fra",
+              "iso6391": "fr",
+              "name": "French"
+            },
+            {
+              "ietfTag": "de",
+              "iso6393": "deu",
+              "iso6391": "de",
+              "name": "German"
+            },
+            {
+              "ietfTag": "it",
+              "iso6393": "ita",
+              "iso6391": "it",
+              "name": "Italian"
+            },
+            {
+              "ietfTag": "es-ES",
+              "iso6393": "spa",
+              "iso6391": "es",
+              "name": "Spanish (Spain)"
+            },
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            }
+          ]
+        }
+      ],
+      "baseGameExternalIds": [],
+      "crossReferences": []
+    }
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "game": {
+      "externalId": "15698",
+      "title": "Metroid Dread",
+      "contentType": "CONTENT_TYPE_BASE_GAME",
+      "yearPublished": 2021,
+      "thumbnailUrl": "https://images.igdb.com/igdb/image/upload/t_cover_big/coba9g.jpg",
+      "sourceUrl": "https://www.igdb.com/games/metroid-dread",
+      "averageRating": 84.13763671106994,
+      "summary": "Join intergalactic bounty hunter Samus Aran in her first new 2D Metroid story in 19 years. Samus’ story continues after the events of the Metroid Fusion game when she descends upon planet ZDR to investigate a mysterious transmission sent to the Galactic Federation. The remote planet has become overrun by vicious alien lifeforms and chilling mechanical menaces. Samus is more agile and capable than ever, but can she overcome the inhuman threat stalking the depths of ZDR?",
+      "availablePlatforms": [
+        {
+          "externalId": "130",
+          "name": "Nintendo Switch",
+          "abbreviation": "Switch",
+          "platformType": "PLATFORM_TYPE_CONSOLE"
+        }
+      ],
+      "availableReleases": [
+        {
+          "externalId": "130",
+          "platform": {
+            "externalId": "130",
+            "name": "Nintendo Switch",
+            "abbreviation": "Switch",
+            "platformType": "PLATFORM_TYPE_CONSOLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "2021-10-07",
+          "releaseYear": 2021,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "zh-Hans",
+              "iso6393": "zho",
+              "iso6391": "zh",
+              "name": "Chinese (Simplified)"
+            },
+            {
+              "ietfTag": "ko",
+              "iso6393": "kor",
+              "iso6391": "ko",
+              "name": "Korean"
+            },
+            {
+              "ietfTag": "fr",
+              "iso6393": "fra",
+              "iso6391": "fr",
+              "name": "French"
+            },
+            {
+              "ietfTag": "de",
+              "iso6393": "deu",
+              "iso6391": "de",
+              "name": "German"
+            },
+            {
+              "ietfTag": "it",
+              "iso6393": "ita",
+              "iso6391": "it",
+              "name": "Italian"
+            },
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            },
+            {
+              "ietfTag": "ru",
+              "iso6393": "rus",
+              "iso6391": "ru",
+              "name": "Russian"
+            },
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            },
+            {
+              "ietfTag": "es-ES",
+              "iso6393": "spa",
+              "iso6391": "es",
+              "name": "Spanish (Spain)"
+            },
+            {
+              "ietfTag": "nl",
+              "iso6393": "nld",
+              "iso6391": "nl",
+              "name": "Dutch"
+            },
+            {
+              "ietfTag": "zh-Hant",
+              "iso6393": "zho",
+              "iso6391": "zh",
+              "name": "Chinese (Traditional)"
+            },
+            {
+              "ietfTag": "es-MX",
+              "iso6393": "spa",
+              "iso6391": "es",
+              "name": "Spanish (Mexico)"
+            }
+          ]
+        }
+      ],
+      "baseGameExternalIds": [],
+      "crossReferences": []
+    }
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "game": {
+      "externalId": "37136",
+      "title": "Metroid Prime 4: Beyond",
+      "contentType": "CONTENT_TYPE_BASE_GAME",
+      "yearPublished": 2025,
+      "thumbnailUrl": "https://images.igdb.com/igdb/image/upload/t_cover_big/cob9xh.jpg",
+      "sourceUrl": "https://www.igdb.com/games/metroid-prime-4-beyond",
+      "averageRating": 79.70715155596992,
+      "summary": "Deadly sharpshooter Sylux has finally caught up with renowned bounty hunter Samus Aran! After an unexpected accident in the wake of their clash, Samus finds herself transported to Viewros— a mysterious planet once inhabited by an ancient race. Now she must explore this planet, all while battling the strange creatures that inhabit it, to find her way home.\n\nScan your surroundings for clues, make the most of your equipment and weapons, and use Samus's newfound psychic abilities— and her technologically advanced bike, the Vi-O-La— to traverse and explore the environment. Operate mechanisms, control your charge beam, and more— you'll need every tool at your disposal to survive and escape Viewros!",
+      "availablePlatforms": [
+        {
+          "externalId": "508",
+          "name": "Nintendo Switch 2",
+          "abbreviation": "Switch 2",
+          "platformType": "PLATFORM_TYPE_CONSOLE"
+        },
+        {
+          "externalId": "130",
+          "name": "Nintendo Switch",
+          "abbreviation": "Switch",
+          "platformType": "PLATFORM_TYPE_CONSOLE"
+        }
+      ],
+      "availableReleases": [
+        {
+          "externalId": "508",
+          "platform": {
+            "externalId": "508",
+            "name": "Nintendo Switch 2",
+            "abbreviation": "Switch 2",
+            "platformType": "PLATFORM_TYPE_CONSOLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "2025-12-04",
+          "releaseYear": 2025,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            },
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            },
+            {
+              "ietfTag": "de",
+              "iso6393": "deu",
+              "iso6391": "de",
+              "name": "German"
+            },
+            {
+              "ietfTag": "fr",
+              "iso6393": "fra",
+              "iso6391": "fr",
+              "name": "French"
+            },
+            {
+              "ietfTag": "es-ES",
+              "iso6393": "spa",
+              "iso6391": "es",
+              "name": "Spanish (Spain)"
+            },
+            {
+              "ietfTag": "nl",
+              "iso6393": "nld",
+              "iso6391": "nl",
+              "name": "Dutch"
+            },
+            {
+              "ietfTag": "it",
+              "iso6393": "ita",
+              "iso6391": "it",
+              "name": "Italian"
+            },
+            {
+              "ietfTag": "ko",
+              "iso6393": "kor",
+              "iso6391": "ko",
+              "name": "Korean"
+            },
+            {
+              "ietfTag": "zh-Hans",
+              "iso6393": "zho",
+              "iso6391": "zh",
+              "name": "Chinese (Simplified)"
+            },
+            {
+              "ietfTag": "zh-Hant",
+              "iso6393": "zho",
+              "iso6391": "zh",
+              "name": "Chinese (Traditional)"
+            },
+            {
+              "ietfTag": "pt-BR",
+              "iso6393": "por",
+              "iso6391": "pt",
+              "name": "Portuguese (Brazil)"
+            },
+            {
+              "ietfTag": "es-MX",
+              "iso6393": "spa",
+              "iso6391": "es",
+              "name": "Spanish (Mexico)"
+            },
+            {
+              "ietfTag": "en-GB",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (UK)"
+            }
+          ]
+        },
+        {
+          "externalId": "130",
+          "platform": {
+            "externalId": "130",
+            "name": "Nintendo Switch",
+            "abbreviation": "Switch",
+            "platformType": "PLATFORM_TYPE_CONSOLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "2025-12-04",
+          "releaseYear": 2025,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            },
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            },
+            {
+              "ietfTag": "de",
+              "iso6393": "deu",
+              "iso6391": "de",
+              "name": "German"
+            },
+            {
+              "ietfTag": "fr",
+              "iso6393": "fra",
+              "iso6391": "fr",
+              "name": "French"
+            },
+            {
+              "ietfTag": "es-ES",
+              "iso6393": "spa",
+              "iso6391": "es",
+              "name": "Spanish (Spain)"
+            },
+            {
+              "ietfTag": "nl",
+              "iso6393": "nld",
+              "iso6391": "nl",
+              "name": "Dutch"
+            },
+            {
+              "ietfTag": "it",
+              "iso6393": "ita",
+              "iso6391": "it",
+              "name": "Italian"
+            },
+            {
+              "ietfTag": "ko",
+              "iso6393": "kor",
+              "iso6391": "ko",
+              "name": "Korean"
+            },
+            {
+              "ietfTag": "zh-Hans",
+              "iso6393": "zho",
+              "iso6391": "zh",
+              "name": "Chinese (Simplified)"
+            },
+            {
+              "ietfTag": "zh-Hant",
+              "iso6393": "zho",
+              "iso6391": "zh",
+              "name": "Chinese (Traditional)"
+            },
+            {
+              "ietfTag": "pt-BR",
+              "iso6393": "por",
+              "iso6391": "pt",
+              "name": "Portuguese (Brazil)"
+            },
+            {
+              "ietfTag": "es-MX",
+              "iso6393": "spa",
+              "iso6391": "es",
+              "name": "Spanish (Mexico)"
+            },
+            {
+              "ietfTag": "en-GB",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (UK)"
+            }
+          ]
+        }
+      ],
+      "baseGameExternalIds": [],
+      "crossReferences": []
+    }
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "game": {
+      "externalId": "37140",
+      "title": "Metroid: Samus Returns",
+      "contentType": "CONTENT_TYPE_REMAKE",
+      "yearPublished": 2017,
+      "thumbnailUrl": "https://images.igdb.com/igdb/image/upload/t_cover_big/co3j82.jpg",
+      "sourceUrl": "https://www.igdb.com/games/metroid-samus-returns",
+      "averageRating": 85.16955189951278,
+      "summary": "Metroid: Samus Returns is a remake of Metroid II: Return of Samus.\nIt uses a 3D graphic style with a side view camera that zooms in and changes for cutscenes. It also has new mechanics, items, and abilities.\n\n\"Brave the hostile terrain of an alien planet teeming with vicious life forms as legendary bounty hunter Samus Aran. Her mission? Terminate the Metroid menace in this masterful reimagining of her 1991 Game Boy adventure. Samus Aran’s arsenal has been enhanced with new moves and abilities that are sure to help her face the deadly surprises that await. This intense, side-scrolling action platformer is a great entry point into the Metroid franchise and perfect for returning fans as well, and it’s available only on the Nintendo 3DS family of systems.\"",
+      "availablePlatforms": [
+        {
+          "externalId": "37",
+          "name": "Nintendo 3DS",
+          "abbreviation": "3DS",
+          "platformType": "PLATFORM_TYPE_PORTABLE"
+        }
+      ],
+      "availableReleases": [
+        {
+          "externalId": "37",
+          "platform": {
+            "externalId": "37",
+            "name": "Nintendo 3DS",
+            "abbreviation": "3DS",
+            "platformType": "PLATFORM_TYPE_PORTABLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "2017-09-15",
+          "releaseYear": 2017,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "nl",
+              "iso6393": "nld",
+              "iso6391": "nl",
+              "name": "Dutch"
+            },
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            },
+            {
+              "ietfTag": "fr",
+              "iso6393": "fra",
+              "iso6391": "fr",
+              "name": "French"
+            },
+            {
+              "ietfTag": "de",
+              "iso6393": "deu",
+              "iso6391": "de",
+              "name": "German"
+            },
+            {
+              "ietfTag": "it",
+              "iso6393": "ita",
+              "iso6391": "it",
+              "name": "Italian"
+            },
+            {
+              "ietfTag": "es-ES",
+              "iso6393": "spa",
+              "iso6391": "es",
+              "name": "Spanish (Spain)"
+            },
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            },
+            {
+              "ietfTag": "ko",
+              "iso6393": "kor",
+              "iso6391": "ko",
+              "name": "Korean"
+            }
+          ]
+        }
+      ],
+      "baseGameExternalIds": [
+        "1102"
+      ],
+      "crossReferences": []
+    }
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "game": {
+      "externalId": "76247",
+      "title": "Classic NES Series: Metroid",
+      "contentType": "CONTENT_TYPE_PORT",
+      "yearPublished": 2004,
+      "thumbnailUrl": "https://images.igdb.com/igdb/image/upload/t_cover_big/co4kzc.jpg",
+      "sourceUrl": "https://www.igdb.com/games/classic-nes-series-metroid",
+      "summary": "Classic NES Series: Metroid is a port of Metroid for the Game Boy Advance.",
+      "availablePlatforms": [
+        {
+          "externalId": "24",
+          "name": "Game Boy Advance",
+          "abbreviation": "GBA",
+          "platformType": "PLATFORM_TYPE_PORTABLE"
+        }
+      ],
+      "availableReleases": [
+        {
+          "externalId": "24",
+          "platform": {
+            "externalId": "24",
+            "name": "Game Boy Advance",
+            "abbreviation": "GBA",
+            "platformType": "PLATFORM_TYPE_PORTABLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "2004-05-21",
+          "releaseYear": 2004,
+          "localizations": [],
+          "languages": []
+        }
+      ],
+      "baseGameExternalIds": [
+        "1101"
+      ],
+      "crossReferences": []
+    }
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "game": {
+      "externalId": "119521",
+      "title": "Metroid Prime Hunters: First Hunt",
+      "contentType": "CONTENT_TYPE_BASE_GAME",
+      "yearPublished": 2004,
+      "thumbnailUrl": "https://images.igdb.com/igdb/image/upload/t_cover_big/co8e8n.jpg",
+      "sourceUrl": "https://www.igdb.com/games/metroid-prime-hunters-first-hunt",
+      "averageRating": 59.44963940918012,
+      "summary": "An episode in the Metroid Prime series which started on the GameCube, this game takes place between Metroid Prime and Metroid Prime 2: Echoes. Interstellar bounty hunter Samus Aran is sent to the distant Alimbic Cluster by the Galactic Federation to investigate a message saying that the source of ultimate power lies in this desolate part of the galaxy, once home to an advanced culture.",
+      "availablePlatforms": [
+        {
+          "externalId": "20",
+          "name": "Nintendo DS",
+          "abbreviation": "NDS",
+          "platformType": "PLATFORM_TYPE_PORTABLE"
+        }
+      ],
+      "availableReleases": [
+        {
+          "externalId": "20",
+          "platform": {
+            "externalId": "20",
+            "name": "Nintendo DS",
+            "abbreviation": "NDS",
+            "platformType": "PLATFORM_TYPE_PORTABLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "2004-11-21",
+          "releaseYear": 2004,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            },
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            }
+          ]
+        }
+      ],
+      "baseGameExternalIds": [],
+      "crossReferences": []
+    }
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "game": {
+      "externalId": "134257",
+      "title": "Metroid Prime",
+      "contentType": "CONTENT_TYPE_PORT",
+      "yearPublished": 2009,
+      "thumbnailUrl": "https://images.igdb.com/igdb/image/upload/t_cover_big/co6m4m.jpg",
+      "sourceUrl": "https://www.igdb.com/games/metroid-prime--2",
+      "summary": "Wii de Asobu: Metroid Prime (also known as New Play Control! Metroid Prime) is a port of Metroid Prime for the Wii with motion controls compatibility. This port later released as a part of Metroid Prime: Trilogy in the West.",
+      "availablePlatforms": [
+        {
+          "externalId": "5",
+          "name": "Wii",
+          "abbreviation": "Wii",
+          "platformType": "PLATFORM_TYPE_CONSOLE"
+        }
+      ],
+      "availableReleases": [
+        {
+          "externalId": "5",
+          "platform": {
+            "externalId": "5",
+            "name": "Wii",
+            "abbreviation": "Wii",
+            "platformType": "PLATFORM_TYPE_CONSOLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "2009-02-19",
+          "releaseYear": 2009,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            }
+          ]
+        }
+      ],
+      "baseGameExternalIds": [
+        "1105"
+      ],
+      "crossReferences": []
+    }
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "game": {
+      "externalId": "134258",
+      "title": "Metroid Prime 2: Echoes",
+      "contentType": "CONTENT_TYPE_PORT",
+      "yearPublished": 2009,
+      "thumbnailUrl": "https://images.igdb.com/igdb/image/upload/t_cover_big/co6m4o.jpg",
+      "sourceUrl": "https://www.igdb.com/games/metroid-prime-2-echoes--2",
+      "summary": "Wii de Asobu: Metroid Prime 2 (also known as New Play Control! Metroid Prime 2) is a port of Metroid Prime 2: Echoes for the Wii, with motion controls compatibility. This port later released as a part of Metroid Prime: Trilogy in the West.",
+      "availablePlatforms": [
+        {
+          "externalId": "5",
+          "name": "Wii",
+          "abbreviation": "Wii",
+          "platformType": "PLATFORM_TYPE_CONSOLE"
+        }
+      ],
+      "availableReleases": [
+        {
+          "externalId": "5",
+          "platform": {
+            "externalId": "5",
+            "name": "Wii",
+            "abbreviation": "Wii",
+            "platformType": "PLATFORM_TYPE_CONSOLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "2009-06-11",
+          "releaseYear": 2009,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            }
+          ]
+        }
+      ],
+      "baseGameExternalIds": [
+        "1108"
+      ],
+      "crossReferences": []
+    }
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "game": {
+      "externalId": "236663",
+      "title": "Metroid Prime Remastered",
+      "contentType": "CONTENT_TYPE_REMASTER",
+      "yearPublished": 2023,
+      "thumbnailUrl": "https://images.igdb.com/igdb/image/upload/t_cover_big/cobbn9.jpg",
+      "sourceUrl": "https://www.igdb.com/games/metroid-prime-remastered",
+      "averageRating": 90.60145517543188,
+      "summary": "Get behind the visor of intergalactic bounty hunter Samus Aran in her critically-acclaimed first-person adventure.\n\nStep into the boots of Samus Aran as you navigate the winding paths and interconnected environments of an alluring-yet-dangerous alien planet. Use powers like the iconic Morph Ball and Grapple Beam to revisit hard-to-reach areas and find a path forward. With revamped graphics, sound, unlockable art, and updated control schemes, Samus’ 3D platforming debut has reached greater heights. Calm and capable, Samus takes on this solo mission...but she is far from alone.",
+      "availablePlatforms": [
+        {
+          "externalId": "130",
+          "name": "Nintendo Switch",
+          "abbreviation": "Switch",
+          "platformType": "PLATFORM_TYPE_CONSOLE"
+        }
+      ],
+      "availableReleases": [
+        {
+          "externalId": "130",
+          "platform": {
+            "externalId": "130",
+            "name": "Nintendo Switch",
+            "abbreviation": "Switch",
+            "platformType": "PLATFORM_TYPE_CONSOLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "2023-02-08",
+          "releaseYear": 2023,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "nl",
+              "iso6393": "nld",
+              "iso6391": "nl",
+              "name": "Dutch"
+            },
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            },
+            {
+              "ietfTag": "fr",
+              "iso6393": "fra",
+              "iso6391": "fr",
+              "name": "French"
+            },
+            {
+              "ietfTag": "de",
+              "iso6393": "deu",
+              "iso6391": "de",
+              "name": "German"
+            },
+            {
+              "ietfTag": "it",
+              "iso6393": "ita",
+              "iso6391": "it",
+              "name": "Italian"
+            },
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            },
+            {
+              "ietfTag": "ko",
+              "iso6393": "kor",
+              "iso6391": "ko",
+              "name": "Korean"
+            },
+            {
+              "ietfTag": "zh-Hans",
+              "iso6393": "zho",
+              "iso6391": "zh",
+              "name": "Chinese (Simplified)"
+            },
+            {
+              "ietfTag": "es-ES",
+              "iso6393": "spa",
+              "iso6391": "es",
+              "name": "Spanish (Spain)"
+            },
+            {
+              "ietfTag": "zh-Hant",
+              "iso6393": "zho",
+              "iso6391": "zh",
+              "name": "Chinese (Traditional)"
+            },
+            {
+              "ietfTag": "es-MX",
+              "iso6393": "spa",
+              "iso6391": "es",
+              "name": "Spanish (Mexico)"
+            },
+            {
+              "ietfTag": "en-GB",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (UK)"
+            }
+          ]
+        }
+      ],
+      "baseGameExternalIds": [
+        "1105"
+      ],
+      "crossReferences": []
+    }
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "game": {
+      "externalId": "342602",
+      "title": "Metroid",
+      "contentType": "CONTENT_TYPE_BASE_GAME",
+      "yearPublished": 1986,
+      "thumbnailUrl": "https://images.igdb.com/igdb/image/upload/t_cover_big/co9rib.jpg",
+      "sourceUrl": "https://www.igdb.com/games/metroid--1",
+      "summary": "Metroid was first released for the Famicom Disk System, exclusively in Japan. Due to the enhanced hardware support, it features a save system, has less slowdown and better quality music. However, when comparing with its International version, it doesn't have the second quest after beating the game, the players can't use Justin Bailey Samus (Zero Suit) and it is much lenient on difficulty and endgame requirements.",
+      "availablePlatforms": [
+        {
+          "externalId": "51",
+          "name": "Family Computer Disk System",
+          "abbreviation": "fds",
+          "platformType": "PLATFORM_TYPE_CONSOLE"
+        },
+        {
+          "externalId": "37",
+          "name": "Nintendo 3DS",
+          "abbreviation": "3DS",
+          "platformType": "PLATFORM_TYPE_PORTABLE"
+        },
+        {
+          "externalId": "5",
+          "name": "Wii",
+          "abbreviation": "Wii",
+          "platformType": "PLATFORM_TYPE_CONSOLE"
+        },
+        {
+          "externalId": "41",
+          "name": "Wii U",
+          "abbreviation": "WiiU",
+          "platformType": "PLATFORM_TYPE_CONSOLE"
+        }
+      ],
+      "availableReleases": [
+        {
+          "externalId": "51",
+          "platform": {
+            "externalId": "51",
+            "name": "Family Computer Disk System",
+            "abbreviation": "fds",
+            "platformType": "PLATFORM_TYPE_CONSOLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "1986-08-06",
+          "releaseYear": 1986,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            }
+          ]
+        },
+        {
+          "externalId": "37",
+          "platform": {
+            "externalId": "37",
+            "name": "Nintendo 3DS",
+            "abbreviation": "3DS",
+            "platformType": "PLATFORM_TYPE_PORTABLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "1986-08-06",
+          "releaseYear": 1986,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            }
+          ]
+        },
+        {
+          "externalId": "5",
+          "platform": {
+            "externalId": "5",
+            "name": "Wii",
+            "abbreviation": "Wii",
+            "platformType": "PLATFORM_TYPE_CONSOLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "1986-08-06",
+          "releaseYear": 1986,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            }
+          ]
+        },
+        {
+          "externalId": "41",
+          "platform": {
+            "externalId": "41",
+            "name": "Wii U",
+            "abbreviation": "WiiU",
+            "platformType": "PLATFORM_TYPE_CONSOLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "1986-08-06",
+          "releaseYear": 1986,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            }
+          ]
+        }
+      ],
+      "baseGameExternalIds": [],
+      "crossReferences": []
+    }
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_SOURCE_DONE",
+    "total": 22
+  }
+]

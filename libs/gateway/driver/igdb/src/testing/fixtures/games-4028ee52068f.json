@@ -1,0 +1,174 @@
+[
+  {
+    "id": 1102,
+    "cover": {
+      "id": 89313,
+      "url": "//images.igdb.com/igdb/image/upload/t_thumb/co1wwx.jpg"
+    },
+    "external_games": [
+      {
+        "id": 246610,
+        "uid": "5232",
+        "external_game_source": 14
+      },
+      {
+        "id": 151812,
+        "uid": "5708",
+        "external_game_source": 3
+      }
+    ],
+    "first_release_date": 688953600,
+    "name": "Metroid II: Return of Samus",
+    "platforms": [
+      {
+        "id": 37,
+        "abbreviation": "3DS",
+        "name": "Nintendo 3DS",
+        "platform_type": 5
+      },
+      {
+        "id": 33,
+        "abbreviation": "Game Boy",
+        "name": "Game Boy",
+        "platform_type": 5
+      }
+    ],
+    "summary": "A Sinister Planet Threatens the Galaxy!\n\nBattle through a sprawling underworld, seeking out every last Metroid, and build up your arsenal by discovering mysterious artefacts.\n\nEnjoy new abilities like the Spider Ball, and powerful new weapons like the Plasma Beam, as you attempt to eradicate the Metroids once and for all.",
+    "total_rating": 66.51618602432552,
+    "url": "https://www.igdb.com/games/metroid-ii-return-of-samus",
+    "language_supports": [
+      {
+        "id": 490458,
+        "language": {
+          "id": 7,
+          "name": "English",
+          "native_name": "English (US)",
+          "locale": "en-US",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e2f64b8d-425f-28a3-3552-217aa1a955eb"
+        }
+      }
+    ],
+    "game_type": 0
+  },
+  {
+    "id": 1103,
+    "cover": {
+      "id": 265426,
+      "url": "//images.igdb.com/igdb/image/upload/t_thumb/co5osy.jpg"
+    },
+    "external_games": [
+      {
+        "id": 245374,
+        "uid": "7595",
+        "external_game_source": 14
+      },
+      {
+        "id": 149467,
+        "uid": "8292",
+        "external_game_source": 3
+      }
+    ],
+    "first_release_date": 764035200,
+    "name": "Super Metroid",
+    "platforms": [
+      {
+        "id": 19,
+        "abbreviation": "SNES",
+        "name": "Super Nintendo Entertainment System",
+        "platform_type": 1
+      },
+      {
+        "id": 5,
+        "abbreviation": "Wii",
+        "name": "Wii",
+        "platform_type": 1
+      },
+      {
+        "id": 41,
+        "abbreviation": "WiiU",
+        "name": "Wii U",
+        "platform_type": 1
+      },
+      {
+        "id": 137,
+        "abbreviation": "New 3DS",
+        "name": "New Nintendo 3DS",
+        "platform_type": 5
+      },
+      {
+        "id": 58,
+        "abbreviation": "SFAM",
+        "name": "Super Famicom",
+        "platform_type": 1
+      }
+    ],
+    "summary": "The Space Pirates, merciless agents of the evil Mother Brain, have stolen the last Metroid from a research station, and once again Mother Brain threatens the safety of the galaxy! Samus Aran must don her awesome array of high-tech weaponry to retrieve the deadly Metroid hidden deep within the cave-riddled planet Zebes. Super Metroid features excellent graphics, with a huge variety of enemies and worlds to explore. The side-view action will be familiar to many players, only now there are new weapons and items, including the Grappling Beam, which allows Samus to swing across large chasms, and the X-Ray Scope, which reveals secret passages.",
+    "total_rating": 96.14520686834055,
+    "url": "https://www.igdb.com/games/super-metroid",
+    "language_supports": [
+      {
+        "id": 493474,
+        "language": {
+          "id": 7,
+          "name": "English",
+          "native_name": "English (US)",
+          "locale": "en-US",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e2f64b8d-425f-28a3-3552-217aa1a955eb"
+        }
+      },
+      {
+        "id": 493475,
+        "language": {
+          "id": 12,
+          "name": "French",
+          "native_name": "Français",
+          "locale": "fr-FR",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6a477f36-9248-eae8-6626-5932d6384dbe"
+        }
+      },
+      {
+        "id": 493476,
+        "language": {
+          "id": 27,
+          "name": "German",
+          "native_name": "Deutsch",
+          "locale": "de-DE",
+          "created_at": 1666085793,
+          "updated_at": 1666085793,
+          "checksum": "fc4eae54-cc3c-bcaa-bbc8-580c87d5951c"
+        }
+      },
+      {
+        "id": 796562,
+        "language": {
+          "id": 16,
+          "name": "Japanese",
+          "native_name": "日本語",
+          "locale": "ja-JP",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6e46a214-1fc9-e097-bf2b-b5d3f1187a48"
+        }
+      },
+      {
+        "id": 1021970,
+        "language": {
+          "id": 7,
+          "name": "English",
+          "native_name": "English (US)",
+          "locale": "en-US",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e2f64b8d-425f-28a3-3552-217aa1a955eb"
+        }
+      }
+    ],
+    "game_type": 0
+  }
+]

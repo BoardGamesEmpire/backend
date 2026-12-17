@@ -23,6 +23,7 @@
     "@boardgamesempire/gateway-driver-contract": "0.0.1",
     "@boardgamesempire/proto-gateway": "0.0.1",
     "luxon": "3.7.2",
-    "rxjs": "^7.8.0"
+    "rxjs": "^7.8.0",
+    "zod": "^4.4.3"
   }
 }

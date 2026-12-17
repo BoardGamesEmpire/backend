@@ -3,7 +3,7 @@ import { InvalidExternalIdError, unsupportedOperation } from '@boardgamesempire/
 import * as proto from '@boardgamesempire/proto-gateway';
 import { randomUUID } from 'node:crypto';
 import type { Observable } from 'rxjs';
-import { defer, EMPTY, from, merge, of } from 'rxjs';
+import { defer, EMPTY, forkJoin, from, merge, of } from 'rxjs';
 import { catchError, endWith, expand, filter, map, mergeMap, reduce, shareReplay, tap } from 'rxjs/operators';
 import type { IgdbRequest } from './client/igdb-client.interface';
 import { DEFAULT_RATE_LIMIT_RETRY_MS, IgdbCaller, isRateLimit } from './igdb-caller';
@@ -17,7 +17,13 @@ import {
   toSearchNarrowing,
 } from './mappers/game.mapper';
 import { toGatewayLanguageEntries } from './mappers/language.mapper';
-import { fetchExpansionsRequest, fetchGameRequest, searchGamesRequest } from './requests/game.requests';
+import {
+  countFamilyGamesRequest,
+  fetchExpansionsRequest,
+  fetchFamilyGamesRequest,
+  fetchGameRequest,
+  searchGamesRequest,
+} from './requests/game.requests';
 import { IGDB_LIST_PAGE_SIZE, listGenresRequest, listPlatformsRequest } from './requests/vocabulary.requests';
 import type { IgdbGame } from './types';
 
@@ -106,6 +112,7 @@ export class IgdbDriver implements DataGatewayDriver {
         proto.Capability.CAPABILITY_SEARCH,
         proto.Capability.CAPABILITY_FETCH,
         proto.Capability.CAPABILITY_FETCH_EXPANSIONS,
+        proto.Capability.CAPABILITY_FETCH_FAMILY_GAMES,
         proto.Capability.CAPABILITY_LIST_LANGUAGES,
         // Its genres are the server's categories. IGDB has no mechanics (#718).
         proto.Capability.CAPABILITY_LIST_PLATFORMS,
@@ -357,6 +364,67 @@ export class IgdbDriver implements DataGatewayDriver {
             message,
           } satisfies proto.GatewaySearchResult,
         ];
+      }),
+    );
+  }
+
+  /**
+   * Streams one page of a franchise's or a collection's games as RESULT
+   * frames, then SOURCE_DONE with `total`, the number of games the family has
+   * (#1450). IGDB pages by `offset`, sorted by id as the expansions' pager
+   * does (#1092), and counts the games in a second call.
+   *
+   * The page and the count are asked together, and nothing is sent until both
+   * have answered: a page with no total would read as the end of the list. A
+   * 429 or a failure on either answers that frame alone, and the other call
+   * is stopped. An offset past the end answers SOURCE_DONE with `total` and no
+   * game. A malformed family external ID answers an ERROR frame (#1067).
+   */
+  fetchFamilyGames(request: proto.FetchFamilyGamesRequest): Observable<proto.GatewaySearchResult> {
+    // Deferred, as fetchExpansions is: a malformed family external ID answers an ERROR frame (#1067).
+    return defer(() => {
+      const limit = Math.max(0, request.limit);
+
+      // IGDB reads a limit of 0 as no limit, so a page of no games is never asked for.
+      const page$ = limit
+        ? this.caller.call(
+            fetchFamilyGamesRequest(request.familyExternalId, limit, Math.max(0, request.offset), request.locale),
+          )
+        : of<IgdbGame[]>([]);
+      const total$ = this.caller.call(countFamilyGamesRequest(request.familyExternalId, request.locale));
+
+      return forkJoin([page$, total$]);
+    }).pipe(
+      mergeMap(([games, total]) =>
+        from([
+          ...games.map((game): proto.GatewaySearchResult => ({
+            correlationId: request.correlationId,
+            status: proto.ResultStatus.RESULT_STATUS_RESULT,
+            game: toGameSearchData(game),
+          })),
+          { correlationId: request.correlationId, status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE, total },
+        ]),
+      ),
+
+      catchError((err) => {
+        if (isRateLimit(err)) {
+          this.logger.warn(`fetchFamilyGames was throttled by IGDB for familyExternalId '${request.familyExternalId}'`);
+
+          return of({
+            correlationId: request.correlationId,
+            status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
+            retryAfterMs: this.rateLimitRetryMs,
+          } satisfies proto.GatewaySearchResult);
+        }
+
+        const message = err instanceof Error ? err.message : String(err);
+        this.logger.error(`fetchFamilyGames failed for familyExternalId '${request.familyExternalId}': ${message}`);
+
+        return of({
+          correlationId: request.correlationId,
+          status: proto.ResultStatus.RESULT_STATUS_ERROR,
+          message,
+        } satisfies proto.GatewaySearchResult);
       }),
     );
   }

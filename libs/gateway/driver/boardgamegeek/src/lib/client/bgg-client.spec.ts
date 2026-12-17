@@ -56,6 +56,23 @@ describe('createBggClient', () => {
     ]);
   });
 
+  it('asks /family for a family by its id, and reads the members of a series or universe (#1450)', async () => {
+    const fetch = createFakeFetch(() => ({
+      body:
+        '<items termsofuse=""><item type="boardgamefamily" id="7">' +
+        '<name type="primary" sortindex="1" value="Series: Catan"/>' +
+        '<link type="boardgamefamily" id="13" value="Catan" inbound="true"/></item></items>',
+    }));
+    const client = createBggClient({ fetch, apiKey: 'key-1' });
+
+    await expect(client.family.query({ id: 7, type: 'boardgamefamily' })).resolves.toEqual([
+      { id: 7, name: 'Series: Catan', memberIds: [13] },
+    ]);
+
+    expect(fetch.requests[0].url.href).toBe('https://boardgamegeek.com/xmlapi2/family?id=7&type=boardgamefamily');
+    expect(fetch.requests[0].headers).toEqual({ Authorization: 'Bearer key-1' });
+  });
+
   it('asks /user for a name, encoded, and reads the answer', async () => {
     const fetch = createFakeFetch(() => ({ body: '<user id="1" name="Mary Ann" termsofuse=""></user>' }));
     const client = createBggClient({ fetch, apiKey: 'key-1' });

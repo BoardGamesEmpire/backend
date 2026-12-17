@@ -7,6 +7,7 @@ import {
 import * as proto from '@boardgamesempire/proto-gateway';
 import { join } from 'node:path';
 import { IgdbDriver } from './igdb.driver';
+import { PARITY_FRANCHISE_EXTERNAL_ID } from './testing/family-games-cases';
 import { igdbFixtureFetch } from './testing/igdb-fixture-fetch';
 
 const FIXTURES = join(__dirname, '..', 'testing', 'fixtures');
@@ -38,6 +39,7 @@ runDataGatewayDriverContract('IgdbDriver', async () => {
       proto.Capability.CAPABILITY_SEARCH,
       proto.Capability.CAPABILITY_FETCH,
       proto.Capability.CAPABILITY_FETCH_EXPANSIONS,
+      proto.Capability.CAPABILITY_FETCH_FAMILY_GAMES,
       proto.Capability.CAPABILITY_LIST_LANGUAGES,
       proto.Capability.CAPABILITY_LIST_PLATFORMS,
       proto.Capability.CAPABILITY_LIST_CATEGORIES,
@@ -49,6 +51,8 @@ runDataGatewayDriverContract('IgdbDriver', async () => {
     ],
     upstream: proto.Upstream.UPSTREAM_IGDB,
     knownExternalId: '14593',
+    // The franchise the parity spec records, which has more than 20 games (#1450).
+    knownFamilyExternalId: PARITY_FRANCHISE_EXTERNAL_ID,
     unknownExternalId: '999999999',
     searchQuery: 'Hollow Knight',
   };

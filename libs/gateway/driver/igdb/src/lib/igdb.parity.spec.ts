@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { firstValueFrom, lastValueFrom, toArray } from 'rxjs';
 import { IGDB_BASE_URL } from './client/igdb-query';
 import { IgdbDriver } from './igdb.driver';
+import { PARITY_COLLECTION_EXTERNAL_ID, PARITY_FRANCHISE_EXTERNAL_ID } from './testing/family-games-cases';
 import { igdbFixtureFetch } from './testing/igdb-fixture-fetch';
 import { igdbFixtureKey } from './testing/igdb-fixture-key';
 
@@ -144,6 +145,21 @@ describe("IgdbDriver matches the IGDB remote DataGateway's recorded output", () 
     expectGolden(golden('expansions-1942.json'), frames);
   });
 
+  // IGDB pages a family's games by offset and counts them in a second call
+  // (#1450). The ids are placeholders until the fixtures are recorded.
+  describe('the games of a family', () => {
+    const familyGames = (familyExternalId: string, limit: number, offset: number) =>
+      lastValueFrom(driver.fetchFamilyGames({ correlationId, familyExternalId, limit, offset }).pipe(toArray()));
+
+    it('fetchFamilyGames for a franchise, the first 20', async () => {
+      expectGolden(golden('family-games-franchise.json'), await familyGames(PARITY_FRANCHISE_EXTERNAL_ID, 20, 0));
+    });
+
+    it('fetchFamilyGames for a collection, the first 20', async () => {
+      expectGolden(golden('family-games-collection.json'), await familyGames(PARITY_COLLECTION_EXTERNAL_ID, 20, 0));
+    });
+  });
+
   describe('as the driver contract asks', () => {
     it('searchGames for Hollow Knight', async () => {
       expectGolden(golden('search-hollow-knight-contract.json'), await searched({ query: 'Hollow Knight' }));
@@ -188,6 +204,33 @@ describe("IgdbDriver matches the IGDB remote DataGateway's recorded output", () 
       );
 
       expectGolden(golden('expansions-14593.json'), frames);
+    });
+
+    // The pages the contract asks of a family: 2 games from its second, and
+    // an offset past its end (#1450).
+    it('fetchFamilyGames for a franchise, 2 games from the second', async () => {
+      const frames = await lastValueFrom(
+        driver
+          .fetchFamilyGames({ correlationId, familyExternalId: PARITY_FRANCHISE_EXTERNAL_ID, limit: 2, offset: 1 })
+          .pipe(toArray()),
+      );
+
+      expectGolden(golden('family-games-franchise-contract-page.json'), frames);
+    });
+
+    it('fetchFamilyGames for a franchise, past its end', async () => {
+      const frames = await lastValueFrom(
+        driver
+          .fetchFamilyGames({
+            correlationId,
+            familyExternalId: PARITY_FRANCHISE_EXTERNAL_ID,
+            limit: 20,
+            offset: 100_000,
+          })
+          .pipe(toArray()),
+      );
+
+      expectGolden(golden('family-games-franchise-contract-past-end.json'), frames);
     });
   });
 });

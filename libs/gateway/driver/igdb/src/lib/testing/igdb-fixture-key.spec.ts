@@ -9,6 +9,11 @@ describe('igdbFixtureKey', () => {
     expect(igdbFixtureKey('/games', 'fields id,name;limit 1;where id = 14593;')).toMatch(/^games-[0-9a-f]{12}$/);
   });
 
+  // A name with a slash would put the fixture in a folder of its own (#1450).
+  it('names a request to a nested endpoint without a slash', () => {
+    expect(igdbFixtureKey('/games/count', 'where id = 14593;')).toMatch(/^games-count-[0-9a-f]{12}$/);
+  });
+
   it('gives the same clauses in another order the same key', () => {
     expect(igdbFixtureKey('/games', 'fields id,name;limit 1;where id = 14593;')).toBe(
       igdbFixtureKey('/games', 'where id = 14593; limit 1;fields id,name;'),

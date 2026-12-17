@@ -1,0 +1,1 @@
+where (franchise = 756 | franchises = (756)) & game_type != 14;

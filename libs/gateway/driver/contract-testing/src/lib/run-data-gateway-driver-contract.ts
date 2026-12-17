@@ -23,6 +23,12 @@ export interface DataGatewayDriverContractContext {
   knownExternalId: string;
 
   /**
+   * A family external ID fetchFamilyGames lists games of. Required when the
+   * run names FetchFamilyGames (#1450).
+   */
+  knownFamilyExternalId?: string;
+
+  /**
    * A username findUpstreamAccount finds. Required when the run names
    * FindUpstreamAccount (#1226).
    */
@@ -452,6 +458,101 @@ export function runDataGatewayDriverContract(description: string, setup: Setup, 
           expect([proto.ResultStatus.RESULT_STATUS_SOURCE_DONE, proto.ResultStatus.RESULT_STATUS_ERROR]).toContain(
             statuses[statuses.length - 1],
           );
+        },
+      );
+    });
+
+    describe('when it declares fetch family games', () => {
+      // The coordinator caches a page, and tells the client the source is
+      // finished, only on SOURCE_DONE, as it does for expansions (#1450).
+      itWhenDeclared(
+        proto.Capability.CAPABILITY_FETCH_FAMILY_GAMES,
+        'fetchFamilyGames terminates with SOURCE_DONE or ERROR, or answers a lone RATE_LIMITED frame',
+        async () => {
+          expect(ctx.knownFamilyExternalId).toBeDefined();
+
+          const frames = await lastValueFrom(
+            ctx.driver
+              .fetchFamilyGames({
+                correlationId: 'contract-family-games',
+                familyExternalId: ctx.knownFamilyExternalId ?? '',
+                limit: 20,
+                offset: 0,
+              })
+              .pipe(toArray()),
+          );
+          const statuses = frames.map((frame) => frame.status);
+
+          if (statuses.length === 1 && statuses[0] === proto.ResultStatus.RESULT_STATUS_RATE_LIMITED) {
+            return;
+          }
+
+          expect([proto.ResultStatus.RESULT_STATUS_SOURCE_DONE, proto.ResultStatus.RESULT_STATUS_ERROR]).toContain(
+            statuses[statuses.length - 1],
+          );
+        },
+      );
+
+      // A page of at most `limit` games, and a total no smaller than what the
+      // page and its offset already show (#1450). The page may hold fewer
+      // games than asked for, which is why the case never asks for more.
+      itWhenDeclared(
+        proto.Capability.CAPABILITY_FETCH_FAMILY_GAMES,
+        'fetchFamilyGames sends at most limit RESULT frames and a total that covers them',
+        async () => {
+          expect(ctx.knownFamilyExternalId).toBeDefined();
+
+          const limit = 2;
+          const offset = 1;
+          const frames = await lastValueFrom(
+            ctx.driver
+              .fetchFamilyGames({
+                correlationId: 'contract-family-games-page',
+                familyExternalId: ctx.knownFamilyExternalId ?? '',
+                limit,
+                offset,
+              })
+              .pipe(toArray()),
+          );
+          const results = frames.filter((frame) => frame.status === proto.ResultStatus.RESULT_STATUS_RESULT);
+          const last = frames[frames.length - 1];
+
+          expect(results.length).toBeLessThanOrEqual(limit);
+
+          if (last?.status === proto.ResultStatus.RESULT_STATUS_SOURCE_DONE && last.total !== undefined) {
+            expect(last.total).toBeGreaterThanOrEqual(0);
+
+            if (results.length > 0) {
+              expect(last.total).toBeGreaterThanOrEqual(offset + results.length);
+            }
+          }
+        },
+      );
+
+      // An offset past the end isn't an error: it sends no games and a total
+      // that may be smaller than the offset (#1450).
+      itWhenDeclared(
+        proto.Capability.CAPABILITY_FETCH_FAMILY_GAMES,
+        'fetchFamilyGames answers an offset past the end with no RESULT frames',
+        async () => {
+          expect(ctx.knownFamilyExternalId).toBeDefined();
+
+          const frames = await lastValueFrom(
+            ctx.driver
+              .fetchFamilyGames({
+                correlationId: 'contract-family-games-past-end',
+                familyExternalId: ctx.knownFamilyExternalId ?? '',
+                limit: 20,
+                offset: 100_000,
+              })
+              .pipe(toArray()),
+          );
+          const last = frames[frames.length - 1];
+
+          if (last?.status === proto.ResultStatus.RESULT_STATUS_SOURCE_DONE) {
+            expect(frames.filter((frame) => frame.status === proto.ResultStatus.RESULT_STATUS_RESULT)).toEqual([]);
+            expect(last.total ?? 0).toBeGreaterThanOrEqual(0);
+          }
         },
       );
     });

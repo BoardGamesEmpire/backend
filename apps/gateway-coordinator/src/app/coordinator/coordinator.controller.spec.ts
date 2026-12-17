@@ -9,7 +9,7 @@ import { GameImportEnqueuerService } from './services/game-import-enqueuer.servi
 describe('CoordinatorController', () => {
   let controller: CoordinatorController;
   let coordinatorService: jest.Mocked<Pick<CoordinatorService, 'reinterviewGateway'>>;
-  let gameSearchService: jest.Mocked<Pick<GatewayGameSearchService, 'findUpstreamAccount'>>;
+  let gameSearchService: jest.Mocked<Pick<GatewayGameSearchService, 'findUpstreamAccount' | 'fetchFamilyGames'>>;
 
   beforeEach(async () => {
     const { module } = await createTestingModuleWithDb({
@@ -31,6 +31,7 @@ describe('CoordinatorController', () => {
             searchGames: jest.fn(),
             fetchGame: jest.fn(),
             fetchExpansions: jest.fn(),
+            fetchFamilyGames: jest.fn(),
             findUpstreamAccount: jest.fn(),
           } satisfies Partial<jest.Mocked<GatewayGameSearchService>>,
         },
@@ -74,5 +75,25 @@ describe('CoordinatorController', () => {
 
     await expect(lastValueFrom(controller.findUpstreamAccount(request))).resolves.toEqual(answer);
     expect(gameSearchService.findUpstreamAccount).toHaveBeenCalledWith(request);
+  });
+
+  it('hands a family page to the DataGateway search service, and relays its frames (#1450)', async () => {
+    const request: proto.CoordinatorFetchFamilyGamesRequest = {
+      correlationId: 'c',
+      gatewayId: 'bgg',
+      familyExternalId: '3',
+      limit: 20,
+      offset: 0,
+    };
+    const done: proto.SearchGameResult = {
+      correlationId: 'c',
+      gatewayId: 'bgg',
+      status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE,
+      total: 37,
+    };
+    gameSearchService.fetchFamilyGames.mockReturnValue(of(done));
+
+    await expect(lastValueFrom(controller.fetchFamilyGames(request))).resolves.toEqual(done);
+    expect(gameSearchService.fetchFamilyGames).toHaveBeenCalledWith(request);
   });
 });

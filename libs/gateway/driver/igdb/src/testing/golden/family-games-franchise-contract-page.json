@@ -1,0 +1,326 @@
+[
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "game": {
+      "externalId": "1102",
+      "title": "Metroid II: Return of Samus",
+      "contentType": "CONTENT_TYPE_BASE_GAME",
+      "yearPublished": 1991,
+      "thumbnailUrl": "https://images.igdb.com/igdb/image/upload/t_cover_big/co1wwx.jpg",
+      "sourceUrl": "https://www.igdb.com/games/metroid-ii-return-of-samus",
+      "averageRating": 66.51618602432552,
+      "summary": "A Sinister Planet Threatens the Galaxy!\n\nBattle through a sprawling underworld, seeking out every last Metroid, and build up your arsenal by discovering mysterious artefacts.\n\nEnjoy new abilities like the Spider Ball, and powerful new weapons like the Plasma Beam, as you attempt to eradicate the Metroids once and for all.",
+      "availablePlatforms": [
+        {
+          "externalId": "37",
+          "name": "Nintendo 3DS",
+          "abbreviation": "3DS",
+          "platformType": "PLATFORM_TYPE_PORTABLE"
+        },
+        {
+          "externalId": "33",
+          "name": "Game Boy",
+          "abbreviation": "Game Boy",
+          "platformType": "PLATFORM_TYPE_PORTABLE"
+        }
+      ],
+      "availableReleases": [
+        {
+          "externalId": "37",
+          "platform": {
+            "externalId": "37",
+            "name": "Nintendo 3DS",
+            "abbreviation": "3DS",
+            "platformType": "PLATFORM_TYPE_PORTABLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "1991-11-01",
+          "releaseYear": 1991,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            }
+          ]
+        },
+        {
+          "externalId": "33",
+          "platform": {
+            "externalId": "33",
+            "name": "Game Boy",
+            "abbreviation": "Game Boy",
+            "platformType": "PLATFORM_TYPE_PORTABLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "1991-11-01",
+          "releaseYear": 1991,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            }
+          ]
+        }
+      ],
+      "baseGameExternalIds": [],
+      "crossReferences": []
+    }
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "game": {
+      "externalId": "1103",
+      "title": "Super Metroid",
+      "contentType": "CONTENT_TYPE_BASE_GAME",
+      "yearPublished": 1994,
+      "thumbnailUrl": "https://images.igdb.com/igdb/image/upload/t_cover_big/co5osy.jpg",
+      "sourceUrl": "https://www.igdb.com/games/super-metroid",
+      "averageRating": 96.14520686834055,
+      "summary": "The Space Pirates, merciless agents of the evil Mother Brain, have stolen the last Metroid from a research station, and once again Mother Brain threatens the safety of the galaxy! Samus Aran must don her awesome array of high-tech weaponry to retrieve the deadly Metroid hidden deep within the cave-riddled planet Zebes. Super Metroid features excellent graphics, with a huge variety of enemies and worlds to explore. The side-view action will be familiar to many players, only now there are new weapons and items, including the Grappling Beam, which allows Samus to swing across large chasms, and the X-Ray Scope, which reveals secret passages.",
+      "availablePlatforms": [
+        {
+          "externalId": "19",
+          "name": "Super Nintendo Entertainment System",
+          "abbreviation": "SNES",
+          "platformType": "PLATFORM_TYPE_CONSOLE"
+        },
+        {
+          "externalId": "5",
+          "name": "Wii",
+          "abbreviation": "Wii",
+          "platformType": "PLATFORM_TYPE_CONSOLE"
+        },
+        {
+          "externalId": "41",
+          "name": "Wii U",
+          "abbreviation": "WiiU",
+          "platformType": "PLATFORM_TYPE_CONSOLE"
+        },
+        {
+          "externalId": "137",
+          "name": "New Nintendo 3DS",
+          "abbreviation": "New 3DS",
+          "platformType": "PLATFORM_TYPE_PORTABLE"
+        },
+        {
+          "externalId": "58",
+          "name": "Super Famicom",
+          "abbreviation": "SFAM",
+          "platformType": "PLATFORM_TYPE_CONSOLE"
+        }
+      ],
+      "availableReleases": [
+        {
+          "externalId": "19",
+          "platform": {
+            "externalId": "19",
+            "name": "Super Nintendo Entertainment System",
+            "abbreviation": "SNES",
+            "platformType": "PLATFORM_TYPE_CONSOLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "1994-03-19",
+          "releaseYear": 1994,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            },
+            {
+              "ietfTag": "fr",
+              "iso6393": "fra",
+              "iso6391": "fr",
+              "name": "French"
+            },
+            {
+              "ietfTag": "de",
+              "iso6393": "deu",
+              "iso6391": "de",
+              "name": "German"
+            },
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            }
+          ]
+        },
+        {
+          "externalId": "5",
+          "platform": {
+            "externalId": "5",
+            "name": "Wii",
+            "abbreviation": "Wii",
+            "platformType": "PLATFORM_TYPE_CONSOLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "1994-03-19",
+          "releaseYear": 1994,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            },
+            {
+              "ietfTag": "fr",
+              "iso6393": "fra",
+              "iso6391": "fr",
+              "name": "French"
+            },
+            {
+              "ietfTag": "de",
+              "iso6393": "deu",
+              "iso6391": "de",
+              "name": "German"
+            },
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            }
+          ]
+        },
+        {
+          "externalId": "41",
+          "platform": {
+            "externalId": "41",
+            "name": "Wii U",
+            "abbreviation": "WiiU",
+            "platformType": "PLATFORM_TYPE_CONSOLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "1994-03-19",
+          "releaseYear": 1994,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            },
+            {
+              "ietfTag": "fr",
+              "iso6393": "fra",
+              "iso6391": "fr",
+              "name": "French"
+            },
+            {
+              "ietfTag": "de",
+              "iso6393": "deu",
+              "iso6391": "de",
+              "name": "German"
+            },
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            }
+          ]
+        },
+        {
+          "externalId": "137",
+          "platform": {
+            "externalId": "137",
+            "name": "New Nintendo 3DS",
+            "abbreviation": "New 3DS",
+            "platformType": "PLATFORM_TYPE_PORTABLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "1994-03-19",
+          "releaseYear": 1994,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            },
+            {
+              "ietfTag": "fr",
+              "iso6393": "fra",
+              "iso6391": "fr",
+              "name": "French"
+            },
+            {
+              "ietfTag": "de",
+              "iso6393": "deu",
+              "iso6391": "de",
+              "name": "German"
+            },
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            }
+          ]
+        },
+        {
+          "externalId": "58",
+          "platform": {
+            "externalId": "58",
+            "name": "Super Famicom",
+            "abbreviation": "SFAM",
+            "platformType": "PLATFORM_TYPE_CONSOLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "1994-03-19",
+          "releaseYear": 1994,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            },
+            {
+              "ietfTag": "fr",
+              "iso6393": "fra",
+              "iso6391": "fr",
+              "name": "French"
+            },
+            {
+              "ietfTag": "de",
+              "iso6393": "deu",
+              "iso6391": "de",
+              "name": "German"
+            },
+            {
+              "ietfTag": "ja",
+              "iso6393": "jpn",
+              "iso6391": "ja",
+              "name": "Japanese"
+            }
+          ]
+        }
+      ],
+      "baseGameExternalIds": [],
+      "crossReferences": []
+    }
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_SOURCE_DONE",
+    "total": 55
+  }
+]

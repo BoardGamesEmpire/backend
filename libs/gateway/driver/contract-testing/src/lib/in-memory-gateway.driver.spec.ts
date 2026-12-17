@@ -65,6 +65,7 @@ runDataGatewayDriverContract('InMemoryGatewayDriver', () => ({
     games: [knownGame],
     searchResults: [searchHit],
     expansionsByBaseExternalId: { 'bgg-13': [searchHit] },
+    families: { 'family-1': [catan, seafarers, catanUniverse, unclassified] },
     languages: [{ value: 'en-US', format: proto.LanguageCodeFormat.LANGUAGE_CODE_FORMAT_IETF_BCP_47 }],
     platforms: [{ externalId: 'tabletop', name: 'Tabletop', platformType: TABLETOP }],
     categories: [{ externalId: '1009', name: 'Abstract Strategy' }],
@@ -84,9 +85,11 @@ runDataGatewayDriverContract('InMemoryGatewayDriver', () => ({
     proto.Capability.CAPABILITY_LIST_MECHANICS,
     proto.Capability.CAPABILITY_FETCH_GAMES,
     proto.Capability.CAPABILITY_FIND_UPSTREAM_ACCOUNT,
+    proto.Capability.CAPABILITY_FETCH_FAMILY_GAMES,
   ],
   filterableAxes: [PLATFORM_TYPE_AXIS, CONTENT_TYPE_AXIS, PUBLISH_YEAR_AXIS, PLAYER_COUNT_AXIS, PLAY_TIME_AXIS],
   upstream: proto.Upstream.UPSTREAM_BOARDGAMEGEEK,
+  knownFamilyExternalId: 'family-1',
   knownExternalId: 'bgg-13',
   unknownExternalId: 'no-such-id',
   knownUsername: 'Ada',
@@ -296,6 +299,49 @@ describe('InMemoryGatewayDriver fetchExpansions', () => {
 });
 
 // A throttled DataGateway answers in-band, never as an errored stream (#925).
+describe('InMemoryGatewayDriver fetchFamilyGames (#1450)', () => {
+  const games = [catan, seafarers, catanUniverse, unclassified];
+  const driver = new InMemoryGatewayDriver({ families: { 'family-1': games } });
+  const page = (familyExternalId: string, limit: number, offset: number) =>
+    lastValueFrom(driver.fetchFamilyGames({ correlationId: 'c', familyExternalId, limit, offset }).pipe(toArray()));
+
+  it('streams the page from the offset, then SOURCE_DONE with the number of games in the family', async () => {
+    const frames = await page('family-1', 2, 1);
+
+    expect(frames.map((frame) => frame.game?.externalId)).toEqual(['seafarers', 'catan-universe', undefined]);
+    expect(frames[frames.length - 1]).toEqual({
+      correlationId: 'c',
+      status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE,
+      total: 4,
+    });
+  });
+
+  it('answers an offset past the end SOURCE_DONE alone, with the total', async () => {
+    await expect(page('family-1', 20, 10)).resolves.toEqual([
+      { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE, total: 4 },
+    ]);
+  });
+
+  it('answers a family it does not know SOURCE_DONE with a total of 0', async () => {
+    await expect(page('nope', 20, 0)).resolves.toEqual([
+      { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE, total: 0 },
+    ]);
+  });
+
+  it('answers UNIMPLEMENTED when it does not declare FetchFamilyGames', async () => {
+    const undeclared = new InMemoryGatewayDriver({
+      families: { 'family-1': games },
+      capabilities: [proto.Capability.CAPABILITY_FETCH],
+    });
+
+    await expect(
+      firstValueFrom(
+        undeclared.fetchFamilyGames({ correlationId: 'c', familyExternalId: 'family-1', limit: 20, offset: 0 }),
+      ),
+    ).rejects.toMatchObject({ code: status.UNIMPLEMENTED });
+  });
+});
+
 describe('InMemoryGatewayDriver throttling', () => {
   const driver = () => new InMemoryGatewayDriver({ games: [knownGame], throttledExternalIds: { slow: 5_000 } });
 

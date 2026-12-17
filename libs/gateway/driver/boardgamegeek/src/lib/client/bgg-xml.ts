@@ -1,6 +1,9 @@
 import { XMLParser } from 'fast-xml-parser';
-import { BggNameType } from '../constants';
+import { BggLinkType, BggNameType } from '../constants';
+import { decodeText } from '../mappers/decode-text';
+import { toFamilyData } from '../mappers/game.mapper';
 import type {
+  BggFamily,
   BggLink,
   BggName,
   BggRatings,
@@ -175,6 +178,35 @@ const itemsOf = (xml: string): XmlElement => {
  */
 export function parseThings(xml: string): BggThing[] {
   return elements(itemsOf(xml)['item']).map(toThing);
+}
+
+/**
+ * The ids of the games a family item lists: its links marked `inbound="true"`
+ * and typed `boardgamefamily`, in BGG's order, each once. An id that isn't a
+ * positive whole number is left out.
+ */
+const memberIdsOf = (item: XmlElement): number[] => {
+  const ids = (linksOf(item) ?? [])
+    .filter((link) => link.type === BggLinkType.BoardGameFamily && link.inbound === 'true')
+    .map((link) => link.id)
+    .filter((id) => Number.isSafeInteger(id) && id > 0);
+
+  return [...new Set(ids)];
+};
+
+/**
+ * The families in a `/family` answer. The primary name is read first, and the
+ * members only when its prefix makes the family a series or a universe: BGG
+ * files its topics, such as Theme, as families too, some with thousands of
+ * games, and a refused family costs one call and no member list (#1395, #1450).
+ */
+export function parseFamilies(xml: string): BggFamily[] {
+  return elements(itemsOf(xml)['item']).map((item) => {
+    const name = primaryNameOf(item) ?? '';
+    const listable = toFamilyData({ externalId: '', name: decodeText(name) }) !== undefined;
+
+    return { id: Number(attribute(item, 'id')), name, memberIds: listable ? memberIdsOf(item) : [] };
+  });
 }
 
 /** A `/search` answer. `items` is absent when BGG matched nothing, as it was with `bgg-ts-client` (#967). */

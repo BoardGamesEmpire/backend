@@ -3,16 +3,19 @@ import type { Prisma } from '@bge/database';
 import { Action, DatabaseService, ResourceType } from '@bge/database';
 import type { DataGatewayLink } from '@bge/game';
 import { gameListScope, GameService } from '@bge/game';
+import { toStoredFamilyType } from '@bge/gateway-registry';
 import { t } from '@bge/i18n';
 import { logFailure } from '@bge/logger';
 import { AbilityService, everyAbilityCan, resolveScopeSubjectId, ScopeComposer } from '@bge/permissions';
-import type { SearchGameResult } from '@boardgamesempire/proto-gateway';
+import type { CoordinatorFetchGameResponse, SearchGameResult } from '@boardgamesempire/proto-gateway';
 import { ResultStatus } from '@boardgamesempire/proto-gateway';
 import { BadRequestException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import * as crypto from 'node:crypto';
 import { defer, forkJoin, from, merge, Observable, of, timer } from 'rxjs';
-import { catchError, map, mergeMap, takeUntil, tap, toArray } from 'rxjs/operators';
+import { catchError, defaultIfEmpty, map, mergeMap, takeUntil, tap, toArray } from 'rxjs/operators';
 import type { ExpansionsQueryDto } from './dto/expansions-query.dto';
+import type { FamiliesQueryDto } from './dto/families-query.dto';
+import type { FamiliesResponseDto, FamilyAnswerDto, FamilyHeaderDto } from './dto/families-response.dto';
 import type { WsGameSearchResult } from './dto/search-outbound.dto';
 import type { SearchQueryDto } from './dto/search-query.dto';
 import type { SearchResponseDto } from './dto/search-response.dto';
@@ -31,6 +34,28 @@ declare const composedForLocalSearch: unique symbol;
 
 /** The `where` a local title search reads within. Only {@link GameSearchService.localSearchScope} makes one. */
 export type LocalSearchScope = Prisma.GameWhereInput & { readonly [composedForLocalSearch]: true };
+
+/** How long a REST answer that asks the DataGateways waits for them, as search does. */
+const DATA_GATEWAY_DEADLINE_MS = 15_000;
+
+/**
+ * How many of a game's families are asked for at once (#1450). A plugin
+ * DataGateway can send dozens, and each is an upstream call.
+ */
+const FAMILY_CONCURRENCY = 4;
+
+/**
+ * The families a game's families answer lists, or, when the game couldn't be
+ * read, the DataGateway's status for the answer's top level (#1450).
+ */
+type GameFamilies =
+  | {
+      /** The game whose families these are, left out of their rows; none on the family-id way in. */
+      excludedExternalId?: string;
+
+      families: FamilyHeaderDto[];
+    }
+  | { status: Pick<FamiliesResponseDto, 'errors' | 'rateLimitedSources' | 'unavailableSources'> };
 
 @Injectable()
 export class GameSearchService {
@@ -86,6 +111,75 @@ export class GameSearchService {
       ),
       map((external) => this.buildResponse(correlationId, [], external)),
     );
+  }
+
+  /**
+   * The games in a DataGateway search result's families, a page of each
+   * (#1450). The families are named at the DataGateway `gatewayId` names, by
+   * a game's external ID there, whose families are each listed in the order
+   * the DataGateway sends them, or by one family's external ID.
+   *
+   * The refusals are synchronous, as search's are, so neither comes back as
+   * "no families": an actor who may not ask the DataGateways, and a request
+   * that names the families both ways or neither.
+   *
+   * One 15-second deadline covers the whole answer, reading the game
+   * included. A game still being read then answers no families with the
+   * DataGateway unavailable at the top level, so it doesn't read as a game
+   * with none. A family still being listed then answers unavailable on its
+   * own entry, keeping the rows it sent.
+   */
+  fetchFamilies(dto: FamiliesQueryDto): Observable<FamiliesResponseDto> {
+    this.assertMayAskDataGateways();
+
+    // A field sent as JSON null counts as left out, as one never sent does.
+    const { gatewayId, externalId, familyExternalId } = dto;
+    let named: { externalId: string } | { familyExternalId: string } | undefined;
+    if (externalId != null && familyExternalId == null) {
+      named = { externalId };
+    } else if (familyExternalId != null && externalId == null) {
+      named = { familyExternalId };
+    }
+
+    if (named === undefined) {
+      throw new BadRequestException(t('errors.game_search.families_target_exactly_one'));
+    }
+
+    const correlationId = crypto.randomUUID();
+
+    return defer(() => {
+      // One instant every stage stops at. A timer per stage would restart the
+      // clock after the game is read, and the answer could take up to 30 s.
+      const deadline = new Date(Date.now() + DATA_GATEWAY_DEADLINE_MS);
+
+      const gameFamilies$: Observable<GameFamilies> =
+        'familyExternalId' in named
+          ? of({ families: [{ externalId: named.familyExternalId }] })
+          : this.gameFamilies(correlationId, gatewayId, named.externalId, dto.locale, deadline);
+
+      return gameFamilies$.pipe(
+        mergeMap((answer) => {
+          if ('status' in answer) {
+            return of<FamiliesResponseDto>({ correlationId, families: [], ...answer.status });
+          }
+
+          return from(answer.families.map((family, index) => ({ family, index }))).pipe(
+            mergeMap(
+              ({ family, index }) =>
+                this.familyAnswer(correlationId, dto, family, answer.excludedExternalId, deadline).pipe(
+                  map((entry) => ({ entry, index })),
+                ),
+              FAMILY_CONCURRENCY,
+            ),
+            toArray(),
+            map((entries): FamiliesResponseDto => ({
+              correlationId,
+              families: entries.sort((a, b) => a.index - b.index).map(({ entry }) => entry),
+            })),
+          );
+        }),
+      );
+    });
   }
 
   /**
@@ -374,6 +468,178 @@ export class GameSearchService {
         }),
       );
     });
+  }
+
+  /**
+   * The families of the game `externalId` names at the DataGateway, read with
+   * FetchGame and stopped at `deadline` (#1450). Only series and universes
+   * are listed, each family once, as the DataGateway first sent it; a
+   * DataGateway sends no other kind (#1395), but a plugin one may send a
+   * family twice. A game the DataGateway doesn't have has no families. One it
+   * couldn't read, the coordinator failing or the deadline passing included,
+   * answers its status instead, so the families aren't taken for none.
+   *
+   * The game's own row is left out of its families by the external ID the
+   * DataGateway sent for it, or the one asked when it sent none: a plugin
+   * DataGateway may take an ID that isn't its canonical one.
+   */
+  private gameFamilies(
+    correlationId: string,
+    gatewayId: string,
+    externalId: string,
+    locale: string | undefined,
+    deadline: Date,
+  ): Observable<GameFamilies> {
+    const unavailable: GameFamilies = { status: { unavailableSources: [gatewayId] } };
+
+    return defer(() => this.coordinator.fetchGame({ correlationId, gatewayId, externalId, locale })).pipe(
+      takeUntil(timer(deadline)),
+      map((response: CoordinatorFetchGameResponse): GameFamilies | undefined =>
+        this.familiesOfFetchedGame(response, gatewayId, externalId),
+      ),
+      catchError((err) => {
+        logFailure(this.logger, `Game fetch for the families of a game at DataGateway ${gatewayId} failed`, err);
+        return of(unavailable);
+      }),
+      // Ended with no answer: the deadline passed while the game was read.
+      defaultIfEmpty(undefined),
+      map((answer) => {
+        if (answer !== undefined) {
+          return answer;
+        }
+
+        this.logger.warn(
+          `Game fetch for the families of a game at DataGateway ${gatewayId} didn't finish within ${
+            DATA_GATEWAY_DEADLINE_MS / 1000
+          } s`,
+        );
+        return unavailable;
+      }),
+    );
+  }
+
+  /** What FetchGame's answer says of the game's families (#1450). */
+  private familiesOfFetchedGame(
+    response: CoordinatorFetchGameResponse,
+    gatewayId: string,
+    externalId: string,
+  ): GameFamilies {
+    switch (response.status) {
+      case ResultStatus.RESULT_STATUS_RESULT: {
+        const seen = new Set<string>();
+        const families: FamilyHeaderDto[] = [];
+
+        for (const { externalId: familyExternalId, name, kind } of response.game?.families ?? []) {
+          const storedKind = toStoredFamilyType(kind);
+          if (storedKind === undefined || seen.has(familyExternalId)) {
+            continue;
+          }
+
+          seen.add(familyExternalId);
+          families.push({ externalId: familyExternalId, name, kind: storedKind });
+        }
+
+        return { excludedExternalId: response.game?.externalId || externalId, families };
+      }
+
+      case ResultStatus.RESULT_STATUS_NOT_FOUND:
+        return { excludedExternalId: externalId, families: [] };
+
+      case ResultStatus.RESULT_STATUS_RATE_LIMITED:
+        return { status: { rateLimitedSources: [gatewayId] } };
+
+      case ResultStatus.RESULT_STATUS_UNAVAILABLE:
+        return { status: { unavailableSources: [gatewayId] } };
+
+      default:
+        return { status: { errors: { [gatewayId]: { message: response.message ?? 'Unknown error' } } } };
+    }
+  }
+
+  /**
+   * One family's page, in search's answer shape, with the family and its
+   * total (#1450). The total is the DataGateway's, unadjusted for a row left
+   * out, so only `offset + limit >= total` ends the list. A call that fails
+   * answers the family unavailable, its detail logged. So does one still
+   * running at `deadline`, keeping the rows it sent, and one whose turn comes
+   * after it, which isn't asked.
+   */
+  private familyAnswer(
+    correlationId: string,
+    { gatewayId, locale, pageSize, offset }: FamiliesQueryDto,
+    family: FamilyHeaderDto,
+    excludedExternalId: string | undefined,
+    deadline: Date,
+  ): Observable<FamilyAnswerDto> {
+    const unavailable: SearchGameResult = { correlationId, gatewayId, status: ResultStatus.RESULT_STATUS_UNAVAILABLE };
+
+    return defer(() => {
+      if (Date.now() >= deadline.getTime()) {
+        this.logger.warn(`Family games fetch for DataGateway ${gatewayId} wasn't started before the deadline`);
+        return of([unavailable]);
+      }
+
+      let finished = false;
+
+      return defer(() =>
+        this.coordinator.fetchFamilyGames({
+          correlationId,
+          gatewayId,
+          familyExternalId: family.externalId,
+          locale,
+          limit: pageSize,
+          offset,
+        }),
+      ).pipe(
+        catchError((err) => {
+          logFailure(this.logger, `Family games fetch failed for DataGateway ${gatewayId}`, err);
+          return of(unavailable);
+        }),
+        tap({ complete: () => (finished = true) }),
+        takeUntil(timer(deadline)),
+        toArray(),
+        map((frames) => {
+          if (finished) {
+            return frames;
+          }
+
+          this.logger.warn(
+            `Family games fetch for DataGateway ${gatewayId} didn't finish within ${DATA_GATEWAY_DEADLINE_MS / 1000} s`,
+          );
+          return [...frames, unavailable];
+        }),
+      );
+    }).pipe(
+      map((frames): FamilyAnswerDto => {
+        const total = frames.find(
+          (frame) => frame.status === ResultStatus.RESULT_STATUS_SOURCE_DONE && frame.total !== undefined,
+        )?.total;
+        const rows = frames.filter(
+          (frame) =>
+            !(
+              excludedExternalId !== undefined &&
+              frame.status === ResultStatus.RESULT_STATUS_RESULT &&
+              frame.game?.externalId === excludedExternalId
+            ),
+        );
+        // The correlation ID is the envelope's, and a family has no search
+        // filter to skip a DataGateway, so neither is carried on an entry.
+        const { resultsBySource, errors, rateLimitedSources, unavailableSources } = this.buildResponse(
+          correlationId,
+          [],
+          { correlationId, results: rows },
+        );
+
+        return {
+          family,
+          resultsBySource,
+          ...(errors && { errors }),
+          ...(rateLimitedSources && { rateLimitedSources }),
+          ...(unavailableSources && { unavailableSources }),
+          ...(total !== undefined && { total }),
+        };
+      }),
+    );
   }
 
   private buildResponse(

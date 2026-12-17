@@ -34,6 +34,7 @@ runDataGatewayDriverContract('BoardGameGeekDriver', () => ({
     proto.Capability.CAPABILITY_SEARCH,
     proto.Capability.CAPABILITY_FETCH,
     proto.Capability.CAPABILITY_FETCH_EXPANSIONS,
+    proto.Capability.CAPABILITY_FETCH_FAMILY_GAMES,
     proto.Capability.CAPABILITY_LIST_LANGUAGES,
     proto.Capability.CAPABILITY_LIST_PLATFORMS,
     proto.Capability.CAPABILITY_LIST_CATEGORIES,
@@ -46,6 +47,8 @@ runDataGatewayDriverContract('BoardGameGeekDriver', () => ({
   ],
   upstream: proto.Upstream.UPSTREAM_BOARDGAMEGEEK,
   knownExternalId: '126163',
+  // Tzolk'in's "Game:" family, which lists its base game and four expansions (#1450).
+  knownFamilyExternalId: '60542',
   unknownExternalId: '999999999',
   searchQuery: "Tzolk'in",
   knownUsername: 'bgfan',

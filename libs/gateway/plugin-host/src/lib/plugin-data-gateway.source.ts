@@ -72,7 +72,7 @@ export const PLUGIN_DRIVER_CALL_IDLE_MS = 60_000;
  * the source, and a spec holds this list to it.
  */
 export const STREAMING_DRIVER_OPERATIONS: ReadonlySet<DataGatewayDriverOperation> = new Set<DataGatewayDriverOperation>(
-  ['searchGames', 'fetchGames', 'fetchExpansions'],
+  ['searchGames', 'fetchGames', 'fetchExpansions', 'fetchFamilyGames'],
 );
 
 /**

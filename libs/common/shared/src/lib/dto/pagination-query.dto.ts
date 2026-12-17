@@ -49,6 +49,13 @@ export const DEFAULT_MAX_PAGE_SIZE = 100;
  */
 export const DEFAULT_MAX_OFFSET = 100_000;
 
+/**
+ * The most games of one family a page holds (#1450). The API's route caps
+ * `limit` at it, and the coordinator refuses a larger page, since a plugin
+ * DataGateway is sent whatever paging it gets.
+ */
+export const FAMILY_GAMES_MAX_LIMIT = 50;
+
 /** Where an offset-native read starts when the caller names no offset. */
 const DEFAULT_OFFSET = 0;
 

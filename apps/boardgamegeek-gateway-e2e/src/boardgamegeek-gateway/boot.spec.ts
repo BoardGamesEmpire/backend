@@ -41,6 +41,7 @@ describe('the BoardGameGeek gateway over gRPC', () => {
         'CAPABILITY_SEARCH',
         'CAPABILITY_FETCH',
         'CAPABILITY_FETCH_EXPANSIONS',
+        'CAPABILITY_FETCH_FAMILY_GAMES',
         'CAPABILITY_LIST_LANGUAGES',
         'CAPABILITY_LIST_PLATFORMS',
         'CAPABILITY_LIST_CATEGORIES',

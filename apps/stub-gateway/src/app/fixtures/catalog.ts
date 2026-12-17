@@ -111,6 +111,15 @@ export const STUB_EXPANSION: proto.GameData = {
 /** Every game, in the order a search returns them. */
 export const STUB_GAMES: readonly proto.GameData[] = [STUB_BASE_GAME, STUB_EXPANSION];
 
+/**
+ * The games of each family, by the family's external ID, for FetchFamilyGames
+ * (#1450). The stub's games carry no family of their own, so importing one
+ * adds no family to the game catalog.
+ */
+export const STUB_FAMILY_GAMES: Readonly<Record<string, readonly proto.GameData[]>> = {
+  'stub-family-1': STUB_GAMES,
+};
+
 export const STUB_LANGUAGES: proto.GatewayLanguageEntry[] = [
   {
     value: 'en-US',

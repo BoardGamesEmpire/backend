@@ -1,5 +1,5 @@
 import { GatewayCoordinatorClientService } from '@bge/coordinator';
-import { Action, ContentType, PlatformType, ResourceType } from '@bge/database';
+import { Action, ContentType, FamilyType, PlatformType, ResourceType } from '@bge/database';
 import { gameListScope, GameService } from '@bge/game';
 import { t } from '@bge/i18n';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
@@ -8,8 +8,12 @@ import { createMockAbilityService, createTestingModuleWithDb, makeGame, MOCK_ACT
 import * as proto from '@boardgamesempire/proto-gateway';
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
-import { concat, EMPTY, firstValueFrom, NEVER, of, throwError } from 'rxjs';
+import type { Observable } from 'rxjs';
+import { concat, defer, EMPTY, finalize, firstValueFrom, from, NEVER, of, throwError, timer } from 'rxjs';
+import { map, mergeMap } from 'rxjs/operators';
 import { ExpansionsQueryDto } from './dto/expansions-query.dto';
+import { FamiliesQueryDto } from './dto/families-query.dto';
+import type { FamiliesResponseDto } from './dto/families-response.dto';
 import { SearchQueryDto } from './dto/search-query.dto';
 import { GameSearchService } from './game-search.service';
 
@@ -40,14 +44,24 @@ describe('GameSearchService', () => {
   let db: MockDatabaseService;
   let abilityService: MockAbilityService;
   let compose: jest.SpyInstance;
-  let coordinator: { fetchExpansions: jest.Mock; searchGames: jest.Mock };
+  let coordinator: {
+    fetchExpansions: jest.Mock;
+    fetchFamilyGames: jest.Mock;
+    fetchGame: jest.Mock;
+    searchGames: jest.Mock;
+  };
   let gameService: { readDataGatewayLinks: jest.Mock };
 
   beforeEach(async () => {
     abilityService = createMockAbilityService();
     abilityService.getCurrentResourceConditions.mockReturnValue([READ]);
     abilityService.getCurrentAbilities.mockReturnValue([abilityThatMayAskDataGateways(true)] as never);
-    coordinator = { searchGames: jest.fn(), fetchExpansions: jest.fn() };
+    coordinator = {
+      searchGames: jest.fn(),
+      fetchExpansions: jest.fn(),
+      fetchGame: jest.fn(),
+      fetchFamilyGames: jest.fn(),
+    };
     gameService = { readDataGatewayLinks: jest.fn() };
 
     const ctx = await createTestingModuleWithDb({
@@ -621,6 +635,474 @@ describe('GameSearchService', () => {
           resultsBySource: {},
           unavailableSources: ['bgg'],
         });
+      });
+    });
+  });
+
+  /**
+   * #1450. The games in a DataGateway search result's families, a page of
+   * each, named by the game's external ID there or by one family's.
+   */
+  describe('fetchFamilies', () => {
+    const {
+      RESULT_STATUS_RESULT: RESULT,
+      RESULT_STATUS_SOURCE_DONE: SOURCE_DONE,
+      RESULT_STATUS_UNAVAILABLE: UNAVAILABLE,
+      RESULT_STATUS_RATE_LIMITED: RATE_LIMITED,
+      RESULT_STATUS_ERROR: ERROR,
+      RESULT_STATUS_NOT_FOUND: NOT_FOUND,
+    } = proto.ResultStatus;
+    const { FAMILY_KIND_SERIES: SERIES, FAMILY_KIND_UNIVERSE: UNIVERSE, FAMILY_KIND_UNSPECIFIED } = proto.FamilyKind;
+
+    const familiesQuery = (fields: Record<string, unknown>): FamiliesQueryDto =>
+      plainToInstance(FamiliesQueryDto, fields);
+    const byGame = (fields: Record<string, unknown> = {}) =>
+      familiesQuery({ gatewayId: 'bgg', externalId: '13', locale: 'en', ...fields });
+    const byFamily = (fields: Record<string, unknown> = {}) =>
+      familiesQuery({ gatewayId: 'bgg', familyExternalId: '3', ...fields });
+
+    const family = (externalId: string, name: string, kind = SERIES): proto.FamilyData => ({ externalId, name, kind });
+    const catanSeries = family('3', 'Catan', SERIES);
+    const catanUniverse = family('3-u', 'Catan universe', UNIVERSE);
+
+    /** The game FetchGame answers, with `families` and `externalId` as given. */
+    const fetchedGame = (families: proto.FamilyData[], externalId = '13'): proto.CoordinatorFetchGameResponse => ({
+      correlationId: 'c1',
+      gatewayId: 'bgg',
+      status: RESULT,
+      game: {
+        externalId,
+        title: 'Catan',
+        contentType: proto.ContentType.CONTENT_TYPE_BASE_GAME,
+        designers: [],
+        artists: [],
+        publishers: [],
+        mechanics: [],
+        categories: [],
+        families,
+        baseGameExternalIds: [],
+        platforms: [],
+        releases: [],
+        themes: [],
+        ageRatings: [],
+        metadataKeys: [],
+        metadataValues: [],
+        dlc: [],
+        crossReferences: [],
+        worksWithExternalIds: [],
+        contentExternalIds: [],
+        bundleExternalIds: [],
+      },
+    });
+
+    const row = (externalId: string, inSystem = false, gameId?: string): proto.SearchGameResult => ({
+      correlationId: 'c1',
+      gatewayId: 'bgg',
+      status: RESULT,
+      game: {
+        externalId,
+        title: `game ${externalId}`,
+        contentType: proto.ContentType.CONTENT_TYPE_BASE_GAME,
+        availablePlatforms: [],
+        availableReleases: [],
+        baseGameExternalIds: [],
+        crossReferences: [],
+      },
+      inSystem,
+      gameId,
+    });
+    const done = (total?: number): proto.SearchGameResult => ({
+      correlationId: 'c1',
+      gatewayId: 'bgg',
+      status: SOURCE_DONE,
+      ...(total !== undefined && { total }),
+    });
+
+    /** Answers each family's page from `pages`, keyed by the family's external ID. */
+    const familyPages = (pages: Record<string, proto.SearchGameResult[]>) =>
+      coordinator.fetchFamilyGames.mockImplementation(({ familyExternalId }: { familyExternalId: string }) =>
+        of(...(pages[familyExternalId] ?? [done(0)])),
+      );
+
+    /** What `fn` threw, synchronously. */
+    const refusalOf = (fn: () => unknown) => {
+      try {
+        fn();
+      } catch (error: unknown) {
+        return error as BadRequestException | ForbiddenException;
+      }
+
+      throw new Error('expected a refusal');
+    };
+
+    it.each([
+      ['both ways in at once', { gatewayId: 'bgg', externalId: '13', familyExternalId: '3' }],
+      ['neither way in', { gatewayId: 'bgg' }],
+      ['a family ID sent as null, with no game', { gatewayId: 'bgg', familyExternalId: null }],
+    ])('refuses %s with a 400 saying what to name', (_case, fields) => {
+      const refusal = refusalOf(() => service.fetchFamilies(familiesQuery(fields)));
+
+      expect(refusal).toBeInstanceOf(BadRequestException);
+      expect(refusal.getResponse()).toEqual(t('errors.game_search.families_target_exactly_one'));
+      expect(coordinator.fetchGame).not.toHaveBeenCalled();
+      expect(coordinator.fetchFamilyGames).not.toHaveBeenCalled();
+    });
+
+    it('refuses an actor who may not ask the DataGateways with a 403, either way in, before asking anything', () => {
+      abilityService.getCurrentAbilities.mockReturnValue([abilityThatMayAskDataGateways(false)] as never);
+
+      for (const dto of [byGame(), byFamily()]) {
+        const refusal = refusalOf(() => service.fetchFamilies(dto));
+
+        expect(refusal).toBeInstanceOf(ForbiddenException);
+        expect(refusal.getResponse()).toEqual(t('errors.game_search.data_gateways_forbidden'));
+      }
+
+      expect(coordinator.fetchGame).not.toHaveBeenCalled();
+      expect(coordinator.fetchFamilyGames).not.toHaveBeenCalled();
+    });
+
+    it('lists the first page of each of the game’s families, with its name, kind and total', async () => {
+      coordinator.fetchGame.mockReturnValue(of(fetchedGame([catanSeries, catanUniverse])));
+      familyPages({
+        '3': [row('29368', true, 'game-junior'), row('3972'), done(37)],
+        '3-u': [row('110308'), done(2)],
+      });
+
+      const response = await firstValueFrom(service.fetchFamilies(byGame()));
+
+      expect(coordinator.fetchGame).toHaveBeenCalledWith({
+        correlationId: response.correlationId,
+        gatewayId: 'bgg',
+        externalId: '13',
+        locale: 'en',
+      });
+      expect(coordinator.fetchFamilyGames.mock.calls.map(([request]) => request)).toEqual([
+        {
+          correlationId: response.correlationId,
+          gatewayId: 'bgg',
+          familyExternalId: '3',
+          locale: 'en',
+          limit: 20,
+          offset: 0,
+        },
+        {
+          correlationId: response.correlationId,
+          gatewayId: 'bgg',
+          familyExternalId: '3-u',
+          locale: 'en',
+          limit: 20,
+          offset: 0,
+        },
+      ]);
+      expect(response).toEqual({
+        correlationId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+        families: [
+          {
+            family: { externalId: '3', name: 'Catan', kind: FamilyType.Series },
+            total: 37,
+            resultsBySource: {
+              bgg: [
+                expect.objectContaining({ externalId: '29368', inSystem: true, gameId: 'game-junior' }),
+                expect.objectContaining({ externalId: '3972', inSystem: false }),
+              ],
+            },
+          },
+          {
+            family: { externalId: '3-u', name: 'Catan universe', kind: FamilyType.Universe },
+            total: 2,
+            resultsBySource: { bgg: [expect.objectContaining({ externalId: '110308' })] },
+          },
+        ],
+      });
+    });
+
+    it('sends the page the request names to each family', async () => {
+      coordinator.fetchGame.mockReturnValue(of(fetchedGame([catanSeries])));
+      familyPages({});
+
+      await firstValueFrom(service.fetchFamilies(byGame({ limit: '5', offset: '10' })));
+
+      expect(coordinator.fetchFamilyGames).toHaveBeenCalledWith(expect.objectContaining({ limit: 5, offset: 10 }));
+    });
+
+    // The asked game is left out of its own families' rows, and the total
+    // isn't adjusted, so a short page doesn't mean the list ended (#1450).
+    it('leaves the asked game out of its family’s rows, with the total unchanged', async () => {
+      coordinator.fetchGame.mockReturnValue(of(fetchedGame([catanSeries])));
+      familyPages({ '3': [row('13'), row('3972'), done(37)] });
+
+      const response = await firstValueFrom(service.fetchFamilies(byGame()));
+
+      expect(response.families[0].resultsBySource['bgg']).toEqual([expect.objectContaining({ externalId: '3972' })]);
+      expect(response.families[0].total).toBe(37);
+    });
+
+    // A plugin DataGateway may take a non-canonical id and answer with its
+    // own: the row left out is the game as the DataGateway sent it.
+    it('leaves out the game by the external ID the DataGateway sent, when it differs from the one asked', async () => {
+      coordinator.fetchGame.mockReturnValue(of(fetchedGame([catanSeries], '13')));
+      familyPages({ '3': [row('13'), row('013'), done(37)] });
+
+      const response = await firstValueFrom(service.fetchFamilies(byGame({ externalId: '013' })));
+
+      expect(response.families[0].resultsBySource['bgg']).toEqual([expect.objectContaining({ externalId: '013' })]);
+    });
+
+    it('answers an empty page, not a missing one, when the asked game was the page’s only row', async () => {
+      coordinator.fetchGame.mockReturnValue(of(fetchedGame([catanSeries])));
+      familyPages({ '3': [row('13'), done(37)] });
+
+      const response = await firstValueFrom(service.fetchFamilies(byGame({ limit: '1' })));
+
+      expect(response.families).toEqual([
+        { family: { externalId: '3', name: 'Catan', kind: FamilyType.Series }, total: 37, resultsBySource: {} },
+      ]);
+    });
+
+    it('lists a family the DataGateway sent twice once, as it first sent it', async () => {
+      coordinator.fetchGame.mockReturnValue(of(fetchedGame([catanSeries, family('3', 'Catan again', UNIVERSE)])));
+      familyPages({});
+
+      const response = await firstValueFrom(service.fetchFamilies(byGame()));
+
+      expect(coordinator.fetchFamilyGames).toHaveBeenCalledTimes(1);
+      expect(response.families.map((entry) => entry.family)).toEqual([
+        { externalId: '3', name: 'Catan', kind: FamilyType.Series },
+      ]);
+    });
+
+    // A DataGateway sends only series and universes (#1395); a family of no
+    // kind the server knows is one it skips on import too.
+    it('leaves out a family whose kind it doesn’t know', async () => {
+      coordinator.fetchGame.mockReturnValue(of(fetchedGame([family('9', 'Theme: Trains', FAMILY_KIND_UNSPECIFIED)])));
+
+      const response = await firstValueFrom(service.fetchFamilies(byGame()));
+
+      expect(response).toEqual({ correlationId: expect.any(String), families: [] });
+      expect(coordinator.fetchFamilyGames).not.toHaveBeenCalled();
+    });
+
+    // 0 says the family is empty; no total says its size is unknown (#1450).
+    it('answers a family the DataGateway counts as empty with a total of 0, not without one', async () => {
+      familyPages({ '3': [done(0)] });
+
+      const response = await firstValueFrom(service.fetchFamilies(byFamily()));
+
+      expect(response.families).toEqual([{ family: { externalId: '3' }, resultsBySource: {}, total: 0 }]);
+      expect(response.families[0]).toHaveProperty('total', 0);
+    });
+
+    it('answers no total for a family the DataGateway didn’t count', async () => {
+      familyPages({ '3': [row('3972'), done()] });
+
+      const response = await firstValueFrom(service.fetchFamilies(byFamily()));
+
+      expect(response.families[0]).not.toHaveProperty('total');
+    });
+
+    it('answers no families for a game with none', async () => {
+      coordinator.fetchGame.mockReturnValue(of(fetchedGame([])));
+
+      const response = await firstValueFrom(service.fetchFamilies(byGame()));
+
+      expect(response).toEqual({ correlationId: expect.any(String), families: [] });
+    });
+
+    it('answers no families for a game the DataGateway doesn’t have', async () => {
+      coordinator.fetchGame.mockReturnValue(of({ correlationId: 'c1', gatewayId: 'bgg', status: NOT_FOUND }));
+
+      const response = await firstValueFrom(service.fetchFamilies(byGame()));
+
+      expect(response).toEqual({ correlationId: expect.any(String), families: [] });
+    });
+
+    // The game's families are unknown then, not empty: the DataGateway's
+    // status is said at the top level.
+    it.each([
+      ['rate limited', RATE_LIMITED, { rateLimitedSources: ['bgg'] }],
+      ['unavailable', UNAVAILABLE, { unavailableSources: ['bgg'] }],
+      ['in error', ERROR, { errors: { bgg: { message: 'upstream broke' } } }],
+    ])('answers no families, saying the DataGateway was %s, when reading the game was', async (_, status, said) => {
+      coordinator.fetchGame.mockReturnValue(
+        of({ correlationId: 'c1', gatewayId: 'bgg', status, message: 'upstream broke' }),
+      );
+
+      const response = await firstValueFrom(service.fetchFamilies(byGame()));
+
+      expect(response).toEqual({ correlationId: expect.any(String), families: [], ...said });
+      expect(coordinator.fetchFamilyGames).not.toHaveBeenCalled();
+    });
+
+    it('answers the DataGateway unavailable, with no families, when the coordinator fails to read the game', async () => {
+      coordinator.fetchGame.mockReturnValue(throwError(() => new Error('14 UNAVAILABLE: connection reset')));
+
+      const response = await firstValueFrom(service.fetchFamilies(byGame()));
+
+      expect(response).toEqual({ correlationId: expect.any(String), families: [], unavailableSources: ['bgg'] });
+    });
+
+    it('pages one family by its external ID, with only that ID in its header and the game left unread', async () => {
+      familyPages({ '3': [row('3972'), done(37)] });
+
+      const response = await firstValueFrom(service.fetchFamilies(byFamily({ limit: '5', offset: '35' })));
+
+      expect(coordinator.fetchGame).not.toHaveBeenCalled();
+      expect(coordinator.fetchFamilyGames).toHaveBeenCalledWith({
+        correlationId: response.correlationId,
+        gatewayId: 'bgg',
+        familyExternalId: '3',
+        locale: undefined,
+        limit: 5,
+        offset: 35,
+      });
+      expect(response).toEqual({
+        correlationId: expect.any(String),
+        families: [
+          {
+            family: { externalId: '3' },
+            total: 37,
+            resultsBySource: { bgg: [expect.objectContaining({ externalId: '3972' })] },
+          },
+        ],
+      });
+    });
+
+    it('relays a family’s DataGateway statuses on its own entry', async () => {
+      coordinator.fetchFamilyGames.mockReturnValue(
+        of<proto.SearchGameResult>({ correlationId: 'c1', gatewayId: 'bgg', status: ERROR, message: 'not a series' }),
+      );
+
+      const response = await firstValueFrom(service.fetchFamilies(byFamily()));
+
+      expect(response.families).toEqual([
+        { family: { externalId: '3' }, resultsBySource: {}, errors: { bgg: { message: 'not a series' } } },
+      ]);
+    });
+
+    it('answers a family whose coordinator call fails as unavailable, and keeps the other families', async () => {
+      coordinator.fetchGame.mockReturnValue(of(fetchedGame([catanSeries, catanUniverse])));
+      coordinator.fetchFamilyGames.mockImplementation(({ familyExternalId }: { familyExternalId: string }) =>
+        familyExternalId === '3' ? throwError(() => new Error('coordinator down')) : of(row('110308'), done(1)),
+      );
+
+      const response = await firstValueFrom(service.fetchFamilies(byGame()));
+
+      expect(response.families).toEqual([
+        { family: expect.objectContaining({ externalId: '3' }), resultsBySource: {}, unavailableSources: ['bgg'] },
+        expect.objectContaining({ family: expect.objectContaining({ externalId: '3-u' }), total: 1 }),
+      ]);
+    });
+
+    // A game in many families (a plugin DataGateway can send dozens) has
+    // them asked for at most 4 at a time, and answered in the game's order.
+    it('asks for at most 4 families at a time, and answers them in the order the game lists them', async () => {
+      const many = Array.from({ length: 10 }, (_, i) => family(`f${i}`, `Family ${i}`));
+      coordinator.fetchGame.mockReturnValue(of(fetchedGame(many)));
+
+      let running = 0;
+      let most = 0;
+      coordinator.fetchFamilyGames.mockImplementation(({ familyExternalId }: { familyExternalId: string }) =>
+        defer(() => {
+          running += 1;
+          most = Math.max(most, running);
+          // Later families answer sooner, so the answer's order is put back.
+          const wait = 100 - Number(familyExternalId.slice(1)) * 10;
+
+          return timer(wait).pipe(
+            map(() => done(Number(familyExternalId.slice(1)))),
+            finalize(() => (running -= 1)),
+          );
+        }),
+      );
+
+      const response = await firstValueFrom(service.fetchFamilies(byGame()));
+
+      expect(most).toBe(4);
+      expect(response.families.map((entry) => [entry.family.externalId, entry.total])).toEqual(
+        many.map(({ externalId }, i) => [externalId, i]),
+      );
+    });
+
+    describe('at the 15-second deadline', () => {
+      beforeEach(() => jest.useFakeTimers());
+      afterEach(() => jest.useRealTimers());
+
+      /** A stream that sends `frames` after `ms` milliseconds, then completes. */
+      const after = <T>(ms: number, ...frames: T[]): Observable<T> => timer(ms).pipe(mergeMap(() => from(frames)));
+
+      it('answers a family still being listed as unavailable, keeping its rows, and one that finished as it was', async () => {
+        coordinator.fetchGame.mockReturnValue(of(fetchedGame([catanSeries, catanUniverse])));
+        coordinator.fetchFamilyGames.mockImplementation(({ familyExternalId }: { familyExternalId: string }) =>
+          familyExternalId === '3' ? of(row('3972'), done(37)) : concat(of(row('110308')), NEVER),
+        );
+
+        const response$ = firstValueFrom(service.fetchFamilies(byGame()));
+        await jest.advanceTimersByTimeAsync(15_000);
+        const response = await response$;
+
+        expect(response.families).toEqual([
+          expect.objectContaining({ family: expect.objectContaining({ externalId: '3' }), total: 37 }),
+          {
+            family: expect.objectContaining({ externalId: '3-u' }),
+            resultsBySource: { bgg: [expect.objectContaining({ externalId: '110308' })] },
+            unavailableSources: ['bgg'],
+          },
+        ]);
+        expect(response).not.toHaveProperty('unavailableSources');
+      });
+
+      // The deadline reached while the game is still being read must not
+      // look like a game with no families (#1450).
+      it('answers no families, with the DataGateway unavailable, when the game is still being read', async () => {
+        coordinator.fetchGame.mockReturnValue(NEVER);
+
+        const response$ = firstValueFrom(service.fetchFamilies(byGame()));
+        await jest.advanceTimersByTimeAsync(15_000);
+
+        expect(await response$).toEqual({
+          correlationId: expect.any(String),
+          families: [],
+          unavailableSources: ['bgg'],
+        });
+        expect(coordinator.fetchFamilyGames).not.toHaveBeenCalled();
+      });
+
+      // One deadline over the whole answer: reading the game counts against it.
+      it('answers at 15 s, not 20 s, when the game takes 10 s and its family 10 s more', async () => {
+        coordinator.fetchGame.mockReturnValue(after(10_000, fetchedGame([catanSeries])));
+        coordinator.fetchFamilyGames.mockReturnValue(after(10_000, row('3972'), done(37)));
+
+        let response: FamiliesResponseDto | undefined;
+        const response$ = firstValueFrom(service.fetchFamilies(byGame())).then((answer) => (response = answer));
+
+        await jest.advanceTimersByTimeAsync(15_000);
+
+        expect(response).toEqual({
+          correlationId: expect.any(String),
+          families: [
+            {
+              family: { externalId: '3', name: 'Catan', kind: FamilyType.Series },
+              resultsBySource: {},
+              unavailableSources: ['bgg'],
+            },
+          ],
+        });
+        await response$;
+      });
+
+      it('doesn’t ask for a family whose turn comes after the deadline, and answers it unavailable', async () => {
+        const many = Array.from({ length: 5 }, (_, i) => family(`f${i}`, `Family ${i}`));
+        coordinator.fetchGame.mockReturnValue(of(fetchedGame(many)));
+        coordinator.fetchFamilyGames.mockReturnValue(NEVER);
+
+        const response$ = firstValueFrom(service.fetchFamilies(byGame()));
+        await jest.advanceTimersByTimeAsync(15_000);
+        const response = await response$;
+
+        expect(coordinator.fetchFamilyGames).toHaveBeenCalledTimes(4);
+        expect(response.families).toHaveLength(5);
+        expect(response.families.every((entry) => entry.unavailableSources?.includes('bgg'))).toBe(true);
       });
     });
   });

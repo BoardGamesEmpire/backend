@@ -30,6 +30,7 @@ export function aroundDriverCalls(
     fetchGame: (request) => around('fetchGame', () => driver.fetchGame(request)),
     fetchGames: (request) => around('fetchGames', () => driver.fetchGames(request)),
     fetchExpansions: (request) => around('fetchExpansions', () => driver.fetchExpansions(request)),
+    fetchFamilyGames: (request) => around('fetchFamilyGames', () => driver.fetchFamilyGames(request)),
     listLanguages: (request) => around('listLanguages', () => driver.listLanguages(request)),
     listPlatforms: (request) => around('listPlatforms', () => driver.listPlatforms(request)),
     listCategories: (request) => around('listCategories', () => driver.listCategories(request)),

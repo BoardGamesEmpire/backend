@@ -1,0 +1,95 @@
+[
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "game": {
+      "externalId": "134380",
+      "title": "Tzolk'in: The Mayan Calendar – Mini Expansion 1",
+      "contentType": "CONTENT_TYPE_EXPANSION",
+      "yearPublished": 2012,
+      "thumbnailUrl": "https://cf.geekdo-images.com/p1s4uo_qlGfqYeuuc9Nskw__small/img/5TZA_ZqBmVaIOSu98ubyDuX8nV4=/fit-in/200x150/filters:strip_icc()/pic1778086.jpg",
+      "sourceUrl": "https://boardgamegeek.com/boardgameexpansion/134380",
+      "minPlayers": 2,
+      "maxPlayers": 4,
+      "minPlaytime": 90,
+      "maxPlaytime": 90,
+      "baseGameExternalIds": [
+        "126163"
+      ],
+      "summary": "Released in Spielbox issue 2012/6, this mini expansion includes one new monument tile and one new starting wealth tile.\n\nFrom the Spielbox:\n\nEvery culture evolves. Some grow and flourish; others decline, but they must change.\n\nThis mini-expansion consists of one monument tile and one Starting Wealth Tile. Mix them in with the other tiles of the same kind.\n\nBonus Monument - Granary\n\nThis granary is built to stand the test of time. Its magnificence long after the Mayans stop storing grain in it.\n\nThis monument is unique in that an immediate effect during play. When you build it, immediately take 13 corn from the corn bank.\nAt the end of the game, this monument is worth 13 points.\n\nBonus Starting Wealth - Cistern\n\nYour tribe has figured out how to draw water out of the surrounding soil and and store it in an underground cistern. The ecological impact of this feat of engineering harms the other tribes\n\nIf you choose this Starting Wealth Tile, you get 10 corn. Each of your opponents starts with 1 less corn. (An opponent whose Starting Wealth Tiles provide no corn is not affected.)\nIf you draw this tile when placing dummy workers, it indicates that you will play this game with one less dummy worker than usual (11 instead of 12 in a two-player game or 5 instead of 6 in a three-player game).\n\nHelp your culture grow and flourish, and the gods will smile upon you.",
+      "availablePlatforms": [
+        {
+          "externalId": "bgg-tabletop",
+          "name": "Tabletop",
+          "abbreviation": "TT",
+          "platformType": "PLATFORM_TYPE_TABLETOP"
+        }
+      ],
+      "availableReleases": [
+        {
+          "externalId": "default",
+          "platform": {
+            "externalId": "bgg-tabletop",
+            "name": "Tabletop",
+            "abbreviation": "TT",
+            "platformType": "PLATFORM_TYPE_TABLETOP"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "2012-01-01",
+          "localizations": [],
+          "languages": []
+        }
+      ],
+      "crossReferences": []
+    }
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "game": {
+      "externalId": "142580",
+      "title": "Tzolk'in: The Mayan Calendar – Mini Expansion 2",
+      "contentType": "CONTENT_TYPE_EXPANSION",
+      "yearPublished": 2013,
+      "thumbnailUrl": "https://cf.geekdo-images.com/NOCRnbPv5tX02VWTZh-sRg__small/img/At7Xy1JDsY4ZXOyY-W95VIJz-Q4=/fit-in/200x150/filters:strip_icc()/pic1664208.jpg",
+      "sourceUrl": "https://boardgamegeek.com/boardgameexpansion/142580",
+      "minPlayers": 2,
+      "maxPlayers": 4,
+      "minPlaytime": 90,
+      "maxPlaytime": 90,
+      "baseGameExternalIds": [
+        "126163"
+      ],
+      "summary": "Given away in the Gathering of Friends 2013 convention giftbags, this mini expansion includes one new monument and one new starting wealth tile.\n\nFrom the Rules:\n\nBonus Monument\n\nUnlike other monuments, the points for constructing this are scored immediately (not at the end of the game).  The number of points scored depends on when you build it:\n\nFirst quarter of the game- 40 points.\nSecond quarter- 31 points.\nThird quarter- 22 points.\nFourth quarter- 13 points.\n\nAs depicted on the tile, each Food Day is counted as the last day of its quarter.  For example, if you build this monument on the first Food Day, you get 40 points.\n\nIf a Food Day occurs one day late (because a player used the time-speeding privilege of the Starting Player Space) it still counts as the last day of its quarter for the purposes of this monument.\n\nBonus Starting Wealth Tile\n\nIf you take this as your Starting Wealth Tile, you get 6 corn and 4 wood, but you also move down one step on the brown temple.\n\nIn a 2- or 3-player game, this tile might be drawn when you are placing dummy workers.  If so, this tile indicates that you must place one extra dummy worker (7 in a 3-player game, or 13 in a 2-player game).\n\nInstead of using worker figures, you can represent dummy workers with the round, flat markers in the non-player colors.  Otherwise you won't have enough.  Also, this makes it easier to distinguish players' workers from dummy workers, so we recommend using the markers even when you aren't playing with this tile.",
+      "availablePlatforms": [
+        {
+          "externalId": "bgg-tabletop",
+          "name": "Tabletop",
+          "abbreviation": "TT",
+          "platformType": "PLATFORM_TYPE_TABLETOP"
+        }
+      ],
+      "availableReleases": [
+        {
+          "externalId": "default",
+          "platform": {
+            "externalId": "bgg-tabletop",
+            "name": "Tabletop",
+            "abbreviation": "TT",
+            "platformType": "PLATFORM_TYPE_TABLETOP"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "2013-01-01",
+          "localizations": [],
+          "languages": []
+        }
+      ],
+      "crossReferences": []
+    }
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_SOURCE_DONE",
+    "total": 5
+  }
+]

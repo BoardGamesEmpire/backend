@@ -39,6 +39,14 @@ service CoordinatorService {
   // which checks first that the actor may read the game (#1067).
   rpc FetchExpansions(CoordinatorFetchExpansionsRequest) returns (stream SearchGameResult);
 
+  // Asks one DataGateway for a page of a family's games, by the family's
+  // external ID there, as live traffic (#1450). The SOURCE_DONE frame carries
+  // the family's total when the DataGateway knows it. A page is cached per
+  // DataGateway, family, locale, limit and offset for 5 minutes. A limit
+  // outside 1 to 50, or an offset outside 0 to 100000, answers ERROR without
+  // asking the DataGateway.
+  rpc FetchFamilyGames(CoordinatorFetchFamilyGamesRequest) returns (stream SearchGameResult);
+
   // Asks one DataGateway for a user's upstream account, by username or by
   // external ID, as live traffic: the user is waiting to link it (#1226). A
   // DataGateway that can't be reached, or may not serve the lookup, answers
@@ -138,6 +146,10 @@ message SearchGameResult {
   // Set with RATE_LIMITED: the DataGateway may be asked again after this many
   // milliseconds (#925).
   optional int32 retry_after_ms = 8;
+
+  // Set only on FetchFamilyGames's SOURCE_DONE frame, when the DataGateway
+  // knows how many games the family has, counting every page (#1450).
+  optional int32 total = 9;
 }
 
 message CoordinatorFetchGameRequest {
@@ -170,6 +182,20 @@ message CoordinatorFetchExpansionsRequest {
   string gateway_id = 4;
   // The base game's external ID at that DataGateway.
   string base_external_id = 5;
+}
+
+message CoordinatorFetchFamilyGamesRequest {
+  string correlation_id = 1;
+  // The DataGateway to ask.
+  string gateway_id = 2;
+  // The family's external ID at that DataGateway, as it sent it in
+  // GameData.families.
+  string family_external_id = 3;
+  optional string locale = 4;
+  // The page: at most limit games, from offset. A limit of 1 to 50 and an
+  // offset of 0 to 100000 are accepted (#1450).
+  int32 limit = 5;
+  int32 offset = 6;
 }
 
 message CoordinatorFindUpstreamAccountRequest {

@@ -109,6 +109,10 @@ export class PluginGatewayController implements proto.GatewayServiceController {
     return this.answer(metadata, DataGatewayCapability.FetchExpansions, (driver) => driver.fetchExpansions(request));
   }
 
+  fetchFamilyGames(request: proto.FetchFamilyGamesRequest, metadata?: Metadata): Observable<proto.GatewaySearchResult> {
+    return this.answer(metadata, DataGatewayCapability.FetchFamilyGames, (driver) => driver.fetchFamilyGames(request));
+  }
+
   listLanguages(request: proto.ListLanguagesRequest, metadata?: Metadata): Observable<proto.ListLanguagesResponse> {
     return this.answer(metadata, DataGatewayCapability.ListLanguages, (driver) => driver.listLanguages(request));
   }

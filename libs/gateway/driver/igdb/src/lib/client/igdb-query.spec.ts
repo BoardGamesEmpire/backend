@@ -54,6 +54,71 @@ describe('IgdbQuery', () => {
     });
   });
 
+  // IGDB counts the games a where clause matches at the endpoint's /count (#1450).
+  it("POSTs only the where clauses to the endpoint's /count, and answers its count", async () => {
+    const fetch = createFakeFetch(() => ({ body: '{"count":42}' }));
+
+    const count = await query(fetch)
+      .fields('id,name')
+      .sort('id', 'asc')
+      .limit(20)
+      .offset(40)
+      .where('franchise = 7')
+      .where('game_type != 14')
+      .count('/games');
+
+    expect(count).toBe(42);
+    expect(fetch.requests[0].method).toBe('POST');
+    expect(fetch.requests[0].url.href).toBe('https://api.igdb.com/v4/games/count');
+    expect(fetch.requests[0].body).toBe('where franchise = 7;where game_type != 14;');
+    expect(fetch.requests[0].headers).toEqual({
+      'client-id': 'client-1',
+      authorization: 'Bearer t',
+      accept: 'application/json',
+    });
+  });
+
+  it('answers a count of 0', async () => {
+    await expect(
+      query(createFakeFetch(() => ({ body: '{"count":0}' })))
+        .where('id = 1')
+        .count('/games'),
+    ).resolves.toBe(0);
+  });
+
+  // A count is a whole number of 0 or more; anything else is a broken answer,
+  // not a total to page against (#1450).
+  it.each(['{}', '{"count":"7"}', '[]', '{"count":null}', '{"count":-1}', '{"count":2.5}'])(
+    'fails on a count answered as %s, not a whole number of 0 or more',
+    async (body) => {
+      await expect(
+        query(createFakeFetch(() => ({ body })))
+          .where('id = 1')
+          .count('/games'),
+      ).rejects.toThrow('IGDB answered a count that is not a whole number of 0 or more');
+    },
+  );
+
+  it('fails with the status when IGDB refuses a count', async () => {
+    const fetch = createFakeFetch(() => ({ status: 429, statusText: 'Too Many Requests' }));
+
+    await expect(query(fetch).where('id = 1').count('/games')).rejects.toMatchObject({
+      status: 429,
+      endpoint: '/games/count',
+    });
+  });
+
+  it('stops a count when its signal aborts', async () => {
+    const controller = new AbortController();
+    const pending = query(createFakeFetch(() => neverReply()))
+      .where('id = 1')
+      .count('/games', controller.signal);
+
+    controller.abort();
+
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
   // A proxy in front of IGDB can answer with an HTML page. It becomes an
   // error naming the status, never a JSON parse failure (#1082).
   it('fails with the status when IGDB answers with an error page', async () => {
