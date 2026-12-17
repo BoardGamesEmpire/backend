@@ -26,6 +26,11 @@
       "import": "./src/lib/poll.ts",
       "default": "./src/lib/poll.ts"
     },
+    "./raw-get": {
+      "types": "./src/lib/raw-get.ts",
+      "import": "./src/lib/raw-get.ts",
+      "default": "./src/lib/raw-get.ts"
+    },
     "./signup": {
       "types": "./src/lib/signup.ts",
       "import": "./src/lib/signup.ts",

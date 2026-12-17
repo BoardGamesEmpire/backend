@@ -1,6 +1,6 @@
+import { rawGet } from '@bge/testing-e2e/raw-get';
 import type { SignupResult } from '@bge/testing-e2e/signup';
 import { performSignup } from '@bge/testing-e2e/signup';
-import { request as httpRequest } from 'node:http';
 import type { Browser } from 'playwright';
 import { chromium } from 'playwright';
 import type { Session } from './support/api';
@@ -267,23 +267,9 @@ describe('the BGE images, run as the split profile', () => {
     });
 
     // The Host check sits ahead of the client's files, and only the image
-    // carries them (#977). `fetch` can't set Host, so this uses node:http.
+    // carries them (#977).
     it("refuses the client to a name that is not the server's", async () => {
-      const { status, body } = await new Promise<{ body: string; status?: number }>((resolve, reject) => {
-        const req = httpRequest(
-          `${stack.baseUrl}/`,
-          { headers: { Host: 'evil.example', Accept: 'text/html' } },
-          (res) => {
-            let received = '';
-            res.setEncoding('utf8');
-            res.on('data', (chunk: string) => (received += chunk));
-            res.on('end', () => resolve({ status: res.statusCode, body: received }));
-          },
-        );
-
-        req.on('error', reject);
-        req.end();
-      });
+      const { status, body } = await rawGet(`${stack.baseUrl}/`, { Host: 'evil.example', Accept: 'text/html' });
 
       expect(status).toBe(421);
       expect(JSON.parse(body).code).toBe('HOST_NOT_ALLOWED');
