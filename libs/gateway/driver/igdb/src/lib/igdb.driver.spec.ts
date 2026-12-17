@@ -486,6 +486,54 @@ describe('IgdbDriver', () => {
       expect(frames[frames.length - 1].status).toBe(proto.ResultStatus.RESULT_STATUS_SOURCE_DONE);
     });
 
+    // IGDB answers 500 at most, so a game with more expansions needs a next page (#1092).
+    it('asks for the next page when a page is full, and streams every game of both (#1092)', async () => {
+      igdbService.call.mockReturnValueOnce(of(gamesOnPage(0, 500))).mockReturnValueOnce(of(gamesOnPage(500, 1)));
+
+      const frames = await firstValueFrom(
+        driver.fetchExpansions({ correlationId: 'c', baseExternalId: '1942' }).pipe(toArray()),
+      );
+
+      expect(frames.filter((f) => f.status === proto.ResultStatus.RESULT_STATUS_RESULT)).toHaveLength(501);
+      expect(frames.filter((f) => f.status === proto.ResultStatus.RESULT_STATUS_SOURCE_DONE)).toHaveLength(1);
+      expect(frames[frames.length - 1].status).toBe(proto.ResultStatus.RESULT_STATUS_SOURCE_DONE);
+      expect(igdbService.call).toHaveBeenCalledTimes(2);
+    });
+
+    it('asks once more when a page is exactly full, and stops at the empty page after it (#1092)', async () => {
+      igdbService.call.mockReturnValueOnce(of(gamesOnPage(0, 500))).mockReturnValueOnce(of([]));
+
+      const frames = await firstValueFrom(
+        driver.fetchExpansions({ correlationId: 'c', baseExternalId: '1942' }).pipe(toArray()),
+      );
+
+      expect(frames.filter((f) => f.status === proto.ResultStatus.RESULT_STATUS_RESULT)).toHaveLength(500);
+      expect(frames[frames.length - 1].status).toBe(proto.ResultStatus.RESULT_STATUS_SOURCE_DONE);
+      expect(igdbService.call).toHaveBeenCalledTimes(2);
+    });
+
+    it('asks for no second page when the first is short (#1092)', async () => {
+      igdbService.call.mockReturnValue(of(gamesOnPage(0, 499)));
+
+      await firstValueFrom(driver.fetchExpansions({ correlationId: 'c', baseExternalId: '1942' }).pipe(toArray()));
+
+      expect(igdbService.call).toHaveBeenCalledTimes(1);
+    });
+
+    it('answers one ERROR frame and no RESULT frames when a later page fails (#1092)', async () => {
+      igdbService.call
+        .mockReturnValueOnce(of(gamesOnPage(0, 500)))
+        .mockReturnValueOnce(throwError(() => new Error('IGDB unreachable')));
+
+      const frames = await firstValueFrom(
+        driver.fetchExpansions({ correlationId: 'c', baseExternalId: '1942' }).pipe(toArray()),
+      );
+
+      // The list is whole or it isn't served: a half list would import as if it were all (#718).
+      expect(frames).toHaveLength(1);
+      expect(frames[0].status).toBe(proto.ResultStatus.RESULT_STATUS_ERROR);
+    });
+
     it('emits an ERROR frame when IGDBService throws', async () => {
       igdbService.call.mockReturnValue(throwError(() => new Error('IGDB unreachable')));
 
@@ -513,6 +561,11 @@ describe('IgdbDriver', () => {
     });
   });
 });
+
+/** `count` games with consecutive ids from `firstId`, as one page of IGDB's answer. */
+function gamesOnPage(firstId: number, count: number): IgdbGame[] {
+  return Array.from({ length: count }, (_, i) => ({ ...DLC_GAME, id: 100_000 + firstId + i }));
+}
 
 // Fixtures - TODO: more extensive
 const BASE_GAME: IgdbGame = {

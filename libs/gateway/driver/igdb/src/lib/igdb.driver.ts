@@ -320,7 +320,10 @@ export class IgdbDriver implements DataGatewayDriver {
   fetchExpansions(request: proto.FetchExpansionsRequest): Observable<proto.GatewaySearchResult> {
     // Deferred, as fetchGame's request is, so a malformed base external ID lands
     // in catchError, which ends the list with an ERROR frame (#1067).
-    return defer(() => this.caller.call(fetchExpansionsRequest(request.baseExternalId, request.locale))).pipe(
+    // Every page, so a game with more expansions than one page holds gets them all (#1092).
+    return defer(() =>
+      this.listAll((offset) => fetchExpansionsRequest(request.baseExternalId, offset, request.locale)),
+    ).pipe(
       mergeMap((games) => from(games)),
       map((game) => ({
         correlationId: request.correlationId,

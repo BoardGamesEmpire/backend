@@ -26,7 +26,7 @@ query's clauses (`igdbFixtureKey`); each query sits beside its answer in a
   `BGE_RECORD_GOLDEN=true`, then review the diff.
 - To record IGDB's answers again too, add `BGE_RECORD_UPSTREAM=true`,
   `IGDB_CLIENT_ID` and `IGDB_CLIENT_SECRET`, and record the goldens in the
-  same run. IGDB answers a query with no sort, such as fetchExpansions', in
+  same run. IGDB answers a query with no sort, such as a search's, in
   no fixed order, so new answers can reorder a golden. The driver asks IGDB
   itself, through `createRecordingFetch`; the token's answer is never kept.
   #614's stubbed upstreams can reuse the fixtures.

@@ -3,6 +3,7 @@ import type { IGDBClient, IgdbRequest } from '../client/igdb-client.interface';
 import { GameType } from '../constants';
 import { resolveLanguageIds } from '../mappers/language.mapper';
 import type { IgdbGame, IgdbSearchNarrowing } from '../types';
+import { IGDB_LIST_PAGE_SIZE } from './vocabulary.requests';
 
 const GAMES_ENDPOINT = '/games';
 
@@ -164,7 +165,7 @@ function releasedBetweenClause({
  * 'en-AU') simply contributes no language clause. Previously an empty language
  * result short-circuited and dropped `whereQuery` entirely, which let the
  * mandatory id/parent_game filter fall away — fetching an arbitrary game or
- * returning up to 50 unrelated expansions.
+ * returning unrelated expansions.
  */
 function includeLanguageFilter(builder: IGDBClient, locale?: string, whereQuery?: string): IGDBClient {
   const languageIds = locale ? resolveLanguageIds(locale) : [];
@@ -213,7 +214,9 @@ export function fetchGameRequest(externalId: string, locale?: string): IgdbReque
 }
 
 /**
- * Fetch all expansions and DLC for a base game.
+ * One page of the expansions and DLC of a base game, by id so the pages
+ * neither overlap nor skip a game, as many as IGDB answers at once (#1092).
+ * The driver asks for the next page until one comes back short.
  *
  * The combined `parent_game | version_parent` filter captures DLC, expansions
  * and standalone expansions. Standalone expansions use `parent_game` too (514
@@ -224,7 +227,11 @@ export function fetchGameRequest(externalId: string, locale?: string): IgdbReque
  *
  * A malformed base id throws here, when the request is built, before any call.
  */
-export function fetchExpansionsRequest(baseExternalId: string, locale?: string): IgdbRequest<IgdbGame[]> {
+export function fetchExpansionsRequest(
+  baseExternalId: string,
+  offset: number,
+  locale?: string,
+): IgdbRequest<IgdbGame[]> {
   const id = parseIgdbExternalId(baseExternalId);
 
   return (client: IGDBClient, signal: AbortSignal) => {
@@ -235,7 +242,9 @@ export function fetchExpansionsRequest(baseExternalId: string, locale?: string):
       locale,
       `(parent_game = '${id}' | version_parent = '${id}') & ${NOT_AN_UPDATE}`,
     )
-      .limit(50)
+      .sort('id', 'asc')
+      .limit(IGDB_LIST_PAGE_SIZE)
+      .offset(offset)
       .request<IgdbGame>(GAMES_ENDPOINT, signal)
       .then((response) => response.data);
   };

@@ -23,7 +23,7 @@ import { igdbFixtureKey } from './testing/igdb-fixture-key';
  * again too, add `BGE_RECORD_UPSTREAM=true`, `IGDB_CLIENT_ID` and
  * `IGDB_CLIENT_SECRET`: the driver then asks IGDB itself, through a
  * recording fetch. Record the goldens in the same run: IGDB answers a query
- * with no sort, such as fetchExpansions', in no fixed order.
+ * with no sort, such as a search's, in no fixed order.
  */
 const TESTING = join(__dirname, '..', 'testing');
 const FIXTURES = join(TESTING, 'fixtures');

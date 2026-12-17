@@ -264,25 +264,25 @@ describe('GameRequests', () => {
   describe('fetchExpansionsRequest', () => {
     it('requests the /games endpoint', async () => {
       const client = buildMockClient();
-      await fetchExpansionsRequest('1942')(client, signal);
+      await fetchExpansionsRequest('1942', 0)(client, signal);
       expect(client.request).toHaveBeenCalledWith('/games', signal);
     });
 
     it('includes parent_game filter with the baseExternalId', async () => {
       const client = buildMockClient();
-      await fetchExpansionsRequest('1942')(client, signal);
+      await fetchExpansionsRequest('1942', 0)(client, signal);
       expect(client.where).toHaveBeenCalledWith(expect.stringContaining(`parent_game = '1942'`));
     });
 
     it('includes version_parent filter with the baseExternalId', async () => {
       const client = buildMockClient();
-      await fetchExpansionsRequest('1942')(client, signal);
+      await fetchExpansionsRequest('1942', 0)(client, signal);
       expect(client.where).toHaveBeenCalledWith(expect.stringContaining(`version_parent = '1942'`));
     });
 
     it('leaves updates out of the expansions (#1396)', async () => {
       const client = buildMockClient();
-      await fetchExpansionsRequest('1942')(client, signal);
+      await fetchExpansionsRequest('1942', 0)(client, signal);
       expect(client.where).toHaveBeenCalledWith(`(parent_game = '1942' | version_parent = '1942') & game_type != 14`);
     });
 
@@ -293,35 +293,46 @@ describe('GameRequests', () => {
 
     it('uses an OR combinator between the two filters', async () => {
       const client = buildMockClient();
-      await fetchExpansionsRequest('1942')(client, signal);
+      await fetchExpansionsRequest('1942', 0)(client, signal);
       expect(client.where).toHaveBeenCalledWith(expect.stringContaining('|'));
     });
 
-    it('sets a generous limit to capture all expansions', async () => {
+    it('sorts by id, so the pages neither overlap nor skip a game (#1092)', async () => {
       const client = buildMockClient();
-      await fetchExpansionsRequest('1942')(client, signal);
-      // Limit should be high enough not to silently truncate prolific franchises.
-      const [calledLimit] = client.limit.mock.calls[0] as [number];
-      expect(calledLimit).toBeGreaterThanOrEqual(50);
+      await fetchExpansionsRequest('1942', 0)(client, signal);
+      expect(client.sort).toHaveBeenCalledWith('id', 'asc');
+    });
+
+    it('asks for the most IGDB answers in a page, 500, from the offset it is given (#1092)', async () => {
+      const client = buildMockClient();
+      await fetchExpansionsRequest('1942', 500)(client, signal);
+      expect(client.limit).toHaveBeenCalledWith(500);
+      expect(client.offset).toHaveBeenCalledWith(500);
+    });
+
+    it('starts at offset 0 for the first page (#1092)', async () => {
+      const client = buildMockClient();
+      await fetchExpansionsRequest('1942', 0)(client, signal);
+      expect(client.offset).toHaveBeenCalledWith(0);
     });
 
     it('resolves with the data array from the response', async () => {
       const games: IgdbGame[] = [{ id: 9001, name: 'DLC', game_type: 1, parent_game: 1942 }];
       const client = buildMockClient(games);
-      const result = await fetchExpansionsRequest('1942')(client, signal);
+      const result = await fetchExpansionsRequest('1942', 0)(client, signal);
       expect(result).toEqual(games);
     });
 
     it('retains the parent_game/version_parent filter when the locale is unmapped', async () => {
       const client = buildMockClient();
-      await fetchExpansionsRequest('1942', 'en-AU')(client, signal);
-      // Dropping this filter would return up to 50 unrelated games.
+      await fetchExpansionsRequest('1942', 0, 'en-AU')(client, signal);
+      // Dropping this filter would return unrelated games.
       expect(client.where).toHaveBeenCalledWith(`(parent_game = '1942' | version_parent = '1942') & game_type != 14`);
     });
 
     it('refuses a malformed external ID when the request is built, before any client call', () => {
       // As fetchGameRequest does: the base game's external ID comes from a user's request too (#1067).
-      expect(() => fetchExpansionsRequest("1' | id > 0")).toThrow(/expected positive integer/);
+      expect(() => fetchExpansionsRequest("1' | id > 0", 0)).toThrow(/expected positive integer/);
     });
   });
 
