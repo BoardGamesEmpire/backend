@@ -1042,7 +1042,7 @@ describe('EventCheckInService (#1748)', () => {
     it('checks the attendee in when they aren’t already, and says whether it made the date live (#1748)', async () => {
       const outcome = await service.checkInWithin(
         db as unknown as Prisma.TransactionClient,
-        { eventId: 'event-1', occurrenceId: 'occ-1' },
+        { id: 'occ-1', eventId: 'event-1' },
         otherAttendee(),
         'user-host',
         clock,
@@ -1068,7 +1068,7 @@ describe('EventCheckInService (#1748)', () => {
 
       const outcome = await service.checkInWithin(
         db as unknown as Prisma.TransactionClient,
-        { eventId: 'event-1', occurrenceId: 'occ-1' },
+        { id: 'occ-1', eventId: 'event-1' },
         otherAttendee(),
         'user-host',
         clock,
@@ -1080,20 +1080,16 @@ describe('EventCheckInService (#1748)', () => {
 
     // Nothing in the database ties a check-in's attendee to its date's event:
     // the two are separate keys. A caller that passed an attendee of another
-    // event, or one removed from this one, has a bug, and the method fails
-    // loudly rather than write the row (#1748).
+    // event, or one removed from this one, or a date of another event than
+    // the attendee's, has a bug, and the method fails loudly rather than write
+    // the row (#1748).
     it.each([
-      ['an attendee of another event', otherAttendee({ eventId: 'event-2' })],
-      ['an attendee removed from the event', otherAttendee({ removedAt: at(-1) })],
-    ])('throws, writing nothing, when its caller passes %s (#1748)', async (_, attendee) => {
+      ['an attendee of another event', { id: 'occ-1', eventId: 'event-1' }, otherAttendee({ eventId: 'event-2' })],
+      ['an attendee removed from the event', { id: 'occ-1', eventId: 'event-1' }, otherAttendee({ removedAt: at(-1) })],
+      ['a date of another event', { id: 'occ-2', eventId: 'event-2' }, otherAttendee()],
+    ])('throws, writing nothing, when its caller passes %s (#1748)', async (_, date, attendee) => {
       await expect(
-        service.checkInWithin(
-          db as unknown as Prisma.TransactionClient,
-          { eventId: 'event-1', occurrenceId: 'occ-1' },
-          attendee,
-          'user-host',
-          clock,
-        ),
+        service.checkInWithin(db as unknown as Prisma.TransactionClient, date, attendee, 'user-host', clock),
       ).rejects.toThrow(/attendee att-other/);
 
       expect(db.eventCheckIn.createManyAndReturn).not.toHaveBeenCalled();

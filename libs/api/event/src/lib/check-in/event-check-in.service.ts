@@ -1,4 +1,4 @@
-import type { EventAttendee, EventCheckIn } from '@bge/database';
+import type { EventAttendee, EventCheckIn, EventOccurrence } from '@bge/database';
 import {
   Action,
   DatabaseService,
@@ -17,7 +17,6 @@ import { readableAttendees } from '../attendee/attendee-summary';
 import { assertEventExists, resolveActingAttendeeId } from '../event-access.helpers';
 import { assertEventNotArchived } from '../lifecycle/event-lifecycle.helpers';
 import { OccurrenceEvents } from '../occurrence/constants';
-import type { DateRef } from '../occurrence/date-write';
 import { readWithinCeiling, rethrowDateWriteFailure } from '../occurrence/date-write';
 import { liveSnapshotOf, OccurrenceLiveChangedEvent } from '../occurrence/events/occurrence.events';
 import type { LiveClock } from '../occurrence/live-state';
@@ -184,7 +183,7 @@ export class EventCheckInService {
 
         const outcome = await this.checkInWithin(
           tx,
-          { eventId, occurrenceId },
+          date,
           { ...attendee, removedAt: current.removedAt },
           actingUserId,
           clock,
@@ -317,14 +316,15 @@ export class EventCheckInService {
    * domain events once its transaction commits. Nothing here announces
    * anything.
    *
-   * `attendee` is the attendee's row as the caller read it under its share,
-   * taken after the event's: an attendee of the date's event who hasn't been
-   * removed. The share keeps a removal from landing before the caller
-   * commits, since a removal updates the row. Nothing in the database ties a
-   * check-in's attendee to its date's event, since the two are separate keys,
-   * so this is asserted here rather than left to each caller: one that passes
-   * an attendee of another event, or a removed one, fails loudly and writes
-   * nothing.
+   * `date` is the date's row as the caller read it under the event's share,
+   * and `attendee` the attendee's row as the caller read it under its own
+   * share, taken after the event's: an attendee of the date's event who
+   * hasn't been removed. The share keeps a removal from landing before the
+   * caller commits, since a removal updates the row. Nothing in the database
+   * ties a check-in's attendee to its date's event, since the two are
+   * separate keys, so this is asserted here on the two rows rather than left
+   * to each caller: one that passes an attendee of another event than the
+   * date's, or a removed one, fails loudly and writes nothing.
    *
    * An attendee who is checked in already is skipped, never raised: a failed
    * unique key would end the caller's transaction, so the write is `ON
@@ -338,14 +338,15 @@ export class EventCheckInService {
    */
   async checkInWithin(
     tx: Prisma.TransactionClient,
-    { eventId, occurrenceId }: DateRef,
+    date: Pick<EventOccurrence, 'eventId' | 'id'>,
     attendee: Pick<EventAttendee, 'eventId' | 'id' | 'removedAt'>,
     checkedInById: string | null,
     clock: LiveClock,
   ): Promise<CheckInOutcome> {
+    const { id: occurrenceId, eventId } = date;
     assert(
       attendee.eventId === eventId && attendee.removedAt === null,
-      `A check-in needs a current attendee of the date's event: attendee ${attendee.id} is another event's, or was removed from event ${eventId}`,
+      `A check-in needs a current attendee of the date's event: attendee ${attendee.id} is event ${attendee.eventId}'s, not occurrence ${occurrenceId}'s event ${eventId}, or was removed from it`,
     );
 
     const [checkIn] = await tx.eventCheckIn.createManyAndReturn({
@@ -447,9 +448,10 @@ export class EventCheckInService {
   }
 }
 
-/** What a check-in reads of its date under the event's lock: its label, for the open it may cause, and its live state. */
+/** What a check-in reads of its date under the event's lock: its event, which the check-in's attendee must be of, its label, for the open it may cause, and its live state. */
 const DATE_UNDER_LOCK_SELECT = {
   id: true,
+  eventId: true,
   label: true,
   ...LIVE_STATE_DATE_SELECT,
 } as const satisfies Prisma.EventOccurrenceSelect;
