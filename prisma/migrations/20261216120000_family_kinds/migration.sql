@@ -4,7 +4,9 @@
 -- family id changes form ("franchise:<id>", "collection:<id>"). Nothing is
 -- deployed, so no history is lost. The rows go in reference order:
 -- game_families points at families, family_gateway_links cascades,
--- parent_family_id is SET NULL and publisher_id points outward.
+-- parent_family_id is SET NULL and publisher_id points outward. The index swap
+-- runs in the same transaction, so a failure part way also rolls back the
+-- deletes and the enum change.
 
 -- AlterEnum
 BEGIN;
@@ -17,7 +19,6 @@ ALTER TABLE "families" ALTER COLUMN "family_type" TYPE "family_types_new" USING 
 ALTER TYPE "family_types" RENAME TO "family_types_old";
 ALTER TYPE "family_types_new" RENAME TO "family_types";
 DROP TYPE "public"."family_types_old";
-COMMIT;
 
 -- DropIndex
 DROP INDEX "families_name_key";
@@ -27,3 +28,4 @@ DROP INDEX "families_slug_key";
 
 -- CreateIndex
 CREATE UNIQUE INDEX "families_slug_family_type_key" ON "families"("slug", "family_type");
+COMMIT;
