@@ -10,6 +10,7 @@ import { AuditContextService } from '@bge/actor-context';
 import {
   AUTH_INSTANCE,
   AUTH_REQUEST_HANDLER,
+  AuthService,
   createAuthNodeHandler,
   fallbackLocaleRenderer,
   MAX_AUTH_REQUEST_BODY_BYTES,
@@ -22,7 +23,6 @@ import { nestLoggerFromPino } from '@bge/logger';
 import { createTusDiscovery, isTusDiscovery, isTusUploadPath, TUS_REQUEST_HEADERS, TusUploadServer } from '@bge/media';
 import { permissionGraphFlushPatterns } from '@bge/permissions';
 import { createWebClient } from '@bge/web-client';
-import type { CorsOptions } from '@nestjs/common';
 import { Logger, RequestMethod } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
@@ -47,6 +47,7 @@ import type { ServerNames } from './app/lib/host-rule';
 import { allowsEveryHost, createHostRule } from './app/lib/host-rule';
 import { createOperationalGate, OPERATIONAL_PATHS } from './app/lib/operational-gate';
 import { createSourceRule } from './app/lib/operational-sources';
+import { ALLOWED_HEADERS, allOf, createOriginCheck } from './app/lib/origin-check';
 import { PATHS_WITHOUT_QUERY } from './app/lib/paths-without-query';
 import { RouteValidationPipe } from './app/lib/route-validation.pipe';
 import { createSecurityHeaders } from './app/lib/security-headers';
@@ -129,10 +130,11 @@ async function bootstrap() {
     trustedOrigins: configService.getOrThrow<string[]>('auth.trustedOrigins'),
     mediaBaseUrl: configService.getOrThrow<string>('media.baseUrl'),
   };
-  // Refusals ahead of Nest's i18n render in the fallback locale: the Host
-  // check's here, and `/api/auth/*`'s below.
+  // Refusals ahead of Nest's i18n render in the fallback locale: the checks'
+  // here, and `/api/auth/*`'s below.
   const render = fallbackLocaleRenderer(app.get<I18nService<I18nTranslations>>(I18nService));
   const hostCheck = createHostCheck({ rule: createHostRule(serverNames), render });
+  const originCheck = createOriginCheck({ auth: app.get(AuthService), render });
   const operationalGate = createOperationalGate({
     sourceRule: createSourceRule(configService.getOrThrow<string[]>('operational.sources')),
     render,
@@ -140,23 +142,10 @@ async function bootstrap() {
 
   if (allowsEveryHost(serverNames)) {
     Logger.warn(
-      'TRUSTED_ORIGINS has an entry that matches every name, so this server answers at any address and DNS rebinding can reach it',
+      'TRUSTED_ORIGINS has an entry that matches every name, so this server answers at any address, DNS rebinding can reach it, and it trusts web pages on any site',
       LOGGER_CONTEXT,
     );
   }
-
-  // For `enableCors` at the end of the chain below.
-  // A browser preflights `If-Range` and any `Range` but `bytes=a-` or
-  // `bytes=a-b`, and shows a script only the response headers listed here
-  // beyond the safelisted few, so a download can resume cross-origin (#62).
-  const allowedHeaders = ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Range', 'If-Range'];
-  const corsOptions: CorsOptions = {
-    origin: [env.provide('BETTER_AUTH_URL', { defaultValue: '*' }), '*'],
-    credentials: true,
-    methods: ['GET', 'PATCH', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'HEAD'],
-    allowedHeaders,
-    exposedHeaders: ['Accept-Ranges', 'Content-Range', 'ETag'],
-  };
 
   app
     // I18nValidationPipe is ValidationPipe with an i18n-aware exceptionFactory:
@@ -181,25 +170,27 @@ async function bootstrap() {
     .use(operationalGate)
     .use(compression())
     .setGlobalPrefix(globalPrefix, { exclude: unprefixedRoutes })
-    // A browser's preflight for a tus upload asks to send tus's headers. A
-    // discovery request gets its CORS headers here too, and is passed on to be
-    // answered below, where any other OPTIONS request is answered here (#62).
+    // Also ahead of the better-auth mount, so `/api/auth/*` answers by the same
+    // options (#1507). A browser's preflight for a tus upload asks to send tus's
+    // headers. A discovery request gets its CORS headers here too, and is passed
+    // on to be answered below, where any other OPTIONS request is answered here
+    // (#62).
     .enableCors((req: Request, callback) =>
       callback(
         null,
         isTusUploadPath(req.path)
           ? {
-              ...corsOptions,
-              allowedHeaders: [...allowedHeaders, ...TUS_REQUEST_HEADERS],
+              ...originCheck.cors,
+              allowedHeaders: [...ALLOWED_HEADERS, ...TUS_REQUEST_HEADERS],
               preflightContinue: isTusDiscovery(req),
             }
-          : corsOptions,
+          : originCheck.cors,
       ),
     );
 
   // tus protocol discovery, a plain OPTIONS request on the upload route (#62).
-  // Right after CORS, and ahead of the better-auth module's own CORS
-  // middleware, enabled at init, which answers every OPTIONS request.
+  // Right after CORS, which passes it on with the headers a page on another
+  // origin needs to read the answer.
   app.use(createTusDiscovery(app.get(TusUploadServer)));
 
   // The web client, when the image carries its build beside this bundle
@@ -234,7 +225,10 @@ async function bootstrap() {
     loadAuthSchema: () => authInstance.api.generateOpenAPISchema(),
   });
 
-  const redisAdapter = new RedisIoAdapter(hostCheck.allowRequest, app);
+  const redisAdapter = new RedisIoAdapter(
+    { allowRequest: allOf(hostCheck.allowRequest, originCheck.allowRequest), cors: originCheck.cors },
+    app,
+  );
   await redisAdapter.connectToRedis(configService);
 
   app.useWebSocketAdapter(redisAdapter);

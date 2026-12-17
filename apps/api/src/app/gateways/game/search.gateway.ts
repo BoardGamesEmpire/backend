@@ -44,10 +44,7 @@ import { WsValidationPipe } from '../base/ws-validation.pipe';
 /** What a rate-limited client is told to wait when the DataGateway gave no usable time. */
 const DEFAULT_RETRY_AFTER_SECONDS = 60;
 
-@WebSocketGateway({
-  namespace: 'games/search',
-  cors: { origin: '*', credentials: true },
-})
+@WebSocketGateway({ namespace: 'games/search' })
 export class GameSearchGateway extends AuthenticatedGateway implements OnGatewayDisconnect {
   @WebSocketServer()
   private readonly server!: Server;

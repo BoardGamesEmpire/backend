@@ -15,12 +15,11 @@ export function isTusDiscovery(req: Request): boolean {
  * Answers tus protocol discovery (#62) with the protocol's version, its
  * extensions and the largest upload this server takes. It needs no session.
  *
- * It runs as Express middleware between two CORS middlewares, each of which
- * answers an OPTIONS request itself unless told not to. The one `main.ts`
- * enables passes discovery on, with the CORS headers a page on another origin
- * needs to read the answer. The one the better-auth module enables at init
- * would not, so discovery is answered before it. A browser's preflight is left
- * to the first, so the app's CORS policy stays the one in charge.
+ * It runs as Express middleware right after the app's CORS middleware, which
+ * answers an OPTIONS request itself unless told not to. That one passes
+ * discovery on, with the CORS headers a page on another origin needs to read
+ * the answer. A browser's preflight is left to it, so the app's CORS policy
+ * stays the one in charge (#1507).
  */
 export function createTusDiscovery(tus: TusUploadServer) {
   return (req: Request, res: Response, next: NextFunction): void => {

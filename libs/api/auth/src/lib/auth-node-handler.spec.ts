@@ -32,8 +32,16 @@ describe('createAuthNodeHandler', () => {
   let server: Server;
   let port: number;
 
-  async function serve(handler: AuthRequestHandler): Promise<void> {
-    server = createServer(createAuthNodeHandler(handler, { maxBodyBytes: LIMIT, render: (key) => key }));
+  /** `alreadySet` stands for what the api's own handlers set ahead of this one, as CORS does. */
+  async function serve(handler: AuthRequestHandler, alreadySet: Record<string, string> = {}): Promise<void> {
+    const listener = createAuthNodeHandler(handler, { maxBodyBytes: LIMIT, render: (key) => key });
+    server = createServer((request, response) => {
+      for (const [name, value] of Object.entries(alreadySet)) {
+        response.setHeader(name, value);
+      }
+
+      return listener(request, response);
+    });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     port = (server.address() as AddressInfo).port;
   }
@@ -280,5 +288,30 @@ describe('createAuthNodeHandler', () => {
     expect(answer.body).toBe('ok');
     expect(answer.headers['x-seen-path']).toBe('/api/auth/sign-in/email');
     expect(answer.headers['set-cookie']).toEqual(['first=1; Path=/', 'second=2; Path=/; HttpOnly']);
+  });
+
+  // better-auth's bearer plugin names its token header on an answer that
+  // starts a session, and better-call replaces a header already set.
+  it('adds the headers an answer exposes to the ones CORS already exposed, naming each once (#1507, #202)', async () => {
+    await serve(
+      async () => new Response('ok', { headers: { 'access-control-expose-headers': 'set-auth-token, date' } }),
+      { 'Access-Control-Expose-Headers': 'Date,Retry-After' },
+    );
+
+    const answer = await send('GET', {}, (request) => request.end());
+
+    expect(answer.headers['access-control-expose-headers']).toBe('Date, Retry-After, set-auth-token');
+  });
+
+  it.each<[string, Record<string, string>, Record<string, string>, string | undefined]>([
+    ['only CORS exposed', { 'Access-Control-Expose-Headers': 'Date' }, {}, 'Date'],
+    ['only the answer exposes', {}, { 'access-control-expose-headers': 'set-auth-token' }, 'set-auth-token'],
+    ['neither exposed any', {}, {}, undefined],
+  ])('keeps the exposed headers as they are when %s (#1507)', async (_, already, answered, expected) => {
+    await serve(async () => new Response('ok', { headers: answered }), already);
+
+    const answer = await send('GET', {}, (request) => request.end());
+
+    expect(answer.headers['access-control-expose-headers']).toBe(expected);
   });
 });
