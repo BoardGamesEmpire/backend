@@ -59,6 +59,13 @@ describe('toSlug', () => {
     expect(toSlug('♠\uFE0F Cards ♥\uFE0F')).toBe('cards');
   });
 
+  // Only a Latin letter's accents are stripped, so marks with no letter
+  // under them stay, and such a name keeps its own slug (#1395).
+  it('keeps a name of combining marks alone', () => {
+    expect(toSlug('\u0301')).toBe('\u0301');
+    expect(toSlug('\u0301')).not.toBe(toSlug('\u0300\u0300'));
+  });
+
   it('slugs only a blank name to nothing', () => {
     expect(toSlug('   ')).toBe('');
   });

@@ -55,8 +55,9 @@ export class VocabularyLinkService {
   /**
    * The record an imported entry resolves to, or null while its link is
    * Pending or Ignored. A new link is written with origin Import. An entry
-   * with no external id or name can't be linked, and resolves to null: its
-   * blank name would slug to '' and match any other blank one (#1395).
+   * with no external id, or with no name and no link yet, can't be linked,
+   * and resolves to null: a blank name would slug to '' and match any other
+   * blank one (#1395). One that has a link resolves through it, name or not.
    */
   async resolveForImport<K extends VocabularyKind>(
     kind: K,
@@ -64,21 +65,17 @@ export class VocabularyLinkService {
     entry: EntryOf<K>,
   ): Promise<string | null> {
     const adapter: VocabularyAdapter<K> = ADAPTERS[kind];
-    if (this.unlinkable(adapter, gatewayId, entry, 'sent')) {
-      return null;
-    }
-
     // Read only once the entry has missed every match.
     const review = () => this.reviewRequired(adapter);
 
-    const { recordId } = await this.resolve(adapter, gatewayId, entry, VocabularyLinkOrigin.Import, review);
-    return recordId;
+    const resolution = await this.resolve(adapter, gatewayId, entry, VocabularyLinkOrigin.Import, review);
+    return resolution?.recordId ?? null;
   }
 
   /**
    * A list job's section: links each entry the DataGateway lists, with
-   * origin Interview. An entry with no external id or name can't be linked,
-   * and is skipped. Once `signal` aborts, as when the DataGateway's
+   * origin Interview. An entry with no external id, or with no name and no
+   * link yet, can't be linked, and is skipped. Once `signal` aborts, as when the DataGateway's
    * connection is replaced, no further write starts, even for the entry
    * under way, and the abort's reason is thrown.
    */
@@ -96,13 +93,12 @@ export class VocabularyLinkService {
 
     for (const entry of entries) {
       signal?.throwIfAborted();
-      if (this.unlinkable(adapter, gatewayId, entry, 'listed')) {
+      const resolution = await this.resolve(adapter, gatewayId, entry, VocabularyLinkOrigin.Interview, review, signal);
+      if (resolution) {
+        summary[resolution.outcome]++;
+      } else {
         skipped++;
-        continue;
       }
-
-      const { outcome } = await this.resolve(adapter, gatewayId, entry, VocabularyLinkOrigin.Interview, review, signal);
-      summary[outcome]++;
     }
 
     this.logger.log(
@@ -140,24 +136,25 @@ export class VocabularyLinkService {
     return { accepted: true, recordId };
   }
 
-  /** Whether the entry lacks an external id or name to be linked by; warns if so. */
-  private unlinkable<K extends VocabularyKind>(
+  /** Warns that the entry lacks an external id or name to be linked by, and answers that it was skipped. */
+  private skip<K extends VocabularyKind>(
     adapter: VocabularyAdapter<K>,
     gatewayId: string,
     entry: EntryOf<K>,
-    verb: 'listed' | 'sent',
-  ): boolean {
-    if (!isBlank(entry.externalId) && !isBlank(entry.name)) {
-      return false;
-    }
-
+    origin: VocabularyLinkOrigin,
+  ): undefined {
+    const verb = origin === VocabularyLinkOrigin.Import ? 'sent' : 'listed';
     this.logger.warn(
       `DataGateway ${gatewayId} ${verb} a ${adapter.label.toLowerCase()} it can't be linked by ` +
         `(externalId='${entry.externalId}', name='${entry.name}'); skipping it`,
     );
-    return true;
+    return undefined;
   }
 
+  /**
+   * How the entry is settled, or undefined when it's skipped. The external id
+   * finds an existing link; the name is needed only to match or create one.
+   */
   private async resolve<K extends VocabularyKind>(
     adapter: VocabularyAdapter<K>,
     gatewayId: string,
@@ -165,10 +162,18 @@ export class VocabularyLinkService {
     origin: VocabularyLinkOrigin,
     review: () => Promise<boolean>,
     signal?: AbortSignal,
-  ): Promise<Resolution> {
+  ): Promise<Resolution | undefined> {
+    if (isBlank(entry.externalId)) {
+      return this.skip(adapter, gatewayId, entry, origin);
+    }
+
     const existing = await adapter.findLink(this.db, gatewayId, entry.externalId);
     if (existing) {
       return { outcome: 'kept', recordId: recordOf(existing) };
+    }
+
+    if (isBlank(entry.name)) {
+      return this.skip(adapter, gatewayId, entry, origin);
     }
 
     const slug = toSlug(entry.name);

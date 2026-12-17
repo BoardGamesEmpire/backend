@@ -14,8 +14,9 @@
  *  4. Collapse runs of whitespace to a single hyphen
  *
  * A name of no letter or number, such as one of symbols only, keeps its
- * symbols instead, so it never slugs to '' or '-' and takes another such
- * name's record (#1395). Only a blank name slugs to ''.
+ * symbols instead, with only its spacing and hyphens collapsed, so it doesn't
+ * slug to '' and take every other such name's record (#1395). Only a blank
+ * name slugs to ''.
  *
  * Examples:
  *   "Worker Placement"       → "worker-placement"

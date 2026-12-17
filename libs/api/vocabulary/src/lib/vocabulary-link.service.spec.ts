@@ -108,15 +108,34 @@ describe('VocabularyLinkService', () => {
       },
     );
 
-    // A blank name slugs to '', and would match any other blank one (#1395).
-    it.each([
-      ['name', { externalId: '15', name: '  ' }],
-      ['external id', { externalId: '', name: 'Strategy' }],
-    ])('resolves an imported entry with a blank %s to null, and writes nothing', async (_, entry) => {
-      await expect(service.resolveForImport('category', GW, entry)).resolves.toBeNull();
+    it('resolves an imported entry with a blank external id to null, and reads or writes nothing', async () => {
+      await expect(service.resolveForImport('category', GW, { externalId: ' ', name: 'Strategy' })).resolves.toBeNull();
 
       expect(db.categoryGatewayLink.findUnique).not.toHaveBeenCalled();
       expect(db.category.findUnique).not.toHaveBeenCalled();
+      expectNoWrites();
+    });
+
+    // An entry's link is found by its external id alone, so a DataGateway
+    // that leaves a name out still gets the record it linked before (#1395).
+    it('resolves an imported entry with a blank name through its Resolved link', async () => {
+      db.platformGatewayLink.findUnique.mockResolvedValue({
+        status: VocabularyLinkStatus.Resolved,
+        platformId: 'p-1',
+      } as never);
+
+      await expect(service.resolveForImport('platform', GW, { ...PC, name: '' })).resolves.toBe('p-1');
+
+      expectNoWrites();
+    });
+
+    // A blank name slugs to '', and would match any other blank one (#1395).
+    it('resolves an imported entry with a blank name and no link to null, and matches nothing', async () => {
+      await expect(service.resolveForImport('category', GW, { externalId: '15', name: '  ' })).resolves.toBeNull();
+
+      expect(db.categoryGatewayLink.findUnique).toHaveBeenCalledTimes(1);
+      expect(db.category.findUnique).not.toHaveBeenCalled();
+      expect(db.$queryRaw).not.toHaveBeenCalled();
       expectNoWrites();
     });
 
@@ -355,7 +374,7 @@ describe('VocabularyLinkService', () => {
       expect(db.systemSetting.findFirst).toHaveBeenCalledTimes(1);
     });
 
-    it('skips an entry with a blank external id or name, and links the rest', async () => {
+    it('skips an entry with a blank external id, or a blank name and no link, and links the rest', async () => {
       const summary = await service.load('category', GW, [
         { externalId: ' ', name: 'Strategy' },
         { externalId: '16', name: '' },
@@ -364,6 +383,18 @@ describe('VocabularyLinkService', () => {
 
       expect(db.category.create).toHaveBeenCalledTimes(1);
       expect(summary).toEqual({ created: 1, matched: 0, pending: 0, kept: 0 });
+    });
+
+    it('keeps the link of an entry listed with a blank name, as import does (#1395)', async () => {
+      db.categoryGatewayLink.findUnique.mockResolvedValue({
+        status: VocabularyLinkStatus.Resolved,
+        categoryId: 'cat-1',
+      } as never);
+
+      const summary = await service.load('category', GW, [{ externalId: '15', name: '' }]);
+
+      expect(summary).toEqual({ created: 0, matched: 0, pending: 0, kept: 1 });
+      expectNoWrites();
     });
 
     it('starts no write once the signal aborts, and throws its reason', async () => {
