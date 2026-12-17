@@ -43,13 +43,16 @@ export function resolveRefusedPublish<Client extends Pick<RedisClientType, 'publ
   return client;
 }
 
+/** Who may open a Socket.IO connection, decided once for every gateway. */
+export type HandshakePolicy = Required<Pick<ServerOptions, 'allowRequest' | 'cors'>>;
+
 export class RedisIoAdapter extends IoAdapter {
   private adapterConstructor!: ReturnType<typeof createAdapter>;
 
-  // `allowRequest` is required, so an entrypoint can't leave `/socket.io/` without
-  // the Host check by leaving it out (#977).
+  // The policy is required, so an entrypoint can't leave `/socket.io/` without
+  // the Host and origin checks by leaving it out (#977, #1507).
   constructor(
-    private readonly allowRequest: NonNullable<ServerOptions['allowRequest']>,
+    private readonly handshake: HandshakePolicy,
     app?: INestApplicationContext,
   ) {
     super(app);
@@ -75,9 +78,11 @@ export class RedisIoAdapter extends IoAdapter {
   override createIOServer(port: number, options?: ServerOptions): any {
     const serverOptions: Partial<ServerOptions> = {
       ...options,
-      // engine.io answers `/socket.io/` ahead of Express, so the Host check on
-      // the Express app never sees these handshakes (#977).
-      allowRequest: this.allowRequest,
+      // engine.io answers `/socket.io/` ahead of Express, so neither the Host
+      // check nor the CORS options on the Express app reach it (#977). These
+      // follow the gateway's options, so a gateway can't widen them (#1507).
+      allowRequest: this.handshake.allowRequest,
+      cors: this.handshake.cors,
       // Socket.IO would answer its client files ahead of `allowRequest`, which
       // runs only for a handshake, and no client of this server loads them (#977).
       serveClient: false,

@@ -10,6 +10,7 @@ import { AuditContextService } from '@bge/actor-context';
 import {
   AUTH_INSTANCE,
   AUTH_REQUEST_HANDLER,
+  AuthService,
   createAuthNodeHandler,
   fallbackLocaleRenderer,
   MAX_AUTH_REQUEST_BODY_BYTES,
@@ -43,6 +44,7 @@ import type { ServerNames } from './app/lib/host-rule';
 import { allowsEveryHost, createHostRule } from './app/lib/host-rule';
 import { createOperationalGate, OPERATIONAL_PATHS } from './app/lib/operational-gate';
 import { createSourceRule } from './app/lib/operational-sources';
+import { allOf, createOriginCheck } from './app/lib/origin-check';
 import { PATHS_WITHOUT_QUERY } from './app/lib/paths-without-query';
 import { RouteValidationPipe } from './app/lib/route-validation.pipe';
 import { createSecurityHeaders } from './app/lib/security-headers';
@@ -123,10 +125,11 @@ async function bootstrap() {
     trustedOrigins: configService.getOrThrow<string[]>('auth.trustedOrigins'),
     mediaBaseUrl: configService.getOrThrow<string>('media.baseUrl'),
   };
-  // Refusals ahead of Nest's i18n render in the fallback locale: the Host
-  // check's here, and `/api/auth/*`'s below.
+  // Refusals ahead of Nest's i18n render in the fallback locale: the checks'
+  // here, and `/api/auth/*`'s below.
   const render = fallbackLocaleRenderer(app.get<I18nService<I18nTranslations>>(I18nService));
   const hostCheck = createHostCheck({ rule: createHostRule(serverNames), render });
+  const originCheck = createOriginCheck({ auth: app.get(AuthService), render });
   const operationalGate = createOperationalGate({
     sourceRule: createSourceRule(configService.getOrThrow<string[]>('operational.sources')),
     render,
@@ -134,7 +137,7 @@ async function bootstrap() {
 
   if (allowsEveryHost(serverNames)) {
     Logger.warn(
-      'TRUSTED_ORIGINS has an entry that matches every name, so this server answers at any address and DNS rebinding can reach it',
+      'TRUSTED_ORIGINS has an entry that matches every name, so this server answers at any address, DNS rebinding can reach it, and it trusts web pages on any site',
       LOGGER_CONTEXT,
     );
   }
@@ -174,12 +177,9 @@ async function bootstrap() {
     .use(operationalGate)
     .use(compression())
     .setGlobalPrefix(globalPrefix, { exclude: unprefixedRoutes })
-    .enableCors({
-      origin: [env.provide('BETTER_AUTH_URL', { defaultValue: '*' }), '*'],
-      credentials: true,
-      methods: ['GET', 'PATCH', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'HEAD'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept'],
-    });
+    // Also ahead of the better-auth mount, so `/api/auth/*` answers by the same
+    // options (#1507).
+    .enableCors(originCheck.cors);
 
   // The web client, when the image carries its build beside this bundle
   // (#598). It runs before Nest's routes are registered, which is why it is
@@ -213,7 +213,10 @@ async function bootstrap() {
     loadAuthSchema: () => authInstance.api.generateOpenAPISchema(),
   });
 
-  const redisAdapter = new RedisIoAdapter(hostCheck.allowRequest, app);
+  const redisAdapter = new RedisIoAdapter(
+    { allowRequest: allOf(hostCheck.allowRequest, originCheck.allowRequest), cors: originCheck.cors },
+    app,
+  );
   await redisAdapter.connectToRedis(configService);
 
   app.useWebSocketAdapter(redisAdapter);
