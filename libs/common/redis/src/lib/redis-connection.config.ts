@@ -54,7 +54,9 @@ export interface BgeRedisAsyncConnectionOptions {
  *
  * At least one connection must be configured.
  *
- * @example API process — both connections
+ * `sockets` is the iovalkey client on the Socket.IO adapter's database (#1538).
+ *
+ * @example Gateway coordinator — cache and queue
  * ```typescript
  * RedisModule.forRootAsync({
  *   cache: {
@@ -68,12 +70,20 @@ export interface BgeRedisAsyncConnectionOptions {
  * });
  * ```
  *
- * @example Worker process — queue only
+ * @example Worker or gateway worker — all three, so `LiveEmitterModule` can publish live topic frames
  * ```typescript
  * RedisModule.forRootAsync({
+ *   cache: {
+ *     inject: [ConfigService],
+ *     useFactory: (config: ConfigService) => config.getOrThrow('redis.cache'),
+ *   },
  *   queue: {
  *     inject: [ConfigService],
  *     useFactory: (config: ConfigService) => config.getOrThrow('redis.queue'),
+ *   },
+ *   sockets: {
+ *     inject: [ConfigService],
+ *     useFactory: (config: ConfigService) => config.getOrThrow('redis.websocket'),
  *   },
  * });
  * ```
@@ -81,4 +91,10 @@ export interface BgeRedisAsyncConnectionOptions {
 export interface BgeRedisModuleAsyncOptions {
   cache?: BgeRedisAsyncConnectionOptions;
   queue?: BgeRedisAsyncConnectionOptions;
+
+  /**
+   * The sockets database, for a process that publishes live topic frames
+   * without a Socket.IO server (#1538). Most processes configure none.
+   */
+  sockets?: BgeRedisAsyncConnectionOptions;
 }

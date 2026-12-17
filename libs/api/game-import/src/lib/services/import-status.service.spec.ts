@@ -21,7 +21,7 @@ describe('GameImportStatusService', () => {
    */
   let db: {
     $transaction: jest.Mock;
-    job: { count: jest.Mock; findMany: jest.Mock };
+    job: { count: jest.Mock; findFirst: jest.Mock; findMany: jest.Mock };
   };
   let ability: MockAbilityService;
   let compose: jest.SpyInstance;
@@ -31,8 +31,16 @@ describe('GameImportStatusService', () => {
 
   beforeEach(() => {
     db = {
-      job: { findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(0) },
-      $transaction: jest.fn((run: (tx: unknown) => Promise<unknown>) => run(db)),
+      job: {
+        findMany: jest.fn().mockResolvedValue([]),
+        findFirst: jest.fn().mockResolvedValue(null),
+        count: jest.fn().mockResolvedValue(0),
+      },
+      // The batch list runs an interactive transaction; the whole-batch check
+      // runs the array form.
+      $transaction: jest.fn((work: ((tx: unknown) => Promise<unknown>) | Promise<unknown>[]) =>
+        Array.isArray(work) ? Promise.all(work) : work(db),
+      ),
     };
     ability = createMockAbilityService();
     ability.getActingUserId.mockReturnValue(ME);
@@ -63,6 +71,83 @@ describe('GameImportStatusService', () => {
     expect(compose).toHaveBeenCalledWith(ResourceType.Job, Action.read, {
       batchId: 'batch-1',
       type: JobType.GameImport,
+    });
+  });
+
+  /**
+   * #1541. The import progress live topic admits only a reader of the whole
+   * batch: a frame goes to every subscriber, so it can't leave out the jobs one
+   * of them may not read, as the status route does.
+   */
+  describe('isWholeBatchReadable', () => {
+    const BASE = { id: 'job-base', initiatorType: 'User', userId: ME };
+
+    /** One count of the batch's jobs, one of those the actor may read, and the base job. */
+    const arrangeSnapshot = (total: number, readable: number, base: typeof BASE | null = BASE): void => {
+      db.job.count.mockResolvedValueOnce(total).mockResolvedValueOnce(readable);
+      db.job.findFirst.mockResolvedValueOnce(base);
+    };
+
+    it('counts the readable jobs through the same composed where as the status route', async () => {
+      db.job.findMany.mockResolvedValue([]);
+      await service.getBatchStatus('batch-1').catch(() => undefined);
+      const statusCall = compose.mock.calls[0];
+      compose.mockClear();
+      arrangeSnapshot(2, 2);
+
+      await service.isWholeBatchReadable('batch-1');
+
+      expect(compose.mock.calls[0]).toEqual(statusCall);
+      expect(db.job.count).toHaveBeenNthCalledWith(1, { where: { batchId: 'batch-1', type: JobType.GameImport } });
+      expect(db.job.count).toHaveBeenNthCalledWith(2, {
+        where: { batchId: 'batch-1', type: JobType.GameImport, AND: [COND] },
+      });
+    });
+
+    it('reads the counts and the base job in one repeatable-read snapshot, so a new job cannot skew them', async () => {
+      arrangeSnapshot(2, 2);
+
+      await service.isWholeBatchReadable('batch-1');
+
+      expect(db.$transaction).toHaveBeenCalledWith(expect.any(Array), {
+        isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+      });
+    });
+
+    it('is true when every job is readable and so is the expansion the batch could gain next', async () => {
+      arrangeSnapshot(2, 2);
+
+      await expect(service.isWholeBatchReadable('batch-1')).resolves.toBe(true);
+      expect(ability.currentActorCan).toHaveBeenCalledWith(Action.read, ResourceType.Job, {
+        id: '',
+        type: JobType.GameImport,
+        status: JobStatus.Pending,
+        initiatorType: BASE.initiatorType,
+        userId: ME,
+        batchId: 'batch-1',
+        parentJobId: BASE.id,
+      });
+    });
+
+    it('is false for an unknown batch, without asking about a job it could gain', async () => {
+      arrangeSnapshot(0, 0, null);
+
+      await expect(service.isWholeBatchReadable('nope')).resolves.toBe(false);
+      expect(ability.currentActorCan).not.toHaveBeenCalled();
+    });
+
+    it('is false when the actor may read some of the batch but not all of it, as a job-pinned denial leaves it', async () => {
+      arrangeSnapshot(3, 2);
+
+      await expect(service.isWholeBatchReadable('batch-1')).resolves.toBe(false);
+      expect(ability.currentActorCan).not.toHaveBeenCalled();
+    });
+
+    it('is false when the actor may read every job now but not one the batch gains, as a job-pinned allow leaves it', async () => {
+      arrangeSnapshot(1, 1);
+      ability.currentActorCan.mockReturnValueOnce(false);
+
+      await expect(service.isWholeBatchReadable('batch-1')).resolves.toBe(false);
     });
   });
 

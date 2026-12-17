@@ -37,3 +37,25 @@ export const CACHE_REDIS_CLIENT = Symbol('CACHE_REDIS_CLIENT');
  * @see docs/REDIS.md
  */
 export const QUEUE_REDIS_CLIENT = Symbol('QUEUE_REDIS_CLIENT');
+
+/**
+ * Injection token for the iovalkey client on the sockets database, the one the
+ * Socket.IO adapter's Redis stream lives in (#1538).
+ *
+ * Used by:
+ *   - `LiveEmitterModule` (`@bge/live-emitter`), whose publisher writes live
+ *     topic frames to that stream from the worker processes
+ *
+ * Not the adapter's connection: `@socket.io/redis-streams-adapter` takes a
+ * node-redis client, which stays with `RedisIoAdapter` in the api.
+ *
+ * Connects to the database configured by `redis.websocket` (env:
+ * REDIS_WEBSOCKET_*), with `maxRetriesPerRequest: 3`. A frame is a hint, so a
+ * write that can't reach Redis fails fast.
+ *
+ * Only registered if `RedisModule.forRootAsync` was configured with a `sockets`
+ * connection.
+ *
+ * @see docs/REDIS.md
+ */
+export const SOCKETS_REDIS_CLIENT = Symbol('SOCKETS_REDIS_CLIENT');

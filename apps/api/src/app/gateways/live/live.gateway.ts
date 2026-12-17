@@ -4,6 +4,7 @@ import { CodedHttpException } from '@bge/i18n';
 import type { LiveSubscribed } from '@bge/live';
 import {
   isRefusal,
+  LIVE_NAMESPACE,
   LIVE_TOPIC_UNAVAILABLE,
   LiveEvents,
   liveTopicInvalid,
@@ -105,7 +106,7 @@ const liveFramePipe = (): WsValidationPipe =>
  * never undo one another.
  */
 @WebSocketGateway({
-  namespace: 'live',
+  namespace: LIVE_NAMESPACE,
   cors: { origin: '*', credentials: true },
 })
 @UseFilters(LiveFrameFilter)

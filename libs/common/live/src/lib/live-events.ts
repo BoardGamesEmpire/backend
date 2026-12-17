@@ -61,3 +61,22 @@ export interface LiveUnavailable {
   readonly code: string;
   readonly topic: string;
 }
+
+/**
+ * The live namespace's name, what `@WebSocketGateway({ namespace })` takes (#1538).
+ * The gateway, the sweep and the harness take it from here, so they can't drift.
+ */
+export const LIVE_NAMESPACE = 'live';
+
+/**
+ * The live namespace's path as socket.io names it, with the leading slash, which
+ * is also what the emitter in the worker processes publishes to (#1538).
+ */
+export const LIVE_NAMESPACE_PATH = `/${LIVE_NAMESPACE}`;
+
+/**
+ * The Redis stream the api's adapter reads and the worker processes' emitter
+ * writes (#1538). Both ends take it from here: a stream name that differed would
+ * leave every frame from a worker unread.
+ */
+export const SOCKET_IO_STREAM = { maxLen: 10_000, name: 'socket.io' } as const;

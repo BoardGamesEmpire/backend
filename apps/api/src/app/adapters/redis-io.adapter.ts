@@ -1,3 +1,4 @@
+import { SOCKET_IO_STREAM } from '@bge/live';
 import type { INestApplicationContext } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import { IoAdapter } from '@nestjs/platform-socket.io';
@@ -25,7 +26,14 @@ export class RedisIoAdapter extends IoAdapter {
     });
     await redisClient.connect();
 
-    this.adapterConstructor = createAdapter(redisClient);
+    // One stream, not a sharded set: the emitter the worker processes publish
+    // through (0.1.1) has no `streamCount` and writes only to the base stream,
+    // so sharding the adapter would cut off every publish from them (#1538).
+    this.adapterConstructor = createAdapter(redisClient, {
+      maxLen: SOCKET_IO_STREAM.maxLen,
+      streamCount: 1,
+      streamName: SOCKET_IO_STREAM.name,
+    });
   }
 
   override createIOServer(port: number, options?: ServerOptions): any {

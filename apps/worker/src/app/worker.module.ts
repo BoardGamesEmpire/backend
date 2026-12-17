@@ -4,6 +4,7 @@ import { DatabaseModule } from '@bge/database';
 import { ExtendedNetworkConsumerModule } from '@bge/friendship';
 import { GameImportConsumerModule } from '@bge/game-import';
 import { InviteExpirySweepModule } from '@bge/invites';
+import { LiveEmitterModule } from '@bge/live-emitter';
 import { MediaSweepModule } from '@bge/media';
 import { BullMQQueueDepthRecorderModule, createBullMQTelemetry, DbPoolMetricsRecorderModule } from '@bge/otel';
 import { PluginActivityRetentionModule } from '@bge/plugin/retention';
@@ -50,7 +51,16 @@ import { baseLogger } from './lib/logger';
         inject: [ConfigService],
         useFactory: (config: ConfigService) => config.getOrThrow('redis.queue'),
       },
+      sockets: {
+        inject: [ConfigService],
+        useFactory: (config: ConfigService) => config.getOrThrow('redis.websocket'),
+      },
     }),
+
+    // Publishes live topic frames, such as the import progress live topic,
+    // through the sockets Redis stream the api's adapter reads: this process
+    // has no Socket.IO server of its own (#1538).
+    LiveEmitterModule,
 
     // BullMQ telemetry attaches at the root so every Worker registered
     // downstream inherits it. bullmq-otel handles trace context restoration

@@ -79,6 +79,9 @@
       "path": "../../libs/common/redis/tsconfig.lib.json"
     },
     {
+      "path": "../../libs/common/live-emitter/tsconfig.lib.json"
+    },
+    {
       "path": "../../libs/storage/runtime/tsconfig.lib.json"
     },
     {

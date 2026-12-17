@@ -6,7 +6,7 @@ import type { Redis, RedisOptions } from 'iovalkey';
 import type { BgeRedisConnectionConfig, BgeRedisModuleAsyncOptions } from './redis-connection.config';
 import { RedisLifecycleManager } from './redis-lifecycle.service';
 import { RedisModule } from './redis.module';
-import { CACHE_REDIS_CLIENT, QUEUE_REDIS_CLIENT } from './redis.tokens';
+import { CACHE_REDIS_CLIENT, QUEUE_REDIS_CLIENT, SOCKETS_REDIS_CLIENT } from './redis.tokens';
 
 // ---------------------------------------------------------------------------
 // Mock the internal factory rather than the upstream `iovalkey` package.
@@ -81,6 +81,12 @@ function queueOnly(): BgeRedisModuleAsyncOptions {
   };
 }
 
+function socketsOnly(): BgeRedisModuleAsyncOptions {
+  return {
+    sockets: { useFactory: () => makeConnectionConfig({ database: 1 }) },
+  };
+}
+
 function both(): BgeRedisModuleAsyncOptions {
   return {
     cache: { useFactory: () => makeConnectionConfig({ database: 0 }) },
@@ -98,8 +104,12 @@ beforeEach(() => {
 // ---------------------------------------------------------------------------
 
 describe('RedisModule.forRootAsync — validation', () => {
-  it('throws if neither cache nor queue is configured', () => {
-    expect(() => RedisModule.forRootAsync({})).toThrow(/at least one of `cache` or `queue`/);
+  it('throws if none of cache, queue or sockets is configured', () => {
+    expect(() => RedisModule.forRootAsync({})).toThrow(/at least one of `cache`, `queue` or `sockets`/);
+  });
+
+  it('accepts a sockets connection alone, so the worker processes need no other (#1538)', () => {
+    expect(() => RedisModule.forRootAsync(socketsOnly())).not.toThrow();
   });
 });
 
@@ -186,6 +196,32 @@ describe('RedisModule.forRootAsync — queue only', () => {
     const module = await buildTestModule(queueOnly());
     const queue = module.get<FakeRedisClient>(QUEUE_REDIS_CLIENT);
     expect(queue.options.maxRetriesPerRequest).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Sockets
+// ---------------------------------------------------------------------------
+
+describe('RedisModule.forRootAsync — sockets (#1538)', () => {
+  it('provides SOCKETS_REDIS_CLIENT on the configured database, failing fast for a frame that is only a hint', async () => {
+    const module = await buildTestModule(socketsOnly());
+    const sockets = module.get<FakeRedisClient>(SOCKETS_REDIS_CLIENT);
+
+    expect(sockets.options.maxRetriesPerRequest).toBe(3);
+    expect(sockets.options.db).toBe(1);
+  });
+
+  it('does not provide SOCKETS_REDIS_CLIENT when sockets is not configured', async () => {
+    const module = await buildTestModule(both());
+    expect(() => module.get(SOCKETS_REDIS_CLIENT)).toThrow();
+  });
+
+  it('builds a client of its own beside the cache and queue clients', async () => {
+    const module = await buildTestModule({ ...both(), ...socketsOnly() });
+
+    expect(constructorCalls).toHaveLength(3);
+    expect(module.get(SOCKETS_REDIS_CLIENT)).not.toBe(module.get(CACHE_REDIS_CLIENT));
   });
 });
 
@@ -284,6 +320,16 @@ describe('RedisLifecycleManager', () => {
     await lifecycle.onApplicationShutdown('SIGTERM');
 
     expect(queue.quit).toHaveBeenCalledTimes(1);
+  });
+
+  it('calls quit() on the sockets client when it is configured (#1538)', async () => {
+    const module = await buildTestModule({ ...both(), ...socketsOnly() });
+    const lifecycle = module.get(RedisLifecycleManager);
+    const sockets = module.get<FakeRedisClient>(SOCKETS_REDIS_CLIENT);
+
+    await lifecycle.onApplicationShutdown('SIGTERM');
+
+    expect(sockets.quit).toHaveBeenCalledTimes(1);
   });
 
   it('skips quit() on clients that are already closed', async () => {

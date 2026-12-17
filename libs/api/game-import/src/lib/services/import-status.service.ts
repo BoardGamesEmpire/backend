@@ -1,4 +1,4 @@
-import { Action, DatabaseService, JobType, Prisma, ResourceType } from '@bge/database';
+import { Action, DatabaseService, JobStatus, JobType, Prisma, ResourceType } from '@bge/database';
 import { t } from '@bge/i18n';
 import { AbilityService, resolveScopeSubjectId, ScopeComposer } from '@bge/permissions';
 import type { PaginatedRows, PaginationQueryDto } from '@bge/shared';
@@ -78,7 +78,7 @@ export class GameImportStatusService {
    */
   async getBatchStatus(batchId: string): Promise<ImportBatchStatusResponseDto> {
     const jobs = await this.db.job.findMany({
-      where: this.scopeComposer.compose(ResourceType.Job, Action.read, { batchId, type: JobType.GameImport }),
+      where: this.readableBatchJobsWhere(batchId),
       orderBy: BATCH_JOB_ORDER,
       select: JOB_SELECT,
     });
@@ -88,6 +88,57 @@ export class GameImportStatusService {
     }
 
     return this.toBatchDto(batchId, jobs);
+  }
+
+  /**
+   * Whether the acting actor may read every job of the batch, including any
+   * job the batch gains later. The import progress live topic admits only
+   * whoever this says yes to (#1541). It reads the ambient ability, which the
+   * live namespace primes as the subscriber.
+   *
+   * This is narrower than `getBatchStatus`, which serves any actor who may
+   * read one job of the batch and leaves out the jobs that actor may not read.
+   * A live frame can't be clipped that way: it goes to every subscriber of the
+   * batch, whichever job it names. So an actor whose ceiling admits only some
+   * of the batch's jobs, through a direct permission pinned to one job, is
+   * refused the topic and still reads the batch over REST.
+   *
+   * Two checks, because a pinned permission can narrow the ceiling either way:
+   * - Every job the batch has now must be readable. That catches a denial
+   *   pinned to one of them. The counts and the base job come from one
+   *   snapshot, so a job created between them can't skew the comparison.
+   * - An expansion job the base job could spawn next must be readable. It has
+   *   no id yet, so an allow pinned to an existing job's id can't admit it.
+   */
+  async isWholeBatchReadable(batchId: string): Promise<boolean> {
+    const batchJobs = { batchId, type: JobType.GameImport } satisfies Prisma.JobWhereInput;
+    const [total, readable, base] = await this.db.$transaction(
+      [
+        this.db.job.count({ where: batchJobs }),
+        this.db.job.count({ where: this.readableBatchJobsWhere(batchId) }),
+        this.db.job.findFirst({
+          where: { ...batchJobs, parentJobId: null },
+          select: { id: true, initiatorType: true, userId: true },
+        }),
+      ],
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
+
+    if (base === null || total === 0 || readable !== total) {
+      return false;
+    }
+
+    // The expansion the base job would spawn next. Its id is empty, so it
+    // matches no rule pinned to a job that exists.
+    return this.abilityService.currentActorCan(Action.read, ResourceType.Job, {
+      id: '',
+      type: JobType.GameImport,
+      status: JobStatus.Pending,
+      initiatorType: base.initiatorType,
+      userId: base.userId,
+      batchId,
+      parentJobId: base.id,
+    });
   }
 
   /**
@@ -192,6 +243,15 @@ export class GameImportStatusService {
         timeout: 15_000,
       },
     );
+  }
+
+  /**
+   * The one access function for a batch's jobs, which `getBatchStatus` and
+   * `isWholeBatchReadable` both read through, so the REST route and the live
+   * topic read a job through the same ceiling (#1541).
+   */
+  private readableBatchJobsWhere(batchId: string) {
+    return this.scopeComposer.compose(ResourceType.Job, Action.read, { batchId, type: JobType.GameImport });
   }
 
   private toBatchDto(batchId: string, jobs: JobRow[]): ImportBatchStatusResponseDto {

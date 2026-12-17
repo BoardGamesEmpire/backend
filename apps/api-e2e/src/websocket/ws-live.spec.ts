@@ -16,10 +16,10 @@ type ConnectError = Error & { readonly data?: WsErrorPayload };
 /**
  * The live namespace on a real socket against the shipped bundle (#1533).
  *
- * No production live topic type ships with the namespace, so no live topic
- * can be followed yet; delivery is covered in process, with a live topic type
- * that exists only in tests. What this covers is the handshake and the
- * refusal. The first production type, with delivery end to end, is #1546.
+ * What this covers is the handshake and the refusal, with no production live
+ * topic type involved. Delivery end to end, from the worker to a subscribed
+ * socket, is covered by `ws-live-import.spec.ts` with the first production
+ * type, `import:<batchId>` (#1541).
  */
 describe('WebSocket live namespace (#1533)', () => {
   const baseUrl = requireBaseUrl(process.env);

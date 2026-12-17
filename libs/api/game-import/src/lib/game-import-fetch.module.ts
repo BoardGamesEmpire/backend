@@ -4,6 +4,7 @@ import { NotificationsServiceModule } from '@bge/notifications-service';
 import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { QueueNames } from './constants/queue.constants';
+import { ImportLiveListener } from './listeners/import-live.listener';
 import { NotificationListener } from './listeners/notification.listener';
 import { GameFetchProcessor } from './processors/game-fetch.processor';
 import { ImportBatchCompletionService } from './services/batch-completion.service';
@@ -18,6 +19,12 @@ import { ImportBatchCompletionService } from './services/batch-completion.servic
  * doesn't cross process boundaries. Guarded terminal transitions ensure a
  * failure is emitted exactly once across the two processes, so dual
  * registration cannot duplicate notifications.
+ *
+ * ImportLiveListener runs here for the same reason: a fetch job's start is
+ * emitted in this process, and so are its failure and the batch's completion
+ * when it is the one that ends the batch, so the import progress live topic
+ * would miss them without it (#1541). It needs
+ * `LIVE_PUBLISHER`, which the app provides through `LiveEmitterModule` (#1538).
  */
 @Module({
   imports: [
@@ -31,6 +38,6 @@ import { ImportBatchCompletionService } from './services/batch-completion.servic
     // Queue instance.
     BullModule.registerQueue({ name: QueueNames.GatewayFetch }),
   ],
-  providers: [GameFetchProcessor, ImportBatchCompletionService, NotificationListener],
+  providers: [GameFetchProcessor, ImportBatchCompletionService, ImportLiveListener, NotificationListener],
 })
 export class GameImportFetchModule {}

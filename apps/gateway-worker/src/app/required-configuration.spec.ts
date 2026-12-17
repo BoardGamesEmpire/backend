@@ -12,6 +12,7 @@ describeRequiredConfiguration('gateway worker', {
   malformed: {
     REDIS_PORT: 'not a port',
     REDIS_BULLMQ_PORT: 'not a port',
+    REDIS_WEBSOCKET_PORT: 'not a port',
     GATEWAY_COORDINATOR_HOST: 'not a host',
     GATEWAY_COORDINATOR_PORT: 'not a port',
   },

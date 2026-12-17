@@ -4,12 +4,14 @@ import type { ConfigModuleOptions } from '@nestjs/config';
 import Joi from 'joi';
 import redisCache, { redisCacheValidationSchema } from './redis-cache.config';
 import redis, { redisConfigValidationSchema } from './redis-queue.config';
+import redisWebsocket, { redisWebsocketConfigValidationSchema } from './redis-sockets.config';
 import system, { systemConfigValidationSchema } from './system.config';
 
 export const configuration = {
   mediaConfig,
   redis,
   redisCache,
+  redisWebsocket,
   system,
 };
 
@@ -17,6 +19,7 @@ export const configurationValidationSchema = Joi.object({
   ...mediaConfigValidationSchema,
   ...redisCacheValidationSchema,
   ...redisConfigValidationSchema,
+  ...redisWebsocketConfigValidationSchema,
   ...systemConfigValidationSchema,
   // Only the environments `@bge/env` knows: under any other name, no
   // per-environment default applies (#290).

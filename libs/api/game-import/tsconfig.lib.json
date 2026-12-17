@@ -36,6 +36,9 @@
       "path": "../../gateway/driver/runtime/tsconfig.lib.json"
     },
     {
+      "path": "../../common/live/tsconfig.lib.json"
+    },
+    {
       "path": "../../common/logger/tsconfig.lib.json"
     },
     {
