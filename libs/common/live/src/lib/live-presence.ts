@@ -11,8 +11,10 @@ export interface LivePresence {
    * One Redis call.
    *
    * It may answer false for about one round trip after a live topic's first
-   * subscribe, and true for up to {@link LIVE_PRESENCE_TTL_MS} after the last
-   * follower's api instance dies without cleaning up. So only a live topic
+   * subscribe, or, when that first write fails, until the next heartbeat
+   * writes it ({@link LIVE_PRESENCE_HEARTBEAT_MS}). It may answer true for up
+   * to {@link LIVE_PRESENCE_TTL_MS} after the last follower's api instance
+   * dies without cleaning up. So only a live topic
    * whose frames are droppable, one a late subscriber catches up on by
    * fetching state, should skip a publish on a false answer.
    */
@@ -21,7 +23,8 @@ export interface LivePresence {
 
 /**
  * The Redis key of a live topic's presence, a sorted set of api instance ids
- * scored by the time their entry expires, in milliseconds (#1538).
+ * scored by the time their entry expires, in milliseconds on Redis's own clock
+ * (#1538).
  */
 export function livePresenceKey(topic: string): string {
   return `bge:live:presence:${topic}`;

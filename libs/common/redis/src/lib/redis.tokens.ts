@@ -53,8 +53,9 @@ export const QUEUE_REDIS_CLIENT = Symbol('QUEUE_REDIS_CLIENT');
  * node-redis client, which stays with `RedisIoAdapter` in the api.
  *
  * Connects to the database configured by `redis.websocket` (env:
- * REDIS_WEBSOCKET_*), with `maxRetriesPerRequest: 3`. A frame is a hint, and so
- * is presence, so a call that can't reach Redis fails fast.
+ * REDIS_WEBSOCKET_*), with `maxRetriesPerRequest: 3` and a one-second command
+ * timeout. A frame is a hint, and so is presence, so a call that can't reach
+ * Redis, or that Redis doesn't answer, fails fast.
  *
  * Only registered if `RedisModule.forRootAsync` was configured with a `sockets`
  * connection.

@@ -5,6 +5,7 @@ import { SOCKETS_REDIS_CLIENT } from '@bge/redis';
 import type { BeforeApplicationShutdown } from '@nestjs/common';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import { WRITE_PRESENCE_SCRIPT } from './live-presence.scripts';
 
 /**
  * What the recorder needs of the live namespace: its adapter's room events.
@@ -21,7 +22,8 @@ export interface PresenceNamespace {
 /**
  * Writes this api instance's presence for each live topic one of its sockets
  * follows (#1538): a member of the sorted set `bge:live:presence:<topic>`,
- * scored by when it expires.
+ * scored by when it expires on Redis's own clock (`WRITE_PRESENCE_SCRIPT`),
+ * which also drops the entries that have already expired.
  *
  * It reads the namespace adapter's `create-room` and `delete-room`, which fire
  * when a room gets its first socket and loses its last. They fire for every way
@@ -33,7 +35,8 @@ export interface PresenceNamespace {
  * applies the writes in the order the room events happened. A late add can't
  * undo a delete that came after it. A failed write is logged at warn and never
  * thrown: the handler runs inside socket.io's join and leave, which a throw
- * would break.
+ * would break. An add that fails leaves the live topic unrecorded until the
+ * next heartbeat writes it.
  *
  * An entry lasts {@link LIVE_PRESENCE_TTL_MS} and a heartbeat refreshes every
  * held live topic, so an instance that dies without cleaning up stops counting
@@ -65,7 +68,10 @@ export class LivePresenceRecorder implements BeforeApplicationShutdown {
   /**
    * Removes this instance from every live topic it holds, before the shared
    * client quits (`RedisLifecycleManager` quits it on application shutdown), so
-   * a clean stop doesn't leave entries to expire.
+   * a clean stop doesn't leave entries to expire. A pipeline, not a
+   * transaction, for the reason {@link writeEntries} gives. The client's
+   * command timeout bounds the wait, so a Redis that stops answering costs a
+   * warning, not the shutdown.
    */
   async beforeApplicationShutdown(): Promise<void> {
     this.closed = true;
@@ -80,7 +86,7 @@ export class LivePresenceRecorder implements BeforeApplicationShutdown {
     }
 
     await this.send(topics, () => {
-      const batch = this.client.multi();
+      const batch = this.client.pipeline();
       for (const topic of topics) {
         batch.zrem(livePresenceKey(topic), this.instanceId);
       }
@@ -118,13 +124,15 @@ export class LivePresenceRecorder implements BeforeApplicationShutdown {
     void this.send(topics, () => this.writeEntries(topics));
   }
 
-  /** One batch that scores this instance into each live topic's set and pushes the key's own expiry out. */
+  /**
+   * One pipeline with a write script for each live topic. Not a transaction:
+   * each script reaches only its own key, so the keys may sit in different
+   * slots, and one topic's entry needs nothing of another's.
+   */
   private writeEntries(topics: readonly string[]): Promise<unknown> {
-    const expiresAt = Date.now() + LIVE_PRESENCE_TTL_MS;
-    const batch = this.client.multi();
+    const batch = this.client.pipeline();
     for (const topic of topics) {
-      const key = livePresenceKey(topic);
-      batch.zadd(key, expiresAt, this.instanceId).pexpire(key, LIVE_PRESENCE_TTL_MS);
+      batch.eval(WRITE_PRESENCE_SCRIPT, 1, livePresenceKey(topic), this.instanceId, LIVE_PRESENCE_TTL_MS);
     }
 
     return batch.exec();

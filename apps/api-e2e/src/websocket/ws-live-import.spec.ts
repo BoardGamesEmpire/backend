@@ -1,7 +1,8 @@
 import { InitiatorType, JobStatus, JobType, ResourceType } from '@bge/database';
 import { importBatchTopic, ImportJobOrigin, ImportLiveFrames, JobNames, QueueNames } from '@bge/game-import';
 import type { LiveFrame, LiveSubscribed } from '@bge/live';
-import { LIVE_NAMESPACE, LIVE_TOPIC_NOT_FOUND, LiveEvents, livePresenceKey } from '@bge/live';
+import { LIVE_NAMESPACE, LIVE_PRESENCE_TTL_MS, LIVE_TOPIC_NOT_FOUND, LiveEvents, livePresenceKey } from '@bge/live';
+import { RedisLivePresence } from '@bge/live-emitter';
 import { wrapJobData } from '@bge/queue-actor-context';
 import type { WsErrorPayload } from '@bge/shared';
 import { WsErrorEvents } from '@bge/shared';
@@ -127,20 +128,35 @@ describe('WebSocket live import topic (#1541)', () => {
   };
 
   /**
-   * How many unexpired presence entries a live topic has on the sockets
-   * database, which is what `LIVE_PRESENCE` reads: one `ZCOUNT` from now on
-   * (#1538). The helper's connection is for the cache database, so it is
-   * pointed at the sockets one.
+   * Runs `use` with a connection to the sockets database (#1538). The helper's
+   * connection is for the cache database, so it is pointed at the sockets one.
    */
-  const presenceCount = async (topic: string): Promise<number> => {
+  const withSocketsRedis = async <T>(use: (client: ReturnType<typeof connectToHarnessRedis>) => Promise<T>) => {
     const client = connectToHarnessRedis({ ...process.env, REDIS_DATABASE: process.env['REDIS_WEBSOCKET_DATABASE'] });
 
     try {
-      return await client.zcount(livePresenceKey(topic), Date.now(), '+inf');
+      return await use(client);
     } finally {
       await client.quit();
     }
   };
+
+  /**
+   * How many unexpired presence entries a live topic has on the sockets
+   * database (#1538): a `ZCOUNT` from Redis's own now on, as `LIVE_PRESENCE`'s
+   * script counts them.
+   */
+  const presenceCount = (topic: string): Promise<number> =>
+    withSocketsRedis(async (client) => {
+      const [seconds, micros] = await client.time();
+      const now = Number(seconds) * 1000 + Math.floor(Number(micros) / 1000);
+
+      return client.zcount(livePresenceKey(topic), now, '+inf');
+    });
+
+  /** What `LIVE_PRESENCE` answers for a live topic, its script run on the real server (#1538). */
+  const isWatched = (topic: string): Promise<boolean> =>
+    withSocketsRedis((client) => new RedisLivePresence(client).isWatched(topic));
 
   /** Waits for a live topic's presence count to reach `expected`. */
   const presenceReaches = (topic: string, expected: number): Promise<number> =>
@@ -286,9 +302,35 @@ describe('WebSocket live import topic (#1541)', () => {
 
       await subscribe(socket, topic);
       await presenceReaches(topic, 1);
+      expect(await isWatched(topic)).toBe(true);
 
       socket.emit(LiveEvents.Unsubscribe, { topic });
       await presenceReaches(topic, 0);
+      expect(await isWatched(topic)).toBe(false);
+    });
+
+    // An instance that died without cleaning up leaves an entry that no longer
+    // counts. While another instance keeps the key alive nothing else removes
+    // it, and each api start brings a new instance id, so the write drops it.
+    it('drops an expired entry of another instance when it records this one, without counting it first', async () => {
+      const owner = await actors.user();
+      const batch = await arrangeBatch(owner.user.id);
+      const topic = importBatchTopic(batch.batchId);
+      const key = livePresenceKey(topic);
+      await withSocketsRedis(async (client) => {
+        await client.zadd(key, 1, 'dead-instance');
+        await client.pexpire(key, LIVE_PRESENCE_TTL_MS);
+      });
+      expect(await presenceCount(topic)).toBe(0);
+      expect(await isWatched(topic)).toBe(false);
+
+      const socket = await connectedSocket(owner);
+      await subscribe(socket, topic);
+      await presenceReaches(topic, 1);
+
+      const members = await withSocketsRedis((client) => client.zrange(key, '0', '-1'));
+      expect(members).not.toContain('dead-instance');
+      expect(members).toHaveLength(1);
     });
 
     // The adapter's `delete-room` still fires when a socket leaves its rooms by

@@ -213,10 +213,16 @@ export interface PresenceWrite {
 }
 
 /**
- * The sockets database's client for the specs (#1538): just the sorted-set
- * commands live presence uses, kept in memory, so a spec reads what the api
- * wrote and what `LIVE_PRESENCE` answers from it. `multi()` applies its
- * commands when `exec` is called, in order, as Redis would.
+ * The sockets database's client for the specs (#1538): just the calls live
+ * presence makes, kept in memory, so a spec reads what the api wrote and what
+ * `LIVE_PRESENCE` answers from it. `pipeline()` applies its commands when
+ * `exec` is called, in order, as Redis would.
+ *
+ * Presence reads and writes run as Lua scripts. This fake doesn't run Lua: it
+ * tells them apart by their arguments, as the two scripts take them. A write
+ * names the instance and how long its entry lasts; a count names only the key.
+ * Like the scripts, it takes "now" from one clock, here this process's, and a
+ * write first drops the entries that have expired.
  */
 export class FakeSocketsClient {
   /** Key, then member, then the score: when the entry expires. */
@@ -225,21 +231,14 @@ export class FakeSocketsClient {
   /** Every presence write, in the order it was sent. */
   readonly writes: PresenceWrite[] = [];
 
-  multi() {
-    const commands: Array<() => void> = [];
+  pipeline() {
+    const commands: Array<() => unknown> = [];
     const chain = {
-      exec: async (): Promise<unknown[]> => {
-        for (const run of commands) {
-          run();
-        }
-
-        return commands.map(() => [null, 1]);
-      },
-      pexpire: () => chain,
-      zadd: (key: string, score: number, member: string) => {
-        commands.push(() => this.add(key, score, member));
+      eval: (script: string, keyCount: number, key: string, ...argv: Array<string | number>) => {
+        commands.push(() => this.evaluate(key, argv));
         return chain;
       },
+      exec: async (): Promise<unknown[]> => commands.map((run) => [null, run()]),
       zrem: (key: string, member: string) => {
         commands.push(() => this.remove(key, member));
         return chain;
@@ -249,8 +248,8 @@ export class FakeSocketsClient {
     return chain;
   }
 
-  async zcount(key: string, min: number): Promise<number> {
-    return [...(this.sets.get(key)?.values() ?? [])].filter((expiresAt) => expiresAt >= min).length;
+  async eval(script: string, keyCount: number, key: string, ...argv: Array<string | number>): Promise<number> {
+    return this.evaluate(key, argv);
   }
 
   async zrem(key: string, member: string): Promise<number> {
@@ -263,9 +262,25 @@ export class FakeSocketsClient {
     this.writes.length = 0;
   }
 
-  private add(key: string, score: number, member: string): void {
-    this.writes.push({ command: 'zadd', key, member });
-    this.sets.set(key, (this.sets.get(key) ?? new Map()).set(member, score));
+  /** A presence script: a write when it names an instance and a TTL, a count when it names only the key. */
+  private evaluate(key: string, argv: ReadonlyArray<string | number>): number {
+    const now = Date.now();
+    const entries = this.sets.get(key) ?? new Map<string, number>();
+    if (argv.length === 0) {
+      return [...entries.values()].filter((expiresAt) => expiresAt >= now).length;
+    }
+
+    const [member, ttl] = argv;
+    for (const [held, expiresAt] of entries) {
+      if (expiresAt < now) {
+        entries.delete(held);
+      }
+    }
+
+    this.writes.push({ command: 'zadd', key, member: String(member) });
+    this.sets.set(key, entries.set(String(member), now + Number(ttl)));
+
+    return 1;
   }
 
   private remove(key: string, member: string): number {

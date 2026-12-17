@@ -4,31 +4,28 @@ import { Logger } from '@nestjs/common';
 import { EventEmitter } from 'node:events';
 import type { PresenceNamespace } from './live-presence.recorder';
 import { LivePresenceRecorder } from './live-presence.recorder';
+import { WRITE_PRESENCE_SCRIPT } from './live-presence.scripts';
 
-type Sent = { commands: unknown[][]; via: 'direct' | 'multi' };
+type Sent = { commands: unknown[][]; via: 'direct' | 'pipeline' };
 
 /**
  * A client that records, in the order they were sent, every command and every
- * `multi()` batch. A batch counts as sent when `exec` is called.
+ * `pipeline()` batch. A batch counts as sent when `exec` is called.
  */
 function recordingClient(options: { exec?: () => Promise<unknown> } = {}) {
   const sent: Sent[] = [];
   const client = {
-    multi: jest.fn(() => {
+    pipeline: jest.fn(() => {
       const commands: unknown[][] = [];
       const chain = {
+        eval: (...args: unknown[]) => {
+          commands.push(['eval', ...args]);
+          return chain;
+        },
         exec: jest.fn(() => {
-          sent.push({ commands, via: 'multi' });
+          sent.push({ commands, via: 'pipeline' });
           return options.exec ? options.exec() : Promise.resolve([]);
         }),
-        pexpire: (...args: unknown[]) => {
-          commands.push(['pexpire', ...args]);
-          return chain;
-        },
-        zadd: (...args: unknown[]) => {
-          commands.push(['zadd', ...args]);
-          return chain;
-        },
         zrem: (...args: unknown[]) => {
           commands.push(['zrem', ...args]);
           return chain;
@@ -53,6 +50,16 @@ function namespaceOver(adapter: EventEmitter): PresenceNamespace {
 const NOW = new Date('2026-12-14T10:00:00Z').getTime();
 const key = (topic: string) => `bge:live:presence:${topic}`;
 
+/** The write of one live topic's entry: the script, its key, this instance and how long the entry lasts. */
+const entryWrite = (topic: string, instanceId: string) => [
+  'eval',
+  WRITE_PRESENCE_SCRIPT,
+  1,
+  key(topic),
+  instanceId,
+  LIVE_PRESENCE_TTL_MS,
+];
+
 describe('LivePresenceRecorder (#1538)', () => {
   let adapter: EventEmitter;
   let warn: jest.SpyInstance;
@@ -76,20 +83,21 @@ describe('LivePresenceRecorder (#1538)', () => {
     return { client, recorder, sent };
   }
 
-  it('records this instance for a live topic when its room is created, with an expiry and a key lifetime', () => {
+  it('records this instance for a live topic when its room is created, sending how long the entry lasts rather than when it ends', () => {
     const { recorder, sent } = attached();
 
     adapter.emit('create-room', 'topic:import:b1');
 
-    expect(sent).toEqual([
-      {
-        commands: [
-          ['zadd', key('import:b1'), NOW + LIVE_PRESENCE_TTL_MS, recorder.instanceId],
-          ['pexpire', key('import:b1'), LIVE_PRESENCE_TTL_MS],
-        ],
-        via: 'multi',
-      },
-    ]);
+    expect(sent).toEqual([{ commands: [entryWrite('import:b1', recorder.instanceId)], via: 'pipeline' }]);
+  });
+
+  // Redis's own clock scores every entry, so the hosts' clocks never meet; and
+  // expired entries go, so those of instances that died don't pile up while
+  // another instance keeps the key alive. The e2e suite runs the script.
+  it('writes with a script that scores the entry on Redis time and drops expired entries first', () => {
+    expect(WRITE_PRESENCE_SCRIPT).toContain("redis.call('TIME')");
+    expect(WRITE_PRESENCE_SCRIPT.indexOf('ZREMRANGEBYSCORE')).toBeGreaterThan(-1);
+    expect(WRITE_PRESENCE_SCRIPT.indexOf('ZREMRANGEBYSCORE')).toBeLessThan(WRITE_PRESENCE_SCRIPT.indexOf('ZADD'));
   });
 
   it('ignores a room that is not a live topic room, such as a socket own room or a user room', () => {
@@ -119,9 +127,9 @@ describe('LivePresenceRecorder (#1538)', () => {
     adapter.emit('create-room', 'topic:import:b1');
 
     expect(sent.map((entry) => `${entry.via}:${entry.commands[0][0]}`)).toEqual([
-      'multi:zadd',
+      'pipeline:eval',
       'direct:zrem',
-      'multi:zadd',
+      'pipeline:eval',
     ]);
   });
 
@@ -134,15 +142,7 @@ describe('LivePresenceRecorder (#1538)', () => {
 
     jest.advanceTimersByTime(LIVE_PRESENCE_HEARTBEAT_MS);
 
-    expect(sent).toEqual([
-      {
-        commands: [
-          ['zadd', key('b'), NOW + LIVE_PRESENCE_HEARTBEAT_MS + LIVE_PRESENCE_TTL_MS, recorder.instanceId],
-          ['pexpire', key('b'), LIVE_PRESENCE_TTL_MS],
-        ],
-        via: 'multi',
-      },
-    ]);
+    expect(sent).toEqual([{ commands: [entryWrite('b', recorder.instanceId)], via: 'pipeline' }]);
   });
 
   it('sends nothing on a heartbeat while it holds no live topic', () => {
@@ -150,7 +150,7 @@ describe('LivePresenceRecorder (#1538)', () => {
 
     jest.advanceTimersByTime(LIVE_PRESENCE_HEARTBEAT_MS * 3);
 
-    expect(client.multi).not.toHaveBeenCalled();
+    expect(client.pipeline).not.toHaveBeenCalled();
   });
 
   it('does not keep the process alive for its heartbeat', () => {
@@ -177,10 +177,24 @@ describe('LivePresenceRecorder (#1538)', () => {
           ['zrem', key('a'), recorder.instanceId],
           ['zrem', key('b'), recorder.instanceId],
         ],
-        via: 'multi',
+        via: 'pipeline',
       },
     ]);
-    expect(client.multi).toHaveBeenCalledTimes(3);
+    expect(client.pipeline).toHaveBeenCalledTimes(3);
+  });
+
+  // The sockets client's command timeout rejects a cleanup Redis never answers
+  // (#1538), so a hung Redis costs a warning, not the shutdown.
+  it('finishes shutdown with a warning when Redis does not answer the cleanup in time', async () => {
+    const { recorder } = attached({ exec: () => Promise.reject(new Error('Command timed out')) });
+    adapter.emit('create-room', 'topic:a');
+    await jest.advanceTimersByTimeAsync(0);
+    warn.mockClear();
+
+    await expect(recorder.beforeApplicationShutdown()).resolves.toBeUndefined();
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain('Command timed out');
   });
 
   it('records nothing after shutdown, as the sockets closing then must not write to a client about to quit', async () => {
@@ -220,7 +234,7 @@ describe('LivePresenceRecorder (#1538)', () => {
 
   it('never throws into the room event, which would break the socket joining or leaving its room', () => {
     const { client } = attached();
-    client.multi.mockImplementation(() => {
+    client.pipeline.mockImplementation(() => {
       throw new Error('client closed');
     });
     client.zrem.mockImplementation(() => {

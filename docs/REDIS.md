@@ -499,7 +499,9 @@ configured per-process via `RedisModule.forRootAsync`:
   writes live topic frames from the worker and gateway worker, and live
   presence, which the api writes and any process reads (#1538). Registered
   when `sockets` is passed to `forRootAsync`, on the database `REDIS_WEBSOCKET_*`
-  points at. Configured with `maxRetriesPerRequest: 3`, so a write fails fast.
+  points at. Configured with `maxRetriesPerRequest: 3` and a one-second command
+  timeout, so a call fails fast, also when Redis holds the connection open but
+  stops answering.
 
 A `RedisLifecycleManager` provider coordinates graceful `quit()` on the
 configured clients during application shutdown. Each client is injected as
@@ -544,17 +546,24 @@ api instances (#1538). It lives on the sockets database, one key per live topic:
   milliseconds. A check is `ZCOUNT <key> <now> +inf`, and a count above zero
   means someone follows it.
 
+Both the check and each write run as a Lua script that takes `<now>` from Redis's
+own `TIME`, so the api instances and the processes that read never compare
+their own clocks: a reader whose clock ran more than 90 seconds ahead would
+otherwise see every entry as expired. Each script reaches only its own key.
+
 An instance adds itself when the first of its sockets joins the live topic's
 room and removes itself when the last one leaves, however it leaves: an
 unsubscribe, a disconnect or a failed re-check. Every 30 seconds it refreshes
 the entries of the live topics it holds, and each entry lasts 90 seconds, so an
 instance that dies without cleaning up stops counting within a minute and a
-half. Each write also pushes the key's own expiry out by 90 seconds, so a key
-nobody refreshes disappears.
+half. Each write also drops the entries that have already expired, so those of
+instances that died don't pile up in a key another instance keeps alive, and
+pushes the key's own expiry out by 90 seconds, so a key nobody refreshes
+disappears.
 
 A check may answer false for about one round trip after a live topic's first
-subscribe, so only a live topic whose frames are droppable should skip a publish
-on it. A read that fails answers true: a wasted publish costs less than frames
+subscribe, or, when that write fails, until the next heartbeat writes it, so only
+a live topic whose frames are droppable should skip a publish on it. A read that fails answers true: a wasted publish costs less than frames
 dropped on a guess.
 
 `FLUSHDB` on the sockets database drops the entries. Each api instance writes
