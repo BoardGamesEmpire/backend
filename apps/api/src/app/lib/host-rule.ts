@@ -82,6 +82,11 @@ function matchesWildcard(pattern: string, text: string): boolean {
   return p === pattern.length;
 }
 
+/** A host without its one trailing dot, or `undefined` when that leaves nothing. */
+function nameOf(host: string): string | undefined {
+  return host.replace(TRAILING_DOT, '') || undefined;
+}
+
 /**
  * One label of a name, in the ASCII form a browser sends as `Host`. This goes a
  * label at a time because `domainToASCII` reads a `?` as the end of the name,
@@ -103,7 +108,7 @@ function urlHostOf(url: string): string | undefined {
 
   const { protocol, hostname } = new URL(url);
 
-  return WEB_SCHEMES.includes(protocol.slice(0, -1)) ? hostname.replace(TRAILING_DOT, '') || undefined : undefined;
+  return WEB_SCHEMES.includes(protocol.slice(0, -1)) ? nameOf(hostname) : undefined;
 }
 
 /**
@@ -146,7 +151,7 @@ function hostPatternOf(entry: string): string | undefined {
     return undefined;
   }
 
-  return asciiLabels.join('.').replace(TRAILING_DOT, '') || undefined;
+  return nameOf(asciiLabels.join('.'));
 }
 
 function hostPatternsOf(names: ServerNames): string[] {
@@ -169,7 +174,7 @@ function readHost(hostHeader: string): string | undefined {
     return isIPv6(bracketed) ? bracketed : undefined;
   }
 
-  return name.toLowerCase().replace(TRAILING_DOT, '') || undefined;
+  return nameOf(name.toLowerCase());
 }
 
 /**

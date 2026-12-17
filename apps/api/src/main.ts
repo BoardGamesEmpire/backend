@@ -127,7 +127,7 @@ async function bootstrap() {
   };
   // Refusals ahead of Nest's i18n render in the fallback locale: the checks'
   // here, and `/api/auth/*`'s below.
-  const render = fallbackLocaleRenderer(app.get<I18nService<I18nTranslations>>(I18nService));
+  const render = fallbackLocaleRenderer(app.get<I18nService<I18nTranslations>>(I18nService), new Logger('ApiRefusals'));
   const hostCheck = createHostCheck({ rule: createHostRule(serverNames), render });
   const originCheck = createOriginCheck({ auth: app.get(AuthService), render });
   const operationalGate = createOperationalGate({
