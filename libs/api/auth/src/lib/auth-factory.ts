@@ -41,6 +41,7 @@ import { UserCreatedEvent } from './events/auth.events';
 import { createIdTokenGate } from './id-token-gate';
 import { mapOidcProfile, OIDC_SCOPES } from './oidc-profile';
 import { createPasswordReset, passwordResetDeps } from './password-reset';
+import { createProviderCallbackMessages } from './provider-callback-messages';
 import { createProviderEmailGate } from './provider-email-gate';
 import { createProviderLinkFreshness } from './provider-link-freshness';
 import { createProviderLinkingGate, providerLinkingPolicyReader } from './provider-linking-gate';
@@ -179,6 +180,10 @@ export function authFactory(
   const signOutHook = createSignOutHook({ render: gateDeps.render });
   const idTokenGate = createIdTokenGate(gateDeps.render);
   const providerLinkFreshness = createProviderLinkFreshness({ render: gateDeps.render });
+  const providerCallbackMessages = createProviderCallbackMessages({
+    readOAuthState: getOAuthState,
+    render: gateDeps.render,
+  });
   const usernameVariants = createUsernameVariants(prisma);
   const providerEmailGate = createProviderEmailGate(providers, gateDeps.render);
   const providerLinkingGate = createProviderLinkingGate({
@@ -354,6 +359,11 @@ export function authFactory(
           // and betterAuthLogger moves an Error argument into err (#1426).
           context.context.logger.error('INTERNAL_SERVER_ERROR', returned);
         }
+
+        // A provider sign-in's refusal gets a message from the catalog (#1056).
+        // Here, ahead of every plugin's after hook, so app sign-in's return
+        // page passes it on to the app. It throws the redirect it replaces.
+        await providerCallbackMessages.afterRoute(context);
       }),
     },
     secret: options.secret,

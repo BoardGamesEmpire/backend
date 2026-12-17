@@ -33,9 +33,12 @@ interface Gate {
   readonly switch: keyof SettingSwitches;
 }
 
+/** The code a closed server refuses a new user with, from any route, so a client can announce or rephrase it. */
+export const REGISTRATION_DISABLED = 'REGISTRATION_DISABLED';
+
 const REGISTRATION: Gate = {
   switch: 'allowUserRegistration',
-  code: 'REGISTRATION_DISABLED',
+  code: REGISTRATION_DISABLED,
   message: 'errors.auth.registration_disabled',
 };
 

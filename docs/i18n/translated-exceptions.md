@@ -125,6 +125,18 @@ every check that failed.
 **Bodies that better-auth writes itself**, our own `APIError` throws in the
 auth gates among them, keep its `{ code, message }` shape.
 
+**A sign-in provider's callback answers with a redirect**, not a body: the code
+is the redirect's `error`, and the message its `error_description`. An after
+hook gives every refusal there a message from the catalog
+(`libs/api/auth/src/lib/provider-callback-messages.ts`, #1056). A description
+is kept only when its code is one of our gates', which render it from the
+catalog. A provider's own description is replaced, and logged; better-auth's
+and its plugins' fixed English (`BANNED_USER`, for one) is replaced too. The
+client's own query on its error address is kept as written. A code the table
+doesn't list gets
+`errors.auth.sign_in_provider_failed`. Like every message under `/api/auth`,
+these render in the fallback locale (#1817).
+
 ### What the framework writes (#527)
 
 Nest, the throttler, body-parser and multer answer some errors themselves, in

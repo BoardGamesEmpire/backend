@@ -8,10 +8,10 @@ import { APP_LINK_PROVIDER_KEY, APP_LINK_SESSION_KEY, APP_SIGN_IN_FLOW_KEY } fro
  * better-auth's own code for a link it refuses. The gate answers with it too,
  * so a client handles both refusals alike; the message says what to do (#913).
  */
-const NOT_LINKED = 'account_not_linked';
+export const ACCOUNT_NOT_LINKED = 'account_not_linked';
 
 /** better-auth's code for a link whose starting session has ended, which its own check answers with too. */
-const UNABLE_TO_LINK = 'unable_to_link_account';
+export const UNABLE_TO_LINK_ACCOUNT = 'unable_to_link_account';
 
 const NEEDS_SIGN_IN: I18nPath = 'errors.auth.provider_link_needs_sign_in';
 const EMAIL_UNVERIFIED: I18nPath = 'errors.auth.provider_link_email_unverified';
@@ -96,7 +96,10 @@ export function createProviderLinkingGate(deps: ProviderLinkingGateDeps): (
   },
   ctx?: LinkingGateContext,
 ) => Promise<{ error: string; errorDescription: string } | undefined> {
-  const refusal = (message: I18nPath, error = NOT_LINKED) => ({ error, errorDescription: deps.render(message) });
+  const refusal = (message: I18nPath, error = ACCOUNT_NOT_LINKED) => ({
+    error,
+    errorDescription: deps.render(message),
+  });
 
   return async ({ user, source }, ctx) => {
     if (source.action !== LINK_ACCOUNT) {
@@ -135,7 +138,9 @@ export function createProviderLinkingGate(deps: ProviderLinkingGateDeps): (
         return refusal(LINK_UNAVAILABLE, APP_SIGN_IN_UNAVAILABLE);
       }
 
-      return live.some((session) => session.id === sessionId) ? undefined : refusal(SESSION_ENDED, UNABLE_TO_LINK);
+      return live.some((session) => session.id === sessionId)
+        ? undefined
+        : refusal(SESSION_ENDED, UNABLE_TO_LINK_ACCOUNT);
     }
 
     if ((await deps.readPolicy()) !== ProviderLinkingPolicy.AutomaticWhenVerified) {

@@ -15,7 +15,7 @@ import { base64UrlJson } from '../support/fake-sign-in-provider';
 import { useProviderLinkingPolicy } from '../support/provider-linking-policy';
 import { ageStoredSession } from '../support/session-age';
 import { useSettingSwitch } from '../support/setting-switch';
-import { fakeProviderUrl, sessionCookieOf, signInThroughProvider } from '../support/sign-in-provider';
+import { cookiePairs, fakeProviderUrl, sessionCookieOf, signInThroughProvider } from '../support/sign-in-provider';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
 
@@ -41,6 +41,25 @@ const LINK_NEEDS_SIGN_IN_DESCRIPTION =
 /** What the gate tells a client whose provider didn't confirm the email it would link automatically (#913). */
 const LINK_EMAIL_UNVERIFIED_DESCRIPTION =
   "Your sign-in provider hasn't confirmed your email address, so the provider can't be linked automatically. Sign in another way, then link the provider from your sign-in methods";
+
+/**
+ * What a client is told when the provider's answer can't be used, added at the
+ * callback to better-auth's bare `unable_to_get_user_info` (#1056).
+ */
+const ANSWER_UNUSABLE_DESCRIPTION =
+  "Your sign-in provider's answer couldn't be used, so you weren't signed in. Trying again won't help until it's fixed, so tell the server's admin";
+
+/** What a client is told when better-auth refuses a link with no message of its own (#1056). */
+const LINK_FAILED_DESCRIPTION =
+  "This sign-in provider couldn't be linked to your user on this server. Make sure you're signed in, then link it again from your sign-in methods";
+
+/**
+ * What a client is told when better-auth refuses a sign-in that would link the
+ * provider to a registered user implicitly, sent bare (#1056). Nobody started
+ * a link, so it says how to start one.
+ */
+const NOT_LINKED_DESCRIPTION =
+  "This server already has a user with your sign-in provider's email address, and the provider can't be linked to that user automatically. Sign in another way, then link the provider from your sign-in methods";
 
 /** A token with claims and no signature, as a client that forged one would send it. */
 const unsignedIdToken = (claims: Record<string, unknown>): string =>
@@ -197,6 +216,68 @@ describe('signing in through a sign-in provider', () => {
     }
   });
 
+  describe('a refusal at the callback (#1056)', () => {
+    /** Starts a web sign-in through the fake: its state, its cookies, and where the provider sends the browser back. */
+    const startSignIn = async () => {
+      const start = await postToAuth(baseUrl, '/api/auth/sign-in/social').send({
+        provider: FAKE_PROVIDER_ID,
+        callbackURL: '/',
+        errorCallbackURL: '/sign-in-failed',
+      });
+      const authorize = new URL(start.body.url);
+
+      return {
+        state: authorize.searchParams.get('state') ?? '',
+        cookie: cookiePairs(start.headers['set-cookie']).join('; '),
+        callback: new URL(authorize.searchParams.get('redirect_uri') ?? ''),
+      };
+    };
+
+    const finish = async (callback: URL, query: Record<string, string>, cookie = ''): Promise<URL> => {
+      for (const [name, value] of Object.entries(query)) {
+        callback.searchParams.set(name, value);
+      }
+
+      const response = await fetch(callback, { redirect: 'manual', headers: { cookie } });
+
+      return new URL(response.headers.get('location') ?? '', baseUrl);
+    };
+
+    // A provider's own words are in its language, not this server's, so the
+    // client gets the catalog's message for the code instead (#1056).
+    it("replaces a provider's description of its refusal with this server's", async () => {
+      const { state, cookie, callback } = await startSignIn();
+
+      const location = await finish(
+        callback,
+        { state, error: 'access_denied', error_description: 'L’utilisateur a refusé' },
+        cookie,
+      );
+
+      expect(location.pathname).toBe('/sign-in-failed');
+      expect(Object.fromEntries(location.searchParams)).toEqual({
+        error: 'access_denied',
+        error_description:
+          'The sign-in was cancelled or not allowed at your sign-in provider. Try again, or choose another way to sign in',
+      });
+    });
+
+    // A flow whose state is gone has no error address, so better-auth sends
+    // the browser to its own error page, which shows the message (#1050).
+    it('tells a browser whose sign-in expired to start again, on the error page', async () => {
+      const { callback } = await startSignIn();
+
+      const location = await finish(callback, { state: randomUUID(), code: 'abc' });
+
+      expect(location.pathname).toBe('/api/auth/error');
+      expect(Object.fromEntries(location.searchParams)).toEqual({
+        error: 'state_mismatch',
+        error_description:
+          "This sign-in expired or was already finished, so it didn't go through. Start signing in again",
+      });
+    });
+  });
+
   describe('discovery and the provider linking policy (#913)', () => {
     const setPolicy = useProviderLinkingPolicy(() => db);
 
@@ -295,6 +376,7 @@ describe('signing in through a sign-in provider', () => {
     const result = await signInThroughProvider(baseUrl, { id: sub, email, email_verified: true });
 
     expect(result.location.searchParams.get('error')).toBe('unable_to_get_user_info');
+    expect(result.location.searchParams.get('error_description')).toBe(ANSWER_UNUSABLE_DESCRIPTION);
     expect(result.cookie).toBe('');
     await expect(db.client.user.count({ where: { email } })).resolves.toBe(0);
   });
@@ -491,7 +573,8 @@ describe('signing in through a sign-in provider', () => {
     });
 
     // better-auth's own condition: the registered user's email must be
-    // verified here too. Its refusal carries the code alone.
+    // verified here too. Its refusal carries the code alone, and the callback
+    // adds the message (#1056).
     it('refuses when the registered user’s email is unverified, with account_not_linked (#913)', async () => {
       await setPolicy(ProviderLinkingPolicy.AutomaticWhenVerified);
       const existing = await actors.user();
@@ -506,6 +589,7 @@ describe('signing in through a sign-in provider', () => {
       });
 
       expect(result.location.searchParams.get('error')).toBe('account_not_linked');
+      expect(result.location.searchParams.get('error_description')).toBe(NOT_LINKED_DESCRIPTION);
       expect(result.cookie).toBe('');
       await expect(accountRowCount(FAKE_PROVIDER_ID, sub)).resolves.toBe(0);
     });
@@ -746,6 +830,7 @@ describe('signing in through a sign-in provider', () => {
         );
 
         expect(result.location.searchParams.get('error')).toBe('unable_to_get_user_info');
+        expect(result.location.searchParams.get('error_description')).toBe(ANSWER_UNUSABLE_DESCRIPTION);
         expect(result.cookie).toBe('');
         await expect(db.client.user.count({ where: { email } })).resolves.toBe(0);
         await expect(accountRowCount(SIGNED_FAKE_PROVIDER_ID, sub)).resolves.toBe(0);
@@ -805,6 +890,7 @@ describe('signing in through a sign-in provider', () => {
       );
 
       expect(result.location.searchParams.get('error')).toBe('unable_to_get_user_info');
+      expect(result.location.searchParams.get('error_description')).toBe(ANSWER_UNUSABLE_DESCRIPTION);
       expect(result.cookie).toBe('');
       await expect(db.client.user.count({ where: { email } })).resolves.toBe(0);
       await expect(accountRowCount(SIGNED_FAKE_PROVIDER_ID, sub)).resolves.toBe(0);
@@ -856,6 +942,30 @@ describe('signing in through a sign-in provider', () => {
       ).resolves.toBe(1);
     });
 
+    // A link that went through is sent to its callbackURL unchanged, even when
+    // the client's own address carries an `error`: it's no refusal (#1056).
+    it('leaves a linked provider’s return address alone when it carries an error parameter (#1056)', async () => {
+      const existing = await actors.user();
+      const { sub } = freshIdentity();
+
+      const linked = await signInThroughProvider(
+        baseUrl,
+        { sub, email: `other-${sub}@example.test` },
+        {
+          linkWith: existing.headers,
+          providerId: LENIENT_FAKE_PROVIDER_ID,
+          callbackURL: '/settings?error=none&tab=links',
+        },
+      );
+
+      expect(linked.location.href).toBe(new URL('/settings?error=none&tab=links', baseUrl).href);
+      await expect(
+        db.client.account.count({
+          where: { userId: existing.user.id, providerId: LENIENT_FAKE_PROVIDER_ID, accountId: sub },
+        }),
+      ).resolves.toBe(1);
+    });
+
     it('refuses to link a strict provider that doesn’t confirm the email (#1016)', async () => {
       const existing = await actors.user();
       const { sub } = freshIdentity();
@@ -867,6 +977,7 @@ describe('signing in through a sign-in provider', () => {
       );
 
       expect(result.location.searchParams.get('error')).toBe('unable_to_link_account');
+      expect(result.location.searchParams.get('error_description')).toBe(LINK_FAILED_DESCRIPTION);
       await expect(accountRowCount(FAKE_PROVIDER_ID, sub)).resolves.toBe(0);
     });
 

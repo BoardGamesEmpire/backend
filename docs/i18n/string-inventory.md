@@ -370,6 +370,13 @@ unavailable`; signature/not-found remapped inside `media-object.service.ts` to
   Still English: an unknown quota scope's 400, where `ParseEnumPipe(QuotaScope)` in
   `quotas.controller.ts` answers Nest's own "Validation failed (enum string is expected)", with no code.
 
+- **Sign-in provider refusals** — **DONE (#1056)**. better-auth's callback sends its own codes with no
+  `error_description`, and passes on a provider's description in the provider's wording. An after hook
+  (`provider-callback-messages.ts`) gives every refusal there a message from the `errors.auth.sign_in_provider_*`
+  and `errors.auth.provider_link_*` keys, and replaces any description our gates didn't write: a provider's,
+  or better-auth's fixed English. They render in the
+  fallback locale, as every `/api/auth` message does (#1817).
+
 ---
 
 ## 7. Validation messages (full list)
