@@ -46,6 +46,9 @@ import { fallbackLocaleRenderer } from './setting-gates';
       // here — the only place the limit can be set. See MAX_REQUEST_BODY_BYTES.
       useFactory: (auth: AuthType) => ({
         auth,
+        // The api sets CORS for every route itself (#1507). This module's own
+        // layer would follow it, and it compares origins literally.
+        disableTrustedOriginsCors: true,
         bodyParser: {
           json: { limit: MAX_REQUEST_BODY_BYTES },
           urlencoded: { limit: MAX_REQUEST_BODY_BYTES },

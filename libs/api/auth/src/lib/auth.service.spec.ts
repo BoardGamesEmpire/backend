@@ -271,6 +271,64 @@ describe('AuthService', () => {
     });
   });
 
+  describe('isTrustedOrigin', () => {
+    const service = serviceWith({ disableOriginCheck: false });
+
+    it.each([
+      ['a trusted origin', TRUSTED],
+      ['an origin a trusted pattern matches', 'https://pr-12.preview.example'],
+      ["the server's own origin", 'http://localhost:3000'],
+    ])('accepts %s (#1507)', async (_, origin) => {
+      await expect(service.isTrustedOrigin(origin)).resolves.toBe(true);
+    });
+
+    it.each([
+      ['an untrusted origin', UNTRUSTED],
+      ['a trusted host over the wrong scheme', 'http://app.example'],
+      ['the opaque `null` origin', 'null'],
+      ['an empty origin', ''],
+    ])('refuses %s (#1507)', async (_, origin) => {
+      await expect(service.isTrustedOrigin(origin)).resolves.toBe(false);
+    });
+
+    // CORS reads this answer, and DISABLE_ORIGIN_CHECK must not let every
+    // site read the api's answers (#1507).
+    it('still refuses an untrusted origin when the origin check is disabled (#1507)', async () => {
+      const unchecked = serviceWith({ disableOriginCheck: true, disableCSRFCheck: true });
+
+      await expect(unchecked.isTrustedOrigin(UNTRUSTED)).resolves.toBe(false);
+    });
+  });
+
+  describe('isTrustedHandshake', () => {
+    const service = serviceWith({ disableOriginCheck: false });
+
+    it.each<[string, IncomingHttpHeaders]>([
+      ['a trusted Origin', { origin: TRUSTED }],
+      ['no Origin, as the official native app sends it', {}],
+      // The cookie check that follows reads the Referer. A handshake that
+      // brings a token instead has nothing a page could borrow (#1507).
+      ['no Origin beside an untrusted Referer', { referer: `${UNTRUSTED}/` }],
+    ])('accepts a handshake with %s (#1507)', async (_, headers) => {
+      await expect(service.isTrustedHandshake(headers)).resolves.toBe(true);
+    });
+
+    it.each<[string, IncomingHttpHeaders]>([
+      ['an untrusted Origin', { origin: UNTRUSTED }],
+      ['an untrusted Origin beside a trusted Referer', { origin: UNTRUSTED, referer: `${TRUSTED}/` }],
+      ['the opaque `null` Origin', { origin: 'null' }],
+    ])('refuses a handshake with %s (#1507)', async (_, headers) => {
+      await expect(service.isTrustedHandshake(headers)).resolves.toBe(false);
+    });
+
+    it.each([
+      ['the origin check', { disableOriginCheck: true }],
+      ['the CSRF check', { disableOriginCheck: false, disableCSRFCheck: true }],
+    ])('accepts any handshake when %s is disabled (#1507)', async (_, advanced) => {
+      await expect(serviceWith(advanced).isTrustedHandshake({ origin: UNTRUSTED })).resolves.toBe(true);
+    });
+  });
+
   describe('isTrustedReturnAddress', () => {
     const service = serviceWith({ disableOriginCheck: false });
 
