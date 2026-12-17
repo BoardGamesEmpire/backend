@@ -105,6 +105,8 @@ describe('EventCheckInService (#1748)', () => {
   let stored: EventOccurrence | null;
   // The check-ins already made to occ-1, by attendee.
   let checkedIn: Map<string, EventCheckIn>;
+  // The user accounts there are, as the acting user's row lock finds them.
+  let accounts: Set<string>;
 
   /**
    * A row lock, recorded in order. The attendee's share reads the row again,
@@ -113,6 +115,11 @@ describe('EventCheckInService (#1748)', () => {
   const lockRow = (query: unknown) => {
     const text = rawQueryText(query);
     order.push(text);
+
+    if (text.startsWith('SELECT id FROM users')) {
+      const [id] = (query as Prisma.Sql).values as string[];
+      return accounts.has(id) ? [{ id }] : [];
+    }
 
     if (!text.startsWith('SELECT status, removed_at')) {
       return [];
@@ -135,6 +142,7 @@ describe('EventCheckInService (#1748)', () => {
     attendees = [ownAttendee(), otherAttendee(), guest()];
     stored = date();
     checkedIn = new Map();
+    accounts = new Set([MOCK_ACTING_USER_ID]);
     emitter = { emit: jest.fn(() => order.push('emit')) };
 
     const ctx = await createTestingModuleWithDb({
@@ -632,6 +640,29 @@ describe('EventCheckInService (#1748)', () => {
           .map(([query]) => query as Prisma.Sql)
           .find((query) => rawQueryText(query).startsWith('SELECT id FROM users'));
         expect(userLock?.values).toEqual([MOCK_ACTING_USER_ID]);
+      },
+    );
+
+    // The account is deleted after the first read and before its row is
+    // held. Nobody is left to record as who checked the attendee in, so the
+    // write is refused before it fails on the foreign key (#1748).
+    it.each([
+      ['an attendee checking themselves in', () => service.checkIn('event-1', 'occ-1', {})],
+      ['a host checking someone else in', () => service.checkIn('event-1', 'occ-1', { attendeeId: 'att-other' })],
+    ])(
+      "refuses with 403 in a create's words when the acting user's account was deleted before its row was held, for %s (#1748)",
+      async (_, run) => {
+        accounts.clear();
+
+        await expect(run()).rejects.toThrow(new ForbiddenException(t('common.forbidden.create')));
+
+        expect(order.filter((step) => /^SELECT .+ FOR /.test(step))).toEqual([
+          'SELECT id FROM users WHERE id = ? FOR KEY SHARE',
+        ]);
+        expect(db.eventCheckIn.createManyAndReturn).not.toHaveBeenCalled();
+        expect(db.eventOccurrence.updateMany).not.toHaveBeenCalled();
+        expect(emitter.emit).not.toHaveBeenCalled();
+        expect(errorLog).not.toHaveBeenCalled();
       },
     );
 

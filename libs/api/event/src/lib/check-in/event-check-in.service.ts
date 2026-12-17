@@ -10,7 +10,7 @@ import {
 import { t } from '@bge/i18n';
 import { AbilityService, resolveActingUserIdOrNull, ScopeComposer } from '@bge/permissions';
 import type { PaginatedRows, PaginationQueryDto } from '@bge/shared';
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import assert from 'node:assert';
 import { readableAttendees } from '../attendee/attendee-summary';
@@ -119,7 +119,9 @@ export class EventCheckInService {
    *
    * The acting user's row is held `FOR KEY SHARE` first, then the event's
    * row as a share, then the attendee's row as a share, in the order
-   * `shareLiveEvent` sets out. The attendee is read again under its share,
+   * `shareLiveEvent` sets out. An actor whose account was deleted since the
+   * request began finds no row there, and is refused with 403 before anything
+   * is written. The attendee is read again under its share,
    * which an RSVP and a removal each wait on, since each updates the row: one
    * that committed after the first read is refused here, and none can land
    * before the check-in commits. The date is read under the event's share. A
@@ -146,9 +148,15 @@ export class EventCheckInService {
       written = await this.db.$transaction(async (tx) => {
         // First, as a chat write takes it: the account's deletion locks this
         // row before the attendee's, and the attendee's share below would
-        // otherwise take the two the other way round (#1748).
+        // otherwise take the two the other way round (#1748). An account
+        // deleted since the request began has no row to hold, and nobody to
+        // record as who checked the attendee in: the write is refused as one
+        // its actor may no longer make, rather than failing on the foreign key.
         if (actingUserId !== null) {
-          await tx.$queryRaw(Prisma.sql`SELECT id FROM users WHERE id = ${actingUserId} FOR KEY SHARE`);
+          const accounts = await tx.$queryRaw<{ id: string }[]>(
+            Prisma.sql`SELECT id FROM users WHERE id = ${actingUserId} FOR KEY SHARE`,
+          );
+          assert(accounts.length === 1, new ForbiddenException(t('common.forbidden.create')));
         }
 
         await shareLiveEvent(tx, eventId);
