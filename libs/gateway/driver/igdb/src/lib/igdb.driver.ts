@@ -375,8 +375,8 @@ export class IgdbDriver implements DataGatewayDriver {
    * does (#1092), and counts the games in a second call.
    *
    * The page and the count are asked together, and nothing is sent until both
-   * have answered: a page with no total would read as the end of the list. A
-   * 429 or a failure on either answers that frame alone, and the other call
+   * have answered: an empty page with no total would read as the end of the
+   * list. A 429 or a failure on either answers that frame alone, and the other call
    * is stopped. An offset past the end answers SOURCE_DONE with `total` and no
    * game. A malformed family external ID answers an ERROR frame (#1067).
    */

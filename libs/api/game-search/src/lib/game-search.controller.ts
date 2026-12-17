@@ -97,11 +97,12 @@ export class GameSearchController {
       'grouped by DataGateway, each saying whether the game is already in the game catalog, with its game id if ' +
       'so, and `errors`, `rateLimitedSources` and `unavailableSources` when the DataGateway could not answer for ' +
       'that family. Each has `family`, with `name` and `kind` when the families were read from a game, and ' +
-      '`total`, when the DataGateway says how many games the family has. ' +
-      '**Only `offset + limit >= total` ends a family.** A page can hold fewer rows than `limit`, or none with ' +
-      "`limit=1`, while more remain: the game named by `externalId` is left out of its own families' rows " +
-      "without changing `total`, and BoardGameGeek's `total` counts a family's accessories, which it never " +
-      'lists. When the game itself could not be read, `families` is empty and the top-level `errors`, ' +
+      '`total`, when the DataGateway says how many games the family has, and `hasMore`, unless the page failed. ' +
+      '**Only `hasMore: false` ends a family**; while it is true, ask for the next page at `offset + limit`. ' +
+      'A page can hold fewer rows than `limit`, or none, while more remain: the game named by `externalId` is ' +
+      "left out of its own families' rows without changing `total`, and BoardGameGeek's `total` counts a " +
+      "family's accessories, which it never lists. When the game itself could not be read, `families` is empty " +
+      'and the top-level `errors`, ' +
       '`rateLimitedSources` or `unavailableSources` names the DataGateway: its families are then unknown, not ' +
       'none. `unavailableSources` names one that is unknown, disabled, not allowed to fetch games or not ' +
       'reachable, and `errors` one that failed once asked. Like search, it stops after 15 seconds, reading the game included: a family still being listed ' +

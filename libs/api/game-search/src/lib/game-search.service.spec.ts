@@ -801,6 +801,7 @@ describe('GameSearchService', () => {
           {
             family: { externalId: '3', name: 'Catan', kind: FamilyType.Series },
             total: 37,
+            hasMore: true,
             resultsBySource: {
               bgg: [
                 expect.objectContaining({ externalId: '29368', inSystem: true, gameId: 'game-junior' }),
@@ -811,6 +812,7 @@ describe('GameSearchService', () => {
           {
             family: { externalId: '3-u', name: 'Catan universe', kind: FamilyType.Universe },
             total: 2,
+            hasMore: false,
             resultsBySource: { bgg: [expect.objectContaining({ externalId: '110308' })] },
           },
         ],
@@ -849,14 +851,19 @@ describe('GameSearchService', () => {
       expect(response.families[0].resultsBySource['bgg']).toEqual([expect.objectContaining({ externalId: '013' })]);
     });
 
-    it('answers an empty page, not a missing one, when the asked game was the page’s only row', async () => {
+    it('answers an empty page that says there is more, when the asked game was the page’s only row', async () => {
       coordinator.fetchGame.mockReturnValue(of(fetchedGame([catanSeries])));
       familyPages({ '3': [row('13'), done(37)] });
 
       const response = await firstValueFrom(service.fetchFamilies(byGame({ limit: '1' })));
 
       expect(response.families).toEqual([
-        { family: { externalId: '3', name: 'Catan', kind: FamilyType.Series }, total: 37, resultsBySource: {} },
+        {
+          family: { externalId: '3', name: 'Catan', kind: FamilyType.Series },
+          total: 37,
+          hasMore: true,
+          resultsBySource: {},
+        },
       ]);
     });
 
@@ -889,7 +896,9 @@ describe('GameSearchService', () => {
 
       const response = await firstValueFrom(service.fetchFamilies(byFamily()));
 
-      expect(response.families).toEqual([{ family: { externalId: '3' }, resultsBySource: {}, total: 0 }]);
+      expect(response.families).toEqual([
+        { family: { externalId: '3' }, resultsBySource: {}, total: 0, hasMore: false },
+      ]);
       expect(response.families[0]).toHaveProperty('total', 0);
     });
 
@@ -899,6 +908,47 @@ describe('GameSearchService', () => {
       const response = await firstValueFrom(service.fetchFamilies(byFamily()));
 
       expect(response.families[0]).not.toHaveProperty('total');
+    });
+
+    // A client pages until hasMore is false, so it must be right whether or
+    // not the DataGateway counts the family (#1450).
+    it.each([
+      ['more, when the page stops short of the total', { offset: '30' }, [row('3972'), done(37)], true],
+      ['more, when a page with no rows stops short of the total', { offset: '0' }, [done(37)], true],
+      ['no more, when the page reaches the total exactly', { offset: '32' }, [row('3972'), done(37)], false],
+      ['no more, when the page starts past the total', { offset: '40' }, [done(37)], false],
+      ['more, when an uncounted family’s page has rows', { offset: '5' }, [row('3972'), done()], true],
+      ['no more, when an uncounted family’s page has none', { offset: '5' }, [done()], false],
+    ])('says there is %s', async (_, { offset }, frames, hasMore) => {
+      familyPages({ '3': frames });
+
+      const response = await firstValueFrom(service.fetchFamilies(byFamily({ limit: '5', offset })));
+
+      expect(response.families[0].hasMore).toBe(hasMore);
+    });
+
+    // The asked game is a row the DataGateway sent, so the list goes on.
+    it('says an uncounted family has more when the asked game was the page’s only row', async () => {
+      coordinator.fetchGame.mockReturnValue(of(fetchedGame([catanSeries])));
+      familyPages({ '3': [row('13'), done()] });
+
+      const response = await firstValueFrom(service.fetchFamilies(byGame({ limit: '1' })));
+
+      expect(response.families[0]).toMatchObject({ resultsBySource: {}, hasMore: true });
+    });
+
+    // A failed page is asked for again; it says nothing of where the list ends.
+    it.each([
+      ['failed', [row('3972'), { ...done(), status: ERROR, message: 'upstream broke' }]],
+      ['was rate limited', [{ ...done(), status: RATE_LIMITED }]],
+      ['failed before it was done', [{ ...done(), status: ERROR, message: 'upstream broke' }, done(37)]],
+      ['ended without being done', [row('3972')]],
+    ])('doesn’t say whether there is more when the page %s', async (_, frames) => {
+      familyPages({ '3': frames });
+
+      const response = await firstValueFrom(service.fetchFamilies(byFamily()));
+
+      expect(response.families[0]).not.toHaveProperty('hasMore');
     });
 
     it('answers no families for a game with none', async () => {
@@ -962,6 +1012,7 @@ describe('GameSearchService', () => {
           {
             family: { externalId: '3' },
             total: 37,
+            hasMore: false,
             resultsBySource: { bgg: [expect.objectContaining({ externalId: '3972' })] },
           },
         ],

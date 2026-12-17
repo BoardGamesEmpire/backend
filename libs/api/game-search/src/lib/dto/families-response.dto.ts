@@ -32,11 +32,18 @@ export class FamilyAnswerDto extends OmitType(SearchResponseDto, ['correlationId
 
   @ApiPropertyOptional({
     description:
-      'How many games the family has at the DataGateway, counting every page, when it says. Only ' +
-      '`offset + limit >= total` ends the list.',
+      'How many games the family has at the DataGateway, counting every page, when it says. It can count some the ' +
+      'pages never list, so page by `hasMore`.',
     minimum: 0,
   })
   total?: number;
+
+  @ApiPropertyOptional({
+    description:
+      'Whether to ask for another page, at `offset + limit`. The last page can be empty. Not sent when this page ' +
+      'failed, was rate limited or was cut short: ask for the same page again.',
+  })
+  hasMore?: boolean;
 }
 
 /** `GET /games/search/families` (#1450). */

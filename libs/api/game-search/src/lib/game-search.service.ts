@@ -557,12 +557,12 @@ export class GameSearchService {
   }
 
   /**
-   * One family's page, in search's answer shape, with the family and its
-   * total (#1450). The total is the DataGateway's, unadjusted for a row left
-   * out, so only `offset + limit >= total` ends the list. A call that fails
-   * answers the family unavailable, its detail logged. So does one still
-   * running at `deadline`, keeping the rows it sent, and one whose turn comes
-   * after it, which isn't asked.
+   * One family's page, in search's answer shape, with the family, its total
+   * and whether it has more games after the page (#1450). The total is the
+   * DataGateway's, unadjusted for a row left out. A call that fails answers
+   * the family unavailable, its detail logged. So does one still running at
+   * `deadline`, keeping the rows it sent, and one whose turn comes after it,
+   * which isn't asked.
    */
   private familyAnswer(
     correlationId: string,
@@ -611,9 +611,8 @@ export class GameSearchService {
       );
     }).pipe(
       map((frames): FamilyAnswerDto => {
-        const total = frames.find(
-          (frame) => frame.status === ResultStatus.RESULT_STATUS_SOURCE_DONE && frame.total !== undefined,
-        )?.total;
+        const done = frames.find((frame) => frame.status === ResultStatus.RESULT_STATUS_SOURCE_DONE);
+        const total = done?.total;
         const rows = frames.filter(
           (frame) =>
             !(
@@ -629,6 +628,8 @@ export class GameSearchService {
           [],
           { correlationId, results: rows },
         );
+        // A page that failed is asked for again, so it says nothing of what follows it.
+        const listed = done !== undefined && !errors && !rateLimitedSources && !unavailableSources;
 
         return {
           family,
@@ -637,9 +638,22 @@ export class GameSearchService {
           ...(rateLimitedSources && { rateLimitedSources }),
           ...(unavailableSources && { unavailableSources }),
           ...(total !== undefined && { total }),
+          ...(listed && { hasMore: this.familyHasMore(frames, offset + pageSize, total) }),
         };
       }),
     );
+  }
+
+  /**
+   * Whether a family has games after the page that ends at `pageEnd` (#1450).
+   * A DataGateway that doesn't count the family sends an empty page only past
+   * its end, so any game it sent, the one left out of the rows included,
+   * means there may be more.
+   */
+  private familyHasMore(frames: SearchGameResult[], pageEnd: number, total: number | undefined): boolean {
+    return total !== undefined
+      ? pageEnd < total
+      : frames.some((frame) => frame.status === ResultStatus.RESULT_STATUS_RESULT);
   }
 
   private buildResponse(

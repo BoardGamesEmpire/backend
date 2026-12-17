@@ -34,8 +34,9 @@ import type { GatewayInboundEvent } from './types.js';
  *    throttled one is a lone RATE_LIMITED frame (#1778). `fetchFamilyGames`
  *    sends at most `limit` games from `offset`, and its SOURCE_DONE carries
  *    `total`, the number of games in the family, when the DataGateway knows
- *    it; an offset past the end is no error (#1450). `fetchGames` sends one answer per external ID
- *    (below).
+ *    it. Without a `total`, a page with no games says the family has ended,
+ *    so a driver sends one only past the end. An offset past the end is no
+ *    error (#1450). `fetchGames` sends one answer per external ID (below).
  *  - A clean "no such game" on `fetchGame` is a RESPONSE with `game` unset
  *    and status `RESULT_STATUS_NOT_FOUND`, and so is an external ID that
  *    can't name a game — never a thrown/errored Observable. Consumers rely on

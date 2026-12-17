@@ -32,9 +32,11 @@ service GatewayService {
   // One page of the games in a family, by the family's external ID (#1450).
   // It streams a RESULT frame per game, at most limit of them, then
   // SOURCE_DONE, which carries total when the DataGateway knows how many
-  // games the family has. An offset past the end streams no games and still
-  // ends with SOURCE_DONE. A family ID the DataGateway can't read, or a
-  // family it won't list, answers one ERROR frame.
+  // games the family has. Without a total, a page with no games says the
+  // family has ended, so a DataGateway sends one only past the end. An
+  // offset past the end streams no games and still ends with SOURCE_DONE. A
+  // family ID the DataGateway can't read, or a family it won't list, answers
+  // one ERROR frame.
   rpc FetchFamilyGames(FetchFamilyGamesRequest) returns (stream GatewaySearchResult);
   rpc ListLanguages(ListLanguagesRequest) returns (ListLanguagesResponse);
   rpc ListPlatforms(ListPlatformsRequest) returns (ListPlatformsResponse);
