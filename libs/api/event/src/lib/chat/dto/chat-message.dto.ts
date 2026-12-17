@@ -29,6 +29,16 @@ export class ChatReplyToDto {
   sequence!: number;
 
   @ApiProperty({
+    type: 'integer',
+    format: 'int32',
+    description:
+      "The replied-to message's revision, as `revision` on a message. Keep whichever copy of that message has the " +
+      'higher one, or the copy that arrived last when they are equal, so a copy of a reply that arrives late never ' +
+      'shows text that has since changed or gone.',
+  })
+  revision!: number;
+
+  @ApiProperty({
     type: String,
     nullable: true,
     description:
@@ -124,6 +134,17 @@ export class ChatMessageDto {
       'A deleted message keeps its number.',
   })
   sequence!: number;
+
+  @ApiProperty({
+    type: 'integer',
+    format: 'int32',
+    description:
+      'The revision of this copy of the message: 1 as sent, and higher after every edit and delete. Keep whichever ' +
+      'copy has the higher revision, whatever order copies arrive in. Of two with the same revision, keep the one ' +
+      "that arrived last: deleting the author's account, or removing the occurrence the message was sent from, " +
+      'changes the message and not its revision.',
+  })
+  revision!: number;
 
   @ApiProperty({
     type: String,

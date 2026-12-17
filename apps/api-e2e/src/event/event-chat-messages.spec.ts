@@ -205,6 +205,7 @@ describe('event chat messages (#1545)', () => {
         id: expect.any(String),
         eventId,
         sequence: 1,
+        revision: 1,
         body: 'Bring **snacks**',
         author: author(host),
         replyTo: null,
@@ -219,9 +220,17 @@ describe('event chat messages (#1545)', () => {
         id: expect.any(String),
         eventId,
         sequence: 2,
+        revision: 1,
         body: 'Will do',
         author: author(participant),
-        replyTo: { id: first.id, sequence: 1, body: 'Bring **snacks**', author: author(host), deletedAt: null },
+        replyTo: {
+          id: first.id,
+          sequence: 1,
+          revision: 1,
+          body: 'Bring **snacks**',
+          author: author(host),
+          deletedAt: null,
+        },
         occurrence: { id: occurrenceId, label: 'Saturday', startDate, removed: false },
         mentions: [],
         clientRequestId,
@@ -556,7 +565,7 @@ describe('event chat messages (#1545)', () => {
       expect(await db.client.eventChatMessage.count({ where: { body: { contains: marker } } })).toBe(0);
 
       const placeholder = chatMessageEnvelope(removal, 'DELETE /api/events/:eventId/chat/messages/:messageId');
-      expect(placeholder).toEqual({ ...original, body: null, deletedAt: row.deletedAt?.toISOString() });
+      expect(placeholder).toEqual({ ...original, body: null, deletedAt: row.deletedAt?.toISOString(), revision: 2 });
 
       const after = [
         ...(await readings()),
@@ -573,10 +582,49 @@ describe('event chat messages (#1545)', () => {
       // Its place and the replies to it stay.
       const { messages } = await chat.page(host, eventId, { after: 0 });
       expect(messages[0]).toEqual(placeholder);
-      expect(messages.slice(1).map(({ replyTo }) => replyTo)).toEqual([
-        { id: original.id, sequence: 1, body: null, author: original.author, deletedAt: placeholder.deletedAt },
-        { id: original.id, sequence: 1, body: null, author: original.author, deletedAt: placeholder.deletedAt },
-      ]);
+      const quote = {
+        id: original.id,
+        sequence: 1,
+        revision: 2,
+        body: null,
+        author: original.author,
+        deletedAt: placeholder.deletedAt,
+      };
+      expect(messages.slice(1).map(({ replyTo }) => replyTo)).toEqual([quote, quote]);
+    });
+
+    // A client keeps whichever copy of a message has the higher revision
+    // (#1546), so every change must count, and nothing else may.
+    it("counts a message's revisions, and not an edit that changes nothing (#1546)", async () => {
+      const host = await actors.user();
+      const eventId = await createdEventId(host);
+      const stored = async (id: string) => (await storedMessage(id)).revision;
+
+      const sent = await chat.sent(host, eventId, 'first');
+      expect([sent.revision, await stored(sent.id)]).toEqual([1, 1]);
+
+      const edited = await chat.edited(host, eventId, sent.id, 'second');
+      expect([edited.revision, await stored(sent.id)]).toEqual([2, 2]);
+
+      const unchanged = await chat.edited(host, eventId, sent.id, 'second');
+      expect([unchanged.revision, await stored(sent.id)]).toEqual([2, 2]);
+
+      const reply = await chat.sent(host, eventId, { body: 'a reply', replyToId: sent.id });
+      expect(reply.replyTo?.revision).toBe(2);
+
+      const deleted = chatMessageEnvelope(
+        await chat.delete(host, eventId, sent.id).expect(200),
+        'DELETE /api/events/:eventId/chat/messages/:messageId',
+      );
+      expect([deleted.revision, await stored(sent.id)]).toEqual([3, 3]);
+
+      // A delete repeated writes nothing, so it counts nothing.
+      await chat.delete(host, eventId, sent.id).expect(200);
+      expect(await stored(sent.id)).toBe(3);
+
+      const { messages } = await chat.page(host, eventId, { after: sent.sequence });
+      expect(messages.map(({ replyTo }) => replyTo?.revision)).toEqual([3]);
+      expect(await stored(reply.id)).toBe(1);
     });
   });
 

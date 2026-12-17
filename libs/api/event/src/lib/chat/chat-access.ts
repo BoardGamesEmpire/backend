@@ -175,8 +175,13 @@ export function decideChatAccess(facts: ChatFacts | null, now: Date): ChatAccess
 /**
  * The one entry point to event chat access (#1543): every chat route (#1545)
  * and the chat live topic's authorize (#1546) call it, so the two can't
- * disagree. It takes the actor explicitly, the route's caller or the topic's
- * subscriber, never the actor in scope.
+ * disagree about who takes part. It takes the actor explicitly, the route's
+ * caller or the topic's subscriber, never the actor in scope.
+ *
+ * Reading asks the ability too, past this function, and there the two differ
+ * for one reader: someone a direct denial hides a message from. The history
+ * leaves that message out, and the live topic refuses them, since a frame goes
+ * to every subscriber (`ChatMessageService.isWholeChatReadable`).
  *
  * Only a registered user signed in as themself takes part. An API key, a
  * plugin (even one acting for a user), the system, a foreign system and an

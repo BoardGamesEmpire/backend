@@ -2,8 +2,7 @@ import type { Actor } from '@bge/actor-context';
 import { emitAfterCommit } from '@bge/actor-context';
 import type { ChatMarkdown } from '@bge/content-format';
 import { prepareChatMarkdown } from '@bge/content-format';
-import type { Prisma } from '@bge/database';
-import { Action, createOrReplay, DatabaseService, normalizeClientRequestId, ResourceType } from '@bge/database';
+import { Action, createOrReplay, DatabaseService, normalizeClientRequestId, Prisma, ResourceType } from '@bge/database';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
 import { DEFAULT_PAGE_SIZE } from '@bge/shared';
 import { Injectable, Logger } from '@nestjs/common';
@@ -36,7 +35,12 @@ import type { ListChatMessagesQueryDto } from './dto/list-chat-messages.query.dt
 import type { SendChatMessageDto } from './dto/send-chat-message.dto';
 import { MAX_CHAT_MENTIONS } from './dto/send-chat-message.dto';
 import type { ChatMessageSnapshot } from './events/chat.events';
-import { ChatMessageRemovedEvent } from './events/chat.events';
+import {
+  ChatMessageDeletedEvent,
+  ChatMessageEditedEvent,
+  ChatMessageRemovedEvent,
+  ChatMessageSentEvent,
+} from './events/chat.events';
 
 /** The occurrence tag's columns, as a message is written with them (#1543). */
 type OccurrenceTag = Pick<
@@ -93,8 +97,8 @@ interface MessageEdit extends MessageChange {
 }
 
 /**
- * What a delete reads of a message: what it is judged by and what the audit
- * log keeps of it, and never its text (#1545).
+ * What a delete reads of a message: what it is judged by and what its events
+ * keep of it, and never its text (#1545).
  */
 const SNAPSHOT_SELECT = {
   id: true,
@@ -104,10 +108,21 @@ const SNAPSHOT_SELECT = {
   deletedAt: true,
 } as const satisfies Record<keyof ChatMessageSnapshot, true>;
 
-/** A chat message before and after someone else deleted it. */
-interface ModeratedMessage {
+/** A chat message before and after its delete. */
+interface DeletedMessage {
   readonly after: ChatMessageSnapshot;
   readonly before: ChatMessageSnapshot;
+
+  /** Whether someone other than its author deleted it, which is moderation. */
+  readonly moderated: boolean;
+}
+
+/** The message a send answers, and what to announce of it. */
+interface WrittenMessage {
+  readonly id: string;
+
+  /** Null where the send wrote nothing, answering a message its key already holds. */
+  readonly sent: ChatMessageSnapshot | null;
 }
 
 /**
@@ -115,6 +130,10 @@ interface ModeratedMessage {
  * the caller's access to the chat first, and ask it again in their own
  * transaction, under the locks `lockChatReader` takes. A read of history asks
  * it once, first.
+ *
+ * Each write announces what it changed once its transaction has committed, and
+ * before the message is read back to be answered, so a write that rolls back
+ * announces nothing, and one that can't be answered is still announced.
  *
  * Nothing here logs or emits a message's text. A log line names ids only.
  */
@@ -147,10 +166,11 @@ export class ChatMessageService {
    * A reply is to a message the caller may read: one the ability hides is
    * refused as one not in the chat.
    *
-   * A send announces nothing: the event of a message sent comes with its first
-   * listeners (#1546, #1551).
+   * A send that wrote a message emits `ChatMessageSentEvent`. A repeat, and a
+   * send that answers the message its key already names, emit nothing (#1546).
    */
   async send(actor: Actor | null, eventId: string, dto: SendChatMessageDto): Promise<ChatMessageDto> {
+    const initiatedAt = new Date();
     const authorId = requireChatUserId(actor);
     const access = await requireChatReader(this.db, actor, eventId);
     const clientRequestId = normalizeClientRequestId(dto.clientRequestId);
@@ -178,7 +198,11 @@ export class ChatMessageService {
           text: await prepareText(this.db, eventId, dto.body),
         };
 
-        const id = await this.db.$transaction((tx) => writeMessage(tx, actor, message));
+        const { id, sent } = await this.db.$transaction((tx) => writeMessage(tx, actor, message));
+
+        if (sent !== null) {
+          this.announce(ChatMessageSentEvent.eventName, new ChatMessageSentEvent(sent, initiatedAt), id);
+        }
 
         return this.readMessage(id);
       },
@@ -250,6 +274,73 @@ export class ChatMessageService {
   }
 
   /**
+   * One chat message as every reader of the whole chat sees it, or null when
+   * the event has none by that id (#1546). It clips nothing to an ability, so
+   * only the chat's live topic may send it on: that admits only who reads the
+   * whole chat.
+   */
+  async forEveryReader(eventId: string, messageId: string): Promise<ChatMessageDto | null> {
+    const row = await this.db.eventChatMessage.findFirst({
+      where: { id: messageId, eventId },
+      select: CHAT_MESSAGE_SELECT,
+    });
+
+    if (row === null) {
+      return null;
+    }
+
+    const [message] = await toChatMessageDtos(this.db, eventId, [row]);
+
+    return message;
+  }
+
+  /**
+   * Whether the acting actor reads every message of the event chat (#1546).
+   * The chat's live topic admits only whoever this says yes to, since a frame
+   * goes to every subscriber and can't leave a message out for one of them. It
+   * reads the ambient ability, which the live namespace primes as the
+   * subscriber, and it is not the chat's access: ask `chatAccess` first.
+   *
+   * It is narrower than {@link history}, which serves whoever reads some of the
+   * chat and leaves out the rest. Two checks, because a direct permission
+   * pinned to one message can narrow the ceiling either way:
+   * - A message not written yet, which has no id, must be readable, so an
+   *   allow pinned to one that exists can't stand for the chat.
+   * - Every message the chat holds must be readable, which catches a denial
+   *   pinned to one. Both counts come from one snapshot, so a message sent
+   *   between them can't skew the comparison.
+   *
+   * The second check is skipped where no rule looks past the event, since every
+   * message then gets the first one's answer. That is everyone with no direct
+   * denial, so re-checking a long chat's many subscribers counts nothing.
+   *
+   * Messages written later are covered for what a direct permission can hold,
+   * which is a message id. A denial conditioned on anything else would match
+   * nothing until such a message exists; no permission row can carry one.
+   */
+  async isWholeChatReadable(eventId: string): Promise<boolean> {
+    if (!this.abilityService.currentActorCan(Action.read, ResourceType.EventChatMessage, { id: '', eventId })) {
+      return false;
+    }
+
+    if (this.readTurnsOnEventAlone()) {
+      return true;
+    }
+
+    const [total, readable] = await this.db.$transaction(
+      [
+        this.db.eventChatMessage.count({ where: { eventId } }),
+        this.db.eventChatMessage.count({
+          where: this.scopeComposer.compose(ResourceType.EventChatMessage, Action.read, { eventId }),
+        }),
+      ],
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
+
+    return readable === total;
+  }
+
+  /**
    * Edits the text of the caller's own chat message, and answers it as every
    * reader of the chat is served it.
    *
@@ -264,8 +355,8 @@ export class ChatMessageService {
    * `<@id>` would become `@id`. A client prefilling a mention sends
    * `<@id|Name>` using the names in `mentions`, which becomes `@Name`.
    *
-   * An edit announces nothing: the event of a message edited comes with its
-   * first listener (#1546).
+   * An edit that writes emits `ChatMessageEditedEvent`; one that changes
+   * nothing emits nothing (#1546).
    */
   async edit(
     actor: Actor | null,
@@ -273,12 +364,21 @@ export class ChatMessageService {
     messageId: string,
     dto: EditChatMessageDto,
   ): Promise<ChatMessageDto> {
+    const initiatedAt = new Date();
     const change: MessageChange = { eventId, messageId, userId: requireChatUserId(actor) };
     const access = await requireChatReader(this.db, actor, eventId);
     await requireEditable(this.db, access, change);
 
     const edit: MessageEdit = { ...change, text: await prepareText(this.db, eventId, dto.body) };
-    await this.db.$transaction((tx) => editMessage(tx, actor, edit));
+    const edited = await this.db.$transaction((tx) => editMessage(tx, actor, edit));
+
+    if (edited !== null) {
+      this.announce(
+        ChatMessageEditedEvent.eventName,
+        new ChatMessageEditedEvent(edited, edited, initiatedAt),
+        messageId,
+      );
+    }
 
     return this.answer(eventId, messageId);
   }
@@ -292,30 +392,54 @@ export class ChatMessageService {
    * A message deleted already answers its placeholder, to someone who may
    * delete it, and nothing is written.
    *
-   * A delete of someone else's message, or of one whose author's account is
-   * gone, is moderation, and is audited through `ChatMessageRemovedEvent`. It
-   * is emitted once the transaction has committed, so a delete that rolls back
-   * leaves no audit entry, and before the answer is read, so one that can't be
-   * read leaves no gap. Deleting one's own message emits nothing.
+   * A delete that writes emits `ChatMessageDeletedEvent` (#1546). One of
+   * someone else's message, or of one whose author's account is gone, is
+   * moderation, and is audited too, through `ChatMessageRemovedEvent`, emitted
+   * first (#1545).
    */
   async remove(actor: Actor | null, eventId: string, messageId: string): Promise<ChatMessageDto> {
     const initiatedAt = new Date();
     const userId = requireChatUserId(actor);
     await requireChatReader(this.db, actor, eventId);
 
-    const moderated = await this.db.$transaction((tx) => deleteMessage(tx, actor, { eventId, messageId, userId }));
+    const deleted = await this.db.$transaction((tx) => deleteMessage(tx, actor, { eventId, messageId, userId }));
 
-    if (moderated !== null) {
-      emitAfterCommit(
-        this.eventEmitter,
-        this.logger,
-        ChatMessageRemovedEvent.eventName,
-        new ChatMessageRemovedEvent(moderated.before, moderated.after, initiatedAt),
-        `message ${messageId}`,
+    if (deleted !== null) {
+      const { after, before, moderated } = deleted;
+
+      if (moderated) {
+        this.announce(
+          ChatMessageRemovedEvent.eventName,
+          new ChatMessageRemovedEvent(before, after, initiatedAt),
+          messageId,
+        );
+      }
+
+      this.announce(
+        ChatMessageDeletedEvent.eventName,
+        new ChatMessageDeletedEvent(before, after, initiatedAt),
+        messageId,
       );
     }
 
     return this.answer(eventId, messageId);
+  }
+
+  /** Emits a message's domain event for a change that has committed (#245). */
+  private announce(name: string, event: object, messageId: string): void {
+    emitAfterCommit(this.eventEmitter, this.logger, name, event, `message ${messageId}`);
+  }
+
+  /**
+   * Whether every rule on reading a chat message is conditioned on the event
+   * at most, so that all the messages of one chat get the same answer (#1546).
+   * A condition it doesn't recognise counts as looking further.
+   */
+  private readTurnsOnEventAlone(): boolean {
+    return this.abilityService
+      .getCurrentAbilities()
+      .flatMap((ability) => ability.rulesFor(Action.read, ResourceType.EventChatMessage))
+      .every(({ conditions }) => Object.keys(conditions ?? {}).every((key) => key === 'eventId'));
   }
 
   /** The message as it stands now, as the caller is served it. */
@@ -443,7 +567,8 @@ function areSameUsers(users: ReadonlySet<string>, others: ReadonlySet<string>): 
 
 /**
  * Writes a new chat message in the send's own transaction, and answers its id
- * (#1545). The post is judged again, from the access read under the locks.
+ * and what to announce of it (#1545). The post is judged again, from the access
+ * read under the locks.
  *
  * A post refused there may be the duplicate of a send that committed after
  * this one looked its key up: the cancel or host mute that refuses it waited
@@ -456,7 +581,11 @@ function areSameUsers(users: ReadonlySet<string>, others: ReadonlySet<string>): 
  * this transaction ends, so nothing comes after it but the two writes. The
  * message is never written before its number is taken.
  */
-async function writeMessage(tx: Prisma.TransactionClient, actor: Actor | null, message: NewMessage): Promise<string> {
+async function writeMessage(
+  tx: Prisma.TransactionClient,
+  actor: Actor | null,
+  message: NewMessage,
+): Promise<WrittenMessage> {
   const { authorId, clientRequestId, eventId, text } = message;
 
   const reader = await lockChatReader(tx, actor, eventId);
@@ -468,7 +597,7 @@ async function writeMessage(tx: Prisma.TransactionClient, actor: Actor | null, m
     });
 
     if (sent !== null) {
-      return sent.id;
+      return { id: sent.id, sent: null };
     }
   }
 
@@ -486,7 +615,7 @@ async function writeMessage(tx: Prisma.TransactionClient, actor: Actor | null, m
 
   await markReadThrough(tx, reader.attendeeId, sequence);
 
-  return id;
+  return { id, sent: { id, eventId, authorId, sequence, deletedAt: null } };
 }
 
 /**
@@ -568,7 +697,7 @@ async function markReadThrough(tx: Prisma.TransactionClient, attendeeId: string,
 }
 
 /**
- * The text of a message the reader may edit, refusing in this order: 404 when
+ * The text and place of a message the reader may edit, refusing in this order: 404 when
  * it isn't in this event chat, whether never there or another event's, 403 for
  * anyone but its author, a host, co-host or event moderator included, 409 once
  * it is deleted, then whatever `access.edit` refuses (#1545). It locks nothing:
@@ -578,10 +707,10 @@ async function requireEditable(
   client: Pick<Prisma.TransactionClient, 'eventChatMessage'>,
   access: ChatReader,
   { eventId, messageId, userId }: MessageChange,
-): Promise<string | null> {
+): Promise<{ readonly body: string | null; readonly sequence: number }> {
   const message = await client.eventChatMessage.findUnique({
     where: { id: messageId, eventId },
-    select: { authorId: true, body: true, deletedAt: true },
+    select: { authorId: true, body: true, deletedAt: true, sequence: true },
   });
 
   if (message === null) {
@@ -598,12 +727,13 @@ async function requireEditable(
 
   assertMayPost(access.edit);
 
-  return message.body;
+  return { body: message.body, sequence: message.sequence };
 }
 
 /**
  * Edits a chat message in the edit's own transaction (#1545), judged again by
- * {@link requireEditable} from the access read under the locks.
+ * {@link requireEditable} from the access read under the locks, and answers
+ * what to announce of it, or null when the text is what is stored already.
  *
  * That check holds no lock on the message, so a delete can still come before
  * the write. The write's guard is in the `where` with no `limit`, so it is
@@ -611,32 +741,39 @@ async function requireEditable(
  * edit. The write alone locks the message's row, and is the last statement, so
  * nothing is parsed or read while that row is held.
  */
-async function editMessage(tx: Prisma.TransactionClient, actor: Actor | null, edit: MessageEdit): Promise<void> {
+async function editMessage(
+  tx: Prisma.TransactionClient,
+  actor: Actor | null,
+  edit: MessageEdit,
+): Promise<ChatMessageSnapshot | null> {
   const { eventId, messageId, text, userId } = edit;
 
   const access = await lockChatReader(tx, actor, eventId);
   const stored = await requireEditable(tx, access, edit);
   const body = await textUnderLock(tx, eventId, text);
 
-  if (body === stored) {
-    return;
+  if (body === stored.body) {
+    return null;
   }
 
   const { count } = await tx.eventChatMessage.updateMany({
     where: { id: messageId, eventId, authorId: userId, deletedAt: null },
-    data: { body, editedAt: new Date() },
+    data: { body, editedAt: new Date(), revision: { increment: 1 } },
   });
 
   if (count === 0) {
     throw chatMessageDeleted();
   }
+
+  return { id: messageId, eventId, authorId: userId, sequence: stored.sequence, deletedAt: null };
 }
 
 /**
  * Deletes a chat message in the delete's own transaction (#1545). Answers the
- * message before and after where the delete is to be announced: one of someone
+ * message before and after, and whether it was moderation: a delete of someone
  * else's message, or of one whose author's account is gone. Answers null where
- * there is nothing to announce.
+ * this delete changed nothing, the message being deleted already or another
+ * delete having come first.
  *
  * A message whose author's account is gone is nobody's own, so only whoever may
  * delete anyone's message may delete it. Whether the caller may is judged
@@ -649,7 +786,7 @@ async function deleteMessage(
   tx: Prisma.TransactionClient,
   actor: Actor | null,
   { eventId, messageId, userId }: MessageChange,
-): Promise<ModeratedMessage | null> {
+): Promise<DeletedMessage | null> {
   const access = await lockChatReader(tx, actor, eventId);
   const message = await tx.eventChatMessage.findUnique({
     where: { id: messageId, eventId },
@@ -673,13 +810,13 @@ async function deleteMessage(
   const deletedAt = new Date();
   const { count } = await tx.eventChatMessage.updateMany({
     where: { id: messageId, eventId, deletedAt: null },
-    data: { body: null, deletedAt },
+    data: { body: null, deletedAt, revision: { increment: 1 } },
   });
 
-  // None written: another delete came first, and its event, if any, is the one emitted.
-  if (count === 0 || isOwn) {
+  // None written: another delete came first, and its events are the ones emitted.
+  if (count === 0) {
     return null;
   }
 
-  return { before: message, after: { ...message, deletedAt } };
+  return { before: message, after: { ...message, deletedAt }, moderated: !isOwn };
 }

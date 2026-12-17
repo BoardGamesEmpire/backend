@@ -9,6 +9,8 @@ import { EventAttendeeController } from './attendee/event-attendee.controller';
 import { EventAttendeeService } from './attendee/event-attendee.service';
 import { ChatMessageService } from './chat/chat-message.service';
 import { EventChatController } from './chat/event-chat.controller';
+import { EventChatLiveListener } from './chat/live/event-chat-live.listener';
+import { EventChatLiveTopic } from './chat/live/event-chat.live-topic';
 import { EventCheckInController } from './check-in/event-check-in.controller';
 import { EventCheckInService } from './check-in/event-check-in.service';
 import { EventController } from './event.controller';
@@ -82,6 +84,8 @@ import { EventPolicyService } from './policy/event-policy.service';
     EventInviteService,
     EventInviteResponder,
     ChatMessageService,
+    EventChatLiveListener,
+    EventChatLiveTopic,
   ],
   // EventInviteResponder is the event's side of the party routes under
   // `/invites`, which `@bge/party-invite` serves for every kind of invite

@@ -24,6 +24,7 @@ const CHAT_MESSAGE: ChatMessageDto = {
   id: 'message-1',
   eventId: 'event-1',
   sequence: 7,
+  revision: 1,
   body: 'the quick brown fox',
   author: { id: 'user-1', username: 'uma', displayName: 'Uma', avatarUrl: null },
   replyTo: null,

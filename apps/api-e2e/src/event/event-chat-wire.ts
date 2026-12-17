@@ -33,6 +33,7 @@ const chatReplyToWireSchema = z
     body: z.string().nullable(),
     deletedAt: timestampSchema.nullable(),
     id: z.string().min(1),
+    revision: z.int().positive(),
     sequence: z.int().positive(),
   })
   .readonly();
@@ -70,6 +71,7 @@ const chatMessageWireSchema = z
     mentions: z.array(chatMentionWireSchema).readonly(),
     occurrence: chatOccurrenceTagWireSchema.nullable(),
     replyTo: chatReplyToWireSchema.nullable(),
+    revision: z.int().positive(),
     sequence: z.int().positive(),
   })
   .readonly();

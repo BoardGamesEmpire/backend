@@ -4,6 +4,7 @@ import { prepareChatMarkdown } from '@bge/content-format';
 import type { Prisma } from '@bge/database';
 import { Action, EventChatAccess, EventParticipationStatus, ResourceType, SystemRole } from '@bge/database';
 import { uniqueViolationWithoutMeta } from '@bge/database/testing';
+import type { AppAbility } from '@bge/permissions';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
 import type { MockAbilityService, MockDatabaseService } from '@bge/testing';
 import {
@@ -13,6 +14,7 @@ import {
   MOCK_RESOURCE_CONDITION,
   rawQueryText,
 } from '@bge/testing';
+import { createPrismaAbility } from '@casl/prisma';
 import { Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Http } from '@status/codes';
@@ -22,7 +24,12 @@ import type { ChatMessageRow } from './chat-message.view';
 import { CHAT_MESSAGE_SELECT } from './chat-message.view';
 import type { ListChatMessagesQueryDto } from './dto/list-chat-messages.query.dto';
 import type { SendChatMessageDto } from './dto/send-chat-message.dto';
-import { ChatMessageRemovedEvent } from './events/chat.events';
+import {
+  ChatMessageDeletedEvent,
+  ChatMessageEditedEvent,
+  ChatMessageRemovedEvent,
+  ChatMessageSentEvent,
+} from './events/chat.events';
 
 // The real Markdown, wrapped so a test can see when a message is parsed and
 // when it is rendered, and stand in a message the real one can't produce.
@@ -115,6 +122,7 @@ const row = (overrides: Partial<ChatMessageRow> = {}): ChatMessageRow => ({
   id: 'message-1',
   eventId: 'event-1',
   sequence: 7,
+  revision: 1,
   body: TEXT,
   clientRequestId: null,
   occurrenceId: null,
@@ -250,7 +258,14 @@ describe('ChatMessageService.send (#1545)', () => {
     keyedUnderLock = null;
     unreadParents = new Set();
     written = undefined;
-    emitter = { emit: jest.fn(), emitAsync: jest.fn() };
+    emitter = {
+      emit: jest.fn().mockImplementation(() => {
+        order.push('emit');
+
+        return true;
+      }),
+      emitAsync: jest.fn(),
+    };
 
     for (const level of ['debug', 'error', 'fatal', 'log', 'verbose', 'warn'] as const) {
       jest.spyOn(Logger.prototype, level).mockImplementation((...lines: unknown[]) => {
@@ -406,11 +421,9 @@ describe('ChatMessageService.send (#1545)', () => {
   });
 
   afterEach(() => {
-    // A send announces nothing: the first listeners bring their own events (#1546, #1551).
-    expect(emitter.emit).not.toHaveBeenCalled();
+    // Nothing logs or emits a message's text, and no refusal carries it.
+    expect(emitter.emit.mock.calls.map(textOf).join('\n')).not.toContain(TEXT);
     expect(emitter.emitAsync).not.toHaveBeenCalled();
-
-    // Nothing logs a message's text, and no refusal carries it.
     expect(logged.map(textOf).join('\n')).not.toContain(TEXT);
     expect(thrown.map(textOf).join('\n')).not.toContain(TEXT);
 
@@ -501,6 +514,7 @@ describe('ChatMessageService.send (#1545)', () => {
       expect(order).toEqual(['db: access', 'db: key']);
       expect(db.$transaction).not.toHaveBeenCalled();
       nothingWritten();
+      expect(emitter.emit).not.toHaveBeenCalled();
     });
 
     // The access read before the lookup is the only one: a repeat is not
@@ -581,6 +595,8 @@ describe('ChatMessageService.send (#1545)', () => {
       expect(db.$transaction).toHaveBeenCalledTimes(1);
       expect(order.slice(-2)).toEqual(['transaction ends', 'db: key again']);
       expect(tx.eventChatState.upsert).not.toHaveBeenCalled();
+      // The winner's send announced the message.
+      expect(emitter.emit).not.toHaveBeenCalled();
     });
 
     it('throws the violation on when no message under the key explains it, logging no text', async () => {
@@ -760,6 +776,7 @@ describe('ChatMessageService.send (#1545)', () => {
         'tx: insert',
         'tx: last read',
         'transaction ends',
+        'emit',
         'db: message',
         'db: names',
       ]);
@@ -781,6 +798,7 @@ describe('ChatMessageService.send (#1545)', () => {
         'tx: insert',
         'tx: last read',
         'transaction ends',
+        'emit',
         'db: message',
       ]);
     });
@@ -836,6 +854,7 @@ describe('ChatMessageService.send (#1545)', () => {
           select: { id: true },
         });
         nothingWritten();
+        expect(emitter.emit).not.toHaveBeenCalled();
       },
     );
 
@@ -1147,7 +1166,7 @@ describe('ChatMessageService.send (#1545)', () => {
     it('is the message read by its id once the transaction has ended, as the view reads one', async () => {
       await send();
 
-      expect(order.slice(-2)).toEqual(['transaction ends', 'db: message']);
+      expect(order.slice(-3)).toEqual(['transaction ends', 'emit', 'db: message']);
       expect(db.eventChatMessage.findUnique).toHaveBeenCalledWith({
         where: { id: 'message-8' },
         select: CHAT_MESSAGE_SELECT,
@@ -1165,6 +1184,7 @@ describe('ChatMessageService.send (#1545)', () => {
         id: 'message-8',
         eventId: 'event-1',
         sequence: 8,
+        revision: 1,
         body: `<@ana> ${TEXT}`,
         author: { id: 'user-1', username: 'uma', displayName: 'Uma', avatarUrl: null },
         replyTo: null,
@@ -1176,7 +1196,7 @@ describe('ChatMessageService.send (#1545)', () => {
         deletedAt: null,
       });
 
-      expect(order.slice(-3)).toEqual(['transaction ends', 'db: message', 'db: names']);
+      expect(order.slice(-4)).toEqual(['transaction ends', 'emit', 'db: message', 'db: names']);
       expect(db.eventAttendee.findMany.mock.calls.at(-1)?.[0]?.where).toEqual({
         eventId: 'event-1',
         userId: { in: ['ana'] },
@@ -1198,12 +1218,19 @@ describe('ChatMessageService.send (#1545)', () => {
         id: 'message-8',
         sequence: 8,
         body: 'a reply',
-        replyTo: { id: 'message-0', sequence: 3, body: TEXT, deletedAt: DELETED, author: null },
+        replyTo: { id: 'message-0', sequence: 3, revision: 1, body: TEXT, deletedAt: DELETED, author: null },
       });
 
       const answer = await send({ replyToId: 'message-0', body: 'a reply' });
 
-      expect(answer.replyTo).toEqual({ id: 'message-0', sequence: 3, body: null, author: null, deletedAt: DELETED });
+      expect(answer.replyTo).toEqual({
+        id: 'message-0',
+        sequence: 3,
+        revision: 1,
+        body: null,
+        author: null,
+        deletedAt: DELETED,
+      });
       expect(JSON.stringify(answer)).not.toContain(TEXT);
     });
 
@@ -1212,13 +1239,13 @@ describe('ChatMessageService.send (#1545)', () => {
         id: 'message-8',
         sequence: 8,
         body: 'a reply',
-        replyTo: { id: 'message-0', sequence: 3, body: TEXT, deletedAt: null, author: AUTHOR },
+        replyTo: { id: 'message-0', sequence: 3, revision: 1, body: TEXT, deletedAt: null, author: AUTHOR },
       });
 
       const answer = await send({ replyToId: 'message-0', body: 'a reply' });
 
       expect(answer.replyTo).toMatchObject({ id: 'message-0', body: TEXT, author: { id: 'user-1' } });
-      expect(order.slice(-3)).toEqual(['transaction ends', 'db: message', 'db: parents']);
+      expect(order.slice(-4)).toEqual(['transaction ends', 'emit', 'db: message', 'db: parents']);
       expect(db.eventChatMessage.findMany).toHaveBeenCalledWith({
         where: { eventId: 'event-1', id: { in: ['message-0'] }, AND: [MOCK_RESOURCE_CONDITION] },
         select: { id: true },
@@ -1233,12 +1260,19 @@ describe('ChatMessageService.send (#1545)', () => {
         id: 'message-8',
         sequence: 8,
         body: 'a reply',
-        replyTo: { id: 'message-0', sequence: 3, body: TEXT, deletedAt: null, author: AUTHOR },
+        replyTo: { id: 'message-0', sequence: 3, revision: 1, body: TEXT, deletedAt: null, author: AUTHOR },
       });
 
       const answer = await send({ replyToId: 'message-0', body: 'a reply' });
 
-      expect(answer.replyTo).toEqual({ id: 'message-0', sequence: 3, body: null, author: null, deletedAt: null });
+      expect(answer.replyTo).toEqual({
+        id: 'message-0',
+        sequence: 3,
+        revision: 1,
+        body: null,
+        author: null,
+        deletedAt: null,
+      });
       expect(JSON.stringify(answer)).not.toContain(TEXT);
     });
 
@@ -1255,13 +1289,54 @@ describe('ChatMessageService.send (#1545)', () => {
       written = null;
 
       await expect(send()).rejects.toMatchObject(refusal(Http.NotFound, 'EVENT_CHAT_NOT_FOUND'));
-      expect(order.slice(-2)).toEqual(['transaction ends', 'db: message']);
+      // The message is written, so it is announced though it can't be answered.
+      expect(order.slice(-3)).toEqual(['transaction ends', 'emit', 'db: message']);
     });
 
     it('logs nothing for a message sent', async () => {
       await send({ clientRequestId: 'key-1' });
 
       expect(logged).toEqual([]);
+    });
+  });
+
+  // What the live topic publishes a new message from (#1546). A repeat that
+  // wrote nothing is announced by no one, as asserted beside each above.
+  describe('the domain event (#1546)', () => {
+    it('is emitted once, with the ids, the sequence and no deletion', async () => {
+      await send({ clientRequestId: 'key-1' });
+
+      expect(emitter.emit).toHaveBeenCalledTimes(1);
+      const [name, event] = emitter.emit.mock.calls[0];
+
+      expect(name).toBe('event.chat.message_sent');
+      expect(event).toBeInstanceOf(ChatMessageSentEvent);
+      expect(event.before).toBeNull();
+      expect(event.after).toStrictEqual({
+        id: 'message-8',
+        eventId: 'event-1',
+        authorId: 'user-1',
+        sequence: 8,
+        deletedAt: null,
+      });
+      expect(event.subjectId).toBe('message-8');
+    });
+
+    it('is not emitted when the transaction fails', async () => {
+      const failure = new Error('the write failed');
+      tx.eventChatState.upsert.mockRejectedValue(failure);
+
+      await expect(send()).rejects.toBe(failure);
+      expect(emitter.emit).not.toHaveBeenCalled();
+    });
+
+    it('does not fail the send when a listener throws, logging which event was lost', async () => {
+      emitter.emit.mockImplementation(() => {
+        throw new Error('a listener broke');
+      });
+
+      await expect(send()).resolves.toMatchObject({ id: 'message-8' });
+      expect(logged.map(textOf).join('\n')).toContain('event.chat.message_sent (message message-8)');
     });
   });
 });
@@ -1699,7 +1774,14 @@ describe('ChatMessageService.history (#1545)', () => {
     // of its text or author (#1545). Its replies are read in one query,
     // within the same ceiling as the page.
     it('serves a message replied to that the ceiling hides with no text and no author', async () => {
-      const parent = (id: string, sequence: number) => ({ id, sequence, body: TEXT, deletedAt: null, author: AUTHOR });
+      const parent = (id: string, sequence: number) => ({
+        id,
+        sequence,
+        revision: 1,
+        body: TEXT,
+        deletedAt: null,
+        author: AUTHOR,
+      });
       found = [
         row({ id: 'message-9', sequence: 9, replyTo: parent('message-2', 2) }),
         row({ id: 'message-8', sequence: 8, replyTo: parent('message-1', 1) }),
@@ -1720,9 +1802,9 @@ describe('ChatMessageService.history (#1545)', () => {
       const page = await history();
 
       expect(page.messages.map(({ replyTo }) => replyTo)).toEqual([
-        { id: 'message-2', sequence: 2, body: null, author: null, deletedAt: null },
+        { id: 'message-2', sequence: 2, revision: 1, body: null, author: null, deletedAt: null },
         expect.objectContaining({ id: 'message-1', body: TEXT, author: expect.objectContaining({ id: 'user-1' }) }),
-        { id: 'message-2', sequence: 2, body: null, author: null, deletedAt: null },
+        { id: 'message-2', sequence: 2, revision: 1, body: null, author: null, deletedAt: null },
       ]);
       expect(order).toEqual(['access', 'can', 'ceiling', 'messages', 'ceiling', 'parents']);
       expect(db.eventChatMessage.findMany).toHaveBeenLastCalledWith({
@@ -1738,6 +1820,176 @@ describe('ChatMessageService.history (#1545)', () => {
 
       expect(db.eventChatMessage.findMany).toHaveBeenCalledTimes(1);
     });
+  });
+});
+
+describe('ChatMessageService.forEveryReader (#1546)', () => {
+  let service: ChatMessageService;
+  let db: MockDatabaseService;
+  let ability: MockAbilityService;
+
+  beforeEach(async () => {
+    ability = createMockAbilityService();
+    const ctx = await createTestingModuleWithDb({
+      providers: [
+        ChatMessageService,
+        ScopeComposer,
+        { provide: AbilityService, useValue: ability },
+        { provide: EventEmitter2, useValue: { emit: jest.fn() } },
+      ],
+    });
+
+    service = ctx.module.get(ChatMessageService);
+    db = ctx.db;
+    db.eventAttendee.findMany.mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  // The listener runs with the sender's ability, which says nothing of what
+  // the subscribers read, so nothing is clipped for it.
+  it('serves the message of this event, its quote included, asking no ability', async () => {
+    const parent = {
+      id: 'message-0',
+      sequence: 6,
+      revision: 2,
+      body: 'what they said',
+      deletedAt: null,
+      author: AUTHOR,
+    };
+    db.eventChatMessage.findFirst.mockResolvedValue(row({ replyTo: parent }) as never);
+
+    await expect(service.forEveryReader('event-1', 'message-1')).resolves.toMatchObject({
+      id: 'message-1',
+      revision: 1,
+      body: TEXT,
+      replyTo: { id: 'message-0', revision: 2, body: 'what they said' },
+    });
+    expect(db.eventChatMessage.findFirst.mock.calls).toEqual([
+      [{ where: { id: 'message-1', eventId: 'event-1' }, select: CHAT_MESSAGE_SELECT }],
+    ]);
+    expect(ability.getCurrentResourceConditions).not.toHaveBeenCalled();
+  });
+
+  it('serves a message deleted since as its placeholder', async () => {
+    db.eventChatMessage.findFirst.mockResolvedValue(row({ deletedAt: DELETED, revision: 2 }) as never);
+
+    await expect(service.forEveryReader('event-1', 'message-1')).resolves.toMatchObject({
+      body: null,
+      revision: 2,
+      deletedAt: DELETED,
+    });
+  });
+
+  it('answers null for a message the event does not have', async () => {
+    db.eventChatMessage.findFirst.mockResolvedValue(null as never);
+
+    await expect(service.forEveryReader('event-1', 'message-1')).resolves.toBeNull();
+  });
+});
+
+// The live topic admits only who reads the whole chat, since a frame goes to
+// every subscriber (#1546).
+describe('ChatMessageService.isWholeChatReadable (#1546)', () => {
+  let service: ChatMessageService;
+  let db: MockDatabaseService;
+  let can: jest.Mock;
+
+  /** The conditions the ability's rules on reading a chat message carry, an allow for each event and then any denials. */
+  let rules: { conditions: object; inverted?: boolean }[];
+
+  /** The counts: every message of the chat, then those the ceiling reads. */
+  let counts: [number, number];
+
+  beforeEach(async () => {
+    counts = [0, 0];
+    rules = [{ conditions: { eventId: 'event-1' } }, { conditions: { id: 'message-1' }, inverted: true }];
+    can = jest.fn().mockReturnValue(true);
+    const readsChat = { action: Action.read, subject: ResourceType.EventChatMessage };
+    const abilityService = Object.assign(createMockAbilityService(), {
+      currentActorCan: can,
+      // The carve-out every user's ability holds comes first, as the factory builds it.
+      getCurrentAbilities: () => [
+        createPrismaAbility<AppAbility>([
+          { action: Action.manage, subject: ResourceType.EventChatMessage, inverted: true },
+          ...rules.map((rule) => ({ ...readsChat, ...rule })),
+        ]),
+      ],
+    });
+
+    const ctx = await createTestingModuleWithDb({
+      providers: [
+        ChatMessageService,
+        ScopeComposer,
+        { provide: AbilityService, useValue: abilityService },
+        { provide: EventEmitter2, useValue: { emit: jest.fn() } },
+      ],
+    });
+
+    service = ctx.module.get(ChatMessageService);
+    db = ctx.db;
+    db.eventChatMessage.count.mockImplementation((async ({ where }: { where: object }) =>
+      'AND' in where ? counts[1] : counts[0]) as never);
+    db.$transaction.mockImplementation((async (queries: Promise<unknown>[]) => Promise.all(queries)) as never);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  // A message not written yet has no id, so an allow pinned to one message
+  // can't stand for the chat.
+  it('asks the ability for a message of this event that has no id, and reads nothing when refused', async () => {
+    can.mockReturnValue(false);
+
+    await expect(service.isWholeChatReadable('event-1')).resolves.toBe(false);
+    expect(can).toHaveBeenCalledWith(Action.read, ResourceType.EventChatMessage, { id: '', eventId: 'event-1' });
+    expect(db.eventChatMessage.count).not.toHaveBeenCalled();
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
+  // Every subscriber without a direct permission, so a re-check of a long chat
+  // with many subscribers counts nothing.
+  it('counts nothing when no rule looks past the event', async () => {
+    rules = [{ conditions: { eventId: 'event-1' } }, { conditions: { eventId: 'event-2' } }];
+
+    await expect(service.isWholeChatReadable('event-1')).resolves.toBe(true);
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['pins a message', { id: 'message-1' }],
+    ['names more than the event', { eventId: 'event-1', authorId: 'user-2' }],
+    ['nests what it names', { OR: [{ id: 'message-1' }] }],
+  ])('counts the chat when a denial %s', async (_name, conditions) => {
+    rules = [{ conditions: { eventId: 'event-1' } }, { conditions, inverted: true }];
+    counts = [3, 2];
+
+    await expect(service.isWholeChatReadable('event-1')).resolves.toBe(false);
+    expect(db.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<[string, [number, number], boolean]>([
+    ['hides one message of the chat', [3, 2], false],
+    ['reads every message', [3, 3], true],
+    ['has none to hide', [0, 0], true],
+  ])('answers whether the ceiling %s', async (_name, found, expected) => {
+    counts = found;
+
+    await expect(service.isWholeChatReadable('event-1')).resolves.toBe(expected);
+  });
+
+  it('counts the chat and what the ceiling reads of it, from one snapshot', async () => {
+    await service.isWholeChatReadable('event-1');
+
+    expect(db.eventChatMessage.count.mock.calls).toEqual([
+      [{ where: { eventId: 'event-1' } }],
+      [{ where: { eventId: 'event-1', AND: [MOCK_RESOURCE_CONDITION] } }],
+    ]);
+    expect(db.$transaction).toHaveBeenCalledTimes(1);
+    expect(db.$transaction.mock.calls[0]).toEqual([expect.any(Array), { isolationLevel: 'RepeatableRead' }]);
   });
 });
 
@@ -2085,6 +2337,7 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
         id: 'message-1',
         eventId: 'event-1',
         sequence: 7,
+        revision: 1,
         body: TEXT,
         author: { id: 'user-1', username: 'uma', displayName: 'Uma', avatarUrl: null },
         replyTo: null,
@@ -2095,7 +2348,7 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
         editedAt: EDITED,
         deletedAt: null,
       });
-      expect(order.slice(-2)).toEqual(['transaction ends', 'db: answer']);
+      expect(order.slice(-3)).toEqual(['transaction ends', 'emit', 'db: answer']);
       expect(db.eventChatMessage.findUnique).toHaveBeenLastCalledWith({
         where: { id: 'message-1' },
         select: CHAT_MESSAGE_SELECT,
@@ -2105,13 +2358,15 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
     // The answer holds the message replied to to the caller's ceiling, as the
     // history does: one it hides keeps its id and place alone (#1545).
     it('answers a reply with no text and no author of a message it answers that the caller does not read', async () => {
-      answered = row({ replyTo: { id: 'message-0', sequence: 3, body: TEXT, deletedAt: null, author: AUTHOR } });
+      answered = row({
+        replyTo: { id: 'message-0', sequence: 3, revision: 1, body: TEXT, deletedAt: null, author: AUTHOR },
+      });
       db.eventChatMessage.findMany.mockResolvedValue([] as never);
 
       const answer = await ask();
 
       expect(answer).toMatchObject({
-        replyTo: { id: 'message-0', sequence: 3, body: null, author: null, deletedAt: null },
+        replyTo: { id: 'message-0', sequence: 3, revision: 1, body: null, author: null, deletedAt: null },
       });
       expect(db.eventChatMessage.findMany).toHaveBeenCalledWith({
         where: { eventId: 'event-1', id: { in: ['message-0'] }, AND: [MOCK_RESOURCE_CONDITION] },
@@ -2162,14 +2417,56 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
         'tx: readers',
         'tx: write',
         'transaction ends',
+        'emit',
         'db: answer',
       ]);
     });
 
-    it('emits nothing', async () => {
-      await edit();
+    describe('the domain event (#1546)', () => {
+      it('is emitted once the edit commits, with the same ids before and after', async () => {
+        await edit();
 
-      nothingEmitted();
+        expect(order.slice(-3)).toEqual(['transaction ends', 'emit', 'db: answer']);
+        expect(emitter.emit).toHaveBeenCalledTimes(1);
+        const [name, event] = emitter.emit.mock.calls[0];
+        const ids = { id: 'message-1', eventId: 'event-1', authorId: 'user-1', sequence: 7, deletedAt: null };
+
+        expect(name).toBe('event.chat.message_edited');
+        expect(event).toBeInstanceOf(ChatMessageEditedEvent);
+        expect(event.before).toStrictEqual(ids);
+        expect(event.after).toStrictEqual(ids);
+        expect(event.subjectId).toBe('message-1');
+      });
+
+      it('is emitted though the message cannot be read back', async () => {
+        answered = null;
+
+        await expect(edit()).rejects.toMatchObject(refusal(Http.NotFound, 'EVENT_CHAT_NOT_FOUND'));
+        expect(emitter.emit).toHaveBeenCalledTimes(1);
+      });
+
+      it('is not emitted when the transaction fails to commit', async () => {
+        commitError = new Error('the commit failed');
+
+        await expect(edit()).rejects.toBe(commitError);
+        nothingEmitted();
+      });
+
+      it('is not emitted for a message deleted while the write waited', async () => {
+        changed = 0;
+
+        await expect(edit()).rejects.toMatchObject(refusal(Http.Conflict, 'EVENT_CHAT_MESSAGE_DELETED'));
+        nothingEmitted();
+      });
+
+      it('does not fail the edit when a listener throws, logging which event was lost', async () => {
+        emitter.emit.mockImplementation(() => {
+          throw new Error('a listener broke');
+        });
+
+        await expect(edit()).resolves.toMatchObject({ id: 'message-1' });
+        expect(logged.map(textOf).join('\n')).toContain('event.chat.message_edited (message message-1)');
+      });
     });
 
     describe('the refusals', () => {
@@ -2295,7 +2592,7 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
 
         expect(write()).toStrictEqual({
           where: { id: 'message-1', eventId: 'event-1', authorId: 'user-1', deletedAt: null },
-          data: { body: TEXT, editedAt: NOW },
+          data: { body: TEXT, editedAt: NOW, revision: { increment: 1 } },
         });
       });
 
@@ -2311,7 +2608,7 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
 
         await edit();
 
-        expect(write().data).toEqual({ body: TEXT, editedAt: NOW });
+        expect(write().data).toEqual({ body: TEXT, editedAt: NOW, revision: { increment: 1 } });
       });
 
       it('writes the text as it renders, not as it was sent', async () => {
@@ -2337,6 +2634,7 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
           'render',
           'tx: write',
           'transaction ends',
+          'emit',
           'db: answer',
         ]);
       });
@@ -2349,6 +2647,7 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
         await expect(edit(TEXT)).resolves.toMatchObject({ id: 'message-1', editedAt: null });
         expect(order).not.toContain('tx: write');
         nothingWritten();
+        nothingEmitted();
       });
 
       // The rendered text is compared, not what was sent.
@@ -2404,7 +2703,7 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
 
           await edit(sent);
 
-          expect(write().data).toEqual({ body: stored, editedAt: NOW });
+          expect(write().data).toEqual({ body: stored, editedAt: NOW, revision: { increment: 1 } });
         },
       );
 
@@ -2447,6 +2746,7 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
         'tx: message',
         'tx: write',
         'transaction ends',
+        'emit',
         'emit',
         'db: answer',
       ]);
@@ -2532,7 +2832,7 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
           [
             {
               where: { id: 'message-1', eventId: 'event-1', deletedAt: null },
-              data: { body: null, deletedAt: NOW },
+              data: { body: null, deletedAt: NOW, revision: { increment: 1 } },
             },
           ],
         ]);
@@ -2598,9 +2898,11 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
     describe('the event', () => {
       const SNAPSHOT = { id: 'message-1', eventId: 'event-1', authorId: 'user-2', sequence: 7 };
 
-      /** The one event emitted. */
+      const emittedNames = (): string[] => emitter.emit.mock.calls.map(([name]) => name as string);
+
+      /** The audited removal, which a delete of someone else's message emits first. */
       const emitted = (): [string, ChatMessageRemovedEvent] => {
-        expect(emitter.emit).toHaveBeenCalledTimes(1);
+        expect(emittedNames()).toEqual(['event.chat.message_removed', 'event.chat.message_deleted']);
 
         return emitter.emit.mock.calls[0];
       };
@@ -2618,6 +2920,12 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
         expect(event.before).toStrictEqual({ ...SNAPSHOT, authorId, deletedAt: null });
         expect(event.after).toStrictEqual({ ...SNAPSHOT, authorId, deletedAt: NOW });
         expect(event.subjectId).toBe('message-1');
+
+        // And for the live topic, whoever's message it was (#1546).
+        const [, deletion] = emitter.emit.mock.calls[1];
+        expect(deletion).toBeInstanceOf(ChatMessageDeletedEvent);
+        expect(deletion.before).toStrictEqual({ ...SNAPSHOT, authorId, deletedAt: null });
+        expect(deletion.after).toStrictEqual({ ...SNAPSHOT, authorId, deletedAt: NOW });
       });
 
       // The clock moves on while the caller's access is read, so when the
@@ -2650,21 +2958,24 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
 
         const [, event] = emitted();
 
-        expect(JSON.stringify(event)).not.toContain(TEXT);
+        expect(JSON.stringify(emitter.emit.mock.calls)).not.toContain(TEXT);
         expect(Object.keys(event.before).sort()).toEqual(['authorId', 'deletedAt', 'eventId', 'id', 'sequence']);
         expect(Object.keys(event.after).sort()).toEqual(['authorId', 'deletedAt', 'eventId', 'id', 'sequence']);
       });
 
+      // An author taking their own message back is not moderation, so nothing
+      // audited is emitted, and followers are still told (#1546).
       it.each([
         ['an author', PARTICIPANT],
         ['an event moderator', EVENT_MODERATOR],
-      ])("is not emitted for %s's own message", async (_name, held) => {
+      ])("emits only the deletion, not the removal, for %s's own message", async (_name, held) => {
         access(held);
 
         await remove();
 
         expect(tx.eventChatMessage.updateMany).toHaveBeenCalledTimes(1);
-        nothingEmitted();
+        expect(emittedNames()).toEqual(['event.chat.message_deleted']);
+        expect(emitter.emit.mock.calls[0][1]).toBeInstanceOf(ChatMessageDeletedEvent);
       });
 
       // Nothing is announced that did not happen.
@@ -2700,6 +3011,7 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
 
         await expect(remove()).resolves.toMatchObject({ body: null, deletedAt: NOW });
         expect(logged.map(textOf).join('\n')).toContain('event.chat.message_removed (message message-1)');
+        expect(logged.map(textOf).join('\n')).toContain('event.chat.message_deleted (message message-1)');
       });
     });
   });

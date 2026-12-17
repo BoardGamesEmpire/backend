@@ -58,7 +58,9 @@ export class EventChatController {
       'place in the chat, and never by page number: `before` reads the messages below a sequence, newest first, ' +
       '`after` the messages above it, oldest first, and neither reads the newest, newest first. Both together ' +
       'answer 400 `EVENT_CHAT_CURSOR_CONFLICT`. `pagination` carries `hasMore` and `limit`, and no total. A ' +
-      'deleted message is in the page, with no text. `occurrenceId` keeps the messages tagged with that ' +
+      'deleted message is in the page, with no text. An edit or a delete keeps the message’s sequence, so `after` ' +
+      'finds new messages only: a client that was away also reads again the pages it holds, and keeps each ' +
+      'message’s newer copy by `revision`. `occurrenceId` keeps the messages tagged with that ' +
       'occurrence. Who may read is the event policy’s `chatReadAccess`, read live with the caller’s RSVP and ' +
       `event role: ${CHAT_ACCESS_LEVELS_DESCRIPTION} Only the event’s attendees take part: a server ` +
       'role, the Owner’s included, gives no way in (ADR 0009), and an API key has no chat of its own. Hosts, ' +

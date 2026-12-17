@@ -28,6 +28,7 @@ const row = (overrides: Partial<ChatMessageRow> = {}): ChatMessageRow => ({
   id: 'message-1',
   eventId: 'event-1',
   sequence: 7,
+  revision: 1,
   body: 'hello',
   clientRequestId: null,
   occurrenceId: null,
@@ -45,6 +46,7 @@ const row = (overrides: Partial<ChatMessageRow> = {}): ChatMessageRow => ({
 const parent = (overrides: Partial<ParentRow> = {}): ParentRow => ({
   id: 'message-0',
   sequence: 3,
+  revision: 1,
   body: 'first',
   deletedAt: null,
   author: BO,
@@ -75,6 +77,7 @@ describe('CHAT_MESSAGE_SELECT (#1545)', () => {
         'occurrenceStartDate',
         'occurrenceTagged',
         'replyTo',
+        'revision',
         'sequence',
       ].sort(),
     );
@@ -99,7 +102,7 @@ describe('CHAT_MESSAGE_SELECT (#1545)', () => {
     expect(CHAT_MESSAGE_SELECT.author).toEqual({ select: user });
     expect(CHAT_MESSAGE_SELECT.author.select).toBe(ATTENDEE_USER_AND_ROLE_INCLUDE.user.select);
     expect(CHAT_MESSAGE_SELECT.replyTo).toEqual({
-      select: { id: true, sequence: true, body: true, deletedAt: true, author: { select: user } },
+      select: { id: true, sequence: true, revision: true, body: true, deletedAt: true, author: { select: user } },
     });
   });
 });
@@ -131,6 +134,7 @@ describe('toChatMessageDtos (#1545)', () => {
         id: 'message-1',
         eventId: 'event-1',
         sequence: 7,
+        revision: 1,
         body: 'hello',
         author: {
           id: 'ana',
@@ -147,6 +151,27 @@ describe('toChatMessageDtos (#1545)', () => {
         deletedAt: null,
       },
     ]);
+  });
+
+  // The higher revision is the newer copy, whatever order frames and answers
+  // arrive in (#1546). The quote carries its own, so a late reply can't show a
+  // deleted message's text again.
+  it('serves the revision of a message and of the message it replies to (#1546)', async () => {
+    const [message] = await view(row({ revision: 3, replyTo: parent({ revision: 2 }) }));
+
+    expect(message.revision).toBe(3);
+    expect(message.replyTo?.revision).toBe(2);
+  });
+
+  it('keeps the revision of a message replied to that the caller does not read (#1546)', async () => {
+    const [message] = await toChatMessageDtos(
+      db as unknown as Prisma.TransactionClient,
+      'event-1',
+      [row({ replyTo: parent({ revision: 4 }) })],
+      new Set(['message-0']),
+    );
+
+    expect(message.replyTo).toMatchObject({ revision: 4, body: null, author: null });
   });
 
   it('keeps the order of the rows it is given', async () => {
@@ -195,6 +220,7 @@ describe('toChatMessageDtos (#1545)', () => {
       expect(message.replyTo).toEqual({
         id: 'message-0',
         sequence: 3,
+        revision: 1,
         body: 'first',
         author: { id: 'bo', username: 'bo', displayName: null, avatarUrl: null },
         deletedAt: null,
@@ -230,7 +256,14 @@ describe('toChatMessageDtos (#1545)', () => {
         new Set(['message-0']),
       );
 
-      expect(hidden.replyTo).toEqual({ id: 'message-0', sequence: 3, body: null, author: null, deletedAt: null });
+      expect(hidden.replyTo).toEqual({
+        id: 'message-0',
+        sequence: 3,
+        revision: 1,
+        body: null,
+        author: null,
+        deletedAt: null,
+      });
       expect(shown.replyTo).toMatchObject({ id: 'message-1', body: 'first', author: { id: 'bo' } });
     });
   });
