@@ -587,7 +587,12 @@ describe('signing in from a native app (#1019)', () => {
       const exchange = await exchangeAppSignInCode(baseUrl, { code, code_verifier: verifier });
 
       expect(exchange.status).toBe(403);
-      await expect(exchange.json()).resolves.toMatchObject({ code: 'BANNED_USER' });
+      // The catalog's message, not better-auth's fixed English (#1056).
+      await expect(exchange.json()).resolves.toMatchObject({
+        code: 'BANNED_USER',
+        message:
+          "You're banned from this server, so you can't sign in. If you think that's a mistake, contact the server's admin",
+      });
       await expect(apiCacheHas(`auth_active-sessions-${userId}`)).resolves.toBe(false);
     });
   });

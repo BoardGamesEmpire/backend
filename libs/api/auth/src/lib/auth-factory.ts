@@ -27,7 +27,7 @@ import {
 import type { User } from 'better-auth/types';
 import type { I18nService } from 'nestjs-i18n';
 import process from 'node:process';
-import { ADMIN_PLUGIN_OPTIONS } from './access/admin-roles';
+import { adminPluginOptions } from './access/admin-roles';
 import { createApiKeyRouteBlock } from './api-key-route-block';
 import { appSignIn } from './app-sign-in';
 import type { CompleteAuthStorage } from './auth-storage';
@@ -213,7 +213,7 @@ export function authFactory(
     // for every principal while the route and `Session.impersonatedBy` stay in
     // place. `adminUserIds` must never be added here — `hasPermission`
     // short-circuits it ahead of the role map.
-    admin(ADMIN_PLUGIN_OPTIONS),
+    admin(adminPluginOptions(gateDeps.render)),
     anonymous(),
     // The plugin's per-key rate limit is off (#529). Its default, 10 requests
     // a day, was every key's limit, since only a server-side call can set one

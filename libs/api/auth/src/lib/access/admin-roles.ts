@@ -1,3 +1,4 @@
+import type { I18nPath } from '@bge/i18n';
 import { adminAc, defaultAc, userAc } from 'better-auth/plugins/admin/access';
 
 /**
@@ -60,14 +61,20 @@ export const ADMIN_PLUGIN_ROLES = Object.freeze({
 /**
  * The complete options object for `admin()`.
  *
- * Exported as a whole rather than spread at the call site so that the
+ * Built here as a whole rather than spread at the call site so that the
  * load-bearing negative invariant is testable instead of a comment:
  * **`adminUserIds` must never appear here.** `hasPermission` short-circuits
  * `true` for any id in that list *before* consulting the role map, which would
  * void the block entirely — and no end-to-end test can catch it, because a
  * suite's principals are freshly minted random users that would never be on
  * such a list. This module's spec asserts the key's absence.
+ *
+ * `bannedUserMessage` replaces better-auth's fixed English, which a banned
+ * user is refused with on every sign-in path, by the catalog's (#1056).
  */
-export const ADMIN_PLUGIN_OPTIONS = Object.freeze({
-  roles: ADMIN_PLUGIN_ROLES,
-});
+export function adminPluginOptions(render: (key: I18nPath) => string) {
+  return Object.freeze({
+    roles: ADMIN_PLUGIN_ROLES,
+    bannedUserMessage: render('errors.auth.user_banned'),
+  });
+}
