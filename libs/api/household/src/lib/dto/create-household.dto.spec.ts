@@ -89,6 +89,14 @@ describe('CreateHouseholdDto', () => {
       ]);
     });
 
+    // Postgres refuses a null character in text, so the key answers 400 here
+    // rather than 500 from the database (#1654).
+    it('rejects a key containing a null character (#1654)', async () => {
+      await expect(propertiesWithErrors({ ...VALID_PAYLOAD, clientRequestId: 'a\u0000b' })).resolves.toEqual([
+        'clientRequestId',
+      ]);
+    });
+
     it('accepts a key at the length cap', async () => {
       const key = 'k'.repeat(MAX_CLIENT_REQUEST_ID_LENGTH);
 

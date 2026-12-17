@@ -240,6 +240,14 @@ describe('CreateFeedbackReportDto', () => {
       expect(hasErrorFor(errors, 'clientRequestId')).toBe(true);
     });
 
+    // Postgres refuses a null character in text, so the key answers 400 here
+    // rather than 500 from the database (#1654).
+    it('rejects a key containing a null character (#1654)', async () => {
+      const errors = await validatePayload({ ...VALID_BUG_PAYLOAD, clientRequestId: 'a\u0000b' });
+
+      expect(hasErrorFor(errors, 'clientRequestId')).toBe(true);
+    });
+
     it('accepts a key exactly at the length cap', async () => {
       const errors = await validatePayload({
         ...VALID_BUG_PAYLOAD,

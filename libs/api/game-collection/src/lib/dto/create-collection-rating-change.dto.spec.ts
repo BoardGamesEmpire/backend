@@ -48,6 +48,14 @@ describe('CreateCollectionRatingChangeDto (#1231)', () => {
     ]);
   });
 
+  // Postgres refuses a null character in text, so the key answers 400 here
+  // rather than 500 from the database (#1654).
+  it('refuses a clientRequestId containing a null character (#1654)', async () => {
+    await expect(propertiesWithErrors({ clientRequestId: 'a\u0000b', occurredOn: '2019', rating: 5 })).resolves.toEqual(
+      ['clientRequestId'],
+    );
+  });
+
   it('refuses a field it does not know', async () => {
     await expect(propertiesWithErrors({ occurredOn: '2019', rating: 5, retractedAt: null })).resolves.toEqual([
       'retractedAt',

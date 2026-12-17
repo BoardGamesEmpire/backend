@@ -66,6 +66,12 @@ describe('CreateStoreDto (#933)', () => {
     expect(failed((await check({ name: 'S', clientRequestId: '  ' })).errors)).toEqual(['clientRequestId']);
   });
 
+  // Postgres refuses a null character in text, so the key answers 400 here
+  // rather than 500 from the database (#1654).
+  it('refuses a client request id containing a null character (#1654)', async () => {
+    expect(failed((await check({ name: 'S', clientRequestId: 'a\u0000b' })).errors)).toEqual(['clientRequestId']);
+  });
+
   // Read as sent: implicit conversion would turn 5 into '5' and let it pass.
   it('refuses a name that is not a string', async () => {
     expect(failed((await check({ name: 5 })).errors)).toEqual(['name']);

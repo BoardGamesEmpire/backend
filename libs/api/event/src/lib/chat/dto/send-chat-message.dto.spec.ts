@@ -198,6 +198,8 @@ describe('SendChatMessageDto (#1545)', () => {
       });
     });
 
+    // ClientRequestIdProperty refuses it for every keyed create, so the send
+    // stacks no check of its own (#1654).
     it('refuses a null character', async () => {
       await expect(keysFor(send('a\u0000b'))).resolves.toEqual({
         'clientRequestId.notContains': 'validation.noNullCharacter',
