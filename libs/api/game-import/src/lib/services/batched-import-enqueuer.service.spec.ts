@@ -80,6 +80,16 @@ describe('BatchedImportEnqueuerService (#928)', () => {
     expect(flowProducer.addBulk).not.toHaveBeenCalled();
   });
 
+  // Rows written first would stay Pending with no job to run them.
+  it('writes no row when the DataGateway lookup fails', async () => {
+    const dbDown = new Error('connection reset');
+    findUnique.mockRejectedValue(dbDown);
+
+    await expect(service.enqueue(input)).rejects.toBe(dbDown);
+
+    expect(create).not.toHaveBeenCalled();
+  });
+
   // Each game is its own import batch, as if imported alone, so batch
   // completion, an added base game and the events don't change.
   it('creates one Pending Job row per game, each in its own import batch, as the game the batch asked for', async () => {

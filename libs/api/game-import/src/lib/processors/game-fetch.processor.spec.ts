@@ -35,7 +35,7 @@ describe('GameFetchProcessor', () => {
   let batchCompletion: { checkAndEmit: jest.Mock };
   let runWith: jest.Mock;
   let fetchGame: jest.Mock;
-  let batchedFetch: { run: jest.Mock };
+  let batchedFetch: { isHandedOff: jest.Mock; run: jest.Mock };
 
   const payload: GameFetchJobPayload = {
     jobId: 'job-1',
@@ -92,7 +92,7 @@ describe('GameFetchProcessor', () => {
     batchCompletion = { checkAndEmit: jest.fn().mockResolvedValue(undefined) };
     runWith = jest.fn((_init: unknown, fn: () => unknown) => fn());
 
-    batchedFetch = { run: jest.fn().mockResolvedValue(undefined) };
+    batchedFetch = { isHandedOff: jest.fn().mockResolvedValue(false), run: jest.fn().mockResolvedValue(undefined) };
 
     processor = new GameFetchProcessor(
       db as unknown as DatabaseService,
@@ -916,6 +916,20 @@ describe('GameFetchProcessor', () => {
       expect(db.job.updateMany).toHaveBeenCalledTimes(2);
       expect(db.job.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({ where: { id: 'job-1', status: { in: [JobStatus.Pending, JobStatus.Running] } } }),
+      );
+    });
+
+    // The job's data can still name a game handed off, after a crash between
+    // adding its import job and narrowing, or a narrowing write that failed.
+    // Its import job is about to complete the row; a Failed row would stop it.
+    it('fails no row of a game an import job owns', async () => {
+      batchedFetch.isHandedOff.mockImplementation(async (game: { jobId: string }) => game.jobId === 'job-1');
+
+      await processor.onFailed(makeBatchedJob({ attemptsMade: 3, attempts: 3 }), new Error('14 UNAVAILABLE'));
+
+      expect(db.job.updateMany).toHaveBeenCalledTimes(1);
+      expect(db.job.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: 'job-2', status: { in: [JobStatus.Pending, JobStatus.Running] } } }),
       );
     });
 

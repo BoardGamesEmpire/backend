@@ -69,6 +69,10 @@ export class BatchedImportEnqueuerService {
       return { jobs: [] };
     }
 
+    // Read before any row is written: a lookup that fails then leaves no
+    // Pending row behind with no job to run it (#928).
+    const maxIds = await this.batchedFetchLimit(input.gatewayId);
+
     const initiatorType = input.userId ? InitiatorType.User : InitiatorType.System;
     const games = await this.createJobRows(externalIds, input, initiatorType);
 
@@ -82,8 +86,6 @@ export class BatchedImportEnqueuerService {
         (input.userId ? { kind: 'user', userId: input.userId } : { kind: 'system', reason: 'game-import' }),
       correlationId: input.correlationId,
     };
-
-    const maxIds = await this.batchedFetchLimit(input.gatewayId);
 
     if (maxIds === null) {
       await this.flowProducer.addBulk(

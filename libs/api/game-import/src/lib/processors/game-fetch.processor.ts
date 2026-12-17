@@ -312,8 +312,11 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
   /**
    * Fails the row of each game a batched fetch still holds. The job narrows
    * its games before it fails, so a game it handed off or failed already is
-   * not among them. Each row is guarded on its own, so one failed write
-   * leaves no other row Running (#928).
+   * normally not among them. The job's data can still name one an import job
+   * owns, such as after a crash between adding the import job and narrowing,
+   * or a narrowing write that failed: the queue decides, and a game an import
+   * job owns is left to it. Each row is guarded on its own, so one failed
+   * write leaves no other row Running (#928).
    */
   private async onBatchedFetchFailed(job: Job<BatchedFetchJobPayload>, error: Error): Promise<void> {
     this.logger.error(
@@ -325,7 +328,14 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
       await guardWorkerEvent(
         this.logger,
         `batched fetch job ${job.id} game ${game.jobId} terminal-failure handling`,
-        () => this.runInActorScope(job, () => this.failure.fail(batchedFetchGameContext(job.data, game), error)),
+        () =>
+          this.runInActorScope(job, async () => {
+            if (await this.batchedFetch.isHandedOff(game)) {
+              return;
+            }
+
+            await this.failure.fail(batchedFetchGameContext(job.data, game), error);
+          }),
       );
     }
   }

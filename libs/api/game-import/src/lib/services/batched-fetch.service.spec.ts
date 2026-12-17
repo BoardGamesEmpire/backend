@@ -17,6 +17,7 @@ import { ImportJobOrigin } from '../interfaces/import-job.interface';
 import { GatewayFetchFailedError } from '../utils/gateway-fetch-failed.error';
 import { GatewayGameNotFoundError } from '../utils/gateway-game-not-found.error';
 import { GatewayThrottledTooLongError } from '../utils/gateway-throttled-too-long.error';
+import { LostLockError } from '../utils/lost-lock.error';
 import { BatchedFetchService } from './batched-fetch.service';
 import type { FetchJobFailureService } from './fetch-job-failure.service';
 
@@ -26,7 +27,7 @@ describe('BatchedFetchService (#928)', () => {
   let gatewayRegistry: { reportFailure: jest.Mock; reportSuccess: jest.Mock; resolve: jest.Mock };
   let events: { emit: jest.Mock };
   let failure: { fail: jest.Mock };
-  let importQueue: { add: jest.Mock };
+  let importQueue: { add: jest.Mock; getJob: jest.Mock };
   let flowProducer: { addBulk: jest.Mock };
   let fetchGames: jest.Mock;
 
@@ -108,7 +109,7 @@ describe('BatchedFetchService (#928)', () => {
     };
     events = { emit: jest.fn() };
     failure = { fail: jest.fn().mockResolvedValue(undefined) };
-    importQueue = { add: jest.fn().mockResolvedValue(undefined) };
+    importQueue = { add: jest.fn().mockResolvedValue(undefined), getJob: jest.fn().mockResolvedValue(undefined) };
     flowProducer = { addBulk: jest.fn().mockResolvedValue(undefined) };
 
     service = new BatchedFetchService(
@@ -385,6 +386,25 @@ describe('BatchedFetchService (#928)', () => {
 
     // A stream that ends without answering every id broke the FetchGames
     // contract: the DataGateway failed the call, it wasn't throttled.
+    // The call failed, so it counts toward auto-disable, but every game was
+    // answered: none is left to retry, and the job completes.
+    it('reports the failure of a stream that errors after answering every game, and completes', async () => {
+      const outage = new Error('14 UNAVAILABLE');
+      fetchGames.mockReturnValue(
+        concat(
+          from([found('ext-1'), notFound('ext-2'), found('ext-3')]),
+          throwError(() => outage),
+        ),
+      );
+      const job = makeJob();
+
+      await expect(service.run(job, 'token-1')).resolves.toBeUndefined();
+
+      expect(importQueue.add).toHaveBeenCalledTimes(2);
+      expect(gatewayRegistry.reportFailure).toHaveBeenCalledWith('bgg', outage);
+      expect(gatewayRegistry.reportSuccess).not.toHaveBeenCalled();
+    });
+
     it('reads a stream that completes with games unanswered as a failed call', async () => {
       fetchGames.mockReturnValue(of(found('ext-1')));
       const job = makeJob();
@@ -481,7 +501,8 @@ describe('BatchedFetchService (#928)', () => {
     it('saves nothing to the job when the attempt lost its lock, and still moves it to delayed', async () => {
       fetchGames.mockReturnValue(from([throttled('ext-1', 30 * SECOND), throttled('ext-2'), throttled('ext-3')]));
       const job = makeJob();
-      jest.mocked(job.extendLock).mockResolvedValue(0);
+      // Held when the answers came, lapsed by the time the job delays.
+      jest.mocked(job.extendLock).mockResolvedValueOnce(1).mockResolvedValue(0);
 
       await expect(service.run(job, 'token-1')).rejects.toBeInstanceOf(DelayedError);
 
@@ -543,5 +564,81 @@ describe('BatchedFetchService (#928)', () => {
 
     expect(fetchGames).toHaveBeenCalledWith(expect.objectContaining({ externalIds: ['ext-3'] }));
     expect(importQueue.add).toHaveBeenCalledTimes(1);
+  });
+
+  describe('games the job no longer holds (#928)', () => {
+    // An earlier attempt handed the game off, or failed it, then stopped
+    // before narrowing. Fetching it again could fail a row its import job is
+    // about to complete, or import a game the user was told had failed.
+    it('drops a game an import job owns, or whose row is no longer Running, before the call', async () => {
+      db.job.updateMany.mockResolvedValue({ count: 0 });
+      db.job.findUnique.mockImplementation(async ({ where }: { where: { id: string } }) => ({
+        status: where.id === 'job-2' ? JobStatus.Failed : JobStatus.Running,
+      }));
+      importQueue.getJob.mockImplementation(async (jobId: string) => (jobId === 'job-1' ? { id: jobId } : undefined));
+      fetchGames.mockReturnValue(of(found('ext-3')));
+      const job = makeJob();
+
+      await service.run(job, 'token-1');
+
+      expect(fetchGames).toHaveBeenCalledWith(expect.objectContaining({ externalIds: ['ext-3'] }));
+      expect(games(job)).toEqual(['ext-3']);
+      expect(extractJobMeta(job.data)).toEqual(meta);
+      expect(importQueue.add).toHaveBeenCalledTimes(1);
+    });
+
+    it('completes without a call when it holds no game', async () => {
+      importQueue.getJob.mockResolvedValue({ id: 'any' });
+      const job = makeJob();
+
+      await expect(service.run(job, 'token-1')).resolves.toBeUndefined();
+
+      expect(gatewayRegistry.resolve).not.toHaveBeenCalled();
+      expect(fetchGames).not.toHaveBeenCalled();
+      expect(games(job)).toEqual([]);
+    });
+
+    // The settings read comes after the hand-off. Were the job not narrowed
+    // first, its `failed` handler would fail the row of a game its import job
+    // is about to complete.
+    it('narrows the job before reading the longest throttled wait', async () => {
+      const dbDown = new Error('connection reset');
+      db.systemSetting.findUnique.mockRejectedValue(dbDown);
+      fetchGames.mockReturnValue(from([found('ext-1'), throttled('ext-2')]));
+      const job = makeJob({ games: [game(1), game(2)] });
+
+      await expect(service.run(job, 'token-1')).rejects.toBe(dbDown);
+
+      expect(importQueue.add).toHaveBeenCalledTimes(1);
+      expect(games(job)).toEqual(['ext-2']);
+    });
+  });
+
+  // BullMQ's stalled-job check queued the job again: the attempt that holds
+  // the lock asks for the games again, and acts on its own answers.
+  describe('an attempt that lost its lock (#928)', () => {
+    it('acts on none of its answers and writes nothing', async () => {
+      fetchGames.mockReturnValue(from([found('ext-1'), notFound('ext-2'), throttled('ext-3')]));
+      const job = makeJob();
+      jest.mocked(job.extendLock).mockResolvedValue(0);
+
+      await expect(service.run(job, 'token-1')).rejects.toBeInstanceOf(LostLockError);
+
+      expect(importQueue.add).not.toHaveBeenCalled();
+      expect(failure.fail).not.toHaveBeenCalled();
+      expect(job.updateData).not.toHaveBeenCalled();
+      expect(job.moveToDelayed).not.toHaveBeenCalled();
+    });
+
+    it('leaves the games alone when it finds the lock gone before narrowing', async () => {
+      importQueue.getJob.mockImplementation(async (jobId: string) => (jobId === 'job-1' ? { id: jobId } : undefined));
+      const job = makeJob();
+      jest.mocked(job.extendLock).mockResolvedValue(0);
+
+      await expect(service.run(job, 'token-1')).rejects.toBeInstanceOf(LostLockError);
+
+      expect(job.updateData).not.toHaveBeenCalled();
+      expect(fetchGames).not.toHaveBeenCalled();
+    });
   });
 });

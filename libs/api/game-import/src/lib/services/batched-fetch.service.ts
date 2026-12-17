@@ -1,4 +1,4 @@
-import { DatabaseService, DataGatewayCapability } from '@bge/database';
+import { DatabaseService, DataGatewayCapability, JobStatus } from '@bge/database';
 import { GatewayRegistryService, GatewayRoutingRefusedError } from '@bge/gateway-registry';
 import type { JobActorMeta } from '@bge/queue-actor-context';
 import { extractJobMeta, wrapJobData } from '@bge/queue-actor-context';
@@ -21,6 +21,8 @@ import type { JobFailureContext } from '../utils/emit-job-failed';
 import { GatewayFetchFailedError } from '../utils/gateway-fetch-failed.error';
 import { GatewayGameNotFoundError } from '../utils/gateway-game-not-found.error';
 import { GatewayThrottledTooLongError } from '../utils/gateway-throttled-too-long.error';
+import { holdsLock } from '../utils/holds-lock';
+import { LostLockError } from '../utils/lost-lock.error';
 import { startFetchJobRow } from '../utils/start-fetch-job-row';
 import { decideThrottleWait, delayJobUntil } from '../utils/throttle-wait';
 import { FetchJobFailureService } from './fetch-job-failure.service';
@@ -40,6 +42,9 @@ interface CallOutcome {
   /** The games the call left unanswered, throttled or answered ERROR, in the job's order. */
   remaining: BatchedFetchGame[];
 
+  /** Whether the call handed off or failed any game: the upstream answered. */
+  settledAny: boolean;
+
   /** The waits the throttled games asked for; undefined where one named none. */
   throttledWaits: (number | undefined)[];
 }
@@ -52,10 +57,15 @@ interface CallOutcome {
  * payload and no fetch child. A game answered not found fails its row, a
  * healthy answer. The games left (throttled, answered ERROR, or never answered
  * because the stream errored) stay in the job, which narrows its data to them
- * before it fails for BullMQ's retry or delays itself until the longest wait
- * the throttled ones asked for. A game the job handed off or failed is no
- * longer in its data, so a retry never adds its import job twice and the
- * job's `failed` handler never fails its row.
+ * as soon as the call's answers are acted on, before it fails for BullMQ's
+ * retry or delays itself until the longest wait the throttled ones asked for.
+ *
+ * A game belongs to its import job once that job exists: both a hand-off and
+ * an ordinary flow add the import job under the game's Job row id. The queue
+ * records that durably, where the job's data can miss it, such as after a
+ * crash between adding the import job and narrowing. So each run first drops
+ * the games an import job owns, or whose row is no longer Running, and the
+ * job's `failed` handler fails no game an import job owns.
  */
 @Injectable()
 export class BatchedFetchService {
@@ -86,25 +96,31 @@ export class BatchedFetchService {
 
     this.logger.log(`${job.name} id=${job.id} gatewayId=${gatewayId} — fetching ${games.length} game(s)`);
 
-    for (const game of games) {
-      await startFetchJobRow(
-        this.db,
-        this.events,
-        batchedFetchGameContext(job.data, game),
-        job.id?.toString(),
-        initiatedAt,
-      );
+    const held = await this.claimGames(job, initiatedAt);
+    await this.narrow(job, held, token);
+
+    if (held.length === 0) {
+      this.logger.log(`${job.name} id=${job.id} gatewayId=${gatewayId} — no game left to fetch`);
+      return;
     }
 
     // As for a fetch job, a resolve that fails for any other reason fails the
     // job for BullMQ to retry, and connect() already counts it.
     const driver = await this.resolveDriver(gatewayId);
     if (!driver) {
-      await this.fallBackToOrdinaryFlows(job, games, meta);
+      await this.fallBackToOrdinaryFlows(job, held, meta);
       return;
     }
 
-    const outcome = await this.fetchGames(job, driver, meta);
+    const outcome = await this.fetchGames(job, driver, meta, token);
+
+    // Narrowed before anything else can fail, such as the settings read or a
+    // report: the job's retry and its `failed` handler then hold only the
+    // games this call left. A call that left none completes the job, and a
+    // rerun after a crash finds each game owned by its import job (#928).
+    if (outcome.remaining.length > 0) {
+      await this.narrow(job, outcome.remaining, token);
+    }
 
     if (outcome.refused) {
       // The answers that came stand. The DataGateway did nothing wrong, so
@@ -113,15 +129,18 @@ export class BatchedFetchService {
       return;
     }
 
-    if (outcome.remaining.length === 0) {
-      this.gatewayRegistry.reportSuccess(gatewayId);
-      this.logger.log(`${job.name} id=${job.id} gatewayId=${gatewayId} — fetch complete`);
-      return;
-    }
-
     if (outcome.failure !== undefined) {
-      await job.updateData({ ...job.data, games: outcome.remaining });
       await this.gatewayRegistry.reportFailure(gatewayId, outcome.failure);
+
+      // A stream can answer every game and then fail. The call failed, so it
+      // counts toward auto-disable, but no game is left to retry (#928).
+      if (outcome.remaining.length === 0) {
+        this.logger.warn(
+          `${job.name} id=${job.id} gatewayId=${gatewayId} — the call failed after answering every game`,
+        );
+        return;
+      }
+
       this.logger.warn(
         `${job.name} id=${job.id} gatewayId=${gatewayId} — the call failed; ${outcome.remaining.length} game(s) left for a retry`,
       );
@@ -129,7 +148,82 @@ export class BatchedFetchService {
       throw outcome.failure;
     }
 
+    if (outcome.remaining.length === 0) {
+      this.gatewayRegistry.reportSuccess(gatewayId);
+      this.logger.log(`${job.name} id=${job.id} gatewayId=${gatewayId} — fetch complete`);
+      return;
+    }
+
     await this.waitOutThrottle(job, outcome, token);
+  }
+
+  /**
+   * Whether an import job owns the game: a hand-off or an ordinary flow added
+   * it, under the game's Job row id. Once it ends, BullMQ may remove it, but
+   * its row is then no longer Running, and nothing fails a row that isn't
+   * (#928).
+   */
+  async isHandedOff(game: BatchedFetchGame): Promise<boolean> {
+    return (await this.importQueue.getJob(game.jobId)) !== undefined;
+  }
+
+  /**
+   * Starts each game's row, and answers the games the job still holds: the
+   * ones whose row is Running and that no import job owns. An earlier attempt
+   * that stopped before narrowing can leave a game handed off, failed or
+   * imported in the job's data. Fetching it again could fail a row its import
+   * job is about to complete, or import a game whose failure the user was told
+   * of (#928).
+   */
+  private async claimGames(job: Job<BatchedFetchJobPayload>, initiatedAt: Date): Promise<BatchedFetchGame[]> {
+    const running: BatchedFetchGame[] = [];
+
+    for (const game of job.data.games) {
+      const status = await startFetchJobRow(
+        this.db,
+        this.events,
+        batchedFetchGameContext(job.data, game),
+        job.id?.toString(),
+        initiatedAt,
+      );
+
+      if (status === JobStatus.Running) {
+        running.push(game);
+      }
+    }
+
+    const handedOff = await Promise.all(running.map((game) => this.isHandedOff(game)));
+
+    return running.filter((_, index) => !handedOff[index]);
+  }
+
+  /**
+   * Narrows the job's data to `games`, the ones it still holds, when that
+   * drops any. An attempt that lost its lock stops instead, so it can't write
+   * over a newer attempt's games (#928).
+   */
+  private async narrow(
+    job: Job<BatchedFetchJobPayload>,
+    games: readonly BatchedFetchGame[],
+    token: string | undefined,
+  ): Promise<void> {
+    if (games.length === job.data.games.length) {
+      return;
+    }
+
+    await this.assertHoldsLock(job, token);
+    await job.updateData({ ...job.data, games: [...games] });
+  }
+
+  /**
+   * Throws LostLockError when this attempt no longer holds the job's lock. A
+   * check before each write the newer attempt could make too: handing off
+   * or failing games, and narrowing the job's data (#928).
+   */
+  private async assertHoldsLock(job: Job<BatchedFetchJobPayload>, token: string | undefined): Promise<void> {
+    if (!(await holdsLock(job, token, this.logger))) {
+      throw new LostLockError(job.name, job.id);
+    }
   }
 
   /**
@@ -163,6 +257,7 @@ export class BatchedFetchService {
     job: Job<BatchedFetchJobPayload>,
     driver: DataGatewayDriver,
     meta: JobActorMeta,
+    token: string | undefined,
   ): Promise<CallOutcome> {
     const { games, correlationId, locale } = job.data;
     const settled = new Set<string>();
@@ -193,6 +288,10 @@ export class BatchedFetchService {
       }
     }
 
+    // The call can outlast the lock. An attempt that lost it acts on none of
+    // its answers: the attempt that holds the lock asks for them again.
+    await this.assertHoldsLock(job, token);
+
     try {
       for (const answer of answers) {
         const answerFailure = await this.settle(job, answer, meta, settled, throttledWaits);
@@ -202,13 +301,15 @@ export class BatchedFetchService {
       // Adding an import job or failing a row threw. Narrow the job to the
       // games not yet settled before failing it, so neither its retry nor its
       // `failed` handler touches a game already handed off.
-      await job
-        .updateData({ ...job.data, games: games.filter(({ jobId }) => !settled.has(jobId)) })
-        .catch((narrowError: unknown) =>
-          this.logger.error(
-            `${job.name} id=${job.id} — couldn't narrow its games after a failure: ${String(narrowError)}`,
-          ),
-        );
+      await this.narrow(
+        job,
+        games.filter(({ jobId }) => !settled.has(jobId)),
+        token,
+      ).catch((narrowError: unknown) =>
+        this.logger.error(
+          `${job.name} id=${job.id} — couldn't narrow its games after a failure: ${String(narrowError)}`,
+        ),
+      );
 
       throw err;
     }
@@ -227,7 +328,7 @@ export class BatchedFetchService {
       );
     }
 
-    return { failure, remaining, refused, throttledWaits };
+    return { failure, remaining, refused, settledAny: settled.size > 0, throttledWaits };
   }
 
   /**
@@ -301,8 +402,8 @@ export class BatchedFetchService {
    * its own fetch child. The rows are already Running, so the fetch jobs emit
    * no second started event.
    *
-   * The job narrows its games to these first, so a retry after a failed
-   * addBulk never adds a handed-off game's import job again or fails a
+   * The caller narrowed the job to these games first, so a retry after a
+   * failed addBulk never adds a handed-off game's import job again or fails a
    * settled row (#928).
    */
   private async fallBackToOrdinaryFlows(
@@ -314,10 +415,6 @@ export class BatchedFetchService {
       return;
     }
 
-    if (games.length !== job.data.games.length) {
-      await job.updateData({ ...job.data, games: [...games] });
-    }
-
     await this.flowProducer.addBulk(games.map((game) => buildBaseFlow(this.importPayload(job, game), meta)));
 
     this.logger.log(
@@ -327,9 +424,9 @@ export class BatchedFetchService {
 
   /**
    * Delays the job until the longest wait its throttled games asked for, or
-   * gives up past the longest throttled wait. Either way the job holds only
-   * the games still unanswered first, so the `failed` handler of a job that
-   * gave up fails only those (#928).
+   * gives up past the longest throttled wait. Either way the caller narrowed
+   * the job to the games still unanswered first, so the `failed` handler of a
+   * job that gave up fails only those (#928).
    *
    * A call that settled any game wasn't throttled in a row with the one
    * before: the upstream answered, so the count starts again, with the
@@ -340,19 +437,17 @@ export class BatchedFetchService {
     outcome: CallOutcome,
     token: string | undefined,
   ): Promise<never> {
-    const { gatewayId, games, throttle } = job.data;
+    const { gatewayId, throttle } = job.data;
     const waits = outcome.throttledWaits.filter((wait): wait is number => wait !== undefined);
     const longest = waits.length > 0 ? Math.max(...waits) : undefined;
-    const settledAny = outcome.remaining.length < games.length;
     const { decision, maxWaitHours } = await decideThrottleWait(
       this.db,
       longest,
-      settledAny ? undefined : throttle,
+      outcome.settledAny ? undefined : throttle,
       job.attemptsMade,
     );
 
     if (decision.kind === 'give-up') {
-      await job.updateData({ ...job.data, games: outcome.remaining });
       this.logger.warn(
         `${job.name} id=${job.id} gatewayId=${gatewayId} — gave up on ${outcome.remaining.length} game(s): ` +
           `the wait would pass the longest throttled wait of ${maxWaitHours}h`,
@@ -366,13 +461,7 @@ export class BatchedFetchService {
         `${new Date(decision.until).toISOString()} (throttle ${decision.state.throttleCount} in a row)`,
     );
 
-    return delayJobUntil(
-      job,
-      { ...job.data, games: outcome.remaining, throttle: decision.state },
-      decision.until,
-      token,
-      this.logger,
-    );
+    return delayJobUntil(job, { ...job.data, throttle: decision.state }, decision.until, token, this.logger);
   }
 
   /**
