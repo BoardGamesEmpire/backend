@@ -1,5 +1,6 @@
 import type { InitiatorType } from '@bge/database';
 import type { ImportErrorCode } from '../utils/sanitize-import-error';
+import type { ThrottleState } from '../utils/throttle-decision';
 
 /**
  * Why an import job is in its import batch (#971). Whether its game is an
@@ -21,6 +22,15 @@ export enum ImportJobOrigin {
  * (the requested game, each chosen expansion, and any added base game).
  */
 interface JobContext {
+  /**
+   * Whether the import runs as background traffic, after the ones a user
+   * started: set by a producer such as a sync or a re-import sweep, and
+   * inherited by the flows the job spawns. It is the producer's call, not
+   * something read off who started the job, since a user's own sync is
+   * user-initiated and still background (#928).
+   */
+  background?: boolean;
+
   /**
    * Groups base + all expansion children
    */
@@ -54,6 +64,14 @@ interface JobContext {
 export interface GameFetchJobPayload extends JobContext {
   externalId: string;
   locale?: string;
+
+  /**
+   * Set once a throttled DataGateway has delayed the job, and kept in the job's
+   * data so the wait is measured across the delays (#928). It covers throttles
+   * in a row only: a state saved under an earlier attempt is ignored, so
+   * nothing clears it. The job's producer never sets it.
+   */
+  throttle?: ThrottleState;
 }
 
 export interface ExpansionFetchJobPayload extends GameFetchJobPayload {

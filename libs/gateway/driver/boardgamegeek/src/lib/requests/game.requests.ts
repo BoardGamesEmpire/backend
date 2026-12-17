@@ -1,4 +1,4 @@
-import { fromAbortable } from '@boardgamesempire/gateway-driver-contract';
+import { fromAbortable, InvalidExternalIdError } from '@boardgamesempire/gateway-driver-contract';
 import type * as proto from '@boardgamesempire/proto-gateway';
 import { map } from 'rxjs/operators';
 import type { BggRequest } from '../client/bgg-client.interface';
@@ -165,12 +165,13 @@ function normalizeTypes(types: readonly BggThingType[]): BggThingType | BggThing
  *
  * Errors are thrown synchronously for use inside `defer(() => ...)`
  * factories — they will surface as Observable errors rather than
- * unhandled exceptions when the request is subscribed.
+ * unhandled exceptions when the request is subscribed. A refused ID throws
+ * InvalidExternalIdError, so a fetch can answer it NOT_FOUND (#970).
  */
 export function parseExternalId(externalId: string): number {
   const id = Number(externalId);
   if (!/^[1-9]\d*$/.test(externalId) || !Number.isSafeInteger(id)) {
-    throw new Error(`Invalid BGG externalId: '${externalId}' — expected positive integer`);
+    throw new InvalidExternalIdError(`Invalid BGG externalId: '${externalId}' — expected positive integer`);
   }
 
   return id;

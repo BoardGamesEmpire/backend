@@ -3,6 +3,7 @@ import { InitiatorType, JobStatus, JobType, Prisma } from '@bge/database';
 import type { JobActorMeta } from '@bge/queue-actor-context';
 import { extractJobMeta } from '@bge/queue-actor-context';
 import type { FlowJob, FlowProducer } from 'bullmq';
+import { BACKGROUND_JOB_PRIORITY } from '../constants/queue.constants';
 import type { SpawnBaseGameInput, SpawnExpansionsInput } from './expansion-spawner.service';
 import { ExpansionSpawnerService } from './expansion-spawner.service';
 
@@ -93,6 +94,33 @@ describe('ExpansionSpawnerService', () => {
       expect((flow.data as { origin?: string }).origin).toBe('ChosenExpansion');
       expect((flow.children?.[0]?.data as { origin?: string }).origin).toBe('ChosenExpansion');
     }
+  });
+
+  it('carries a background import to every expansion flow, with the background priority on both nodes (#928)', async () => {
+    transaction.mockResolvedValue([
+      { id: 'exp-job-1', status: JobStatus.Pending },
+      { id: 'exp-job-2', status: JobStatus.Pending },
+    ]);
+
+    await service.spawn({ ...input, background: true }, meta);
+
+    const flows = addBulk.mock.calls[0][0] as FlowJob[];
+    expect(flows).toHaveLength(2);
+    for (const flow of flows) {
+      expect(flow.data).toMatchObject({ background: true });
+      expect(flow.opts?.priority).toBe(BACKGROUND_JOB_PRIORITY);
+      expect(flow.children?.[0]?.opts?.priority).toBe(BACKGROUND_JOB_PRIORITY);
+    }
+  });
+
+  it('gives a user-started import’s expansion flows no priority (#928)', async () => {
+    transaction.mockResolvedValue([{ id: 'exp-job-1', status: JobStatus.Pending }]);
+
+    await service.spawn({ ...input, expansionExternalIds: ['exp-1'] }, meta);
+
+    const [flow] = addBulk.mock.calls[0][0] as FlowJob[];
+    expect(flow.opts).not.toHaveProperty('priority');
+    expect(flow.children?.[0]?.opts).not.toHaveProperty('priority');
   });
 
   it('skips flows for rows already terminal from a prior attempt (idempotent retry)', async () => {
@@ -200,6 +228,15 @@ describe('ExpansionSpawnerService.spawnBaseGame', () => {
     );
     expect(flow.data).not.toHaveProperty('expansionExternalIds');
     expect(extractJobMeta(flow.data)).toEqual(meta);
+  });
+
+  it('carries a background import to the added base game, with the background priority on both nodes (#928)', async () => {
+    await service.spawnBaseGame({ ...input, background: true }, meta);
+
+    const flow = add.mock.calls[0][0] as FlowJob;
+    expect(flow.data).toMatchObject({ background: true });
+    expect(flow.opts?.priority).toBe(BACKGROUND_JOB_PRIORITY);
+    expect(flow.children?.[0]?.opts?.priority).toBe(BACKGROUND_JOB_PRIORITY);
   });
 
   it('adds a base game once when two chosen expansions need it', async () => {

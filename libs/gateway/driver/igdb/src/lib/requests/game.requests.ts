@@ -1,3 +1,4 @@
+import { InvalidExternalIdError } from '@boardgamesempire/gateway-driver-contract';
 import type { IGDBClient, IgdbRequest } from '../client/igdb-client.interface';
 import { GameType } from '../constants';
 import { resolveLanguageIds } from '../mappers/language.mapper';
@@ -180,12 +181,13 @@ function includeLanguageFilter(builder: IGDBClient, locale?: string, whereQuery?
  * written in digits as IGDB gives it: the external ID comes from a user's
  * request (#1067), and IGDB's query language doesn't escape what's put into
  * a `where` clause. A spelling `Number` would also read, such as `0x10`,
- * `1e3` or ` 16`, is refused rather than asked for under another id.
+ * `1e3` or ` 16`, is refused rather than asked for under another id. The
+ * refusal is an InvalidExternalIdError, so a fetch can answer it NOT_FOUND (#970).
  */
 export function parseIgdbExternalId(externalId: string): number {
   const id = Number(externalId);
   if (!/^[1-9]\d*$/.test(externalId) || !Number.isSafeInteger(id)) {
-    throw new Error(`Invalid IGDB externalId: '${externalId}' — expected positive integer`);
+    throw new InvalidExternalIdError(`Invalid IGDB externalId: '${externalId}' — expected positive integer`);
   }
 
   return id;

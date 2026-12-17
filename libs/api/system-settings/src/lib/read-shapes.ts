@@ -46,6 +46,7 @@ export const SYSTEM_SETTINGS_SELECT = {
   passwordResetLinkLifetimeMinutes: true,
 
   liveDateAutoEndHours: true,
+  gatewayThrottleMaxWaitHours: true,
 } as const satisfies Prisma.SystemSettingSelect;
 
 /**

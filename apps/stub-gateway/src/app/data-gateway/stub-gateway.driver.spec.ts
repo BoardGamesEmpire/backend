@@ -262,19 +262,19 @@ describe('StubGatewayDriver', () => {
       });
     });
 
-    it('answers an external id it does not know with an ERROR, as the real gateways do', async () => {
+    it('answers an external id it does not know NOT_FOUND, as the real gateways do (#970)', async () => {
       await expect(
         lastValueFrom(driver.fetchGame({ correlationId: 'fetch-2', externalId: 'stub-0' })),
       ).resolves.toEqual({
         correlationId: 'fetch-2',
-        status: proto.ResultStatus.RESULT_STATUS_ERROR,
+        status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND,
         message: "No game found for externalId 'stub-0'",
       });
     });
   });
 
   describe('fetchGames', () => {
-    it('answers each external id once, a known one with its game and an unknown one with an ERROR (#925)', async () => {
+    it('answers each external id once, a known one with its game and an unknown one NOT_FOUND (#925, #970)', async () => {
       await expect(
         collect(
           driver.fetchGames({
@@ -292,7 +292,7 @@ describe('StubGatewayDriver', () => {
         {
           correlationId: 'fetch-games-1',
           externalId: 'stub-0',
-          status: proto.ResultStatus.RESULT_STATUS_ERROR,
+          status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND,
           message: "No game found for externalId 'stub-0'",
         },
         {

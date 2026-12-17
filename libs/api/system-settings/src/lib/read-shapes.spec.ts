@@ -54,6 +54,7 @@ describe('system settings read shape', () => {
         'mailFromAddress',
         'passwordResetLinkLifetimeMinutes',
         'liveDateAutoEndHours',
+        'gatewayThrottleMaxWaitHours',
       ].sort(),
     );
   });

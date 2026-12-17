@@ -1,5 +1,6 @@
 import type { DataGatewayDriver, DriverLogger, UpstreamFetch } from '@boardgamesempire/gateway-driver-contract';
 import {
+  InvalidExternalIdError,
   invalidUpstreamAccountKey,
   unsupportedOperation,
   upstreamAccountKeyOf,
@@ -476,7 +477,7 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
         if (!thing) {
           return {
             correlationId: request.correlationId,
-            status: proto.ResultStatus.RESULT_STATUS_ERROR,
+            status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND,
             message: `No game found for externalId '${request.externalId}'`,
           };
         }
@@ -494,6 +495,15 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
       }),
 
       catchError((err) => {
+        // No game can have an ID that doesn't parse: a miss, not a failed call (#970).
+        if (err instanceof InvalidExternalIdError) {
+          return of({
+            correlationId: request.correlationId,
+            status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND,
+            message: err.message,
+          } satisfies proto.FetchGameResponse);
+        }
+
         if (isRateLimit(err)) {
           this.logger.warn(`fetchGame was throttled by BGG for externalId '${request.externalId}'`);
 

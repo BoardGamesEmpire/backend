@@ -302,8 +302,9 @@ export function runDataGatewayDriverContract(description: string, setup: Setup, 
           );
 
           expect(response.game).toBeUndefined();
-          // A throttled answer isn't a not-found: it says nothing about the game (#925).
-          expect(response.status).not.toBe(proto.ResultStatus.RESULT_STATUS_RATE_LIMITED);
+          // A missing game is NOT_FOUND, a healthy answer. ERROR means the call
+          // failed, and a throttled answer says nothing about the game (#970, #925).
+          expect(response.status).toBe(proto.ResultStatus.RESULT_STATUS_NOT_FOUND);
         },
       );
     });
@@ -348,7 +349,7 @@ export function runDataGatewayDriverContract(description: string, setup: Setup, 
           expect(known?.game?.externalId).toBe(ctx.knownExternalId);
           expect(unknown).toBeDefined();
           expect(unknown?.game).toBeUndefined();
-          expect(unknown?.status).not.toBe(proto.ResultStatus.RESULT_STATUS_RATE_LIMITED);
+          expect(unknown?.status).toBe(proto.ResultStatus.RESULT_STATUS_NOT_FOUND);
         },
       );
 

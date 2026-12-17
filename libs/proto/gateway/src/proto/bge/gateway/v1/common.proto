@@ -32,8 +32,10 @@ enum ResultStatus {
   RESULT_STATUS_UNFILTERABLE = 6;
 
   // The upstream has nothing by the key asked for: a definite answer, never
-  // a failure. Only FindUpstreamAccount answers it (#1226); a failed upstream
-  // call answers ERROR instead.
+  // a failure. FindUpstreamAccount answers it for an account (#1226), and
+  // FetchGame and FetchGames for a game, including an external ID that can't
+  // name one (#970). A failed upstream call answers ERROR instead, which
+  // counts toward auto-disable.
   RESULT_STATUS_NOT_FOUND = 7;
 }
 

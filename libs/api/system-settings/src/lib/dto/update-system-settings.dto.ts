@@ -68,6 +68,15 @@ export const PASSWORD_RESET_LINK_LIFETIME_MINUTES = { min: 15, max: 10_080 } as 
  */
 export const LIVE_DATE_AUTO_END_HOURS = { min: 1, max: 72 } as const;
 
+/**
+ * How long an import may wait for a throttled DataGateway, in hours: at least
+ * one, and at most a week (#928). The default (24, long enough to outlast one
+ * daily quota reset) lives in the schema. A CHECK constraint holds the column
+ * to the same range (migration 20261215120000_gateway_throttle_max_wait), so a
+ * change here needs a migration too.
+ */
+export const GATEWAY_THROTTLE_MAX_WAIT_HOURS = { min: 1, max: 168 } as const;
+
 /** Long enough for any host name (253), a user name or an address (254). */
 const MAX_MAIL_SETTING_LENGTH = 255;
 
@@ -297,6 +306,17 @@ export class UpdateSystemSettingsDto {
   @Min(PASSWORD_RESET_LINK_LIFETIME_MINUTES.min, { message: i18nValidationMessage('validation.min') })
   @Max(PASSWORD_RESET_LINK_LIFETIME_MINUTES.max, { message: i18nValidationMessage('validation.max') })
   passwordResetLinkLifetimeMinutes?: number;
+
+  @ApiPropertyOptional({
+    description: 'How long an import waits for a busy DataGateway before giving up, in hours.',
+    minimum: GATEWAY_THROTTLE_MAX_WAIT_HOURS.min,
+    maximum: GATEWAY_THROTTLE_MAX_WAIT_HOURS.max,
+  })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsInt({ message: i18nValidationMessage('validation.isInt') })
+  @Min(GATEWAY_THROTTLE_MAX_WAIT_HOURS.min, { message: i18nValidationMessage('validation.min') })
+  @Max(GATEWAY_THROTTLE_MAX_WAIT_HOURS.max, { message: i18nValidationMessage('validation.max') })
+  gatewayThrottleMaxWaitHours?: number;
 
   @ApiPropertyOptional({
     description:

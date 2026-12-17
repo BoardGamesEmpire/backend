@@ -323,7 +323,7 @@ export class InMemoryGatewayDriver implements DataGatewayDriver {
     if (!game) {
       return of<proto.FetchGameResponse>({
         correlationId: request.correlationId,
-        status: proto.ResultStatus.RESULT_STATUS_ERROR,
+        status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND,
         message: `No game found for externalId ${request.externalId}`,
       });
     }

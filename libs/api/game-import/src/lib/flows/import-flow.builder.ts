@@ -1,7 +1,7 @@
 import type { JobActorMeta } from '@bge/queue-actor-context';
 import { wrapJobData } from '@bge/queue-actor-context';
 import type { FlowJob, JobsOptions } from 'bullmq';
-import { JobNames, QueueNames } from '../constants/queue.constants';
+import { BACKGROUND_JOB_PRIORITY, JobNames, QueueNames } from '../constants/queue.constants';
 import type { ExpansionImportJobPayload, GameImportJobPayload } from '../interfaces/import-job.interface';
 
 const KEEP_HISTORY = {
@@ -35,6 +35,16 @@ export const FETCH_JOB_OPTS: JobsOptions = {
 };
 
 /**
+ * The priority a flow's nodes take: the background priority for a background
+ * import, and no `priority` key at all otherwise. BullMQ runs a job with no
+ * priority (or priority 0) before every prioritized one, so a user-started
+ * import sets none and always runs first (#928).
+ */
+function priorityOpts(payload: { background?: boolean }): Pick<JobsOptions, 'priority'> {
+  return payload.background ? { priority: BACKGROUND_JOB_PRIORITY } : {};
+}
+
+/**
  * Builds one import flow — an import (persist) parent with its single fetch
  * child. Shared by the base flow (coordinator) and each expansion flow
  * (spawner); they differ only in the job names and the payload shape. Both
@@ -50,7 +60,7 @@ function buildImportFlow(
     name: names.import,
     queueName: QueueNames.GamesImport,
     data: wrapJobData(payload, meta),
-    opts: { jobId: payload.jobId, ...IMPORT_JOB_OPTS },
+    opts: { jobId: payload.jobId, ...IMPORT_JOB_OPTS, ...priorityOpts(payload) },
     children: [
       {
         name: names.fetch,
@@ -59,7 +69,7 @@ function buildImportFlow(
         // import-only fields (e.g. expansionExternalIds) are harmless to the
         // fetch processor, which reads only what GameFetchJobPayload declares.
         data: wrapJobData({ ...payload }, meta),
-        opts: { jobId: payload.jobId, ...FETCH_JOB_OPTS },
+        opts: { jobId: payload.jobId, ...FETCH_JOB_OPTS, ...priorityOpts(payload) },
       },
     ],
   };

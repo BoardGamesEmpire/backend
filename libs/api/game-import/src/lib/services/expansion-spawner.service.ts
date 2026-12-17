@@ -17,6 +17,9 @@ import { ImportJobOrigin } from '../interfaces/import-job.interface';
 import { idempotencyKeyFor } from '../utils/idempotency-key';
 
 export interface SpawnExpansionsInput {
+  /** Whether the import is background traffic; its expansion flows inherit it (#928). */
+  background?: boolean;
+
   /** The base Job row id — becomes each expansion row's parentJobId. */
   baseJobId: string;
 
@@ -37,6 +40,9 @@ export interface SpawnExpansionsInput {
 }
 
 export interface SpawnBaseGameInput {
+  /** Whether the import is background traffic; the added base game inherits it (#928). */
+  background?: boolean;
+
   batchId: string;
   correlationId: string;
 
@@ -132,6 +138,7 @@ export class ExpansionSpawnerService {
         buildExpansionFlow(
           {
             jobId: row.id,
+            background: input.background,
             batchId,
             correlationId: input.correlationId,
             gatewayId: input.gatewayId,
@@ -188,6 +195,7 @@ export class ExpansionSpawnerService {
       buildBaseFlow(
         {
           jobId: row.id,
+          background: input.background,
           batchId: input.batchId,
           correlationId: input.correlationId,
           gatewayId: input.gatewayId,

@@ -3,24 +3,31 @@ import { DataGatewayCapability, InitiatorType, JobStatus, ResourceType } from '@
 import type { GatewayRegistryService } from '@bge/gateway-registry';
 import { GatewayRoutingRefusedError } from '@bge/gateway-registry';
 import type { JobActorMeta } from '@bge/queue-actor-context';
-import { wrapJobData } from '@bge/queue-actor-context';
+import { extractJobMeta, wrapJobData } from '@bge/queue-actor-context';
 import { WebhookEventType } from '@bge/webhooks';
-import { DataGatewayThrottledError } from '@boardgamesempire/gateway-driver-contract';
 import * as proto from '@boardgamesempire/proto-gateway';
-import { NotFoundException } from '@nestjs/common';
 import type { EventEmitter2 } from '@nestjs/event-emitter';
 import type { Job } from 'bullmq';
+import { DelayedError, UnrecoverableError } from 'bullmq';
 import { of, throwError } from 'rxjs';
 import { JobNames } from '../constants/queue.constants';
 import { ImportJobFailedEvent, ImportJobStartedEvent } from '../events/import.events';
 import type { GameFetchJobPayload } from '../interfaces/import-job.interface';
 import { ImportJobOrigin } from '../interfaces/import-job.interface';
 import type { ImportBatchCompletionService } from '../services/batch-completion.service';
+import { GatewayFetchFailedError } from '../utils/gateway-fetch-failed.error';
+import { GatewayGameNotFoundError } from '../utils/gateway-game-not-found.error';
+import { GatewayThrottledTooLongError } from '../utils/gateway-throttled-too-long.error';
+import { ImportAlreadyFailedError } from '../utils/import-already-failed.error';
+import type { ThrottleState } from '../utils/throttle-decision';
 import { GameFetchProcessor } from './game-fetch.processor';
 
 describe('GameFetchProcessor', () => {
   let processor: GameFetchProcessor;
-  let db: { job: { findFirst: jest.Mock; update: jest.Mock; updateMany: jest.Mock } };
+  let db: {
+    job: { findFirst: jest.Mock; findUnique: jest.Mock; update: jest.Mock; updateMany: jest.Mock };
+    systemSetting: { findUnique: jest.Mock };
+  };
   let gatewayRegistry: jest.Mocked<Pick<GatewayRegistryService, 'resolve' | 'reportSuccess' | 'reportFailure'>>;
   let events: { emit: jest.Mock };
   let batchCompletion: { checkAndEmit: jest.Mock };
@@ -40,15 +47,26 @@ describe('GameFetchProcessor', () => {
   };
   const meta: JobActorMeta = { actor: { kind: 'user', userId: 'user-7' }, correlationId: 'corr-1' };
 
-  const makeJob = (over: { attempts?: number; attemptsMade?: number } = {}): Job<GameFetchJobPayload> =>
+  const makeJob = (
+    over: { attempts?: number; attemptsMade?: number; throttle?: ThrottleState } = {},
+  ): Job<GameFetchJobPayload> =>
     ({
       name: 'GameFetch',
       id: '1',
       queueName: 'gateway-fetch',
-      data: wrapJobData(payload, meta),
+      data: wrapJobData(over.throttle ? { ...payload, throttle: over.throttle } : payload, meta),
       attemptsMade: over.attemptsMade ?? 0,
       opts: { attempts: over.attempts ?? 5 },
+      updateData: jest.fn().mockResolvedValue(undefined),
+      moveToDelayed: jest.fn().mockResolvedValue(undefined),
+      extendLock: jest.fn().mockResolvedValue(1),
     }) as unknown as Job<GameFetchJobPayload>;
+
+  const NOW = 1_800_000_000_000;
+  const SECOND = 1000;
+  const HOUR = 3_600 * SECOND;
+  const throttledAnswer = (retryAfterMs?: number) =>
+    of({ correlationId: 'corr-1', status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED, retryAfterMs });
 
   beforeEach(() => {
     db = {
@@ -56,8 +74,11 @@ describe('GameFetchProcessor', () => {
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         update: jest.fn().mockResolvedValue(undefined),
         findFirst: jest.fn().mockResolvedValue(null),
+        findUnique: jest.fn().mockResolvedValue({ status: JobStatus.Running }),
       },
+      systemSetting: { findUnique: jest.fn().mockResolvedValue({ gatewayThrottleMaxWaitHours: 24 }) },
     };
+    jest.spyOn(Date, 'now').mockReturnValue(NOW);
     fetchGame = jest.fn();
     gatewayRegistry = {
       resolve: jest.fn().mockResolvedValue({ fetchGame }),
@@ -78,7 +99,10 @@ describe('GameFetchProcessor', () => {
     (processor as unknown as { auditContext: { runWith: typeof runWith } }).auditContext = { runWith };
   });
 
-  afterEach(() => jest.clearAllMocks());
+  afterEach(() => {
+    jest.restoreAllMocks();
+    jest.clearAllMocks();
+  });
 
   describe('process', () => {
     it('opens a CLS scope with the job actor, fetches, reports success, and returns the game', async () => {
@@ -117,20 +141,157 @@ describe('GameFetchProcessor', () => {
       );
     });
 
-    // A throttled answer carries no game, so it once read as "not found" and
-    // reported success. A throttled DataGateway is healthy: the job fails as
-    // throttled, for BullMQ to retry, and nothing is reported (#925).
-    it('a throttled answer fails the job as throttled and reports nothing', async () => {
-      fetchGame.mockReturnValue(
-        of({ correlationId: 'corr-1', status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED, retryAfterMs: 10_000 }),
-      );
+    describe('a throttled answer (#928)', () => {
+      // A throttled answer carries no game, so it once read as "not found" and
+      // reported success. A throttled DataGateway is healthy: the job waits and
+      // asks again, and nothing is reported (#925).
+      it('delays the job until the wait it asked for, without reporting', async () => {
+        fetchGame.mockReturnValue(throttledAnswer(30 * SECOND));
+        const job = makeJob();
 
-      const failure = await processor.process(makeJob()).catch((err: unknown) => err);
+        const failure = await processor.process(job, 'token-1').catch((err: unknown) => err);
 
-      expect(failure).toBeInstanceOf(DataGatewayThrottledError);
-      expect((failure as DataGatewayThrottledError).retryAfterMs).toBe(10_000);
-      expect(gatewayRegistry.reportSuccess).not.toHaveBeenCalled();
-      expect(gatewayRegistry.reportFailure).not.toHaveBeenCalled();
+        expect(failure).toBeInstanceOf(DelayedError);
+        expect(job.updateData).toHaveBeenCalledWith({
+          ...job.data,
+          throttle: { attempt: 0, throttledSince: NOW, throttleCount: 1 },
+        });
+        expect(job.moveToDelayed).toHaveBeenCalledWith(NOW + 30 * SECOND, 'token-1');
+        expect(gatewayRegistry.reportSuccess).not.toHaveBeenCalled();
+        expect(gatewayRegistry.reportFailure).not.toHaveBeenCalled();
+      });
+
+      // The envelope rides in the job's data. updateData replaces the data, so
+      // a payload that drops it makes the delayed job's next run refused as
+      // unrecoverable, and the row stays Running.
+      it('keeps the job data envelope, so the delayed job runs again as the same actor', async () => {
+        fetchGame.mockReturnValueOnce(throttledAnswer(30 * SECOND));
+        const job = makeJob();
+        await processor.process(job, 'token-1').catch(() => undefined);
+        const [updated] = (job.updateData as jest.Mock).mock.calls[0];
+
+        expect(extractJobMeta(updated)).toEqual(meta);
+
+        // The next run, from the data the job was left with.
+        const woken = { ...job, data: updated } as Job<GameFetchJobPayload>;
+        const game = { title: 'Catan', externalId: 'ext-1' } as proto.GameData;
+        fetchGame.mockReturnValueOnce(of({ game }));
+
+        await expect(processor.process(woken, 'token-2')).resolves.toBe(game);
+      });
+
+      // BullMQ counts a failed attempt, so retrying a throttle would spend the
+      // job's attempts and fail it for a DataGateway that did nothing wrong. A
+      // delay keeps attemptsMade, so even the last attempt is delayed.
+      it('is delayed even on its last attempt, after earlier attempts failed for other reasons', async () => {
+        fetchGame.mockReturnValue(throttledAnswer(30 * SECOND));
+        const job = makeJob({ attemptsMade: 2, attempts: 3 });
+
+        const failure = await processor.process(job, 'token-1').catch((err: unknown) => err);
+
+        expect(failure).toBeInstanceOf(DelayedError);
+        expect(job.moveToDelayed).toHaveBeenCalledWith(NOW + 30 * SECOND, 'token-1');
+      });
+
+      it('keeps when the first throttle came, and counts the throttles in a row', async () => {
+        fetchGame.mockReturnValue(throttledAnswer(30 * SECOND));
+        const throttle = { attempt: 1, throttledSince: NOW - 2 * HOUR, throttleCount: 4 };
+        const job = makeJob({ attemptsMade: 1, throttle });
+
+        await processor.process(job, 'token-1').catch(() => undefined);
+
+        expect(job.updateData).toHaveBeenCalledWith(
+          expect.objectContaining({ throttle: { attempt: 1, throttledSince: NOW - 2 * HOUR, throttleCount: 5 } }),
+        );
+      });
+
+      // A count that outlived a failed call grew the next backoff and kept the
+      // give-up clock from the first throttle hours before. The retry raised
+      // attemptsMade, so the count saved under the earlier attempt is ignored
+      // (#928).
+      it('starts the count again on the attempt after a failed call', async () => {
+        fetchGame.mockReturnValue(throttledAnswer(undefined));
+        const job = makeJob({
+          attemptsMade: 1,
+          throttle: { attempt: 0, throttledSince: NOW - 2 * HOUR, throttleCount: 4 },
+        });
+
+        await processor.process(job, 'token-1').catch(() => undefined);
+
+        expect(job.updateData).toHaveBeenCalledWith(
+          expect.objectContaining({ throttle: { attempt: 1, throttledSince: NOW, throttleCount: 1 } }),
+        );
+        expect(job.moveToDelayed).toHaveBeenCalledWith(NOW + 5 * SECOND, 'token-1');
+      });
+
+      // Nothing clears the count: the next attempt reads it as stale, so an
+      // attempt that lost its lock has no reset to write over a newer one's.
+      it('leaves the job data and the lock alone when an attempt ends in a failed call', async () => {
+        fetchGame.mockReturnValue(
+          of({ correlationId: 'corr-1', status: proto.ResultStatus.RESULT_STATUS_ERROR, message: 'upstream 500' }),
+        );
+        const job = makeJob({ throttle: { attempt: 0, throttledSince: NOW - 2 * HOUR, throttleCount: 4 } });
+
+        await expect(processor.process(job, 'token-1')).rejects.toBeInstanceOf(GatewayFetchFailedError);
+
+        expect(job.updateData).not.toHaveBeenCalled();
+        expect(job.extendLock).not.toHaveBeenCalled();
+      });
+
+      it('backs off from 5 seconds when the DataGateway names no wait', async () => {
+        fetchGame.mockReturnValue(throttledAnswer(undefined));
+        const job = makeJob();
+
+        await processor.process(job, 'token-1').catch(() => undefined);
+
+        expect(job.moveToDelayed).toHaveBeenCalledWith(NOW + 5 * SECOND, 'token-1');
+      });
+
+      it('reads the longest throttled wait from the system settings at each throttle', async () => {
+        fetchGame.mockReturnValue(throttledAnswer(30 * SECOND));
+
+        await processor.process(makeJob(), 'token-1').catch(() => undefined);
+
+        expect(db.systemSetting.findUnique).toHaveBeenCalledWith({
+          where: { singleton: true },
+          select: { gatewayThrottleMaxWaitHours: true },
+        });
+      });
+
+      it('gives up past the longest throttled wait, without delaying or reporting', async () => {
+        db.systemSetting.findUnique.mockResolvedValue({ gatewayThrottleMaxWaitHours: 1 });
+        fetchGame.mockReturnValue(throttledAnswer(30 * SECOND));
+        const job = makeJob({ throttle: { attempt: 0, throttledSince: NOW - 2 * HOUR, throttleCount: 9 } });
+
+        const failure = await processor.process(job, 'token-1').catch((err: unknown) => err);
+
+        expect(failure).toBeInstanceOf(GatewayThrottledTooLongError);
+        expect(job.updateData).not.toHaveBeenCalled();
+        expect(job.moveToDelayed).not.toHaveBeenCalled();
+        expect(gatewayRegistry.reportSuccess).not.toHaveBeenCalled();
+        expect(gatewayRegistry.reportFailure).not.toHaveBeenCalled();
+      });
+
+      // Waiting first would hold the job for days only to fail it when it woke.
+      it('fails at once when the wait asked for alone is longer than the limit', async () => {
+        fetchGame.mockReturnValue(throttledAnswer(72 * HOUR));
+        const job = makeJob();
+
+        const failure = await processor.process(job, 'token-1').catch((err: unknown) => err);
+
+        expect(failure).toBeInstanceOf(GatewayThrottledTooLongError);
+        expect(job.moveToDelayed).not.toHaveBeenCalled();
+      });
+
+      it('reads a missing settings row as the column default of 24 hours', async () => {
+        db.systemSetting.findUnique.mockResolvedValue(null);
+        fetchGame.mockReturnValueOnce(throttledAnswer(23 * HOUR));
+        const within = makeJob();
+        await expect(processor.process(within, 'token-1')).rejects.toBeInstanceOf(DelayedError);
+
+        fetchGame.mockReturnValueOnce(throttledAnswer(25 * HOUR));
+        await expect(processor.process(makeJob(), 'token-1')).rejects.toBeInstanceOf(GatewayThrottledTooLongError);
+      });
     });
 
     // The coordinator makes its own routing decision on a call the gateway
@@ -195,15 +356,208 @@ describe('GameFetchProcessor', () => {
       expect(events.emit).not.toHaveBeenCalled();
     });
 
-    it('treats a clean "no game found" as a healthy interaction — throws NotFound, reports success, never a failure', async () => {
+    it('reads a NOT_FOUND answer as not found and reports success (#970)', async () => {
       // The gateway answered correctly; the id just doesn't exist there. This
       // must NOT count toward auto-disable, or a few bad ids would disable a
       // healthy gateway for everyone.
-      fetchGame.mockReturnValue(of({ game: undefined, message: 'nope' }));
+      fetchGame.mockReturnValue(
+        of({ correlationId: 'corr-1', status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND, message: 'nope' }),
+      );
 
-      await expect(processor.process(makeJob())).rejects.toBeInstanceOf(NotFoundException);
+      await expect(processor.process(makeJob())).rejects.toBeInstanceOf(GatewayGameNotFoundError);
       expect(gatewayRegistry.reportFailure).not.toHaveBeenCalled();
       expect(gatewayRegistry.reportSuccess).toHaveBeenCalledWith('bgg');
+    });
+
+    // The DataGateway's own error answer once read as "not found" and reported
+    // success, hiding a failing upstream from auto-disable (#970).
+    it.each([
+      ['ERROR', proto.ResultStatus.RESULT_STATUS_ERROR],
+      ['UNAVAILABLE', proto.ResultStatus.RESULT_STATUS_UNAVAILABLE],
+    ])('reads an %s answer with no game as a failed call and reports failure (#970)', async (_name, status) => {
+      fetchGame.mockReturnValue(of({ correlationId: 'corr-1', status, message: 'upstream 500' }));
+
+      const failure = await processor.process(makeJob()).catch((err: unknown) => err);
+
+      expect(failure).toBeInstanceOf(GatewayFetchFailedError);
+      expect(failure).not.toBeInstanceOf(GatewayGameNotFoundError);
+      expect(gatewayRegistry.reportFailure).toHaveBeenCalledWith('bgg', failure);
+      expect(gatewayRegistry.reportSuccess).not.toHaveBeenCalled();
+    });
+
+    // The parent import job fails as soon as its fetch child does, and failed
+    // the shared row INTERNAL_ERROR when its handler won the race. Written
+    // before the job fails, the row keeps the fetch's own code (#928).
+    describe('a failure that ends the job (#928)', () => {
+      const failedWrite = (errorCode: string) =>
+        expect.objectContaining({
+          where: { id: 'job-1', status: { in: [JobStatus.Pending, JobStatus.Running] } },
+          data: expect.objectContaining({ status: JobStatus.Failed, result: expect.objectContaining({ errorCode }) }),
+        });
+
+      it('fails the row NOT_FOUND before the job fails', async () => {
+        fetchGame.mockReturnValue(
+          of({ correlationId: 'corr-1', status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND, message: 'nope' }),
+        );
+
+        await expect(processor.process(makeJob())).rejects.toBeInstanceOf(GatewayGameNotFoundError);
+
+        expect(db.job.updateMany).toHaveBeenCalledWith(failedWrite('NOT_FOUND'));
+        expect(events.emit).toHaveBeenCalledWith(ImportJobFailedEvent.eventName, expect.any(ImportJobFailedEvent));
+        expect(batchCompletion.checkAndEmit).toHaveBeenCalledWith('batch-1');
+      });
+
+      it('fails the row GATEWAY_THROTTLED before the job fails when it gives up', async () => {
+        fetchGame.mockReturnValue(throttledAnswer(72 * HOUR));
+
+        await expect(processor.process(makeJob())).rejects.toBeInstanceOf(GatewayThrottledTooLongError);
+
+        expect(db.job.updateMany).toHaveBeenCalledWith(failedWrite('GATEWAY_THROTTLED'));
+      });
+
+      it('fails the row GATEWAY_ERROR on the last attempt', async () => {
+        fetchGame.mockReturnValue(throwError(() => new Error('14 UNAVAILABLE')));
+
+        await expect(processor.process(makeJob({ attemptsMade: 4, attempts: 5 }))).rejects.toThrow('14 UNAVAILABLE');
+
+        expect(db.job.updateMany).toHaveBeenCalledWith(failedWrite('GATEWAY_ERROR'));
+      });
+
+      it('leaves the row Running while a retry remains', async () => {
+        fetchGame.mockReturnValue(throwError(() => new Error('14 UNAVAILABLE')));
+
+        await expect(processor.process(makeJob({ attemptsMade: 1, attempts: 5 }))).rejects.toThrow('14 UNAVAILABLE');
+
+        expect(db.job.updateMany).not.toHaveBeenCalledWith(failedWrite('GATEWAY_ERROR'));
+      });
+
+      it('leaves the row Running when a throttle delays its last attempt', async () => {
+        fetchGame.mockReturnValue(throttledAnswer(30 * SECOND));
+
+        await expect(processor.process(makeJob({ attemptsMade: 4, attempts: 5 }), 'token-1')).rejects.toBeInstanceOf(
+          DelayedError,
+        );
+
+        expect(db.job.updateMany).not.toHaveBeenCalledWith(
+          expect.objectContaining({ data: expect.objectContaining({ status: JobStatus.Failed }) }),
+        );
+      });
+
+      it('still throws the fetch’s own error when the row write fails', async () => {
+        fetchGame.mockReturnValue(
+          of({ correlationId: 'corr-1', status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND, message: 'nope' }),
+        );
+        db.job.updateMany.mockImplementation(({ data }: { data: { status?: JobStatus } }) =>
+          data.status === JobStatus.Failed ? Promise.reject(new Error('db down')) : Promise.resolve({ count: 1 }),
+        );
+
+        await expect(processor.process(makeJob())).rejects.toBeInstanceOf(GatewayGameNotFoundError);
+      });
+    });
+
+    // A worker that fails the row and stops before BullMQ records the failure
+    // leaves the job to BullMQ's stalled-job check, which runs it again. A
+    // fetch that succeeded then would import a game the import reported as
+    // failed (#928).
+    describe('an attempt run again after its row failed (#928)', () => {
+      beforeEach(() => {
+        db.job.updateMany.mockResolvedValue({ count: 0 });
+      });
+
+      it('fails without fetching when the row is Failed already', async () => {
+        db.job.findUnique.mockResolvedValue({ status: JobStatus.Failed });
+
+        const failure = await processor
+          .process(makeJob({ attemptsMade: 2, attempts: 3 }), 'token-1')
+          .catch((err: unknown) => err);
+
+        expect(failure).toBeInstanceOf(ImportAlreadyFailedError);
+        expect(failure).toBeInstanceOf(UnrecoverableError);
+        expect(gatewayRegistry.resolve).not.toHaveBeenCalled();
+        expect(fetchGame).not.toHaveBeenCalled();
+        expect(gatewayRegistry.reportFailure).not.toHaveBeenCalled();
+      });
+
+      it('leaves the failed row, its raw error and its events as the earlier attempt wrote them', async () => {
+        db.job.findUnique.mockResolvedValue({ status: JobStatus.Failed });
+
+        await processor.process(makeJob(), 'token-1').catch(() => undefined);
+        await processor.onFailed(makeJob({ attemptsMade: 1 }), new ImportAlreadyFailedError('job-1'));
+
+        // Only the Pending → Running transition, which found nothing to move.
+        expect(db.job.updateMany).toHaveBeenCalledTimes(1);
+        expect(events.emit).not.toHaveBeenCalled();
+        expect(batchCompletion.checkAndEmit).not.toHaveBeenCalled();
+      });
+
+      it('fetches as a retry does when the row is still Running', async () => {
+        const game = { title: 'Catan', externalId: 'ext-1' } as proto.GameData;
+        fetchGame.mockReturnValue(of({ game }));
+
+        await expect(processor.process(makeJob({ attemptsMade: 1 }), 'token-1')).resolves.toBe(game);
+
+        expect(db.job.findUnique).toHaveBeenCalledWith({ where: { id: 'job-1' }, select: { status: true } });
+      });
+    });
+
+    // BullMQ's stalled-job check queues a job again when its lock lapses, while
+    // the attempt that lost it can still be running. That attempt's writes
+    // would land over a newer attempt's (#928).
+    describe('an attempt that lost its lock (#928)', () => {
+      const lostLock = (job: Job<GameFetchJobPayload>) => {
+        jest.mocked(job.extendLock).mockResolvedValue(0);
+        return job;
+      };
+
+      it('does not fail the row when its failure would end the job', async () => {
+        fetchGame.mockReturnValue(throwError(() => new Error('14 UNAVAILABLE')));
+        const job = lostLock(makeJob({ attemptsMade: 4, attempts: 5 }));
+
+        await expect(processor.process(job, 'token-1')).rejects.toThrow('14 UNAVAILABLE');
+
+        expect(job.extendLock).toHaveBeenCalledWith('token-1', expect.any(Number));
+        expect(db.job.updateMany).not.toHaveBeenCalledWith(
+          expect.objectContaining({ data: expect.objectContaining({ status: JobStatus.Failed }) }),
+        );
+        expect(events.emit).not.toHaveBeenCalledWith(ImportJobFailedEvent.eventName, expect.anything());
+      });
+
+      it('does not save its throttle count over the newer attempt’s', async () => {
+        fetchGame.mockReturnValue(throttledAnswer(30 * SECOND));
+        const job = lostLock(makeJob({ throttle: { attempt: 0, throttledSince: NOW - HOUR, throttleCount: 2 } }));
+
+        await processor.process(job, 'token-1').catch(() => undefined);
+
+        expect(job.updateData).not.toHaveBeenCalled();
+        // moveToDelayed refuses a stale token itself.
+        expect(job.moveToDelayed).toHaveBeenCalledWith(NOW + 30 * SECOND, 'token-1');
+      });
+
+      it('writes nothing when the lock cannot be checked', async () => {
+        fetchGame.mockReturnValue(throwError(() => new Error('14 UNAVAILABLE')));
+        const job = makeJob({
+          attemptsMade: 4,
+          attempts: 5,
+          throttle: { attempt: 4, throttledSince: NOW - HOUR, throttleCount: 2 },
+        });
+        jest.mocked(job.extendLock).mockRejectedValue(new Error('redis down'));
+
+        await expect(processor.process(job, 'token-1')).rejects.toThrow('14 UNAVAILABLE');
+
+        expect(job.updateData).not.toHaveBeenCalled();
+        expect(db.job.updateMany).not.toHaveBeenCalledWith(
+          expect.objectContaining({ data: expect.objectContaining({ status: JobStatus.Failed }) }),
+        );
+      });
+
+      it('does not ask for the lock when an attempt has nothing to write', async () => {
+        fetchGame.mockReturnValue(throwError(() => new Error('14 UNAVAILABLE')));
+        const job = makeJob({ attemptsMade: 1, attempts: 5 });
+
+        await expect(processor.process(job, 'token-1')).rejects.toThrow('14 UNAVAILABLE');
+
+        expect(job.extendLock).not.toHaveBeenCalled();
+      });
     });
 
     it('asks the gateway registry for the job’s DataGateway to fetch', async () => {
@@ -252,6 +606,68 @@ describe('GameFetchProcessor', () => {
       await processor.onFailed(makeJob({ attemptsMade: 2, attempts: 5 }), new Error('boom'));
       expect(db.job.update).not.toHaveBeenCalled();
       expect(runWith).not.toHaveBeenCalled();
+    });
+
+    // BullMQ doesn't retry an unrecoverable failure, so the first attempt is the
+    // last. Waiting for attemptsMade to reach attempts would leave the row
+    // Running for good (#928).
+    it('marks the row Failed with GATEWAY_THROTTLED when it gives up on its first attempt (#928)', async () => {
+      await processor.onFailed(makeJob({ attemptsMade: 1, attempts: 3 }), new GatewayThrottledTooLongError('bgg', 24));
+
+      expect(db.job.updateMany).toHaveBeenCalledWith({
+        where: { id: 'job-1', status: { in: [JobStatus.Pending, JobStatus.Running] } },
+        data: {
+          status: JobStatus.Failed,
+          error: expect.stringContaining('throttled'),
+          result: {
+            errorCode: 'GATEWAY_THROTTLED',
+            error: 'The DataGateway stayed busy for too long. Try the import again later.',
+          },
+        },
+      });
+      expect(events.emit).toHaveBeenCalledWith(ImportJobFailedEvent.eventName, expect.any(ImportJobFailedEvent));
+      expect(batchCompletion.checkAndEmit).toHaveBeenCalledWith('batch-1');
+    });
+
+    // Asking again for a missing game gets the same answer and spends the
+    // upstream's budget: NOT_FOUND fails the row on its first attempt (#970).
+    it('marks the row Failed with NOT_FOUND on its first attempt, which BullMQ does not retry', async () => {
+      const error = new GatewayGameNotFoundError('bgg', 'ext-1', 'nope');
+      expect(error).toBeInstanceOf(UnrecoverableError);
+
+      await processor.onFailed(makeJob({ attemptsMade: 1, attempts: 3 }), error);
+
+      expect(db.job.updateMany).toHaveBeenCalledWith({
+        where: { id: 'job-1', status: { in: [JobStatus.Pending, JobStatus.Running] } },
+        data: {
+          status: JobStatus.Failed,
+          error: expect.stringContaining('ext-1'),
+          result: { errorCode: 'NOT_FOUND', error: 'The requested game could not be found on the gateway.' },
+        },
+      });
+    });
+
+    // The envelope rejections in ActorAwareWorkerHost.process are unrecoverable
+    // too, and left their rows Running while attempts remained (#928).
+    it('treats a missing envelope (UnrecoverableError) as final', async () => {
+      await processor.onFailed(
+        makeJob({ attemptsMade: 1, attempts: 3 }),
+        new UnrecoverableError('Job gateway-fetch#1 missing __meta envelope'),
+      );
+
+      expect(db.job.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ status: JobStatus.Failed }) }),
+      );
+    });
+
+    it('treats an error that only carries the name UnrecoverableError as final, as BullMQ does', async () => {
+      const error = Object.assign(new Error('from another copy of bullmq'), { name: 'UnrecoverableError' });
+
+      await processor.onFailed(makeJob({ attemptsMade: 1, attempts: 3 }), error);
+
+      expect(db.job.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ status: JobStatus.Failed }) }),
+      );
     });
 
     it('marks the Job row Failed once attempts are exhausted, inside the actor scope', async () => {
@@ -337,6 +753,21 @@ describe('GameFetchProcessor', () => {
         expect.objectContaining({ data: expect.objectContaining({ origin: 'ChosenExpansion' }) }),
       );
       expect(batchCompletion.checkAndEmit).toHaveBeenCalledWith('batch-1');
+    });
+
+    it('classifies a failed DataGateway call as GATEWAY_ERROR on its final attempt (#970)', async () => {
+      await processor.onFailed(
+        makeJob({ attemptsMade: 5, attempts: 5 }),
+        new GatewayFetchFailedError(proto.ResultStatus.RESULT_STATUS_ERROR, 'upstream 500'),
+      );
+
+      expect(db.job.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            result: { errorCode: 'GATEWAY_ERROR', error: 'Fetching game data from the gateway failed.' },
+          }),
+        }),
+      );
     });
 
     it('sanitizes the webhook payload — raw gateway/transport error text never reaches subscribers', async () => {

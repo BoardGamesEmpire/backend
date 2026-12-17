@@ -76,6 +76,12 @@ model SystemSetting {
   /// the next read, including to dates live now.
   liveDateAutoEndHours Int @default(12) @map("live_date_auto_end_hours")
 
+  /// The longest an import waits for a throttled DataGateway, in hours,
+  /// counted from the job's first throttle. A fetch that would wait past it
+  /// fails with GATEWAY_THROTTLED instead. The gateway worker reads it at each
+  /// throttle, so a change applies to the next one (#928).
+  gatewayThrottleMaxWaitHours Int @default(24) @map("gateway_throttle_max_wait_hours")
+
   // The three day counts (feedbackReportRetentionDays, contributionReclaimDays
   // and auditLogRetentionDays) are held to 1..36500 by CHECK constraints in
   // hand-written migration SQL (20261005000000_system_setting_day_bounds),
@@ -83,6 +89,8 @@ model SystemSetting {
   // auditLogRetentionDays. passwordResetLinkLifetimeMinutes (15..10080) and
   // smtpPort (1..65535) are held the same way, in 20261107120000_outgoing_mail,
   // and liveDateAutoEndHours (1..72) in 20261211120000_live_date.
+  // gatewayThrottleMaxWaitHours (1..168) is held the same way, in
+  // 20261215120000_gateway_throttle_max_wait.
   @@map("system_settings")
 }
 

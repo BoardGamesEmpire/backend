@@ -1,4 +1,6 @@
 import { NotFoundException } from '@nestjs/common';
+import { GatewayGameNotFoundError } from './gateway-game-not-found.error';
+import { GatewayThrottledTooLongError } from './gateway-throttled-too-long.error';
 import { ImportErrorCode, importErrorMessage, sanitizeImportError } from './sanitize-import-error';
 
 describe('sanitizeImportError', () => {
@@ -15,9 +17,23 @@ describe('sanitizeImportError', () => {
     });
   });
 
+  it('classifies a NOT_FOUND answer from a DataGateway as NOT_FOUND (#970)', () => {
+    expect(sanitizeImportError(new GatewayGameNotFoundError('bgg', '123'), 'fetch')).toEqual({
+      code: ImportErrorCode.NotFound,
+      message: 'The requested game could not be found on the gateway.',
+    });
+  });
+
   it('classifies other fetch-origin errors as GATEWAY_ERROR', () => {
     const result = sanitizeImportError(new Error('14 UNAVAILABLE: internal-gateway.svc:50051'), 'fetch');
     expect(result.code).toBe(ImportErrorCode.GatewayError);
+  });
+
+  it('classifies giving up on a throttled DataGateway as GATEWAY_THROTTLED, not a gateway error (#928)', () => {
+    expect(sanitizeImportError(new GatewayThrottledTooLongError('bgg', 24), 'fetch')).toEqual({
+      code: ImportErrorCode.GatewayThrottled,
+      message: 'The DataGateway stayed busy for too long. Try the import again later.',
+    });
   });
 
   it('classifies other persist-origin errors as INTERNAL_ERROR', () => {

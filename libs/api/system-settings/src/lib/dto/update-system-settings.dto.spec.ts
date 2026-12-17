@@ -32,6 +32,7 @@ const NOT_NULLABLE = [
   'householdInviteePolicy',
   'eventInviteePolicy',
   'providerLinkingPolicy',
+  'gatewayThrottleMaxWaitHours',
 ];
 
 const DAY_COUNTS = ['feedbackReportRetentionDays', 'contributionReclaimDays', 'auditLogRetentionDays'];
@@ -55,6 +56,7 @@ describe('UpdateSystemSettingsDto', () => {
       reviewGatewayLanguages: true,
       householdInviteePolicy: 'Friends',
       eventInviteePolicy: 'Friends',
+      gatewayThrottleMaxWaitHours: 48,
     };
 
     expect(await keysFor(payload)).toEqual({});
@@ -136,6 +138,34 @@ describe('UpdateSystemSettingsDto', () => {
       expect(await keysFor({ providerLinkingPolicy: 'Automatic' })).toEqual({
         'providerLinkingPolicy.isEnum': 'validation.isEnum',
       });
+    });
+  });
+
+  describe('gatewayThrottleMaxWaitHours (#928)', () => {
+    it.each([1, 24, 168])('accepts %d hours', async (hours) => {
+      expect(await keysFor({ gatewayThrottleMaxWaitHours: hours })).toEqual({});
+    });
+
+    it.each([
+      [0, 'min'],
+      [169, 'max'],
+      [-1, 'min'],
+    ])('refuses %d hours, outside 1 to 168', async (hours, rule) => {
+      expect(await keysFor({ gatewayThrottleMaxWaitHours: hours })).toEqual({
+        [`gatewayThrottleMaxWaitHours.${rule}`]: `validation.${rule}`,
+      });
+    });
+
+    it('refuses a fraction of an hour', async () => {
+      expect(await keysFor({ gatewayThrottleMaxWaitHours: 1.5 })).toEqual({
+        'gatewayThrottleMaxWaitHours.isInt': 'validation.isInt',
+      });
+    });
+
+    it('refuses a string that is not a number, which the pipe does not coerce to one', async () => {
+      const { errors } = await validateAsThePipeDoes({ gatewayThrottleMaxWaitHours: 'a day' });
+
+      expect(errors.map((error) => error.property)).toEqual(['gatewayThrottleMaxWaitHours']);
     });
   });
 

@@ -22,6 +22,7 @@ import { ExpansionSpawnerService } from '../services/expansion-spawner.service';
 import { GameUpsertService } from '../services/game.service';
 import { emitJobFailedEvents } from '../utils/emit-job-failed';
 import { extractGameDataFromChildren } from '../utils/extract-game-data';
+import { isFinalFailure } from '../utils/is-final-failure';
 import { ImportErrorCode, importErrorMessage, sanitizeImportError } from '../utils/sanitize-import-error';
 
 /**
@@ -194,6 +195,7 @@ export class GameImportProcessor extends ActorAwareWorkerHost<
 
     await this.expansionSpawner.spawn(
       {
+        background: data.background,
         baseJobId: data.jobId,
         batchId: data.batchId,
         correlationId: data.correlationId,
@@ -222,6 +224,7 @@ export class GameImportProcessor extends ActorAwareWorkerHost<
 
     await this.expansionSpawner.spawnBaseGame(
       {
+        background: data.background,
         parentJobId: data.jobId,
         batchId: data.batchId,
         correlationId: data.correlationId,
@@ -239,10 +242,9 @@ export class GameImportProcessor extends ActorAwareWorkerHost<
   async onFailed(job: Job<GameImportJobPayload | ExpansionImportJobPayload>, error: Error): Promise<void> {
     const { jobId, batchId, gatewayId, externalId, origin } = job.data;
 
-    const attempts = job.opts.attempts ?? 1;
-    if (attempts > 1 && job.attemptsMade < attempts) {
+    if (!isFinalFailure(job, error)) {
       return this.logger.warn(
-        `Import job failed but will retry: jobId=${jobId} attemptsMade=${job.attemptsMade} attempts=${attempts} error=${error.message}`,
+        `Import job failed but will retry: jobId=${jobId} attemptsMade=${job.attemptsMade} attempts=${job.opts.attempts ?? 1} error=${error.message}`,
       );
     }
 
@@ -266,7 +268,11 @@ export class GameImportProcessor extends ActorAwareWorkerHost<
         // marker and the worker fails it here). When the fetch processor
         // already marked this row Failed with the real gateway error, skip —
         // don't overwrite it with the vaguer "child ... failed" message or
-        // re-emit events for an already-terminal job.
+        // re-emit events for an already-terminal job. It marks the row before
+        // its job fails, so a cascade from a failure it threw always finds the
+        // row Failed, with the failure's own code (#928). The write here is
+        // for a fetch job that failed without its processor's catch, such as
+        // one that stalled too often.
         //
         // `error` (raw, DB column only) is for operator debugging via direct
         // DB access. `result` (sanitized) is what GET /games/import/:batchId

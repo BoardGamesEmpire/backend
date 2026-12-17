@@ -53,6 +53,7 @@ export class GameImportEnqueuerService {
 
     const basePayload: GameImportJobPayload = {
       jobId: baseJobId,
+      background: input.background,
       batchId,
       correlationId: input.correlationId,
       gatewayId: input.gatewayId,
@@ -112,6 +113,13 @@ export class GameImportEnqueuerService {
 }
 
 export interface StartGameImportInput {
+  /**
+   * Whether the import is background traffic, run after the ones a user
+   * started. The producer decides: a sync or a re-import sweep sets it, and the
+   * flows the import spawns inherit it (#928).
+   */
+  background?: boolean;
+
   correlationId: string;
   expansionExternalIds: readonly string[];
   externalId: string;

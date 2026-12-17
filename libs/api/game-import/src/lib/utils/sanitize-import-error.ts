@@ -1,6 +1,8 @@
 import type { I18nMessage, I18nPath } from '@bge/i18n';
 import { t } from '@bge/i18n';
 import { NotFoundException } from '@nestjs/common';
+import { GatewayGameNotFoundError } from './gateway-game-not-found.error';
+import { GatewayThrottledTooLongError } from './gateway-throttled-too-long.error';
 
 /**
  * Stable, client-facing failure classification for import jobs. Intentionally
@@ -19,6 +21,11 @@ export enum ImportErrorCode {
    * Cancelled, not Failed). The code keeps its name, since clients key on it.
    */
   BaseImportFailed = 'BASE_IMPORT_FAILED',
+  /**
+   * The DataGateway stayed throttled past the longest throttled wait (#928). The
+   * DataGateway is healthy, so this is not GATEWAY_ERROR, which says it failed.
+   */
+  GatewayThrottled = 'GATEWAY_THROTTLED',
 }
 
 /**
@@ -32,6 +39,7 @@ const SAFE_MESSAGE: Record<ImportErrorCode, string> = {
   [ImportErrorCode.GatewayError]: 'Fetching game data from the gateway failed.',
   [ImportErrorCode.InternalError]: 'The import failed due to an internal error.',
   [ImportErrorCode.BaseImportFailed]: 'Skipped because the import that added it to the batch failed.',
+  [ImportErrorCode.GatewayThrottled]: 'The DataGateway stayed busy for too long. Try the import again later.',
 };
 
 /**
@@ -44,6 +52,7 @@ const FAILURE_MESSAGE_KEY = {
   [ImportErrorCode.GatewayError]: 'errors.game_import.failure.gateway_error',
   [ImportErrorCode.InternalError]: 'errors.game_import.failure.internal_error',
   [ImportErrorCode.BaseImportFailed]: 'errors.game_import.failure.base_import_failed',
+  [ImportErrorCode.GatewayThrottled]: 'errors.game_import.failure.gateway_throttled',
 } as const satisfies Record<ImportErrorCode, I18nPath>;
 
 /**
@@ -72,9 +81,21 @@ export interface SanitizedImportError {
 
 /**
  * Which processor observed the failure — resolves the fallback code when the
- * error isn't a recognized NotFoundException.
+ * error isn't a recognized not-found or throttled one.
  */
 export type ImportErrorOrigin = 'fetch' | 'persist';
+
+function importErrorCode(error: unknown, origin: ImportErrorOrigin): ImportErrorCode {
+  if (error instanceof GatewayThrottledTooLongError) {
+    return ImportErrorCode.GatewayThrottled;
+  }
+
+  if (error instanceof GatewayGameNotFoundError || error instanceof NotFoundException) {
+    return ImportErrorCode.NotFound;
+  }
+
+  return origin === 'fetch' ? ImportErrorCode.GatewayError : ImportErrorCode.InternalError;
+}
 
 /**
  * Classifies a raw import failure into a stable code + a static, detail-free
@@ -89,12 +110,7 @@ export type ImportErrorOrigin = 'fetch' | 'persist';
  * operator logs keep the raw text, for debugging via direct infrastructure access.
  */
 export function sanitizeImportError(error: unknown, origin: ImportErrorOrigin): SanitizedImportError {
-  const code =
-    error instanceof NotFoundException
-      ? ImportErrorCode.NotFound
-      : origin === 'fetch'
-        ? ImportErrorCode.GatewayError
-        : ImportErrorCode.InternalError;
+  const code = importErrorCode(error, origin);
 
   return { code, message: SAFE_MESSAGE[code] };
 }
