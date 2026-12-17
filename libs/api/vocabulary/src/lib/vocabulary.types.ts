@@ -1,4 +1,4 @@
-import type { PlatformType, VocabularyLinkOrigin, VocabularyLinkStatus } from '@bge/database';
+import type { FamilyType, PlatformType, VocabularyLinkOrigin, VocabularyLinkStatus } from '@bge/database';
 
 /** A vocabulary whose records a DataGateway's entries are matched to (#718). */
 export type VocabularyKind = 'platform' | 'category' | 'mechanic' | 'family';
@@ -18,7 +18,19 @@ export interface PlatformEntry extends VocabularyEntry {
   platformType: PlatformType;
 }
 
-export type EntryOf<K extends VocabularyKind> = K extends 'platform' ? PlatformEntry : VocabularyEntry;
+/**
+ * A family entry carries its kind: a family is identified by its slug and its
+ * kind, so a series and a universe of one name are two records (#1395).
+ */
+export interface FamilyEntry extends VocabularyEntry {
+  kind: FamilyType;
+}
+
+export type EntryOf<K extends VocabularyKind> = K extends 'platform'
+  ? PlatformEntry
+  : K extends 'family'
+    ? FamilyEntry
+    : VocabularyEntry;
 
 /** What a list job did with each entry. */
 export interface LoadSummary {

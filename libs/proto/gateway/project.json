@@ -101,7 +101,7 @@
       },
       "configurations": {
         "local": {
-          "command": "buf breaking --against '.git#branch=main,subdir=libs/proto/gateway'"
+          "command": "buf breaking --against '../../../.git#branch=master,subdir=libs/proto/gateway'"
         },
         "bsr": {
           "command": "buf breaking --against 'https://buf.build/boardgamesempire/bge-gateway'"

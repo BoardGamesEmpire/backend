@@ -210,14 +210,28 @@ message CategoryData {
   string name = 2;
 }
 
-// BGG family or IGDB collection/franchise. family_type distinguishes them:
-// BGG encodes type in the name prefix e.g. "Game: Catan Series" → type="Game".
-// IGDB uses separate collection/franchise resources; use family_type="franchise"
-// or family_type="collection" accordingly.
+// What ties a family's games together (#1395).
+enum FamilyKind {
+  FAMILY_KIND_UNSPECIFIED = 0;
+  // Games released as a numbered or named line.
+  FAMILY_KIND_SERIES = 1;
+  // Everything set in one world or built around one game.
+  FAMILY_KIND_UNIVERSE = 2;
+}
+
+// A group of related games. A DataGateway sends only series and universes,
+// each with its kind; a family it can't give a kind to isn't sent, and the
+// server skips one that arrives without. external_id is unique per DataGateway
+// (#1395).
 message FamilyData {
   string external_id = 1;
   string name = 2;
-  optional string family_type = 3;
+  // Retired: family_type, a free string the kind replaces. Its number isn't
+  // reused, so a DataGateway built against it sends a family with no kind,
+  // which the server skips, rather than one it misreads.
+  reserved 3;
+  reserved "family_type";
+  FamilyKind kind = 4;
 }
 
 message PlatformData {

@@ -544,6 +544,31 @@ export function toGameSearchData(game: IgdbGame): proto.GameSearchData {
 }
 
 /**
+ * The prefix of a family's external id, by the IGDB resource it comes from.
+ * IGDB numbers franchises and collections separately, so franchise 7 and
+ * collection 7 are two families: the prefix keeps their external ids apart
+ * (#1395).
+ */
+export const IGDB_FAMILY_PREFIX = { collection: 'collection:', franchise: 'franchise:' } as const;
+
+/**
+ * An IGDB franchise (a universe) or collection (a series) as a family. IGDB's
+ * own resource names stay here: the server sees a kind (#1395).
+ */
+function toFamilyData(entity: IgdbNamedEntity, prefix: string, kind: proto.FamilyKind): proto.FamilyData {
+  return { externalId: `${prefix}${entity.id}`, kind, name: entity.name };
+}
+
+/**
+ * A game's franchises: its main one, which IGDB keeps in `franchise`, then the
+ * others in `franchises`, each once (#1395).
+ */
+function franchisesOf(game: IgdbGame): IgdbNamedEntity[] {
+  const all = [...(game.franchise ? [game.franchise] : []), ...(game.franchises ?? [])];
+  return [...new Map(all.map((franchise) => [franchise.id, franchise])).values()];
+}
+
+/**
  * Maps an IgdbGame to the full GameData used by the import worker.
  *
  * IGDB-specific notes:
@@ -566,14 +591,12 @@ export function toGameData(game: IgdbGame, locale?: string): proto.GameData {
     }));
 
   const families: proto.FamilyData[] = [
-    ...(game.franchises ?? []).map((f) => ({
-      ...toCategoryData(f),
-      familyType: 'franchise',
-    })),
-    ...(game.collections ?? []).map((c) => ({
-      ...toCategoryData(c),
-      familyType: 'collection',
-    })),
+    ...franchisesOf(game).map((franchise) =>
+      toFamilyData(franchise, IGDB_FAMILY_PREFIX.franchise, proto.FamilyKind.FAMILY_KIND_UNIVERSE),
+    ),
+    ...(game.collections ?? []).map((collection) =>
+      toFamilyData(collection, IGDB_FAMILY_PREFIX.collection, proto.FamilyKind.FAMILY_KIND_SERIES),
+    ),
   ];
 
   const allowedLanguageIds = resolveLanguageIds(locale);

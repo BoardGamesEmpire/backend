@@ -2,6 +2,7 @@ import {
   ContentFormat,
   ContentType,
   DataGatewayCapability,
+  FamilyType,
   LanguageCodeFormat,
   PlatformType,
   SearchFilterAxis,
@@ -79,6 +80,12 @@ const CONTENT_FORMATS: ByProtoName<ContentFormat> = {
   [proto.ContentFormat.CONTENT_FORMAT_MARKDOWN]: ContentFormat.Markdown,
 };
 
+// A family is a series or a universe; a DataGateway sends no other kind (#1395).
+const FAMILY_TYPES: ByProtoName<FamilyType> = {
+  [proto.FamilyKind.FAMILY_KIND_SERIES]: FamilyType.Series,
+  [proto.FamilyKind.FAMILY_KIND_UNIVERSE]: FamilyType.Universe,
+};
+
 const UPSTREAMS: ByProtoName<Upstream> = {
   [proto.Upstream.UPSTREAM_BOARDGAMEGEEK]: Upstream.BoardGameGeek,
   [proto.Upstream.UPSTREAM_IGDB]: Upstream.IGDB,
@@ -104,6 +111,8 @@ export const toStoredLanguageCodeFormat = (value: unknown): LanguageCodeFormat |
 
 export const toStoredContentFormat = (value: unknown): ContentFormat | undefined => lookup(CONTENT_FORMATS, value);
 
+export const toStoredFamilyType = (value: unknown): FamilyType | undefined => lookup(FAMILY_TYPES, value);
+
 export const toStoredUpstream = (value: unknown): Upstream | undefined => lookup(UPSTREAMS, value);
 
 /*
@@ -120,7 +129,13 @@ const PROTO_PLATFORM_TYPES = byStoredValue<PlatformType, proto.PlatformType>(PLA
 
 const PROTO_CONTENT_TYPES = byStoredValue<ContentType, proto.ContentType>(CONTENT_TYPES);
 
+const PROTO_FAMILY_KINDS = byStoredValue<FamilyType, proto.FamilyKind>(FAMILY_TYPES);
+
 export const toProtoPlatformType = (value: PlatformType): proto.PlatformType | undefined =>
   PROTO_PLATFORM_TYPES.get(value);
 
 export const toProtoContentType = (value: ContentType): proto.ContentType | undefined => PROTO_CONTENT_TYPES.get(value);
+
+// Every stored family type has a kind, so this one is never undefined.
+export const toProtoFamilyKind = (value: FamilyType): proto.FamilyKind =>
+  PROTO_FAMILY_KINDS.get(value) ?? proto.FamilyKind.FAMILY_KIND_UNSPECIFIED;

@@ -44,6 +44,9 @@ export const GAME_FETCH_FIELDS = [
   'bundles',
   'collections.id',
   'collections.name',
+  // The main franchise: `franchises` lists only the others (#1395).
+  'franchise.id',
+  'franchise.name',
   'franchises.id',
   'franchises.name',
   'franchises.url',

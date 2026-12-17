@@ -19,6 +19,9 @@
       "path": "../../libs/api/game-import"
     },
     {
+      "path": "../../libs/api/vocabulary"
+    },
+    {
       "path": "../../libs/common/env"
     },
     {

@@ -1,10 +1,12 @@
-import { ContentType, DataGatewayCapability, PlatformType, SearchFilterAxis } from '@bge/database';
+import { ContentType, DataGatewayCapability, FamilyType, PlatformType, SearchFilterAxis } from '@bge/database';
 import * as proto from '@boardgamesempire/proto-gateway';
 import {
   toProtoContentType,
+  toProtoFamilyKind,
   toProtoPlatformType,
   toStoredCapability,
   toStoredContentType,
+  toStoredFamilyType,
   toStoredPlatformType,
   toStoredSearchFilterAxis,
   toStoredUpstream,
@@ -101,5 +103,27 @@ describe('stored enums', () => {
     ['unknown to this server', 7],
   ])('stores no upstream for one that is %s', (_label, sent) => {
     expect(toStoredUpstream(sent)).toBeUndefined();
+  });
+
+  // A family is a series or a universe and nothing else, so the DataGateway's
+  // kind is stored by name and every other value is no family (#1395).
+  it('stores the two family kinds a DataGateway sends (#1395)', () => {
+    expect(toStoredFamilyType(proto.FamilyKind.FAMILY_KIND_SERIES)).toBe(FamilyType.Series);
+    expect(toStoredFamilyType(proto.FamilyKind.FAMILY_KIND_UNIVERSE)).toBe(FamilyType.Universe);
+  });
+
+  it.each([
+    ['unspecified', proto.FamilyKind.FAMILY_KIND_UNSPECIFIED],
+    ['unknown to this server', 99],
+    ['a name the old contract sent', 'franchise'],
+    ['absent', undefined],
+  ])('stores no family type for a kind that is %s (#1395)', (_label, sent) => {
+    expect(toStoredFamilyType(sent)).toBeUndefined();
+  });
+
+  it('sends every stored family type as a kind that is stored as it again (#1395)', () => {
+    for (const stored of Object.values(FamilyType)) {
+      expect(toStoredFamilyType(toProtoFamilyKind(stored))).toBe(stored);
+    }
   });
 });

@@ -1,10 +1,11 @@
-import { ContentFormat, Prisma, Reach, ContentType as StoredContentType } from '@bge/database';
+import { ContentFormat, FamilyType, Prisma, Reach, ContentType as StoredContentType } from '@bge/database';
 import { ServiceAccountService } from '@bge/services';
 import type { MockDatabaseService } from '@bge/testing';
 import { createTestingModuleWithDb } from '@bge/testing';
 import { VocabularyLinkService } from '@bge/vocabulary';
 import type { GameData } from '@boardgamesempire/proto-gateway';
-import { ContentType, PlatformType as ProtoPlatformType } from '@boardgamesempire/proto-gateway';
+import { ContentType, FamilyKind, PlatformType as ProtoPlatformType } from '@boardgamesempire/proto-gateway';
+import { Logger } from '@nestjs/common';
 import { BaseGameLinkService } from './base-game-link.service';
 import type { StoredLinkIds } from './game.service';
 import { GameUpsertService } from './game.service';
@@ -345,7 +346,7 @@ describe('GameUpsertService', () => {
             { externalId: 'm-2', name: 'Bartering' },
           ],
           categories: [{ externalId: 'c-1', name: 'Economic' }],
-          families: [{ externalId: 'f-1', name: 'Catan' }],
+          families: [{ externalId: 'f-1', name: 'Catan', kind: FamilyKind.FAMILY_KIND_UNIVERSE }],
         }),
         GATEWAY_ID,
         ContentFormat.PlainText,
@@ -360,6 +361,85 @@ describe('GameUpsertService', () => {
         data: [{ gameId: 'game-partial', familyId: 'fam-1' }],
         skipDuplicates: true,
       });
+    });
+
+    // A DataGateway sends a family with a kind, a series or a universe. One
+    // sent without, or with a kind this server's proto predates (gRPC hands
+    // that over as a bare number), has no stored kind, so it is no family (#1395).
+    it('resolves a family as its stored kind, and skips one sent without a kind, with a warning (#1395)', async () => {
+      stubNewGameCreation('game-kinds');
+      stubPlatformGameMap(['platform-tabletop', 'pg-1']);
+      vocabulary.resolveForImport.mockResolvedValue('fam-1');
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+
+      await service.upsert(
+        bggGameData({
+          families: [
+            { externalId: 'f-1', name: 'Catan', kind: FamilyKind.FAMILY_KIND_UNIVERSE },
+            { externalId: 'f-2', name: 'Catan Histories', kind: FamilyKind.FAMILY_KIND_SERIES },
+            { externalId: 'f-3', name: 'Theme: Colonial', kind: FamilyKind.FAMILY_KIND_UNSPECIFIED },
+            { externalId: 'f-4', name: 'From the future', kind: 99 as never },
+          ],
+        }),
+        GATEWAY_ID,
+        ContentFormat.PlainText,
+      );
+
+      expect(vocabulary.resolveForImport.mock.calls.filter(([kind]) => kind === 'family')).toEqual([
+        ['family', GATEWAY_ID, { externalId: 'f-1', name: 'Catan', kind: FamilyType.Universe }],
+        ['family', GATEWAY_ID, { externalId: 'f-2', name: 'Catan Histories', kind: FamilyType.Series }],
+      ]);
+      expect(warn).toHaveBeenCalledTimes(2);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`DataGateway ${GATEWAY_ID}`));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("'f-3'"));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("'f-4'"));
+      warn.mockRestore();
+    });
+
+    // IGDB numbers franchises and collections separately, so one game can carry
+    // franchise:7 and collection:7 of one name: two families, two join rows (#1395).
+    it('links a game to both a universe and a series of one name, as two game_families rows (#1395)', async () => {
+      stubNewGameCreation('game-both');
+      stubPlatformGameMap(['platform-tabletop', 'pg-1']);
+      const resolved: Record<string, string> = { 'franchise:7': 'fam-universe', 'collection:7': 'fam-series' };
+      vocabulary.resolveForImport.mockImplementation(
+        async (_kind: string, _gatewayId: string, entry: { externalId: string }) => resolved[entry.externalId],
+      );
+
+      await service.upsert(
+        bggGameData({
+          families: [
+            { externalId: 'franchise:7', name: 'Catan', kind: FamilyKind.FAMILY_KIND_UNIVERSE },
+            { externalId: 'collection:7', name: 'Catan', kind: FamilyKind.FAMILY_KIND_SERIES },
+          ],
+        }),
+        GATEWAY_ID,
+        ContentFormat.PlainText,
+      );
+
+      expect(db.gameFamily.createMany).toHaveBeenCalledWith({
+        data: [
+          { gameId: 'game-both', familyId: 'fam-universe' },
+          { gameId: 'game-both', familyId: 'fam-series' },
+        ],
+        skipDuplicates: true,
+      });
+    });
+
+    it('imports the game with no family when every family it sends lacks a kind (#1395)', async () => {
+      stubNewGameCreation('game-no-kinds');
+      stubPlatformGameMap(['platform-tabletop', 'pg-1']);
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+
+      await service.upsert(
+        bggGameData({ families: [{ externalId: 'f-3', name: 'Colonial', kind: FamilyKind.FAMILY_KIND_UNSPECIFIED }] }),
+        GATEWAY_ID,
+        ContentFormat.PlainText,
+      );
+
+      expect(vocabulary.resolveForImport).not.toHaveBeenCalledWith('family', expect.anything(), expect.anything());
+      expect(db.gameFamily.createMany).not.toHaveBeenCalled();
+      warn.mockRestore();
     });
 
     it('dedupes ids that resolve to the same canonical before the createMany batch', async () => {

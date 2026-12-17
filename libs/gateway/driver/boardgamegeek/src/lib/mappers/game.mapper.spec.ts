@@ -3,12 +3,14 @@ import { BggLinkType, BggNameType, BggThingType, DEFAULT_EDITION_KEY } from '../
 import type { BggLink, BggName, BggSearchItem, BggThing, BggVersion } from '../types';
 
 import {
+  BGG_FAMILY_KINDS,
   getOutboundExpansionIds,
   isInbound,
   searchItemToGameSearchData,
   selectPrimaryName,
   thingToGameData,
   thingToGameSearchData,
+  toFamilyData,
 } from './game.mapper';
 
 describe('selectPrimaryName', () => {
@@ -797,3 +799,69 @@ export function makeBggVersion(
     ...rest,
   };
 }
+
+// BGG's families are mostly topics and its own metadata. Only the three
+// prefixes that group related games are sent, each with a kind (#1395).
+describe('toFamilyData (#1395)', () => {
+  const family = (name: string) => toFamilyData({ externalId: '42', name });
+
+  it.each([
+    ['Game: Catan', 'Catan', proto.FamilyKind.FAMILY_KIND_UNIVERSE],
+    ['Setting: Warhammer 40,000', 'Warhammer 40,000', proto.FamilyKind.FAMILY_KIND_UNIVERSE],
+    ['Series: Harvest', 'Harvest', proto.FamilyKind.FAMILY_KIND_SERIES],
+  ])('sends %s as the family %s of kind %s', (value, name, kind) => {
+    expect(family(value)).toEqual({ externalId: '42', name, kind });
+  });
+
+  it.each(['Theme: Colonial', 'Components: Hexagonal Tiles', 'Catan'])(
+    'leaves out %s: its prefix names no group of games, or it has none',
+    (value) => {
+      expect(family(value)).toBeUndefined();
+    },
+  );
+
+  it('splits at the first colon only, so a name with a colon of its own stays whole', () => {
+    expect(family('Game: Star Wars: Rebellion')?.name).toBe('Star Wars: Rebellion');
+  });
+
+  it('trims the prefix and the name', () => {
+    expect(family('  Game :  Catan  ')).toEqual({
+      externalId: '42',
+      name: 'Catan',
+      kind: proto.FamilyKind.FAMILY_KIND_UNIVERSE,
+    });
+  });
+
+  it.each(['Game: ', 'Series:'])('leaves out %j, because a kind with an empty name is no family', (value) => {
+    expect(family(value)).toBeUndefined();
+  });
+
+  it('matches a prefix exactly and case-sensitively', () => {
+    expect(['game: Catan', 'GAME: Catan', 'Games: Catan'].map(family)).toEqual([undefined, undefined, undefined]);
+  });
+
+  it('names its three prefixes and no other', () => {
+    expect(Object.keys(BGG_FAMILY_KINDS).sort()).toEqual(['Game', 'Series', 'Setting']);
+  });
+
+  it('does not take a prefix from the object prototype', () => {
+    expect(family('constructor: Catan')).toBeUndefined();
+    expect(family('toString: Catan')).toBeUndefined();
+  });
+});
+
+describe('thingToGameData — families (#1395)', () => {
+  it('sends only the families that have a kind', () => {
+    const links: BggLink[] = [
+      { type: BggLinkType.BoardGameFamily, id: 1, value: 'Game: Catan' },
+      { type: BggLinkType.BoardGameFamily, id: 2, value: 'Theme: Colonial' },
+      { type: BggLinkType.BoardGameFamily, id: 3, value: 'Components: Hexagonal Tiles' },
+      { type: BggLinkType.BoardGameFamily, id: 4, value: 'Series: Catan Histories' },
+    ];
+
+    expect(thingToGameData(makeBggThing({ links })).families).toEqual([
+      { externalId: '1', name: 'Catan', kind: proto.FamilyKind.FAMILY_KIND_UNIVERSE },
+      { externalId: '4', name: 'Catan Histories', kind: proto.FamilyKind.FAMILY_KIND_SERIES },
+    ]);
+  });
+});
