@@ -28,6 +28,7 @@ export const MAX_AUTH_REQUEST_BODY_BYTES = 64 * 1024;
 
 export enum AuthEvent {
   UserCreated = 'auth.user.created',
+  SessionEnded = 'auth.session.ended',
 }
 
 /**

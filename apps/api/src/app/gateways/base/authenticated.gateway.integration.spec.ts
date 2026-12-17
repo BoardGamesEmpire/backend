@@ -40,12 +40,19 @@ import type { AddressInfo } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Observable } from 'rxjs';
 import type { Namespace } from 'socket.io';
+import { Socket as ServerSocket } from 'socket.io';
 import type { Socket as ClientSocket } from 'socket.io-client';
 import { io, Manager } from 'socket.io-client';
 import { createThrottlers } from '../../lib/throttlers';
 import { WsErrorFilter } from '../filters';
 import { GameSearchGateway } from '../game/search.gateway';
-import { AuthenticatedGateway, authenticatedNamespaces } from './authenticated.gateway';
+import {
+  AuthenticatedGateway,
+  authenticatedNamespaces,
+  endSessionOnEveryNamespace,
+  MAX_TIMER_DELAY_MS,
+} from './authenticated.gateway';
+import { CONNECTING_REFUSAL_TTL_MS, SESSION_ENDED_EVENT } from './session-endings';
 import { WsFrameScope } from './ws-frame-scope';
 import { WsSessionGuard } from './ws-session';
 import { WsTranslator } from './ws-translator';
@@ -73,6 +80,9 @@ const tokenOf = (userId: string, session?: string): string => `token-${userId}${
  * so a room named by the token can't pass for one named by the id (#1533).
  */
 const sessionIdOf = (userId: string, session = 'first'): string => `sid-${userId}-${session}`;
+
+/** When a session the stub looks up was created, unless a test names another time (#1535). */
+const SESSION_CREATED_AT = Date.parse('2026-12-01T00:00:00.000Z');
 
 /**
  * How many frames one user may send one handler in the throttle window. Low
@@ -156,6 +166,29 @@ class GatedAuthService {
   /** The headers each lookup was given, in order. */
   readonly lookups: IncomingHttpHeaders[] = [];
 
+  /** The options each lookup was given, in order (#1535). */
+  readonly lookupOptions: unknown[] = [];
+
+  /** Users whose every lookup throws, as when the session store can't be read (#1535). */
+  readonly failing = new Set<string>();
+
+  /** When each session was created, in epoch ms, by its id; {@link SESSION_CREATED_AT} for any not named (#1535). */
+  readonly createdAt = new Map<string, number>();
+
+  /**
+   * When each session expires, in epoch ms, by its id: each lookup of the
+   * session reads the next time named, and the last one named from then on.
+   * An hour from the lookup for any not named (#1535).
+   */
+  readonly expiresAt = new Map<string, number[]>();
+
+  /** The expiry this lookup of session `id` reads, taking it off the session's list unless it is the last. */
+  private nextExpiry(id: string): number | undefined {
+    const times = this.expiresAt.get(id);
+
+    return times && times.length > 1 ? times.shift() : times?.[0];
+  }
+
   constructor(private readonly endedSessions: ReadonlySet<string>) {}
 
   /** Holds every lookup until the returned function is called. */
@@ -166,8 +199,9 @@ class GatedAuthService {
     return () => this.release();
   }
 
-  async getSessionFromHeaders(headers: IncomingHttpHeaders) {
+  async getSessionFromHeaders(headers: IncomingHttpHeaders, options?: unknown) {
     this.lookups.push(headers);
+    this.lookupOptions.push(options);
     this.markLookupStarted();
     await this.gate;
 
@@ -177,13 +211,23 @@ class GatedAuthService {
     }
 
     const [userId, session] = token?.replace(/^token-/, '').split('~') ?? [];
+    if (userId && this.failing.has(userId)) {
+      throw new Error('connect ECONNREFUSED redis:6379');
+    }
+
     if (!userId || this.endedSessions.has(userId)) {
       return null;
     }
 
+    const id = sessionIdOf(userId, session);
+
     return {
       user: { id: userId, isAnonymous: false },
-      session: { id: sessionIdOf(userId, session), expiresAt: new Date(Date.now() + 60_000) },
+      session: {
+        id,
+        createdAt: new Date(this.createdAt.get(id) ?? SESSION_CREATED_AT),
+        expiresAt: new Date(this.nextExpiry(id) ?? Date.now() + 60 * 60_000),
+      },
     };
   }
 
@@ -419,6 +463,10 @@ describe('AuthenticatedGateway (over a real socket)', () => {
     throttlerStorage.onApplicationShutdown();
     throttlerStorage.storage.clear();
     auth.lookups.length = 0;
+    auth.lookupOptions.length = 0;
+    auth.failing.clear();
+    auth.createdAt.clear();
+    auth.expiresAt.clear();
     sessionGuardSaw.length = 0;
     policiesGuardSaw.length = 0;
     filterSaw.length = 0;
@@ -622,6 +670,491 @@ describe('AuthenticatedGateway (over a real socket)', () => {
 
       expect(authenticatedNamespaces()).toContain(added);
       expect(before).not.toContain(added);
+    });
+  });
+
+  describe('a session that ends (#1535)', () => {
+    /** What a socket is told as its session's end closes it, and why it closed. */
+    const closedFor = (socket: ClientSocket) =>
+      new Promise<{ payloads: WsErrorPayload[]; reason: string }>((resolve) => {
+        const payloads: WsErrorPayload[] = [];
+        socket.on(WsErrorEvents.AuthError, (payload: WsErrorPayload) => payloads.push(payload));
+        socket.once('disconnect', (reason) => resolve({ payloads, reason }));
+      });
+
+    /** The refusal `WsSessionGuard` and the sweep close an ended session's socket with. */
+    const ended = {
+      payloads: [{ statusCode: 401, error: 'Unauthorized', message: 'Session expired or invalid' }],
+      reason: 'io server disconnect',
+    };
+
+    const namespaceOf = (name: string): Namespace => app.get(MarkedGateway).namespace.server.of(name);
+
+    /** Calls `namespace`'s listener for another api process's message, as the adapter does. */
+    const fromPeer = (namespace: Namespace, payload: unknown): void => {
+      for (const listener of namespace.listeners(SESSION_ENDED_EVENT)) {
+        listener(payload);
+      }
+    };
+
+    /**
+     * The spies a test sets, restored after it: the suite's own `afterEach`
+     * only clears mocks, and restoring all would drop the suite's spies too.
+     */
+    const spies: jest.SpyInstance[] = [];
+    const spy = <T extends jest.SpyInstance>(instance: T): T => {
+      spies.push(instance);
+      return instance;
+    };
+
+    // The in-memory adapter has no peers to tell, and says so on the console.
+    beforeEach(() => spy(jest.spyOn(console, 'warn').mockImplementation(() => undefined)));
+
+    afterEach(() => {
+      for (const instance of spies.splice(0)) {
+        instance.mockRestore();
+      }
+    });
+
+    it("closes the session's sockets on every namespace, and leaves the user's other session open", async () => {
+      const user = 'user-ending-one-session';
+      const [onMarked, onSearch, other] = await Promise.all([
+        connected(socketAs(user, 'marked')),
+        connected(socketAs(user, 'games/search')),
+        connected(socketAs(user, 'marked', { session: 'second' })),
+      ]);
+      const closing = [closedFor(onMarked), closedFor(onSearch)];
+      const otherClosed = jest.fn();
+      other.on('disconnect', otherClosed);
+      other.on(WsErrorEvents.AuthError, otherClosed);
+
+      endSessionOnEveryNamespace({ kind: 'session', sessionId: sessionIdOf(user), userId: user });
+
+      expect(await Promise.all(closing)).toEqual([ended, ended]);
+      // Long past the pause a refusal waits out before it disconnects.
+      await delay(300);
+      expect(otherClosed).not.toHaveBeenCalled();
+      expect(other.connected).toBe(true);
+    });
+
+    // better-auth revokes the sessions created before the revoked-before time,
+    // so a session signed in at that very moment lives on.
+    it("closes, for a user-wide end, the sockets of the user's sessions created before it, and no later one", async () => {
+      const user = 'user-ending-everywhere';
+      auth.createdAt.set(sessionIdOf(user), SESSION_CREATED_AT);
+      auth.createdAt.set(sessionIdOf(user, 'fresh'), SESSION_CREATED_AT + 1_000);
+      const [older, fresh] = await Promise.all([
+        connected(socketAs(user, 'games/search')),
+        connected(socketAs(user, 'games/search', { session: 'fresh' })),
+      ]);
+      const closing = closedFor(older);
+      const freshClosed = jest.fn();
+      fresh.on('disconnect', freshClosed);
+
+      endSessionOnEveryNamespace({ kind: 'user', revokedBefore: SESSION_CREATED_AT + 1_000, userId: user });
+
+      expect(await closing).toEqual(ended);
+      await delay(300);
+      expect(freshClosed).not.toHaveBeenCalled();
+      expect(fresh.connected).toBe(true);
+    });
+
+    // socket.io joins a connection's rooms in the middleware, and adds it to
+    // the namespace's sockets a tick after accepting it. A session that ends
+    // in between finds the socket in its room alone, and refuses it as it
+    // connects.
+    it('closes a socket whose session ends after it joined its rooms and before it was accepted', async () => {
+      const user = 'user-ending-while-connecting';
+      const logged = spy(jest.spyOn(Logger.prototype, 'log'));
+      const join = ServerSocket.prototype.join;
+      let socketId: string | undefined;
+      spy(
+        jest.spyOn(ServerSocket.prototype, 'join').mockImplementation(function (this: ServerSocket, rooms) {
+          const joined = join.call(this, rooms);
+          // The handshake's join, of the user's and the session's rooms. socket.io joins the socket's own room
+          // as it accepts it, by then a connected socket, which would let an end there pass without the window.
+          if (this.data.userId === user && Array.isArray(rooms)) {
+            socketId = this.id;
+            endSessionOnEveryNamespace({ kind: 'session', sessionId: sessionIdOf(user), userId: user });
+          }
+
+          return joined;
+        }),
+      );
+      const socket = socketAs(user, 'marked');
+      const closing = closedFor(socket);
+
+      socket.connect();
+
+      expect(await closing).toEqual(ended);
+      expect(socketId).toBeDefined();
+      expect(logged).not.toHaveBeenCalledWith(expect.stringContaining(`WS connected: socketId=${socketId} `));
+    });
+
+    // The handshake reads the session, resolves the locale, and only then
+    // joins the rooms, so a session that ends in between finds the socket in
+    // no room. The namespace's record of recent endings refuses it as it
+    // connects.
+    it('closes a socket whose session ends after its handshake read the session and before it joined its rooms', async () => {
+      const user = 'user-ending-before-join';
+      const logged = spy(jest.spyOn(Logger.prototype, 'log'));
+      let releaseLocale: () => void = () => undefined;
+      let localeStarted: () => void = () => undefined;
+      const resolving = new Promise<void>((resolve) => (localeStarted = resolve));
+      const held = new Promise<void>((resolve) => (releaseLocale = resolve));
+      resolveLocale.mockImplementationOnce(async () => {
+        localeStarted();
+        await held;
+        return FALLBACK_LOCALE;
+      });
+      const socket = socketAs(user, 'marked');
+      const closing = closedFor(socket);
+      const accepted = new Promise<string | undefined>((resolve) => socket.once('connect', () => resolve(socket.id)));
+
+      socket.connect();
+      await resolving;
+      expect(auth.lookups).toHaveLength(1);
+      endSessionOnEveryNamespace({ kind: 'session', sessionId: sessionIdOf(user), userId: user });
+      releaseLocale();
+
+      const socketId = await accepted;
+      expect(await closing).toEqual(ended);
+      expect(logged).not.toHaveBeenCalledWith(expect.stringContaining(`WS connected: socketId=${socketId} `));
+    });
+
+    // A locale lookup has no deadline of its own, so a handshake can outlast
+    // the time an end is remembered for. The end is kept until it finishes.
+    it('closes a socket whose handshake read the session before it ended and ran longer than an end is remembered', async () => {
+      const user = 'user-ending-before-a-slow-join';
+      const logged = spy(jest.spyOn(Logger.prototype, 'log'));
+      // The record's timers are captured rather than waited out, so the test can let their time pass at once.
+      const forgets: (() => void)[] = [];
+      const schedule = global.setTimeout;
+      spy(
+        jest.spyOn(global, 'setTimeout').mockImplementation(((callback: () => void, ms?: number) => {
+          if (ms === CONNECTING_REFUSAL_TTL_MS) {
+            forgets.push(callback);
+            return schedule(() => undefined, 2 ** 31 - 1).unref();
+          }
+
+          return schedule(callback, ms);
+        }) as typeof setTimeout),
+      );
+      let releaseLocale: () => void = () => undefined;
+      let localeStarted: () => void = () => undefined;
+      const resolving = new Promise<void>((resolve) => (localeStarted = resolve));
+      const held = new Promise<void>((resolve) => (releaseLocale = resolve));
+      resolveLocale.mockImplementationOnce(async () => {
+        localeStarted();
+        await held;
+        return FALLBACK_LOCALE;
+      });
+      const socket = socketAs(user, 'marked');
+      const closing = closedFor(socket);
+      const accepted = new Promise<string | undefined>((resolve) => socket.once('connect', () => resolve(socket.id)));
+
+      socket.connect();
+      await resolving;
+      endSessionOnEveryNamespace({ kind: 'session', sessionId: sessionIdOf(user), userId: user });
+      // One end on each namespace, whose time passes twice while the handshake runs.
+      expect(forgets).not.toHaveLength(0);
+      forgets.splice(0).forEach((forget) => forget());
+      forgets.splice(0).forEach((forget) => forget());
+      releaseLocale();
+
+      const socketId = await accepted;
+      expect(await closing).toEqual(ended);
+      expect(logged).not.toHaveBeenCalledWith(expect.stringContaining(`WS connected: socketId=${socketId} `));
+    });
+
+    it("tells a socket once, though its session's end reaches it twice, and does nothing once it is closed", async () => {
+      const user = 'user-ending-twice';
+      const socket = await connected(socketAs(user, 'marked'));
+      const closing = closedFor(socket);
+      const ending = { kind: 'session', sessionId: sessionIdOf(user), userId: user } as const;
+
+      // Signed out, then reached again by the sweep or the expiry timer before it closed.
+      endSessionOnEveryNamespace(ending);
+      endSessionOnEveryNamespace(ending);
+
+      expect(await closing).toEqual(ended);
+      expect(() => endSessionOnEveryNamespace(ending)).not.toThrow();
+    });
+
+    it.each([
+      [
+        'throws',
+        () => {
+          throw new Error('this adapter does not support the serverSideEmit() functionality');
+        },
+        undefined,
+      ],
+      [
+        'rejects',
+        () => Promise.reject(new Error('connect ECONNREFUSED redis:6379')),
+        'Could not tell the other api processes that a session ended on /marked; the live sweep closes their sockets: connect ECONNREFUSED redis:6379',
+      ],
+    ])('closes the sockets on this process when telling the other api processes %s', async (how, relay, warning) => {
+      // One user per case: each process remembers an end for a moment, and would refuse the next case's sockets.
+      const user = `user-ending-unrelayed-${how}`;
+      const warned = spy(jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined));
+      for (const name of ['/marked', '/games/search']) {
+        spy(jest.spyOn(namespaceOf(name).adapter, 'serverSideEmit').mockImplementation(relay as () => void));
+      }
+
+      const sockets = await Promise.all([
+        connected(socketAs(user, 'marked')),
+        connected(socketAs(user, 'games/search')),
+      ]);
+      const closing = sockets.map(closedFor);
+
+      expect(() =>
+        endSessionOnEveryNamespace({ kind: 'session', sessionId: sessionIdOf(user), userId: user }),
+      ).not.toThrow();
+
+      expect(await Promise.all(closing)).toEqual([ended, ended]);
+      // A rejection is caught and named, never left unhandled.
+      if (warning) {
+        expect(warned).toHaveBeenCalledWith(warning);
+      }
+    });
+
+    it('tells the other api processes, on every namespace, by ids alone', () => {
+      const relayed = ['/marked', '/games/search'].map((name) =>
+        spy(jest.spyOn(namespaceOf(name).adapter, 'serverSideEmit').mockImplementation(() => undefined)),
+      );
+      const ending = { kind: 'session', sessionId: 'sid-nobody', userId: 'nobody' } as const;
+
+      endSessionOnEveryNamespace(ending);
+
+      for (const relay of relayed) {
+        expect(relay).toHaveBeenCalledWith([SESSION_ENDED_EVENT, ending]);
+      }
+    });
+
+    it("closes this process's sockets of a session another api process saw end, on that namespace", async () => {
+      const user = 'user-ending-on-a-peer';
+      const relayed = spy(jest.spyOn(namespaceOf('/marked').adapter, 'serverSideEmit'));
+      const socket = await connected(socketAs(user, 'marked'));
+      const closing = closedFor(socket);
+
+      fromPeer(namespaceOf('/marked'), { kind: 'session', sessionId: sessionIdOf(user), userId: user });
+
+      expect(await closing).toEqual(ended);
+      // Each api process tells the others what it saw itself, so a peer's message goes no further.
+      expect(relayed).not.toHaveBeenCalled();
+    });
+
+    it("drops a peer's message it cannot read, and logs one line", async () => {
+      const user = 'user-ending-malformed';
+      const warned = spy(jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined));
+      const socket = await connected(socketAs(user, 'marked'));
+
+      fromPeer(namespaceOf('/marked'), { kind: 'session', userId: user });
+
+      await delay(300);
+      expect(socket.connected).toBe(true);
+      expect(warned).toHaveBeenCalledWith(
+        expect.stringMatching(
+          new RegExp(`^Dropped a ${SESSION_ENDED_EVENT} message on /marked that fails its schema: `),
+        ),
+      );
+    });
+  });
+
+  describe('a session that expires (#1535)', () => {
+    /** What a socket is told as its session's end closes it, and why it closed. */
+    const closedFor = (socket: ClientSocket) =>
+      new Promise<{ payloads: WsErrorPayload[]; reason: string }>((resolve) => {
+        const payloads: WsErrorPayload[] = [];
+        socket.on(WsErrorEvents.AuthError, (payload: WsErrorPayload) => payloads.push(payload));
+        socket.once('disconnect', (reason) => resolve({ payloads, reason }));
+      });
+
+    const ended = {
+      payloads: [{ statusCode: 401, error: 'Unauthorized', message: 'Session expired or invalid' }],
+      reason: 'io server disconnect',
+    };
+
+    /** How soon a test's session expires: long enough to connect, short enough to wait out. */
+    const SOON_MS = 300;
+
+    /** The lookups made since the handshake's, which each test's socket made first. */
+    const lookupsSinceHandshake = () => auth.lookupOptions.slice(1);
+
+    /** The server's socket for a client's, on `namespace`. */
+    const serverSocketOf = (client: ClientSocket, namespace = '/marked') =>
+      app.get(MarkedGateway).namespace.server.of(namespace).sockets.get(String(client.id));
+
+    const spies: jest.SpyInstance[] = [];
+    const spy = <T extends jest.SpyInstance>(instance: T): T => {
+      spies.push(instance);
+      return instance;
+    };
+
+    afterEach(() => {
+      for (const instance of spies.splice(0)) {
+        instance.mockRestore();
+      }
+    });
+
+    it('reads the session again once it expires, and closes the socket when it has ended', async () => {
+      const user = 'user-expiring';
+      auth.expiresAt.set(sessionIdOf(user), [Date.now() + SOON_MS]);
+      const socket = await connected(socketAs(user, 'marked'));
+      const closing = closedFor(socket);
+      endedSessions.add(user);
+
+      expect(await closing).toEqual(ended);
+      // From the session store, never a cookie's cached copy, and without extending the session.
+      expect(lookupsSinceHandshake()).toEqual([{ disableCookieCache: true, disableRefresh: true }]);
+    });
+
+    it('closes the socket when the session it reads again has not been extended', async () => {
+      const user = 'user-expiring-unextended';
+      auth.expiresAt.set(sessionIdOf(user), [Date.now() + SOON_MS]);
+      const socket = await connected(socketAs(user, 'marked'));
+
+      expect(await closedFor(socket)).toEqual(ended);
+    });
+
+    /** An expiry far enough out that no timer fires on its own while a test runs; each test fires it. */
+    const HOUR_MS = 60 * 60_000;
+
+    /** Resolves once `predicate` holds, polling, or fails the test after two seconds. */
+    const until = async (predicate: () => boolean, what: string): Promise<void> => {
+      for (let waited = 0; !predicate(); waited += 10) {
+        if (waited >= 2_000) {
+          throw new Error(`Timed out waiting until ${what}`);
+        }
+
+        await delay(10);
+      }
+    };
+
+    /**
+     * Spies on `setTimeout`, so a test finds the expiry timer its socket armed,
+     * by its delay, and fires it at once rather than waiting it out.
+     */
+    const watchTimers = () => {
+      const scheduled = spy(jest.spyOn(global, 'setTimeout'));
+
+      /**
+       * The timers armed for an expiry `inMs` from when the test set it: within
+       * the minute before, which socket.io's own timers never are.
+       */
+      return (inMs: number) =>
+        scheduled.mock.calls.flatMap(([callback, ms], index) =>
+          ms !== undefined && ms > inMs - 60_000 && ms <= inMs
+            ? [{ fire: callback as () => void, timer: scheduled.mock.results[index]?.value as NodeJS.Timeout }]
+            : [],
+        );
+    };
+
+    it('keeps a socket whose session was extended, and closes it once the extended session ends', async () => {
+      const user = 'user-extended';
+      const armed = watchTimers();
+      // The handshake reads the first expiry, and every later read the extended one.
+      auth.expiresAt.set(sessionIdOf(user), [Date.now() + HOUR_MS, Date.now() + 2 * HOUR_MS]);
+      const socket = await connected(socketAs(user, 'marked'));
+      const server = serverSocketOf(socket);
+      const listeners = server?.listenerCount('disconnect');
+      const closed = jest.fn();
+      socket.on('disconnect', closed);
+      const [first] = armed(HOUR_MS);
+
+      first.fire();
+      await until(() => armed(2 * HOUR_MS).length === 1, 'the timer is armed for the extended expiry');
+
+      expect(lookupsSinceHandshake()).toHaveLength(1);
+      expect(closed).not.toHaveBeenCalled();
+      // Armed again with one listener to clear it, not one more per extension.
+      expect(server?.listenerCount('disconnect')).toBe(listeners);
+
+      const [extended] = armed(2 * HOUR_MS);
+      const closing = closedFor(socket);
+      endedSessions.add(user);
+      extended.fire();
+
+      expect(await closing).toEqual(ended);
+      expect(lookupsSinceHandshake()).toHaveLength(2);
+    });
+
+    it('clears the timer of a socket that closed before its session expired, and reads nothing for it', async () => {
+      const user = 'user-gone-before-expiry';
+      const armed = watchTimers();
+      const cleared = spy(jest.spyOn(global, 'clearTimeout'));
+      auth.expiresAt.set(sessionIdOf(user), [Date.now() + HOUR_MS]);
+      const socket = await connected(socketAs(user, 'marked'));
+      const [expiry] = armed(HOUR_MS);
+      const server = serverSocketOf(socket);
+
+      socket.disconnect();
+      await until(() => server?.connected === false, 'the server sees the socket close');
+
+      expect(cleared).toHaveBeenCalledWith(expiry.timer);
+      // Had it fired after all, it would still read nothing for a closed socket.
+      expiry.fire();
+      await delay(50);
+      expect(lookupsSinceHandshake()).toEqual([]);
+    });
+
+    // Its one disconnect listener has already run, so a timer armed then would
+    // hold the closed socket until the extended session expired.
+    it('arms no new timer for a socket that closed while its session was read again', async () => {
+      const user = 'user-gone-during-reread';
+      const armed = watchTimers();
+      auth.expiresAt.set(sessionIdOf(user), [Date.now() + HOUR_MS, Date.now() + 3 * HOUR_MS]);
+      const socket = await connected(socketAs(user, 'marked'));
+      const [expiry] = armed(HOUR_MS);
+      const server = serverSocketOf(socket);
+      const release = auth.hold();
+
+      expiry.fire();
+      await auth.lookupStarted;
+      socket.disconnect();
+      await until(() => server?.connected === false, 'the server sees the socket close');
+      release();
+      await delay(50);
+
+      expect(lookupsSinceHandshake()).toHaveLength(1);
+      expect(armed(3 * HOUR_MS)).toEqual([]);
+    });
+
+    it('keeps the socket open, for the live sweep, when its session cannot be read again', async () => {
+      const user = 'user-expiring-unreadable';
+      const armed = watchTimers();
+      const warned = spy(jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined));
+      auth.expiresAt.set(sessionIdOf(user), [Date.now() + HOUR_MS]);
+      const socket = await connected(socketAs(user, 'marked'));
+      auth.failing.add(user);
+
+      armed(HOUR_MS)[0].fire();
+      await until(() => warned.mock.calls.length > 0, 'the failed read is logged');
+      await delay(200);
+
+      expect(lookupsSinceHandshake()).toHaveLength(1);
+      expect(socket.connected).toBe(true);
+      expect(warned).toHaveBeenCalledWith(
+        expect.stringMatching(/^Could not read the session of a socket whose session expired.*: connect ECONNREFUSED/),
+      );
+    });
+
+    // A longer delay overflows `setTimeout`, which then fires at once.
+    it('waits the longest delay a timer takes for a session that expires later, and reads it again then', async () => {
+      const user = 'user-expiring-in-a-month';
+      const scheduled = spy(jest.spyOn(global, 'setTimeout'));
+      auth.expiresAt.set(sessionIdOf(user), [Date.now() + 30 * 24 * 60 * 60_000]);
+      await connected(socketAs(user, 'marked'));
+      const longest = () => scheduled.mock.calls.filter(([, ms]) => ms === MAX_TIMER_DELAY_MS);
+
+      expect(longest()).toHaveLength(1);
+      const [[recheck]] = longest();
+      recheck();
+      await delay(50);
+
+      expect(lookupsSinceHandshake()).toEqual([{ disableCookieCache: true, disableRefresh: true }]);
+      expect(longest()).toHaveLength(2);
     });
   });
 

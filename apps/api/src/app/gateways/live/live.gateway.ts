@@ -23,6 +23,7 @@ import { AuthenticatedGateway } from '../base/authenticated.gateway';
 import { WsFrameScope } from '../base/ws-frame-scope';
 import { WsTranslator } from '../base/ws-translator';
 import { WsValidationPipe } from '../base/ws-validation.pipe';
+import { isRefused } from '../filters';
 import { SubscribeLiveTopicDto, UnsubscribeLiveTopicDto } from './dto/live-topic-frame.dto';
 import { LiveFrameArrival, LiveFrameOrder } from './live-frame-order';
 import { LiveFrameFilter } from './live-frame.filter';
@@ -339,7 +340,10 @@ export class LiveGateway extends AuthenticatedGateway {
     // cleaned up, but only as an internal detail, and a membership added after
     // the disconnect would keep a closed socket in the room for good. Checked
     // with no await before the join, so nothing can disconnect it in between.
-    if (!client.connected) {
+    // A socket being refused is still connected while its `auth:error`
+    // flushes, and has left its rooms, so it is not joined to a new one
+    // either (#1535).
+    if (!client.connected || isRefused(client)) {
       this.logger.debug(`Live subscribe dropped, socket disconnected: socketId=${client.id} topic=${topic}`);
       return;
     }

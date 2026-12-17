@@ -3,6 +3,10 @@ import { buildWsClientData } from './build-client-data';
 
 const CORRELATION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** When every built session began, and when it ends. */
+const CREATED_AT = new Date('2026-12-01T10:00:00.000Z');
+const EXPIRES_AT = new Date('2026-12-08T10:00:00.000Z');
+
 const buildSession = (overrides: {
   impersonatedBy?: string | null;
   isAnonymous?: boolean;
@@ -16,7 +20,8 @@ const buildSession = (overrides: {
     session: {
       id: 'session-1',
       userId: overrides.userId ?? 'user-1',
-      expiresAt: new Date(Date.now() + 60_000),
+      createdAt: CREATED_AT,
+      expiresAt: EXPIRES_AT,
       impersonatedBy: overrides.impersonatedBy ?? null,
     },
   }) as unknown as UserSession;
@@ -37,9 +42,20 @@ describe('buildWsClientData', () => {
     expect(accept(outcome)).toEqual({
       userId: 'user-42',
       sessionId: 'session-1',
+      sessionCreatedAt: CREATED_AT.getTime(),
+      sessionExpiresAt: EXPIRES_AT.getTime(),
       actor: { kind: 'user', userId: 'user-42' },
       correlationId: expect.stringMatching(CORRELATION_UUID),
     });
+  });
+
+  // A user-wide end reaches only the sessions created before it, and a socket
+  // re-reads its session once it expires (#1535).
+  it('carries when the session was created and when it expires, in epoch milliseconds (#1535)', () => {
+    const data = accept(buildWsClientData(buildSession({}), {}));
+
+    expect(data.sessionCreatedAt).toBe(CREATED_AT.getTime());
+    expect(data.sessionExpiresAt).toBe(EXPIRES_AT.getTime());
   });
 
   it("carries the session id, so the session's sockets can be reached as one (#1533)", () => {
@@ -51,7 +67,7 @@ describe('buildWsClientData', () => {
   it('handles undefined isAnonymous as non-anonymous (anonymous plugin disabled)', () => {
     const session = {
       user: { id: 'user-7' /* no isAnonymous */ },
-      session: { id: 'sess', userId: 'user-7', expiresAt: new Date(Date.now() + 60_000) },
+      session: { id: 'sess', userId: 'user-7', createdAt: CREATED_AT, expiresAt: EXPIRES_AT },
     } as unknown as UserSession;
 
     expect(accept(buildWsClientData(session, {})).actor.kind).toBe('user');

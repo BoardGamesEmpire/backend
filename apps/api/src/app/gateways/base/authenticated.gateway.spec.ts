@@ -20,10 +20,10 @@ class OtherTestGateway extends AuthenticatedGateway {
 
 type Middleware = (client: Socket, next: (error?: Error) => void) => void;
 
-/** A namespace that records the middleware gateways register on it. */
+/** A namespace that records the middleware gateways register on it, and ignores their listeners. */
 function fakeNamespace(): { middleware: Middleware[]; namespace: Namespace } {
   const middleware: Middleware[] = [];
-  const namespace = { use: (fn: Middleware) => middleware.push(fn) } as unknown as Namespace;
+  const namespace = { use: (fn: Middleware) => middleware.push(fn), on: jest.fn() } as unknown as Namespace;
 
   return { namespace, middleware };
 }
@@ -53,6 +53,7 @@ const connection = ({
       auth: token === null ? {} : { token },
       headers: { ...(acceptLanguage && { 'accept-language': acceptLanguage }), ...headers },
     },
+    conn: { once: jest.fn(), off: jest.fn() },
     data: {},
     join: jest.fn(),
     onAny: jest.fn(),
@@ -72,7 +73,10 @@ const authServiceFor = (session: unknown, valid = true) =>
     isTrustedCookieRequest: jest.fn(async ({ origin }: { origin?: string }) => origin === TRUSTED_ORIGIN),
   }) as unknown as AuthService;
 
-const liveSession = { user: { id: 'user-1', isAnonymous: false }, session: { id: 'session-1' } };
+const liveSession = {
+  user: { id: 'user-1', isAnonymous: false },
+  session: { id: 'session-1', createdAt: new Date(0), expiresAt: new Date(Date.now() + 60 * 60_000) },
+};
 
 describe('AuthenticatedGateway', () => {
   let resolve: jest.Mock;

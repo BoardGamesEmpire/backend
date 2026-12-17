@@ -95,7 +95,7 @@ export class StubAuthService {
 
     return {
       user: { id: userId, isAnonymous: false },
-      session: { id: sessionIdOf(userId), expiresAt: new Date(Date.now() + 60_000) },
+      session: { id: sessionIdOf(userId), createdAt: new Date(0), expiresAt: new Date(Date.now() + 60_000) },
     };
   }
 

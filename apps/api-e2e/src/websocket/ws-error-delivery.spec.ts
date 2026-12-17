@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Socket } from 'socket.io-client';
 import { requireBaseUrl } from '../support/e2e-env';
+import { expireStoredSession } from '../support/session-store';
 import { connect, nextEvent, openSocket } from '../support/socket';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
@@ -157,19 +158,21 @@ describe('WebSocket error delivery', () => {
     });
   });
 
-  describe('a frame sent after its session was revoked', () => {
+  // A session that ends with no word, as one Redis expires does, is refused
+  // at its socket's next frame. One ended by a route closes its socket at
+  // once (ws-session-end.spec.ts, #1535).
+  describe('a frame sent after its session expired', () => {
     it('is answered on `auth:error`, and the socket is disconnected', async () => {
       const user = await actors.user();
       const socket = await connectedAs(user.credentials);
 
       // Control: while the session is live the same frame is refused only for
-      // asking for no source, so the 401 below is the revocation's doing.
+      // asking for no source, so the 401 below is the expiry's doing.
       const whileLive = nextEvent<WsErrorPayload>(socket, WsErrorEvents.Exception);
       socket.emit(SEARCH_START, searchOfNothing());
       expect(await whileLive).toMatchObject({ statusCode: 400 });
 
-      const signedOut = await fetch(`${baseUrl}/api/auth/sign-out`, { method: 'POST', headers: user.headers });
-      expect(signedOut.status).toBe(200);
+      await expireStoredSession(user.credentials.token);
       const session = await fetch(`${baseUrl}/api/auth/get-session`, { headers: user.headers });
       expect(await session.json()).toBeNull();
 

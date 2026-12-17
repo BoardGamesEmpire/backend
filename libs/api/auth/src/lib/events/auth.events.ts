@@ -1,6 +1,7 @@
 import { AuditExclude, MutationEvent } from '@bge/actor-context';
 import type { User } from '@bge/database';
 import { ResourceType } from '@bge/database';
+import type { SessionEnding } from '../auth-storage';
 import { AuthEvent } from '../constants';
 
 /**
@@ -41,4 +42,17 @@ export class UserCreatedEvent extends MutationEvent<User> {
     this.requestedUsername = requestedUsername;
     this.subjectId = after.id;
   }
+}
+
+/**
+ * Emitted by the session storage once a session, or all of a user's sessions,
+ * has ended (#1535), so a live connection holding one can be closed.
+ *
+ * Not a {@link MutationEvent}: it carries no row, and nothing here audits it
+ * (auditing session changes is #1414). It carries no session token.
+ */
+export class SessionEndedEvent {
+  static readonly eventName = AuthEvent.SessionEnded;
+
+  constructor(readonly ending: SessionEnding) {}
 }
