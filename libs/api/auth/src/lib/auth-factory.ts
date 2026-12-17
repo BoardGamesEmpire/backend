@@ -406,15 +406,15 @@ export function authFactory(
             return settingGates.beforeUserUpdate(data, context);
           },
         },
-        // For a user with no sign-in methods; the account hook below
-        // refuses first for everyone else (#1054).
+        // remove-user runs this before deleting any of the user's rows, so a
+        // refusal comes before the first one goes (#1054).
         delete: {
           before: (user, context) => userRemovalGate.beforeUserDelete(user, context),
         },
       },
       // remove-user deletes a user's sign-in methods (better-auth's account
-      // rows) before the user row, with no transaction, so a refusal comes
-      // before the first one goes (#1054).
+      // rows) before the user row, with no transaction, so this refuses for
+      // shared data made after the user hook's check (#1054).
       account: {
         delete: {
           before: (account, context) => userRemovalGate.beforeAccountDelete(account, context),

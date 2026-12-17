@@ -87,6 +87,11 @@ export interface UserRemovalGateDeps {
 
 /** The slice of better-auth's endpoint context the gate reads. */
 export interface UserRemovalGateContext {
+  /** better-auth's own context, whose adapter ends the user's sessions on a refusal. */
+  readonly context?: {
+    readonly internalAdapter: { deleteUserSessions(userId: string): Promise<unknown> };
+  };
+
   readonly path?: string;
 }
 
@@ -94,7 +99,7 @@ export interface UserRemovalGate {
   /** `databaseHooks.account.delete.before`, run once per sign-in method of the user. */
   beforeAccountDelete(account: { readonly userId: string }, context: UserRemovalGateContext | null): Promise<void>;
 
-  /** `databaseHooks.user.delete.before`. */
+  /** `databaseHooks.user.delete.before`, run before any of the user's rows is deleted. */
   beforeUserDelete(user: { readonly id: string }, context: UserRemovalGateContext | null): Promise<void>;
 }
 
@@ -120,17 +125,20 @@ export function userRemovalGateDeps(prisma: PrismaClient, render: (key: I18nPath
  * Refuses to remove a user who shares data with other people, with 409 and a
  * BGE code, before anything is deleted (#1054).
  *
- * better-auth's remove-user signs the user out, then deletes their sign-in
- * methods (its account rows), then the user row, outside any transaction.
- * Postgres refuses that last delete while shared data remains, which used to
- * leave the user with no way to sign in and everything else in place. The
- * account hook runs once per sign-in method, after the route has checked that
- * the actor may remove users and before any sign-in method is deleted, so the
- * refusal comes from there. The user hook refuses too, for a user with no
- * sign-in methods.
+ * better-auth's remove-user runs the user hook, then deletes the user's
+ * sign-in methods (its account rows), then the user row, and signs the user
+ * out only once the row is gone. With the adapter's transactions off, nothing
+ * is rolled back: Postgres refuses that last delete while shared data
+ * remains, which used to leave the user with no way to sign in and everything
+ * else in place. The user hook runs after the route has checked that the
+ * actor may remove users and before any row is deleted, so the refusal comes
+ * from there. The account hook, run once per sign-in method, refuses too, for
+ * shared data made after the user hook's check.
  *
- * The route signs the user out before these hooks run, so a refused removal
- * still ends the user's sessions. They can sign in again.
+ * A refusal signs the user out first, so a refused removal still ends the
+ * user's sessions, as it did when the route signed out before deleting
+ * anything (better-auth 1.7.28 moved that to after the delete). They can
+ * sign in again.
  *
  * The check and the deletes share no transaction, so shared data made in
  * between still has Postgres refuse the user row after the sign-in methods
@@ -150,6 +158,8 @@ export function createUserRemovalGate(deps: UserRemovalGateDeps): UserRemovalGat
     if (context?.path !== REMOVE_USER_PATH || !(await deps.hasSharedData(userId))) {
       return;
     }
+
+    await context.context?.internalAdapter.deleteUserSessions(userId);
 
     throw new APIError('CONFLICT', { code: USER_REMOVAL_BLOCKED, message: deps.render(MESSAGE) });
   };
