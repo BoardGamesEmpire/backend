@@ -48,6 +48,17 @@ describe('toSlug', () => {
     expect(toSlug('♠-♣')).not.toBe(toSlug('♥-♦'));
   });
 
+  // An emoji's variation selector is a mark: it once counted as a letter, so
+  // ♠️ and ♥️ both slugged to the selector alone and shared a record (#1395).
+  it('keeps a symbol that carries a variation selector', () => {
+    expect(toSlug('♠\uFE0F')).toBe('♠\uFE0F');
+    expect(toSlug('♠\uFE0F')).not.toBe(toSlug('♥\uFE0F'));
+  });
+
+  it('strips a symbol of a worded name together with its marks', () => {
+    expect(toSlug('♠\uFE0F Cards ♥\uFE0F')).toBe('cards');
+  });
+
   it('slugs only a blank name to nothing', () => {
     expect(toSlug('   ')).toBe('');
   });

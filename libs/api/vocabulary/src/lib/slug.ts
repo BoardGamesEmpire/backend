@@ -9,10 +9,11 @@
  *     й is и plus a breve), so it stays.
  *  2. Lowercase
  *  3. Remove anything that isn't a letter, mark or number, of any script, or
- *     whitespace/hyphen
+ *     whitespace/hyphen, along with the marks on what is removed, such as an
+ *     emoji's variation selector
  *  4. Collapse runs of whitespace to a single hyphen
  *
- * A name of no letter, mark or number, such as one of symbols only, keeps its
+ * A name of no letter or number, such as one of symbols only, keeps its
  * symbols instead, so it never slugs to '' or '-' and takes another such
  * name's record (#1395). Only a blank name slugs to ''.
  *
@@ -30,9 +31,11 @@ export function toSlug(name: string): string {
     .normalize('NFC')
     .toLowerCase();
 
-  return WORD_CHARACTER.test(lowered) ? hyphenate(lowered.replace(/[^\p{L}\p{M}\p{N}\s-]/gu, '')) : hyphenate(lowered);
+  return LETTER_OR_NUMBER.test(lowered) ? hyphenate(lowered.replace(STRIPPED_WITH_MARKS, '')) : hyphenate(lowered);
 }
 
-const WORD_CHARACTER = /[\p{L}\p{M}\p{N}]/u;
+const LETTER_OR_NUMBER = /[\p{L}\p{N}]/u;
+
+const STRIPPED_WITH_MARKS = /[^\p{L}\p{M}\p{N}\s-]\p{M}*/gu;
 
 const hyphenate = (text: string): string => text.trim().replace(/[\s-]+/g, '-');
