@@ -21,6 +21,7 @@ import { GatewayFetchFailedError } from '../utils/gateway-fetch-failed.error';
 import { GatewayGameNotFoundError } from '../utils/gateway-game-not-found.error';
 import { GatewayThrottledTooLongError } from '../utils/gateway-throttled-too-long.error';
 import { ImportAlreadyFailedError } from '../utils/import-already-failed.error';
+import { LostLockError } from '../utils/lost-lock.error';
 import type { ThrottleState } from '../utils/throttle-decision';
 import { GameFetchProcessor } from './game-fetch.processor';
 
@@ -931,6 +932,23 @@ describe('GameFetchProcessor', () => {
       expect(db.job.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({ where: { id: 'job-2', status: { in: [JobStatus.Pending, JobStatus.Running] } } }),
       );
+    });
+
+    // BullMQ emits `failed` only for the attempt that holds the lock, so a
+    // LostLockError here means the lock check itself failed, such as on a Redis
+    // error. No other attempt is coming, so skipping it would leave every row
+    // Running for good.
+    it('fails the rows when the last attempt could not check its lock', async () => {
+      await processor.onFailed(
+        makeBatchedJob({ attemptsMade: 3, attempts: 3 }),
+        new LostLockError(JobNames.GamesFetch, '42'),
+      );
+
+      for (const jobId of ['job-1', 'job-2']) {
+        expect(db.job.updateMany).toHaveBeenCalledWith(
+          expect.objectContaining({ where: { id: jobId, status: { in: [JobStatus.Pending, JobStatus.Running] } } }),
+        );
+      }
     });
 
     // One row's failed write must not leave the others Running.

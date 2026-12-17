@@ -316,7 +316,12 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
    * owns, such as after a crash between adding the import job and narrowing,
    * or a narrowing write that failed: the queue decides, and a game an import
    * job owns is left to it. Each row is guarded on its own, so one failed
-   * write leaves no other row Running (#928).
+   * write leaves no other row Running.
+   *
+   * It needs no lock check: BullMQ emits `failed` only once the attempt that
+   * holds the lock has failed the job. A LostLockError that gets here comes
+   * from a lock check that itself failed. No attempt follows it, so its rows
+   * fail like any other's (#928).
    */
   private async onBatchedFetchFailed(job: Job<BatchedFetchJobPayload>, error: Error): Promise<void> {
     this.logger.error(

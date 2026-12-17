@@ -640,5 +640,20 @@ describe('BatchedFetchService (#928)', () => {
       expect(job.updateData).not.toHaveBeenCalled();
       expect(fetchGames).not.toHaveBeenCalled();
     });
+
+    // The newer attempt can have handed the games off already. An ordinary
+    // flow added over a running import job gives it a fetch child to wait for,
+    // and BullMQ then fails the import for its pending dependency.
+    it('adds no ordinary flow when the DataGateway is refused', async () => {
+      gatewayRegistry.resolve.mockRejectedValue(
+        new GatewayRoutingRefusedError('bgg', 'not_declared', DataGatewayCapability.FetchGames),
+      );
+      const job = makeJob();
+      jest.mocked(job.extendLock).mockResolvedValue(0);
+
+      await expect(service.run(job, 'token-1')).rejects.toBeInstanceOf(LostLockError);
+
+      expect(flowProducer.addBulk).not.toHaveBeenCalled();
+    });
   });
 });

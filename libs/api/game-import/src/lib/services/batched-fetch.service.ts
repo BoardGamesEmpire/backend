@@ -108,7 +108,7 @@ export class BatchedFetchService {
     // job for BullMQ to retry, and connect() already counts it.
     const driver = await this.resolveDriver(gatewayId);
     if (!driver) {
-      await this.fallBackToOrdinaryFlows(job, held, meta);
+      await this.fallBackToOrdinaryFlows(job, held, meta, token);
       return;
     }
 
@@ -125,7 +125,7 @@ export class BatchedFetchService {
     if (outcome.refused) {
       // The answers that came stand. The DataGateway did nothing wrong, so
       // nothing is reported, and the games left import the ordinary way.
-      await this.fallBackToOrdinaryFlows(job, outcome.remaining, meta);
+      await this.fallBackToOrdinaryFlows(job, outcome.remaining, meta, token);
       return;
     }
 
@@ -218,7 +218,8 @@ export class BatchedFetchService {
   /**
    * Throws LostLockError when this attempt no longer holds the job's lock. A
    * check before each write the newer attempt could make too: handing off
-   * or failing games, and narrowing the job's data (#928).
+   * or failing games, adding their ordinary flows, and narrowing the job's
+   * data (#928).
    */
   private async assertHoldsLock(job: Job<BatchedFetchJobPayload>, token: string | undefined): Promise<void> {
     if (!(await holdsLock(job, token, this.logger))) {
@@ -248,10 +249,10 @@ export class BatchedFetchService {
 
   /**
    * Calls FetchGames once, collects its answers until the stream ends or
-   * errors, then acts on each. An answer with a game hands the game off, whatever its status (#925). One with no
-   * game is read by its status: throttled, NOT_FOUND (a missing game, a
-   * healthy answer), or anything else, a failed call for that game that never
-   * reads as not found (#970).
+   * errors, then acts on each. An answer with a game hands the game off,
+   * whatever its status (#925). One with no game is read by its status:
+   * throttled, NOT_FOUND (a missing game, a healthy answer), or anything else,
+   * a failed call for that game that never reads as not found (#970).
    */
   private async fetchGames(
     job: Job<BatchedFetchJobPayload>,
@@ -404,17 +405,21 @@ export class BatchedFetchService {
    *
    * The caller narrowed the job to these games first, so a retry after a
    * failed addBulk never adds a handed-off game's import job again or fails a
-   * settled row (#928).
+   * settled row. An attempt that lost its lock adds nothing: a flow added over
+   * an import job the newer attempt handed off gives that import a fetch child
+   * to wait for, and BullMQ fails it for the pending dependency (#928).
    */
   private async fallBackToOrdinaryFlows(
     job: Job<BatchedFetchJobPayload>,
     games: readonly BatchedFetchGame[],
     meta: JobActorMeta,
+    token: string | undefined,
   ): Promise<void> {
     if (games.length === 0) {
       return;
     }
 
+    await this.assertHoldsLock(job, token);
     await this.flowProducer.addBulk(games.map((game) => buildBaseFlow(this.importPayload(job, game), meta)));
 
     this.logger.log(
