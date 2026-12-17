@@ -1,4 +1,6 @@
+import { uniqueViolationWithoutMeta } from '@bge/database/testing';
 import { betterAuth } from 'better-auth';
+import { anonymous, bearer } from 'better-auth/plugins';
 import Keyv from 'keyv';
 import type { CompleteAuthStorage } from '../auth-storage';
 import { memoryAuthStorage } from '../memory-auth-storage.fixture';
@@ -18,7 +20,14 @@ const CHALLENGE = 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM';
  * in memory here and Redis in the api, so better-auth keeps the OAuth state
  * there and signs a `state` cookie, as it does in the api.
  */
-function createInstance(options: { readonly errorURL?: string; readonly storage?: CompleteAuthStorage } = {}) {
+function createInstance(
+  options: {
+    readonly errorURL?: string;
+    readonly freshAge?: number;
+    readonly providerIds?: readonly string[];
+    readonly storage?: CompleteAuthStorage;
+  } = {},
+) {
   return betterAuth({
     telemetry: { enabled: false },
     logger: { disabled: true },
@@ -28,8 +37,19 @@ function createInstance(options: { readonly errorURL?: string; readonly storage?
     advanced: { cookiePrefix: 'bge_auth_' },
     ...(options.errorURL === undefined ? {} : { onAPIError: { errorURL: options.errorURL } }),
     secondaryStorage: options.storage ?? memoryAuthStorage(new Keyv({ throwOnErrors: true })),
-    socialProviders: { github: { clientId: 'client-id', clientSecret: 'client-secret' } },
-    plugins: [appSignIn({ render: (key) => `rendered:${key}`, issuer: ORIGIN })],
+    socialProviders: {
+      github: { clientId: 'client-id', clientSecret: 'client-secret' },
+      gitlab: { clientId: 'client-id', clientSecret: 'client-secret' },
+    },
+    session: { freshAge: options.freshAge ?? 60 * 60 * 24 },
+    // The bearer plugin, as in the api, so a native app's session token
+    // reaches the link ticket route (#1049).
+    plugins: [
+      appSignIn({ render: (key) => `rendered:${key}`, issuer: ORIGIN, providerIds: options.providerIds }),
+      bearer(),
+      // As in the api, so a user can be anonymous (#1049).
+      anonymous(),
+    ],
   });
 }
 
@@ -49,6 +69,44 @@ const VALID_START = {
   code_challenge_method: 'S256',
   state: 'app-state',
 };
+
+/** A registered user and a session of theirs, as a native app holds one after app sign-in (#1049). */
+async function signedInApp(auth: Instance, email = 'linking-user@example.test') {
+  const context = await auth.$context;
+  const user = await context.internalAdapter.createUser(
+    { email, name: email.split('@')[0], emailVerified: true },
+    { method: 'admin' },
+  );
+  const session = await context.internalAdapter.createSession(user.id);
+
+  return { context, user, session, headers: { authorization: `Bearer ${session.token}` } };
+}
+
+/**
+ * Moves a session's sign-in back by `ms`, in the secondary storage it lives
+ * in: better-auth's `updateSession` keeps `createdAt` as it was.
+ */
+async function backdateSession(auth: Instance, token: string, ms: number): Promise<void> {
+  const storage = (await auth.$context).secondaryStorage;
+  const stored = storage === undefined ? null : await storage.get(token);
+  if (storage === undefined || typeof stored !== 'string') {
+    throw new Error('the session is not in the secondary storage');
+  }
+
+  const record = JSON.parse(stored) as { session: { createdAt: string } };
+  record.session.createdAt = new Date(new Date(record.session.createdAt).getTime() - ms).toISOString();
+  await storage.set(token, JSON.stringify(record));
+}
+
+/** A POST to the link ticket route, with `body` sent as JSON unless a string is given. */
+const postLinkTicket = (auth: Instance, headers: Record<string, string>, body: unknown): Promise<Response> =>
+  auth.handler(
+    new Request(`${ORIGIN}/api/auth${APP_SIGN_IN_PATHS.linkTicket}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: typeof body === 'string' ? body : JSON.stringify(body),
+    }),
+  );
 
 /** Where a redirect sends the browser. */
 const locationOf = (response: Response): URL => new URL(response.headers.get('location') ?? '', ORIGIN);
@@ -167,6 +225,471 @@ describe('appSignIn', () => {
       expect(response.headers.getSetCookie()).toEqual([expect.stringMatching(/^bge_auth_\.state=/)]);
       expect(response.headers.get('cache-control')).toBe('no-store');
       expect(response.headers.get('pragma')).toBe('no-cache');
+    });
+  });
+
+  describe('link ticket', () => {
+    const VALID_MINT = { provider: 'github', code_challenge: CHALLENGE };
+
+    // The order a client meets them in: no session, a request it can't read,
+    // a session too old to link from, then the provider (#1049).
+    it('refuses no session with 401, a malformed body with APP_SIGN_IN_REQUEST_INVALID, a stale session with PROVIDER_LINK_NEEDS_RECENT_SIGN_IN and an unknown provider with oauth_provider_not_found, in that order (#1049)', async () => {
+      const auth = createInstance();
+      const { session, headers } = await signedInApp(auth);
+
+      expect((await postLinkTicket(auth, {}, VALID_MINT)).status).toBe(401);
+
+      for (const body of [
+        { code_challenge: CHALLENGE },
+        { provider: 'github', code_challenge: 'plain-challenge' },
+        '{"provider":',
+      ]) {
+        const malformed = await postLinkTicket(auth, headers, body);
+        expect(malformed.status).toBe(400);
+        await expect(malformed.json()).resolves.toEqual({
+          code: 'APP_SIGN_IN_REQUEST_INVALID',
+          message: 'rendered:errors.auth.app_sign_in_request_invalid',
+        });
+      }
+
+      const unknownProvider = await postLinkTicket(auth, headers, { ...VALID_MINT, provider: 'nope' });
+      expect(unknownProvider.status).toBe(404);
+      await expect(unknownProvider.json()).resolves.toEqual({
+        code: 'oauth_provider_not_found',
+        message: 'rendered:errors.auth.app_sign_in_provider_not_found',
+      });
+
+      // Exactly freshAge old counts as stale, by better-auth's rule.
+      await backdateSession(auth, session.token, 60 * 60 * 24 * 1000);
+      for (const body of [VALID_MINT, { ...VALID_MINT, provider: 'nope' }]) {
+        const stale = await postLinkTicket(auth, headers, body);
+        expect(stale.status).toBe(403);
+        await expect(stale.json()).resolves.toEqual({
+          code: 'PROVIDER_LINK_NEEDS_RECENT_SIGN_IN',
+          message: 'rendered:errors.auth.provider_link_needs_recent_sign_in',
+        });
+      }
+    });
+
+    it('mints a link ticket bound to the session’s user and id, the provider and the challenge (#1049)', async () => {
+      const auth = createInstance();
+      const { context, user, session, headers } = await signedInApp(auth);
+
+      const response = await postLinkTicket(auth, headers, VALID_MINT);
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get('cache-control')).toBe('no-store');
+      const { ticket } = (await response.json()) as { ticket: string };
+      await expect(createAppSignInStore(context.internalAdapter).redeemLinkTicket(ticket)).resolves.toEqual({
+        userId: user.id,
+        sessionId: session.id,
+        providerId: 'github',
+        codeChallenge: CHALLENGE,
+      });
+    });
+
+    // genericOAuth retries a failed startup discovery only for a request
+    // that names the provider in a body it parsed or the query; `start` does
+    // (#1049).
+    it('mints a link ticket for a configured provider that isn’t built yet, as one whose discovery failed at startup (#1049)', async () => {
+      const auth = createInstance({ providerIds: ['github', 'discovering'] });
+      const { context, headers } = await signedInApp(auth);
+
+      const response = await postLinkTicket(auth, headers, { ...VALID_MINT, provider: 'discovering' });
+
+      expect(response.status).toBe(200);
+      const { ticket } = (await response.json()) as { ticket: string };
+      await expect(createAppSignInStore(context.internalAdapter).redeemLinkTicket(ticket)).resolves.toMatchObject({
+        providerId: 'discovering',
+      });
+      expect((await postLinkTicket(auth, headers, { ...VALID_MINT, provider: 'nope' })).status).toBe(404);
+    });
+
+    // Linking never registers an anonymous user, so a link ticket isn't
+    // minted for one, however fresh the session (#1049).
+    it('refuses an anonymous user with PROVIDER_LINK_NEEDS_REGISTRATION (#1049)', async () => {
+      const auth = createInstance();
+      const context = await auth.$context;
+      const user = await context.internalAdapter.createUser(
+        { email: 'temp@anonymous.example.test', name: 'Anonymous', emailVerified: false, isAnonymous: true },
+        { method: 'anonymous' },
+      );
+      const session = await context.internalAdapter.createSession(user.id);
+
+      const response = await postLinkTicket(auth, { authorization: `Bearer ${session.token}` }, VALID_MINT);
+
+      expect(response.status).toBe(403);
+      await expect(response.json()).resolves.toEqual({
+        code: 'PROVIDER_LINK_NEEDS_REGISTRATION',
+        message: 'rendered:errors.auth.provider_link_needs_registration',
+      });
+    });
+
+    it('mints from any session when freshAge is 0 (#1049)', async () => {
+      const auth = createInstance({ freshAge: 0 });
+      const { session, headers } = await signedInApp(auth);
+      await backdateSession(auth, session.token, 1000 * 60 ** 3);
+
+      expect((await postLinkTicket(auth, headers, VALID_MINT)).status).toBe(200);
+    });
+
+    it('answers 503 APP_SIGN_IN_UNAVAILABLE when the link ticket can’t be stored (#1049)', async () => {
+      const base = memoryAuthStorage(new Keyv({ throwOnErrors: true }));
+      const storage: CompleteAuthStorage = {
+        ...base,
+        async set(key, value, ttl) {
+          if (key.includes('app-link-ticket:')) {
+            throw new Error('the verification store is unreachable');
+          }
+
+          await base.set(key, value, ttl);
+        },
+      };
+      const auth = createInstance({ storage });
+      const { headers } = await signedInApp(auth);
+
+      const response = await postLinkTicket(auth, headers, VALID_MINT);
+
+      expect(response.status).toBe(503);
+      await expect(response.json()).resolves.toEqual({
+        code: 'APP_SIGN_IN_UNAVAILABLE',
+        message: 'rendered:errors.auth.app_sign_in_unavailable',
+      });
+    });
+  });
+
+  describe('start with a link ticket', () => {
+    const refusedWith = (code: string, description: string) =>
+      `bge://oauth?error=${code}&error_description=rendered%3A${description}&state=app-state&iss=${encodeURIComponent(ORIGIN)}`;
+    const TICKET_REFUSED = refusedWith(
+      'APP_SIGN_IN_LINK_TICKET_INVALID',
+      'errors.auth.app_sign_in_link_ticket_invalid',
+    );
+
+    /** A new signed-in user's link ticket, for github and the test challenge unless `overrides` says otherwise. */
+    const minted = async (auth: Instance, overrides: { codeChallenge?: string; providerId?: string } = {}) => {
+      const signedIn = await signedInApp(auth);
+      const store = createAppSignInStore(signedIn.context.internalAdapter);
+      const linkTicket = await store.issueLinkTicket({
+        userId: signedIn.user.id,
+        sessionId: signedIn.session.id,
+        providerId: overrides.providerId ?? 'github',
+        codeChallenge: overrides.codeChallenge ?? CHALLENGE,
+      });
+
+      return { ...signedIn, store, linkTicket };
+    };
+
+    // Used up as it is read, whatever the outcome, so a refused one can't be
+    // tried again (#1049).
+    it('uses a link ticket up, and refuses it with APP_SIGN_IN_LINK_TICKET_INVALID when unknown, used, for another provider or another challenge, or its user is gone (#1049)', async () => {
+      const auth = createInstance();
+
+      const unknown = await get(auth, startPath({ ...VALID_START, ticket: 'x'.repeat(32) }));
+      expect(unknown.headers.get('location')).toBe(TICKET_REFUSED);
+
+      for (const overrides of [{ providerId: 'gitlab' }, { codeChallenge: 'A'.repeat(43) }]) {
+        const { store, linkTicket } = await minted(auth, overrides);
+        const refused = await get(auth, startPath({ ...VALID_START, ticket: linkTicket }));
+        expect(refused.headers.get('location')).toBe(TICKET_REFUSED);
+        expect(refused.headers.getSetCookie()).toEqual([]);
+        await expect(store.redeemLinkTicket(linkTicket)).resolves.toBeNull();
+      }
+
+      const gone = await minted(auth);
+      await gone.context.internalAdapter.deleteUser(gone.user.id);
+      expect((await get(auth, startPath({ ...VALID_START, ticket: gone.linkTicket }))).headers.get('location')).toBe(
+        TICKET_REFUSED,
+      );
+
+      const { linkTicket } = await minted(auth);
+      const first = await get(auth, startPath({ ...VALID_START, ticket: linkTicket }));
+      expect(locationOf(first).origin).toBe('https://github.com');
+      const again = await get(auth, startPath({ ...VALID_START, ticket: linkTicket }));
+      expect(again.headers.get('location')).toBe(TICKET_REFUSED);
+    });
+
+    it('refuses a repeated or overlong link ticket without reading the store (#1049)', async () => {
+      const auth = createInstance();
+      const { store, linkTicket } = await minted(auth);
+
+      const repeated = await get(auth, `${startPath({ ...VALID_START, ticket: linkTicket })}&ticket=${linkTicket}`);
+      expect(repeated.headers.get('location')).toBe(
+        refusedWith('APP_SIGN_IN_REQUEST_INVALID', 'errors.auth.app_sign_in_request_invalid'),
+      );
+
+      const overlong = await get(auth, startPath({ ...VALID_START, ticket: 't'.repeat(65) }));
+      expect(overlong.headers.get('location')).toBe(TICKET_REFUSED);
+
+      // Neither request used the real link ticket up.
+      await expect(store.redeemLinkTicket(linkTicket)).resolves.not.toBeNull();
+    });
+
+    // better-auth's callback link branch checks the link from `link`, and the
+    // account create hook holds it back for the app to confirm. Its session
+    // check needs an encrypted token whose key isn't exported, so the
+    // session's id rides the server context for the linking gate (#1049).
+    it('starts a link: a link flow, the flow and session ids in the server context, and link in the state, with no encrypted session token (#1049)', async () => {
+      const base = memoryAuthStorage(new Keyv({ throwOnErrors: true }));
+      const written = new Map<string, string>();
+      const storage: CompleteAuthStorage = {
+        ...base,
+        async set(key, value, ttl) {
+          written.set(key, String(value));
+          await base.set(key, value, ttl);
+        },
+      };
+      const auth = createInstance({ storage });
+      const { user, session, linkTicket, store } = await minted(auth);
+
+      const response = await get(auth, startPath({ ...VALID_START, ticket: linkTicket }));
+
+      expect(locationOf(response).origin).toBe('https://github.com');
+      const stateValue = [...written.values()]
+        .map((value) => JSON.parse(value) as Record<string, unknown>)
+        .map((record) => (typeof record['value'] === 'string' ? JSON.parse(record['value']) : record))
+        .find((record: Record<string, unknown>) => 'oauthState' in record);
+      expect(stateValue).toMatchObject({
+        link: { userId: user.id, email: user.email },
+        serverContext: { appSignInFlow: expect.any(String), appLinkSession: session.id, appLinkProvider: 'github' },
+      });
+      expect(stateValue.link).not.toHaveProperty('encryptedSessionToken');
+
+      const flow = await store.takeFlow(stateValue.serverContext.appSignInFlow);
+      expect(flow).toMatchObject({ kind: 'link', codeChallenge: CHALLENGE, state: 'app-state' });
+    });
+
+    it('starts a sign-in with no link and no session id when no link ticket is sent (#1049)', async () => {
+      const base = memoryAuthStorage(new Keyv({ throwOnErrors: true }));
+      const written: string[] = [];
+      const storage: CompleteAuthStorage = {
+        ...base,
+        async set(key, value, ttl) {
+          written.push(String(value));
+          await base.set(key, value, ttl);
+        },
+      };
+      const auth = createInstance({ storage });
+
+      await get(auth, startPath(VALID_START));
+
+      const all = written.join('\n');
+      expect(all).not.toContain('appLinkSession');
+      expect(all).not.toContain('appLinkProvider');
+      expect(all).not.toContain('\\"link\\"');
+    });
+  });
+
+  describe('link', () => {
+    const ACCOUNT = { providerId: 'github', accountId: 'gh-1', scope: 'read:user' };
+
+    /** A POST to the link route, with `body` as JSON. */
+    const postLink = (auth: Instance, headers: Record<string, string>, body: unknown): Promise<Response> =>
+      auth.handler(
+        new Request(`${ORIGIN}/api/auth${APP_SIGN_IN_PATHS.link}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', ...headers },
+          body: JSON.stringify(body),
+        }),
+      );
+
+    /** A signed-in app and a link code the callback issued for its session. */
+    const pendingLink = async (auth: Instance, email?: string) => {
+      const signedIn = await signedInApp(auth, email);
+      const store = createAppSignInStore(signedIn.context.internalAdapter);
+      const code = await store.issueLinkCode({
+        userId: signedIn.user.id,
+        sessionId: signedIn.session.id,
+        codeChallenge: CHALLENGE,
+        account: ACCOUNT,
+      });
+
+      return { ...signedIn, store, code };
+    };
+
+    const accountsOf = async (auth: Instance, userId: string) =>
+      (await (await auth.$context).internalAdapter.findAccounts(userId)).map((account) => account.accountId);
+
+    // The account is written only now, from the app that holds the verifier
+    // and the session that minted the link ticket (#1049).
+    it('writes the pending link’s account when the app confirms with the code, its verifier and the minting session (#1049)', async () => {
+      const auth = createInstance();
+      const { user, headers, code } = await pendingLink(auth);
+
+      const response = await postLink(auth, headers, { code, code_verifier: VERIFIER });
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get('cache-control')).toBe('no-store');
+      await expect(response.json()).resolves.toEqual({ providerId: 'github' });
+      await expect(accountsOf(auth, user.id)).resolves.toEqual(['gh-1']);
+      // No provider token: a pending link never keeps one, and the next
+      // sign-in through the provider stores them.
+      const [written] = await (await auth.$context).internalAdapter.findAccounts(user.id);
+      expect(written).toMatchObject({ scope: 'read:user' });
+      expect(written.accessToken ?? null).toBeNull();
+
+      const again = await postLink(auth, headers, { code, code_verifier: VERIFIER });
+      expect(again.status).toBe(400);
+      await expect(again.json()).resolves.toMatchObject({ code: 'APP_SIGN_IN_CODE_INVALID' });
+    });
+
+    // One code for every refusal; each uses the code up (#1049).
+    it('refuses a wrong verifier, another session of the same user and another user, with APP_SIGN_IN_CODE_INVALID, linking nothing (#1049)', async () => {
+      const auth = createInstance();
+      const refusal = {
+        code: 'APP_SIGN_IN_CODE_INVALID',
+        message: 'rendered:errors.auth.app_sign_in_link_code_invalid',
+      };
+
+      const wrongVerifier = await pendingLink(auth, 'wrong-verifier@example.test');
+      const first = await postLink(auth, wrongVerifier.headers, {
+        code: wrongVerifier.code,
+        code_verifier: 'w'.repeat(43),
+      });
+      expect(first.status).toBe(400);
+      await expect(first.json()).resolves.toEqual(refusal);
+      const used = await postLink(auth, wrongVerifier.headers, { code: wrongVerifier.code, code_verifier: VERIFIER });
+      await expect(used.json()).resolves.toEqual(refusal);
+
+      const otherSession = await pendingLink(auth, 'other-session@example.test');
+      const newer = await otherSession.context.internalAdapter.createSession(otherSession.user.id);
+      const fromNewer = await postLink(
+        auth,
+        { authorization: `Bearer ${newer.token}` },
+        { code: otherSession.code, code_verifier: VERIFIER },
+      );
+      await expect(fromNewer.json()).resolves.toEqual(refusal);
+
+      const victim = await pendingLink(auth, 'pending-for@example.test');
+      const someoneElse = await signedInApp(auth, 'someone-else@example.test');
+      const fromSomeoneElse = await postLink(auth, someoneElse.headers, { code: victim.code, code_verifier: VERIFIER });
+      await expect(fromSomeoneElse.json()).resolves.toEqual(refusal);
+
+      for (const { user } of [wrongVerifier, otherSession, victim, someoneElse]) {
+        await expect(accountsOf(auth, user.id)).resolves.toEqual([]);
+      }
+    });
+
+    it('refuses no session with 401 and a body it can’t read with APP_SIGN_IN_REQUEST_INVALID, keeping the code (#1049)', async () => {
+      const auth = createInstance();
+      const { headers, code } = await pendingLink(auth);
+
+      expect((await postLink(auth, {}, { code, code_verifier: VERIFIER })).status).toBe(401);
+      const malformed = await postLink(auth, headers, { code });
+      expect(malformed.status).toBe(400);
+      await expect(malformed.json()).resolves.toMatchObject({ code: 'APP_SIGN_IN_REQUEST_INVALID' });
+
+      expect((await postLink(auth, headers, { code, code_verifier: VERIFIER })).status).toBe(200);
+    });
+
+    // Someone else linked the identity between the callback's check and the
+    // app's confirmation (#1049).
+    it('answers 409 account_already_linked_to_different_user when another user linked the identity since (#1049)', async () => {
+      const auth = createInstance();
+      const { user, headers, code, context } = await pendingLink(auth);
+      const other = await signedInApp(auth, 'linked-first@example.test');
+      await context.internalAdapter.createAccount({ ...ACCOUNT, userId: other.user.id });
+
+      const response = await postLink(auth, headers, { code, code_verifier: VERIFIER });
+
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toEqual({
+        code: 'account_already_linked_to_different_user',
+        message: 'rendered:errors.auth.app_sign_in_link_taken',
+      });
+      await expect(accountsOf(auth, user.id)).resolves.toEqual([]);
+    });
+
+    // The read found nothing, but another write landed before this one: the
+    // unique key on (provider, account id) refuses it, and a second read
+    // finds whose it is (#1049).
+    it('answers 409 account_already_linked_to_different_user when another user’s write wins a race on the identity (#1049)', async () => {
+      const auth = createInstance();
+      const { user, headers, code, context } = await pendingLink(auth);
+      const other = await signedInApp(auth, 'raced-in@example.test');
+      const create = context.internalAdapter.createAccount.bind(context.internalAdapter);
+      jest.spyOn(context.internalAdapter, 'createAccount').mockImplementationOnce(async () => {
+        await create({ ...ACCOUNT, userId: other.user.id });
+        throw uniqueViolationWithoutMeta();
+      });
+
+      const response = await postLink(auth, headers, { code, code_verifier: VERIFIER });
+
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toEqual({
+        code: 'account_already_linked_to_different_user',
+        message: 'rendered:errors.auth.app_sign_in_link_taken',
+      });
+      await expect(accountsOf(auth, user.id)).resolves.toEqual([]);
+    });
+
+    // Two confirmations for the same user, or a sign-in's write, can race on
+    // the identity: the loser takes the update path the read would have
+    // found, rather than calling its own user someone else (#1049).
+    it('answers 200 and updates the row when the same user’s write wins a race on the identity (#1049)', async () => {
+      const auth = createInstance();
+      const { user, headers, code, context } = await pendingLink(auth);
+      const create = context.internalAdapter.createAccount.bind(context.internalAdapter);
+      jest.spyOn(context.internalAdapter, 'createAccount').mockImplementationOnce(async () => {
+        await create({ ...ACCOUNT, accessToken: 'raced-access', scope: 'user:email', userId: user.id });
+        throw uniqueViolationWithoutMeta();
+      });
+
+      const response = await postLink(auth, headers, { code, code_verifier: VERIFIER });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual({ providerId: 'github' });
+      const accounts = await context.internalAdapter.findAccounts(user.id);
+      expect(accounts).toHaveLength(1);
+      expect(accounts[0]).toMatchObject({
+        accountId: 'gh-1',
+        accessToken: 'raced-access',
+        scope: 'user:email,read:user',
+      });
+    });
+
+    // The user unlinked the provider between the read and the update:
+    // better-auth answers null, and nothing was written (#1049).
+    it('answers 503 APP_SIGN_IN_UNAVAILABLE when the user’s row is gone before the update (#1049)', async () => {
+      const auth = createInstance();
+      const { user, headers, code, context } = await pendingLink(auth);
+      await context.internalAdapter.createAccount({ ...ACCOUNT, userId: user.id });
+      // Typed as never null, but the Prisma adapter answers null for a missing row.
+      jest.spyOn(context.internalAdapter, 'updateAccount').mockResolvedValueOnce(null as never);
+
+      const response = await postLink(auth, headers, { code, code_verifier: VERIFIER });
+
+      expect(response.status).toBe(503);
+      await expect(response.json()).resolves.toEqual({
+        code: 'APP_SIGN_IN_UNAVAILABLE',
+        message: 'rendered:errors.auth.app_sign_in_link_unavailable',
+      });
+    });
+
+    // As better-auth's own link branch does, the row's scopes grow by the new
+    // ones. Its tokens stay: a pending link holds none, so an older one can't
+    // overwrite a newer flow's (#1049).
+    it('answers 200 without a second row when the identity is already the user’s, growing its scopes and keeping its tokens (#1049)', async () => {
+      const auth = createInstance();
+      const { user, headers, code, context } = await pendingLink(auth);
+      await context.internalAdapter.createAccount({
+        ...ACCOUNT,
+        accessToken: 'older-access',
+        refreshToken: 'older-refresh',
+        scope: 'user:email',
+        userId: user.id,
+      });
+
+      const response = await postLink(auth, headers, { code, code_verifier: VERIFIER });
+
+      expect(response.status).toBe(200);
+      const accounts = await context.internalAdapter.findAccounts(user.id);
+      expect(accounts).toHaveLength(1);
+      expect(accounts[0]).toMatchObject({
+        accessToken: 'older-access',
+        refreshToken: 'older-refresh',
+        scope: 'user:email,read:user',
+      });
     });
   });
 
@@ -361,12 +884,14 @@ describe('appSignIn', () => {
 
   // better-auth's own sign-in limit, which matches only paths starting with
   // `/sign-in` (#1019).
-  it('limits start and token to three requests in ten seconds, and nothing else (#1019)', () => {
+  it('limits start, token, link ticket and link to three requests in ten seconds, and nothing else (#1019, #1049)', () => {
     const rules = appSignIn({ render: (key) => key, issuer: ORIGIN }).rateLimit;
     const ruleFor = (path: string) => rules.find((rule) => rule.pathMatcher(path));
 
     expect(ruleFor('/app-sign-in/start')).toMatchObject({ window: 10, max: 3 });
     expect(ruleFor('/app-sign-in/token')).toMatchObject({ window: 10, max: 3 });
+    expect(ruleFor('/app-sign-in/link-ticket')).toMatchObject({ window: 10, max: 3 });
+    expect(ruleFor('/app-sign-in/link')).toMatchObject({ window: 10, max: 3 });
     for (const path of ['/app-sign-in/return', '/app-sign-in/start/x', '/app-sign-in', '/sign-in/social']) {
       expect(ruleFor(path)).toBeUndefined();
     }

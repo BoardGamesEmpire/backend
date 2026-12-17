@@ -5,6 +5,8 @@ export const APP_SIGN_IN_PATHS = {
   start: '/app-sign-in/start',
   return: '/app-sign-in/return',
   token: '/app-sign-in/token',
+  linkTicket: '/app-sign-in/link-ticket',
+  link: '/app-sign-in/link',
 } as const;
 
 /**
@@ -14,3 +16,10 @@ export const APP_SIGN_IN_PATHS = {
  */
 export const appSignInReturnPage = (flowId: string): string =>
   `${AUTH_BASE_PATH}${APP_SIGN_IN_PATHS.return}?flow=${flowId}`;
+
+/**
+ * The start route as a request reaches it, global prefix included. Its query
+ * can carry a link ticket, which a refusal before the ticket is read leaves
+ * unspent, so the query stays out of logs and traces (#1049).
+ */
+export const APP_SIGN_IN_START_PATH = `${AUTH_BASE_PATH}${APP_SIGN_IN_PATHS.start}`;

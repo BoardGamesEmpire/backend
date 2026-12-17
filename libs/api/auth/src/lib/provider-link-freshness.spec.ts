@@ -2,9 +2,10 @@ import type { I18nPath } from '@bge/i18n';
 import { betterAuth } from 'better-auth';
 import { memoryAdapter } from 'better-auth/adapters/memory';
 import { createAuthMiddleware } from 'better-auth/api';
-import { bearer } from 'better-auth/plugins';
+import { anonymous, bearer } from 'better-auth/plugins';
 import { createHmac } from 'node:crypto';
 import { createProviderLinkFreshness, PROVIDER_LINK_NEEDS_RECENT_SIGN_IN } from './provider-link-freshness';
+import { PROVIDER_LINK_NEEDS_REGISTRATION } from './provider-link-registration';
 
 const SECRET = 'a-unit-test-secret-of-at-least-32-characters';
 const BASE_URL = 'http://localhost:3000';
@@ -40,7 +41,7 @@ async function instance(freshAge = FRESH_AGE) {
     baseURL: BASE_URL,
     database: memoryAdapter(db),
     session: { freshAge },
-    plugins: [bearer()],
+    plugins: [bearer(), anonymous()],
     hooks: { before: createAuthMiddleware((context) => freshness.beforeRoute(context)) },
   });
   const context = await auth.$context;
@@ -48,6 +49,16 @@ async function instance(freshAge = FRESH_AGE) {
     { email: 'alice@example.test', name: 'alice', emailVerified: true },
     { method: 'email-password' },
   );
+
+  /** A session for a new anonymous user, signed in now, and its token (#1049). */
+  const anonymousSession = async (): Promise<string> => {
+    const anonymousUser = await context.internalAdapter.createUser(
+      { email: 'temp@anonymous.example.test', name: 'Anonymous', emailVerified: false, isAnonymous: true },
+      { method: 'anonymous' },
+    );
+
+    return (await context.internalAdapter.createSession(anonymousUser.id)).token;
+  };
 
   /** A session for the user, signed in `ageMs` before now, and its token. */
   const sessionSignedInAgo = async (ageMs: number): Promise<string> => {
@@ -78,6 +89,7 @@ async function instance(freshAge = FRESH_AGE) {
 
   return {
     context,
+    anonymousSession,
     sessionSignedInAgo,
     post,
     link: (headers: Record<string, string>) => post('/link-social', headers),
@@ -215,7 +227,24 @@ describe('createProviderLinkFreshness', () => {
     expect(status).toBe(500);
   });
 
-  it('checks nothing when freshAge is 0, as better-auth does (#913)', async () => {
+  // Only a registered user may link a sign-in provider; a fresh session or a
+  // freshAge of 0 doesn't change that (#1049).
+  it('refuses an anonymous user’s link with PROVIDER_LINK_NEEDS_REGISTRATION, whatever freshAge is (#1049)', async () => {
+    for (const freshAge of [FRESH_AGE, 0]) {
+      const { anonymousSession, link } = await instance(freshAge);
+      const token = await anonymousSession();
+
+      await expect(link({ cookie: cookieFor(token) })).resolves.toEqual({
+        status: 403,
+        body: {
+          code: PROVIDER_LINK_NEEDS_REGISTRATION,
+          message: render('errors.auth.provider_link_needs_registration'),
+        },
+      });
+    }
+  });
+
+  it('checks no session’s age when freshAge is 0, as better-auth does (#913)', async () => {
     const { sessionSignedInAgo, link } = await instance(0);
     const stale = await sessionSignedInAgo(FRESH_AGE_MS * 30);
 

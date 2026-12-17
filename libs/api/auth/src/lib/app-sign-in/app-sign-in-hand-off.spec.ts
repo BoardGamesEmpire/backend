@@ -26,13 +26,14 @@ function callbackHeaders(): Headers {
   return headers;
 }
 
-async function setUp(overrides: { store?: (store: AppSignInStore) => AppSignInStore } = {}) {
+async function setUp(overrides: { kind?: 'link'; store?: (store: AppSignInStore) => AppSignInStore } = {}) {
   const { store: verifications, records } = memoryVerificationStore();
   const store = createAppSignInStore(verifications);
   const flowId = await store.openFlow({
     returnAddress: new URL('bge://oauth/server-7'),
     codeChallenge: CHALLENGE,
     state: 'a&b',
+    ...(overrides.kind === undefined ? {} : { kind: overrides.kind }),
   });
   const deleteSession = jest.fn<Promise<void>, [string]>().mockResolvedValue(undefined);
   const forgetNewSession = jest.fn<void, []>();
@@ -49,6 +50,7 @@ async function setUp(overrides: { store?: (store: AppSignInStore) => AppSignInSt
       callbackLocation: '/api/auth/app-sign-in/return?flow=' + flowId,
       responseHeaders: headers,
       forgetNewSession,
+      holdBackFailed: false,
       credentialCookies: CREDENTIAL_COOKIES,
       store: overrides.store?.(store) ?? store,
       deleteSession,
@@ -233,5 +235,180 @@ describe('handOffAppSignIn', () => {
 
     expect(url.searchParams.get('error')).toBe(APP_SIGN_IN_UNAVAILABLE);
     expect(logger.error).toHaveBeenCalledTimes(2);
+  });
+
+  describe('a link (#1049)', () => {
+    const LINK = { userId: 'user-a', email: 'a@example.test' };
+
+    /** The callback's input for a link that went through: no session, and the browser sent to the return page. */
+    const linked = (flowId: string): Partial<AppSignInHandOff> => ({
+      oauthState: {
+        callbackURL: '/api/auth/app-sign-in/return?flow=' + flowId,
+        link: LINK,
+        serverContext: { [APP_SIGN_IN_FLOW_KEY]: flowId },
+      },
+      created: null,
+    });
+
+    // With no pending link, better-auth's link branch only refreshed an
+    // identity already linked to this user: nothing to confirm (#1049).
+    it('sends the browser to the app with the app’s state and the issuer, and no code, when the identity was already linked (#1049)', async () => {
+      const { store, records, flowId, deleteSession, forgetNewSession, handOff } = await setUp({ kind: 'link' });
+
+      const target = await handOff(linked(flowId));
+
+      const url = new URL(target as string);
+      expect(`${url.protocol}//${url.host}${url.pathname}`).toBe('bge://oauth/server-7');
+      expect([...url.searchParams.entries()]).toEqual([
+        ['state', 'a&b'],
+        ['iss', ISSUER],
+      ]);
+      await expect(store.takeFlow(flowId)).resolves.toBeNull();
+      expect(records.size).toBe(0);
+      expect(deleteSession).not.toHaveBeenCalled();
+      expect(forgetNewSession).not.toHaveBeenCalled();
+    });
+
+    // better-auth sends a refused link to the flow's error address, the
+    // return page with `error` appended, which carries it to the app. With no
+    // pending link, it is a real refusal (#1049).
+    it('leaves a link’s refusal alone, so the return page carries it to the app (#1049)', async () => {
+      const { store, flowId, handOff } = await setUp({ kind: 'link' });
+
+      for (const callbackLocation of [
+        `/api/auth/app-sign-in/return?flow=${flowId}&error=account_already_linked_to_different_user`,
+        '/api/auth/error?error=state_mismatch',
+      ]) {
+        await expect(handOff({ ...linked(flowId), callbackLocation })).resolves.toBeUndefined();
+      }
+
+      await expect(store.takeFlow(flowId)).resolves.not.toBeNull();
+    });
+
+    it('a sign-in flow with no session is left alone (#1049)', async () => {
+      const { store, flowId, handOff } = await setUp();
+
+      await expect(handOff({ created: null })).resolves.toBeUndefined();
+
+      await expect(store.takeFlow(flowId)).resolves.not.toBeNull();
+    });
+
+    // Both checks, so neither kind can stand in for the other (#1049).
+    it('answers APP_SIGN_IN_FLOW_INVALID at the app for a flow that isn’t a link flow, and never mints a code for a link flow (#1049)', async () => {
+      const refused = `bge://oauth/server-7?error=${APP_SIGN_IN_FLOW_INVALID}&error_description=message+for+${APP_SIGN_IN_FLOW_INVALID}&state=a%26b&iss=${encodeURIComponent(ISSUER)}`;
+
+      const signInFlow = await setUp();
+      await expect(signInFlow.handOff(linked(signInFlow.flowId))).resolves.toBe(refused);
+
+      const linkFlow = await setUp({ kind: 'link' });
+      await expect(linkFlow.handOff()).resolves.toBe(refused);
+      expect(linkFlow.records.size).toBe(0);
+      expect(linkFlow.deleteSession).toHaveBeenCalledWith('callback-session-token');
+    });
+
+    it('sends the browser to the error page when a link’s flow is gone or can’t be read (#1049)', async () => {
+      const gone = await setUp({ kind: 'link' });
+      await gone.store.takeFlow(gone.flowId);
+      await expect(gone.handOff(linked(gone.flowId))).resolves.toBe(
+        `${ISSUER}/api/auth/error?error=${APP_SIGN_IN_FLOW_INVALID}`,
+      );
+
+      const failing = await setUp({
+        kind: 'link',
+        store: (store) => ({
+          ...store,
+          takeFlow: () => Promise.reject(new Error('the verification store is unreachable')),
+        }),
+      });
+      await expect(failing.handOff(linked(failing.flowId))).resolves.toBe(
+        `${ISSUER}/api/auth/error?error=${APP_SIGN_IN_UNAVAILABLE}`,
+      );
+      expect(failing.logger.error).toHaveBeenCalledWith('Could not read the flow of an app sign-in', expect.any(Error));
+    });
+  });
+
+  describe('a pending link (#1049)', () => {
+    const LINK = { userId: 'user-a', email: 'a@example.test' };
+    const PENDING = {
+      userId: 'user-a',
+      sessionId: 'session-1',
+      account: { providerId: 'authentik', accountId: 'sub-1', scope: 'openid' },
+    };
+
+    /** The callback's input once the hook held the link back: better-auth answered unable_to_link_account. */
+    const pendingLinkInput = (flowId: string): Partial<AppSignInHandOff> => ({
+      oauthState: { link: LINK, serverContext: { [APP_SIGN_IN_FLOW_KEY]: flowId } },
+      created: null,
+      callbackLocation: `/api/auth/app-sign-in/return?flow=${flowId}&error=unable_to_link_account`,
+    });
+
+    // The link code goes to bge://oauth, so only the device that opened the
+    // browser can confirm the link (#1049).
+    it('sends the app a link code bound to the pending link and the flow’s challenge, with its state and the issuer (#1049)', async () => {
+      const { store, flowId, handOff } = await setUp({ kind: 'link' });
+      await store.savePendingLink(flowId, PENDING);
+
+      const target = new URL((await handOff(pendingLinkInput(flowId))) as string);
+
+      expect(`${target.protocol}//${target.host}${target.pathname}`).toBe('bge://oauth/server-7');
+      expect([...target.searchParams.keys()]).toEqual(['code', 'state', 'iss']);
+      expect(target.searchParams.get('state')).toBe('a&b');
+      await expect(store.redeemLinkCode(target.searchParams.get('code') as string)).resolves.toEqual({
+        ...PENDING,
+        codeChallenge: CHALLENGE,
+      });
+      await expect(store.takeFlow(flowId)).resolves.toBeNull();
+      await expect(store.takePendingLink(flowId)).resolves.toBeNull();
+    });
+
+    it('answers APP_SIGN_IN_UNAVAILABLE at the app when the link code can’t be stored (#1049)', async () => {
+      const { store, flowId, logger, handOff } = await setUp({
+        kind: 'link',
+        store: (real) => ({ ...real, issueLinkCode: () => Promise.reject(new Error('unreachable')) }),
+      });
+      await store.savePendingLink(flowId, PENDING);
+
+      const target = new URL((await handOff(pendingLinkInput(flowId))) as string);
+
+      expect(target.searchParams.get('error')).toBe(APP_SIGN_IN_UNAVAILABLE);
+      expect(logger.error).toHaveBeenCalledWith('Could not store the link code of an app sign-in', expect.any(Error));
+    });
+
+    it('leaves the refusal to the return page when there is no pending link (#1049)', async () => {
+      const none = await setUp({ kind: 'link' });
+      await expect(none.handOff(pendingLinkInput(none.flowId))).resolves.toBeUndefined();
+      await expect(none.store.takeFlow(none.flowId)).resolves.not.toBeNull();
+    });
+
+    // An outage isn't a refusal: the app can offer to try again (#1049).
+    it('answers APP_SIGN_IN_UNAVAILABLE at the app when the hold-back couldn’t be kept or read (#1049)', async () => {
+      const notKept = await setUp({ kind: 'link' });
+      const unkept = new URL(
+        (await notKept.handOff({ ...pendingLinkInput(notKept.flowId), holdBackFailed: true })) as string,
+      );
+      expect(unkept.searchParams.get('error')).toBe(APP_SIGN_IN_UNAVAILABLE);
+      expect(unkept.searchParams.get('state')).toBe('a&b');
+
+      const unreadable = await setUp({
+        kind: 'link',
+        store: (real) => ({ ...real, takePendingLink: () => Promise.reject(new Error('unreachable')) }),
+      });
+      const unread = new URL((await unreadable.handOff(pendingLinkInput(unreadable.flowId))) as string);
+      expect(unread.searchParams.get('error')).toBe(APP_SIGN_IN_UNAVAILABLE);
+      expect(unreadable.logger.error).toHaveBeenCalledWith(
+        'Could not read the pending link of an app sign-in',
+        expect.any(Error),
+      );
+    });
+
+    it('never hands a pending link to a sign-in flow (#1049)', async () => {
+      const { store, flowId, records, handOff } = await setUp();
+      await store.savePendingLink(flowId, PENDING);
+
+      const target = new URL((await handOff(pendingLinkInput(flowId))) as string);
+
+      expect(target.searchParams.get('error')).toBe(APP_SIGN_IN_FLOW_INVALID);
+      expect([...records.keys()].some((key) => key.startsWith('app-link-code:'))).toBe(false);
+    });
   });
 });

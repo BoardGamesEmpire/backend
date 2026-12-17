@@ -201,7 +201,7 @@ export function authFactory(
     // configuration. It is missing only in the better-auth CLI's instance
     // (`utils/auth.ts`), which serves no requests; the api's comes from
     // `getOrThrow('auth.url')`, which also builds `baseURL`.
-    appSignIn({ render: gateDeps.render, issuer: options.hostUrl ?? '' }),
+    appSignIn({ render: gateDeps.render, issuer: options.hostUrl ?? '', providerIds }),
 
     // Impersonation is deliberately blocked, not removed (#408): the role map
     // withholds `user:impersonate`, so `POST /admin/impersonate-user` is denied
