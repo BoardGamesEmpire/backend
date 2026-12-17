@@ -563,8 +563,8 @@ disappears.
 
 A check may answer false for about one round trip after a live topic's first
 subscribe, or, when that write fails, until the next heartbeat writes it, so only
-a live topic whose frames are droppable should skip a publish on it. A read that fails answers true: a wasted publish costs less than frames
-dropped on a guess.
+a live topic whose frames are droppable should skip a publish on it. A read that
+fails answers true: a wasted publish costs less than frames dropped on a guess.
 
 `FLUSHDB` on the sockets database drops the entries. Each api instance writes
 its live topics' entries again at its next heartbeat, within 30 seconds.

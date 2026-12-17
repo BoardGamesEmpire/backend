@@ -14,9 +14,9 @@ export interface LivePresence {
    * subscribe, or, when that first write fails, until the next heartbeat
    * writes it ({@link LIVE_PRESENCE_HEARTBEAT_MS}). It may answer true for up
    * to {@link LIVE_PRESENCE_TTL_MS} after the last follower's api instance
-   * dies without cleaning up. So only a live topic
-   * whose frames are droppable, one a late subscriber catches up on by
-   * fetching state, should skip a publish on a false answer.
+   * dies without cleaning up. So only a live topic whose frames are
+   * droppable, one a late subscriber catches up on by fetching state, should
+   * skip a publish on a false answer.
    */
   isWatched(topic: string): Promise<boolean>;
 }

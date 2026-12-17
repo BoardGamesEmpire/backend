@@ -15,11 +15,12 @@ import { COUNT_PRESENCE_SCRIPT } from './live-presence.scripts';
  *
  * Fails open. When Redis can't be read, `isWatched` answers true, so the caller
  * publishes. That includes a Redis that holds the connection open but stops
- * answering: the sockets client's command timeout rejects the read. The two mistakes don't cost the same: a wasted publish is one
- * stream write that nobody reads, while a false "nobody follows this" would
- * drop frames that someone is waiting for, with nothing to show it happened.
- * The publish itself needs the same Redis, so when it is down both fail, and
- * the publisher already logs that.
+ * answering: the sockets client's command timeout rejects the read. The two
+ * mistakes don't cost the same: a wasted publish is one stream write that
+ * nobody reads, while a false "nobody follows this" would drop frames that
+ * someone is waiting for, with nothing to show it happened. The publish itself
+ * needs the same Redis, so when it is down both fail, and the publisher already
+ * logs that.
  */
 @Injectable()
 export class RedisLivePresence implements LivePresence {

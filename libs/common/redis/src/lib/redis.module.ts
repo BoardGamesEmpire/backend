@@ -11,6 +11,19 @@ import { RedisLifecycleManager } from './redis-lifecycle.service';
 import { CACHE_REDIS_CLIENT, QUEUE_REDIS_CLIENT, SOCKETS_REDIS_CLIENT } from './redis.tokens';
 
 /**
+ * How long a command on the sockets client may wait for its reply before it
+ * rejects with "Command timed out" (#1538). `maxRetriesPerRequest` bounds a
+ * disconnected client only; a connection Redis holds open without answering
+ * would otherwise leave a presence read, a presence cleanup at shutdown or a
+ * frame's publish waiting for good. Each of those already treats a rejection
+ * as a failure it logs and gets past: a read answers "watched", a write warns.
+ *
+ * Generous against a Redis answering in about a millisecond, and short enough
+ * that a hung one costs a publisher a second, not its job.
+ */
+export const SOCKETS_COMMAND_TIMEOUT_MS = 1_000;
+
+/**
  * Global module providing shared iovalkey clients for the BGE backend.
  *
  * Provides up to three injection tokens, each registered independently:
@@ -36,22 +49,9 @@ import { CACHE_REDIS_CLIENT, QUEUE_REDIS_CLIENT, SOCKETS_REDIS_CLIENT } from './
  * Deliberately does NOT manage the Socket.IO streams adapter connection —
  * that adapter requires `node-redis` rather than iovalkey and remains owned
  * by `RedisIoAdapter`. The sockets client here points at the same database but
- * only publishes frames and keeps presence entries; it never subscribes. See docs/REDIS.md for the full
- * connection topology.
+ * only publishes frames and keeps presence entries; it never subscribes. See
+ * docs/REDIS.md for the full connection topology.
  */
-/**
- * How long a command on the sockets client may wait for its reply before it
- * rejects with "Command timed out" (#1538). `maxRetriesPerRequest` bounds a
- * disconnected client only; a connection Redis holds open without answering
- * would otherwise leave a presence read, a presence cleanup at shutdown or a
- * frame's publish waiting for good. Each of those already treats a rejection
- * as a failure it logs and gets past: a read answers "watched", a write warns.
- *
- * Generous against a Redis answering in about a millisecond, and short enough
- * that a hung one costs a publisher a second, not its job.
- */
-export const SOCKETS_COMMAND_TIMEOUT_MS = 1_000;
-
 @Module({})
 export class RedisModule {
   static forRootAsync(options: BgeRedisModuleAsyncOptions): DynamicModule {
