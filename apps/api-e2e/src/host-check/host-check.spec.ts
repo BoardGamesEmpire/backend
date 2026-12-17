@@ -1,5 +1,4 @@
-import type { IncomingMessage, OutgoingHttpHeaders } from 'node:http';
-import { request as httpRequest } from 'node:http';
+import { rawGet } from '@bge/testing-e2e';
 import request from 'supertest';
 import { API_CONFIGURED_SERVER_NAME, requireBaseUrl } from '../support/e2e-env';
 import { rawExchange } from '../support/raw-exchange';
@@ -8,11 +7,6 @@ const REFUSED_CODE = 'HOST_NOT_ALLOWED';
 const FOREIGN_NAME = 'evil.example';
 const POLLING_HANDSHAKE = '/socket.io/?EIO=4&transport=polling';
 const WEBSOCKET_HANDSHAKE = '/socket.io/?EIO=4&transport=websocket';
-
-interface RawAnswer {
-  readonly body: string;
-  readonly status: number;
-}
 
 /**
  * The inbound Host check, on the shipped bundle (#977). The check sits on the
@@ -24,23 +18,6 @@ interface RawAnswer {
  */
 describe('the inbound Host check (#977)', () => {
   const baseUrl = requireBaseUrl(process.env);
-  const { hostname, port } = new URL(baseUrl);
-
-  /** `node:http`, for the Socket.IO answers that supertest would misread as an upgrade. */
-  function rawGet(path: string, headers: OutgoingHttpHeaders = {}): Promise<RawAnswer> {
-    return new Promise((resolve, reject) => {
-      const req = httpRequest({ hostname, port, path, headers }, (res: IncomingMessage) => {
-        let body = '';
-        res.setEncoding('utf8');
-        res.on('data', (chunk: string) => (body += chunk));
-        res.on('end', () => resolve({ status: res.statusCode ?? 0, body }));
-      });
-
-      req.on('upgrade', () => reject(new Error('the websocket handshake was accepted')));
-      req.on('error', reject);
-      req.end();
-    });
-  }
 
   describe("a request for a name that is not the server's", () => {
     it.each(['/health/live', '/metrics', '/api/games', '/no-such-path'])('refuses %s', async (path) => {
@@ -73,7 +50,7 @@ describe('the inbound Host check (#977)', () => {
     });
 
     it('refuses a Socket.IO polling handshake', async () => {
-      const answer = await rawGet(POLLING_HANDSHAKE, { Host: FOREIGN_NAME });
+      const answer = await rawGet(`${baseUrl}${POLLING_HANDSHAKE}`, { Host: FOREIGN_NAME });
 
       expect(answer.status).toBe(403);
       expect(JSON.parse(answer.body).message).toContain(REFUSED_CODE);
@@ -83,7 +60,7 @@ describe('the inbound Host check (#977)', () => {
     // reason, and the 403 only on polling. The code is what identifies this
     // refusal, and it reaches the client in the body.
     it('refuses a Socket.IO websocket handshake', async () => {
-      const answer = await rawGet(WEBSOCKET_HANDSHAKE, {
+      const answer = await rawGet(`${baseUrl}${WEBSOCKET_HANDSHAKE}`, {
         Host: FOREIGN_NAME,
         Connection: 'Upgrade',
         Upgrade: 'websocket',
@@ -108,7 +85,7 @@ describe('the inbound Host check (#977)', () => {
     // engine.io's allowRequest runs only for a handshake, and Socket.IO answers
     // its client files ahead of that, so these aren't served at any name.
     it.each(['/socket.io/socket.io.js', '/socket.io/socket.io.min.js.map'])("doesn't serve %s", async (path) => {
-      const answer = await rawGet(path, { Host: FOREIGN_NAME });
+      const answer = await rawGet(`${baseUrl}${path}`, { Host: FOREIGN_NAME });
 
       expect(answer.status).toBe(400);
       expect(answer.body).not.toContain('function');
@@ -137,7 +114,7 @@ describe('the inbound Host check (#977)', () => {
     });
 
     it("still completes a Socket.IO handshake for the server's name", async () => {
-      const answer = await rawGet(POLLING_HANDSHAKE);
+      const answer = await rawGet(`${baseUrl}${POLLING_HANDSHAKE}`);
 
       expect(answer.status).toBe(200);
       expect(answer.body).toContain('"sid"');

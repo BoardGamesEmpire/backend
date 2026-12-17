@@ -4,5 +4,6 @@ export * from './lib/friendship.js';
 export * from './lib/household.js';
 export * from './lib/invite.js';
 export * from './lib/poll.js';
+export * from './lib/raw-get.js';
 export * from './lib/signup.js';
 export * from './lib/types.js';

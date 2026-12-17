@@ -244,6 +244,12 @@ describe('e2e-env (pure logic)', () => {
       expect(origins).toContain(`https://${API_CONFIGURED_SERVER_NAME}`);
     });
 
+    it('trusts a wildcard, so a spec can prove an origin is matched as sign-in matches it (#1507)', () => {
+      const origins = apiEnvOverrides(addresses).TRUSTED_ORIGINS.split(',');
+
+      expect(origins).toContain(`https://*.preview.${API_CONFIGURED_SERVER_NAME}`);
+    });
+
     it('pins the IP-tier throttle limit above anything the suite can reach', () => {
       // `ThrottlerGuard` keys on handler and source IP, and every request in
       // this app comes from 127.0.0.1 — so each endpoint has its own bucket,
