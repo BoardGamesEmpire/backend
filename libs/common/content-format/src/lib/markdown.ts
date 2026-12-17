@@ -154,6 +154,11 @@ function dropByteOrderMarks(tree: Root): void {
  * paragraph's end it's written as a stray backslash, and at its start as a
  * blank line the source didn't show, as after a byte order mark that's been
  * dropped.
+ *
+ * A break inside formatting at the paragraph's edge is at its edge too, as
+ * HTML's `<b>Title<br></b>` puts one. The serializer writes a break that ends
+ * formatting after the formatting closes (#1766), where it ends the paragraph
+ * as a stray backslash.
  */
 function dropEdgeBreaks(tree: Root): void {
   visit(tree, (node) => {
@@ -161,15 +166,34 @@ function dropEdgeBreaks(tree: Root): void {
       return;
     }
 
-    const { children } = node;
-    while (children.at(0)?.type === 'break') {
-      children.shift();
+    dropBreaksAtEdge(node.children, 0);
+    dropBreaksAtEdge(node.children, -1);
+  });
+}
+
+/** Formatting a paragraph's first or last break can sit inside and still be at its edge. */
+const EDGE_FORMATTING: ReadonlySet<string> = new Set(['delete', 'emphasis', 'link', 'linkReference', 'strong']);
+
+/**
+ * Drops the breaks at one edge of `nodes`, `0` its start and `-1` its end,
+ * looking inside the formatting there. Formatting left empty goes too, so a
+ * break before it is at the edge.
+ */
+function dropBreaksAtEdge(nodes: Nodes[], edge: 0 | -1): void {
+  for (let node = nodes.at(edge); node !== undefined; node = nodes.at(edge)) {
+    if (node.type !== 'break' && !isEmptyContainer(node)) {
+      if (!EDGE_FORMATTING.has(node.type) || !('children' in node)) {
+        return;
+      }
+
+      dropBreaksAtEdge(node.children, edge);
+      if (node.children.length > 0) {
+        return;
+      }
     }
 
-    while (children.at(-1)?.type === 'break') {
-      children.pop();
-    }
-  });
+    nodes.splice(edge, 1);
+  }
 }
 
 /** Whether `node` is a container that's dropped for having nothing in it. */
