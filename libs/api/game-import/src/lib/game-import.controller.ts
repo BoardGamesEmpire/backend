@@ -13,11 +13,15 @@ import { ImportBatchStatusResponseDto } from './dto/import-status.dto';
 import { GameImportStatusService } from './services/import-status.service';
 
 // The pipe's own message names a format; the refusal carries a code and plain
-// copy a client can announce instead (#1606).
-const batchIdPipe = new ParseUUIDPipe({
-  exceptionFactory: () =>
-    new CodedHttpException(Http.BadRequest, 'IMPORT_BATCH_ID_INVALID', t('errors.game_import.batch_id_invalid')),
-});
+// copy a client can announce instead (#1606). A function rather than a
+// module constant: ESLint's no-useless-assignment cannot see a use inside a
+// parameter decorator, and reports the constant as never read.
+function batchIdPipe(): ParseUUIDPipe {
+  return new ParseUUIDPipe({
+    exceptionFactory: () =>
+      new CodedHttpException(Http.BadRequest, 'IMPORT_BATCH_ID_INVALID', t('errors.game_import.batch_id_invalid')),
+  });
+}
 
 const PaginatedBatchesResponse = PaginatedResponseDto(ImportBatchStatusResponseDto, 'batches');
 
@@ -121,7 +125,7 @@ export class GameImportController {
   // view is the list route above.
   @CheckPolicies((ability) => ability.can(Action.read, ResourceType.Job))
   @Get(':batchId')
-  getImportStatus(@Param('batchId', batchIdPipe) batchId: string) {
+  getImportStatus(@Param('batchId', batchIdPipe()) batchId: string) {
     return from(this.importStatus.getBatchStatus(batchId));
   }
 }

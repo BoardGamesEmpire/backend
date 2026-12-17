@@ -288,6 +288,7 @@ export class PluginSecretService {
       });
     } catch (error) {
       if (error instanceof Prisma.PrismaClientValidationError) {
+        // eslint-disable-next-line preserve-caught-error -- Prisma's validation error prints every argument, the ciphertext among them, so it must not ride along as the cause (#581)
         throw new Error(
           `Plugin secret '${name}' of plugin '${String(input.pluginId)}' could not be written: Prisma refused the write's arguments`,
         );
