@@ -516,6 +516,15 @@ The Socket.IO streams adapter connection is managed in
 it requires `node-redis` rather than `iovalkey` and has different lifecycle
 requirements than the queue and cache connections.
 
+The stream holds every frame sent to a socket, and a live frame carries what it
+says, a chat message's text among them. Besides capping the stream's length, each
+api trims entries older than five minutes, at start and then every five
+minutes (`XTRIM … MINID`, which needs Redis 6.2), so text stays in the stream for
+about ten minutes at most while an api runs (#1546). A trim Redis refuses is
+logged as a warning, and text stays until one succeeds or the length cap pushes
+it out. A server that appends writes to disk can hold it longer, in its
+append-only file, until the next rewrite of that file.
+
 ### Pending Steam sign-ins
 
 Linking a Steam account as an upstream account starts a Steam sign-in, and the

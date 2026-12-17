@@ -79,4 +79,17 @@ export const LIVE_NAMESPACE_PATH = `/${LIVE_NAMESPACE}`;
  * writes (#1538). Both ends take it from here: a stream name that differed would
  * leave every frame from a worker unread.
  */
-export const SOCKET_IO_STREAM = { maxLen: 10_000, name: 'socket.io' } as const;
+export const SOCKET_IO_STREAM = {
+  maxLen: 10_000,
+  name: 'socket.io',
+
+  /**
+   * How long an entry is kept before an api trims it, so the text a frame
+   * carries does not stay in Redis (#1546). Long enough that no api is still
+   * reading it.
+   */
+  retentionMs: 5 * 60_000,
+} as const;
+
+/** How often an api trims the stream's old entries (#1546). */
+export const STREAM_TRIM_INTERVAL_MS = 5 * 60_000;
