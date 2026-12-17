@@ -13,8 +13,9 @@ const FALLBACK: I18nPath = 'errors.auth.sign_in_provider_failed';
 
 /**
  * The message for each code a provider sign-in can fail with at the callback
- * (#1056). Every code gets one, a code nobody has seen yet the fallback. The code itself never changes: clients match on it, and
- * these only add the plain-language text beside it.
+ * (#1056). Every code gets one, a code nobody has seen yet the fallback. The
+ * code itself never changes: clients match on it, and these only add the
+ * plain-language text beside it.
  *
  * The codes are better-auth's own (`oauth2/errors.mjs`, its state parsing,
  * and the `result.error` strings its callback turns into codes), and the ones
@@ -148,13 +149,11 @@ export interface ProviderCallbackMessages {
 
 /** What the hook reads of better-auth's parsed OAuth state. */
 export interface ProviderFlowState {
-  /** Where a flow that went through is sent, `newUserURL` for a new user. */
+  /** Where a link that went through is sent. */
   readonly callbackURL?: unknown;
 
   /** Present when the flow links a provider to a signed-in user. */
   readonly link?: unknown;
-
-  readonly newUserURL?: unknown;
 }
 
 /**
@@ -208,18 +207,22 @@ export function createProviderCallbackMessages(deps: {
         return;
       }
 
-      // A link that went through creates no session either. It is sent to the
-      // flow's own address unchanged, which the client chose and which may
-      // carry an `error` of its own. A refusal is the error address with the
-      // code appended, so it never matches one exactly.
-      const state = await readState(deps.readOAuthState);
-      if (state !== null && (state.callbackURL === location || state.newUserURL === location)) {
-        return;
-      }
-
       const { code, description } = refusal;
       const providerError = singleValue(context.query?.['error']);
       const fromProvider = providerError !== undefined && providerError === code;
+
+      // A link that went through creates no session either. It is sent to the
+      // flow's own address unchanged, which the client chose and which may
+      // carry an `error` of its own. A refusal can come out as that same
+      // address, so the address alone doesn't settle it: a sign-in that went
+      // through has a session, and better-auth links nothing when the provider
+      // sent an `error`. What is left is a link this server refused, at a
+      // success address that already names the refusal's own code. Nothing
+      // tells that one from a success, so it goes out as the client wrote it.
+      const state = await readState(deps.readOAuthState);
+      if (!fromProvider && state?.link && state.callbackURL === location) {
+        return;
+      }
 
       if (description !== undefined && !fromProvider && GATE_CODES.has(code)) {
         return;

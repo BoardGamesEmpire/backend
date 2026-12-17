@@ -41,12 +41,12 @@ const cookiesOf = (response: Response): string =>
     .join('; ');
 
 /** Starts a web sign-in: its state, and the browser's cookie that binds it. */
-async function startSignIn(auth: Instance, errorCallbackURL = '/sign-in-failed') {
+async function startSignIn(auth: Instance, errorCallbackURL = '/sign-in-failed', callbackURL = '/home') {
   const response = await auth.handler(
     new Request(`${ORIGIN}/api/auth/sign-in/social`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', origin: ORIGIN },
-      body: JSON.stringify({ provider: 'github', callbackURL: '/home', errorCallbackURL }),
+      body: JSON.stringify({ provider: 'github', callbackURL, errorCallbackURL }),
     }),
   );
   const { url } = (await response.json()) as { url: string };
@@ -60,6 +60,27 @@ const callback = (auth: Instance, query: Record<string, string>, cookie = ''): P
       headers: { cookie },
     }),
   );
+
+/** Runs the hook on a link's callback that answers with the link's own `callbackURL`. */
+const answerLink = (options: {
+  readonly callbackURL: string;
+  readonly query: Record<string, string>;
+  readonly redirect: (url: string) => unknown;
+}): Promise<void> =>
+  createProviderCallbackMessages({
+    render,
+    readOAuthState: async () => ({ link: { userId: 'u1' }, callbackURL: options.callbackURL }),
+  }).afterRoute({
+    path: '/callback/:id',
+    method: 'GET',
+    query: { state: 'abc', ...options.query },
+    context: {
+      returned: new APIError('FOUND', undefined, { location: options.callbackURL }),
+      newSession: null,
+      logger: { warn: jest.fn() },
+    },
+    redirect: options.redirect,
+  });
 
 const locationOf = (response: Response): string => response.headers.get('location') ?? '';
 
@@ -356,26 +377,39 @@ describe('createProviderCallbackMessages', () => {
   // A link that went through creates no session, and is sent to the flow's
   // own `callbackURL`, which the client chose and may carry an `error` of its
   // own: it's no refusal (#1056).
-  it.each([
-    ['callbackURL', { callbackURL: '/settings?error=none&tab=links' }],
-    ['newUserURL', { callbackURL: '/home', newUserURL: '/settings?error=none&tab=links' }],
-  ])('leaves a redirect to the flow\u2019s %s alone (#1056)', async (_name, state) => {
-    const messages = createProviderCallbackMessages({ render, readOAuthState: async () => state });
+  it('leaves a link that went through alone (#1056)', async () => {
     const redirect = jest.fn();
 
-    await messages.afterRoute({
-      path: '/callback/:id',
-      method: 'GET',
-      query: { state: 'abc', code: 'xyz' },
-      context: {
-        returned: new APIError('FOUND', undefined, { location: '/settings?error=none&tab=links' }),
-        newSession: null,
-        logger: { warn: jest.fn() },
-      },
-      redirect,
-    });
+    await answerLink({ callbackURL: '/settings?error=none&tab=links', query: { code: 'xyz' }, redirect });
 
     expect(redirect).not.toHaveBeenCalled();
+  });
+
+  // A client's success address can be the very address its refusal comes out
+  // as. Neither of these went through, so both get a message (#1056).
+  describe('a refusal whose address is also the success address', () => {
+    it('describes a refused sign-in: one that went through has a session (#1056)', async () => {
+      const auth = createInstance();
+      const { state, cookie } = await startSignIn(auth, '/fail', '/fail?error=no_code');
+
+      const response = await callback(auth, { state }, cookie);
+
+      expect(locationOf(response)).toBe(
+        '/fail?error=no_code&error_description=rendered%3Aerrors.auth.sign_in_provider_flow_expired',
+      );
+    });
+
+    it("describes a link the provider refused: the callback carries the provider's error (#1056)", async () => {
+      const redirect = jest.fn((url: string) => url);
+
+      await expect(
+        answerLink({ callbackURL: '/fail?error=access_denied', query: { error: 'access_denied' }, redirect }),
+      ).rejects.toEqual(expect.any(String));
+
+      expect(redirect).toHaveBeenCalledWith(
+        '/fail?error=access_denied&error_description=rendered%3Aerrors.auth.sign_in_provider_cancelled',
+      );
+    });
   });
 
   it('leaves a POST answer alone: better-auth sends it back as a GET (#1056)', async () => {
