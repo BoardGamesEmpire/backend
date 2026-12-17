@@ -655,10 +655,16 @@ export class EventNotificationListener {
 
   /**
    * #1747. A host's open of a date tells the attendees attending, except the
-   * host who opened it. An end or a reopen is not listened for at all.
+   * host who opened it. A check-in that made the date live tells nobody
+   * (#1748): the first arrival would otherwise notify everyone attending. An
+   * end or a reopen is not listened for at all.
    */
   @OnEvent(OccurrenceEvents.OccurrenceOpened, { async: true })
   async onOccurrenceOpened(event: OccurrenceLiveChangedEvent): Promise<void> {
+    if (event.via !== 'host') {
+      return;
+    }
+
     await this.notifyAttendeesOfOccurrenceChange(event, NotificationType.EventOccurrenceOpened, usersAttending);
   }
 

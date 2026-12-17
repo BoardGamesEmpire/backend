@@ -33,6 +33,9 @@ model EventOccurrence {
   // Chat messages tagged with this occurrence (#1543).
   chatMessages EventChatMessage[]
 
+  // Who was checked in to this date (#1748).
+  checkIns EventCheckIn[]
+
   // Set when status transitions from Proposed → Confirmed.
   // Null on occurrences created directly as Confirmed (Fixed/MultiDay modes).
   confirmedAt DateTime? @map("confirmed_at") @db.Timestamptz(3)
@@ -49,8 +52,8 @@ model EventOccurrence {
   /// ends, by a host (`endedAt`) or on its own at the time the server works out
   /// from `liveDateAutoEndHours`. The audit log keeps the history.
   openedAt   DateTime? @map("opened_at") @db.Timestamptz(3)
-  /// Empty when the actor who opened the date isn't a user (#802), or once
-  /// that user's account is deleted.
+  /// Empty when a check-in made the date live (#1748), when the actor who
+  /// opened it isn't a user (#802), or once that user's account is deleted.
   openedBy   User?     @relation("OccurrenceOpenedBy", fields: [openedById], references: [id], onDelete: SetNull)
   openedById String?   @map("opened_by_id")
 

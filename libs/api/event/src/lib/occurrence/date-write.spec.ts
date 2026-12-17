@@ -4,7 +4,8 @@ import type { MockDatabaseService } from '@bge/testing';
 import { createMockDatabaseService } from '@bge/testing';
 import { ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
 import { Http } from '@status/codes';
-import { readDateWithinCeiling, rethrowDateWriteFailure } from './date-write';
+import type { DateWriteForbiddenKey } from './date-write';
+import { readDateWithinCeiling, readWithinCeiling, rethrowDateWriteFailure } from './date-write';
 
 const COND = { id: 'sentinel-condition' };
 const ref = { eventId: 'event-1', occurrenceId: 'occ-1' };
@@ -59,6 +60,40 @@ describe('readDateWithinCeiling (#1747)', () => {
   });
 });
 
+// The same read for any record beneath a date, such as a check-in (#1748).
+describe('readWithinCeiling (#1748)', () => {
+  const notFound = () => new NotFoundException('not here');
+
+  it('answers the record read within the ceiling, without asking whether it is there (#1748)', async () => {
+    const present = jest.fn();
+
+    await expect(
+      readWithinCeiling({ withinCeiling: async () => ({ id: 'ci-1' }), present }, notFound, 'common.forbidden.remove'),
+    ).resolves.toEqual({ id: 'ci-1' });
+    expect(present).not.toHaveBeenCalled();
+  });
+
+  it('answers 403 with the key for a record the ceiling leaves out (#1748)', async () => {
+    await expect(
+      readWithinCeiling(
+        { withinCeiling: async () => null, present: async () => ({ id: 'ci-1' }) },
+        notFound,
+        'common.forbidden.remove',
+      ),
+    ).rejects.toThrow(new ForbiddenException(t('common.forbidden.remove')));
+  });
+
+  it('answers the caller’s not-found for a record that isn’t there (#1748)', async () => {
+    await expect(
+      readWithinCeiling(
+        { withinCeiling: async () => null, present: async () => null },
+        notFound,
+        'common.forbidden.remove',
+      ),
+    ).rejects.toThrow(notFound());
+  });
+});
+
 describe('rethrowDateWriteFailure (#1747)', () => {
   const logger = new Logger('date-write.spec');
   let debugLog: jest.SpyInstance;
@@ -73,7 +108,7 @@ describe('rethrowDateWriteFailure (#1747)', () => {
     jest.restoreAllMocks();
   });
 
-  const thrown = (error: unknown, forbiddenKey: 'common.forbidden.update' | 'common.forbidden.remove') => {
+  const thrown = (error: unknown, forbiddenKey: DateWriteForbiddenKey) => {
     try {
       rethrowDateWriteFailure(logger, error, 'Updating occurrence occ-1 for event event-1', forbiddenKey);
     } catch (caught) {
@@ -92,7 +127,7 @@ describe('rethrowDateWriteFailure (#1747)', () => {
     expect(errorLog).not.toHaveBeenCalled();
   });
 
-  it.each(['common.forbidden.update', 'common.forbidden.remove'] as const)(
+  it.each(['common.forbidden.create', 'common.forbidden.update', 'common.forbidden.remove'] as const)(
     'answers 403 with %s for a scoped write that matched no row, logged at debug (#1747)',
     (forbiddenKey) => {
       const p2025 = new Prisma.PrismaClientKnownRequestError('No record was found.', {

@@ -1194,6 +1194,68 @@ export const PERMISSION_CATALOG = [
     reason: 'Open, end and reopen a date of an event',
   }),
 
+  // ─── EventCheckIn ───────────────────────────────────
+  //
+  // A check-in to a date (#1748). Every attending role checks itself in, on
+  // its own attendee row in the event the role was rendered for, as a vote
+  // is held: bound to the user alone, a role held in one event checked its
+  // holder in to a date of any other event they attend (#432, #458). It binds
+  // the date to that event too, so the rule itself refuses an attendee row of
+  // one event checking in to another event's date. The hosts (host, co-hosts
+  // and organizers) check in anyone on the list and undo any check-in. When a
+  // check-in is allowed (the date's state, the attendee's RSVP) is the
+  // check-in path's, within these grants.
+  //
+  // Check-ins are read as widely as the attendee list and no wider (#1746):
+  // the event read goes to every role that reads the attendees through
+  // `read:event_attendee` or `manage:event_attendee`, and the household read
+  // to every role that reads them through either `:household` variant, so a
+  // household owner and admin, who manage the attendees, read check-ins too.
+  // The type isn't attendance-only, since household members read it.
+  permission({
+    action: Action.create,
+    subject: ResourceType.EventCheckIn,
+    conditions: {
+      attendee: { is: actingUserAttendeeInEvent },
+      occurrence: { is: { eventId: '{{ eventId }}' } },
+    },
+    slug: 'create:event_check_in:self',
+    riskLevel: RiskLevel.Low,
+    reason: 'Check yourself in to a date of an event you attend',
+  }),
+  permission({
+    action: Action.create,
+    subject: ResourceType.EventCheckIn,
+    conditions: { occurrence: { is: { eventId: '{{ eventId }}' } } },
+    slug: 'create:event_check_in',
+    riskLevel: RiskLevel.Medium,
+    reason: 'Check in anyone on the attendee list to a date of an event',
+  }),
+  permission({
+    action: Action.delete,
+    subject: ResourceType.EventCheckIn,
+    conditions: { occurrence: { is: { eventId: '{{ eventId }}' } } },
+    slug: 'delete:event_check_in',
+    riskLevel: RiskLevel.Medium,
+    reason: 'Undo a check-in to a date of an event',
+  }),
+  permission({
+    action: Action.read,
+    subject: ResourceType.EventCheckIn,
+    conditions: { occurrence: { is: { eventId: '{{ eventId }}' } } },
+    slug: 'read:event_check_in',
+    riskLevel: RiskLevel.Medium,
+    reason: 'View who was checked in to the dates of an event',
+  }),
+  permission({
+    action: Action.read,
+    subject: ResourceType.EventCheckIn,
+    conditions: { occurrence: { is: { event: { is: { householdId: '{{ householdId }}' } } } } },
+    slug: 'read:event_check_in:household',
+    riskLevel: RiskLevel.Medium,
+    reason: "View who was checked in to the dates of your household's events",
+  }),
+
   // ─── EventAvailabilityVote ──────────────────────────
   permission({
     action: Action.read,

@@ -264,7 +264,9 @@ describe('EventOccurrenceService', () => {
       const { operations, options } = batchTransactionCall(db);
       expect(operations).toHaveLength(4);
       expect(db.eventPolicy.count).toHaveBeenCalledWith({ where: { eventId: 'event-1', AND: [COND] } });
-      expect(db.systemSetting.findFirst).toHaveBeenCalledWith({ select: { liveDateAutoEndHours: true } });
+      expect(db.systemSetting.findFirst).toHaveBeenCalledWith({
+        select: { liveDateAutoEndHours: true, selfCheckInHoursBeforeStart: true },
+      });
       expect(options).toEqual({ isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
     });
   });
@@ -302,7 +304,9 @@ describe('EventOccurrenceService', () => {
       const { operations, options } = batchTransactionCall(db);
       expect(operations).toHaveLength(3);
       expect(db.eventPolicy.count).toHaveBeenCalledWith({ where: { eventId: 'event-1', AND: [COND] } });
-      expect(db.systemSetting.findFirst).toHaveBeenCalledWith({ select: { liveDateAutoEndHours: true } });
+      expect(db.systemSetting.findFirst).toHaveBeenCalledWith({
+        select: { liveDateAutoEndHours: true, selfCheckInHoursBeforeStart: true },
+      });
       expect(options).toEqual({ isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
     });
 
@@ -648,7 +652,9 @@ describe('EventOccurrenceService', () => {
       const added = await service.addOccurrence('event-1', { label: 'Day 1' });
 
       expect(added).toEqual(expect.objectContaining({ liveState: 'NotOpen', endsAt: null }));
-      expect(db.systemSetting.findFirst).toHaveBeenCalledWith({ select: { liveDateAutoEndHours: true } });
+      expect(db.systemSetting.findFirst).toHaveBeenCalledWith({
+        select: { liveDateAutoEndHours: true, selfCheckInHoursBeforeStart: true },
+      });
     });
 
     // Moving a live date's end later moves when it ends.
@@ -2581,7 +2587,9 @@ describe('EventOccurrenceService', () => {
       const summary = await service.getAvailabilitySummary('event-1');
 
       expect(db.systemSetting.findFirst).toHaveBeenCalledTimes(1);
-      expect(db.systemSetting.findFirst).toHaveBeenCalledWith({ select: { liveDateAutoEndHours: true } });
+      expect(db.systemSetting.findFirst).toHaveBeenCalledWith({
+        select: { liveDateAutoEndHours: true, selfCheckInHoursBeforeStart: true },
+      });
       // The hours count from the open, not the start (#1747).
       expect(summary.occurrences).toEqual([
         expect.objectContaining({

@@ -38,6 +38,9 @@ model EventAttendee {
   // mute on them (#1543).
   chatState EventChatState?
 
+  // The dates this attendee was checked in to (#1748).
+  checkIns EventCheckIn[]
+
   notes    String?
   rsvpDate DateTime? @map("rsvp_date") @db.Timestamptz(3)
 

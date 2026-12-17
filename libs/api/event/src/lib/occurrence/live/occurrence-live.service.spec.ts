@@ -259,7 +259,7 @@ describe('OccurrenceLiveService (#1747)', () => {
     });
 
     it.each(actions)(
-      '$name emits after the commit, with the live columns before and after, and nothing about the way it came (#1747)',
+      '$name emits after the commit, with the live columns before and after, as a host’s change (#1747, #1748)',
       async ({ name, domainEvent, row }) => {
         const before = row();
         dateIs(before);
@@ -289,9 +289,9 @@ describe('OccurrenceLiveService (#1747)', () => {
         });
         expect(emitted.occurrenceLabel).toBe('Saturday');
         expect(emitted.actingUserId).toBe(MOCK_ACTING_USER_ID);
-        // Only a host changes a date's live state in this release; the way it
-        // came arrives with the check-in that is the other way (#1748).
-        expect(emitted).not.toHaveProperty('via');
+        // A check-in opens a date too, and tells nobody: the way the change
+        // came is what the notification listener tells them apart by (#1748).
+        expect(emitted.via).toBe('host');
       },
     );
 

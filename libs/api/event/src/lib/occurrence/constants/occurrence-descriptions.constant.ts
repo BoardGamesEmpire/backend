@@ -18,8 +18,9 @@ export const OCCURRENCE_POLICY_DESCRIPTION =
  */
 export const OCCURRENCE_LIVE_DESCRIPTION =
   'Each date carries `liveState` and `endsAt`, which the server works out on every read and never stores ' +
-  '(#1747). `liveState` is `NotOpen` until a host opens the date, `Live` while it runs, and `Ended` once a ' +
-  'host ends it, it is cancelled, or it ends on its own. `endsAt` is when the date ends or ended, and `null` ' +
+  '(#1747). `liveState` is `NotOpen` until a host opens the date or its first check-in does (#1748), `Live` ' +
+  'while it runs, and `Ended` once a host ends it, it is cancelled, or it ends on its own. `endsAt` is when ' +
+  'the date ends or ended, and `null` ' +
   'while it is `NotOpen`. A date ends on its own at the later of its scheduled end and a number of hours ' +
   'after it went live; once a host reopens it, that many hours after the ' +
   'reopening. The hours are the server’s ' +

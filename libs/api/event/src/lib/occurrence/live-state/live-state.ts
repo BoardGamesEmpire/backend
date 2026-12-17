@@ -44,12 +44,16 @@ export type LiveFields = {
  */
 export const OPEN_WINDOW_HOURS = { beforeStart: 12, afterEnd: 12 } as const;
 
+/** How many hours before its start and after its scheduled end a window around a date runs (#1747, #1748). */
+export type WindowHours = { readonly afterEnd: number; readonly beforeStart: number };
+
 /**
  * Works out whether a date is live and when it ends (#1747), from its row and
  * the {@link LiveClock}. A date goes live at `openedAt`, stamped by a host's
- * open. It ends when a host ends it, when it stops being Confirmed, or on its
- * own ({@link automaticEnd}). The end is worked out on every read, so a change
- * to the setting applies to dates that are live right now.
+ * open or the first check-in (#1748). It ends when a host ends it, when it
+ * stops being Confirmed, or on its own ({@link automaticEnd}). The end is
+ * worked out on every read, so a change to the setting applies to dates that
+ * are live right now.
  *
  * A live date that stops being Confirmed (it is cancelled, or its event is)
  * ends at the earlier of its cancellation and the end it would have had, so a
@@ -140,8 +144,15 @@ export function withLiveState<T extends LiveStateDate>(date: T, clock: LiveClock
  * its start until the same after its scheduled end ({@link dateEnd}), as
  * `[opensAt, closesAt)`. A date with no start has no bounds, so it may be
  * opened at any time.
+ *
+ * `hours` narrows the window for a first check-in that makes the date live
+ * on an attendee's own say: from the server's setting before the start
+ * (#1748).
  */
-export function openWindow(date: DateWindow): { closesAt: Date | null; opensAt: Date | null } {
+export function openWindow(
+  date: DateWindow,
+  hours: WindowHours = OPEN_WINDOW_HOURS,
+): { closesAt: Date | null; opensAt: Date | null } {
   const end = dateEnd(date);
 
   if (date.startDate === null || end === null) {
@@ -149,8 +160,8 @@ export function openWindow(date: DateWindow): { closesAt: Date | null; opensAt: 
   }
 
   return {
-    closesAt: new Date(end.getTime() + OPEN_WINDOW_HOURS.afterEnd * HOUR_MS),
-    opensAt: new Date(date.startDate.getTime() - OPEN_WINDOW_HOURS.beforeStart * HOUR_MS),
+    closesAt: new Date(end.getTime() + hours.afterEnd * HOUR_MS),
+    opensAt: new Date(date.startDate.getTime() - hours.beforeStart * HOUR_MS),
   };
 }
 
@@ -163,13 +174,18 @@ export type OpenWindowPosition =
   { opensAt: Date; position: 'TooEarly' } | { closesAt: Date; position: 'Passed' } | { position: 'Open' };
 
 /**
- * Where `now` falls against a date's {@link openWindow} (#1747): before
- * `opensAt`, inside `[opensAt, closesAt)`, or at or after `closesAt`. A date
- * with no start is always open. Callers ask this rather than compare the
- * bounds themselves, so every refusal agrees on the edges.
+ * Where `now` falls against a date's {@link openWindow} (#1747), on `hours`
+ * as that takes them: before `opensAt`, inside `[opensAt, closesAt)`, or at
+ * or after `closesAt`. A date with no start is always open. Callers ask this
+ * rather than compare the bounds themselves, so every refusal agrees on the
+ * edges.
  */
-export function openWindowPosition(date: DateWindow, now: Date): OpenWindowPosition {
-  const { closesAt, opensAt } = openWindow(date);
+export function openWindowPosition(
+  date: DateWindow,
+  now: Date,
+  hours: WindowHours = OPEN_WINDOW_HOURS,
+): OpenWindowPosition {
+  const { closesAt, opensAt } = openWindow(date, hours);
 
   if (opensAt !== null && now.getTime() < opensAt.getTime()) {
     return { position: 'TooEarly', opensAt };

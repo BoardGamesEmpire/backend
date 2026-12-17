@@ -55,6 +55,7 @@ describe('system settings read shape', () => {
         'passwordResetLinkLifetimeMinutes',
         'liveDateAutoEndHours',
         'gatewayThrottleMaxWaitHours',
+        'selfCheckInHoursBeforeStart',
       ].sort(),
     );
   });

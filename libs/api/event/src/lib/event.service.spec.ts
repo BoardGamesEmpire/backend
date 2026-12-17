@@ -274,7 +274,9 @@ describe('EventService', () => {
 
       const { rows } = await read();
 
-      expect(db.systemSetting.findFirst).toHaveBeenCalledWith({ select: { liveDateAutoEndHours: true } });
+      expect(db.systemSetting.findFirst).toHaveBeenCalledWith({
+        select: { liveDateAutoEndHours: true, selfCheckInHoursBeforeStart: true },
+      });
       expect(rows[0].status).toBe(EventStatus.Ongoing);
       expect(rows[0].occurrences).toEqual([expect.objectContaining({ id: opened.id, liveState: 'Live' })]);
     });
@@ -823,7 +825,9 @@ describe('EventService', () => {
 
       const detail = await service.getEventById('event-1');
 
-      expect(db.systemSetting.findFirst).toHaveBeenCalledWith({ select: { liveDateAutoEndHours: true } });
+      expect(db.systemSetting.findFirst).toHaveBeenCalledWith({
+        select: { liveDateAutoEndHours: true, selfCheckInHoursBeforeStart: true },
+      });
       expect(detail.occurrences).toEqual([
         { ...opened, liveState: 'Live', endsAt: new Date(openedAt.getTime() + 6 * hour) },
       ]);

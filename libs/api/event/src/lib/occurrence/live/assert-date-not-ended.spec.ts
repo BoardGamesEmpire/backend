@@ -8,7 +8,7 @@ import { assertDateNotEnded, assertLiveStateNotEnded } from './assert-date-not-e
 
 const HOUR = 60 * 60 * 1000;
 const now = new Date('2026-12-12T20:00:00.000Z');
-const clock: LiveClock = { autoEndHours: 12, now };
+const clock: LiveClock = { autoEndHours: 12, selfCheckInHoursBeforeStart: 2, now };
 
 /** A Confirmed date that started an hour ago and runs four hours, with `overrides`. */
 const date = (overrides: Partial<EventOccurrence> = {}) =>

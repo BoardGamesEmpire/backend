@@ -5,13 +5,14 @@ import {
   deriveLiveState,
   liveDateWhere,
   OccurrenceLiveState,
+  OPEN_WINDOW_HOURS,
   openWindow,
   openWindowPosition,
   withLiveState,
 } from './live-state';
 
 const NOW = new Date('2026-12-12T20:00:00.000Z');
-const CLOCK: LiveClock = { autoEndHours: 12, now: NOW };
+const CLOCK: LiveClock = { autoEndHours: 12, selfCheckInHoursBeforeStart: 2, now: NOW };
 
 function date(overrides: Partial<LiveStateDate> = {}): LiveStateDate {
   return {
@@ -300,5 +301,47 @@ describe('openWindowPosition (#1747)', () => {
     const unscheduled = { endDate: null, startDate: null };
     expect(openWindowPosition(unscheduled, new Date('2000-01-01T00:00:00.000Z'))).toEqual({ position: 'Open' });
     expect(openWindowPosition(unscheduled, new Date('2100-01-01T00:00:00.000Z'))).toEqual({ position: 'Open' });
+  });
+});
+
+// An attendee's own first check-in is held to a narrower window than a
+// host's open: it starts the setting's hours before the start, and closes
+// with the host's (#1748). The same function answers both, so every refusal
+// agrees on the edges.
+describe('openWindow and openWindowPosition with hours of their own (#1748)', () => {
+  const scheduled = {
+    endDate: new Date('2026-12-12T23:00:00.000Z'),
+    startDate: new Date('2026-12-12T19:00:00.000Z'),
+  };
+  const hours = { beforeStart: 2, afterEnd: 12 };
+  const opensAt = new Date('2026-12-12T17:00:00.000Z');
+  const closesAt = new Date('2026-12-13T11:00:00.000Z');
+
+  it('counts the bounds from the hours passed in (#1748)', () => {
+    expect(openWindow(scheduled, hours)).toEqual({ closesAt, opensAt });
+  });
+
+  it('opens at its own bound and not a moment sooner, and passes at the close (#1748)', () => {
+    expect(openWindowPosition(scheduled, new Date(opensAt.getTime() - 1), hours)).toEqual({
+      position: 'TooEarly',
+      opensAt,
+    });
+    expect(openWindowPosition(scheduled, opensAt, hours)).toEqual({ position: 'Open' });
+    expect(openWindowPosition(scheduled, new Date(closesAt.getTime() - 1), hours)).toEqual({ position: 'Open' });
+    expect(openWindowPosition(scheduled, closesAt, hours)).toEqual({ position: 'Passed', closesAt });
+  });
+
+  it('opens at the start itself for 0 hours before it (#1748)', () => {
+    const atStart = { beforeStart: 0, afterEnd: 12 };
+
+    expect(openWindowPosition(scheduled, new Date(scheduled.startDate.getTime() - 1), atStart)).toEqual({
+      position: 'TooEarly',
+      opensAt: scheduled.startDate,
+    });
+    expect(openWindowPosition(scheduled, scheduled.startDate, atStart)).toEqual({ position: 'Open' });
+  });
+
+  it('defaults to the host’s window (#1748)', () => {
+    expect(openWindow(scheduled)).toEqual(openWindow(scheduled, OPEN_WINDOW_HOURS));
   });
 });

@@ -4,6 +4,7 @@ import { CodedHttpException, t } from '@bge/i18n';
 import { Http } from '@status/codes';
 import { OPEN_WINDOW_HOURS } from '../live-state';
 import {
+  assertConfirmed,
   occurrenceAlreadyLive,
   occurrenceEnded,
   occurrenceNotConfirmed,
@@ -102,4 +103,19 @@ describe('live date refusals (#1747)', () => {
       message: t(key),
     });
   });
+});
+
+// One guard for every caller that needs a Confirmed date: a host's open and
+// reopen, and a check-in (#1747, #1748).
+describe('assertConfirmed (#1747)', () => {
+  it('passes a Confirmed date (#1747)', () => {
+    expect(() => assertConfirmed({ status: OccurrenceStatus.Confirmed })).not.toThrow();
+  });
+
+  it.each([OccurrenceStatus.Proposed, OccurrenceStatus.Declined, OccurrenceStatus.Cancelled] as const)(
+    'refuses a %s date with OCCURRENCE_NOT_CONFIRMED and its status as `state` (#1747)',
+    (status) => {
+      expect(() => assertConfirmed({ status })).toThrow(occurrenceNotConfirmed(status));
+    },
+  );
 });

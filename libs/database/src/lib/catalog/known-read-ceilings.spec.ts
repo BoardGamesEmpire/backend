@@ -314,6 +314,20 @@ const KNOWN_READ_CEILINGS: PinnedReadCeilings = {
     EventGuest: { 'read:event_chat_message': 'binds eventId' },
     EventSpectator: { 'read:event_chat_message': 'binds eventId' },
   },
+  // Read by exactly the roles that read the attendees, through the attendee
+  // read or the manage that covers it (#1748).
+  EventCheckIn: {
+    HouseholdOwner: { 'read:event_check_in:household': 'binds householdId' },
+    HouseholdAdmin: { 'read:event_check_in:household': 'binds householdId' },
+    HouseholdMember: { 'read:event_check_in:household': 'binds householdId' },
+    EventHost: { 'read:event_check_in': 'binds eventId' },
+    EventCoHost: { 'read:event_check_in': 'binds eventId' },
+    EventOrganizer: { 'read:event_check_in': 'binds eventId' },
+    EventModerator: { 'read:event_check_in': 'binds eventId' },
+    EventParticipant: { 'read:event_check_in': 'binds eventId' },
+    EventGuest: { 'read:event_check_in': 'binds eventId' },
+    EventSpectator: { 'read:event_check_in': 'binds eventId' },
+  },
   EventGame: {
     HouseholdOwner: { 'read:event_game:household': 'binds householdId' },
     HouseholdAdmin: { 'read:event_game:household': 'binds householdId' },

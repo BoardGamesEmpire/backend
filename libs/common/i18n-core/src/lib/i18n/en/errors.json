@@ -121,6 +121,20 @@
     "occurrence_not_found": "This date isn't one of this event's dates.",
     "cursor_conflict": "Ask for messages before a point or after one, not both."
   },
+  "event_check_in": {
+    "not_open_yet": {
+      "self": "It's too early to check in. You can check yourself in from {hours} hours before this date starts, or as soon as a host opens it.",
+      "self_at_start": "It's too early to check in. You can check yourself in once this date starts, or as soon as a host opens it.",
+      "self_one_hour": "It's too early to check in. You can check yourself in from an hour before this date starts, or as soon as a host opens it.",
+      "self_no_start": "This date has no start time, so you can check in as soon as a host opens it.",
+      "host": "It's too early to check anyone in. A date takes its first check-in from {hours} hours before it starts."
+    },
+    "too_late": "It's too late to check in to this date. A date that was never opened takes check-ins until {hours} hours after its scheduled end.",
+    "already_exists": "This attendee is already checked in to this date.",
+    "attendee_removed": "This attendee was removed from the event, so they can't be checked in.",
+    "not_attending": "Your RSVP says you aren't attending, so you can't check yourself in. Change your RSVP, or ask a host to check you in.",
+    "not_found": "This check-in can't be found. It may already have been undone."
+  },
   "event_policy": {
     "threshold_value_required": "A vote threshold of a set percentage or a fixed number of votes needs that percentage or number, and the event, or one of its dates, would be left without it. Enter the percentage or number, or choose another vote threshold.",
     "quorum_value_required": "A quorum of a set percentage or a fixed number of eligible voters needs that percentage or number, and the event, or one of its dates, would be left without it. Enter the percentage or number, or choose another quorum.",

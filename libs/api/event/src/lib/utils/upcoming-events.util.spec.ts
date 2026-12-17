@@ -4,7 +4,11 @@ import type { MockDatabaseService } from '@bge/testing';
 import { createMockDatabaseService, makeEvent, makeEventOccurrence, makeEventPolicy } from '@bge/testing';
 import { OCCURRENCE_ORDER } from '../constants/occurrence-order.constant';
 import type { LiveClock } from '../occurrence/live-state';
-import { DEFAULT_LIVE_DATE_AUTO_END_HOURS, liveDateWhere } from '../occurrence/live-state';
+import {
+  DEFAULT_LIVE_DATE_AUTO_END_HOURS,
+  DEFAULT_SELF_CHECK_IN_HOURS_BEFORE_START,
+  liveDateWhere,
+} from '../occurrence/live-state';
 import type { OwnAttendeeWhere } from './event-attendance.util';
 import { EVENT_ATTENDANCE_SELECT } from './event-attendance.util';
 import { pageUpcomingEvents, upcomingDateWhere, upcomingEventWhere } from './upcoming-events.util';
@@ -16,6 +20,7 @@ const hoursFromNow = (hours: number) => new Date(now.getTime() + hours * 60 * 60
 const clock: LiveClock = {
   autoEndHours: DEFAULT_LIVE_DATE_AUTO_END_HOURS,
   now,
+  selfCheckInHoursBeforeStart: DEFAULT_SELF_CHECK_IN_HOURS_BEFORE_START,
 };
 
 /** A composed where, as a service hands it over: which events, saying nothing of when. */
@@ -178,7 +183,9 @@ describe('pageUpcomingEvents (#962)', () => {
 
     const { rows } = await page();
 
-    expect(db.systemSetting.findFirst).toHaveBeenCalledWith({ select: { liveDateAutoEndHours: true } });
+    expect(db.systemSetting.findFirst).toHaveBeenCalledWith({
+      select: { liveDateAutoEndHours: true, selfCheckInHoursBeforeStart: true },
+    });
     // The hours count from the open, not the start (#1747).
     expect(rows[0].occurrences).toEqual([{ ...opened, liveState: 'Live', endsAt: hoursFromNow(5) }]);
     expect(rows[0].status).toBe(EventStatus.Ongoing);
@@ -187,8 +194,8 @@ describe('pageUpcomingEvents (#962)', () => {
   // Which dates are live depends on the setting's hours, so the page and the
   // count are cut on the clock read on the page's transaction (#1747).
   it("cuts the page and the count with the live dates on the page's clock (#1747)", async () => {
-    db.systemSetting.findFirst.mockResolvedValue({ liveDateAutoEndHours: 6 } as never);
-    const sixHours: LiveClock = { autoEndHours: 6, now };
+    db.systemSetting.findFirst.mockResolvedValue({ liveDateAutoEndHours: 6, selfCheckInHoursBeforeStart: 2 } as never);
+    const sixHours: LiveClock = { autoEndHours: 6, now, selfCheckInHoursBeforeStart: 2 };
 
     await page();
 

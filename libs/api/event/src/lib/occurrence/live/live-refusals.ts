@@ -31,6 +31,18 @@ export function occurrenceNotConfirmed(status: UnconfirmedOccurrenceStatus): Cod
 }
 
 /**
+ * Refuses a date that isn't Confirmed with {@link occurrenceNotConfirmed}
+ * (#1747): only a Confirmed date can go live, be reopened, or take a check-in
+ * (#1748). The date's status alone decides, since a cancelled event's dates
+ * are Cancelled, under the same lock (#795).
+ */
+export function assertConfirmed(date: { status: OccurrenceStatus }): void {
+  if (date.status !== OccurrenceStatus.Confirmed) {
+    throw occurrenceNotConfirmed(date.status);
+  }
+}
+
+/**
  * 400 for an open before the date's window opens (#1747). `opensAt` says when
  * it does; the message says how long before the start that is, never a time,
  * since an event has no time zone to write one in (#980).

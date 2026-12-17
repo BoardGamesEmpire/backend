@@ -122,6 +122,7 @@ export function createMockDatabaseService(): MockDatabaseService {
     eventChatMessage: mockDelegate(),
     eventChatReaction: mockDelegate(),
     eventChatState: mockDelegate(),
+    eventCheckIn: mockDelegate(),
     eventDocument: mockDelegate(),
     eventGame: mockDelegate(),
     eventGameNomination: mockDelegate(),

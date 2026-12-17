@@ -4,10 +4,9 @@ import { t } from '@bge/i18n';
 import { logFailure } from '@bge/logger';
 import type { Logger } from '@nestjs/common';
 import { ForbiddenException, HttpException, NotFoundException } from '@nestjs/common';
-import assert from 'node:assert';
 
 /** The 403 message a write to a date answers with, named for its action. */
-export type DateWriteForbiddenKey = 'common.forbidden.update' | 'common.forbidden.remove';
+export type DateWriteForbiddenKey = 'common.forbidden.create' | 'common.forbidden.update' | 'common.forbidden.remove';
 
 /** Which date of which event a write names. */
 export interface DateRef {
@@ -31,20 +30,41 @@ export async function readDateWithinCeiling<S extends Prisma.EventOccurrenceSele
   select: S,
   forbiddenKey: DateWriteForbiddenKey,
 ) {
-  const date = await client.eventOccurrence.findUnique({
-    where: { id: occurrenceId, eventId, AND: ceiling },
-    select,
-  });
+  return readWithinCeiling(
+    {
+      withinCeiling: () =>
+        client.eventOccurrence.findUnique({ where: { id: occurrenceId, eventId, AND: ceiling }, select }),
+      present: () => client.eventOccurrence.findUnique({ where: { id: occurrenceId, eventId }, select: { id: true } }),
+    },
+    () => new NotFoundException(t('errors.occurrence.not_found', { occurrenceId, eventId })),
+    forbiddenKey,
+  );
+}
 
-  if (date) {
-    return date;
+/**
+ * Reads one record beneath a date within a write's ceiling, as
+ * {@link readDateWithinCeiling} reads the date, for any record (#1747,
+ * #1748): `withinCeiling` reads it with the ceiling, and `present` reads
+ * whether it is there at all. One outside the ceiling answers 403
+ * (`forbiddenKey`) when it is there, so a caller who may not make the change
+ * learns nothing of its state, and `notFound` when it isn't, as one that lost
+ * a race to its removal does (#1064).
+ */
+export async function readWithinCeiling<T>(
+  reads: { present: () => PromiseLike<unknown>; withinCeiling: () => PromiseLike<T | null> },
+  notFound: () => Error,
+  forbiddenKey: DateWriteForbiddenKey,
+): Promise<T> {
+  const row = await reads.withinCeiling();
+
+  if (row) {
+    return row;
   }
 
-  const present = await client.eventOccurrence.findUnique({
-    where: { id: occurrenceId, eventId },
-    select: { id: true },
-  });
-  assert(present, new NotFoundException(t('errors.occurrence.not_found', { occurrenceId, eventId })));
+  if (!(await reads.present())) {
+    throw notFound();
+  }
+
   throw new ForbiddenException(t(forbiddenKey));
 }
 
