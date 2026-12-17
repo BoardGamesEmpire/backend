@@ -16,8 +16,15 @@ describe('htmlTree', () => {
     [
       'bold opened again where it was meant to be closed',
       '<b>Title<b><br>'.repeat(13),
-      String.raw`${'**Titl&#x65;**\\\n'.repeat(12)}**Titl&#x65;**\\&#xA;${'*'.repeat(52)}`,
+      String.raw`${'**Titl&#x65;**\\\n'.repeat(12)}**Title**${'*'.repeat(48)}`,
     ],
+    [
+      'formatting ending in a line break',
+      '<p><b>Title<br></b></p><p>Text <i>in <b>bold<br><br></b></i>',
+      '**Title**\n\nText *in __bold__*',
+    ],
+    ['bold starting with a line break', '<p><b><br>Title</b> text</p>', '**Title** text'],
+    ['a line break in bold left empty', 'Text<br><b><br></b>', 'Text'],
     ['a list three levels deep', '<ul><li>a<ul><li>b<ul><li>c</ul></ul></ul>', '- a\n  - b\n    - c'],
     ['a heading in a summary', '<details><summary><h3>Title</h3></summary>Text</details>', '### Title\n\nText'],
     [
