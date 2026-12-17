@@ -155,3 +155,39 @@ export function chatOccurrenceNotFound(): CodedHttpException {
 export function chatCursorConflict(): CodedHttpException {
   return new CodedHttpException(Http.BadRequest, 'EVENT_CHAT_CURSOR_CONFLICT', t('errors.event_chat.cursor_conflict'));
 }
+
+/**
+ * 403 for a host mute, or the lifting of one, by someone who doesn't moderate
+ * the event chat: an organizer of the event included, since only the event
+ * role's delete-any grant moderates (#1552).
+ */
+export function chatMuteNotAllowed(): CodedHttpException {
+  return new CodedHttpException(Http.Forbidden, 'EVENT_CHAT_MUTE_NOT_ALLOWED', t('errors.event_chat.mute_not_allowed'));
+}
+
+/**
+ * 404 for a host mute on someone who isn't an attendee of this event: never
+ * one, one a host removed, or a guest with no account, who has no chat to be
+ * held out of (#1552).
+ */
+export function chatAttendeeNotFound(): CodedHttpException {
+  return new CodedHttpException(
+    Http.NotFound,
+    'EVENT_CHAT_ATTENDEE_NOT_FOUND',
+    t('errors.event_chat.attendee_not_found'),
+  );
+}
+
+/** 409 for a host mute on someone who moderates the event chat, the caller included (#1552). */
+export function chatAttendeeNotMutable(): CodedHttpException {
+  return new CodedHttpException(
+    Http.Conflict,
+    'EVENT_CHAT_ATTENDEE_NOT_MUTABLE',
+    t('errors.event_chat.attendee_not_mutable'),
+  );
+}
+
+/** 400 for a host mute that would end at a time that has passed (#1552). */
+export function chatMuteEndPast(): CodedHttpException {
+  return new CodedHttpException(Http.BadRequest, 'EVENT_CHAT_MUTE_END_PAST', t('errors.event_chat.mute_end_past'));
+}

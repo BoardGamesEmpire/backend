@@ -16,6 +16,7 @@ import {
 } from '../../lifecycle/events/event-lifecycle.events';
 import { EventPolicyUpdatedEvent } from '../../policy/events/event-policy.events';
 import type { ChatMessageService } from '../chat-message.service';
+import { ChatHostMutedEvent, ChatHostUnmutedEvent } from '../events/chat.events';
 import { eventChatTopic } from './event-chat-live.constants';
 import { EventChatLiveTopic } from './event-chat.live-topic';
 
@@ -233,6 +234,8 @@ describe('EventChatLiveTopic (#1546)', () => {
     it('listens for exactly the events that may change who reads, or what they may do', () => {
       expect(topic.affectedBy.map(({ event }) => event).sort()).toEqual(
         [
+          ChatHostMutedEvent.eventName,
+          ChatHostUnmutedEvent.eventName,
           AttendeeRemovedEvent.eventName,
           AttendeeStatusUpdatedEvent.eventName,
           EventPolicyUpdatedEvent.eventName,
@@ -263,6 +266,41 @@ describe('EventChatLiveTopic (#1546)', () => {
 
       expect(targetsOf(unchanged, AttendeeStatusUpdatedEvent.eventName)).toEqual([]);
       expect(targetsOf(guest, AttendeeStatusUpdatedEvent.eventName)).toEqual([]);
+    });
+
+    // A host mute, or its lifting, changes what one subscriber may do and
+    // nobody else's, so the live sweep's 5 minutes would leave them posting
+    // against REST's refusal, or refused after it is lifted (#1552).
+    describe.each([
+      ['a host mute', ChatHostMutedEvent, 'event.chat.host_muted'],
+      ['the lifting of one', ChatHostUnmutedEvent, 'event.chat.host_unmuted'],
+    ] as const)('for %s', (_what, Event, name) => {
+      const ids = { id: 'attendee-1', eventId: 'event-1', userId: 'user-9' };
+      const held = { ...ids, hostMutedAt: INITIATED, hostMutedUntil: null };
+      const none = { ...ids, hostMutedAt: null, hostMutedUntil: null };
+      const build = (userId = 'user-9') =>
+        Event === ChatHostMutedEvent
+          ? new ChatHostMutedEvent({ ...none, userId }, { ...held, userId }, INITIATED)
+          : new ChatHostUnmutedEvent({ ...held, userId }, { ...none, userId }, INITIATED);
+
+      it('is the name of the domain event', () => {
+        expect(Event.eventName).toBe(name);
+      });
+
+      it("re-checks the one user it is on, from the event's after, on the event's chat", () => {
+        expect(targetsOf(build(), name)).toEqual([{ topic: chat, userId: 'user-9' }]);
+        expect(targetsOf(build('user-4'), name)).toEqual([{ topic: chat, userId: 'user-4' }]);
+      });
+
+      it("reads the event and the user from the event's after, not its before", () => {
+        const event = new Event(
+          { ...ids, eventId: 'event-0', userId: 'user-0', hostMutedAt: null, hostMutedUntil: null },
+          { ...ids, eventId: 'event-1', userId: 'user-9', hostMutedAt: INITIATED, hostMutedUntil: null },
+          INITIATED,
+        );
+
+        expect(targetsOf(event, name)).toEqual([{ topic: chat, userId: 'user-9' }]);
+      });
     });
 
     const policyChanged = (changed: object) =>

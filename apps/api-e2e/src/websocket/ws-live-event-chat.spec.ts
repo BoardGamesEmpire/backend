@@ -37,7 +37,7 @@ const CHAT_FRAMES: readonly string[] = Object.values(ChatLiveFrames);
 
 /** What the event chat's live topic says of the subscriber, as far as these specs read it. */
 interface ChatState {
-  readonly post: { readonly allowed: boolean; readonly refusal?: string };
+  readonly post: { readonly allowed: boolean; readonly mutedUntil?: string | null; readonly refusal?: string };
 }
 
 /** A frame as a socket received it: its name and what it carried. */
@@ -326,6 +326,87 @@ describe("an event chat's live topic (#1546)", () => {
       const unarchived = stateChange(socket);
       await chat.transition(host, eventId, 'unarchive').expect(200);
       expect(await unarchived).toEqual({ topic, state: expect.objectContaining(writable) });
+    });
+  });
+
+  // A host mute is told to the one attendee it is on, at once, and nobody
+  // else is told anything (#1552).
+  describe('a host mute', () => {
+    it('tells the subscriber under a host mute when it is set and when it is lifted, and keeps their frames coming', async () => {
+      const { host, participant, eventId, attendeeId } = await hostAndParticipant();
+      const topic = eventChatTopic(eventId);
+      const [muted, control] = [await follower(participant, eventId), await follower(host, eventId)];
+      const controlReceived = framesOn(control);
+      const until = new Date(Date.now() + 3_600_000).toISOString();
+
+      const setOn = stateChange(muted);
+      await chat.muted(host, eventId, attendeeId, { until });
+      expect(await setOn).toEqual({
+        topic,
+        state: expect.objectContaining({
+          post: { allowed: false, refusal: 'EVENT_CHAT_MUTED', mutedUntil: until },
+        }),
+      });
+
+      // Still on the live topic: the subscriber under a host mute hears what others write.
+      const heard = nextMessage(muted, ChatLiveFrames.MessageCreated);
+      const sent = await chat.sent(host, eventId, 'Still here');
+      expect((await heard).data).toEqual(sent);
+
+      // A change of the end is told too.
+      const later = new Date(Date.now() + 7_200_000).toISOString();
+      const changed = stateChange(muted);
+      await chat.muted(host, eventId, attendeeId, { until: later });
+      expect(await changed).toEqual({
+        topic,
+        state: expect.objectContaining({ post: expect.objectContaining({ allowed: false, mutedUntil: later }) }),
+      });
+
+      const liftedOn = stateChange(muted);
+      await chat.unmuted(host, eventId, attendeeId);
+      expect(await liftedOn).toEqual({ topic, state: expect.objectContaining({ post: { allowed: true } }) });
+
+      const heardAgain = nextMessage(muted, ChatLiveFrames.MessageCreated);
+      const sentAgain = await chat.sent(participant, eventId, 'Back');
+      expect((await heardAgain).data).toEqual(sentAgain);
+
+      // The host's own socket was never told its state changed.
+      expect(controlReceived.filter(({ event }) => event === LiveEvents.State)).toEqual([]);
+    });
+
+    it('tells a subscriber under a host mute with no end that none is known', async () => {
+      const { host, participant, eventId, attendeeId } = await hostAndParticipant();
+      const socket = await follower(participant, eventId);
+
+      const setOn = stateChange(socket);
+      await chat.muted(host, eventId, attendeeId);
+
+      expect(await setOn).toEqual({
+        topic: eventChatTopic(eventId),
+        state: expect.objectContaining({
+          post: { allowed: false, refusal: 'EVENT_CHAT_MUTED', mutedUntil: null },
+        }),
+      });
+    });
+
+    it('tells no other subscriber, in the event or beside it', async () => {
+      const { host, participant, eventId, attendeeId } = await hostAndParticipant();
+      const bystander = await actors.user();
+      await inviteAndAccept(baseUrl, host, bystander, eventId);
+      const [muted, other] = [await follower(participant, eventId), await follower(bystander, eventId)];
+      const received = framesOn(other);
+
+      const told = stateChange(muted);
+      await chat.muted(host, eventId, attendeeId);
+      await told;
+
+      // Their own change comes after the host mute's, so their frames have had the time.
+      const marker = nextMessage(other, ChatLiveFrames.MessageCreated);
+      await chat.sent(host, eventId, 'Nothing about them');
+      await marker;
+      await sleep(1_000);
+
+      expect(received.filter(({ event }) => event === LiveEvents.State)).toEqual([]);
     });
   });
 
