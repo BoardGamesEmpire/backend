@@ -22,13 +22,6 @@ describe('parseUploadMetadata (#62)', () => {
     });
   });
 
-  it('allows spaces around the pairs', () => {
-    expect(parseUploadMetadata(` filename ${b64('a.png')} , filetype ${b64('image/png')} `)).toEqual({
-      filename: 'a.png',
-      filetype: 'image/png',
-    });
-  });
-
   it('reads no header, or an empty one, as no metadata', () => {
     expect(parseUploadMetadata(undefined)).toEqual({});
     expect(parseUploadMetadata('')).toEqual({});
@@ -47,6 +40,10 @@ describe('parseUploadMetadata (#62)', () => {
     ['a key named twice', `filename ${b64('a')},filename ${b64('b')}`],
     ['an empty pair', `filename ${b64('a')},,filetype ${b64('b')}`],
     ['more than a key and a value', `filename ${b64('a')} ${b64('b')}`],
+    // tus reads the header again when it creates the upload, and refuses
+    // these; the route refuses them first, with the same code (#62).
+    ['a pair with spaces around it', ` filename ${b64('a.png')} , filetype ${b64('image/png')}`],
+    ['a key that is not ASCII', `fïlename ${b64('a.png')}`],
   ])('refuses %s with a coded 400 (#62)', (_case, header) => {
     const error = refusal(header);
     const coded = error instanceof CodedHttpException ? error : undefined;

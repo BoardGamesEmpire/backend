@@ -4,7 +4,8 @@ import { ServiceAccountService } from '@bge/services';
 import type { Actors, AuthenticatedActor } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
 import { createId } from '@paralleldrive/cuid2';
-import { readdir, readFile, rm } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { request as httpRequest } from 'node:http';
 import { join, resolve } from 'node:path';
 import request from 'supertest';
 import { E2E_MEDIA_ROOT_VAR, requireBaseUrl } from '../support/e2e-env';
@@ -273,6 +274,113 @@ describe('media upload over tus (#62)', () => {
     await expect(staged()).resolves.toEqual([]);
   });
 
+  it('answers a file sent whole with its creation with 201, Location and the media (#62)', async () => {
+    const user = await actors.user();
+
+    const response = await create(user, ONE_PIXEL_PNG.length)
+      .set('Content-Type', 'application/offset+octet-stream')
+      .send(ONE_PIXEL_PNG);
+
+    expect(response.status).toBe(201);
+    expect(response.headers['location']).toMatch(new RegExp(`^${ROUTE}/[a-z0-9]+$`));
+    const stored = await db.client.mediaObject.findUniqueOrThrow({ where: { id: response.body.media.id } });
+    expect(stored.sizeBytes).toBe(BigInt(ONE_PIXEL_PNG.length));
+    await expect(openUploads(user.user.id)).resolves.toBe(0);
+  });
+
+  // The case tus exists for: the connection drops in the middle of a part,
+  // the client asks how much arrived, and sends the rest from there (#62).
+  // The bytes are watched on disk, not through HEAD: a HEAD takes the
+  // upload's lock, which would end the part from the server's side instead.
+  it('resumes from the offset HEAD reports after the client drops mid-part, then finishes (#62)', async () => {
+    const user = await actors.user();
+    const location = await started(user);
+    const stagedFile = join(stagingDir, idOf(location));
+    const cut = httpRequest(`${baseUrl}${location}`, {
+      method: 'PATCH',
+      headers: {
+        ...tusHeaders(user),
+        'Upload-Offset': '0',
+        'Content-Type': 'application/offset+octet-stream',
+        'Content-Length': String(SIZE),
+      },
+    });
+    const answered = new Promise<boolean>((resolve) => {
+      cut.on('response', () => resolve(true));
+      cut.on('error', () => resolve(false));
+      cut.on('close', () => resolve(false));
+    });
+    cut.write(LARGE_PNG.subarray(0, FIRST_PART));
+
+    const deadline = Date.now() + 10_000;
+    while ((await stat(stagedFile)).size === 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+
+    cut.destroy();
+
+    // The server never answered the part: the client went away first.
+    await expect(answered).resolves.toBe(false);
+
+    // Once tus has written what it took, the size on disk settles.
+    let size = -1;
+    let settled = (await stat(stagedFile)).size;
+    while (settled !== size && Date.now() < deadline) {
+      size = settled;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      settled = (await stat(stagedFile)).size;
+    }
+
+    // The aborted part holds no lock, so HEAD answers at once rather than
+    // after tus's lock drain (3 s).
+    const asked = Date.now();
+    const status = await head(user, location);
+    expect(Date.now() - asked).toBeLessThan(2000);
+    const offset = Number(status.headers['upload-offset']);
+    expect(offset).toBe(size);
+    expect(offset).toBeGreaterThan(0);
+    expect(offset).toBeLessThanOrEqual(FIRST_PART);
+
+    const rest = await patch(user, location, offset, LARGE_PNG.subarray(offset));
+
+    expect(rest.status).toBe(200);
+    const stored = await db.client.mediaObject.findUniqueOrThrow({ where: { id: rest.body.media.id } });
+    await expect(readFile(resolve(mediaRoot, stored.driverKey))).resolves.toEqual(LARGE_PNG);
+  });
+
+  // A storage outage isn't a refusal of the upload: it stays, with its bytes,
+  // and an empty PATCH at its end finishes it once storage is back (#62). The
+  // outage is a folder the api may not write to, which root ignores.
+  (process.getuid?.() === 0 ? it.skip : it)(
+    'keeps an upload that storage failed to take, and finishes it on an empty PATCH once storage is back (#62)',
+    async () => {
+      const user = await actors.user();
+      const location = await started(user);
+      expect((await patch(user, location, 0, LARGE_PNG.subarray(0, FIRST_PART))).status).toBe(204);
+      const userDir = join(mediaRoot, 'users', user.user.id);
+      await mkdir(userDir, { recursive: true });
+      await chmod(userDir, 0o500);
+
+      try {
+        const failed = await patch(user, location, FIRST_PART, LARGE_PNG.subarray(FIRST_PART));
+
+        expectErrorEnvelope(failed, { status: 503, code: null });
+        expect((await head(user, location)).headers['upload-offset']).toBe(String(SIZE));
+        await expect(staged()).resolves.toEqual([idOf(location)]);
+      } finally {
+        await chmod(userDir, 0o700);
+      }
+
+      const retried = await patch(user, location, SIZE, Buffer.alloc(0));
+
+      expect(retried.status).toBe(200);
+      const stored = await db.client.mediaObject.findUniqueOrThrow({ where: { id: retried.body.media.id } });
+      expect(stored.sizeBytes).toBe(BigInt(SIZE));
+      await expect(openUploads(user.user.id)).resolves.toBe(0);
+      await expect(staged()).resolves.toEqual([]);
+    },
+  );
+
   it('answers protocol discovery without a session, with the version and the size limit (#62)', async () => {
     const response = await request(baseUrl).options(ROUTE);
 
@@ -280,6 +388,7 @@ describe('media upload over tus (#62)', () => {
     expect(response.headers['tus-version']).toBe('1.0.0');
     expect(Number(response.headers['tus-max-size'])).toBeGreaterThan(SIZE);
     expect(response.headers['tus-extension']).toContain('creation');
+    expect(response.headers['tus-extension']).not.toContain('creation-defer-length');
   });
 
   it("lets a browser's preflight for an upload send tus's headers (#62)", async () => {

@@ -39,6 +39,20 @@ export const uploadTooLarge = (limit: bigint, cause?: unknown): CodedHttpExcepti
   );
 
 /**
+ * The answer for an upload that isn't there, or isn't the caller's: the two
+ * read the same, so an id tells a caller nothing (#62, #1251).
+ */
+export const uploadNotFound = (): CodedHttpException =>
+  new CodedHttpException(Http.NotFound, 'UPLOAD_NOT_FOUND', t('errors.upload.not_found'));
+
+/**
+ * The answer for an upload a finalize has claimed: its bytes are on their way
+ * into storage, so it can't be sent to, finished again or cancelled (#62, #1251).
+ */
+export const uploadAlreadyFinishing = (): CodedHttpException =>
+  new CodedHttpException(Http.Conflict, 'UPLOAD_ALREADY_FINISHING', t('errors.upload.already_finishing'));
+
+/**
  * Uploads in progress (#62, #1251): each one a `MediaUpload` row and a staged
  * file. Opening one checks everything that can be checked before a byte is
  * read, so a refused upload costs the server nothing.
@@ -178,10 +192,10 @@ export class MediaUploadService {
       select: { targetDriverKey: true, expiresAt: true },
     });
     if (current !== null && current.targetDriverKey !== null && current.expiresAt > now) {
-      throw new CodedHttpException(Http.Conflict, 'UPLOAD_ALREADY_FINISHING', t('errors.upload.already_finishing'));
+      throw uploadAlreadyFinishing();
     }
 
-    throw new CodedHttpException(Http.NotFound, 'UPLOAD_NOT_FOUND', t('errors.upload.not_found'));
+    throw uploadNotFound();
   }
 
   /**
@@ -194,7 +208,7 @@ export class MediaUploadService {
   async completeWithin(tx: Prisma.TransactionClient, id: string): Promise<void> {
     const { count } = await tx.mediaUpload.deleteMany({ where: { id, expiresAt: { gt: new Date() } } });
     if (count === 0) {
-      throw new CodedHttpException(Http.NotFound, 'UPLOAD_NOT_FOUND', t('errors.upload.not_found'));
+      throw uploadNotFound();
     }
   }
 
@@ -218,7 +232,7 @@ export class MediaUploadService {
     });
 
     if (!upload) {
-      throw new CodedHttpException(Http.NotFound, 'UPLOAD_NOT_FOUND', t('errors.upload.not_found'));
+      throw uploadNotFound();
     }
 
     return upload;
@@ -228,6 +242,18 @@ export class MediaUploadService {
   async discard(id: string): Promise<void> {
     await this.db.mediaUpload.deleteMany({ where: { id } });
     await this.staging.remove(id);
+  }
+
+  /**
+   * Gives back a finalize's claim on an upload whose bytes didn't stay stored,
+   * keeping the row and its staged file, so the upload can be finished again
+   * (#62). Only the claim recorded for `locator` is released.
+   */
+  async release(id: string, locator: StorageLocator): Promise<void> {
+    await this.db.mediaUpload.updateMany({
+      where: { id, targetDriverSlug: locator.driverSlug, targetDriverKey: locator.driverKey },
+      data: { targetDriverSlug: null, targetDriverKey: null },
+    });
   }
 
   /**

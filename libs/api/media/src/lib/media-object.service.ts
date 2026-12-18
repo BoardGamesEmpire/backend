@@ -4,6 +4,7 @@ import {
   ContributionOrigin,
   DatabaseService,
   isPrismaDependentRecordNotFoundError,
+  MediaUploadProtocol,
   Prisma,
   Reach,
   ResourceType,
@@ -44,6 +45,7 @@ import type { StreamRangeHeaders } from './range/byte-range';
 import { resolveByteRange } from './range/byte-range';
 import { RangeNotSatisfiableException } from './range/range-not-satisfiable.exception';
 import { assertWithinStorageQuota } from './storage-quota';
+import { isStorageError } from './storage-refusal';
 import { matchesFileSignature, readFileHead } from './upload/file-signature';
 import { readImageDimensions } from './upload/image-dimensions';
 import { MediaUploadService, uploadTooLarge } from './upload/media-upload.service';
@@ -106,7 +108,8 @@ export class MediaObjectService {
    * (with its id the upload's), its contribution and the row's delete commit
    * in one transaction. Storage isn't transactional, so a failed transaction
    * deletes the stored bytes; once they are gone the row is dropped too, and
-   * otherwise it keeps the locator for the sweep.
+   * otherwise it keeps the locator for the sweep. A tus upload that a storage
+   * outage stopped is kept to be finished again (see `afterFailedStore`).
    *
    * `contribution` is the multipart form's. A tus upload passes none, and its
    * row's own columns are used. Passing one always yields a contribution.
@@ -185,9 +188,7 @@ export class MediaObjectService {
           return { result: { media, contribution: record }, softOverages: created.softOverages };
         });
       },
-      // With the bytes gone the upload is dropped, which frees its slot; bytes
-      // that stayed keep the row and its locator for the sweep.
-      (compensated) => (compensated ? this.uploads.discard(id) : this.staging.remove(id)),
+      (compensated, error) => this.afterFailedStore(upload, locator, compensated, error),
     );
 
     await this.staging
@@ -198,6 +199,34 @@ export class MediaObjectService {
     this.quota.emitSoftOverages(softOverages); // post-commit: never fires for a rolled-back upload
 
     return result;
+  }
+
+  /**
+   * Cleans up after a finalize that failed once it claimed the upload. With
+   * the bytes gone the upload is dropped, which frees its slot; bytes that
+   * stayed keep the row and its locator for the sweep (#1252).
+   *
+   * A storage outage is no refusal of the upload, though: a tus upload whose
+   * bytes are gone keeps its row and its staged file, with the claim given
+   * back, so its client can send the last part again (an empty one) once
+   * storage is back, rather than the whole file (#62). A multipart upload has
+   * no later request to finish it, so it is dropped.
+   */
+  private async afterFailedStore(
+    upload: MediaUpload,
+    locator: StorageLocator,
+    compensated: boolean,
+    error: unknown,
+  ): Promise<void> {
+    if (!compensated) {
+      return this.staging.remove(upload.id);
+    }
+
+    if (upload.protocol === MediaUploadProtocol.Tus && isStorageError(error)) {
+      return this.uploads.release(upload.id, locator);
+    }
+
+    return this.uploads.discard(upload.id);
   }
 
   /**
@@ -349,7 +378,7 @@ export class MediaObjectService {
   private async withByteCompensation<T>(
     locator: StorageLocator,
     fn: () => Promise<T>,
-    afterCompensation: (compensated: boolean) => Promise<void>,
+    afterCompensation: (compensated: boolean, error: unknown) => Promise<void>,
   ): Promise<T> {
     try {
       return await fn();
@@ -365,7 +394,7 @@ export class MediaObjectService {
           return false;
         },
       );
-      await afterCompensation(compensated).catch((cleanupError: unknown) =>
+      await afterCompensation(compensated, error).catch((cleanupError: unknown) =>
         logFailure(this.logger, `Cleanup after a failed upload to ${locator.driverKey} failed`, cleanupError),
       );
       throw error;

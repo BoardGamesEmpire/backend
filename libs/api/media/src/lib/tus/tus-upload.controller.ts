@@ -1,20 +1,19 @@
 import type { MediaUpload } from '@bge/database';
 import { Action, MediaUploadProtocol, ResourceType } from '@bge/database';
-import { CodedHttpException, t } from '@bge/i18n';
+import { CodedHttpException, ROUTE_VALIDATION_OPTIONS, t } from '@bge/i18n';
 import { logFailure } from '@bge/logger';
-import { AbilityService, CheckPolicies, PoliciesGuard } from '@bge/permissions';
+import { AbilityService, CheckPolicies, everyAbilityCan, PoliciesGuard } from '@bge/permissions';
 import { Controller, Delete, Head, Logger, Param, Patch, Post, Req, Res, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { Http } from '@status/codes';
 import type { Request, Response } from 'express';
 import { I18nValidationPipe } from 'nestjs-i18n';
 import { ContributeMediaDto } from '../dto';
-import { MediaUploadService } from '../upload/media-upload.service';
-import { TUS_UPLOAD_ROUTE } from './tus-upload.route';
+import { MediaUploadService, uploadAlreadyFinishing, uploadNotFound } from '../upload/media-upload.service';
+import { TUS_UPLOAD_CONTENT_TYPE, TUS_UPLOAD_ROUTE, UPLOAD_EXPIRES } from './tus-upload.route';
 import { TusUploadServer } from './tus-upload.server';
 import { parseUploadMetadata } from './upload-metadata';
 
-const UPLOAD_EXPIRES = 'Upload-Expires';
 const DIGITS = /^\d+$/;
 
 /** A request header's first value, as Node may give a repeated one as a list. */
@@ -23,9 +22,6 @@ function headerOf(req: Request, name: string): string | undefined {
 
   return Array.isArray(value) ? value[0] : value;
 }
-
-const uploadNotFound = (): CodedHttpException =>
-  new CodedHttpException(Http.NotFound, 'UPLOAD_NOT_FOUND', t('errors.upload.not_found'));
 
 /**
  * Resumable uploads over tus 1.0 (#62), for files too large, or connections too
@@ -48,13 +44,7 @@ export class TusUploadController {
   private readonly logger = new Logger(TusUploadController.name);
 
   /** The global pipe's rules, for the contribution an upload's metadata carries. */
-  private readonly validation = new I18nValidationPipe({
-    forbidNonWhitelisted: true,
-    transform: true,
-    whitelist: true,
-    validationError: { target: false, value: false },
-    transformOptions: { enableImplicitConversion: true },
-  });
+  private readonly validation = new I18nValidationPipe(ROUTE_VALIDATION_OPTIONS);
 
   constructor(
     private readonly tus: TusUploadServer,
@@ -67,7 +57,8 @@ export class TusUploadController {
     description:
       'Upload-Length is required. Upload-Metadata carries `filename`, `filetype` (required), and to ' +
       'contribute the finished media `contributeSubjectType`, `contributeSubjectId` and ' +
-      '`contributeCategory`. Answers 201 with Location and Upload-Expires (#62).',
+      '`contributeCategory`. Answers 201 with Location and Upload-Expires; an upload sent whole with ' +
+      'it (creation-with-upload) answers 201 with Location and `media` (#62).',
   })
   @ApiResponse({
     status: Http.BadRequest,
@@ -112,11 +103,16 @@ export class TusUploadController {
     res.setHeader(UPLOAD_EXPIRES, upload.expiresAt.toUTCString());
 
     // An upload tus refused to create can't be resumed (no Location reached
-    // the client), so it gives its slot back at once.
+    // the client), so it gives its slot back at once. Nor can one whose client
+    // went away while sending bytes with it: tus still answers 201, to no one.
+    // tus reads a POST's body only when it is upload bytes, so only then does
+    // a body left unfinished mean the client is gone; a body of another type
+    // stays unread while its client waits for the Location.
+    const sendsBytes = headerOf(req, 'content-type') === TUS_UPLOAD_CONTENT_TYPE;
     let refused = true;
     try {
       await this.tus.handle(req, res, upload);
-      refused = res.statusCode >= Http.BadRequest;
+      refused = res.statusCode >= Http.BadRequest || (sendsBytes && !req.complete);
     } finally {
       if (refused) {
         await this.uploads
@@ -142,7 +138,8 @@ export class TusUploadController {
     summary: 'Send the next part of a resumable upload (tus PATCH)',
     description:
       'Upload-Offset must equal the bytes the server has. The part that completes the upload finishes ' +
-      'it, and answers 200 with `media` (and `contribution`), not 204 (#62).',
+      'it, and answers 200 with `media` (and `contribution`), not 204. Only bytes received renew ' +
+      'Upload-Expires (#62).',
   })
   @ApiResponse({ status: Http.NotFound, description: 'No such upload of the caller (code UPLOAD_NOT_FOUND)' })
   @ApiResponse({
@@ -150,6 +147,15 @@ export class TusUploadController {
     description:
       'Upload-Offset is not where the upload ends (code UPLOAD_OFFSET_MISMATCH), or it is already being ' +
       'finished (code UPLOAD_ALREADY_FINISHING)',
+  })
+  @ApiResponse({
+    status: Http.ServiceUnavailable,
+    description:
+      'Storage failed while finishing it (no code). The upload is usually kept: if HEAD still answers ' +
+      'for it, send an empty PATCH at its end to finish it, after Retry-After when given. If the bytes ' +
+      'already stored could not be removed, the upload stays claimed until it expires: the empty PATCH ' +
+      'answers 409 UPLOAD_ALREADY_FINISHING and HEAD 404, and the file must be sent again. An upload sent ' +
+      'whole with its POST is dropped on this answer, as no Location reached the client',
   })
   @ApiResponse({ status: Http.PayloadTooLarge, description: 'More bytes than declared (code UPLOAD_TOO_LARGE)' })
   @ApiResponse({
@@ -161,9 +167,10 @@ export class TusUploadController {
   @Patch(':id')
   async append(@Param('id') id: string, @Req() req: Request, @Res() res: Response): Promise<void> {
     const upload = await this.ownUpload(id);
-    // Before a byte is read: the idle window restarts with each part.
-    const expiresAt = await this.tus.touch(upload.id);
-    res.setHeader(UPLOAD_EXPIRES, expiresAt.toUTCString());
+    this.refuseIfFinishing(upload);
+    // The bytes renew it as they arrive, and replace this with the new expiry;
+    // a PATCH that is refused or sends nothing renews nothing.
+    res.setHeader(UPLOAD_EXPIRES, upload.expiresAt.toUTCString());
 
     await this.tus.handle(req, res, upload);
   }
@@ -174,11 +181,8 @@ export class TusUploadController {
   @Delete(':id')
   async terminate(@Param('id') id: string, @Req() req: Request, @Res() res: Response): Promise<void> {
     const upload = await this.ownUpload(id);
-    // Its bytes are on their way into storage; cancelling now would leave
-    // media the client was told was cancelled.
-    if (upload.targetDriverKey !== null) {
-      throw new CodedHttpException(Http.Conflict, 'UPLOAD_ALREADY_FINISHING', t('errors.upload.already_finishing'));
-    }
+    // The store refuses it again, for a finalize that claims it meanwhile.
+    this.refuseIfFinishing(upload);
 
     await this.tus.handle(req, res, upload);
   }
@@ -197,6 +201,17 @@ export class TusUploadController {
     return upload;
   }
 
+  /**
+   * A finalize has claimed the upload: its bytes are on their way into
+   * storage. Another part would run the checks over again, and cancelling
+   * would leave media the client was told was cancelled (#62).
+   */
+  private refuseIfFinishing(upload: MediaUpload): void {
+    if (upload.targetDriverKey !== null) {
+      throw uploadAlreadyFinishing();
+    }
+  }
+
   /** `Upload-Length`, which this server requires: it checks the size against its limits before a byte arrives. */
   private declaredLength(req: Request): bigint {
     const length = headerOf(req, 'upload-length');
@@ -204,7 +219,7 @@ export class TusUploadController {
       throw new CodedHttpException(
         Http.BadRequest,
         'UPLOAD_LENGTH_REQUIRED',
-        t('errors.upload.upload_length_required'),
+        t('errors.upload.declared_length_required'),
       );
     }
 
@@ -232,10 +247,6 @@ export class TusUploadController {
 
   /** The guard's rule for the multipart contribute route, asked of every ability the request acts with. */
   private mayContribute(): boolean {
-    const abilities = this.ability.getCurrentAbilities();
-
-    return (
-      abilities.length > 0 && abilities.every((ability) => ability.can(Action.create, ResourceType.MediaContribution))
-    );
+    return everyAbilityCan(this.ability.getCurrentAbilities(), Action.create, ResourceType.MediaContribution);
   }
 }

@@ -44,6 +44,7 @@ export { LocaleResolutionService, type LocaleResolutionInput } from './lib/local
 export { FALLBACK_LOCALE } from './lib/locale.constants';
 export { renderMarkerOrKey } from './lib/render-marker';
 export { RequestPathUnreadableException } from './lib/request-path-unreadable.exception';
+export { ROUTE_VALIDATION_OPTIONS } from './lib/route-validation-options';
 export { SupportedLocalesService } from './lib/supported-locales.service';
 export { renderErrorBody, renderMarker, translateException } from './lib/translate-exception';
 export { translateValidationErrors } from './lib/translate-validation-errors';
