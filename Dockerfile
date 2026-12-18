@@ -32,7 +32,7 @@ ARG CLIENT_WEB_PLATFORM=linux/amd64
 
 # The Node major CI runs (.github/actions/setup-workspace). Renovate moves
 # the digest (#599); a new major changes CI and this line together.
-FROM node:26-alpine@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3 AS node
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS node
 
 # Every workspace's package.json at its own path, with the lockfile. Both
 # installs need all of them, and copying nothing else into their stages keeps
