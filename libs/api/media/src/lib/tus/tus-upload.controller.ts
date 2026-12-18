@@ -67,7 +67,12 @@ export class TusUploadController {
       'UPLOAD_METADATA_INVALID), or an invalid contribution (no code)',
   })
   @ApiResponse({ status: Http.PaymentRequired, description: 'Over the storage quota (code QUOTA_EXCEEDED)' })
-  @ApiResponse({ status: Http.Forbidden, description: 'May not contribute media (code UPLOAD_FORBIDDEN)' })
+  @ApiResponse({
+    status: Http.Forbidden,
+    description:
+      'May not contribute media (code UPLOAD_FORBIDDEN), or the contribution names a subject the caller ' +
+      "can't read or that doesn't exist (no code)",
+  })
   @ApiResponse({ status: Http.Conflict, description: 'Too many uploads in progress (code UPLOAD_TOO_MANY_OPEN)' })
   @ApiResponse({ status: Http.PayloadTooLarge, description: 'File exceeds the size limit (code UPLOAD_TOO_LARGE)' })
   @ApiResponse({ status: Http.UnsupportedMediaType, description: 'Disallowed media type (no code)' })
@@ -151,11 +156,12 @@ export class TusUploadController {
   @ApiResponse({
     status: Http.ServiceUnavailable,
     description:
-      'Storage failed while finishing it (no code). The upload is usually kept: if HEAD still answers ' +
-      'for it, send an empty PATCH at its end to finish it, after Retry-After when given. If the bytes ' +
-      'already stored could not be removed, the upload stays claimed until it expires: the empty PATCH ' +
-      'answers 409 UPLOAD_ALREADY_FINISHING and HEAD 404, and the file must be sent again. An upload sent ' +
-      'whole with its POST is dropped on this answer, as no Location reached the client',
+      'Storage (no code) or the database (code DATABASE_UNAVAILABLE) failed while finishing it. The upload ' +
+      'is usually kept: if HEAD still answers for it, send an empty PATCH at its end to finish it, after ' +
+      'Retry-After when given. If bytes it had already stored could not be removed, the upload stays ' +
+      'claimed until it expires: the empty PATCH answers 409 UPLOAD_ALREADY_FINISHING and HEAD 404, and ' +
+      'the file must be sent again. An upload sent whole with its POST is dropped on this answer, as no ' +
+      'Location reached the client',
   })
   @ApiResponse({ status: Http.PayloadTooLarge, description: 'More bytes than declared (code UPLOAD_TOO_LARGE)' })
   @ApiResponse({

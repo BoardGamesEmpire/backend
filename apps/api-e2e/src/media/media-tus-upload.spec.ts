@@ -262,6 +262,22 @@ describe('media upload over tus (#62)', () => {
     expect(last.body.contribution.mediaObjectId).toBe(last.body.media.id);
   });
 
+  // Refused when the upload opens, not once every byte has arrived. A
+  // missing game answers as one the user can't see does, 403 (#62).
+  it('refuses an upload that contributes to a game that does not exist before any byte is sent (#62)', async () => {
+    const user = await actors.user();
+
+    const response = await create(
+      user,
+      SIZE,
+      `${PNG_METADATA},contributeSubjectType ${b64('Game')},contributeSubjectId ${b64(createId())}`,
+    );
+
+    expect(response.status).toBe(403);
+    await expect(openUploads(user.user.id)).resolves.toBe(0);
+    await expect(staged()).resolves.toEqual([]);
+  });
+
   it('cancels an upload on DELETE, leaving no upload and nothing staged (#62)', async () => {
     const user = await actors.user();
     const location = await started(user);

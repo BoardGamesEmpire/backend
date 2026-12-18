@@ -2,7 +2,7 @@ import { AuditContextService } from '@bge/actor-context';
 import type { MediaUpload } from '@bge/database';
 import { isPrismaDependentRecordNotFoundError } from '@bge/database';
 import type { I18nTranslations } from '@bge/i18n';
-import { CodedHttpException, renderErrorBody, t } from '@bge/i18n';
+import { asDatabaseUnavailable, CodedHttpException, renderErrorBody, t } from '@bge/i18n';
 import { logFailure } from '@bge/logger';
 import { HttpException, Injectable, Logger } from '@nestjs/common';
 import { Http } from '@status/codes';
@@ -250,12 +250,14 @@ export class TusUploadServer {
    * The last byte of an upload arrived: keep its row from the sweep, then
    * finish it into media. A refusal answers with its own envelope and status;
    * `finalizeUpload` has already dropped the row and the staged file, so a
-   * later HEAD answers 404 rather than offering a resumable ghost. A storage
-   * outage is no refusal: `finalizeUpload` usually keeps the upload, and an
-   * empty PATCH at its end finishes it later. Not when the bytes already
-   * stored couldn't be removed: the row stays claimed for the sweep, so the
-   * retry answers 409 and HEAD 404. Nor for an upload sent whole with its
-   * creation, whose route drops it, as its client never got a Location.
+   * later HEAD answers 404 rather than offering a resumable ghost. An outage
+   * of storage or the database is no refusal: `finalizeUpload` keeps the
+   * upload, and an empty PATCH at its end finishes it later. Not when bytes
+   * already stored couldn't be removed, which takes storage failing between
+   * its `put` and the delete after a failed transaction: the row stays claimed
+   * for the sweep, so the retry answers 409 and HEAD 404. Nor for an upload
+   * sent whole with its creation, whose route drops it, as its client never
+   * got a Location.
    */
   private async finish(req: TusRequest, upload: Upload): Promise<TusAnswer> {
     nodeResponseOf(req)?.removeHeader(UPLOAD_EXPIRES);
@@ -307,8 +309,12 @@ export class TusUploadServer {
     const headers: Record<string, string> = { 'Content-Type': JSON_CONTENT_TYPE };
     let exception: HttpException;
 
+    const databaseUnavailable = asDatabaseUnavailable(error);
     if (error instanceof HttpException) {
       exception = error;
+    } else if (databaseUnavailable) {
+      // The answer the HTTP fallback filter gives, which this route bypasses (#1172).
+      exception = databaseUnavailable;
     } else if (isStorageError(error)) {
       const refusal = storageRefusal(error, this.logger);
       if (refusal.retryAfterSeconds !== null) {

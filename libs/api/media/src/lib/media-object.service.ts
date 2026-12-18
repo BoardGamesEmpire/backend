@@ -3,6 +3,8 @@ import {
   Action,
   ContributionOrigin,
   DatabaseService,
+  isDatabaseUnavailableError,
+  isDeadlockError,
   isPrismaDependentRecordNotFoundError,
   MediaUploadProtocol,
   Prisma,
@@ -101,12 +103,14 @@ export class MediaObjectService {
    * and rethrows.
    *
    * Then the row records where the bytes will go, before they go there, so a
-   * crash after `put` leaves a locator the sweep can delete (#1252). The media
-   * (with its id the upload's), its contribution and the row's delete commit
-   * in one transaction. Storage isn't transactional, so a failed transaction
-   * deletes the stored bytes; once they are gone the row is dropped too, and
-   * otherwise it keeps the locator for the sweep. A tus upload that a storage
-   * outage stopped is kept to be finished again (see `afterFailedStore`).
+   * crash after `put` leaves a locator the sweep can delete (#1252). A `put`
+   * that throws stored nothing, by the `StorageDriver` contract, so there is
+   * nothing to delete. The media (with its id the upload's), its contribution
+   * and the row's delete commit in one transaction. Storage isn't
+   * transactional, so a failed transaction deletes the stored bytes; once they
+   * are gone the row is dropped too, and otherwise it keeps the locator for
+   * the sweep. A tus upload stopped by an outage, of storage or the database,
+   * is kept to be finished again (see `afterFailedStore`).
    *
    * `contribution` is the multipart form's. A tus upload passes none, and its
    * row's own columns are used. Passing one always yields a contribution.
@@ -146,12 +150,22 @@ export class MediaObjectService {
     const locator = { driverSlug: this.storage.defaultWriteSlug, driverKey: key };
     await this.claimUpload(upload, locator);
 
+    let stored: StoredObject;
+    try {
+      stored = await this.putStagedFile(key, staged.path, upload);
+    } catch (error) {
+      // Nothing was stored, so nothing is compensated: in a storage outage the
+      // delete would fail too, and leave the upload claimed for good (#62).
+      await this.afterFailedStore(upload, locator, true, error).catch((cleanupError: unknown) =>
+        logFailure(this.logger, `Cleanup after a failed upload to ${locator.driverKey} failed`, cleanupError),
+      );
+      throw error;
+    }
+
     const { result, softOverages } = await this.withByteCompensation(
       locator,
-      async () => {
-        const stored = await this.putStagedFile(key, staged.path, upload);
-
-        return this.db.$transaction(async (tx) => {
+      () =>
+        this.db.$transaction(async (tx) => {
           const created = await this.storeOwnedObjectWithin(tx, {
             id,
             key,
@@ -179,8 +193,7 @@ export class MediaObjectService {
           await tx.mediaUpload.delete({ where: { id } });
 
           return { result: { media, contribution: record }, softOverages: created.softOverages };
-        });
-      },
+        }),
       (compensated, error) => this.afterFailedStore(upload, locator, compensated, error),
     );
 
@@ -199,11 +212,13 @@ export class MediaObjectService {
    * the bytes gone the upload is dropped, which frees its slot; bytes that
    * stayed keep the row and its locator for the sweep (#1252).
    *
-   * A storage outage is no refusal of the upload, though: a tus upload whose
-   * bytes are gone keeps its row and its staged file, with the claim given
-   * back, so its client can send the last part again (an empty one) once
-   * storage is back, rather than the whole file (#62). A multipart upload has
-   * no later request to finish it, so it is dropped.
+   * An outage is no refusal of the upload, though: a tus upload whose bytes
+   * are gone keeps its row and its staged file, with the claim given back, so
+   * its client can send the last part again (an empty one) once the server
+   * recovers, rather than the whole file (#62). That covers storage that
+   * failed, and a database that dropped the connection or deadlocked
+   * mid-transaction. A refusal, such as the quota, drops it. A multipart
+   * upload has no later request to finish it, so it is dropped either way.
    */
   private async afterFailedStore(
     upload: MediaUpload,
@@ -215,7 +230,8 @@ export class MediaObjectService {
       return this.staging.remove(upload.id);
     }
 
-    if (upload.protocol === MediaUploadProtocol.Tus && isStorageError(error)) {
+    const outage = isStorageError(error) || isDatabaseUnavailableError(error) || isDeadlockError(error);
+    if (upload.protocol === MediaUploadProtocol.Tus && outage) {
       return this.uploads.release(upload.id, locator);
     }
 
