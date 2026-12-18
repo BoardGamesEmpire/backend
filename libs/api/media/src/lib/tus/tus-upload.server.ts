@@ -6,29 +6,42 @@ import { CodedHttpException, renderErrorBody, t } from '@bge/i18n';
 import { logFailure } from '@bge/logger';
 import { HttpException, Injectable, Logger } from '@nestjs/common';
 import { Http } from '@status/codes';
-import { FileStore } from '@tus/file-store';
 import type { ServerOptions } from '@tus/server';
 import { EVENTS, Server } from '@tus/server';
 import type { CancellationContext, Upload } from '@tus/utils';
 import { I18nService } from 'nestjs-i18n';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { toMediaContributionResponse, toMediaObjectResponse } from '../dto';
-import { isMappableStorageError, storageRefusal } from '../filters/storage-exception.filter';
 import { MediaObjectService } from '../media-object.service';
+import { isStorageError, storageRefusal } from '../storage-refusal';
 import { MediaUploadSettings } from '../upload/media-upload-settings';
-import { MediaUploadService, uploadTooLarge } from '../upload/media-upload.service';
+import {
+  MediaUploadService,
+  uploadAlreadyFinishing,
+  uploadNotFound,
+  uploadTooLarge,
+} from '../upload/media-upload.service';
 import { UploadStaging } from '../upload/upload-staging';
-import { TUS_UPLOAD_PATH } from './tus-upload.route';
+import { TusFileStore } from './tus-file-store';
+import { TUS_UPLOAD_PATH, UPLOAD_EXPIRES } from './tus-upload.route';
 import { TusUploadStore } from './tus-upload.store';
 
 /** How often, at most, bytes arriving keep an upload open for another idle window (#62). */
 export const PROGRESS_TOUCH_INTERVAL_MS = 60_000;
 
-const UPLOAD_EXPIRES = 'Upload-Expires';
 const JSON_CONTENT_TYPE = 'application/json; charset=utf-8';
 
 /** The request tus hands its hooks: srvx's, carrying the Node request it wraps. */
 type TusRequest = Parameters<NonNullable<ServerOptions['onUploadFinish']>>[0];
+
+/** A request the route handed tus for an upload, while tus runs it. */
+interface InFlight {
+  /** Whether bytes of the upload arrived on this request, which then owns the upload's progress minute. */
+  received: boolean;
+
+  readonly res: ServerResponse;
+}
 
 /** What a hook may set on tus's answer. */
 interface TusAnswer {
@@ -63,9 +76,6 @@ class EnvelopingServer extends Server {
   }
 }
 
-const uploadNotFound = (): CodedHttpException =>
-  new CodedHttpException(Http.NotFound, 'UPLOAD_NOT_FOUND', t('errors.upload.not_found'));
-
 /**
  * The tus server behind resumable uploads (#62), wrapped for the route that
  * hands it each request.
@@ -81,6 +91,12 @@ const uploadNotFound = (): CodedHttpException =>
  * and the last request of an upload finishes it through `finalizeUpload`,
  * answering 200 with the media, as the multipart routes do, rather than tus's
  * bare 204: a tus client takes any 2xx, and the client needs the media's id.
+ * An upload sent whole with its creation answers 201, with its `Location`, as
+ * the creation-with-upload extension asks.
+ *
+ * Bytes, not requests, keep an upload open: a part's first bytes renew its
+ * idle window, and so does tus's progress event, at most once a minute, while
+ * a long part goes on.
  *
  * tus's locker is its in-memory default, so an upload in progress must keep
  * reaching the same api process: one instance, or sticky routing.
@@ -92,8 +108,11 @@ export class TusUploadServer {
   /** The upload the route authorized each request in flight for, by its Node request. */
   private readonly authorized = new WeakMap<object, MediaUpload>();
 
-  /** When each upload with a request in flight was last kept open. */
+  /** When each upload with bytes arriving was last kept open. */
   private readonly lastTouched = new Map<string, number>();
+
+  /** The request tus is running, for the store's write and the hooks inside it. */
+  private readonly requests = new AsyncLocalStorage<InFlight>();
 
   private server: Server | undefined;
 
@@ -131,7 +150,10 @@ export class TusUploadServer {
         exposedHeaders: [UPLOAD_EXPIRES],
         // No expiration of tus's own: the row's rolling idle window decides, and
         // the worker's sweep removes what outlives it.
-        datastore: new FileStore({ directory: this.staging.dir, configstore: this.store }),
+        datastore: new TusFileStore(
+          { directory: this.staging.dir, configstore: this.store },
+          { receiving: (id) => this.receiving(id), remove: (id) => this.terminate(id) },
+        ),
         maxSize: async () => Number((await this.settings.read()).maxUploadBytes),
         namingFunction: (req) => this.requireAuthorized(req).id,
         getFileIdFromRequest: (req) => this.authorizedFor(req)?.id,
@@ -152,38 +174,35 @@ export class TusUploadServer {
    * kept: tus's are merged with them.
    */
   async handle(req: IncomingMessage, res: ServerResponse, upload?: MediaUpload): Promise<void> {
-    if (upload) {
-      this.authorized.set(req, upload);
+    if (!upload) {
+      await this.tus.handle(req, res);
+      return;
     }
 
+    this.authorized.set(req, upload);
+    const request: InFlight = { received: false, res };
     try {
-      await this.tus.handle(req, res);
+      await this.requests.run(request, () => this.tus.handle(req, res));
     } finally {
-      if (upload) {
-        this.authorized.delete(req);
+      this.authorized.delete(req);
+      // Only the request its bytes came on owns the minute.
+      if (request.received) {
         this.lastTouched.delete(upload.id);
       }
     }
   }
 
-  /** Keeps an upload open for another idle window and returns its new expiry. Progress counts its minute from here. */
-  async touch(id: string): Promise<Date> {
-    const expiresAt = await this.uploads.touch(id);
-    this.lastTouched.set(id, Date.now());
-
-    return expiresAt;
-  }
-
   /**
-   * Bytes arrived for an upload: keeps it open, at most once a minute, so a
-   * PATCH that takes longer than the idle window isn't swept mid-transfer. A
+   * Bytes are arriving for an upload: keeps it open, at most once a minute
+   * after its part's first bytes, so a PATCH that takes longer than the idle
+   * window isn't swept mid-transfer. Only while a request is sending them; a
    * failure is logged, not thrown: the transfer goes on, and the next minute
    * tries again.
    */
   async progress(id: string): Promise<void> {
     const now = Date.now();
     const last = this.lastTouched.get(id);
-    if (last !== undefined && now - last < PROGRESS_TOUCH_INTERVAL_MS) {
+    if (last === undefined || now - last < PROGRESS_TOUCH_INTERVAL_MS) {
       return;
     }
 
@@ -194,16 +213,57 @@ export class TusUploadServer {
   }
 
   /**
+   * What to run when a part's first bytes arrive: renew the upload's idle
+   * window, and answer the new expiry. Read from inside the request, as the
+   * store starts writing, so it knows the request's response.
+   */
+  private receiving(id: string): () => Promise<void> {
+    const request = this.requests.getStore();
+
+    return async () => {
+      if (request) {
+        request.received = true;
+      }
+
+      this.lastTouched.set(id, Date.now());
+      try {
+        const expiresAt = await this.uploads.touch(id);
+        if (request && !request.res.headersSent) {
+          request.res.setHeader(UPLOAD_EXPIRES, expiresAt.toUTCString());
+        }
+      } catch (error) {
+        logFailure(this.logger, `Upload ${id} could not be kept open`, error);
+      }
+    };
+  }
+
+  /** Cancels an upload: its row first, refused while a finalize holds it, then its staged file. */
+  private async terminate(id: string): Promise<void> {
+    if (!(await this.store.deleteUnclaimed(id))) {
+      throw uploadAlreadyFinishing();
+    }
+
+    await this.staging.remove(id);
+  }
+
+  /**
    * The last byte of an upload arrived: keep its row from the sweep, then
    * finish it into media. A refusal answers with its own envelope and status;
    * `finalizeUpload` has already dropped the row and the staged file, so a
-   * later HEAD answers 404 rather than offering a resumable ghost.
+   * later HEAD answers 404 rather than offering a resumable ghost. A storage
+   * outage is no refusal: `finalizeUpload` usually keeps the upload, and an
+   * empty PATCH at its end finishes it later. Not when the bytes already
+   * stored couldn't be removed: the row stays claimed for the sweep, so the
+   * retry answers 409 and HEAD 404. Nor for an upload sent whole with its
+   * creation, whose route drops it, as its client never got a Location.
    */
   private async finish(req: TusRequest, upload: Upload): Promise<TusAnswer> {
     nodeResponseOf(req)?.removeHeader(UPLOAD_EXPIRES);
 
     try {
       const row = this.requireAuthorized(req);
+      // A finish in progress isn't idle: renew the window before it, even
+      // for an empty retry, so the sweep can't take the upload mid-put.
       await this.keepForFinish(row.id);
 
       const { media, contribution } = await this.media.finalizeUpload(row, {
@@ -212,7 +272,7 @@ export class TusUploadServer {
       });
 
       return {
-        status_code: Http.Ok,
+        status_code: req.method === 'POST' ? Http.Created : Http.Ok,
         headers: { 'Content-Type': JSON_CONTENT_TYPE },
         body: JSON.stringify({
           media: toMediaObjectResponse(media),
@@ -249,17 +309,13 @@ export class TusUploadServer {
 
     if (error instanceof HttpException) {
       exception = error;
-    } else if (isMappableStorageError(error)) {
-      const refusal = storageRefusal(error);
-      if (refusal.misconfigured) {
-        logFailure(this.logger, 'Storage misconfiguration while finishing an upload', error);
-      }
-
+    } else if (isStorageError(error)) {
+      const refusal = storageRefusal(error, this.logger);
       if (refusal.retryAfterSeconds !== null) {
         headers['Retry-After'] = String(refusal.retryAfterSeconds);
       }
 
-      exception = new HttpException(refusal.message, refusal.status, { cause: error });
+      exception = refusal.exception;
     } else {
       logFailure(this.logger, 'An upload could not be finished', error);
       exception = new HttpException(t('errors.request.failed'), Http.InternalServerError, { cause: error });
@@ -269,8 +325,9 @@ export class TusUploadServer {
   }
 
   /**
-   * One of tus's own refusals as the error envelope (#62). The expiry the
-   * route set comes off the Node response: an error doesn't extend it.
+   * One of tus's own refusals, or ours from inside it, as the error envelope
+   * (#62). The expiry the route set comes off the Node response: an error
+   * answer makes no promise about it.
    */
   private async answerError(
     req: TusRequest,
@@ -287,6 +344,11 @@ export class TusUploadServer {
     req: TusRequest,
     error: Error | { body: string; status_code: number },
   ): Promise<HttpException> {
+    // Thrown by the store's termination, which refuses a claimed upload.
+    if (error instanceof HttpException) {
+      return error;
+    }
+
     const status = 'status_code' in error && typeof error.status_code === 'number' ? error.status_code : 500;
 
     if (status === Http.Conflict) {
@@ -299,7 +361,7 @@ export class TusUploadServer {
       return uploadNotFound();
     }
 
-    // A chunk past the size the upload declared when it started.
+    // A part past the size the upload declared when it started.
     if (status === Http.PayloadTooLarge) {
       return uploadTooLarge(this.authorizedFor(req)?.declaredBytes ?? (await this.settings.read()).maxUploadBytes);
     }

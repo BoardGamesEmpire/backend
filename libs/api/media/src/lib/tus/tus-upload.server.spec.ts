@@ -2,11 +2,12 @@ import { AuditContextService } from '@bge/actor-context';
 import type { MediaUpload } from '@bge/database';
 import { MediaUploadProtocol, Prisma } from '@bge/database';
 import { CodedHttpException, t } from '@bge/i18n';
-import { InsufficientStorageError } from '@boardgamesempire/storage-contract';
+import { InsufficientStorageError, StorageUnavailableError } from '@boardgamesempire/storage-contract';
 import { Logger } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { createId } from '@paralleldrive/cuid2';
 import { Http } from '@status/codes';
+import type { Upload } from '@tus/utils';
 import { MemoryKvStore } from '@tus/utils';
 import { I18nService } from 'nestjs-i18n';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
@@ -33,6 +34,26 @@ const limits: MediaUploadLimits = {
 };
 
 const EXPIRES = new Date('2026-12-19T12:00:00Z');
+const RENEWED = new Date('2026-12-19T13:00:00Z');
+
+/** tus's record kept in memory, with the row delete the termination asks for. */
+class TestTusStore extends MemoryKvStore<Upload> {
+  readonly deleteUnclaimed = jest.fn(async (id: string) => {
+    await this.delete(id);
+    return true;
+  });
+}
+
+const until = async (met: () => boolean, withinMs = 5000): Promise<void> => {
+  const deadline = Date.now() + withinMs;
+  while (!met()) {
+    if (Date.now() > deadline) {
+      throw new Error('condition not met in time');
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+};
 
 function uploadRow(overrides: Partial<MediaUpload> = {}): MediaUpload {
   return {
@@ -68,6 +89,8 @@ describe('TusUploadServer (#62)', () => {
   let baseUrl: string;
   let current: MediaUpload | undefined;
   let uploads: { abandon: jest.Mock; touch: jest.Mock };
+  let store: TestTusStore;
+  const openParts: (() => void)[] = [];
   let media: { finalizeUpload: jest.Mock };
   let staging: { dir: string; pathFor: (id: string) => string; remove: jest.Mock };
 
@@ -75,7 +98,8 @@ describe('TusUploadServer (#62)', () => {
     dir = await mkdtemp(join(tmpdir(), 'bge-tus-'));
     jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     current = undefined;
-    uploads = { touch: jest.fn().mockResolvedValue(EXPIRES), abandon: jest.fn().mockResolvedValue(undefined) };
+    uploads = { touch: jest.fn().mockResolvedValue(RENEWED), abandon: jest.fn().mockResolvedValue(undefined) };
+    store = new TestTusStore();
     media = { finalizeUpload: jest.fn() };
     staging = {
       dir,
@@ -87,7 +111,7 @@ describe('TusUploadServer (#62)', () => {
       providers: [
         TusUploadServer,
         { provide: UploadStaging, useValue: staging },
-        { provide: TusUploadStore, useValue: new MemoryKvStore() },
+        { provide: TusUploadStore, useValue: store },
         { provide: MediaUploadSettings, useValue: { read: jest.fn().mockResolvedValue(limits) } },
         { provide: MediaUploadService, useValue: uploads },
         { provide: MediaObjectService, useValue: media },
@@ -108,6 +132,11 @@ describe('TusUploadServer (#62)', () => {
   });
 
   afterEach(async () => {
+    // A failed test may leave a part open, which would hold the server open.
+    for (const end of openParts.splice(0)) {
+      end();
+    }
+
     jest.useRealTimers();
     jest.restoreAllMocks();
     await new Promise((resolve) => http.close(resolve));
@@ -133,6 +162,36 @@ describe('TusUploadServer (#62)', () => {
     });
   };
 
+  /** A PATCH whose body is sent a piece at a time: `send` a piece, `end` to finish it. */
+  const trickle = (row: MediaUpload, offset: number) => {
+    current = row;
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({ start: (c) => void (controller = c) });
+    const response = fetch(`${baseUrl}${TUS_UPLOAD_PATH}/${row.id}`, {
+      method: 'PATCH',
+      headers: { ...tusHeaders, 'Upload-Offset': String(offset), 'Content-Type': 'application/offset+octet-stream' },
+      body,
+      duplex: 'half',
+    });
+
+    let ended = false;
+    const end = () => {
+      if (!ended) {
+        ended = true;
+        controller.close();
+      }
+    };
+
+    openParts.push(end);
+
+    return { response, end, send: (piece: string) => controller.enqueue(Buffer.from(piece)) };
+  };
+
+  const finished = (id: string) => ({
+    media: { id, sizeBytes: 5n, ownerId: 'user1', createdAt: EXPIRES, updatedAt: EXPIRES },
+    contribution: null,
+  });
+
   it('creates the staged file under the id the route opened, and keeps the header the route set (#62)', async () => {
     const row = uploadRow();
 
@@ -157,6 +216,8 @@ describe('TusUploadServer (#62)', () => {
     expect(response.status).toBe(Http.Conflict);
     expect(response.headers.get('content-type')).toMatch(/^application\/json/);
     expect(response.headers.get('upload-expires')).toBeNull();
+    // No byte was taken, so the idle window isn't renewed (#62).
+    expect(uploads.touch).not.toHaveBeenCalled();
     await expect(response.json()).resolves.toEqual({
       statusCode: Http.Conflict,
       error: 'Conflict',
@@ -165,7 +226,7 @@ describe('TusUploadServer (#62)', () => {
     });
   });
 
-  it('maps a chunk past the declared size to UPLOAD_TOO_LARGE, naming the declared size (#62)', async () => {
+  it('maps a part past the declared size to UPLOAD_TOO_LARGE, naming the declared size (#62)', async () => {
     const row = uploadRow({ declaredBytes: 2n });
     await create(row);
 
@@ -182,6 +243,31 @@ describe('TusUploadServer (#62)', () => {
     await expect(response.json()).resolves.toMatchObject({ code: 'UPLOAD_NOT_FOUND' });
   });
 
+  it('maps an upload whose staged file is gone (tus answers 410) to UPLOAD_NOT_FOUND with 404 (#62)', async () => {
+    const row = uploadRow();
+    await create(row);
+    await rm(join(dir, row.id));
+
+    const response = await patch(row, 0, Buffer.from('ab'));
+
+    expect(response.status).toBe(Http.NotFound);
+    await expect(response.json()).resolves.toMatchObject({ code: 'UPLOAD_NOT_FOUND' });
+  });
+
+  it('logs a failure inside tus and answers 500 with the generic copy and no code (#62)', async () => {
+    const row = uploadRow();
+    await create(row);
+    jest.spyOn(store, 'get').mockRejectedValue(new Error('database down'));
+
+    const response = await patch(row, 0, Buffer.from('ab'));
+
+    expect(response.status).toBe(Http.InternalServerError);
+    const body: unknown = await response.json();
+    expect(body).toMatchObject({ statusCode: Http.InternalServerError, message: 't:errors.request.failed' });
+    expect(body).not.toHaveProperty('code');
+    expect(Logger.prototype.error).toHaveBeenCalled();
+  });
+
   it('answers a request tus refuses before any hook runs, such as one without Tus-Resumable, in the envelope (#62)', async () => {
     current = uploadRow();
 
@@ -196,6 +282,21 @@ describe('TusUploadServer (#62)', () => {
       code: 'UPLOAD_INVALID',
     });
     await expect(readdir(dir)).resolves.toEqual([]);
+  });
+
+  // tus writes these in plain text, without the error hook; each must still
+  // leave as the envelope, which pins the `write` override to tus 2.4.7 (#62).
+  it.each([
+    ['a header tus cannot read', 'POST', { 'Upload-Length': 'abc' }, Http.BadRequest],
+    ['a method tus has no handler for', 'PUT', {}, Http.NotFound],
+  ])('answers %s, which tus refuses in plain text, in the envelope (#62)', async (_case, method, headers, status) => {
+    current = uploadRow();
+
+    const response = await fetch(`${baseUrl}${TUS_UPLOAD_PATH}`, { method, headers: { ...tusHeaders, ...headers } });
+
+    expect(response.status).toBe(status);
+    expect(response.headers.get('content-type')).toMatch(/^application\/json/);
+    await expect(response.json()).resolves.toMatchObject({ statusCode: status, code: 'UPLOAD_INVALID' });
   });
 
   it('answers an Upload-Concat request, an extension it declines, with UPLOAD_INVALID and 501 (#62)', async () => {
@@ -215,6 +316,125 @@ describe('TusUploadServer (#62)', () => {
     expect(response.status).toBe(Http.NoContent);
     expect(response.headers.get('tus-version')).toBe('1.0.0');
     expect(response.headers.get('tus-max-size')).toBe(String(limits.maxUploadBytes));
+    // The route refuses an upload of unknown length, so it isn't offered (#62).
+    const extensions = response.headers.get('tus-extension')?.split(',') ?? [];
+    expect(extensions).toEqual(expect.arrayContaining(['creation', 'creation-with-upload', 'termination']));
+    expect(extensions).not.toContain('creation-defer-length');
+  });
+
+  describe('receiving bytes (#62)', () => {
+    it('renews the idle window once, when the first bytes arrive, and answers the new expiry', async () => {
+      const row = uploadRow();
+      await create(row);
+
+      const response = await patch(row, 0, Buffer.from('ab'));
+
+      expect(response.status).toBe(Http.NoContent);
+      expect(uploads.touch).toHaveBeenCalledTimes(1);
+      expect(uploads.touch).toHaveBeenCalledWith(row.id);
+      expect(response.headers.get('upload-expires')).toBe(RENEWED.toUTCString());
+    });
+
+    it("doesn't renew it for a PATCH that sends no byte, keeping the expiry the route set", async () => {
+      const row = uploadRow();
+      await create(row);
+
+      const response = await patch(row, 0, Buffer.alloc(0));
+
+      expect(response.status).toBe(Http.NoContent);
+      expect(uploads.touch).not.toHaveBeenCalled();
+      expect(response.headers.get('upload-expires')).toBe(EXPIRES.toUTCString());
+    });
+
+    it('keeps the upload open while a long PATCH goes on, through the progress event tus emits', async () => {
+      const row = uploadRow();
+      await create(row);
+      const progress = jest.spyOn(tus, 'progress');
+
+      const part = trickle(row, 0);
+      part.send('a');
+      // tus reports progress at most once a second, after the first.
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      part.send('b');
+      await until(() => progress.mock.calls.length > 0);
+      part.end();
+
+      expect((await part.response).status).toBe(Http.NoContent);
+      expect(progress).toHaveBeenCalledWith(row.id);
+    });
+
+    it('renews it at most once a minute while bytes arrive, counted from the first bytes', async () => {
+      const row = uploadRow();
+      await create(row);
+      const part = trickle(row, 0);
+      part.send('a');
+      await until(() => uploads.touch.mock.calls.length === 1);
+
+      await tus.progress(row.id);
+      expect(uploads.touch).toHaveBeenCalledTimes(1);
+
+      const later = Date.now() + PROGRESS_TOUCH_INTERVAL_MS;
+      jest.spyOn(Date, 'now').mockReturnValue(later);
+      await tus.progress(row.id);
+      await tus.progress(row.id);
+      expect(uploads.touch).toHaveBeenCalledTimes(2);
+
+      jest.spyOn(Date, 'now').mockRestore();
+      part.end();
+      await part.response;
+    });
+
+    it('does nothing for an upload no request is sending bytes to', async () => {
+      await tus.progress('u1');
+
+      expect(uploads.touch).not.toHaveBeenCalled();
+    });
+
+    it('logs a failed renewal rather than failing the transfer', async () => {
+      const row = uploadRow();
+      await create(row);
+      uploads.touch.mockRejectedValue(new Error('database down'));
+
+      const response = await patch(row, 0, Buffer.from('ab'));
+
+      expect(response.status).toBe(Http.NoContent);
+      expect(Logger.prototype.error).toHaveBeenCalled();
+    });
+  });
+
+  describe('cancelling an upload (#62)', () => {
+    it('drops the row before it removes the staged file, then answers 204', async () => {
+      const row = uploadRow();
+      await create(row);
+      let stagedWhenDropped: string[] = [];
+      store.deleteUnclaimed.mockImplementation(async () => {
+        stagedWhenDropped = await readdir(dir);
+        return true;
+      });
+
+      current = row;
+      const response = await fetch(`${baseUrl}${TUS_UPLOAD_PATH}/${row.id}`, { method: 'DELETE', headers: tusHeaders });
+
+      expect(response.status).toBe(Http.NoContent);
+      expect(store.deleteUnclaimed).toHaveBeenCalledWith(row.id);
+      expect(stagedWhenDropped).toEqual([row.id]);
+      await expect(readdir(dir)).resolves.toEqual([]);
+    });
+
+    // A finalize that claimed the upload after the route looked would
+    // otherwise create media the client was told was cancelled.
+    it('answers 409 UPLOAD_ALREADY_FINISHING, keeping the staged file, when a finalize has claimed it', async () => {
+      const row = uploadRow();
+      await create(row);
+      store.deleteUnclaimed.mockResolvedValue(false);
+
+      current = row;
+      const response = await fetch(`${baseUrl}${TUS_UPLOAD_PATH}/${row.id}`, { method: 'DELETE', headers: tusHeaders });
+
+      expect(response.status).toBe(Http.Conflict);
+      await expect(response.json()).resolves.toMatchObject({ code: 'UPLOAD_ALREADY_FINISHING' });
+      await expect(readdir(dir)).resolves.toEqual([row.id]);
+    });
   });
 
   describe('finishing an upload (#62)', () => {
@@ -223,14 +443,11 @@ describe('TusUploadServer (#62)', () => {
       const order: string[] = [];
       uploads.touch.mockImplementation(async () => {
         order.push('touch');
-        return EXPIRES;
+        return RENEWED;
       });
       media.finalizeUpload.mockImplementation(async () => {
         order.push('finalize');
-        return {
-          media: { id: row.id, sizeBytes: 5n, ownerId: 'user1', createdAt: EXPIRES, updatedAt: EXPIRES },
-          contribution: null,
-        };
+        return finished(row.id);
       });
       await create(row);
       order.length = 0;
@@ -240,7 +457,8 @@ describe('TusUploadServer (#62)', () => {
       expect(response.status).toBe(Http.Ok);
       expect(response.headers.get('content-type')).toMatch(/^application\/json/);
       expect(response.headers.get('upload-expires')).toBeNull();
-      expect(order).toEqual(['touch', 'finalize']);
+      // Once as the bytes arrive, and again just before the finalize.
+      expect(order).toEqual(['touch', 'touch', 'finalize']);
       expect(media.finalizeUpload).toHaveBeenCalledWith(row, { path: join(dir, row.id), size: 5n });
       // No contribution key at all for an upload that contributes nothing.
       await expect(response.json()).resolves.toEqual({
@@ -275,7 +493,56 @@ describe('TusUploadServer (#62)', () => {
       const response = await patch(row, 0, Buffer.from('abcde'));
 
       expect(response.status).toBe(Http.InsufficientStorage);
+      expect(response.headers.get('retry-after')).toBeNull();
       await expect(response.json()).resolves.toMatchObject({ message: 't:errors.storage.insufficient' });
+    });
+
+    // finalizeUpload keeps a tus upload that a storage outage stopped, so an
+    // empty PATCH at its end finishes it once storage is back (#62).
+    it('answers a passing outage with Retry-After, then finishes the upload on an empty PATCH at its end', async () => {
+      const row = uploadRow();
+      media.finalizeUpload.mockRejectedValueOnce(new StorageUnavailableError('storage down', { retryable: true }));
+      await create(row);
+
+      const failed = await patch(row, 0, Buffer.from('abcde'));
+
+      expect(failed.status).toBe(Http.ServiceUnavailable);
+      expect(failed.headers.get('retry-after')).toBe('30');
+      const order: string[] = [];
+      uploads.touch.mockReset().mockImplementation(async () => {
+        order.push('touch');
+        return RENEWED;
+      });
+      media.finalizeUpload.mockImplementationOnce(async () => {
+        order.push('finalize');
+        return finished(row.id);
+      });
+
+      const retried = await patch(row, 5, Buffer.alloc(0));
+
+      expect(retried.status).toBe(Http.Ok);
+      await expect(retried.json()).resolves.toMatchObject({ media: { id: row.id } });
+      expect(media.finalizeUpload).toHaveBeenCalledTimes(2);
+      // A finish in progress isn't idle: even an empty retry keeps the upload
+      // from the sweep while its bytes go into storage.
+      expect(order).toEqual(['touch', 'finalize']);
+    });
+
+    it('answers an upload sent whole with its creation with 201, Location and the media (#62)', async () => {
+      const row = uploadRow();
+      media.finalizeUpload.mockResolvedValue(finished(row.id));
+      current = row;
+
+      const response = await fetch(`${baseUrl}${TUS_UPLOAD_PATH}`, {
+        method: 'POST',
+        headers: { ...tusHeaders, 'Upload-Length': '5', 'Content-Type': 'application/offset+octet-stream' },
+        body: Buffer.from('abcde'),
+      });
+
+      expect(response.status).toBe(Http.Created);
+      expect(response.headers.get('location')).toBe(`${TUS_UPLOAD_PATH}/${row.id}`);
+      expect(response.headers.get('content-type')).toMatch(/^application\/json/);
+      await expect(response.json()).resolves.toMatchObject({ media: { id: row.id } });
     });
 
     it("answers 404 and drops the staged file when the sweep already took the upload's row", async () => {
@@ -291,40 +558,6 @@ describe('TusUploadServer (#62)', () => {
       await expect(response.json()).resolves.toMatchObject({ code: 'UPLOAD_NOT_FOUND' });
       expect(media.finalizeUpload).not.toHaveBeenCalled();
       await expect(readdir(dir)).resolves.toEqual([]);
-    });
-  });
-
-  describe('progress (#62)', () => {
-    it('keeps an upload open at most once a minute while its bytes arrive', async () => {
-      jest.useFakeTimers({ now: new Date('2026-12-18T12:00:00Z') });
-
-      await tus.progress('u1');
-      jest.advanceTimersByTime(10_000);
-      await tus.progress('u1');
-
-      expect(uploads.touch).toHaveBeenCalledTimes(1);
-
-      jest.advanceTimersByTime(PROGRESS_TOUCH_INTERVAL_MS);
-      await tus.progress('u1');
-
-      expect(uploads.touch).toHaveBeenCalledTimes(2);
-    });
-
-    it('counts the minute from the touch a PATCH starts with', async () => {
-      jest.useFakeTimers({ now: new Date('2026-12-18T12:00:00Z') });
-
-      await tus.touch('u1');
-      jest.advanceTimersByTime(10_000);
-      await tus.progress('u1');
-
-      expect(uploads.touch).toHaveBeenCalledTimes(1);
-    });
-
-    it('logs a failed progress touch rather than failing the transfer', async () => {
-      uploads.touch.mockRejectedValue(new Error('database down'));
-
-      await expect(tus.progress('u1')).resolves.toBeUndefined();
-      expect(Logger.prototype.error).toHaveBeenCalled();
     });
   });
 });

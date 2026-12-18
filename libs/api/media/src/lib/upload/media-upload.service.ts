@@ -3,6 +3,7 @@ import { DatabaseService, MediaUploadProtocol } from '@bge/database';
 import { CodedHttpException, t } from '@bge/i18n';
 import { AbilityService } from '@bge/permissions';
 import { QuotaService } from '@bge/quota';
+import type { StorageLocator } from '@boardgamesempire/storage-contract';
 import { BadRequestException, Injectable, UnsupportedMediaTypeException } from '@nestjs/common';
 import { createId } from '@paralleldrive/cuid2';
 import { Http } from '@status/codes';
@@ -36,6 +37,20 @@ export const uploadTooLarge = (limit: bigint, cause?: unknown): CodedHttpExcepti
     t('errors.upload.too_large', { maxBytes: Number(limit) }),
     { cause },
   );
+
+/**
+ * The answer for an upload that isn't there, or isn't the caller's: the two
+ * read the same, so an id tells a caller nothing (#62, #1251).
+ */
+export const uploadNotFound = (): CodedHttpException =>
+  new CodedHttpException(Http.NotFound, 'UPLOAD_NOT_FOUND', t('errors.upload.not_found'));
+
+/**
+ * The answer for an upload a finalize has claimed: its bytes are on their way
+ * into storage, so it can't be sent to, finished again or cancelled (#62, #1251).
+ */
+export const uploadAlreadyFinishing = (): CodedHttpException =>
+  new CodedHttpException(Http.Conflict, 'UPLOAD_ALREADY_FINISHING', t('errors.upload.already_finishing'));
 
 /**
  * Uploads in progress (#62, #1251): each one a `MediaUpload` row and a staged
@@ -152,7 +167,7 @@ export class MediaUploadService {
     });
 
     if (!upload) {
-      throw new CodedHttpException(Http.NotFound, 'UPLOAD_NOT_FOUND', t('errors.upload.not_found'));
+      throw uploadNotFound();
     }
 
     return upload;
@@ -162,6 +177,33 @@ export class MediaUploadService {
   async discard(id: string): Promise<void> {
     await this.db.mediaUpload.deleteMany({ where: { id } });
     await this.staging.remove(id);
+  }
+
+  /**
+   * Drops an upload refused before its bytes were stored, unless another
+   * finalize has claimed it meanwhile (a retried last part, #62): that row,
+   * and the staged file it is storing, belong to the finalize that claimed
+   * them. The staged file of a row already gone is removed.
+   */
+  async discardUnclaimed(id: string): Promise<void> {
+    const { count } = await this.db.mediaUpload.deleteMany({ where: { id, targetDriverKey: null } });
+    if (count === 0 && (await this.db.mediaUpload.count({ where: { id } })) > 0) {
+      return;
+    }
+
+    await this.staging.remove(id);
+  }
+
+  /**
+   * Gives back a finalize's claim on an upload whose bytes didn't stay stored,
+   * keeping the row and its staged file, so the upload can be finished again
+   * (#62). Only the claim recorded for `locator` is released.
+   */
+  async release(id: string, locator: StorageLocator): Promise<void> {
+    await this.db.mediaUpload.updateMany({
+      where: { id, targetDriverSlug: locator.driverSlug, targetDriverKey: locator.driverKey },
+      data: { targetDriverSlug: null, targetDriverKey: null },
+    });
   }
 
   /**

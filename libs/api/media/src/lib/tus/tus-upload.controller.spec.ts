@@ -38,8 +38,12 @@ function uploadRow(overrides: Partial<MediaUpload> = {}): MediaUpload {
   };
 }
 
-function requestWith(headers: Record<string, string>): Request {
-  return { headers: Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v])) } as Request;
+/** A request with `headers`; `complete` is false for one whose client went away before its body ended. */
+function requestWith(headers: Record<string, string>, complete = true): Request {
+  return {
+    complete,
+    headers: Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v])),
+  } as Request;
 }
 
 /** A Node response as far as the route uses it: headers, and the status tus answered with. */
@@ -70,7 +74,7 @@ describe('TusUploadController (#62)', () => {
   let controller: TusUploadController;
   let ability: MockAbilityService;
   let uploads: { abandon: jest.Mock; findOwn: jest.Mock; open: jest.Mock };
-  let tus: { handle: jest.Mock; touch: jest.Mock };
+  let tus: { handle: jest.Mock };
 
   beforeEach(async () => {
     jest.useFakeTimers({ now: NOW, doNotFake: ['nextTick', 'setImmediate'] });
@@ -82,7 +86,7 @@ describe('TusUploadController (#62)', () => {
       findOwn: jest.fn().mockResolvedValue(uploadRow()),
       abandon: jest.fn().mockResolvedValue(undefined),
     };
-    tus = { handle: jest.fn().mockResolvedValue(undefined), touch: jest.fn().mockResolvedValue(EXPIRES) };
+    tus = { handle: jest.fn().mockResolvedValue(undefined) };
 
     const module = await Test.createTestingModule({
       controllers: [TusUploadController],
@@ -130,6 +134,15 @@ describe('TusUploadController (#62)', () => {
       const error = await refusal(controller.create(requestWith(headers), response().res));
 
       expect(codeOf(error)).toMatchObject({ statusCode: Http.BadRequest, code: 'UPLOAD_LENGTH_REQUIRED' });
+      expect(uploads.open).not.toHaveBeenCalled();
+    });
+
+    it('refuses metadata tus would refuse, such as a pair with spaces around it, before opening anything', async () => {
+      const req = requestWith({ 'Upload-Length': '10', 'Upload-Metadata': ` filetype ${b64('image/png')} ` });
+
+      const error = await refusal(controller.create(req, response().res));
+
+      expect(codeOf(error)).toMatchObject({ statusCode: Http.BadRequest, code: 'UPLOAD_METADATA_INVALID' });
       expect(uploads.open).not.toHaveBeenCalled();
     });
 
@@ -202,6 +215,49 @@ describe('TusUploadController (#62)', () => {
 
       expect(uploads.abandon).toHaveBeenCalledWith('upload1');
     });
+
+    it('drops the upload it opened when tus fails, and passes the failure on (#62)', async () => {
+      const failure = new Error('tus failed');
+      tus.handle.mockRejectedValue(failure);
+
+      const error = await refusal(
+        controller.create(requestWith({ 'Upload-Length': '300000', 'Upload-Metadata': pngMetadata }), response().res),
+      );
+
+      expect(error).toBe(failure);
+      expect(uploads.abandon).toHaveBeenCalledWith('upload1');
+    });
+
+    // tus answers 201 to a client that went away mid-body, sending bytes with
+    // its creation; the client never read the Location, so the upload can't
+    // be resumed and would only hold a slot (#62).
+    it('drops the upload it opened when the client went away before its body ended (#62)', async () => {
+      const req = requestWith(
+        {
+          'Upload-Length': '300000',
+          'Upload-Metadata': pngMetadata,
+          'Content-Type': 'application/offset+octet-stream',
+        },
+        false,
+      );
+
+      await controller.create(req, response(201).res);
+
+      expect(uploads.abandon).toHaveBeenCalledWith('upload1');
+    });
+
+    // tus reads a POST's body only when it is upload bytes; a body of any other
+    // type stays unread, though its client is still there for the Location.
+    it('keeps the upload it opened when tus left a body of another type unread (#62)', async () => {
+      const req = requestWith(
+        { 'Upload-Length': '300000', 'Upload-Metadata': pngMetadata, 'Content-Type': 'application/json' },
+        false,
+      );
+
+      await controller.create(req, response(201).res);
+
+      expect(uploads.abandon).not.toHaveBeenCalled();
+    });
   });
 
   describe('HEAD, PATCH and DELETE (resuming an upload)', () => {
@@ -252,41 +308,29 @@ describe('TusUploadController (#62)', () => {
       expect(tus.handle).not.toHaveBeenCalled();
     });
 
-    it('PATCH keeps the upload open before tus reads a byte, and answers with the new expiry', async () => {
-      const order: string[] = [];
-      const later = new Date('2026-12-19T13:00:00Z');
-      tus.touch.mockImplementation(async () => {
-        order.push('touch');
-        return later;
-      });
-      tus.handle.mockImplementation(async () => {
-        order.push('handle');
-      });
-      const { res, headers } = response(204);
+    // Bytes renew the window as they arrive (TusUploadServer); a PATCH that is
+    // refused or sends nothing renews nothing (#62).
+    it.each(resumeRoutes.slice(0, 2))(
+      "%s answers with the upload's current expiry, renewing nothing itself",
+      async (_m, route) => {
+        const { res, headers } = response(204);
 
-      await controller.append('upload1', requestWith({}), res);
+        await route(controller, requestWith({}), res);
 
-      expect(order).toEqual(['touch', 'handle']);
-      expect(tus.touch).toHaveBeenCalledWith('upload1');
-      expect(headers.get('upload-expires')).toBe(later.toUTCString());
-    });
+        expect(headers.get('upload-expires')).toBe(EXPIRES.toUTCString());
+      },
+    );
 
-    it("HEAD answers with the upload's expiry and doesn't extend it", async () => {
-      const { res, headers } = response(200);
+    it.each(resumeRoutes.slice(1))(
+      '%s refuses an upload already being finished with UPLOAD_ALREADY_FINISHING, touching nothing',
+      async (_m, route) => {
+        uploads.findOwn.mockResolvedValue(uploadRow({ targetDriverSlug: 'local', targetDriverKey: 'users/u/upload1' }));
 
-      await controller.status('upload1', requestWith({}), res);
+        const error = await refusal(route(controller, requestWith({}), response().res));
 
-      expect(tus.touch).not.toHaveBeenCalled();
-      expect(headers.get('upload-expires')).toBe(EXPIRES.toUTCString());
-    });
-
-    it('DELETE refuses an upload already being finished with UPLOAD_ALREADY_FINISHING', async () => {
-      uploads.findOwn.mockResolvedValue(uploadRow({ targetDriverSlug: 'local', targetDriverKey: 'users/u/upload1' }));
-
-      const error = await refusal(controller.terminate('upload1', requestWith({}), response().res));
-
-      expect(codeOf(error)).toMatchObject({ statusCode: Http.Conflict, code: 'UPLOAD_ALREADY_FINISHING' });
-      expect(tus.handle).not.toHaveBeenCalled();
-    });
+        expect(codeOf(error)).toMatchObject({ statusCode: Http.Conflict, code: 'UPLOAD_ALREADY_FINISHING' });
+        expect(tus.handle).not.toHaveBeenCalled();
+      },
+    );
   });
 });

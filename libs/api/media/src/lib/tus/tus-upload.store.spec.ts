@@ -139,6 +139,18 @@ describe('TusUploadStore (#62)', () => {
     });
   });
 
+  describe('deleteUnclaimed', () => {
+    it('answers whether it deleted the row, which it does only while no finalize has claimed it (#62)', async () => {
+      db.mediaUpload.deleteMany
+        .mockResolvedValueOnce({ count: 1 } as never)
+        .mockResolvedValueOnce({ count: 0 } as never);
+
+      await expect(store.deleteUnclaimed(UPLOAD_ID)).resolves.toBe(true);
+      await expect(store.deleteUnclaimed(UPLOAD_ID)).resolves.toBe(false);
+      expect(db.mediaUpload.deleteMany).toHaveBeenCalledWith({ where: { id: UPLOAD_ID, targetDriverKey: null } });
+    });
+  });
+
   describe('list', () => {
     it('lists the ids of the rows tus has written a record to (#62)', async () => {
       db.mediaUpload.findMany.mockResolvedValue([{ id: 'u1' }, { id: 'u2' }] as never);

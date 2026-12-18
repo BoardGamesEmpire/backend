@@ -60,7 +60,14 @@ export class TusUploadStore implements KvStore<Upload> {
    * (#1252).
    */
   async delete(id: string): Promise<void> {
-    await this.db.mediaUpload.deleteMany({ where: { id, targetDriverKey: null } });
+    await this.deleteUnclaimed(id);
+  }
+
+  /** Deletes the upload's row unless a finalize has claimed it, and answers whether it did (#62, #1252). */
+  async deleteUnclaimed(id: string): Promise<boolean> {
+    const { count } = await this.db.mediaUpload.deleteMany({ where: { id, targetDriverKey: null } });
+
+    return count > 0;
   }
 
   async list(): Promise<string[]> {
