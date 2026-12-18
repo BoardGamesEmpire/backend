@@ -497,6 +497,27 @@ describe('TusUploadServer (#62)', () => {
       await expect(response.json()).resolves.toMatchObject({ message: 't:errors.storage.insufficient' });
     });
 
+    // This route answers a failed finish itself, so it bypasses the fallback
+    // filter that answers a database outage everywhere else (#1172).
+    it('answers a database outage at finalize with 503 DATABASE_UNAVAILABLE, as the fallback filter would', async () => {
+      const row = uploadRow();
+      media.finalizeUpload.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('Server has closed the connection.', {
+          code: 'P1017',
+          clientVersion: '7',
+        }),
+      );
+      await create(row);
+
+      const response = await patch(row, 0, Buffer.from('abcde'));
+
+      expect(response.status).toBe(Http.ServiceUnavailable);
+      await expect(response.json()).resolves.toMatchObject({
+        code: 'DATABASE_UNAVAILABLE',
+        message: 't:errors.database.unavailable',
+      });
+    });
+
     // finalizeUpload keeps a tus upload that a storage outage stopped, so an
     // empty PATCH at its end finishes it once storage is back (#62).
     it('answers a passing outage with Retry-After, then finishes the upload on an empty PATCH at its end', async () => {
