@@ -7,7 +7,16 @@ import { envelopeFailure, isRecord } from '../support/wire';
  * `household/household-wire.ts` sets.
  */
 
-export type WebhookSubscriptionWire = Wire<WebhookSubscription>;
+/** One thing that stops a webhook subscription's deliveries, as a read reports it (#727). */
+export interface DeliveryStopWire {
+  code: string;
+  eventType?: string;
+  message: string;
+}
+
+export type WebhookSubscriptionWire = Wire<WebhookSubscription> & {
+  deliveryStoppedBy?: DeliveryStopWire[] | null;
+};
 
 const fail = envelopeFailure('apps/api-e2e/src/webhook/webhook-wire.ts');
 
