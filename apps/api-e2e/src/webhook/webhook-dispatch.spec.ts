@@ -42,7 +42,7 @@ const RECEIVER_URL = 'https://receiver.e2e.invalid/bge';
 describe('webhook dispatch from the API (#538)', () => {
   const baseUrl = requireBaseUrl(process.env);
   const events = createEventClient(baseUrl);
-  const { transferOwnership } = createMemberClient(baseUrl);
+  const { leave, transferOwnership } = createMemberClient(baseUrl);
 
   let db: TestDatabase;
   let actors: Actors;
@@ -286,6 +286,44 @@ describe('webhook dispatch from the API (#538)', () => {
       subjectId: eventId,
       payload: { data: { eventId, householdId: null } },
     });
+  });
+
+  it('enqueues nothing to a webhook subscription naming a household its creator left, though they still read the event (#727)', async () => {
+    // The creator stays an attendee, so the event itself stays theirs to read,
+    // and their subscription to it alone is the control. The one naming the
+    // household gets nothing once they can't see the household: creating or
+    // reactivating it would be refused, and its reads say so.
+    const owner = await actors.user();
+    const member = await actors.user();
+    const fixture = await actors.householdWithMembers({
+      owner,
+      members: [{ actor: member, role: SystemRole.HouseholdMember }],
+    });
+    const householdId = fixture.household.id;
+    const eventId = await events.createdEventId(owner, { householdId });
+    await inviteAndAccept(baseUrl, owner, member, eventId);
+    await subscribe(member, {
+      resourceType: ResourceType.Event,
+      householdId,
+      eventTypes: [WebhookEventType.EventUpdated],
+    });
+    const eventSubscriptionId = await subscribe(member, {
+      resourceType: ResourceType.Event,
+      resourceId: eventId,
+      eventTypes: [WebhookEventType.EventUpdated],
+    });
+
+    await leave(member, householdId).expect(200);
+    await request(baseUrl)
+      .patch(`${EVENTS_PATH}/${eventId}`)
+      .set(owner.headers)
+      .send({ title: 'Renamed after the member left' })
+      .expect(200);
+
+    await waitForStableJobCount(webhookQueue(), 1);
+    const waiting = await webhookQueue().getJobs(['waiting']);
+
+    expect(waiting.map((job) => (job.data as WebhookDeliveryJob).subscriptionId)).toEqual([eventSubscriptionId]);
   });
 
   it('enqueues nothing for a subscriber who cannot read the event', async () => {
