@@ -14,7 +14,7 @@ import {
 import type { Queue } from 'bullmq';
 import type { ChildProcess } from 'node:child_process';
 import * as path from 'node:path';
-import { workerEnvOverrides } from './e2e-env';
+import { E2E_MEDIA_ROOT_VAR, workerEnvOverrides } from './e2e-env';
 import { emptyQueue, registerDrain } from './queue-isolation';
 import type { TestQueue } from './queues';
 import { createTestQueue } from './queues';
@@ -138,6 +138,13 @@ export async function startWorker(env: NodeJS.ProcessEnv = process.env): Promise
   requireDisposableRedis(`empty the worker's queues and start a worker`, env);
   requireBundle('worker', WORKER_BUNDLE, '@boardgamesempire/worker:build');
 
+  // The media root global-setup made for this run (#284), which the worker
+  // shares with the API: its upload sweep reads the staging folder there (#62).
+  const mediaRoot = env[E2E_MEDIA_ROOT_VAR]?.trim();
+  if (!mediaRoot) {
+    throw new Error(`${E2E_MEDIA_ROOT_VAR} is not set: did the e2e globalSetup run?`);
+  }
+
   const verbose = env[E2E_VERBOSE_VAR] === 'true';
   const handles = new Map<WorkerQueueName, TestQueue>();
   const closeHandles = async (): Promise<void> => {
@@ -156,7 +163,7 @@ export async function startWorker(env: NodeJS.ProcessEnv = process.env): Promise
     const outcome = await launchChild({
       label: 'worker',
       bundle: WORKER_BUNDLE,
-      env: { ...env, ...workerEnvOverrides() },
+      env: { ...env, ...workerEnvOverrides(mediaRoot) },
       verbose,
       isReady: async () => {
         const counts = await Promise.all(

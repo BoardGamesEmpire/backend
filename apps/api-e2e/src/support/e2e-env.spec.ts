@@ -184,10 +184,21 @@ describe('e2e-env (pure logic)', () => {
   describe('apiEnvOverrides', () => {
     const baseUrl = 'http://127.0.0.1:41234';
     const PLUGINS_ROOT = '/tmp/bge-e2e-plugins-test';
-    const addresses = { baseUrl, operationalPort: 41235, pluginsRoot: PLUGINS_ROOT, port: 41234 };
+    const MEDIA_ROOT = '/tmp/bge-e2e-media-test';
+    const addresses = {
+      baseUrl,
+      mediaRoot: MEDIA_ROOT,
+      operationalPort: 41235,
+      pluginsRoot: PLUGINS_ROOT,
+      port: 41234,
+    };
 
     it('gives the API the plugins root the harness made, not its default inside the checkout (#1094)', () => {
       expect(apiEnvOverrides(addresses).PLUGINS_ROOT).toBe(PLUGINS_ROOT);
+    });
+
+    it('pins MEDIA_LOCAL_DISK_ROOT to the harness media root, not the shared /tmp default (#284)', () => {
+      expect(apiEnvOverrides(addresses).MEDIA_LOCAL_DISK_ROOT).toBe(MEDIA_ROOT);
     });
 
     it('binds the API to the port the harness reserved', () => {
@@ -276,6 +287,7 @@ describe('e2e-env (pure logic)', () => {
     it('re-derives every value from the port it is given', () => {
       const overrides = apiEnvOverrides({
         baseUrl: 'http://127.0.0.1:55555',
+        mediaRoot: MEDIA_ROOT,
         operationalPort: 55556,
         pluginsRoot: PLUGINS_ROOT,
         port: 55555,
@@ -289,20 +301,28 @@ describe('e2e-env (pure logic)', () => {
   });
 
   describe('workerEnvOverrides', () => {
+    const MEDIA_ROOT = '/tmp/bge-e2e-media-test';
+
     it('pins the same NODE_ENV the API child runs under', () => {
       // `@bge/env` keys `defaultsFor` maps on it, so the worker resolves
       // `DATA_ENCRYPTION_KEY` to the API's key only under the API's value.
-      expect(workerEnvOverrides().NODE_ENV).toBe(API_NODE_ENV);
+      expect(workerEnvOverrides(MEDIA_ROOT).NODE_ENV).toBe(API_NODE_ENV);
+    });
+
+    it('pins MEDIA_LOCAL_DISK_ROOT to the same media root the API child gets (#284)', () => {
+      // The worker's upload sweep reads the staging folder under this root
+      // (#62), so it must be the folder the API stages into.
+      expect(workerEnvOverrides(MEDIA_ROOT).MEDIA_LOCAL_DISK_ROOT).toBe(MEDIA_ROOT);
     });
 
     it('blanks the migration credential global-setup gives the api, as a server leaves it out of a worker', () => {
       // Inherited, it would make every worker the suite starts warn that it
       // was given a credential it does not use.
-      expect(workerEnvOverrides()).toHaveProperty('DATABASE_MIGRATION_URL', '');
+      expect(workerEnvOverrides(MEDIA_ROOT)).toHaveProperty('DATABASE_MIGRATION_URL', '');
     });
 
     it('emits every override as a string, since process env carries no other type', () => {
-      for (const value of Object.values(workerEnvOverrides())) {
+      for (const value of Object.values(workerEnvOverrides(MEDIA_ROOT))) {
         expect(typeof value).toBe('string');
       }
     });
