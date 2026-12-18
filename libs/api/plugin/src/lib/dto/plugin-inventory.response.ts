@@ -51,12 +51,13 @@ import { ApiProperty } from '@nestjs/swagger';
  */
 
 /**
- * The four kinds, listed for OpenAPI (#1149). Keyed by the runtime union so a
+ * The kinds, listed for OpenAPI (#1149, #1827). Keyed by the runtime union so a
  * kind added there fails to compile here until the OpenAPI list gains it.
  */
 const CONSENT_OUTSTANDING_KIND_LIST: Record<ConsentOutstandingKind, true> = {
   never_asked: true,
   refused: true,
+  ungrantable: true,
   risk_raised: true,
   outstanding_elsewhere: true,
 };
@@ -143,8 +144,10 @@ export class ConsentOutstandingCheckDto implements ConsentOutstandingCheck {
     enumName: 'ConsentOutstandingKind',
     description:
       'Why the consent decision confers nothing yet. These are stable codes a client can announce or rephrase. ' +
-      'never_asked: no decision has been made. refused: a durable denial was recorded. risk_raised: the earlier ' +
-      'consent no longer covers the permission, whose risk has risen since. outstanding_elsewhere: only another ' +
+      'never_asked: no decision has been made. refused: a durable denial was recorded. ungrantable: the permission ' +
+      'cannot be granted to the plugin here, whoever answers, until a server admin or a plugin update changes it. ' +
+      'risk_raised: the earlier consent no longer covers the permission, whose risk has risen since. ' +
+      'outstanding_elsewhere: only another ' +
       'scope can answer it, such as a server admin for a server-consented permission seen from a household or user.',
   })
   kind!: ConsentOutstandingKind;
@@ -391,7 +394,8 @@ class UnitStateDto implements PluginInventoryUnitState {
       'required permissions are outstanding, or an optional permission the unit granted has a risk that rose, see ' +
       'consent. A unit can read review_pending with an outstanding list of only outstanding_elsewhere entries, a ' +
       'server-scope permission a server admin must answer; a client renders that as waiting on the server ' +
-      'admin, not as a prompt the household or user can accept. ' +
+      'admin, not as a prompt the household or user can accept. The same goes for ungrantable entries, which a ' +
+      'server admin or a plugin update must fix. ' +
       "needs_configuration: switched on, but the unit's settings do not fit the active schema, or one of its " +
       'required plugin secrets is not set; supplying settings that fit, or the missing secret, heals it. ' +
       'unavailable: switched on, but the server cannot run it for this unit, because the ' +

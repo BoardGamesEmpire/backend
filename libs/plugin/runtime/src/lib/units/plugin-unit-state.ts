@@ -42,7 +42,11 @@ const STATE_OF_DORMANCY: { readonly [D in PluginUnitDormancy]: D & PluginUnitSta
  * outstanding, whether the unit owes it or a server admin must answer it
  * (`outstanding_elsewhere`), or when an optional permission it granted has a
  * risk that has since risen (`risk_raised`): activation asks it to re-consent
- * to that one too, so the state agrees with what it was told (#1661). An
+ * to that one too, so the state agrees with what it was told (#1661). A
+ * required permission that is `ungrantable` holds it in review as well,
+ * though no consent act can answer it, in the unit or at the server: a
+ * server admin or a plugin update has to change it first (#1827). So not
+ * every `review_pending` is cleared by consenting. An
  * optional permission the unit refused or never chose only switches its
  * feature off, and an optional one the server owns is not the unit's to
  * answer, so neither holds it in review (#1149). The Server unit is read by

@@ -13,12 +13,17 @@ import type { RiskLevel } from '@bge/database';
  *   (a server-consented check seen from a household or user); only the
  *   owning scope can answer it.
  * - `refused` — a durable `Denied` decision at the deciding scope.
+ * - `ungrantable` — no consent act at the deciding scope can grant it, with or
+ *   without a decision on record: its catalog row is gone, or it is a
+ *   categorical exclusion, on the wildcard subject or a permission the unit
+ *   can't bind (`consentUngrantableCause`). A server admin or a plugin update
+ *   has to change it first (#1827).
  * - `risk_raised` — a `Granted` row whose decided risk no longer covers
  *   today's catalog risk; consenting again re-stamps it.
- * - `never_asked` — every other non-conferring state: no row, a vanished
- *   catalog row, a subject drifted to the wildcard, a unit-binding refusal.
+ * - `never_asked` — no decision on record, on a permission the unit can grant.
  */
-export type ConsentOutstandingKind = 'never_asked' | 'refused' | 'risk_raised' | 'outstanding_elsewhere';
+export type ConsentOutstandingKind =
+  'never_asked' | 'refused' | 'ungrantable' | 'risk_raised' | 'outstanding_elsewhere';
 
 export interface ConsentOutstandingCheck {
   /** Manifest `features[].name` the check is bound to, or `null` for a plugin-wide check. */

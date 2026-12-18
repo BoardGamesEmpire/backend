@@ -681,7 +681,7 @@ export class PermissionsService {
    * confer AUTHORITY. Both read a missing catalog row as non-conferring (the
    * standing's classifier decides that in `decide()`). The only difference
    * is the outcome: here no rule is built from a grant with no `Permission`
-   * row, while the standing reports that slug as owed (`never_asked`). They
+   * row, while the standing reports that slug as owed (`ungrantable`). They
    * share `judgeConsentDecision` (#1149, #1206).
    */
   async getPluginGrantSnapshot(pluginId: string, unit: PluginUnit): Promise<PluginGrantSnapshot | null> {

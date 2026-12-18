@@ -424,7 +424,9 @@ export class PluginFeatureStateService {
    * `pending` would say the decision is still waiting when it has been made.
    * Who can act on it is the check's kind under `consent` (`refused` for the
    * unit's own, `outstanding_elsewhere` for another scope's). Every other
-   * non-conferring check reads `pending`; `null` means active (#1149).
+   * non-conferring check reads `pending`, an `ungrantable` one included, whose
+   * kind tells the client nobody here can answer it (#1827); `null` means
+   * active (#1149).
    */
   private blockReason(
     blocking: readonly ConsentOutstandingCheck[],

@@ -163,6 +163,66 @@ describe('PluginConsentStandingService (#1149)', () => {
     expect([...refusedSlugs]).toEqual(['feedback:read']);
   });
 
+  describe('a permission nobody can grant here reads ungrantable (#1827)', () => {
+    // Asking the unit to review it would be asking for a decision that every
+    // consent act refuses. The cure is a server admin's or a plugin update's.
+    it.each([
+      ['with no decision on record', classified({ ungrantable: 'unbound_unit_scope' })],
+      [
+        'with a granted decision that stopped conferring',
+        classified({ decidedRiskLevel: RiskLevel.Low, ungrantable: 'unbound_unit_scope' }),
+      ],
+    ])('lists a required one %s', async (_label, decision) => {
+      const calendar = check('update:calendar', 'household', { required: true });
+      classify.mockResolvedValue(classification({ 'update:calendar': decision }, { 'update:calendar': RiskLevel.Low }));
+
+      const standing = await service.resolve('plg_1', HOUSEHOLD_UNIT, [calendar]);
+
+      expect(standing.outstanding).toEqual([
+        expect.objectContaining({ slug: 'update:calendar', kind: 'ungrantable', required: true }),
+      ]);
+    });
+
+    it('lists an optional one under optionalOff', async () => {
+      const calendar = check('update:calendar', 'household');
+      classify.mockResolvedValue(
+        classification({ 'update:calendar': classified({ ungrantable: 'categorical_exclusion' }) }),
+      );
+
+      const standing = await service.resolve('plg_1', HOUSEHOLD_UNIT, [calendar]);
+
+      expect(standing.optionalOff).toEqual([expect.objectContaining({ slug: 'update:calendar', kind: 'ungrantable' })]);
+    });
+
+    it('still reads refused when the unit refused it: its answer stands', async () => {
+      const calendar = check('update:calendar', 'household', { required: true });
+      classify.mockResolvedValue(
+        classification({
+          'update:calendar': classified({
+            decision: 'denied',
+            decidedRiskLevel: RiskLevel.Low,
+            ungrantable: 'unbound_unit_scope',
+          }),
+        }),
+      );
+
+      const standing = await service.resolve('plg_1', HOUSEHOLD_UNIT, [calendar]);
+
+      expect(standing.outstanding).toEqual([expect.objectContaining({ kind: 'refused' })]);
+    });
+
+    it('reads outstanding_elsewhere from a household and ungrantable at the Server unit for a server-scope one', async () => {
+      const feedback = check('feedback:read', 'server', { required: true });
+      classify.mockResolvedValue(classification({ 'feedback:read': classified({ ungrantable: 'no_catalog_row' }) }));
+
+      const fromHousehold = await service.resolve('plg_1', HOUSEHOLD_UNIT, [feedback]);
+      const fromServer = await service.resolve('plg_1', SERVER_UNIT, [feedback]);
+
+      expect(fromHousehold.outstanding).toEqual([expect.objectContaining({ kind: 'outstanding_elsewhere' })]);
+      expect(fromServer.outstanding).toEqual([expect.objectContaining({ kind: 'ungrantable' })]);
+    });
+  });
+
   it('names no refused slug for checks that are merely pending', async () => {
     const notify = check('create:notification', 'household', { required: true });
     classify.mockResolvedValue(classification({ 'create:notification': classified() }));
