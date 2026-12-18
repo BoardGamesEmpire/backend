@@ -10,6 +10,9 @@ import { UploadStaging } from '../upload/upload-staging';
 const SWEEP_INTERVAL_NAME = 'media-upload-sweep';
 const SWEEP_INTERVAL_MS = 15 * 60 * 1000; // idle windows are hours
 const SWEEP_BATCH_SIZE = 200; // bounded per tick; a backlog drains across ticks
+// One row's delete plus one storage delete; long enough for a slow storage
+// driver, short enough that a stuck one doesn't hold the row's lock for long.
+const SWEEP_ROW_TRANSACTION_TIMEOUT_MS = 30_000;
 
 /**
  * Removes uploads that expired before they finished (#62, #1252): the row,
@@ -21,6 +24,13 @@ const SWEEP_BATCH_SIZE = 200; // bounded per tick; a backlog drains across ticks
  * runs inline on the interval, so two workers may sweep at once: each row is
  * deleted only while it is still expired, and only the sweep whose delete
  * took it goes on to remove its files.
+ *
+ * Each row goes in its own short transaction: the row's delete, then the
+ * delete of the bytes its locator names. A storage delete that fails rolls
+ * the row back, so the upload keeps its locator for the next sweep rather
+ * than leaving bytes nothing points at. Holding the row's lock meanwhile
+ * makes a finalize racing the sweep wait, then fail and compensate, so the
+ * sweep never deletes bytes a committed media points at (#1252).
  */
 @Injectable()
 export class MediaUploadSweepService {
@@ -59,31 +69,50 @@ export class MediaUploadSweepService {
     });
 
     let swept = 0;
-    for (const { id, targetDriverSlug, targetDriverKey } of rows) {
-      // Touched since it was read, or taken by another worker's sweep: its
-      // files are not this sweep's to remove.
-      const { count } = await this.db.mediaUpload.deleteMany({ where: { id, expiresAt: { lt: now } } });
-      if (count === 0) {
-        continue;
-      }
-
-      swept++;
-      await this.removeStaged(id);
-
-      if (targetDriverSlug !== null && targetDriverKey !== null) {
-        await this.storage
-          .delete({ driverSlug: targetDriverSlug, driverKey: targetDriverKey })
-          .catch((error: unknown) =>
-            logFailure(
-              this.logger,
-              `Expired upload ${id} left bytes at ${targetDriverSlug}/${targetDriverKey} that could not be deleted; manual cleanup needed`,
-              error,
-            ),
-          );
+    for (const row of rows) {
+      if (await this.sweepExpiredRow(row, now)) {
+        swept++;
+        await this.removeStaged(row.id); // after commit: the row no longer claims it
       }
     }
 
     return swept;
+  }
+
+  /** Whether this sweep took the row and deleted the bytes it names. */
+  private async sweepExpiredRow(
+    row: { id: string; targetDriverKey: string | null; targetDriverSlug: string | null },
+    now: Date,
+  ): Promise<boolean> {
+    const { id, targetDriverSlug, targetDriverKey } = row;
+
+    try {
+      return await this.db.$transaction(
+        async (tx) => {
+          // Touched since it was read, or taken by another worker's sweep: its
+          // files are not this sweep's to remove.
+          const { count } = await tx.mediaUpload.deleteMany({ where: { id, expiresAt: { lt: now } } });
+          if (count === 0) {
+            return false;
+          }
+
+          if (targetDriverSlug !== null && targetDriverKey !== null) {
+            await this.storage.delete({ driverSlug: targetDriverSlug, driverKey: targetDriverKey });
+          }
+
+          return true;
+        },
+        { timeout: SWEEP_ROW_TRANSACTION_TIMEOUT_MS },
+      );
+    } catch (error) {
+      logFailure(
+        this.logger,
+        `Expired upload ${id} (bytes at ${targetDriverSlug ?? '-'}/${targetDriverKey ?? '-'}) could not be swept; it stays for the next sweep`,
+        error,
+      );
+
+      return false;
+    }
   }
 
   private async sweepOrphans(now: Date): Promise<number> {

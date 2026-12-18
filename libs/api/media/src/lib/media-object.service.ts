@@ -41,6 +41,7 @@ import { CONTRIBUTABLE_SUBJECT_TYPES, ContributeMediaDto, StreamMediaQueryDto } 
 import { MediaLinkService } from './link/link.service';
 import { MediaContributionService } from './media-contribution.service';
 import { INLINE_SAFE_MIME_TYPES } from './media-mime.policy';
+import { assertWithinStorageQuota } from './storage-quota';
 import { matchesFileSignature, readFileHead } from './upload/file-signature';
 import { readImageDimensions } from './upload/image-dimensions';
 import { MediaUploadService, uploadTooLarge } from './upload/media-upload.service';
@@ -139,14 +140,11 @@ export class MediaObjectService {
 
     const key = `users/${uploaderId}/${id}`;
     const locator = { driverSlug: this.storage.defaultWriteSlug, driverKey: key };
+    await this.claimUpload(upload, locator);
+
     const { result, softOverages } = await this.withByteCompensation(
       locator,
       async () => {
-        await this.db.mediaUpload.update({
-          where: { id },
-          data: { targetDriverSlug: locator.driverSlug, targetDriverKey: key },
-        });
-
         const stored = await this.putStagedFile(key, staged.path, upload);
 
         return this.db.$transaction(async (tx) => {
@@ -195,6 +193,25 @@ export class MediaObjectService {
   }
 
   /**
+   * Records where the upload's bytes will go, so a crash after `put` leaves
+   * something the sweep can find (#1252). The write lands only on a row with
+   * no locator yet, which makes it a claim: a second finalize of the same
+   * upload (a retried last request) is refused before it can put over, then
+   * compensate away, the bytes the first one stores. The refusal leaves the
+   * row and the staged file alone; they belong to the finalize that claimed
+   * them (#1251).
+   */
+  private async claimUpload(upload: MediaUpload, locator: StorageLocator): Promise<void> {
+    const { count } = await this.db.mediaUpload.updateMany({
+      where: { id: upload.id, uploaderId: upload.uploaderId, targetDriverKey: null },
+      data: { targetDriverSlug: locator.driverSlug, targetDriverKey: locator.driverKey },
+    });
+    if (count === 0) {
+      throw new CodedHttpException(Http.Conflict, 'UPLOAD_ALREADY_FINISHING', t('errors.upload.already_finishing'));
+    }
+  }
+
+  /**
    * The checks that refuse an upload before a byte of it is stored. Returns an
    * image's dimensions, or `null` for a type that has none.
    */
@@ -213,8 +230,11 @@ export class MediaObjectService {
           ability.can(Action.create, ResourceType.MediaObject) &&
           (contribution === undefined || ability.can(Action.create, ResourceType.MediaContribution)),
       );
+    // The route guard's question and copy, asked again: a tus upload's last
+    // request may come long after its first. Coded, so a client can tell this
+    // refusal apart (#1251).
     if (!permitted) {
-      throw new ForbiddenException(t('common.forbidden.action'));
+      throw new CodedHttpException(Http.Forbidden, 'UPLOAD_FORBIDDEN', t('common.forbidden.action'));
     }
 
     if (staged.size > upload.declaredBytes) {
@@ -250,7 +270,7 @@ export class MediaObjectService {
 
     // The quota may have moved since the upload opened. The transaction
     // consumes it atomically; this only spares copying bytes it would refuse.
-    await this.assertWithinStorageQuota(upload.uploaderId, staged.size);
+    await assertWithinStorageQuota(this.quota, upload.uploaderId, staged.size, this.db);
 
     return dimensions;
   }
@@ -529,20 +549,6 @@ export class MediaObjectService {
       }
 
       throw error;
-    }
-  }
-
-  /**
-   * Checks the uploader (= owner) has room for the incoming bytes. Soft-overage
-   * caps are honored inside QuotaService (they allow + emit an event); only a
-   * hard cap blocks here.
-   */
-  private async assertWithinStorageQuota(userId: string, amount: bigint): Promise<void> {
-    const result = await this.quota.check('storage_bytes', amount, { userId });
-    if (!result.allowed) {
-      // `allowed` is false only on a hard violation; the binding fields are then set.
-      // eslint-disable-next-line no-restricted-syntax -- quota metric key, not user copy; QuotaExceededException localizes its message in @bge/quota
-      throw new QuotaExceededException('storage_bytes', result.scope!, result.limit!, result.currentUsage!, amount);
     }
   }
 }

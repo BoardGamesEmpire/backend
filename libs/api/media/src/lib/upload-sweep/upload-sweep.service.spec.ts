@@ -47,19 +47,20 @@ describe('MediaUploadSweepService (#62, #1252)', () => {
     service = ctx.module.get(MediaUploadSweepService);
     db.mediaUpload.findMany.mockResolvedValue([] as never);
     db.mediaUpload.deleteMany.mockResolvedValue({ count: 1 } as never);
+    db.$transaction.mockImplementation(async (fn) => fn(db));
   });
 
   afterEach(() => {
     jest.restoreAllMocks();
   });
 
-  it('runs inside a named system actor scope', async () => {
+  it('runs inside a named system actor scope (#1252)', async () => {
     await service.sweepOnInterval();
 
     expect(systemActorScope.run).toHaveBeenCalledWith('media-upload-sweep', expect.any(Function));
   });
 
-  it('reads at most 200 expired uploads a tick', async () => {
+  it('reads at most 200 expired uploads a tick (#1252)', async () => {
     await service.sweep(NOW);
 
     expect(db.mediaUpload.findMany).toHaveBeenCalledWith({
@@ -69,7 +70,7 @@ describe('MediaUploadSweepService (#62, #1252)', () => {
     });
   });
 
-  it('removes an expired upload with its staged file and the bytes its locator names', async () => {
+  it('removes an expired upload with its staged file and the bytes its locator names (#1252)', async () => {
     db.mediaUpload.findMany.mockResolvedValue([
       { id: 'u1', targetDriverSlug: 'localdisk', targetDriverKey: 'users/a/u1' },
       { id: 'u2', targetDriverSlug: null, targetDriverKey: null },
@@ -84,9 +85,40 @@ describe('MediaUploadSweepService (#62, #1252)', () => {
     expect(storage.delete).toHaveBeenCalledWith({ driverSlug: 'localdisk', driverKey: 'users/a/u1' });
   });
 
+  // Each row goes in its own short transaction that holds the row's lock
+  // while its bytes are deleted, so the locator outlives a failed delete;
+  // the staged file goes only once the row's delete is committed (#1252).
+  it("deletes an expired upload's bytes inside the transaction that deletes its row, then its staged file (#1252)", async () => {
+    const order: string[] = [];
+    db.mediaUpload.findMany.mockResolvedValue([
+      { id: 'u1', targetDriverSlug: 'localdisk', targetDriverKey: 'users/a/u1' },
+    ] as never);
+    db.$transaction.mockImplementation((async (fn: (tx: MockDatabaseService) => Promise<unknown>) => {
+      order.push('begin');
+      const result = await fn(db);
+      order.push('commit');
+      return result;
+    }) as never);
+    db.mediaUpload.deleteMany.mockImplementation((async () => {
+      order.push('delete-row');
+      return { count: 1 };
+    }) as never);
+    storage.delete.mockImplementation(async () => {
+      order.push('delete-bytes');
+    });
+    staging.remove.mockImplementation(async () => {
+      order.push('remove-staged');
+    });
+
+    await service.sweep(NOW);
+
+    expect(order).toEqual(['begin', 'delete-row', 'delete-bytes', 'commit', 'remove-staged']);
+    expect(db.$transaction).toHaveBeenCalledWith(expect.any(Function), { timeout: 30_000 });
+  });
+
   // The guard on the delete is what makes two workers sweeping at once, or an
   // upload touched between the read and the delete, safe.
-  it('keeps the staged file and bytes of an upload touched since it was read', async () => {
+  it('keeps the staged file and bytes of an upload touched since it was read (#1252)', async () => {
     db.mediaUpload.findMany.mockResolvedValue([
       { id: 'u1', targetDriverSlug: 'localdisk', targetDriverKey: 'users/a/u1' },
     ] as never);
@@ -98,21 +130,24 @@ describe('MediaUploadSweepService (#62, #1252)', () => {
     expect(storage.delete).not.toHaveBeenCalled();
   });
 
-  it('logs a storage delete that fails and sweeps on (#1252)', async () => {
+  // The failed delete rolls the row's delete back, so the upload keeps its
+  // locator, and its staged file, for the next sweep to try again (#1252).
+  it('keeps an upload whose bytes cannot be deleted for the next sweep, logs it and sweeps on (#1252)', async () => {
     db.mediaUpload.findMany.mockResolvedValue([
       { id: 'u1', targetDriverSlug: 'localdisk', targetDriverKey: 'users/a/u1' },
       { id: 'u2', targetDriverSlug: 'localdisk', targetDriverKey: 'users/a/u2' },
     ] as never);
     storage.delete.mockRejectedValueOnce(new Error('disk gone'));
 
-    await expect(service.sweep(NOW)).resolves.toEqual({ expired: 2, orphans: 0 });
+    await expect(service.sweep(NOW)).resolves.toEqual({ expired: 1, orphans: 0 });
 
     expect(storage.delete).toHaveBeenCalledTimes(2);
+    expect(staging.remove).not.toHaveBeenCalledWith('u1');
     expect(staging.remove).toHaveBeenCalledWith('u2');
     expect(Logger.prototype.error).toHaveBeenCalledWith(expect.stringContaining('users/a/u1'), expect.anything());
   });
 
-  it('logs a staged file it cannot remove and sweeps on', async () => {
+  it('logs a staged file it cannot remove and sweeps on (#1252)', async () => {
     db.mediaUpload.findMany.mockResolvedValue([
       { id: 'u1', targetDriverSlug: null, targetDriverKey: null },
       { id: 'u2', targetDriverSlug: null, targetDriverKey: null },
@@ -127,7 +162,7 @@ describe('MediaUploadSweepService (#62, #1252)', () => {
 
   // A staged file with no row is left by a crash between the row's delete and
   // the file's; it goes once it is older than an idle window.
-  it('removes a staged file older than the idle window that has no upload, and keeps one that has', async () => {
+  it('removes a staged file older than the idle window that has no upload, and keeps one that has (#1252)', async () => {
     staging.listStagedIds.mockResolvedValue(['orphan', 'open']);
     db.mediaUpload.findMany.mockImplementation((async (args: { where: { id?: unknown } }) =>
       args.where.id ? [{ id: 'open' }] : []) as never);
@@ -143,7 +178,7 @@ describe('MediaUploadSweepService (#62, #1252)', () => {
     expect(staging.remove).toHaveBeenCalledWith('orphan');
   });
 
-  it('asks for no rows when no staged file is old enough', async () => {
+  it('asks for no rows when no staged file is old enough (#1252)', async () => {
     await service.sweep(NOW);
 
     expect(db.mediaUpload.findMany).toHaveBeenCalledTimes(1); // the expired rows only

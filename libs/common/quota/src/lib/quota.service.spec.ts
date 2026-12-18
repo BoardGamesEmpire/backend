@@ -96,6 +96,26 @@ describe('QuotaService', () => {
       expect(result).toMatchObject({ allowed: true, scope: null, limit: null, constraints: [] });
     });
 
+    // A caller already holding an interactive transaction passes it, so the
+    // check reads on that connection instead of taking a second one from the
+    // pool while the first is held (#1251).
+    it('reads limits and usage through the executor it is given (#1251)', async () => {
+      const usage = jest.fn<Promise<bigint>, Parameters<QuotaUsageProvider>>(async () => 1n);
+      registry.require.mockReturnValue({ key: 'storage_bytes', applicableScopes: [QuotaScope.User], usage });
+      registry.requireUsage.mockReturnValue(usage);
+      const tx = { quota: { findMany: jest.fn() } } as unknown as Prisma.TransactionClient;
+      (tx.quota.findMany as jest.Mock).mockResolvedValue([
+        makeQuota({ scope: QuotaScope.User, scopeId: USER_ID, limit: 10n }),
+      ]);
+
+      const result = await service.check('storage_bytes', 1n, { userId: USER_ID }, tx);
+
+      expect(result.allowed).toBe(true);
+      expect(tx.quota.findMany).toHaveBeenCalledTimes(1);
+      expect(db.quota.findMany).not.toHaveBeenCalled();
+      expect(usage).toHaveBeenCalledWith(QuotaScope.User, USER_ID, tx);
+    });
+
     it('rejects a negative amount', async () => {
       defineResource([QuotaScope.User], { [QuotaScope.User]: 0n });
       await expect(service.check('storage_bytes', -1n, { userId: USER_ID })).rejects.toBeInstanceOf(

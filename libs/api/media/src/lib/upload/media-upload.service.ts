@@ -2,13 +2,14 @@ import type { MediaUpload } from '@bge/database';
 import { DatabaseService, MediaUploadProtocol } from '@bge/database';
 import { CodedHttpException, t } from '@bge/i18n';
 import { AbilityService } from '@bge/permissions';
-import { QuotaExceededException, QuotaService } from '@bge/quota';
+import { QuotaService } from '@bge/quota';
 import { BadRequestException, Injectable, UnsupportedMediaTypeException } from '@nestjs/common';
 import { createId } from '@paralleldrive/cuid2';
 import { Http } from '@status/codes';
 import type { ContributeMediaDto } from '../dto';
 import { MediaLinkService } from '../link/link.service';
 import { ALLOWED_UPLOAD_MIME_TYPES } from '../media-mime.policy';
+import { assertWithinStorageQuota } from '../storage-quota';
 import { MediaUploadSettings } from './media-upload-settings';
 import { UploadStaging } from './upload-staging';
 
@@ -24,12 +25,16 @@ export interface OpenUploadParams {
   readonly protocol: MediaUploadProtocol;
 }
 
-/** A refusal of a file over `limit` bytes, the same for every upload path (#1251). */
-export const uploadTooLarge = (limit: bigint): CodedHttpException =>
+/**
+ * A refusal of a file over `limit` bytes, the same for every upload path
+ * (#1251). `cause` keeps the error that noticed it, such as multer's, for logs.
+ */
+export const uploadTooLarge = (limit: bigint, cause?: unknown): CodedHttpException =>
   new CodedHttpException(
     Http.PayloadTooLarge,
     'UPLOAD_TOO_LARGE',
     t('errors.upload.too_large', { maxBytes: Number(limit) }),
+    { cause },
   );
 
 /**
@@ -102,7 +107,7 @@ export class MediaUploadService {
 
       // Stored usage only, read outside the transaction; the lock above
       // already keeps this uploader's other opens from passing meanwhile.
-      await this.assertWithinStorageQuota(uploaderId, declaredBytes + (open._sum.declaredBytes ?? 0n));
+      await assertWithinStorageQuota(this.quota, uploaderId, declaredBytes + (open._sum.declaredBytes ?? 0n), tx);
 
       return tx.mediaUpload.create({
         data: {
@@ -162,14 +167,5 @@ export class MediaUploadService {
   async abandon(id: string): Promise<void> {
     await this.db.mediaUpload.deleteMany({ where: { id, targetDriverKey: null } });
     await this.staging.remove(id);
-  }
-
-  private async assertWithinStorageQuota(userId: string, amount: bigint): Promise<void> {
-    const result = await this.quota.check('storage_bytes', amount, { userId });
-    if (!result.allowed) {
-      // `allowed` is false only on a hard violation; the binding fields are then set.
-      // eslint-disable-next-line no-restricted-syntax -- quota metric key, not user copy; QuotaExceededException localizes its message in @bge/quota
-      throw new QuotaExceededException('storage_bytes', result.scope!, result.limit!, result.currentUsage!, amount);
-    }
   }
 }

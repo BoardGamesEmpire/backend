@@ -1114,6 +1114,14 @@ _Avoid_: grace period, sweep, purge
 The user who uploaded a piece of media, who keeps the credit for good, even after it is contributed and the server owns it.
 _Avoid_: owner (for this sense: the owner is whoever controls it now)
 
+**Upload**:
+A file on its way in, before it becomes media: one `MediaUpload` row, which counts against the uploader's open uploads and their storage quota, and its staged file. It becomes media when it finishes, and is dropped when it is refused or left unfinished past the upload idle time.
+_Avoid_: pending upload, pending media (media exists only once the upload finishes)
+
+**Staging folder**:
+The `.uploads` folder at the root of the local media folder (`MEDIA_LOCAL_DISK_ROOT`), where an upload's bytes wait until it finishes. No stored file's key may start with it, so nothing in it is ever served or listed as media.
+_Avoid_: temp dir, tmp folder, upload cache
+
 **Media reference**:
 Planned: a pointer to a document or photo that lives in another system a household already uses, such as Paperless-ngx or Immich, shown on the server without copying the file in.
 _Avoid_: integration (for the reference itself)

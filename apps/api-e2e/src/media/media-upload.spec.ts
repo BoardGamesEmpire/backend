@@ -27,7 +27,7 @@ const PDF_BYTES = Buffer.from('%PDF-1.7\n1 0 obj\n<<>>\nendobj\n');
  * upload stays open. The media root is the harness's own (#284), so the
  * staging folder can be read here.
  */
-describe('media upload', () => {
+describe('media upload (#1251)', () => {
   const baseUrl = requireBaseUrl(process.env);
   const mediaRoot = process.env[E2E_MEDIA_ROOT_VAR];
   if (!mediaRoot) {
@@ -54,6 +54,41 @@ describe('media upload', () => {
 
   const upload = (actor: AuthenticatedActor, bytes: Buffer, contentType = 'image/png') =>
     request(baseUrl).post('/api/media').set(actor.headers).attach('file', bytes, { filename: 'cat.png', contentType });
+
+  /**
+   * A PNG upload, named `filename`, whose body stops partway through the file
+   * until `finish` sends the rest. The server opens the upload, or refuses
+   * it, from the part already sent, but answers only once the body is in.
+   * `answer` is that reply.
+   */
+  const heldUpload = (actor: AuthenticatedActor, filename: string) => {
+    const head = Buffer.from(
+      `--BGE\r\nContent-Disposition: form-data; name="file"; filename="${filename}"\r\nContent-Type: image/png\r\n\r\n`,
+    );
+    const tail = Buffer.from('\r\n--BGE--\r\n');
+    const client = httpRequest(`${baseUrl}/api/media`, {
+      method: 'POST',
+      headers: {
+        ...actor.headers,
+        'content-type': 'multipart/form-data; boundary=BGE',
+        'content-length': String(head.length + ONE_PIXEL_PNG.length + tail.length),
+      },
+    });
+    const answer = new Promise<{ body: unknown; status: number }>((resolve, reject) => {
+      client.on('response', (response) => {
+        const chunks: Buffer[] = [];
+        response.on('data', (chunk: Buffer) => chunks.push(chunk));
+        response.on('end', () =>
+          resolve({ status: response.statusCode ?? 0, body: JSON.parse(Buffer.concat(chunks).toString('utf8')) }),
+        );
+        response.on('error', reject);
+      });
+      client.on('error', reject);
+    });
+    client.write(Buffer.concat([head, ONE_PIXEL_PNG.subarray(0, 16)]));
+
+    return { answer, finish: () => client.end(Buffer.concat([ONE_PIXEL_PNG.subarray(16), tail])) };
+  };
 
   const until = async (met: () => Promise<boolean>, withinMs: number) => {
     const deadline = Date.now() + withinMs;
@@ -139,6 +174,40 @@ describe('media upload', () => {
 
     expectErrorEnvelope(response, { status: 409, code: 'UPLOAD_TOO_MANY_OPEN' });
     await expect(openUploads(user.user.id)).resolves.toBe(3);
+    await expect(staged()).resolves.toEqual([]);
+  });
+
+  // The count of open uploads and the new row happen under one lock per
+  // uploader, so two uploads racing for the last slot can't both take it.
+  // Both bodies are held open, and the loser's is sent first, so the winner
+  // can't finish, and free its slot, before the loser is answered (#1251).
+  it('lets only one of two uploads racing for the last slot in, refusing the other with 409 UPLOAD_TOO_MANY_OPEN (#1251)', async () => {
+    const user = await actors.user();
+    const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
+    await db.client.mediaUpload.createMany({
+      data: Array.from({ length: 2 }, () => ({
+        id: createId(),
+        uploaderId: user.user.id,
+        protocol: MediaUploadProtocol.Multipart,
+        declaredBytes: 10n,
+        mimeType: 'image/png',
+        expiresAt,
+      })),
+    });
+
+    const racers = [heldUpload(user, 'racer-0.png'), heldUpload(user, 'racer-1.png')];
+    await expect(until(async () => (await openUploads(user.user.id)) === 3, 10_000)).resolves.toBe(true);
+    const opened = await db.client.mediaUpload.findFirstOrThrow({
+      where: { uploaderId: user.user.id, originalName: { startsWith: 'racer-' } },
+    });
+    const winner = opened.originalName === 'racer-0.png' ? racers[0] : racers[1];
+    const loser = winner === racers[0] ? racers[1] : racers[0];
+
+    loser.finish();
+    expectErrorEnvelope(await loser.answer, { status: 409, code: 'UPLOAD_TOO_MANY_OPEN' });
+    winner.finish();
+    expect((await winner.answer).status).toBe(201);
+    await expect(openUploads(user.user.id)).resolves.toBe(2);
     await expect(staged()).resolves.toEqual([]);
   });
 
