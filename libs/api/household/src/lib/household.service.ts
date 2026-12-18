@@ -704,6 +704,43 @@ export class HouseholdService {
   }
 
   /**
+   * One page of another user's households (#485), at
+   * `GET /users/:id/households`: the live households `userId` is a member of,
+   * clipped by the actor's `Household` read ceiling, the way
+   * `GET /users/:userId/lists` clips another user's lists (#1241).
+   *
+   * The memberships are read first, under the `HouseholdMember` read ceiling:
+   * a membership is a roster row read from the other end, so under the
+   * `Household` ceiling alone a key that may read households but not their
+   * members would learn a roster one user at a time (#1837). The page is then
+   * those households, live, under the `Household` read ceiling, all in one
+   * snapshot. The user is the one the path names rather than the acting one,
+   * so no actor kind is refused: what an actor reads is decided by its
+   * ceilings alone. A stranger,
+   * or an id that names no one, gets an empty page rather than a 403, so the
+   * route says nothing about whether a user exists (#514).
+   *
+   * Each row's roster is read under its own ceiling ({@link paginateHouseholds},
+   * #1837).
+   */
+  async getHouseholdsOfUser(
+    userId: string,
+    pagination: PaginationQueryDto,
+  ): Promise<PaginatedRows<HouseholdWithRelations>> {
+    return this.paginateHouseholds(async (tx) => {
+      const memberships = await tx.householdMember.findMany({
+        where: this.scopeComposer.compose(ResourceType.HouseholdMember, Action.read, { userId }),
+        select: { householdId: true },
+      });
+
+      return this.scopeComposer.compose(ResourceType.Household, Action.read, {
+        deletedAt: null,
+        id: { in: memberships.map(({ householdId }) => householdId) },
+      });
+    }, pagination);
+  }
+
+  /**
    * One page of the deleted households the acting user can restore (#542),
    * each with when their restore window ends. It is how a household owner
    * finds the undo `DELETE` offered again, from another device or after the
@@ -862,11 +899,12 @@ export class HouseholdService {
    * member ceiling (#1837), need the page's ids.
    */
   private async paginateHouseholds(
-    where: Prisma.HouseholdWhereInput,
+    scope: Prisma.HouseholdWhereInput | ((tx: Prisma.TransactionClient) => Promise<Prisma.HouseholdWhereInput>),
     pagination: PaginationQueryDto,
   ): Promise<PaginatedRows<HouseholdWithRelations>> {
     return this.db.$transaction(
       async (tx) => {
+        const where = typeof scope === 'function' ? await scope(tx) : scope;
         const households = await tx.household.findMany(householdPageArgs(where, pagination));
         const total = await tx.household.count({ where });
         const rosters = await readRosters(tx, this.rosterWhere(households.map(({ id }) => id)));

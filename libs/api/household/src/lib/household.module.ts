@@ -22,6 +22,7 @@ import { CollectionSharingService } from './member/collection-sharing.service';
 import { HouseholdMemberController } from './member/household-member.controller';
 import { HouseholdMemberService } from './member/household-member.service';
 import { HouseholdQuotaController } from './quota/household-quota.controller';
+import { UserHouseholdsController } from './user-households.controller';
 
 @Module({
   // QuotaModule supplies QuotaService to the member-creation seam, which gates
@@ -45,6 +46,7 @@ import { HouseholdQuotaController } from './quota/household-quota.controller';
     HouseholdBanController,
     HouseholdGameShareController,
     AdminHouseholdController,
+    UserHouseholdsController,
   ],
   providers: [
     HouseholdService,

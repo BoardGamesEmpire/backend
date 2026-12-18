@@ -1741,6 +1741,71 @@ describe('HouseholdService', () => {
    * `update` ceiling the restore write uses, where denials and key scopes
    * already apply.
    */
+  // #485. Another user's households: the target's memberships, clipped by the
+  // actor's read ceiling, so a stranger gets an empty page rather than a 403.
+  describe('getHouseholdsOfUser (#485)', () => {
+    beforeEach(() => {
+      unwrapTransaction(db);
+      db.household.findMany.mockResolvedValue([]);
+      db.household.count.mockResolvedValue(0);
+    });
+
+    // A membership is a roster row read from the other end, so it takes the
+    // member read ceiling (#1837). Under the Household ceiling alone, a key
+    // that may read households but not their members would learn a roster one
+    // user at a time.
+    it("reads the target's memberships under the member read ceiling", async () => {
+      await service.getHouseholdsOfUser('user-2', paginationQuery({ limit: 10 }));
+
+      expect(compose).toHaveBeenCalledWith(ResourceType.HouseholdMember, Action.read, { userId: 'user-2' });
+      expect(db.householdMember.findMany).toHaveBeenNthCalledWith(1, {
+        where: { userId: 'user-2', AND: [COND] },
+        select: { householdId: true },
+      });
+    });
+
+    it('pages the live households of those memberships under the Household read ceiling', async () => {
+      db.householdMember.findMany.mockResolvedValueOnce([{ householdId: 'hh-1' }, { householdId: 'hh-2' }] as never);
+
+      await service.getHouseholdsOfUser('user-2', paginationQuery({ limit: 10 }));
+
+      const scope = { deletedAt: null, id: { in: ['hh-1', 'hh-2'] } };
+      expect(compose).toHaveBeenCalledWith(ResourceType.Household, Action.read, scope);
+      const where = { ...scope, AND: [COND] };
+      expect(db.household.findMany).toHaveBeenCalledWith(expect.objectContaining({ where }));
+      expect(db.household.count).toHaveBeenCalledWith({ where });
+    });
+
+    it('reads the memberships in the same REPEATABLE READ transaction as the page', async () => {
+      await service.getHouseholdsOfUser('user-2', paginationQuery({ limit: 10 }));
+
+      expect(db.$transaction).toHaveBeenCalledTimes(1);
+      expect((db.$transaction.mock.calls[0] as unknown[])[1]).toEqual({
+        isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+      });
+    });
+
+    // The target is named by the path, not by the actor: a plugin or system
+    // actor names a user as well as anyone, so nothing refuses it here.
+    it('does not ask for the acting user', async () => {
+      await service.getHouseholdsOfUser('user-2', paginationQuery({ limit: 10 }));
+
+      expect(abilityService.getActingUserId).not.toHaveBeenCalled();
+    });
+
+    it("reads each row's roster under the member read ceiling", async () => {
+      db.household.findMany.mockResolvedValue([{ id: 'hh-1' }] as never);
+      db.household.count.mockResolvedValue(1);
+
+      const page = await service.getHouseholdsOfUser('user-2', paginationQuery({ limit: 10 }));
+
+      expect(db.householdMember.findMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({ where: { householdId: { in: ['hh-1'] }, AND: [COND] } }),
+      );
+      expect(page).toEqual({ rows: [{ id: 'hh-1', members: [] }], total: 1 });
+    });
+  });
+
   describe('getRestorableHouseholdsForUser (#542)', () => {
     const READ_CEILING = { id: 'read-ceiling' };
     const UPDATE_CEILING = { id: 'update-ceiling' };
