@@ -6,7 +6,7 @@ import {
 import { runStorageDriverContract } from '@boardgamesempire/storage-contract-testing';
 import type { ConfigService } from '@nestjs/config';
 import { Buffer } from 'node:buffer';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LocalDiskDriver } from './local-disk.driver.js';
@@ -155,6 +155,50 @@ describe('LocalDiskDriver', () => {
         );
       },
     );
+
+    // Uploads in progress are staged in `.uploads` under the same root (#62).
+    // No key may reach that folder: an object stored there could be taken for
+    // a staged file and swept, and a staged file must never be served,
+    // listed or deleted as an object.
+    it.each(['.uploads', '.uploads/x', '.uploads/a/b'])(
+      'refuses the staging folder as a key (#62): %p',
+      async (key) => {
+        await expect(driver.put(key, Buffer.from('x'), { contentType: 'text/plain' })).rejects.toBeInstanceOf(
+          InvalidObjectKeyError,
+        );
+        await expect(driver.head(key)).rejects.toBeInstanceOf(InvalidObjectKeyError);
+        await expect(driver.delete(key)).rejects.toBeInstanceOf(InvalidObjectKeyError);
+        await expect(driver.signedUrl(key, 'get', { ttlSeconds: 300 })).rejects.toBeInstanceOf(InvalidObjectKeyError);
+      },
+    );
+
+    it.each(['.uploads', '.uploads/', '.uploads/a'])(
+      'refuses a list prefix inside the staging folder (#62): %p',
+      async (prefix) => {
+        await expect(driver.list(prefix)).rejects.toBeInstanceOf(InvalidObjectKeyError);
+      },
+    );
+
+    it('keeps a key that only starts like the staging folder (#62)', async () => {
+      await expect(driver.put('.uploadsx/a', Buffer.from('x'), { contentType: 'text/plain' })).resolves.toMatchObject({
+        key: '.uploadsx/a',
+      });
+      await expect(
+        driver.put('media/.uploads/a', Buffer.from('x'), { contentType: 'text/plain' }),
+      ).resolves.toMatchObject({ key: 'media/.uploads/a' });
+    });
+
+    it('never lists a staged file as an object (#62)', async () => {
+      await driver.put('media/a.png', Buffer.from('x'), { contentType: 'image/png' });
+      await mkdir(join(root, '.uploads'), { recursive: true });
+      await writeFile(join(root, '.uploads', 'staged'), 'partial');
+
+      const everything = await driver.list('');
+      const dotted = await driver.list('.u');
+
+      expect(everything.objects.map((object) => object.key)).toEqual(['media/a.png']);
+      expect(dotted.objects).toEqual([]);
+    });
 
     it('refuses to construct when the configured root does not exist', () => {
       const missing = join(tmpdir(), `bge-localdisk-missing-${Date.now()}`);

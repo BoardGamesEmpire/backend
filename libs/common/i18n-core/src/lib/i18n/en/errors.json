@@ -265,7 +265,9 @@
   },
   "upload": {
     "too_large": "File exceeds the {maxBytes}-byte limit",
-    "invalid": "Invalid file upload"
+    "invalid": "Invalid file upload",
+    "too_many_open": "You already have {max} uploads in progress. Finish or cancel one, then try again.",
+    "not_found": "Upload not found"
   },
   "friendship": {
     "not_found": "Friendship with ID {id} not found",

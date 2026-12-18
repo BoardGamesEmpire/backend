@@ -32,6 +32,14 @@ import type { MediaConfig, MountCheckMode } from './media.config.js';
 const SIDECAR_SUFFIX = '.meta.json';
 
 /**
+ * The folder under the media root where uploads in progress are staged (#62).
+ * It sits beside the stored objects, so no key may start with it: a staged
+ * file is never an object, and an object stored there could be taken for a
+ * staged file and swept.
+ */
+export const STAGING_FOLDER = '.uploads';
+
+/**
  * The metadata sidecar beside each object. It is a file on disk, so it is data
  * from outside the process: a hand edit or a partial restore can leave it in
  * any shape, and `readSidecar` parses it rather than trusting it (#1322).
@@ -57,6 +65,9 @@ const errnoCode = (error: unknown): unknown =>
   typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
 
 const isENOENT = (error: unknown): boolean => errnoCode(error) === 'ENOENT';
+
+/** Whether a key or list prefix starts with the staging folder as its whole first segment (#62). */
+const isInStagingFolder = (keyOrPrefix: string): boolean => keyOrPrefix.split('/')[0] === STAGING_FOLDER;
 
 /**
  * Raised by `withProbeTimeout` when a reachability probe exceeds its budget —
@@ -253,9 +264,10 @@ export class LocalDiskDriver implements StorageDriver {
   /**
    * Keys must be canonical, stable identifiers: non-empty, no empty/`.`/`..`
    * segments (which alias or traverse), and no backslashes (separator confusion).
+   * The first segment is never the staging folder (#62).
    */
   private assertCanonicalKey(key: string): void {
-    if (key === '' || key.includes('\\')) {
+    if (key === '' || key.includes('\\') || isInStagingFolder(key)) {
       throw new InvalidObjectKeyError(key);
     }
 
@@ -270,14 +282,15 @@ export class LocalDiskDriver implements StorageDriver {
    * Validates the full list prefix — not just the directory part.
    * Allows an empty prefix (list all; authorization is the caller's concern,
    * and a single trailing slash (`media/`), but rejects `.`/`..`
-   * segments, internal empty segments (`a//b`), and backslashes.
+   * segments, internal empty segments (`a//b`), backslashes, and a prefix
+   * inside the staging folder (#62).
    */
   private assertCanonicalPrefix(prefix: string): void {
     if (prefix === '') {
       return;
     }
 
-    if (prefix.includes('\\')) {
+    if (prefix.includes('\\') || isInStagingFolder(prefix)) {
       throw new InvalidObjectKeyError(prefix);
     }
 
@@ -624,6 +637,11 @@ export class LocalDiskDriver implements StorageDriver {
 
     const keys: string[] = [];
     for (const entry of entries) {
+      // Staged uploads are not objects, and have no sidecar (#62).
+      if (dir === this.root && entry.name === STAGING_FOLDER) {
+        continue;
+      }
+
       const abs = join(dir, entry.name);
       if (entry.isDirectory()) {
         keys.push(...(await this.walk(abs)));
