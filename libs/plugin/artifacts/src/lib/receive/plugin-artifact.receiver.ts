@@ -10,16 +10,7 @@ import {
   PluginInstallerService,
   PluginUpdateService,
 } from '@bge/plugin';
-import {
-  InvalidRequestUrlError,
-  OutboundNetworkError,
-  RedirectLimitExceededError,
-  RedirectToDisallowedTargetError,
-  RequestTimeoutError,
-  ResponseTooLargeError,
-  SecureHttpService,
-  SsrfRejectionError,
-} from '@bge/secure-http';
+import { SecureHttpService } from '@bge/secure-http';
 import { extractPluginArchive } from '@boardgamesempire/plugin-analysis';
 import type { PluginArtifactDirectory, PluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import { PLUGIN_MANIFEST_FILENAME, PLUGIN_PACKAGE_JSON_FILENAME } from '@boardgamesempire/plugin-contract';
@@ -39,6 +30,7 @@ import { placePluginArtifact } from '../placement/place-plugin-artifact';
 import { PluginArtifactStore } from '../store/plugin-artifact.store';
 import type { IncomingWorkspace } from '../workspace/incoming';
 import { allocateIncoming, INCOMING_DIRNAME } from '../workspace/incoming';
+import { outboundFailure } from './outbound-failure';
 import { parseRequestedSha256 } from './requested-sha256';
 
 /**
@@ -189,63 +181,30 @@ const isIncomingArchive = (archivePath: string, pluginsRoot: string): boolean =>
   dirname(resolve(archivePath)) === resolve(pluginsRoot, INCOMING_DIRNAME);
 
 /**
- * The outbound HTTP policy reports a host that does not resolve (no such name, a
- * resolver that is down, an empty or malformed answer) as a rejection with
- * the reason `dns-failure`, on the first hop or on a redirect's. No rule
- * refused an address there: there was no address to judge.
- */
-const unresolvable = (err: unknown): boolean =>
-  (err instanceof SsrfRejectionError && err.reason === 'dns-failure') ||
-  (err instanceof RedirectToDisallowedTargetError &&
-    err.cause instanceof SsrfRejectionError &&
-    err.cause.reason === 'dns-failure');
-
-/**
  * What a failed download means for a plugin artifact (#1094). A link the
  * outbound HTTP policy or URL parsing refuses is refused before anything is kept;
  * a download that fails once allowed failed at the remote end or on the way.
- * A host that does not resolve is unreachable, not refused, so a mistyped
- * link or a resolver outage does not read as the policy's doing. The
- * service's own error is kept as the cause, for the operator's log. A
+ * The service's own error is kept as the cause, for the operator's log. A
  * file-system error on the destination is the server's own, and propagates
  * as it is.
  */
 const artifactDownloadError = (err: unknown): unknown => {
   const options = { cause: err };
+  const failure = outboundFailure(err);
 
-  if (unresolvable(err)) {
-    return new PluginArtifactDownloadFailedError('unreachable', null, options);
+  switch (failure.kind) {
+    case 'download-failed':
+      return new PluginArtifactDownloadFailedError(failure.reason, null, options);
+
+    case 'link-refused':
+      return new PluginArtifactLinkRefusedError(failure.reason, options);
+
+    case 'too-large':
+      return new PluginArtifactTooLargeError(failure.limitBytes, options);
+
+    case 'other':
+      return err;
   }
-
-  if (err instanceof InvalidRequestUrlError) {
-    return new PluginArtifactLinkRefusedError('invalid-link', options);
-  }
-
-  if (err instanceof SsrfRejectionError) {
-    return new PluginArtifactLinkRefusedError('blocked-by-policy', options);
-  }
-
-  if (err instanceof RedirectToDisallowedTargetError) {
-    return new PluginArtifactLinkRefusedError('redirect-blocked', options);
-  }
-
-  if (err instanceof RedirectLimitExceededError) {
-    return new PluginArtifactLinkRefusedError('too-many-redirects', options);
-  }
-
-  if (err instanceof RequestTimeoutError) {
-    return new PluginArtifactDownloadFailedError('timeout', null, options);
-  }
-
-  if (err instanceof OutboundNetworkError) {
-    return new PluginArtifactDownloadFailedError('unreachable', null, options);
-  }
-
-  if (err instanceof ResponseTooLargeError) {
-    return new PluginArtifactTooLargeError(err.limitBytes, options);
-  }
-
-  return err;
 };
 
 /**

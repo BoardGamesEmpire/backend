@@ -1,0 +1,136 @@
+import { quoteUntrustedText } from '@boardgamesempire/plugin-analysis';
+import type { PluginArtifactLinkRefusal } from '../artifacts.errors';
+
+/**
+ * No plugin registry with this slug is configured on this server (#1097).
+ * `registrySlug` comes from the request path, so the message quotes it.
+ */
+export class PluginRegistrySourceNotFoundError extends Error {
+  override readonly name = 'PluginRegistrySourceNotFoundError';
+
+  constructor(readonly registrySlug: string) {
+    super(`This server has no plugin registry named ${quoteUntrustedText(registrySlug)}.`);
+  }
+}
+
+/** Why the server could not read a plugin registry's index. */
+export type PluginRegistryUnreachableReason =
+  PluginArtifactLinkRefusal | 'timeout' | 'too-large' | 'unreachable' | 'upstream-status';
+
+const UNREACHABLE_REASONS: Readonly<Record<PluginRegistryUnreachableReason, (status: number | null) => string>> = {
+  'blocked-by-policy': () => "The server's outbound HTTP policy does not allow the registry's address.",
+  'invalid-link': () => "The registry's address is not one the server can use.",
+  'redirect-blocked': () => "The registry redirects to an address the server's outbound HTTP policy does not allow.",
+  'too-large': () => "The registry's index is larger than the server reads.",
+  'too-many-redirects': () => 'The registry redirects too many times.',
+  timeout: () => 'The registry did not answer within the time limit.',
+  unreachable: () => 'The server could not reach the registry.',
+  'upstream-status': (status) => `The registry answered with HTTP status ${status} instead of its index.`,
+};
+
+/**
+ * The server could not read the registry's index (#1097): the outbound HTTP
+ * policy refused its address, it did not answer, or it answered with an error.
+ * `upstreamStatus` is the status it answered with, for `upstream-status`, and
+ * null otherwise. Installing by link or upload still works.
+ */
+export class PluginRegistryUnreachableError extends Error {
+  override readonly name = 'PluginRegistryUnreachableError';
+
+  constructor(
+    readonly registrySlug: string,
+    readonly reason: PluginRegistryUnreachableReason,
+    readonly upstreamStatus: number | null,
+    options?: ErrorOptions,
+  ) {
+    super(`Plugin registry '${registrySlug}': ${UNREACHABLE_REASONS[reason](upstreamStatus)}`, options);
+  }
+}
+
+/**
+ * The registry answered with something that is not a plugin index (#1097): an
+ * HTML page from a captive portal, a JSON array, an empty body, or a document
+ * with the wrong header. `issues` says what is wrong, for the operator's log;
+ * the response carries only the registry's slug.
+ */
+export class PluginRegistryIndexMalformedError extends Error {
+  override readonly name = 'PluginRegistryIndexMalformedError';
+
+  constructor(
+    readonly registrySlug: string,
+    readonly issues: string[],
+  ) {
+    // An issue can carry a key the registry chose, and the message is logged.
+    super(
+      `Plugin registry '${registrySlug}' sent an index the server cannot read: ${quoteUntrustedText(issues.join('; '))}.`,
+    );
+  }
+}
+
+/**
+ * The registry's index has a `registrySchemaVersion` this server does not read
+ * (#1097), and no entry of it was read.
+ */
+export class PluginRegistrySchemaUnsupportedError extends Error {
+  override readonly name = 'PluginRegistrySchemaUnsupportedError';
+
+  constructor(
+    readonly registrySlug: string,
+    readonly registrySchemaVersion: number,
+  ) {
+    super(
+      `Plugin registry '${registrySlug}' uses registry schema version ${registrySchemaVersion}, which this server does not read.`,
+    );
+  }
+}
+
+/** The registry's index no longer lists a plugin with this slug (#1097). */
+export class PluginRegistryEntryNotFoundError extends Error {
+  override readonly name = 'PluginRegistryEntryNotFoundError';
+
+  constructor(
+    readonly registrySlug: string,
+    readonly slug: string,
+  ) {
+    super(`Plugin registry '${registrySlug}' does not list a plugin named ${quoteUntrustedText(slug)}.`);
+  }
+}
+
+/**
+ * The registry lists the plugin, but not this version on a release channel the
+ * server has switched on (#1097). `offeredVersion` is the version it does
+ * offer, or null when it offers none.
+ */
+export class PluginRegistryReleaseNotOfferedError extends Error {
+  override readonly name = 'PluginRegistryReleaseNotOfferedError';
+
+  constructor(
+    readonly registrySlug: string,
+    readonly slug: string,
+    readonly version: string,
+    readonly offeredVersion: string | null,
+  ) {
+    super(
+      `Plugin registry '${registrySlug}' does not offer version ${quoteUntrustedText(version)} of ${quoteUntrustedText(slug)} on an enabled release channel.`,
+    );
+  }
+}
+
+/**
+ * The plugin artifact an entry links to is not what the entry lists (#1097):
+ * its manifest names another slug or version. Nothing is kept.
+ */
+export class PluginRegistryReleaseMismatchError extends Error {
+  override readonly name = 'PluginRegistryReleaseMismatchError';
+
+  constructor(
+    readonly registrySlug: string,
+    readonly field: 'slug' | 'version',
+    readonly listed: string,
+    readonly actual: string,
+  ) {
+    super(
+      `Plugin registry '${registrySlug}' lists ${field} ${quoteUntrustedText(listed)}, but the artifact it links to has ${field} ${quoteUntrustedText(actual)}.`,
+    );
+  }
+}

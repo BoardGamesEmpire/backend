@@ -21,6 +21,8 @@ import { join } from 'node:path';
 import { PluginArtifactInstaller } from './install/plugin-artifact.installer';
 import { PluginArtifactsModule } from './plugin-artifacts.module';
 import { PluginArtifactReceiver } from './receive/plugin-artifact.receiver';
+import { PluginRegistryCatalog } from './registry/plugin-registry.catalog';
+import { PluginRegistryClient } from './registry/plugin-registry.client';
 import { PluginArtifactStager } from './stage/plugin-artifact.stager';
 import { PluginArtifactStore } from './store/plugin-artifact.store';
 import { PluginArtifactSweepService } from './sweep/plugin-artifact-sweep.service';
@@ -58,6 +60,8 @@ class ArtifactsConsumer {
     readonly installer: PluginArtifactInstaller,
     readonly stager: PluginArtifactStager,
     readonly store: PluginArtifactStore,
+    readonly registryCatalog: PluginRegistryCatalog,
+    readonly registryClient: PluginRegistryClient,
   ) {}
 }
 
@@ -105,6 +109,15 @@ describe('PluginArtifactsModule (#1094)', () => {
     expect(consumer.receiver).toBeInstanceOf(PluginArtifactReceiver);
     expect(consumer.installer).toBeInstanceOf(PluginArtifactInstaller);
     expect(consumer.store).toBeInstanceOf(PluginArtifactStore);
+    await moduleRef.close();
+  });
+
+  it('builds and exports the registry client and catalog, which the controller module reaches (#1097)', async () => {
+    const moduleRef = await compile(ConsumerModule);
+    const consumer = moduleRef.get(ArtifactsConsumer);
+
+    expect(consumer.registryCatalog).toBeInstanceOf(PluginRegistryCatalog);
+    expect(consumer.registryClient).toBeInstanceOf(PluginRegistryClient);
     await moduleRef.close();
   });
 
