@@ -11,7 +11,7 @@ import type { MockDatabaseService } from '@bge/testing';
 import { createMockDatabaseService } from '@bge/testing';
 import { quoteUntrustedText } from '@boardgamesempire/plugin-analysis';
 import { Logger } from '@nestjs/common';
-import { PluginRegistryClient } from './plugin-registry.client';
+import { PLUGIN_REGISTRY_FETCH_TIMEOUT_MS, PluginRegistryClient } from './plugin-registry.client';
 import {
   PluginRegistryIndexMalformedError,
   PluginRegistrySchemaUnsupportedError,
@@ -138,6 +138,39 @@ describe('PluginRegistryClient (#1097)', () => {
       http.request.mockRejectedValue(new RequestTimeoutError(SOURCE.indexUrl, 30_000));
 
       expect(await failure()).toEqual(toUnreachable('timeout'));
+    });
+
+    // The service's timeoutMs limits each hop on its own, so a registry that
+    // redirects and stalls on every hop would hold the request open for the
+    // limit times the redirect cap. One deadline covers the whole read (#1097).
+    it('gives up on the whole read after one limit, however many hops it takes (#1097)', async () => {
+      http.request.mockImplementation(
+        (_url: string, options: { signal: AbortSignal }) =>
+          new Promise((_resolve, reject) => {
+            options.signal.addEventListener('abort', () => reject(options.signal.reason));
+          }),
+      );
+
+      const pending = failure();
+      await jest.advanceTimersByTimeAsync(PLUGIN_REGISTRY_FETCH_TIMEOUT_MS);
+
+      expect(await pending).toEqual(toUnreachable('timeout'));
+      expect(db.pluginRegistrySource.update).toHaveBeenCalledWith({
+        where: { slug: 'bge-official' },
+        data: { lastFetchError: 'PLUGIN_REGISTRY_UNREACHABLE:timeout' },
+      });
+    });
+
+    it('leaves no deadline timer behind after a read (#1097)', async () => {
+      http.request.mockResolvedValue(answer(index()));
+
+      await client.fetchIndex(SOURCE);
+
+      expect(http.request).toHaveBeenCalledWith(
+        SOURCE.indexUrl,
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      );
+      expect(jest.getTimerCount()).toBe(0);
     });
 
     it('maps a network failure to unreachable', async () => {

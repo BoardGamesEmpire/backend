@@ -1,7 +1,7 @@
 import { i18nValidationMessage } from '@bge/i18n';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsNotEmpty, IsOptional, IsString, MaxLength, ValidateIf, ValidateNested } from 'class-validator';
+import { IsNotEmpty, IsObject, IsOptional, IsString, MaxLength, ValidateIf, ValidateNested } from 'class-validator';
 
 /**
  * The receiver keeps client values in the errors it raises (a value that is not
@@ -102,7 +102,10 @@ export class PostPluginArtifactDto {
       'expected one. Send exactly one of it, a `url` or a `file`.',
     type: () => PostPluginArtifactRegistryEntryDto,
   })
+  // @ValidateNested checks an array's elements and passes the array itself;
+  // IsObject refuses an array, so none reaches the receiver as an entry (#1097).
   @ValidateNested()
+  @IsObject({ message: i18nValidationMessage('validation.isObject') })
   @Type(() => PostPluginArtifactRegistryEntryDto)
   @IsOptional()
   registry?: PostPluginArtifactRegistryEntryDto;

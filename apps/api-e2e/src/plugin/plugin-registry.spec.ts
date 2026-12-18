@@ -341,7 +341,9 @@ describe('browsing and installing from a plugin registry (#1097)', () => {
       })
       .expect(422);
 
-    expectErrorEnvelope(refused, { status: 422, code: 'PLUGIN_ARTIFACT_CHECKSUM_MISMATCH' });
+    expectErrorEnvelope(refused, { status: 422, code: 'PLUGIN_REGISTRY_ENTRY_CHECKSUM_MISMATCH' });
+    expect(refused.body).toMatchObject({ sentSha256: SHA, listedSha256: artifact.sha256 });
+    expect(refused.body).not.toHaveProperty('actualSha256');
     expect(await db.client.pluginArtifact.count({ where: { slug: artifact.slug } })).toBe(0);
   });
 

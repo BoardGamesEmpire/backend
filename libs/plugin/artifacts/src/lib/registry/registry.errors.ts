@@ -117,6 +117,28 @@ export class PluginRegistryReleaseNotOfferedError extends Error {
 }
 
 /**
+ * The server admin sent a checksum beside a registry entry, and it is not the
+ * one the entry lists (#1097). Compared before anything is downloaded, so
+ * nothing was fetched or kept. Both are checksums: the receiver refuses a sent
+ * value that is not one before it reads the registry.
+ */
+export class PluginRegistryEntryChecksumMismatchError extends Error {
+  override readonly name = 'PluginRegistryEntryChecksumMismatchError';
+
+  constructor(
+    readonly registrySlug: string,
+    readonly slug: string,
+    readonly version: string,
+    readonly sentSha256: string,
+    readonly listedSha256: string,
+  ) {
+    super(
+      `Plugin registry '${registrySlug}' lists checksum ${listedSha256} for version ${quoteUntrustedText(version)} of ${quoteUntrustedText(slug)}, not the ${sentSha256} that was sent.`,
+    );
+  }
+}
+
+/**
  * The plugin artifact an entry links to is not what the entry lists (#1097):
  * its manifest names another slug or version. Nothing is kept.
  */

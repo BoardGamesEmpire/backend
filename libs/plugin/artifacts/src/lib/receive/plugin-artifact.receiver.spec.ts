@@ -52,7 +52,11 @@ import {
   PluginArtifactTooLargeError,
 } from '../artifacts.errors';
 import type { PluginRegistryCatalog, ResolvedRegistryRelease } from '../registry/plugin-registry.catalog';
-import { PluginRegistryEntryNotFoundError, PluginRegistryReleaseMismatchError } from '../registry/registry.errors';
+import {
+  PluginRegistryEntryChecksumMismatchError,
+  PluginRegistryEntryNotFoundError,
+  PluginRegistryReleaseMismatchError,
+} from '../registry/registry.errors';
 import type { PluginArtifactStore, RecordReceivedArtifactInput } from '../store/plugin-artifact.store';
 import { PLUGIN_ARTIFACT_TTL_MS } from '../store/plugin-artifact.store';
 import { allocateIncoming } from '../workspace/incoming';
@@ -897,6 +901,9 @@ describe('PluginArtifactReceiver (#1094)', () => {
       );
     });
 
+    // Nothing was downloaded, so this is not the artifact checksum mismatch,
+    // whose copy says the registry's file is wrong and whose `actualSha256`
+    // names the bytes' checksum (#1097).
     it("refuses a sent checksum that differs from the entry's before downloading (#1097)", async () => {
       serve();
       const download = jest.spyOn(http, 'download');
@@ -904,8 +911,14 @@ describe('PluginArtifactReceiver (#1094)', () => {
 
       const err = await failure(fromRegistry({ expectedSha256: sent }));
 
-      expect(err).toBeInstanceOf(PluginArtifactChecksumMismatchError);
-      expect(err).toMatchObject({ expectedSha256: sent, actualSha256: sha256, source: 'registry-entry' });
+      expect(err).toBeInstanceOf(PluginRegistryEntryChecksumMismatchError);
+      expect(err).toMatchObject({
+        registrySlug: REGISTRY,
+        slug: 'demo-sink',
+        version: '1.2.0',
+        sentSha256: sent,
+        listedSha256: sha256,
+      });
       expect(download).not.toHaveBeenCalled();
       expect(mockAgent.pendingInterceptors()).toHaveLength(1);
       expect(await exists(join(root, '.incoming'))).toBe(false);

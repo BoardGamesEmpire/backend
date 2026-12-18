@@ -93,6 +93,7 @@ import {
   PluginArtifactLinkRefusedError,
   PluginArtifactNotFoundError,
   PluginArtifactTooLargeError,
+  PluginRegistryEntryChecksumMismatchError,
   PluginRegistryEntryNotFoundError,
   PluginRegistryIndexMalformedError,
   PluginRegistryReleaseMismatchError,
@@ -902,6 +903,18 @@ function buildRenderers(): RendererMap {
       slug: exception.slug,
       version: exception.version,
       offeredVersion: exception.offeredVersion,
+    },
+  }));
+
+  renders(PluginRegistryEntryChecksumMismatchError, (exception) => ({
+    status: Http.UnprocessableEntity,
+    message: t('errors.plugin.registry_entry_checksum_mismatch'),
+    fields: {
+      registrySlug: exception.registrySlug,
+      slug: exception.slug,
+      version: exception.version,
+      sentSha256: exception.sentSha256,
+      listedSha256: exception.listedSha256,
     },
   }));
 

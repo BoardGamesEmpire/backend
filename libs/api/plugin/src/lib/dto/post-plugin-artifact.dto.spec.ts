@@ -75,4 +75,11 @@ describe('PostPluginArtifactDto', () => {
   it('refuses a registry entry that is not an object (#1097)', async () => {
     await expect(invalidProperties({ registry: 'bge-official/demo-sink@1.2.0' })).resolves.toEqual(['registry']);
   });
+
+  // @ValidateNested checks an array's elements and passes the array itself, so
+  // without the object check an array reached the receiver as an entry with no
+  // slugs and Prisma answered 500 (#1097).
+  it.each([[[]], [[ENTRY]]])('refuses an array as the registry entry (#1097): %j', async (registry) => {
+    await expect(invalidProperties({ registry })).resolves.toEqual(['registry']);
+  });
 });

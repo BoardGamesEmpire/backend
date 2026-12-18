@@ -151,7 +151,9 @@ export class PluginArtifactsController {
       '(`reason` says why), the plugin manifest fails validation (PLUGIN_INSTALL_MANIFEST, with `issues`; ' +
       "a manifest asking to run in its own process where its category can't lists EXECUTION_MODE_UNSUPPORTED), " +
       "or a registry entry's plugin artifact has another slug or version than the entry lists " +
-      '(PLUGIN_REGISTRY_RELEASE_MISMATCH, `field` says which). A refused plugin artifact is not kept waiting.',
+      '(PLUGIN_REGISTRY_RELEASE_MISMATCH, `field` says which), or a checksum sent beside a registry entry is not ' +
+      "the entry's, refused before anything is downloaded (PLUGIN_REGISTRY_ENTRY_CHECKSUM_MISMATCH, with " +
+      '`sentSha256` and `listedSha256`). A refused plugin artifact is not kept waiting.',
   })
   @ApiResponse({
     status: Http.BadGateway,

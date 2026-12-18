@@ -28,7 +28,10 @@ import {
 } from '../artifacts.errors';
 import { placePluginArtifact } from '../placement/place-plugin-artifact';
 import { PluginRegistryCatalog } from '../registry/plugin-registry.catalog';
-import { PluginRegistryReleaseMismatchError } from '../registry/registry.errors';
+import {
+  PluginRegistryEntryChecksumMismatchError,
+  PluginRegistryReleaseMismatchError,
+} from '../registry/registry.errors';
 import { PluginArtifactStore } from '../store/plugin-artifact.store';
 import type { IncomingWorkspace } from '../workspace/incoming';
 import { allocateIncoming, INCOMING_DIRNAME } from '../workspace/incoming';
@@ -313,7 +316,7 @@ export class PluginArtifactReceiver {
     const listedSha256 = normalizeExpectedSha256(release.sha256);
 
     if (sent !== undefined && sent !== listedSha256) {
-      throw new PluginArtifactChecksumMismatchError(sent, listedSha256, 'registry-entry');
+      throw new PluginRegistryEntryChecksumMismatchError(registrySlug, slug, release.version, sent, listedSha256);
     }
 
     return this.fetchLink(release.tarballUrl, listedSha256, input.actorId, {

@@ -12,7 +12,10 @@ import {
   PluginRegistryUnreachableError,
 } from './registry.errors';
 
-/** One 30-second limit for reading a registry's index, counted per hop (#1097). */
+/**
+ * One 30-second limit for reading a registry's index, from the first request
+ * to the last byte of the answer, however many redirects it follows (#1097).
+ */
 export const PLUGIN_REGISTRY_FETCH_TIMEOUT_MS = 30_000;
 
 /** What `read` returns: the index, with what the reader skipped as malformed. */
@@ -111,11 +114,26 @@ export class PluginRegistryClient {
 
   /** The request and the parse, throwing the registry errors; nothing is recorded here. */
   private async read(source: PluginRegistrySource): Promise<PluginRegistryRead> {
+    // The service's timeoutMs limits each hop on its own, so a registry that
+    // redirects and stalls on every hop would hold a browse or an install open
+    // for the limit times the redirect cap. This deadline covers the whole
+    // read. A timer rather than AbortSignal.timeout, so tests can drive it.
+    const deadline = new AbortController();
+    const timer = setTimeout(() => deadline.abort(), PLUGIN_REGISTRY_FETCH_TIMEOUT_MS);
     const response = await this.http
-      .request(source.indexUrl, { responseType: 'json', timeoutMs: PLUGIN_REGISTRY_FETCH_TIMEOUT_MS })
+      .request(source.indexUrl, {
+        responseType: 'json',
+        timeoutMs: PLUGIN_REGISTRY_FETCH_TIMEOUT_MS,
+        signal: deadline.signal,
+      })
       .catch((err: unknown) => {
-        throw this.unreachable(source.slug, err);
-      });
+        // The service reports only its own per-hop timer as a timeout; an
+        // abort of this deadline comes through as whatever the hop threw.
+        throw deadline.signal.aborted
+          ? new PluginRegistryUnreachableError(source.slug, 'timeout', null, { cause: err })
+          : this.unreachable(source.slug, err);
+      })
+      .finally(() => clearTimeout(timer));
 
     if (response.status < 200 || response.status >= 300) {
       throw new PluginRegistryUnreachableError(source.slug, 'upstream-status', response.status);

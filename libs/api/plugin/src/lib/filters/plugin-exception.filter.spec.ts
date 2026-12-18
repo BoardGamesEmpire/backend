@@ -61,6 +61,7 @@ import {
   PluginArtifactLinkRefusedError,
   PluginArtifactNotFoundError,
   PluginArtifactTooLargeError,
+  PluginRegistryEntryChecksumMismatchError,
   PluginRegistryEntryNotFoundError,
   PluginRegistryIndexMalformedError,
   PluginRegistryReleaseMismatchError,
@@ -1000,6 +1001,33 @@ describe('PluginExceptionFilter', () => {
         version: '1.3.0-beta.2',
         offeredVersion: '1.2.0',
       });
+    });
+
+    // Raised before anything is downloaded, so its copy points at the sent
+    // checksum, not at the registry's file (#1097).
+    it("renders a sent checksum that is not the entry's as 422, with both checksums (#1097)", () => {
+      filter.catch(
+        new PluginRegistryEntryChecksumMismatchError(
+          'bge-official',
+          'demo-sink',
+          '1.2.0',
+          'a'.repeat(64),
+          'b'.repeat(64),
+        ),
+        host,
+      );
+
+      expect(rendered().getStatus()).toBe(Http.UnprocessableEntity);
+      expect(body()['code']).toBe('PLUGIN_REGISTRY_ENTRY_CHECKSUM_MISMATCH');
+      expect(body()['message']).toBe('t:errors.plugin.registry_entry_checksum_mismatch');
+      expect(body()).toMatchObject({
+        registrySlug: 'bge-official',
+        slug: 'demo-sink',
+        version: '1.2.0',
+        sentSha256: 'a'.repeat(64),
+        listedSha256: 'b'.repeat(64),
+      });
+      expect(body()).not.toHaveProperty('actualSha256');
     });
 
     it('renders an artifact that is not what its entry lists as 422, with both values', () => {
