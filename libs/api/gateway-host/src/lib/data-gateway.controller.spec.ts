@@ -45,6 +45,14 @@ const RPCS: ReadonlyArray<[Rpc, object, object[]]> = [
       { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE },
     ],
   ],
+  [
+    'fetchFamilyGames',
+    { correlationId: 'c', familyExternalId: '60542', limit: 20, offset: 0 },
+    [
+      { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_RESULT },
+      { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE, total: 5 },
+    ],
+  ],
   ['listLanguages', { correlationId: 'c' }, [{ correlationId: 'c', languages: [] }]],
   ['listPlatforms', { correlationId: 'c' }, [{ correlationId: 'c', platforms: [] }]],
   ['listCategories', { correlationId: 'c' }, [{ correlationId: 'c', categories: [] }]],
@@ -78,6 +86,7 @@ describe('DataGatewayController', () => {
       fetchGame: jest.fn(),
       fetchGames: jest.fn(),
       fetchExpansions: jest.fn(),
+      fetchFamilyGames: jest.fn(),
       listLanguages: jest.fn(),
       listPlatforms: jest.fn(),
       listCategories: jest.fn(),

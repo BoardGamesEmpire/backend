@@ -30,6 +30,7 @@ export const DATA_GATEWAY_DRIVER_OPERATIONS = [
   'fetchGame',
   'fetchGames',
   'fetchExpansions',
+  'fetchFamilyGames',
   'listLanguages',
   'listPlatforms',
   'listCategories',

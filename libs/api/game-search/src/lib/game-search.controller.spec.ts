@@ -6,6 +6,7 @@ import { PATH_METADATA } from '@nestjs/common/constants';
 import { plainToInstance } from 'class-transformer';
 import { firstValueFrom, of, throwError } from 'rxjs';
 import { ExpansionsQueryDto } from './dto/expansions-query.dto';
+import { FamiliesQueryDto } from './dto/families-query.dto';
 import { SearchQueryDto } from './dto/search-query.dto';
 import type { SearchResponseDto } from './dto/search-response.dto';
 import { GameSearchController } from './game-search.controller';
@@ -18,6 +19,7 @@ describe('GameSearchController', () => {
   const mockSearchService = {
     search: jest.fn(),
     fetchExpansions: jest.fn(),
+    fetchFamilies: jest.fn(),
   } satisfies Partial<jest.Mocked<GameSearchService>>;
 
   beforeEach(async () => {
@@ -133,6 +135,37 @@ describe('GameSearchController', () => {
     it('asks for a read of Game, as search does', () => {
       expect(askedBy(GameSearchController.prototype.expansions)).toEqual([[Action.read, ResourceType.Game]]);
       expect(askedBy(GameSearchController.prototype.search)).toEqual([[Action.read, ResourceType.Game]]);
+    });
+  });
+
+  /** #1450. The games in a DataGateway search result's families, at `GET /games/search/families`. */
+  describe('families', () => {
+    const askedBy = (handler: object) => {
+      const handlers = Reflect.getMetadata(CHECK_POLICIES_KEY, handler) as Array<(ability: AppAbility) => boolean>;
+      const can = jest.fn().mockReturnValue(true);
+
+      handlers.forEach((policy) => policy({ can } as unknown as AppAbility));
+
+      return can.mock.calls;
+    };
+
+    it('delegates to GameSearchService.fetchFamilies with the query DTO', async () => {
+      const dto = plainToInstance(FamiliesQueryDto, { gatewayId: 'bgg', externalId: '13' });
+      searchService.fetchFamilies.mockReturnValue(of({ correlationId: 'corr-1', families: [] }));
+
+      await expect(firstValueFrom(controller.families(dto))).resolves.toEqual({
+        correlationId: 'corr-1',
+        families: [],
+      });
+      expect(searchService.fetchFamilies).toHaveBeenCalledWith(dto);
+    });
+
+    it('is served at families, under games/search', () => {
+      expect(Reflect.getMetadata(PATH_METADATA, GameSearchController.prototype.families)).toBe('families');
+    });
+
+    it('asks for a read of Game, as search and expansions do', () => {
+      expect(askedBy(GameSearchController.prototype.families)).toEqual([[Action.read, ResourceType.Game]]);
     });
   });
 });

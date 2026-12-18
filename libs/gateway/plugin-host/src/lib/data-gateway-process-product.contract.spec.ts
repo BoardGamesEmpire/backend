@@ -111,6 +111,7 @@ describeOnSupportedNode('a data-gateway plugin in a separate process (#197)', ()
       capabilities: [...IN_MEMORY_GATEWAY_CAPABILITIES],
       filterableAxes: [...IN_MEMORY_GATEWAY_FILTERABLE_AXES],
       upstream: proto.Upstream.UPSTREAM_BOARDGAMEGEEK,
+      knownFamilyExternalId: IN_MEMORY_GATEWAY_KNOWN.familyExternalId,
       knownExternalId: IN_MEMORY_GATEWAY_KNOWN.externalId,
       unknownExternalId: 'no-such-id',
       knownUsername: IN_MEMORY_GATEWAY_KNOWN.username,

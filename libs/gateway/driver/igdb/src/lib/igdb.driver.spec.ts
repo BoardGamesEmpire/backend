@@ -1,7 +1,7 @@
 import type { DriverLogger } from '@boardgamesempire/gateway-driver-contract';
 import { createFakeFetch } from '@boardgamesempire/gateway-driver-contract-testing';
 import * as proto from '@boardgamesempire/proto-gateway';
-import { firstValueFrom, of, throwError } from 'rxjs';
+import { firstValueFrom, Observable, of, Subject, throwError } from 'rxjs';
 import { toArray } from 'rxjs/operators';
 import type { IgdbRequest } from './client/igdb-client.interface';
 import { IgdbCaller } from './igdb-caller';
@@ -74,12 +74,13 @@ describe('IgdbDriver', () => {
       expect((await describeOnce({})).correlationId).toEqual(expect.any(String));
     });
 
-    it('declares search, fetch, fetch expansions and the lists of languages, platforms and categories', async () => {
+    it('declares search, fetch, fetch expansions, fetch family games and the lists of languages, platforms and categories', async () => {
       expect(new Set((await describeOnce({})).capabilities)).toEqual(
         new Set([
           proto.Capability.CAPABILITY_SEARCH,
           proto.Capability.CAPABILITY_FETCH,
           proto.Capability.CAPABILITY_FETCH_EXPANSIONS,
+          proto.Capability.CAPABILITY_FETCH_FAMILY_GAMES,
           proto.Capability.CAPABILITY_LIST_LANGUAGES,
           proto.Capability.CAPABILITY_LIST_PLATFORMS,
           proto.Capability.CAPABILITY_LIST_CATEGORIES,
@@ -486,6 +487,54 @@ describe('IgdbDriver', () => {
       expect(frames[frames.length - 1].status).toBe(proto.ResultStatus.RESULT_STATUS_SOURCE_DONE);
     });
 
+    // IGDB answers 500 at most, so a game with more expansions needs a next page (#1092).
+    it('asks for the next page when a page is full, and streams every game of both (#1092)', async () => {
+      igdbService.call.mockReturnValueOnce(of(gamesOnPage(0, 500))).mockReturnValueOnce(of(gamesOnPage(500, 1)));
+
+      const frames = await firstValueFrom(
+        driver.fetchExpansions({ correlationId: 'c', baseExternalId: '1942' }).pipe(toArray()),
+      );
+
+      expect(frames.filter((f) => f.status === proto.ResultStatus.RESULT_STATUS_RESULT)).toHaveLength(501);
+      expect(frames.filter((f) => f.status === proto.ResultStatus.RESULT_STATUS_SOURCE_DONE)).toHaveLength(1);
+      expect(frames[frames.length - 1].status).toBe(proto.ResultStatus.RESULT_STATUS_SOURCE_DONE);
+      expect(igdbService.call).toHaveBeenCalledTimes(2);
+    });
+
+    it('asks once more when a page is exactly full, and stops at the empty page after it (#1092)', async () => {
+      igdbService.call.mockReturnValueOnce(of(gamesOnPage(0, 500))).mockReturnValueOnce(of([]));
+
+      const frames = await firstValueFrom(
+        driver.fetchExpansions({ correlationId: 'c', baseExternalId: '1942' }).pipe(toArray()),
+      );
+
+      expect(frames.filter((f) => f.status === proto.ResultStatus.RESULT_STATUS_RESULT)).toHaveLength(500);
+      expect(frames[frames.length - 1].status).toBe(proto.ResultStatus.RESULT_STATUS_SOURCE_DONE);
+      expect(igdbService.call).toHaveBeenCalledTimes(2);
+    });
+
+    it('asks for no second page when the first is short (#1092)', async () => {
+      igdbService.call.mockReturnValue(of(gamesOnPage(0, 499)));
+
+      await firstValueFrom(driver.fetchExpansions({ correlationId: 'c', baseExternalId: '1942' }).pipe(toArray()));
+
+      expect(igdbService.call).toHaveBeenCalledTimes(1);
+    });
+
+    it('answers one ERROR frame and no RESULT frames when a later page fails (#1092)', async () => {
+      igdbService.call
+        .mockReturnValueOnce(of(gamesOnPage(0, 500)))
+        .mockReturnValueOnce(throwError(() => new Error('IGDB unreachable')));
+
+      const frames = await firstValueFrom(
+        driver.fetchExpansions({ correlationId: 'c', baseExternalId: '1942' }).pipe(toArray()),
+      );
+
+      // The list is whole or it isn't served: a half list would import as if it were all (#718).
+      expect(frames).toHaveLength(1);
+      expect(frames[0].status).toBe(proto.ResultStatus.RESULT_STATUS_ERROR);
+    });
+
     it('emits an ERROR frame when IGDBService throws', async () => {
       igdbService.call.mockReturnValue(throwError(() => new Error('IGDB unreachable')));
 
@@ -512,7 +561,148 @@ describe('IgdbDriver', () => {
       expect(igdbService.call).not.toHaveBeenCalled();
     });
   });
+
+  // IGDB pages a family's games by offset, sorted by id, and counts them in a
+  // second call, so `total` covers every page (#1450).
+  describe('fetchFamilyGames', () => {
+    const request = (overrides: Partial<proto.FetchFamilyGamesRequest> = {}): proto.FetchFamilyGamesRequest => ({
+      correlationId: 'c',
+      familyExternalId: 'franchise:7',
+      limit: 20,
+      offset: 0,
+      ...overrides,
+    });
+
+    const frames = (overrides?: Partial<proto.FetchFamilyGamesRequest>) =>
+      firstValueFrom(driver.fetchFamilyGames(request(overrides)).pipe(toArray()));
+
+    /** The page, then the count: the order the driver asks IGDB for them. */
+    const answerPageAndCount = (games: IgdbGame[], total: number) =>
+      igdbService.call.mockReturnValueOnce(of(games)).mockReturnValueOnce(of(total));
+
+    it('streams a RESULT frame per game, then SOURCE_DONE with the total the count answered', async () => {
+      answerPageAndCount([DLC_GAME, { ...DLC_GAME, id: 9002 }], 57);
+
+      const sent = await frames();
+
+      expect(sent.map((frame) => frame.status)).toEqual([
+        proto.ResultStatus.RESULT_STATUS_RESULT,
+        proto.ResultStatus.RESULT_STATUS_RESULT,
+        proto.ResultStatus.RESULT_STATUS_SOURCE_DONE,
+      ]);
+      expect(sent.map((frame) => frame.game?.externalId)).toEqual(['9001', '9002', undefined]);
+      expect(sent[2]).toEqual({
+        correlationId: 'c',
+        status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE,
+        total: 57,
+      });
+      expect(igdbService.call).toHaveBeenCalledTimes(2);
+    });
+
+    it('answers an offset past the end SOURCE_DONE with the total, and no game', async () => {
+      answerPageAndCount([], 57);
+
+      await expect(frames({ offset: 100_000 })).resolves.toEqual([
+        { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE, total: 57 },
+      ]);
+    });
+
+    it('answers a family IGDB has no games for SOURCE_DONE with a total of 0', async () => {
+      answerPageAndCount([], 0);
+
+      await expect(frames()).resolves.toEqual([
+        { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE, total: 0 },
+      ]);
+    });
+
+    it('asks no page of IGDB for a limit of 0, only the count', async () => {
+      igdbService.call.mockReturnValueOnce(of(57));
+
+      await expect(frames({ limit: 0 })).resolves.toEqual([
+        { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE, total: 57 },
+      ]);
+      expect(igdbService.call).toHaveBeenCalledTimes(1);
+    });
+
+    // The page and the count are asked together, and nothing is sent until
+    // both answer: a page with no total would read as the end of the list.
+    it('sends nothing until both the page and the count have answered', async () => {
+      const page = new Subject<IgdbGame[]>();
+      igdbService.call.mockReturnValueOnce(page).mockReturnValueOnce(of(3));
+      const received: proto.GatewaySearchResult[] = [];
+
+      driver.fetchFamilyGames(request()).subscribe((frame) => received.push(frame));
+      expect(igdbService.call).toHaveBeenCalledTimes(2);
+      expect(received).toEqual([]);
+
+      page.next([DLC_GAME]);
+      page.complete();
+
+      expect(received).toHaveLength(2);
+    });
+
+    it('answers one ERROR frame, and no game, when the count fails after the page answered', async () => {
+      igdbService.call
+        .mockReturnValueOnce(of([DLC_GAME]))
+        .mockReturnValueOnce(throwError(() => new Error('IGDB unreachable')));
+
+      const sent = await frames();
+
+      expect(sent).toEqual([
+        expect.objectContaining({ status: proto.ResultStatus.RESULT_STATUS_ERROR, message: 'IGDB unreachable' }),
+      ]);
+    });
+
+    it('answers one ERROR frame, and no game, when the page fails', async () => {
+      igdbService.call.mockReturnValueOnce(throwError(() => new Error('IGDB unreachable'))).mockReturnValueOnce(of(3));
+
+      const sent = await frames();
+
+      expect(sent).toEqual([
+        expect.objectContaining({ status: proto.ResultStatus.RESULT_STATUS_ERROR, message: 'IGDB unreachable' }),
+      ]);
+    });
+
+    it('stops the other call when one fails, so no work goes on for an answer nobody will read', async () => {
+      let pageStopped = false;
+      const neverAnswers = new Observable<IgdbGame[]>(() => () => {
+        pageStopped = true;
+      });
+      igdbService.call
+        .mockReturnValueOnce(neverAnswers)
+        .mockReturnValueOnce(throwError(() => new Error('IGDB unreachable')));
+
+      await frames();
+
+      expect(pageStopped).toBe(true);
+    });
+
+    // The id comes from a user's request (#1450).
+    it.each(['franchise:abc', '123', 'series:1', 'franchise:0', 'franchise:7 ', ''])(
+      'answers ERROR for the malformed family id %p without calling IGDB',
+      async (familyExternalId) => {
+        const sent = await frames({ familyExternalId });
+
+        expect(sent).toEqual([expect.objectContaining({ status: proto.ResultStatus.RESULT_STATUS_ERROR })]);
+        expect(sent[0].message).toMatch(/Invalid IGDB family externalId/);
+        expect(igdbService.call).not.toHaveBeenCalled();
+      },
+    );
+
+    it('propagates the correlationId in every emitted frame', async () => {
+      answerPageAndCount([DLC_GAME], 1);
+
+      for (const frame of await frames({ correlationId: 'trace-family' })) {
+        expect(frame.correlationId).toBe('trace-family');
+      }
+    });
+  });
 });
+
+/** `count` games with consecutive ids from `firstId`, as one page of IGDB's answer. */
+function gamesOnPage(firstId: number, count: number): IgdbGame[] {
+  return Array.from({ length: count }, (_, i) => ({ ...DLC_GAME, id: 100_000 + firstId + i }));
+}
 
 // Fixtures - TODO: more extensive
 const BASE_GAME: IgdbGame = {

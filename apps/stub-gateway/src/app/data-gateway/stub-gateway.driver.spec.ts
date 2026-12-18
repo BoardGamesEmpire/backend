@@ -6,6 +6,7 @@ import {
   STUB_BASE_GAME,
   STUB_CATEGORIES,
   STUB_EXPANSION,
+  STUB_FAMILY_GAMES,
   STUB_GAMES,
   STUB_LANGUAGES,
   STUB_MECHANICS,
@@ -56,6 +57,7 @@ describe('StubGatewayDriver', () => {
           proto.Capability.CAPABILITY_LIST_CATEGORIES,
           proto.Capability.CAPABILITY_LIST_MECHANICS,
           proto.Capability.CAPABILITY_FETCH_GAMES,
+          proto.Capability.CAPABILITY_FETCH_FAMILY_GAMES,
         ],
         coverage: {
           platformTypes: [proto.PlatformType.PLATFORM_TYPE_TABLETOP],
@@ -338,5 +340,48 @@ describe('StubGatewayDriver', () => {
         collect(driver.fetchExpansions({ correlationId: 'expansions-2', baseExternalId: STUB_EXPANSION.externalId })),
       ).resolves.toEqual([{ correlationId: 'expansions-2', status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE }]);
     });
+  });
+
+  describe('fetchFamilyGames (#1450)', () => {
+    const page = (limit: number, offset: number, familyExternalId = 'stub-family-1') =>
+      collect(driver.fetchFamilyGames({ correlationId: 'family-1', familyExternalId, limit, offset }));
+
+    it("streams the family's page, then SOURCE_DONE with the number of games in the family", async () => {
+      const frames = await page(1, 1);
+
+      expect(titlesOf(frames)).toEqual([STUB_FAMILY_GAMES['stub-family-1'][1].title]);
+      expect(frames.at(-1)).toEqual({
+        correlationId: 'family-1',
+        status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE,
+        total: STUB_FAMILY_GAMES['stub-family-1'].length,
+      });
+    });
+
+    it('answers an offset past the end SOURCE_DONE alone, with the total', async () => {
+      await expect(page(20, 50)).resolves.toEqual([
+        {
+          correlationId: 'family-1',
+          status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE,
+          total: STUB_FAMILY_GAMES['stub-family-1'].length,
+        },
+      ]);
+    });
+
+    it('answers a family it has no list for SOURCE_DONE with a total of 0', async () => {
+      await expect(page(20, 0, 'stub-family-none')).resolves.toEqual([
+        { correlationId: 'family-1', status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE, total: 0 },
+      ]);
+    });
+
+    // The id comes from a request, so a prototype member's name is a family it
+    // has no list for, not a function to slice (#1450).
+    it.each(['constructor', 'toString', '__proto__'])(
+      'answers %s as a family it has no list for',
+      async (familyExternalId) => {
+        await expect(page(20, 0, familyExternalId)).resolves.toEqual([
+          { correlationId: 'family-1', status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE, total: 0 },
+        ]);
+      },
+    );
   });
 });

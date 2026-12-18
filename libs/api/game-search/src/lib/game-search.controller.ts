@@ -3,6 +3,8 @@ import { CheckPolicies, PoliciesGuard } from '@bge/permissions';
 import { Controller, Get, Logger, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { ExpansionsQueryDto } from './dto/expansions-query.dto';
+import { FamiliesQueryDto } from './dto/families-query.dto';
+import { FamiliesResponseDto } from './dto/families-response.dto';
 import { SearchQueryDto } from './dto/search-query.dto';
 import { SearchResponseDto } from './dto/search-response.dto';
 import { GameSearchService } from './game-search.service';
@@ -81,5 +83,51 @@ export class GameSearchController {
       `REST expansions: gatewayId=${dto.gatewayId ?? ''} externalId=${dto.externalId ?? ''} gameId=${dto.gameId ?? ''}`,
     );
     return this.gameSearchService.fetchExpansions(dto);
+  }
+
+  @ApiOperation({
+    summary: "List the games in a DataGateway game's families",
+    description:
+      'Name the families one of two ways, both at the DataGateway `gatewayId` names: `externalId`, the external ' +
+      "ID a game search result gives, to list the first page of each of that game's families; or " +
+      '`familyExternalId`, the external ID an earlier answer gives a family, to page through that family alone. ' +
+      'A page is 20 games unless `limit` names another, up to 50, from `offset`, 0 unless given. ' +
+      'Each family is a series or a universe, and the families come in the order the DataGateway lists them. ' +
+      "Each entry of `families` has the shape of a `GET /games/search` answer for that family's page: rows " +
+      'grouped by DataGateway, each saying whether the game is already in the game catalog, with its game id if ' +
+      'so, and `errors`, `rateLimitedSources` and `unavailableSources` when the DataGateway could not answer for ' +
+      'that family. Each has `family`, with `name` and `kind` when the families were read from a game, and ' +
+      '`total`, when the DataGateway says how many games the family has, and `hasMore`, unless the page failed. ' +
+      '**Only `hasMore: false` ends a family**; while it is true, ask for the next page at `offset + limit`. ' +
+      'A page can hold fewer rows than `limit`, or none, while more remain: the game named by `externalId` is ' +
+      "left out of its own families' rows without changing `total`, and BoardGameGeek's `total` counts a " +
+      "family's accessories, which it never lists. When the game itself could not be read, `families` is empty " +
+      'and the top-level `errors`, ' +
+      '`rateLimitedSources` or `unavailableSources` names the DataGateway: its families are then unknown, not ' +
+      'none. `unavailableSources` names one that is unknown, disabled, not allowed to fetch games or not ' +
+      'reachable, and `errors` one that failed once asked. Like search, it stops after 15 seconds, reading the game included: a family still being listed ' +
+      'then is unavailable on its entry, keeping the rows it sent (#1450).',
+  })
+  @ApiResponse({ status: 200, type: FamiliesResponseDto })
+  @ApiResponse({
+    status: 400,
+    description:
+      'The families were named both ways, or neither, or a field failed validation, such as an external ID ' +
+      'longer than 128 characters, a `limit` outside 1 to 50, or an `offset` outside 0 to 100000.',
+  })
+  @ApiResponse({ status: 401, description: 'Authentication required' })
+  @ApiResponse({
+    status: 403,
+    description:
+      'An actor who may not ask the DataGateways, such as an anonymous user or an API key without that permission.',
+  })
+  @CheckPolicies((ability) => ability.can(Action.read, ResourceType.Game))
+  @Get('families')
+  families(@Query() dto: FamiliesQueryDto) {
+    this.logger.debug(
+      `REST families: gatewayId=${dto.gatewayId} externalId=${dto.externalId ?? ''} ` +
+        `familyExternalId=${dto.familyExternalId ?? ''} limit=${dto.pageSize} offset=${dto.offset}`,
+    );
+    return this.gameSearchService.fetchFamilies(dto);
   }
 }

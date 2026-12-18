@@ -32,6 +32,7 @@ export const IN_MEMORY_GATEWAY_CAPABILITIES: readonly proto.Capability[] = [
   proto.Capability.CAPABILITY_LIST_MECHANICS,
   proto.Capability.CAPABILITY_FETCH_GAMES,
   proto.Capability.CAPABILITY_FIND_UPSTREAM_ACCOUNT,
+  proto.Capability.CAPABILITY_FETCH_FAMILY_GAMES,
 ];
 
 export const IN_MEMORY_GATEWAY_FILTERABLE_AXES: readonly proto.SearchFilterAxis[] = [
@@ -42,9 +43,10 @@ export const IN_MEMORY_GATEWAY_FILTERABLE_AXES: readonly proto.SearchFilterAxis[
   PLAY_TIME_AXIS,
 ];
 
-/** The one game the driver holds, and the upstream account it finds. */
+/** The one game and family the driver holds, and the upstream account it finds. */
 export const IN_MEMORY_GATEWAY_KNOWN = {
   externalId: 'bgg-13',
+  familyExternalId: 'family-1',
   searchQuery: 'catan',
   username: 'Ada',
 } as const;
@@ -90,6 +92,7 @@ const plugin: PluginFactory = () => {
       games: [game],
       searchResults: [searchHit],
       expansionsByBaseExternalId: { [IN_MEMORY_GATEWAY_KNOWN.externalId]: [searchHit] },
+      families: { [IN_MEMORY_GATEWAY_KNOWN.familyExternalId]: [searchHit] },
       languages: [{ value: 'en-US', format: proto.LanguageCodeFormat.LANGUAGE_CODE_FORMAT_IETF_BCP_47 }],
       platforms: [
         { externalId: 'tabletop', name: 'Tabletop', platformType: proto.PlatformType.PLATFORM_TYPE_TABLETOP },

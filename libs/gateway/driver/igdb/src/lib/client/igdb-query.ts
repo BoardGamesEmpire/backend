@@ -1,7 +1,11 @@
 import type { UpstreamFetch } from '@boardgamesempire/gateway-driver-contract';
 import { discardBody } from '@boardgamesempire/gateway-driver-contract';
+import { z } from 'zod';
 import type { IGDBClient } from './igdb-client.interface';
 import { IgdbHttpError } from './igdb-http.error';
+
+/** IGDB's answer at `${endpoint}/count`: a whole number, never negative (#1450). */
+const igdbCountAnswerSchema = z.object({ count: z.number().int().nonnegative() });
 
 export const IGDB_BASE_URL = 'https://api.igdb.com/v4';
 
@@ -92,6 +96,30 @@ export class IgdbQuery implements IGDBClient {
   }
 
   async request<T = unknown>(endpoint: string, signal?: AbortSignal): Promise<{ data: T[] }> {
+    const response = await this.post(endpoint, this.toString(), signal);
+
+    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- data from outside the process; parse it through a schema (#1322)
+    return { data: (await response.json()) as T[] };
+  }
+
+  /**
+   * How many rows of `endpoint` the `where` clauses match, as IGDB counts them
+   * at `${endpoint}/count`. Only the `where` clauses are sent: a count has no
+   * fields, sort or page (#1450).
+   */
+  async count(endpoint: string, signal?: AbortSignal): Promise<number> {
+    const body = this.wheres.length === 0 ? '' : `${this.wheres.join(';')};`;
+    const answer: unknown = await (await this.post(`${endpoint}/count`, body, signal)).json();
+    const parsed = igdbCountAnswerSchema.safeParse(answer);
+
+    if (!parsed.success) {
+      throw new Error('IGDB answered a count that is not a whole number of 0 or more');
+    }
+
+    return parsed.data.count;
+  }
+
+  private async post(endpoint: string, body: string, signal?: AbortSignal): Promise<Response> {
     const response = await this.options.fetch(`${this.options.baseUrl ?? IGDB_BASE_URL}${endpoint}`, {
       method: 'POST',
       headers: {
@@ -99,7 +127,7 @@ export class IgdbQuery implements IGDBClient {
         authorization: `Bearer ${this.options.accessToken}`,
         accept: 'application/json',
       },
-      body: this.toString(),
+      body,
       signal,
     });
 
@@ -108,7 +136,6 @@ export class IgdbQuery implements IGDBClient {
       throw new IgdbHttpError(response.status, endpoint);
     }
 
-    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- data from outside the process; parse it through a schema (#1322)
-    return { data: (await response.json()) as T[] };
+    return response;
   }
 }

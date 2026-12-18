@@ -36,6 +36,11 @@ const search = (driver: BoardGameGeekDriver) =>
 const fetchGame = (driver: BoardGameGeekDriver) =>
   firstValueFrom(driver.fetchGame({ correlationId: 'c', externalId: '13' }));
 
+const fetchFamilyGames = (driver: BoardGameGeekDriver) =>
+  firstValueFrom(
+    driver.fetchFamilyGames({ correlationId: 'c', familyExternalId: '60542', limit: 20, offset: 0 }).pipe(toArray()),
+  );
+
 const fetchExpansions = (driver: BoardGameGeekDriver) =>
   firstValueFrom(driver.fetchExpansions({ correlationId: 'c', baseExternalId: '13' }).pipe(toArray()));
 
@@ -63,6 +68,12 @@ describe('BoardGameGeekDriver when BGG throttles past its retry (#1770)', () => 
 
     it('answers an expansion list RATE_LIMITED with the wait it used, alone', async () => {
       await expect(fetchExpansions(driverOver(alwaysThrottled()))).resolves.toEqual([
+        { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED, retryAfterMs: 1 },
+      ]);
+    });
+
+    it("answers a family's page RATE_LIMITED with the wait it used, alone (#1450)", async () => {
+      await expect(fetchFamilyGames(driverOver(alwaysThrottled()))).resolves.toEqual([
         { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED, retryAfterMs: 1 },
       ]);
     });

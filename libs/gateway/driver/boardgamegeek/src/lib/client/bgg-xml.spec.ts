@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseSearch, parseThings, parseUser } from './bgg-xml';
+import { parseFamilies, parseSearch, parseThings, parseUser } from './bgg-xml';
 
 /**
  * A live `thing` answer from 2026-10-22, trimmed to one game (Tzolk'in): its
@@ -205,5 +205,111 @@ describe('parseUser', () => {
 
   it('fails on an answer with no user element, so a proxy page never reads as an unknown user', () => {
     expect(() => parseUser('<html><body>Please wait</body></html>')).toThrow('BGG answered without a <user> document');
+  });
+});
+
+/** A `/family` answer holding one family item of `inner`'s name and links. */
+const familyXml = (inner: string, id = 60542) =>
+  `<?xml version="1.0" encoding="utf-8"?><items termsofuse="https://boardgamegeek.com/xmlapi/termsofuse">` +
+  `<item type="boardgamefamily" id="${id}">${inner}</item></items>`;
+
+const member = (id: number) => `<link type="boardgamefamily" id="${id}" value="Member ${id}" inbound="true"/>`;
+
+describe('parseFamilies (#1450)', () => {
+  // Reads the answer recorded live from BGG, so it fails until that is recorded.
+  it("reads the recorded answer for Tzolk'in's family: its id, its prefixed name and its members", () => {
+    const [family] = parseFamilies(
+      readFileSync(join(__dirname, '../../testing/fixtures/family__id=60542__type=boardgamefamily.xml'), 'utf8'),
+    );
+
+    expect(family.id).toBe(60542);
+    expect(family.name).toMatch(/^Game: Tzolk/);
+    expect([...family.memberIds].sort((a, b) => a - b)).toEqual([126163, 134380, 142580, 143065, 149801]);
+  });
+
+  it('reads the families in an answer, each with its id, its name as sent and its members in BGG’s order', () => {
+    expect(
+      parseFamilies(
+        familyXml(`<name type="primary" sortindex="1" value="Game: Tzolk&#039;in"/>${member(7)}${member(3)}`),
+      ),
+    ).toEqual([{ id: 60542, name: 'Game: Tzolk&#039;in', memberIds: [7, 3] }]);
+  });
+
+  it('reads the primary name when an alternate one comes first', () => {
+    const [family] = parseFamilies(
+      familyXml(
+        '<name type="alternate" sortindex="1" value="Theme: Not This One"/>' +
+          '<name type="primary" sortindex="1" value="Series: Catan"/>' +
+          member(1),
+      ),
+    );
+
+    expect(family.name).toBe('Series: Catan');
+    expect(family.memberIds).toEqual([1]);
+  });
+
+  it('counts a member the links repeat once', () => {
+    const [family] = parseFamilies(
+      familyXml(`<name type="primary" sortindex="1" value="Game: Catan"/>${member(5)}${member(6)}${member(5)}`),
+    );
+
+    expect(family.memberIds).toEqual([5, 6]);
+  });
+
+  it('counts only the links that point at a member, those marked inbound', () => {
+    const [family] = parseFamilies(
+      familyXml(
+        '<name type="primary" sortindex="1" value="Game: Catan"/>' +
+          '<link type="boardgamefamily" id="8" value="Not a member"/>' +
+          member(9),
+      ),
+    );
+
+    expect(family.memberIds).toEqual([9]);
+  });
+
+  // BGG files its topics, Theme and Components among them, as families too, and
+  // some hold thousands of games: their members are never collected (#1395).
+  it.each(['Theme: Colonial', 'Components: Hexagonal Tiles', 'Admin: Better Description Needed', 'No prefix at all'])(
+    'collects no member of %p, which is no series or universe',
+    (name) => {
+      const [family] = parseFamilies(
+        familyXml(`<name type="primary" sortindex="1" value="${name}"/>${member(1)}${member(2)}`),
+      );
+
+      expect(family).toEqual({ id: 60542, name, memberIds: [] });
+    },
+  );
+
+  it('reads the name before it decides, so an encoded prefix is read as the text a person reads', () => {
+    const [family] = parseFamilies(
+      familyXml(`<name type="primary" sortindex="1" value="Series&#58; Catan"/>${member(1)}`),
+    );
+
+    expect(family.memberIds).toEqual([1]);
+  });
+
+  it('reads an item with no name as one with no members', () => {
+    expect(parseFamilies(familyXml(member(1)))).toEqual([{ id: 60542, name: '', memberIds: [] }]);
+  });
+
+  it('leaves out a member whose id is not a positive whole number', () => {
+    const [family] = parseFamilies(
+      familyXml(
+        `<name type="primary" sortindex="1" value="Game: Catan"/>${member(4)}` +
+          '<link type="boardgamefamily" id="abc" value="x" inbound="true"/>' +
+          '<link type="boardgamefamily" id="-3" value="x" inbound="true"/>',
+      ),
+    );
+
+    expect(family.memberIds).toEqual([4]);
+  });
+
+  it('reads an answer with no item as no families', () => {
+    expect(parseFamilies('<?xml version="1.0" encoding="utf-8"?><items termsofuse=""></items>')).toEqual([]);
+  });
+
+  it('fails on an answer with no items document, so a proxy page never reads as no family', () => {
+    expect(() => parseFamilies('<html><body>Please wait</body></html>')).toThrow('BGG answered without an <items>');
   });
 });

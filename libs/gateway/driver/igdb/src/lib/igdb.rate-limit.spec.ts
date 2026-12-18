@@ -71,6 +71,45 @@ describe('IgdbDriver when IGDB throttles past its retry (#1770)', () => {
     ]);
   });
 
+  // The count's 429 is the family page's: the page that already answered is
+  // dropped, so no game goes out with no total behind it (#1450).
+  it("answers a family's page RATE_LIMITED, alone, when the count is throttled after the page answered", async () => {
+    const fetch = createFakeFetch(({ url }) => {
+      if (url.host !== 'api.igdb.com') {
+        return { body: TOKEN };
+      }
+
+      return url.pathname.endsWith('/count')
+        ? { status: 429, statusText: 'Too Many Requests' }
+        : { body: JSON.stringify([{ id: 9001, name: 'Game', game_type: 0 }]) };
+    });
+    const driver = await started(fetch);
+
+    await expect(
+      firstValueFrom(
+        driver
+          .fetchFamilyGames({ correlationId: 'c', familyExternalId: 'franchise:7', limit: 20, offset: 0 })
+          .pipe(toArray()),
+      ),
+    ).resolves.toEqual([
+      { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED, retryAfterMs: 1 },
+    ]);
+  });
+
+  it("answers a family's page RATE_LIMITED, alone, when the page is throttled", async () => {
+    const driver = await started(throttled());
+
+    await expect(
+      firstValueFrom(
+        driver
+          .fetchFamilyGames({ correlationId: 'c', familyExternalId: 'collection:7', limit: 20, offset: 0 })
+          .pipe(toArray()),
+      ),
+    ).resolves.toEqual([
+      { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED, retryAfterMs: 1 },
+    ]);
+  });
+
   describe('other failures', () => {
     it('still answer a search and a fetch ERROR', async () => {
       const driver = await started(igdbAnswering({ status: 500, statusText: 'Internal Server Error' }));

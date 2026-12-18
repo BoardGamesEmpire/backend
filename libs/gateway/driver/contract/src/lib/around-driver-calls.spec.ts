@@ -19,6 +19,7 @@ function fakeDriver(): jest.Mocked<DataGatewayDriver> {
     fetchGame: answer('fetchGame'),
     fetchGames: answer('fetchGames'),
     fetchExpansions: answer('fetchExpansions'),
+    fetchFamilyGames: answer('fetchFamilyGames'),
     listLanguages: answer('listLanguages'),
     listPlatforms: answer('listPlatforms'),
     listCategories: answer('listCategories'),

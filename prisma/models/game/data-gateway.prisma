@@ -98,6 +98,7 @@ enum DataGatewayCapability {
   ListMechanics
   FetchGames
   FindUpstreamAccount
+  FetchFamilyGames
 
   @@map("data_gateway_capabilities")
 }

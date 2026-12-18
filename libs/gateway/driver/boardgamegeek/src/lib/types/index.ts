@@ -194,6 +194,25 @@ export interface BggVersion {
 }
 
 /**
+ * A family in a `/family` answer: its id, its primary name as BGG sent it
+ * (a "<Prefix>: <name>" text, still entity-encoded), and the ids of the games
+ * it lists, deduplicated and in BGG's order. A family whose prefix is no
+ * series or universe has no member ids, though BGG lists some: the answer
+ * keeps only what the driver may send (#1395, #1450). BGG gives a member's
+ * link a type that doesn't tell a game from an accessory, so a member id may
+ * be a thing that is no game.
+ */
+export interface BggFamily {
+  id: number;
+
+  /** The ids of its member games. Empty when its prefix is no series or universe. */
+  memberIds: number[];
+
+  /** Empty when the answer gave none. */
+  name: BggText;
+}
+
+/**
  * A user in a `/user` answer, as BGG wrote it. BGG answers a name it doesn't
  * know with a `<user>` element that has an empty `id`, which reads as no user
  * (#1226).

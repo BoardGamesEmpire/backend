@@ -15,7 +15,7 @@ import * as proto from '@boardgamesempire/proto-gateway';
 import { Logger } from '@nestjs/common';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Observable } from 'rxjs';
-import { from, lastValueFrom, toArray } from 'rxjs';
+import { concat, from, lastValueFrom, of, throwError, toArray } from 'rxjs';
 import { GatewayGameSearchService } from './gateway-game-search.service';
 
 const {
@@ -69,14 +69,20 @@ const unclassified: proto.GameSearchData = {
 
 interface ScriptedStreams {
   fetchExpansions?: proto.GatewaySearchResult[];
+  fetchFamilyGames?: proto.GatewaySearchResult[];
   searchGames?: proto.GatewaySearchResult[];
 }
 
 /** A driver whose streams are exactly the given frames, for statuses the fixture-backed driver never produces. */
-const scriptedDriver = ({ searchGames = [], fetchExpansions = [] }: ScriptedStreams): DataGatewayDriver =>
+const scriptedDriver = ({
+  searchGames = [],
+  fetchExpansions = [],
+  fetchFamilyGames = [],
+}: ScriptedStreams): DataGatewayDriver =>
   Object.assign(new InMemoryGatewayDriver(), {
     searchGames: () => from(searchGames),
     fetchExpansions: () => from(fetchExpansions),
+    fetchFamilyGames: () => from(fetchFamilyGames),
   });
 
 const EVERY_CAPABILITY = Object.values(DataGatewayCapability);
@@ -1020,7 +1026,7 @@ describe('GatewayGameSearchService', () => {
         const frames = await collect(service.searchGames(searchRequest()));
 
         expect(frames.at(-1)).toEqual({ correlationId: 'corr-1', gatewayId: 'bgg', status: SOURCE_DONE });
-        expect(warn).toHaveBeenCalledWith('Search cache write failed for gateway bgg: cache down');
+        expect(warn).toHaveBeenCalledWith('Search cache write failed for DataGateway bgg: cache down');
       } finally {
         warn.mockRestore();
       }
@@ -1135,18 +1141,21 @@ describe('GatewayGameSearchService', () => {
       });
     });
 
-    it('answers an unreachable gateway with an ERROR response instead of failing the stream', async () => {
+    // A DataGateway that can't be resolved answers UNAVAILABLE, as the
+    // expansions and family lists answer it, so a caller reads it the same
+    // way on every route (#1450).
+    it('answers an unreachable DataGateway as UNAVAILABLE instead of failing the stream', async () => {
       const response = await lastValueFrom(service.fetchGame(fetchRequest('steam', '13')));
 
       expect(response).toEqual({
         correlationId: 'corr-2',
         gatewayId: 'steam',
-        status: ERROR,
-        message: 'No connection established for gateway steam.',
+        status: UNAVAILABLE,
+        message: 'DataGateway steam is not connected',
       });
     });
 
-    it('answers a DataGateway that may not fetch with an ERROR response saying why', async () => {
+    it('answers a DataGateway that may not fetch as UNAVAILABLE, saying why', async () => {
       registry.register('bgg', new InMemoryGatewayDriver({ games: [catanData] }), [DataGatewayCapability.Search]);
 
       const response = await lastValueFrom(service.fetchGame(fetchRequest('bgg', '13')));
@@ -1154,9 +1163,24 @@ describe('GatewayGameSearchService', () => {
       expect(response).toEqual({
         correlationId: 'corr-2',
         gatewayId: 'bgg',
-        status: ERROR,
+        status: UNAVAILABLE,
         message: `DataGateway bgg doesn't declare Fetch`,
       });
+    });
+
+    it('answers ERROR, not UNAVAILABLE, for a DataGateway whose call fails once it’s asked', async () => {
+      registry.register(
+        'bgg',
+        Object.assign(new InMemoryGatewayDriver({ games: [catanData] }), {
+          fetchGame: () => {
+            throw new Error('driver broke');
+          },
+        }),
+      );
+
+      const response = await lastValueFrom(service.fetchGame(fetchRequest('bgg', '13')));
+
+      expect(response).toEqual({ correlationId: 'corr-2', gatewayId: 'bgg', status: ERROR, message: 'driver broke' });
     });
 
     it('answers a failing gateway with an ERROR response carrying the failure', async () => {
@@ -1631,6 +1655,34 @@ describe('GatewayGameSearchService', () => {
       expect(cache.get).not.toHaveBeenCalled();
     });
 
+    // Rows replay in the order the DataGateway sent them, though their
+    // catalog lookups finish in another order (#1450).
+    it('replays an expansion list in the order the DataGateway sent it', async () => {
+      const games = Array.from({ length: 12 }, (_, i) => searchHit(String(400 + i), `Expansion ${i}`));
+      registry.register(
+        'bgg',
+        scriptedDriver({
+          fetchExpansions: [
+            ...games.map((game): proto.GatewaySearchResult => ({ correlationId: 'corr-3', status: RESULT, game })),
+            { correlationId: 'corr-3', status: SOURCE_DONE },
+          ],
+        }),
+      );
+      await collect(service.fetchExpansions(expansionsRequest()));
+
+      // The first rows' lookups are the slowest.
+      db.gameSource.findUnique.mockImplementation((async ({ where }: SourceLookup) => {
+        await delay(412 - Number(where.gatewayId_externalId.externalId));
+        return null;
+      }) as never);
+      const fromCache = await collect(service.fetchExpansions(expansionsRequest()));
+
+      expect(fromCache.map((frame) => frame.game?.externalId)).toEqual([
+        ...games.map((game) => game.externalId),
+        undefined,
+      ]);
+    });
+
     it('asks the DataGateway when the cache read fails', async () => {
       const { driver, asked } = listingSeafarers();
       registry.register('bgg', driver);
@@ -1641,6 +1693,427 @@ describe('GatewayGameSearchService', () => {
       expect(cache.get).toHaveBeenCalledWith('bge:expansions:bgg:13:en::');
       expect(asked).toHaveBeenCalledTimes(1);
       expect(frames).toContainEqual(expect.objectContaining({ status: RESULT, game: seafarers }));
+    });
+  });
+
+  /**
+   * #1450. A family's games are asked for a page at a time, and each page is
+   * cached for 5 minutes, as an expansion list is. The family's total rides on
+   * the SOURCE_DONE frame, live and on replay.
+   */
+  describe('fetchFamilyGames', () => {
+    const catanJunior = searchHit('29368', 'Catan Junior');
+    const starfarers = searchHit('3972', 'Catan: Starfarers');
+
+    const familyRequest = (
+      overrides: Partial<proto.CoordinatorFetchFamilyGamesRequest> = {},
+    ): proto.CoordinatorFetchFamilyGamesRequest => ({
+      correlationId: 'corr-4',
+      gatewayId: 'bgg',
+      familyExternalId: '3',
+      locale: 'en',
+      limit: 20,
+      offset: 0,
+      ...overrides,
+    });
+
+    /** A DataGateway that sends `frames` for any family; `asked` counts its calls. */
+    const answering = (frames: proto.GatewaySearchResult[]) => {
+      const driver = scriptedDriver({ fetchFamilyGames: frames });
+      const asked = jest.spyOn(driver, 'fetchFamilyGames');
+
+      return { driver, asked };
+    };
+
+    /** Two of the family's 37 games, then SOURCE_DONE with the total, as BGG and IGDB answer. */
+    const twoOf37 = (): proto.GatewaySearchResult[] => [
+      { correlationId: 'corr-4', status: RESULT, game: catanJunior },
+      { correlationId: 'corr-4', status: RESULT, game: starfarers },
+      { correlationId: 'corr-4', status: SOURCE_DONE, total: 37 },
+    ];
+
+    it('sends the page’s games, then SOURCE_DONE with the family’s total, and caches the page', async () => {
+      registry.register('bgg', answering(twoOf37()).driver);
+      imported.set('bgg:29368', 'game-junior');
+
+      const frames = await collect(service.fetchFamilyGames(familyRequest()));
+
+      expect(frames).toEqual([
+        {
+          correlationId: 'corr-4',
+          gatewayId: 'bgg',
+          status: RESULT,
+          game: catanJunior,
+          inSystem: true,
+          gameId: 'game-junior',
+        },
+        { correlationId: 'corr-4', gatewayId: 'bgg', status: RESULT, game: starfarers, inSystem: false },
+        { correlationId: 'corr-4', gatewayId: 'bgg', status: SOURCE_DONE, total: 37 },
+      ]);
+      expect(cache.set).toHaveBeenCalledWith(
+        'bge:families:bgg:3:en:20:0',
+        { games: [catanJunior, starfarers], total: 37 },
+        5 * 60 * 1000,
+      );
+    });
+
+    // A user is waiting on screen for the list (#925).
+    it('asks the DataGateway for the family’s page as live traffic', async () => {
+      const { driver, asked } = answering(twoOf37());
+      registry.register('bgg', driver);
+
+      await collect(service.fetchFamilyGames(familyRequest({ limit: 5, offset: 10 })));
+
+      expect(asked).toHaveBeenCalledWith({
+        correlationId: 'corr-4',
+        familyExternalId: '3',
+        locale: 'en',
+        limit: 5,
+        offset: 10,
+        trafficClass: proto.TrafficClass.TRAFFIC_CLASS_LIVE,
+      });
+    });
+
+    it('replays a page from the cache with its total, without asking the DataGateway again', async () => {
+      const { driver, asked } = answering(twoOf37());
+      registry.register('bgg', driver);
+
+      const live = await collect(service.fetchFamilyGames(familyRequest()));
+      const fromCache = await collect(service.fetchFamilyGames(familyRequest()));
+
+      expect(asked).toHaveBeenCalledTimes(1);
+      expect(fromCache).toEqual(live);
+      expect(fromCache.at(-1)).toEqual({ correlationId: 'corr-4', gatewayId: 'bgg', status: SOURCE_DONE, total: 37 });
+    });
+
+    it('marks a game imported since the page was cached', async () => {
+      const { driver, asked } = answering(twoOf37());
+      registry.register('bgg', driver);
+      await collect(service.fetchFamilyGames(familyRequest()));
+
+      imported.set('bgg:3972', 'game-starfarers');
+      const fromCache = await collect(service.fetchFamilyGames(familyRequest()));
+
+      expect(asked).toHaveBeenCalledTimes(1);
+      expect(fromCache).toContainEqual(
+        expect.objectContaining({ game: starfarers, inSystem: true, gameId: 'game-starfarers' }),
+      );
+    });
+
+    it('asks the DataGateway again for another page, locale or family', async () => {
+      const { driver, asked } = answering(twoOf37());
+      registry.register('bgg', driver);
+
+      await collect(service.fetchFamilyGames(familyRequest()));
+      await collect(service.fetchFamilyGames(familyRequest({ offset: 20 })));
+      await collect(service.fetchFamilyGames(familyRequest({ limit: 10 })));
+      await collect(service.fetchFamilyGames(familyRequest({ locale: 'de' })));
+      await collect(service.fetchFamilyGames(familyRequest({ familyExternalId: '4' })));
+
+      expect(asked).toHaveBeenCalledTimes(5);
+    });
+
+    // IGDB's family ids carry their kind (#1395), so the id is encoded into
+    // the key rather than splitting it at the colon.
+    it('keys the cache by DataGateway, encoded family ID, locale, limit and offset', async () => {
+      registry.register('igdb', answering(twoOf37()).driver);
+
+      await collect(
+        service.fetchFamilyGames(
+          familyRequest({ gatewayId: 'igdb', familyExternalId: 'franchise:12', locale: undefined, offset: 20 }),
+        ),
+      );
+
+      expect(cache.get).toHaveBeenCalledWith('bge:families:igdb:franchise%3A12::20:20');
+    });
+
+    it('answers a family with a total of 0 with that total, live and on replay, not without one', async () => {
+      const { driver, asked } = answering([{ correlationId: 'corr-4', status: SOURCE_DONE, total: 0 }]);
+      registry.register('bgg', driver);
+
+      const live = await collect(service.fetchFamilyGames(familyRequest()));
+      const fromCache = await collect(service.fetchFamilyGames(familyRequest()));
+
+      // Tested against undefined, not for truthiness: 0 says the family is
+      // empty, and no total says its size is unknown (#1450).
+      expect(live).toEqual([{ correlationId: 'corr-4', gatewayId: 'bgg', status: SOURCE_DONE, total: 0 }]);
+      expect(asked).toHaveBeenCalledTimes(1);
+      expect(fromCache).toEqual([{ correlationId: 'corr-4', gatewayId: 'bgg', status: SOURCE_DONE, total: 0 }]);
+    });
+
+    it('replays a page the DataGateway sent no total for without one', async () => {
+      registry.register(
+        'bgg',
+        answering([
+          { correlationId: 'corr-4', status: RESULT, game: catanJunior },
+          { correlationId: 'corr-4', status: SOURCE_DONE },
+        ]).driver,
+      );
+
+      await collect(service.fetchFamilyGames(familyRequest()));
+      const fromCache = await collect(service.fetchFamilyGames(familyRequest()));
+
+      expect(cache.set).toHaveBeenCalledWith('bge:families:bgg:3:en:20:0', { games: [catanJunior] }, 5 * 60 * 1000);
+      expect(fromCache.at(-1)).toEqual({ correlationId: 'corr-4', gatewayId: 'bgg', status: SOURCE_DONE });
+    });
+
+    // A page past the end is an empty page with the total still set, never
+    // an error (#1450). Not caching it keeps a sweep of offsets from filling
+    // the cache with empty pages. An offset equal to the total is the first
+    // offset past the end.
+    it.each([
+      ['past the total', 40],
+      ['at the total', 37],
+    ])('answers a page %s with no games and the total, and doesn’t cache it', async (_, offset) => {
+      const { driver, asked } = answering([{ correlationId: 'corr-4', status: SOURCE_DONE, total: 37 }]);
+      registry.register('bgg', driver);
+
+      const frames = await collect(service.fetchFamilyGames(familyRequest({ offset })));
+      await collect(service.fetchFamilyGames(familyRequest({ offset })));
+
+      expect(frames).toEqual([{ correlationId: 'corr-4', gatewayId: 'bgg', status: SOURCE_DONE, total: 37 }]);
+      expect(cache.set).not.toHaveBeenCalled();
+      expect(asked).toHaveBeenCalledTimes(2);
+    });
+
+    // With no total, an empty page after the first is taken to be past the
+    // end, so a sweep of offsets fills the cache no more than with one (#1450).
+    it('doesn’t cache an empty page after the first that the DataGateway sent no total for', async () => {
+      const { driver, asked } = answering([{ correlationId: 'corr-4', status: SOURCE_DONE }]);
+      registry.register('bgg', driver);
+
+      const frames = await collect(service.fetchFamilyGames(familyRequest({ offset: 40 })));
+      await collect(service.fetchFamilyGames(familyRequest({ offset: 40 })));
+
+      expect(frames).toEqual([{ correlationId: 'corr-4', gatewayId: 'bgg', status: SOURCE_DONE }]);
+      expect(cache.set).not.toHaveBeenCalled();
+      expect(asked).toHaveBeenCalledTimes(2);
+    });
+
+    it('caches a page after the first that the DataGateway sent games and no total for', async () => {
+      registry.register(
+        'bgg',
+        answering([
+          { correlationId: 'corr-4', status: RESULT, game: catanJunior },
+          { correlationId: 'corr-4', status: SOURCE_DONE },
+        ]).driver,
+      );
+
+      await collect(service.fetchFamilyGames(familyRequest({ offset: 40 })));
+
+      expect(cache.set).toHaveBeenCalledWith('bge:families:bgg:3:en:20:40', { games: [catanJunior] }, 5 * 60 * 1000);
+    });
+
+    it('caches the last page, whose offset is below the total', async () => {
+      registry.register(
+        'bgg',
+        answering([
+          { correlationId: 'corr-4', status: RESULT, game: catanJunior },
+          { correlationId: 'corr-4', status: SOURCE_DONE, total: 37 },
+        ]).driver,
+      );
+
+      await collect(service.fetchFamilyGames(familyRequest({ offset: 36 })));
+
+      expect(cache.set).toHaveBeenCalledWith(
+        'bge:families:bgg:3:en:20:36',
+        { games: [catanJunior], total: 37 },
+        5 * 60 * 1000,
+      );
+    });
+
+    // A replayed page sends its rows in the order the live answer did, though
+    // their catalog lookups finish in another order, so a client paging the
+    // list doesn't see it shuffle (#1450).
+    it('replays a page’s rows in the order the DataGateway sent them', async () => {
+      const games = Array.from({ length: 12 }, (_, i) => searchHit(String(100 + i), `Game ${i}`));
+      registry.register(
+        'bgg',
+        answering([
+          ...games.map((game): proto.GatewaySearchResult => ({ correlationId: 'corr-4', status: RESULT, game })),
+          { correlationId: 'corr-4', status: SOURCE_DONE, total: 12 },
+        ]).driver,
+      );
+      await collect(service.fetchFamilyGames(familyRequest()));
+
+      // The first rows' lookups are the slowest.
+      db.gameSource.findUnique.mockImplementation((async ({ where }: SourceLookup) => {
+        await delay(112 - Number(where.gatewayId_externalId.externalId));
+        return null;
+      }) as never);
+      const fromCache = await collect(service.fetchFamilyGames(familyRequest()));
+
+      expect(fromCache.map((frame) => frame.game?.externalId)).toEqual([
+        ...games.map((game) => game.externalId),
+        undefined,
+      ]);
+    });
+
+    it('does not cache a page the DataGateway reported a problem in', async () => {
+      registry.register(
+        'bgg',
+        answering([
+          { correlationId: 'corr-4', status: RESULT, game: catanJunior },
+          { correlationId: 'corr-4', status: RATE_LIMITED, message: 'slow down', retryAfterMs: 30_000 },
+          { correlationId: 'corr-4', status: SOURCE_DONE, total: 37 },
+        ]).driver,
+      );
+
+      const frames = await collect(service.fetchFamilyGames(familyRequest()));
+
+      expect(frames).toContainEqual({
+        correlationId: 'corr-4',
+        gatewayId: 'bgg',
+        status: RATE_LIMITED,
+        message: 'slow down',
+        retryAfterMs: 30_000,
+      });
+      expect(cache.set).not.toHaveBeenCalled();
+    });
+
+    it('does not cache a page that ends in ERROR', async () => {
+      registry.register(
+        'bgg',
+        answering([
+          { correlationId: 'corr-4', status: RESULT, game: catanJunior },
+          { correlationId: 'corr-4', status: ERROR, message: 'upstream broke' },
+        ]).driver,
+      );
+
+      const frames = await collect(service.fetchFamilyGames(familyRequest()));
+
+      expect(frames.at(-1)).toEqual({
+        correlationId: 'corr-4',
+        gatewayId: 'bgg',
+        status: ERROR,
+        message: 'upstream broke',
+      });
+      expect(cache.set).not.toHaveBeenCalled();
+    });
+
+    it('answers ERROR, and caches nothing, when the DataGateway’s stream fails', async () => {
+      const driver = Object.assign(new InMemoryGatewayDriver(), {
+        fetchFamilyGames: () =>
+          concat(
+            of<proto.GatewaySearchResult>({ correlationId: 'corr-4', status: RESULT, game: catanJunior }),
+            throwError(() => new Error('stream reset')),
+          ),
+      });
+      registry.register('bgg', driver);
+
+      const frames = await collect(service.fetchFamilyGames(familyRequest()));
+
+      expect(frames.at(-1)).toEqual({
+        correlationId: 'corr-4',
+        gatewayId: 'bgg',
+        status: ERROR,
+        message: 'stream reset',
+      });
+      expect(cache.set).not.toHaveBeenCalled();
+    });
+
+    // gRPC is the coordinator's own trust boundary, and a plugin DataGateway
+    // gets whatever paging it's sent, so the coordinator checks it itself.
+    it.each([
+      ['a limit of 0', { limit: 0 }],
+      ['a limit of 51', { limit: 51 }],
+      ['a fractional limit', { limit: 1.5 }],
+      ['an offset of -1', { offset: -1 }],
+      ['an offset of 100001', { offset: 100_001 }],
+    ])('answers ERROR for %s without asking the DataGateway', async (_, paging) => {
+      const { driver, asked } = answering(twoOf37());
+      registry.register('bgg', driver);
+
+      const frames = await collect(service.fetchFamilyGames(familyRequest(paging)));
+
+      expect(frames).toEqual([
+        expect.objectContaining({
+          correlationId: 'corr-4',
+          gatewayId: 'bgg',
+          status: ERROR,
+          message: expect.any(String),
+        }),
+      ]);
+      expect(asked).not.toHaveBeenCalled();
+      expect(registry.resolved).toEqual([]);
+    });
+
+    it.each([
+      ['a limit of 1 and an offset of 0', { limit: 1, offset: 0 }],
+      ['a limit of 50 and an offset of 100000', { limit: 50, offset: 100_000 }],
+    ])('asks the DataGateway for %s', async (_, paging) => {
+      const { driver, asked } = answering(twoOf37());
+      registry.register('bgg', driver);
+
+      await collect(service.fetchFamilyGames(familyRequest(paging)));
+
+      expect(asked).toHaveBeenCalledWith(expect.objectContaining(paging));
+    });
+
+    it('answers UNAVAILABLE, saying why, for a DataGateway that may not list a family’s games', async () => {
+      registry.register('bgg', answering(twoOf37()).driver, [
+        DataGatewayCapability.Search,
+        DataGatewayCapability.Fetch,
+        DataGatewayCapability.FetchExpansions,
+      ]);
+
+      const frames = await collect(service.fetchFamilyGames(familyRequest()));
+
+      expect(frames).toEqual([
+        {
+          correlationId: 'corr-4',
+          gatewayId: 'bgg',
+          status: UNAVAILABLE,
+          message: `DataGateway bgg doesn't declare FetchFamilyGames`,
+        },
+      ]);
+    });
+
+    it('answers UNAVAILABLE for a DataGateway it cannot reach, not as a family with no games', async () => {
+      const frames = await collect(service.fetchFamilyGames(familyRequest()));
+
+      expect(frames).toEqual([
+        {
+          correlationId: 'corr-4',
+          gatewayId: 'bgg',
+          status: UNAVAILABLE,
+          message: 'DataGateway bgg is not connected',
+        },
+      ]);
+    });
+
+    it('answers UNAVAILABLE, not the cached page, once the DataGateway may no longer list a family’s games', async () => {
+      registry.register('bgg', answering(twoOf37()).driver);
+      await collect(service.fetchFamilyGames(familyRequest()));
+
+      registry.register('bgg', answering(twoOf37()).driver, [DataGatewayCapability.Search]);
+      cache.get.mockClear();
+      const frames = await collect(service.fetchFamilyGames(familyRequest()));
+
+      expect(frames).toEqual([expect.objectContaining({ status: UNAVAILABLE })]);
+      expect(cache.get).not.toHaveBeenCalled();
+    });
+
+    it('asks the DataGateway when the cache read fails', async () => {
+      const { driver, asked } = answering(twoOf37());
+      registry.register('bgg', driver);
+      cache.get.mockRejectedValueOnce(new Error('redis down'));
+
+      const frames = await collect(service.fetchFamilyGames(familyRequest()));
+
+      expect(asked).toHaveBeenCalledTimes(1);
+      expect(frames.at(-1)).toEqual(expect.objectContaining({ status: SOURCE_DONE, total: 37 }));
+    });
+
+    it('pages a family from the in-memory reference driver, with its total', async () => {
+      registry.register('bgg', new InMemoryGatewayDriver({ families: { '3': [catan, catanJunior, starfarers] } }));
+
+      const frames = await collect(service.fetchFamilyGames(familyRequest({ limit: 1, offset: 1 })));
+
+      expect(frames).toEqual([
+        { correlationId: 'corr-4', gatewayId: 'bgg', status: RESULT, game: catanJunior, inSystem: false },
+        { correlationId: 'corr-4', gatewayId: 'bgg', status: SOURCE_DONE, total: 3 },
+      ]);
     });
   });
 });

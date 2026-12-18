@@ -125,4 +125,32 @@ describe("BoardGameGeekDriver matches the BoardGameGeek remote DataGateway's rec
 
     expectGolden(golden('expansions-126163.json'), frames);
   });
+
+  // New with #1450, so it has no old app's output to match: its golden is the
+  // driver's own, recorded from BGG's answers (the family and its games).
+  it("fetchFamilyGames for Tzolk'in's family", async () => {
+    const frames = await lastValueFrom(
+      driver.fetchFamilyGames({ correlationId, familyExternalId: '60542', limit: 20, offset: 0 }).pipe(toArray()),
+    );
+
+    expectGolden(golden('family-games-60542.json'), frames);
+  });
+
+  // The pages the driver contract asks for (#1450): its second page-sized
+  // slice, and an offset past the end, which asks BGG for no game.
+  it("fetchFamilyGames for Tzolk'in's family, 2 games from the second", async () => {
+    const frames = await lastValueFrom(
+      driver.fetchFamilyGames({ correlationId, familyExternalId: '60542', limit: 2, offset: 1 }).pipe(toArray()),
+    );
+
+    expectGolden(golden('family-games-60542-page.json'), frames);
+  });
+
+  it("fetchFamilyGames for Tzolk'in's family, past its end", async () => {
+    const frames = await lastValueFrom(
+      driver.fetchFamilyGames({ correlationId, familyExternalId: '60542', limit: 20, offset: 100_000 }).pipe(toArray()),
+    );
+
+    expectGolden(golden('family-games-60542-past-end.json'), frames);
+  });
 });

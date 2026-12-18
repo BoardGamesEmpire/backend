@@ -1,8 +1,10 @@
 import { InvalidExternalIdError } from '@boardgamesempire/gateway-driver-contract';
 import type { IGDBClient, IgdbRequest } from '../client/igdb-client.interface';
 import { GameType } from '../constants';
+import { IGDB_FAMILY_PREFIX } from '../mappers/game.mapper';
 import { resolveLanguageIds } from '../mappers/language.mapper';
 import type { IgdbGame, IgdbSearchNarrowing } from '../types';
+import { IGDB_LIST_PAGE_SIZE } from './vocabulary.requests';
 
 const GAMES_ENDPOINT = '/games';
 
@@ -164,7 +166,7 @@ function releasedBetweenClause({
  * 'en-AU') simply contributes no language clause. Previously an empty language
  * result short-circuited and dropped `whereQuery` entirely, which let the
  * mandatory id/parent_game filter fall away — fetching an arbitrary game or
- * returning up to 50 unrelated expansions.
+ * returning unrelated expansions.
  */
 function includeLanguageFilter(builder: IGDBClient, locale?: string, whereQuery?: string): IGDBClient {
   const languageIds = locale ? resolveLanguageIds(locale) : [];
@@ -213,7 +215,9 @@ export function fetchGameRequest(externalId: string, locale?: string): IgdbReque
 }
 
 /**
- * Fetch all expansions and DLC for a base game.
+ * One page of the expansions and DLC of a base game, by id so the pages
+ * neither overlap nor skip a game, as many as IGDB answers at once (#1092).
+ * The driver asks for the next page until one comes back short.
  *
  * The combined `parent_game | version_parent` filter captures DLC, expansions
  * and standalone expansions. Standalone expansions use `parent_game` too (514
@@ -224,7 +228,11 @@ export function fetchGameRequest(externalId: string, locale?: string): IgdbReque
  *
  * A malformed base id throws here, when the request is built, before any call.
  */
-export function fetchExpansionsRequest(baseExternalId: string, locale?: string): IgdbRequest<IgdbGame[]> {
+export function fetchExpansionsRequest(
+  baseExternalId: string,
+  offset: number,
+  locale?: string,
+): IgdbRequest<IgdbGame[]> {
   const id = parseIgdbExternalId(baseExternalId);
 
   return (client: IGDBClient, signal: AbortSignal) => {
@@ -235,8 +243,89 @@ export function fetchExpansionsRequest(baseExternalId: string, locale?: string):
       locale,
       `(parent_game = '${id}' | version_parent = '${id}') & ${NOT_AN_UPDATE}`,
     )
-      .limit(50)
+      .sort('id', 'asc')
+      .limit(IGDB_LIST_PAGE_SIZE)
+      .offset(offset)
       .request<IgdbGame>(GAMES_ENDPOINT, signal)
       .then((response) => response.data);
   };
+}
+
+/** The IGDB resources a family's external id can name, which `IGDB_FAMILY_PREFIX` spells (#1395). */
+type IgdbFamilyResource = keyof typeof IGDB_FAMILY_PREFIX;
+
+const IGDB_FAMILY_RESOURCES = ['franchise', 'collection'] as const satisfies readonly IgdbFamilyResource[];
+
+/**
+ * The resource and the IGDB id a family's external id names: `franchise:` or
+ * `collection:` followed by an id `parseIgdbExternalId` accepts (#1395). The
+ * external id comes from a user's request and IGDB's query language doesn't
+ * escape what is put into a `where` clause, so anything else throws (#1450).
+ */
+export function parseIgdbFamilyExternalId(externalId: string): { id: number; resource: IgdbFamilyResource } {
+  for (const resource of IGDB_FAMILY_RESOURCES) {
+    const prefix = IGDB_FAMILY_PREFIX[resource];
+
+    if (externalId.startsWith(prefix)) {
+      try {
+        return { resource, id: parseIgdbExternalId(externalId.slice(prefix.length)) };
+      } catch {
+        break;
+      }
+    }
+  }
+
+  throw new Error(
+    `Invalid IGDB family externalId: '${externalId}' — expected 'franchise:' or 'collection:' and a positive integer`,
+  );
+}
+
+/**
+ * The `where` clause for the games of a family, which the page and its count
+ * share so they can't disagree about what the family holds. A franchise's
+ * games are those whose main franchise it is, which IGDB keeps in `franchise`,
+ * and those listing it among `franchises` (#1395). A collection's are those
+ * listing it in `collections`. Updates are left out (#1396), and the whole is
+ * wrapped by `includeLanguageFilter`, as the expansions' is (#1450).
+ */
+function familyGamesWhere(familyExternalId: string): string {
+  const { resource, id } = parseIgdbFamilyExternalId(familyExternalId);
+
+  return resource === 'franchise'
+    ? `(franchise = ${id} | franchises = (${id})) & ${NOT_AN_UPDATE}`
+    : `collections = (${id}) & ${NOT_AN_UPDATE}`;
+}
+
+/**
+ * One page of the games in a family, by id so the pages neither overlap nor
+ * skip a game, as the expansions' are (#1092). A malformed family id throws
+ * here, when the request is built, before any call (#1450).
+ */
+export function fetchFamilyGamesRequest(
+  familyExternalId: string,
+  limit: number,
+  offset: number,
+  locale?: string,
+): IgdbRequest<IgdbGame[]> {
+  const where = familyGamesWhere(familyExternalId);
+
+  return (client: IGDBClient, signal: AbortSignal) =>
+    includeLanguageFilter(client.fields(GAME_SEARCH_FIELDS), locale, where)
+      .sort('id', 'asc')
+      .limit(limit)
+      .offset(offset)
+      .request<IgdbGame>(GAMES_ENDPOINT, signal)
+      .then((response) => response.data);
+}
+
+/**
+ * How many games a family has, by the clause its page is asked with, so the
+ * total counts every page (#1450). A malformed family id throws here, when the
+ * request is built, before any call.
+ */
+export function countFamilyGamesRequest(familyExternalId: string, locale?: string): IgdbRequest<number> {
+  const where = familyGamesWhere(familyExternalId);
+
+  return (client: IGDBClient, signal: AbortSignal) =>
+    includeLanguageFilter(client, locale, where).count(GAMES_ENDPOINT, signal);
 }

@@ -1,0 +1,2494 @@
+[
+  {
+    "id": 1101,
+    "cover": {
+      "id": 89936,
+      "url": "//images.igdb.com/igdb/image/upload/t_thumb/co1xe8.jpg"
+    },
+    "external_games": [
+      {
+        "id": 247027,
+        "uid": "19813",
+        "external_game_source": 14
+      },
+      {
+        "id": 137301,
+        "uid": "21761",
+        "external_game_source": 3
+      }
+    ],
+    "first_release_date": 554774400,
+    "name": "Metroid",
+    "parent_game": 342602,
+    "platforms": [
+      {
+        "id": 52,
+        "abbreviation": "Arcade",
+        "name": "Arcade",
+        "platform_type": 2
+      },
+      {
+        "id": 37,
+        "abbreviation": "3DS",
+        "name": "Nintendo 3DS",
+        "platform_type": 5
+      },
+      {
+        "id": 5,
+        "abbreviation": "Wii",
+        "name": "Wii",
+        "platform_type": 1
+      },
+      {
+        "id": 41,
+        "abbreviation": "WiiU",
+        "name": "Wii U",
+        "platform_type": 1
+      },
+      {
+        "id": 18,
+        "abbreviation": "NES",
+        "name": "Nintendo Entertainment System",
+        "platform_type": 1
+      }
+    ],
+    "summary": "It\u0027s you against the evil Mother Brain in the thrilling battle of Metroid! You\u0027re inside the fortress planet Zebes. The planet of endless secret passageways where the Metroid are multiplying. Left alone the Metroid are harmless. But in the wrong hands they could destroy the galaxy. It\u0027s up to you to prevent the Mother Brain that controls Zebes from using the Metroid for evil purposes. But that won\u0027t be easy. You\u0027ll have to use your spacesuit to absorb valuable energy for your search to gain the use of power items like the Ice Beam, Wave Beam, High Jump Boots and Varia. If you survive, it will be you and your acquired powers against the Mother Brain.",
+    "total_rating": 65.77920523353973,
+    "url": "https://www.igdb.com/games/metroid",
+    "language_supports": [
+      {
+        "id": 473747,
+        "language": {
+          "id": 7,
+          "name": "English",
+          "native_name": "English (US)",
+          "locale": "en-US",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e2f64b8d-425f-28a3-3552-217aa1a955eb"
+        }
+      }
+    ],
+    "game_type": 10
+  },
+  {
+    "id": 1102,
+    "cover": {
+      "id": 89313,
+      "url": "//images.igdb.com/igdb/image/upload/t_thumb/co1wwx.jpg"
+    },
+    "external_games": [
+      {
+        "id": 246610,
+        "uid": "5232",
+        "external_game_source": 14
+      },
+      {
+        "id": 151812,
+        "uid": "5708",
+        "external_game_source": 3
+      }
+    ],
+    "first_release_date": 688953600,
+    "name": "Metroid II: Return of Samus",
+    "platforms": [
+      {
+        "id": 37,
+        "abbreviation": "3DS",
+        "name": "Nintendo 3DS",
+        "platform_type": 5
+      },
+      {
+        "id": 33,
+        "abbreviation": "Game Boy",
+        "name": "Game Boy",
+        "platform_type": 5
+      }
+    ],
+    "summary": "A Sinister Planet Threatens the Galaxy!\n\nBattle through a sprawling underworld, seeking out every last Metroid, and build up your arsenal by discovering mysterious artefacts.\n\nEnjoy new abilities like the Spider Ball, and powerful new weapons like the Plasma Beam, as you attempt to eradicate the Metroids once and for all.",
+    "total_rating": 66.51618602432552,
+    "url": "https://www.igdb.com/games/metroid-ii-return-of-samus",
+    "language_supports": [
+      {
+        "id": 490458,
+        "language": {
+          "id": 7,
+          "name": "English",
+          "native_name": "English (US)",
+          "locale": "en-US",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e2f64b8d-425f-28a3-3552-217aa1a955eb"
+        }
+      }
+    ],
+    "game_type": 0
+  },
+  {
+    "id": 1103,
+    "cover": {
+      "id": 265426,
+      "url": "//images.igdb.com/igdb/image/upload/t_thumb/co5osy.jpg"
+    },
+    "external_games": [
+      {
+        "id": 245374,
+        "uid": "7595",
+        "external_game_source": 14
+      },
+      {
+        "id": 149467,
+        "uid": "8292",
+        "external_game_source": 3
+      }
+    ],
+    "first_release_date": 764035200,
+    "name": "Super Metroid",
+    "platforms": [
+      {
+        "id": 19,
+        "abbreviation": "SNES",
+        "name": "Super Nintendo Entertainment System",
+        "platform_type": 1
+      },
+      {
+        "id": 5,
+        "abbreviation": "Wii",
+        "name": "Wii",
+        "platform_type": 1
+      },
+      {
+        "id": 41,
+        "abbreviation": "WiiU",
+        "name": "Wii U",
+        "platform_type": 1
+      },
+      {
+        "id": 137,
+        "abbreviation": "New 3DS",
+        "name": "New Nintendo 3DS",
+        "platform_type": 5
+      },
+      {
+        "id": 58,
+        "abbreviation": "SFAM",
+        "name": "Super Famicom",
+        "platform_type": 1
+      }
+    ],
+    "summary": "The Space Pirates, merciless agents of the evil Mother Brain, have stolen the last Metroid from a research station, and once again Mother Brain threatens the safety of the galaxy! Samus Aran must don her awesome array of high-tech weaponry to retrieve the deadly Metroid hidden deep within the cave-riddled planet Zebes. Super Metroid features excellent graphics, with a huge variety of enemies and worlds to explore. The side-view action will be familiar to many players, only now there are new weapons and items, including the Grappling Beam, which allows Samus to swing across large chasms, and the X-Ray Scope, which reveals secret passages.",
+    "total_rating": 96.14520686834055,
+    "url": "https://www.igdb.com/games/super-metroid",
+    "language_supports": [
+      {
+        "id": 493474,
+        "language": {
+          "id": 7,
+          "name": "English",
+          "native_name": "English (US)",
+          "locale": "en-US",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e2f64b8d-425f-28a3-3552-217aa1a955eb"
+        }
+      },
+      {
+        "id": 493475,
+        "language": {
+          "id": 12,
+          "name": "French",
+          "native_name": "Français",
+          "locale": "fr-FR",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6a477f36-9248-eae8-6626-5932d6384dbe"
+        }
+      },
+      {
+        "id": 493476,
+        "language": {
+          "id": 27,
+          "name": "German",
+          "native_name": "Deutsch",
+          "locale": "de-DE",
+          "created_at": 1666085793,
+          "updated_at": 1666085793,
+          "checksum": "fc4eae54-cc3c-bcaa-bbc8-580c87d5951c"
+        }
+      },
+      {
+        "id": 796562,
+        "language": {
+          "id": 16,
+          "name": "Japanese",
+          "native_name": "日本語",
+          "locale": "ja-JP",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6e46a214-1fc9-e097-bf2b-b5d3f1187a48"
+        }
+      },
+      {
+        "id": 1021970,
+        "language": {
+          "id": 7,
+          "name": "English",
+          "native_name": "English (US)",
+          "locale": "en-US",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e2f64b8d-425f-28a3-3552-217aa1a955eb"
+        }
+      }
+    ],
+    "game_type": 0
+  },
+  {
+    "id": 1104,
+    "cover": {
+      "id": 181593,
+      "url": "//images.igdb.com/igdb/image/upload/t_thumb/co3w49.jpg"
+    },
+    "external_games": [
+      {
+        "id": 245859,
+        "uid": "9479",
+        "external_game_source": 14
+      },
+      {
+        "id": 147612,
+        "uid": "10323",
+        "external_game_source": 3
+      }
+    ],
+    "first_release_date": 1037491200,
+    "name": "Metroid Fusion",
+    "platforms": [
+      {
+        "id": 37,
+        "abbreviation": "3DS",
+        "name": "Nintendo 3DS",
+        "platform_type": 5
+      },
+      {
+        "id": 41,
+        "abbreviation": "WiiU",
+        "name": "Wii U",
+        "platform_type": 1
+      },
+      {
+        "id": 24,
+        "abbreviation": "GBA",
+        "name": "Game Boy Advance",
+        "platform_type": 5
+      }
+    ],
+    "summary": "Metroid Fusion is a side-scrolling action-adventure game that combines exploration, combat, and progression within a structured environment. Players navigate distinct sectors, acquire new abilities, and unlock access to previously restricted areas as they advance.\nThe game emphasizes guided objectives alongside ability-based traversal, with a focus on atmospheric tension, evolving threats, and progression through upgrades.",
+    "total_rating": 84.72919794691468,
+    "url": "https://www.igdb.com/games/metroid-fusion",
+    "language_supports": [
+      {
+        "id": 473497,
+        "language": {
+          "id": 2,
+          "name": "Chinese (Simplified)",
+          "native_name": "简体中文",
+          "locale": "zh-CN",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "ddcc7457-8939-17a3-9826-ef92d0d72371"
+        }
+      },
+      {
+        "id": 473499,
+        "language": {
+          "id": 16,
+          "name": "Japanese",
+          "native_name": "日本語",
+          "locale": "ja-JP",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6e46a214-1fc9-e097-bf2b-b5d3f1187a48"
+        }
+      },
+      {
+        "id": 473498,
+        "language": {
+          "id": 7,
+          "name": "English",
+          "native_name": "English (US)",
+          "locale": "en-US",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e2f64b8d-425f-28a3-3552-217aa1a955eb"
+        }
+      },
+      {
+        "id": 491895,
+        "language": {
+          "id": 12,
+          "name": "French",
+          "native_name": "Français",
+          "locale": "fr-FR",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6a477f36-9248-eae8-6626-5932d6384dbe"
+        }
+      },
+      {
+        "id": 491896,
+        "language": {
+          "id": 27,
+          "name": "German",
+          "native_name": "Deutsch",
+          "locale": "de-DE",
+          "created_at": 1666085793,
+          "updated_at": 1666085793,
+          "checksum": "fc4eae54-cc3c-bcaa-bbc8-580c87d5951c"
+        }
+      },
+      {
+        "id": 491897,
+        "language": {
+          "id": 15,
+          "name": "Italian",
+          "native_name": "Italiano",
+          "locale": "it-IT",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "52074797-ab02-c337-a805-a3e9969fc0eb"
+        }
+      },
+      {
+        "id": 491898,
+        "language": {
+          "id": 9,
+          "name": "Spanish (Spain)",
+          "native_name": "Español (España)",
+          "locale": "es-ES",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "62657819-b6f2-2beb-786e-78455af2de8f"
+        }
+      }
+    ],
+    "game_type": 0
+  },
+  {
+    "id": 1105,
+    "cover": {
+      "id": 181616,
+      "url": "//images.igdb.com/igdb/image/upload/t_thumb/co3w4w.jpg"
+    },
+    "external_games": [
+      {
+        "id": 245735,
+        "uid": "14198",
+        "external_game_source": 14
+      },
+      {
+        "id": 142938,
+        "uid": "15473",
+        "external_game_source": 3
+      }
+    ],
+    "first_release_date": 1037491200,
+    "name": "Metroid Prime",
+    "platforms": [
+      {
+        "id": 21,
+        "abbreviation": "NGC",
+        "name": "Nintendo GameCube",
+        "platform_type": 1
+      }
+    ],
+    "summary": "A 3D exploration-focused metroidvania with first-person shooting mechanics and the first 3D entry in the Metroid series, Metroid Prime follows Samus Aran after the events of Metroid (1986) as she boards a Space Pirate frigate, then chases her escaping archrival Ridley into the intricately structured Tallon IV, a planet full of deadly wildlife and former home to the advanced and ancient Chozo race.",
+    "total_rating": 93.21447903882901,
+    "url": "https://www.igdb.com/games/metroid-prime",
+    "language_supports": [
+      {
+        "id": 785667,
+        "language": {
+          "id": 7,
+          "name": "English",
+          "native_name": "English (US)",
+          "locale": "en-US",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e2f64b8d-425f-28a3-3552-217aa1a955eb"
+        }
+      },
+      {
+        "id": 785668,
+        "language": {
+          "id": 16,
+          "name": "Japanese",
+          "native_name": "日本語",
+          "locale": "ja-JP",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6e46a214-1fc9-e097-bf2b-b5d3f1187a48"
+        }
+      },
+      {
+        "id": 1221104,
+        "language": {
+          "id": 12,
+          "name": "French",
+          "native_name": "Français",
+          "locale": "fr-FR",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6a477f36-9248-eae8-6626-5932d6384dbe"
+        }
+      },
+      {
+        "id": 1221105,
+        "language": {
+          "id": 8,
+          "name": "English (UK)",
+          "native_name": "English (UK)",
+          "locale": "en-GB",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "9239bea3-9b7a-e4d2-016e-43440fbf8866"
+        }
+      },
+      {
+        "id": 1221106,
+        "language": {
+          "id": 27,
+          "name": "German",
+          "native_name": "Deutsch",
+          "locale": "de-DE",
+          "created_at": 1666085793,
+          "updated_at": 1666085793,
+          "checksum": "fc4eae54-cc3c-bcaa-bbc8-580c87d5951c"
+        }
+      },
+      {
+        "id": 1221107,
+        "language": {
+          "id": 15,
+          "name": "Italian",
+          "native_name": "Italiano",
+          "locale": "it-IT",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "52074797-ab02-c337-a805-a3e9969fc0eb"
+        }
+      },
+      {
+        "id": 1221108,
+        "language": {
+          "id": 9,
+          "name": "Spanish (Spain)",
+          "native_name": "Español (España)",
+          "locale": "es-ES",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "62657819-b6f2-2beb-786e-78455af2de8f"
+        }
+      }
+    ],
+    "game_type": 0
+  },
+  {
+    "id": 1107,
+    "cover": {
+      "id": 87282,
+      "url": "//images.igdb.com/igdb/image/upload/t_thumb/co1vci.jpg"
+    },
+    "external_games": [
+      {
+        "id": 3094665,
+        "uid": "1548985796",
+        "external_game_source": 14
+      },
+      {
+        "id": 141222,
+        "uid": "17356",
+        "external_game_source": 3
+      }
+    ],
+    "first_release_date": 1076284800,
+    "name": "Metroid: Zero Mission",
+    "parent_game": 1101,
+    "platforms": [
+      {
+        "id": 41,
+        "abbreviation": "WiiU",
+        "name": "Wii U",
+        "platform_type": 1
+      },
+      {
+        "id": 24,
+        "abbreviation": "GBA",
+        "name": "Game Boy Advance",
+        "platform_type": 5
+      }
+    ],
+    "summary": "The full story of Samus Aran\u0027s first mission finally unfolds...\n\nThe first Metroid game just scratched the surface of the cataclysmic events on planet Zebes, and at long last the rest of the tale has come to light. Experience the first of Samus\u0027s legendary adventures through all-new cut-scenes and action sequences as the bounty hunter races through the deeps toward her showdown with the leader of the Space Pirates. But will the end of Mother Brain really mean the end of the story...?\n\nCompletion of the game unlocks an emulated version of the original Metroid game. Zero Mission also allow players to unlock the Metroid Fusion picture gallery by linking between Zero Mission and Fusion cartridges via the Game Boy Advance Game Link Cable.",
+    "total_rating": 90.34958684820592,
+    "url": "https://www.igdb.com/games/metroid-zero-mission",
+    "language_supports": [
+      {
+        "id": 473503,
+        "language": {
+          "id": 2,
+          "name": "Chinese (Simplified)",
+          "native_name": "简体中文",
+          "locale": "zh-CN",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "ddcc7457-8939-17a3-9826-ef92d0d72371"
+        }
+      },
+      {
+        "id": 473504,
+        "language": {
+          "id": 16,
+          "name": "Japanese",
+          "native_name": "日本語",
+          "locale": "ja-JP",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6e46a214-1fc9-e097-bf2b-b5d3f1187a48"
+        }
+      },
+      {
+        "id": 473505,
+        "language": {
+          "id": 7,
+          "name": "English",
+          "native_name": "English (US)",
+          "locale": "en-US",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e2f64b8d-425f-28a3-3552-217aa1a955eb"
+        }
+      },
+      {
+        "id": 492868,
+        "language": {
+          "id": 12,
+          "name": "French",
+          "native_name": "Français",
+          "locale": "fr-FR",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6a477f36-9248-eae8-6626-5932d6384dbe"
+        }
+      },
+      {
+        "id": 492869,
+        "language": {
+          "id": 27,
+          "name": "German",
+          "native_name": "Deutsch",
+          "locale": "de-DE",
+          "created_at": 1666085793,
+          "updated_at": 1666085793,
+          "checksum": "fc4eae54-cc3c-bcaa-bbc8-580c87d5951c"
+        }
+      },
+      {
+        "id": 492870,
+        "language": {
+          "id": 15,
+          "name": "Italian",
+          "native_name": "Italiano",
+          "locale": "it-IT",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "52074797-ab02-c337-a805-a3e9969fc0eb"
+        }
+      },
+      {
+        "id": 492871,
+        "language": {
+          "id": 9,
+          "name": "Spanish (Spain)",
+          "native_name": "Español (España)",
+          "locale": "es-ES",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "62657819-b6f2-2beb-786e-78455af2de8f"
+        }
+      }
+    ],
+    "game_type": 8
+  },
+  {
+    "id": 1108,
+    "cover": {
+      "id": 528306,
+      "url": "//images.igdb.com/igdb/image/upload/t_thumb/cobbn6.jpg"
+    },
+    "external_games": [
+      {
+        "id": 245506,
+        "uid": "1459",
+        "external_game_source": 14
+      },
+      {
+        "id": 155557,
+        "uid": "1597",
+        "external_game_source": 3
+      }
+    ],
+    "first_release_date": 1100476800,
+    "name": "Metroid Prime 2: Echoes",
+    "platforms": [
+      {
+        "id": 21,
+        "abbreviation": "NGC",
+        "name": "Nintendo GameCube",
+        "platform_type": 1
+      }
+    ],
+    "summary": "An exploration-driven 3D metroidvania/first-person shooter hybrid and sequel to Metroid Prime (2002) in which Samus lands on Aether, an intricate planet torn into light and dark versions of itself, to help its remaining inhabitants defend against the invaders from its dark incarnation by traversing both the light and dark worlds, acquiring new power-ups and braving oppressive environments.",
+    "total_rating": 82.88739307429854,
+    "url": "https://www.igdb.com/games/metroid-prime-2-echoes",
+    "language_supports": [
+      {
+        "id": 785669,
+        "language": {
+          "id": 7,
+          "name": "English",
+          "native_name": "English (US)",
+          "locale": "en-US",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e2f64b8d-425f-28a3-3552-217aa1a955eb"
+        }
+      },
+      {
+        "id": 785670,
+        "language": {
+          "id": 16,
+          "name": "Japanese",
+          "native_name": "日本語",
+          "locale": "ja-JP",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6e46a214-1fc9-e097-bf2b-b5d3f1187a48"
+        }
+      },
+      {
+        "id": 1221111,
+        "language": {
+          "id": 27,
+          "name": "German",
+          "native_name": "Deutsch",
+          "locale": "de-DE",
+          "created_at": 1666085793,
+          "updated_at": 1666085793,
+          "checksum": "fc4eae54-cc3c-bcaa-bbc8-580c87d5951c"
+        }
+      },
+      {
+        "id": 1221112,
+        "language": {
+          "id": 15,
+          "name": "Italian",
+          "native_name": "Italiano",
+          "locale": "it-IT",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "52074797-ab02-c337-a805-a3e9969fc0eb"
+        }
+      },
+      {
+        "id": 1221113,
+        "language": {
+          "id": 9,
+          "name": "Spanish (Spain)",
+          "native_name": "Español (España)",
+          "locale": "es-ES",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "62657819-b6f2-2beb-786e-78455af2de8f"
+        }
+      },
+      {
+        "id": 1221109,
+        "language": {
+          "id": 8,
+          "name": "English (UK)",
+          "native_name": "English (UK)",
+          "locale": "en-GB",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "9239bea3-9b7a-e4d2-016e-43440fbf8866"
+        }
+      },
+      {
+        "id": 1221110,
+        "language": {
+          "id": 12,
+          "name": "French",
+          "native_name": "Français",
+          "locale": "fr-FR",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6a477f36-9248-eae8-6626-5932d6384dbe"
+        }
+      }
+    ],
+    "game_type": 0
+  },
+  {
+    "id": 1109,
+    "cover": {
+      "id": 89306,
+      "url": "//images.igdb.com/igdb/image/upload/t_thumb/co1wwq.jpg"
+    },
+    "external_games": [
+      {
+        "id": 1868666,
+        "uid": "4981",
+        "external_game_source": 14
+      },
+      {
+        "id": 152064,
+        "uid": "5436",
+        "external_game_source": 3
+      }
+    ],
+    "first_release_date": 1130112000,
+    "name": "Metroid Prime Pinball",
+    "platforms": [
+      {
+        "id": 20,
+        "abbreviation": "NDS",
+        "name": "Nintendo DS",
+        "platform_type": 5
+      }
+    ],
+    "summary": "Samus Aran\u0027s entry into the bumper-and-flipper world is a sleek, sci-fi classic gaming adventure that has her careening into gigantic boss monsters and bouncing through a variety of exciting pinball tables. Play tables across two screens at the same time using the touch screen to nudge the pinball table. Battle deadly enemies and experience a number of special modes such as Clone Machine Multiball and the Wall-Jump Challenge while you blast and bomb your high score into a state of pure pinball pandemonium.",
+    "total_rating": 60.05788888750678,
+    "url": "https://www.igdb.com/games/metroid-prime-pinball",
+    "language_supports": [
+      {
+        "id": 1151887,
+        "language": {
+          "id": 7,
+          "name": "English",
+          "native_name": "English (US)",
+          "locale": "en-US",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e2f64b8d-425f-28a3-3552-217aa1a955eb"
+        }
+      }
+    ],
+    "game_type": 0
+  },
+  {
+    "id": 1110,
+    "cover": {
+      "id": 351569,
+      "url": "//images.igdb.com/igdb/image/upload/t_thumb/co7j9t.jpg"
+    },
+    "external_games": [
+      {
+        "id": 246684,
+        "uid": "5696",
+        "external_game_source": 14
+      },
+      {
+        "id": 151357,
+        "uid": "6215",
+        "external_game_source": 3
+      },
+      {
+        "id": 1934443,
+        "uid": "B07GHYXKD6",
+        "external_game_source": 20
+      }
+    ],
+    "first_release_date": 1142812800,
+    "name": "Metroid Prime Hunters",
+    "platforms": [
+      {
+        "id": 41,
+        "abbreviation": "WiiU",
+        "name": "Wii U",
+        "platform_type": 1
+      },
+      {
+        "id": 20,
+        "abbreviation": "NDS",
+        "name": "Nintendo DS",
+        "platform_type": 5
+      }
+    ],
+    "summary": "Metroid Prime Hunters is a first-person action-adventure game that combines exploration, shooting, and competitive multiplayer gameplay. Set across interconnected locations, it features objective-based progression alongside encounters with rival bounty hunters, each with distinct abilities and weapons.\nThe game emphasizes fast-paced combat, environmental navigation, and upgrade-driven progression, with both single-player and multiplayer modes supporting a variety of playstyles.",
+    "total_rating": 78.31347935672842,
+    "url": "https://www.igdb.com/games/metroid-prime-hunters",
+    "language_supports": [
+      {
+        "id": 495034,
+        "language": {
+          "id": 12,
+          "name": "French",
+          "native_name": "Français",
+          "locale": "fr-FR",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6a477f36-9248-eae8-6626-5932d6384dbe"
+        }
+      },
+      {
+        "id": 495036,
+        "language": {
+          "id": 27,
+          "name": "German",
+          "native_name": "Deutsch",
+          "locale": "de-DE",
+          "created_at": 1666085793,
+          "updated_at": 1666085793,
+          "checksum": "fc4eae54-cc3c-bcaa-bbc8-580c87d5951c"
+        }
+      },
+      {
+        "id": 495037,
+        "language": {
+          "id": 15,
+          "name": "Italian",
+          "native_name": "Italiano",
+          "locale": "it-IT",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "52074797-ab02-c337-a805-a3e9969fc0eb"
+        }
+      },
+      {
+        "id": 495038,
+        "language": {
+          "id": 9,
+          "name": "Spanish (Spain)",
+          "native_name": "Español (España)",
+          "locale": "es-ES",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "62657819-b6f2-2beb-786e-78455af2de8f"
+        }
+      },
+      {
+        "id": 495033,
+        "language": {
+          "id": 7,
+          "name": "English",
+          "native_name": "English (US)",
+          "locale": "en-US",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e2f64b8d-425f-28a3-3552-217aa1a955eb"
+        }
+      },
+      {
+        "id": 685805,
+        "language": {
+          "id": 16,
+          "name": "Japanese",
+          "native_name": "日本語",
+          "locale": "ja-JP",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6e46a214-1fc9-e097-bf2b-b5d3f1187a48"
+        }
+      }
+    ],
+    "game_type": 0
+  },
+  {
+    "id": 1111,
+    "cover": {
+      "id": 527279,
+      "url": "//images.igdb.com/igdb/image/upload/t_thumb/cobaun.jpg"
+    },
+    "external_games": [
+      {
+        "id": 250253,
+        "uid": "4327",
+        "external_game_source": 14
+      },
+      {
+        "id": 152713,
+        "uid": "4725",
+        "external_game_source": 3
+      }
+    ],
+    "first_release_date": 1188172800,
+    "name": "Metroid Prime 3: Corruption",
+    "platforms": [
+      {
+        "id": 5,
+        "abbreviation": "Wii",
+        "name": "Wii",
+        "platform_type": 1
+      }
+    ],
+    "summary": "The trilogy closes as corruption creeps over the universe… and into Samus Aran. Using the Wii Remote and Nunchuk, players control Samus as she partners with other bounty hunters, shoots down enemies, and explores alien worlds in a harrowing mission to stop the mutagenic Phazon from spreading across the galaxy.",
+    "total_rating": 86.80304347080539,
+    "url": "https://www.igdb.com/games/metroid-prime-3-corruption",
+    "language_supports": [
+      {
+        "id": 473098,
+        "language": {
+          "id": 7,
+          "name": "English",
+          "native_name": "English (US)",
+          "locale": "en-US",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e2f64b8d-425f-28a3-3552-217aa1a955eb"
+        }
+      },
+      {
+        "id": 473096,
+        "language": {
+          "id": 16,
+          "name": "Japanese",
+          "native_name": "日本語",
+          "locale": "ja-JP",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6e46a214-1fc9-e097-bf2b-b5d3f1187a48"
+        }
+      },
+      {
+        "id": 473097,
+        "language": {
+          "id": 7,
+          "name": "English",
+          "native_name": "English (US)",
+          "locale": "en-US",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e2f64b8d-425f-28a3-3552-217aa1a955eb"
+        }
+      },
+      {
+        "id": 473099,
+        "language": {
+          "id": 16,
+          "name": "Japanese",
+          "native_name": "日本語",
+          "locale": "ja-JP",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6e46a214-1fc9-e097-bf2b-b5d3f1187a48"
+        }
+      },
+      {
+        "id": 1863967,
+        "language": {
+          "id": 12,
+          "name": "French",
+          "native_name": "Français",
+          "locale": "fr-FR",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6a477f36-9248-eae8-6626-5932d6384dbe"
+        }
+      },
+      {
+        "id": 1863968,
+        "language": {
+          "id": 27,
+          "name": "German",
+          "native_name": "Deutsch",
+          "locale": "de-DE",
+          "created_at": 1666085793,
+          "updated_at": 1666085793,
+          "checksum": "fc4eae54-cc3c-bcaa-bbc8-580c87d5951c"
+        }
+      },
+      {
+        "id": 1863969,
+        "language": {
+          "id": 15,
+          "name": "Italian",
+          "native_name": "Italiano",
+          "locale": "it-IT",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "52074797-ab02-c337-a805-a3e9969fc0eb"
+        }
+      },
+      {
+        "id": 1863970,
+        "language": {
+          "id": 9,
+          "name": "Spanish (Spain)",
+          "native_name": "Español (España)",
+          "locale": "es-ES",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "62657819-b6f2-2beb-786e-78455af2de8f"
+        }
+      }
+    ],
+    "game_type": 0
+  },
+  {
+    "id": 1112,
+    "cover": {
+      "id": 186778,
+      "url": "//images.igdb.com/igdb/image/upload/t_thumb/co404a.jpg"
+    },
+    "external_games": [
+      {
+        "id": 132978,
+        "uid": "26559",
+        "external_game_source": 3
+      }
+    ],
+    "first_release_date": 1251072000,
+    "name": "Metroid Prime: Trilogy",
+    "platforms": [
+      {
+        "id": 5,
+        "abbreviation": "Wii",
+        "name": "Wii",
+        "platform_type": 1
+      },
+      {
+        "id": 41,
+        "abbreviation": "WiiU",
+        "name": "Wii U",
+        "platform_type": 1
+      }
+    ],
+    "summary": "In this compilation that bundles all three landmark Metroid Prime games, experience the danger and high-intense action of facing space alone as you play skilled bounty hunter, Samus Aran.\n\nIn Metroid Prime, explore the world of Tallon IV and witness the deadly experiments performed by the remaining Space Pirates. In Metroid Prime 2, investigate the hostile activities between twin planets Aether and Dark Aether, and learn of their shared energy source that is vital to their survival. In Metroid Prime 3, discover the dangers of a sentient virus that has almost obliterated the Galactic Federation\u0027s network, and face the darkness within...",
+    "total_rating": 91.18435565989577,
+    "url": "https://www.igdb.com/games/metroid-prime-trilogy",
+    "language_supports": [
+      {
+        "id": 473100,
+        "language": {
+          "id": 16,
+          "name": "Japanese",
+          "native_name": "日本語",
+          "locale": "ja-JP",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6e46a214-1fc9-e097-bf2b-b5d3f1187a48"
+        }
+      },
+      {
+        "id": 473101,
+        "language": {
+          "id": 7,
+          "name": "English",
+          "native_name": "English (US)",
+          "locale": "en-US",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e2f64b8d-425f-28a3-3552-217aa1a955eb"
+        }
+      },
+      {
+        "id": 492353,
+        "language": {
+          "id": 12,
+          "name": "French",
+          "native_name": "Français",
+          "locale": "fr-FR",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6a477f36-9248-eae8-6626-5932d6384dbe"
+        }
+      },
+      {
+        "id": 492354,
+        "language": {
+          "id": 27,
+          "name": "German",
+          "native_name": "Deutsch",
+          "locale": "de-DE",
+          "created_at": 1666085793,
+          "updated_at": 1666085793,
+          "checksum": "fc4eae54-cc3c-bcaa-bbc8-580c87d5951c"
+        }
+      },
+      {
+        "id": 492355,
+        "language": {
+          "id": 15,
+          "name": "Italian",
+          "native_name": "Italiano",
+          "locale": "it-IT",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "52074797-ab02-c337-a805-a3e9969fc0eb"
+        }
+      },
+      {
+        "id": 492356,
+        "language": {
+          "id": 9,
+          "name": "Spanish (Spain)",
+          "native_name": "Español (España)",
+          "locale": "es-ES",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "62657819-b6f2-2beb-786e-78455af2de8f"
+        }
+      }
+    ],
+    "game_type": 3
+  },
+  {
+    "id": 1113,
+    "cover": {
+      "id": 528942,
+      "url": "//images.igdb.com/igdb/image/upload/t_thumb/cobc4u.jpg"
+    },
+    "external_games": [
+      {
+        "id": 247674,
+        "uid": "24240",
+        "external_game_source": 14
+      },
+      {
+        "id": 132733,
+        "uid": "26840",
+        "external_game_source": 3
+      }
+    ],
+    "first_release_date": 1283212800,
+    "name": "Metroid: Other M",
+    "platforms": [
+      {
+        "id": 5,
+        "abbreviation": "Wii",
+        "name": "Wii",
+        "platform_type": 1
+      },
+      {
+        "id": 41,
+        "abbreviation": "WiiU",
+        "name": "Wii U",
+        "platform_type": 1
+      }
+    ],
+    "summary": "A part of the Metroid series, it features gameplay in both first- and third-person perspectives, and is the first installment of the franchise to feature melee attacks which could only be executed when an enemy\u0027s health was reduced to a certain degree.\nThe game gave significant focus on plot and characterization, with extensive usage of cinematics and voice acting.\n\nThe regular gameplay features a third person perspective, where players hold the Wii Remote horizontally. Samus can jump, fire the arm cannon, and turn into a morph ball, which can roll into narrow passages and drop energy bombs. While gameplay is similar to early Metroid titles, the game\u0027s environments are three-dimensional and movement is not limited to a two-dimensional plane. Other M is the first in the series to feature a melee combat system. With well-timed button presses, players can use special techniques such as the Sense Move, which allows them to dodge enemy attacks, and the Overblast, where Samus jumps on the enemy and fires a charged shot at point-blank range.\n\nWhen the Wii Remote is pointed towards the screen, the angle switches to a first-person view, where players can lock onto targets and fire missiles; however, players cannot move in this perspective. There are several instances where players will have to constantly switch between play modes; for example, fighting off a horde of flying enemies in third person, while switching to first person to destroy their spawn points. Additionally, the first-person mode is also used in exploration, such as locating hidden items.",
+    "total_rating": 75.05283117390977,
+    "url": "https://www.igdb.com/games/metroid-other-m",
+    "language_supports": [
+      {
+        "id": 493665,
+        "language": {
+          "id": 7,
+          "name": "English",
+          "native_name": "English (US)",
+          "locale": "en-US",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e2f64b8d-425f-28a3-3552-217aa1a955eb"
+        }
+      },
+      {
+        "id": 493666,
+        "language": {
+          "id": 12,
+          "name": "French",
+          "native_name": "Français",
+          "locale": "fr-FR",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6a477f36-9248-eae8-6626-5932d6384dbe"
+        }
+      },
+      {
+        "id": 493667,
+        "language": {
+          "id": 27,
+          "name": "German",
+          "native_name": "Deutsch",
+          "locale": "de-DE",
+          "created_at": 1666085793,
+          "updated_at": 1666085793,
+          "checksum": "fc4eae54-cc3c-bcaa-bbc8-580c87d5951c"
+        }
+      },
+      {
+        "id": 493668,
+        "language": {
+          "id": 15,
+          "name": "Italian",
+          "native_name": "Italiano",
+          "locale": "it-IT",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "52074797-ab02-c337-a805-a3e9969fc0eb"
+        }
+      },
+      {
+        "id": 493669,
+        "language": {
+          "id": 9,
+          "name": "Spanish (Spain)",
+          "native_name": "Español (España)",
+          "locale": "es-ES",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "62657819-b6f2-2beb-786e-78455af2de8f"
+        }
+      },
+      {
+        "id": 1220652,
+        "language": {
+          "id": 16,
+          "name": "Japanese",
+          "native_name": "日本語",
+          "locale": "ja-JP",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6e46a214-1fc9-e097-bf2b-b5d3f1187a48"
+        }
+      }
+    ],
+    "game_type": 0
+  },
+  {
+    "id": 1626,
+    "cover": {
+      "id": 131928,
+      "url": "//images.igdb.com/igdb/image/upload/t_thumb/co2tso.jpg"
+    },
+    "external_games": [
+      {
+        "id": 189936,
+        "uid": "UCTeJwxXDgfyZeME4oOMm1_A",
+        "external_game_source": 10
+      },
+      {
+        "id": 246327,
+        "uid": "17516",
+        "external_game_source": 14
+      },
+      {
+        "id": 139638,
+        "uid": "19125",
+        "external_game_source": 3
+      },
+      {
+        "id": 1936280,
+        "uid": "B00MTSPX8A",
+        "external_game_source": 20
+      },
+      {
+        "id": 1933129,
+        "uid": "B084TZX1HT",
+        "external_game_source": 20
+      }
+    ],
+    "first_release_date": 916876800,
+    "name": "Super Smash Bros.",
+    "platforms": [
+      {
+        "id": 5,
+        "abbreviation": "Wii",
+        "name": "Wii",
+        "platform_type": 1
+      },
+      {
+        "id": 4,
+        "abbreviation": "N64",
+        "name": "Nintendo 64",
+        "platform_type": 1
+      }
+    ],
+    "summary": "Super Smash Bros. is a crossover fighting video game between several different Nintendo franchises, and the first installment in the Super Smash Bros. series. Players must defeat their opponents multiple times in a fighting frenzy of items and power-ups. Super Smash Bros. is a departure from the general genre of fighting games: instead of depleting an opponent\u0027s life bar, the players seek to knock opposing characters off a stage. Each player has a damage total, represented by a percentage, which rises as the damage is taken.",
+    "total_rating": 83.17084406972589,
+    "url": "https://www.igdb.com/games/super-smash-bros",
+    "language_supports": [
+      {
+        "id": 473302,
+        "language": {
+          "id": 7,
+          "name": "English",
+          "native_name": "English (US)",
+          "locale": "en-US",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e2f64b8d-425f-28a3-3552-217aa1a955eb"
+        }
+      },
+      {
+        "id": 473303,
+        "language": {
+          "id": 16,
+          "name": "Japanese",
+          "native_name": "日本語",
+          "locale": "ja-JP",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6e46a214-1fc9-e097-bf2b-b5d3f1187a48"
+        }
+      },
+      {
+        "id": 473300,
+        "language": {
+          "id": 7,
+          "name": "English",
+          "native_name": "English (US)",
+          "locale": "en-US",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e2f64b8d-425f-28a3-3552-217aa1a955eb"
+        }
+      },
+      {
+        "id": 473301,
+        "language": {
+          "id": 16,
+          "name": "Japanese",
+          "native_name": "日本語",
+          "locale": "ja-JP",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6e46a214-1fc9-e097-bf2b-b5d3f1187a48"
+        }
+      },
+      {
+        "id": 473439,
+        "language": {
+          "id": 3,
+          "name": "Chinese (Traditional)",
+          "native_name": "繁體中文",
+          "locale": "zh-TW",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e7a793e9-d117-bc98-a000-67e444c0893d"
+        }
+      },
+      {
+        "id": 685768,
+        "language": {
+          "id": 12,
+          "name": "French",
+          "native_name": "Français",
+          "locale": "fr-FR",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6a477f36-9248-eae8-6626-5932d6384dbe"
+        }
+      },
+      {
+        "id": 685769,
+        "language": {
+          "id": 27,
+          "name": "German",
+          "native_name": "Deutsch",
+          "locale": "de-DE",
+          "created_at": 1666085793,
+          "updated_at": 1666085793,
+          "checksum": "fc4eae54-cc3c-bcaa-bbc8-580c87d5951c"
+        }
+      }
+    ],
+    "game_type": 0
+  },
+  {
+    "id": 1627,
+    "cover": {
+      "id": 95863,
+      "url": "//images.igdb.com/igdb/image/upload/t_thumb/co21yv.jpg"
+    },
+    "external_games": [
+      {
+        "id": 189564,
+        "uid": "UCM1fPpzWUd3K8HmPwVqhMRQ",
+        "external_game_source": 10
+      },
+      {
+        "id": 246427,
+        "uid": "16282",
+        "external_game_source": 14
+      },
+      {
+        "id": 140870,
+        "uid": "17743",
+        "external_game_source": 3
+      },
+      {
+        "id": 1930587,
+        "uid": "B07KQDWDXP",
+        "external_game_source": 20
+      }
+    ],
+    "first_release_date": 1006300800,
+    "name": "Super Smash Bros. Melee",
+    "platforms": [
+      {
+        "id": 21,
+        "abbreviation": "NGC",
+        "name": "Nintendo GameCube",
+        "platform_type": 1
+      }
+    ],
+    "summary": "A crossover platform fighting game featuring characters from Nintendo franchises including Mario, The Legend of Zelda, Star Fox, Pokémon, and Fire Emblem. Unlike traditional fighters, the goal is to knock opponents off the stage rather than deplete a health bar. Damage accumulates as a percentage, increasing the distance a character is launched when hit. Players use simple one-button inputs combined with joystick directions to execute moves. The game supports up to four players simultaneously and includes various single-player modes alongside its multiplayer focus. Its fast-paced, aggressive gameplay fostered a long-running competitive esports scene that persisted well beyond the game\u0027s original lifespan.",
+    "total_rating": 94.43702504495988,
+    "url": "https://www.igdb.com/games/super-smash-bros-melee",
+    "language_supports": [
+      {
+        "id": 473312,
+        "language": {
+          "id": 16,
+          "name": "Japanese",
+          "native_name": "日本語",
+          "locale": "ja-JP",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6e46a214-1fc9-e097-bf2b-b5d3f1187a48"
+        }
+      },
+      {
+        "id": 473313,
+        "language": {
+          "id": 7,
+          "name": "English",
+          "native_name": "English (US)",
+          "locale": "en-US",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e2f64b8d-425f-28a3-3552-217aa1a955eb"
+        }
+      },
+      {
+        "id": 473314,
+        "language": {
+          "id": 16,
+          "name": "Japanese",
+          "native_name": "日本語",
+          "locale": "ja-JP",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6e46a214-1fc9-e097-bf2b-b5d3f1187a48"
+        }
+      },
+      {
+        "id": 473315,
+        "language": {
+          "id": 7,
+          "name": "English",
+          "native_name": "English (US)",
+          "locale": "en-US",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e2f64b8d-425f-28a3-3552-217aa1a955eb"
+        }
+      }
+    ],
+    "game_type": 0
+  },
+  {
+    "id": 1628,
+    "cover": {
+      "id": 95972,
+      "url": "//images.igdb.com/igdb/image/upload/t_thumb/co221w.jpg"
+    },
+    "external_games": [
+      {
+        "id": 189001,
+        "uid": "UCa_0-KeDHC4Rb09Yzcrn3Jw",
+        "external_game_source": 10
+      },
+      {
+        "id": 245914,
+        "uid": "18833",
+        "external_game_source": 14
+      },
+      {
+        "id": 138335,
+        "uid": "20588",
+        "external_game_source": 3
+      },
+      {
+        "id": 1929884,
+        "uid": "B07G5NHRCM",
+        "external_game_source": 20
+      },
+      {
+        "id": 1937063,
+        "uid": "B00FBBKITQ",
+        "external_game_source": 20
+      },
+      {
+        "id": 1928816,
+        "uid": "B084KSZBHG",
+        "external_game_source": 20
+      },
+      {
+        "id": 1938016,
+        "uid": "B00F5NQK3I",
+        "external_game_source": 20
+      }
+    ],
+    "first_release_date": 1201737600,
+    "name": "Super Smash Bros. Brawl",
+    "platforms": [
+      {
+        "id": 5,
+        "abbreviation": "Wii",
+        "name": "Wii",
+        "platform_type": 1
+      }
+    ],
+    "summary": "Super Smash Bros. Brawl is the third installment in the Super Smash Bros. series and the follow-up to Super Smash Bros. Melee. This edition introduces super attacks referred to as final smashes, as well as a brand-new adventure mode in The Subspace Emissary which is a side-scrolling adventure in the style of a platformer. It retains all basic mechanics of the Super Smash Bros. series, such as a damage meter, stocks, and Smash-style attacks.",
+    "total_rating": 86.6409773757525,
+    "url": "https://www.igdb.com/games/super-smash-bros-brawl",
+    "language_supports": [
+      {
+        "id": 473105,
+        "language": {
+          "id": 16,
+          "name": "Japanese",
+          "native_name": "日本語",
+          "locale": "ja-JP",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6e46a214-1fc9-e097-bf2b-b5d3f1187a48"
+        }
+      },
+      {
+        "id": 473104,
+        "language": {
+          "id": 7,
+          "name": "English",
+          "native_name": "English (US)",
+          "locale": "en-US",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e2f64b8d-425f-28a3-3552-217aa1a955eb"
+        }
+      },
+      {
+        "id": 628647,
+        "language": {
+          "id": 7,
+          "name": "English",
+          "native_name": "English (US)",
+          "locale": "en-US",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e2f64b8d-425f-28a3-3552-217aa1a955eb"
+        }
+      },
+      {
+        "id": 1653767,
+        "language": {
+          "id": 12,
+          "name": "French",
+          "native_name": "Français",
+          "locale": "fr-FR",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6a477f36-9248-eae8-6626-5932d6384dbe"
+        }
+      },
+      {
+        "id": 1653768,
+        "language": {
+          "id": 27,
+          "name": "German",
+          "native_name": "Deutsch",
+          "locale": "de-DE",
+          "created_at": 1666085793,
+          "updated_at": 1666085793,
+          "checksum": "fc4eae54-cc3c-bcaa-bbc8-580c87d5951c"
+        }
+      },
+      {
+        "id": 1653769,
+        "language": {
+          "id": 9,
+          "name": "Spanish (Spain)",
+          "native_name": "Español (España)",
+          "locale": "es-ES",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "62657819-b6f2-2beb-786e-78455af2de8f"
+        }
+      },
+      {
+        "id": 1653770,
+        "language": {
+          "id": 15,
+          "name": "Italian",
+          "native_name": "Italiano",
+          "locale": "it-IT",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "52074797-ab02-c337-a805-a3e9969fc0eb"
+        }
+      },
+      {
+        "id": 1653771,
+        "language": {
+          "id": 16,
+          "name": "Japanese",
+          "native_name": "日本語",
+          "locale": "ja-JP",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6e46a214-1fc9-e097-bf2b-b5d3f1187a48"
+        }
+      },
+      {
+        "id": 1653772,
+        "language": {
+          "id": 12,
+          "name": "French",
+          "native_name": "Français",
+          "locale": "fr-FR",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6a477f36-9248-eae8-6626-5932d6384dbe"
+        }
+      },
+      {
+        "id": 1653773,
+        "language": {
+          "id": 27,
+          "name": "German",
+          "native_name": "Deutsch",
+          "locale": "de-DE",
+          "created_at": 1666085793,
+          "updated_at": 1666085793,
+          "checksum": "fc4eae54-cc3c-bcaa-bbc8-580c87d5951c"
+        }
+      },
+      {
+        "id": 1654367,
+        "language": {
+          "id": 15,
+          "name": "Italian",
+          "native_name": "Italiano",
+          "locale": "it-IT",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "52074797-ab02-c337-a805-a3e9969fc0eb"
+        }
+      },
+      {
+        "id": 1654368,
+        "language": {
+          "id": 16,
+          "name": "Japanese",
+          "native_name": "日本語",
+          "locale": "ja-JP",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6e46a214-1fc9-e097-bf2b-b5d3f1187a48"
+        }
+      },
+      {
+        "id": 1654362,
+        "language": {
+          "id": 7,
+          "name": "English",
+          "native_name": "English (US)",
+          "locale": "en-US",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e2f64b8d-425f-28a3-3552-217aa1a955eb"
+        }
+      },
+      {
+        "id": 1654364,
+        "language": {
+          "id": 12,
+          "name": "French",
+          "native_name": "Français",
+          "locale": "fr-FR",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6a477f36-9248-eae8-6626-5932d6384dbe"
+        }
+      },
+      {
+        "id": 1654365,
+        "language": {
+          "id": 27,
+          "name": "German",
+          "native_name": "Deutsch",
+          "locale": "de-DE",
+          "created_at": 1666085793,
+          "updated_at": 1666085793,
+          "checksum": "fc4eae54-cc3c-bcaa-bbc8-580c87d5951c"
+        }
+      },
+      {
+        "id": 1654366,
+        "language": {
+          "id": 9,
+          "name": "Spanish (Spain)",
+          "native_name": "Español (España)",
+          "locale": "es-ES",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "62657819-b6f2-2beb-786e-78455af2de8f"
+        }
+      },
+      {
+        "id": 1654370,
+        "language": {
+          "id": 17,
+          "name": "Korean",
+          "native_name": "한국어",
+          "locale": "ko-KR",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "9ba648bf-f5fa-fa3c-3c6a-2fc7e1510cd6"
+        }
+      },
+      {
+        "id": 1654371,
+        "language": {
+          "id": 17,
+          "name": "Korean",
+          "native_name": "한국어",
+          "locale": "ko-KR",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "9ba648bf-f5fa-fa3c-3c6a-2fc7e1510cd6"
+        }
+      },
+      {
+        "id": 1654372,
+        "language": {
+          "id": 17,
+          "name": "Korean",
+          "native_name": "한국어",
+          "locale": "ko-KR",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "9ba648bf-f5fa-fa3c-3c6a-2fc7e1510cd6"
+        }
+      },
+      {
+        "id": 1653774,
+        "language": {
+          "id": 9,
+          "name": "Spanish (Spain)",
+          "native_name": "Español (España)",
+          "locale": "es-ES",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "62657819-b6f2-2beb-786e-78455af2de8f"
+        }
+      },
+      {
+        "id": 1653775,
+        "language": {
+          "id": 15,
+          "name": "Italian",
+          "native_name": "Italiano",
+          "locale": "it-IT",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "52074797-ab02-c337-a805-a3e9969fc0eb"
+        }
+      }
+    ],
+    "game_type": 0
+  },
+  {
+    "id": 2172,
+    "cover": {
+      "id": 79392,
+      "url": "//images.igdb.com/igdb/image/upload/t_thumb/co1p9c.jpg"
+    },
+    "external_games": [
+      {
+        "id": 246951,
+        "uid": "65960",
+        "external_game_source": 14
+      },
+      {
+        "id": 122029,
+        "uid": "38549",
+        "external_game_source": 3
+      },
+      {
+        "id": 1937800,
+        "uid": "B008CPF0SC",
+        "external_game_source": 20
+      },
+      {
+        "id": 1932486,
+        "uid": "B009AP2KPY",
+        "external_game_source": 20
+      },
+      {
+        "id": 1930330,
+        "uid": "B01LYOCW39",
+        "external_game_source": 20
+      }
+    ],
+    "first_release_date": 1353196800,
+    "name": "Nintendo Land",
+    "platforms": [
+      {
+        "id": 41,
+        "abbreviation": "WiiU",
+        "name": "Wii U",
+        "platform_type": 1
+      }
+    ],
+    "summary": "Nintendo Land is a fun and lively virtual theme park filled with attractions based on popular Nintendo game worlds. Explore the Nintendo Land Plaza as your Mii character, and play in park attractions featuring unique and innovative gameplay made possible by the Wii U GamePad controller. Enjoy team, competitive, and solo gameplay experiences for up to five players!",
+    "total_rating": 75.14199641592074,
+    "url": "https://www.igdb.com/games/nintendo-land",
+    "language_supports": [
+      {
+        "id": 490737,
+        "language": {
+          "id": 6,
+          "name": "Dutch",
+          "native_name": "Nederlands",
+          "locale": "nl-NL",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "a22e453a-e539-b794-5d44-368fbe6e3770"
+        }
+      },
+      {
+        "id": 490739,
+        "language": {
+          "id": 7,
+          "name": "English",
+          "native_name": "English (US)",
+          "locale": "en-US",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e2f64b8d-425f-28a3-3552-217aa1a955eb"
+        }
+      },
+      {
+        "id": 490741,
+        "language": {
+          "id": 12,
+          "name": "French",
+          "native_name": "Français",
+          "locale": "fr-FR",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6a477f36-9248-eae8-6626-5932d6384dbe"
+        }
+      },
+      {
+        "id": 490742,
+        "language": {
+          "id": 27,
+          "name": "German",
+          "native_name": "Deutsch",
+          "locale": "de-DE",
+          "created_at": 1666085793,
+          "updated_at": 1666085793,
+          "checksum": "fc4eae54-cc3c-bcaa-bbc8-580c87d5951c"
+        }
+      },
+      {
+        "id": 490743,
+        "language": {
+          "id": 15,
+          "name": "Italian",
+          "native_name": "Italiano",
+          "locale": "it-IT",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "52074797-ab02-c337-a805-a3e9969fc0eb"
+        }
+      },
+      {
+        "id": 490744,
+        "language": {
+          "id": 20,
+          "name": "Portuguese (Portugal)",
+          "native_name": "Português (Portugal)",
+          "locale": "pt-PT",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "0ba51fb0-09a1-8603-583d-0c0f635854c4"
+        }
+      },
+      {
+        "id": 490745,
+        "language": {
+          "id": 22,
+          "name": "Russian",
+          "native_name": "Русский",
+          "locale": "ru-RU",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "a9cb4d56-9180-df0b-cd5f-ad8c9b820b64"
+        }
+      },
+      {
+        "id": 490746,
+        "language": {
+          "id": 9,
+          "name": "Spanish (Spain)",
+          "native_name": "Español (España)",
+          "locale": "es-ES",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "62657819-b6f2-2beb-786e-78455af2de8f"
+        }
+      },
+      {
+        "id": 741007,
+        "language": {
+          "id": 16,
+          "name": "Japanese",
+          "native_name": "日本語",
+          "locale": "ja-JP",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6e46a214-1fc9-e097-bf2b-b5d3f1187a48"
+        }
+      }
+    ],
+    "game_type": 0
+  },
+  {
+    "id": 6402,
+    "cover": {
+      "id": 128075,
+      "url": "//images.igdb.com/igdb/image/upload/t_thumb/co2qtn.jpg"
+    },
+    "external_games": [
+      {
+        "id": 248484,
+        "uid": "459519",
+        "external_game_source": 14
+      },
+      {
+        "id": 115647,
+        "uid": "45415",
+        "external_game_source": 3
+      }
+    ],
+    "first_release_date": 1398297600,
+    "name": "NES Remix 2",
+    "platforms": [
+      {
+        "id": 41,
+        "abbreviation": "WiiU",
+        "name": "Wii U",
+        "platform_type": 1
+      }
+    ],
+    "summary": "This second installment of the mashup of classic Nintendo games. NES Remix 2 features challenges from later NES games like Super Mario Bros. 3, Kirby’s Adventure and Metroid. Just like NES Remix, the sequel includes stages from the original games with new challenges, as well as modified stages that introduce new elements.\n\nBest of all, players can unlock a free bonus game: Super Luigi Bros.! This is a full game based on a challenge from NES Remix. It contains all the levels from the original Super Mario Bros. game, only now it stars Luigi and requires players to navigate familiar levels in an unheard-of way -- by running to the left! The game even incorporates Luigi’s signature high jump. It’s a fun new way to jump into this classic game.",
+    "total_rating": 81.375,
+    "url": "https://www.igdb.com/games/nes-remix-2",
+    "language_supports": [
+      {
+        "id": 491955,
+        "language": {
+          "id": 9,
+          "name": "Spanish (Spain)",
+          "native_name": "Español (España)",
+          "locale": "es-ES",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "62657819-b6f2-2beb-786e-78455af2de8f"
+        }
+      },
+      {
+        "id": 491951,
+        "language": {
+          "id": 7,
+          "name": "English",
+          "native_name": "English (US)",
+          "locale": "en-US",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e2f64b8d-425f-28a3-3552-217aa1a955eb"
+        }
+      },
+      {
+        "id": 491952,
+        "language": {
+          "id": 12,
+          "name": "French",
+          "native_name": "Français",
+          "locale": "fr-FR",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6a477f36-9248-eae8-6626-5932d6384dbe"
+        }
+      },
+      {
+        "id": 491953,
+        "language": {
+          "id": 27,
+          "name": "German",
+          "native_name": "Deutsch",
+          "locale": "de-DE",
+          "created_at": 1666085793,
+          "updated_at": 1666085793,
+          "checksum": "fc4eae54-cc3c-bcaa-bbc8-580c87d5951c"
+        }
+      },
+      {
+        "id": 491954,
+        "language": {
+          "id": 15,
+          "name": "Italian",
+          "native_name": "Italiano",
+          "locale": "it-IT",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "52074797-ab02-c337-a805-a3e9969fc0eb"
+        }
+      }
+    ],
+    "game_type": 0
+  },
+  {
+    "id": 9602,
+    "cover": {
+      "id": 94749,
+      "url": "//images.igdb.com/igdb/image/upload/t_thumb/co213x.jpg"
+    },
+    "external_games": [
+      {
+        "id": 245258,
+        "uid": "488353",
+        "external_game_source": 14
+      },
+      {
+        "id": 124745,
+        "uid": "35573",
+        "external_game_source": 3
+      },
+      {
+        "id": 1928859,
+        "uid": "B00DD0B0BM",
+        "external_game_source": 20
+      },
+      {
+        "id": 1937939,
+        "uid": "B00OB0R7NS",
+        "external_game_source": 20
+      },
+      {
+        "id": 1932456,
+        "uid": "B009AP2S60",
+        "external_game_source": 20
+      }
+    ],
+    "first_release_date": 1416528000,
+    "name": "Super Smash Bros. for Wii U",
+    "platforms": [
+      {
+        "id": 41,
+        "abbreviation": "WiiU",
+        "name": "Wii U",
+        "platform_type": 1
+      }
+    ],
+    "summary": "Super Smash Bros. for Wii U is the fourth console-based entry in the popular Super Smash Bros. series of fighting games. With an even larger roster of fighters than its predecessors and the introduction eight player battles, Smash for Wii U continues to add to the formula that gamers have loved since 1999.",
+    "total_rating": 89.44813125310455,
+    "url": "https://www.igdb.com/games/super-smash-bros-for-wii-u",
+    "language_supports": [
+      {
+        "id": 492513,
+        "language": {
+          "id": 7,
+          "name": "English",
+          "native_name": "English (US)",
+          "locale": "en-US",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e2f64b8d-425f-28a3-3552-217aa1a955eb"
+        }
+      },
+      {
+        "id": 492514,
+        "language": {
+          "id": 12,
+          "name": "French",
+          "native_name": "Français",
+          "locale": "fr-FR",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6a477f36-9248-eae8-6626-5932d6384dbe"
+        }
+      },
+      {
+        "id": 492515,
+        "language": {
+          "id": 27,
+          "name": "German",
+          "native_name": "Deutsch",
+          "locale": "de-DE",
+          "created_at": 1666085793,
+          "updated_at": 1666085793,
+          "checksum": "fc4eae54-cc3c-bcaa-bbc8-580c87d5951c"
+        }
+      },
+      {
+        "id": 492516,
+        "language": {
+          "id": 15,
+          "name": "Italian",
+          "native_name": "Italiano",
+          "locale": "it-IT",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "52074797-ab02-c337-a805-a3e9969fc0eb"
+        }
+      },
+      {
+        "id": 492512,
+        "language": {
+          "id": 6,
+          "name": "Dutch",
+          "native_name": "Nederlands",
+          "locale": "nl-NL",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "a22e453a-e539-b794-5d44-368fbe6e3770"
+        }
+      },
+      {
+        "id": 492517,
+        "language": {
+          "id": 20,
+          "name": "Portuguese (Portugal)",
+          "native_name": "Português (Portugal)",
+          "locale": "pt-PT",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "0ba51fb0-09a1-8603-583d-0c0f635854c4"
+        }
+      },
+      {
+        "id": 492518,
+        "language": {
+          "id": 22,
+          "name": "Russian",
+          "native_name": "Русский",
+          "locale": "ru-RU",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "a9cb4d56-9180-df0b-cd5f-ad8c9b820b64"
+        }
+      },
+      {
+        "id": 492519,
+        "language": {
+          "id": 9,
+          "name": "Spanish (Spain)",
+          "native_name": "Español (España)",
+          "locale": "es-ES",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "62657819-b6f2-2beb-786e-78455af2de8f"
+        }
+      },
+      {
+        "id": 1729069,
+        "language": {
+          "id": 8,
+          "name": "English (UK)",
+          "native_name": "English (UK)",
+          "locale": "en-GB",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "9239bea3-9b7a-e4d2-016e-43440fbf8866"
+        }
+      }
+    ],
+    "game_type": 0
+  },
+  {
+    "id": 9621,
+    "cover": {
+      "id": 89264,
+      "url": "//images.igdb.com/igdb/image/upload/t_thumb/co1wvk.jpg"
+    },
+    "external_games": [
+      {
+        "id": 189208,
+        "uid": "UCF0DyHnpAjBfTECWarW3d3A",
+        "external_game_source": 10
+      },
+      {
+        "id": 284276,
+        "uid": "489023",
+        "external_game_source": 14
+      },
+      {
+        "id": 1938029,
+        "uid": "B00DCNX3X8",
+        "external_game_source": 20
+      },
+      {
+        "id": 1930514,
+        "uid": "B07P2JVGKV",
+        "external_game_source": 20
+      },
+      {
+        "id": 1933734,
+        "uid": "B00554EXG8",
+        "external_game_source": 20
+      },
+      {
+        "id": 1928997,
+        "uid": "B00DD0B1R0",
+        "external_game_source": 20
+      }
+    ],
+    "first_release_date": 1410566400,
+    "name": "Super Smash Bros. for Nintendo 3DS",
+    "platforms": [
+      {
+        "id": 37,
+        "abbreviation": "3DS",
+        "name": "Nintendo 3DS",
+        "platform_type": 5
+      }
+    ],
+    "summary": "Super Smash Bros. for Nintendo 3DS is the first portable entry in the renowned series, in which game worlds collide. Up to four players battle each other locally or online using some of Nintendo’s most well-known and iconic characters across beautifully designed stages inspired by classic portable Nintendo games. It’s a genuine, massive Super Smash Bros. experience that’s available to play on the go, anytime, anywhere.",
+    "total_rating": 80.9527968965567,
+    "url": "https://www.igdb.com/games/super-smash-bros-for-nintendo-3ds",
+    "language_supports": [
+      {
+        "id": 492083,
+        "language": {
+          "id": 15,
+          "name": "Italian",
+          "native_name": "Italiano",
+          "locale": "it-IT",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "52074797-ab02-c337-a805-a3e9969fc0eb"
+        }
+      },
+      {
+        "id": 492080,
+        "language": {
+          "id": 7,
+          "name": "English",
+          "native_name": "English (US)",
+          "locale": "en-US",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e2f64b8d-425f-28a3-3552-217aa1a955eb"
+        }
+      },
+      {
+        "id": 492081,
+        "language": {
+          "id": 12,
+          "name": "French",
+          "native_name": "Français",
+          "locale": "fr-FR",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6a477f36-9248-eae8-6626-5932d6384dbe"
+        }
+      },
+      {
+        "id": 492084,
+        "language": {
+          "id": 20,
+          "name": "Portuguese (Portugal)",
+          "native_name": "Português (Portugal)",
+          "locale": "pt-PT",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "0ba51fb0-09a1-8603-583d-0c0f635854c4"
+        }
+      },
+      {
+        "id": 492078,
+        "language": {
+          "id": 6,
+          "name": "Dutch",
+          "native_name": "Nederlands",
+          "locale": "nl-NL",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "a22e453a-e539-b794-5d44-368fbe6e3770"
+        }
+      },
+      {
+        "id": 492082,
+        "language": {
+          "id": 27,
+          "name": "German",
+          "native_name": "Deutsch",
+          "locale": "de-DE",
+          "created_at": 1666085793,
+          "updated_at": 1666085793,
+          "checksum": "fc4eae54-cc3c-bcaa-bbc8-580c87d5951c"
+        }
+      },
+      {
+        "id": 492085,
+        "language": {
+          "id": 22,
+          "name": "Russian",
+          "native_name": "Русский",
+          "locale": "ru-RU",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "a9cb4d56-9180-df0b-cd5f-ad8c9b820b64"
+        }
+      },
+      {
+        "id": 492086,
+        "language": {
+          "id": 9,
+          "name": "Spanish (Spain)",
+          "native_name": "Español (España)",
+          "locale": "es-ES",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "62657819-b6f2-2beb-786e-78455af2de8f"
+        }
+      },
+      {
+        "id": 1227363,
+        "language": {
+          "id": 16,
+          "name": "Japanese",
+          "native_name": "日本語",
+          "locale": "ja-JP",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6e46a214-1fc9-e097-bf2b-b5d3f1187a48"
+        }
+      },
+      {
+        "id": 1729066,
+        "language": {
+          "id": 8,
+          "name": "English (UK)",
+          "native_name": "English (UK)",
+          "locale": "en-GB",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "9239bea3-9b7a-e4d2-016e-43440fbf8866"
+        }
+      }
+    ],
+    "game_type": 0
+  },
+  {
+    "id": 11217,
+    "cover": {
+      "id": 526570,
+      "url": "//images.igdb.com/igdb/image/upload/t_thumb/cobaay.jpg"
+    },
+    "external_games": [
+      {
+        "id": 247659,
+        "uid": "490346",
+        "external_game_source": 14
+      },
+      {
+        "id": 111236,
+        "uid": "49959",
+        "external_game_source": 3
+      },
+      {
+        "id": 1933747,
+        "uid": "B01HCAW0TE",
+        "external_game_source": 20
+      },
+      {
+        "id": 1935863,
+        "uid": "B00ZGEXK9S",
+        "external_game_source": 20
+      }
+    ],
+    "first_release_date": 1471478400,
+    "name": "Metroid Prime: Federation Force",
+    "platforms": [
+      {
+        "id": 37,
+        "abbreviation": "3DS",
+        "name": "Nintendo 3DS",
+        "platform_type": 5
+      }
+    ],
+    "summary": "\"The galaxy is not at peace. The war between the Galactic Federation and the Space Pirates is far from over. Enlist with the Federation Force to join a four-player local or online squad in this co-op sci-fi shooter. Fight alongside teammates in your specialized Mech to eliminate the Space Pirate menace and any threat that stands in your way.\n\nMake it a solitary mission or join 3 friends for increased firepower and deeper strategies. In each mission, you\u0027ll choose your role on the team by selecting from different subweapons and MODs to customize your Mech and maximize your chance of survival. Whether you focus on healing allies or increasing your arsenal, your greatest asset is teamwork. Work together, tackle missions, take down bosses, and defeat hostile creatures as one powerful unit. The dangerous Metroid Prime universe is now at your mercy. Honor your vow to protect it and fight back...before there’s nothing left to fight for. The next chapter in the Metroid Prime saga is here.\"",
+    "total_rating": 48.58277891563883,
+    "url": "https://www.igdb.com/games/metroid-prime-federation-force",
+    "language_supports": [
+      {
+        "id": 494083,
+        "language": {
+          "id": 7,
+          "name": "English",
+          "native_name": "English (US)",
+          "locale": "en-US",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "e2f64b8d-425f-28a3-3552-217aa1a955eb"
+        }
+      },
+      {
+        "id": 494085,
+        "language": {
+          "id": 12,
+          "name": "French",
+          "native_name": "Français",
+          "locale": "fr-FR",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "6a477f36-9248-eae8-6626-5932d6384dbe"
+        }
+      },
+      {
+        "id": 494087,
+        "language": {
+          "id": 27,
+          "name": "German",
+          "native_name": "Deutsch",
+          "locale": "de-DE",
+          "created_at": 1666085793,
+          "updated_at": 1666085793,
+          "checksum": "fc4eae54-cc3c-bcaa-bbc8-580c87d5951c"
+        }
+      },
+      {
+        "id": 494089,
+        "language": {
+          "id": 15,
+          "name": "Italian",
+          "native_name": "Italiano",
+          "locale": "it-IT",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "52074797-ab02-c337-a805-a3e9969fc0eb"
+        }
+      },
+      {
+        "id": 494091,
+        "language": {
+          "id": 9,
+          "name": "Spanish (Spain)",
+          "native_name": "Español (España)",
+          "locale": "es-ES",
+          "created_at": 1664803639,
+          "updated_at": 1664803639,
+          "checksum": "62657819-b6f2-2beb-786e-78455af2de8f"
+        }
+      }
+    ],
+    "game_type": 0
+  }
+]

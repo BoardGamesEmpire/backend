@@ -30,6 +30,14 @@ export interface InMemoryGatewayFixtures {
   expansionsByBaseExternalId?: Record<string, proto.GameSearchData[]>;
 
   /**
+   * fetchFamilyGames lists these per family external ID: the page asked for
+   * as RESULT frames, then SOURCE_DONE with `total` set to the number of games
+   * in the family. A family it has no list for answers SOURCE_DONE with a
+   * `total` of 0 (#1450).
+   */
+  families?: Record<string, proto.GameSearchData[]>;
+
+  /**
    * The most distinct external IDs fetchGames takes, 50 unless set. describe
    * declares it while it declares FetchGames (#925).
    */
@@ -70,10 +78,10 @@ export interface InMemoryGatewayFixtures {
   throttledExternalIds?: Record<string, number>;
 
   /**
-   * When set, searchGames and fetchExpansions answer throttled, with this
-   * many milliseconds to wait: one RATE_LIMITED frame instead of results.
-   * A search still ends with SOURCE_DONE, and an expansion list is that
-   * frame alone (#925).
+   * When set, searchGames, fetchExpansions and fetchFamilyGames answer
+   * throttled, with this many milliseconds to wait: one RATE_LIMITED frame
+   * instead of results. A search still ends with SOURCE_DONE, and an
+   * expansion list or a family's page is that frame alone (#925).
    */
   throttledStreamRetryAfterMs?: number;
 
@@ -361,6 +369,38 @@ export class InMemoryGatewayDriver implements DataGatewayDriver {
       of<proto.GatewaySearchResult>({
         correlationId: request.correlationId,
         status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE,
+      }),
+    );
+  }
+
+  fetchFamilyGames(request: proto.FetchFamilyGamesRequest): Observable<proto.GatewaySearchResult> {
+    const refused = this.refused<proto.GatewaySearchResult>(proto.Capability.CAPABILITY_FETCH_FAMILY_GAMES);
+    if (refused) {
+      return refused;
+    }
+
+    const throttled = this.throttledFrame(request);
+    if (throttled) {
+      return of(throttled);
+    }
+
+    const families = this.fixtures.families;
+    // An own key only: a family named like an object member has no list (#1450).
+    const games =
+      families && Object.hasOwn(families, request.familyExternalId) ? families[request.familyExternalId] : [];
+
+    return concat(
+      from(
+        games.slice(request.offset, request.offset + request.limit).map((game): proto.GatewaySearchResult => ({
+          correlationId: request.correlationId,
+          status: proto.ResultStatus.RESULT_STATUS_RESULT,
+          game,
+        })),
+      ),
+      of<proto.GatewaySearchResult>({
+        correlationId: request.correlationId,
+        status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE,
+        total: games.length,
       }),
     );
   }

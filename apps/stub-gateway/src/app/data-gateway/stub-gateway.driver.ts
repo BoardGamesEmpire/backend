@@ -6,7 +6,14 @@ import { Injectable } from '@nestjs/common';
 import * as crypto from 'node:crypto';
 import type { Observable } from 'rxjs';
 import { from, of } from 'rxjs';
-import { STUB_CATEGORIES, STUB_GAMES, STUB_LANGUAGES, STUB_MECHANICS, STUB_PLATFORMS } from '../fixtures/catalog';
+import {
+  STUB_CATEGORIES,
+  STUB_FAMILY_GAMES,
+  STUB_GAMES,
+  STUB_LANGUAGES,
+  STUB_MECHANICS,
+  STUB_PLATFORMS,
+} from '../fixtures/catalog';
 
 /** The most external IDs one FetchGames call takes (#925). */
 const STUB_FETCH_GAMES_MAX_IDS = 50;
@@ -115,6 +122,7 @@ export class StubGatewayDriver implements DataGatewayDriver {
         proto.Capability.CAPABILITY_LIST_CATEGORIES,
         proto.Capability.CAPABILITY_LIST_MECHANICS,
         proto.Capability.CAPABILITY_FETCH_GAMES,
+        proto.Capability.CAPABILITY_FETCH_FAMILY_GAMES,
       ],
       coverage: {
         platformTypes: [proto.PlatformType.PLATFORM_TYPE_TABLETOP],
@@ -212,6 +220,26 @@ export class StubGatewayDriver implements DataGatewayDriver {
   }
 
   /**
+   * The family's games from the fixtures, paged by `offset` and `limit`. The
+   * last frame carries the number of games in the family, so the page's
+   * `total` is known; a family it has no list for answers a `total` of 0
+   * (#1450).
+   */
+  fetchFamilyGames(request: proto.FetchFamilyGamesRequest): Observable<proto.GatewaySearchResult> {
+    // The id comes from a request, so only the list's own keys count: `constructor`
+    // must not reach a prototype member (#1450).
+    const games = Object.hasOwn(STUB_FAMILY_GAMES, request.familyExternalId)
+      ? STUB_FAMILY_GAMES[request.familyExternalId]
+      : [];
+
+    return this.stream(
+      request.correlationId,
+      games.slice(request.offset, request.offset + request.limit),
+      games.length,
+    );
+  }
+
+  /**
    * It draws from no real upstream, so it has no upstream accounts: describe
    * doesn't declare the lookup, and the server never asks (#1226).
    */
@@ -219,14 +247,22 @@ export class StubGatewayDriver implements DataGatewayDriver {
     return unsupportedOperation('FindUpstreamAccount');
   }
 
-  private stream(correlationId: string, games: readonly proto.GameData[]): Observable<proto.GatewaySearchResult> {
+  private stream(
+    correlationId: string,
+    games: readonly proto.GameData[],
+    total?: number,
+  ): Observable<proto.GatewaySearchResult> {
     return from<proto.GatewaySearchResult[]>([
       ...games.map((game) => ({
         correlationId,
         status: proto.ResultStatus.RESULT_STATUS_RESULT,
         game: toSearchData(game),
       })),
-      { correlationId, status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE },
+      {
+        correlationId,
+        status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE,
+        ...(total === undefined ? {} : { total }),
+      },
     ]);
   }
 

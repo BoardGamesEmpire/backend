@@ -55,6 +55,11 @@ export class DataGatewayController implements proto.GatewayServiceController, On
     return relayDriverAnswer(this.driver.fetchExpansions(request));
   }
 
+  fetchFamilyGames(request: proto.FetchFamilyGamesRequest): Observable<proto.GatewaySearchResult> {
+    this.logger.log(`FetchFamilyGames request received for familyExternalId: '${request.familyExternalId}'`);
+    return relayDriverAnswer(this.driver.fetchFamilyGames(request));
+  }
+
   listLanguages(request: proto.ListLanguagesRequest): Observable<proto.ListLanguagesResponse> {
     this.logger.log('ListLanguages request received');
     return relayDriverAnswer(this.driver.listLanguages(request));

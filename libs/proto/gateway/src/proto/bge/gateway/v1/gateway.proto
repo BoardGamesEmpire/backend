@@ -28,6 +28,16 @@ service GatewayService {
   // never truncated.
   rpc FetchGames(FetchGamesRequest) returns (stream FetchGamesResponse);
   rpc FetchExpansions(FetchExpansionsRequest) returns (stream GatewaySearchResult);
+
+  // One page of the games in a family, by the family's external ID (#1450).
+  // It streams a RESULT frame per game, at most limit of them, then
+  // SOURCE_DONE, which carries total when the DataGateway knows how many
+  // games the family has. Without a total, a page with no games says the
+  // family has ended, so a DataGateway sends one only past the end. An
+  // offset past the end streams no games and still ends with SOURCE_DONE. A
+  // family ID the DataGateway can't read, or a family it won't list, answers
+  // one ERROR frame.
+  rpc FetchFamilyGames(FetchFamilyGamesRequest) returns (stream GatewaySearchResult);
   rpc ListLanguages(ListLanguagesRequest) returns (ListLanguagesResponse);
   rpc ListPlatforms(ListPlatformsRequest) returns (ListPlatformsResponse);
   rpc ListCategories(ListCategoriesRequest) returns (ListCategoriesResponse);
@@ -134,6 +144,9 @@ enum Capability {
 
   // FindUpstreamAccount (#1226).
   CAPABILITY_FIND_UPSTREAM_ACCOUNT = 9;
+
+  // FetchFamilyGames (#1450).
+  CAPABILITY_FETCH_FAMILY_GAMES = 10;
 }
 
 // The kinds of game a DataGateway can return: every combination of a
@@ -290,6 +303,10 @@ message GatewaySearchResult {
   // spent, and the call may be tried again after this many milliseconds. A
   // throttled answer is never a failure (#925).
   optional int32 retry_after_ms = 5;
+
+  // Set only on FetchFamilyGames's SOURCE_DONE frame, when the DataGateway
+  // knows how many games the family has, counting every page (#1450).
+  optional int32 total = 6;
 }
 
 message FetchGameRequest {
@@ -390,4 +407,20 @@ message FetchExpansionsRequest {
 
   // Whether a user is waiting on this fetch. Unset means live (#925).
   optional TrafficClass traffic_class = 4;
+}
+
+message FetchFamilyGamesRequest {
+  string correlation_id = 1;
+
+  // The family's external ID, as the DataGateway sent it in GameData.families.
+  string family_external_id = 2;
+  optional string locale = 3;
+
+  // The page: at most limit games, from offset. The server sends a limit of
+  // 1 to 50 and an offset of 0 to 100000 (#1450).
+  int32 limit = 4;
+  int32 offset = 5;
+
+  // Whether a user is waiting on this fetch. Unset means live (#925).
+  optional TrafficClass traffic_class = 6;
 }

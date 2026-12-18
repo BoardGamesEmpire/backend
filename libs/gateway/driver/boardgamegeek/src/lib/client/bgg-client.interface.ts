@@ -1,5 +1,5 @@
 import type { Observable } from 'rxjs';
-import type { BggSearchResult, BggThing, BggUser } from '../types';
+import type { BggFamily, BggSearchResult, BggThing, BggUser } from '../types';
 
 /**
  * Parameters for the BGG `/thing` endpoint.
@@ -31,6 +31,15 @@ export interface BggSearchQueryParams {
 }
 
 /**
+ * Parameters for the BGG `/family` endpoint: the family's id, and the one
+ * family type the driver asks for (#1450).
+ */
+export interface BggFamilyQueryParams {
+  id: number;
+  type: 'boardgamefamily';
+}
+
+/**
  * Parameters for the BGG `/user` endpoint: `name` is the username, which BGG
  * matches without regard to capitalisation (#1226).
  */
@@ -44,6 +53,15 @@ export interface BggUserQueryParams {
  * aborts the call (#1082).
  */
 export interface BggClientLike {
+  family: {
+    /**
+     * The families BGG answers for the id: the one family, or none when BGG
+     * has no such family. Its members are read only for a series or a
+     * universe (#1450).
+     */
+    query(params: BggFamilyQueryParams, signal?: AbortSignal): Promise<BggFamily[]>;
+  };
+
   search: {
     query(params: BggSearchQueryParams, signal?: AbortSignal): Promise<BggSearchResult[]>;
   };

@@ -8,7 +8,7 @@ import { BoardGameGeekDriver } from './boardgamegeek.driver';
 import type { BggRequest } from './client/bgg-client.interface';
 import { BggLinkType, BggNameType, BggThingType, MAX_THINGS_PER_BATCH } from './constants';
 import { toCategoryList, toMechanicList } from './mappers/taxonomy.mapper';
-import type { BggSearchItem, BggThing } from './types';
+import type { BggFamily, BggSearchItem, BggThing } from './types';
 
 // ---------------------------------------------------------------------------
 // The driver's BggCaller is mocked, to isolate the driver from BGG. Only its
@@ -76,12 +76,13 @@ describe('BoardGameGeekDriver', () => {
       expect((await describeOnce({})).correlationId).toEqual(expect.any(String));
     });
 
-    it('declares search, fetch, fetch expansions, the lists of languages, platforms, categories and mechanics, and finding an upstream account', async () => {
+    it('declares search, fetch, fetch expansions, fetch family games, the lists of languages, platforms, categories and mechanics, and finding an upstream account', async () => {
       expect(new Set((await describeOnce({})).capabilities)).toEqual(
         new Set([
           proto.Capability.CAPABILITY_SEARCH,
           proto.Capability.CAPABILITY_FETCH,
           proto.Capability.CAPABILITY_FETCH_EXPANSIONS,
+          proto.Capability.CAPABILITY_FETCH_FAMILY_GAMES,
           proto.Capability.CAPABILITY_LIST_LANGUAGES,
           proto.Capability.CAPABILITY_LIST_PLATFORMS,
           proto.Capability.CAPABILITY_LIST_CATEGORIES,
@@ -919,7 +920,233 @@ describe('BoardGameGeekDriver', () => {
       }
     });
   });
+
+  // BGG reads the family once and the page's games a batch at a time (#1450).
+  describe('fetchFamilyGames', () => {
+    const page = (limit: number, offset: number, familyExternalId = '60542') =>
+      firstValueFrom(driver.fetchFamilyGames({ correlationId: 'c', familyExternalId, limit, offset }).pipe(toArray()));
+
+    const gameIds = (frames: proto.GatewaySearchResult[]) =>
+      frames.filter((frame) => frame.status === proto.ResultStatus.RESULT_STATUS_RESULT).map((f) => f.game?.externalId);
+
+    /** What each `/thing` call after the family's asked BGG for. */
+    const thingCalls = () =>
+      Promise.all(
+        bggCaller.call.mock.calls.slice(1).map(async ([bggRequest]) => {
+          const thing = jest.fn().mockResolvedValue([]);
+          await firstValueFrom((bggRequest as BggRequest<unknown>)({ thing: { query: thing } } as never));
+          return thing.mock.calls[0][0];
+        }),
+      );
+
+    it('streams the page, the 2nd and 3rd members for a limit of 2 and an offset of 1, then SOURCE_DONE with the member count', async () => {
+      bggCaller.call
+        .mockReturnValueOnce(of(familyOf('Game: Tzolk&#039;in', MEMBER_IDS)))
+        .mockReturnValueOnce(of([gameThing(134380), gameThing(142580)]));
+
+      const frames = await page(2, 1);
+
+      expect(gameIds(frames)).toEqual(['134380', '142580']);
+      expect(frames[frames.length - 1]).toEqual({
+        correlationId: 'c',
+        status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE,
+        total: 5,
+      });
+      expect(bggCaller.call).toHaveBeenCalledTimes(2);
+    });
+
+    it('pages the members by id, as numbers, whatever order BGG listed them in', async () => {
+      bggCaller.call
+        .mockReturnValueOnce(of(familyOf('Series: Catan', [20, 100, 3])))
+        .mockReturnValueOnce(of([gameThing(20), gameThing(100)]));
+
+      await page(2, 1);
+
+      expect((await thingCalls())[0].id).toEqual([20, 100]);
+    });
+
+    it('asks BGG for the page’s base games and expansions, with no ratings and no versions', async () => {
+      bggCaller.call.mockReturnValueOnce(of(familyOf('Game: Tzolk&#039;in', MEMBER_IDS))).mockReturnValueOnce(of([]));
+
+      await page(20, 0);
+
+      expect(await thingCalls()).toEqual([
+        {
+          id: MEMBER_IDS,
+          type: [BggThingType.BoardGame, BggThingType.BoardGameExpansion],
+          stats: 0,
+          versions: 0,
+        },
+      ]);
+    });
+
+    it('sends the games in id order, whatever order BGG answers a batch in', async () => {
+      bggCaller.call
+        .mockReturnValueOnce(of(familyOf('Game: Tzolk&#039;in', [3, 1, 2])))
+        .mockReturnValueOnce(of([gameThing(3), gameThing(1), gameThing(2)]));
+
+      expect(gameIds(await page(20, 0))).toEqual(['1', '2', '3']);
+    });
+
+    it('counts a member the family repeats once', async () => {
+      bggCaller.call
+        .mockReturnValueOnce(of(familyOf('Game: Tzolk&#039;in', [5, 6, 5, 6])))
+        .mockReturnValueOnce(of([gameThing(5), gameThing(6)]));
+
+      const frames = await page(20, 0);
+
+      expect(gameIds(frames)).toEqual(['5', '6']);
+      expect(frames[frames.length - 1].total).toBe(2);
+    });
+
+    it('splits a page across batches of MAX_THINGS_PER_BATCH, each its own call', async () => {
+      const members = Array.from({ length: MAX_THINGS_PER_BATCH + 5 }, (_, i) => i + 1000);
+      bggCaller.call
+        .mockReturnValueOnce(of(familyOf('Series: Catan', members)))
+        .mockReturnValueOnce(of(members.slice(0, MAX_THINGS_PER_BATCH).map(gameThing)))
+        .mockReturnValueOnce(of(members.slice(MAX_THINGS_PER_BATCH).map(gameThing)));
+
+      const frames = await page(50, 0);
+
+      expect(bggCaller.call).toHaveBeenCalledTimes(3);
+      expect(gameIds(frames)).toEqual(members.map(String));
+    });
+
+    // The server stops at the end by total, never by a short page (#1450).
+    it('sends the games BGG answered, which can be fewer than the limit when a member is no game', async () => {
+      bggCaller.call
+        .mockReturnValueOnce(of(familyOf('Game: Tzolk&#039;in', [1, 2, 3])))
+        .mockReturnValueOnce(of([gameThing(1), gameThing(3)]));
+
+      const frames = await page(3, 0);
+
+      expect(gameIds(frames)).toEqual(['1', '3']);
+      expect(frames[frames.length - 1].total).toBe(3);
+    });
+
+    it('answers an offset past the end SOURCE_DONE with the total, without asking for a game (#1450)', async () => {
+      bggCaller.call.mockReturnValueOnce(of(familyOf('Game: Tzolk&#039;in', MEMBER_IDS)));
+
+      await expect(page(20, 100_000)).resolves.toEqual([
+        { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE, total: 5 },
+      ]);
+      expect(bggCaller.call).toHaveBeenCalledTimes(1);
+    });
+
+    it('answers SOURCE_DONE with a total of 0 for a family BGG has none of', async () => {
+      bggCaller.call.mockReturnValueOnce(of(undefined));
+
+      await expect(page(20, 0)).resolves.toEqual([
+        { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE, total: 0 },
+      ]);
+    });
+
+    it('answers a series or universe with no members SOURCE_DONE with a total of 0', async () => {
+      bggCaller.call.mockReturnValueOnce(of(familyOf('Series: Catan', [])));
+
+      await expect(page(20, 0)).resolves.toEqual([
+        { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE, total: 0 },
+      ]);
+    });
+
+    // A topic family, such as Theme, can hold thousands of games: listing it
+    // would break #1395's rule that a DataGateway sends only series and universes.
+    it.each(['Theme: Colonial', 'Components: Hexagonal Tiles', 'No prefix at all', ''])(
+      'refuses the family %p, which is no series or universe, naming it by its number (#1395)',
+      async (name) => {
+        bggCaller.call.mockReturnValueOnce(of(familyOf(name, [])));
+
+        const frames = await page(20, 0, '60542');
+
+        expect(frames).toEqual([
+          {
+            correlationId: 'c',
+            status: proto.ResultStatus.RESULT_STATUS_ERROR,
+            message: 'family 60542 is not a series or universe',
+          },
+        ]);
+        expect(bggCaller.call).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it('reads the family by the number the request names, not the text it was sent as', async () => {
+      bggCaller.call.mockReturnValueOnce(of(undefined));
+
+      await page(20, 0, '60542');
+
+      const family = jest.fn().mockResolvedValue([]);
+      await firstValueFrom(
+        (bggCaller.call.mock.calls[0][0] as BggRequest<unknown>)({ family: { query: family } } as never),
+      );
+      expect(family.mock.calls[0][0]).toEqual({ id: 60542, type: 'boardgamefamily' });
+    });
+
+    // The id comes from a user's request (#1450).
+    it.each(['abc', '-1', '0', '1e3', ' 7', '', '60542 '])(
+      'answers ERROR for the malformed family id %p without calling BGG',
+      async (familyExternalId) => {
+        const frames = await page(20, 0, familyExternalId);
+
+        expect(frames).toEqual([expect.objectContaining({ status: proto.ResultStatus.RESULT_STATUS_ERROR })]);
+        expect(frames[0].message).toMatch(/expected positive integer/);
+        expect(bggCaller.call).not.toHaveBeenCalled();
+      },
+    );
+
+    it('answers one ERROR frame, and no game, when the family read fails', async () => {
+      bggCaller.call.mockReturnValueOnce(throwError(() => new Error('BGG unreachable')));
+
+      const frames = await page(20, 0);
+
+      expect(frames).toEqual([
+        expect.objectContaining({ status: proto.ResultStatus.RESULT_STATUS_ERROR, message: 'BGG unreachable' }),
+      ]);
+    });
+
+    it('answers one ERROR frame, and no game, when a later batch fails, so a page is whole or not sent', async () => {
+      const members = Array.from({ length: MAX_THINGS_PER_BATCH + 1 }, (_, i) => i + 1);
+      bggCaller.call
+        .mockReturnValueOnce(of(familyOf('Series: Catan', members)))
+        .mockReturnValueOnce(of(members.slice(0, MAX_THINGS_PER_BATCH).map(gameThing)))
+        .mockReturnValueOnce(throwError(() => new Error('Batch 2 failed')));
+
+      const frames = await page(50, 0);
+
+      expect(frames).toEqual([
+        expect.objectContaining({ status: proto.ResultStatus.RESULT_STATUS_ERROR, message: 'Batch 2 failed' }),
+      ]);
+    });
+
+    it('propagates the correlationId in every emitted frame', async () => {
+      bggCaller.call
+        .mockReturnValueOnce(of(familyOf('Game: Tzolk&#039;in', MEMBER_IDS)))
+        .mockReturnValueOnce(of(MEMBER_IDS.map(gameThing)));
+
+      const frames = await firstValueFrom(
+        driver
+          .fetchFamilyGames({ correlationId: 'trace-family', familyExternalId: '60542', limit: 20, offset: 0 })
+          .pipe(toArray()),
+      );
+
+      expect(frames).toHaveLength(6);
+      for (const frame of frames) {
+        expect(frame.correlationId).toBe('trace-family');
+      }
+    });
+  });
 });
+
+/** A `/family` answer, as the driver's family request resolves with it (#1450). */
+const familyOf = (name: string, memberIds: number[]): BggFamily => ({ id: 60542, name, memberIds });
+
+const gameThing = (id: number): BggThing => ({
+  id,
+  type: BggThingType.BoardGame,
+  names: [{ type: BggNameType.Primary, value: `Game ${id}` }],
+  versions: [],
+});
+
+const MEMBER_IDS = [126163, 134380, 142580, 143065, 149801];
 
 const CATAN_SEARCH: BggSearchItem = {
   id: 13,

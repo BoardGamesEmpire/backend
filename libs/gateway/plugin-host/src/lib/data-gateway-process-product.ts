@@ -199,6 +199,7 @@ class ProcessDriver {
       fetchGame: (request) => this.call('fetchGame', request),
       fetchGames: (request) => this.call('fetchGames', request),
       fetchExpansions: (request) => this.call('fetchExpansions', request),
+      fetchFamilyGames: (request) => this.call('fetchFamilyGames', request),
       listLanguages: (request) => this.call('listLanguages', request),
       listPlatforms: (request) => this.call('listPlatforms', request),
       listCategories: (request) => this.call('listCategories', request),

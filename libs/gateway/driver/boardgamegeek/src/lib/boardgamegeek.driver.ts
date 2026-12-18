@@ -9,7 +9,7 @@ import * as proto from '@boardgamesempire/proto-gateway';
 import { randomUUID } from 'node:crypto';
 import type { Observable } from 'rxjs';
 import { defer, EMPTY, from, of, throwError } from 'rxjs';
-import { catchError, endWith, map, mergeMap, tap, timeout, toArray } from 'rxjs/operators';
+import { catchError, concatMap, endWith, map, mergeMap, tap, timeout, toArray } from 'rxjs/operators';
 import { BggCaller, DEFAULT_RATE_LIMIT_RETRY_MS, isRateLimit } from './bgg-caller';
 import { createBggClient } from './client/bgg-client';
 import { BggThingType, DEFAULT_BGG_SEARCH_TYPES, MAX_THINGS_PER_BATCH } from './constants';
@@ -21,6 +21,7 @@ import {
   thingToGameData,
   thingToGameSearchData,
   toContentTypes,
+  toFamilyData,
   toThingTypes,
 } from './mappers/game.mapper';
 import { toGatewayLanguageEntries } from './mappers/language.mapper';
@@ -28,13 +29,14 @@ import { toCategoryList, toMechanicList } from './mappers/taxonomy.mapper';
 import type { ThingFetchOptions } from './requests/game.requests';
 import {
   chunk,
+  fetchFamilyRequest,
   fetchThingRequest,
   fetchThingsRequest,
   parseExternalId,
   searchGamesRequest,
 } from './requests/game.requests';
 import { findUserRequest } from './requests/user.requests';
-import type { BggSearchItem, BggThing, BggUser } from './types';
+import type { BggFamily, BggSearchItem, BggThing, BggUser } from './types';
 
 const FETCH_GAME_TYPES = [BggThingType.BoardGame, BggThingType.BoardGameExpansion] as const;
 const EXPANSION_BATCH_TYPES = [BggThingType.BoardGameExpansion] as const;
@@ -170,6 +172,7 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
         proto.Capability.CAPABILITY_SEARCH,
         proto.Capability.CAPABILITY_FETCH,
         proto.Capability.CAPABILITY_FETCH_EXPANSIONS,
+        proto.Capability.CAPABILITY_FETCH_FAMILY_GAMES,
         proto.Capability.CAPABILITY_LIST_LANGUAGES,
         proto.Capability.CAPABILITY_LIST_PLATFORMS,
         proto.Capability.CAPABILITY_LIST_CATEGORIES,
@@ -594,9 +597,132 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
     );
   }
 
+  /**
+   * Streams one page of a family's games as RESULT frames, then SOURCE_DONE
+   * with the family's member count as `total` (#1450).
+   *
+   * BGG answers a family with all its members at once, so the driver reads
+   * `/family` once and pages the member ids itself: sorted ascending as
+   * numbers, so the pages neither overlap nor skip a game, then `limit` of
+   * them from `offset`, fetched a batch of MAX_THINGS_PER_BATCH at a time.
+   * `total` counts every member BGG lists. BGG types a member's link
+   * `boardgamefamily` whatever the thing is, so the driver can't tell a game
+   * from an accessory before it asks for the page: the page can come back with
+   * fewer games than `limit` while `total` is unchanged, so only
+   * `offset + limit >= total` ends the list.
+   *
+   * A family that isn't a series or a universe, such as a Theme, answers one
+   * ERROR frame and is never listed (#1395). One BGG has none of answers
+   * SOURCE_DONE with a `total` of 0, and an offset past the end answers
+   * SOURCE_DONE with the `total` and asks for no game. The page is sent whole
+   * or not at all: a batch that fails answers its error alone.
+   */
+  fetchFamilyGames(request: proto.FetchFamilyGamesRequest): Observable<proto.GatewaySearchResult> {
+    // Deferred, as fetchExpansions is: a malformed family external ID answers an ERROR frame (#1067).
+    return defer(() => {
+      const familyId = parseExternalId(request.familyExternalId);
+
+      return this.caller
+        .call(fetchFamilyRequest(familyId))
+        .pipe(mergeMap((family) => this.familyPageFrames(request, familyId, family)));
+    }).pipe(
+      mergeMap((frames) => from(frames)),
+
+      catchError((err) => {
+        if (isRateLimit(err)) {
+          this.logger.warn(`fetchFamilyGames was throttled by BGG for familyExternalId '${request.familyExternalId}'`);
+
+          return of({
+            correlationId: request.correlationId,
+            status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
+            retryAfterMs: err.retryAfterMs ?? this.rateLimitRetryMs,
+          } satisfies proto.GatewaySearchResult);
+        }
+
+        const message = err instanceof Error ? err.message : String(err);
+        this.logger.error(`fetchFamilyGames failed for familyExternalId '${request.familyExternalId}': ${message}`);
+
+        return of({
+          correlationId: request.correlationId,
+          status: proto.ResultStatus.RESULT_STATUS_ERROR,
+          message,
+        } satisfies proto.GatewaySearchResult);
+      }),
+    );
+  }
+
   /** Nothing to release: the driver holds no connection, and the fetch it was handed isn't its own (#1082). */
   dispose(): void {
     return undefined;
+  }
+
+  /**
+   * The frames of one family page, given the family BGG answered. A page asks
+   * BGG for its games a batch at a time, each its own retry boundary, and
+   * answers once every batch has: a page is whole or it isn't sent (#1450).
+   */
+  private familyPageFrames(
+    request: proto.FetchFamilyGamesRequest,
+    familyId: number,
+    family: BggFamily | undefined,
+  ): Observable<proto.GatewaySearchResult[]> {
+    const done = (total: number): proto.GatewaySearchResult => ({
+      correlationId: request.correlationId,
+      status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE,
+      total,
+    });
+
+    if (!family) {
+      this.logger.info(`fetchFamilyGames found no family for familyExternalId '${request.familyExternalId}'`);
+      return of([done(0)]);
+    }
+
+    // The prefix decides: only a series or a universe is listed (#1395).
+    if (!toFamilyData({ externalId: String(family.id), name: decodeText(family.name) })) {
+      this.logger.info(`fetchFamilyGames refused family ${familyId}, which is no series or universe`);
+
+      return of([
+        {
+          correlationId: request.correlationId,
+          status: proto.ResultStatus.RESULT_STATUS_ERROR,
+          message: `family ${familyId} is not a series or universe`,
+        },
+      ]);
+    }
+
+    const memberIds = [...new Set(family.memberIds)].sort((a, b) => a - b);
+    const offset = Math.max(0, request.offset);
+    const pageIds = memberIds.slice(offset, offset + Math.max(0, request.limit));
+
+    this.logger.info(
+      `fetchFamilyGames found ${memberIds.length} members for familyExternalId '${request.familyExternalId}', sending ${pageIds.length}`,
+    );
+
+    if (pageIds.length === 0) {
+      return of([done(memberIds.length)]);
+    }
+
+    const position = new Map(pageIds.map((id, index) => [id, index]));
+
+    return from(chunk(pageIds, MAX_THINGS_PER_BATCH)).pipe(
+      concatMap((batch) =>
+        this.caller.call(fetchThingsRequest(batch, { stats: 0, versions: 0, types: FETCH_GAME_TYPES })),
+      ),
+      toArray(),
+      map((batches) => [
+        ...batches
+          .flat()
+          // By member id, whatever order BGG answers a batch in, and nothing the page didn't ask for.
+          .filter((thing) => position.has(thing.id))
+          .sort((a, b) => (position.get(a.id) ?? 0) - (position.get(b.id) ?? 0))
+          .map((thing): proto.GatewaySearchResult => ({
+            correlationId: request.correlationId,
+            status: proto.ResultStatus.RESULT_STATUS_RESULT,
+            game: thingToGameSearchData(thing),
+          })),
+        done(memberIds.length),
+      ]),
+    );
   }
 
   /**

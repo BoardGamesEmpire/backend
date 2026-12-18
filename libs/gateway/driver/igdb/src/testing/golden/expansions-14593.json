@@ -3,235 +3,6 @@
     "correlationId": "golden",
     "status": "RESULT_STATUS_RESULT",
     "game": {
-      "externalId": "365651",
-      "title": "Hollow Knight Multiplayer",
-      "contentType": "CONTENT_TYPE_MOD",
-      "yearPublished": 2021,
-      "thumbnailUrl": "https://images.igdb.com/igdb/image/upload/t_cover_big/coaerd.jpg",
-      "sourceUrl": "https://www.igdb.com/games/hollow-knight-multiplayer",
-      "summary": "As the name might suggest, Hollow Knight Multiplayer (HKMP) is a multiplayer mod for the popular 2D action-adventure game Hollow Knight. The main purpose of this mod is to allow people to host games and let others join them in their adventures. There is a dedicated Discord server for the mod where you can ask questions or generally talk about the mod.",
-      "availablePlatforms": [
-        {
-          "externalId": "6",
-          "name": "PC (Microsoft Windows)",
-          "abbreviation": "PC",
-          "platformType": "PLATFORM_TYPE_PC"
-        }
-      ],
-      "availableReleases": [
-        {
-          "externalId": "6",
-          "platform": {
-            "externalId": "6",
-            "name": "PC (Microsoft Windows)",
-            "abbreviation": "PC",
-            "platformType": "PLATFORM_TYPE_PC"
-          },
-          "status": "RELEASE_STATUS_RELEASED",
-          "releaseDate": "2021-03-07",
-          "releaseYear": 2021,
-          "localizations": [],
-          "languages": []
-        }
-      ],
-      "baseGameExternalIds": [
-        "14593"
-      ],
-      "crossReferences": []
-    }
-  },
-  {
-    "correlationId": "golden",
-    "status": "RESULT_STATUS_RESULT",
-    "game": {
-      "externalId": "365702",
-      "title": "Hollow Knight",
-      "contentType": "CONTENT_TYPE_MOD",
-      "yearPublished": 2023,
-      "thumbnailUrl": "https://images.igdb.com/igdb/image/upload/t_cover_big/cocpbl.jpg",
-      "sourceUrl": "https://www.igdb.com/games/hollow-knight--1",
-      "summary": "Unofficial port of the hit game Hollow Knight for PlayStation Vita.",
-      "availablePlatforms": [
-        {
-          "externalId": "46",
-          "name": "PlayStation Vita",
-          "abbreviation": "Vita",
-          "platformType": "PLATFORM_TYPE_PORTABLE"
-        }
-      ],
-      "availableReleases": [
-        {
-          "externalId": "46",
-          "platform": {
-            "externalId": "46",
-            "name": "PlayStation Vita",
-            "abbreviation": "Vita",
-            "platformType": "PLATFORM_TYPE_PORTABLE"
-          },
-          "status": "RELEASE_STATUS_RELEASED",
-          "releaseDate": "2023-11-13",
-          "releaseYear": 2023,
-          "localizations": [],
-          "languages": [
-            {
-              "ietfTag": "en-US",
-              "iso6393": "eng",
-              "iso6391": "en",
-              "name": "English (US)"
-            }
-          ]
-        }
-      ],
-      "baseGameExternalIds": [
-        "14593"
-      ],
-      "crossReferences": []
-    }
-  },
-  {
-    "correlationId": "golden",
-    "status": "RESULT_STATUS_RESULT",
-    "game": {
-      "externalId": "375989",
-      "title": "Hollow Knight: The Glimmering Realm",
-      "contentType": "CONTENT_TYPE_MOD",
-      "sourceUrl": "https://www.igdb.com/games/hollow-knight-the-glimmering-realm",
-      "summary": "A mod for the game Hollow Knight that adds a game mode with a whole new world to explore - the Glimmering Realm!\n\nChanges the layout, items and lore of Hallownest into a whole new realm\nNo map included, draw your own or venture forth without guidance\nAdds a new game mode, all old save files will remain unchanged",
-      "availablePlatforms": [],
-      "availableReleases": [],
-      "baseGameExternalIds": [
-        "14593"
-      ],
-      "crossReferences": []
-    }
-  },
-  {
-    "correlationId": "golden",
-    "status": "RESULT_STATUS_RESULT",
-    "game": {
-      "externalId": "341654",
-      "title": "Hollow Knight Randomizer",
-      "contentType": "CONTENT_TYPE_MOD",
-      "yearPublished": 2022,
-      "thumbnailUrl": "https://images.igdb.com/igdb/image/upload/t_cover_big/coaszk.jpg",
-      "sourceUrl": "https://www.igdb.com/games/hollow-knight-randomizer",
-      "summary": "Welcome to Randomizer 4, the newest version of the Hollow Knight item and transition randomizer released for the Hollow Knight 1.5 update.",
-      "availablePlatforms": [
-        {
-          "externalId": "6",
-          "name": "PC (Microsoft Windows)",
-          "abbreviation": "PC",
-          "platformType": "PLATFORM_TYPE_PC"
-        }
-      ],
-      "availableReleases": [
-        {
-          "externalId": "6",
-          "platform": {
-            "externalId": "6",
-            "name": "PC (Microsoft Windows)",
-            "abbreviation": "PC",
-            "platformType": "PLATFORM_TYPE_PC"
-          },
-          "status": "RELEASE_STATUS_RELEASED",
-          "releaseDate": "2022-01-08",
-          "releaseYear": 2022,
-          "localizations": [],
-          "languages": []
-        }
-      ],
-      "baseGameExternalIds": [
-        "14593"
-      ],
-      "crossReferences": []
-    }
-  },
-  {
-    "correlationId": "golden",
-    "status": "RESULT_STATUS_RESULT",
-    "game": {
-      "externalId": "255660",
-      "title": "Hollow Knight: Pale Court",
-      "contentType": "CONTENT_TYPE_MOD",
-      "yearPublished": 2023,
-      "thumbnailUrl": "https://images.igdb.com/igdb/image/upload/t_cover_big/co6pmn.jpg",
-      "sourceUrl": "https://www.igdb.com/games/hollow-knight-pale-court",
-      "summary": "The unofficial expansion mod is finally here!\nChallenge Hallownest's mightiest champions in grand combat!\nOvercome your opponents with powerful new charms!\nDiscover new secrets and stories!\nAll with an incredible new soundtrack!",
-      "availablePlatforms": [
-        {
-          "externalId": "6",
-          "name": "PC (Microsoft Windows)",
-          "abbreviation": "PC",
-          "platformType": "PLATFORM_TYPE_PC"
-        }
-      ],
-      "availableReleases": [
-        {
-          "externalId": "6",
-          "platform": {
-            "externalId": "6",
-            "name": "PC (Microsoft Windows)",
-            "abbreviation": "PC",
-            "platformType": "PLATFORM_TYPE_PC"
-          },
-          "status": "RELEASE_STATUS_RELEASED",
-          "releaseDate": "2023-07-01",
-          "releaseYear": 2023,
-          "localizations": [],
-          "languages": []
-        }
-      ],
-      "baseGameExternalIds": [
-        "14593"
-      ],
-      "crossReferences": []
-    }
-  },
-  {
-    "correlationId": "golden",
-    "status": "RESULT_STATUS_RESULT",
-    "game": {
-      "externalId": "341658",
-      "title": "Hollow Knight Gun Mod",
-      "contentType": "CONTENT_TYPE_MOD",
-      "yearPublished": 2020,
-      "thumbnailUrl": "https://images.igdb.com/igdb/image/upload/t_cover_big/co9q8o.jpg",
-      "sourceUrl": "https://www.igdb.com/games/hollow-knight-gun-mod",
-      "summary": "A Hollow Knight mod that gives the Knight the ability to wield a modern day assault rifle. Why did I make this? I wish I knew too.\n\nWhile this mod is not to be taken seriously, It still aims to make a semi-serious fun ranged weapon mod to capitalize on Hollow Knight's movement system.",
-      "availablePlatforms": [
-        {
-          "externalId": "6",
-          "name": "PC (Microsoft Windows)",
-          "abbreviation": "PC",
-          "platformType": "PLATFORM_TYPE_PC"
-        }
-      ],
-      "availableReleases": [
-        {
-          "externalId": "6",
-          "platform": {
-            "externalId": "6",
-            "name": "PC (Microsoft Windows)",
-            "abbreviation": "PC",
-            "platformType": "PLATFORM_TYPE_PC"
-          },
-          "status": "RELEASE_STATUS_RELEASED",
-          "releaseDate": "2020-10-03",
-          "releaseYear": 2020,
-          "localizations": [],
-          "languages": []
-        }
-      ],
-      "baseGameExternalIds": [
-        "14593"
-      ],
-      "crossReferences": []
-    }
-  },
-  {
-    "correlationId": "golden",
-    "status": "RESULT_STATUS_RESULT",
-    "game": {
       "externalId": "116151",
       "title": "Hollow Knight: Collector's Edition",
       "contentType": "CONTENT_TYPE_BUNDLE",
@@ -486,6 +257,235 @@
           ]
         }
       ],
+      "baseGameExternalIds": [
+        "14593"
+      ],
+      "crossReferences": []
+    }
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "game": {
+      "externalId": "255660",
+      "title": "Hollow Knight: Pale Court",
+      "contentType": "CONTENT_TYPE_MOD",
+      "yearPublished": 2023,
+      "thumbnailUrl": "https://images.igdb.com/igdb/image/upload/t_cover_big/co6pmn.jpg",
+      "sourceUrl": "https://www.igdb.com/games/hollow-knight-pale-court",
+      "summary": "The unofficial expansion mod is finally here!\nChallenge Hallownest's mightiest champions in grand combat!\nOvercome your opponents with powerful new charms!\nDiscover new secrets and stories!\nAll with an incredible new soundtrack!",
+      "availablePlatforms": [
+        {
+          "externalId": "6",
+          "name": "PC (Microsoft Windows)",
+          "abbreviation": "PC",
+          "platformType": "PLATFORM_TYPE_PC"
+        }
+      ],
+      "availableReleases": [
+        {
+          "externalId": "6",
+          "platform": {
+            "externalId": "6",
+            "name": "PC (Microsoft Windows)",
+            "abbreviation": "PC",
+            "platformType": "PLATFORM_TYPE_PC"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "2023-07-01",
+          "releaseYear": 2023,
+          "localizations": [],
+          "languages": []
+        }
+      ],
+      "baseGameExternalIds": [
+        "14593"
+      ],
+      "crossReferences": []
+    }
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "game": {
+      "externalId": "341654",
+      "title": "Hollow Knight Randomizer",
+      "contentType": "CONTENT_TYPE_MOD",
+      "yearPublished": 2022,
+      "thumbnailUrl": "https://images.igdb.com/igdb/image/upload/t_cover_big/coaszk.jpg",
+      "sourceUrl": "https://www.igdb.com/games/hollow-knight-randomizer",
+      "summary": "Welcome to Randomizer 4, the newest version of the Hollow Knight item and transition randomizer released for the Hollow Knight 1.5 update.",
+      "availablePlatforms": [
+        {
+          "externalId": "6",
+          "name": "PC (Microsoft Windows)",
+          "abbreviation": "PC",
+          "platformType": "PLATFORM_TYPE_PC"
+        }
+      ],
+      "availableReleases": [
+        {
+          "externalId": "6",
+          "platform": {
+            "externalId": "6",
+            "name": "PC (Microsoft Windows)",
+            "abbreviation": "PC",
+            "platformType": "PLATFORM_TYPE_PC"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "2022-01-08",
+          "releaseYear": 2022,
+          "localizations": [],
+          "languages": []
+        }
+      ],
+      "baseGameExternalIds": [
+        "14593"
+      ],
+      "crossReferences": []
+    }
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "game": {
+      "externalId": "341658",
+      "title": "Hollow Knight Gun Mod",
+      "contentType": "CONTENT_TYPE_MOD",
+      "yearPublished": 2020,
+      "thumbnailUrl": "https://images.igdb.com/igdb/image/upload/t_cover_big/co9q8o.jpg",
+      "sourceUrl": "https://www.igdb.com/games/hollow-knight-gun-mod",
+      "summary": "A Hollow Knight mod that gives the Knight the ability to wield a modern day assault rifle. Why did I make this? I wish I knew too.\n\nWhile this mod is not to be taken seriously, It still aims to make a semi-serious fun ranged weapon mod to capitalize on Hollow Knight's movement system.",
+      "availablePlatforms": [
+        {
+          "externalId": "6",
+          "name": "PC (Microsoft Windows)",
+          "abbreviation": "PC",
+          "platformType": "PLATFORM_TYPE_PC"
+        }
+      ],
+      "availableReleases": [
+        {
+          "externalId": "6",
+          "platform": {
+            "externalId": "6",
+            "name": "PC (Microsoft Windows)",
+            "abbreviation": "PC",
+            "platformType": "PLATFORM_TYPE_PC"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "2020-10-03",
+          "releaseYear": 2020,
+          "localizations": [],
+          "languages": []
+        }
+      ],
+      "baseGameExternalIds": [
+        "14593"
+      ],
+      "crossReferences": []
+    }
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "game": {
+      "externalId": "365651",
+      "title": "Hollow Knight Multiplayer",
+      "contentType": "CONTENT_TYPE_MOD",
+      "yearPublished": 2021,
+      "thumbnailUrl": "https://images.igdb.com/igdb/image/upload/t_cover_big/coaerd.jpg",
+      "sourceUrl": "https://www.igdb.com/games/hollow-knight-multiplayer",
+      "summary": "As the name might suggest, Hollow Knight Multiplayer (HKMP) is a multiplayer mod for the popular 2D action-adventure game Hollow Knight. The main purpose of this mod is to allow people to host games and let others join them in their adventures. There is a dedicated Discord server for the mod where you can ask questions or generally talk about the mod.",
+      "availablePlatforms": [
+        {
+          "externalId": "6",
+          "name": "PC (Microsoft Windows)",
+          "abbreviation": "PC",
+          "platformType": "PLATFORM_TYPE_PC"
+        }
+      ],
+      "availableReleases": [
+        {
+          "externalId": "6",
+          "platform": {
+            "externalId": "6",
+            "name": "PC (Microsoft Windows)",
+            "abbreviation": "PC",
+            "platformType": "PLATFORM_TYPE_PC"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "2021-03-07",
+          "releaseYear": 2021,
+          "localizations": [],
+          "languages": []
+        }
+      ],
+      "baseGameExternalIds": [
+        "14593"
+      ],
+      "crossReferences": []
+    }
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "game": {
+      "externalId": "365702",
+      "title": "Hollow Knight",
+      "contentType": "CONTENT_TYPE_MOD",
+      "yearPublished": 2023,
+      "thumbnailUrl": "https://images.igdb.com/igdb/image/upload/t_cover_big/cocpbl.jpg",
+      "sourceUrl": "https://www.igdb.com/games/hollow-knight--1",
+      "summary": "Unofficial port of the hit game Hollow Knight for PlayStation Vita.",
+      "availablePlatforms": [
+        {
+          "externalId": "46",
+          "name": "PlayStation Vita",
+          "abbreviation": "Vita",
+          "platformType": "PLATFORM_TYPE_PORTABLE"
+        }
+      ],
+      "availableReleases": [
+        {
+          "externalId": "46",
+          "platform": {
+            "externalId": "46",
+            "name": "PlayStation Vita",
+            "abbreviation": "Vita",
+            "platformType": "PLATFORM_TYPE_PORTABLE"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "2023-11-13",
+          "releaseYear": 2023,
+          "localizations": [],
+          "languages": [
+            {
+              "ietfTag": "en-US",
+              "iso6393": "eng",
+              "iso6391": "en",
+              "name": "English (US)"
+            }
+          ]
+        }
+      ],
+      "baseGameExternalIds": [
+        "14593"
+      ],
+      "crossReferences": []
+    }
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "game": {
+      "externalId": "375989",
+      "title": "Hollow Knight: The Glimmering Realm",
+      "contentType": "CONTENT_TYPE_MOD",
+      "sourceUrl": "https://www.igdb.com/games/hollow-knight-the-glimmering-realm",
+      "summary": "A mod for the game Hollow Knight that adds a game mode with a whole new world to explore - the Glimmering Realm!\n\nChanges the layout, items and lore of Hallownest into a whole new realm\nNo map included, draw your own or venture forth without guidance\nAdds a new game mode, all old save files will remain unchanged",
+      "availablePlatforms": [],
+      "availableReleases": [],
       "baseGameExternalIds": [
         "14593"
       ],

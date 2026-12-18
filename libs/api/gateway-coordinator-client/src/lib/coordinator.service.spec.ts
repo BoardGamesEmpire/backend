@@ -55,6 +55,29 @@ describe('GatewayCoordinatorClientService.findUpstreamAccount', () => {
   });
 });
 
+describe('GatewayCoordinatorClientService.fetchFamilyGames', () => {
+  it('sends the family page request to the coordinator and relays its frames (#1450)', async () => {
+    const done = {
+      correlationId: 'c',
+      gatewayId: 'gw-1',
+      status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE,
+      total: 37,
+    } satisfies proto.SearchGameResult;
+    const stub = { fetchFamilyGames: jest.fn().mockReturnValue(of(done)) };
+    const client = { getService: jest.fn().mockReturnValue(stub) } as unknown as ClientGrpc;
+    const service = new GatewayCoordinatorClientService(client, {} as SystemActorScope);
+    const request = { correlationId: 'c', gatewayId: 'gw-1', familyExternalId: '3', limit: 20, offset: 0 };
+
+    service.onModuleInit();
+    try {
+      await expect(firstValueFrom(service.fetchFamilyGames(request))).resolves.toEqual(done);
+      expect(stub.fetchFamilyGames).toHaveBeenCalledWith(request);
+    } finally {
+      service.onModuleDestroy();
+    }
+  });
+});
+
 describe('GatewayCoordinatorClientService.reinterviewGateway', () => {
   it('sends the request to the coordinator (#715)', async () => {
     const stub = { reinterviewGateway: jest.fn().mockReturnValue(of({ success: true })) };

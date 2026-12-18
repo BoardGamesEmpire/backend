@@ -11,4 +11,5 @@ export const OPERATIONS: readonly proto.Capability[] = [
   proto.Capability.CAPABILITY_LIST_MECHANICS,
   proto.Capability.CAPABILITY_FETCH_GAMES,
   proto.Capability.CAPABILITY_FIND_UPSTREAM_ACCOUNT,
+  proto.Capability.CAPABILITY_FETCH_FAMILY_GAMES,
 ];

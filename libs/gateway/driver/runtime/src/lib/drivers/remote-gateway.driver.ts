@@ -3,6 +3,7 @@ import type {
   DescribeRequest,
   DescribeResponse,
   FetchExpansionsRequest,
+  FetchFamilyGamesRequest,
   FetchGameRequest,
   FetchGameResponse,
   FetchGamesRequest,
@@ -79,6 +80,10 @@ export class RemoteGatewayDriver implements DataGatewayDriver {
 
   fetchExpansions(request: FetchExpansionsRequest): Observable<GatewaySearchResult> {
     return this.client.fetchExpansions(request);
+  }
+
+  fetchFamilyGames(request: FetchFamilyGamesRequest): Observable<GatewaySearchResult> {
+    return this.client.fetchFamilyGames(request);
   }
 
   listLanguages(request: ListLanguagesRequest): Observable<ListLanguagesResponse> {

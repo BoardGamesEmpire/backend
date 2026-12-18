@@ -3,12 +3,13 @@ import { discardBody } from '@boardgamesempire/gateway-driver-contract';
 import { setTimeout as wait } from 'node:timers/promises';
 import type {
   BggClientLike,
+  BggFamilyQueryParams,
   BggSearchQueryParams,
   BggThingQueryParams,
   BggUserQueryParams,
 } from './bgg-client.interface';
 import { BggHttpError } from './bgg-http.error';
-import { parseSearch, parseThings, parseUser } from './bgg-xml';
+import { parseFamilies, parseSearch, parseThings, parseUser } from './bgg-xml';
 
 export const BGG_BASE_URL = 'https://boardgamegeek.com/xmlapi2';
 
@@ -95,6 +96,10 @@ export function createBggClient(options: BggClientOptions): BggClientLike {
   };
 
   return {
+    family: {
+      query: async (params: BggFamilyQueryParams, signal?: AbortSignal) =>
+        parseFamilies(await get('family', { ...params }, signal)),
+    },
     thing: {
       query: async (params: BggThingQueryParams, signal?: AbortSignal) =>
         parseThings(await get('thing', { ...params }, signal)),

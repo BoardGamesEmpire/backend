@@ -2,12 +2,18 @@ import { createFakeFetch } from '@boardgamesempire/gateway-driver-contract-testi
 import type { Observable } from 'rxjs';
 import { firstValueFrom } from 'rxjs';
 import { createBggClient } from '../client/bgg-client';
-import type { BggClientLike, BggSearchQueryParams, BggThingQueryParams } from '../client/bgg-client.interface';
+import type {
+  BggClientLike,
+  BggFamilyQueryParams,
+  BggSearchQueryParams,
+  BggThingQueryParams,
+} from '../client/bgg-client.interface';
 import { BggThingType, DEFAULT_BGG_SEARCH_TYPES } from '../constants';
-import type { BggSearchItem, BggSearchResult, BggThing } from '../types';
+import type { BggFamily, BggSearchItem, BggSearchResult, BggThing } from '../types';
 import {
   chunk,
   collapseSearchItems,
+  fetchFamilyRequest,
   fetchThingRequest,
   fetchThingsRequest,
   parseExternalId,
@@ -193,14 +199,19 @@ describe('requests and unsubscribing (#1082)', () => {
       'fetchThingsRequest',
       (client: BggClientLike) => fetchThingsRequest([13], { types: [BggThingType.BoardGame] })(client),
     ],
+    ['fetchFamilyRequest', (client: BggClientLike) => fetchFamilyRequest(60542)(client)],
   ])('%s aborts its call when unsubscribed', (_name, request) => {
-    const { client, thing, search } = buildMockClient();
+    const { client, thing, search, family } = buildMockClient();
     thing.mockReturnValue(new Promise(() => undefined));
     search.mockReturnValue(new Promise(() => undefined));
+    family.mockReturnValue(new Promise(() => undefined));
 
     request(client).subscribe().unsubscribe();
 
-    const [, signal] = [...thing.mock.calls, ...search.mock.calls][0] as [unknown, AbortSignal | undefined];
+    const [, signal] = [...thing.mock.calls, ...search.mock.calls, ...family.mock.calls][0] as [
+      unknown,
+      AbortSignal | undefined,
+    ];
     expect(signal?.aborted).toBe(true);
   });
 });
@@ -248,6 +259,33 @@ describe('searchGamesRequest with a publish-year range (#719)', () => {
 
     await expect(searched(items, 20, undefined)).resolves.toEqual([1, 2]);
     await expect(searched(items, 20, { includeUnknown: false })).resolves.toEqual([1, 2]);
+  });
+});
+
+describe('fetchFamilyRequest (#1450)', () => {
+  it('asks BGG for the family by its id, as a board game family', async () => {
+    const { client, family } = buildMockClient();
+
+    await firstValueFrom(fetchFamilyRequest(60542)(client));
+
+    expect(family).toHaveBeenCalledWith({ id: 60542, type: 'boardgamefamily' }, expect.any(AbortSignal));
+  });
+
+  it('answers the family BGG sent, or undefined when it sent none', async () => {
+    const sent: BggFamily = { id: 60542, name: 'Game: Tzolk&#039;in', memberIds: [126163] };
+
+    await expect(
+      firstValueFrom(fetchFamilyRequest(60542)(buildMockClient({ familyResults: [sent] }).client)),
+    ).resolves.toEqual(sent);
+    await expect(firstValueFrom(fetchFamilyRequest(60542)(buildMockClient().client))).resolves.toBeUndefined();
+  });
+
+  it('asks nothing until it is subscribed to', () => {
+    const { client, family } = buildMockClient();
+
+    fetchFamilyRequest(60542)(client);
+
+    expect(family).not.toHaveBeenCalled();
   });
 });
 
@@ -418,23 +456,33 @@ describe('chunk', () => {
 
 interface MockClientFixture {
   client: BggClientLike;
+  family: jest.Mock<Promise<BggFamily[]>, [BggFamilyQueryParams, AbortSignal?]>;
   search: jest.Mock<Promise<BggSearchResult[]>, [BggSearchQueryParams, AbortSignal?]>;
   thing: jest.Mock<Promise<BggThing[]>, [BggThingQueryParams, AbortSignal?]>;
 }
 
 function buildMockClient(options?: {
+  familyResults?: BggFamily[];
   searchResults?: BggSearchResult[];
   thingResults?: BggThing[];
 }): MockClientFixture {
+  const family = jest.fn<Promise<BggFamily[]>, [BggFamilyQueryParams, AbortSignal?]>();
   const thing = jest.fn<Promise<BggThing[]>, [BggThingQueryParams, AbortSignal?]>();
   const search = jest.fn<Promise<BggSearchResult[]>, [BggSearchQueryParams, AbortSignal?]>();
 
   thing.mockResolvedValue(options?.thingResults ?? []);
   search.mockResolvedValue(options?.searchResults ?? []);
+  family.mockResolvedValue(options?.familyResults ?? []);
 
   return {
-    client: { thing: { query: thing }, search: { query: search }, user: { query: jest.fn() } },
+    client: {
+      thing: { query: thing },
+      search: { query: search },
+      user: { query: jest.fn() },
+      family: { query: family },
+    },
     thing,
     search,
+    family,
   };
 }

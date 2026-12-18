@@ -1861,7 +1861,12 @@ describe('PluginDataGatewaySource', () => {
           .map(({ operation }) => operation)
           .sort(),
       );
-      expect([...STREAMING_DRIVER_OPERATIONS].sort()).toEqual(['fetchExpansions', 'fetchGames', 'searchGames']);
+      expect([...STREAMING_DRIVER_OPERATIONS].sort()).toEqual([
+        'fetchExpansions',
+        'fetchFamilyGames',
+        'fetchGames',
+        'searchGames',
+      ]);
     });
 
     // A driver's `dispose` and `handleInbound` are calls into the plugin too.

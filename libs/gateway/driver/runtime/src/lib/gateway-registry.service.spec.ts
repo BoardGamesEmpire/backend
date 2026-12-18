@@ -43,6 +43,7 @@ const {
   ListMechanics,
   FetchGames,
   FindUpstreamAccount,
+  FetchFamilyGames,
 } = DataGatewayCapability;
 const EVERY_CAPABILITY = [
   Search,
@@ -54,6 +55,7 @@ const EVERY_CAPABILITY = [
   ListMechanics,
   FetchGames,
   FindUpstreamAccount,
+  FetchFamilyGames,
 ];
 const { Tabletop } = PlatformType;
 

@@ -4,7 +4,7 @@ import { map } from 'rxjs/operators';
 import type { BggRequest } from '../client/bgg-client.interface';
 import { BggThingType, DEFAULT_BGG_SEARCH_TYPES, DEFAULT_SEARCH_LIMIT } from '../constants';
 import { toPublishYear } from '../mappers/game.mapper';
-import type { BggSearchItem, BggThing } from '../types';
+import type { BggFamily, BggSearchItem, BggThing } from '../types';
 
 /**
  * Common options for `/thing` endpoint requests.
@@ -126,6 +126,18 @@ export function fetchThingRequest(id: number, options: ThingFetchOptions): BggRe
         signal,
       ),
     ).pipe(map((results) => results[0]));
+}
+
+/**
+ * Fetch a family by its numeric id, or `undefined` when BGG has no such
+ * family. The answer lists the family's members only when it is a series or a
+ * universe (#1450).
+ */
+export function fetchFamilyRequest(familyId: number): BggRequest<BggFamily | undefined> {
+  return (client) =>
+    fromAbortable((signal) => client.family.query({ id: familyId, type: 'boardgamefamily' }, signal)).pipe(
+      map((families) => families[0]),
+    );
 }
 
 /**

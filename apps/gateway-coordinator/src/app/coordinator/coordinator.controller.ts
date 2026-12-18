@@ -57,6 +57,10 @@ export class CoordinatorController implements CoordinatorServiceController {
     return this.gameSearchService.fetchExpansions(request);
   }
 
+  fetchFamilyGames(request: proto.CoordinatorFetchFamilyGamesRequest): Observable<proto.SearchGameResult> {
+    return this.gameSearchService.fetchFamilyGames(request);
+  }
+
   findUpstreamAccount(
     request: proto.CoordinatorFindUpstreamAccountRequest,
   ): Observable<proto.CoordinatorFindUpstreamAccountResponse> {

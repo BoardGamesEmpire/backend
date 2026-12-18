@@ -20,18 +20,23 @@ import type { GatewayInboundEvent } from './types.js';
  * suite in `@boardgamesempire/gateway-driver-contract-testing`):
  *
  *  - `describe` declares the operations the driver serves, any subset of
- *    search, fetch, fetch expansions, the lists (languages, platforms,
+ *    search, fetch, fetch expansions, fetch family games, the lists (languages, platforms,
  *    categories and mechanics) and the upstream account lookup, and a content format
  *    of plain text, HTML, BBCode or Markdown. The server calls only the
  *    operations declared, so one left out may answer UNIMPLEMENTED. Each run
  *    of the suite names the operations its driver serves: the suite checks
  *    that `describe` declares exactly those, and runs only their cases.
- *  - Streaming RPCs (`searchGames`, `fetchGames`, `fetchExpansions`) emit
- *    zero or more frames and terminate the stream. `searchGames` and
- *    `fetchExpansions` send RESULT frames, and both end with a SOURCE_DONE
- *    frame; an expansion list that fails ends with an ERROR frame instead,
- *    and a throttled one is a lone RATE_LIMITED frame (#1778). `fetchGames`
- *    sends one answer per external ID (below).
+ *  - Streaming RPCs (`searchGames`, `fetchGames`, `fetchExpansions`,
+ *    `fetchFamilyGames`) emit zero or more frames and terminate the stream.
+ *    `searchGames`, `fetchExpansions` and `fetchFamilyGames` send RESULT
+ *    frames, and all end with a SOURCE_DONE frame; an expansion list or a
+ *    family's page that fails ends with an ERROR frame instead, and a
+ *    throttled one is a lone RATE_LIMITED frame (#1778). `fetchFamilyGames`
+ *    sends at most `limit` games from `offset`, and its SOURCE_DONE carries
+ *    `total`, the number of games in the family, when the DataGateway knows
+ *    it. Without a `total`, a page with no games says the family has ended,
+ *    so a driver sends one only past the end. An offset past the end is no
+ *    error (#1450). `fetchGames` sends one answer per external ID (below).
  *  - A clean "no such game" on `fetchGame` is a RESPONSE with `game` unset
  *    and status `RESULT_STATUS_NOT_FOUND`, and so is an external ID that
  *    can't name a game — never a thrown/errored Observable. Consumers rely on
