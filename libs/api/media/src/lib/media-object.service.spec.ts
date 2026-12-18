@@ -46,6 +46,7 @@ import { Readable } from 'node:stream';
 import { MediaLinkService } from './link/link.service';
 import { MediaContributionService } from './media-contribution.service';
 import { MediaObjectService } from './media-object.service';
+import { RangeNotSatisfiableException } from './range/range-not-satisfiable.exception';
 import { MediaUploadService } from './upload/media-upload.service';
 import type { StagedFile } from './upload/staged-file';
 import { UploadStaging } from './upload/upload-staging';
@@ -776,7 +777,7 @@ describe('MediaObjectService', () => {
           where: { driverSlug_driverKey: { driverSlug: 'localdisk', driverKey: 'users/u/m1' } },
         }),
       );
-      expect(storage.get).toHaveBeenCalledWith({ driverSlug: 'localdisk', driverKey: 'users/u/m1' });
+      expect(storage.get).toHaveBeenCalledWith({ driverSlug: 'localdisk', driverKey: 'users/u/m1' }, undefined);
       expect(signer.verify).toHaveBeenCalledWith(
         expect.objectContaining({
           slug: 'localdisk',
@@ -804,6 +805,8 @@ describe('MediaObjectService', () => {
         ownerId: 'u1',
         mimeType: 'image/png',
         originalName: 'a.png',
+        sizeBytes: 1234n,
+        checksum: 'sha',
       } as never);
       await expect(service.getVerifiedStream(query)).resolves.toMatchObject({
         contentDisposition: expect.stringMatching(/^inline;/),
@@ -813,6 +816,8 @@ describe('MediaObjectService', () => {
         ownerId: 'u1',
         mimeType: 'text/plain',
         originalName: 'a.txt',
+        sizeBytes: 1234n,
+        checksum: 'sha',
       } as never);
       await expect(service.getVerifiedStream(query)).resolves.toMatchObject({
         contentDisposition: expect.stringMatching(/^attachment;/),
@@ -833,6 +838,78 @@ describe('MediaObjectService', () => {
       signer.verify.mockResolvedValue(undefined);
       storage.get.mockRejectedValue(new ObjectNotFoundError('users/u/m1'));
       await expect(service.getVerifiedStream(query)).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    describe('Range requests (#62)', () => {
+      const bytes = () => Readable.from(Buffer.from('cdef'));
+      const rangeRow = { ownerId: MOCK_ACTING_USER_ID, mimeType: 'application/pdf', originalName: 'a.pdf' };
+
+      beforeEach(() => {
+        signer.verify.mockResolvedValue(undefined);
+        storage.get.mockResolvedValue({ body: bytes(), metadata: { ...stored, size: 10n } });
+        db.mediaObject.findUnique.mockResolvedValue({ ...rangeRow, sizeBytes: 10n, checksum: 'abc123' } as never);
+      });
+
+      it('reads the whole file and reports its size and strong entity tag when no Range is sent', async () => {
+        const result = await service.getVerifiedStream(query);
+
+        expect(storage.get).toHaveBeenCalledWith({ driverSlug: 'localdisk', driverKey: 'users/u/m1' }, undefined);
+        expect(result).toMatchObject({ size: 10, etag: '"abc123"' });
+        expect(result.range).toBeUndefined();
+      });
+
+      it('reads only the requested bytes and returns the range', async () => {
+        const result = await service.getVerifiedStream(query, { range: 'bytes=2-5' });
+
+        expect(storage.get).toHaveBeenCalledWith(
+          { driverSlug: 'localdisk', driverKey: 'users/u/m1' },
+          { range: { start: 2, end: 5 } },
+        );
+        expect(result).toMatchObject({ size: 10, range: { start: 2, end: 5 } });
+      });
+
+      it('reads the whole file when If-Range is a stale entity tag', async () => {
+        const result = await service.getVerifiedStream(query, { range: 'bytes=2-5', ifRange: '"stale"' });
+
+        expect(storage.get).toHaveBeenCalledWith({ driverSlug: 'localdisk', driverKey: 'users/u/m1' }, undefined);
+        expect(result.range).toBeUndefined();
+      });
+
+      it('refuses a range outside the file with 416 MEDIA_RANGE_NOT_SATISFIABLE, carrying the size, before reading bytes', async () => {
+        const refusal = await service.getVerifiedStream(query, { range: 'bytes=20-' }).catch((error: unknown) => error);
+
+        if (!(refusal instanceof RangeNotSatisfiableException)) {
+          throw refusal;
+        }
+
+        expect(refusal.getStatus()).toBe(416);
+        expect(refusal).toMatchObject({ code: 'MEDIA_RANGE_NOT_SATISFIABLE', size: 10 });
+        expect(storage.get).not.toHaveBeenCalled();
+      });
+
+      it('checks the signature before it answers a range, so a bad signature is never a 416', async () => {
+        signer.verify.mockRejectedValue(new SignatureInvalidError());
+
+        await expect(service.getVerifiedStream(query, { range: 'bytes=20-' })).rejects.toBeInstanceOf(
+          ForbiddenException,
+        );
+      });
+    });
+
+    it('refuses to serve media whose bytes differ in size from its row, rather than promise a Content-Length it cannot meet (#62)', async () => {
+      signer.verify.mockResolvedValue(undefined);
+      const body = Readable.from(Buffer.from('abcd'));
+      storage.get.mockResolvedValue({ body, metadata: { ...stored, size: 4n } });
+      db.mediaObject.findUnique.mockResolvedValue({
+        ownerId: MOCK_ACTING_USER_ID,
+        mimeType: 'application/pdf',
+        originalName: 'a.pdf',
+        sizeBytes: 10n,
+        checksum: 'abc123',
+      } as never);
+
+      await expect(service.getVerifiedStream(query)).rejects.toBeInstanceOf(NotFoundException);
+      expect(body.destroyed).toBe(true);
     });
 
     it('404s when the recorded driver is no longer configured (#100)', async () => {
