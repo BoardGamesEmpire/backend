@@ -8,3 +8,4 @@ export * from './lib/media-object.controller';
 export * from './lib/media-object.service';
 export * from './lib/media-stream.controller';
 export * from './lib/media.module';
+export * from './lib/upload-sweep/upload-sweep.service';
