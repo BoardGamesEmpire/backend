@@ -104,9 +104,10 @@ export const CONSENT_UNIT_BINDING_REFUSAL =
  * - The id on any other field: a text field, another model's own `id`, a
  *   column that holds the other unit's id, a foreign key that records who
  *   created, approved or borrowed a row rather than whose it is
- *   (`createdById`, #1138), or a field that holds an id by convention but has
- *   no foreign key. A row whose text is set to the id would
- *   match. So does a subject the schema has no model for (`all`, or a
+ *   (`createdById`, #1138) or the relation such a key backs, from either
+ *   side (`createdBy`, User's `eventsCreated`), or a field that holds an id
+ *   by convention but has no foreign key. A row whose text is set to the id
+ *   would match. So does a subject the schema has no model for (`all`, or a
  *   resource type such as Campaign), which has no id column at all.
  * - A section anywhere in the conditions, even one that leaves the id alone:
  *   a section can span fields or keys, and rendering it can drop the equality.

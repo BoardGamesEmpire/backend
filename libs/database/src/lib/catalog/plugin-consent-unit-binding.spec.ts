@@ -356,6 +356,29 @@ describe('bindsConsentUnit (#591)', () => {
       PluginGrantScope.User,
       false,
     ],
+    // The relation an audit column backs is that column by another name, from
+    // either side (#1138).
+    [
+      "names the user's own id through an audit relation",
+      ResourceType.Event,
+      { createdBy: { is: { id: '{{ unit.userId }}' } } },
+      PluginGrantScope.User,
+      false,
+    ],
+    [
+      'names the user id through an audit relation on a related row',
+      ResourceType.Event,
+      { household: { is: { createdBy: { is: { id: '{{ unit.userId }}' } } } } },
+      PluginGrantScope.User,
+      false,
+    ],
+    [
+      'names the household id through the other side of an audit relation',
+      ResourceType.User,
+      { eventsCreated: { some: { householdId: '{{ unit.householdId }}' } } },
+      PluginGrantScope.Household,
+      false,
+    ],
     [
       "names the household's own id through is",
       ResourceType.Event,

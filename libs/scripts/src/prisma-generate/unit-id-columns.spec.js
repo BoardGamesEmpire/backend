@@ -21,7 +21,8 @@ const {
 // Household and one to User, each model's own `id`, a list relation, a text
 // field, a foreign key to User that references `email` rather than `id`,
 // which holds an address, not a user id, and one that records who created the
-// row rather than who owns it (#1138).
+// row rather than who owns it (#1138). A relation through either of the last
+// two, from either side, is one a binding must not follow.
 const FIXTURE_SCHEMA = `
 datasource db {
   provider = "postgresql"
@@ -61,16 +62,13 @@ model Alias {
 
 /** What the fixture must produce, written with every key and list in sorted order. */
 const FIXTURE_COLUMNS = {
-  Alias: { Household: [], User: [], relations: { owner: 'User' } },
+  Alias: { Household: [], User: [], relations: {} },
   // createdById is a foreign key to User.id, but it records who made the row,
-  // not who owns it, so it binds no user's consent (#1138).
-  Household: { Household: ['id'], User: [], relations: { createdBy: 'User', members: 'Member' } },
+  // not who owns it, so it binds no user's consent (#1138), and neither do
+  // createdBy and its other side, User.households.
+  Household: { Household: ['id'], User: [], relations: { members: 'Member' } },
   Member: { Household: ['householdId'], User: ['userId'], relations: { household: 'Household', user: 'User' } },
-  User: {
-    Household: [],
-    User: ['id'],
-    relations: { aliases: 'Alias', households: 'Household', memberships: 'Member' },
-  },
+  User: { Household: [], User: ['id'], relations: { memberships: 'Member' } },
 };
 
 const REAL_WORKSPACE_ROOT = path.resolve(__dirname, '..', '..', '..', '..');
@@ -97,7 +95,8 @@ describe('unit-id columns (#994)', () => {
   describe('deriveUnitIdColumns', () => {
     it("finds each model's id columns and relation targets", () => {
       // Alias.ownerEmail is a foreign key to User, but to its email: it holds
-      // no user id, so it must not count. Member.note holds no id at all.
+      // no user id, so neither it nor the relation through it counts.
+      // Member.note holds no id at all.
       const columns = deriveUnitIdColumns(fixtureDatamodel());
 
       expect(columns).toEqual(FIXTURE_COLUMNS);
@@ -182,6 +181,12 @@ describe('unit-id columns (#994)', () => {
       expect(columns.Event.User).not.toContain('createdById');
       expect(columns.MediaObject.User).toEqual(['ownerId']);
       expect(columns.GameCollection.User).toContain('userId');
+      // Nor does a relation through such a column, from either side (#1138).
+      expect(columns.Event.relations).not.toHaveProperty('createdBy');
+      expect(columns.Event.relations).not.toHaveProperty('cancelledBy');
+      expect(columns.Household.relations).not.toHaveProperty('createdBy');
+      expect(columns.HouseholdMember.relations.user).toBe('User');
+      expect(Object.values(columns.User.relations)).not.toContain('Event');
 
       for (const [model, { Household, User }] of Object.entries(columns)) {
         for (const column of [...Household, ...User]) {
