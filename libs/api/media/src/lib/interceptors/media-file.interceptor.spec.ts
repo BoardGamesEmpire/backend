@@ -15,7 +15,6 @@ import {
 import { Test } from '@nestjs/testing';
 import { request as httpRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import type { UploadedMediaFile } from '../dto';
 import { MAX_MULTIPART_UPLOAD_BYTES } from '../media-mime.policy';
 import { MediaFileInterceptor } from './media-file.interceptor';
 
@@ -50,6 +49,14 @@ const until = async (met: () => boolean) => {
 
 let caught: unknown;
 let requestArrived = false;
+/** The memory-storage file this interceptor hands on; this spec goes with the interceptor in #1251's move to staging. */
+interface UploadedMediaFile {
+  buffer: Buffer;
+  mimetype: string;
+  originalname: string;
+  size: number;
+}
+
 let received: UploadedMediaFile | undefined;
 let handlerError: Error | undefined;
 
