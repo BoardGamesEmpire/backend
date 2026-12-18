@@ -1,4 +1,5 @@
 import type {
+  GetOptions,
   ListOptions,
   ListResult,
   ObjectMeta,
@@ -69,10 +70,14 @@ export class InMemoryStorageDriver implements StorageDriver {
     return object;
   }
 
-  async get(key: string): Promise<RetrievedObject> {
+  async get(key: string, options: GetOptions = {}): Promise<RetrievedObject> {
     this.throwIfFaulted('get');
     const entry = this.require(key);
-    return { body: Readable.from(entry.bytes), metadata: entry.object };
+    const { range } = options;
+
+    // `subarray` clamps an `end` past the last byte, as the contract requires (#62).
+    const bytes = range ? entry.bytes.subarray(range.start, range.end + 1) : entry.bytes;
+    return { body: Readable.from(bytes), metadata: entry.object };
   }
 
   async head(key: string): Promise<StoredObject> {
