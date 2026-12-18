@@ -87,8 +87,9 @@ export const CONSENT_UNIT_BINDING_REFUSAL =
  * matching row must satisfy: `field: '{{ unit.householdId }}'` or
  * `field: { equals: ... }`, at the top level or inside `AND`, directly or
  * through an `is` or `some` relation filter. The equality must be on a column
- * that holds that unit's id: a foreign key to Household or User, or that
- * model's own `id`. Each field is judged against the model its filter is on,
+ * that holds the id of the unit a row belongs to: a foreign key to
+ * Household or User named `householdId`, `userId` or `ownerId`, or that
+ * model's own `id` (#1138). Each field is judged against the model its filter is on,
  * the permission's subject at the top level and the related model under `is`
  * or `some`, as the generated `UNIT_ID_COLUMNS` records them (#994). Anything
  * else binds nothing:
@@ -101,8 +102,10 @@ export const CONSENT_UNIT_BINDING_REFUSAL =
  *   `not`, `isNot`, `every` or `none`, or behind a range or text operator. The
  *   variable is there, but rows outside the unit still match.
  * - The id on any other field: a text field, another model's own `id`, a
- *   column that holds the other unit's id, or a field that holds an id by
- *   convention but has no foreign key. A row whose text is set to the id would
+ *   column that holds the other unit's id, a foreign key that records who
+ *   created, approved or borrowed a row rather than whose it is
+ *   (`createdById`, #1138), or a field that holds an id by convention but has
+ *   no foreign key. A row whose text is set to the id would
  *   match. So does a subject the schema has no model for (`all`, or a
  *   resource type such as Campaign), which has no id column at all.
  * - A section anywhere in the conditions, even one that leaves the id alone:

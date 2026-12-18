@@ -64,10 +64,18 @@ describe('bindsConsentUnit (#591)', () => {
     ],
     [
       "names the user's own id",
+      ResourceType.GameCollection,
+      { userId: '{{ unit.userId }}' },
+      PluginGrantScope.User,
+      true,
+    ],
+    [
+      // Who created a row isn't who owns it (#1138).
+      'names the user id on an audit column',
       ResourceType.Household,
       { createdById: '{{ unit.userId }}' },
       PluginGrantScope.User,
-      true,
+      false,
     ],
     [
       'names the unit id beside the plugin id',
@@ -210,8 +218,8 @@ describe('bindsConsentUnit (#591)', () => {
     ],
     [
       'wraps the id equality in a section spanning keys',
-      ResourceType.Household,
-      { '{{^unit.userId}}a': 1, createdById: '{{ unit.userId }}', 'b{{/unit.userId}}': 2 },
+      ResourceType.GameCollection,
+      { '{{^unit.userId}}a': 1, userId: '{{ unit.userId }}', 'b{{/unit.userId}}': 2 },
       PluginGrantScope.User,
       false,
     ],
@@ -342,10 +350,17 @@ describe('bindsConsentUnit (#591)', () => {
       false,
     ],
     [
-      'names the user id on a user-id column through is',
+      'names the user id on an audit column through is',
       ResourceType.Event,
       { household: { is: { createdById: '{{ unit.userId }}' } } },
       PluginGrantScope.User,
+      false,
+    ],
+    [
+      "names the household's own id through is",
+      ResourceType.Event,
+      { household: { is: { id: '{{ unit.householdId }}' } } },
+      PluginGrantScope.Household,
       true,
     ],
     [

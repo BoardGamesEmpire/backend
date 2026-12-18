@@ -11,11 +11,18 @@
  * beside the generated client. `bindsConsentUnit` reads the result. Nothing
  * reads the schema at runtime, so images ship neither it nor the parser.
  *
- * An id column is a foreign key to `Household.id` or `User.id`, or that
- * model's own `id`. A foreign key that references another column of User
- * (`email`, say) holds that column's value, not an id, so it does not count.
- * Every relation field is recorded with the model it points to, so a relation
- * filter can be judged against the related model's columns.
+ * An id column is that model's own `id`, or a foreign key to `Household.id`
+ * or `User.id` whose field is one of the {@link OWNERSHIP_COLUMNS}. Most
+ * foreign keys under another name record some other part a user played, such
+ * as who created, approved or reviewed the row, and the row isn't theirs: one
+ * user's consent to it would reach rows of everyone else's they had touched
+ * (#1138). Some do name the row's owner or a party to it (`GameLoan.lenderId`,
+ * `Apikey.referenceId`, `Friendship.requesterId`); they bind nothing either
+ * until they are listed, which #315 does when a plugin needs one. A foreign
+ * key that references another column of User (`email`, say) holds that
+ * column's value, not an id, so it does not count either. Every relation
+ * field is recorded with the model it points to, so a relation filter can be
+ * judged against the related model's columns.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -26,6 +33,14 @@ const UNIT_ID_COLUMNS_FILE = 'unit-id-columns.ts';
 
 /** The models whose ids a consent unit names. */
 const UNIT_MODELS = ['Household', 'User'];
+
+/**
+ * The foreign-key fields that make a row belong to a household or a user
+ * (#1138). An allowlist, so a new foreign key binds nothing until it is
+ * added here: an ownership column under another name, `lenderId` say, is
+ * listed when a plugin needs to consent to it (#315).
+ */
+const OWNERSHIP_COLUMNS = ['householdId', 'ownerId', 'userId'];
 
 function generatedDir(workspaceRoot) {
   return path.join(workspaceRoot, 'libs', 'database', 'src', 'lib', 'generated');
@@ -82,7 +97,13 @@ function deriveUnitIdColumns(datamodel) {
       const from = field.relationFromFields ?? [];
       const to = field.relationToFields ?? [];
 
-      if (targetId !== undefined && from.length === 1 && to.length === 1 && to[0] === targetId) {
+      if (
+        targetId !== undefined &&
+        from.length === 1 &&
+        to.length === 1 &&
+        to[0] === targetId &&
+        OWNERSHIP_COLUMNS.includes(from[0])
+      ) {
         found[field.type].push(from[0]);
       }
     }
@@ -114,13 +135,13 @@ function renderUnitIdColumns(columns) {
     'export interface ModelUnitIdColumns {',
     // Members in the order and layout lint asks of hand-written code: sorted
     // case-insensitively (#1374), and a blank line around each documented one (#1318).
-    "  /** Scalar fields holding a Household id: foreign keys to `Household.id`, and Household's own `id`. */",
+    "  /** Scalar fields holding the id of the Household a row belongs to: ownership foreign keys to `Household.id`, and Household's own `id`. */",
     '  readonly Household: readonly string[];',
     '',
     '  /** Each relation field, and the model it points to. */',
     '  readonly relations: Readonly<Record<string, string>>;',
     '',
-    "  /** Scalar fields holding a User id: foreign keys to `User.id`, and User's own `id`. */",
+    "  /** Scalar fields holding the id of the User a row belongs to: ownership foreign keys to `User.id`, and User's own `id`. */",
     '  readonly User: readonly string[];',
     '}',
     '',
@@ -149,4 +170,10 @@ function writeUnitIdColumns(workspaceRoot) {
   return target;
 }
 
-module.exports = { UNIT_ID_COLUMNS_FILE, deriveUnitIdColumns, renderUnitIdColumns, writeUnitIdColumns };
+module.exports = {
+  OWNERSHIP_COLUMNS,
+  UNIT_ID_COLUMNS_FILE,
+  deriveUnitIdColumns,
+  renderUnitIdColumns,
+  writeUnitIdColumns,
+};
