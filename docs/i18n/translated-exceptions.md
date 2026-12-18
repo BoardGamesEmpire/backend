@@ -174,6 +174,15 @@ leaves as the envelope with catalog copy (`errors.request.*`, or
   for a type the server doesn't take is its `fileFilter`'s own, and the engine's
   refusals (`UPLOAD_TOO_MANY_OPEN`, `QUOTA_EXCEEDED`) pass through unchanged
   (#1605).
+- **`TusUploadServer`** (`libs/api/media`) runs `@tus/server` for resumable
+  uploads, which writes its own answers in plain text (#62). Its error hook,
+  and a `write` that catches the answers tus gives without the hook, send the
+  envelope as JSON in their place: `UPLOAD_OFFSET_MISMATCH` for a part that
+  doesn't start where the upload ends, `UPLOAD_NOT_FOUND`, `UPLOAD_TOO_LARGE`
+  for more bytes than declared, and `UPLOAD_INVALID` for any other 4xx, with
+  tus's status. A 5xx is logged and answered with `errors.request.failed`. The
+  last part's refusal at finalize keeps its own code and status, and a storage
+  failure there is answered as `StorageExceptionFilter` answers it.
 - **`RateLimitGuard`** replaces `ThrottlerGuard` app-wide, and is the base of
   `WsThrottlerGuard`. It throws a `CodedHttpException` 429, `RATE_LIMITED`,
   in place of "ThrottlerException: Too Many Requests". The headers the

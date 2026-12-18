@@ -1,7 +1,7 @@
 import { AuditContextService } from '@bge/actor-context';
 import { DatabaseModule } from '@bge/database';
 import { NotificationsServiceModule } from '@bge/notifications-service';
-import { PoliciesGuard } from '@bge/permissions';
+import { AbilityService, PoliciesGuard } from '@bge/permissions';
 import { QuotaModule } from '@bge/quota';
 import { ServicesModule } from '@bge/services';
 import { StorageModule } from '@bge/storage';
@@ -14,6 +14,8 @@ import { MediaContributionNotificationListener } from './listeners/media-contrib
 import { MediaContributionService } from './media-contribution.service';
 import { MediaObjectService } from './media-object.service';
 import { MediaModule } from './media.module';
+import { TusUploadServer } from './tus/tus-upload.server';
+import { TusUploadStore } from './tus/tus-upload.store';
 import { MediaUploadSettings } from './upload/media-upload-settings';
 import { MediaUploadService } from './upload/media-upload.service';
 import { UploadStaging } from './upload/upload-staging';
@@ -22,12 +24,16 @@ import { UploadStaging } from './upload/upload-staging';
  * `I18nService` is provided app-wide by nestjs-i18n's `@Global` `I18nModule`;
  * stub it globally here so it is visible to MediaModule's controller-scoped
  * filters, exactly as the real global module would be. (This test asserts DI
- * wiring, not translation.)
+ * wiring, not translation.) `AbilityService` is global in the app too, from
+ * the `@Global` `PermissionsModule`, and the tus route injects it (#62).
  */
 @Global()
 @Module({
-  providers: [{ provide: I18nService, useValue: { translate: () => '' } }],
-  exports: [I18nService],
+  providers: [
+    { provide: I18nService, useValue: { translate: () => '' } },
+    { provide: AbilityService, useValue: {} },
+  ],
+  exports: [I18nService, AbilityService],
 })
 class StubI18nModule {}
 
@@ -80,6 +86,10 @@ describe('MediaModule (DI wiring smoke test)', () => {
       .overrideProvider(MediaUploadService)
       .useValue({})
       .overrideProvider(UploadStaging)
+      .useValue({})
+      .overrideProvider(TusUploadStore)
+      .useValue({})
+      .overrideProvider(TusUploadServer)
       .useValue({})
       .overrideGuard(PoliciesGuard)
       .useValue({ canActivate: () => true })
