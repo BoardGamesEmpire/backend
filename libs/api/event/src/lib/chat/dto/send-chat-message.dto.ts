@@ -100,7 +100,6 @@ export class SendChatMessageDto {
       'as in a cancelled event or under a host mute, and refused once its author can no longer read the chat.',
     scope: 'author and event chat',
   })
-  @NotContains('\u0000', { message: i18nValidationMessage('validation.noNullCharacter') })
   clientRequestId?: string | null;
 
   @ChatReferenceIdProperty(

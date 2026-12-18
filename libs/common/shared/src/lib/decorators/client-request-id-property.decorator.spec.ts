@@ -1,5 +1,6 @@
 import { DECORATORS } from '@nestjs/swagger';
 import { plainToInstance } from 'class-transformer';
+import type { ValidationError } from 'class-validator';
 import { validate } from 'class-validator';
 import { ClientRequestIdProperty, MAX_CLIENT_REQUEST_ID_LENGTH } from './client-request-id-property.decorator';
 
@@ -15,6 +16,20 @@ async function validated(payload: Record<string, unknown>) {
 
   return { dto, properties: errors.map((error) => error.property) };
 }
+
+// The catalog key each failed constraint's message names, keyed
+// `<property>.<constraint>`: the part of the `key|{…}` marker before the first
+// `|`. Read here rather than through `validationCatalogKeys`, because
+// `@bge/testing`, which holds that helper, depends on this lib.
+const catalogKeys = (errors: readonly ValidationError[]): Record<string, string> =>
+  Object.fromEntries(
+    errors.flatMap((error) =>
+      Object.entries(error.constraints ?? {}).map(([constraint, message]) => [
+        `${error.property}.${constraint}`,
+        message.split('|')[0],
+      ]),
+    ),
+  );
 
 describe('ClientRequestIdProperty (#252)', () => {
   it('accepts the key left out, for a create nobody will retry', async () => {
@@ -41,12 +56,14 @@ describe('ClientRequestIdProperty (#252)', () => {
     await expect(validated({ clientRequestId })).resolves.toMatchObject({ properties: ['clientRequestId'] });
   });
 
-  // Postgres refuses a NUL in text; a key with one would reach the replay
-  // lookup and fail there as a database error instead of a 400 (#933).
-  it('rejects a key containing a NUL character', async () => {
-    await expect(validated({ clientRequestId: 'k\u0000' })).resolves.toMatchObject({
-      properties: ['clientRequestId'],
-    });
+  // Postgres refuses a null character in text, so a key carrying one would
+  // reach the replay lookup and answer 500 from the database, not 400 (#933,
+  // #1654). Every keyed create takes its key through this decorator.
+  it('refuses a key containing a null character, with its catalog key (#1654)', async () => {
+    const dto = plainToInstance(CreateDto, { clientRequestId: 'a\u0000b' }, { enableImplicitConversion: true });
+    const errors = await validate(dto, { whitelist: true, forbidNonWhitelisted: true });
+
+    expect(catalogKeys(errors)).toEqual({ 'clientRequestId.notContains': 'validation.noNullCharacter' });
   });
 
   // The global pipe's implicit conversion would otherwise accept these as the

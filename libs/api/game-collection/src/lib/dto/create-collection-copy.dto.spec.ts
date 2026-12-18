@@ -22,6 +22,9 @@ describe('CreateCollectionCopyDto (#1231)', () => {
 
   it.each([
     ['blank', '   '],
+    // Postgres refuses a null character in text, so the key answers 400 here
+    // rather than 500 from the database (#1654).
+    ['holding a null character', 'a\u0000b'],
     ['not a string', 5],
   ])('refuses a clientRequestId that is %s', async (_, clientRequestId) => {
     await expect(validated({ clientRequestId })).resolves.toMatchObject({ properties: ['clientRequestId'] });
