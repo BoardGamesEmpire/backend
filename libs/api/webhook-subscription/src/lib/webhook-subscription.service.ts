@@ -18,7 +18,7 @@ import { CreateWebhookSubscriptionDto, UpdateWebhookSubscriptionDto, WebhookEven
 import { subject } from '@casl/ability';
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
-import type { DeliveryScope, WebhookSubscriptionWithEventTypes } from './webhook-delivery-judge';
+import type { DeliveryScope, DeliveryStop, WebhookSubscriptionWithEventTypes } from './webhook-delivery-judge';
 import { deliveryStopRefusal, householdDeliveryStop, WebhookDeliveryJudge } from './webhook-delivery-judge';
 
 const SECRET_PREFIX = 'whsec_';
@@ -30,6 +30,17 @@ const SECRET_PREFIX = 'whsec_';
  * ciphertext never leaves the service and stale plaintext is never re-served.
  */
 export const WEBHOOK_SECRET_REDACTED = '__redacted__';
+
+/**
+ * A webhook subscription as the API returns it: the secret redacted, unless
+ * this response reveals it, and what stops its deliveries, worked out when it
+ * is read (#727). An empty `deliveryStoppedBy` means nothing does. It is
+ * `null` only on a write's answer whose judgment failed after the write
+ * committed; a read works it out again.
+ */
+export type PresentedWebhookSubscription = WebhookSubscriptionWithEventTypes & {
+  deliveryStoppedBy: DeliveryStop[] | null;
+};
 
 @Injectable()
 export class WebhookSubscriptionService {
@@ -65,7 +76,7 @@ export class WebhookSubscriptionService {
    * `webhook_subscription_count` quota (#1253): 402 past a hard quota, and a
    * soft quota's warning only after the insert commits.
    */
-  async create(dto: CreateWebhookSubscriptionDto): Promise<WebhookSubscriptionWithEventTypes> {
+  async create(dto: CreateWebhookSubscriptionDto): Promise<PresentedWebhookSubscription> {
     const userId = this.abilityService.getActingUserId();
     const abilities = this.requireAbilities(t('errors.webhook_subscription.forbidden_create'));
 
@@ -129,7 +140,7 @@ export class WebhookSubscriptionService {
     this.quotas.emitSoftOverages(softOverages);
     this.logger.debug(`Created webhook subscription ${created.id} for user ${userId} on ${created.resourceType}`);
 
-    return this.reveal(created, plaintextSecret);
+    return this.reveal(await this.presentWritten(created), plaintextSecret);
   }
 
   /**
@@ -145,7 +156,7 @@ export class WebhookSubscriptionService {
    * "my subscriptions" has no meaning without a user, and the refusal must
    * never soften into an empty list. PROVISIONAL — #395.
    */
-  async list(): Promise<WebhookSubscriptionWithEventTypes[]> {
+  async list(): Promise<PresentedWebhookSubscription[]> {
     const userId = resolveScopeSubjectId(this.abilityService);
     const subscriptions = await this.db.webhookSubscription.findMany({
       where: this.scopeComposer.compose(ResourceType.WebhookSubscription, Action.read, {
@@ -155,20 +166,29 @@ export class WebhookSubscriptionService {
       include: { eventTypes: true },
       orderBy: { createdAt: 'desc' },
     });
-    return subscriptions.map((subscription) => this.redact(subscription));
+    return this.present(subscriptions);
   }
 
   /**
    * One of the acting user's live subscriptions, clipped by the `read` ceiling
-   * (#590), so an API key reads only the subscriptions its scope names. Every
-   * write reads through here first, which makes a refused write's 403 mean the
-   * row exists and the actor may read it.
+   * (#590), so an API key reads only the subscriptions its scope names.
+   */
+  async getById(id: string): Promise<PresentedWebhookSubscription> {
+    const [presented] = await this.present([await this.findOwn(id)]);
+
+    return presented;
+  }
+
+  /**
+   * The row {@link getById} reads, as stored. Every write reads through here
+   * first, which makes a refused write's 403 mean the row exists and the
+   * actor may read it.
    *
    * The subject comes from `resolveScopeSubjectId`, as the list's does, so the
    * by-id routes refuse a userless actor exactly as the list does and #395
    * moves both at once.
    */
-  async getById(id: string): Promise<WebhookSubscriptionWithEventTypes> {
+  private async findOwn(id: string): Promise<WebhookSubscriptionWithEventTypes> {
     const userId = resolveScopeSubjectId(this.abilityService);
     const subscription = await this.db.webhookSubscription.findFirst({
       where: {
@@ -185,7 +205,7 @@ export class WebhookSubscriptionService {
       throw new NotFoundException(t('errors.webhook_subscription.not_found', { id }));
     }
 
-    return this.redact(subscription);
+    return subscription;
   }
 
   /**
@@ -197,7 +217,7 @@ export class WebhookSubscriptionService {
    * create); otherwise the secret is redacted on the way out. The checks run
    * against the recorded key too ({@link withRecordedKey}).
    */
-  async update(id: string, dto: UpdateWebhookSubscriptionDto): Promise<WebhookSubscriptionWithEventTypes> {
+  async update(id: string, dto: UpdateWebhookSubscriptionDto): Promise<PresentedWebhookSubscription> {
     if (Object.keys(dto).length === 0) {
       throw new BadRequestException(t('common.at_least_one_field'));
     }
@@ -236,13 +256,15 @@ export class WebhookSubscriptionService {
       { eventTypes: dto.eventTypes ?? undefined },
     );
 
-    return rotatedSecret !== undefined ? this.reveal(updated, rotatedSecret) : this.redact(updated);
+    const presented = await this.presentWritten(updated);
+
+    return rotatedSecret !== undefined ? this.reveal(presented, rotatedSecret) : presented;
   }
 
   /**
    * Owner-initiated disable. Distinct status from failure auto-disable.
    */
-  async disable(id: string): Promise<WebhookSubscriptionWithEventTypes> {
+  async disable(id: string): Promise<PresentedWebhookSubscription> {
     await this.getWritable(id);
 
     const updated = await this.writeScoped(id, Action.update, {
@@ -250,7 +272,7 @@ export class WebhookSubscriptionService {
       disabledAt: new Date(),
     });
 
-    return this.redact(updated);
+    return this.presentWritten(updated);
   }
 
   /**
@@ -267,7 +289,7 @@ export class WebhookSubscriptionService {
    * when the quota is already full, and a soft quota's warning only after the
    * write commits (#1253). One already on is counted, and takes nothing more.
    */
-  async reactivate(id: string): Promise<WebhookSubscriptionWithEventTypes> {
+  async reactivate(id: string): Promise<PresentedWebhookSubscription> {
     const actorAbilities = this.requireAbilities(t('errors.webhook_subscription.forbidden_reactivate'));
 
     const existing = await this.getWritable(id);
@@ -300,10 +322,13 @@ export class WebhookSubscriptionService {
 
     this.quotas.emitSoftOverages(softOverages);
 
-    return this.redact(updated);
+    return this.presentWritten(updated);
   }
 
-  /** Soft delete. */
+  /**
+   * Soft delete. The deleted row has no deliveries left to stop, so it is
+   * returned without `deliveryStoppedBy` (#727).
+   */
   async remove(id: string): Promise<WebhookSubscriptionWithEventTypes> {
     await this.getWritable(id);
     const updated = await this.writeScoped(id, Action.delete, {
@@ -315,13 +340,13 @@ export class WebhookSubscriptionService {
   }
 
   /**
-   * {@link getById}, before a write. A write through an API key may change
+   * {@link findOwn}, before a write. A write through an API key may change
    * only a webhook subscription made through that key, not one the user's
    * session or another key made (#723). Its refusal has its own message, so a
    * client can tell it from a missing permission.
    */
   private async getWritable(id: string): Promise<WebhookSubscriptionWithEventTypes> {
-    const existing = await this.getById(id);
+    const existing = await this.findOwn(id);
     const apiKeyId = this.abilityService.getActingApiKeyId();
 
     if (apiKeyId !== null && existing.apiKeyId !== apiKeyId) {
@@ -505,11 +530,44 @@ export class WebhookSubscriptionService {
   /**
    * Swaps the stored ciphertext for the one-time plaintext on the returned record.
    */
-  private reveal(
-    subscription: WebhookSubscriptionWithEventTypes,
-    plaintextSecret: string,
-  ): WebhookSubscriptionWithEventTypes {
+  private reveal<T extends WebhookSubscriptionWithEventTypes>(subscription: T, plaintextSecret: string): T {
     return { ...subscription, secret: plaintextSecret };
+  }
+
+  /** Redacts each row and says what stops its deliveries, judged in one pass (#727). */
+  private async present(
+    subscriptions: readonly WebhookSubscriptionWithEventTypes[],
+  ): Promise<PresentedWebhookSubscription[]> {
+    const stops = await this.judge.stopsForRows(subscriptions);
+
+    return subscriptions.map((subscription) => ({
+      ...this.redact(subscription),
+      deliveryStoppedBy: stops.get(subscription.id) ?? [],
+    }));
+  }
+
+  /**
+   * {@link present} for the row a write just committed. Judged as a read
+   * judges it, not taken from the write's checks: those ran with the
+   * request's cached abilities, while reads and dispatch rebuild the
+   * creator's from the database (#727). A judgment that fails here can't undo
+   * the write, so it answers with `deliveryStoppedBy: null` rather than an
+   * error, which would tell the client a committed write failed, and lose a
+   * secret that was revealed only in this answer.
+   */
+  private async presentWritten(subscription: WebhookSubscriptionWithEventTypes): Promise<PresentedWebhookSubscription> {
+    try {
+      const [presented] = await this.present([subscription]);
+
+      return presented;
+    } catch (error) {
+      this.logger.warn(
+        `Could not judge webhook subscription ${subscription.id} after a write committed: ` +
+          (error instanceof Error ? error.message : String(error)),
+      );
+
+      return { ...this.redact(subscription), deliveryStoppedBy: null };
+    }
   }
 
   /**

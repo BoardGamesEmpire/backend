@@ -76,7 +76,10 @@ describe('WebhookSubscriptionService', () => {
   let visibility: jest.Mocked<Pick<WebhookVisibilityService, 'isVisibleTo'>>;
   let encryption: jest.Mocked<Pick<EncryptionService, 'encrypt' | 'decrypt'>>;
   let ability: MockAbilityService;
-  let permissions: jest.Mocked<Pick<PermissionsService, 'loadApiKeyScopeGraphs' | 'getUserRoleGraph'>>;
+  let permissions: jest.Mocked<
+    Pick<PermissionsService, 'loadApiKeyScopeGraphs' | 'getUserRoleGraph' | 'loadUserRoleGraphs'>
+  >;
+  let judge: WebhookDeliveryJudge;
   let quotas: jest.Mocked<Pick<QuotaService, 'consume' | 'emitSoftOverages'>>;
   let compose: jest.SpyInstance;
 
@@ -175,6 +178,18 @@ describe('WebhookSubscriptionService', () => {
           [Action.read, ResourceType.Household],
         ]),
       ),
+      // The reads judge each row by its creator's graph, as dispatch does (#727).
+      loadUserRoleGraphs: jest.fn().mockResolvedValue(
+        new Map([
+          [
+            ACTING_USER_ID,
+            ownerHolding([
+              [Action.read, ResourceType.Event],
+              [Action.read, ResourceType.Household],
+            ]),
+          ],
+        ]),
+      ),
     };
     quotas = { consume: jest.fn().mockResolvedValue(UNCONSTRAINED), emitSoftOverages: jest.fn() };
 
@@ -197,6 +212,7 @@ describe('WebhookSubscriptionService', () => {
     });
 
     service = module.get(WebhookSubscriptionService);
+    judge = module.get(WebhookDeliveryJudge);
     registry = module.get(WebhookEventRegistry);
     compose = jest.spyOn(module.get(ScopeComposer), 'compose');
     db = mockDb;
@@ -205,6 +221,9 @@ describe('WebhookSubscriptionService', () => {
     // says otherwise.
     unwrapTransaction(db);
     db.$queryRaw.mockResolvedValue([{ id: 'hh-1' }] as never);
+    // An event-type change re-reads the row it wrote, and every write's
+    // response says what stops it (#727), so that read returns a row.
+    db.webhookSubscription.findUniqueOrThrow.mockResolvedValue(makeWebhookSub());
   });
 
   /**
@@ -618,6 +637,115 @@ describe('WebhookSubscriptionService', () => {
       ]);
       const result = await service.list();
       expect(result.map((s) => s.secret)).toEqual([WEBHOOK_SECRET_REDACTED, WEBHOOK_SECRET_REDACTED]);
+    });
+  });
+
+  /**
+   * #727. A webhook subscription whose creator lost the authority stays on,
+   * and delivers nothing. Every one the API returns says what stops it,
+   * judged when it is read.
+   */
+  describe('says what stops each delivery (#727)', () => {
+    const lostHousehold = {
+      code: 'WEBHOOK_SUBSCRIPTION_HOUSEHOLD_FORBIDDEN' as const,
+      message: t('errors.webhook_subscription.forbidden_household', { householdId: 'hh-1' }),
+    };
+    let judged: jest.SpyInstance;
+
+    beforeEach(() => {
+      judged = jest
+        .spyOn(judge, 'stopsForRows')
+        .mockImplementation(
+          async (rows) => new Map(rows.map((row) => [row.id, row.householdId ? [lostHousehold] : []])),
+        );
+    });
+
+    it('judges every listed webhook subscription in one pass', async () => {
+      db.webhookSubscription.findMany.mockResolvedValue([
+        makeWebhookSub({ id: 'sub-1', householdId: 'hh-1' }),
+        makeWebhookSub({ id: 'sub-2' }),
+      ]);
+
+      const result = await service.list();
+
+      expect(judged).toHaveBeenCalledTimes(1);
+      expect(result.map(({ id, deliveryStoppedBy }) => [id, deliveryStoppedBy])).toEqual([
+        ['sub-1', [lostHousehold]],
+        ['sub-2', []],
+      ]);
+      expect(result.map(({ secret }) => secret)).toEqual([WEBHOOK_SECRET_REDACTED, WEBHOOK_SECRET_REDACTED]);
+    });
+
+    it('says what stops the one read by id', async () => {
+      db.webhookSubscription.findFirst.mockResolvedValue(makeWebhookSub({ householdId: 'hh-1' }));
+
+      await expect(service.getById('sub-1')).resolves.toEqual(
+        expect.objectContaining({ deliveryStoppedBy: [lostHousehold], secret: WEBHOOK_SECRET_REDACTED }),
+      );
+    });
+
+    it.each([
+      ['update', () => service.update('sub-1', { url: 'https://new.example.com/hook' })],
+      ['disable', () => service.disable('sub-1')],
+    ])('says what stops the one %s returns', async (_write, write) => {
+      db.webhookSubscription.findFirst.mockResolvedValue(makeWebhookSub({ householdId: 'hh-1' }));
+      db.webhookSubscription.update.mockResolvedValue(makeWebhookSub({ householdId: 'hh-1' }));
+
+      await expect(write()).resolves.toEqual(expect.objectContaining({ deliveryStoppedBy: [lostHousehold] }));
+    });
+
+    // The write's checks ran with the request's cached abilities, so its
+    // answer is judged as a read judges it, from the database graph.
+    it('judges the row a create wrote, as a read would, and still reveals its secret', async () => {
+      db.webhookSubscription.create.mockResolvedValue(makeWebhookSub({ householdId: 'hh-1' }));
+
+      const result = await service.create(baseDto({ householdId: 'hh-1', secret: 'whsec_plain' }));
+
+      expect(judged).toHaveBeenCalledTimes(1);
+      expect(result).toEqual(expect.objectContaining({ deliveryStoppedBy: [lostHousehold], secret: 'whsec_plain' }));
+    });
+
+    it('judges the row a reactivation wrote, as a read would', async () => {
+      db.webhookSubscription.findFirst.mockResolvedValue(
+        makeWebhookSub({
+          status: WebhookSubscriptionStatus.Disabled,
+          householdId: 'hh-1',
+          eventTypes: [makeEventType({ eventType: WebhookEventType.EventCreated })],
+        }),
+      );
+      db.webhookSubscription.update.mockResolvedValue(makeWebhookSub({ householdId: 'hh-1' }));
+
+      const result = await service.reactivate('sub-1');
+
+      expect(judged).toHaveBeenCalledTimes(1);
+      expect(result.deliveryStoppedBy).toEqual([lostHousehold]);
+    });
+
+    it('answers a committed update with its rotated secret and a null judgment when judging it fails', async () => {
+      judged.mockRejectedValue(new Error('connection reset'));
+      db.webhookSubscription.findFirst.mockResolvedValue(makeWebhookSub());
+      db.webhookSubscription.update.mockResolvedValue(makeWebhookSub());
+
+      await expect(service.update('sub-1', { secret: 'whsec_rotated' })).resolves.toEqual(
+        expect.objectContaining({ deliveryStoppedBy: null, secret: 'whsec_rotated' }),
+      );
+    });
+
+    it('answers a committed disable with a null judgment when judging it fails', async () => {
+      judged.mockRejectedValue(new Error('connection reset'));
+      db.webhookSubscription.findFirst.mockResolvedValue(makeWebhookSub());
+      db.webhookSubscription.update.mockResolvedValue(makeWebhookSub());
+
+      await expect(service.disable('sub-1')).resolves.toEqual(
+        expect.objectContaining({ deliveryStoppedBy: null, secret: WEBHOOK_SECRET_REDACTED }),
+      );
+    });
+
+    it('lets a failed judgment fail a read, which committed nothing', async () => {
+      judged.mockRejectedValue(new Error('connection reset'));
+      db.webhookSubscription.findMany.mockResolvedValue([makeWebhookSub()]);
+
+      await expect(service.list()).rejects.toThrow('connection reset');
     });
   });
 
