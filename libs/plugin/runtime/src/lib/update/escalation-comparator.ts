@@ -106,6 +106,13 @@ export const compareForEscalations = (input: EscalationComparatorInput): UpdateE
   // escalations it raises.
   const requestedByNext = requestedByManifest(requestedPermissionsOf(input.next.checks));
 
+  // One escalation per permission, consent scope and decided risk, not one
+  // per decision: the list is shown to the person approving the update, and
+  // a line for each household that consented at the same risk repeats the
+  // same thing. A different decided risk is a different line, so the lowest
+  // never hides behind another (#1370).
+  const escalatedRisks = new Set<string>();
+
   for (const grant of input.grants) {
     if (!requestedByNext(grant)) {
       continue;
@@ -121,7 +128,14 @@ export const compareForEscalations = (input: EscalationComparatorInput): UpdateE
 
     const currentRiskLevel = input.currentRiskBySlug.get(grant.permissionSlug);
 
-    if (currentRiskLevel !== undefined && !riskCovers(grant.decidedRiskLevel, currentRiskLevel)) {
+    const key = `${grant.permissionSlug}|${grant.scopeType}|${grant.decidedRiskLevel}`;
+
+    if (
+      currentRiskLevel !== undefined &&
+      !riskCovers(grant.decidedRiskLevel, currentRiskLevel) &&
+      !escalatedRisks.has(key)
+    ) {
+      escalatedRisks.add(key);
       escalations.push({
         kind: 'risk-escalated',
         slug: grant.permissionSlug,
@@ -205,8 +219,9 @@ export const compareForEscalations = (input: EscalationComparatorInput): UpdateE
 
   // One permission can raise more than one escalation: a re-requested one is
   // new and its kept decision's risk escalated (#1152), a promoted one can
-  // have escalated too, and every unit holding a stale decision on it
-  // escalates. Each list names a permission once, where it first appeared.
+  // have escalated too, and units that consented at different risks each
+  // escalate once (#1370). Each list names a permission once, where it first
+  // appeared.
   return {
     escalations,
     serverGating,

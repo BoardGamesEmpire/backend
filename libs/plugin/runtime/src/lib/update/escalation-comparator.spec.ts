@@ -226,6 +226,48 @@ describe('compareForEscalations', () => {
       expect(result.userReconsentSlugs).toEqual(['read:public_content']);
     });
 
+    describe('one escalation per permission, consent scope and decided risk (#1370)', () => {
+      // The list is shown to a person approving the update, and one line per
+      // household that consented at the same risk says the same thing again.
+      const household = (decidedRiskLevel: RiskLevel) =>
+        grant({ permissionSlug: 'calendar:read', scopeType: PluginGrantScope.Household, decidedRiskLevel });
+      const atHousehold = view({ checks: [check('calendar:read', 'household')] });
+      const raised = new Map([['calendar:read', RiskLevel.High]]);
+
+      it('lists households that consented at the same risk once', () => {
+        const result = compare({
+          active: atHousehold,
+          next: atHousehold,
+          grants: [household(RiskLevel.Low), household(RiskLevel.Low), household(RiskLevel.Low)],
+          currentRiskBySlug: raised,
+        });
+
+        expect(result.escalations).toEqual([
+          {
+            kind: 'risk-escalated',
+            slug: 'calendar:read',
+            scopeType: PluginGrantScope.Household,
+            decidedRiskLevel: RiskLevel.Low,
+            currentRiskLevel: RiskLevel.High,
+          },
+        ]);
+        expect(result.householdReconsentSlugs).toEqual(['calendar:read']);
+      });
+
+      it('lists each decided risk once, in the order first seen', () => {
+        const result = compare({
+          active: atHousehold,
+          next: atHousehold,
+          grants: [household(RiskLevel.Low), household(RiskLevel.Medium), household(RiskLevel.Low)],
+          currentRiskBySlug: raised,
+        });
+
+        expect(
+          result.escalations.map((escalation) => escalation.kind === 'risk-escalated' && escalation.decidedRiskLevel),
+        ).toEqual([RiskLevel.Low, RiskLevel.Medium]);
+      });
+    });
+
     it('ignores a DENIED row whose risk rose — a refusal confers nothing to re-consent or re-stamp', () => {
       // Optional: a denial of a required permission gates for its own reason (#1336).
       const result = compare({
