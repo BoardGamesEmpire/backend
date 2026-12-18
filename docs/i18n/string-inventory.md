@@ -95,7 +95,8 @@ Ordered roughly by value/size. Each is an independent unit of work (good for par
       35/1; no `assert()` throws in this lib). The **controller-scoped**
       `StorageExceptionFilter` renders responses itself, so it now resolves `t()` markers via the shared
       `translateException` helper (`@bge/i18n`). What multer and its parser refuse is answered in
-      `MediaUploadInterceptor`, before any filter, with `errors.upload.*` (#1605, #1251). Fixed
+      `MediaUploadInterceptor`, before any filter, with `errors.upload.*` (#1605, #1251). What tus
+      refuses on the resumable upload route is answered in `TusUploadServer` the same way (#62). Fixed
       `storage-exception.filter.ts` passing the raw `exception.message` to clients (info-leak → generic
       `errors.storage.insufficient`).
       `QuotaExceededException` is left to the quota lib (message centralized in its ctor); its
@@ -365,6 +366,9 @@ unavailable`; signature/not-found remapped inside `media-object.service.ts` to
   - multer's and its parser's text for a media upload they refuse (`MediaUploadInterceptor`, #1605,
     #1251): `errors.upload.too_large`, `errors.upload.too_many_fields`, `errors.upload.too_many_parts`,
     `errors.upload.field_too_large` and `errors.upload.invalid`;
+  - tus's plain-text refusals on the resumable upload route (`TusUploadServer`, #62):
+    `errors.upload.offset_mismatch`, `errors.upload.not_found`, `errors.upload.too_large` and
+    `errors.upload.invalid`;
   - Nest's `Cannot GET /x` for a request no route matches: `errors.request.route_not_found`.
 
   `AuthGuard`'s "Unauthorized" and "Insufficient permissions" are gone: the api runs `ActorAuthGuard`

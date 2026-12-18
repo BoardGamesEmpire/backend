@@ -12,6 +12,9 @@ import { MediaContributionService } from './media-contribution.service';
 import { MediaObjectController } from './media-object.controller';
 import { MediaObjectService } from './media-object.service';
 import { MediaStreamController } from './media-stream.controller';
+import { TusUploadController } from './tus/tus-upload.controller';
+import { TusUploadServer } from './tus/tus-upload.server';
+import { TusUploadStore } from './tus/tus-upload.store';
 import { MediaUploadSettings } from './upload/media-upload-settings';
 import { MediaUploadService } from './upload/media-upload.service';
 import { UploadStaging } from './upload/upload-staging';
@@ -28,7 +31,7 @@ import { UploadStaging } from './upload/upload-staging';
     // No provider in this module injects it directly, so the need is easy to miss.
     AuditContextModule,
   ],
-  controllers: [MediaStreamController, MediaObjectController, MediaContributionController],
+  controllers: [MediaStreamController, MediaObjectController, MediaContributionController, TusUploadController],
   providers: [
     MediaObjectService,
     MediaContributionService,
@@ -37,6 +40,8 @@ import { UploadStaging } from './upload/upload-staging';
     MediaUploadSettings,
     MediaUploadService,
     UploadStaging,
+    TusUploadStore,
+    TusUploadServer,
   ],
   exports: [MediaObjectService, MediaContributionService, MediaLinkService, UploadStaging],
 })

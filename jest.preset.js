@@ -36,6 +36,8 @@ const ESM_PACKAGES = [
   'kysely',
   'nanostores',
   'rou3',
+  // @tus/server's Node adapter (#62); it ships .mjs only.
+  'srvx',
 ];
 
 /**

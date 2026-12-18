@@ -17,6 +17,60 @@ const STORAGE_RETRY_AFTER_SECONDS = 30;
 type MappableStorageError =
   StorageUnavailableError | InsufficientStorageError | StorageMisconfiguredError | DriverNotRegisteredError;
 
+/** What a storage failure is answered with (#62): the status, the copy, and a retry hint when one helps. */
+export interface StorageRefusal {
+  readonly message: I18nMessage;
+
+  /** An operator must act: the storage driver is missing, expired or unregistered. */
+  readonly misconfigured: boolean;
+
+  /** Seconds for `Retry-After`, for an outage that is expected to pass. */
+  readonly retryAfterSeconds: number | null;
+
+  readonly status: number;
+}
+
+/** Whether `error` is a storage failure {@link storageRefusal} answers. */
+export const isMappableStorageError = (error: unknown): error is MappableStorageError =>
+  error instanceof StorageUnavailableError ||
+  error instanceof InsufficientStorageError ||
+  error instanceof StorageMisconfiguredError ||
+  error instanceof DriverNotRegisteredError;
+
+/**
+ * The answer to a storage failure, shared by the filter below and the tus
+ * upload route, which answers a failed finish itself (#62). The copy is generic:
+ * the storage error's own message can name internal drivers and keys.
+ */
+export function storageRefusal(exception: MappableStorageError): StorageRefusal {
+  if (exception instanceof InsufficientStorageError) {
+    return {
+      status: Http.InsufficientStorage,
+      message: t('errors.storage.insufficient'),
+      misconfigured: false,
+      retryAfterSeconds: null,
+    };
+  }
+
+  if (exception instanceof StorageUnavailableError) {
+    return {
+      status: Http.ServiceUnavailable,
+      message: t('errors.storage.unavailable'),
+      misconfigured: false,
+      retryAfterSeconds: exception.retryable ? STORAGE_RETRY_AFTER_SECONDS : null,
+    };
+  }
+
+  // StorageMisconfiguredError | DriverNotRegisteredError: an operator must act
+  // (missing/expired backend, unregistered driver slug, #100). 503.
+  return {
+    status: Http.ServiceUnavailable,
+    message: t('errors.storage.unavailable'),
+    misconfigured: true,
+    retryAfterSeconds: null,
+  };
+}
+
 /**
  * Translates the storage failure vocabulary into HTTP statuses. Catches just
  * the four mappable subtypes, so a deliberate ObjectNotFound/Signature mapping
@@ -55,31 +109,21 @@ export class StorageExceptionFilter extends BaseExceptionFilter {
     super.catch(translateException(refusal, this.i18n, this.auditContext), host);
   }
 
-  private toRefusal(
-    exception: MappableStorageError,
-    host: ArgumentsHost,
-  ): { readonly message: I18nMessage; readonly status: number } {
-    if (exception instanceof InsufficientStorageError) {
-      // Generic localized copy — never the driver's raw message (may leak keys).
-      return { status: Http.InsufficientStorage, message: t('errors.storage.insufficient') };
+  private toRefusal(exception: MappableStorageError, host: ArgumentsHost): StorageRefusal {
+    const refusal = storageRefusal(exception);
+    if (refusal.retryAfterSeconds !== null) {
+      this.setRetryAfter(host, refusal.retryAfterSeconds);
     }
 
-    if (exception instanceof StorageUnavailableError) {
-      if (exception.retryable) {
-        this.setRetryAfter(host);
-      }
-
-      return { status: Http.ServiceUnavailable, message: t('errors.storage.unavailable') };
+    if (refusal.misconfigured) {
+      this.logger.error(`Storage misconfiguration (${exception.code}): ${exception.message}`, exception.stack);
     }
 
-    // StorageMisconfiguredError | DriverNotRegisteredError: an operator must act
-    // (missing/expired backend, unregistered driver slug, #100). 503, logged loud.
-    this.logger.error(`Storage misconfiguration (${exception.code}): ${exception.message}`, exception.stack);
-    return { status: Http.ServiceUnavailable, message: t('errors.storage.unavailable') };
+    return refusal;
   }
 
-  private setRetryAfter(host: ArgumentsHost): void {
+  private setRetryAfter(host: ArgumentsHost, seconds: number): void {
     const adapter = this.applicationRef ?? this.httpAdapterHost?.httpAdapter;
-    adapter?.setHeader?.(host.switchToHttp().getResponse(), 'Retry-After', String(STORAGE_RETRY_AFTER_SECONDS));
+    adapter?.setHeader?.(host.switchToHttp().getResponse(), 'Retry-After', String(seconds));
   }
 }

@@ -18,13 +18,16 @@ import { createPrismaCliMigrator, runBootstrap } from '@bge/bootstrap';
 import { markOperationalRequest } from '@bge/health';
 import type { I18nTranslations } from '@bge/i18n';
 import { nestLoggerFromPino } from '@bge/logger';
+import { createTusDiscovery, isTusUploadPath, TUS_REQUEST_HEADERS, TusUploadServer } from '@bge/media';
 import { permissionGraphFlushPatterns } from '@bge/permissions';
 import { createWebClient } from '@bge/web-client';
+import type { CorsOptions } from '@nestjs/common';
 import { Logger, RequestMethod } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import compression from 'compression';
+import type { Request } from 'express';
 import { I18nService } from 'nestjs-i18n';
 import { Logger as PinoLogger } from 'nestjs-pino';
 import type { Server } from 'node:http';
@@ -101,6 +104,14 @@ async function bootstrap() {
   ];
   const configService = app.get(ConfigService);
 
+  const allowedHeaders = ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept'];
+  const corsOptions: CorsOptions = {
+    origin: [env.provide('BETTER_AUTH_URL', { defaultValue: '*' }), '*'],
+    credentials: true,
+    methods: ['GET', 'PATCH', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'HEAD'],
+    allowedHeaders,
+  };
+
   app.enable('trust proxy').set('etag', 'strong').set('x-powered-by', false);
 
   // `trust proxy` shapes `req.protocol` and `req.secure`, which better-auth and
@@ -174,12 +185,18 @@ async function bootstrap() {
     .use(operationalGate)
     .use(compression())
     .setGlobalPrefix(globalPrefix, { exclude: unprefixedRoutes })
-    .enableCors({
-      origin: [env.provide('BETTER_AUTH_URL', { defaultValue: '*' }), '*'],
-      credentials: true,
-      methods: ['GET', 'PATCH', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'HEAD'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept'],
-    });
+    // tus protocol discovery, a plain OPTIONS request on the upload route. It
+    // goes ahead of CORS, which answers every OPTIONS request itself (#62).
+    .use(createTusDiscovery(app.get(TusUploadServer)))
+    // A browser's preflight for a tus upload asks to send tus's headers (#62).
+    .enableCors((req: Request, callback) =>
+      callback(
+        null,
+        isTusUploadPath(req.path)
+          ? { ...corsOptions, allowedHeaders: [...allowedHeaders, ...TUS_REQUEST_HEADERS] }
+          : corsOptions,
+      ),
+    );
 
   // The web client, when the image carries its build beside this bundle
   // (#598). It runs before Nest's routes are registered, which is why it is

@@ -8,4 +8,7 @@ export * from './lib/media-object.controller';
 export * from './lib/media-object.service';
 export * from './lib/media-stream.controller';
 export * from './lib/media.module';
+export * from './lib/tus/tus-discovery.middleware';
+export * from './lib/tus/tus-upload.route';
+export * from './lib/tus/tus-upload.server';
 export * from './lib/upload-sweep/upload-sweep.service';
