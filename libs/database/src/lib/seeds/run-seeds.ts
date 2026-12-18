@@ -4,6 +4,7 @@ import type { PrismaClient } from '../client';
 import { gameLengthsSeed } from './game-lengths.seed';
 import { languagesSeed } from './languages.seed';
 import { platformsSeed } from './platforms.seed';
+import { pluginRegistrySourcesSeed } from './plugin-registry-sources.seed';
 import { rolesAndPermissionsSeed } from './roles-permissions.seed';
 import { safeHttpPolicySeed } from './safe-http-policy.seed';
 import { storesSeed } from './stores.seed';
@@ -13,7 +14,8 @@ export type Seeder = (prisma: PrismaClient, logger: Logger) => Promise<void>;
 
 /**
  * The reference-data seeds, in application order. Every one is idempotent and
- * may re-run freely. Most upsert; the stores seed only supplies a missing key
+ * may re-run freely. Most upsert (the official plugin registry's overwrites
+ * its fields, #1097); the stores seed only supplies a missing key
  * (#933), so a server admin's edit to a seeded store survives a restart. The
  * catalog reconcile is not among them: it is `runSeeds`'s last phase, with a
  * result and a port of its own.
@@ -25,6 +27,7 @@ export const SEEDERS: readonly Seeder[] = [
   storesSeed,
   safeHttpPolicySeed,
   systemSettingsSeed,
+  pluginRegistrySourcesSeed,
 ];
 
 export interface RunSeedsOptions {
