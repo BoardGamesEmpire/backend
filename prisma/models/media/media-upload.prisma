@@ -1,6 +1,8 @@
-/// How an upload in progress arrived (#62). Multipart is a single request.
+/// How an upload in progress arrived (#62). Multipart is a single request;
+/// tus is resumable, in as many requests as the client needs.
 enum MediaUploadProtocol {
   Multipart
+  Tus
 
   @@map("media_upload_protocols")
 }
@@ -22,6 +24,9 @@ model MediaUpload {
   contributeCategory    String?             @map("contribute_category")
   targetDriverSlug      String?             @map("target_driver_slug")
   targetDriverKey       String?             @map("target_driver_key")
+  /// tus's own record of the upload, written through `TusUploadStore` (#62).
+  /// Null for a multipart upload.
+  tusUpload             Json?               @map("tus_upload")
   expiresAt             DateTime            @map("expires_at") @db.Timestamptz(3)
   createdAt             DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt             DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)

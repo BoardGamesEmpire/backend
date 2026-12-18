@@ -59,6 +59,7 @@ function uploadRow(overrides: Partial<MediaUpload> = {}): MediaUpload {
     contributeCategory: null,
     targetDriverSlug: null,
     targetDriverKey: null,
+    tusUpload: null,
     expiresAt: new Date('2026-12-19T12:00:00Z'),
     createdAt: new Date('2026-12-18T12:00:00Z'),
     updatedAt: new Date('2026-12-18T12:00:00Z'),

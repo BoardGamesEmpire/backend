@@ -24,6 +24,8 @@ const ESM_PACKAGES = [
   // libs/scripts load that config (#1319).
   '@stylistic',
   '@thallesp/nestjs-better-auth',
+  // The tus server behind resumable media uploads, and its file store (#62).
+  '@tus',
   'axios',
   'better-auth',
   'better-call',
