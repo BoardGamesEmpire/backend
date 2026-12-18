@@ -239,7 +239,7 @@ Only the hostname is compared, ignoring case, so ports don't matter. `TRUSTED_OR
 
 **What the proxy must do:** forward the client's `Host` unchanged. The api ignores `X-Forwarded-Host`, because a web page can set that header on its own requests.
 
-**Request body size:** allow a request body a little over 100 MiB on the api's routes. A plugin artifact posted by upload is up to 100 MiB (#1094), and a media upload is up to 50 MiB. nginx's `client_max_body_size` defaults to 1 MiB, so with it left alone an upload answers 413 from the proxy before the api sees it; set `client_max_body_size 101m;`. The extra is deliberate: an upload travels in a multipart body slightly larger than the file, so a limit of exactly 100 MiB can refuse a plugin artifact at its size limit. The api has limits of its own: a request may take up to an hour (`requestTimeout`), and a body that sends less than 64 KiB in a minute while the api is reading it is cut off, so a proxy that buffers a slow upload before it forwards it should not time out first.
+**Request body size:** allow a request body a little over 100 MiB on the api's routes. A plugin artifact posted by upload is up to 100 MiB (#1094), and a media upload is up to 50 MiB, or less if an admin lowers it (see [Upload limits](#upload-limits)). nginx's `client_max_body_size` defaults to 1 MiB, so with it left alone an upload answers 413 from the proxy before the api sees it; set `client_max_body_size 101m;`. The extra is deliberate: an upload travels in a multipart body slightly larger than the file, so a limit of exactly 100 MiB can refuse a plugin artifact at its size limit. The api has limits of its own: a request may take up to an hour (`requestTimeout`), and a body that sends less than 64 KiB in a minute while the api is reading it is cut off, so a proxy that buffers a slow upload before it forwards it should not time out first.
 
 **Internal callers:** Compose healthchecks and Kubernetes probes that use an IP address keep working. A scraper that targets a service name, such as `api:33334` on the [operational port](#the-operational-port), adds that name to `TRUSTED_ORIGINS` or targets an IP address.
 
@@ -253,6 +253,20 @@ Only the hostname is compared, ignoring case, so ports don't matter. `TRUSTED_OR
 - **Authentik** changes nothing as a sign-in provider, or as forward auth behind one of the proxies above. Its proxy provider sends the configured upstream as `Host`, so prefer forward auth. Otherwise add the upstream name to `TRUSTED_ORIGINS`, which leaves rejecting unknown names to the outpost.
 - **Authelia** sits beside the proxy and never between the proxy and the api, so only the proxy's rule above applies. Its own nginx `proxy.conf` already sets `Host $host`. As a sign-in provider it changes nothing.
 - **Keycloak** is a sign-in provider only: the browser goes to Keycloak and returns to `BETTER_AUTH_URL`, so it changes nothing here. Its own `--proxy-headers` and `--hostname` settings concern its own proxy, not this check.
+
+## Upload limits
+
+A media upload is checked before the api reads its file (#1251). The limits are server settings, not environment variables, so there is no variable to set. A server admin sets them with `PATCH /api/system-settings/:id`, and a change applies to the next upload, with no restart:
+
+| Setting                 | Default      | Range        | What it limits                                                                                                                            |
+| ----------------------- | ------------ | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `maxUploadMebibytes`    | 1024 (1 GiB) | 1 to 1048576 | The largest file one upload may be, in MiB. A multipart upload, the only kind today, is also held to 50 MiB, whichever is less.           |
+| `maxOpenUploadsPerUser` | 3            | 1 to 100     | How many uploads one user may have in progress at once. Another is refused with 409 `UPLOAD_TOO_MANY_OPEN` until one finishes or expires. |
+| `uploadIdleExpiryHours` | 24           | 1 to 720     | How long an upload may wait unfinished before it expires and its bytes are removed.                                                       |
+
+A request without a `Content-Length` is refused with 411 `UPLOAD_LENGTH_REQUIRED`, and one longer than the file limit allows, plus 64 KiB for the form around the file, with 413 `UPLOAD_TOO_LARGE`. The uploader's storage quota counts the declared size of each upload still in progress, so a user can't start more than their quota has room for.
+
+**Where uploads wait:** the api streams each upload to a file in `.uploads`, a folder inside the media volume (`<MEDIA_LOCAL_DISK_ROOT>/.uploads`), and moves it into storage once it has arrived and passed its checks. The api and the worker create the folder at boot, and refuse to boot, naming the folder, if they can't write to it. Keep nothing else in it: no stored object can be kept there, and the worker removes files there that no upload owns. An upload's bytes in `.uploads` count toward the volume's disk use until it finishes or expires, so leave room for them: up to `maxOpenUploadsPerUser` files of up to the file limit for each user uploading at once. Every 15 minutes the worker removes expired uploads, with their files in `.uploads` and any bytes a failed upload left in storage, and files in `.uploads` that no upload owns once they are older than `uploadIdleExpiryHours`. The folder needs no backup.
 
 ## The operational port
 
