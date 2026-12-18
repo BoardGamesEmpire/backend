@@ -65,6 +65,7 @@ describe('the IGDB gateway over gRPC', () => {
       capabilities: [
         'CAPABILITY_SEARCH',
         'CAPABILITY_FETCH',
+        'CAPABILITY_FETCH_GAMES',
         'CAPABILITY_FETCH_EXPANSIONS',
         'CAPABILITY_FETCH_FAMILY_GAMES',
         'CAPABILITY_LIST_LANGUAGES',
@@ -83,6 +84,7 @@ describe('the IGDB gateway over gRPC', () => {
       },
       contentFormat: 'CONTENT_FORMAT_PLAIN_TEXT',
       upstream: 'UPSTREAM_IGDB',
+      fetchGamesMaxIds: 50,
     });
 
     // Coverage's lists are sets: their order is the game mapper's, and means nothing.

@@ -74,11 +74,12 @@ describe('IgdbDriver', () => {
       expect((await describeOnce({})).correlationId).toEqual(expect.any(String));
     });
 
-    it('declares search, fetch, fetch expansions, fetch family games and the lists of languages, platforms and categories', async () => {
+    it('declares search, fetch, fetch games, fetch expansions, fetch family games and the lists of languages, platforms and categories', async () => {
       expect(new Set((await describeOnce({})).capabilities)).toEqual(
         new Set([
           proto.Capability.CAPABILITY_SEARCH,
           proto.Capability.CAPABILITY_FETCH,
+          proto.Capability.CAPABILITY_FETCH_GAMES,
           proto.Capability.CAPABILITY_FETCH_EXPANSIONS,
           proto.Capability.CAPABILITY_FETCH_FAMILY_GAMES,
           proto.Capability.CAPABILITY_LIST_LANGUAGES,
@@ -86,6 +87,36 @@ describe('IgdbDriver', () => {
           proto.Capability.CAPABILITY_LIST_CATEGORIES,
         ]),
       );
+    });
+
+    // IGDB takes up to 500 rows in a query; the default keeps a group well inside that (#928).
+    it('declares 50 as the most ids one fetch of games takes, unless it is given another', async () => {
+      expect((await describeOnce({})).fetchGamesMaxIds).toBe(50);
+
+      const smaller = new IgdbDriver({
+        fetch: createFakeFetch(() => ({})),
+        clientId: 'id',
+        clientSecret: 'secret',
+        version: VERSION,
+        logger,
+        fetchGamesMaxIds: 7,
+      });
+
+      expect((await firstValueFrom(smaller.describe({}))).fetchGamesMaxIds).toBe(7);
+    });
+
+    it.each([0, -1, 1.5, 501, Number.NaN])('refuses %p as the most ids one fetch of games takes (#928)', (value) => {
+      expect(
+        () =>
+          new IgdbDriver({
+            fetch: createFakeFetch(() => ({})),
+            clientId: 'id',
+            clientSecret: 'secret',
+            version: VERSION,
+            logger,
+            fetchGamesMaxIds: value,
+          }),
+      ).toThrow(/fetchGamesMaxIds/);
     });
 
     // IGDB has no mechanics to list (#718).
@@ -271,14 +302,128 @@ describe('IgdbDriver', () => {
     });
   });
 
-  // Not served until #928 sizes its batch limit; describe doesn't declare it,
-  // so the server never asks (#925).
-  describe('fetchGames', () => {
-    it('answers UNIMPLEMENTED without asking IGDB', async () => {
-      await expect(
-        firstValueFrom(driver.fetchGames({ correlationId: 'corr-fetch-games', externalIds: ['14593'] })),
-      ).rejects.toMatchObject({ code: 12, message: 'FetchGames is not served by this DataGateway' });
+  // One query serves the whole call, so a batched fetch costs IGDB one request (#928).
+  describe('fetchGames (#928)', () => {
+    const fetchGames = (externalIds: string[], driverUnderTest: IgdbDriver = driver) =>
+      firstValueFrom(driverUnderTest.fetchGames({ correlationId: 'corr-fetch-games', externalIds }).pipe(toArray()));
+
+    it('asks IGDB once, answering each found id with its game and a missing one NOT_FOUND', async () => {
+      igdbService.call.mockReturnValue(of([BASE_GAME, DLC_GAME]));
+
+      const answers = await fetchGames([String(BASE_GAME.id), '4242', String(DLC_GAME.id)]);
+
+      expect(igdbService.call).toHaveBeenCalledTimes(1);
+      expect(answers.map(({ externalId, status }) => [externalId, status])).toEqual([
+        ['1942', proto.ResultStatus.RESULT_STATUS_RESULT],
+        ['4242', proto.ResultStatus.RESULT_STATUS_NOT_FOUND],
+        ['9001', proto.ResultStatus.RESULT_STATUS_RESULT],
+      ]);
+      expect(answers[0].game?.externalId).toBe('1942');
+      expect(answers[1].game).toBeUndefined();
+      expect(answers[1].message).toContain('4242');
+      expect(answers.every(({ correlationId }) => correlationId === 'corr-fetch-games')).toBe(true);
+    });
+
+    it('answers a repeated id once', async () => {
+      igdbService.call.mockReturnValue(of([BASE_GAME]));
+
+      await expect(fetchGames(['1942', '1942'])).resolves.toHaveLength(1);
+    });
+
+    it('answers NOT_FOUND for every id when IGDB holds none, as it does for updates it leaves out', async () => {
+      igdbService.call.mockReturnValue(of([]));
+
+      const answers = await fetchGames(['8', '9']);
+
+      expect(answers.map(({ status }) => status)).toEqual([
+        proto.ResultStatus.RESULT_STATUS_NOT_FOUND,
+        proto.ResultStatus.RESULT_STATUS_NOT_FOUND,
+      ]);
+    });
+
+    // A malformed id answers NOT_FOUND on its own and stays out of the query, so
+    // one bad id can't hold up the rest of the group (#970).
+    it('answers a malformed id NOT_FOUND without asking IGDB for it, and fetches the rest', async () => {
+      igdbService.call.mockReturnValue(of([BASE_GAME]));
+
+      const answers = await fetchGames(['1942', "1' | id > 0", '0x10']);
+
+      expect(igdbService.call).toHaveBeenCalledTimes(1);
+      const byId = new Map(answers.map((answer) => [answer.externalId, answer]));
+      expect(byId.get('1942')?.status).toBe(proto.ResultStatus.RESULT_STATUS_RESULT);
+      expect(byId.get("1' | id > 0")?.status).toBe(proto.ResultStatus.RESULT_STATUS_NOT_FOUND);
+      expect(byId.get("1' | id > 0")?.message).toMatch(/expected positive integer/);
+      expect(byId.get('0x10')?.status).toBe(proto.ResultStatus.RESULT_STATUS_NOT_FOUND);
+
+      const [request] = igdbService.call.mock.calls[0];
+      const builder = fakeBuilder();
+      await (request as IgdbRequest<unknown>)(builder as never, new AbortController().signal);
+      expect(builder.where).toHaveBeenCalledWith('id = (1942) & game_type != 14');
+    });
+
+    it('asks IGDB nothing when every id is malformed', async () => {
+      const answers = await fetchGames(['x', 'y']);
+
       expect(igdbService.call).not.toHaveBeenCalled();
+      expect(answers.map(({ status }) => status)).toEqual([
+        proto.ResultStatus.RESULT_STATUS_NOT_FOUND,
+        proto.ResultStatus.RESULT_STATUS_NOT_FOUND,
+      ]);
+    });
+
+    it('completes with none and asks IGDB nothing for no ids', async () => {
+      await expect(fetchGames([])).resolves.toEqual([]);
+      expect(igdbService.call).not.toHaveBeenCalled();
+    });
+
+    // Truncating would leave ids unanswered with nothing to say so (#925).
+    it('refuses more distinct ids than its limit with INVALID_ARGUMENT, before asking IGDB', async () => {
+      const ids = Array.from({ length: 51 }, (_, index) => String(index + 1));
+
+      await expect(fetchGames(ids)).rejects.toMatchObject({ code: 3 });
+      expect(igdbService.call).not.toHaveBeenCalled();
+    });
+
+    it('counts distinct ids, not repeats, against its limit, and takes exactly the limit', async () => {
+      const ids = Array.from({ length: 50 }, (_, index) => String(index + 1));
+      igdbService.call.mockReturnValue(of([]));
+
+      await expect(fetchGames([...ids, ...ids])).resolves.toHaveLength(50);
+    });
+
+    it('uses the limit it was given', async () => {
+      const smaller = new IgdbDriver({
+        fetch: createFakeFetch(() => ({})),
+        clientId: 'id',
+        clientSecret: 'secret',
+        version: VERSION,
+        logger,
+        fetchGamesMaxIds: 2,
+      });
+
+      await expect(fetchGames(['1', '2', '3'], smaller)).rejects.toMatchObject({ code: 3 });
+    });
+
+    it('errors the stream when the call to IGDB fails', async () => {
+      igdbService.call.mockReturnValue(throwError(() => new Error('API down')));
+
+      await expect(fetchGames(['1942', '9001'])).rejects.toThrow('API down');
+      expect(logger.error).toHaveBeenCalled();
+    });
+
+    // One unreadable game is about that game, so it answers ERROR on its own and
+    // the others still go through (#928).
+    it('answers a game it cannot read ERROR, and the others with their games', async () => {
+      const unreadable = { ...DLC_GAME, platforms: 'oops' } as unknown as IgdbGame;
+      igdbService.call.mockReturnValue(of([BASE_GAME, unreadable]));
+
+      const answers = await fetchGames(['1942', '9001']);
+
+      expect(answers.map(({ status }) => status)).toEqual([
+        proto.ResultStatus.RESULT_STATUS_RESULT,
+        proto.ResultStatus.RESULT_STATUS_ERROR,
+      ]);
+      expect(answers[1].game).toBeUndefined();
     });
   });
 
@@ -705,6 +850,25 @@ function gamesOnPage(firstId: number, count: number): IgdbGame[] {
 }
 
 // Fixtures - TODO: more extensive
+/** A client that lets a request's query be read back: every call returns it, and the request answers no rows. */
+function fakeBuilder() {
+  const builder = {
+    fields: jest.fn(),
+    limit: jest.fn(),
+    offset: jest.fn(),
+    search: jest.fn(),
+    where: jest.fn(),
+    sort: jest.fn(),
+    request: jest.fn().mockResolvedValue({ data: [] }),
+  };
+
+  for (const key of ['fields', 'limit', 'offset', 'search', 'where', 'sort'] as const) {
+    builder[key].mockReturnValue(builder);
+  }
+
+  return builder;
+}
+
 const BASE_GAME: IgdbGame = {
   id: 1942,
   name: 'Hades',

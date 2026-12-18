@@ -1,9 +1,14 @@
 import type { DataGatewayDriver, DriverLogger, UpstreamFetch } from '@boardgamesempire/gateway-driver-contract';
-import { InvalidExternalIdError, unsupportedOperation } from '@boardgamesempire/gateway-driver-contract';
+import {
+  GRPC_STATUS_INVALID_ARGUMENT,
+  grpcStatusError,
+  InvalidExternalIdError,
+  unsupportedOperation,
+} from '@boardgamesempire/gateway-driver-contract';
 import * as proto from '@boardgamesempire/proto-gateway';
 import { randomUUID } from 'node:crypto';
 import type { Observable } from 'rxjs';
-import { defer, EMPTY, forkJoin, from, merge, of } from 'rxjs';
+import { concat, defer, EMPTY, forkJoin, from, merge, of, throwError } from 'rxjs';
 import { catchError, endWith, expand, filter, map, mergeMap, reduce, shareReplay, tap } from 'rxjs/operators';
 import type { IgdbRequest } from './client/igdb-client.interface';
 import { DEFAULT_RATE_LIMIT_RETRY_MS, IgdbCaller, isRateLimit } from './igdb-caller';
@@ -22,10 +27,21 @@ import {
   fetchExpansionsRequest,
   fetchFamilyGamesRequest,
   fetchGameRequest,
+  fetchGamesRequest,
+  parseIgdbExternalId,
   searchGamesRequest,
 } from './requests/game.requests';
 import { IGDB_LIST_PAGE_SIZE, listGenresRequest, listPlatformsRequest } from './requests/vocabulary.requests';
 import type { IgdbGame } from './types';
+
+/** How many ids one FetchGames call takes unless the driver is given another limit (#928). */
+export const DEFAULT_FETCH_GAMES_MAX_IDS = 50;
+
+/** The most rows IGDB answers to one query, so the most ids one FetchGames call can take (#928). */
+export const IGDB_MAX_ROWS_PER_QUERY = 500;
+
+/** One FetchGames answer without the ids that name it. */
+type FetchGamesAnswer = Omit<proto.FetchGamesResponse, 'correlationId' | 'externalId'>;
 
 export interface IgdbDriverOptions {
   /** IGDB's API. Defaults to `https://api.igdb.com/v4`. */
@@ -36,6 +52,12 @@ export interface IgdbDriverOptions {
 
   /** How the driver reaches IGDB and Twitch; it has no other way (#1082). */
   fetch: UpstreamFetch;
+
+  /**
+   * The most distinct external IDs one FetchGames call takes, from 1 to 500,
+   * IGDB's limit on a query's rows. Defaults to 50 (#928).
+   */
+  fetchGamesMaxIds?: number;
 
   logger: DriverLogger;
 
@@ -64,8 +86,21 @@ export interface IgdbDriverOptions {
 export class IgdbDriver implements DataGatewayDriver {
   private readonly caller: IgdbCaller;
   private readonly rateLimitRetryMs: number;
+  private readonly fetchGamesMaxIds: number;
 
   constructor(private readonly options: IgdbDriverOptions) {
+    this.fetchGamesMaxIds = options.fetchGamesMaxIds ?? DEFAULT_FETCH_GAMES_MAX_IDS;
+
+    if (
+      !Number.isInteger(this.fetchGamesMaxIds) ||
+      this.fetchGamesMaxIds < 1 ||
+      this.fetchGamesMaxIds > IGDB_MAX_ROWS_PER_QUERY
+    ) {
+      throw new RangeError(
+        `fetchGamesMaxIds must be a whole number from 1 to ${IGDB_MAX_ROWS_PER_QUERY}, got ${this.fetchGamesMaxIds}`,
+      );
+    }
+
     // A throttled call reports the wait the caller's own retry used (#1770).
     this.rateLimitRetryMs = options.timing?.rateLimitRetryMs ?? DEFAULT_RATE_LIMIT_RETRY_MS;
     this.caller = new IgdbCaller({
@@ -111,6 +146,7 @@ export class IgdbDriver implements DataGatewayDriver {
       capabilities: [
         proto.Capability.CAPABILITY_SEARCH,
         proto.Capability.CAPABILITY_FETCH,
+        proto.Capability.CAPABILITY_FETCH_GAMES,
         proto.Capability.CAPABILITY_FETCH_EXPANSIONS,
         proto.Capability.CAPABILITY_FETCH_FAMILY_GAMES,
         proto.Capability.CAPABILITY_LIST_LANGUAGES,
@@ -144,6 +180,9 @@ export class IgdbDriver implements DataGatewayDriver {
       contentFormat: proto.ContentFormat.CONTENT_FORMAT_PLAIN_TEXT,
 
       upstream: proto.Upstream.UPSTREAM_IGDB,
+
+      /** One query holds this many ids; IGDB's own limit is 500 rows (#928). */
+      fetchGamesMaxIds: this.fetchGamesMaxIds,
     });
   }
 
@@ -245,12 +284,114 @@ export class IgdbDriver implements DataGatewayDriver {
   }
 
   /**
-   * Not served yet: FetchGames needs a batch limit sized to the upstream's
-   * budget, which #928 sets. Describe doesn't declare it, so the server never
-   * calls it (#925).
+   * Several games in one IGDB query, up to `fetchGamesMaxIds` distinct ids
+   * (#928). More are refused with INVALID_ARGUMENT, counted before any is
+   * parsed, so a refusal never depends on which ids are well formed. An id that
+   * doesn't parse answers NOT_FOUND on its own, as `fetchGame` does, and stays
+   * out of the query (#970). A well-formed id the answer leaves out is
+   * NOT_FOUND too, as for an update. A game that can't be read answers ERROR
+   * for its id alone. A throttled call answers every id in it RATE_LIMITED,
+   * with the wait the driver used. Any other failed call isn't about one game,
+   * so it errors the stream, as the contract on `rpc FetchGames` says.
    */
-  fetchGames(_request: proto.FetchGamesRequest): Observable<proto.FetchGamesResponse> {
-    return unsupportedOperation('FetchGames');
+  fetchGames(request: proto.FetchGamesRequest): Observable<proto.FetchGamesResponse> {
+    return defer(() => {
+      const externalIds = [...new Set(request.externalIds)];
+
+      if (externalIds.length > this.fetchGamesMaxIds) {
+        return throwError(() =>
+          grpcStatusError(
+            GRPC_STATUS_INVALID_ARGUMENT,
+            `FetchGames takes at most ${this.fetchGamesMaxIds} external IDs; this call named ${externalIds.length}`,
+          ),
+        );
+      }
+
+      const answer = (externalId: string, rest: FetchGamesAnswer): proto.FetchGamesResponse => ({
+        correlationId: request.correlationId,
+        externalId,
+        ...rest,
+      });
+
+      const notFound: proto.FetchGamesResponse[] = [];
+      const asked = new Map<number, string>();
+
+      for (const externalId of externalIds) {
+        try {
+          asked.set(parseIgdbExternalId(externalId), externalId);
+        } catch (err) {
+          if (!(err instanceof InvalidExternalIdError)) {
+            throw err;
+          }
+
+          notFound.push(
+            answer(externalId, { status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND, message: err.message }),
+          );
+        }
+      }
+
+      if (asked.size === 0) {
+        return from(notFound);
+      }
+
+      const games$ = this.caller.call(fetchGamesRequest([...asked.values()], request.locale)).pipe(
+        mergeMap((games) => {
+          const gamesById = new Map(games.map((game) => [game.id, game]));
+
+          this.logger.info(
+            `fetchGames found ${gamesById.size} of ${asked.size} externalIds, and left out ${notFound.length} malformed`,
+          );
+
+          return from(
+            [...asked].map(([id, externalId]) =>
+              answer(externalId, this.toFetchGamesAnswer(externalId, gamesById.get(id))),
+            ),
+          );
+        }),
+
+        catchError((err) => {
+          if (isRateLimit(err)) {
+            this.logger.warn(`fetchGames was throttled by IGDB for ${asked.size} externalIds`);
+
+            return from(
+              [...asked.values()].map((externalId) =>
+                answer(externalId, {
+                  status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
+                  retryAfterMs: this.rateLimitRetryMs,
+                }),
+              ),
+            );
+          }
+
+          const message = err instanceof Error ? err.message : String(err);
+          this.logger.error(`fetchGames failed for ${asked.size} externalIds: ${message}`);
+
+          return throwError(() => err);
+        }),
+      );
+
+      // The malformed ids' answers go first, so they stand if the call fails.
+      return concat(from(notFound), games$);
+    });
+  }
+
+  /** One id's answer to FetchGames: its game, NOT_FOUND when IGDB's answer lacks it, or ERROR when it can't be read. */
+  private toFetchGamesAnswer(externalId: string, game: IgdbGame | undefined): FetchGamesAnswer {
+    if (!game) {
+      return {
+        status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND,
+        message: `No game found for externalId '${externalId}'`,
+      };
+    }
+
+    try {
+      return { status: proto.ResultStatus.RESULT_STATUS_RESULT, game: toGameData(game) };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.logger.error(`fetchGames couldn't read externalId '${externalId}': ${message}`);
+
+      return { status: proto.ResultStatus.RESULT_STATUS_ERROR, message };
+    }
   }
 
   fetchGame(request: proto.FetchGameRequest): Observable<proto.FetchGameResponse> {

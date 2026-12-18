@@ -137,6 +137,27 @@ describe('GameImportProcessor', () => {
     expect(returned).toBe(result);
   });
 
+  // A batched fetch hands each game it fetched to its own import job, with the
+  // game in the payload and no fetch child to read it from (#928).
+  it('imports the game from its payload when a batched fetch added the job with no fetch child', async () => {
+    gameUpsert.upsert.mockResolvedValue({
+      gameId: 'game-1',
+      gameCreated: true,
+      sourceCreated: true,
+      platformGames: [],
+      baseGameIds: [],
+      isExpansion: false,
+    });
+    const gameData = { externalId: 'ext-1', title: 'Catan from FetchGames' };
+    const job = makeJob(JobNames.GameImport, { ...basePayload, gameData });
+
+    await processor.process(job);
+
+    expect(job.getChildrenValues).not.toHaveBeenCalled();
+    expect(extractMock).not.toHaveBeenCalled();
+    expect(gameUpsert.upsert).toHaveBeenCalledWith(gameData, 'bgg', ContentFormat.PlainText, undefined);
+  });
+
   describe('content format', () => {
     const imported: ImportJobResult = {
       gameId: 'game-1',

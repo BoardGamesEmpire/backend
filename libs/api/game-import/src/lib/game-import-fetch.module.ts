@@ -3,15 +3,17 @@ import { DatabaseModule } from '@bge/database';
 import { NotificationsServiceModule } from '@bge/notifications-service';
 import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
-import { QueueNames } from './constants/queue.constants';
+import { FlowProducerNames, QueueNames } from './constants/queue.constants';
 import { ImportLiveListener } from './listeners/import-live.listener';
 import { NotificationListener } from './listeners/notification.listener';
 import { GameFetchProcessor } from './processors/game-fetch.processor';
 import { ImportBatchCompletionService } from './services/batch-completion.service';
+import { BatchedFetchService } from './services/batched-fetch.service';
+import { FetchJobFailureService } from './services/fetch-job-failure.service';
 
 /**
  * Fetch-side module. Imported by apps/gateway-worker. Owns the BullMQ
- * processor for GameFetch / ExpansionFetch jobs. Depends on the globally-
+ * processor for GameFetch / ExpansionFetch jobs and batched fetch jobs. Depends on the globally-
  * available GatewayRegistryService for actual gateway access.
  *
  * NotificationListener runs here as well as in the consumer module: fetch
@@ -37,7 +39,19 @@ import { ImportBatchCompletionService } from './services/batch-completion.servic
     // produced by the coordinator's / worker's FlowProducer, not through this
     // Queue instance.
     BullModule.registerQueue({ name: QueueNames.GatewayFetch }),
+    // A batched fetch produces here too (#928): it adds each game's import job
+    // to GamesImport, and falls back to one ordinary flow per game through the
+    // flow producer when its DataGateway no longer fetches many games.
+    BullModule.registerQueue({ name: QueueNames.GamesImport }),
+    BullModule.registerFlowProducer({ name: FlowProducerNames.GamesImport }),
   ],
-  providers: [GameFetchProcessor, ImportBatchCompletionService, ImportLiveListener, NotificationListener],
+  providers: [
+    BatchedFetchService,
+    FetchJobFailureService,
+    GameFetchProcessor,
+    ImportBatchCompletionService,
+    ImportLiveListener,
+    NotificationListener,
+  ],
 })
 export class GameImportFetchModule {}

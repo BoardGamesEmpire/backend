@@ -3,6 +3,7 @@
   "capabilities": [
     "CAPABILITY_SEARCH",
     "CAPABILITY_FETCH",
+    "CAPABILITY_FETCH_GAMES",
     "CAPABILITY_FETCH_EXPANSIONS",
     "CAPABILITY_FETCH_FAMILY_GAMES",
     "CAPABILITY_LIST_LANGUAGES",
@@ -33,5 +34,6 @@
     "passthroughSearchLanguage": false
   },
   "contentFormat": "CONTENT_FORMAT_PLAIN_TEXT",
-  "upstream": "UPSTREAM_BOARDGAMEGEEK"
+  "upstream": "UPSTREAM_BOARDGAMEGEEK",
+  "fetchGamesMaxIds": 20
 }

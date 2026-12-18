@@ -8,6 +8,7 @@ import {
   fetchExpansionsRequest,
   fetchFamilyGamesRequest,
   fetchGameRequest,
+  fetchGamesRequest,
   parseIgdbExternalId,
   parseIgdbFamilyExternalId,
   searchGamesRequest,
@@ -461,6 +462,53 @@ describe('GameRequests', () => {
 
     it('refuses a malformed family ID when the request is built, before any client call', () => {
       expect(() => countFamilyGamesRequest('7')).toThrow(/Invalid IGDB family externalId/);
+    });
+  });
+
+  // One query for the whole group, so a batched fetch costs IGDB one request (#928).
+  describe('fetchGamesRequest', () => {
+    it('asks for every id in one where clause, leaving updates out as a single fetch does', async () => {
+      const client = buildMockClient();
+      await fetchGamesRequest(['1', '2'])(client, signal);
+      expect(client.request).toHaveBeenCalledTimes(1);
+      expect(client.request).toHaveBeenCalledWith('/games', signal);
+      expect(client.where).toHaveBeenCalledWith('id = (1,2) & game_type != 14');
+    });
+
+    // IGDB answers 10 rows when no limit is given, which would drop games from a bigger group.
+    it('limits the answer to the number of ids', async () => {
+      const client = buildMockClient();
+      await fetchGamesRequest(['5', '6', '7'])(client, signal);
+      expect(client.limit).toHaveBeenCalledWith(3);
+    });
+
+    it('requests the same fields a single fetch does', async () => {
+      const client = buildMockClient();
+      await fetchGamesRequest(['1', '2'])(client, signal);
+      expect(client.fields).toHaveBeenCalledWith(GAME_FETCH_FIELDS);
+    });
+
+    it('combines the id filter with a mapped locale language filter, and keeps it when the locale is unmapped', async () => {
+      const mapped = buildMockClient();
+      await fetchGamesRequest(['1', '2'], 'en-US')(mapped, signal);
+      expect(mapped.where).toHaveBeenCalledWith(
+        'id = (1,2) & game_type != 14 & (language_supports.language = (7) | language_supports.language = null)',
+      );
+
+      const unmapped = buildMockClient();
+      await fetchGamesRequest(['1', '2'], 'fr-CA')(unmapped, signal);
+      expect(unmapped.where).toHaveBeenCalledWith('id = (1,2) & game_type != 14');
+    });
+
+    it('resolves with the data array from the response', async () => {
+      const games: IgdbGame[] = [{ id: 1, name: 'A' }];
+      const client = buildMockClient(games);
+      await expect(fetchGamesRequest(['1', '2'])(client, signal)).resolves.toEqual(games);
+    });
+
+    it('refuses a malformed external ID when the request is built, before any client call', () => {
+      // As fetchGameRequest does: the IDs come from a user's request and the query language doesn't escape them (#1067).
+      expect(() => fetchGamesRequest(['1', "1' | id > 0"])).toThrow(/expected positive integer/);
     });
   });
 

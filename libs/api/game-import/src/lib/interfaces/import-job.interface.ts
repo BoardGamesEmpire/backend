@@ -1,4 +1,5 @@
 import type { InitiatorType } from '@bge/database';
+import type { GameData } from '@boardgamesempire/proto-gateway';
 import type { ImportErrorCode } from '../utils/sanitize-import-error';
 import type { ThrottleState } from '../utils/throttle-decision';
 
@@ -79,9 +80,9 @@ export interface ExpansionFetchJobPayload extends GameFetchJobPayload {
 }
 
 /**
- * Payload for GameImport / ExpansionImport jobs. Notably does NOT
- * carry GameData — the import processor reads it from its fetch
- * child's return value.
+ * Payload for GameImport / ExpansionImport jobs. The import processor reads
+ * the game's GameData from its fetch child's return value, or from
+ * `gameData` when a batched fetch added the job with no fetch child (#928).
  */
 export interface GameImportJobPayload extends JobContext {
   /**
@@ -95,10 +96,53 @@ export interface GameImportJobPayload extends JobContext {
   externalId: string;
 
   /**
+   * The game, as a batched fetch's FetchGames call answered it. Set only on an
+   * import job a batched fetch added, which has no fetch child: one BullMQ
+   * flow child can't feed several import jobs, so the game travels in the
+   * payload. It is the same data a fetch child's return value holds (#928).
+   */
+  gameData?: GameData;
+
+  /**
    * Locale forwarded to the expansion fetch jobs this base spawns. Base jobs
    * only; expansion fetch payloads carry their own locale directly.
    */
   locale?: string;
+}
+
+/** One game of a batched fetch: its Job row, its import batch and its external id (#928). */
+export interface BatchedFetchGame {
+  batchId: string;
+  externalId: string;
+
+  /** BGE Job.id, and the BullMQ jobId of the import job the game is handed to. */
+  jobId: string;
+}
+
+/**
+ * Payload for a batched fetch job (`JobNames.GamesFetch`): one FetchGames call
+ * for many games of one DataGateway. Each game is its own import batch, as if
+ * imported alone. The job narrows `games` to the ones still unanswered before
+ * it is retried or delayed, so a game it already handed off or failed is never
+ * fetched or failed again (#928).
+ */
+export interface BatchedFetchJobPayload {
+  /** Whether the games import as background traffic; their import jobs inherit it. */
+  background?: boolean;
+
+  correlationId: string;
+  games: BatchedFetchGame[];
+  gatewayId: string;
+  initiatorType: InitiatorType;
+  locale?: string;
+
+  /**
+   * Set once a throttled DataGateway has delayed the job, as on a fetch job:
+   * the wait is measured across the delays (#928).
+   */
+  throttle?: ThrottleState;
+
+  userId: string | null;
 }
 
 export interface ExpansionImportJobPayload extends GameImportJobPayload {
