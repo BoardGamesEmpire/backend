@@ -1,6 +1,7 @@
 import type { Buffer } from 'node:buffer';
 import type { Readable } from 'node:stream';
 import type {
+  GetOptions,
   ListOptions,
   ListResult,
   ObjectMeta,
@@ -22,7 +23,7 @@ import type {
  */
 export interface StorageDriver {
   delete(key: string): Promise<void>;
-  get(key: string): Promise<RetrievedObject>;
+  get(key: string, options?: GetOptions): Promise<RetrievedObject>;
   head(key: string): Promise<StoredObject>;
   list(prefix: string, options?: ListOptions): Promise<ListResult>;
 

@@ -51,8 +51,14 @@ describe('StorageService', () => {
   it('routes get to the driver named by the locator slug, not the write default', async () => {
     await service.get({ driverSlug: 's3', driverKey: 'obj' });
 
-    expect(s3.get).toHaveBeenCalledWith('obj');
+    expect(s3.get).toHaveBeenCalledWith('obj', undefined);
     expect(localdisk.get).not.toHaveBeenCalled();
+  });
+
+  it('forwards a byte range to the driver on get (#62)', async () => {
+    await service.get({ driverSlug: 's3', driverKey: 'obj' }, { range: { start: 2, end: 5 } });
+
+    expect(s3.get).toHaveBeenCalledWith('obj', { range: { start: 2, end: 5 } });
   });
 
   it('routes head and delete by locator slug', async () => {
@@ -84,7 +90,7 @@ describe('StorageService', () => {
     await service.get({ driverSlug: 's3', driverKey: 'legacy' });
     await service.delete({ driverSlug: 's3', driverKey: 'legacy' });
 
-    expect(s3.get).toHaveBeenCalledWith('legacy');
+    expect(s3.get).toHaveBeenCalledWith('legacy', undefined);
     expect(s3.delete).toHaveBeenCalledWith('legacy');
     expect(localdisk.get).not.toHaveBeenCalled();
     expect(localdisk.delete).not.toHaveBeenCalled();
