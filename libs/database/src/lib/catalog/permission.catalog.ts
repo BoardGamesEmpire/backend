@@ -2081,9 +2081,10 @@ export const PERMISSION_CATALOG = [
     riskLevel: RiskLevel.Low,
     reason: 'View the member roster of a household you belong to',
   }),
-  // Roster readability follows household readability: a friend can already
-  // read the full member list through getHouseholdById's embed under
-  // read:households:friends, so the sub-resource grants the same reach.
+  // Roster readability follows household readability: this rule mirrors
+  // read:households:friends, so a friend who may read a household reads its
+  // roster too. The household reads take their roster under this ceiling
+  // rather than embedding it (#1837).
   permission({
     action: Action.read,
     subject: ResourceType.HouseholdMember,

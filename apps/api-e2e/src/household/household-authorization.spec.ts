@@ -1,8 +1,9 @@
-import { FriendshipStatus, Reach, SystemRole } from '@bge/database';
+import { FriendshipStatus, Reach, ResourceType, SystemRole } from '@bge/database';
 import type { Actors, SessionActor } from '@bge/testing-e2e';
 import { arrangeFriendship, befriend, createActors } from '@bge/testing-e2e';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
+import { mintApiKey } from '../support/api-key';
 import { requireBaseUrl } from '../support/e2e-env';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
@@ -515,6 +516,52 @@ describe('household authorization', () => {
         select: { role: { select: { name: true } } },
       });
       expect(householdRole.role.name).toBe(SystemRole.HouseholdOwner);
+    });
+  });
+  /**
+   * #1837. A household's roster is read under the `HouseholdMember` read
+   * ceiling, apart from the household. The key reads its owner's household
+   * through `read:households` and holds no read on members, so it gets the
+   * household with an empty roster.
+   */
+  describe('the roster is read under its own ceiling (#1837)', () => {
+    /** A list row's roster: the list's wire type doesn't carry it, since the staff list serves none (#419). */
+    const rosterOf = (row: object | undefined): unknown => (row as { members?: unknown } | undefined)?.members;
+
+    it('serves a key that may read households but not their members an empty roster, and the owner their own', async () => {
+      const owner = await actors.user();
+      const member = await actors.user();
+      const fixture = await actors.householdWithMembers({
+        owner,
+        members: [{ actor: member, role: SystemRole.HouseholdMember }],
+      });
+      const householdId = fixture.household.id;
+      const key = await mintApiKey(baseUrl, db.client, owner, {
+        slugs: ['read:households'],
+        resourceType: ResourceType.Household,
+      });
+
+      const ownerDetail = readEnvelope(await readHousehold(owner, householdId).expect(200), 'GET /api/households/:id');
+      expect(ownerDetail.household.members.map(({ userId }) => userId).sort()).toEqual(
+        [owner.user.id, member.user.id].sort(),
+      );
+
+      const keyDetail = readEnvelope(
+        await request(baseUrl).get(`${HOUSEHOLDS_PATH}/${householdId}`).set(key.headers).expect(200),
+        'GET /api/households/:id as a key',
+      );
+      expect(keyDetail.household.id).toBe(householdId);
+      expect(keyDetail.household.members).toEqual([]);
+
+      const keyList = listEnvelope(
+        await request(baseUrl).get(HOUSEHOLDS_PATH).set(key.headers).expect(200),
+        'GET /api/households as a key',
+      );
+      expect(keyList.households.map(({ id }) => id)).toEqual([householdId]);
+      expect(rosterOf(keyList.households[0])).toEqual([]);
+
+      const ownerList = listEnvelope(await listHouseholds(owner).expect(200), 'GET /api/households');
+      expect(rosterOf(ownerList.households.find(({ id }) => id === householdId))).toHaveLength(2);
     });
   });
 });

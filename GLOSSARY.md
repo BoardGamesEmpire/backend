@@ -463,7 +463,7 @@ The user who created a household. They start as its owner, but the title records
 _Avoid_: creator, created by
 
 **Roster**:
-The list of a household's members and their household roles; anyone who can see a household can see its roster.
+The list of a household's members and their household roles. It is read under its own ceiling, apart from the household: an actor who may see a household but not its members, such as an API key limited to households, sees it with an empty roster.
 _Avoid_: member list
 
 **Ownership transfer**:
