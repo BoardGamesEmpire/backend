@@ -81,19 +81,17 @@ export class MediaUploadStorage implements StorageEngine {
     file: Express.Multer.File,
     callback: (error?: unknown, info?: Partial<Express.Multer.File> & StagedMultipartFile) => void,
   ): void {
-    const stored = this.store(file);
-    this.inFlight.add(stored);
+    const stored = this.track(this.store(file));
     stored.then(
       (staged) => callback(null, staged),
       (error: unknown) => callback(error),
     );
-    void stored.finally(() => this.inFlight.delete(stored)).catch(() => undefined);
   }
 
   /**
-   * Settles once every file this engine is storing has been stored or
-   * dropped. Multer answers a body that breaks off without waiting for the
-   * engine, so the interceptor waits here before the refusal goes out.
+   * Settles once every file this engine is storing or removing has been
+   * stored or dropped. Multer answers a body that breaks off without waiting
+   * for the engine, so the interceptor waits here before the refusal goes out.
    */
   async idle(): Promise<void> {
     await Promise.allSettled([...this.inFlight]);
@@ -111,13 +109,21 @@ export class MediaUploadStorage implements StorageEngine {
       return;
     }
 
-    this.deps.discard(uploadId).then(
+    this.track(this.deps.discard(uploadId)).then(
       () => callback(null),
       (error: Error) => {
         this.logger.warn(`Upload ${uploadId} could not be dropped; the sweep removes it: ${describeThrown(error)}`);
         callback(error);
       },
     );
+  }
+
+  /** Holds `work` in the set `idle` waits on until it settles. */
+  private track<T>(work: Promise<T>): Promise<T> {
+    this.inFlight.add(work);
+    void work.finally(() => this.inFlight.delete(work)).catch(() => undefined);
+
+    return work;
   }
 
   private async store(file: Express.Multer.File): Promise<StagedMultipartFile> {

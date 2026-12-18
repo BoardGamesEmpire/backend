@@ -172,6 +172,32 @@ describe('MediaUploadStorage (#1251)', () => {
     expect(deps.discard).toHaveBeenCalledWith('upload1');
   });
 
+  // A drop multer asks for after the rest of the form is refused runs while
+  // the refusal is on its way out; waiting on it keeps "nothing is left
+  // behind" true when the answer arrives (#1251).
+  it('becomes idle only once a file multer asked it to remove has been dropped (#1251)', async () => {
+    let finishDiscard = () => undefined as void;
+    deps.discard.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          finishDiscard = resolve;
+        }),
+    );
+    const storage = new MediaUploadStorage(deps, 5n, 5n);
+    storage._removeFile({}, { uploadId: 'upload1' } as unknown as Express.Multer.File, () => undefined);
+
+    let idle = false;
+    const settled = storage.idle().then(() => {
+      idle = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(idle).toBe(false);
+
+    finishDiscard();
+    await settled;
+    expect(idle).toBe(true);
+  });
+
   it('has nothing to drop for a file it never stored (#1251)', async () => {
     const storage = new MediaUploadStorage(deps, 5n, 5n);
     const callback = jest.fn();

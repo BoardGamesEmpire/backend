@@ -160,7 +160,9 @@ describe('LocalDiskDriver', () => {
     // No key may reach that folder: an object stored there could be taken for
     // a staged file and swept, and a staged file must never be served,
     // listed or deleted as an object.
-    it.each(['.uploads', '.uploads/x', '.uploads/a/b'])(
+    // `.UPLOADS/x` names the staging folder on a case-insensitive filesystem
+    // (macOS, Windows, a bind mount from either), so case doesn't matter.
+    it.each(['.uploads', '.uploads/x', '.uploads/a/b', '.UPLOADS/x', '.Uploads/x'])(
       'refuses the staging folder as a key (#62): %p',
       async (key) => {
         await expect(driver.put(key, Buffer.from('x'), { contentType: 'text/plain' })).rejects.toBeInstanceOf(
@@ -172,7 +174,7 @@ describe('LocalDiskDriver', () => {
       },
     );
 
-    it.each(['.uploads', '.uploads/', '.uploads/a'])(
+    it.each(['.uploads', '.uploads/', '.uploads/a', '.UPLOADS/x', '.Uploads/'])(
       'refuses a list prefix inside the staging folder (#62): %p',
       async (prefix) => {
         await expect(driver.list(prefix)).rejects.toBeInstanceOf(InvalidObjectKeyError);

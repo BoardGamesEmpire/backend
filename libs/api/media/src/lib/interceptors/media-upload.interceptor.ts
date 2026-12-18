@@ -87,12 +87,7 @@ export const toUploadRefusal = (error: unknown, route: UploadRoute, maxBytes: bi
         options,
       );
     case 'LIMIT_FILE_SIZE':
-      return new CodedHttpException(
-        Http.PayloadTooLarge,
-        'UPLOAD_TOO_LARGE',
-        t('errors.upload.too_large', { maxBytes: Number(maxBytes) }),
-        options,
-      );
+      return uploadTooLarge(maxBytes, error);
     default:
       return invalidUpload(error);
   }

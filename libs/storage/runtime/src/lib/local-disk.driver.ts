@@ -66,8 +66,12 @@ const errnoCode = (error: unknown): unknown =>
 
 const isENOENT = (error: unknown): boolean => errnoCode(error) === 'ENOENT';
 
-/** Whether a key or list prefix starts with the staging folder as its whole first segment (#62). */
-const isInStagingFolder = (keyOrPrefix: string): boolean => keyOrPrefix.split('/')[0] === STAGING_FOLDER;
+/**
+ * Whether a key or list prefix starts with the staging folder as its whole
+ * first segment (#62). Case is ignored: on a case-insensitive filesystem
+ * (macOS, Windows, a bind mount from either) `.UPLOADS` is the same folder.
+ */
+const isInStagingFolder = (keyOrPrefix: string): boolean => keyOrPrefix.split('/')[0].toLowerCase() === STAGING_FOLDER;
 
 /**
  * Raised by `withProbeTimeout` when a reachability probe exceeds its budget —
@@ -638,7 +642,7 @@ export class LocalDiskDriver implements StorageDriver {
     const keys: string[] = [];
     for (const entry of entries) {
       // Staged uploads are not objects, and have no sidecar (#62).
-      if (dir === this.root && entry.name === STAGING_FOLDER) {
+      if (dir === this.root && isInStagingFolder(entry.name)) {
         continue;
       }
 

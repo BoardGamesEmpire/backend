@@ -201,7 +201,7 @@ describe('MediaObjectService', () => {
     await rm(mediaRoot, { recursive: true, force: true });
   });
 
-  describe('finalizeUpload', () => {
+  describe('finalizeUpload (#1251)', () => {
     const contributeDto = { subjectType: ResourceType.Game, subjectId: 'g1', category: 'rulebook' };
     const key = `users/${MOCK_ACTING_USER_ID}/${UPLOAD_ID}`;
 
@@ -250,9 +250,9 @@ describe('MediaObjectService', () => {
 
     beforeEach(() => {
       db.mediaObject.create.mockResolvedValue(row);
-      db.mediaUpload.update.mockImplementation((async () => {
-        order.push('locator');
-        return upload();
+      db.mediaUpload.updateMany.mockImplementation((async () => {
+        order.push('claim');
+        return { count: 1 };
       }) as never);
       db.mediaUpload.delete.mockImplementation((async () => {
         order.push('delete-row');
@@ -312,15 +312,35 @@ describe('MediaObjectService', () => {
     });
 
     // A crash after `put` must leave something the sweep can find, so the
-    // locator goes on the row first (#1252).
-    it('records where the bytes will go on the row before putting them (#1252)', async () => {
+    // locator goes on the row first (#1252). Writing it only where none is
+    // set yet makes it a claim: one finalize of an upload gets to put (#1251).
+    it('claims the upload by recording where its bytes will go, before putting them (#1252)', async () => {
       await service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG));
 
-      expect(db.mediaUpload.update).toHaveBeenCalledWith({
-        where: { id: UPLOAD_ID },
+      expect(db.mediaUpload.updateMany).toHaveBeenCalledWith({
+        where: { id: UPLOAD_ID, uploaderId: MOCK_ACTING_USER_ID, targetDriverKey: null },
         data: { targetDriverSlug: 'localdisk', targetDriverKey: key },
       });
-      expect(order).toEqual(['locator', 'put', 'begin', 'delete-row', 'commit']);
+      expect(order).toEqual(['claim', 'put', 'begin', 'delete-row', 'commit']);
+    });
+
+    // A second finalize of one upload (a retried last request) must not put
+    // over, then compensate away, the bytes the first one stored. The row and
+    // the staged file belong to the finalize that claimed them (#1251).
+    it('refuses with 409 UPLOAD_ALREADY_FINISHING when another finalize holds the upload, touching nothing (#1251)', async () => {
+      db.mediaUpload.updateMany.mockResolvedValue({ count: 0 });
+
+      const error = await refusal(service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG)));
+
+      expect(error).toBeInstanceOf(CodedHttpException);
+      expect((error as CodedHttpException).getStatus()).toBe(Http.Conflict);
+      expect((error as CodedHttpException).code).toBe('UPLOAD_ALREADY_FINISHING');
+      expect(storage.put).not.toHaveBeenCalled();
+      expect(storage.delete).not.toHaveBeenCalled();
+      expect(uploads.discard).not.toHaveBeenCalled();
+      expect(db.mediaUpload.deleteMany).not.toHaveBeenCalled();
+      expect(db.$transaction).not.toHaveBeenCalled();
+      await expect(isStaged()).resolves.toBe(true);
     });
 
     it('deletes the row inside the transaction that creates the media, then removes the staged file (#1251)', async () => {
@@ -348,7 +368,10 @@ describe('MediaObjectService', () => {
 
       const error = await refusal(service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG)));
 
-      expect(error).toBeInstanceOf(ForbiddenException);
+      expect(error).toBeInstanceOf(CodedHttpException);
+      expect((error as CodedHttpException).getStatus()).toBe(Http.Forbidden);
+      expect((error as CodedHttpException).code).toBe('UPLOAD_FORBIDDEN');
+      expect((error as CodedHttpException).getResponse()).toMatchObject({ message: t('common.forbidden.action') });
       expect(uploads.discard).toHaveBeenCalledWith(UPLOAD_ID);
       expect(storage.put).not.toHaveBeenCalled();
       await expect(isStaged()).resolves.toBe(false);
@@ -357,9 +380,9 @@ describe('MediaObjectService', () => {
     it('refuses with 403 when the actor has no ability at all (#1251)', async () => {
       ability.getCurrentAbilities.mockReturnValue([]);
 
-      await expect(service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG))).rejects.toBeInstanceOf(
-        ForbiddenException,
-      );
+      await expect(service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG))).rejects.toMatchObject({
+        code: 'UPLOAD_FORBIDDEN',
+      });
       expect(storage.put).not.toHaveBeenCalled();
     });
 
@@ -367,9 +390,9 @@ describe('MediaObjectService', () => {
       const can = jest.fn((_action: Action, subject: ResourceType) => subject === ResourceType.MediaObject);
       ability.getCurrentAbilities.mockReturnValue([{ can }] as never);
 
-      await expect(service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG), contributeDto)).rejects.toBeInstanceOf(
-        ForbiddenException,
-      );
+      await expect(service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG), contributeDto)).rejects.toMatchObject({
+        code: 'UPLOAD_FORBIDDEN',
+      });
       expect(can).toHaveBeenCalledWith(Action.create, ResourceType.MediaContribution);
       expect(storage.put).not.toHaveBeenCalled();
     });
@@ -440,7 +463,7 @@ describe('MediaObjectService', () => {
       const staged = await stage(ONE_PIXEL_PNG);
       await expect(service.finalizeUpload(upload(), staged)).rejects.toBeInstanceOf(QuotaExceededException);
 
-      expect(quota.check).toHaveBeenCalledWith('storage_bytes', staged.size, { userId: MOCK_ACTING_USER_ID });
+      expect(quota.check).toHaveBeenCalledWith('storage_bytes', staged.size, { userId: MOCK_ACTING_USER_ID }, db);
       expect(uploads.discard).toHaveBeenCalledWith(UPLOAD_ID);
       expect(storage.put).not.toHaveBeenCalled();
       expect(db.mediaObject.create).not.toHaveBeenCalled();
@@ -548,7 +571,7 @@ describe('MediaObjectService', () => {
       );
       expect(mediaLink.canLink).toHaveBeenCalledWith('image/png', ResourceType.Game);
       expect(result).toEqual({ media: postFlip, contribution: { id: 'c1' } });
-      expect(order).toEqual(['locator', 'put', 'begin', 'delete-row', 'commit']);
+      expect(order).toEqual(['claim', 'put', 'begin', 'delete-row', 'commit']);
     });
 
     // A tus upload carries its contribution on the row, since no form comes

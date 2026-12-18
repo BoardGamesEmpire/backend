@@ -30,7 +30,7 @@ export const INLINE_SAFE_MIME_TYPES: ReadonlySet<string> = new Set([
   'audio/wav',
 ]);
 
-/** Ceiling for a single multipart upload, whatever the `maxUploadMebibytes`
- *  setting allows: a file sent in one request is held to this, and a larger
- *  one goes in several requests (#62, #1251). */
+/** Ceiling for a single multipart upload (#1251): a file sent in one request
+ *  is held to the smaller of this and the `maxUploadMebibytes` setting. The
+ *  setting caps uploads of any kind, so it may be set larger than this (#62). */
 export const MAX_MULTIPART_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MiB

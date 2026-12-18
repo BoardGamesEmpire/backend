@@ -75,7 +75,7 @@ async function refusal(promise: Promise<unknown>): Promise<unknown> {
   );
 }
 
-describe('MediaUploadService', () => {
+describe('MediaUploadService (#1251)', () => {
   let service: MediaUploadService;
   let db: MockDatabaseService;
   let tx: MockDatabaseService;
@@ -207,12 +207,14 @@ describe('MediaUploadService', () => {
 
     // The bytes still on their way count as used: three 1 GiB uploads opened
     // at once must not each pass a quota that has room for only one.
-    it('asks the quota for the declared size plus every upload still in progress (#1251)', async () => {
+    // The check reads on the transaction's own connection: taking a second
+    // pooled connection while the lock's is held can exhaust the pool (#1251).
+    it('asks the quota, on the transaction, for the declared size plus every upload still in progress (#1251)', async () => {
       tx.mediaUpload.aggregate.mockResolvedValue({ _count: { _all: 2 }, _sum: { declaredBytes: 5000n } } as never);
 
       await service.open({ ...params, declaredBytes: 1000n });
 
-      expect(quota.check).toHaveBeenCalledWith('storage_bytes', 6000n, { userId: MOCK_ACTING_USER_ID });
+      expect(quota.check).toHaveBeenCalledWith('storage_bytes', 6000n, { userId: MOCK_ACTING_USER_ID }, tx);
     });
 
     it('refuses an upload over the hard storage quota with the quota exception (#1251)', async () => {

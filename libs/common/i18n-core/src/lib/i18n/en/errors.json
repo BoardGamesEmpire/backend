@@ -273,7 +273,8 @@
     "length_required": "The upload must say how large it is (Content-Length).",
     "too_many_fields": "The upload has more form fields than this route takes ({max}).",
     "too_many_parts": "The upload has more parts than this route takes.",
-    "field_too_large": "A form field in the upload is too long."
+    "field_too_large": "A form field in the upload is too long.",
+    "already_finishing": "This upload is already being finished. Wait for that to complete, then check your media."
   },
   "friendship": {
     "not_found": "Friendship with ID {id} not found",

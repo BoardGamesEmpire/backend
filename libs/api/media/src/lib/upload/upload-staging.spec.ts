@@ -12,7 +12,7 @@ function makeConfig(localDiskRoot: string): ConfigService {
   return { getOrThrow: jest.fn().mockReturnValue(media) } as unknown as ConfigService;
 }
 
-describe('UploadStaging', () => {
+describe('UploadStaging (#62)', () => {
   let root: string;
   let staging: UploadStaging;
 

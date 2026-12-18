@@ -58,8 +58,16 @@ export class QuotaService {
    * Read-only headroom evaluation: reads usage live with no lock, so concurrent
    * writers can both pass against the same figure and overshoot a *hard* cap.
    * Use for fast-fail/UI; the race-free pre-write gate is `consume(...)`.
+   * A caller already inside an interactive transaction passes it as
+   * `executor`, so the check reads on that connection rather than taking a
+   * second one from the pool while the first is held (#1251).
    */
-  async check(resource: QuotaResource, amount: bigint, ctx: QuotaCheckContext): Promise<QuotaCheckResult> {
+  async check(
+    resource: QuotaResource,
+    amount: bigint,
+    ctx: QuotaCheckContext,
+    executor: QuotaExecutor = this.databaseService,
+  ): Promise<QuotaCheckResult> {
     if (amount < 0n) {
       throw new BadRequestException(t('errors.quota.check_amount_negative'));
     }
@@ -72,13 +80,13 @@ export class QuotaService {
       return this.unconstrained();
     }
 
-    const applicable = await this.loadApplicable(this.databaseService, resource, targets);
+    const applicable = await this.loadApplicable(executor, resource, targets);
     if (applicable.length === 0) {
       return this.unconstrained();
     }
 
     // Read path — no transaction to roll back, so warn eagerly (warn-every).
-    const result = await this.evaluate(this.databaseService, resource, usage, applicable, amount);
+    const result = await this.evaluate(executor, resource, usage, applicable, amount);
     this.emitSoftOverages(result.softOverages);
     return result;
   }
