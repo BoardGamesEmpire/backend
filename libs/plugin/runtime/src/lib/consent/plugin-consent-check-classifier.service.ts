@@ -1,20 +1,20 @@
 import type { PluginUnit } from '@bge/actor-context';
-import type { Prisma, RiskLevel } from '@bge/database';
+import type { ConsentDecisionVerdict, Permission, PluginGrantScope, Prisma, RiskLevel } from '@bge/database';
 import {
   CONSENT_UNIT_BINDING_REFUSAL,
   DatabaseService,
   grantScopeCoordinatesForUnit,
+  judgeConsentDecision,
+  judgeConsentRisk,
   PluginGrantStatus,
-  riskCovers,
 } from '@bge/database';
 import type { NormalizedPermissionRequest } from '@boardgamesempire/plugin-manifest';
 import { Injectable, Logger } from '@nestjs/common';
 import { consentUngrantableCause } from '../grants/consent-grantability';
 import { CONSENT_SCOPE_TO_GRANT_SCOPE } from '../grants/consent-scope.map';
-import type { ConsentCatalogPermission } from './consent-catalog-flags';
-import { consentCatalogFlags } from './consent-catalog-flags';
 import type {
   ClassifiedConsentCheck,
+  ConsentCatalogPermission,
   ConsentCheckClassification,
   ConsentCheckDecision,
   ConsentManifestSource,
@@ -90,28 +90,23 @@ export class PluginConsentCheckClassifier {
       const decidingScope = CONSENT_SCOPE_TO_GRANT_SCOPE[check.consentScope];
       const grant = grantByScopeAndSlug.get(`${decidingScope}|${check.canonicalSlug}`);
       const currentRiskLevel = catalog.riskBySlug.get(check.canonicalSlug) ?? null;
-      const { wildcardSubject, attendanceOnlySubject, unboundedUnitScope } = consentCatalogFlags({
-        origin: check.origin,
-        decidingScope,
-        corePermission: catalog.corePermissionsBySlug.get(check.canonicalSlug),
-      });
 
       // Under a staged manifest, a declared permission has no catalog row
       // until activation creates it at the Low a declared row is locked to,
       // so a pre-consent is judged against that Low, as the consent surface
       // shows it. Under the active manifest a missing row confers nothing
       // (#1150).
-      const judgedRiskLevel =
-        source === 'staged' && check.origin === 'plugin'
-          ? presentedRiskLevel(check.origin, currentRiskLevel)
-          : currentRiskLevel;
+      const declaredRiskLevel =
+        source === 'staged' ? presentedRiskLevel(check.origin, currentRiskLevel) : currentRiskLevel;
 
       const { decision, cause } = this.decide(pluginId, check.canonicalSlug, {
         grant,
-        currentRiskLevel: judgedRiskLevel,
-        wildcardSubject,
-        attendanceOnlySubject,
-        unboundedUnitScope,
+        judged: judgedPermission({
+          corePermission: catalog.corePermissionsBySlug.get(check.canonicalSlug),
+          decidingScope,
+          declaredRiskLevel,
+          origin: check.origin,
+        }),
       });
 
       decisions.set(check.canonicalSlug, {
@@ -136,8 +131,9 @@ export class PluginConsentCheckClassifier {
   }
 
   /**
-   * The shared rule, with the classifier's logging on the two causes that
-   * point at catalog drift an operator should hear about.
+   * The shared rule, with the classifier's logging: a warning on each cause
+   * that means the permission changed after consent, which an operator should
+   * hear about, and a debug line for a vanished catalog row.
    */
   private decide(
     pluginId: string,
@@ -151,6 +147,16 @@ export class PluginConsentCheckClassifier {
       this.logger.warn(
         `Plugin ${pluginId} check '${canonicalSlug}' points at a permission whose subject drifted to the ` +
           `'all' wildcard after consent; reporting pending (the ability confers nothing)`,
+      );
+    } else if (cause === 'attendance_only_subject') {
+      this.logger.warn(
+        `Plugin ${pluginId} check '${canonicalSlug}' points at a permission on a type only event attendance ` +
+          'reaches, which it was not on when consented to; reporting pending (the ability confers nothing, #1543)',
+      );
+    } else if (cause === 'plugin_administration_permission') {
+      this.logger.warn(
+        `Plugin ${pluginId} check '${canonicalSlug}' is consented to, but it administers plugins, which no ` +
+          'plugin may hold; reporting pending (the ability confers nothing)',
       );
     } else if (cause === 'unbound_unit_scope') {
       this.logger.warn(
@@ -167,15 +173,14 @@ export class PluginConsentCheckClassifier {
   /**
    * Catalog state per canonical slug: current risk (core and own-namespace
    * rows from their respective catalogs) and the core rows themselves, which
-   * `consentCatalogFlags` reads for the wildcard-subject and unit-binding
-   * rules.
+   * the shared rule reads (`judgeConsentDecision`).
    */
   private async loadCatalogState(
     client: ConsentReadClient,
     pluginId: string,
     checks: readonly NormalizedPermissionRequest[],
   ): Promise<{
-    corePermissionsBySlug: Map<string, ConsentCatalogPermission>;
+    corePermissionsBySlug: Map<string, ConsentCorePermission>;
     riskBySlug: Map<string, RiskLevel>;
   }> {
     const coreSlugs = checks.filter((check) => check.origin === 'core').map((check) => check.canonicalSlug);
@@ -215,10 +220,6 @@ export class PluginConsentCheckClassifier {
   }
 }
 
-// The flags live in their own module, which the pure grantability rule imports
-// without this service; re-exported here for the classifier's other readers (#1150).
-export { consentCatalogFlags, type ConsentCatalogPermission } from './consent-catalog-flags';
-
 /** What the classifier reads through: the request's database, or a transaction a caller holds open (#1150). */
 export type ConsentReadClient = Prisma.TransactionClient | DatabaseService;
 
@@ -234,18 +235,50 @@ export interface ConsentClassifyOptions {
   readonly source?: ConsentManifestSource;
 }
 
+/** A core permission row as the shared rule judges it: its rule columns and today's risk. */
+export type ConsentCorePermission = ConsentCatalogPermission & Pick<Permission, 'riskLevel'>;
+
+/**
+ * The permission a consent decision is judged against (#1206): a live core
+ * row at the check's deciding scope, a declared permission at the risk it is
+ * judged at, or no row at all, which confers nothing.
+ */
+export type JudgedPermission =
+  | {
+      readonly decidingScope: PluginGrantScope;
+      readonly kind: 'core';
+      readonly permission: ConsentCorePermission;
+    }
+  | { readonly kind: 'declared'; readonly riskLevel: RiskLevel }
+  | { readonly kind: 'missing' };
+
+/**
+ * The permission a check's decision is judged against, read the same way
+ * wherever the rule runs. A core check needs its live row; a declared one
+ * needs the risk it is judged at, which `null` leaves missing.
+ */
+export function judgedPermission(input: {
+  readonly corePermission: ConsentCorePermission | undefined;
+  readonly decidingScope: PluginGrantScope;
+  readonly declaredRiskLevel: RiskLevel | null;
+  readonly origin: NormalizedPermissionRequest['origin'];
+}): JudgedPermission {
+  if (input.origin === 'plugin') {
+    return input.declaredRiskLevel === null
+      ? { kind: 'missing' }
+      : { kind: 'declared', riskLevel: input.declaredRiskLevel };
+  }
+
+  return input.corePermission === undefined
+    ? { kind: 'missing' }
+    : { kind: 'core', permission: input.corePermission, decidingScope: input.decidingScope };
+}
+
 export interface ConsentCheckDecisionInput {
-  /** The core permission is on an attendance-only resource type, which no plugin reaches (#1543). */
-  readonly attendanceOnlySubject: boolean;
-
-  /** Today's catalog risk, `null` when the catalog row is gone. */
-  readonly currentRiskLevel: RiskLevel | null;
-
   /** The row at the check's deciding scope, `Granted` or `Denied`; `undefined` when none exists. */
   readonly grant: { readonly decidedRiskLevel: RiskLevel; readonly status: PluginGrantStatus } | undefined;
 
-  readonly unboundedUnitScope: boolean;
-  readonly wildcardSubject: boolean;
+  readonly judged: JudgedPermission;
 }
 
 /**
@@ -257,28 +290,36 @@ export type ConsentCheckNonConferringCause =
   | 'denied'
   | 'wildcard_subject'
   | 'attendance_only_subject'
+  | 'plugin_administration_permission'
   | 'unbound_unit_scope'
   | 'no_catalog_row'
   | 'stale_risk';
 
+/** The cause each shared verdict reports as. Keyed by every verdict, so a new one fails to compile until it has a cause. */
+const CAUSE_OF_VERDICT: Readonly<Record<Exclude<ConsentDecisionVerdict, 'confers'>, ConsentCheckNonConferringCause>> = {
+  'attendance-only': 'attendance_only_subject',
+  'plugin-administration': 'plugin_administration_permission',
+  'stale-consent': 'stale_risk',
+  'unit-unbound': 'unbound_unit_scope',
+  'wildcard-subject': 'wildcard_subject',
+};
+
 /**
  * The one rule for "does this check confer" (#1149), pure so that every
  * reader applies it to rows it has already loaded. `Denied` is durable
- * refusal; a missing row, a stale `decidedRiskLevel`, a vanished catalog row,
- * a subject drifted to the `all` wildcard, a permission on an attendance-only
- * resource type (#1543), or a unit-scope grant that binds no unit are all
- * `pending` — the decision (or re-decision) has not been made,
- * and the ability confers nothing for them. The missing-row and risk rules are
- * the same ones the ability read path applies when it intersects Granted rows
- * (#60): a vanished catalog row means the grant confers nothing, including
- * own-namespace rows, read fresh from `PluginPermission` rather than assumed
- * `Low` (#59).
+ * refusal. A missing row, a vanished catalog row, and every verdict of the
+ * shared rule but `confers` are `pending`: the decision (or re-decision) has
+ * not been made, and the ability confers nothing for them. A core permission
+ * takes `judgeConsentDecision`, the rule the plugin ability read and the
+ * permission catalog's count apply (#1206); a declared one, enveloped to its
+ * plugin, takes the risk check alone, read fresh from `PluginPermission`
+ * rather than assumed `Low` (#59).
  */
 export function decideConsentCheck(input: ConsentCheckDecisionInput): {
   readonly cause: ConsentCheckNonConferringCause | null;
   readonly decision: ConsentCheckDecision;
 } {
-  const { grant, currentRiskLevel, wildcardSubject, attendanceOnlySubject, unboundedUnitScope } = input;
+  const { grant, judged } = input;
 
   if (!grant) {
     return { decision: 'pending', cause: 'no_row' };
@@ -288,23 +329,19 @@ export function decideConsentCheck(input: ConsentCheckDecisionInput): {
     return { decision: 'denied', cause: 'denied' };
   }
 
-  if (wildcardSubject) {
-    return { decision: 'pending', cause: 'wildcard_subject' };
-  }
-
-  if (attendanceOnlySubject) {
-    return { decision: 'pending', cause: 'attendance_only_subject' };
-  }
-
-  if (unboundedUnitScope) {
-    return { decision: 'pending', cause: 'unbound_unit_scope' };
-  }
-
-  if (currentRiskLevel === null) {
+  if (judged.kind === 'missing') {
     return { decision: 'pending', cause: 'no_catalog_row' };
   }
 
-  return riskCovers(grant.decidedRiskLevel, currentRiskLevel)
+  const verdict =
+    judged.kind === 'core'
+      ? judgeConsentDecision(judged.permission, {
+          decidedRiskLevel: grant.decidedRiskLevel,
+          scopeType: judged.decidingScope,
+        })
+      : judgeConsentRisk(grant.decidedRiskLevel, judged.riskLevel);
+
+  return verdict === 'confers'
     ? { decision: 'granted', cause: null }
-    : { decision: 'pending', cause: 'stale_risk' };
+    : { decision: 'pending', cause: CAUSE_OF_VERDICT[verdict] };
 }

@@ -3,11 +3,14 @@ import { Action, PluginGrantScope, ResourceType, RiskLevel } from '../client';
 import { hasBoundingConditions } from '../utils/permission-conditions';
 import { parseTemplate } from './catalog-guards';
 import { PERMISSION_CATALOG } from './permission.catalog';
+import { isPluginAdministration } from './plugin-administration';
 import type { PluginUnitGrantScope } from './plugin-consent-unit-binding';
 import {
   bindsConsentUnit,
+  consentRefusal,
   isWildcardSubject,
   judgeConsentDecision,
+  judgeConsentRisk,
   PLUGIN_UNIT_CONSENT_PUBLIC_READS,
 } from './plugin-consent-unit-binding';
 
@@ -543,5 +546,89 @@ describe('judgeConsentDecision (#772)', () => {
   it('isWildcardSubject reads the subject alone', () => {
     expect(isWildcardSubject({ subject: 'all' })).toBe(true);
     expect(isWildcardSubject({ subject: ResourceType.Game })).toBe(false);
+  });
+});
+
+describe('consentRefusal (#1206)', () => {
+  // What no consent decision can confer, whatever its risk. Every consent
+  // reader takes it from here, so the consent surface, the ability and the
+  // catalog's count cannot disagree.
+  const ALL_SCOPES = Object.values(PluginGrantScope);
+  const unconditioned = ruleRow({}, ResourceType.Event);
+
+  it.each(['manage:plugin', 'manage:plugin:household'])(
+    'refuses %s as plugin administration at every scope',
+    (slug) => {
+      for (const scope of ALL_SCOPES) {
+        expect(consentRefusal({ ...catalogRow(slug) }, scope)).toBe('plugin-administration');
+      }
+    },
+  );
+
+  it('refuses plugin administration first, even when its subject drifted to all', () => {
+    expect(consentRefusal({ ...ruleRow({}, 'all'), slug: 'manage:plugin' }, PluginGrantScope.Server)).toBe(
+      'plugin-administration',
+    );
+  });
+
+  it('refuses a permission on an attendance-only type at every scope (#1543)', () => {
+    const chat = ruleRow({ eventId: '{{ eventId }}' }, ResourceType.EventChatMessage);
+
+    for (const scope of ALL_SCOPES) {
+      expect(consentRefusal(chat, scope)).toBe('attendance-only');
+    }
+  });
+
+  it('refuses a permission on the all subject at every scope', () => {
+    for (const scope of ALL_SCOPES) {
+      expect(consentRefusal(ruleRow({}, 'all'), scope)).toBe('wildcard-subject');
+    }
+  });
+
+  it('refuses a permission no unit binds below server scope, and nothing at server scope', () => {
+    expect(consentRefusal(unconditioned, PluginGrantScope.Household)).toBe('unit-unbound');
+    expect(consentRefusal(unconditioned, PluginGrantScope.User)).toBe('unit-unbound');
+    expect(consentRefusal(unconditioned, PluginGrantScope.Server)).toBeNull();
+  });
+
+  it('refuses nothing a unit binds', () => {
+    expect(
+      consentRefusal(
+        ruleRow({ householdId: '{{ unit.householdId }}' }, ResourceType.Event),
+        PluginGrantScope.Household,
+      ),
+    ).toBeNull();
+  });
+
+  it('isPluginAdministration matches manage:plugin and its descendants only', () => {
+    expect(isPluginAdministration({ slug: 'manage:plugin' })).toBe(true);
+    expect(isPluginAdministration({ slug: 'manage:plugin:household' })).toBe(true);
+    expect(isPluginAdministration({ slug: 'manage:plugins' })).toBe(false);
+    expect(isPluginAdministration({ slug: 'read:plugin:installed' })).toBe(false);
+    // A declared permission's slug is enveloped, so it is never plugin administration here.
+    expect(isPluginAdministration({ slug: 'plugin|demo|manage:plugin' })).toBe(false);
+  });
+});
+
+describe('judgeConsentDecision refuses before it weighs the risk (#1206)', () => {
+  const stale = { scopeType: PluginGrantScope.Server, decidedRiskLevel: RiskLevel.Low };
+
+  it.each([
+    ['plugin-administration', { ...catalogRow('manage:plugin'), riskLevel: RiskLevel.Critical }],
+    [
+      'attendance-only',
+      { ...ruleRow({ eventId: '{{ eventId }}' }, ResourceType.EventChatMessage), riskLevel: RiskLevel.High },
+    ],
+    ['wildcard-subject', { ...ruleRow({}, 'all'), riskLevel: RiskLevel.High }],
+  ] as const)('answers %s although the risk is stale too', (verdict, permission) => {
+    expect(judgeConsentDecision(permission, stale)).toBe(verdict);
+  });
+});
+
+describe('judgeConsentRisk (#1206)', () => {
+  it('confers while the decided risk covers the current one', () => {
+    expect(judgeConsentRisk(RiskLevel.Low, RiskLevel.Medium)).toBe('stale-consent');
+    expect(judgeConsentRisk(RiskLevel.Medium, RiskLevel.Medium)).toBe('confers');
+    expect(judgeConsentRisk(RiskLevel.High, RiskLevel.Medium)).toBe('confers');
   });
 });

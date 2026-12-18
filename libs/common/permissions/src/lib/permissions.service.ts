@@ -12,6 +12,7 @@ import {
   isPluginServing,
   isWildcardSubject,
   judgeConsentDecision,
+  judgeConsentRisk,
   judgePluginUnitServed,
   loadPluginUnitEnablement,
   PLUGIN_ACTIVE_MANIFEST_READER,
@@ -19,7 +20,6 @@ import {
   PluginGrantStatus,
   Prisma,
   requestedByManifest,
-  riskCovers,
 } from '@bge/database';
 import { logFailure } from '@bge/logger';
 import type { Redis } from '@bge/redis';
@@ -663,9 +663,11 @@ export class PermissionsService {
    *   of a switched-on unit, and the dormancy rule and this bound share that
    *   reading.
    *
-   * On a core permission, the wildcard, unit-binding and risk checks are
-   * `judgeConsentDecision`'s, which the permission catalog's count of the
-   * consent decisions an edit stops conferring applies too (#772).
+   * On a core permission, every per-decision check is `judgeConsentDecision`'s:
+   * plugin administration, an attendance-only type, the wildcard subject, unit
+   * binding and risk. The permission catalog's count of the consent decisions
+   * an edit stops conferring (#772) and the plugin runtime's consent standing
+   * apply it too (#1206). A declared permission takes `judgeConsentRisk` alone.
    *
    * Returns `null` when no `Plugin` row exists for the id — the caller
    * decides what a dangling plugin actor means. Deliberately uncached: a
@@ -680,7 +682,7 @@ export class PermissionsService {
    * standing's classifier decides that in `decide()`). The only difference
    * is the outcome: here no rule is built from a grant with no `Permission`
    * row, while the standing reports that slug as owed (`never_asked`). They
-   * share `riskCovers` (#1149).
+   * share `judgeConsentDecision` (#1149, #1206).
    */
   async getPluginGrantSnapshot(pluginId: string, unit: PluginUnit): Promise<PluginGrantSnapshot | null> {
     // Independent reads — the unit enablement is keyed by (unit, pluginId)
@@ -823,7 +825,7 @@ export class PermissionsService {
     );
     for (const slug of wildcardSlugs) {
       this.logger.warn(
-        `Plugin ${pluginId} grant over '${slug}' points at a permission whose subject drifted to the ` +
+        `Plugin ${pluginId} consent decision on '${slug}' points at a permission whose subject drifted to the ` +
           `'all' wildcard after consent; conferring nothing`,
       );
     }
@@ -849,7 +851,7 @@ export class PermissionsService {
 
       if (currentRisk === undefined) {
         this.logger.debug(
-          `Plugin ${pluginId} grant over '${grant.permissionSlug}' has no catalog row; conferring nothing`,
+          `Plugin ${pluginId} consent decision on '${grant.permissionSlug}' has no catalog row; conferring nothing`,
         );
         continue;
       }
@@ -861,9 +863,7 @@ export class PermissionsService {
       const corePermission = corePermissionsBySlug.get(grant.permissionSlug);
       const verdict: ConsentDecisionVerdict =
         corePermission === undefined
-          ? riskCovers(grant.decidedRiskLevel, currentRisk)
-            ? 'confers'
-            : 'stale-consent'
+          ? judgeConsentRisk(grant.decidedRiskLevel, currentRisk)
           : judgeConsentDecision(corePermission, grant);
 
       switch (verdict) {
@@ -873,19 +873,35 @@ export class PermissionsService {
         case 'wildcard-subject':
           // Warned above, once per slug.
           break;
+        case 'attendance-only':
+          // Install refuses it, and the ability denies the type after every
+          // allow anyway, so the permission changed after consent (#1543).
+          this.logger.warn(
+            `Plugin ${pluginId} consent decision on '${grant.permissionSlug}' at ${grant.scopeType} scope is on a type ` +
+              'only event attendance reaches; conferring nothing',
+          );
+          break;
+        case 'plugin-administration':
+          // No plugin may administer plugins, which install refuses; a
+          // decision on it confers nothing however it got here (#1206).
+          this.logger.warn(
+            `Plugin ${pluginId} consent decision on '${grant.permissionSlug}' at ${grant.scopeType} scope administers ` +
+              'plugins, which no plugin may hold; conferring nothing',
+          );
+          break;
         case 'unit-unbound':
           // The consent seams refuse such a decision when it is made, so the
           // permission changed after consent: in a newer version of the
           // server, or by the Owner's edit, which is allowed and reported (#772).
           this.logger.warn(
-            `Plugin ${pluginId} grant over '${grant.permissionSlug}' at ${grant.scopeType} scope: ` +
+            `Plugin ${pluginId} consent decision on '${grant.permissionSlug}' at ${grant.scopeType} scope: ` +
               `${CONSENT_UNIT_BINDING_REFUSAL} — conferring nothing (seed a unit-conditioned variant instead, #315, ` +
               'or the Owner edited the permission, #772)',
           );
           break;
         case 'stale-consent':
           this.logger.debug(
-            `Plugin ${pluginId} grant over '${grant.permissionSlug}' was decided at ${grant.decidedRiskLevel} ` +
+            `Plugin ${pluginId} consent decision on '${grant.permissionSlug}' was decided at ${grant.decidedRiskLevel} ` +
               `but the permission now carries ${currentRisk}; conferring nothing until re-consent`,
           );
           break;

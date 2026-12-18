@@ -1,7 +1,7 @@
 import { PluginGrantScope, RiskLevel } from '@bge/database';
 import { UNIT_BOUND_RULES } from '@bge/testing';
 import type { NormalizedPermissionRequest } from '@boardgamesempire/plugin-manifest';
-import type { ConsentCatalogPermission } from '../consent/consent-catalog-flags';
+import type { ConsentCatalogPermission } from '../consent/consent-classification.types';
 import { consentUngrantableCause } from './consent-grantability';
 
 describe('consentUngrantableCause (#1150)', () => {

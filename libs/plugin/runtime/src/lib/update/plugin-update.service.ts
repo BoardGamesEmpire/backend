@@ -38,7 +38,7 @@ import { warmSettingsSchemas } from '../config/settings-part';
 import { PluginConsentActStaleError } from '../consent/plugin-consent-act.errors';
 import type { ShownRisk } from '../consent/plugin-consent-act.types';
 import type { ConsentCheckDecisionInput } from '../consent/plugin-consent-check-classifier.service';
-import { consentCatalogFlags, decideConsentCheck } from '../consent/plugin-consent-check-classifier.service';
+import { decideConsentCheck, judgedPermission } from '../consent/plugin-consent-check-classifier.service';
 import { planServerAcceptance, planServerApproval, staleShownRisks } from '../consent/server-acceptance';
 import { writeConsentAct } from '../consent/write-consent-act';
 import { householdSwitchSnapshot, userSwitchSnapshot } from '../events/plugin-event-snapshots';
@@ -506,12 +506,7 @@ class ActivationNeedsApprovalSignal extends Error {
 }
 
 /** Covering inputs for a slug the catalog has no row for: nothing confers. */
-const NO_CATALOG_ROW: Omit<ConsentCheckDecisionInput, 'grant'> = {
-  currentRiskLevel: null,
-  wildcardSubject: false,
-  attendanceOnlySubject: false,
-  unboundedUnitScope: false,
-};
+const NO_CATALOG_ROW: Omit<ConsentCheckDecisionInput, 'grant'> = { judged: { kind: 'missing' } };
 
 /** One enabled unit that owes re-consent under the activated manifest, with the slugs it has not yet granted. */
 interface ReconsentCandidate<TUnit> {
@@ -2561,9 +2556,9 @@ export class PluginUpdateService {
 
   /**
    * The catalog side of the covering rule for every check of the next
-   * manifest at one deciding scope: today's risk (plugin-declared rows are
-   * locked to Low) and the wildcard-subject, attendance-only and unit-binding flags, read the
-   * way the classifier reads them. `corePermissions` holds a live row for
+   * manifest at one deciding scope: the permission each decision is judged
+   * against, read the way the classifier reads it (plugin-declared rows are
+   * locked to Low). `corePermissions` holds a live row for
    * every core slug the next manifest names, or the update was refused
    * before this point.
    */
@@ -2575,11 +2570,13 @@ export class PluginUpdateService {
     const bySlug = new Map<string, Omit<ConsentCheckDecisionInput, 'grant'>>();
 
     for (const check of next.permissionChecks) {
-      const corePermission = corePermissions.get(check.canonicalSlug);
-
       bySlug.set(check.canonicalSlug, {
-        currentRiskLevel: check.origin === 'plugin' ? RiskLevel.Low : (corePermission?.riskLevel ?? null),
-        ...consentCatalogFlags({ origin: check.origin, decidingScope, corePermission }),
+        judged: judgedPermission({
+          corePermission: corePermissions.get(check.canonicalSlug),
+          decidingScope,
+          declaredRiskLevel: RiskLevel.Low,
+          origin: check.origin,
+        }),
       });
     }
 

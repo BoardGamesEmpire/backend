@@ -1276,6 +1276,25 @@ describe('PermissionsService', () => {
         expect(snapshot?.corePermissions).toEqual([]);
       });
 
+      // Install refuses both, and the ability denies the attendance-only types
+      // after every allow, so a decision on either changed after consent. The
+      // snapshot drops it rather than relying on those other guards (#1206).
+      it.each([
+        ['an attendance-only type', 'read:event_chat_message', { subject: 'EventChatMessage' }],
+        ['plugin administration', 'manage:plugin', { action: 'manage', subject: 'Plugin' }],
+      ] as const)('confers nothing for a granted decision on %s, and warns (#1206)', async (_label, slug, rule) => {
+        const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+        grantRows([grantRow(slug, RiskLevel.Critical)]);
+        db.permission.findMany.mockResolvedValue([
+          makePermission({ slug, riskLevel: RiskLevel.Medium, ...rule }),
+        ] as never);
+
+        const snapshot = await service.getPluginGrantSnapshot('plugin-1', HOUSEHOLD_UNIT);
+
+        expect(snapshot?.corePermissions).toEqual([]);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining(`'${slug}'`));
+      });
+
       it('skips the catalog reads entirely when nothing is granted', async () => {
         const snapshot = await service.getPluginGrantSnapshot('plugin-1', HOUSEHOLD_UNIT);
 
