@@ -261,11 +261,17 @@ export class MediaObjectService {
       }
     }
 
-    // A type that can't attach to the subject could never be approved.
-    if (contribution && !this.mediaLink.canLink(mimeType, contribution.subjectType)) {
-      throw new BadRequestException(
-        t('errors.contribution.cannot_contribute_subject', { subjectType: contribution.subjectType }),
-      );
+    if (contribution) {
+      // A type that can't attach to the subject could never be approved.
+      if (!this.mediaLink.canLink(mimeType, contribution.subjectType)) {
+        throw new BadRequestException(
+          t('errors.contribution.cannot_contribute_subject', { subjectType: contribution.subjectType }),
+        );
+      }
+
+      // Asked again in the transaction, as the contribution is made; here it
+      // spares storing bytes for a subject the uploader can't see.
+      await this.mediaLink.assertSubjectReadable(contribution.subjectType, contribution.subjectId);
     }
 
     // The quota may have moved since the upload opened. The transaction

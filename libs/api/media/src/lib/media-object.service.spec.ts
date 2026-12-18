@@ -70,7 +70,7 @@ describe('MediaObjectService', () => {
   let signer: jest.Mocked<Pick<MediaUrlSigner, 'verify'>>;
   let quota: jest.Mocked<Pick<QuotaService, 'check' | 'consume' | 'emitSoftOverages'>>;
   let contributions: jest.Mocked<Pick<MediaContributionService, 'createContributionWithin'>>;
-  let mediaLink: jest.Mocked<Pick<MediaLinkService, 'canLink'>>;
+  let mediaLink: jest.Mocked<Pick<MediaLinkService, 'assertSubjectReadable' | 'canLink'>>;
   let compose: jest.SpyInstance;
   let uploads: jest.Mocked<Pick<MediaUploadService, 'discard'>>;
   let staging: UploadStaging;
@@ -113,7 +113,10 @@ describe('MediaObjectService', () => {
     order = [];
     putBodies = [];
     contributions = { createContributionWithin: jest.fn().mockResolvedValue({ id: 'c1' }) };
-    mediaLink = { canLink: jest.fn().mockReturnValue(true) };
+    mediaLink = {
+      assertSubjectReadable: jest.fn().mockResolvedValue(undefined),
+      canLink: jest.fn().mockReturnValue(true),
+    };
 
     // A real staging folder in a temp media root, so a refusal that must
     // remove the staged file is seen to.
@@ -444,6 +447,18 @@ describe('MediaObjectService', () => {
         BadRequestException,
       );
       expect(uploads.discard).toHaveBeenCalledWith(UPLOAD_ID);
+      expect(storage.put).not.toHaveBeenCalled();
+    });
+
+    // Asked again as the contribution is made, but first here, so a subject
+    // the uploader can't see costs no stored bytes (#1251).
+    it('refuses a contribution to a subject the uploader cannot read before writing bytes (#1251)', async () => {
+      mediaLink.assertSubjectReadable.mockRejectedValue(new ForbiddenException());
+
+      await expect(service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG), contributeDto)).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+      expect(mediaLink.assertSubjectReadable).toHaveBeenCalledWith(ResourceType.Game, 'g1');
       expect(storage.put).not.toHaveBeenCalled();
     });
 

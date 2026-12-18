@@ -73,6 +73,44 @@ describe('matchesFileSignature (#1258)', () => {
       expect(matchesFileSignature(sequence, 'video/mp4')).toBe(false);
     });
 
+    it('accepts an AVIF whose major brand is mif1, with avif among the compatible brands, and not as an MP4', () => {
+      // libheif-based encoders write this; the AVIF spec asks only for a compatible avif.
+      const heifMajor = Uint8Array.from([
+        0x00,
+        0x00,
+        0x00,
+        0x1c,
+        ...ascii('ftypmif1'),
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        ...ascii('mif1miafavif'),
+      ]);
+
+      expect(matchesFileSignature(heifMajor, 'image/avif')).toBe(true);
+      expect(matchesFileSignature(heifMajor, 'video/mp4')).toBe(false);
+    });
+
+    it('reads compatible brands only up to the end of the ftyp box', () => {
+      // A 20-byte ftyp holds one compatible brand; the `avif` after it belongs to the next box.
+      const mp4 = Uint8Array.from([
+        0x00,
+        0x00,
+        0x00,
+        0x14,
+        ...ascii('ftypisom'),
+        0x00,
+        0x00,
+        0x02,
+        0x00,
+        ...ascii('mp42avif'),
+      ]);
+
+      expect(matchesFileSignature(mp4, 'video/mp4')).toBe(true);
+      expect(matchesFileSignature(mp4, 'image/avif')).toBe(false);
+    });
+
     it('accepts an MP4 whatever its other brand is', () => {
       const quicktime = Uint8Array.from([0x00, 0x00, 0x00, 0x14, ...ascii('ftypM4V '), 0x00, 0x00, 0x00, 0x00]);
 
