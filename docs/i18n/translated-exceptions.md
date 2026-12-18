@@ -163,13 +163,17 @@ leaves as the envelope with catalog copy (`errors.request.*`, or
   The thrower's own text never reaches the client. It extends
   `I18nExceptionFilter` and answers through it, so the two render alike.
 
-- **`MediaFileInterceptor`** (`libs/api/media`) extends Nest's `FileInterceptor`,
-  which answers a media upload that multer or its parser refuses with their own
-  text. It throws a `CodedHttpException` in its place: `UPLOAD_TOO_LARGE` with
-  `errors.upload.too_large`, or `UPLOAD_INVALID` with `errors.upload.invalid`.
-  The original error stays on the `cause`, and an `UPLOAD_INVALID` logs its text
-  as a warning. The 415 for a type the server doesn't take is the interceptor's
-  own, from its `fileFilter`, and is unchanged (#1605).
+- **`MediaUploadInterceptor`** (`libs/api/media`) runs multer itself, with a
+  storage engine that streams the file to the staging folder (#1251), so no Nest
+  `FileInterceptor` answers a refused upload with multer's or its parser's text.
+  It throws a `CodedHttpException` in its place: `UPLOAD_TOO_MANY_FIELDS`,
+  `UPLOAD_TOO_MANY_PARTS`, `UPLOAD_FIELD_TOO_LARGE` and `UPLOAD_TOO_LARGE` for
+  multer's limits, or `UPLOAD_INVALID` with `errors.upload.invalid` for anything
+  else it can't read. The original error stays on the `cause`, and an
+  `UPLOAD_INVALID` that isn't multer's own logs its text as a warning. The 415
+  for a type the server doesn't take is its `fileFilter`'s own, and the engine's
+  refusals (`UPLOAD_TOO_MANY_OPEN`, `QUOTA_EXCEEDED`) pass through unchanged
+  (#1605).
 - **`RateLimitGuard`** replaces `ThrottlerGuard` app-wide, and is the base of
   `WsThrottlerGuard`. It throws a `CodedHttpException` 429, `RATE_LIMITED`,
   in place of "ThrottlerException: Too Many Requests". The headers the

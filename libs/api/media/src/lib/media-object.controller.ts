@@ -29,7 +29,7 @@ import {
   toMediaObjectResponse,
 } from './dto';
 import { StorageExceptionFilter } from './filters/storage-exception.filter';
-import { MediaFileInterceptor } from './interceptors/media-file.interceptor';
+import { MediaUploadInterceptor } from './interceptors/media-upload.interceptor';
 import { MediaLinkService } from './link/link.service';
 import { MediaContributionService } from './media-contribution.service';
 import { MediaObjectService } from './media-object.service';
@@ -58,13 +58,23 @@ export class MediaObjectController {
 
   @ApiResponse({
     status: Http.BadRequest,
-    description: 'An upload the server could not take or read (code UPLOAD_INVALID), or no file (no code)',
+    description:
+      'An upload the server could not take or read (code UPLOAD_INVALID), a form field (code ' +
+      'UPLOAD_TOO_MANY_FIELDS), too many parts (code UPLOAD_TOO_MANY_PARTS), or no file (no code)',
   })
+  @ApiResponse({ status: Http.PaymentRequired, description: 'Over the storage quota (code QUOTA_EXCEEDED)' })
+  @ApiResponse({ status: Http.Conflict, description: 'Too many uploads in progress (code UPLOAD_TOO_MANY_OPEN)' })
+  @ApiResponse({ status: Http.LengthRequired, description: 'No Content-Length (code UPLOAD_LENGTH_REQUIRED)' })
   @ApiResponse({ status: Http.PayloadTooLarge, description: 'File exceeds the size limit (code UPLOAD_TOO_LARGE)' })
-  @ApiResponse({ status: Http.UnsupportedMediaType, description: 'Disallowed media type' })
+  @ApiResponse({
+    status: Http.UnsupportedMediaType,
+    description:
+      "Disallowed media type (no code), contents that don't match it (code UPLOAD_TYPE_MISMATCH), or an " +
+      "image whose size can't be read (code UPLOAD_IMAGE_UNREADABLE)",
+  })
   @ApiConsumes('multipart/form-data')
   @CheckPolicies((ability) => ability.can(Action.create, ResourceType.MediaObject))
-  @UseInterceptors(MediaFileInterceptor)
+  @UseInterceptors(MediaUploadInterceptor.for('upload'))
   @Post()
   upload(@UploadedFile() file?: StagedMultipartFile) {
     if (!file) {
@@ -80,17 +90,30 @@ export class MediaObjectController {
   @ApiResponse({
     status: Http.BadRequest,
     description:
-      'An upload the server could not take or read (code UPLOAD_INVALID), or an invalid field or no file (no code)',
+      'An upload the server could not take or read (code UPLOAD_INVALID), more than three fields (code ' +
+      'UPLOAD_TOO_MANY_FIELDS), too many parts (code UPLOAD_TOO_MANY_PARTS), or an invalid field or no file (no code)',
   })
-  @ApiResponse({ status: Http.PayloadTooLarge, description: 'File exceeds the size limit (code UPLOAD_TOO_LARGE)' })
-  @ApiResponse({ status: Http.UnsupportedMediaType, description: 'Disallowed media type' })
+  @ApiResponse({ status: Http.PaymentRequired, description: 'Over the storage quota (code QUOTA_EXCEEDED)' })
+  @ApiResponse({ status: Http.Conflict, description: 'Too many uploads in progress (code UPLOAD_TOO_MANY_OPEN)' })
+  @ApiResponse({ status: Http.LengthRequired, description: 'No Content-Length (code UPLOAD_LENGTH_REQUIRED)' })
+  @ApiResponse({
+    status: Http.PayloadTooLarge,
+    description:
+      'File exceeds the size limit (code UPLOAD_TOO_LARGE), or a field is over 1 KiB (code UPLOAD_FIELD_TOO_LARGE)',
+  })
+  @ApiResponse({
+    status: Http.UnsupportedMediaType,
+    description:
+      "Disallowed media type (no code), contents that don't match it (code UPLOAD_TYPE_MISMATCH), or an " +
+      "image whose size can't be read (code UPLOAD_IMAGE_UNREADABLE)",
+  })
   @ApiConsumes('multipart/form-data')
   @CheckPolicies(
     (ability) =>
       ability.can(Action.create, ResourceType.MediaObject) &&
       ability.can(Action.create, ResourceType.MediaContribution),
   )
-  @UseInterceptors(MediaFileInterceptor)
+  @UseInterceptors(MediaUploadInterceptor.for('contribute'))
   @Post('contribute')
   uploadAndContribute(@Body() dto: ContributeMediaDto, @UploadedFile() file?: StagedMultipartFile) {
     if (!file) {

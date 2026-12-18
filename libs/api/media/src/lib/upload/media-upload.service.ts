@@ -153,6 +153,17 @@ export class MediaUploadService {
     await this.staging.remove(id);
   }
 
+  /**
+   * Drops an upload whose request ended without finishing it, unless bytes
+   * were already stored for it: a row that records where its bytes went
+   * stays, so the sweep deletes them when it expires (#1252). Its staged file
+   * goes either way.
+   */
+  async abandon(id: string): Promise<void> {
+    await this.db.mediaUpload.deleteMany({ where: { id, targetDriverKey: null } });
+    await this.staging.remove(id);
+  }
+
   private async assertWithinStorageQuota(userId: string, amount: bigint): Promise<void> {
     const result = await this.quota.check('storage_bytes', amount, { userId });
     if (!result.allowed) {

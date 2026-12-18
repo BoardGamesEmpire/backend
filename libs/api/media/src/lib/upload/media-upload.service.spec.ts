@@ -324,4 +324,15 @@ describe('MediaUploadService', () => {
       expect(staging.remove).toHaveBeenCalledWith('upload1');
     });
   });
+
+  describe('abandon', () => {
+    it('deletes the row only while no bytes were stored for it, and removes its staged file (#1252)', async () => {
+      db.mediaUpload.deleteMany.mockResolvedValue({ count: 0 } as never);
+
+      await service.abandon('upload1');
+
+      expect(db.mediaUpload.deleteMany).toHaveBeenCalledWith({ where: { id: 'upload1', targetDriverKey: null } });
+      expect(staging.remove).toHaveBeenCalledWith('upload1');
+    });
+  });
 });
