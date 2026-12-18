@@ -80,6 +80,7 @@ export * from './lib/plugin-module.options';
 export * from './lib/plugin.module';
 export * from './lib/plugins-root.config';
 export * from './lib/registry/plugin-category.map';
+export * from './lib/registry/plugin-release-channel.map';
 export * from './lib/secrets/plugin-secret.errors';
 export * from './lib/secrets/plugin-secret.service';
 export { PluginProcess } from './lib/separate-process/plugin-process';

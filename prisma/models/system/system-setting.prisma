@@ -88,6 +88,12 @@ model SystemSetting {
   /// check-in reads it, so a change applies to the next one.
   selfCheckInHoursBeforeStart Int @default(2) @map("self_check_in_hours_before_start")
 
+  /// The plugin release channels the server accepts (#1097): a plugin release
+  /// is offered only on a channel in this set. It is never empty (the
+  /// migration's CHECK refuses an empty set), and an enabled channel may have
+  /// no releases yet.
+  pluginReleaseChannels PluginReleaseChannel[] @default([Stable]) @map("plugin_release_channels")
+
   // The three day counts (feedbackReportRetentionDays, contributionReclaimDays
   // and auditLogRetentionDays) are held to 1..36500 by CHECK constraints in
   // hand-written migration SQL (20261005000000_system_setting_day_bounds),
@@ -99,6 +105,8 @@ model SystemSetting {
   // 20261211140000_self_check_in_hours.
   // gatewayThrottleMaxWaitHours (1..168) is held the same way, in
   // 20261215120000_gateway_throttle_max_wait.
+  // pluginReleaseChannels is held to at least one channel the same way, in
+  // 20261217120000_plugin_release_channels.
   @@map("system_settings")
 }
 

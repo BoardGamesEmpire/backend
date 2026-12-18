@@ -56,6 +56,7 @@ describe('system settings read shape', () => {
         'liveDateAutoEndHours',
         'gatewayThrottleMaxWaitHours',
         'selfCheckInHoursBeforeStart',
+        'pluginReleaseChannels',
       ].sort(),
     );
   });

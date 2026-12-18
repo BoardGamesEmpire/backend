@@ -1,4 +1,4 @@
-import { ProviderLinkingPolicy, Reach } from '@bge/database';
+import { PluginReleaseChannel, ProviderLinkingPolicy, Reach } from '@bge/database';
 import type { Actors, SessionActor } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
 import request from 'supertest';
@@ -52,6 +52,7 @@ describe('system settings update', () => {
     liveDateAutoEndHours: true,
     gatewayThrottleMaxWaitHours: true,
     selfCheckInHoursBeforeStart: true,
+    pluginReleaseChannels: true,
   } as const;
 
   /**
@@ -159,6 +160,7 @@ describe('system settings update', () => {
         liveDateAutoEndHours: differentFrom(original.liveDateAutoEndHours, 6, 7),
         gatewayThrottleMaxWaitHours: differentFrom(original.gatewayThrottleMaxWaitHours, 48, 72),
         selfCheckInHoursBeforeStart: differentFrom(original.selfCheckInHoursBeforeStart, 0, 5),
+        pluginReleaseChannels: [PluginReleaseChannel.Stable, PluginReleaseChannel.Dev],
         providerLinkingPolicy: differentFrom(
           original.providerLinkingPolicy,
           ProviderLinkingPolicy.AutomaticWhenVerified,
@@ -202,6 +204,36 @@ describe('system settings update', () => {
 
       await patch(admin, { providerLinkingPolicy: original.providerLinkingPolicy }).expect(200);
       await expect(readSettings()).resolves.toEqual(original);
+    });
+
+    it('PATCH switches beta on and off (#1097)', async () => {
+      const admin = await actors.admin();
+
+      const on = await patch(admin, {
+        pluginReleaseChannels: [PluginReleaseChannel.Stable, PluginReleaseChannel.Beta],
+      }).expect(200);
+
+      expect(on.body.settings.pluginReleaseChannels).toEqual([PluginReleaseChannel.Stable, PluginReleaseChannel.Beta]);
+      await expect(readSettings()).resolves.toEqual({
+        ...original,
+        pluginReleaseChannels: [PluginReleaseChannel.Stable, PluginReleaseChannel.Beta],
+      });
+
+      const off = await patch(admin, { pluginReleaseChannels: [PluginReleaseChannel.Stable] }).expect(200);
+
+      expect(off.body.settings.pluginReleaseChannels).toEqual([PluginReleaseChannel.Stable]);
+      await expect(readSettings()).resolves.toEqual({
+        ...original,
+        pluginReleaseChannels: [PluginReleaseChannel.Stable],
+      });
+    });
+
+    it('accepts a release channel with no releases yet, such as dev alone (#1097)', async () => {
+      const admin = await actors.admin();
+
+      const { body } = await patch(admin, { pluginReleaseChannels: [PluginReleaseChannel.Dev] }).expect(200);
+
+      expect(body.settings.pluginReleaseChannels).toEqual([PluginReleaseChannel.Dev]);
     });
 
     it('accepts a century for each day count', async () => {
@@ -292,6 +324,17 @@ describe('system settings update', () => {
       }
     });
 
+    it('PATCH refuses an empty set of release channels (#1097)', async () => {
+      await expectRefused(await actors.admin(), { pluginReleaseChannels: [] });
+    });
+
+    it('PATCH refuses a release channel twice, or one it does not know (#1097)', async () => {
+      const admin = await actors.admin();
+
+      await expectRefused(admin, { pluginReleaseChannels: [PluginReleaseChannel.Beta, PluginReleaseChannel.Beta] });
+      await expectRefused(admin, { pluginReleaseChannels: ['Operator'] });
+    });
+
     it.each(NOT_NULLABLE)('answers 400 to null for %s, whose column is not nullable', async (key) => {
       await expectRefused(await actors.admin(), { [key]: null });
     });
@@ -333,6 +376,14 @@ describe('system settings update', () => {
         await expect(readSettings()).resolves.toEqual(original);
       },
     );
+
+    it('the database refuses an empty set even past the DTO (#1097)', async () => {
+      await expect(
+        db.client.systemSetting.update({ where: { id: original.id }, data: { pluginReleaseChannels: [] } }),
+      ).rejects.toThrow(/system_settings_plugin_release_channels_not_empty/);
+
+      await expect(readSettings()).resolves.toEqual(original);
+    });
 
     it('refuses a live date length below one hour or past three days, from a write that skips the PATCH (#1747)', async () => {
       for (const value of [0, LIVE_DATE_MAX_HOURS + 1]) {

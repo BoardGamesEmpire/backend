@@ -68,9 +68,9 @@ model Plugin {
   /// Latest release surfaced by the update check on the enabled release
   /// channels (#84), plus its channel and any security advisory text. Order
   /// versions with compareVersions, never with orderBy (#318).
-  latestKnownVersion String? @map("latest_known_version")
-  latestKnownChannel String? @map("latest_known_channel")
-  securityAdvisory   String? @map("security_advisory")
+  latestKnownVersion String?               @map("latest_known_version")
+  latestKnownChannel PluginReleaseChannel? @map("latest_known_channel")
+  securityAdvisory   String?               @map("security_advisory")
 
   /// Staged update awaiting consent (#59 update flow): validated but not
   /// active. Cleared on approve (columns promote) or reject (discarded).

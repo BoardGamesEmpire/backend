@@ -1,4 +1,5 @@
 import { MutationEvent } from '@bge/actor-context';
+import { PluginReleaseChannel } from '@bge/database';
 import type { StaticAnalysisFinding } from '@boardgamesempire/plugin-analysis';
 import { PluginEvent, buildPluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import type {
@@ -198,7 +199,7 @@ describe('plugin lifecycle events', () => {
           slug: 'demo-sink',
           lastUpdateCheckAt: new Date('2026-07-22T11:00:00.000Z'),
           latestKnownVersion: '1.3.0',
-          latestKnownChannel: 'stable',
+          latestKnownChannel: PluginReleaseChannel.Stable,
           securityAdvisory: null,
         },
         true,
