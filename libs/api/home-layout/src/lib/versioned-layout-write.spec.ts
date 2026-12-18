@@ -36,7 +36,7 @@ class FakeLayout implements VersionedLayoutOps {
       });
     }
 
-    this.row = { entries, updatedAt: new Date(), version: 1 };
+    this.row = { entries, id: 'layout-1', updatedAt: new Date(), version: 1 };
     return this.row;
   }
 
@@ -62,7 +62,7 @@ class FakeLayout implements VersionedLayoutOps {
       return null;
     }
 
-    const written = { entries, updatedAt: new Date(), version: baseVersion + 1 };
+    const written = { entries, id: 'layout-1', updatedAt: new Date(), version: baseVersion + 1 };
     this.row = written;
     this.afterWrite?.();
     return written;
@@ -77,6 +77,7 @@ class FakeLayout implements VersionedLayoutOps {
 
 const at = (entries: HomeLayoutEntry[], version: number): StoredLayout => ({
   entries,
+  id: 'layout-1',
   updatedAt: new Date('2026-12-17T12:00:00.000Z'),
   version,
 });
@@ -102,7 +103,11 @@ describe('replaceLayout', () => {
   it('creates the first layout at version 1 when the client expects none (#1830)', async () => {
     const layout = new FakeLayout();
 
-    await expect(replaceLayout(layout, A, null)).resolves.toMatchObject({ entries: A, version: 1 });
+    await expect(replaceLayout(layout, A, null)).resolves.toMatchObject({
+      before: null,
+      layout: { entries: A, version: 1 },
+      written: true,
+    });
     expect(layout.calls).toEqual(['create']);
   });
 
@@ -124,7 +129,10 @@ describe('replaceLayout', () => {
     async (_, base) => {
       const layout = new FakeLayout(at(A, 3));
 
-      await expect(replaceLayout(layout, A, base)).resolves.toMatchObject({ entries: A, version: 3 });
+      await expect(replaceLayout(layout, A, base)).resolves.toMatchObject({
+        layout: { entries: A, version: 3 },
+        written: false,
+      });
       expect(layout.calls).toEqual([]);
     },
   );
@@ -132,7 +140,11 @@ describe('replaceLayout', () => {
   it('replaces the layout at the version the client read, moving it on by one (#1830)', async () => {
     const layout = new FakeLayout(at(A, 3));
 
-    await expect(replaceLayout(layout, B, 3)).resolves.toMatchObject({ entries: B, version: 4 });
+    await expect(replaceLayout(layout, B, 3)).resolves.toMatchObject({
+      before: { entries: A, version: 3 },
+      layout: { entries: B, version: 4 },
+      written: true,
+    });
     expect(layout.calls).toEqual(['updateIf(3)']);
   });
 
@@ -160,7 +172,10 @@ describe('replaceLayout', () => {
       layout.row = at(A, 1);
     };
 
-    await expect(replaceLayout(layout, A, null)).resolves.toMatchObject({ entries: A, version: 1 });
+    await expect(replaceLayout(layout, A, null)).resolves.toMatchObject({
+      layout: { entries: A, version: 1 },
+      written: false,
+    });
   });
 
   it('settles two first writes racing: the loser with other entries gets a 409, never a 500 (#1830)', async () => {
@@ -191,7 +206,10 @@ describe('replaceLayout', () => {
       layout.row = at(B, 4);
     };
 
-    await expect(replaceLayout(layout, B, 3)).resolves.toMatchObject({ entries: B, version: 4 });
+    await expect(replaceLayout(layout, B, 3)).resolves.toMatchObject({
+      layout: { entries: B, version: 4 },
+      written: false,
+    });
   });
 
   it("answers a replace with the layout it wrote, not another device's later write (#1830)", async () => {
@@ -200,7 +218,11 @@ describe('replaceLayout', () => {
       layout.row = at([{ hidden: false, id: 'core.other' }], 3);
     };
 
-    await expect(replaceLayout(layout, B, 1)).resolves.toMatchObject({ entries: B, version: 2 });
+    await expect(replaceLayout(layout, B, 1)).resolves.toMatchObject({
+      before: { entries: A, version: 1 },
+      layout: { entries: B, version: 2 },
+      written: true,
+    });
   });
 
   it('lets an error that is not a unique violation through (#1830)', async () => {

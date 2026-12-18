@@ -41,6 +41,15 @@ export function layoutChanged(current: StoredLayout | null): CodedHttpException 
   });
 }
 
+/** What a replace did: the layout as it now stands, and whether this call wrote it over `before`. */
+export interface LayoutReplacement {
+  /** The layout this call's write replaced, or null when it created the first. Meaningful only when `written`. */
+  readonly before: StoredLayout | null;
+
+  readonly layout: StoredLayout;
+  readonly written: boolean;
+}
+
 /**
  * Replaces a home layout with `entries`, written from the copy at
  * `baseVersion`, or from no layout when `baseVersion` is null (#1830).
@@ -55,11 +64,11 @@ export async function replaceLayout(
   ops: VersionedLayoutOps,
   entries: HomeLayoutEntry[],
   baseVersion: number | null,
-): Promise<StoredLayout> {
+): Promise<LayoutReplacement> {
   const current = await ops.read();
 
   if (current && layoutEntriesEqual(current.entries, entries)) {
-    return current;
+    return { before: current, layout: current, written: false };
   }
 
   if (baseVersion === null) {
@@ -68,7 +77,7 @@ export async function replaceLayout(
     }
 
     try {
-      return await ops.create(entries);
+      return { before: null, layout: await ops.create(entries), written: true };
     } catch (error) {
       // Another write created the row between the read and this create (#1830).
       if (!isPrismaUniqueConstraintError(error)) {
@@ -85,18 +94,18 @@ export async function replaceLayout(
 
   const written = await ops.updateIf(baseVersion, entries);
   if (written) {
-    return written;
+    return { before: current, layout: written, written: true };
   }
 
   return settle(ops, entries);
 }
 
 /** After a lost race: the winner's layout if it holds the same entries, else a 409 with it. */
-async function settle(ops: VersionedLayoutOps, entries: HomeLayoutEntry[]): Promise<StoredLayout> {
+async function settle(ops: VersionedLayoutOps, entries: HomeLayoutEntry[]): Promise<LayoutReplacement> {
   const now = await ops.read();
 
   if (now && layoutEntriesEqual(now.entries, entries)) {
-    return now;
+    return { before: now, layout: now, written: false };
   }
 
   throw layoutChanged(now);
