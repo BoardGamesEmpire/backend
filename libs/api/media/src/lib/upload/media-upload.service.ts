@@ -76,11 +76,17 @@ export class MediaUploadService {
       throw uploadTooLarge(ceiling);
     }
 
-    // A type that can't attach to the subject could never be approved.
-    if (contribution && !this.mediaLink.canLink(mimeType, contribution.subjectType)) {
-      throw new BadRequestException(
-        t('errors.contribution.cannot_contribute_subject', { subjectType: contribution.subjectType }),
-      );
+    if (contribution) {
+      // A type that can't attach to the subject could never be approved.
+      if (!this.mediaLink.canLink(mimeType, contribution.subjectType)) {
+        throw new BadRequestException(
+          t('errors.contribution.cannot_contribute_subject', { subjectType: contribution.subjectType }),
+        );
+      }
+
+      // A subject the uploader can't see, or that doesn't exist, is refused
+      // now rather than once every byte has arrived. Finalize asks again.
+      await this.mediaLink.assertSubjectReadable(contribution.subjectType, contribution.subjectId);
     }
 
     const uploaderId = this.ability.getActingUserId();

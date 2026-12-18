@@ -11,7 +11,7 @@ import {
   MOCK_ACTING_USER_ID,
   rawQueryText,
 } from '@bge/testing';
-import { BadRequestException, UnsupportedMediaTypeException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, UnsupportedMediaTypeException } from '@nestjs/common';
 import { Http } from '@status/codes';
 import { MediaLinkService } from '../link/link.service';
 import type { MediaUploadLimits } from './media-upload-settings';
@@ -82,7 +82,7 @@ describe('MediaUploadService (#1251)', () => {
   let ability: MockAbilityService;
   let quota: jest.Mocked<Pick<QuotaService, 'check'>>;
   let settings: jest.Mocked<Pick<MediaUploadSettings, 'read'>>;
-  let mediaLink: jest.Mocked<Pick<MediaLinkService, 'canLink'>>;
+  let mediaLink: jest.Mocked<Pick<MediaLinkService, 'assertSubjectReadable' | 'canLink'>>;
   let staging: jest.Mocked<Pick<UploadStaging, 'remove'>>;
   let order: string[];
 
@@ -91,7 +91,10 @@ describe('MediaUploadService (#1251)', () => {
     ability = createMockAbilityService();
     quota = { check: jest.fn().mockResolvedValue(allowed) };
     settings = { read: jest.fn().mockResolvedValue(limits) };
-    mediaLink = { canLink: jest.fn().mockReturnValue(true) };
+    mediaLink = {
+      assertSubjectReadable: jest.fn().mockResolvedValue(undefined),
+      canLink: jest.fn().mockReturnValue(true),
+    };
     staging = { remove: jest.fn().mockResolvedValue(undefined) };
 
     const ctx = await createTestingModuleWithDb({
@@ -172,6 +175,26 @@ describe('MediaUploadService (#1251)', () => {
       expect(error).toBeInstanceOf(BadRequestException);
       expect(mediaLink.canLink).toHaveBeenCalledWith('image/png', ResourceType.Event);
       expect(db.$transaction).not.toHaveBeenCalled();
+    });
+
+    // A mistyped or private subject is refused before the client sends the
+    // file, not once every byte has arrived (#62).
+    it('refuses a contribution to a subject the uploader cannot read before opening the upload', async () => {
+      mediaLink.assertSubjectReadable.mockRejectedValue(new ForbiddenException());
+
+      const error = await refusal(
+        service.open({ ...params, contribution: { subjectType: ResourceType.Game, subjectId: 'g-typo' } }),
+      );
+
+      expect(error).toBeInstanceOf(ForbiddenException);
+      expect(mediaLink.assertSubjectReadable).toHaveBeenCalledWith(ResourceType.Game, 'g-typo');
+      expect(db.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('does not look up a subject for an upload that contributes to none', async () => {
+      await service.open(params);
+
+      expect(mediaLink.assertSubjectReadable).not.toHaveBeenCalled();
     });
 
     it('refuses the fourth open while three uploads are in progress with 409 UPLOAD_TOO_MANY_OPEN (#1251)', async () => {

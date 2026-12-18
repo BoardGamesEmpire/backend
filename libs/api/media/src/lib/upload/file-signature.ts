@@ -17,10 +17,31 @@ function hasBytesAt(head: Uint8Array, offset: number, bytes: readonly number[]):
 const hasTextAt = (head: Uint8Array, offset: number, text: string): boolean =>
   hasBytesAt(head, offset, [...Buffer.from(text, 'latin1')]);
 
-/** An ISO base media file: `ftyp` at 4, and its major brand at 8. */
-const hasBrand = (head: Uint8Array, brands: readonly string[]): boolean =>
-  hasTextAt(head, 4, 'ftyp') && brands.some((brand) => hasTextAt(head, 8, brand));
+/**
+ * Whether an ISO base media file names one of `brands`: its `ftyp` box holds
+ * the box size at 0, `ftyp` at 4, the major brand at 8, a minor version at 12,
+ * then compatible brands, four bytes each, to the end of the box. Only the
+ * brands inside `head` are read; the 64 bytes hold twelve compatible ones.
+ */
+function hasBrand(head: Uint8Array, brands: readonly string[]): boolean {
+  if (!hasTextAt(head, 4, 'ftyp')) {
+    return false;
+  }
 
+  const boxEnd = Math.min(new DataView(head.buffer, head.byteOffset, head.byteLength).getUint32(0), head.length);
+  const offsets = [8];
+  for (let offset = 16; offset + 4 <= boxEnd; offset += 4) {
+    offsets.push(offset);
+  }
+
+  return offsets.some((offset) => brands.some((brand) => hasTextAt(head, offset, brand)));
+}
+
+/**
+ * An AVIF image or image sequence. The AVIF spec asks for `avif` (or `avis`)
+ * among the compatible brands, not as the major one: an encoder built on
+ * libheif may write `mif1` or `miaf` there instead (#1258).
+ */
 const isAvif: Signature = (head) => hasBrand(head, ['avif', 'avis']);
 
 /**
