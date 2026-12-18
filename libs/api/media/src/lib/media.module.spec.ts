@@ -14,6 +14,9 @@ import { MediaContributionNotificationListener } from './listeners/media-contrib
 import { MediaContributionService } from './media-contribution.service';
 import { MediaObjectService } from './media-object.service';
 import { MediaModule } from './media.module';
+import { MediaUploadSettings } from './upload/media-upload-settings';
+import { MediaUploadService } from './upload/media-upload.service';
+import { UploadStaging } from './upload/upload-staging';
 
 /**
  * `I18nService` is provided app-wide by nestjs-i18n's `@Global` `I18nModule`;
@@ -71,6 +74,12 @@ describe('MediaModule (DI wiring smoke test)', () => {
       .overrideProvider(MediaLinkService)
       .useValue({})
       .overrideProvider(MediaContributionNotificationListener)
+      .useValue({})
+      .overrideProvider(MediaUploadSettings)
+      .useValue({})
+      .overrideProvider(MediaUploadService)
+      .useValue({})
+      .overrideProvider(UploadStaging)
       .useValue({})
       .overrideGuard(PoliciesGuard)
       .useValue({ canActivate: () => true })
