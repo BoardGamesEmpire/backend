@@ -16,7 +16,7 @@ import { Http } from '@status/codes';
 import { MediaLinkService } from '../link/link.service';
 import type { MediaUploadLimits } from './media-upload-settings';
 import { MediaUploadSettings } from './media-upload-settings';
-import { MediaUploadService } from './media-upload.service';
+import { MediaUploadService, uploadNotFound } from './media-upload.service';
 import { UploadStaging } from './upload-staging';
 
 const MiB = 1024n * 1024n;
@@ -59,6 +59,7 @@ function uploadRow(overrides: Partial<MediaUpload> = {}): MediaUpload {
     contributeCategory: null,
     targetDriverSlug: null,
     targetDriverKey: null,
+    tusUpload: null,
     expiresAt: new Date('2026-12-19T12:00:00Z'),
     createdAt: new Date('2026-12-18T12:00:00Z'),
     updatedAt: new Date('2026-12-18T12:00:00Z'),
@@ -358,6 +359,61 @@ describe('MediaUploadService (#1251)', () => {
 
       expect(db.mediaUpload.deleteMany).toHaveBeenCalledWith({ where: { id: 'upload1', targetDriverKey: null } });
       expect(staging.remove).toHaveBeenCalledWith('upload1');
+    });
+  });
+
+  describe('discardUnclaimed', () => {
+    it('drops a row no finalize has claimed, with its staged file (#62)', async () => {
+      db.mediaUpload.deleteMany.mockResolvedValue({ count: 1 } as never);
+
+      await service.discardUnclaimed('upload1');
+
+      expect(db.mediaUpload.deleteMany).toHaveBeenCalledWith({ where: { id: 'upload1', targetDriverKey: null } });
+      expect(staging.remove).toHaveBeenCalledWith('upload1');
+    });
+
+    it('removes the staged file of a row already gone (#62)', async () => {
+      db.mediaUpload.deleteMany.mockResolvedValue({ count: 0 } as never);
+      db.mediaUpload.count.mockResolvedValue(0 as never);
+
+      await service.discardUnclaimed('upload1');
+
+      expect(staging.remove).toHaveBeenCalledWith('upload1');
+    });
+
+    // A retried last part can be refused while the first one's finalize holds
+    // the claim; the row and the file it is storing are that finalize's (#62).
+    it('leaves a row another finalize has claimed, and its staged file, alone (#62)', async () => {
+      db.mediaUpload.deleteMany.mockResolvedValue({ count: 0 } as never);
+      db.mediaUpload.count.mockResolvedValue(1 as never);
+
+      await service.discardUnclaimed('upload1');
+
+      expect(db.mediaUpload.count).toHaveBeenCalledWith({ where: { id: 'upload1' } });
+      expect(staging.remove).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('release', () => {
+    it('clears the claim only while it is still this locator, keeping the row and its staged file (#62)', async () => {
+      db.mediaUpload.updateMany.mockResolvedValue({ count: 1 } as never);
+
+      await service.release('upload1', { driverSlug: 'local', driverKey: 'users/u1/upload1' });
+
+      expect(db.mediaUpload.updateMany).toHaveBeenCalledWith({
+        where: { id: 'upload1', targetDriverSlug: 'local', targetDriverKey: 'users/u1/upload1' },
+        data: { targetDriverSlug: null, targetDriverKey: null },
+      });
+      expect(staging.remove).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('uploadNotFound', () => {
+    it('is the coded 404 every upload route answers for a missing upload (#62)', () => {
+      const error = uploadNotFound();
+
+      expect(error.getStatus()).toBe(Http.NotFound);
+      expect(error.getResponse()).toMatchObject({ code: 'UPLOAD_NOT_FOUND' });
     });
   });
 });

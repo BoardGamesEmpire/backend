@@ -66,7 +66,9 @@ better-auth writes itself (below):
     read, such as one cut off before its end, a file in the wrong field, or a
     multipart type other than `multipart/form-data` (#1605). A file of a
     disallowed type is a 415 and a request with no file a 400, neither with a
-    code;
+    code. On the resumable upload route it carries tus's own status instead,
+    such as 412 for a request without `Tus-Resumable` or 501 for an extension
+    the server doesn't offer (#62);
   - `RATE_LIMITED`: a 429 from a throttler tier, over HTTP and WebSocket, and
     from `/api/auth`'s own rate limiter.
 
@@ -174,6 +176,25 @@ leaves as the envelope with catalog copy (`errors.request.*`, or
   for a type the server doesn't take is its `fileFilter`'s own, and the engine's
   refusals (`UPLOAD_TOO_MANY_OPEN`, `QUOTA_EXCEEDED`) pass through unchanged
   (#1605).
+- **`TusUploadServer`** (`libs/api/media`) runs `@tus/server` for resumable
+  uploads, which writes its own answers in plain text (#62). Its error hook,
+  and a `write` that catches the answers tus gives without the hook, send the
+  envelope as JSON in their place: `UPLOAD_OFFSET_MISMATCH` for a part that
+  doesn't start where the upload ends, `UPLOAD_NOT_FOUND`, `UPLOAD_TOO_LARGE`
+  for more bytes than declared, and `UPLOAD_INVALID` for any other 4xx, with
+  tus's status. A 5xx is logged and answered with `errors.request.failed`. The
+  last part's refusal at finalize keeps its own code and status, and a storage
+  failure there is answered as `StorageExceptionFilter` answers it, through the
+  same `storageRefusal`. The upload is usually kept, so an empty PATCH at its
+  end finishes it later; not when the bytes already stored couldn't be removed
+  (the row stays claimed for the sweep: the retry answers 409
+  `UPLOAD_ALREADY_FINISHING` and HEAD 404), nor for an upload sent whole with
+  its POST, which is dropped, as its client never got a Location. The route refuses before tus runs: `UPLOAD_LENGTH_REQUIRED`
+  with `errors.upload.declared_length_required` is a 400 there, as tus's
+  protocol asks, where the multipart routes answer it with 411 and
+  `errors.upload.length_required`; `UPLOAD_METADATA_INVALID` with
+  `errors.upload.metadata_invalid`; and `UPLOAD_ALREADY_FINISHING` for a part
+  or a cancel of an upload a finalize has claimed.
 - **`RateLimitGuard`** replaces `ThrottlerGuard` app-wide, and is the base of
   `WsThrottlerGuard`. It throws a `CodedHttpException` 429, `RATE_LIMITED`,
   in place of "ThrottlerException: Too Many Requests". The headers the

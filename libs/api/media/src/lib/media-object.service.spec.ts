@@ -28,6 +28,7 @@ import {
   ObjectNotFoundError,
   SignatureExpiredError,
   SignatureInvalidError,
+  StorageUnavailableError,
 } from '@boardgamesempire/storage-contract';
 import {
   BadRequestException,
@@ -72,7 +73,7 @@ describe('MediaObjectService', () => {
   let contributions: jest.Mocked<Pick<MediaContributionService, 'createContributionWithin'>>;
   let mediaLink: jest.Mocked<Pick<MediaLinkService, 'assertSubjectReadable' | 'canLink'>>;
   let compose: jest.SpyInstance;
-  let uploads: jest.Mocked<Pick<MediaUploadService, 'discard'>>;
+  let uploads: jest.Mocked<Pick<MediaUploadService, 'discard' | 'discardUnclaimed' | 'release'>>;
   let staging: UploadStaging;
   let mediaRoot: string;
   let order: string[];
@@ -130,6 +131,11 @@ describe('MediaObjectService', () => {
         order.push('discard');
         await staging.remove(id);
       }),
+      discardUnclaimed: jest.fn(async (id: string) => {
+        order.push('discard');
+        await staging.remove(id);
+      }),
+      release: jest.fn().mockResolvedValue(undefined),
     };
 
     ability = createMockAbilityService();
@@ -221,6 +227,7 @@ describe('MediaObjectService', () => {
         contributeCategory: null,
         targetDriverSlug: null,
         targetDriverKey: null,
+        tusUpload: null,
         expiresAt: new Date('2026-12-19T12:00:00Z'),
         createdAt: new Date('2026-12-18T12:00:00Z'),
         updatedAt: new Date('2026-12-18T12:00:00Z'),
@@ -375,7 +382,7 @@ describe('MediaObjectService', () => {
       expect((error as CodedHttpException).getStatus()).toBe(Http.Forbidden);
       expect((error as CodedHttpException).code).toBe('UPLOAD_FORBIDDEN');
       expect((error as CodedHttpException).getResponse()).toMatchObject({ message: t('common.forbidden.action') });
-      expect(uploads.discard).toHaveBeenCalledWith(UPLOAD_ID);
+      expect(uploads.discardUnclaimed).toHaveBeenCalledWith(UPLOAD_ID);
       expect(storage.put).not.toHaveBeenCalled();
       await expect(isStaged()).resolves.toBe(false);
     });
@@ -408,7 +415,7 @@ describe('MediaObjectService', () => {
       expect(error).toBeInstanceOf(CodedHttpException);
       expect((error as CodedHttpException).getStatus()).toBe(Http.PayloadTooLarge);
       expect((error as CodedHttpException).code).toBe('UPLOAD_TOO_LARGE');
-      expect(uploads.discard).toHaveBeenCalledWith(UPLOAD_ID);
+      expect(uploads.discardUnclaimed).toHaveBeenCalledWith(UPLOAD_ID);
       expect(storage.put).not.toHaveBeenCalled();
     });
 
@@ -423,7 +430,7 @@ describe('MediaObjectService', () => {
       expect((error as CodedHttpException).getStatus()).toBe(Http.UnsupportedMediaType);
       expect((error as CodedHttpException).code).toBe('UPLOAD_TYPE_MISMATCH');
       expect(JSON.stringify((error as CodedHttpException).getResponse())).toContain('image/png');
-      expect(uploads.discard).toHaveBeenCalledWith(UPLOAD_ID);
+      expect(uploads.discardUnclaimed).toHaveBeenCalledWith(UPLOAD_ID);
       expect(storage.put).not.toHaveBeenCalled();
       await expect(isStaged()).resolves.toBe(false);
     });
@@ -436,7 +443,7 @@ describe('MediaObjectService', () => {
       expect(error).toBeInstanceOf(CodedHttpException);
       expect((error as CodedHttpException).getStatus()).toBe(Http.UnsupportedMediaType);
       expect((error as CodedHttpException).code).toBe('UPLOAD_IMAGE_UNREADABLE');
-      expect(uploads.discard).toHaveBeenCalledWith(UPLOAD_ID);
+      expect(uploads.discardUnclaimed).toHaveBeenCalledWith(UPLOAD_ID);
       expect(storage.put).not.toHaveBeenCalled();
     });
 
@@ -446,7 +453,7 @@ describe('MediaObjectService', () => {
       await expect(service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG), contributeDto)).rejects.toBeInstanceOf(
         BadRequestException,
       );
-      expect(uploads.discard).toHaveBeenCalledWith(UPLOAD_ID);
+      expect(uploads.discardUnclaimed).toHaveBeenCalledWith(UPLOAD_ID);
       expect(storage.put).not.toHaveBeenCalled();
     });
 
@@ -479,7 +486,7 @@ describe('MediaObjectService', () => {
       await expect(service.finalizeUpload(upload(), staged)).rejects.toBeInstanceOf(QuotaExceededException);
 
       expect(quota.check).toHaveBeenCalledWith('storage_bytes', staged.size, { userId: MOCK_ACTING_USER_ID }, db);
-      expect(uploads.discard).toHaveBeenCalledWith(UPLOAD_ID);
+      expect(uploads.discardUnclaimed).toHaveBeenCalledWith(UPLOAD_ID);
       expect(storage.put).not.toHaveBeenCalled();
       expect(db.mediaObject.create).not.toHaveBeenCalled();
     });
@@ -534,12 +541,118 @@ describe('MediaObjectService', () => {
       await expect(isStaged()).resolves.toBe(false);
     });
 
-    it('deletes what it may have written when the put itself fails (#1252)', async () => {
+    // A put that throws stored nothing (the StorageDriver contract), so no
+    // delete follows it: in an outage the delete would fail too (#62).
+    it('deletes nothing, and drops a multipart upload, when the put itself fails (#62)', async () => {
       storage.put.mockRejectedValue(new Error('disk full'));
 
       await expect(service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG))).rejects.toThrow('disk full');
 
+      expect(storage.delete).not.toHaveBeenCalled();
+      expect(uploads.discard).toHaveBeenCalledWith(UPLOAD_ID);
+    });
+
+    // A storage outage isn't a refusal of the upload: a resumable upload keeps
+    // its row and its staged file, so the client can send its last part again
+    // once storage is back, rather than the whole file (#62).
+    it('keeps a tus upload, releasing its claim, when storage refuses the put (#62)', async () => {
+      storage.put.mockRejectedValue(new StorageUnavailableError('storage down', { retryable: true }));
+
+      const error = await refusal(
+        service.finalizeUpload(upload({ protocol: MediaUploadProtocol.Tus }), await stage(ONE_PIXEL_PNG)),
+      );
+
+      expect(error).toBeInstanceOf(StorageUnavailableError);
+      expect(storage.delete).not.toHaveBeenCalled();
+      expect(uploads.release).toHaveBeenCalledWith(UPLOAD_ID, { driverSlug: 'localdisk', driverKey: key });
+      expect(uploads.discard).not.toHaveBeenCalled();
+      await expect(isStaged()).resolves.toBe(true);
+    });
+
+    it('keeps a tus upload when the database drops the connection mid-transaction, once its bytes are deleted (#62)', async () => {
+      const reset = new Prisma.PrismaClientKnownRequestError('Server has closed the connection.', {
+        code: 'P1017',
+        clientVersion: '7',
+      });
+      db.mediaObject.create.mockRejectedValue(reset);
+
+      const error = await refusal(
+        service.finalizeUpload(upload({ protocol: MediaUploadProtocol.Tus }), await stage(ONE_PIXEL_PNG)),
+      );
+
+      expect(error).toBe(reset);
       expect(storage.delete).toHaveBeenCalledWith({ driverSlug: 'localdisk', driverKey: key });
+      expect(uploads.release).toHaveBeenCalledWith(UPLOAD_ID, { driverSlug: 'localdisk', driverKey: key });
+      expect(uploads.discard).not.toHaveBeenCalled();
+      await expect(isStaged()).resolves.toBe(true);
+    });
+
+    it('keeps a tus upload whose transaction deadlocked (#62)', async () => {
+      db.mediaObject.create.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('write conflict or a deadlock', { code: 'P2034', clientVersion: '7' }),
+      );
+
+      await refusal(service.finalizeUpload(upload({ protocol: MediaUploadProtocol.Tus }), await stage(ONE_PIXEL_PNG)));
+
+      expect(uploads.release).toHaveBeenCalledWith(UPLOAD_ID, { driverSlug: 'localdisk', driverKey: key });
+      expect(uploads.discard).not.toHaveBeenCalled();
+    });
+
+    it('drops a tus upload the transaction refuses, such as over quota (#62)', async () => {
+      quota.consume.mockResolvedValue({
+        allowed: false,
+        scope: QuotaScope.User,
+        currentUsage: 100n,
+        limit: 100n,
+        softOverage: false,
+        constraints: [],
+        softOverages: [],
+      });
+
+      await expect(
+        service.finalizeUpload(upload({ protocol: MediaUploadProtocol.Tus }), await stage(ONE_PIXEL_PNG)),
+      ).rejects.toBeInstanceOf(QuotaExceededException);
+
+      expect(uploads.release).not.toHaveBeenCalled();
+      expect(uploads.discard).toHaveBeenCalledWith(UPLOAD_ID);
+    });
+
+    it('drops a tus upload when what failed is not an outage (#62)', async () => {
+      storage.put.mockRejectedValue(new Error('unexpected'));
+
+      await expect(
+        service.finalizeUpload(upload({ protocol: MediaUploadProtocol.Tus }), await stage(ONE_PIXEL_PNG)),
+      ).rejects.toThrow('unexpected');
+
+      expect(uploads.release).not.toHaveBeenCalled();
+      expect(uploads.discard).toHaveBeenCalledWith(UPLOAD_ID);
+    });
+
+    // Bytes that may still be stored keep the locator for the sweep, so the
+    // claim can't be released (#1252). That takes storage failing between
+    // the put and the delete after a failed transaction.
+    it('keeps the claim of a tus upload whose stored bytes could not be deleted (#62)', async () => {
+      db.mediaObject.create.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('Server has closed the connection.', {
+          code: 'P1017',
+          clientVersion: '7',
+        }),
+      );
+      storage.delete.mockRejectedValue(new StorageUnavailableError('storage down', { retryable: true }));
+
+      await refusal(service.finalizeUpload(upload({ protocol: MediaUploadProtocol.Tus }), await stage(ONE_PIXEL_PNG)));
+
+      expect(uploads.release).not.toHaveBeenCalled();
+      expect(uploads.discard).not.toHaveBeenCalled();
+      await expect(isStaged()).resolves.toBe(false);
+    });
+
+    it('drops a multipart upload when storage fails, as there is nothing to resume (#1251)', async () => {
+      storage.put.mockRejectedValue(new StorageUnavailableError('storage down', { retryable: true }));
+
+      await refusal(service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG)));
+
+      expect(uploads.release).not.toHaveBeenCalled();
       expect(uploads.discard).toHaveBeenCalledWith(UPLOAD_ID);
     });
 
