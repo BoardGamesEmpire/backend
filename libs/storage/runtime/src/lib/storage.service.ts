@@ -1,4 +1,5 @@
 import type {
+  GetOptions,
   ListOptions,
   ListResult,
   ObjectMeta,
@@ -55,8 +56,8 @@ export class StorageService {
     return this.writeDriver.put(key, body, meta);
   }
 
-  async get(locator: StorageLocator): Promise<RetrievedObject> {
-    return this.resolve(locator.driverSlug).get(locator.driverKey);
+  async get(locator: StorageLocator, options?: GetOptions): Promise<RetrievedObject> {
+    return this.resolve(locator.driverSlug).get(locator.driverKey, options);
   }
 
   async head(locator: StorageLocator): Promise<StoredObject> {

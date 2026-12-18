@@ -232,7 +232,8 @@
     "unsupported_type": "Unsupported media type: {mimeType}",
     "file_required": "A file is required under the \"file\" field",
     "invalid_signature": "Invalid signature",
-    "signed_url_expired": "Signed URL has expired"
+    "signed_url_expired": "Signed URL has expired",
+    "range_not_satisfiable": "The requested part of the file is outside it."
   },
   "contribution": {
     "not_found": "Contribution {id} not found",
