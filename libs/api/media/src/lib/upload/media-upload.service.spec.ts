@@ -1,0 +1,363 @@
+import type { MediaUpload } from '@bge/database';
+import { MediaUploadProtocol, QuotaScope, ResourceType } from '@bge/database';
+import { CodedHttpException } from '@bge/i18n';
+import { AbilityService } from '@bge/permissions';
+import { QuotaExceededException, QuotaService } from '@bge/quota';
+import type { MockAbilityService, MockDatabaseService } from '@bge/testing';
+import {
+  createMockAbilityService,
+  createMockDatabaseService,
+  createTestingModuleWithDb,
+  MOCK_ACTING_USER_ID,
+  rawQueryText,
+} from '@bge/testing';
+import { BadRequestException, ForbiddenException, UnsupportedMediaTypeException } from '@nestjs/common';
+import { Http } from '@status/codes';
+import { MediaLinkService } from '../link/link.service';
+import type { MediaUploadLimits } from './media-upload-settings';
+import { MediaUploadSettings } from './media-upload-settings';
+import { MediaUploadService } from './media-upload.service';
+import { UploadStaging } from './upload-staging';
+
+const MiB = 1024n * 1024n;
+const HOUR_MS = 60 * 60 * 1000;
+
+const limits: MediaUploadLimits = {
+  idleExpiryMs: 24 * HOUR_MS,
+  maxMultipartBytes: 50n * MiB,
+  maxOpenUploadsPerUser: 3,
+  maxUploadBytes: 1024n * MiB,
+};
+
+const allowed = {
+  allowed: true,
+  scope: null,
+  currentUsage: null,
+  limit: null,
+  softOverage: false,
+  constraints: [],
+  softOverages: [],
+};
+
+const params = {
+  protocol: MediaUploadProtocol.Multipart,
+  declaredBytes: 1000n,
+  mimeType: 'image/png',
+  originalName: 'cat.png',
+};
+
+function uploadRow(overrides: Partial<MediaUpload> = {}): MediaUpload {
+  return {
+    id: 'upload1',
+    uploaderId: MOCK_ACTING_USER_ID,
+    protocol: MediaUploadProtocol.Multipart,
+    declaredBytes: 1000n,
+    mimeType: 'image/png',
+    originalName: 'cat.png',
+    contributeSubjectType: null,
+    contributeSubjectId: null,
+    contributeCategory: null,
+    targetDriverSlug: null,
+    targetDriverKey: null,
+    expiresAt: new Date('2026-12-19T12:00:00Z'),
+    createdAt: new Date('2026-12-18T12:00:00Z'),
+    updatedAt: new Date('2026-12-18T12:00:00Z'),
+    ...overrides,
+  };
+}
+
+async function refusal(promise: Promise<unknown>): Promise<unknown> {
+  return promise.then(
+    () => {
+      throw new Error('expected a refusal');
+    },
+    (error: unknown) => error,
+  );
+}
+
+describe('MediaUploadService (#1251)', () => {
+  let service: MediaUploadService;
+  let db: MockDatabaseService;
+  let tx: MockDatabaseService;
+  let ability: MockAbilityService;
+  let quota: jest.Mocked<Pick<QuotaService, 'check'>>;
+  let settings: jest.Mocked<Pick<MediaUploadSettings, 'read'>>;
+  let mediaLink: jest.Mocked<Pick<MediaLinkService, 'assertSubjectReadable' | 'canLink'>>;
+  let staging: jest.Mocked<Pick<UploadStaging, 'remove'>>;
+  let order: string[];
+
+  beforeEach(async () => {
+    order = [];
+    ability = createMockAbilityService();
+    quota = { check: jest.fn().mockResolvedValue(allowed) };
+    settings = { read: jest.fn().mockResolvedValue(limits) };
+    mediaLink = {
+      assertSubjectReadable: jest.fn().mockResolvedValue(undefined),
+      canLink: jest.fn().mockReturnValue(true),
+    };
+    staging = { remove: jest.fn().mockResolvedValue(undefined) };
+
+    const ctx = await createTestingModuleWithDb({
+      providers: [
+        MediaUploadService,
+        { provide: AbilityService, useValue: ability },
+        { provide: QuotaService, useValue: quota },
+        { provide: MediaUploadSettings, useValue: settings },
+        { provide: MediaLinkService, useValue: mediaLink },
+        { provide: UploadStaging, useValue: staging },
+      ],
+    });
+
+    db = ctx.db;
+    service = ctx.module.get(MediaUploadService);
+
+    // The transaction client is its own mock, so a statement that ran on the
+    // service's plain client instead shows up as a call on `db`.
+    tx = createMockDatabaseService();
+    db.$transaction.mockImplementation((fn) => fn(tx));
+    tx.$executeRaw.mockImplementation((async (...args: unknown[]) => {
+      order.push(`lock:${rawQueryText(args[0])}`);
+      return 0;
+    }) as never);
+    tx.mediaUpload.aggregate.mockImplementation((async () => {
+      order.push('aggregate');
+      return { _count: { _all: 0 }, _sum: { declaredBytes: null } };
+    }) as never);
+    tx.mediaUpload.create.mockImplementation((async (args: { data: MediaUpload }) => {
+      order.push('create');
+      return uploadRow(args.data);
+    }) as never);
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  describe('open', () => {
+    it('refuses a type the server does not take with 415, before any write (#1251)', async () => {
+      const error = await refusal(service.open({ ...params, mimeType: 'image/svg+xml' }));
+
+      expect(error).toBeInstanceOf(UnsupportedMediaTypeException);
+      expect(db.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('refuses a multipart upload over 50 MiB with 413 UPLOAD_TOO_LARGE, naming the limit (#1251)', async () => {
+      const error = await refusal(service.open({ ...params, declaredBytes: 50n * MiB + 1n }));
+
+      expect(error).toBeInstanceOf(CodedHttpException);
+      expect((error as CodedHttpException).getStatus()).toBe(Http.PayloadTooLarge);
+      expect((error as CodedHttpException).code).toBe('UPLOAD_TOO_LARGE');
+      expect(JSON.stringify((error as CodedHttpException).getResponse())).toContain(String(50n * MiB));
+      expect(db.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('takes a multipart upload of exactly the ceiling (#1251)', async () => {
+      await expect(service.open({ ...params, declaredBytes: 50n * MiB })).resolves.toMatchObject({
+        declaredBytes: 50n * MiB,
+      });
+    });
+
+    it('holds a multipart upload to the size setting when it is below 50 MiB (#1251)', async () => {
+      settings.read.mockResolvedValue({ ...limits, maxMultipartBytes: 2n * MiB, maxUploadBytes: 2n * MiB });
+
+      const error = await refusal(service.open({ ...params, declaredBytes: 2n * MiB + 1n }));
+
+      expect((error as CodedHttpException).code).toBe('UPLOAD_TOO_LARGE');
+    });
+
+    it('refuses a contribution to a subject the type cannot attach to, with 400 (#1251)', async () => {
+      mediaLink.canLink.mockReturnValue(false);
+
+      const error = await refusal(
+        service.open({ ...params, contribution: { subjectType: ResourceType.Event, subjectId: 'e1' } }),
+      );
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect(mediaLink.canLink).toHaveBeenCalledWith('image/png', ResourceType.Event);
+      expect(db.$transaction).not.toHaveBeenCalled();
+    });
+
+    // A mistyped or private subject is refused before the client sends the
+    // file, not once every byte has arrived (#62).
+    it('refuses a contribution to a subject the uploader cannot read before opening the upload', async () => {
+      mediaLink.assertSubjectReadable.mockRejectedValue(new ForbiddenException());
+
+      const error = await refusal(
+        service.open({ ...params, contribution: { subjectType: ResourceType.Game, subjectId: 'g-typo' } }),
+      );
+
+      expect(error).toBeInstanceOf(ForbiddenException);
+      expect(mediaLink.assertSubjectReadable).toHaveBeenCalledWith(ResourceType.Game, 'g-typo');
+      expect(db.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('does not look up a subject for an upload that contributes to none', async () => {
+      await service.open(params);
+
+      expect(mediaLink.assertSubjectReadable).not.toHaveBeenCalled();
+    });
+
+    it('refuses the fourth open while three uploads are in progress with 409 UPLOAD_TOO_MANY_OPEN (#1251)', async () => {
+      tx.mediaUpload.aggregate.mockResolvedValue({ _count: { _all: 3 }, _sum: { declaredBytes: 3000n } } as never);
+
+      const error = await refusal(service.open(params));
+
+      expect(error).toBeInstanceOf(CodedHttpException);
+      expect((error as CodedHttpException).getStatus()).toBe(Http.Conflict);
+      expect((error as CodedHttpException).code).toBe('UPLOAD_TOO_MANY_OPEN');
+      expect(JSON.stringify((error as CodedHttpException).getResponse())).toContain('"max":3');
+      expect(tx.mediaUpload.create).not.toHaveBeenCalled();
+    });
+
+    it('takes the third open while two are in progress (#1251)', async () => {
+      tx.mediaUpload.aggregate.mockResolvedValue({ _count: { _all: 2 }, _sum: { declaredBytes: 2000n } } as never);
+
+      await expect(service.open(params)).resolves.toMatchObject({ uploaderId: MOCK_ACTING_USER_ID });
+    });
+
+    // Expired rows wait for the sweep; they must not hold a slot meanwhile.
+    it("counts only the uploader's uploads that have not expired (#1251)", async () => {
+      jest.useFakeTimers({ now: new Date('2026-12-18T12:00:00Z') });
+
+      await service.open(params);
+
+      expect(tx.mediaUpload.aggregate).toHaveBeenCalledWith({
+        where: { uploaderId: MOCK_ACTING_USER_ID, expiresAt: { gt: new Date('2026-12-18T12:00:00Z') } },
+        _count: { _all: true },
+        _sum: { declaredBytes: true },
+      });
+    });
+
+    // The bytes still on their way count as used: three 1 GiB uploads opened
+    // at once must not each pass a quota that has room for only one.
+    // The check reads on the transaction's own connection: taking a second
+    // pooled connection while the lock's is held can exhaust the pool (#1251).
+    it('asks the quota, on the transaction, for the declared size plus every upload still in progress (#1251)', async () => {
+      tx.mediaUpload.aggregate.mockResolvedValue({ _count: { _all: 2 }, _sum: { declaredBytes: 5000n } } as never);
+
+      await service.open({ ...params, declaredBytes: 1000n });
+
+      expect(quota.check).toHaveBeenCalledWith('storage_bytes', 6000n, { userId: MOCK_ACTING_USER_ID }, tx);
+    });
+
+    it('refuses an upload over the hard storage quota with the quota exception (#1251)', async () => {
+      quota.check.mockResolvedValue({
+        ...allowed,
+        allowed: false,
+        scope: QuotaScope.User,
+        limit: 10_000n,
+        currentUsage: 9_500n,
+      });
+
+      const error = await refusal(service.open(params));
+
+      expect(error).toBeInstanceOf(QuotaExceededException);
+      expect(tx.mediaUpload.create).not.toHaveBeenCalled();
+    });
+
+    // Two opens at the cap edge: the per-uploader lock serializes them, so the
+    // second counts the first's row. The lock must be taken before the count,
+    // and both, with the insert, on the transaction client that holds it.
+    it("takes the uploader's lock before counting, all on the transaction client (#1251)", async () => {
+      await service.open(params);
+
+      expect(order).toEqual([expect.stringMatching(/^lock:/), 'aggregate', 'create']);
+      expect(order[0]).toContain('pg_advisory_xact_lock(hashtextextended(');
+      expect(tx.$executeRaw.mock.calls[0]).toContain(`media-upload:${MOCK_ACTING_USER_ID}`);
+      expect(db.$executeRaw).not.toHaveBeenCalled();
+      expect(db.mediaUpload.aggregate).not.toHaveBeenCalled();
+      expect(db.mediaUpload.create).not.toHaveBeenCalled();
+    });
+
+    it('inserts the row with a fresh id, the uploader and an expiry one idle window ahead (#1251)', async () => {
+      jest.useFakeTimers({ now: new Date('2026-12-18T12:00:00Z') });
+
+      const row = await service.open({
+        ...params,
+        contribution: { subjectType: ResourceType.Game, subjectId: 'g1', category: 'rulebook' },
+      });
+
+      expect(tx.mediaUpload.create).toHaveBeenCalledWith({
+        data: {
+          id: expect.stringMatching(/^[a-z][0-9a-z]{23}$/),
+          uploaderId: MOCK_ACTING_USER_ID,
+          protocol: MediaUploadProtocol.Multipart,
+          declaredBytes: 1000n,
+          mimeType: 'image/png',
+          originalName: 'cat.png',
+          contributeSubjectType: ResourceType.Game,
+          contributeSubjectId: 'g1',
+          contributeCategory: 'rulebook',
+          expiresAt: new Date('2026-12-19T12:00:00Z'),
+        },
+      });
+      expect(row.uploaderId).toBe(MOCK_ACTING_USER_ID);
+    });
+  });
+
+  describe('touch', () => {
+    it('moves the expiry one idle window past now and returns it (#1251)', async () => {
+      jest.useFakeTimers({ now: new Date('2026-12-18T12:00:00Z') });
+      db.mediaUpload.update.mockResolvedValue(uploadRow() as never);
+
+      await expect(service.touch('upload1')).resolves.toEqual(new Date('2026-12-19T12:00:00Z'));
+      expect(db.mediaUpload.update).toHaveBeenCalledWith({
+        where: { id: 'upload1' },
+        data: { expiresAt: new Date('2026-12-19T12:00:00Z') },
+      });
+    });
+  });
+
+  describe('findOwn', () => {
+    it("returns the actor's own upload (#1251)", async () => {
+      db.mediaUpload.findFirst.mockResolvedValue(uploadRow() as never);
+
+      await expect(service.findOwn('upload1')).resolves.toMatchObject({ id: 'upload1' });
+      expect(db.mediaUpload.findFirst).toHaveBeenCalledWith({
+        where: { id: 'upload1', uploaderId: MOCK_ACTING_USER_ID },
+      });
+    });
+
+    // Another user's upload answers exactly as a missing one does, so an id
+    // tells a caller nothing about uploads that are not theirs.
+    it("answers another user's upload with 404, as for a missing one (#1251)", async () => {
+      db.mediaUpload.findFirst.mockResolvedValue(null as never);
+
+      const error = await refusal(service.findOwn('someone-elses'));
+
+      expect(error).toBeInstanceOf(CodedHttpException);
+      expect((error as CodedHttpException).getStatus()).toBe(Http.NotFound);
+      expect((error as CodedHttpException).code).toBe('UPLOAD_NOT_FOUND');
+    });
+  });
+
+  describe('discard', () => {
+    it('deletes the row and its staged file (#1251)', async () => {
+      db.mediaUpload.deleteMany.mockResolvedValue({ count: 1 } as never);
+
+      await service.discard('upload1');
+
+      expect(db.mediaUpload.deleteMany).toHaveBeenCalledWith({ where: { id: 'upload1' } });
+      expect(staging.remove).toHaveBeenCalledWith('upload1');
+    });
+
+    it('removes the staged file when the row is already gone (#1251)', async () => {
+      db.mediaUpload.deleteMany.mockResolvedValue({ count: 0 } as never);
+
+      await service.discard('upload1');
+
+      expect(staging.remove).toHaveBeenCalledWith('upload1');
+    });
+  });
+
+  describe('abandon', () => {
+    it('deletes the row only while no bytes were stored for it, and removes its staged file (#1252)', async () => {
+      db.mediaUpload.deleteMany.mockResolvedValue({ count: 0 } as never);
+
+      await service.abandon('upload1');
+
+      expect(db.mediaUpload.deleteMany).toHaveBeenCalledWith({ where: { id: 'upload1', targetDriverKey: null } });
+      expect(staging.remove).toHaveBeenCalledWith('upload1');
+    });
+  });
+});

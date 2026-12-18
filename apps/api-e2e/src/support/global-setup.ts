@@ -24,6 +24,7 @@ import {
   E2E_DATABASE_CONTAINER_ADDRESS_VAR,
   E2E_FAKE_PROVIDER_URL_VAR,
   E2E_MAILPIT_VAR,
+  E2E_MEDIA_ROOT_VAR,
   E2E_OPERATIONAL_URL_VAR,
   E2E_PLUGINS_ROOT_VAR,
   fakeProviderEnv,
@@ -117,7 +118,7 @@ async function answersOk(url: string): Promise<boolean> {
  * at boot. The API binds it before the public one and exits if it can't, so
  * the public port answering means it is up. Readiness checks both anyway.
  */
-async function launchApi(env: NodeJS.ProcessEnv, pluginsRoot: string): Promise<LaunchedApi> {
+async function launchApi(env: NodeJS.ProcessEnv, mediaRoot: string, pluginsRoot: string): Promise<LaunchedApi> {
   requireBundle('API', API_BUNDLE, '@boardgamesempire/api:build');
 
   const verbose = env[E2E_VERBOSE_VAR] === 'true';
@@ -135,7 +136,7 @@ async function launchApi(env: NodeJS.ProcessEnv, pluginsRoot: string): Promise<L
     return {
       label: 'API',
       bundle: API_BUNDLE,
-      env: { ...env, ...apiEnvOverrides({ baseUrl, operationalPort, pluginsRoot, port }) },
+      env: { ...env, ...apiEnvOverrides({ baseUrl, mediaRoot, operationalPort, pluginsRoot, port }) },
       verbose,
       isReady: async () =>
         (await answersOk(`${baseUrl}/health/ready`)) && (await answersOk(`${operationalUrl}/health/live`)),
@@ -175,7 +176,9 @@ async function launchApi(env: NodeJS.ProcessEnv, pluginsRoot: string): Promise<L
  *     `BGE_E2E_FAKE_PROVIDER_URL`.
  *  7. A fresh plugins root for the API, published via `BGE_E2E_PLUGINS_ROOT`
  *     and removed by teardown (#1094).
- *  8. The built API bundle as a child process, gated on `/health/ready`
+ *  8. A fresh media root for the API and any worker, published via
+ *     `BGE_E2E_MEDIA_ROOT` and removed by teardown (#284).
+ *  9. The built API bundle as a child process, gated on `/health/ready`
  *     and on its operational port answering; its base URL is published via
  *     `BGE_E2E_BASE_URL`, and its operational URL via
  *     `BGE_E2E_OPERATIONAL_URL` (#1511).
@@ -199,6 +202,7 @@ export default async function globalSetup(): Promise<void> {
   let mailpit: StartedMailpit | undefined;
   let api: ChildProcess | undefined;
   let signInProvider: FakeSignInProvider | undefined;
+  let mediaRoot: string | undefined;
   let pluginsRoot: string | undefined;
 
   try {
@@ -284,7 +288,13 @@ export default async function globalSetup(): Promise<void> {
     pluginsRoot = await mkdtemp(path.join(tmpdir(), 'bge-e2e-plugins-'));
     process.env[E2E_PLUGINS_ROOT_VAR] = pluginsRoot;
 
-    const launched = await launchApi(process.env, pluginsRoot);
+    // A fresh media root (#284): stored media and staged uploads (#62) land
+    // here, so a run neither reads another run's files nor leaves its own in
+    // the shared /tmp default.
+    mediaRoot = await mkdtemp(path.join(tmpdir(), 'bge-e2e-media-'));
+    process.env[E2E_MEDIA_ROOT_VAR] = mediaRoot;
+
+    const launched = await launchApi(process.env, mediaRoot, pluginsRoot);
     api = launched.child;
     process.env[E2E_BASE_URL_VAR] = launched.baseUrl;
     process.env[E2E_OPERATIONAL_URL_VAR] = launched.operationalUrl;
@@ -293,7 +303,7 @@ export default async function globalSetup(): Promise<void> {
     // no-op after a clean teardown, since the child has exited by then.
     killOnExit(api);
 
-    setE2EGlobalState({ postgres, redis, mailpit, api, signInProvider, pluginsRoot });
+    setE2EGlobalState({ postgres, redis, mailpit, api, signInProvider, mediaRoot, pluginsRoot });
     console.log(`[e2e] harness ready — API at ${launched.baseUrl}, operational routes at ${launched.operationalUrl}`);
   } catch (error) {
     // Teardown never runs when setup throws — stop whatever already started.
@@ -303,6 +313,7 @@ export default async function globalSetup(): Promise<void> {
       postgres?.stop(),
       redis?.stop(),
       mailpit?.stop(),
+      mediaRoot === undefined ? undefined : rm(mediaRoot, { recursive: true, force: true }),
       pluginsRoot === undefined ? undefined : rm(pluginsRoot, { recursive: true, force: true }),
     ]);
     throw error;

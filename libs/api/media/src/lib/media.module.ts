@@ -12,6 +12,9 @@ import { MediaContributionService } from './media-contribution.service';
 import { MediaObjectController } from './media-object.controller';
 import { MediaObjectService } from './media-object.service';
 import { MediaStreamController } from './media-stream.controller';
+import { MediaUploadSettings } from './upload/media-upload-settings';
+import { MediaUploadService } from './upload/media-upload.service';
+import { UploadStaging } from './upload/upload-staging';
 
 @Module({
   imports: [
@@ -26,7 +29,15 @@ import { MediaStreamController } from './media-stream.controller';
     AuditContextModule,
   ],
   controllers: [MediaStreamController, MediaObjectController, MediaContributionController],
-  providers: [MediaObjectService, MediaContributionService, MediaLinkService, MediaContributionNotificationListener],
-  exports: [MediaObjectService, MediaContributionService, MediaLinkService],
+  providers: [
+    MediaObjectService,
+    MediaContributionService,
+    MediaLinkService,
+    MediaContributionNotificationListener,
+    MediaUploadSettings,
+    MediaUploadService,
+    UploadStaging,
+  ],
+  exports: [MediaObjectService, MediaContributionService, MediaLinkService, UploadStaging],
 })
 export class MediaModule {}

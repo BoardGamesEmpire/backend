@@ -1,9 +1,14 @@
-jest.mock('image-size', () => ({ imageSize: jest.fn(() => ({ width: 800, height: 600, type: 'png' })) }));
-import { imageSize } from 'image-size';
-
-import type { MediaObject } from '@bge/database';
-import { Action, ContributionOrigin, Prisma, QuotaScope, Reach, ResourceType } from '@bge/database';
-import { t } from '@bge/i18n';
+import type { MediaObject, MediaUpload } from '@bge/database';
+import {
+  Action,
+  ContributionOrigin,
+  MediaUploadProtocol,
+  Prisma,
+  QuotaScope,
+  Reach,
+  ResourceType,
+} from '@bge/database';
+import { CodedHttpException, t } from '@bge/i18n';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
 import { QuotaExceededException, QuotaService } from '@bge/quota';
 import { MediaUrlSigner, StorageService } from '@bge/storage';
@@ -30,25 +35,48 @@ import {
   ForbiddenException,
   GoneException,
   NotFoundException,
-  UnsupportedMediaTypeException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { createId } from '@paralleldrive/cuid2';
+import { Http } from '@status/codes';
+import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Readable } from 'node:stream';
-import type { UploadedMediaFile } from './dto';
 import { MediaLinkService } from './link/link.service';
 import { MediaContributionService } from './media-contribution.service';
 import { MediaObjectService } from './media-object.service';
+import { MediaUploadService } from './upload/media-upload.service';
+import type { StagedFile } from './upload/staged-file';
+import { UploadStaging } from './upload/upload-staging';
+
+/** A 1×1 PNG, the smallest file `image-size` reads a size from. */
+const ONE_PIXEL_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+  'base64',
+);
+
+const PDF_BYTES = Buffer.from('%PDF-1.7\n1 0 obj\n<<>>\nendobj\n');
+
+const UPLOAD_ID = createId();
 
 describe('MediaObjectService', () => {
   let service: MediaObjectService;
   let db: MockDatabaseService;
   let ability: MockAbilityService;
-  let storage: jest.Mocked<Pick<StorageService, 'put' | 'get' | 'delete' | 'signedUrl'>>;
+  let storage: jest.Mocked<Pick<StorageService, 'put' | 'get' | 'delete' | 'signedUrl'>> & {
+    defaultWriteSlug: string;
+  };
   let signer: jest.Mocked<Pick<MediaUrlSigner, 'verify'>>;
   let quota: jest.Mocked<Pick<QuotaService, 'check' | 'consume' | 'emitSoftOverages'>>;
   let contributions: jest.Mocked<Pick<MediaContributionService, 'createContributionWithin'>>;
-  let mediaLink: jest.Mocked<Pick<MediaLinkService, 'canLink'>>;
+  let mediaLink: jest.Mocked<Pick<MediaLinkService, 'assertSubjectReadable' | 'canLink'>>;
   let compose: jest.SpyInstance;
+  let uploads: jest.Mocked<Pick<MediaUploadService, 'discard'>>;
+  let staging: UploadStaging;
+  let mediaRoot: string;
+  let order: string[];
+  let putBodies: string[];
 
   const stored: StoredObject = {
     key: 'k',
@@ -81,17 +109,45 @@ describe('MediaObjectService', () => {
     updatedAt: new Date(0),
   } satisfies MediaObject;
 
-  const file: UploadedMediaFile = { buffer: Buffer.from('x'), mimetype: 'image/png', originalname: 'cat.png', size: 1 };
-
   beforeEach(async () => {
+    order = [];
+    putBodies = [];
     contributions = { createContributionWithin: jest.fn().mockResolvedValue({ id: 'c1' }) };
-    mediaLink = { canLink: jest.fn().mockReturnValue(true) };
+    mediaLink = {
+      assertSubjectReadable: jest.fn().mockResolvedValue(undefined),
+      canLink: jest.fn().mockReturnValue(true),
+    };
 
-    jest.mocked(imageSize).mockReturnValue({ width: 800, height: 600, type: 'png' });
+    // A real staging folder in a temp media root, so a refusal that must
+    // remove the staged file is seen to.
+    mediaRoot = await mkdtemp(join(tmpdir(), 'bge-media-object-'));
+    staging = new UploadStaging({
+      getOrThrow: jest.fn().mockReturnValue({ localDiskRoot: mediaRoot }),
+    } as unknown as ConfigService);
+    await staging.onModuleInit();
+    uploads = {
+      discard: jest.fn(async (id: string) => {
+        order.push('discard');
+        await staging.remove(id);
+      }),
+    };
 
     ability = createMockAbilityService();
+    ability.getCurrentAbilities.mockReturnValue([{ can: jest.fn().mockReturnValue(true) }] as never);
     storage = {
-      put: jest.fn(),
+      defaultWriteSlug: 'localdisk',
+      // Reads the body as a storage driver would, so the bytes it was given
+      // can be checked and no file handle is left open.
+      put: jest.fn<Promise<StoredObject>, Parameters<StorageService['put']>>(async (_key, body) => {
+        order.push('put');
+        const chunks: Buffer[] = [];
+        for await (const chunk of body as Readable) {
+          chunks.push(Buffer.from(chunk));
+        }
+
+        putBodies.push(Buffer.concat(chunks).toString('hex'));
+        return stored;
+      }),
       get: jest.fn(),
       delete: jest.fn().mockResolvedValue(undefined),
       signedUrl: jest.fn(),
@@ -128,6 +184,8 @@ describe('MediaObjectService', () => {
         { provide: QuotaService, useValue: quota },
         { provide: MediaContributionService, useValue: contributions },
         { provide: MediaLinkService, useValue: mediaLink },
+        { provide: MediaUploadService, useValue: uploads },
+        { provide: UploadStaging, useValue: staging },
       ],
     });
 
@@ -139,68 +197,274 @@ describe('MediaObjectService', () => {
     compose = jest.spyOn(ctx.module.get(ScopeComposer), 'compose');
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    jest.restoreAllMocks();
     jest.resetAllMocks();
     jest.clearAllMocks();
+    await rm(mediaRoot, { recursive: true, force: true });
   });
 
-  describe('upload', () => {
-    it('puts under an uploader-anchored key, then persists the row', async () => {
-      storage.put.mockResolvedValue(stored);
-      db.mediaObject.create.mockResolvedValue(row);
+  describe('finalizeUpload (#1251)', () => {
+    const contributeDto = { subjectType: ResourceType.Game, subjectId: 'g1', category: 'rulebook' };
+    const key = `users/${MOCK_ACTING_USER_ID}/${UPLOAD_ID}`;
 
-      await expect(service.upload(file)).resolves.toBe(row);
+    function upload(overrides: Partial<MediaUpload> = {}): MediaUpload {
+      return {
+        id: UPLOAD_ID,
+        uploaderId: MOCK_ACTING_USER_ID,
+        protocol: MediaUploadProtocol.Multipart,
+        declaredBytes: BigInt(ONE_PIXEL_PNG.length),
+        mimeType: 'image/png',
+        originalName: 'cat.png',
+        contributeSubjectType: null,
+        contributeSubjectId: null,
+        contributeCategory: null,
+        targetDriverSlug: null,
+        targetDriverKey: null,
+        expiresAt: new Date('2026-12-19T12:00:00Z'),
+        createdAt: new Date('2026-12-18T12:00:00Z'),
+        updatedAt: new Date('2026-12-18T12:00:00Z'),
+        ...overrides,
+      };
+    }
+
+    async function stage(bytes: Buffer): Promise<StagedFile> {
+      const path = staging.pathFor(UPLOAD_ID);
+      await writeFile(path, bytes);
+
+      return { path, size: BigInt(bytes.length) };
+    }
+
+    async function isStaged(): Promise<boolean> {
+      return access(staging.pathFor(UPLOAD_ID)).then(
+        () => true,
+        () => false,
+      );
+    }
+
+    async function refusal(promise: Promise<unknown>): Promise<unknown> {
+      return promise.then(
+        () => {
+          throw new Error('expected a refusal');
+        },
+        (error: unknown) => error,
+      );
+    }
+
+    beforeEach(() => {
+      db.mediaObject.create.mockResolvedValue(row);
+      db.mediaUpload.updateMany.mockImplementation((async () => {
+        order.push('claim');
+        return { count: 1 };
+      }) as never);
+      db.mediaUpload.delete.mockImplementation((async () => {
+        order.push('delete-row');
+        return upload();
+      }) as never);
+      db.$transaction.mockImplementation(async (fn) => {
+        order.push('begin');
+        const result = await fn(db);
+        order.push('commit');
+        return result;
+      });
+    });
+
+    it("puts the staged file's bytes under the uploader's key, then persists the row under the upload's id (#1251)", async () => {
+      const staged = await stage(ONE_PIXEL_PNG);
+
+      await expect(service.finalizeUpload(upload(), staged)).resolves.toEqual({ media: row, contribution: null });
 
       expect(storage.put).toHaveBeenCalledWith(
-        expect.stringMatching(new RegExp(`^users/${MOCK_ACTING_USER_ID}/`)),
-        file.buffer,
+        key,
+        expect.any(Readable),
         expect.objectContaining({ contentType: 'image/png', originalName: 'cat.png' }),
       );
+      expect(putBodies).toEqual([ONE_PIXEL_PNG.toString('hex')]);
       expect(db.mediaObject.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
+          id: UPLOAD_ID,
           ownerId: MOCK_ACTING_USER_ID,
           uploaderId: MOCK_ACTING_USER_ID,
           reach: Reach.Private,
           driverSlug: 'localdisk',
+          driverKey: key,
           sizeBytes: 1234n,
           checksum: 'sha',
           mimeType: 'image/png',
+          originalName: 'cat.png',
         }),
       });
     });
 
-    it('cleans up bytes if the row fails to persist', async () => {
-      storage.put.mockResolvedValue(stored);
-      db.mediaObject.create.mockRejectedValue(new Error('db down'));
+    it('stores the width and height read from a staged image (#1258)', async () => {
+      await service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG));
 
-      await expect(service.upload(file)).rejects.toThrow('db down');
-      expect(storage.delete).toHaveBeenCalledWith(
-        expect.objectContaining({
-          driverSlug: 'localdisk',
-          driverKey: expect.stringMatching(new RegExp(`^users/${MOCK_ACTING_USER_ID}/`)),
-        }),
+      expect(db.mediaObject.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ width: 1, height: 1 }) }),
       );
     });
 
-    it('rejects a disallowed media type on upload', async () => {
-      await expect(service.upload({ ...file, mimetype: 'text/html' })).rejects.toBeInstanceOf(
-        UnsupportedMediaTypeException,
+    it('stores no dimensions for a document (#1258)', async () => {
+      const staged = await stage(PDF_BYTES);
+
+      await service.finalizeUpload(upload({ mimeType: 'application/pdf', declaredBytes: staged.size }), staged);
+
+      expect(db.mediaObject.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ width: null, height: null }) }),
       );
+    });
+
+    // A crash after `put` must leave something the sweep can find, so the
+    // locator goes on the row first (#1252). Writing it only where none is
+    // set yet makes it a claim: one finalize of an upload gets to put (#1251).
+    it('claims the upload by recording where its bytes will go, before putting them (#1252)', async () => {
+      await service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG));
+
+      expect(db.mediaUpload.updateMany).toHaveBeenCalledWith({
+        where: { id: UPLOAD_ID, uploaderId: MOCK_ACTING_USER_ID, targetDriverKey: null },
+        data: { targetDriverSlug: 'localdisk', targetDriverKey: key },
+      });
+      expect(order).toEqual(['claim', 'put', 'begin', 'delete-row', 'commit']);
+    });
+
+    // A second finalize of one upload (a retried last request) must not put
+    // over, then compensate away, the bytes the first one stored. The row and
+    // the staged file belong to the finalize that claimed them (#1251).
+    it('refuses with 409 UPLOAD_ALREADY_FINISHING when another finalize holds the upload, touching nothing (#1251)', async () => {
+      db.mediaUpload.updateMany.mockResolvedValue({ count: 0 });
+
+      const error = await refusal(service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG)));
+
+      expect(error).toBeInstanceOf(CodedHttpException);
+      expect((error as CodedHttpException).getStatus()).toBe(Http.Conflict);
+      expect((error as CodedHttpException).code).toBe('UPLOAD_ALREADY_FINISHING');
+      expect(storage.put).not.toHaveBeenCalled();
+      expect(storage.delete).not.toHaveBeenCalled();
+      expect(uploads.discard).not.toHaveBeenCalled();
+      expect(db.mediaUpload.deleteMany).not.toHaveBeenCalled();
+      expect(db.$transaction).not.toHaveBeenCalled();
+      await expect(isStaged()).resolves.toBe(true);
+    });
+
+    it('deletes the row inside the transaction that creates the media, then removes the staged file (#1251)', async () => {
+      await service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG));
+
+      expect(db.mediaUpload.delete).toHaveBeenCalledWith({ where: { id: UPLOAD_ID } });
+      expect(db.mediaObject.create.mock.invocationCallOrder[0]).toBeLessThan(
+        db.mediaUpload.delete.mock.invocationCallOrder[0],
+      );
+      expect(uploads.discard).not.toHaveBeenCalled();
+      await expect(isStaged()).resolves.toBe(false);
+    });
+
+    it('still answers with the media when the staged file cannot be removed afterwards (#1251)', async () => {
+      const staged = await stage(ONE_PIXEL_PNG);
+      jest.spyOn(staging, 'remove').mockRejectedValueOnce(new Error('EBUSY'));
+
+      await expect(service.finalizeUpload(upload(), staged)).resolves.toEqual({ media: row, contribution: null });
+    });
+
+    // The guard already asked this of a multipart request; a tus upload's last
+    // request may come long after its first, so the question is asked again.
+    it('refuses with 403 when the actor may no longer create media, and drops the upload unread (#1251)', async () => {
+      ability.getCurrentAbilities.mockReturnValue([{ can: jest.fn().mockReturnValue(false) }] as never);
+
+      const error = await refusal(service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG)));
+
+      expect(error).toBeInstanceOf(CodedHttpException);
+      expect((error as CodedHttpException).getStatus()).toBe(Http.Forbidden);
+      expect((error as CodedHttpException).code).toBe('UPLOAD_FORBIDDEN');
+      expect((error as CodedHttpException).getResponse()).toMatchObject({ message: t('common.forbidden.action') });
+      expect(uploads.discard).toHaveBeenCalledWith(UPLOAD_ID);
+      expect(storage.put).not.toHaveBeenCalled();
+      await expect(isStaged()).resolves.toBe(false);
+    });
+
+    it('refuses with 403 when the actor has no ability at all (#1251)', async () => {
+      ability.getCurrentAbilities.mockReturnValue([]);
+
+      await expect(service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG))).rejects.toMatchObject({
+        code: 'UPLOAD_FORBIDDEN',
+      });
       expect(storage.put).not.toHaveBeenCalled();
     });
 
-    it('checks the storage quota for the acting user before writing bytes', async () => {
-      storage.put.mockResolvedValue(stored);
-      db.mediaObject.create.mockResolvedValue(row);
+    it('refuses a contribution with 403 when the actor may create media but not contributions (#1251)', async () => {
+      const can = jest.fn((_action: Action, subject: ResourceType) => subject === ResourceType.MediaObject);
+      ability.getCurrentAbilities.mockReturnValue([{ can }] as never);
 
-      await service.upload(file);
-
-      expect(quota.check).toHaveBeenCalledWith('storage_bytes', BigInt(file.buffer.byteLength), {
-        userId: MOCK_ACTING_USER_ID,
+      await expect(service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG), contributeDto)).rejects.toMatchObject({
+        code: 'UPLOAD_FORBIDDEN',
       });
+      expect(can).toHaveBeenCalledWith(Action.create, ResourceType.MediaContribution);
+      expect(storage.put).not.toHaveBeenCalled();
     });
 
-    it('rejects an over-quota upload before touching storage', async () => {
+    it('refuses a staged file larger than declared with 413 UPLOAD_TOO_LARGE (#1251)', async () => {
+      const staged = await stage(ONE_PIXEL_PNG);
+
+      const error = await refusal(service.finalizeUpload(upload({ declaredBytes: staged.size - 1n }), staged));
+
+      expect(error).toBeInstanceOf(CodedHttpException);
+      expect((error as CodedHttpException).getStatus()).toBe(Http.PayloadTooLarge);
+      expect((error as CodedHttpException).code).toBe('UPLOAD_TOO_LARGE');
+      expect(uploads.discard).toHaveBeenCalledWith(UPLOAD_ID);
+      expect(storage.put).not.toHaveBeenCalled();
+    });
+
+    // A renamed file must not be stored, and then served inline, under a type
+    // it is not.
+    it('refuses PDF bytes declared as a PNG with 415 UPLOAD_TYPE_MISMATCH, and removes the staged file (#1258)', async () => {
+      const staged = await stage(PDF_BYTES);
+
+      const error = await refusal(service.finalizeUpload(upload({ declaredBytes: staged.size }), staged));
+
+      expect(error).toBeInstanceOf(CodedHttpException);
+      expect((error as CodedHttpException).getStatus()).toBe(Http.UnsupportedMediaType);
+      expect((error as CodedHttpException).code).toBe('UPLOAD_TYPE_MISMATCH');
+      expect(JSON.stringify((error as CodedHttpException).getResponse())).toContain('image/png');
+      expect(uploads.discard).toHaveBeenCalledWith(UPLOAD_ID);
+      expect(storage.put).not.toHaveBeenCalled();
+      await expect(isStaged()).resolves.toBe(false);
+    });
+
+    it('refuses an image whose size cannot be read with 415 UPLOAD_IMAGE_UNREADABLE (#1258)', async () => {
+      const staged = await stage(ONE_PIXEL_PNG.subarray(0, 12));
+
+      const error = await refusal(service.finalizeUpload(upload(), staged));
+
+      expect(error).toBeInstanceOf(CodedHttpException);
+      expect((error as CodedHttpException).getStatus()).toBe(Http.UnsupportedMediaType);
+      expect((error as CodedHttpException).code).toBe('UPLOAD_IMAGE_UNREADABLE');
+      expect(uploads.discard).toHaveBeenCalledWith(UPLOAD_ID);
+      expect(storage.put).not.toHaveBeenCalled();
+    });
+
+    it('refuses a contribution the type cannot attach to with 400, before writing bytes (#1251)', async () => {
+      mediaLink.canLink.mockReturnValue(false);
+
+      await expect(service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG), contributeDto)).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      expect(uploads.discard).toHaveBeenCalledWith(UPLOAD_ID);
+      expect(storage.put).not.toHaveBeenCalled();
+    });
+
+    // Asked again as the contribution is made, but first here, so a subject
+    // the uploader can't see costs no stored bytes (#1251).
+    it('refuses a contribution to a subject the uploader cannot read before writing bytes (#1251)', async () => {
+      mediaLink.assertSubjectReadable.mockRejectedValue(new ForbiddenException());
+
+      await expect(service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG), contributeDto)).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+      expect(mediaLink.assertSubjectReadable).toHaveBeenCalledWith(ResourceType.Game, 'g1');
+      expect(storage.put).not.toHaveBeenCalled();
+    });
+
+    // The quota may have changed since the upload opened; a hard cap refuses
+    // it before its bytes are copied into storage.
+    it('refuses an upload over the hard storage quota before touching storage (#1251)', async () => {
       quota.check.mockResolvedValue({
         allowed: false,
         scope: QuotaScope.User,
@@ -211,23 +475,22 @@ describe('MediaObjectService', () => {
         softOverages: [],
       });
 
-      await expect(service.upload(file)).rejects.toBeInstanceOf(QuotaExceededException);
+      const staged = await stage(ONE_PIXEL_PNG);
+      await expect(service.finalizeUpload(upload(), staged)).rejects.toBeInstanceOf(QuotaExceededException);
+
+      expect(quota.check).toHaveBeenCalledWith('storage_bytes', staged.size, { userId: MOCK_ACTING_USER_ID }, db);
+      expect(uploads.discard).toHaveBeenCalledWith(UPLOAD_ID);
       expect(storage.put).not.toHaveBeenCalled();
       expect(db.mediaObject.create).not.toHaveBeenCalled();
     });
 
-    it('guards on input length up front, then consumes the authoritative stored size atomically', async () => {
-      storage.put.mockResolvedValue(stored); // stored.size = 1234n
-      db.mediaObject.create.mockResolvedValue(row);
+    it('consumes the authoritative stored size atomically, inside the transaction (#1251)', async () => {
+      await service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG)); // stored.size = 1234n
 
-      await service.upload(file); // 1-byte buffer
-
-      expect(quota.check).toHaveBeenCalledWith('storage_bytes', 1n, { userId: MOCK_ACTING_USER_ID });
       expect(quota.consume).toHaveBeenCalledWith('storage_bytes', 1234n, { userId: MOCK_ACTING_USER_ID }, db);
     });
 
-    it('deletes the written bytes if the authoritative size pushes over quota', async () => {
-      storage.put.mockResolvedValue(stored);
+    it('deletes the stored bytes and drops the upload when the stored size pushes over quota (#1251)', async () => {
       quota.consume.mockResolvedValue({
         allowed: false,
         scope: QuotaScope.User,
@@ -238,20 +501,49 @@ describe('MediaObjectService', () => {
         softOverages: [],
       });
 
-      await expect(service.upload(file)).rejects.toBeInstanceOf(QuotaExceededException);
-      expect(storage.put).toHaveBeenCalled();
-      expect(storage.delete).toHaveBeenCalledWith(
-        expect.objectContaining({
-          driverSlug: 'localdisk',
-          driverKey: expect.stringMatching(new RegExp(`^users/${MOCK_ACTING_USER_ID}/`)),
-        }),
+      await expect(service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG))).rejects.toBeInstanceOf(
+        QuotaExceededException,
       );
+      expect(storage.delete).toHaveBeenCalledWith({ driverSlug: 'localdisk', driverKey: key });
       expect(db.mediaObject.create).not.toHaveBeenCalled();
+      expect(uploads.discard).toHaveBeenCalledWith(UPLOAD_ID);
     });
 
-    it('emits collected soft-overage warnings only after the row is persisted (post-commit hand-off)', async () => {
-      storage.put.mockResolvedValue(stored);
-      db.mediaObject.create.mockResolvedValue(row);
+    // Once the bytes are gone the row is dropped, which frees its slot among
+    // the uploader's open uploads.
+    it('deletes the stored bytes, removes the staged file and drops the row when the transaction fails (#1251)', async () => {
+      db.mediaObject.create.mockRejectedValue(new Error('db down'));
+
+      await expect(service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG))).rejects.toThrow('db down');
+
+      expect(storage.delete).toHaveBeenCalledWith({ driverSlug: 'localdisk', driverKey: key });
+      expect(uploads.discard).toHaveBeenCalledWith(UPLOAD_ID);
+      await expect(isStaged()).resolves.toBe(false);
+    });
+
+    // Bytes that could not be deleted stay findable: the row keeps the
+    // locator, and the sweep deletes them when it expires (#1252).
+    it('keeps the row and its locator for the sweep when the bytes cannot be deleted either (#1252)', async () => {
+      db.mediaObject.create.mockRejectedValue(new Error('db down'));
+      storage.delete.mockRejectedValue(new Error('disk gone'));
+
+      await expect(service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG))).rejects.toThrow('db down');
+
+      expect(uploads.discard).not.toHaveBeenCalled();
+      expect(db.mediaUpload.deleteMany).not.toHaveBeenCalled();
+      await expect(isStaged()).resolves.toBe(false);
+    });
+
+    it('deletes what it may have written when the put itself fails (#1252)', async () => {
+      storage.put.mockRejectedValue(new Error('disk full'));
+
+      await expect(service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG))).rejects.toThrow('disk full');
+
+      expect(storage.delete).toHaveBeenCalledWith({ driverSlug: 'localdisk', driverKey: key });
+      expect(uploads.discard).toHaveBeenCalledWith(UPLOAD_ID);
+    });
+
+    it('emits collected soft-overage warnings only after the transaction commits', async () => {
       const warning = {
         scope: QuotaScope.User,
         scopeId: MOCK_ACTING_USER_ID,
@@ -269,116 +561,60 @@ describe('MediaObjectService', () => {
         constraints: [],
         softOverages: [warning],
       });
+      quota.emitSoftOverages.mockImplementation(() => {
+        order.push('emit');
+      });
 
-      await service.upload(file);
+      await service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG));
 
       expect(quota.emitSoftOverages).toHaveBeenCalledWith([warning]);
-      const createOrder = db.mediaObject.create.mock.invocationCallOrder[0];
-      const emitOrder = (quota.emitSoftOverages as jest.Mock).mock.invocationCallOrder[0];
-      expect(emitOrder).toBeGreaterThan(createOrder); // never emitted before the write lands
+      expect(order.indexOf('emit')).toBeGreaterThan(order.indexOf('commit'));
     });
 
-    it('probes and stores dimensions for an image upload', async () => {
-      storage.put.mockResolvedValue(stored);
-      db.mediaObject.create.mockResolvedValue(row);
-
-      await service.upload(file); // file.mimetype = 'image/png'
-
-      expect(db.mediaObject.create).toHaveBeenCalledWith(
-        expect.objectContaining({ data: expect.objectContaining({ width: 800, height: 600 }) }),
-      );
-    });
-
-    it('stores null dimensions for a non-image upload', async () => {
-      (imageSize as jest.Mock).mockClear();
-      storage.put.mockResolvedValue(stored);
-      db.mediaObject.create.mockResolvedValue({
-        ...row,
-        mimeType: 'application/pdf',
-        width: null,
-        height: null,
-      });
-      await service.upload({ ...file, mimetype: 'application/pdf' });
-      expect(imageSize).not.toHaveBeenCalled();
-      expect(db.mediaObject.create).toHaveBeenCalledWith(
-        expect.objectContaining({ data: expect.objectContaining({ width: null, height: null }) }),
-      );
-    });
-  });
-
-  describe('uploadAndContribute', () => {
-    const contributeDto = { subjectType: ResourceType.Game, subjectId: 'g1', category: 'rulebook' };
-
-    it('uploads, creates the object, and records a DirectUpload contribution', async () => {
+    it('creates the media and records a DirectUpload contribution in the same transaction', async () => {
       const postFlip = { ...row, reach: Reach.Public, ownerId: 'svc' };
-      storage.put.mockResolvedValue(stored);
-      db.mediaObject.create.mockResolvedValue(row); // pre-flip
       db.mediaObject.findUniqueOrThrow.mockResolvedValue(postFlip); // post-flip re-read
 
-      const result = await service.uploadAndContribute(file, contributeDto);
+      const result = await service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG), contributeDto);
 
       expect(contributions.createContributionWithin).toHaveBeenCalledWith(
         db,
-        expect.any(String),
+        UPLOAD_ID,
         contributeDto,
         ContributionOrigin.DirectUpload,
         MOCK_ACTING_USER_ID,
       );
+      expect(mediaLink.canLink).toHaveBeenCalledWith('image/png', ResourceType.Game);
       expect(result).toEqual({ media: postFlip, contribution: { id: 'c1' } });
+      expect(order).toEqual(['claim', 'put', 'begin', 'delete-row', 'commit']);
     });
 
-    it('fails fast before writing bytes when the type cannot be linked', async () => {
-      mediaLink.canLink.mockReturnValueOnce(false);
-      await expect(service.uploadAndContribute(file, contributeDto)).rejects.toBeInstanceOf(BadRequestException);
-      expect(storage.put).not.toHaveBeenCalled();
-    });
+    // A tus upload carries its contribution on the row, since no form comes
+    // with its last request.
+    it("contributes from the row's own columns when no form is passed (#62)", async () => {
+      db.mediaObject.findUniqueOrThrow.mockResolvedValue(row);
 
-    it('rejects a disallowed media type', async () => {
-      await expect(
-        service.uploadAndContribute({ ...file, mimetype: 'text/html' }, contributeDto),
-      ).rejects.toBeInstanceOf(UnsupportedMediaTypeException);
-      expect(storage.put).not.toHaveBeenCalled();
-    });
-
-    it('compensates stored bytes and does not contribute when over quota', async () => {
-      storage.put.mockResolvedValue(stored);
-      quota.consume.mockResolvedValue({
-        allowed: false,
-        scope: QuotaScope.User,
-        currentUsage: 100n,
-        limit: 100n,
-        softOverage: false,
-        constraints: [],
-        softOverages: [],
-      });
-
-      await expect(service.uploadAndContribute(file, contributeDto)).rejects.toBeInstanceOf(QuotaExceededException);
-      expect(storage.delete).toHaveBeenCalledWith(
-        expect.objectContaining({
-          driverSlug: 'localdisk',
-          driverKey: expect.stringMatching(new RegExp(`^users/${MOCK_ACTING_USER_ID}/`)),
-        }),
+      await service.finalizeUpload(
+        upload({ contributeSubjectType: ResourceType.Event, contributeSubjectId: 'e1', contributeCategory: null }),
+        await stage(ONE_PIXEL_PNG),
       );
+
+      expect(contributions.createContributionWithin).toHaveBeenCalledWith(
+        db,
+        UPLOAD_ID,
+        { subjectType: ResourceType.Event, subjectId: 'e1', category: undefined },
+        ContributionOrigin.DirectUpload,
+        MOCK_ACTING_USER_ID,
+      );
+    });
+
+    it('records no contribution for a plain upload', async () => {
+      await service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG));
+
       expect(contributions.createContributionWithin).not.toHaveBeenCalled();
     });
 
-    it('compensates stored bytes if the contribution fails', async () => {
-      storage.put.mockResolvedValue(stored);
-      db.mediaObject.create.mockResolvedValue(row);
-      contributions.createContributionWithin.mockRejectedValueOnce(new ConflictException('dup'));
-
-      await expect(service.uploadAndContribute(file, contributeDto)).rejects.toBeInstanceOf(ConflictException);
-      expect(storage.delete).toHaveBeenCalledWith(
-        expect.objectContaining({
-          driverSlug: 'localdisk',
-          driverKey: expect.stringMatching(new RegExp(`^users/${MOCK_ACTING_USER_ID}/`)),
-        }),
-      );
-    });
-
-    it('never emits soft-overage when the contribution rolls the tx back', async () => {
-      storage.put.mockResolvedValue(stored);
-      db.mediaObject.create.mockResolvedValue(row);
+    it('compensates stored bytes, and never emits a soft overage, when the contribution rolls the transaction back', async () => {
       quota.consume.mockResolvedValue({
         allowed: true,
         scope: QuotaScope.User,
@@ -399,9 +635,13 @@ describe('MediaObjectService', () => {
       });
       contributions.createContributionWithin.mockRejectedValueOnce(new ConflictException('dup'));
 
-      await expect(service.uploadAndContribute(file, contributeDto)).rejects.toBeInstanceOf(ConflictException);
-      // The write rolled back — the warning it would have raised must not fire.
+      await expect(service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG), contributeDto)).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+
+      expect(storage.delete).toHaveBeenCalledWith({ driverSlug: 'localdisk', driverKey: key });
       expect(quota.emitSoftOverages).not.toHaveBeenCalled();
+      expect(db.mediaUpload.delete).not.toHaveBeenCalled();
     });
   });
 

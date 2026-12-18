@@ -19,8 +19,7 @@ import {
 import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiResponse, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { Http } from '@status/codes';
 import { from } from 'rxjs';
-import { map } from 'rxjs/operators';
-import type { UploadedMediaFile } from './dto';
+import { map, switchMap } from 'rxjs/operators';
 import {
   AttachMediaDto,
   ContributeMediaDto,
@@ -30,10 +29,12 @@ import {
   toMediaObjectResponse,
 } from './dto';
 import { StorageExceptionFilter } from './filters/storage-exception.filter';
-import { MediaFileInterceptor } from './interceptors/media-file.interceptor';
+import { MediaUploadInterceptor } from './interceptors/media-upload.interceptor';
 import { MediaLinkService } from './link/link.service';
 import { MediaContributionService } from './media-contribution.service';
 import { MediaObjectService } from './media-object.service';
+import { MediaUploadService } from './upload/media-upload.service';
+import type { StagedMultipartFile } from './upload/staged-file';
 
 const PaginatedMediaResponse = PaginatedResponseDto(MediaObjectResponseDto, 'media');
 
@@ -52,47 +53,75 @@ export class MediaObjectController {
     private readonly media: MediaObjectService,
     private readonly contributions: MediaContributionService,
     private readonly link: MediaLinkService,
+    private readonly uploads: MediaUploadService,
   ) {}
 
   @ApiResponse({
     status: Http.BadRequest,
-    description: 'An upload the server could not take or read (code UPLOAD_INVALID), or no file (no code)',
+    description:
+      'An upload the server could not take or read (code UPLOAD_INVALID), a form field (code ' +
+      'UPLOAD_TOO_MANY_FIELDS), too many parts (code UPLOAD_TOO_MANY_PARTS), or no file (no code)',
   })
+  @ApiResponse({ status: Http.PaymentRequired, description: 'Over the storage quota (code QUOTA_EXCEEDED)' })
+  @ApiResponse({ status: Http.Conflict, description: 'Too many uploads in progress (code UPLOAD_TOO_MANY_OPEN)' })
+  @ApiResponse({ status: Http.LengthRequired, description: 'No Content-Length (code UPLOAD_LENGTH_REQUIRED)' })
   @ApiResponse({ status: Http.PayloadTooLarge, description: 'File exceeds the size limit (code UPLOAD_TOO_LARGE)' })
-  @ApiResponse({ status: Http.UnsupportedMediaType, description: 'Disallowed media type' })
+  @ApiResponse({
+    status: Http.UnsupportedMediaType,
+    description:
+      "Disallowed media type (no code), contents that don't match it (code UPLOAD_TYPE_MISMATCH), or an " +
+      "image whose size can't be read (code UPLOAD_IMAGE_UNREADABLE)",
+  })
   @ApiConsumes('multipart/form-data')
   @CheckPolicies((ability) => ability.can(Action.create, ResourceType.MediaObject))
-  @UseInterceptors(MediaFileInterceptor)
+  @UseInterceptors(MediaUploadInterceptor.for('upload'))
   @Post()
-  upload(@UploadedFile() file?: UploadedMediaFile) {
+  upload(@UploadedFile() file?: StagedMultipartFile) {
     if (!file) {
       throw new BadRequestException(t('errors.media_object.file_required'));
     }
 
-    return from(this.media.upload(file)).pipe(map((media) => ({ media: toMediaObjectResponse(media) })));
+    return from(this.uploads.findOwn(file.uploadId)).pipe(
+      switchMap((upload) => this.media.finalizeUpload(upload, { path: file.path, size: BigInt(file.size) })),
+      map(({ media }) => ({ media: toMediaObjectResponse(media) })),
+    );
   }
 
   @ApiResponse({
     status: Http.BadRequest,
     description:
-      'An upload the server could not take or read (code UPLOAD_INVALID), or an invalid field or no file (no code)',
+      'An upload the server could not take or read (code UPLOAD_INVALID), more than three fields (code ' +
+      'UPLOAD_TOO_MANY_FIELDS), too many parts (code UPLOAD_TOO_MANY_PARTS), or an invalid field or no file (no code)',
   })
-  @ApiResponse({ status: Http.PayloadTooLarge, description: 'File exceeds the size limit (code UPLOAD_TOO_LARGE)' })
-  @ApiResponse({ status: Http.UnsupportedMediaType, description: 'Disallowed media type' })
+  @ApiResponse({ status: Http.PaymentRequired, description: 'Over the storage quota (code QUOTA_EXCEEDED)' })
+  @ApiResponse({ status: Http.Conflict, description: 'Too many uploads in progress (code UPLOAD_TOO_MANY_OPEN)' })
+  @ApiResponse({ status: Http.LengthRequired, description: 'No Content-Length (code UPLOAD_LENGTH_REQUIRED)' })
+  @ApiResponse({
+    status: Http.PayloadTooLarge,
+    description:
+      'File exceeds the size limit (code UPLOAD_TOO_LARGE), or a field is over 1 KiB (code UPLOAD_FIELD_TOO_LARGE)',
+  })
+  @ApiResponse({
+    status: Http.UnsupportedMediaType,
+    description:
+      "Disallowed media type (no code), contents that don't match it (code UPLOAD_TYPE_MISMATCH), or an " +
+      "image whose size can't be read (code UPLOAD_IMAGE_UNREADABLE)",
+  })
   @ApiConsumes('multipart/form-data')
   @CheckPolicies(
     (ability) =>
       ability.can(Action.create, ResourceType.MediaObject) &&
       ability.can(Action.create, ResourceType.MediaContribution),
   )
-  @UseInterceptors(MediaFileInterceptor)
+  @UseInterceptors(MediaUploadInterceptor.for('contribute'))
   @Post('contribute')
-  uploadAndContribute(@Body() dto: ContributeMediaDto, @UploadedFile() file?: UploadedMediaFile) {
+  uploadAndContribute(@Body() dto: ContributeMediaDto, @UploadedFile() file?: StagedMultipartFile) {
     if (!file) {
       throw new BadRequestException(t('errors.media_object.file_required'));
     }
 
-    return from(this.media.uploadAndContribute(file, dto)).pipe(
+    return from(this.uploads.findOwn(file.uploadId)).pipe(
+      switchMap((upload) => this.media.finalizeUpload(upload, { path: file.path, size: BigInt(file.size) }, dto)),
       map(({ media, contribution }) => ({
         media: toMediaObjectResponse(media),
         contribution: toMediaContributionResponse(contribution),

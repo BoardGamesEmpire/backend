@@ -94,6 +94,14 @@ export const NO_HEALTH_CHECK_URLS = ',';
  */
 export const E2E_PLUGINS_ROOT_VAR = 'BGE_E2E_PLUGINS_ROOT';
 
+/**
+ * The directory the harness gives the API and the worker as their media root
+ * (#284), made fresh by `global-setup` for each run. Without it both fall back
+ * to the shared `/tmp` default, where one run's stored media and staged
+ * uploads (#62) outlive it and another run reads them.
+ */
+export const E2E_MEDIA_ROOT_VAR = 'BGE_E2E_MEDIA_ROOT';
+
 export const POSTGRES_IMAGE = 'postgres:17-alpine';
 
 /**
@@ -189,6 +197,9 @@ export interface ApiLaunchAddresses {
   /** The public origin, `http://127.0.0.1:<port>`. */
   readonly baseUrl: string;
 
+  /** The directory the harness made for the media root (#284). */
+  readonly mediaRoot: string;
+
   /** The second port, for the operational routes (#1511). */
   readonly operationalPort: number;
 
@@ -233,6 +244,11 @@ export interface ApiLaunchAddresses {
  * (#1094), and a run must neither leave plugin artifacts in the working tree
  * nor read ones an earlier run left.
  *
+ * `MEDIA_LOCAL_DISK_ROOT` is the harness's own directory, not the shared `/tmp`
+ * the `test` environment defaults to: uploads stage under it (#62) and media
+ * is stored in it, so a run must neither leave files in `/tmp` nor read ones an
+ * earlier run left (#284). The worker child gets the same root.
+ *
  * `OPERATIONAL_PORT` is a second free port, which the operational routes
  * answer on (#1511). `OPERATIONAL_SOURCES` is pinned to loopback, where every
  * request in the suite comes from: naming any range replaces the default list,
@@ -248,6 +264,7 @@ export interface ApiLaunchAddresses {
  */
 export function apiEnvOverrides({
   baseUrl,
+  mediaRoot,
   operationalPort,
   pluginsRoot,
   port,
@@ -266,6 +283,7 @@ export function apiEnvOverrides({
     THROTTLE_TTL_MS: String(API_THROTTLE_TTL_MS),
     DISABLE_ORIGIN_CHECK: 'false',
     PLUGINS_ROOT: pluginsRoot,
+    MEDIA_LOCAL_DISK_ROOT: mediaRoot,
   };
 }
 
@@ -285,14 +303,19 @@ export function apiEnvOverrides({
  * matters because the worker decrypts what the API encrypted (webhook signing
  * secrets).
  *
+ * `MEDIA_LOCAL_DISK_ROOT` is the harness's media root, the API child's own
+ * (#284): the worker's upload sweep (#62) reads the staging folder under it, so
+ * it must be the folder the API stages into.
+ *
  * `DATABASE_MIGRATION_URL` is blanked: `global-setup` sets it for the API, and
  * a server gives it to the API alone, so a worker that inherited it would warn
  * on every start. Empty counts as unset. Nest's variable expansion still fills
  * it from a `.env` that sets one, and that worker then warns, rightly.
  */
-export function workerEnvOverrides(): Record<string, string> {
+export function workerEnvOverrides(mediaRoot: string): Record<string, string> {
   return {
     NODE_ENV: API_NODE_ENV,
+    MEDIA_LOCAL_DISK_ROOT: mediaRoot,
     DATABASE_MIGRATION_URL: '',
   };
 }

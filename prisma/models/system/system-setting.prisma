@@ -88,6 +88,18 @@ model SystemSetting {
   /// check-in reads it, so a change applies to the next one.
   selfCheckInHoursBeforeStart Int @default(2) @map("self_check_in_hours_before_start")
 
+  /// The largest file one upload may carry, in mebibytes (#62, #1251). A file
+  /// sent in a single multipart request is also held to 50 MiB. Read when an
+  /// upload opens, so a change applies to the next one.
+  maxUploadMebibytes    Int @default(1024) @map("max_upload_mebibytes")
+  /// How many uploads one user may have in progress at once (#62, #1251). An
+  /// upload counts from when it opens until it finishes, is cancelled or
+  /// expires.
+  maxOpenUploadsPerUser Int @default(3) @map("max_open_uploads_per_user")
+  /// How long an upload may sit without a byte arriving before it expires and
+  /// its staged file is removed, in hours (#62, #1251).
+  uploadIdleExpiryHours Int @default(24) @map("upload_idle_expiry_hours")
+
   // The three day counts (feedbackReportRetentionDays, contributionReclaimDays
   // and auditLogRetentionDays) are held to 1..36500 by CHECK constraints in
   // hand-written migration SQL (20261005000000_system_setting_day_bounds),
@@ -99,6 +111,9 @@ model SystemSetting {
   // 20261211140000_self_check_in_hours.
   // gatewayThrottleMaxWaitHours (1..168) is held the same way, in
   // 20261215120000_gateway_throttle_max_wait.
+  // maxUploadMebibytes (1..1048576), maxOpenUploadsPerUser (1..100) and
+  // uploadIdleExpiryHours (1..720) are held the same way, in
+  // 20261218120000_media_uploads.
   @@map("system_settings")
 }
 

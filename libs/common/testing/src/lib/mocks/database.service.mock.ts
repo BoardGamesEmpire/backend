@@ -180,6 +180,7 @@ export function createMockDatabaseService(): MockDatabaseService {
     mediaContribution: mockDelegate(),
     mediaObject: mockDelegate(),
     mediaShare: mockDelegate(),
+    mediaUpload: mockDelegate(),
     notification: mockDelegate(),
     occurrencePolicyCategory: mockDelegate(),
     occurrencePolicyPlatform: mockDelegate(),

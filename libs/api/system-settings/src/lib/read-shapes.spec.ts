@@ -56,6 +56,9 @@ describe('system settings read shape', () => {
         'liveDateAutoEndHours',
         'gatewayThrottleMaxWaitHours',
         'selfCheckInHoursBeforeStart',
+        'maxUploadMebibytes',
+        'maxOpenUploadsPerUser',
+        'uploadIdleExpiryHours',
       ].sort(),
     );
   });
