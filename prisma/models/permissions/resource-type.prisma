@@ -5,6 +5,7 @@ enum ResourceType {
   Notification
   SafeHttpPolicy
   PrivacyPolicy
+  DefaultHomeLayout
   Media
   MediaObject
   MediaContribution
@@ -22,6 +23,7 @@ enum ResourceType {
   // ─── User ───────────────────────────────────────────────
   User
   UserProfile
+  UserHomeLayout
   UserGameCustomization
   Friendship
   UpstreamAccount

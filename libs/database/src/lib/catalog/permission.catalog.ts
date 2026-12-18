@@ -521,6 +521,36 @@ export const PERMISSION_CATALOG = [
     reason: 'Update own profile',
   }),
 
+  // --- Home layouts ---
+  // A user's own home layout: which home sections their home page shows, and
+  // in what order. Each slug binds the row to `user.id`, as
+  // `read:user:profile:own` does, so no grant reaches another user's layout.
+  // Removing it is going back to the default home layout (#1830).
+  permission({
+    action: Action.read,
+    subject: ResourceType.UserHomeLayout,
+    conditions: { userId: '{{ user.id }}' },
+    slug: 'read:home_layout:own',
+    riskLevel: RiskLevel.Low,
+    reason: 'See your own home layout',
+  }),
+  permission({
+    action: Action.update,
+    subject: ResourceType.UserHomeLayout,
+    conditions: { userId: '{{ user.id }}' },
+    slug: 'update:home_layout:own',
+    riskLevel: RiskLevel.Low,
+    reason: 'Change your own home layout',
+  }),
+  permission({
+    action: Action.delete,
+    subject: ResourceType.UserHomeLayout,
+    conditions: { userId: '{{ user.id }}' },
+    slug: 'delete:home_layout:own',
+    riskLevel: RiskLevel.Low,
+    reason: 'Go back to the default home layout',
+  }),
+
   // --- Friendships ---
   // Self-management: the acting user is a participant (requester or addressee).
   permission({
@@ -3067,6 +3097,19 @@ export const PERMISSION_CATALOG = [
     slug: 'manage:privacy_policy',
     riskLevel: RiskLevel.High,
     reason: "Replace the server's privacy policy, in any language",
+  }),
+
+  // ─── DefaultHomeLayout ──────────────────────────────────
+  // Unconditioned because the default home layout is one server-owned row,
+  // with no scope to bind to. No read slug: every signed-in user reads it, as
+  // the default their own home page follows. Medium because every user who
+  // never chose their own layout sees what this sets (#1830).
+  permission({
+    action: Action.manage,
+    subject: ResourceType.DefaultHomeLayout,
+    slug: 'manage:default_home_layout',
+    riskLevel: RiskLevel.Medium,
+    reason: 'Design the default home layout that users see until they choose their own',
   }),
 
   // ─── Plugin administration (#59 Phase C4) ───────────────────────────────

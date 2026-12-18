@@ -348,6 +348,7 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'read:quota',
     'update:system_setting',
     'manage:privacy_policy',
+    'manage:default_home_layout',
   ],
   [SystemRole.Moderator]: [
     // Cross-subject read: a moderator triages content in households they are
@@ -496,6 +497,11 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'read:user:searchable',
     'update:user_game_customization',
     'update:user:profile:own',
+
+    // home layout
+    'delete:home_layout:own',
+    'read:home_layout:own',
+    'update:home_layout:own',
 
     // webhook
     'manage:webhook_subscription:own',

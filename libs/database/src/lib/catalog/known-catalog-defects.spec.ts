@@ -180,6 +180,7 @@ const DECLARED_GLOBAL_STAFF_GRANTS: readonly DeclaredGrant[] = [
   ['manage:plugin', SystemRole.Admin, Action.manage, ResourceType.Plugin],
   ['update:system_setting', SystemRole.Admin, Action.update, ResourceType.SystemSetting],
   ['manage:privacy_policy', SystemRole.Admin, Action.manage, ResourceType.PrivacyPolicy],
+  ['manage:default_home_layout', SystemRole.Admin, Action.manage, ResourceType.DefaultHomeLayout],
 
   // The moderation queue. Reaching every row is the point of a queue — a
   // moderator who could only see their own household's reports could not
