@@ -59,6 +59,23 @@ export const PLUGIN_CATEGORIES = [
 ] as const;
 export type PluginCategoryValue = (typeof PLUGIN_CATEGORIES)[number];
 
+/**
+ * The release channels a plugin release can be published on, most settled
+ * first (#1097). The order is load-bearing: `newestVersion` keeps the first of
+ * equal versions, so a release on `stable` wins over the same version on
+ * `beta`. A server admin switches each channel on or off; mirrors the Prisma
+ * `PluginReleaseChannel` enum (mapped in `@bge/plugin`).
+ */
+export const PLUGIN_RELEASE_CHANNELS = ['stable', 'beta', 'dev'] as const;
+export type PluginReleaseChannelValue = (typeof PLUGIN_RELEASE_CHANNELS)[number];
+
+/**
+ * The `registrySchemaVersion`s a server can read (#1097). Only a breaking
+ * change to the index format adds one; a new optional field does not.
+ */
+export const REGISTRY_SCHEMA_VERSIONS = [1] as const;
+export type RegistrySchemaVersion = (typeof REGISTRY_SCHEMA_VERSIONS)[number];
+
 export const PLUGIN_SCOPES = ['server', 'household'] as const;
 export type PluginScopeValue = (typeof PLUGIN_SCOPES)[number];
 
