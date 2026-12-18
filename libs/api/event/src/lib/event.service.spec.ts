@@ -187,8 +187,9 @@ describe('EventService', () => {
       Promise.resolve({ id: `role-${args.where.name}` })) as never);
 
     // An event has no dates unless a test gives it some, so its status read
-    // finds none (#795).
+    // finds none (#795), and no policy unless a test gives it one.
     db.eventOccurrence.findMany.mockResolvedValue([]);
+    db.eventPolicy.findMany.mockResolvedValue([]);
   });
 
   afterEach(() => jest.clearAllMocks());
@@ -249,13 +250,12 @@ describe('EventService', () => {
       });
     });
 
-    // The list embeds every date of each event, unclipped, so each row's
-    // status comes from its own embed with no read of its own.
-    it('serves each row with the status its embedded dates give it (#795)', async () => {
-      db.event.findMany.mockResolvedValue([
-        { ...makeEvent({ id: 'event-1' }), occurrences: [futureDate()] },
-        { ...makeEvent({ id: 'event-2' }), occurrences: [] },
-      ] as never);
+    // Each row's status comes from every one of its dates, read with no
+    // ceiling, while the dates it serves are read under the occurrence
+    // ceiling (#795, #1026).
+    it('serves each row with the status its dates give it (#795)', async () => {
+      db.event.findMany.mockResolvedValue([makeEvent({ id: 'event-1' }), makeEvent({ id: 'event-2' })] as never);
+      db.eventOccurrence.findMany.mockResolvedValue([futureDate()] as never);
 
       const { rows } = await read();
 
@@ -263,14 +263,38 @@ describe('EventService', () => {
         { id: 'event-1', status: EventStatus.Scheduled },
         { id: 'event-2', status: EventStatus.Planning },
       ]);
-      expect(db.eventOccurrence.findMany).not.toHaveBeenCalled();
+    });
+
+    // #1026. The rows' dates and policies are read apart from the events, each
+    // under its own type's ceiling, bound to the page's events, as
+    // `GET /events/:id` reads them.
+    it("reads the page's dates and policies under their own ceilings (#1026)", async () => {
+      db.event.findMany.mockResolvedValue([makeEvent({ id: 'event-1' }), makeEvent({ id: 'event-2' })] as never);
+
+      await read();
+
+      expect(db.event.findMany).toHaveBeenCalledWith(expect.not.objectContaining({ include: expect.anything() }));
+      expect(compose).toHaveBeenCalledWith(ResourceType.EventOccurrence, Action.read, {
+        eventId: { in: ['event-1', 'event-2'] },
+      });
+      expect(compose).toHaveBeenCalledWith(ResourceType.EventPolicy, Action.read, {
+        eventId: { in: ['event-1', 'event-2'] },
+      });
+      expect(db.eventOccurrence.findMany).toHaveBeenCalledWith({
+        where: { eventId: { in: ['event-1', 'event-2'] }, AND: [COND] },
+        orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+      });
+      expect(db.eventPolicy.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { eventId: { in: ['event-1', 'event-2'] }, AND: [COND] } }),
+      );
     });
 
     // Each embedded date carries its live state, and a live one puts its
     // event on, on one clock read in the page's transaction (#1747).
     it('serves each embedded date with its live state, and a row Ongoing while one of its dates is live (#1747)', async () => {
       const opened = { ...futureDate(), openedAt: new Date(Date.now() - 60 * 60 * 1000) };
-      db.event.findMany.mockResolvedValue([{ ...makeEvent({ id: 'event-1' }), occurrences: [opened] }] as never);
+      db.event.findMany.mockResolvedValue([makeEvent({ id: 'event-1' })] as never);
+      db.eventOccurrence.findMany.mockResolvedValue([opened] as never);
 
       const { rows } = await read();
 
@@ -374,22 +398,6 @@ describe('EventService', () => {
       await read();
 
       expect(db.eventAttendee.findMany).not.toHaveBeenCalled();
-    });
-
-    /**
-     * The embedded occurrences carry the same tie-breaker as the dedicated
-     * `GET /events/:eventId/occurrences` read. `sortOrder` is an `Int @default(0)`,
-     * so un-reordered rows share a key, and a tie-less embedded sort would let
-     * `GET /events` and the occurrences route disagree about their order — and
-     * let the embedded order change between requests.
-     */
-    it('orders embedded occurrences totally, matching the dedicated occurrences read', async () => {
-      await read();
-
-      const include = db.event.findMany.mock.calls[0][0]?.include as {
-        occurrences?: { orderBy?: unknown };
-      };
-      expect(include?.occurrences?.orderBy).toEqual([{ sortOrder: 'asc' }, { id: 'asc' }]);
     });
 
     // PROVISIONAL (#395). "The events I attend" has no meaning for an actor

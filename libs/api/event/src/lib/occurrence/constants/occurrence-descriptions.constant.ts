@@ -33,3 +33,13 @@ export const OCCURRENCE_LIVE_DESCRIPTION =
  */
 export const EVENT_LIVE_STATUS_DESCRIPTION =
   'While one of its dates is live, an event’s `status` is `Ongoing`, before its scheduled start too.';
+
+/**
+ * What an event list row's `occurrences` and `policy` hold (#1026): each is
+ * read under its own read permission, as `GET /events/:id` reads them.
+ */
+export const LIST_ROW_PARTS_DESCRIPTION =
+  'Each row’s `occurrences` and `policy` are the dates and policy the actor may read, each checked on its own: ' +
+  '`[]` and `null` for an actor without permission to read them, such as an API key limited to events. `policy` ' +
+  'has the shape `GET /events/:id` serves, with its allowed lists (`allowedPlatformTypes`, `allowedPlatformIds`, ' +
+  '`allowedCategoryIds`). `status` is worked out from every date of the event, whichever of them the actor may read.';

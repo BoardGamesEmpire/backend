@@ -80,6 +80,8 @@ import {
 } from './utils/event-attendance.util';
 import type { EventWithStatus } from './utils/event-status.util';
 import { EVENT_STATUS_DATE_SELECT, withEventStatus, withStatusAndLiveDates } from './utils/event-status.util';
+import type { ListPartsWhere } from './utils/list-row-parts.util';
+import { withListRowParts } from './utils/list-row-parts.util';
 import { lockLiveEvent, shareLiveEvent } from './utils/lock-live-event.util';
 import { rsvpDateFor } from './utils/rsvp-date.util';
 import { pageUpcomingEvents } from './utils/upcoming-events.util';
@@ -117,9 +119,9 @@ export class EventService {
    * event in their households, a friend their friends' `Friends`-visible events
    * and staff every event on the server. The ceiling is still ANDed in, as the
    * limit rather than the answer: for an `apiKey` actor it carries the
-   * key ∩ owner floor. It limits which events are listed, not what each one
-   * embeds: the occurrences and policy below come with every listed event and
-   * are not clipped by their own types' ceilings. An event the list no longer
+   * key ∩ owner floor. It limits which events are listed. Each row's dates and
+   * policy are read apart, under their own types' ceilings, with the status
+   * from every date (`withListRowParts`, #1026). An event the list no longer
    * shows stays readable by id for whoever could read it before. It is
    * narrowed out of the list, not withdrawn.
    *
@@ -129,8 +131,6 @@ export class EventService {
    * `archivedAt: null` joins it unless `includeArchived` asks otherwise: the
    * host put the event away, and it stays readable by id (#795).
    *
-   * Each row's `status` comes from its embedded occurrences, which are every
-   * date of the event, so the list needs no read of its own for it (#795).
    * Each date carries its live state, and every row is worked out on one
    * clock, whose setting is read in the page's snapshot (#1747).
    *
@@ -144,11 +144,11 @@ export class EventService {
    * gets it through its role. An actor who can't read the row, such as a key with
    * no read on attendees, gets `null`.
    *
-   * Rows, count and attendance come from one REPEATABLE READ snapshot, so an
-   * event created or soft-deleted between the statements cannot make `total`
-   * describe a list the caller was not served, and a row's attendance describes
-   * that row. The transaction is interactive because the attendance read needs
-   * the page's ids.
+   * Rows, count, parts and attendance come from one REPEATABLE READ snapshot,
+   * so an event created or soft-deleted between the statements cannot make
+   * `total` describe a list the actor was not served, and a row's parts and
+   * attendance describe that row. The transaction is interactive because the
+   * parts and attendance reads need the page's ids.
    */
   async getEvents(query: ListEventsQueryDto): Promise<PaginatedRows<EventListRow>> {
     const now = new Date();
@@ -162,18 +162,8 @@ export class EventService {
 
     return this.db.$transaction(
       async (tx) => {
-        const rows = await tx.event.findMany({
+        const events = await tx.event.findMany({
           where,
-          include: {
-            // Unbounded: every occurrence of every event on the page, which is
-            // a larger read than the one `GET /events/:eventId/occurrences` was
-            // paginated to avoid. Capping it is #404 — it changes what this
-            // endpoint serves, not how it wraps it.
-            occurrences: {
-              orderBy: OCCURRENCE_ORDER,
-            },
-            policy: true,
-          },
           skip: query.skip,
           take: query.pageSize,
           // `id` breaks ties on `createdAt` so page boundaries hold between requests.
@@ -184,19 +174,18 @@ export class EventService {
 
         const attendance = await readEventAttendance(
           tx,
-          rows.map(({ id }) => id),
+          events.map(({ id }) => id),
           this.ownAttendeeWhere(userId),
         );
 
         const clock = await readLiveClock(tx, now);
 
-        return {
-          rows: withEventAttendance(
-            rows.map((row) => withStatusAndLiveDates(row, clock)),
-            attendance,
-          ),
-          total,
-        };
+        // Unbounded: every date of every event on the page, which is a larger
+        // read than the one `GET /events/:eventId/occurrences` was paginated to
+        // avoid. Capping it is #404's.
+        const rows = await withListRowParts(tx, events, this.listPartsWhere(), clock);
+
+        return { rows: withEventAttendance(rows, attendance), total };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
@@ -219,9 +208,8 @@ export class EventService {
    * and a household delete stamps only the household, so that filter is what
    * keeps the key from listing a deleted household's events (#992).
    *
-   * It limits which events are listed, not what each one embeds, as on
-   * `GET /events`: an actor whose occurrence or policy ceiling is narrower than
-   * its event ceiling, such as a key scoped to events, still gets both here.
+   * Each row's dates and policy are read under their own types' ceilings, as
+   * on `GET /events` (#1026): a key scoped to events gets neither.
    *
    * A household's events aren't first-person, so `resolveScopeSubjectId` doesn't
    * apply: an actor with no user gets the same list, with `attendance` `null`,
@@ -239,7 +227,21 @@ export class EventService {
       { skip: query.skip, take: query.pageSize },
       new Date(),
       this.ownAttendeeWhere(resolveActingUserIdOrNull(this.abilityService)),
+      this.listPartsWhere(),
     );
+  }
+
+  /**
+   * The ceilings a list's rows take their dates and policy under, bound to the
+   * page's events (#1026), as `GET /events/:id` reads each under its own.
+   */
+  private listPartsWhere(): ListPartsWhere {
+    return {
+      occurrences: (eventIds) =>
+        this.scopeComposer.compose(ResourceType.EventOccurrence, Action.read, { eventId: { in: [...eventIds] } }),
+      policies: (eventIds) =>
+        this.scopeComposer.compose(ResourceType.EventPolicy, Action.read, { eventId: { in: [...eventIds] } }),
+    };
   }
 
   /**
@@ -298,6 +300,7 @@ export class EventService {
       { skip: query.skip, take: query.pageSize },
       new Date(),
       this.ownAttendeeWhere(userId),
+      this.listPartsWhere(),
     );
   }
 

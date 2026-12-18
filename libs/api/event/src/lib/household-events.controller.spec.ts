@@ -56,7 +56,13 @@ describe('HouseholdEventsController (#506)', () => {
   });
 
   it('delegates to the service and wraps the rows in the paginated envelope', async () => {
-    const row = { ...makeEvent({ id: 'event-1' }), status: EventStatus.Scheduled, attendance: null, occurrences: [] };
+    const row = {
+      ...makeEvent({ id: 'event-1' }),
+      status: EventStatus.Scheduled,
+      attendance: null,
+      occurrences: [],
+      policy: null,
+    };
     service.getHouseholdEvents.mockResolvedValue({ rows: [row], total: 1 });
     const query = paginationQuery({ limit: 10 });
 

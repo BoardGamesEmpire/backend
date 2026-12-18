@@ -269,7 +269,7 @@ describe('EventController', () => {
 
 /** An event as the lists serve it, with the acting user's attendance (#867) and its dates (#1747). */
 function stubListRow(overrides: Partial<Event> = {}): EventListRow {
-  return { ...stubEvent(overrides), attendance: null, occurrences: [] };
+  return { ...stubEvent(overrides), attendance: null, occurrences: [], policy: null };
 }
 
 /** An event as the service serves it, with its worked-out status (#795). */
