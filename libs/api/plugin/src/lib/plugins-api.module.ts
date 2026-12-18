@@ -7,6 +7,7 @@ import { PluginExceptionFilter } from './filters/plugin-exception.filter';
 import { HouseholdPluginsController } from './household-plugins.controller';
 import { PluginActivityController } from './plugin-activity.controller';
 import { PluginArtifactsController } from './plugin-artifacts.controller';
+import { PluginRegistriesController } from './plugin-registries.controller';
 import { PluginsController } from './plugins.controller';
 import { PluginArtifactUploadInterceptor } from './upload/plugin-artifact-upload.interceptor';
 import { UserPluginsController } from './user-plugins.controller';
@@ -41,7 +42,8 @@ import { UserPluginsController } from './user-plugins.controller';
     // module is not global, so without this the app fails at boot.
     DatabaseModule,
     // The receiver and the installer behind the install ingress's routes (#1094),
-    // and the staging service behind the update staging route (#1096).
+    // the staging service behind the update staging route (#1096), and the
+    // registry catalog behind the browse routes (#1097).
     PluginArtifactsModule,
     // Supplies SupportedLocalesService to the controllers, which refuse a
     // write that stores a presentation in a locale this server does not
@@ -66,6 +68,7 @@ import { UserPluginsController } from './user-plugins.controller';
     HouseholdPluginsController,
     UserPluginsController,
     PluginActivityController,
+    PluginRegistriesController,
   ],
   providers: [PluginExceptionFilter, PluginArtifactUploadInterceptor],
   exports: [AuditContextModule, PluginExceptionFilter],
