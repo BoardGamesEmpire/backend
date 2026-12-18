@@ -106,7 +106,7 @@ const UPLOADED = { path: '/plugins/.incoming/x.tgz', size: 4096, sha256: 'b'.rep
 
 describe('PluginArtifactsController (#1094)', () => {
   let controller: PluginArtifactsController;
-  let receiver: { read: jest.Mock; receiveByLink: jest.Mock; receiveUpload: jest.Mock };
+  let receiver: { read: jest.Mock; receiveByLink: jest.Mock; receiveFromRegistry: jest.Mock; receiveUpload: jest.Mock };
   let installer: { install: jest.Mock };
   let inventory: jest.Mocked<Pick<PluginInventoryService, 'getBySlug' | 'existsUnderCeiling'>>;
   let auditContext: jest.Mocked<Pick<AuditContextService, 'getLocale'>>;
@@ -129,6 +129,7 @@ describe('PluginArtifactsController (#1094)', () => {
   beforeEach(() => {
     receiver = {
       receiveByLink: jest.fn().mockResolvedValue(receipt()),
+      receiveFromRegistry: jest.fn().mockResolvedValue(receipt()),
       receiveUpload: jest.fn().mockResolvedValue(receipt()),
       read: jest.fn().mockResolvedValue(receipt('installed')),
     };
@@ -214,6 +215,65 @@ describe('PluginArtifactsController (#1094)', () => {
       expect((refused as PluginArtifactSourceError).reason).toBe('none');
       expect(receiver.receiveByLink).not.toHaveBeenCalled();
       expect(receiver.receiveUpload).not.toHaveBeenCalled();
+    });
+
+    describe('from a registry entry (#1097)', () => {
+      const REGISTRY_ENTRY = { registrySlug: 'bge-official', slug: 'demo-sink', version: '1.2.0' };
+
+      it('passes a registry entry and the actor to receiveFromRegistry', async () => {
+        await firstValueFrom(controller.post({ registry: REGISTRY_ENTRY }));
+
+        expect(receiver.receiveFromRegistry).toHaveBeenCalledWith({
+          registrySlug: 'bge-official',
+          slug: 'demo-sink',
+          version: '1.2.0',
+          actorId: MOCK_ACTING_USER_ID,
+        });
+        expect(receiver.receiveByLink).not.toHaveBeenCalled();
+        expect(receiver.receiveUpload).not.toHaveBeenCalled();
+      });
+
+      it('passes a checksum sent beside the entry on, for the receiver to cross-check', async () => {
+        await firstValueFrom(controller.post({ registry: REGISTRY_ENTRY, sha256: SHA }));
+
+        expect(receiver.receiveFromRegistry).toHaveBeenCalledWith({
+          registrySlug: 'bge-official',
+          slug: 'demo-sink',
+          version: '1.2.0',
+          expectedSha256: SHA,
+          actorId: MOCK_ACTING_USER_ID,
+        });
+      });
+
+      it('refuses a link and a registry entry together as both', () => {
+        expect.assertions(3);
+        try {
+          controller.post({ url: 'https://example.test/x.tgz', sha256: SHA, registry: REGISTRY_ENTRY });
+        } catch (error) {
+          expect((error as PluginArtifactSourceError).reason).toBe('both');
+        }
+
+        expect(receiver.receiveByLink).not.toHaveBeenCalled();
+        expect(receiver.receiveFromRegistry).not.toHaveBeenCalled();
+      });
+
+      it('refuses a file and a registry entry together as both', () => {
+        expect(() => controller.post({ sha256: SHA, registry: REGISTRY_ENTRY }, UPLOADED)).toThrow(
+          expect.objectContaining({ name: 'PluginArtifactSourceError', reason: 'both' }),
+        );
+        expect(receiver.receiveUpload).not.toHaveBeenCalled();
+        expect(receiver.receiveFromRegistry).not.toHaveBeenCalled();
+      });
+
+      it('treats a null registry as no entry', async () => {
+        const refused = await firstValueFrom(controller.post({ sha256: SHA, registry: null as never })).catch(
+          (error: unknown) => error,
+        );
+
+        expect(refused).toBeInstanceOf(PluginArtifactSourceError);
+        expect((refused as PluginArtifactSourceError).reason).toBe('none');
+        expect(receiver.receiveFromRegistry).not.toHaveBeenCalled();
+      });
     });
 
     it('localizes the manifest text and the checks with the request locale (#1094)', async () => {

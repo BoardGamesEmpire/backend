@@ -780,6 +780,19 @@ describe('PluginExceptionFilter', () => {
       expect(body()['actualSha256']).toBe('b'.repeat(64));
     });
 
+    // The copy for a given checksum tells the server admin to check the link
+    // or file they chose, which is no help when the registry's own entry is
+    // what disagrees with its link (#1097).
+    it('renders a checksum a registry entry lists with its own copy (#1097)', () => {
+      filter.catch(new PluginArtifactChecksumMismatchError('a'.repeat(64), 'b'.repeat(64), 'registry-entry'), host);
+
+      expect(rendered().getStatus()).toBe(Http.UnprocessableEntity);
+      expect(body()['code']).toBe('PLUGIN_ARTIFACT_CHECKSUM_MISMATCH');
+      expect(body()['message']).toBe('t:errors.plugin.artifact_checksum_mismatch_registry_entry');
+      expect(body()['expectedSha256']).toBe('a'.repeat(64));
+      expect(body()['actualSha256']).toBe('b'.repeat(64));
+    });
+
     it('renders an expected value that is not a checksum with a null actual checksum (#1094)', () => {
       filter.catch(new PluginArtifactChecksumMismatchError('nope', null), host);
 

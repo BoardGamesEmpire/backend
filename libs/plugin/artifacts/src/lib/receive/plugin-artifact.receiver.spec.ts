@@ -51,6 +51,8 @@ import {
   PluginArtifactNotFoundError,
   PluginArtifactTooLargeError,
 } from '../artifacts.errors';
+import type { PluginRegistryCatalog, ResolvedRegistryRelease } from '../registry/plugin-registry.catalog';
+import { PluginRegistryEntryNotFoundError, PluginRegistryReleaseMismatchError } from '../registry/registry.errors';
 import type { PluginArtifactStore, RecordReceivedArtifactInput } from '../store/plugin-artifact.store';
 import { PLUGIN_ARTIFACT_TTL_MS } from '../store/plugin-artifact.store';
 import { allocateIncoming } from '../workspace/incoming';
@@ -69,6 +71,7 @@ const UNRESOLVABLE_HOST = 'typo.example.test';
 const PATH = '/demo-sink-1.2.0.tgz';
 const LINK = `https://${HOST}${PATH}`;
 const MANIFEST = { slug: 'demo-sink', version: '1.2.0' };
+const REGISTRY = 'bge-official';
 
 const ENTRIES: PluginTarballEntry[] = [
   { name: 'package/manifest.json', content: JSON.stringify(MANIFEST) },
@@ -195,6 +198,7 @@ describe('PluginArtifactReceiver (#1094)', () => {
   let updates: { assess: jest.Mock };
   let resolver: PluginDirectoryResolverService;
   let authority: { isServerAdmin: jest.Mock };
+  let catalog: { resolveRelease: jest.Mock };
   let db: MockDatabaseService;
   let receiver: PluginArtifactReceiver;
   let bytes: Buffer;
@@ -226,6 +230,7 @@ describe('PluginArtifactReceiver (#1094)', () => {
     // The real resolver: the placed directory must be one it confirms.
     resolver = new PluginDirectoryResolverService(buildPluginModuleOptions({ pluginsRoot: root }));
     authority = { isServerAdmin: jest.fn().mockResolvedValue(true) };
+    catalog = { resolveRelease: jest.fn() };
     db = createMockDatabaseService();
     db.plugin.findUnique.mockResolvedValue(null);
 
@@ -236,12 +241,14 @@ describe('PluginArtifactReceiver (#1094)', () => {
       updates as unknown as PluginUpdateService,
       resolver,
       authority as unknown as PluginGrantAuthorityService,
+      catalog as unknown as PluginRegistryCatalog,
       db as unknown as DatabaseService,
       buildPluginModuleOptions({ pluginsRoot: root }),
     );
 
     bytes = await buildPluginTarball(ENTRIES);
     sha256 = sha256Of(bytes);
+    catalog.resolveRelease.mockResolvedValue(listed());
   });
 
   afterEach(async () => {
@@ -251,6 +258,20 @@ describe('PluginArtifactReceiver (#1094)', () => {
   });
 
   const origin = () => mockAgent.get(`https://${HOST}`);
+
+  /** The release the registry lists for demo-sink 1.2.0: the served bytes, on stable. */
+  const listed = (
+    overrides: Partial<Pick<ResolvedRegistryRelease, 'slug'>> & Partial<ResolvedRegistryRelease['release']> = {},
+  ): ResolvedRegistryRelease => {
+    const { slug = 'demo-sink', ...release } = overrides;
+
+    return {
+      registrySlug: REGISTRY,
+      slug,
+      channel: 'stable',
+      release: { version: '1.2.0', tarballUrl: LINK, sha256, ...release },
+    };
+  };
 
   const serve = (): void => {
     origin().intercept({ path: PATH, method: 'GET' }).reply(200, bytes);
@@ -265,6 +286,15 @@ describe('PluginArtifactReceiver (#1094)', () => {
     await writeFile(archivePath, content);
     return { archivePath, sha256: sha256Of(content), bytes: content.length };
   };
+
+  const fromRegistry = (overrides: Partial<Parameters<PluginArtifactReceiver['receiveFromRegistry']>[0]> = {}) =>
+    receiver.receiveFromRegistry({
+      registrySlug: REGISTRY,
+      slug: 'demo-sink',
+      version: '1.2.0',
+      actorId: ADMIN,
+      ...overrides,
+    });
 
   const byUpload = async (
     overrides: Partial<Parameters<PluginArtifactReceiver['receiveUpload']>[0]> = {},
@@ -795,6 +825,182 @@ describe('PluginArtifactReceiver (#1094)', () => {
         expect(err).toBeInstanceOf(PluginInstallAuthorityError);
         expect(await readFile(archivePath)).toEqual(bytes);
       });
+    });
+  });
+
+  // The third source on the artifact step (#1097): the server looks the entry
+  // up itself and receives its release as a link, so what it records as the
+  // registry is one it consulted.
+  describe('receiveFromRegistry (#1097)', () => {
+    it('records the registry an artifact was received from (#1097)', async () => {
+      serve();
+
+      const receipt = await fromRegistry();
+
+      expect(catalog.resolveRelease).toHaveBeenCalledWith(REGISTRY, 'demo-sink', '1.2.0');
+      expect(receipt.directory.rootDir).toBe(await placedAt());
+      expect(store.recordReceived).toHaveBeenCalledWith(
+        {
+          sha256,
+          slug: 'demo-sink',
+          version: '1.2.0',
+          compressedBytes: bytes.length,
+          url: LINK,
+          registrySlug: REGISTRY,
+          receivedById: ADMIN,
+        },
+        expect.any(Date),
+      );
+      expect(await incoming()).toEqual([]);
+    });
+
+    it("downloads the entry's link under a link's caps and records it without its query (#1097)", async () => {
+      origin()
+        .intercept({ path: `${PATH}?token=s3cret` })
+        .reply(200, bytes);
+      catalog.resolveRelease.mockResolvedValue(listed({ tarballUrl: `${LINK}?token=s3cret` }));
+      const download = jest.spyOn(http, 'download');
+
+      await fromRegistry();
+
+      expect(download).toHaveBeenCalledWith(`${LINK}?token=s3cret`, {
+        destination: expect.stringContaining(join(root, '.incoming')),
+        maxBytes: PLUGIN_ARCHIVE_MAX_COMPRESSED_BYTES,
+        timeoutMs: PLUGIN_ARTIFACT_DOWNLOAD_TIMEOUT_MS,
+      });
+      expect(store.recordReceived).toHaveBeenCalledWith(expect.objectContaining({ url: LINK }), expect.any(Date));
+    });
+
+    it("downloads with the entry's checksum as the expected one (#1097)", async () => {
+      serve();
+      const entrySha256 = sha256Of(Buffer.from('another plugin artifact'));
+      catalog.resolveRelease.mockResolvedValue(listed({ sha256: entrySha256 }));
+
+      const err = await failure(fromRegistry());
+
+      expect(err).toBeInstanceOf(PluginArtifactChecksumMismatchError);
+      expect(err).toMatchObject({ expectedSha256: entrySha256, actualSha256: sha256, source: 'registry-entry' });
+      expect(await exists(join(root, 'demo-sink'))).toBe(false);
+      expect(await incoming()).toEqual([]);
+      expect(store.recordReceived).not.toHaveBeenCalled();
+    });
+
+    it("accepts a sent checksum that matches the entry's, in capitals with spaces around it (#1097)", async () => {
+      serve();
+
+      const receipt = await fromRegistry({ expectedSha256: `  ${sha256.toUpperCase()}\t` });
+
+      expect(receipt.directory.sha256).toBe(sha256);
+      expect(store.recordReceived).toHaveBeenCalledWith(
+        expect.objectContaining({ sha256, registrySlug: REGISTRY }),
+        expect.any(Date),
+      );
+    });
+
+    it("refuses a sent checksum that differs from the entry's before downloading (#1097)", async () => {
+      serve();
+      const download = jest.spyOn(http, 'download');
+      const sent = sha256Of(Buffer.from('another plugin artifact'));
+
+      const err = await failure(fromRegistry({ expectedSha256: sent }));
+
+      expect(err).toBeInstanceOf(PluginArtifactChecksumMismatchError);
+      expect(err).toMatchObject({ expectedSha256: sent, actualSha256: sha256, source: 'registry-entry' });
+      expect(download).not.toHaveBeenCalled();
+      expect(mockAgent.pendingInterceptors()).toHaveLength(1);
+      expect(await exists(join(root, '.incoming'))).toBe(false);
+      expect(store.recordReceived).not.toHaveBeenCalled();
+    });
+
+    // A malformed value is the server admin's own to fix, so it never reaches
+    // the registry: no index is read for it (#1097).
+    it('refuses a sent value that is not a checksum before the registry is contacted or anything downloaded (#1097)', async () => {
+      const download = jest.spyOn(http, 'download');
+
+      const err = await failure(fromRegistry({ expectedSha256: 'not a checksum' }));
+
+      expect(err).toBeInstanceOf(PluginArtifactChecksumMismatchError);
+      expect(err).toMatchObject({ expectedSha256: 'not a checksum', actualSha256: null, source: 'given' });
+      expect(catalog.resolveRelease).not.toHaveBeenCalled();
+      expect(download).not.toHaveBeenCalled();
+    });
+
+    it("refuses an artifact whose slug differs from the entry's and writes no row (#1097)", async () => {
+      serve();
+      catalog.resolveRelease.mockResolvedValue(listed({ slug: 'other-sink' }));
+
+      const err = await failure(fromRegistry({ slug: 'other-sink' }));
+
+      expect(err).toBeInstanceOf(PluginRegistryReleaseMismatchError);
+      expect(err).toMatchObject({ registrySlug: REGISTRY, field: 'slug', listed: 'other-sink', actual: 'demo-sink' });
+      // Refused before placement: nothing under either slug, and the scratch files are gone.
+      expect(await readdir(root)).toEqual(['.incoming']);
+      expect(await incoming()).toEqual([]);
+      expect(installer.assess).not.toHaveBeenCalled();
+      expect(store.recordReceived).not.toHaveBeenCalled();
+    });
+
+    it("refuses an artifact whose version differs from the entry's and writes no row (#1097)", async () => {
+      serve();
+      catalog.resolveRelease.mockResolvedValue(listed({ version: '1.3.0' }));
+
+      const err = await failure(fromRegistry({ version: '1.3.0' }));
+
+      expect(err).toBeInstanceOf(PluginRegistryReleaseMismatchError);
+      expect(err).toMatchObject({ registrySlug: REGISTRY, field: 'version', listed: '1.3.0', actual: '1.2.0' });
+      // The version is read from the placed manifest, so the directory is left for the sweep.
+      expect(await exists(join(await placedAt(), 'manifest.json'))).toBe(true);
+      expect(await incoming()).toEqual([]);
+      expect(store.recordReceived).not.toHaveBeenCalled();
+    });
+
+    it('refuses anyone but a server admin before the registry is consulted (#1097)', async () => {
+      authority.isServerAdmin.mockResolvedValue(false);
+      serve();
+
+      const err = await failure(fromRegistry({ actorId: 'member-1', expectedSha256: 'not a checksum' }));
+
+      expect(err).toBeInstanceOf(PluginInstallAuthorityError);
+      expect(catalog.resolveRelease).not.toHaveBeenCalled();
+      expect(mockAgent.pendingInterceptors()).toHaveLength(1);
+      expect(await exists(join(root, '.incoming'))).toBe(false);
+    });
+
+    it('an entry the registry no longer lists downloads nothing (#1097)', async () => {
+      const gone = new PluginRegistryEntryNotFoundError(REGISTRY, 'demo-sink');
+      catalog.resolveRelease.mockRejectedValue(gone);
+      const download = jest.spyOn(http, 'download');
+
+      await expect(fromRegistry()).rejects.toBe(gone);
+
+      expect(download).not.toHaveBeenCalled();
+      expect(await exists(join(root, '.incoming'))).toBe(false);
+    });
+
+    it("refuses an entry's link that carries credentials before any request (#1097)", async () => {
+      serve();
+      catalog.resolveRelease.mockResolvedValue(listed({ tarballUrl: `https://user:token@${HOST}${PATH}` }));
+
+      const err = await failure(fromRegistry());
+
+      expect(err).toBeInstanceOf(PluginArtifactLinkRefusedError);
+      expect(err).toMatchObject({ reason: 'invalid-link' });
+      expect(mockAgent.pendingInterceptors()).toHaveLength(1);
+      expect(await exists(join(root, '.incoming'))).toBe(false);
+    });
+
+    it('a link or an upload still records no registry (#1097)', async () => {
+      serve();
+
+      await byLink();
+      await byUpload();
+
+      expect(store.recordReceived).toHaveBeenCalledTimes(2);
+      for (const [input] of store.recordReceived.mock.calls) {
+        expect(input).toMatchObject({ registrySlug: null });
+      }
+
+      expect(catalog.resolveRelease).not.toHaveBeenCalled();
     });
   });
 

@@ -80,6 +80,7 @@ import {
   PluginUpdateVersionConflictError,
 } from '@bge/plugin';
 import type {
+  PluginArtifactChecksumSource,
   PluginArtifactDownloadFailure,
   PluginArtifactLinkRefusal,
   PluginRegistryUnreachableReason,
@@ -181,6 +182,16 @@ const LINK_REFUSAL_COPY: Readonly<Record<PluginArtifactLinkRefusal, I18nPath>> =
   'blocked-by-policy': 'errors.plugin.artifact_link_refused_blocked_by_policy',
   'redirect-blocked': 'errors.plugin.artifact_link_refused_redirect_blocked',
   'too-many-redirects': 'errors.plugin.artifact_link_refused_too_many_redirects',
+};
+
+/**
+ * One message per whose checksum a plugin artifact failed to match (#1097). A
+ * checksum a registry entry lists is not one the server admin typed, so its
+ * copy does not tell them to check the link or file they chose.
+ */
+const CHECKSUM_MISMATCH_COPY: Readonly<Record<PluginArtifactChecksumSource, I18nPath>> = {
+  given: 'errors.plugin.artifact_checksum_mismatch',
+  'registry-entry': 'errors.plugin.artifact_checksum_mismatch_registry_entry',
 };
 
 const DOWNLOAD_FAILURE_COPY: Readonly<Record<PluginArtifactDownloadFailure, I18nPath>> = {
@@ -790,7 +801,7 @@ function buildRenderers(): RendererMap {
 
   renders(PluginArtifactChecksumMismatchError, (exception) => ({
     status: Http.UnprocessableEntity,
-    message: t('errors.plugin.artifact_checksum_mismatch'),
+    message: t(CHECKSUM_MISMATCH_COPY[exception.source]),
     fields: { expectedSha256: exception.expectedSha256, actualSha256: exception.actualSha256 },
   }));
 

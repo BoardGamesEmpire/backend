@@ -1204,6 +1204,10 @@ _Avoid_: registry on its own
 The project's own plugin registry, present on every server from the start. It is where official plugins are installed from.
 _Avoid_: default registry, bundled registry
 
+**Registry entry**:
+One plugin as a plugin registry's index lists it, with its releases on each release channel.
+_Avoid_: listing, package
+
 **Registry source**:
 One plugin registry a server reads from. Every server has the official registry, which cannot be removed.
 _Avoid_: registry on its own, source on its own
@@ -1233,7 +1237,7 @@ Adding a plugin to a server, which only server admins do. A household admin can 
 _Avoid_: household install
 
 **Install ingress**:
-The way a plugin's artifact reaches a server to be installed, by link or by upload. A plugin registry, still to come, is the third way.
+The way a plugin's artifact reaches a server to be installed, by link, by upload or from a registry entry.
 _Avoid_: ingress on its own (data pushed to a running plugin comes in through topics)
 
 **Plugin scope**:
