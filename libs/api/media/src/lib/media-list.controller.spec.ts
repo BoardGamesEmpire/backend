@@ -58,7 +58,7 @@ describe('media list envelopes (#372)', () => {
   describe('GET /media', () => {
     it('maps rows to the public shape, then wraps them with the requested paging', async () => {
       const media = { list: jest.fn().mockResolvedValue({ rows: [mediaRow], total: 31 }) };
-      const controller = new MediaObjectController(media as never, {} as never, {} as never);
+      const controller = new MediaObjectController(media as never, {} as never, {} as never, {} as never);
 
       const response = await firstValueFrom(controller.list(paginationQuery({ page: 2, limit: 10 })));
 
@@ -70,7 +70,7 @@ describe('media list envelopes (#372)', () => {
 
     it('reports the service total, not the length of the page it was handed', async () => {
       const media = { list: jest.fn().mockResolvedValue({ rows: [mediaRow], total: 31 }) };
-      const controller = new MediaObjectController(media as never, {} as never, {} as never);
+      const controller = new MediaObjectController(media as never, {} as never, {} as never, {} as never);
 
       const response = (await firstValueFrom(controller.list(paginationQuery({ limit: 10 })))) as {
         pagination: { total: number };
@@ -85,7 +85,7 @@ describe('media list envelopes (#372)', () => {
     // swept type would also fail, for the wrong reason.
     it('builds its envelope under the MediaObject scope guard', async () => {
       const media = { list: jest.fn().mockResolvedValue({ rows: [mediaRow], total: 1 }) };
-      const controller = new MediaObjectController(media as never, {} as never, {} as never);
+      const controller = new MediaObjectController(media as never, {} as never, {} as never, {} as never);
 
       const envelope = ClsServiceManager.getClsService().runWith({}, () =>
         firstValueFrom(controller.list(paginationQuery({ limit: 10 }))),

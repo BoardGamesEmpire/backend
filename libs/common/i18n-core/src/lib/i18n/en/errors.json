@@ -267,7 +267,9 @@
     "too_large": "File exceeds the {maxBytes}-byte limit",
     "invalid": "Invalid file upload",
     "too_many_open": "You already have {max} uploads in progress. Finish or cancel one, then try again.",
-    "not_found": "Upload not found"
+    "not_found": "Upload not found",
+    "type_mismatch": "The file's contents don't match its type ({mimeType}).",
+    "image_unreadable": "The image's size couldn't be read. It may be damaged or not an image."
   },
   "friendship": {
     "not_found": "Friendship with ID {id} not found",

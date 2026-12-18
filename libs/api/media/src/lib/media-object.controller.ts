@@ -19,8 +19,7 @@ import {
 import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiResponse, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { Http } from '@status/codes';
 import { from } from 'rxjs';
-import { map } from 'rxjs/operators';
-import type { UploadedMediaFile } from './dto';
+import { map, switchMap } from 'rxjs/operators';
 import {
   AttachMediaDto,
   ContributeMediaDto,
@@ -34,6 +33,8 @@ import { MediaFileInterceptor } from './interceptors/media-file.interceptor';
 import { MediaLinkService } from './link/link.service';
 import { MediaContributionService } from './media-contribution.service';
 import { MediaObjectService } from './media-object.service';
+import { MediaUploadService } from './upload/media-upload.service';
+import type { StagedMultipartFile } from './upload/staged-file';
 
 const PaginatedMediaResponse = PaginatedResponseDto(MediaObjectResponseDto, 'media');
 
@@ -52,6 +53,7 @@ export class MediaObjectController {
     private readonly media: MediaObjectService,
     private readonly contributions: MediaContributionService,
     private readonly link: MediaLinkService,
+    private readonly uploads: MediaUploadService,
   ) {}
 
   @ApiResponse({
@@ -64,12 +66,15 @@ export class MediaObjectController {
   @CheckPolicies((ability) => ability.can(Action.create, ResourceType.MediaObject))
   @UseInterceptors(MediaFileInterceptor)
   @Post()
-  upload(@UploadedFile() file?: UploadedMediaFile) {
+  upload(@UploadedFile() file?: StagedMultipartFile) {
     if (!file) {
       throw new BadRequestException(t('errors.media_object.file_required'));
     }
 
-    return from(this.media.upload(file)).pipe(map((media) => ({ media: toMediaObjectResponse(media) })));
+    return from(this.uploads.findOwn(file.uploadId)).pipe(
+      switchMap((upload) => this.media.finalizeUpload(upload, { path: file.path, size: BigInt(file.size) })),
+      map(({ media }) => ({ media: toMediaObjectResponse(media) })),
+    );
   }
 
   @ApiResponse({
@@ -87,12 +92,13 @@ export class MediaObjectController {
   )
   @UseInterceptors(MediaFileInterceptor)
   @Post('contribute')
-  uploadAndContribute(@Body() dto: ContributeMediaDto, @UploadedFile() file?: UploadedMediaFile) {
+  uploadAndContribute(@Body() dto: ContributeMediaDto, @UploadedFile() file?: StagedMultipartFile) {
     if (!file) {
       throw new BadRequestException(t('errors.media_object.file_required'));
     }
 
-    return from(this.media.uploadAndContribute(file, dto)).pipe(
+    return from(this.uploads.findOwn(file.uploadId)).pipe(
+      switchMap((upload) => this.media.finalizeUpload(upload, { path: file.path, size: BigInt(file.size) }, dto)),
       map(({ media, contribution }) => ({
         media: toMediaObjectResponse(media),
         contribution: toMediaContributionResponse(contribution),
