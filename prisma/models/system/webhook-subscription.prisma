@@ -8,17 +8,18 @@
 // that key's scope (#723).
 //
 // Status is reason-encoded — no separate `disabledReason`:
-//   Active   delivering
+//   Active   on; delivers what its creator can still receive
 //   Pending  reserved for the future URL-verification handshake; v1 never sets it
 //   Disabled user turned it off
 //   Failed   auto-disabled after consecutive delivery failures
-//   Revoked  (future) creator lost the action an event type requires (#727)
+//
+// A creator who loses the authority to receive keeps an Active subscription
+// that delivers nothing; the API reads say why (`deliveryStoppedBy`, #727).
 enum WebhookSubscriptionStatus {
   Active
   Pending
   Disabled
   Failed
-  Revoked
 
   @@map("webhook_subscription_statuses")
 }

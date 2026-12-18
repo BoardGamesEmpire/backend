@@ -14,7 +14,6 @@ const INVITE_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const WEBHOOK_SUBSCRIPTION_OFF: readonly WebhookSubscriptionStatus[] = [
   WebhookSubscriptionStatus.Disabled,
   WebhookSubscriptionStatus.Failed,
-  WebhookSubscriptionStatus.Revoked,
 ];
 
 /**
