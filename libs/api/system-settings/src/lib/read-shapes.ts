@@ -48,6 +48,10 @@ export const SYSTEM_SETTINGS_SELECT = {
   liveDateAutoEndHours: true,
   gatewayThrottleMaxWaitHours: true,
   selfCheckInHoursBeforeStart: true,
+
+  maxUploadMebibytes: true,
+  maxOpenUploadsPerUser: true,
+  uploadIdleExpiryHours: true,
 } as const satisfies Prisma.SystemSettingSelect;
 
 /**

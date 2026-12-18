@@ -52,6 +52,9 @@ describe('system settings update', () => {
     liveDateAutoEndHours: true,
     gatewayThrottleMaxWaitHours: true,
     selfCheckInHoursBeforeStart: true,
+    maxUploadMebibytes: true,
+    maxOpenUploadsPerUser: true,
+    uploadIdleExpiryHours: true,
   } as const;
 
   /**
@@ -73,6 +76,7 @@ describe('system settings update', () => {
   const MAX_DAYS = 36_500;
   const MAX_NAME_LENGTH = 100;
   const LIVE_DATE_MAX_HOURS = 72;
+  const UPLOAD_LIMITS = { maxUploadMebibytes: 1_048_576, maxOpenUploadsPerUser: 100, uploadIdleExpiryHours: 720 };
   const SELF_CHECK_IN_MAX_HOURS = 12;
 
   /** `a`, unless the row already holds it, so the write always changes the value. */
@@ -159,6 +163,9 @@ describe('system settings update', () => {
         liveDateAutoEndHours: differentFrom(original.liveDateAutoEndHours, 6, 7),
         gatewayThrottleMaxWaitHours: differentFrom(original.gatewayThrottleMaxWaitHours, 48, 72),
         selfCheckInHoursBeforeStart: differentFrom(original.selfCheckInHoursBeforeStart, 0, 5),
+        maxUploadMebibytes: differentFrom(original.maxUploadMebibytes, 512, 256),
+        maxOpenUploadsPerUser: differentFrom(original.maxOpenUploadsPerUser, 5, 6),
+        uploadIdleExpiryHours: differentFrom(original.uploadIdleExpiryHours, 48, 72),
         providerLinkingPolicy: differentFrom(
           original.providerLinkingPolicy,
           ProviderLinkingPolicy.AutomaticWhenVerified,
@@ -292,6 +299,18 @@ describe('system settings update', () => {
       }
     });
 
+    it.each([
+      ['maxUploadMebibytes', UPLOAD_LIMITS.maxUploadMebibytes],
+      ['maxOpenUploadsPerUser', UPLOAD_LIMITS.maxOpenUploadsPerUser],
+      ['uploadIdleExpiryHours', UPLOAD_LIMITS.uploadIdleExpiryHours],
+    ])('answers 400 to %s below one, past its ceiling, or fractional (#62)', async (key, max) => {
+      const admin = await actors.admin();
+
+      for (const value of [0, -1, max + 1, 1.5]) {
+        await expectRefused(admin, { [key]: value });
+      }
+    });
+
     it.each(NOT_NULLABLE)('answers 400 to null for %s, whose column is not nullable', async (key) => {
       await expectRefused(await actors.admin(), { [key]: null });
     });
@@ -343,6 +362,23 @@ describe('system settings update', () => {
 
       await expect(readSettings()).resolves.toEqual(original);
     });
+
+    it.each([
+      ['maxUploadMebibytes', 'max_upload_mebibytes', UPLOAD_LIMITS.maxUploadMebibytes],
+      ['maxOpenUploadsPerUser', 'max_open_uploads_per_user', UPLOAD_LIMITS.maxOpenUploadsPerUser],
+      ['uploadIdleExpiryHours', 'upload_idle_expiry_hours', UPLOAD_LIMITS.uploadIdleExpiryHours],
+    ])(
+      'refuses %s below one or past its ceiling, from a write that skips the PATCH (#62)',
+      async (key, column, max) => {
+        for (const value of [0, max + 1]) {
+          await expect(
+            db.client.systemSetting.update({ where: { id: original.id }, data: { [key]: value } }),
+          ).rejects.toThrow(new RegExp(`system_settings_${column}_range`));
+        }
+
+        await expect(readSettings()).resolves.toEqual(original);
+      },
+    );
 
     it('refuses self check-in hours below zero or past twelve, from a write that skips the PATCH (#1748)', async () => {
       for (const value of [-1, SELF_CHECK_IN_MAX_HOURS + 1]) {

@@ -4,7 +4,7 @@ import { HttpException, Logger, UnsupportedMediaTypeException } from '@nestjs/co
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Http } from '@status/codes';
 import type { Observable } from 'rxjs';
-import { ALLOWED_UPLOAD_MIME_TYPES, MAX_UPLOAD_BYTES } from '../media-mime.policy';
+import { ALLOWED_UPLOAD_MIME_TYPES, MAX_MULTIPART_UPLOAD_BYTES } from '../media-mime.policy';
 
 /**
  * Takes the one file of a media upload, in the field `file`.
@@ -24,7 +24,7 @@ import { ALLOWED_UPLOAD_MIME_TYPES, MAX_UPLOAD_BYTES } from '../media-mime.polic
  * `multipart/mixed`, is a 400 like any other body it can't read.
  */
 export class MediaFileInterceptor extends FileInterceptor('file', {
-  limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 },
+  limits: { fileSize: MAX_MULTIPART_UPLOAD_BYTES, files: 1 },
   fileFilter: (_req: unknown, file: { mimetype: string }, cb: (error: Error | null, acceptFile: boolean) => void) =>
     ALLOWED_UPLOAD_MIME_TYPES.has(file.mimetype)
       ? cb(null, true)
@@ -63,7 +63,7 @@ export class MediaFileInterceptor extends FileInterceptor('file', {
       return new CodedHttpException(
         Http.PayloadTooLarge,
         'UPLOAD_TOO_LARGE',
-        t('errors.upload.too_large', { maxBytes: MAX_UPLOAD_BYTES }),
+        t('errors.upload.too_large', { maxBytes: MAX_MULTIPART_UPLOAD_BYTES }),
         { cause },
       );
     }
