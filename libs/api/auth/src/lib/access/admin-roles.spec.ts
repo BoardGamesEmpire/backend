@@ -1,8 +1,8 @@
 import { adminAc, defaultStatements, userAc } from 'better-auth/plugins/admin/access';
 import {
-  ADMIN_PLUGIN_OPTIONS,
   ADMIN_PLUGIN_ROLES,
   ADMIN_ROLE_STATEMENTS,
+  adminPluginOptions,
   adminRoleWithoutImpersonation,
 } from './admin-roles';
 
@@ -132,8 +132,15 @@ describe('admin plugin role map', () => {
      * absence is asserted here rather than left to a comment.
      */
     it('does not pass adminUserIds, which would short-circuit the role map', () => {
-      expect(Object.keys(ADMIN_PLUGIN_OPTIONS)).toEqual(['roles']);
-      expect('adminUserIds' in ADMIN_PLUGIN_OPTIONS).toBe(false);
+      const options = adminPluginOptions((key) => key);
+
+      expect(Object.keys(options)).toEqual(['roles', 'bannedUserMessage']);
+      expect('adminUserIds' in options).toBe(false);
+    });
+
+    // better-auth's own ban message is fixed English (#1056).
+    it("refuses a banned user with the catalog's message", () => {
+      expect(adminPluginOptions((key) => `rendered:${key}`).bannedUserMessage).toBe('rendered:errors.auth.user_banned');
     });
 
     it('leaves the packaged empty user role in place', () => {

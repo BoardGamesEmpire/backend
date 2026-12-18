@@ -54,6 +54,6 @@ export const APP_SIGN_IN_MESSAGES: Readonly<Record<AppSignInErrorCode, I18nPath>
   [APP_SIGN_IN_CODE_INVALID]: 'errors.auth.app_sign_in_code_invalid',
   [APP_SIGN_IN_UNAVAILABLE]: 'errors.auth.app_sign_in_unavailable',
   [APP_SIGN_IN_LINK_TICKET_INVALID]: 'errors.auth.app_sign_in_link_ticket_invalid',
-  [ACCOUNT_ALREADY_LINKED_TO_DIFFERENT_USER]: 'errors.auth.app_sign_in_link_taken',
+  [ACCOUNT_ALREADY_LINKED_TO_DIFFERENT_USER]: 'errors.auth.provider_link_taken',
   [PROVIDER_NOT_FOUND]: 'errors.auth.app_sign_in_provider_not_found',
 };

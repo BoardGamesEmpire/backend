@@ -41,6 +41,9 @@ const MESSAGES = {
     "That sign-in provider isn't available on this server, so the sign-in was stopped. Choose another way to sign in, or try again later",
   unable_to_link_account:
     "You were signed out of the app before the link finished, so the provider wasn't linked. Sign in again, then link it",
+  // Added at the callback, which better-auth sends bare (#1056).
+  account_already_linked_to_different_user:
+    "That sign-in provider account is already linked to another user on this server, so it wasn't linked to yours",
 } as const;
 
 /** A session credential's cookie: the token, the cached session data or its chunks, or "don't remember me". */
@@ -403,7 +406,7 @@ describe('linking a sign-in provider from a native app (#1049)', () => {
     await expect(db.client.account.count({ where: { accountId: claims.sub } })).resolves.toBe(0);
   });
 
-  it('refuses a provider identity already linked to another user with account_already_linked_to_different_user (#1049)', async () => {
+  it('refuses a provider identity already linked to another user with account_already_linked_to_different_user and a message (#1049, #1056)', async () => {
     const first = await actors.user();
     const second = await actors.user();
     const claims = freshClaims();
@@ -413,6 +416,7 @@ describe('linking a sign-in provider from a native app (#1049)', () => {
 
     expect(queryOf(result.appLocation)).toEqual({
       error: 'account_already_linked_to_different_user',
+      error_description: MESSAGES.account_already_linked_to_different_user,
       state: 'kept',
       iss: await issuer(),
     });

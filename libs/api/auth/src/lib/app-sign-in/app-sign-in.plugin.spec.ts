@@ -595,7 +595,7 @@ describe('appSignIn', () => {
       expect(response.status).toBe(409);
       await expect(response.json()).resolves.toEqual({
         code: 'account_already_linked_to_different_user',
-        message: 'rendered:errors.auth.app_sign_in_link_taken',
+        message: 'rendered:errors.auth.provider_link_taken',
       });
       await expect(accountsOf(auth, user.id)).resolves.toEqual([]);
     });
@@ -618,7 +618,7 @@ describe('appSignIn', () => {
       expect(response.status).toBe(409);
       await expect(response.json()).resolves.toEqual({
         code: 'account_already_linked_to_different_user',
-        message: 'rendered:errors.auth.app_sign_in_link_taken',
+        message: 'rendered:errors.auth.provider_link_taken',
       });
       await expect(accountsOf(auth, user.id)).resolves.toEqual([]);
     });

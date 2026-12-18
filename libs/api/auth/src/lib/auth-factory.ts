@@ -27,7 +27,7 @@ import {
 import type { User } from 'better-auth/types';
 import type { I18nService } from 'nestjs-i18n';
 import process from 'node:process';
-import { ADMIN_PLUGIN_OPTIONS } from './access/admin-roles';
+import { adminPluginOptions } from './access/admin-roles';
 import { createApiKeyRouteBlock } from './api-key-route-block';
 import { appSignIn } from './app-sign-in';
 import type { CompleteAuthStorage } from './auth-storage';
@@ -41,6 +41,7 @@ import { UserCreatedEvent } from './events/auth.events';
 import { createIdTokenGate } from './id-token-gate';
 import { mapOidcProfile, OIDC_SCOPES } from './oidc-profile';
 import { createPasswordReset, passwordResetDeps } from './password-reset';
+import { createProviderCallbackMessages } from './provider-callback-messages';
 import { createProviderEmailGate } from './provider-email-gate';
 import { createProviderLinkFreshness } from './provider-link-freshness';
 import { createProviderLinkingGate, providerLinkingPolicyReader } from './provider-linking-gate';
@@ -179,6 +180,10 @@ export function authFactory(
   const signOutHook = createSignOutHook({ render: gateDeps.render });
   const idTokenGate = createIdTokenGate(gateDeps.render);
   const providerLinkFreshness = createProviderLinkFreshness({ render: gateDeps.render });
+  const providerCallbackMessages = createProviderCallbackMessages({
+    readOAuthState: getOAuthState,
+    render: gateDeps.render,
+  });
   const usernameVariants = createUsernameVariants(prisma);
   const providerEmailGate = createProviderEmailGate(providers, gateDeps.render);
   const providerLinkingGate = createProviderLinkingGate({
@@ -208,7 +213,7 @@ export function authFactory(
     // for every principal while the route and `Session.impersonatedBy` stay in
     // place. `adminUserIds` must never be added here — `hasPermission`
     // short-circuits it ahead of the role map.
-    admin(ADMIN_PLUGIN_OPTIONS),
+    admin(adminPluginOptions(gateDeps.render)),
     anonymous(),
     // The plugin's per-key rate limit is off (#529). Its default, 10 requests
     // a day, was every key's limit, since only a server-side call can set one
@@ -354,6 +359,11 @@ export function authFactory(
           // and betterAuthLogger moves an Error argument into err (#1426).
           context.context.logger.error('INTERNAL_SERVER_ERROR', returned);
         }
+
+        // A provider sign-in's refusal gets a message from the catalog (#1056).
+        // Here, ahead of every plugin's after hook, so app sign-in's return
+        // page passes it on to the app. It throws the redirect it replaces.
+        await providerCallbackMessages.afterRoute(context);
       }),
     },
     secret: options.secret,

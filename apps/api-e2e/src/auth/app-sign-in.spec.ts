@@ -42,6 +42,12 @@ const MESSAGES = {
   APP_SIGN_IN_CODE_INVALID: 'This sign-in code is no longer valid. Start the sign-in again from the app',
   oauth_provider_not_found:
     "That sign-in provider isn't available on this server, so the sign-in was stopped. Choose another way to sign in, or try again later",
+  // Added at the callback to a refusal better-auth sends bare (#1056).
+  unable_to_get_user_info:
+    "Your sign-in provider's answer couldn't be used, so you weren't signed in. Trying again won't help until it's fixed, so tell the server's admin",
+  state_mismatch: "This sign-in expired or was already finished, so it didn't go through. Start signing in again",
+  access_denied:
+    'The sign-in was cancelled or not allowed at your sign-in provider. Try again, or choose another way to sign in',
 } as const;
 
 /** The response to an exchange whose code is gone, unknown, or whose verifier doesn't match. */
@@ -338,7 +344,7 @@ describe('signing in from a native app (#1019)', () => {
       });
     });
 
-    it('passes a cancel at the provider through to the app (#1019)', async () => {
+    it('passes a cancel at the provider through to the app, with this server’s message (#1019, #1056)', async () => {
       const start = await startAppSignIn(baseUrl, { state: 'kept' });
 
       const returnPage = await cancelAtProvider(start);
@@ -346,7 +352,12 @@ describe('signing in from a native app (#1019)', () => {
       const app = await nextLocation(baseUrl, returnPage);
 
       expect(isAppAddress(app)).toBe(true);
-      expect(queryOf(app)).toEqual({ error: 'access_denied', state: 'kept', iss: await issuer() });
+      expect(queryOf(app)).toEqual({
+        error: 'access_denied',
+        error_description: MESSAGES.access_denied,
+        state: 'kept',
+        iss: await issuer(),
+      });
     });
 
     it('signs in through a provider that sends an ID token (#1019)', async () => {
@@ -374,6 +385,7 @@ describe('signing in from a native app (#1019)', () => {
       expect(isAppAddress(result.appLocation)).toBe(true);
       expect(queryOf(result.appLocation)).toEqual({
         error: 'unable_to_get_user_info',
+        error_description: MESSAGES.unable_to_get_user_info,
         state: 'kept',
         iss: await issuer(),
       });
@@ -382,7 +394,8 @@ describe('signing in from a native app (#1019)', () => {
 
     // better-auth's state cookie lasts 300 seconds and its state record ten
     // minutes. A browser back from the provider in between no longer sends the
-    // cookie, and the app learns the sign-in must start again (#1050).
+    // cookie, and the app learns the sign-in must start again, and why (#1050,
+    // #1056).
     it('tells the app when its sign-in outlived the state cookie (#1050)', async () => {
       const start = await startAppSignIn(baseUrl, { state: 'kept' });
       const ticket = await registerTicket(fakeProviderUrl(), claimsOf(freshIdentity()));
@@ -395,7 +408,12 @@ describe('signing in from a native app (#1019)', () => {
       const app = await nextLocation(baseUrl, returnPage);
 
       expect(isAppAddress(app)).toBe(true);
-      expect(queryOf(app)).toEqual({ error: 'state_mismatch', state: 'kept', iss: await issuer() });
+      expect(queryOf(app)).toEqual({
+        error: 'state_mismatch',
+        error_description: MESSAGES.state_mismatch,
+        state: 'kept',
+        iss: await issuer(),
+      });
     });
   });
 
@@ -569,7 +587,12 @@ describe('signing in from a native app (#1019)', () => {
       const exchange = await exchangeAppSignInCode(baseUrl, { code, code_verifier: verifier });
 
       expect(exchange.status).toBe(403);
-      await expect(exchange.json()).resolves.toMatchObject({ code: 'BANNED_USER' });
+      // The catalog's message, not better-auth's fixed English (#1056).
+      await expect(exchange.json()).resolves.toMatchObject({
+        code: 'BANNED_USER',
+        message:
+          "You're banned from this server, so you can't sign in. If you think that's a mistake, contact the server's admin",
+      });
       await expect(apiCacheHas(`auth_active-sessions-${userId}`)).resolves.toBe(false);
     });
   });
