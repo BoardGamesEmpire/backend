@@ -49,7 +49,7 @@ import { assertCreatedChatPolicy } from './chat/chat-policy';
 import { ATTENDEE_ORDER } from './constants/attendee-order.constant';
 import { ATTENDEE_USER_AND_ROLE_INCLUDE } from './constants/attendee-user-and-role.constant';
 import type { CreatedEvent } from './constants/event-create-include.constant';
-import { EVENT_CREATE_ATTENDEE_INCLUDE, EVENT_CREATE_INCLUDE } from './constants/event-create-include.constant';
+import { EVENT_CREATE_ATTENDEE_INCLUDE } from './constants/event-create-include.constant';
 import { NOT_REMOVED } from './constants/not-removed.constant';
 import { OCCURRENCE_ORDER } from './constants/occurrence-order.constant';
 import type { CreateEventDto } from './dto/create-event.dto';
@@ -441,7 +441,11 @@ export class EventService {
     // check below runs (#252). The checks judged the original; a household
     // deleted or an invitee who blocked the creator since must not turn the
     // retry of a create that succeeded into a 404 or a 403.
-    const { row: event, replayed } = await createOrReplay<CreatedEvent & { status: EventStatus }>({
+    //
+    // Both paths hand back the bare row. Its answer is read after the emits
+    // (#1026), so a failure there cannot cost a committed create its
+    // notifications.
+    const { row: committed, replayed } = await createOrReplay<Event>({
       clientRequestId,
       find: (key) => this.findReplayedEvent(userId, key),
       logger: this.logger,
@@ -560,8 +564,6 @@ export class EventService {
                 ],
               },
             },
-
-            include: EVENT_CREATE_INCLUDE,
           });
 
           // Each invitee is sent an invite, not an attendee row: they hold
@@ -592,48 +594,62 @@ export class EventService {
             );
           }
 
-          // The create's dates are new, so none is live, but each is served
-          // on the clock a read would use (#1747).
-          const clock = await readLiveClock(tx, initiatedAt);
-
-          return {
-            event: { ...row, policy: toEventPolicyViewOrNull(row.policy) },
-            invited,
-            clock,
-          };
+          return { row, invited };
         });
 
         sent.events = created.invited.flatMap(({ events }) => events);
         sent.softOverages = created.invited.flatMap(({ softOverages }) => softOverages);
 
-        // The create read back every date it made, with no ceiling.
-        return withStatusAndLiveDates(created.event, created.clock);
+        // The creator's graph was cached by this request, before the host row
+        // existed. Without the eviction they hold no role on the event until the
+        // cache expires. The invitees gain none until they accept (#742), so
+        // theirs stay as they are.
+        //
+        // The eviction is for the creator's own next requests, and for this
+        // one: the answer is read under the abilities built again from the new
+        // graph, as the replay's is (#1026). The webhook dispatcher reads each
+        // subscriber's graph from the database, so it doesn't depend on this
+        // running before the emits (#732).
+        await this.permissions.invalidateUsers([userId]);
+
+        return created.row;
       },
     });
 
-    if (replayed) {
-      // A replay emits nothing (#252): the original emitted once it
-      // committed, and a second round would notify its invitees, announce
-      // its invites (#742) and fire its webhook twice. It has already
-      // evicted, in `findReplayedEvent`.
-      //
-      // Known residual: an original that committed but crashed before its
-      // emits leaves its invitees unnotified, and the replay does not make up
-      // for it. Emitting here would notify twice in the far commoner case
-      // where the original's emits ran, and nothing records which case this is.
-      return event;
+    // A replay emits nothing (#252): the original emitted once it committed,
+    // and a second round would notify its invitees, announce its invites
+    // (#742) and fire its webhook twice. It has already evicted, in
+    // `findReplayedEvent`.
+    //
+    // Known residual: an original that committed but crashed before its emits
+    // leaves its invitees unnotified, and the replay does not make up for it.
+    // Emitting here would notify twice in the far commoner case where the
+    // original's emits ran, and nothing records which case this is.
+    if (!replayed) {
+      this.emitCreated(committed, uniqueInviteIds, initiatedAt, sent);
     }
 
-    // The creator's graph was cached by this request, before the host row
-    // existed. Without the eviction they hold no role on the event until the
-    // cache expires. The invitees gain none until they accept (#742), so
-    // theirs stay as they are.
-    //
-    // The eviction is for the creator's own next requests. The webhook
-    // dispatcher reads each subscriber's graph from the database, so it doesn't
-    // depend on this running before the emits (#732).
-    await this.permissions.invalidateUsers([userId]);
+    // Then the answer, for the create and the replay alike, under abilities
+    // built again from the evicted graph (#1026). It comes after the emits:
+    // the create has committed, so a failure here answers 500 with its
+    // notifications already sent, and the client's retry replays it.
+    await this.abilityService.primeCurrentActor();
 
+    return this.readCreatedEvent(committed);
+  }
+
+  /**
+   * What a fresh create announces once it has committed: the created event
+   * and its webhook, then its invites and the soft quotas they went past
+   * (#742). Read from the committed row, so it doesn't wait on the answer's
+   * read (#1026).
+   */
+  private emitCreated(
+    event: Event,
+    uniqueInviteIds: string[],
+    initiatedAt: Date,
+    sent: { events: InviteDomainEvent[]; softOverages: QuotaSoftOverageEvent[] },
+  ): void {
     this.eventEmitter.emit(
       EventCreatedEvent.eventName,
       new EventCreatedEvent(
@@ -668,30 +684,23 @@ export class EventService {
     // Here rather than in the controller, which cannot tell a replay from a
     // create: a retried create made nothing, and must not log that it did.
     this.logger.log(`Event "${event.title}" (${event.id}) created by user ${event.createdById}`);
-
-    return event;
   }
 
   /**
    * The event a keyed create made under `clientRequestId`, for its replay
-   * (#252), in the shape the create returned it.
+   * (#252). `createEvent` reads its answer with `readCreatedEvent`, in the
+   * shape the create returned it.
    *
    * The row comes back whatever has happened to it since, soft delete
    * included, its own or its household's (#992): it is the creator's own
-   * create, and its outcome. The parts are
-   * other users' data, so each is read under its own type's ceiling, as
-   * `getEventById` reads them (#560), and a removed attendee is left out. A
-   * creator who still hosts the event gets what the create answered; one who
-   * has lost read on it since gets the event and only what they may still
-   * see of it.
+   * create, and its outcome. A creator who still hosts the event gets what
+   * the create answered; one who has lost read on it since gets the event and
+   * only what they may still see of it.
    *
    * A row found here is always a replay, so this is also where the replay
    * evicts, before the parts are read.
    */
-  private async findReplayedEvent(
-    userId: string,
-    clientRequestId: string,
-  ): Promise<(CreatedEvent & { status: EventStatus }) | null> {
+  private async findReplayedEvent(userId: string, clientRequestId: string): Promise<Event | null> {
     const event = await this.db.event.findUnique({
       where: { createdById_clientRequestId: { createdById: userId, clientRequestId } },
     });
@@ -716,42 +725,59 @@ export class EventService {
       Array.from(new Set([userId, ...rows.flatMap(({ userId: id }) => (id === null ? [] : [id]))])),
     );
 
-    // Then this request's abilities are resolved again. They were primed when
-    // it began, which for the loser of a concurrent create is before the
-    // winner committed the host role, and after a crash before the original's
-    // eviction they came from the stale graph. Outside a household that role
-    // is the creator's only read on the parts, so the replay answered with no
-    // attendees and no policy. Re-priming the current actor keeps an API key's
-    // restriction: the key's scope is resolved again with the user's graph.
-    await this.abilityService.primeCurrentActor();
+    // `createEvent` then resolves this request's abilities again. They were
+    // primed when it began, which for the loser of a concurrent create is
+    // before the winner committed the host role, and after a crash before the
+    // original's eviction they came from the stale graph. Outside a household
+    // that role is the creator's only read on the parts, so the replay
+    // answered with no attendees and no policy. Re-priming the current actor
+    // keeps an API key's restriction: the key's scope is resolved again with
+    // the user's graph.
+    return event;
+  }
 
-    // The row is read again with its parts and its status dates, in one
-    // snapshot, as `getEventById` reads them (#795). The row read above came
-    // first, so a cancel committed since would pair its not-yet-cancelled row
-    // with the cancel's dates: a status the event had neither before nor after.
-    // The auto-end hours join the snapshot too, as there (#1747).
+  /**
+   * A created event as `POST /events` answers it, for the create and its
+   * replay alike (#252, #1026): the row, and its dates, attendees and policy,
+   * each read under its own type's ceiling, as `getEventById` reads them
+   * (#560). A removed attendee is left out. A key that may create events but
+   * not read their parts gets `[]` and `null` for them.
+   *
+   * `createEvent` evicts the creator's graph and builds this request's
+   * abilities again first, on both paths. They were built before the host
+   * role existed, and outside a household that role is the creator's only
+   * read on the parts.
+   *
+   * The row is read again with its parts and its status dates, in one
+   * snapshot, as `getEventById` reads them (#795). The row `fallback` carries
+   * was read first, so a cancel committed since would pair its
+   * not-yet-cancelled row with the cancel's dates: a status the event had
+   * neither before nor after. The auto-end hours join the snapshot too, as
+   * there (#1747).
+   */
+  private async readCreatedEvent(fallback: Event): Promise<CreatedEvent & { status: EventStatus }> {
     const now = new Date();
     const [row, occurrences, attendees, policyRow, statusDates, liveSetting] = await this.db.$transaction(
       [
-        this.db.event.findUnique({ where: { id: event.id } }),
+        this.db.event.findUnique({ where: { id: fallback.id } }),
 
         this.db.eventOccurrence.findMany({
-          where: this.scopeComposer.compose(ResourceType.EventOccurrence, Action.read, { eventId: event.id }),
+          where: this.scopeComposer.compose(ResourceType.EventOccurrence, Action.read, { eventId: fallback.id }),
           orderBy: OCCURRENCE_ORDER,
         }),
 
         this.db.eventAttendee.findMany({
           where: this.scopeComposer.compose(ResourceType.EventAttendee, Action.read, {
-            eventId: event.id,
+            eventId: fallback.id,
             ...NOT_REMOVED,
           }),
           include: EVENT_CREATE_ATTENDEE_INCLUDE,
           orderBy: ATTENDEE_ORDER,
         }),
 
-        this.db.eventPolicy.findUnique(eventPolicyReadArgs(this.abilityService, event.id)),
+        this.db.eventPolicy.findUnique(eventPolicyReadArgs(this.abilityService, fallback.id)),
 
-        this.db.eventOccurrence.findMany({ where: { eventId: event.id }, select: EVENT_STATUS_DATE_SELECT }),
+        this.db.eventOccurrence.findMany({ where: { eventId: fallback.id }, select: EVENT_STATUS_DATE_SELECT }),
 
         this.db.systemSetting.findFirst({ select: LIVE_CLOCK_SETTING_SELECT }),
       ],
@@ -759,15 +785,15 @@ export class EventService {
     );
 
     // A delete through the API, the event's or its household's, only stamps
-    // a row, so `row` is here and answers as the doc above says. It is gone
-    // only if the household's row was removed outright since, outside the
-    // API, and the foreign key cascaded to the event; its dates went with it,
-    // and the row read above still names the create.
+    // a row, so `row` is here. It is gone only if the household's row was
+    // removed outright since, outside the API, and the foreign key cascaded
+    // to the event; its dates went with it, and `fallback` still names the
+    // create.
     const clock = toLiveClock(liveSetting, now);
 
     return withEventStatus(
       {
-        ...(row ?? event),
+        ...(row ?? fallback),
         occurrences: occurrences.map((date) => withLiveState(date, clock)),
         attendees,
         policy: toEventPolicyViewOrNull(policyRow),

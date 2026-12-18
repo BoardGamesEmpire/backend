@@ -49,7 +49,7 @@ import {
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { plainToInstance } from 'class-transformer';
 import { browseEventScope } from './browse-event-scope';
-import { EVENT_CREATE_INCLUDE } from './constants/event-create-include.constant';
+import { EVENT_CREATE_ATTENDEE_INCLUDE } from './constants/event-create-include.constant';
 import type { CreateEventDto } from './dto/create-event.dto';
 import { ListEventsQueryDto } from './dto/list-events.query.dto';
 import { EventService } from './event.service';
@@ -1404,31 +1404,47 @@ describe('EventService', () => {
     });
   });
 
-  // From the dates the create reads back, with no read after the commit.
-  it('createEvent serves the status worked out from the dates it reads back (#795)', async () => {
-    db.$transaction.mockImplementation(async (cb: (tx: MockDatabaseService) => unknown) => cb(db));
-    db.event.create.mockResolvedValue(withDates(makeEvent({ id: 'event-1' }), [futureDate()]));
+  // From every date, read after the commit with no ceiling, as the event read
+  // works it out (#795, #1026).
+  it('createEvent serves the status worked out from every date it reads back (#795)', async () => {
+    unwrapTransaction(db);
+    db.event.create.mockResolvedValue(makeEvent({ id: 'event-1' }));
+    db.eventOccurrence.findMany.mockResolvedValue([futureDate()]);
 
     const created = await service.createEvent({ title: 'X' } as CreateEventDto);
 
-    expect(db.eventOccurrence.findMany).not.toHaveBeenCalled();
+    expect(db.eventOccurrence.findMany).toHaveBeenCalledWith({
+      where: { eventId: 'event-1' },
+      select: EVENT_STATUS_DATE_SELECT,
+    });
     expect(created.status).toBe(EventStatus.Scheduled);
   });
 
-  it('createEvent does not filter by abilities', async () => {
-    db.$transaction.mockImplementation(async (cb: (tx: MockDatabaseService) => unknown) => cb(db));
-    db.event.create.mockResolvedValue(withDates({ id: 'event-1', title: 'X' } as Event));
+  // The write takes no read ceiling and reads nothing back; the answer's
+  // parts are read after it, each under its own (#1026).
+  it('createEvent writes with no read ceiling, and reads its answer under the read ceilings (#1026)', async () => {
+    unwrapTransaction(db);
+    db.event.create.mockResolvedValue(makeEvent({ id: 'event-1', title: 'X' }));
 
     await service.createEvent({ title: 'X' } as CreateEventDto);
 
-    expect(abilityService.getCurrentResourceConditions).not.toHaveBeenCalled();
+    expect(db.event.create).toHaveBeenCalledWith(expect.not.objectContaining({ include: expect.anything() }));
+    expect(compose).toHaveBeenCalledWith(ResourceType.EventOccurrence, Action.read, { eventId: 'event-1' });
+    expect(compose).toHaveBeenCalledWith(ResourceType.EventAttendee, Action.read, {
+      eventId: 'event-1',
+      removedAt: null,
+    });
+    expect(db.eventPolicy.findUnique).toHaveBeenCalledWith({
+      where: { eventId: 'event-1', AND: [COND] },
+      include: POLICY_VIEW_INCLUDE,
+    });
   });
 
   // The route's policy check judges a create by type alone, so it passes
   // every user: `create:event` exists for all of them. Which household the
   // event joins is what decides it, and only the service knows that.
   it('createEvent checks the create against the household the event would join', async () => {
-    db.$transaction.mockImplementation(async (cb: (tx: MockDatabaseService) => unknown) => cb(db));
+    unwrapTransaction(db);
     db.$queryRaw.mockResolvedValue([{ id: 'hh-1' }] as never);
     db.event.create.mockResolvedValue(withDates(makeEvent({ id: 'event-1', householdId: 'hh-1' })));
 
@@ -1443,7 +1459,7 @@ describe('EventService', () => {
   // the site Owner's passes for any household. The lock inside the write is
   // what finds the household dead.
   it('createEvent answers 404 and writes nothing when the household is not live at the write', async () => {
-    db.$transaction.mockImplementation(async (cb: (tx: MockDatabaseService) => unknown) => cb(db));
+    unwrapTransaction(db);
     db.$queryRaw.mockResolvedValue([] as never);
 
     await expect(service.createEvent({ title: 'X', householdId: 'hh-gone' } as CreateEventDto)).rejects.toThrow(
@@ -1456,7 +1472,7 @@ describe('EventService', () => {
     // Not omitted: the matcher reads a missing field as `null`, so a subject
     // without it would pass as an event outside any household whatever the
     // write named.
-    db.$transaction.mockImplementation(async (cb: (tx: MockDatabaseService) => unknown) => cb(db));
+    unwrapTransaction(db);
     db.event.create.mockResolvedValue(withDates(makeEvent({ id: 'event-1' })));
 
     await service.createEvent({ title: 'X' } as CreateEventDto);
@@ -1481,7 +1497,7 @@ describe('EventService', () => {
 
   describe('whom createEvent may invite (#546)', () => {
     beforeEach(() => {
-      db.$transaction.mockImplementation(async (cb: (tx: MockDatabaseService) => unknown) => cb(db));
+      unwrapTransaction(db);
       db.event.create.mockResolvedValue(withDates(makeEvent({ id: 'event-1', createdById: 'user-1' })));
       // The event the create just wrote is live under its own share lock.
       db.event.count.mockResolvedValue(1);
@@ -1624,7 +1640,7 @@ describe('EventService', () => {
   // would, in the create's own transaction.
   describe('the invites createEvent sends (#742)', () => {
     beforeEach(() => {
-      db.$transaction.mockImplementation(async (cb: (tx: MockDatabaseService) => unknown) => cb(db));
+      unwrapTransaction(db);
       db.event.create.mockResolvedValue(withDates(makeEvent({ id: 'event-1', title: 'X', createdById: 'user-1' })));
       db.event.count.mockResolvedValue(1);
       abilityService.getActingUserId.mockReturnValue('user-1');
@@ -1699,11 +1715,16 @@ describe('EventService', () => {
 
     it('announces each invite after commit, and warns of the soft quotas they went past (#742)', async () => {
       const steps: string[] = [];
-      db.$transaction.mockImplementation(async (cb: (tx: MockDatabaseService) => unknown) => {
-        const result = await cb(db);
+      // The answer's batch read (#1026) runs after the commit, so it records nothing.
+      db.$transaction.mockImplementation((async (operations: unknown) => {
+        if (Array.isArray(operations)) {
+          return Promise.all(operations);
+        }
+
+        const result = await (operations as (tx: MockDatabaseService) => unknown)(db);
         steps.push('commit');
         return result;
-      });
+      }) as never);
       invites.emit.mockImplementation(() => void steps.push('emit'));
       const overage = { eventName: 'quota.soft-overage' } as unknown as QuotaSoftOverageEvent;
       quotas.consume.mockResolvedValueOnce(UNCONSTRAINED).mockResolvedValueOnce({
@@ -1758,7 +1779,7 @@ describe('EventService', () => {
   });
 
   it('createEvent sends event.event.created.v1 with ids only, keyed on the event', async () => {
-    db.$transaction.mockImplementation(async (cb: (tx: MockDatabaseService) => unknown) => cb(db));
+    unwrapTransaction(db);
     db.$queryRaw.mockResolvedValue([{ id: 'hh-1' }] as never);
     db.event.create.mockResolvedValue(withDates(makeEvent({ id: 'event-1', title: 'X', householdId: 'hh-1' })));
 
@@ -1774,7 +1795,7 @@ describe('EventService', () => {
   });
 
   it('createEvent emits an EventCreatedEvent with the created row snapshot', async () => {
-    db.$transaction.mockImplementation(async (cb: (tx: MockDatabaseService) => unknown) => cb(db));
+    unwrapTransaction(db);
     db.event.create.mockResolvedValue(withDates(makeEvent({ id: 'event-1', title: 'X', createdById: 'user-1' })));
     db.event.count.mockResolvedValue(1);
     abilityService.getActingUserId.mockReturnValue('user-1');
@@ -1792,7 +1813,7 @@ describe('EventService', () => {
   });
 
   it("createEvent dates the host's own attendance at the event's creation (#1027)", async () => {
-    db.$transaction.mockImplementation(async (cb: (tx: MockDatabaseService) => unknown) => cb(db));
+    unwrapTransaction(db);
     db.event.create.mockResolvedValue(withDates(makeEvent({ id: 'event-1', createdById: 'user-1' })));
     abilityService.getActingUserId.mockReturnValue('user-1');
 
@@ -1811,7 +1832,7 @@ describe('EventService', () => {
     const endDate = new Date('2026-11-01T22:00:00.000Z');
 
     beforeEach(() => {
-      db.$transaction.mockImplementation(async (cb: (tx: MockDatabaseService) => unknown) => cb(db));
+      unwrapTransaction(db);
       db.event.create.mockResolvedValue(withDates(makeEvent({ id: 'event-1', createdById: MOCK_ACTING_USER_ID })));
     });
 
@@ -1985,10 +2006,8 @@ describe('EventService', () => {
 
     it('serves the policy it created with its lists as ids (#1268)', async () => {
       const policy = makeEventPolicy('event-1');
-      db.event.create.mockResolvedValue({
-        ...withDates(makeEvent({ id: 'event-1', createdById: MOCK_ACTING_USER_ID })),
-        policy: withPolicyJoinRows(policy),
-      } as never);
+      db.event.create.mockResolvedValue(makeEvent({ id: 'event-1', createdById: MOCK_ACTING_USER_ID }));
+      db.eventPolicy.findUnique.mockResolvedValue(withPolicyJoinRows(policy) as never);
 
       const created = await service.createEvent({ title: 'X' } as CreateEventDto);
 
@@ -2136,7 +2155,7 @@ describe('EventService', () => {
       });
       expect(db.eventAttendee.findMany).toHaveBeenCalledWith({
         where: { eventId: 'event-1', removedAt: null, AND: [COND] },
-        include: EVENT_CREATE_INCLUDE.attendees.include,
+        include: EVENT_CREATE_ATTENDEE_INCLUDE,
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       });
       expect(abilityService.getCurrentResourceConditions).toHaveBeenCalledWith(ResourceType.EventPolicy, Action.read);
@@ -2194,13 +2213,69 @@ describe('EventService', () => {
       ]);
     });
 
-    it('primes the abilities again only on a replay', async () => {
+    // The request's abilities predate the host role, so a fresh create builds
+    // them again after evicting the creator, before it reads its answer
+    // (#1026), as a replay does.
+    it('evicts the creator and primes the abilities again after a fresh create, before reading its answer (#1026)', async () => {
+      const steps: string[] = [];
       db.event.findUnique.mockResolvedValue(null);
-      db.event.create.mockResolvedValue(withDates(makeEvent({ id: 'event-2', createdById: 'user-1' })));
+      db.event.create.mockResolvedValue(makeEvent({ id: 'event-2', createdById: 'user-1' }));
+      permissions.invalidateUsers.mockImplementation(async () => void steps.push('evict'));
+      abilityService.primeCurrentActor.mockImplementation(async () => void steps.push('prime'));
+      abilityService.getCurrentResourceConditions.mockImplementation((type) => {
+        steps.push(`ceiling:${type}`);
+        return [COND];
+      });
 
       await service.createEvent({ title: 'X', clientRequestId: 'k' } as CreateEventDto);
 
-      expect(abilityService.primeCurrentActor).not.toHaveBeenCalled();
+      expect(permissions.invalidateUsers).toHaveBeenCalledWith(['user-1']);
+      expect(steps).toEqual([
+        'evict',
+        'prime',
+        `ceiling:${ResourceType.EventOccurrence}`,
+        `ceiling:${ResourceType.EventAttendee}`,
+        `ceiling:${ResourceType.EventPolicy}`,
+      ]);
+    });
+
+    // The answer is read after the create committed. Its emits go first, so a
+    // failed read answers 500 with the notifications sent, and the retry's
+    // replay, which emits nothing, has nothing left to make up for (#1026).
+    it('emits a fresh create before reading its answer, so a failed read still notifies (#1026)', async () => {
+      const steps: string[] = [];
+      db.event.findUnique.mockResolvedValue(null);
+      db.event.create.mockResolvedValue(makeEvent({ id: 'event-2', createdById: 'user-1' }));
+      emitter.emit.mockImplementation((name) => {
+        steps.push(`emit:${String(name)}`);
+
+        return true;
+      });
+      invites.emit.mockImplementation(() => void steps.push('emit:invites'));
+      quotas.emitSoftOverages.mockImplementation(() => void steps.push('emit:quotas'));
+      abilityService.primeCurrentActor.mockImplementation(async () => void steps.push('prime'));
+      db.$transaction.mockImplementation((async (operations: unknown) => {
+        if (Array.isArray(operations)) {
+          steps.push('read');
+
+          throw new Error('read failed');
+        }
+
+        return (operations as (client: MockDatabaseService) => Promise<unknown>)(db);
+      }) as never);
+
+      await expect(service.createEvent({ title: 'X', clientRequestId: 'k' } as CreateEventDto)).rejects.toThrow(
+        'read failed',
+      );
+
+      expect(steps).toEqual([
+        `emit:${EventCreatedEvent.eventName}`,
+        `emit:${WebhookEventType.EventCreated}`,
+        'emit:invites',
+        'emit:quotas',
+        'prime',
+        'read',
+      ]);
     });
 
     it('emits neither the created event nor its webhook on a replay, so no invitee is notified twice', async () => {
@@ -2271,7 +2346,10 @@ describe('EventService', () => {
 
       await service.createEvent({ title: 'X', clientRequestId: '   ' } as CreateEventDto);
 
-      expect(db.event.findUnique).not.toHaveBeenCalled();
+      // The answer reads the new row back by id (#1026); no lookup by key.
+      expect(db.event.findUnique).not.toHaveBeenCalledWith({
+        where: { createdById_clientRequestId: expect.anything() },
+      });
       expect(db.event.create.mock.calls[0][0].data.clientRequestId).toBeUndefined();
     });
 

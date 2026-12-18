@@ -132,7 +132,10 @@ export class EventController {
     summary: 'Create an event',
     description:
       'The creator joins as its host. Each of `inviteUserIds` is sent an invite and becomes an attendee only by ' +
-      `accepting it (#742), so the event answers with the host as its one attendee. ${OCCURRENCE_LIVE_DESCRIPTION} ${EVENT_LIVE_STATUS_DESCRIPTION}`,
+      'accepting it (#742), so the event answers with the host as its one attendee. Its dates, attendees and ' +
+      'policy are read as `GET /events/:id` reads them, each checked on its own, so an API key that may create ' +
+      'events but not read their parts gets `[]` and `null` for them (#1026). ' +
+      `${OCCURRENCE_LIVE_DESCRIPTION} ${EVENT_LIVE_STATUS_DESCRIPTION}`,
   })
   @ApiResponse({ status: Http.Created, description: 'Event created successfully' })
   @ApiResponse({
