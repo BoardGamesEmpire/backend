@@ -42,6 +42,9 @@ import { ContributeMediaDto, StreamMediaQueryDto, UploadedMediaFile } from './dt
 import { MediaLinkService } from './link/link.service';
 import { MediaContributionService } from './media-contribution.service';
 import { ALLOWED_UPLOAD_MIME_TYPES, INLINE_SAFE_MIME_TYPES } from './media-mime.policy';
+import type { StreamRangeHeaders } from './range/byte-range';
+import { resolveByteRange } from './range/byte-range';
+import { RangeNotSatisfiableException } from './range/range-not-satisfiable.exception';
 
 @Injectable()
 export class MediaObjectService {
@@ -312,13 +315,18 @@ export class MediaObjectService {
    * signature is the authorization. An unknown key returns the SAME 403 as a bad
    * signature so existence isn't leaked to probes; 410 only reaches a caller who
    * presented a cryptographically-valid (i.e. previously-issued) but expired URL.
+   *
+   * Answers `Range` (#62): the stored checksum is the strong entity tag, a single
+   * satisfiable range reads only those bytes, and one outside the file is a 416
+   * that carries the size. The signature is checked first, so an unsigned probe
+   * never learns a size from a 416.
    */
-  async getVerifiedStream(query: StreamMediaQueryDto) {
+  async getVerifiedStream(query: StreamMediaQueryDto, headers: StreamRangeHeaders = {}) {
     const { slug, key, op, exp, sig } = query;
 
     const media = await this.db.mediaObject.findUnique({
       where: { driverSlug_driverKey: { driverSlug: slug, driverKey: key } },
-      select: { ownerId: true, mimeType: true, originalName: true }, // hot path: only what we use
+      select: { ownerId: true, mimeType: true, originalName: true, sizeBytes: true, checksum: true }, // hot path: only what we use
     });
 
     if (!media) {
@@ -342,9 +350,23 @@ export class MediaObjectService {
       throw error;
     }
 
+    // A row's size is whole bytes well inside a double's exact range, as `Content-Length` needs.
+    const size = Number(media.sizeBytes);
+    const etag = `"${media.checksum}"`;
+    const outcome = resolveByteRange(headers.range, headers.ifRange, size, etag);
+    if (outcome.kind === 'unsatisfiable') {
+      throw new RangeNotSatisfiableException(size);
+    }
+
+    const range = outcome.kind === 'partial' ? outcome.range : undefined;
+
     let body: Readable;
+    let metadata: StoredObject;
     try {
-      ({ body } = await this.storage.get({ driverSlug: slug, driverKey: key }));
+      ({ body, metadata } = await this.storage.get(
+        { driverSlug: slug, driverKey: key },
+        range ? { range } : undefined,
+      ));
     } catch (error) {
       // The slug here is signature-bound, so this only runs for a valid URL. An
       // object whose recorded driver is no longer configured (#100) is unservable —
@@ -361,11 +383,25 @@ export class MediaObjectService {
       throw error;
     }
 
+    // The route sends `Content-Length` from the row. Bytes that are shorter than
+    // the row says (truncated on disk after the row was written) would leave the
+    // client waiting for the rest, so the media is unservable, as missing bytes are (#62).
+    if (metadata.size !== media.sizeBytes) {
+      body.destroy();
+      this.logger.error(
+        `Media ${slug}/${key} holds ${metadata.size} bytes but its row records ${media.sizeBytes}; refusing to serve it`,
+      );
+      throw new NotFoundException(t('errors.media_object.not_found_generic'));
+    }
+
     const inline = INLINE_SAFE_MIME_TYPES.has(media.mimeType);
     return {
       stream: body,
       contentType: media.mimeType,
       contentDisposition: formatContentDisposition(inline ? 'inline' : 'attachment', media.originalName ?? 'download'),
+      size,
+      etag,
+      range,
     };
   }
 
