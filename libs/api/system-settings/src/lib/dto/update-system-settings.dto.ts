@@ -90,6 +90,33 @@ export const GATEWAY_THROTTLE_MAX_WAIT_HOURS = { min: 1, max: 168 } as const;
  */
 export const SELF_CHECK_IN_HOURS_BEFORE_START = { min: 0, max: 12 } as const;
 
+/**
+ * The largest file one upload may carry, in mebibytes: from one up to a tebibyte
+ * (#62, #1251). The default (1 GiB) lives in the schema. The setting is in
+ * mebibytes and not bytes because a byte count past 2 GiB does not fit the
+ * settings JSON's plain numbers. A CHECK constraint holds the column to the
+ * same range (migration 20261218120000_media_uploads), so a change here needs a
+ * migration too.
+ */
+export const MAX_UPLOAD_MEBIBYTES = { min: 1, max: 1_048_576 } as const;
+
+/**
+ * How many uploads one user may have in progress at once (#62, #1251). The
+ * default lives in the schema. A CHECK constraint holds the column to the same
+ * range (migration 20261218120000_media_uploads), so a change here needs a
+ * migration too.
+ */
+export const MAX_OPEN_UPLOADS_PER_USER = { min: 1, max: 100 } as const;
+
+/**
+ * How long an upload may sit without a byte arriving before it expires, in
+ * hours: at least one, and at most thirty days (#62, #1251). The default lives
+ * in the schema. A CHECK constraint holds the column to the same range
+ * (migration 20261218120000_media_uploads), so a change here needs a migration
+ * too.
+ */
+export const UPLOAD_IDLE_EXPIRY_HOURS = { min: 1, max: 720 } as const;
+
 /** Long enough for any host name (253), a user name or an address (254). */
 const MAX_MAIL_SETTING_LENGTH = 255;
 
@@ -354,6 +381,42 @@ export class UpdateSystemSettingsDto {
   @Min(SELF_CHECK_IN_HOURS_BEFORE_START.min, { message: i18nValidationMessage('validation.min') })
   @Max(SELF_CHECK_IN_HOURS_BEFORE_START.max, { message: i18nValidationMessage('validation.max') })
   selfCheckInHoursBeforeStart?: number;
+
+  @ApiPropertyOptional({
+    description:
+      'The largest file one upload may carry, in mebibytes. A file sent in a single multipart request is also held to 50 MiB. A change applies to the next upload.',
+    minimum: MAX_UPLOAD_MEBIBYTES.min,
+    maximum: MAX_UPLOAD_MEBIBYTES.max,
+  })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsInt({ message: i18nValidationMessage('validation.isInt') })
+  @Min(MAX_UPLOAD_MEBIBYTES.min, { message: i18nValidationMessage('validation.min') })
+  @Max(MAX_UPLOAD_MEBIBYTES.max, { message: i18nValidationMessage('validation.max') })
+  maxUploadMebibytes?: number;
+
+  @ApiPropertyOptional({
+    description:
+      'How many uploads one user may have in progress at once. An upload counts from when it opens until it finishes, is cancelled or expires. A change applies to the next upload.',
+    minimum: MAX_OPEN_UPLOADS_PER_USER.min,
+    maximum: MAX_OPEN_UPLOADS_PER_USER.max,
+  })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsInt({ message: i18nValidationMessage('validation.isInt') })
+  @Min(MAX_OPEN_UPLOADS_PER_USER.min, { message: i18nValidationMessage('validation.min') })
+  @Max(MAX_OPEN_UPLOADS_PER_USER.max, { message: i18nValidationMessage('validation.max') })
+  maxOpenUploadsPerUser?: number;
+
+  @ApiPropertyOptional({
+    description:
+      'How long an upload may sit without a byte arriving before it expires and its staged file is removed, in hours. A change applies to the next upload.',
+    minimum: UPLOAD_IDLE_EXPIRY_HOURS.min,
+    maximum: UPLOAD_IDLE_EXPIRY_HOURS.max,
+  })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsInt({ message: i18nValidationMessage('validation.isInt') })
+  @Min(UPLOAD_IDLE_EXPIRY_HOURS.min, { message: i18nValidationMessage('validation.min') })
+  @Max(UPLOAD_IDLE_EXPIRY_HOURS.max, { message: i18nValidationMessage('validation.max') })
+  uploadIdleExpiryHours?: number;
 
   @ApiPropertyOptional({
     description:

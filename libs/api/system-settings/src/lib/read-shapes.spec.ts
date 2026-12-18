@@ -57,6 +57,9 @@ describe('system settings read shape', () => {
         'gatewayThrottleMaxWaitHours',
         'selfCheckInHoursBeforeStart',
         'pluginReleaseChannels',
+        'maxUploadMebibytes',
+        'maxOpenUploadsPerUser',
+        'uploadIdleExpiryHours',
       ].sort(),
     );
   });

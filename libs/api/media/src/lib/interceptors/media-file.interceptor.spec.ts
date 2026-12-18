@@ -16,7 +16,7 @@ import { Test } from '@nestjs/testing';
 import { request as httpRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { UploadedMediaFile } from '../dto';
-import { MAX_UPLOAD_BYTES } from '../media-mime.policy';
+import { MAX_MULTIPART_UPLOAD_BYTES } from '../media-mime.policy';
 import { MediaFileInterceptor } from './media-file.interceptor';
 
 const MULTIPART = { 'content-type': 'multipart/form-data; boundary=BGE' };
@@ -128,20 +128,22 @@ describe('MediaFileInterceptor (#1605)', () => {
   });
 
   it('takes a file of exactly the size limit (#1605)', async () => {
-    const response = await post(form('file', 'image/png', Buffer.alloc(MAX_UPLOAD_BYTES)));
+    const response = await post(form('file', 'image/png', Buffer.alloc(MAX_MULTIPART_UPLOAD_BYTES)));
 
     expect(response.status).toBe(201);
-    expect(received?.size).toBe(MAX_UPLOAD_BYTES);
+    expect(received?.size).toBe(MAX_MULTIPART_UPLOAD_BYTES);
   });
 
   it('answers a file over the size limit with 413 UPLOAD_TOO_LARGE, naming the limit (#1605)', async () => {
-    const response = await post(form('file', 'image/png', Buffer.alloc(MAX_UPLOAD_BYTES + 1)));
+    const response = await post(form('file', 'image/png', Buffer.alloc(MAX_MULTIPART_UPLOAD_BYTES + 1)));
     const body = await response.text();
 
     expect(response.status).toBe(413);
     expect(JSON.parse(body)).toEqual(
       onTheWire(
-        errorEnvelope(413, t('errors.upload.too_large', { maxBytes: MAX_UPLOAD_BYTES }), { code: 'UPLOAD_TOO_LARGE' }),
+        errorEnvelope(413, t('errors.upload.too_large', { maxBytes: MAX_MULTIPART_UPLOAD_BYTES }), {
+          code: 'UPLOAD_TOO_LARGE',
+        }),
       ),
     );
     expect((caught as Error).cause).toMatchObject({ code: 'LIMIT_FILE_SIZE', message: 'File too large' });

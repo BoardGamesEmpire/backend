@@ -35,6 +35,9 @@ const NOT_NULLABLE = [
   'providerLinkingPolicy',
   'gatewayThrottleMaxWaitHours',
   'pluginReleaseChannels',
+  'maxUploadMebibytes',
+  'maxOpenUploadsPerUser',
+  'uploadIdleExpiryHours',
 ];
 
 const DAY_COUNTS = ['feedbackReportRetentionDays', 'contributionReclaimDays', 'auditLogRetentionDays'];
@@ -60,6 +63,9 @@ describe('UpdateSystemSettingsDto', () => {
       eventInviteePolicy: 'Friends',
       gatewayThrottleMaxWaitHours: 48,
       pluginReleaseChannels: ['Stable', 'Beta'],
+      maxUploadMebibytes: 2048,
+      maxOpenUploadsPerUser: 5,
+      uploadIdleExpiryHours: 48,
     };
 
     expect(await keysFor(payload)).toEqual({});
@@ -202,6 +208,35 @@ describe('UpdateSystemSettingsDto', () => {
       const { errors } = await validateAsThePipeDoes({ gatewayThrottleMaxWaitHours: 'a day' });
 
       expect(errors.map((error) => error.property)).toEqual(['gatewayThrottleMaxWaitHours']);
+    });
+  });
+
+  describe.each([
+    ['maxUploadMebibytes', 1, 1_048_576],
+    ['maxOpenUploadsPerUser', 1, 100],
+    ['uploadIdleExpiryHours', 1, 720],
+  ])('%s (#62)', (property, min, max) => {
+    it.each([min, max])('accepts %d', async (value) => {
+      expect(await keysFor({ [property]: value })).toEqual({});
+    });
+
+    it.each([
+      [0, 'min'],
+      [-1, 'min'],
+      [max + 1, 'max'],
+    ])('refuses %d, outside the range', async (value, rule) => {
+      expect(await keysFor({ [property]: value })).toEqual({ [`${property}.${rule}`]: `validation.${rule}` });
+    });
+
+    it('refuses a fraction', async () => {
+      expect(await keysFor({ [property]: 1.5 })).toEqual({ [`${property}.isInt`]: 'validation.isInt' });
+    });
+
+    it('reads a numeric string as the number, as the pipe converts it', async () => {
+      const { dto, errors } = await validateAsThePipeDoes({ [property]: String(max) });
+
+      expect(errors).toEqual([]);
+      expect(dto[property as 'maxUploadMebibytes']).toBe(max);
     });
   });
 
