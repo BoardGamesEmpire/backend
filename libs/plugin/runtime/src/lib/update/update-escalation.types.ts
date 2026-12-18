@@ -26,6 +26,8 @@ export type UpdateEscalation =
    * A permission with an existing consent decision now carries a HIGHER
    * catalog risk than the one shown when the unit decided — the stored
    * `decidedRiskLevel` is the comparison baseline, never a reconstruction.
+   * One per permission, consent scope and decided risk, however many units
+   * decided it there (#1370).
    */
   | {
       readonly currentRiskLevel: RiskLevel;

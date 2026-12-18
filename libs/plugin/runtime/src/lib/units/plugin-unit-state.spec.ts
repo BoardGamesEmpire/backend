@@ -103,6 +103,16 @@ describe('derivePluginUnitState (#1149)', () => {
       },
       'on',
     ],
+    [
+      'a required permission nobody can grant here reads review_pending, as any outstanding required one does (#1827)',
+      { ...base, standing: { outstanding: [check({ kind: 'ungrantable' })], optionalOff: [] } },
+      'review_pending',
+    ],
+    [
+      'an optional permission nobody can grant here reads on: only its feature is off (#1827)',
+      { ...base, standing: { outstanding: [], optionalOff: [check({ kind: 'ungrantable', required: false })] } },
+      'on',
+    ],
   ])('%s', (_label, input, expected) => {
     expect(derivePluginUnitState(input)).toBe(expected);
   });

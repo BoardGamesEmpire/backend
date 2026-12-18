@@ -3,10 +3,12 @@ import type { RiskLevel } from '../client';
 import { PluginGrantScope } from '../client';
 import { UNIT_ID_COLUMNS } from '../generated/unit-id-columns';
 import { riskCovers } from '../utils/risk-ordering';
+import { isAttendanceOnly } from './attendance-only';
 import { parseTemplate } from './catalog-guards';
 import type { PermissionRuleColumns } from './catalog-reconcile-plan';
 import { matchesCatalogRule } from './catalog-reconcile-plan';
 import { PERMISSION_CATALOG } from './permission.catalog';
+import { isPluginAdministration } from './plugin-administration';
 import type { PermissionSeedDefinition } from './seed-definitions';
 
 /** The decision scopes below server, where a single unit's consent decides. */
@@ -85,8 +87,9 @@ export const CONSENT_UNIT_BINDING_REFUSAL =
  * matching row must satisfy: `field: '{{ unit.householdId }}'` or
  * `field: { equals: ... }`, at the top level or inside `AND`, directly or
  * through an `is` or `some` relation filter. The equality must be on a column
- * that holds that unit's id: a foreign key to Household or User, or that
- * model's own `id`. Each field is judged against the model its filter is on,
+ * that holds the id of the unit a row belongs to: a foreign key to
+ * Household or User named `householdId`, `userId` or `ownerId`, or that
+ * model's own `id` (#1138). Each field is judged against the model its filter is on,
  * the permission's subject at the top level and the related model under `is`
  * or `some`, as the generated `UNIT_ID_COLUMNS` records them (#994). Anything
  * else binds nothing:
@@ -99,9 +102,12 @@ export const CONSENT_UNIT_BINDING_REFUSAL =
  *   `not`, `isNot`, `every` or `none`, or behind a range or text operator. The
  *   variable is there, but rows outside the unit still match.
  * - The id on any other field: a text field, another model's own `id`, a
- *   column that holds the other unit's id, or a field that holds an id by
- *   convention but has no foreign key. A row whose text is set to the id would
- *   match. So does a subject the schema has no model for (`all`, or a
+ *   column that holds the other unit's id, a foreign key that records who
+ *   created, approved or borrowed a row rather than whose it is
+ *   (`createdById`, #1138) or the relation such a key backs, from either
+ *   side (`createdBy`, User's `eventsCreated`), or a field that holds an id
+ *   by convention but has no foreign key. A row whose text is set to the id
+ *   would match. So does a subject the schema has no model for (`all`, or a
  *   resource type such as Campaign), which has no id column at all.
  * - A section anywhere in the conditions, even one that leaves the id alone:
  *   a section can span fields or keys, and rendering it can drop the equality.
@@ -156,41 +162,91 @@ export function isWildcardSubject(permission: { readonly subject: string }): boo
 }
 
 /**
- * What a consent decision does with a core permission as it stands, the first
- * that applies:
+ * Why no consent decision at a scope can confer a core permission as it
+ * stands, risk aside, the first that applies:
  *
+ * - `plugin-administration`: the permission administers plugins
+ *   ({@link isPluginAdministration}). A plugin holding one could approve
+ *   grants for itself.
+ * - `attendance-only`: the permission is on a resource type only event
+ *   attendance reaches (`isAttendanceOnly`, #1543). No plugin attends an
+ *   event, and its ability denies the type after every allow.
  * - `wildcard-subject`: the permission is written against every resource type
  *   ({@link isWildcardSubject}).
  * - `unit-unbound`: a household or user decision on a permission that unit's
  *   consent cannot bind to the unit ({@link bindsConsentUnit}).
- * - `stale-consent`: the decision was made under a lower risk level than the
- *   permission carries now (`riskCovers`).
- * - `confers`: none of these.
+ *
+ * Consent refuses all four when it is given, so a decided permission carrying
+ * one changed after consent: in a newer version of the server, or by the
+ * Owner's edit (#772).
  */
-export type ConsentDecisionVerdict = 'confers' | 'wildcard-subject' | 'unit-unbound' | 'stale-consent';
+export type ConsentRefusal = 'attendance-only' | 'plugin-administration' | 'unit-unbound' | 'wildcard-subject';
 
 /**
- * The per-decision checks the plugin ability read applies to a granted
- * consent decision on a core permission (`PermissionsService`, #60, #591),
- * shared with the permission catalog's count of the decisions an edit stops
- * conferring (#772), so the two cannot disagree on what an edit takes from a
- * plugin. The rest is each caller's to settle first: that the decision is
- * granted, its plugin and unit serve, the plugin's active manifest requests
- * the permission, and the permission is not retired.
+ * What a consent decision does with a permission's risk: `stale-consent` when
+ * the decision was made under a lower risk level than the permission carries
+ * now (`riskCovers`), `confers` otherwise.
+ */
+export type ConsentRiskVerdict = 'confers' | 'stale-consent';
+
+/** What a consent decision does with a core permission as it stands: a {@link ConsentRefusal}, or the risk's verdict. */
+export type ConsentDecisionVerdict = ConsentRefusal | ConsentRiskVerdict;
+
+/**
+ * Why no consent decision at `scope` can confer the core permission, or `null`
+ * when one can. It reads no risk, so it also answers whether the permission
+ * can be granted at all (#1206). Server scope needs no unit binding: server
+ * consent is server-wide authority.
+ */
+export function consentRefusal(
+  permission: PermissionRuleColumns & { readonly slug: string },
+  scope: PluginGrantScope,
+): ConsentRefusal | null {
+  if (isPluginAdministration(permission)) {
+    return 'plugin-administration';
+  }
+
+  if (isAttendanceOnly(permission.subject)) {
+    return 'attendance-only';
+  }
+
+  if (isWildcardSubject(permission)) {
+    return 'wildcard-subject';
+  }
+
+  if (scope !== PluginGrantScope.Server && !bindsConsentUnit(permission, scope)) {
+    return 'unit-unbound';
+  }
+
+  return null;
+}
+
+/**
+ * Whether a decision made at `decidedRiskLevel` still covers a permission
+ * carrying `currentRiskLevel`. The whole rule for a declared permission, which
+ * is enveloped to its plugin, and the last step for a core one.
+ */
+export function judgeConsentRisk(decidedRiskLevel: RiskLevel, currentRiskLevel: RiskLevel): ConsentRiskVerdict {
+  return riskCovers(decidedRiskLevel, currentRiskLevel) ? 'confers' : 'stale-consent';
+}
+
+/**
+ * Whether a granted consent decision confers a core permission as it stands:
+ * {@link consentRefusal}, then {@link judgeConsentRisk}. Every reader of a
+ * consent decision applies it, the plugin ability read (`PermissionsService`,
+ * #60, #591), the permission catalog's count of the decisions an edit stops
+ * conferring (#772) and the plugin runtime's consent standing (#1206), so they
+ * cannot disagree. The rest is each caller's to settle first: that the
+ * decision is granted, its plugin and unit serve, the plugin's active manifest
+ * requests the permission, and the permission is not retired.
  */
 export function judgeConsentDecision(
   permission: PermissionRuleColumns & { readonly riskLevel: RiskLevel; readonly slug: string },
   decision: { readonly decidedRiskLevel: RiskLevel; readonly scopeType: PluginGrantScope },
 ): ConsentDecisionVerdict {
-  if (isWildcardSubject(permission)) {
-    return 'wildcard-subject';
-  }
-
-  if (decision.scopeType !== PluginGrantScope.Server && !bindsConsentUnit(permission, decision.scopeType)) {
-    return 'unit-unbound';
-  }
-
-  return riskCovers(decision.decidedRiskLevel, permission.riskLevel) ? 'confers' : 'stale-consent';
+  return (
+    consentRefusal(permission, decision.scopeType) ?? judgeConsentRisk(decision.decidedRiskLevel, permission.riskLevel)
+  );
 }
 
 /**

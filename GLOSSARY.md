@@ -1318,7 +1318,7 @@ A permission a plugin asks for and cannot work without: a server admin cannot re
 _Avoid_: mandatory
 
 **Consent standing**:
-What a consent unit still owes a plugin under the current manifest and today's risk levels: the required permissions that do not confer and the optional ones that are off. Worked out when read, never stored.
+What a consent unit still owes a plugin under the current manifest and today's risk levels: the required permissions that do not confer and the optional ones that are off. Each says why: never asked, refused, risk raised, owed by another scope, or ungrantable, which no answer from anyone can fix until a server admin or a plugin update changes the permission. Worked out when read, never stored.
 _Avoid_: late acceptance
 
 **Consent decision**:

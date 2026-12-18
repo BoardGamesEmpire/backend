@@ -51,7 +51,8 @@ export class UpdateEscalationDto {
     description:
       'What the update asks for that the active version does not. new-permission: a permission the active ' +
       'version does not request. permission-promoted-to-required: an optional permission becomes required. ' +
-      'risk-escalated: a decided permission now carries a higher risk than when it was decided. ' +
+      'risk-escalated: a decided permission now carries a higher risk than when it was decided, listed once ' +
+      'for each consent scope and earlier risk however many units decided it. ' +
       'outbound-domain-added: a domain the plugin will reach. outbound-domains-configured: the plugin will reach ' +
       'whatever domains a server admin configures, instead of a list. consent-scope-changed: another consent ' +
       'scope now answers a permission. writes-core-added: a core model the plugin will write.',

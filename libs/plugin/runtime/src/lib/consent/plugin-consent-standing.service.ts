@@ -112,8 +112,11 @@ export class PluginConsentStandingService {
    * Ownership is asked first: a server-consented check seen from a household
    * or user is a server admin's to answer whatever its row says, so the unit is
    * told the cure lies elsewhere rather than offered a decision it cannot
-   * make (#1147). A missing classification reads as `never_asked`, the same
-   * as the classifier's own "no row" pending.
+   * make (#1147). A refusal is the unit's own answer, so it stands even on a
+   * permission nobody can grant any more. Otherwise a permission nobody can
+   * grant reads `ungrantable`, so the unit isn't asked for a decision every
+   * consent act would refuse (#1827). A missing classification reads as
+   * `never_asked`, the same as the classifier's own "no row" pending.
    */
   private kindOf(
     check: NormalizedPermissionRequest,
@@ -126,6 +129,10 @@ export class PluginConsentStandingService {
 
     if (classified?.decision === 'denied') {
       return 'refused';
+    }
+
+    if (classified !== undefined && classified.ungrantable !== null) {
+      return 'ungrantable';
     }
 
     if (classified?.staleRisk === true) {

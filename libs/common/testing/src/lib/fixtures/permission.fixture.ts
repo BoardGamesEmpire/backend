@@ -65,7 +65,11 @@ export const UNIT_BOUND_RULES: Readonly<Record<'Household' | 'User', UnitRule>> 
 
 /**
  * The consent unit's id on a field that holds no unit id, directly and through
- * a relation (#994). Every consent seam must refuse each of these.
+ * a relation (#994), or on a foreign key that doesn't mean ownership, as a
+ * column or through the relation it backs, from either side (#1138). Every
+ * consent seam must refuse each of these. A household has no such column:
+ * `householdId` is its only foreign key, so it meets one only from the other
+ * side of a relation.
  */
 export const UNIT_ID_OFF_ID_COLUMN_RULES: Readonly<
   Record<'Household' | 'User', readonly (UnitRule & { readonly label: string })[]>
@@ -77,6 +81,11 @@ export const UNIT_ID_OFF_ID_COLUMN_RULES: Readonly<
       subject: 'Event',
       conditions: { household: { is: { name: '{{ unit.householdId }}' } } },
     },
+    {
+      label: 'the other side of an audit relation',
+      subject: 'User',
+      conditions: { eventsCreated: { some: { householdId: '{{ unit.householdId }}' } } },
+    },
   ],
   User: [
     { label: 'a text field', subject: 'Household', conditions: { name: '{{ unit.userId }}' } },
@@ -84,6 +93,18 @@ export const UNIT_ID_OFF_ID_COLUMN_RULES: Readonly<
       label: 'a text field through some',
       subject: 'Household',
       conditions: { members: { some: { user: { is: { username: '{{ unit.userId }}' } } } } },
+    },
+    // A foreign key to User that records who made the row, not who owns it (#1138).
+    { label: 'an audit column', subject: 'Event', conditions: { createdById: '{{ unit.userId }}' } },
+    {
+      label: 'an audit column through is',
+      subject: 'Event',
+      conditions: { household: { is: { createdById: '{{ unit.userId }}' } } },
+    },
+    {
+      label: 'an audit relation',
+      subject: 'Event',
+      conditions: { createdBy: { is: { id: '{{ unit.userId }}' } } },
     },
   ],
 };

@@ -1,6 +1,6 @@
 import type { PluginUnit } from '@bge/actor-context';
 import { assertNeverPluginUnit } from '@bge/actor-context';
-import type { RiskLevel } from '@bge/database';
+import type { Permission, RiskLevel } from '@bge/database';
 import type { PluginConsentScopeValue } from '@boardgamesempire/plugin-manifest';
 import type { ConsentUngrantableCause } from '../grants/consent-grantability';
 
@@ -40,6 +40,12 @@ export const unitOwnsConsentScope = (consentScope: PluginConsentScopeValue, unit
  */
 export const unitConsumesConsentScope = (consentScope: PluginConsentScopeValue, unit: PluginUnit): boolean =>
   consentScope === 'server' || unitOwnsConsentScope(consentScope, unit);
+
+/** The catalog columns the consent rule reads off a core permission row. */
+export type ConsentCatalogPermission = Pick<
+  Permission,
+  'action' | 'conditions' | 'fields' | 'inverted' | 'slug' | 'subject'
+>;
 
 /**
  * Which manifest a consent surface or a consent act reads: the installed

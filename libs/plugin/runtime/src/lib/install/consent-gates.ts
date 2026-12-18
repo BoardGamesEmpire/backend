@@ -3,6 +3,7 @@ import {
   bindsConsentUnit,
   CONSENT_UNIT_BINDING_REFUSAL,
   isAttendanceOnly,
+  isWildcardSubject,
   PluginGrantScope,
   RiskLevel,
 } from '@bge/database';
@@ -43,7 +44,9 @@ export const collectWildcardSubjectViolations = (
       continue;
     }
 
-    if (corePermissions.get(check.canonicalSlug)?.subject === 'all') {
+    const corePermission = corePermissions.get(check.canonicalSlug);
+
+    if (corePermission !== undefined && isWildcardSubject(corePermission)) {
       violations.push({
         permissionSlug: check.canonicalSlug,
         detail:

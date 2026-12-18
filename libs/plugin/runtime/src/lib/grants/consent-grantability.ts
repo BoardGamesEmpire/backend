@@ -1,9 +1,8 @@
-import type { PluginGrantScope, RiskLevel } from '@bge/database';
+import type { ConsentRefusal, PluginGrantScope, RiskLevel } from '@bge/database';
+import { consentRefusal } from '@bge/database';
 import type { NormalizedPermissionRequest } from '@boardgamesempire/plugin-manifest';
 import { isPluginAdministrationSlug, parsePluginPermissionSlug } from '@boardgamesempire/plugin-manifest';
-import type { ConsentCatalogPermission } from '../consent/consent-catalog-flags';
-import { consentCatalogFlags } from '../consent/consent-catalog-flags';
-import type { ConsentManifestSource } from '../consent/consent-classification.types';
+import type { ConsentCatalogPermission, ConsentManifestSource } from '../consent/consent-classification.types';
 
 /**
  * Why a requested permission can never be granted at all, whoever consents.
@@ -25,16 +24,25 @@ export type ConsentUngrantableCause =
    */
   | 'categorical_exclusion';
 
+/** The cause each refusal of the shared rule reports as. */
+const CAUSE_OF_REFUSAL: Readonly<Record<ConsentRefusal, ConsentUngrantableCause>> = {
+  'attendance-only': 'categorical_exclusion',
+  'plugin-administration': 'categorical_exclusion',
+  'unit-unbound': 'unbound_unit_scope',
+  'wildcard-subject': 'wildcard_subject',
+};
+
 /**
  * The one rule that says whether a requested permission can be granted at all.
  * It returns the cause rather than throwing, so the consent surface and the
  * consent act planner can report and refuse it without writing anything
  * (#1150).
  *
- * Causes are tested in a fixed order: categorical exclusion, no catalog row,
- * a core permission on an attendance-only resource type (a categorical
- * exclusion that needs the row to tell), wildcard subject, unbound unit
- * scope.
+ * Causes are tested in a fixed order: plugin administration, which needs no
+ * row to tell, then no catalog row, then `consentRefusal`, the rule every
+ * reader of a consent decision applies (#1206): a core permission on an
+ * attendance-only resource type (a categorical exclusion that needs the row
+ * to tell), wildcard subject, unbound unit scope.
  */
 export function consentUngrantableCause(input: {
   /** The catalog's risk for the slug; undefined when it has no row. */
@@ -76,19 +84,7 @@ export function consentUngrantableCause(input: {
     return 'no_catalog_row';
   }
 
-  const { wildcardSubject, attendanceOnlySubject, unboundedUnitScope } = consentCatalogFlags({
-    origin: check.origin,
-    decidingScope,
-    corePermission,
-  });
+  const refusal = consentRefusal(corePermission, decidingScope);
 
-  if (attendanceOnlySubject) {
-    return 'categorical_exclusion';
-  }
-
-  if (wildcardSubject) {
-    return 'wildcard_subject';
-  }
-
-  return unboundedUnitScope ? 'unbound_unit_scope' : null;
+  return refusal === null ? null : CAUSE_OF_REFUSAL[refusal];
 }

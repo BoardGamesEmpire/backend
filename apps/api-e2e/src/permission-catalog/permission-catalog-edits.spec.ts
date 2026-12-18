@@ -17,7 +17,7 @@ import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { readConsentSurface, sendSwitchOn, switchOnBody } from '../plugin/consent-act-fixtures';
-import { pluginRowData } from '../plugin/plugin-row-fixtures';
+import { FIXTURE_ACT_ID, pluginRowData } from '../plugin/plugin-row-fixtures';
 import { permissionsCacheHas } from '../support/api-cache';
 import { requireBaseUrl } from '../support/e2e-env';
 import type { TestDatabase } from '../support/test-db';
@@ -455,6 +455,54 @@ describe('the Owner edits the permission catalog (#772)', () => {
         reason: 'pending',
         blockingSlugs: ['read:game:public'],
       });
+    });
+
+    it('an edit that leaves a permission no household can bind reads ungrantable, not never_asked (#1827)', async () => {
+      const [owner, householdOwner] = await Promise.all([actors.owner(), actors.user()]);
+      const { household } = await actors.householdWithMembers({ owner: householdOwner });
+      const plugin = await arrangePlugin();
+      // The server's answer to the plugin's own required permission, arranged
+      // on the rows, so the household's consent is all its state hangs on.
+      await db.client.pluginGrant.create({
+        data: {
+          pluginId: plugin.id,
+          scopeType: PluginGrantScope.Server,
+          scopeId: '',
+          permissionSlug: `plugin|${plugin.slug}|manage:digest`,
+          status: PluginGrantStatus.Granted,
+          actId: FIXTURE_ACT_ID,
+          decidedAt: new Date(),
+          decidedRiskLevel: RiskLevel.Low,
+        },
+      });
+      await grantForHousehold(householdOwner, household.id, plugin);
+      const readState = async () => {
+        const { body } = await request(baseUrl)
+          .get(`/api/households/${household.id}/plugins/${plugin.slug}/features`)
+          .set(householdOwner.headers)
+          .expect(200);
+
+        return body.featureState;
+      };
+
+      expect(await readState()).toMatchObject({ state: 'on', consent: { outstanding: [] } });
+
+      // Still a public read, but no longer the catalog's rule for the slug, so
+      // nothing binds a household's consent to it (#591). The edit is allowed
+      // and reports the decision it stops (#772).
+      const edited = await editPermission(owner, 'read:game:public', { conditions: { reach: 'Public' } }).expect(200);
+      expect(edited.body.consentDecisionsAffected).toBe(1);
+
+      // The household is told nobody here can answer it, rather than asked
+      // for a review that every consent act would refuse.
+      expect(await readState()).toMatchObject({
+        state: 'review_pending',
+        consent: {
+          outstanding: [expect.objectContaining({ slug: 'read:game:public', kind: 'ungrantable', required: true })],
+        },
+      });
+      const surface = await readConsentSurface(baseUrl, householdOwner, { householdId: household.id }, plugin.slug);
+      expect(surface.checks.find((check) => check.slug === 'read:game:public')).toMatchObject({ grantable: false });
     });
 
     it('counts a household whose configuration conforms and leaves out one whose configuration the active schema rejects (#1151)', async () => {

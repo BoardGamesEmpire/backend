@@ -52,6 +52,18 @@ describe('countConsentDecisionsLost (#772)', () => {
     ).toBe(1);
   });
 
+  // A decision on either confers nothing before the edit either, so the edit
+  // takes nothing from the plugin (#1206).
+  it.each([
+    ['an attendance-only type', { slug: 'read:event_chat_message', subject: ResourceType.EventChatMessage }],
+    ['plugin administration', { slug: 'manage:plugin', action: Action.manage, subject: ResourceType.Plugin }],
+  ] as const)('counts none for a permission on %s, whose decisions never conferred (#1206)', (_label, rule) => {
+    const before = householdBound({ ...rule, conditions: null, riskLevel: RiskLevel.Medium });
+    const after = householdBound({ ...rule, conditions: null, riskLevel: RiskLevel.High });
+
+    expect(countConsentDecisionsLost(before, after, [decision(PluginGrantScope.Server, RiskLevel.Medium)])).toBe(0);
+  });
+
   it('counts none when the risk level is lowered', () => {
     const before = householdBound({ riskLevel: RiskLevel.High });
     const after = householdBound({ riskLevel: RiskLevel.Medium });

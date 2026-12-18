@@ -393,6 +393,57 @@ describe('PluginConsentCheckClassifier', () => {
     });
   });
 
+  // No consent confers plugin administration: a plugin holding it could
+  // approve grants for itself. Install refuses the request, so a Granted row
+  // here means the permission or the manifest changed after consent (#1206).
+  it('a Granted row on plugin administration is pending and categorically excluded, and warned (#1206)', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    db.permission.findMany.mockResolvedValue([
+      { slug: 'manage:plugin', riskLevel: RiskLevel.Critical, action: 'manage', subject: 'Plugin', conditions: null },
+    ] as never);
+    db.pluginGrant.findMany.mockResolvedValue([
+      {
+        permissionSlug: 'manage:plugin',
+        scopeType: PluginGrantScope.Server,
+        status: PluginGrantStatus.Granted,
+        decidedRiskLevel: RiskLevel.Critical,
+      },
+    ] as never);
+
+    const result = await classifier.classify('plg_1', HOUSEHOLD_UNIT, [
+      check('manage:plugin', { consentScope: 'server' }),
+    ]);
+
+    expect(result.decisions.get('manage:plugin')).toEqual({
+      decision: 'pending',
+      decidedRiskLevel: RiskLevel.Critical,
+      staleRisk: false,
+      ungrantable: 'categorical_exclusion',
+    });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("'manage:plugin'"));
+    warn.mockRestore();
+  });
+
+  it('warns about a Granted row on an attendance-only type, as about every other drift (#1206)', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    db.permission.findMany.mockResolvedValue([
+      { slug: 'read:event_chat_message', riskLevel: RiskLevel.Medium, subject: 'EventChatMessage' },
+    ] as never);
+    db.pluginGrant.findMany.mockResolvedValue([
+      {
+        permissionSlug: 'read:event_chat_message',
+        scopeType: PluginGrantScope.Household,
+        status: PluginGrantStatus.Granted,
+        decidedRiskLevel: RiskLevel.Medium,
+      },
+    ] as never);
+
+    await classifier.classify('plg_1', HOUSEHOLD_UNIT, [check('read:event_chat_message')]);
+
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("'read:event_chat_message'"));
+    warn.mockRestore();
+  });
+
   it('a Granted row whose catalog row vanished confers nothing (mirrors the ability read path)', async () => {
     db.pluginGrant.findMany.mockResolvedValue([
       {
