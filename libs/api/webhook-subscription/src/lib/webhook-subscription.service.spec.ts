@@ -1,6 +1,6 @@
 import type { WebhookSubscriptionEventType } from '@bge/database';
 import { Action, Prisma, QuotaScope, ResourceType, WebhookSubscriptionStatus } from '@bge/database';
-import { t } from '@bge/i18n';
+import { CodedHttpException, t } from '@bge/i18n';
 import type { ApikeyWithScopes, AppAbility, UserWithRoles } from '@bge/permissions';
 import { AbilityFactory, AbilityService, PermissionsService, ScopeComposer } from '@bge/permissions';
 import type { QuotaCheckResult, QuotaSoftOverageEvent } from '@bge/quota';
@@ -17,8 +17,10 @@ import {
 import type { CreateWebhookSubscriptionDto, UpdateWebhookSubscriptionDto } from '@bge/webhooks';
 import { WebhookEventRegistry, WebhookEventType, WebhookVisibilityService } from '@bge/webhooks';
 import { createPrismaAbility } from '@casl/prisma';
-import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { Http } from '@status/codes';
+import { WebhookDeliveryJudge } from './webhook-delivery-judge';
 import { WEBHOOK_SECRET_REDACTED, WebhookSubscriptionService } from './webhook-subscription.service';
 
 type WebhookWithEvents = Prisma.WebhookSubscriptionGetPayload<{ include: { eventTypes: true } }>;
@@ -97,6 +99,21 @@ describe('WebhookSubscriptionService', () => {
    */
   const readsNoEvents = createPrismaAbility([manageOwnSubscriptions]) as AppAbility;
 
+  /**
+   * The refusal a write answers with when something would stop the webhook
+   * subscription's deliveries: its status and the code the reads report it
+   * with (#727).
+   */
+  const expectRefusal = async (pending: Promise<unknown>, status: number, code: string) => {
+    const rejection: unknown = await pending.catch((error: unknown) => error);
+
+    expect(rejection).toBeInstanceOf(CodedHttpException);
+    expect((rejection as CodedHttpException).getStatus()).toBe(status);
+    expect((rejection as CodedHttpException).code).toBe(code);
+
+    return rejection as CodedHttpException;
+  };
+
   /** Sets the abilities the service will read from `getCurrentAbilities()`. */
   const primeAbilities = (...abilities: AppAbility[]) => ability.getCurrentAbilities.mockReturnValue(abilities);
 
@@ -164,6 +181,7 @@ describe('WebhookSubscriptionService', () => {
     const { module, db: mockDb } = await createTestingModuleWithDb({
       providers: [
         WebhookSubscriptionService,
+        WebhookDeliveryJudge,
         WebhookEventRegistry,
         // The REAL composer, over the mocked ability service, so the list's
         // where clause asserted below is the merge the read actually runs.
@@ -194,14 +212,14 @@ describe('WebhookSubscriptionService', () => {
    * `EventUpdated` requires `update`, and every other type keeps its own.
    */
   const requireUpdateForEventUpdated = () => {
-    const descriptorOf = registry.require.bind(registry);
-    jest
-      .spyOn(registry, 'require')
-      .mockImplementation((type) =>
-        type === WebhookEventType.EventUpdated
-          ? { ...descriptorOf(type), requiredAction: Action.update }
-          : descriptorOf(type),
-      );
+    const descriptorOf = registry.get.bind(registry);
+    jest.spyOn(registry, 'get').mockImplementation((type) => {
+      const descriptor = descriptorOf(type);
+
+      return descriptor && type === WebhookEventType.EventUpdated
+        ? { ...descriptor, requiredAction: Action.update }
+        : descriptor;
+    });
   };
 
   afterEach(() => jest.clearAllMocks());
@@ -282,8 +300,7 @@ describe('WebhookSubscriptionService', () => {
 
       const refusal = service.create(baseDto());
 
-      await expect(refusal).rejects.toThrow(ForbiddenException);
-      await expect(refusal).rejects.toThrow(/forbidden_subject_access/);
+      await expectRefusal(refusal, Http.Forbidden, 'WEBHOOK_SUBSCRIPTION_EVENT_TYPE_FORBIDDEN');
       expect(db.webhookSubscription.create).not.toHaveBeenCalled();
       expect(encryption.encrypt).not.toHaveBeenCalled();
     });
@@ -299,8 +316,7 @@ describe('WebhookSubscriptionService', () => {
 
       const refusal = service.create(baseDto());
 
-      await expect(refusal).rejects.toThrow(ForbiddenException);
-      await expect(refusal).rejects.toThrow(/forbidden_subject_access/);
+      await expectRefusal(refusal, Http.Forbidden, 'WEBHOOK_SUBSCRIPTION_EVENT_TYPE_FORBIDDEN');
       expect(db.webhookSubscription.create).not.toHaveBeenCalled();
     });
 
@@ -387,7 +403,11 @@ describe('WebhookSubscriptionService', () => {
         async (_subject, _id, _abilities, options) => options?.action !== Action.update,
       );
 
-      await expect(service.create(baseDto({ resourceId: 'event-9' }))).rejects.toThrow(ForbiddenException);
+      await expectRefusal(
+        service.create(baseDto({ resourceId: 'event-9' })),
+        Http.Forbidden,
+        'WEBHOOK_SUBSCRIPTION_INSTANCE_FORBIDDEN',
+      );
       expect(db.webhookSubscription.create).not.toHaveBeenCalled();
     });
 
@@ -424,12 +444,20 @@ describe('WebhookSubscriptionService', () => {
 
     it('rejects when the scoped instance is not visible', async () => {
       visibility.isVisibleTo.mockResolvedValue(false);
-      await expect(service.create(baseDto({ resourceId: 'event-9' }))).rejects.toThrow(ForbiddenException);
+      await expectRefusal(
+        service.create(baseDto({ resourceId: 'event-9' })),
+        Http.Forbidden,
+        'WEBHOOK_SUBSCRIPTION_INSTANCE_FORBIDDEN',
+      );
     });
 
     it('checks household readability when householdId is scoped', async () => {
       db.household.count.mockResolvedValue(0);
-      await expect(service.create(baseDto({ householdId: 'hh-1' }))).rejects.toThrow(ForbiddenException);
+      await expectRefusal(
+        service.create(baseDto({ householdId: 'hh-1' })),
+        Http.Forbidden,
+        'WEBHOOK_SUBSCRIPTION_HOUSEHOLD_FORBIDDEN',
+      );
     });
 
     describe('a household soft-deleted while the create is in flight (#552)', () => {
@@ -458,8 +486,7 @@ describe('WebhookSubscriptionService', () => {
 
         const refusal = service.create(baseDto({ householdId: 'hh-1' }));
 
-        await expect(refusal).rejects.toThrow(ForbiddenException);
-        await expect(refusal).rejects.toThrow(/forbidden_household/);
+        await expectRefusal(refusal, Http.Forbidden, 'WEBHOOK_SUBSCRIPTION_HOUSEHOLD_FORBIDDEN');
         expect(db.webhookSubscription.create).not.toHaveBeenCalled();
       });
 
@@ -566,7 +593,11 @@ describe('WebhookSubscriptionService', () => {
         db.household.count.mockResolvedValue(1);
         db.$queryRaw.mockResolvedValue([] as never);
 
-        await expect(service.create(baseDto({ householdId: 'hh-1' }))).rejects.toThrow(ForbiddenException);
+        await expectRefusal(
+          service.create(baseDto({ householdId: 'hh-1' })),
+          Http.Forbidden,
+          'WEBHOOK_SUBSCRIPTION_HOUSEHOLD_FORBIDDEN',
+        );
 
         expect(quotas.consume).not.toHaveBeenCalled();
       });
@@ -920,8 +951,10 @@ describe('WebhookSubscriptionService', () => {
       db.webhookSubscription.findFirst.mockResolvedValue(makeWebhookSub({ resourceId: 'event-9' }));
       visibility.isVisibleTo.mockResolvedValue(false);
 
-      await expect(service.update('sub-1', { eventTypes: [WebhookEventType.EventUpdated] })).rejects.toThrow(
-        ForbiddenException,
+      await expectRefusal(
+        service.update('sub-1', { eventTypes: [WebhookEventType.EventUpdated] }),
+        Http.Forbidden,
+        'WEBHOOK_SUBSCRIPTION_INSTANCE_FORBIDDEN',
       );
       expect(visibility.isVisibleTo).toHaveBeenCalledWith(ResourceType.Event, 'event-9', [allowAll], {
         action: Action.update,
@@ -941,8 +974,10 @@ describe('WebhookSubscriptionService', () => {
     it('refuses an eventTypes change the caller cannot read', async () => {
       db.webhookSubscription.findFirst.mockResolvedValue(makeWebhookSub());
       primeAbilities(denyAll);
-      await expect(service.update('sub-1', { eventTypes: [WebhookEventType.EventCreated] })).rejects.toThrow(
-        ForbiddenException,
+      await expectRefusal(
+        service.update('sub-1', { eventTypes: [WebhookEventType.EventCreated] }),
+        Http.Forbidden,
+        'WEBHOOK_SUBSCRIPTION_EVENT_TYPE_FORBIDDEN',
       );
     });
 
@@ -959,8 +994,10 @@ describe('WebhookSubscriptionService', () => {
           new Map([['key-1', usableKey([[Action.read, ResourceType.Household]])]]),
         );
 
-        await expect(service.update('sub-1', { eventTypes: [WebhookEventType.EventCreated] })).rejects.toThrow(
-          ForbiddenException,
+        await expectRefusal(
+          service.update('sub-1', { eventTypes: [WebhookEventType.EventCreated] }),
+          Http.Forbidden,
+          'WEBHOOK_SUBSCRIPTION_EVENT_TYPE_FORBIDDEN',
         );
         expect(permissions.loadApiKeyScopeGraphs).toHaveBeenCalledWith(['key-1']);
         expect(db.webhookSubscription.update).not.toHaveBeenCalled();
@@ -977,13 +1014,13 @@ describe('WebhookSubscriptionService', () => {
       });
 
       it('refuses an eventTypes change once the key is deleted, disabled or expired, with its own message', async () => {
-        const rejection: unknown = await service
-          .update('sub-1', { eventTypes: [WebhookEventType.EventCreated] })
-          .catch((error: unknown) => error);
-
-        expect(rejection).toBeInstanceOf(ConflictException);
-        expect((rejection as ConflictException).getResponse()).toEqual(
-          t('errors.webhook_subscription.api_key_unusable'),
+        const rejection = await expectRefusal(
+          service.update('sub-1', { eventTypes: [WebhookEventType.EventCreated] }),
+          Http.Conflict,
+          'WEBHOOK_SUBSCRIPTION_API_KEY_UNUSABLE',
+        );
+        expect(rejection.getResponse()).toEqual(
+          expect.objectContaining({ message: t('errors.webhook_subscription.api_key_unusable') }),
         );
         expect(db.webhookSubscription.update).not.toHaveBeenCalled();
       });
@@ -1041,7 +1078,7 @@ describe('WebhookSubscriptionService', () => {
         makeWebhookSub({ eventTypes: [makeEventType({ eventType: WebhookEventType.EventCreated })] }),
       );
       primeAbilities(denyAll);
-      await expect(service.reactivate('sub-1')).rejects.toThrow(ForbiddenException);
+      await expectRefusal(service.reactivate('sub-1'), Http.Forbidden, 'WEBHOOK_SUBSCRIPTION_EVENT_TYPE_FORBIDDEN');
     });
 
     it('re-checks instance scope and refuses when the resourceId is no longer visible', async () => {
@@ -1057,7 +1094,7 @@ describe('WebhookSubscriptionService', () => {
       );
       visibility.isVisibleTo.mockResolvedValue(false);
 
-      await expect(service.reactivate('sub-1')).rejects.toThrow(ForbiddenException);
+      await expectRefusal(service.reactivate('sub-1'), Http.Forbidden, 'WEBHOOK_SUBSCRIPTION_INSTANCE_FORBIDDEN');
       expect(visibility.isVisibleTo).toHaveBeenCalledWith(ResourceType.Event, 'event-9', [allowAll], {
         action: Action.read,
       });
@@ -1075,7 +1112,7 @@ describe('WebhookSubscriptionService', () => {
       );
       db.household.count.mockResolvedValue(0);
 
-      await expect(service.reactivate('sub-1')).rejects.toThrow(ForbiddenException);
+      await expectRefusal(service.reactivate('sub-1'), Http.Forbidden, 'WEBHOOK_SUBSCRIPTION_HOUSEHOLD_FORBIDDEN');
       expect(db.webhookSubscription.update).not.toHaveBeenCalled();
     });
 
@@ -1208,11 +1245,13 @@ describe('WebhookSubscriptionService', () => {
       ])('refuses the user’s session once its key is %s, with its own message', async (_state, keys) => {
         permissions.loadApiKeyScopeGraphs.mockResolvedValue(keys);
 
-        const rejection: unknown = await service.reactivate('sub-1').catch((error: unknown) => error);
-
-        expect(rejection).toBeInstanceOf(ConflictException);
-        expect((rejection as ConflictException).getResponse()).toEqual(
-          t('errors.webhook_subscription.api_key_unusable'),
+        const rejection = await expectRefusal(
+          service.reactivate('sub-1'),
+          Http.Conflict,
+          'WEBHOOK_SUBSCRIPTION_API_KEY_UNUSABLE',
+        );
+        expect(rejection.getResponse()).toEqual(
+          expect.objectContaining({ message: t('errors.webhook_subscription.api_key_unusable') }),
         );
         expect(db.webhookSubscription.update).not.toHaveBeenCalled();
       });
@@ -1244,11 +1283,13 @@ describe('WebhookSubscriptionService', () => {
         );
         permissions.getUserRoleGraph.mockResolvedValue(null);
 
-        const rejection: unknown = await service.reactivate('sub-1').catch((error: unknown) => error);
-
-        expect(rejection).toBeInstanceOf(ConflictException);
-        expect((rejection as ConflictException).getResponse()).toEqual(
-          t('errors.webhook_subscription.api_key_unusable'),
+        const rejection = await expectRefusal(
+          service.reactivate('sub-1'),
+          Http.Conflict,
+          'WEBHOOK_SUBSCRIPTION_API_KEY_UNUSABLE',
+        );
+        expect(rejection.getResponse()).toEqual(
+          expect.objectContaining({ message: t('errors.webhook_subscription.api_key_unusable') }),
         );
         expect(db.webhookSubscription.update).not.toHaveBeenCalled();
       });
