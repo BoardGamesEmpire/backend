@@ -585,6 +585,93 @@ describe('EventService', () => {
     });
   });
 
+  // #485. Another user's upcoming events: the ones they created, never the
+  // ones they attend, which would say where they go (#560).
+  describe('getUserEvents (#485)', () => {
+    const NOW = new Date('2026-11-01T12:00:00Z');
+    const SCOPE = { createdById: 'user-2' };
+    let groupBy: jest.Mock;
+
+    const list = (init: Record<string, unknown> = {}) =>
+      service.getUserEvents(
+        'user-2',
+        plainToInstance(DefaultPaginationQueryDto, { limit: 20, ...init }, { enableImplicitConversion: true }),
+      );
+
+    beforeEach(() => {
+      jest.useFakeTimers({ now: NOW, doNotFake: ['nextTick', 'setImmediate'] });
+      unwrapTransaction(db);
+      groupBy = db.eventOccurrence.groupBy as unknown as jest.Mock;
+      groupBy.mockResolvedValue([]);
+      db.event.count.mockResolvedValue(0);
+      db.eventAttendee.findMany.mockResolvedValue([]);
+    });
+
+    afterEach(() => jest.useRealTimers());
+
+    it('asks the composer for the events the user created, under the Event read ceiling', async () => {
+      await list();
+
+      expect(compose).toHaveBeenCalledWith(ResourceType.Event, Action.read, SCOPE);
+    });
+
+    it('pages through the composed clause under the upcoming-events filter, soonest first', async () => {
+      await list({ page: 2 });
+
+      const composed = { ...SCOPE, AND: [COND] };
+      const standing = { AND: [{ ...liveEventWhere(), cancelledAt: null, archivedAt: null }, composed] };
+      expect(groupBy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { ...upcomingDateWhere(toLiveClock(null, NOW)), event: { is: standing } },
+          skip: 20,
+          take: 20,
+        }),
+      );
+      expect(db.event.count).toHaveBeenCalledWith({
+        where: { AND: [upcomingEventWhere(toLiveClock(null, NOW)), composed] },
+      });
+    });
+
+    it("gives each row the acting user's own attendance, not the target's", async () => {
+      groupBy.mockResolvedValue([{ eventId: 'event-1' }]);
+      db.event.findMany.mockResolvedValue([{ ...makeEvent({ id: 'event-1' }), occurrences: [futureDate()] }] as never);
+      db.eventAttendee.findMany.mockResolvedValue([ownAttendeeRow('event-1')] as never);
+
+      const { rows } = await list();
+
+      expect(compose).toHaveBeenCalledWith(ResourceType.EventAttendee, Action.read, {
+        userId: MOCK_ACTING_USER_ID,
+        removedAt: null,
+        eventId: { in: ['event-1'] },
+      });
+      expect(rows[0].attendance?.attendeeId).toBe('attendee-event-1');
+    });
+
+    it("reads each row's dates and policy under their own ceilings (#1026)", async () => {
+      groupBy.mockResolvedValue([{ eventId: 'event-1' }]);
+      db.event.findMany.mockResolvedValue([makeEvent({ id: 'event-1' })] as never);
+
+      await list();
+
+      expect(compose).toHaveBeenCalledWith(ResourceType.EventOccurrence, Action.read, { eventId: { in: ['event-1'] } });
+      expect(compose).toHaveBeenCalledWith(ResourceType.EventPolicy, Action.read, { eventId: { in: ['event-1'] } });
+    });
+
+    // The path names the user, so an actor with no user of its own lists too.
+    it('lists for an actor with no user, with null attendance and no attendee read', async () => {
+      abilityService.getActingUserId.mockImplementation(() => {
+        throw new ForbiddenException(t('errors.actor_context.not_user_attributable.plugin'));
+      });
+      groupBy.mockResolvedValue([{ eventId: 'event-1' }]);
+      db.event.findMany.mockResolvedValue([{ ...makeEvent({ id: 'event-1' }), occurrences: [futureDate()] }] as never);
+
+      const { rows } = await list();
+
+      expect(rows.map(({ id, attendance }) => ({ id, attendance }))).toEqual([{ id: 'event-1', attendance: null }]);
+      expect(db.eventAttendee.findMany).not.toHaveBeenCalled();
+    });
+  });
+
   /**
    * #560. The event read embedded its occurrences, attendees and policy, so
    * each went to whoever could read the event: a friend of the host, or a

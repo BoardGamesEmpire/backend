@@ -232,6 +232,38 @@ export class EventService {
   }
 
   /**
+   * One page of another user's upcoming events, soonest first, plus the total
+   * for the envelope (#485), at `GET /users/:userId/events`.
+   *
+   * The set is the events `userId` created, not the ones they attend: an
+   * attendee list is the host's to share (#560), and listing a user's
+   * attendance would tell the actor where they go. The ceiling only limits
+   * the set, so a friend gets the events open to friends, and a stranger, or
+   * an id that names no one, gets an empty page with no check for hidden rows,
+   * which would tell them the user exists.
+   *
+   * Upcoming only, as on a household's list (#506): `pageUpcomingEvents` keeps
+   * out past, cancelled, archived and deleted events, and events in a deleted
+   * household (#992). Each row's `attendance` is the acting user's own, and
+   * its dates and policy are read under their own ceilings (#1026).
+   *
+   * Not first-person, so `resolveScopeSubjectId` doesn't apply: an actor with
+   * no user gets the same list, with `attendance` `null`.
+   */
+  async getUserEvents(userId: string, query: DefaultPaginationQueryDto): Promise<PaginatedRows<EventListRow>> {
+    const where = this.scopeComposer.compose(ResourceType.Event, Action.read, { createdById: userId });
+
+    return pageUpcomingEvents(
+      this.db,
+      where,
+      { skip: query.skip, take: query.pageSize },
+      new Date(),
+      this.ownAttendeeWhere(resolveActingUserIdOrNull(this.abilityService)),
+      this.listPartsWhere(),
+    );
+  }
+
+  /**
    * The ceilings a list's rows take their dates and policy under, bound to the
    * page's events (#1026), as `GET /events/:id` reads each under its own.
    */
