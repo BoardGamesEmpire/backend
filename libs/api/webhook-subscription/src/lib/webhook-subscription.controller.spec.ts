@@ -4,6 +4,7 @@ import { QuotaService } from '@bge/quota';
 import { EncryptionService } from '@bge/services';
 import { createMockAbilityService, createTestingModuleWithDb } from '@bge/testing';
 import { WebhooksModule } from '@bge/webhooks';
+import { WebhookDeliveryJudge } from './webhook-delivery-judge';
 import { WebhookSubscriptionController } from './webhook-subscription.controller';
 import { WebhookSubscriptionService } from './webhook-subscription.service';
 
@@ -15,6 +16,7 @@ describe('WebhookSubscriptionController', () => {
       imports: [DatabaseModule, WebhooksModule],
       providers: [
         WebhookSubscriptionService,
+        WebhookDeliveryJudge,
         ScopeComposer,
         {
           provide: EncryptionService,

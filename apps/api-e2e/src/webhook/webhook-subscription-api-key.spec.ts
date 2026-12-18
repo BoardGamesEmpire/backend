@@ -148,6 +148,29 @@ describe('webhook subscriptions made through an API key (#723)', () => {
       await db.client.apikey.delete({ where: { id: key.id } });
       const refused = await reactivate(owner, subscriptionId).expect(409);
       expect(refused.body.message).toBe(UNUSABLE_KEY_REFUSAL);
+      expect(refused.body.code).toBe('WEBHOOK_SUBSCRIPTION_API_KEY_UNUSABLE');
+    });
+
+    // The read says so before anyone tries, and judges the webhook
+    // subscription by the key it records, whoever reads it (#727).
+    it('tells the key owner’s session once the key a webhook subscription was made through is gone', async () => {
+      const owner = await actors.user();
+      const key = await keyOf(owner);
+      const subscriptionId = await subscribe(key);
+      const read = async () =>
+        subscriptionEnvelope(
+          await request(baseUrl).get(`${SUBSCRIPTIONS_PATH}/${subscriptionId}`).set(owner.headers).expect(200),
+          `GET ${SUBSCRIPTIONS_PATH}/${subscriptionId}`,
+        );
+
+      // The control: while the key lasts, nothing stands in the way.
+      expect((await read()).deliveryStoppedBy).toEqual([]);
+
+      await db.client.apikey.delete({ where: { id: key.id } });
+
+      expect((await read()).deliveryStoppedBy).toEqual([
+        { code: 'WEBHOOK_SUBSCRIPTION_API_KEY_UNUSABLE', message: UNUSABLE_KEY_REFUSAL },
+      ]);
     });
   });
 

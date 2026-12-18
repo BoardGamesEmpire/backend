@@ -9,6 +9,10 @@ import { from } from 'rxjs';
 import { map, tap } from 'rxjs/operators';
 import { WebhookSubscriptionService } from './webhook-subscription.service';
 
+/** What a write's answer says of its deliveries (#727). */
+const JUDGED_AFTER_WRITE =
+  "with `deliveryStoppedBy` as the list gives it, or null when it couldn't be worked out after the write committed (#727)";
+
 @ApiBearerAuth()
 @ApiSecurity('api_key')
 @ApiTags('webhooks')
@@ -20,7 +24,10 @@ export class WebhookSubscriptionController {
   constructor(private readonly subscriptions: WebhookSubscriptionService) {}
 
   @ApiOperation({ summary: 'Create a webhook subscription' })
-  @ApiResponse({ status: Http.Created, description: 'Subscription created' })
+  @ApiResponse({
+    status: Http.Created,
+    description: `Subscription created, ${JUDGED_AFTER_WRITE}`,
+  })
   @ApiResponse({
     status: Http.PaymentRequired,
     description: 'You have as many webhook subscriptions on as your quota allows (#1253)',
@@ -29,8 +36,9 @@ export class WebhookSubscriptionController {
     status: Http.Forbidden,
     description:
       "You can't create a new subscription, for example through an API key whose scope reaches only one subscription; " +
-      "or you can't receive one of the requested event types; " +
-      "or you can't see the household or the resource the subscription names",
+      "or you can't receive one of the requested event types (WEBHOOK_SUBSCRIPTION_EVENT_TYPE_FORBIDDEN); " +
+      "or you can't see the household or the resource the subscription names " +
+      '(WEBHOOK_SUBSCRIPTION_HOUSEHOLD_FORBIDDEN, WEBHOOK_SUBSCRIPTION_INSTANCE_FORBIDDEN)',
   })
   @CheckPolicies((ability) => ability.can(Action.manage, ResourceType.WebhookSubscription))
   @Post()
@@ -42,7 +50,14 @@ export class WebhookSubscriptionController {
   }
 
   @ApiOperation({ summary: 'List your webhook subscriptions' })
-  @ApiResponse({ status: Http.Ok, description: 'Subscriptions retrieved' })
+  @ApiResponse({
+    status: Http.Ok,
+    description:
+      'Subscriptions retrieved. Each says in `deliveryStoppedBy` what stops its deliveries, worked out on this read ' +
+      '(#727): WEBHOOK_SUBSCRIPTION_EVENT_TYPE_FORBIDDEN or WEBHOOK_SUBSCRIPTION_EVENT_TYPE_RETIRED (each with ' +
+      '`eventType`), WEBHOOK_SUBSCRIPTION_HOUSEHOLD_FORBIDDEN, WEBHOOK_SUBSCRIPTION_INSTANCE_FORBIDDEN or ' +
+      'WEBHOOK_SUBSCRIPTION_API_KEY_UNUSABLE. Empty when nothing does',
+  })
   @CheckPolicies((ability) => ability.can(Action.read, ResourceType.WebhookSubscription))
   @Get()
   list() {
@@ -51,7 +66,10 @@ export class WebhookSubscriptionController {
 
   @ApiOperation({ summary: 'Get a webhook subscription by ID' })
   @ApiParam({ name: 'id', type: String })
-  @ApiResponse({ status: Http.Ok, description: 'Subscription retrieved' })
+  @ApiResponse({
+    status: Http.Ok,
+    description: 'Subscription retrieved, with `deliveryStoppedBy` as the list gives it (#727)',
+  })
   @ApiResponse({ status: Http.NotFound, description: 'Subscription not found' })
   @CheckPolicies((ability) => ability.can(Action.read, ResourceType.WebhookSubscription))
   @Get(':id')
@@ -61,7 +79,10 @@ export class WebhookSubscriptionController {
 
   @ApiOperation({ summary: 'Update a webhook subscription' })
   @ApiParam({ name: 'id', type: String })
-  @ApiResponse({ status: Http.Ok, description: 'Subscription updated' })
+  @ApiResponse({
+    status: Http.Ok,
+    description: `Subscription updated, ${JUDGED_AFTER_WRITE}`,
+  })
   @ApiResponse({ status: Http.Forbidden, description: 'Not permitted to update this subscription' })
   @ApiResponse({
     status: Http.Conflict,
@@ -77,7 +98,10 @@ export class WebhookSubscriptionController {
 
   @ApiOperation({ summary: 'Disable a webhook subscription' })
   @ApiParam({ name: 'id', type: String })
-  @ApiResponse({ status: Http.Ok, description: 'Subscription disabled' })
+  @ApiResponse({
+    status: Http.Ok,
+    description: `Subscription disabled, ${JUDGED_AFTER_WRITE}`,
+  })
   @ApiResponse({ status: Http.Forbidden, description: 'Not permitted to update this subscription' })
   @CheckPolicies((ability) => ability.can(Action.manage, ResourceType.WebhookSubscription))
   @Post(':id/disable')
@@ -89,7 +113,10 @@ export class WebhookSubscriptionController {
 
   @ApiOperation({ summary: 'Re-activate a disabled or failed subscription' })
   @ApiParam({ name: 'id', type: String })
-  @ApiResponse({ status: Http.Ok, description: 'Subscription re-activated' })
+  @ApiResponse({
+    status: Http.Ok,
+    description: `Subscription re-activated, ${JUDGED_AFTER_WRITE}`,
+  })
   @ApiResponse({
     status: Http.PaymentRequired,
     description: 'You have as many webhook subscriptions on as your quota allows (#1253)',
@@ -97,7 +124,9 @@ export class WebhookSubscriptionController {
   @ApiResponse({ status: Http.Forbidden, description: 'Not permitted to update this subscription' })
   @ApiResponse({
     status: Http.Conflict,
-    description: 'The API key it was made through is deleted, disabled or expired',
+    description:
+      'The API key it was made through is deleted, disabled or expired (WEBHOOK_SUBSCRIPTION_API_KEY_UNUSABLE), ' +
+      'or it names an event type this server no longer has (WEBHOOK_SUBSCRIPTION_EVENT_TYPE_RETIRED)',
   })
   @CheckPolicies((ability) => ability.can(Action.manage, ResourceType.WebhookSubscription))
   @Post(':id/reactivate')

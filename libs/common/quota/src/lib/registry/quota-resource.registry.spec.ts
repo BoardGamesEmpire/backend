@@ -84,11 +84,7 @@ describe('QuotaResourceRegistry', () => {
           createdById: 'user_1',
           deletedAt: null,
           status: {
-            notIn: [
-              WebhookSubscriptionStatus.Disabled,
-              WebhookSubscriptionStatus.Failed,
-              WebhookSubscriptionStatus.Revoked,
-            ],
+            notIn: [WebhookSubscriptionStatus.Disabled, WebhookSubscriptionStatus.Failed],
           },
         },
       });

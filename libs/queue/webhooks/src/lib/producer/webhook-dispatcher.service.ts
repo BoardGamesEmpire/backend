@@ -21,10 +21,22 @@ import {
 } from '../constants/webhook-queue.constants';
 import type { WebhookDeliveryJob } from '../interfaces/webhook-delivery-job.interface';
 
-/** One matching webhook subscription, and the API key it was made through. */
+/** One matching webhook subscription, the API key it was made through, and the household it names. */
 interface CandidateSubscription {
   readonly apiKeyId: string | null;
+  readonly householdId: string | null;
   readonly id: string;
+}
+
+/**
+ * One fan-out's verdicts, per subscriber and key: whether they reach the
+ * subject, and whether they can see the household. Every household-scoped
+ * candidate of one fan-out names the event's own household, so one verdict
+ * per pair answers for all of them.
+ */
+interface Verdicts {
+  readonly household: Map<string, boolean>;
+  readonly subject: Map<string, boolean>;
 }
 
 /**
@@ -61,6 +73,11 @@ interface Subscriber {
  * ability and the key's together, as a request through that key is, with the
  * key read from the database too. Once the key is deleted, disabled or
  * expired, that webhook subscription receives nothing (#723).
+ *
+ * A webhook subscription that names a household also needs its creator to
+ * still see that household, as creating or reactivating it does. One whose
+ * creator lost the household receives nothing, even of a subject they can
+ * still see some other way, and its reads say so (#727).
  *
  * The handler never throws into the emitter — a webhook failure must not break
  * the domain transaction that produced the event.
@@ -126,18 +143,18 @@ export class WebhookDispatcherService implements OnModuleInit, OnApplicationShut
     }
 
     const actor = this.auditContext.getActor() ?? this.unattributedActor();
-    // The descriptor and subjectId are loop-invariant, so visibility is a pure
-    // function of the subscriber and the key — memoize per pair so a
-    // subscriber with several matching webhook subscriptions through one key,
-    // or none, costs one visibility query, not one each.
-    const visibilityCache = new Map<string, boolean>();
+    // The descriptor, subjectId and householdId are loop-invariant, so each
+    // verdict is a pure function of the subscriber and the key — memoize per
+    // pair so a subscriber with several matching webhook subscriptions through
+    // one key, or none, costs one query of each kind, not one each.
+    const verdicts: Verdicts = { household: new Map(), subject: new Map() };
     const subscriptionsByOwner = new Map<string, CandidateSubscription[]>();
-    for (const { id, createdById, apiKeyId } of subscriptions) {
+    for (const { id, createdById, apiKeyId, householdId } of subscriptions) {
       const candidates = subscriptionsByOwner.get(createdById);
       if (candidates) {
-        candidates.push({ id, apiKeyId });
+        candidates.push({ id, apiKeyId, householdId });
       } else {
-        subscriptionsByOwner.set(createdById, [{ id, apiKeyId }]);
+        subscriptionsByOwner.set(createdById, [{ id, apiKeyId, householdId }]);
       }
     }
 
@@ -190,7 +207,7 @@ export class WebhookDispatcherService implements OnModuleInit, OnApplicationShut
         }
 
         const subscriber: Subscriber = { graph };
-        for (const { id: subscriptionId, apiKeyId } of candidates) {
+        for (const { id: subscriptionId, apiKeyId, householdId } of candidates) {
           let keyGraph: ApikeyWithScopes | null | undefined = null;
           if (apiKeyId !== null) {
             if (!keyGraphs) {
@@ -212,8 +229,8 @@ export class WebhookDispatcherService implements OnModuleInit, OnApplicationShut
               apiKeyId,
               keyGraph,
               descriptor,
-              event.subjectId,
-              visibilityCache,
+              { subjectId: event.subjectId, householdId },
+              verdicts,
             );
 
             if (!visible) {
@@ -256,7 +273,7 @@ export class WebhookDispatcherService implements OnModuleInit, OnApplicationShut
         eventTypes: { some: { eventType } },
         AND: [{ OR: [{ resourceId: null }, { resourceId: event.subjectId }] }, householdFilter],
       },
-      select: { id: true, createdById: true, apiKeyId: true },
+      select: { id: true, createdById: true, apiKeyId: true, householdId: true },
     });
   }
 
@@ -276,7 +293,8 @@ export class WebhookDispatcherService implements OnModuleInit, OnApplicationShut
 
   /**
    * Whether the subscriber, through the key when the webhook subscription was
-   * made through one, can take the descriptor's action on the subject.
+   * made through one, can take the descriptor's action on the subject, and
+   * see the household when the webhook subscription names one (#727).
    * `keyGraph` is `null` for one the subscriber's session made, and
    * `undefined` once its key is deleted, disabled or expired.
    */
@@ -285,40 +303,67 @@ export class WebhookDispatcherService implements OnModuleInit, OnApplicationShut
     apiKeyId: string | null,
     keyGraph: ApikeyWithScopes | null | undefined,
     descriptor: WebhookEventDescriptor,
-    subjectId: string,
-    cache: Map<string, boolean>,
+    { householdId, subjectId }: { readonly householdId: string | null; readonly subjectId: string },
+    verdicts: Verdicts,
   ): Promise<boolean> {
     // A subscriber's session and each of their keys reach different rows, so
     // each pair is its own verdict (#723).
     const memoKey = `${subscriber.graph.id}:${apiKeyId ?? ''}`;
-    const cached = cache.get(memoKey);
-    if (cached !== undefined) {
-      return cached;
+    let abilities: AppAbility[] | null | undefined;
+
+    let subjectVisible = verdicts.subject.get(memoKey);
+    if (subjectVisible === undefined) {
+      abilities = this.abilitiesOf(subscriber, keyGraph);
+      subjectVisible =
+        abilities !== null &&
+        (await this.visibility.isVisibleTo(descriptor.subject, subjectId, abilities, {
+          action: descriptor.requiredAction,
+          subjectDeleted: descriptor.subjectDeleted ?? false,
+        }));
+      verdicts.subject.set(memoKey, subjectVisible);
     }
 
-    // Nothing left to judge it by once the key is gone. A key that isn't its
-    // subscriber's own is refused too: a request through a key always acts as
-    // the key's owner, so no request could have made that pairing.
+    if (!subjectVisible || householdId === null) {
+      return subjectVisible;
+    }
+
+    let householdVisible = verdicts.household.get(memoKey);
+    if (householdVisible === undefined) {
+      abilities ??= this.abilitiesOf(subscriber, keyGraph);
+      // Read, whatever the event requires: the household is the webhook
+      // subscription's container, not its subject. An event that fires after
+      // a delete reads the deleted row here too, so a household's own deletion
+      // still reaches the webhook subscriptions that name it.
+      householdVisible =
+        abilities !== null &&
+        (await this.visibility.isVisibleTo(ResourceType.Household, householdId, abilities, {
+          subjectDeleted: descriptor.subjectDeleted ?? false,
+        }));
+      verdicts.household.set(memoKey, householdVisible);
+    }
+
+    return householdVisible;
+  }
+
+  /**
+   * The abilities a webhook subscription is judged by, or `null` when its key
+   * leaves nothing to judge it by: gone, or not its subscriber's own. A request
+   * through a key always acts as the key's owner, so no request could have
+   * made that pairing.
+   */
+  private abilitiesOf(subscriber: Subscriber, keyGraph: ApikeyWithScopes | null | undefined): AppAbility[] | null {
     if (keyGraph === undefined || (keyGraph !== null && keyGraph.referenceId !== subscriber.graph.id)) {
-      cache.set(memoKey, false);
-      return false;
+      return null;
     }
 
     // The key's scopes render where its subscriber holds them, so both halves
     // come from the subscriber's graph, and the ability already built from it
     // is reused (#266).
     subscriber.ability ??= this.abilityFactory.createForUser(subscriber.graph);
-    const abilities =
-      keyGraph === null
-        ? [subscriber.ability]
-        : this.abilityFactory.createForApiKeyActor(subscriber.graph, keyGraph, subscriber.ability);
 
-    const visible = await this.visibility.isVisibleTo(descriptor.subject, subjectId, abilities, {
-      action: descriptor.requiredAction,
-      subjectDeleted: descriptor.subjectDeleted ?? false,
-    });
-    cache.set(memoKey, visible);
-    return visible;
+    return keyGraph === null
+      ? [subscriber.ability]
+      : this.abilityFactory.createForApiKeyActor(subscriber.graph, keyGraph, subscriber.ability);
   }
 
   private async enqueue(
