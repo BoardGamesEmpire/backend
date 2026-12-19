@@ -977,6 +977,31 @@ describe('event chat messages (#1545)', () => {
         expect.stringMatching(/UPDATE.*event_chat_messages/s),
       ]);
     });
+
+    // A client keeps the copy with the higher revision (#1546), so an edit
+    // that finds its text stored by the edit it waited for counts nothing.
+    it('counts one revision for two edits to the same text, the second waiting behind the first', async () => {
+      const { participant, eventId } = await hostAndParticipant();
+      const { id: messageId } = await chat.sent(participant, eventId, 'before');
+
+      // Both have found the old text once both wait to write it.
+      const { answers, waitedOn } = await queued({
+        lock: { sql: 'SELECT id FROM event_chat_messages WHERE id = $1 FOR UPDATE', params: [messageId] },
+        first: () => chat.edit(participant, eventId, messageId, 'after'),
+        second: () => chat.edit(participant, eventId, messageId, 'after'),
+      });
+
+      const [first, second] = answers.map((answer, index) =>
+        chatMessageEnvelope(answer, `PATCH an edit to the same text, ${index === 0 ? 'first' : 'second'}`),
+      );
+      expect([first.revision, second.revision]).toEqual([2, 2]);
+      expect(await storedMessage(messageId)).toMatchObject({ body: 'after', revision: 2 });
+
+      expect(waitedOn).toEqual([
+        expect.stringMatching(/UPDATE.*event_chat_messages/s),
+        expect.stringMatching(/UPDATE.*event_chat_messages/s),
+      ]);
+    });
   });
 
   describe('the audit log', () => {

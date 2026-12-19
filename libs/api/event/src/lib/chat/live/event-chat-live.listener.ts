@@ -13,10 +13,15 @@ import { ChatLiveFrames, eventChatTopic } from './event-chat-live.constants';
  * edited or deleted (#1546). The frame is the message itself, as the REST
  * routes serve it, since everyone the live topic admits reads all of it.
  *
- * It reads the message again and publishes what the row holds now, so a frame
- * sent late never carries text a delete has since erased, and each frame says
- * the message's `revision`, so a client keeps the newer of two that arrive out
- * of order.
+ * It reads the message again and publishes what the row holds then, so a
+ * frame built after a delete has committed carries none of the text it erased,
+ * and each frame says the message's `revision`, so a client keeps the newer of
+ * two that arrive out of order. A delete that commits while a frame is being
+ * built, between its read and its publish, doesn't stop that frame: it still
+ * carries the text, at a lower revision than the frame the delete sends, in
+ * whichever order the two arrive. It goes only to readers of the whole chat, who could read the
+ * message until then, and stays in the Redis stream until the age trim, as a
+ * frame published just before the delete does.
  *
  * The write has committed and been answered by then, so a failure to read or
  * to publish is one warning, naming the message and never its text. A client

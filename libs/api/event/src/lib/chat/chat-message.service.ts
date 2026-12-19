@@ -735,11 +735,14 @@ async function requireEditable(
  * {@link requireEditable} from the access read under the locks, and answers
  * what to announce of it, or null when the text is what is stored already.
  *
- * That check holds no lock on the message, so a delete can still come before
- * the write. The write's guard is in the `where` with no `limit`, so it is
- * checked again after a wait for that delete, matches nothing, and refuses the
- * edit. The write alone locks the message's row, and is the last statement, so
- * nothing is parsed or read while that row is held.
+ * That check holds no lock on the message, so a delete, or another edit to the
+ * same text, can still come before the write. The write's guard is in the
+ * `where` with no `limit`, so it is checked again after a wait for either and
+ * matches nothing, and {@link unwritten} tells the two apart. Without the text
+ * in the guard, the second of two edits to the same text would count a
+ * revision and announce an edit that changed nothing (#1546). The write alone
+ * locks the message's row, and nothing is parsed or read while that row is
+ * held: a write that matched nothing holds no row.
  */
 async function editMessage(
   tx: Prisma.TransactionClient,
@@ -757,15 +760,30 @@ async function editMessage(
   }
 
   const { count } = await tx.eventChatMessage.updateMany({
-    where: { id: messageId, eventId, authorId: userId, deletedAt: null },
+    where: { id: messageId, eventId, authorId: userId, deletedAt: null, body: { not: body } },
     data: { body, editedAt: new Date(), revision: { increment: 1 } },
   });
 
   if (count === 0) {
-    throw chatMessageDeleted();
+    return unwritten(tx, messageId);
   }
 
   return { id: messageId, eventId, authorId: userId, sequence: stored.sequence, deletedAt: null };
+}
+
+/**
+ * Why an edit's write matched nothing, read after the wait that made it so:
+ * 409 when a delete came first, or null when an edit to the same text did,
+ * which leaves this one nothing to write or announce (#1546).
+ */
+async function unwritten(tx: Prisma.TransactionClient, messageId: string): Promise<null> {
+  const message = await tx.eventChatMessage.findUnique({ where: { id: messageId }, select: { deletedAt: true } });
+
+  if (message === null || message.deletedAt !== null) {
+    throw chatMessageDeleted();
+  }
+
+  return null;
 }
 
 /**

@@ -2020,6 +2020,9 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
   /** How many rows the guarded write changes: none once another write has deleted the message. */
   let changed: number;
 
+  /** The message as an edit reads it again after its write changed nothing. */
+  let foundAfterWrite: StoredMessage | null;
+
   /** The message as the read after the commit finds it. */
   let answered: ChatMessageRow | null;
 
@@ -2130,6 +2133,7 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
     logged = [];
     thrown = [];
     changed = 1;
+    foundAfterWrite = message({ body: null, deletedAt: DELETED });
     answered = row();
     commitError = undefined;
     readersBefore = [];
@@ -2217,7 +2221,14 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
 
       return isJudged ? foundBefore : answered;
     }) as never);
-    tx.eventChatMessage.findUnique.mockImplementation(step('tx: message', () => foundUnderLock));
+    // Two reads share this mock too: the one the edit is judged by under the
+    // locks, and the one that asks why its write changed nothing.
+    tx.eventChatMessage.findUnique.mockImplementation((async ({ select }: { select: object }) => {
+      const isReread = Object.keys(select).join() === 'deletedAt';
+      order.push(isReread ? 'tx: reread' : 'tx: message');
+
+      return isReread ? foundAfterWrite : foundUnderLock;
+    }) as never);
     tx.eventChatMessage.updateMany.mockImplementation(step('tx: write', () => ({ count: changed })));
 
     tx.$queryRaw.mockImplementation((async (query: unknown) => {
@@ -2591,7 +2602,7 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
         await edit();
 
         expect(write()).toStrictEqual({
-          where: { id: 'message-1', eventId: 'event-1', authorId: 'user-1', deletedAt: null },
+          where: { id: 'message-1', eventId: 'event-1', authorId: 'user-1', deletedAt: null, body: { not: TEXT } },
           data: { body: TEXT, editedAt: NOW, revision: { increment: 1 } },
         });
       });
@@ -2600,7 +2611,18 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
         changed = 0;
 
         await expect(edit()).rejects.toMatchObject(refusal(Http.Conflict, 'EVENT_CHAT_MESSAGE_DELETED'));
-        expect(order.slice(-2)).toEqual(['tx: write', 'transaction ends']);
+        expect(order.slice(-3)).toEqual(['tx: write', 'tx: reread', 'transaction ends']);
+      });
+
+      // Both edits read the old text before either wrote. The second counts no
+      // revision and announces nothing, as if it had come after (#1546).
+      it('counts and announces nothing where another edit stored the same text while the write waited', async () => {
+        changed = 0;
+        foundAfterWrite = message({ body: TEXT });
+
+        await expect(edit()).resolves.toMatchObject({ id: 'message-1' });
+        expect(order.slice(-4)).toEqual(['tx: write', 'tx: reread', 'transaction ends', 'db: answer']);
+        nothingEmitted();
       });
 
       it('lets an event moderator edit their own message', async () => {
