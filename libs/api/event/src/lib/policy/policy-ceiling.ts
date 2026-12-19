@@ -9,8 +9,8 @@ import { POLICY_VIEW_INCLUDE, toEventPolicyView, toOccurrencePolicyView } from '
  * the lists embedded. The ceiling goes in the top-level `where`, the one place a
  * deny-all ceiling is enforced (#559), and this is the one place the policy's
  * read ceiling is written, so every route that reads the policy through it
- * cuts it the same way (#796). The event lists still embed it with no ceiling,
- * which is #1026.
+ * cuts it the same way (#796). The event lists read their page's policies
+ * under the same ceiling, composed for the page's events (#1026).
  *
  * Exposed for a read that runs in a batch, which takes a query and not a
  * result: `getEventById`'s REPEATABLE READ batch, the create replay's, the

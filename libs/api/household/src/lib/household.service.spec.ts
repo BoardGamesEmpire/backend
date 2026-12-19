@@ -16,7 +16,6 @@ import { InviteService } from '@bge/invites';
 import { AbilityService, PermissionsService, ScopeComposer } from '@bge/permissions';
 import type { MockDatabaseService } from '@bge/testing';
 import {
-  batchTransactionCall,
   createMockDatabaseService,
   createTestingModuleWithDb,
   paginationQuery,
@@ -43,6 +42,7 @@ import {
 } from './events/household.events';
 import { HouseholdService } from './household.service';
 import { MEMBER_SELECT } from './read-shapes';
+import { ROSTER_ORDER } from './roster.util';
 
 const COND = { id: 'sentinel-condition' };
 
@@ -67,7 +67,9 @@ const isRoleTransitionLockSql = (value: unknown): boolean => /FOR NO KEY UPDATE/
 describe('HouseholdService', () => {
   let service: HouseholdService;
   let db: MockDatabaseService;
-  let abilityService: jest.Mocked<Pick<AbilityService, 'getCurrentResourceConditions' | 'getActingUserId'>>;
+  let abilityService: jest.Mocked<
+    Pick<AbilityService, 'getCurrentResourceConditions' | 'getActingUserId' | 'getCurrentAbilities'>
+  >;
   let permissions: jest.Mocked<Pick<PermissionsService, 'invalidateUser' | 'invalidateUsers'>>;
   let invites: jest.Mocked<
     Pick<InviteService, 'revokeOutstandingWithin' | 'revokeOutstandingToHouseholdEventsWithin' | 'emit'>
@@ -79,6 +81,7 @@ describe('HouseholdService', () => {
     abilityService = {
       getCurrentResourceConditions: jest.fn().mockReturnValue([COND]),
       getActingUserId: jest.fn().mockReturnValue('user-1'),
+      getCurrentAbilities: jest.fn().mockReturnValue([{ can: () => true }]),
     };
     permissions = {
       invalidateUser: jest.fn().mockResolvedValue(undefined),
@@ -111,6 +114,12 @@ describe('HouseholdService', () => {
     db = ctx.db;
     service = ctx.module.get(HouseholdService);
     compose = jest.spyOn(ctx.module.get(ScopeComposer), 'compose');
+
+    // A household's roster is a read of its own (#1837): none unless a test gives one.
+    db.householdMember.findMany.mockResolvedValue([]);
+
+    // The detail reads its household and roster in one transaction (#1837).
+    unwrapTransaction(db);
   });
 
   afterEach(() => jest.clearAllMocks());
@@ -197,25 +206,72 @@ describe('HouseholdService', () => {
   // MEMBER_SELECT, and the response handed them on to every reader, guests and
   // a member's friends too. Telling them which games a member held back
   // defeats holding them back; the sample filters them in its own query.
-  it('shapes the detail roster with MEMBER_SELECT and nothing beside it', async () => {
-    db.household.findUnique.mockResolvedValue({ id: 'hh-1', members: [] } as unknown as HouseholdWithMembers);
+  //
+  // #1837. The roster is a read of its own, under the `HouseholdMember` read
+  // ceiling, never an include on the household read.
+  it('reads the detail roster with MEMBER_SELECT alone, under the member read ceiling (#1837)', async () => {
+    db.household.findUnique.mockResolvedValue({ id: 'hh-1' } as unknown as HouseholdWithMembers);
 
     await service.getHouseholdById('hh-1');
 
     const [{ include }] = db.household.findUnique.mock.calls[0] as [{ include: Record<string, unknown> }];
 
-    expect(include.members).toEqual({ select: MEMBER_SELECT });
+    expect(include).not.toHaveProperty('members');
+    expect(compose).toHaveBeenCalledWith(ResourceType.HouseholdMember, Action.read, { householdId: { in: ['hh-1'] } });
+    expect(db.householdMember.findMany).toHaveBeenCalledWith({
+      where: { householdId: { in: ['hh-1'] }, AND: [COND] },
+      select: MEMBER_SELECT,
+      orderBy: [...ROSTER_ORDER],
+    });
   });
 
-  it('shapes the list roster with MEMBER_SELECT', async () => {
-    db.household.findMany.mockResolvedValue([]);
-    db.household.count.mockResolvedValue(0);
+  // Read apart, a soft delete or a removal committed between the two reads
+  // would pair the live household with a roster it no longer has (#1837).
+  it('reads the detail and its roster in one repeatable-read snapshot (#1837)', async () => {
+    const order: string[] = [];
+    db.household.findUnique.mockImplementation((async () => {
+      order.push('household');
+
+      return { id: 'hh-1' };
+    }) as never);
+    db.householdMember.findMany.mockImplementation((async () => {
+      order.push('roster');
+
+      return [];
+    }) as never);
+    commitInto(order);
+
+    await service.getHouseholdById('hh-1');
+
+    expect(order).toEqual(['household', 'roster', 'commit']);
+    expect(db.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+      isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+    });
+  });
+
+  it('serves the detail the roster its member read returns (#1837)', async () => {
+    db.household.findUnique.mockResolvedValue({ id: 'hh-1' } as unknown as HouseholdWithMembers);
+
+    const result = await service.getHouseholdById('hh-1');
+
+    expect(result.members).toEqual([]);
+  });
+
+  it('reads the list rosters with MEMBER_SELECT, under the member read ceiling, for the page (#1837)', async () => {
+    unwrapTransaction(db);
+    db.household.findMany.mockResolvedValue([{ id: 'hh-1' }, { id: 'hh-2' }] as never);
+    db.household.count.mockResolvedValue(2);
 
     await service.getHouseholdsForUser(paginationQuery({ limit: 10 }));
 
     const [{ include }] = db.household.findMany.mock.calls[0] as [{ include: Record<string, unknown> }];
 
-    expect(include.members).toEqual({ select: MEMBER_SELECT });
+    expect(include).not.toHaveProperty('members');
+    expect(db.householdMember.findMany).toHaveBeenCalledWith({
+      where: { householdId: { in: ['hh-1', 'hh-2'] }, AND: [COND] },
+      select: MEMBER_SELECT,
+      orderBy: [...ROSTER_ORDER],
+    });
   });
 
   it('throws NotFound when the household does not exist (scoped read empty, probe finds nothing)', async () => {
@@ -242,11 +298,14 @@ describe('HouseholdService', () => {
    * entry in the sample only if they could read that entry by id.
    */
   describe('getHouseholdById, the member game sample', () => {
-    const household = () =>
-      ({
-        id: 'hh-1',
-        members: [{ id: 'hm-1', userId: 'member-1', user: { id: 'member-1', username: 'm1' } }],
-      }) as unknown as HouseholdWithMembers;
+    const household = () => {
+      // The roster is read apart from the household (#1837).
+      db.householdMember.findMany.mockResolvedValue([
+        { id: 'hm-1', householdId: 'hh-1', userId: 'member-1', user: { id: 'member-1', username: 'm1' } },
+      ] as never);
+
+      return { id: 'hh-1' } as unknown as HouseholdWithMembers;
+    };
 
     /** The games the member excluded from this household, by their membership. */
     const notExcluded = { excludedFromHouseholds: { none: { householdMemberId: 'hm-1' } } };
@@ -1541,6 +1600,7 @@ describe('HouseholdService', () => {
       subject.getHouseholdsForUser(query);
 
     beforeEach(() => {
+      unwrapTransaction(db);
       db.household.findMany.mockResolvedValue([]);
       db.household.count.mockResolvedValue(0);
     });
@@ -1583,11 +1643,12 @@ describe('HouseholdService', () => {
     // mock resolves the operation array at any isolation level, so a
     // regression to the Prisma default would be invisible without pinning it
     // here.
-    it('reads the rows and the count in one REPEATABLE READ transaction', async () => {
+    // Interactive, because the rosters' read needs the page's ids (#1837).
+    it('reads the rows, the count and the rosters in one REPEATABLE READ transaction', async () => {
       await read(service);
 
-      const { operations, options } = batchTransactionCall(db);
-      expect(operations).toHaveLength(2);
+      const [operations, options] = db.$transaction.mock.calls[0] as unknown as [unknown, unknown];
+      expect(operations).toEqual(expect.any(Function));
       expect(options).toEqual({ isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
     });
 
@@ -1680,6 +1741,71 @@ describe('HouseholdService', () => {
    * `update` ceiling the restore write uses, where denials and key scopes
    * already apply.
    */
+  // #485. Another user's households: the target's memberships, clipped by the
+  // actor's read ceiling, so a stranger gets an empty page rather than a 403.
+  describe('getHouseholdsOfUser (#485)', () => {
+    beforeEach(() => {
+      unwrapTransaction(db);
+      db.household.findMany.mockResolvedValue([]);
+      db.household.count.mockResolvedValue(0);
+    });
+
+    // A membership is a roster row read from the other end, so it takes the
+    // member read ceiling (#1837). Under the Household ceiling alone, a key
+    // that may read households but not their members would learn a roster one
+    // user at a time.
+    it("reads the target's memberships under the member read ceiling", async () => {
+      await service.getHouseholdsOfUser('user-2', paginationQuery({ limit: 10 }));
+
+      expect(compose).toHaveBeenCalledWith(ResourceType.HouseholdMember, Action.read, { userId: 'user-2' });
+      expect(db.householdMember.findMany).toHaveBeenNthCalledWith(1, {
+        where: { userId: 'user-2', AND: [COND] },
+        select: { householdId: true },
+      });
+    });
+
+    it('pages the live households of those memberships under the Household read ceiling', async () => {
+      db.householdMember.findMany.mockResolvedValueOnce([{ householdId: 'hh-1' }, { householdId: 'hh-2' }] as never);
+
+      await service.getHouseholdsOfUser('user-2', paginationQuery({ limit: 10 }));
+
+      const scope = { deletedAt: null, id: { in: ['hh-1', 'hh-2'] } };
+      expect(compose).toHaveBeenCalledWith(ResourceType.Household, Action.read, scope);
+      const where = { ...scope, AND: [COND] };
+      expect(db.household.findMany).toHaveBeenCalledWith(expect.objectContaining({ where }));
+      expect(db.household.count).toHaveBeenCalledWith({ where });
+    });
+
+    it('reads the memberships in the same REPEATABLE READ transaction as the page', async () => {
+      await service.getHouseholdsOfUser('user-2', paginationQuery({ limit: 10 }));
+
+      expect(db.$transaction).toHaveBeenCalledTimes(1);
+      expect((db.$transaction.mock.calls[0] as unknown[])[1]).toEqual({
+        isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+      });
+    });
+
+    // The target is named by the path, not by the actor: a plugin or system
+    // actor names a user as well as anyone, so nothing refuses it here.
+    it('does not ask for the acting user', async () => {
+      await service.getHouseholdsOfUser('user-2', paginationQuery({ limit: 10 }));
+
+      expect(abilityService.getActingUserId).not.toHaveBeenCalled();
+    });
+
+    it("reads each row's roster under the member read ceiling", async () => {
+      db.household.findMany.mockResolvedValue([{ id: 'hh-1' }] as never);
+      db.household.count.mockResolvedValue(1);
+
+      const page = await service.getHouseholdsOfUser('user-2', paginationQuery({ limit: 10 }));
+
+      expect(db.householdMember.findMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({ where: { householdId: { in: ['hh-1'] }, AND: [COND] } }),
+      );
+      expect(page).toEqual({ rows: [{ id: 'hh-1', members: [] }], total: 1 });
+    });
+  });
+
   describe('getRestorableHouseholdsForUser (#542)', () => {
     const READ_CEILING = { id: 'read-ceiling' };
     const UPDATE_CEILING = { id: 'update-ceiling' };
@@ -1705,6 +1831,7 @@ describe('HouseholdService', () => {
       ] as never);
       tx.household.findMany.mockResolvedValue([]);
       tx.household.count.mockResolvedValue(0);
+      tx.householdMember.findMany.mockResolvedValue([]);
     });
 
     it('reads the acting user’s live grants of the restore permission, each pinned to a household', async () => {
@@ -1733,7 +1860,7 @@ describe('HouseholdService', () => {
       await read(service);
 
       const scope = { deletedAt: { not: null }, id: { in: ['hh-1', 'hh-2'] } };
-      expect(compose).toHaveBeenCalledTimes(2);
+      expect(compose.mock.calls.filter(([type]) => type === ResourceType.Household)).toHaveLength(2);
       expect(compose).toHaveBeenCalledWith(ResourceType.Household, Action.read, scope);
       expect(compose).toHaveBeenCalledWith(ResourceType.Household, Action.update, scope);
     });
@@ -1760,7 +1887,6 @@ describe('HouseholdService', () => {
 
       expect(tx.household.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          include: expect.objectContaining({ members: { select: MEMBER_SELECT } }),
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           skip: 10,
           take: 10,
@@ -1791,14 +1917,47 @@ describe('HouseholdService', () => {
     // A grant with no end date is restorable for as long as it stands, so its
     // row says so with `null`. DELETE's `null` means something else: that the
     // delete opened no window.
+    // A deleted household's roles no longer render, so the member ceiling
+    // matches none of its members; the `read` composition is what entitles the
+    // owner to its roster as it stood at the delete (#542, #1837).
+    it('reads the rows’ rosters with no member ceiling', async () => {
+      tx.household.findMany.mockResolvedValue([{ id: 'hh-2' }, { id: 'hh-1' }] as never);
+      tx.household.count.mockResolvedValue(2);
+
+      await read(service);
+
+      expect(compose).not.toHaveBeenCalledWith(ResourceType.HouseholdMember, expect.anything(), expect.anything());
+      expect(tx.householdMember.findMany).toHaveBeenCalledWith({
+        where: { householdId: { in: ['hh-2', 'hh-1'] } },
+        select: MEMBER_SELECT,
+        orderBy: [...ROSTER_ORDER],
+      });
+    });
+
+    // The member ceiling can't be composed per row here, but an actor with no
+    // member read at all, such as a key limited to households, gets no roster,
+    // as on the live routes (#1837).
+    it('reads no roster for an actor that may not read household members', async () => {
+      abilityService.getCurrentAbilities.mockReturnValue([
+        { can: (_action: Action, type: ResourceType) => type !== ResourceType.HouseholdMember },
+      ] as never);
+      tx.household.findMany.mockResolvedValue([{ id: 'hh-1' }] as never);
+      tx.household.count.mockResolvedValue(1);
+
+      const page = await read(service);
+
+      expect(tx.householdMember.findMany).not.toHaveBeenCalled();
+      expect(page.rows).toEqual([{ id: 'hh-1', members: [], restorableUntil: UNTIL }]);
+    });
+
     it('gives each row the end of the acting user’s restore window, null when it has none', async () => {
       tx.household.findMany.mockResolvedValue([{ id: 'hh-2' }, { id: 'hh-1' }] as never);
       tx.household.count.mockResolvedValue(2);
 
       await expect(read(service)).resolves.toEqual({
         rows: [
-          { id: 'hh-2', restorableUntil: null },
-          { id: 'hh-1', restorableUntil: UNTIL },
+          { id: 'hh-2', members: [], restorableUntil: null },
+          { id: 'hh-1', members: [], restorableUntil: UNTIL },
         ],
         total: 2,
       });

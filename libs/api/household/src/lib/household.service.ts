@@ -57,11 +57,14 @@ import {
   lockDeletedHousehold,
   lockHouseholdForRoleTransition,
 } from './household-access.helpers';
-import { HOUSEHOLD_SETTINGS_SELECT, MEMBER_SELECT } from './read-shapes';
+import { HOUSEHOLD_SETTINGS_SELECT } from './read-shapes';
+import type { RosterRow } from './roster.util';
+import { readRosters, withRosters } from './roster.util';
 
 /**
  * Relations returned with every household in the list read. Extracted so the
- * payload type below stays in step with what the query actually selects.
+ * payload type below stays in step with what the query actually selects. The
+ * roster isn't one: it is read apart, under its own ceiling (#1837).
  */
 const HOUSEHOLD_LIST_INCLUDE = {
   languageTag: {
@@ -72,14 +75,14 @@ const HOUSEHOLD_LIST_INCLUDE = {
     },
   },
 
-  members: { select: MEMBER_SELECT },
-
   // As the detail carries them, so a client deciding whether to offer a member
   // the invite button need not read each household (#166).
   settings: { select: HOUSEHOLD_SETTINGS_SELECT },
 } satisfies Prisma.HouseholdInclude;
 
-export type HouseholdWithRelations = Prisma.HouseholdGetPayload<{ include: typeof HOUSEHOLD_LIST_INCLUDE }>;
+export type HouseholdWithRelations = Prisma.HouseholdGetPayload<{ include: typeof HOUSEHOLD_LIST_INCLUDE }> & {
+  members: RosterRow[];
+};
 
 /**
  * A deleted household as the restorable list returns it (#542): the list row,
@@ -208,42 +211,54 @@ export class HouseholdService {
    * `GET /invites/sent`.
    */
   async getHouseholdById(id: string) {
-    const household = await this.db.household.findUnique({
-      where: {
-        id,
-        deletedAt: null,
-        // eslint-disable-next-line no-restricted-syntax -- single-row fetch by id, not a collection read
-        AND: this.abilityService.getCurrentResourceConditions(ResourceType.Household, Action.read),
-      },
-      include: {
-        languageTag: {
-          select: {
-            id: true,
-            tag: true,
-            name: true,
+    // The household and its roster come from one snapshot, as on the lists
+    // (#1837). Read apart, a soft delete or a member's removal committed
+    // between the two would pair the live household with an empty roster, or
+    // with one it never had.
+    const read = await this.db.$transaction(
+      async (tx) => {
+        const household = await tx.household.findUnique({
+          where: {
+            id,
+            deletedAt: null,
+            // eslint-disable-next-line no-restricted-syntax -- single-row fetch by id, not a collection read
+            AND: this.abilityService.getCurrentResourceConditions(ResourceType.Household, Action.read),
           },
-        },
+          include: {
+            languageTag: {
+              select: {
+                id: true,
+                tag: true,
+                name: true,
+              },
+            },
 
-        // To every reader of the household (#166): a member's client reads the
-        // member invite and share policies here to know whether to offer an
-        // invite or a share (#810).
-        settings: { select: HOUSEHOLD_SETTINGS_SELECT },
+            // To every reader of the household (#166): a member's client reads the
+            // member invite and share policies here to know whether to offer an
+            // invite or a share (#810).
+            settings: { select: HOUSEHOLD_SETTINGS_SELECT },
+          },
+        });
 
-        // The roster surface and nothing else. Every reader of the household
-        // gets this response, guests and a member's friends too, so a
-        // member's excluded games are filtered out of their sample in its own
-        // read, never selected here (#868).
-        members: { select: MEMBER_SELECT },
+        // The roster surface and nothing else, read under its own ceiling
+        // (#1837). Every reader of the household gets this response, guests
+        // and a member's friends too, so a member's excluded games are
+        // filtered out of their sample in its own read, never selected here
+        // (#868).
+        return household && { household, roster: (await readRosters(tx, this.rosterWhere([id]))).get(id) ?? [] };
       },
-    });
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
 
-    if (!household) {
+    if (!read) {
       // The scoped read matched nothing: probe existence to distinguish a
       // missing household (404) from one that exists but isn't visible (403).
       throw await householdRefusal(this.db, id, t('common.forbidden.view'));
     }
 
-    const memberGamesPromises = household.members.map((member) => this.getSelectMemberGames(member.userId, member.id));
+    const { household, roster } = read;
+
+    const memberGamesPromises = roster.map((member) => this.getSelectMemberGames(member.userId, member.id));
 
     const memberGames = await Promise.all(memberGamesPromises);
     const memberGamesMap = memberGames.reduce<
@@ -256,7 +271,7 @@ export class HouseholdService {
       {},
     );
 
-    const members = household.members.map((member) => ({
+    const members = roster.map((member) => ({
       ...member,
       user: {
         ...member.user,
@@ -689,6 +704,43 @@ export class HouseholdService {
   }
 
   /**
+   * One page of another user's households (#485), at
+   * `GET /users/:id/households`: the live households `userId` is a member of,
+   * clipped by the actor's `Household` read ceiling, the way
+   * `GET /users/:userId/lists` clips another user's lists (#1241).
+   *
+   * The memberships are read first, under the `HouseholdMember` read ceiling:
+   * a membership is a roster row read from the other end, so under the
+   * `Household` ceiling alone a key that may read households but not their
+   * members would learn a roster one user at a time (#1837). The page is then
+   * those households, live, under the `Household` read ceiling, all in one
+   * snapshot. The user is the one the path names rather than the acting one,
+   * so no actor kind is refused: what an actor reads is decided by its
+   * ceilings alone. A stranger,
+   * or an id that names no one, gets an empty page rather than a 403, so the
+   * route says nothing about whether a user exists (#514).
+   *
+   * Each row's roster is read under its own ceiling ({@link paginateHouseholds},
+   * #1837).
+   */
+  async getHouseholdsOfUser(
+    userId: string,
+    pagination: PaginationQueryDto,
+  ): Promise<PaginatedRows<HouseholdWithRelations>> {
+    return this.paginateHouseholds(async (tx) => {
+      const memberships = await tx.householdMember.findMany({
+        where: this.scopeComposer.compose(ResourceType.HouseholdMember, Action.read, { userId }),
+        select: { householdId: true },
+      });
+
+      return this.scopeComposer.compose(ResourceType.Household, Action.read, {
+        deletedAt: null,
+        id: { in: memberships.map(({ householdId }) => householdId) },
+      });
+    }, pagination);
+  }
+
+  /**
    * One page of the deleted households the acting user can restore (#542),
    * each with when their restore window ends. It is how a household owner
    * finds the undo `DELETE` offered again, from another device or after the
@@ -737,10 +789,20 @@ export class HouseholdService {
           ],
         };
 
-        const rows = await tx.household.findMany(householdPageArgs(where, pagination));
+        const households = await tx.household.findMany(householdPageArgs(where, pagination));
         const total = await tx.household.count({ where });
 
-        return { windows, rows, total };
+        // The roster as it stood at the delete, read with no member ceiling.
+        // Its household roles no longer render, so that ceiling matches no
+        // member of a deleted household, and the `read` composition above is
+        // what entitles the actor to it, as for the household (#542). An
+        // actor with no member read at all, such as a key limited to
+        // households, gets no roster, as on the live routes (#1837).
+        const rosters = this.mayReadMembers()
+          ? await readRosters(tx, { householdId: { in: households.map(({ id }) => id) } })
+          : new Map<string, RosterRow[]>();
+
+        return { windows, rows: withRosters(households, rosters), total };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
@@ -797,6 +859,30 @@ export class HouseholdService {
   }
 
   /**
+   * The `HouseholdMember` read ceiling over these households' rosters (#1837).
+   * A household read serves its roster from a read of its own under this, so
+   * an actor who may read a household but not its members, such as an API key
+   * scoped to households, gets `members: []`.
+   */
+  /**
+   * Whether every one of the actor's abilities, the key's and its owner's
+   * for an API key, holds some read on `HouseholdMember`, as `PoliciesGuard`
+   * would check it.
+   */
+  private mayReadMembers(): boolean {
+    const abilities = this.abilityService.getCurrentAbilities();
+
+    // No abilities read nothing: `[].every` would pass vacuously.
+    return abilities.length > 0 && abilities.every((ability) => ability.can(Action.read, ResourceType.HouseholdMember));
+  }
+
+  private rosterWhere(householdIds: readonly string[]): Prisma.HouseholdMemberWhereInput {
+    return this.scopeComposer.compose(ResourceType.HouseholdMember, Action.read, {
+      householdId: { in: [...householdIds] },
+    });
+  }
+
+  /**
    * One page of households plus the total matching row count for the response
    * envelope (#230). Scope is the caller's business; everything below it holds
    * whatever the scope, so a household list that declares a different one
@@ -805,21 +891,28 @@ export class HouseholdService {
    * {@link getRestorableHouseholdsForUser}'s does, makes that read in the same
    * transaction instead, through the same {@link householdPageArgs}.
    *
-   * Rows and count share a REPEATABLE READ transaction: Prisma's default batch
-   * isolation is the database default (READ COMMITTED on Postgres), where each
-   * statement takes its own snapshot and a concurrent create or delete between
-   * the two makes `hasMore` disagree with the rows actually sent.
+   * Rows, count and rosters share a REPEATABLE READ transaction: Prisma's
+   * default batch isolation is the database default (READ COMMITTED on
+   * Postgres), where each statement takes its own snapshot and a concurrent
+   * create or delete between the two makes `hasMore` disagree with the rows
+   * actually sent. It is interactive because the rosters, each read under the
+   * member ceiling (#1837), need the page's ids.
    */
   private async paginateHouseholds(
-    where: Prisma.HouseholdWhereInput,
+    scope: Prisma.HouseholdWhereInput | ((tx: Prisma.TransactionClient) => Promise<Prisma.HouseholdWhereInput>),
     pagination: PaginationQueryDto,
   ): Promise<PaginatedRows<HouseholdWithRelations>> {
-    const [rows, total] = await this.db.$transaction(
-      [this.db.household.findMany(householdPageArgs(where, pagination)), this.db.household.count({ where })],
+    return this.db.$transaction(
+      async (tx) => {
+        const where = typeof scope === 'function' ? await scope(tx) : scope;
+        const households = await tx.household.findMany(householdPageArgs(where, pagination));
+        const total = await tx.household.count({ where });
+        const rosters = await readRosters(tx, this.rosterWhere(households.map(({ id }) => id)));
+
+        return { rows: withRosters(households, rosters), total };
+      },
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
-
-    return { rows, total };
   }
 
   /**

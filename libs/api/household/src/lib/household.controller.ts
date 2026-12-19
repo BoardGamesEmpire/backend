@@ -13,7 +13,7 @@ import { ApiBearerAuth, ApiOperation, ApiResponse, ApiSecurity, ApiTags } from '
 import { Http } from '@status/codes';
 import { from } from 'rxjs';
 import { map } from 'rxjs/operators';
-import { HOUSEHOLD_RESTORE_WINDOW_DAYS } from './constants/household.constants';
+import { HOUSEHOLD_RESTORE_WINDOW_DAYS, HOUSEHOLD_ROSTER_DESCRIPTION } from './constants/household.constants';
 import { CreateHouseholdDto, UpdateHouseholdDto } from './dto';
 import { HouseholdGamePoolService } from './game-pool/household-game-pool.service';
 import { AllowsDeletedHousehold, HouseholdLivenessGuard, HouseholdPathParam } from './guards/household-liveness.guard';
@@ -64,7 +64,8 @@ export class HouseholdController {
       'key\u2019s owner holds that permission (#266). Paginated: `?page=` (1-based) and `?limit=`, with ' +
       'a `pagination` envelope carrying `total`, `totalPages` and `hasMore`; `total` counts the caller\u2019s ' +
       'visible memberships. `clientRequestId` is the client request id the founder sent with the create, or `null`. ' +
-      'Every reader of this route gets it, so a client can match a create whose answer was lost (#942). See #230.',
+      'Every reader of this route gets it, so a client can match a create whose answer was lost (#942). See #230. ' +
+      HOUSEHOLD_ROSTER_DESCRIPTION,
   })
   @ApiPaginatedEnvelope('households')
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
@@ -242,7 +243,8 @@ export class HouseholdController {
       '(`read:households:friends`). The household\u2019s owners and admins list its invites at ' +
       '`GET /households/:householdId/invites`, and an inviter finds their own at `GET /invites/sent`. ' +
       '`clientRequestId` is the client request id the founder sent with the create, or `null`. Every reader of this ' +
-      'route gets it, so a client can match a create whose answer was lost (#942).',
+      'route gets it, so a client can match a create whose answer was lost (#942). ' +
+      HOUSEHOLD_ROSTER_DESCRIPTION,
   })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })

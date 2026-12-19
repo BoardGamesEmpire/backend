@@ -32,6 +32,7 @@ import { OfferedGameController } from './offered-game/offered-game.controller';
 import { OfferedGameService } from './offered-game/offered-game.service';
 import { EventPolicyController } from './policy/event-policy.controller';
 import { EventPolicyService } from './policy/event-policy.service';
+import { UserEventsController } from './user-events.controller';
 
 @Module({
   // InvitesModule supplies InviteService, the only writer of an invite's
@@ -55,6 +56,7 @@ import { EventPolicyService } from './policy/event-policy.service';
   controllers: [
     EventController,
     HouseholdEventsController,
+    UserEventsController,
     EventLifecycleController,
     EventAttendeeController,
     EventGameNominationController,

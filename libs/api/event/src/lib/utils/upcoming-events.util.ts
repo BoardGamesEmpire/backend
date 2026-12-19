@@ -1,13 +1,13 @@
 import type { DatabaseService } from '@bge/database';
 import { liveEventWhere, OccurrenceStatus, Prisma } from '@bge/database';
 import type { PaginatedRows } from '@bge/shared';
-import { OCCURRENCE_ORDER } from '../constants/occurrence-order.constant';
 import type { LiveClock } from '../occurrence/live-state';
 import { liveDateWhere, readLiveClock } from '../occurrence/live-state';
 import { dateNotPassedWhere } from './date-end.util';
 import type { EventListRow, OwnAttendeeWhere } from './event-attendance.util';
 import { readEventAttendance, withEventAttendance } from './event-attendance.util';
-import { withStatusAndLiveDates } from './event-status.util';
+import type { ListPartsWhere } from './list-row-parts.util';
+import { withListRowParts } from './list-row-parts.util';
 
 /**
  * A date that hasn't ended at the clock's `now`: Confirmed, and either not
@@ -47,8 +47,9 @@ export function upcomingEventWhere(clock: LiveClock): Prisma.EventWhereInput {
  * One page of upcoming events, soonest first: ordered by the start of each
  * event's earliest date that hasn't ended, then by id (#962). A multi-day
  * event whose first day is past sorts by the day still ahead. Each row is a
- * `GET /events` row: the event, every date in `OCCURRENCE_ORDER`, the policy,
- * and the status those dates give it.
+ * `GET /events` row: the event, the dates and policy the actor may read, each
+ * under its own ceiling from `partsWhere` (#1026), and the status every date
+ * gives it.
  *
  * `where` is the read's composed clause: which events, its scope limited by
  * the ceiling. The helper adds when, `upcomingEventWhere(clock)`, to the page
@@ -88,6 +89,7 @@ export async function pageUpcomingEvents(
   page: { skip: number; take: number },
   now: Date,
   ownAttendeeWhere: OwnAttendeeWhere | null,
+  partsWhere: ListPartsWhere,
 ): Promise<PaginatedRows<EventListRow>> {
   const standing: Prisma.EventWhereInput = { AND: [standingEventWhere(), where] };
 
@@ -113,17 +115,15 @@ export async function pageUpcomingEvents(
         return { rows: [], total };
       }
 
-      const events = await tx.event.findMany({
-        where: { id: { in: ids } },
-        include: { occurrences: { orderBy: OCCURRENCE_ORDER }, policy: true },
-      });
+      const events = await tx.event.findMany({ where: { id: { in: ids } } });
 
       // The snapshot holds every id the page named, so each one finds its row.
       const byId = new Map(events.map((event) => [event.id, event]));
-      const rows = ids.flatMap((id) => {
+      const ordered = ids.flatMap((id) => {
         const event = byId.get(id);
-        return event ? [withStatusAndLiveDates(event, clock)] : [];
+        return event ? [event] : [];
       });
+      const rows = await withListRowParts(tx, ordered, partsWhere, clock);
 
       const attendance = await readEventAttendance(tx, ids, ownAttendeeWhere);
 

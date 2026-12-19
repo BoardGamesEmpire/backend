@@ -201,4 +201,60 @@ describe("a household's upcoming events (#506)", () => {
     // The event reads as gone by id too, the 404 a deleted event gives (#992).
     await request(baseUrl).get(`${EVENTS_PATH}/${eventId}`).set(key.headers).expect(404);
   });
+  /**
+   * #1026. A row's dates and policy are each read under their own type's
+   * ceiling, as `GET /events/:id` reads them. The key reads the event through
+   * `read:event:participant`, which its owner holds as the host, and holds no
+   * read on dates or policies. Browse pages through the same helper as the
+   * household route, so the household route covers it.
+   */
+  describe("list rows' parts, each under its own ceiling (#1026)", () => {
+    const arrange = async () => {
+      const owner = await actors.user();
+      const householdId = await householdOf(owner);
+      const eventId = await createdEventId(owner, { householdId, reach: Reach.Public, ...dated(2) });
+      const key = await mintApiKey(baseUrl, db.client, owner, {
+        slugs: ['read:event:participant'],
+        resourceType: ResourceType.Event,
+      });
+
+      return { owner, householdId, eventId, key };
+    };
+
+    const listMine = async (caller: Caller): Promise<ListEventsEnvelope> =>
+      listEventsEnvelope(
+        await request(baseUrl).get(EVENTS_PATH).query({ limit: 100 }).set(caller.headers).expect(200),
+        'GET /api/events',
+      );
+
+    it("serves a key without reads on dates or policies the household's row with neither, and its true status", async () => {
+      const { owner, householdId, eventId, key } = await arrange();
+
+      const [asOwner] = (await page(owner, householdId)).events;
+      expect(asOwner.id).toBe(eventId);
+      expect(asOwner.occurrences).toHaveLength(1);
+      expect(asOwner.policy).toEqual(expect.objectContaining({ eventId, allowedPlatformTypes: [] }));
+
+      const [asKey] = (await page(key, householdId)).events;
+      expect(asKey.id).toBe(eventId);
+      expect(asKey.occurrences).toEqual([]);
+      expect(asKey.policy).toBeNull();
+      expect(asKey.status).toBe(asOwner.status);
+      expect(asKey.status).toBe('Scheduled');
+    });
+
+    it('serves the same key the row on GET /events with neither', async () => {
+      const { owner, eventId, key } = await arrange();
+
+      const asOwner = (await listMine(owner)).events.find(({ id }) => id === eventId);
+      expect(asOwner?.occurrences).toHaveLength(1);
+      expect(asOwner?.policy).toEqual(expect.objectContaining({ eventId, allowedPlatformTypes: [] }));
+
+      const asKey = (await listMine(key)).events.find(({ id }) => id === eventId);
+      expect(asKey).toBeDefined();
+      expect(asKey?.occurrences).toEqual([]);
+      expect(asKey?.policy).toBeNull();
+      expect(asKey?.status).toBe('Scheduled');
+    });
+  });
 });

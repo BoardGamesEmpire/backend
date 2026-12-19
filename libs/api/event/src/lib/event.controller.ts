@@ -14,6 +14,7 @@ import { UpdateEventDto } from './dto/update-event.dto';
 import { EventService } from './event.service';
 import {
   EVENT_LIVE_STATUS_DESCRIPTION,
+  LIST_ROW_PARTS_DESCRIPTION,
   OCCURRENCE_LIVE_DESCRIPTION,
 } from './occurrence/constants/occurrence-descriptions.constant';
 
@@ -47,7 +48,7 @@ export class EventController {
       '`pagination` envelope carrying `total`, `totalPages` and `hasMore`; `total` counts the caller\u2019s ' +
       'visible events. `clientRequestId` is the client request id the creator sent with the create, or `null`. ' +
       'Every reader of this route gets it, so a client can match a create whose answer was lost (#942). ' +
-      `See #230; the row shape is modelled in #402. ${OCCURRENCE_LIVE_DESCRIPTION} ${EVENT_LIVE_STATUS_DESCRIPTION}`,
+      `See #230; the row shape is modelled in #402. ${LIST_ROW_PARTS_DESCRIPTION} ${OCCURRENCE_LIVE_DESCRIPTION} ${EVENT_LIVE_STATUS_DESCRIPTION}`,
   })
   @ApiPaginatedEnvelope('events')
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
@@ -82,7 +83,7 @@ export class EventController {
       'every event on the server. An **API key** is also limited by its own permissions (effective access ' +
       'is key ∩ owner). Nobody can join an event from this list yet; that is #812. Paginated: `?page=` ' +
       '(1-based) and `?limit=`, with a `pagination` envelope carrying `total`, `totalPages` and `hasMore`. ' +
-      `${OCCURRENCE_LIVE_DESCRIPTION} ${EVENT_LIVE_STATUS_DESCRIPTION}`,
+      `${LIST_ROW_PARTS_DESCRIPTION} ${OCCURRENCE_LIVE_DESCRIPTION} ${EVENT_LIVE_STATUS_DESCRIPTION}`,
   })
   @ApiPaginatedEnvelope('events')
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
@@ -131,7 +132,10 @@ export class EventController {
     summary: 'Create an event',
     description:
       'The creator joins as its host. Each of `inviteUserIds` is sent an invite and becomes an attendee only by ' +
-      `accepting it (#742), so the event answers with the host as its one attendee. ${OCCURRENCE_LIVE_DESCRIPTION} ${EVENT_LIVE_STATUS_DESCRIPTION}`,
+      'accepting it (#742), so the event answers with the host as its one attendee. Its dates, attendees and ' +
+      'policy are read as `GET /events/:id` reads them, each checked on its own, so an API key that may create ' +
+      'events but not read their parts gets `[]` and `null` for them (#1026). ' +
+      `${OCCURRENCE_LIVE_DESCRIPTION} ${EVENT_LIVE_STATUS_DESCRIPTION}`,
   })
   @ApiResponse({ status: Http.Created, description: 'Event created successfully' })
   @ApiResponse({
