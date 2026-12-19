@@ -1,4 +1,5 @@
-import { DatabaseService } from '@bge/database';
+import { Action, DatabaseService, ResourceType } from '@bge/database';
+import { AbilityService } from '@bge/permissions';
 import { Injectable } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import type { HomeLayoutEntry } from './home-layout-entries';
@@ -20,18 +21,37 @@ const SINGLETON = { singleton: true } as const;
 export class DefaultHomeLayoutService {
   /** The row's reads and conditional writes, for `replaceLayout` and `removeLayout`. */
   private readonly ops: VersionedLayoutOps = {
-    create: async (entries) =>
-      toStoredLayout(
-        await this.db.defaultHomeLayout.create({ data: { entries: toJsonEntries(entries) }, select: LAYOUT_SELECT }),
-      ),
+    create: async (entries) => {
+      const jsonEntries = toJsonEntries(entries);
+      this.abilityService.assertCurrentActorCan(Action.manage, ResourceType.DefaultHomeLayout, {
+        entries: jsonEntries,
+        singleton: true,
+        version: 1,
+      });
+
+      return toStoredLayout(
+        await this.db.defaultHomeLayout.create({ data: { entries: jsonEntries }, select: LAYOUT_SELECT }),
+      );
+    },
     deleteIf: async (baseVersion) =>
-      (await this.db.defaultHomeLayout.deleteMany({ where: { ...SINGLETON, version: baseVersion } })).count === 1,
-    read: () => this.read(),
+      (
+        await this.db.defaultHomeLayout.deleteMany({
+          where: { AND: this.manageConditions(), ...SINGLETON, version: baseVersion },
+        })
+      ).count === 1,
+    read: async () => {
+      const row = await this.read();
+      if (row) {
+        this.assertCanManageRow(row);
+      }
+
+      return row;
+    },
     updateIf: async (baseVersion, entries) => {
       const [row] = await this.db.defaultHomeLayout.updateManyAndReturn({
         data: { entries: toJsonEntries(entries), version: baseVersion + 1 },
         select: LAYOUT_SELECT,
-        where: { ...SINGLETON, version: baseVersion },
+        where: { AND: this.manageConditions(), ...SINGLETON, version: baseVersion },
       });
 
       return row ? toStoredLayout(row) : null;
@@ -40,8 +60,24 @@ export class DefaultHomeLayoutService {
 
   constructor(
     private readonly db: DatabaseService,
+    private readonly abilityService: AbilityService,
     private readonly eventEmitter: EventEmitter2,
   ) {}
+
+  private assertCanManageRow(row: StoredLayout): void {
+    this.abilityService.assertCurrentActorCan(Action.manage, ResourceType.DefaultHomeLayout, {
+      entries: toJsonEntries(row.entries),
+      id: row.id,
+      singleton: true,
+      updatedAt: row.updatedAt,
+      version: row.version,
+    });
+  }
+
+  private manageConditions() {
+    // eslint-disable-next-line no-restricted-syntax -- writes of the single server default row, never a collection read
+    return this.abilityService.getCurrentResourceConditions(ResourceType.DefaultHomeLayout, Action.manage);
+  }
 
   /** The default home layout, or null when no server admin has designed one. */
   async read(): Promise<StoredLayout | null> {

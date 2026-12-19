@@ -1,5 +1,8 @@
-import type { MockDatabaseService } from '@bge/testing';
-import { createTestingModuleWithDb } from '@bge/testing';
+import { Action, ResourceType } from '@bge/database';
+import { AbilityService } from '@bge/permissions';
+import type { MockAbilityService, MockDatabaseService } from '@bge/testing';
+import { createMockAbilityService, createTestingModuleWithDb } from '@bge/testing';
+import { ForbiddenException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { DefaultHomeLayoutService } from './default-home-layout.service';
 import {
@@ -8,6 +11,8 @@ import {
   DefaultHomeLayoutReplacedEvent,
 } from './home-layout.events';
 import { LAYOUT_SELECT } from './home-layout.rows';
+
+const MANAGE_CONDITION = { id: 'within-the-manage-conditions' };
 
 const ROW = {
   entries: [{ hidden: false, id: 'core.stats' }],
@@ -19,11 +24,19 @@ const ROW = {
 describe('DefaultHomeLayoutService', () => {
   let service: DefaultHomeLayoutService;
   let db: MockDatabaseService;
+  let abilityService: MockAbilityService;
   const emit = jest.fn();
 
   beforeEach(async () => {
+    abilityService = createMockAbilityService();
+    abilityService.getCurrentResourceConditions.mockReturnValue([MANAGE_CONDITION] as never);
+
     const ctx = await createTestingModuleWithDb({
-      providers: [DefaultHomeLayoutService, { provide: EventEmitter2, useValue: { emit } }],
+      providers: [
+        DefaultHomeLayoutService,
+        { provide: AbilityService, useValue: abilityService },
+        { provide: EventEmitter2, useValue: { emit } },
+      ],
     });
 
     db = ctx.db;
@@ -32,19 +45,26 @@ describe('DefaultHomeLayoutService', () => {
 
   afterEach(() => jest.clearAllMocks());
 
-  it('reads the one row (#1830)', async () => {
+  it('reads the one row unconditionally for any signed-in user (#1830)', async () => {
     db.defaultHomeLayout.findUnique.mockResolvedValue(ROW as never);
 
     await expect(service.read()).resolves.toMatchObject({ id: 'default-1', version: 2 });
     expect(db.defaultHomeLayout.findUnique).toHaveBeenCalledWith({ select: LAYOUT_SELECT, where: { singleton: true } });
+    expect(abilityService.getCurrentResourceConditions).not.toHaveBeenCalled();
+    expect(abilityService.assertCurrentActorCan).not.toHaveBeenCalled();
   });
 
-  it('audits a first save as a replace of nothing (#1830)', async () => {
+  it('authorizes the prospective row before creating a first default and audits it (#1830)', async () => {
     db.defaultHomeLayout.findUnique.mockResolvedValue(null);
     db.defaultHomeLayout.create.mockResolvedValue({ ...ROW, version: 1 } as never);
 
     await service.replace([{ hidden: false, id: 'core.stats' }], null);
 
+    expect(abilityService.assertCurrentActorCan).toHaveBeenCalledWith(Action.manage, ResourceType.DefaultHomeLayout, {
+      entries: [{ hidden: false, id: 'core.stats' }],
+      singleton: true,
+      version: 1,
+    });
     expect(emit).toHaveBeenCalledTimes(1);
     const [name, event] = emit.mock.calls[0];
     expect(name).toBe(DefaultHomeLayoutEvents.Replaced);
@@ -52,7 +72,18 @@ describe('DefaultHomeLayoutService', () => {
     expect(event).toMatchObject({ after: { version: 1 }, before: null, subjectId: 'default-1' });
   });
 
-  it('audits a later save with the layout it replaced (#1830)', async () => {
+  it('refuses a first default when manage conditions exclude the prospective row (#1830)', async () => {
+    db.defaultHomeLayout.findUnique.mockResolvedValue(null);
+    abilityService.assertCurrentActorCan.mockImplementationOnce(() => {
+      throw new ForbiddenException();
+    });
+
+    await expect(service.replace([{ hidden: false, id: 'core.stats' }], null)).rejects.toThrow(ForbiddenException);
+    expect(db.defaultHomeLayout.create).not.toHaveBeenCalled();
+    expect(emit).not.toHaveBeenCalled();
+  });
+
+  it('audits a later save with the layout it replaced and applies manage conditions (#1830)', async () => {
     db.defaultHomeLayout.findUnique.mockResolvedValue(ROW as never);
     db.defaultHomeLayout.updateManyAndReturn.mockResolvedValue([
       { ...ROW, entries: [{ hidden: true, id: 'core.stats' }], version: 3 },
@@ -60,10 +91,17 @@ describe('DefaultHomeLayoutService', () => {
 
     await service.replace([{ hidden: true, id: 'core.stats' }], 2);
 
+    expect(abilityService.assertCurrentActorCan).toHaveBeenCalledWith(Action.manage, ResourceType.DefaultHomeLayout, {
+      entries: ROW.entries,
+      id: ROW.id,
+      singleton: true,
+      updatedAt: ROW.updatedAt,
+      version: ROW.version,
+    });
     expect(db.defaultHomeLayout.updateManyAndReturn).toHaveBeenCalledWith({
       data: { entries: [{ hidden: true, id: 'core.stats' }], version: 3 },
       select: LAYOUT_SELECT,
-      where: { singleton: true, version: 2 },
+      where: { AND: [MANAGE_CONDITION], singleton: true, version: 2 },
     });
     expect(emit).toHaveBeenCalledTimes(1);
     expect(emit.mock.calls[0][1]).toMatchObject({ after: { version: 3 }, before: { version: 2 } });
@@ -78,18 +116,38 @@ describe('DefaultHomeLayoutService', () => {
     expect(emit).not.toHaveBeenCalled();
   });
 
-  it('audits a removal with the layout it removed (#1830)', async () => {
+  it('audits a removal with the layout it removed and applies manage conditions (#1830)', async () => {
     db.defaultHomeLayout.findUnique.mockResolvedValue(ROW as never);
     db.defaultHomeLayout.deleteMany.mockResolvedValue({ count: 1 } as never);
 
     await service.remove(2);
 
-    expect(db.defaultHomeLayout.deleteMany).toHaveBeenCalledWith({ where: { singleton: true, version: 2 } });
+    expect(abilityService.assertCurrentActorCan).toHaveBeenCalledWith(Action.manage, ResourceType.DefaultHomeLayout, {
+      entries: ROW.entries,
+      id: ROW.id,
+      singleton: true,
+      updatedAt: ROW.updatedAt,
+      version: ROW.version,
+    });
+    expect(db.defaultHomeLayout.deleteMany).toHaveBeenCalledWith({
+      where: { AND: [MANAGE_CONDITION], singleton: true, version: 2 },
+    });
     expect(emit).toHaveBeenCalledTimes(1);
     const [name, event] = emit.mock.calls[0];
     expect(name).toBe(DefaultHomeLayoutEvents.Removed);
     expect(event).toBeInstanceOf(DefaultHomeLayoutRemovedEvent);
     expect(event).toMatchObject({ after: null, before: { version: 2 }, subjectId: 'default-1' });
+  });
+
+  it('refuses a removal when manage conditions exclude the existing default (#1830)', async () => {
+    db.defaultHomeLayout.findUnique.mockResolvedValue(ROW as never);
+    abilityService.assertCurrentActorCan.mockImplementationOnce(() => {
+      throw new ForbiddenException();
+    });
+
+    await expect(service.remove(2)).rejects.toThrow(ForbiddenException);
+    expect(db.defaultHomeLayout.deleteMany).not.toHaveBeenCalled();
+    expect(emit).not.toHaveBeenCalled();
   });
 
   it('emits nothing for a removal that finds no default (#1830)', async () => {

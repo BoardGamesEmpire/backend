@@ -2,6 +2,7 @@ import { Action, ResourceType } from '@bge/database';
 import { AbilityService } from '@bge/permissions';
 import type { MockAbilityService, MockDatabaseService } from '@bge/testing';
 import { createMockAbilityService, createTestingModuleWithDb, MOCK_ACTING_USER_ID } from '@bge/testing';
+import { ForbiddenException } from '@nestjs/common';
 import { DefaultHomeLayoutService } from './default-home-layout.service';
 import { LAYOUT_SELECT } from './home-layout.rows';
 import { UserHomeLayoutService } from './user-home-layout.service';
@@ -57,15 +58,36 @@ describe('UserHomeLayoutService', () => {
     expect(abilityService.getCurrentResourceConditions).toHaveBeenCalledWith(ResourceType.UserHomeLayout, Action.read);
   });
 
-  it('creates a first layout for the caller themself (#1830)', async () => {
+  it('authorizes update and read on the prospective row before creating a first layout (#1830)', async () => {
     db.userHomeLayout.findUnique.mockResolvedValue(null);
     db.userHomeLayout.create.mockResolvedValue({ ...ROW, version: 1 } as never);
 
     await expect(service.replaceOwn([{ hidden: true, id: 'core.stats' }], null)).resolves.toMatchObject({ version: 1 });
+    const prospective = { entries: [{ hidden: true, id: 'core.stats' }], userId: MOCK_ACTING_USER_ID, version: 1 };
+    expect(abilityService.assertCurrentActorCan).toHaveBeenCalledWith(
+      Action.update,
+      ResourceType.UserHomeLayout,
+      prospective,
+    );
+    expect(abilityService.assertCurrentActorCan).toHaveBeenCalledWith(
+      Action.read,
+      ResourceType.UserHomeLayout,
+      prospective,
+    );
     expect(db.userHomeLayout.create).toHaveBeenCalledWith({
       data: { entries: [{ hidden: true, id: 'core.stats' }], userId: MOCK_ACTING_USER_ID },
       select: LAYOUT_SELECT,
     });
+  });
+
+  it('refuses a first layout when update or read conditions exclude the caller (#1830)', async () => {
+    db.userHomeLayout.findUnique.mockResolvedValue(null);
+    abilityService.assertCurrentActorCan.mockImplementationOnce(() => {
+      throw new ForbiddenException();
+    });
+
+    await expect(service.replaceOwn([{ hidden: true, id: 'core.stats' }], null)).rejects.toThrow(ForbiddenException);
+    expect(db.userHomeLayout.create).not.toHaveBeenCalled();
   });
 
   // Prisma drops a deny-all `OR: []` nested inside `AND`, so the write names

@@ -60,13 +60,19 @@ export class UserHomeLayoutService {
       this.abilityService.getCurrentResourceConditions(ResourceType.UserHomeLayout, action);
 
     return {
-      create: async (entries) =>
-        toStoredLayout(
+      create: async (entries) => {
+        const jsonEntries = toJsonEntries(entries);
+        const prospective = { entries: jsonEntries, userId, version: 1 };
+        this.abilityService.assertCurrentActorCan(Action.update, ResourceType.UserHomeLayout, prospective);
+        this.abilityService.assertCurrentActorCan(Action.read, ResourceType.UserHomeLayout, prospective);
+
+        return toStoredLayout(
           await this.db.userHomeLayout.create({
-            data: { entries: toJsonEntries(entries), userId },
+            data: { entries: jsonEntries, userId },
             select: LAYOUT_SELECT,
           }),
-        ),
+        );
+      },
       deleteIf: async (baseVersion) =>
         (
           await this.db.userHomeLayout.deleteMany({

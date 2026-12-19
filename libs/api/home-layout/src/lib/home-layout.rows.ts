@@ -44,10 +44,10 @@ function entryFromJson(value: Prisma.JsonValue): HomeLayoutEntry[] {
 }
 
 /**
- * Checked entries as Prisma's JSON input (#1830). Rebuilt rather than cast,
- * so the compiler sees every value is JSON.
+ * Checked entries as Prisma's JSON value (#1830). Rebuilt rather than cast,
+ * so the compiler sees every value is JSON for both writes and CASL checks.
  */
-export function toJsonEntries(entries: readonly HomeLayoutEntry[]): Prisma.InputJsonArray {
+export function toJsonEntries(entries: readonly HomeLayoutEntry[]): Prisma.JsonArray {
   return entries.map((entry) =>
     entry.settings === undefined
       ? { hidden: entry.hidden, id: entry.id }
@@ -55,12 +55,12 @@ export function toJsonEntries(entries: readonly HomeLayoutEntry[]): Prisma.Input
   );
 }
 
-function toJsonObject(value: Record<string, unknown>): Prisma.InputJsonObject {
+function toJsonObject(value: Record<string, unknown>): Prisma.JsonObject {
   return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, toJsonValue(item)]));
 }
 
-/** A JSON value parsed from a request body, as Prisma's input type. Nothing but JSON reaches it. */
-function toJsonValue(value: unknown): Prisma.InputJsonValue | null {
+/** A JSON value parsed from a request body, as Prisma's JSON type. Nothing but JSON reaches it. */
+function toJsonValue(value: unknown): Prisma.JsonValue {
   if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
     return value;
   }

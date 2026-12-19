@@ -124,7 +124,7 @@ export function parseHomeLayoutEntries(raw: unknown, whose: 'default' | 'own'): 
       return { id, hidden };
     }
 
-    if (!isPlainJsonObject(settings) || holdsNonFiniteNumber(settings)) {
+    if (!isPlainJsonObject(settings) || holdsUnstorableValue(settings)) {
       throw invalidEntry();
     }
 
@@ -150,22 +150,34 @@ export function parseHomeLayoutEntries(raw: unknown, whose: 'default' | 'own'): 
   });
 }
 
+const NUL = '\u0000';
+const LONE_SURROGATE = /\p{Surrogate}/u;
+
+/** Whether a string holds a character Postgres `jsonb` refuses: NUL or half a surrogate pair (#1830). */
+function isUnstorableText(text: string): boolean {
+  return text.includes(NUL) || LONE_SURROGATE.test(text);
+}
+
 /**
- * Whether a parsed value holds a number JSON can't write (#1830). A body's
- * `1e400` parses to Infinity, which would be stored as null or refused by
- * the database, so the value saved would not be the value sent.
+ * Whether a parsed value holds anything JSON or Postgres `jsonb` cannot store
+ * as sent (#1830): a non-finite number (`1e400` parses to Infinity), a NUL
+ * character, or an unpaired UTF-16 surrogate in any string value or object key.
  */
-function holdsNonFiniteNumber(value: unknown): boolean {
+function holdsUnstorableValue(value: unknown): boolean {
   if (typeof value === 'number') {
     return !Number.isFinite(value);
   }
 
+  if (typeof value === 'string') {
+    return isUnstorableText(value);
+  }
+
   if (Array.isArray(value)) {
-    return value.some(holdsNonFiniteNumber);
+    return value.some(holdsUnstorableValue);
   }
 
   if (value !== null && typeof value === 'object') {
-    return Object.values(value).some(holdsNonFiniteNumber);
+    return Object.entries(value).some(([key, nested]) => isUnstorableText(key) || holdsUnstorableValue(nested));
   }
 
   return false;

@@ -85,6 +85,12 @@ describe('parseHomeLayoutEntries', () => {
     // A body's 1e400 parses to Infinity, which JSON can't store as sent (#1830).
     ['settings holding a number too large for JSON', [entry('core.stats', { settings: JSON.parse('{"n":1e400}') })], 0],
     ['settings holding NaN deep inside', [entry('core.stats', { settings: { a: [{ n: Number.NaN }] } })], 0],
+    // Postgres jsonb rejects NUL and unpaired UTF-16 surrogates in values and keys (#1830).
+    ['settings holding a NUL in a string value', [entry('core.stats', { settings: { label: 'a\u0000b' } })], 0],
+    ['settings holding a NUL in an object key', [entry('core.stats', { settings: { 'a\u0000b': 1 } })], 0],
+    ['settings holding a NUL in a nested list', [entry('core.stats', { settings: { a: [{ t: '\u0000' }] } })], 0],
+    ['settings holding a lone high surrogate', [entry('core.stats', { settings: { label: 'a\uD800b' } })], 0],
+    ['settings holding a lone low surrogate in a key', [entry('core.stats', { settings: { '\uDC00': 1 } })], 0],
   ])('refuses %s as an invalid entry (#1830)', (_, raw, index) => {
     const refusal = refusalOf(raw);
 
@@ -147,6 +153,12 @@ describe('parseHomeLayoutEntries', () => {
     expect(layoutEntriesEqual(parse(sent), [{ hidden: false, id: 'core.stats', settings: { list: [0], n: 0 } }])).toBe(
       true,
     );
+  });
+
+  it('keeps valid astral Unicode surrogate pairs in settings (#1830)', () => {
+    const entries = [entry('core.stats', { settings: { '🎲': '🎉' } })];
+
+    expect(parse(entries)).toStrictEqual(entries);
   });
 });
 
