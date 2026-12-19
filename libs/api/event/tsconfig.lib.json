@@ -27,6 +27,9 @@
       "path": "../../common/quota/tsconfig.lib.json"
     },
     {
+      "path": "../../common/live/tsconfig.lib.json"
+    },
+    {
       "path": "../game-search/tsconfig.lib.json"
     },
     {

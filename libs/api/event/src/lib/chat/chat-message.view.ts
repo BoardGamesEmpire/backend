@@ -31,6 +31,7 @@ export const CHAT_MESSAGE_SELECT = {
   id: true,
   eventId: true,
   sequence: true,
+  revision: true,
   body: true,
   clientRequestId: true,
   occurrenceId: true,
@@ -44,7 +45,14 @@ export const CHAT_MESSAGE_SELECT = {
   author: { select: CHAT_USER_SELECT },
 
   replyTo: {
-    select: { id: true, sequence: true, body: true, deletedAt: true, author: { select: CHAT_USER_SELECT } },
+    select: {
+      id: true,
+      sequence: true,
+      revision: true,
+      body: true,
+      deletedAt: true,
+      author: { select: CHAT_USER_SELECT },
+    },
   },
 } as const satisfies Prisma.EventChatMessageSelect;
 
@@ -69,8 +77,8 @@ const MENTIONED_ATTENDEE_SELECT = {
  * A deleted message, and a deleted message replied to, carry no text. The
  * delete erases it, and a row that still held some would serve none here.
  * A message replied to whose id is in `unreadable`, one the caller has found
- * the reader may not read, carries no text and no author: only its id and
- * place in the chat, so a reply still shows what it answers.
+ * the reader may not read, carries no text and no author: only its id, its
+ * place in the chat and its revision, so a reply still shows what it answers.
  *
  * The users a message mentions are found in its stored text, outside code, as
  * the send kept them: a user whose id code spells is not mentioned, and a
@@ -94,6 +102,7 @@ export async function toChatMessageDtos(
     id: row.id,
     eventId: row.eventId,
     sequence: row.sequence,
+    revision: row.revision,
     body: shownBody(row),
     author: toAuthor(row.author),
     replyTo: toReplyTo(row.replyTo, unreadable),
@@ -135,6 +144,7 @@ function toReplyTo(message: ChatMessageRow['replyTo'], unreadable: ReadonlySet<s
   return {
     id: message.id,
     sequence: message.sequence,
+    revision: message.revision,
     body: isRead ? shownBody(message) : null,
     author: isRead ? toAuthor(message.author) : null,
     deletedAt: message.deletedAt,

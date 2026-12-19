@@ -61,8 +61,8 @@ export class ListChatMessagesQueryDto extends PickType(CappedCursorPaginationQue
     maximum: MAX_CHAT_CURSOR,
     description:
       'Reads the messages after this sequence, oldest first: the page of messages that came just after the ' +
-      'newest one a client holds. 0 starts at the first message. Not with `before`, or the answer is 400 ' +
-      '`EVENT_CHAT_CURSOR_CONFLICT`.',
+      'newest one a client holds. 0 starts at the first message. It never brings an edit or a delete of a message ' +
+      'the client already holds. Not with `before`, or the answer is 400 `EVENT_CHAT_CURSOR_CONFLICT`.',
   })
   @IsOptional()
   @IsInt({ message: i18nValidationMessage('validation.isInt') })

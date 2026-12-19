@@ -1,4 +1,5 @@
-import { SOCKET_IO_STREAM } from '@bge/live';
+import type { StreamTrimClient } from '@bge/live';
+import { SOCKET_IO_STREAM, STREAM_TRIM_INTERVAL_MS, trimStreamByAge } from '@bge/live';
 import { describeThrown } from '@bge/logger';
 import type { INestApplicationContext } from '@nestjs/common';
 import { Logger } from '@nestjs/common';
@@ -45,6 +46,7 @@ export function resolveRefusedPublish<Client extends Pick<RedisClientType, 'publ
 
 export class RedisIoAdapter extends IoAdapter {
   private adapterConstructor!: ReturnType<typeof createAdapter>;
+  private trimTimer?: NodeJS.Timeout;
 
   // `allowRequest` is required, so an entrypoint can't leave `/socket.io/` without
   // the Host check by leaving it out (#977).
@@ -70,6 +72,8 @@ export class RedisIoAdapter extends IoAdapter {
       streamCount: 1,
       streamName: SOCKET_IO_STREAM.name,
     });
+
+    this.trimStreamFromNowOn(redisClient);
   }
 
   override createIOServer(port: number, options?: ServerOptions): any {
@@ -87,5 +91,33 @@ export class RedisIoAdapter extends IoAdapter {
     const server = super.createIOServer(port, serverOptions as ServerOptions);
     server.adapter(this.adapterConstructor);
     return server;
+  }
+
+  /** Nest calls this as the app closes, after the servers. */
+  override async dispose(): Promise<void> {
+    clearInterval(this.trimTimer);
+    await super.dispose();
+  }
+
+  /**
+   * Trims the adapter's stream by age, now and then on an interval (#1546).
+   * Every api does, and one trimming is enough. A trim Redis refuses is one
+   * warning, and the next one covers it: it must not stop the api.
+   */
+  private trimStreamFromNowOn(client: StreamTrimClient): void {
+    const trim = async (): Promise<void> => {
+      try {
+        await trimStreamByAge(client, SOCKET_IO_STREAM.name, SOCKET_IO_STREAM.retentionMs);
+      } catch (error) {
+        logger.warn(`Could not trim the live frames' Redis stream: ${describeThrown(error)}`);
+      }
+    };
+
+    // Not awaited: node-redis holds a command while it is offline, and boot
+    // would wait with it.
+    void trim();
+
+    this.trimTimer = setInterval(() => void trim(), STREAM_TRIM_INTERVAL_MS);
+    this.trimTimer.unref();
   }
 }

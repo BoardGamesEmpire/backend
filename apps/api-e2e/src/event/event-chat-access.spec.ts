@@ -560,7 +560,7 @@ describe('who an event chat admits (#1545)', () => {
     });
     await inviteAndAccept(baseUrl, host, denied, eventId);
     await inviteAndAccept(baseUrl, host, attendee, eventId);
-    const hidden = { id: deniedId, sequence: 1, body: null, author: null, deletedAt: null };
+    const hidden = { id: deniedId, sequence: 1, revision: 1, body: null, author: null, deletedAt: null };
 
     const page = await chat.page(denied, eventId);
     expect(JSON.stringify(page)).not.toContain(marker);
