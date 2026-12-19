@@ -495,6 +495,18 @@
     "too_long": "Shorten the privacy policy to at most {max} characters and try again.",
     "too_complex": "This privacy policy is too complex for its headings and lists to be kept. Use less bold, italic and strikethrough, or fewer lists, quotes and footnotes inside each other. Taking out HTML, and links that aren't http, https or mailto, or making it shorter can help too."
   },
+  "home_layout": {
+    "not_a_list": "A home layout is a list of home sections. Send the home sections as a list and try again.",
+    "empty": "This home layout has no home sections. To follow the default home layout instead, remove your own.",
+    "default_empty": "This default home layout has no home sections. To use the app's built-in order instead, remove the default home layout.",
+    "too_many_entries": "A home layout can have at most {max} home sections. Remove some and try again.",
+    "invalid_entry": "Home section {position} of this home layout isn't valid. Each home section needs a text id and a hidden value of true or false, and its settings, if it has any, must be an object of ordinary numbers, text, true, false, lists and objects.",
+    "invalid_id": "Home section {position} of this home layout has an id this server doesn't accept: {id}. An id looks like core.name for the app's own home sections, or plugin.plugin-name.name for a plugin's.",
+    "id_too_long": "Home section {position} of this home layout has an id longer than {max} characters.",
+    "duplicate_id": "This home layout lists {id} more than once. Keep it once and try again.",
+    "settings_too_large": "The settings of home section {position} of this home layout are too large. They can take at most {max} bytes.",
+    "changed": "This home layout changed since you last read it, perhaps on another device. Here is the current one."
+  },
   "upstream_account": {
     "not_linkable": "You can't link a {upstream} account on this server right now. A server admin can allow it by turning on a DataGateway for {upstream}.",
     "not_linkable_by_lookup": "You can't link a {upstream} account on this server right now. A server admin can allow it by turning on a DataGateway for {upstream} that can look up accounts. If one is already on, the server admin can switch on its account lookup, or have the server interview it again.",

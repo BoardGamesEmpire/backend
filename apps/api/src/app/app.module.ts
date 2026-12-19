@@ -20,6 +20,7 @@ import { GameImportProducerModule } from '@bge/game-import';
 import { GameSearchModule } from '@bge/game-search';
 import { GatewayConfigEventsModule } from '@bge/gateway-registry';
 import { HealthModule } from '@bge/health';
+import { HomeLayoutModule } from '@bge/home-layout';
 import { HouseholdModule } from '@bge/household';
 import { I18nConfigModule, I18nExceptionFilter, I18nResponseInterceptor, UnknownErrorFilter } from '@bge/i18n';
 import { LanguageModule } from '@bge/language';
@@ -227,6 +228,8 @@ import { apiPluginModuleOptions } from './plugin-module.options';
     GameModule,
     GatewayCoordinatorClientModule,
     HealthModule,
+    // A user's own home layout and the server's default (#1830).
+    HomeLayoutModule,
     HouseholdModule,
     LanguageModule,
     ListModule,

@@ -1,0 +1,26 @@
+/// A user's home layout (#1830): which home sections their home page shows,
+/// and in what order. A user without a row follows the default home layout,
+/// and going back to the default deletes the row rather than copying the
+/// default into it, so a later change to the default reaches them.
+model UserHomeLayout {
+  id String @id @default(cuid(2))
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId String @unique @map("user_id")
+
+  /// The ordered entries, each `{ id, hidden, settings? }`. Stored as sent
+  /// once checked, entries for home sections the server can't vouch for
+  /// included: a home section a client doesn't know, or a plugin's that is disabled or
+  /// uninstalled, keeps its place.
+  entries Json
+
+  /// Goes up by one on every write. A write names the version it was made
+  /// from, and a stale one is refused, so a device's queued offline write
+  /// can't overwrite a newer change made elsewhere.
+  version Int @default(1)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("user_home_layouts")
+}

@@ -54,6 +54,7 @@ model User {
 
   preferences UserPreferences?
   profile     UserProfile?
+  homeLayout  UserHomeLayout?
 
   gameSharesReceived GameShare[] @relation("GameSharesReceived")
   gameSharesCreated  GameShare[] @relation("GameSharesCreated")
