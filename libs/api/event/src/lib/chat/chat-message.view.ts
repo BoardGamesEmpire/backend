@@ -15,7 +15,7 @@ import type {
  * event's attendee list reads its users with, not a second spelling of it, so
  * the chat and the list can't come to name the same people differently.
  */
-const CHAT_USER_SELECT = ATTENDEE_USER_AND_ROLE_INCLUDE.user.select;
+export const CHAT_USER_SELECT = ATTENDEE_USER_AND_ROLE_INCLUDE.user.select;
 
 /**
  * What a chat message's view reads (#1545). It is a select, so a column added
@@ -60,7 +60,7 @@ export const CHAT_MESSAGE_SELECT = {
 export type ChatMessageRow = Prisma.EventChatMessageGetPayload<{ select: typeof CHAT_MESSAGE_SELECT }>;
 
 /** A user as {@link CHAT_USER_SELECT} reads them. */
-type ChatUserRow = Prisma.UserGetPayload<{ select: typeof CHAT_USER_SELECT }>;
+export type ChatUserRow = Prisma.UserGetPayload<{ select: typeof CHAT_USER_SELECT }>;
 
 /** What the names of a page's mentions are read from: an attendee's user, by the names to show. */
 const MENTIONED_ATTENDEE_SELECT = {
@@ -122,10 +122,11 @@ function shownBody(message: Pick<ChatMessageRow, 'body' | 'deletedAt'>): string 
 
 /** Null for an author whose account is deleted, which leaves the message with no name on it (#1277). */
 function toAuthor(user: ChatUserRow | null): ChatAuthorDto | null {
-  if (user === null) {
-    return null;
-  }
+  return user === null ? null : toChatAuthor(user);
+}
 
+/** A user as the event chat names them, for a place that has one (#1552). */
+export function toChatAuthor(user: ChatUserRow): ChatAuthorDto {
   return {
     id: user.id,
     username: user.username,

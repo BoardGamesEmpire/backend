@@ -1,5 +1,5 @@
 import { Auditable, MutationEvent } from '@bge/actor-context';
-import type { EventChatMessage } from '@bge/database';
+import type { EventAttendee, EventChatMessage, EventChatState } from '@bge/database';
 import { ResourceType } from '@bge/database';
 import { ChatEvents } from '../constants';
 
@@ -9,6 +9,15 @@ import { ChatEvents } from '../constants';
  */
 export type ChatMessageSnapshot = Readonly<
   Pick<EventChatMessage, 'authorId' | 'deletedAt' | 'eventId' | 'id' | 'sequence'>
+>;
+
+/**
+ * What a host mute's domain events keep of it: which attendee, on which event
+ * and for which user, and the host mute as it stood. Nothing of the attendee's
+ * notes or of what they wrote in the chat.
+ */
+export type ChatHostMuteSnapshot = Readonly<
+  Pick<EventAttendee, 'eventId' | 'id'> & Pick<EventChatState, 'hostMutedAt' | 'hostMutedUntil'> & { userId: string }
 >;
 
 /*
@@ -89,6 +98,53 @@ export class ChatMessageRemovedEvent extends MutationEvent<EventChatMessage> {
     super(snapshotOf(before), snapshotOf(after), initiatedAt);
     this.subjectId = after.id;
   }
+}
+
+/*
+ * A host mute and its lifting are moderation, so both are audited (#1552). Who
+ * acted is the actor of the audit entry, read from CLS when the event is
+ * handled. Each is an update of the attendee's host mute, which a host mute that
+ * wasn't there reads as none: both columns null. Each is announced once its
+ * transaction has committed, for the live topic to re-check the attendee from
+ * (#1552).
+ */
+
+/** An attendee was put under a host mute, or its end was changed (#1552). */
+export class ChatHostMutedEvent extends MutationEvent<ChatHostMuteSnapshot> {
+  static readonly eventName = ChatEvents.HostMuted;
+  declare readonly before: ChatHostMuteSnapshot;
+  declare readonly after: ChatHostMuteSnapshot;
+  readonly subject = ResourceType.EventAttendee;
+  readonly subjectId: string;
+
+  constructor(before: ChatHostMuteSnapshot, after: ChatHostMuteSnapshot, initiatedAt: Date) {
+    super(muteSnapshotOf(before), muteSnapshotOf(after), initiatedAt);
+    this.subjectId = after.id;
+  }
+}
+
+/** An attendee's host mute was lifted (#1552). */
+export class ChatHostUnmutedEvent extends MutationEvent<ChatHostMuteSnapshot> {
+  static readonly eventName = ChatEvents.HostUnmuted;
+  declare readonly before: ChatHostMuteSnapshot;
+  declare readonly after: ChatHostMuteSnapshot;
+  readonly subject = ResourceType.EventAttendee;
+  readonly subjectId: string;
+
+  constructor(before: ChatHostMuteSnapshot, after: ChatHostMuteSnapshot, initiatedAt: Date) {
+    super(muteSnapshotOf(before), muteSnapshotOf(after), initiatedAt);
+    this.subjectId = after.id;
+  }
+}
+
+function muteSnapshotOf({
+  id,
+  eventId,
+  userId,
+  hostMutedAt,
+  hostMutedUntil,
+}: ChatHostMuteSnapshot): ChatHostMuteSnapshot {
+  return { id, eventId, userId, hostMutedAt, hostMutedUntil };
 }
 
 function snapshotOf({ id, eventId, authorId, sequence, deletedAt }: ChatMessageSnapshot): ChatMessageSnapshot {

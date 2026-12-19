@@ -2,19 +2,12 @@ import { EventChatAccess, EventParticipationStatus, ResourceType } from '@bge/da
 import type { Actors, AuthenticatedActor } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
 import { randomUUID } from 'node:crypto';
-import type { Response, Test } from 'supertest';
 import { requireBaseUrl } from '../support/e2e-env';
 import { expectErrorEnvelope } from '../support/error-envelope';
-import type { Barrier } from '../support/lock-barrier';
-import {
-  backendsQueuedBehind,
-  expectBackendsQueuedBehind,
-  expectLockWaiter,
-  withBarrier,
-} from '../support/lock-barrier';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
 import { auditRowsDuring } from './event-audit';
+import { queued } from './event-chat-queue';
 import { createEventChatClient, freshMarker } from './event-chat-request';
 import type { ChatMessageWire } from './event-chat-wire';
 import { chatMessageEnvelope } from './event-chat-wire';
@@ -43,9 +36,6 @@ describe('event chat messages (#1545)', () => {
   const baseUrl = requireBaseUrl(process.env);
   const chat = createEventChatClient(baseUrl);
   const { createEvent, createdEventId } = createEventClient(baseUrl);
-
-  /** Generous for the reason `event-delete-race.spec.ts` gives: a cold request clears several guards first. */
-  const REQUEST_REACHES_LOCK_MS = 20_000;
 
   let db: TestDatabase;
   let actors: Actors;
@@ -97,90 +87,6 @@ describe('event chat messages (#1545)', () => {
 
     return { host, participant, eventId, attendeeId };
   };
-
-  /** A request that is expected to wait, sent now and kept hold of safely, as `event-delete-race.spec.ts` sends one. */
-  const fire = (send: () => Test) => {
-    let outcome: string | undefined;
-    const settled = send().then(
-      (response) => {
-        outcome = `HTTP ${response.status}`;
-
-        return response;
-      },
-      (error: unknown) => {
-        outcome = `it failed: ${error instanceof Error ? error.message : String(error)}`;
-        throw error;
-      },
-    );
-
-    settled.catch(() => undefined);
-
-    return { settled, settledEarly: () => outcome };
-  };
-
-  /** The barrier's own backends, which are never a request under test. */
-  const barrierPids = (barrier: Barrier): number[] => [barrier.waiter.pid, barrier.observer.pid];
-
-  /**
-   * Holds the row `lock` names, sends `first` and waits until it is queued on
-   * it, then sends `second` and waits until both are queued: the second behind
-   * the holder, or behind the first. The holder lets go once `meanwhile` is
-   * done, if given. Answers both, in the order sent, and the statements they
-   * waited on, the first's first.
-   */
-  const queued = async (options: {
-    readonly first: () => Test;
-    readonly lock: { readonly params: readonly unknown[]; readonly sql: string };
-    readonly meanwhile?: () => Promise<void>;
-    readonly second: () => Test;
-  }): Promise<{ answers: readonly [Response, Response]; waitedOn: readonly [string, string] }> =>
-    withBarrier(async (barrier) => {
-      const { holder } = barrier;
-
-      await holder.begin();
-      await expect(holder.query(options.lock.sql, options.lock.params)).resolves.toHaveLength(1);
-
-      const first = fire(options.first);
-      const firstWaiter = await expectLockWaiter(barrier, {
-        heldBy: holder.pid,
-        description: 'the first request',
-        timeoutMs: REQUEST_REACHES_LOCK_MS,
-        exclude: barrierPids(barrier),
-        settledEarly: first.settledEarly,
-      });
-
-      const second = fire(options.second);
-      await Promise.race([
-        expectBackendsQueuedBehind(barrier, {
-          heldBy: holder.pid,
-          count: 2,
-          description: 'the first request, and the second behind it',
-          timeoutMs: REQUEST_REACHES_LOCK_MS,
-        }),
-        // One that takes no lock answers at once, and is told apart from one that is slow.
-        second.settled.then(({ status }): never => {
-          throw new Error(`The second request answered HTTP ${status} without waiting for the first`);
-        }),
-      ]);
-
-      // A waiter's statement, as first seen, can be older than its wait
-      // (#1594). Both are waiting by now, so one more look names what each
-      // waits on, the two together.
-      const waiters = await backendsQueuedBehind(barrier.observer, holder.pid, barrierPids(barrier));
-      const statementOf = (isFirst: boolean) =>
-        waiters.find(({ pid }) => (pid === firstWaiter.pid) === isFirst)?.query ?? 'no statement: it no longer waits';
-
-      await options.meanwhile?.();
-
-      // Let go before anything else is asked: both requests are inside
-      // interactive transactions, and one that outlives its budget answers 500.
-      await holder.rollback();
-
-      return {
-        answers: [await first.settled, await second.settled],
-        waitedOn: [statementOf(true), statementOf(false)],
-      };
-    });
 
   describe('sending', () => {
     it('answers the message as the history serves it: numbered from 1, with its author, reply, occurrence tag and key', async () => {

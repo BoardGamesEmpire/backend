@@ -112,6 +112,27 @@ export async function lockLiveEvent(tx: Prisma.TransactionClient, id: string): P
  *   that user cancelled can wait on each other, which ends as a retryable
  *   deadlock for one of them.
  *   Sends and edits are refused in a cancelled event, so they can't.
+ * - A host mute, or lifting one (`ChatMuteService`, #1552): a chat write's
+ *   locks first (`lockChatReader`: the caller's user row `FOR KEY SHARE`, this
+ *   as a share, the caller's attendee row as a share), then the target's
+ *   attendee row `FOR NO KEY UPDATE`, then the target's chat state, which it
+ *   upserts or updates while holding that row. The target's row makes the write
+ *   take turns with that attendee's own send, edit and delete, and with an RSVP
+ *   or a host's removal of them, each of which takes the row as a share or
+ *   `FOR NO KEY UPDATE`: whichever comes second sees the first, so a send under
+ *   way commits before the host mute does, and the next one reads it. It waits
+ *   for a chat write holding only shares, as a removal does, and that write
+ *   waits on nothing the host mute holds, since the host mute takes no lock on
+ *   the event's chat counter or messages. Two attendees who moderate the chat
+ *   and give each other a host mute would each hold their own row as a share and wait to take the
+ *   other's for update. The write avoids that by reading the target's facts
+ *   first, on the plain client, and refusing a target who moderates with 409
+ *   before any lock is taken, a lifting included. The transaction judges the
+ *   target again under the locks. One limit: that read holds no lock, so if
+ *   an event role gains the moderate grant between the two callers' plain
+ *   reads and their locks, each can lock its own row and wait on the other's,
+ *   which ends as a retryable deadlock (409 `TRANSACTION_DEADLOCK`) for one
+ *   of them.
  * - A check-in (`EventCheckInService.checkIn`, #1748): the acting user's row
  *   `FOR KEY SHARE`, then this as a share, then the attendee's row
  *   `FOR SHARE`, then the check-in's row. An RSVP and a removal take this,

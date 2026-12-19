@@ -1,8 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import type { Caller } from '../support/api-key';
-import type { ChatHistoryWire, ChatMessageWire } from './event-chat-wire';
-import { chatHistoryEnvelope, chatMessageEnvelope } from './event-chat-wire';
+import type { ChatHistoryWire, ChatMessageWire, ChatMuteWire } from './event-chat-wire';
+import {
+  chatHistoryEnvelope,
+  chatMessageEnvelope,
+  chatMuteEnvelope,
+  chatMutesEnvelope,
+  chatUnmuteEnvelope,
+} from './event-chat-wire';
 import { attendeesPath, eventPolicyPath, EVENTS_PATH } from './event-request';
 
 /**
@@ -23,6 +29,12 @@ const chatMessagePath = (eventId: string, messageId: string) => `${chatMessagesP
  */
 export const freshMarker = (): string => `marker${randomUUID().replaceAll('-', '')}`;
 
+/** `/api/events/:eventId/chat/mutes`: where an event chat's host mutes are listed. */
+const chatMutesPath = (eventId: string) => `${EVENTS_PATH}/${eventId}/chat/mutes`;
+
+/** `/api/events/:eventId/chat/mutes/:attendeeId`: where one attendee's host mute is set and lifted (#1552). */
+const chatMutePath = (eventId: string, attendeeId: string) => `${chatMutesPath(eventId)}/${attendeeId}`;
+
 /** A page of history to ask for, as its query is sent. */
 export interface ChatHistoryQuery {
   readonly after?: number;
@@ -37,7 +49,7 @@ export type ChatSend = Readonly<Record<string, unknown>> | string;
 /**
  * The chat's routes, and the event routes its specs arrange with. Each method
  * sends as `caller`, a session or a key, and returns the supertest chain, so
- * callers keep `.expect()`, except the three that parse a success.
+ * callers keep `.expect()`, except the ones that parse a success.
  */
 export interface EventChatClient {
   /** `DELETE /api/events/:eventId/chat/messages/:messageId`. */
@@ -51,6 +63,18 @@ export interface EventChatClient {
 
   /** `GET /api/events/:eventId/chat/messages`, with `query` as sent. */
   history(caller: Caller, eventId: string, query?: ChatHistoryQuery): request.Test;
+
+  /** `PUT /api/events/:eventId/chat/mutes/:attendeeId` with `body` as sent: `{ until }`, or nothing. */
+  mute(caller: Caller, eventId: string, attendeeId: string, body?: Record<string, unknown>): request.Test;
+
+  /** The host mute as the route answers it, failing the test unless it answers 200. */
+  muted(caller: Caller, eventId: string, attendeeId: string, body?: Record<string, unknown>): Promise<ChatMuteWire>;
+
+  /** `GET /api/events/:eventId/chat/mutes`. */
+  mutes(caller: Caller, eventId: string): request.Test;
+
+  /** The host mutes that hold, failing the test unless the list answers 200. */
+  mutesHolding(caller: Caller, eventId: string): Promise<readonly ChatMuteWire[]>;
 
   /** The page of history, failing the test unless the read answers 200. */
   page(caller: Caller, eventId: string, query?: ChatHistoryQuery): Promise<ChatHistoryWire>;
@@ -69,6 +93,12 @@ export interface EventChatClient {
 
   /** `POST /api/events/:eventId/:action`: the event cancelled, reopened, archived or unarchived. */
   transition(caller: Caller, eventId: string, action: 'archive' | 'cancel' | 'reopen' | 'unarchive'): request.Test;
+
+  /** `DELETE /api/events/:eventId/chat/mutes/:attendeeId`. */
+  unmute(caller: Caller, eventId: string, attendeeId: string): request.Test;
+
+  /** The sentence the unmute answers, failing the test unless it answers 200. */
+  unmuted(caller: Caller, eventId: string, attendeeId: string): Promise<string>;
 }
 
 export function createEventChatClient(baseUrl: string): EventChatClient {
@@ -87,6 +117,14 @@ export function createEventChatClient(baseUrl: string): EventChatClient {
   const edit = (caller: Caller, eventId: string, messageId: string, body: string) =>
     request(baseUrl).patch(chatMessagePath(eventId, messageId)).set(caller.headers).send({ body });
 
+  const mute = (caller: Caller, eventId: string, attendeeId: string, body: Record<string, unknown> = {}) =>
+    request(baseUrl).put(chatMutePath(eventId, attendeeId)).set(caller.headers).send(body);
+
+  const mutes = (caller: Caller, eventId: string) => request(baseUrl).get(chatMutesPath(eventId)).set(caller.headers);
+
+  const unmute = (caller: Caller, eventId: string, attendeeId: string) =>
+    request(baseUrl).delete(chatMutePath(eventId, attendeeId)).set(caller.headers);
+
   return {
     delete: (caller, eventId, messageId) =>
       request(baseUrl).delete(chatMessagePath(eventId, messageId)).set(caller.headers),
@@ -99,6 +137,15 @@ export function createEventChatClient(baseUrl: string): EventChatClient {
     history,
     page: async (caller, eventId, query) =>
       chatHistoryEnvelope(await history(caller, eventId, query).expect(200), 'GET /api/events/:eventId/chat/messages'),
+    mute,
+    muted: async (caller, eventId, attendeeId, body) =>
+      chatMuteEnvelope(
+        await mute(caller, eventId, attendeeId, body).expect(200),
+        'PUT /api/events/:eventId/chat/mutes/:attendeeId',
+      ),
+    mutes,
+    mutesHolding: async (caller, eventId) =>
+      chatMutesEnvelope(await mutes(caller, eventId).expect(200), 'GET /api/events/:eventId/chat/mutes'),
     removeAttendee: (caller, eventId, attendeeId) =>
       request(baseUrl)
         .delete(`${attendeesPath(eventId)}/${attendeeId}`)
@@ -108,6 +155,12 @@ export function createEventChatClient(baseUrl: string): EventChatClient {
       chatMessageEnvelope(await send(caller, eventId, message).expect(201), 'POST /api/events/:eventId/chat/messages'),
     setPolicy: (caller, eventId, patch) =>
       request(baseUrl).patch(eventPolicyPath(eventId)).set(caller.headers).send(patch),
+    unmute,
+    unmuted: async (caller, eventId, attendeeId) =>
+      chatUnmuteEnvelope(
+        await unmute(caller, eventId, attendeeId).expect(200),
+        'DELETE /api/events/:eventId/chat/mutes/:attendeeId',
+      ),
     transition: (caller, eventId, action) =>
       request(baseUrl).post(`${EVENTS_PATH}/${eventId}/${action}`).set(caller.headers).send({}),
   };

@@ -110,3 +110,54 @@ export function chatHistoryEnvelope(response: HttpResponseLike, request: Request
     ? parsed.data
     : fail(`it is not a page of chat messages (${parsed.error.message})`, request, response);
 }
+
+/**
+ * A host mute that holds: the attendee, when it was set and when it ends, and
+ * the attendee as the chat names a user (#1552). Strict, like the rest.
+ */
+const chatMuteWireSchema = z
+  .strictObject({
+    attendeeId: z.string().min(1),
+    mutedAt: timestampSchema,
+    mutedUntil: timestampSchema.nullable(),
+    user: chatAuthorWireSchema,
+  })
+  .readonly();
+
+export type ChatMuteWire = z.infer<typeof chatMuteWireSchema>;
+
+/** What setting a host mute answers: a sentence for the person, and the host mute. */
+const chatMuteEnvelopeSchema = z.strictObject({ message: z.string().min(1), mute: chatMuteWireSchema });
+
+/** The list of host mutes: `{ mutes: [...] }`, and nothing beside it. */
+const chatMutesEnvelopeSchema = z.strictObject({ mutes: z.array(chatMuteWireSchema).readonly() });
+
+/** What lifting a host mute answers: a sentence, and nothing beside it. */
+const chatUnmuteEnvelopeSchema = z.strictObject({ message: z.string().min(1) });
+
+/** `PUT /api/events/:eventId/chat/mutes/:attendeeId`'s `{ message, mute }`: the host mute. */
+export function chatMuteEnvelope(response: HttpResponseLike, request: RequestDescription): ChatMuteWire {
+  const parsed = chatMuteEnvelopeSchema.safeParse(response.body);
+
+  return parsed.success
+    ? parsed.data.mute
+    : fail(`it is not a 'message' with a 'mute' (${parsed.error.message})`, request, response);
+}
+
+/** `GET /api/events/:eventId/chat/mutes`: the host mutes that hold now. */
+export function chatMutesEnvelope(response: HttpResponseLike, request: RequestDescription): readonly ChatMuteWire[] {
+  const parsed = chatMutesEnvelopeSchema.safeParse(response.body);
+
+  return parsed.success
+    ? parsed.data.mutes
+    : fail(`it is not a list of host mutes (${parsed.error.message})`, request, response);
+}
+
+/** `DELETE /api/events/:eventId/chat/mutes/:attendeeId`'s `{ message }`, and nothing beside it. */
+export function chatUnmuteEnvelope(response: HttpResponseLike, request: RequestDescription): string {
+  const parsed = chatUnmuteEnvelopeSchema.safeParse(response.body);
+
+  return parsed.success
+    ? parsed.data.message
+    : fail(`it is not a 'message' and nothing else (${parsed.error.message})`, request, response);
+}
