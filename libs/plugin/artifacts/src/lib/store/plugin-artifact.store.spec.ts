@@ -55,11 +55,11 @@ describe('PluginArtifactStore (#1094)', () => {
       );
     });
 
-    it('posting again moves the expiry and the link (#1094)', async () => {
+    it('posting again moves the expiry, the link and the sender (#1094)', async () => {
       const again = {
         ...input,
         url: 'https://mirror.example.test/demo.tgz',
-        registrySlug: null,
+        registrySlug: 'mirror-registry',
         receivedById: 'user-2',
       };
       db.pluginArtifact.upsert.mockResolvedValue(row());
@@ -70,10 +70,25 @@ describe('PluginArtifactStore (#1094)', () => {
       expect(update).toEqual({
         expiresAt,
         url: 'https://mirror.example.test/demo.tgz',
-        registrySlug: null,
+        registrySlug: 'mirror-registry',
         receivedById: 'user-2',
         receivedAt: now,
       });
+    });
+
+    // The installer and the stager copy the row's registry onto the plugin,
+    // and the update check reads it there. A registry vouched for these bytes,
+    // so a later post of them by link or upload keeps that provenance (#1097).
+    it('a post with no registry keeps the registry an earlier receipt recorded (#1097)', async () => {
+      db.pluginArtifact.upsert.mockResolvedValue(row());
+
+      await store.recordReceived({ ...input, registrySlug: null }, now);
+
+      const [{ create, update }] = db.pluginArtifact.upsert.mock.calls[0] as [
+        { create: Record<string, unknown>; update: Record<string, unknown> },
+      ];
+      expect(create['registrySlug']).toBeNull();
+      expect(update).not.toHaveProperty('registrySlug');
     });
   });
 

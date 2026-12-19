@@ -61,6 +61,14 @@ import {
   PluginArtifactLinkRefusedError,
   PluginArtifactNotFoundError,
   PluginArtifactTooLargeError,
+  PluginRegistryEntryChecksumMismatchError,
+  PluginRegistryEntryNotFoundError,
+  PluginRegistryIndexMalformedError,
+  PluginRegistryReleaseMismatchError,
+  PluginRegistryReleaseNotOfferedError,
+  PluginRegistrySchemaUnsupportedError,
+  PluginRegistrySourceNotFoundError,
+  PluginRegistryUnreachableError,
 } from '@bge/plugin-artifacts';
 import type { ManifestIssue } from '@boardgamesempire/plugin-manifest';
 import { ManifestErrorCode } from '@boardgamesempire/plugin-manifest';
@@ -773,6 +781,19 @@ describe('PluginExceptionFilter', () => {
       expect(body()['actualSha256']).toBe('b'.repeat(64));
     });
 
+    // The copy for a given checksum tells the server admin to check the link
+    // or file they chose, which is no help when the registry's own entry is
+    // what disagrees with its link (#1097).
+    it('renders a checksum a registry entry lists with its own copy (#1097)', () => {
+      filter.catch(new PluginArtifactChecksumMismatchError('a'.repeat(64), 'b'.repeat(64), 'registry-entry'), host);
+
+      expect(rendered().getStatus()).toBe(Http.UnprocessableEntity);
+      expect(body()['code']).toBe('PLUGIN_ARTIFACT_CHECKSUM_MISMATCH');
+      expect(body()['message']).toBe('t:errors.plugin.artifact_checksum_mismatch_registry_entry');
+      expect(body()['expectedSha256']).toBe('a'.repeat(64));
+      expect(body()['actualSha256']).toBe('b'.repeat(64));
+    });
+
     it('renders an expected value that is not a checksum with a null actual checksum (#1094)', () => {
       filter.catch(new PluginArtifactChecksumMismatchError('nope', null), host);
 
@@ -899,6 +920,128 @@ describe('PluginExceptionFilter', () => {
 
       expect(body()['message']).toBe(`t:errors.plugin.${key}`);
       expect(body()['rule']).toBe(rule);
+    });
+  });
+
+  describe('plugin registries (#1097)', () => {
+    it('renders a registry this server does not have as 404 with its slug', () => {
+      filter.catch(new PluginRegistrySourceNotFoundError('nope'), host);
+
+      expect(rendered().getStatus()).toBe(Http.NotFound);
+      expect(body()['code']).toBe('PLUGIN_REGISTRY_SOURCE_NOT_FOUND');
+      expect(body()['message']).toBe('t:errors.plugin.registry_source_not_found');
+      expect(body()['registrySlug']).toBe('nope');
+    });
+
+    // Each reason has its own copy, and each copy ends by saying that
+    // installing by link or upload still works.
+    it.each([
+      ['unreachable', null, 'registry_unreachable_unreachable'],
+      ['timeout', null, 'registry_unreachable_timeout'],
+      ['upstream-status', 503, 'registry_unreachable_upstream_status'],
+      ['blocked-by-policy', null, 'registry_unreachable_blocked_by_policy'],
+      ['invalid-link', null, 'registry_unreachable_invalid_link'],
+      ['redirect-blocked', null, 'registry_unreachable_redirect_blocked'],
+      ['too-many-redirects', null, 'registry_unreachable_too_many_redirects'],
+      ['too-large', null, 'registry_unreachable_too_large'],
+    ] as const)('says why a registry that is %s could not be read, as 502', (reason, upstreamStatus, key) => {
+      filter.catch(new PluginRegistryUnreachableError('bge-official', reason, upstreamStatus), host);
+
+      expect(rendered().getStatus()).toBe(Http.BadGateway);
+      expect(body()['code']).toBe('PLUGIN_REGISTRY_UNREACHABLE');
+      expect(body()['message']).toBe(`t:errors.plugin.${key}`);
+      expect(body()['registrySlug']).toBe('bge-official');
+      expect(body()['reason']).toBe(reason);
+      expect(body()['upstreamStatus']).toBe(upstreamStatus);
+      expect(translate).toHaveBeenCalledWith(
+        expect.stringContaining(`errors.plugin.${key}`),
+        expect.objectContaining({ args: { upstreamStatus } }),
+      );
+    });
+
+    it('renders an index that is not an index as 502, keeping the issues out of the body', () => {
+      filter.catch(new PluginRegistryIndexMalformedError('bge-official', ['index is not an object']), host);
+
+      expect(rendered().getStatus()).toBe(Http.BadGateway);
+      expect(body()['code']).toBe('PLUGIN_REGISTRY_INDEX_MALFORMED');
+      expect(body()['message']).toBe('t:errors.plugin.registry_index_malformed');
+      expect(body()['registrySlug']).toBe('bge-official');
+      expect(JSON.stringify(body())).not.toContain('index is not an object');
+    });
+
+    it('renders a schema version this server does not read as 502 with the version', () => {
+      filter.catch(new PluginRegistrySchemaUnsupportedError('bge-official', 2), host);
+
+      expect(rendered().getStatus()).toBe(Http.BadGateway);
+      expect(body()['code']).toBe('PLUGIN_REGISTRY_SCHEMA_UNSUPPORTED');
+      expect(body()['message']).toBe('t:errors.plugin.registry_schema_unsupported');
+      expect(body()['registrySlug']).toBe('bge-official');
+      expect(body()['registrySchemaVersion']).toBe(2);
+    });
+
+    it('renders an entry the index no longer lists as 404', () => {
+      filter.catch(new PluginRegistryEntryNotFoundError('bge-official', 'digest'), host);
+
+      expect(rendered().getStatus()).toBe(Http.NotFound);
+      expect(body()['code']).toBe('PLUGIN_REGISTRY_ENTRY_NOT_FOUND');
+      expect(body()['message']).toBe('t:errors.plugin.registry_entry_not_found');
+      expect(body()['registrySlug']).toBe('bge-official');
+      expect(body()['slug']).toBe('digest');
+    });
+
+    it('renders a version not on an enabled release channel as 409, naming the version that is offered', () => {
+      filter.catch(new PluginRegistryReleaseNotOfferedError('bge-official', 'digest', '1.3.0-beta.2', '1.2.0'), host);
+
+      expect(rendered().getStatus()).toBe(Http.Conflict);
+      expect(body()['code']).toBe('PLUGIN_REGISTRY_RELEASE_NOT_OFFERED');
+      expect(body()['message']).toBe('t:errors.plugin.registry_release_not_offered');
+      expect(body()).toMatchObject({
+        registrySlug: 'bge-official',
+        slug: 'digest',
+        version: '1.3.0-beta.2',
+        offeredVersion: '1.2.0',
+      });
+    });
+
+    // Raised before anything is downloaded, so its copy points at the sent
+    // checksum, not at the registry's file (#1097).
+    it("renders a sent checksum that is not the entry's as 422, with both checksums (#1097)", () => {
+      filter.catch(
+        new PluginRegistryEntryChecksumMismatchError(
+          'bge-official',
+          'demo-sink',
+          '1.2.0',
+          'a'.repeat(64),
+          'b'.repeat(64),
+        ),
+        host,
+      );
+
+      expect(rendered().getStatus()).toBe(Http.UnprocessableEntity);
+      expect(body()['code']).toBe('PLUGIN_REGISTRY_ENTRY_CHECKSUM_MISMATCH');
+      expect(body()['message']).toBe('t:errors.plugin.registry_entry_checksum_mismatch');
+      expect(body()).toMatchObject({
+        registrySlug: 'bge-official',
+        slug: 'demo-sink',
+        version: '1.2.0',
+        sentSha256: 'a'.repeat(64),
+        listedSha256: 'b'.repeat(64),
+      });
+      expect(body()).not.toHaveProperty('actualSha256');
+    });
+
+    it('renders an artifact that is not what its entry lists as 422, with both values', () => {
+      filter.catch(new PluginRegistryReleaseMismatchError('bge-official', 'version', '1.2.0', '1.2.1'), host);
+
+      expect(rendered().getStatus()).toBe(Http.UnprocessableEntity);
+      expect(body()['code']).toBe('PLUGIN_REGISTRY_RELEASE_MISMATCH');
+      expect(body()['message']).toBe('t:errors.plugin.registry_release_mismatch');
+      expect(body()).toMatchObject({
+        registrySlug: 'bge-official',
+        field: 'version',
+        listed: '1.2.0',
+        actual: '1.2.1',
+      });
     });
   });
 

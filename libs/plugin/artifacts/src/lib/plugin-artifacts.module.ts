@@ -3,6 +3,8 @@ import { DatabaseModule } from '@bge/database';
 import { Module } from '@nestjs/common';
 import { PluginArtifactInstaller } from './install/plugin-artifact.installer';
 import { PluginArtifactReceiver } from './receive/plugin-artifact.receiver';
+import { PluginRegistryCatalog } from './registry/plugin-registry.catalog';
+import { PluginRegistryClient } from './registry/plugin-registry.client';
 import { PluginArtifactStager } from './stage/plugin-artifact.stager';
 import { PluginArtifactStore } from './store/plugin-artifact.store';
 import { PluginArtifactSweepService } from './sweep/plugin-artifact-sweep.service';
@@ -11,7 +13,9 @@ import { PluginArtifactSweepService } from './sweep/plugin-artifact-sweep.servic
  * The server side of the install ingress (#1094): receiving a plugin artifact
  * by link or upload, reading it back, installing it by its checksum, staging
  * it as an update of an installed plugin (#1096), and the sweep that removes
- * what nothing needs from the plugins root.
+ * what nothing needs from the plugins root. Beside them are the registry
+ * client and catalog (#1097), which read a plugin registry's index and look up
+ * the release an install from one of its entries names.
  *
  * Its other collaborators come from global modules the host configures once.
  * The plugin runtime, `PluginModule.forRootAsync`, exports the installer, the
@@ -34,7 +38,16 @@ import { PluginArtifactSweepService } from './sweep/plugin-artifact-sweep.servic
     PluginArtifactStager,
     PluginArtifactStore,
     PluginArtifactSweepService,
+    PluginRegistryCatalog,
+    PluginRegistryClient,
   ],
-  exports: [PluginArtifactReceiver, PluginArtifactInstaller, PluginArtifactStager, PluginArtifactStore],
+  exports: [
+    PluginArtifactReceiver,
+    PluginArtifactInstaller,
+    PluginArtifactStager,
+    PluginArtifactStore,
+    PluginRegistryCatalog,
+    PluginRegistryClient,
+  ],
 })
 export class PluginArtifactsModule {}
