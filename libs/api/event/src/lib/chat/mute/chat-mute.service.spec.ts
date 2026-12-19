@@ -395,12 +395,28 @@ describe('ChatMuteService (#1552)', () => {
 
       // The plain read finds it holding, and the wait for the lock outlasts it.
       it('reads one that ended while the write waited for the lock as ended', async () => {
+        const afterEnd = new Date(SOON.getTime() + 1);
         targetRow = target(mutedFrom(EARLIER, SOON));
-        targetRowUnderLock = target(mutedFrom(EARLIER, new Date(NOW.getTime() - 1)));
+        targetRowUnderLock = target(mutedFrom(EARLIER, SOON));
 
-        await mute(SOON);
+        const defaultQueryRaw = tx.$queryRaw.getMockImplementation();
+        tx.$queryRaw.mockImplementation((async (query: unknown) => {
+          const result = await defaultQueryRaw?.(query);
 
-        expect(tx.eventChatState.upsert.mock.calls[0][0].update).toEqual({ hostMutedAt: NOW, hostMutedUntil: SOON });
+          if (/FROM event_attendees WHERE id = \? AND event_id = \? FOR NO KEY UPDATE$/.test(rawQueryText(query))) {
+            jest.setSystemTime(afterEnd);
+          }
+
+          return result;
+        }) as never);
+
+        const answer = await mute(LATER);
+
+        expect(tx.eventChatState.upsert.mock.calls[0][0].update).toEqual({
+          hostMutedAt: afterEnd,
+          hostMutedUntil: LATER,
+        });
+        expect(answer.mutedAt).toEqual(afterEnd);
       });
     });
 
@@ -585,11 +601,39 @@ describe('ChatMuteService (#1552)', () => {
       it('answers each 409, and neither takes a lock on the other’s row, or opens a transaction', async () => {
         // Each moderates the chat, and each is the other's target. Both reads settle before either
         // call goes on, so each is refused on facts the other's row can't change.
-        callerRow = moderating();
-        targetRow = { ...moderating({ id: 'host-attendee-2' }), userId: 'host-2', user: USER };
+        const hostOneRow = { ...moderating({ id: 'host-attendee-1' }), userId: 'host-1', user: USER };
+        const hostTwoRow = { ...moderating({ id: 'host-attendee-2' }), userId: 'host-2', user: USER };
+        const rowsById = new Map([
+          ['host-attendee-1', hostOneRow],
+          ['host-attendee-2', hostTwoRow],
+        ]);
+        const rowsByUserId = new Map([
+          ['host-1', hostOneRow],
+          ['host-2', hostTwoRow],
+        ]);
 
-        const first = mute(SOON, HOST);
-        const second = mute(SOON, { kind: 'user', userId: 'host-2' });
+        db.eventAttendee.findFirst.mockImplementation((async ({
+          where,
+        }: {
+          where: { id?: string; userId?: string };
+        }) => {
+          if (where.id !== undefined) {
+            order.push('db: target');
+
+            return rowsById.get(where.id) ?? null;
+          }
+
+          order.push('db: caller access');
+
+          return where.userId === undefined ? null : (rowsByUserId.get(where.userId) ?? null);
+        }) as never);
+
+        const first = service.mute(HOST, 'event-1', 'host-attendee-2', { until: SOON.toISOString() });
+        const second = service.mute({ kind: 'user', userId: 'host-2' }, 'event-1', 'host-attendee-1', {
+          until: SOON.toISOString(),
+        });
+        first.catch((error: unknown) => thrown.push(error));
+        second.catch((error: unknown) => thrown.push(error));
 
         await expect(first).rejects.toMatchObject(refusal(Http.Conflict, 'EVENT_CHAT_ATTENDEE_NOT_MUTABLE'));
         await expect(second).rejects.toMatchObject(refusal(Http.Conflict, 'EVENT_CHAT_ATTENDEE_NOT_MUTABLE'));

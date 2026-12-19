@@ -339,9 +339,8 @@ describe("an event chat's live topic (#1546)", () => {
       const controlReceived = framesOn(control);
       const until = new Date(Date.now() + 3_600_000).toISOString();
 
-      const setOn = stateChange(muted);
-      await chat.muted(host, eventId, attendeeId, { until });
-      expect(await setOn).toEqual({
+      const [setOn] = await Promise.all([stateChange(muted), chat.muted(host, eventId, attendeeId, { until })]);
+      expect(setOn).toEqual({
         topic,
         state: expect.objectContaining({
           post: { allowed: false, refusal: 'EVENT_CHAT_MUTED', mutedUntil: until },
@@ -349,26 +348,31 @@ describe("an event chat's live topic (#1546)", () => {
       });
 
       // Still on the live topic: the subscriber under a host mute hears what others write.
-      const heard = nextMessage(muted, ChatLiveFrames.MessageCreated);
-      const sent = await chat.sent(host, eventId, 'Still here');
-      expect((await heard).data).toEqual(sent);
+      const [heard, sent] = await Promise.all([
+        nextMessage(muted, ChatLiveFrames.MessageCreated),
+        chat.sent(host, eventId, 'Still here'),
+      ]);
+      expect(heard.data).toEqual(sent);
 
       // A change of the end is told too.
       const later = new Date(Date.now() + 7_200_000).toISOString();
-      const changed = stateChange(muted);
-      await chat.muted(host, eventId, attendeeId, { until: later });
-      expect(await changed).toEqual({
+      const [changed] = await Promise.all([
+        stateChange(muted),
+        chat.muted(host, eventId, attendeeId, { until: later }),
+      ]);
+      expect(changed).toEqual({
         topic,
         state: expect.objectContaining({ post: expect.objectContaining({ allowed: false, mutedUntil: later }) }),
       });
 
-      const liftedOn = stateChange(muted);
-      await chat.unmuted(host, eventId, attendeeId);
-      expect(await liftedOn).toEqual({ topic, state: expect.objectContaining({ post: { allowed: true } }) });
+      const [liftedOn] = await Promise.all([stateChange(muted), chat.unmuted(host, eventId, attendeeId)]);
+      expect(liftedOn).toEqual({ topic, state: expect.objectContaining({ post: { allowed: true } }) });
 
-      const heardAgain = nextMessage(muted, ChatLiveFrames.MessageCreated);
-      const sentAgain = await chat.sent(participant, eventId, 'Back');
-      expect((await heardAgain).data).toEqual(sentAgain);
+      const [heardAgain, sentAgain] = await Promise.all([
+        nextMessage(muted, ChatLiveFrames.MessageCreated),
+        chat.sent(participant, eventId, 'Back'),
+      ]);
+      expect(heardAgain.data).toEqual(sentAgain);
 
       // The host's own socket was never told its state changed.
       expect(controlReceived.filter(({ event }) => event === LiveEvents.State)).toEqual([]);
@@ -378,10 +382,9 @@ describe("an event chat's live topic (#1546)", () => {
       const { host, participant, eventId, attendeeId } = await hostAndParticipant();
       const socket = await follower(participant, eventId);
 
-      const setOn = stateChange(socket);
-      await chat.muted(host, eventId, attendeeId);
+      const [setOn] = await Promise.all([stateChange(socket), chat.muted(host, eventId, attendeeId)]);
 
-      expect(await setOn).toEqual({
+      expect(setOn).toEqual({
         topic: eventChatTopic(eventId),
         state: expect.objectContaining({
           post: { allowed: false, refusal: 'EVENT_CHAT_MUTED', mutedUntil: null },
@@ -396,14 +399,13 @@ describe("an event chat's live topic (#1546)", () => {
       const [muted, other] = [await follower(participant, eventId), await follower(bystander, eventId)];
       const received = framesOn(other);
 
-      const told = stateChange(muted);
-      await chat.muted(host, eventId, attendeeId);
-      await told;
+      await Promise.all([stateChange(muted), chat.muted(host, eventId, attendeeId)]);
 
       // Their own change comes after the host mute's, so their frames have had the time.
-      const marker = nextMessage(other, ChatLiveFrames.MessageCreated);
-      await chat.sent(host, eventId, 'Nothing about them');
-      await marker;
+      await Promise.all([
+        nextMessage(other, ChatLiveFrames.MessageCreated),
+        chat.sent(host, eventId, 'Nothing about them'),
+      ]);
       await sleep(1_000);
 
       expect(received.filter(({ event }) => event === LiveEvents.State)).toEqual([]);

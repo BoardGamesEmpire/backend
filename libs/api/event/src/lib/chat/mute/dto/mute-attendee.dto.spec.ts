@@ -19,7 +19,7 @@ describe('MuteAttendeeDto (#1552)', () => {
     await expect(keysFor(payload)).resolves.toEqual({});
   });
 
-  it.each(['2026-12-18T12:00:00Z', '2026-12-18T12:00:00.250+02:00', '2026-12-18T12:00:00-0500'])(
+  it.each(['2026-12-18T12:00:00Z', '2026-12-18T12:00:00.250+02:00', '2026-12-18T12:00:00-05:00'])(
     'accepts the end %s, kept as sent',
     async (until) => {
       await expect(keysFor({ until })).resolves.toEqual({});
@@ -51,6 +51,8 @@ describe('MuteAttendeeDto (#1552)', () => {
     '2026-12-18T12:00:00',
     '2026-12-18T12:00:00.250',
     '2026-12-18T12:00:00+01',
+    '2026-12-18T12:00:00-0500',
+    '2026-12-18T12:00:00z',
     '2026-W51-1T12:00Z',
     '2026-352T12:00Z',
     '2026-12-18T12Z',
