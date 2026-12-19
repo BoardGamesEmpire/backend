@@ -34,6 +34,7 @@ const NOT_NULLABLE = [
   'eventInviteePolicy',
   'providerLinkingPolicy',
   'gatewayThrottleMaxWaitHours',
+  'pluginReleaseChannels',
 ];
 
 const DAY_COUNTS = ['feedbackReportRetentionDays', 'contributionReclaimDays', 'auditLogRetentionDays'];
@@ -58,6 +59,7 @@ describe('UpdateSystemSettingsDto', () => {
       householdInviteePolicy: 'Friends',
       eventInviteePolicy: 'Friends',
       gatewayThrottleMaxWaitHours: 48,
+      pluginReleaseChannels: ['Stable', 'Beta'],
     };
 
     expect(await keysFor(payload)).toEqual({});
@@ -138,6 +140,39 @@ describe('UpdateSystemSettingsDto', () => {
     it('refuses a provider linking policy it does not know (#913)', async () => {
       expect(await keysFor({ providerLinkingPolicy: 'Automatic' })).toEqual({
         'providerLinkingPolicy.isEnum': 'validation.isEnum',
+      });
+    });
+  });
+
+  describe('pluginReleaseChannels (#1097)', () => {
+    it('accepts a set of release channels', async () => {
+      for (const channels of [['Stable'], ['Stable', 'Beta'], ['Dev', 'Beta', 'Stable']]) {
+        expect(await keysFor({ pluginReleaseChannels: channels })).toEqual({});
+      }
+    });
+
+    it('refuses an empty set of release channels (#1097)', async () => {
+      expect(await keysFor({ pluginReleaseChannels: [] })).toEqual({
+        'pluginReleaseChannels.arrayNotEmpty': 'validation.arrayNotEmpty',
+      });
+    });
+
+    it('refuses a channel twice', async () => {
+      expect(await keysFor({ pluginReleaseChannels: ['Beta', 'Beta'] })).toEqual({
+        'pluginReleaseChannels.arrayUnique': 'validation.arrayUnique',
+      });
+    });
+
+    it('refuses a channel it does not know', async () => {
+      expect(await keysFor({ pluginReleaseChannels: ['Operator'] })).toEqual({
+        'pluginReleaseChannels.isEnum': 'validation.each.isEnum',
+      });
+    });
+
+    it('refuses a value that is not a list', async () => {
+      // The other array rules fire on a string too, so name the one that matters.
+      expect(await keysFor({ pluginReleaseChannels: 'Stable' })).toMatchObject({
+        'pluginReleaseChannels.isArray': 'validation.isArray',
       });
     });
   });

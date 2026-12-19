@@ -48,6 +48,7 @@ export const SYSTEM_SETTINGS_SELECT = {
   liveDateAutoEndHours: true,
   gatewayThrottleMaxWaitHours: true,
   selfCheckInHoursBeforeStart: true,
+  pluginReleaseChannels: true,
 } as const satisfies Prisma.SystemSettingSelect;
 
 /**

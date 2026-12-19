@@ -1,5 +1,5 @@
 import type { HouseholdPlugin, Plugin, Prisma, UserPlugin } from '@bge/database';
-import { PluginCategory, PluginExecutionMode, PluginScope } from '@bge/database';
+import { PluginCategory, PluginExecutionMode, PluginReleaseChannel, PluginScope } from '@bge/database';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { PLUGIN_SECRET_STATUS_AFTER_COMMIT_DESCRIPTION, PluginSecretStatusDto } from './plugin-secret-status.response';
 
@@ -91,8 +91,13 @@ export class PluginRowDto implements Plugin {
   @ApiProperty({ type: String, nullable: true, description: 'The newest release the update check found' })
   latestKnownVersion!: string | null;
 
-  @ApiProperty({ type: String, nullable: true, description: 'The release channel of that release' })
-  latestKnownChannel!: string | null;
+  @ApiProperty({
+    enum: PluginReleaseChannel,
+    enumName: 'PluginReleaseChannel',
+    nullable: true,
+    description: 'The release channel of that release',
+  })
+  latestKnownChannel!: PluginReleaseChannel | null;
 
   @ApiProperty({ type: String, nullable: true, description: 'Security advisory text for that release' })
   securityAdvisory!: string | null;

@@ -1,8 +1,11 @@
-import { ProviderLinkingPolicy, Reach, SmtpSecurity } from '@bge/database';
+import { PluginReleaseChannel, ProviderLinkingPolicy, Reach, SmtpSecurity } from '@bge/database';
 import { i18nValidationMessage } from '@bge/i18n';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
+  ArrayNotEmpty,
+  ArrayUnique,
+  IsArray,
   IsBoolean,
   IsEmail,
   IsEnum,
@@ -361,4 +364,20 @@ export class UpdateSystemSettingsDto {
   @ValidateIf((_, value) => value !== undefined)
   @IsEnum(ProviderLinkingPolicy, { message: i18nValidationMessage('validation.isEnum') })
   providerLinkingPolicy?: ProviderLinkingPolicy;
+
+  @ApiPropertyOptional({
+    description:
+      'The plugin release channels the server accepts. Dev, Beta and Stable exist, and Stable alone is the default. A plugin release is offered only on a channel in this set. The set cannot be empty, and a channel may be switched on before any release is published on it. Each channel is named once.',
+    enum: PluginReleaseChannel,
+    enumName: 'PluginReleaseChannel',
+    isArray: true,
+    minItems: 1,
+    uniqueItems: true,
+  })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsArray({ message: i18nValidationMessage('validation.isArray') })
+  @ArrayNotEmpty({ message: i18nValidationMessage('validation.arrayNotEmpty') })
+  @ArrayUnique({ message: i18nValidationMessage('validation.arrayUnique') })
+  @IsEnum(PluginReleaseChannel, { each: true, message: i18nValidationMessage('validation.each.isEnum') })
+  pluginReleaseChannels?: PluginReleaseChannel[];
 }

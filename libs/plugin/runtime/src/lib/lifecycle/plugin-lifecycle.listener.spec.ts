@@ -7,6 +7,7 @@ import {
   PluginGrantScope,
   PluginGrantStatus,
   PluginLifecycleEventType,
+  PluginReleaseChannel,
   ResourceType,
   RiskLevel,
 } from '@bge/database';
@@ -846,7 +847,7 @@ describe('PluginLifecycleListener', () => {
         slug: 'demo-sink',
         lastUpdateCheckAt: new Date(),
         latestKnownVersion: '2.0.0',
-        latestKnownChannel: 'stable',
+        latestKnownChannel: PluginReleaseChannel.Stable,
         securityAdvisory: null,
       };
       const event = new PluginUpdateCheckCompletedEvent(snapshot, snapshot, true, initiatedAt);

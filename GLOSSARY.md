@@ -1197,15 +1197,15 @@ A named, user-visible part of a plugin that groups the permissions it needs. For
 _Avoid_: capability, capability surface, feature flag
 
 **Plugin registry**:
-The planned index of plugins a server can install from.
+An index of plugins a server can install from.
 _Avoid_: registry on its own
 
 **Official registry**:
-The project's own plugin registry, planned to be present on every server from the start. It is where official plugins are installed from.
+The project's own plugin registry, present on every server from the start. It is where official plugins are installed from.
 _Avoid_: default registry, bundled registry
 
 **Registry source**:
-Planned: one plugin registry a server reads from. Every server has the official registry, which cannot be removed.
+One plugin registry a server reads from. Every server has the official registry, which cannot be removed.
 _Avoid_: registry on its own, source on its own
 
 **Official plugin**:
@@ -1399,9 +1399,9 @@ _Avoid_: tombstone, deleted, removed
 A permanent record of one thing that happened to a plugin, recorded as its cause rather than the state it left. It is kept after uninstall and never cleaned away. There are fifteen kinds: `Installed`, `Uninstalled`, `ConfigUpdated`, `UpdateCheckCompleted`, `UpdatePending` (an update was staged), `UpdateApproved`, `UpdateRejected`, `LoadFailed`, `ConsentGiven`, `ConsentRefused`, `UnitSwitchedOn`, `UnitSwitchedOff`, `ReconsentRequested`, `Updated` (an activation left a switched-on unit owing nothing) and `ExecutionModeChanged` (a server admin set or cleared the execution mode override). Each consent act leaves exactly one, which lists the consent decisions it made, and a switch at any consent unit, the server's included, is `UnitSwitchedOn` or `UnitSwitchedOff`.
 _Avoid_: plugin event, audit entry, provenance timeline
 
-**Channel floor**:
-Planned: the least stable release channel a server will be offered plugin updates from, set for the whole server and overridable per registry and per plugin.
-_Avoid_: floor on its own, minimum channel
+**Enabled release channels**:
+The set of plugin release channels a server accepts: `dev`, `beta` and `stable`, each switched on or off by a server admin. Only `stable` is on at first, and the set is never empty. A channel can be switched on before any release is published on it. A release is offered only on a switched-on channel, whatever its version says.
+_Avoid_: channel floor, minimum channel, train
 
 **Update check**:
 Planned: a server's periodic, opt-in question to a plugin's author about whether a newer version exists. It is off by default, so a self-hosted server contacts nobody without being told to.
