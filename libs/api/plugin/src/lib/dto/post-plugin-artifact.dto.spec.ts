@@ -3,6 +3,7 @@ import { validate } from 'class-validator';
 import {
   PLUGIN_ARTIFACT_SHA256_INPUT_MAX_LENGTH,
   PLUGIN_REGISTRY_ENTRY_INPUT_MAX_LENGTH,
+  PLUGIN_REGISTRY_ENTRY_VERSION_MAX_LENGTH,
   PostPluginArtifactDto,
 } from './post-plugin-artifact.dto';
 
@@ -61,7 +62,7 @@ describe('PostPluginArtifactDto', () => {
   );
 
   // The catalog quotes each of them back in its refusals (#1097).
-  it.each(['registrySlug', 'slug', 'version'] as const)('caps the registry entry %s (#1097)', async (field) => {
+  it.each(['registrySlug', 'slug'] as const)('caps the registry entry %s (#1097)', async (field) => {
     await expect(
       invalidProperties({
         registry: { ...ENTRY, [field]: 'a'.repeat(PLUGIN_REGISTRY_ENTRY_INPUT_MAX_LENGTH + 1) },
@@ -70,6 +71,20 @@ describe('PostPluginArtifactDto', () => {
     await expect(
       invalidProperties({ registry: { ...ENTRY, [field]: 'a'.repeat(PLUGIN_REGISTRY_ENTRY_INPUT_MAX_LENGTH) } }),
     ).resolves.toEqual([]);
+  });
+
+  // Semver accepts canonical versions up to 256 characters, so a 129-character
+  // prerelease the registry offers must pass validation (#1097).
+  it('allows canonical semver versions up to 256 characters and caps beyond it (#1097)', async () => {
+    await expect(invalidProperties({ registry: { ...ENTRY, version: `1.2.3-${'a'.repeat(123)}` } })).resolves.toEqual(
+      [],
+    );
+    await expect(
+      invalidProperties({ registry: { ...ENTRY, version: 'a'.repeat(PLUGIN_REGISTRY_ENTRY_VERSION_MAX_LENGTH) } }),
+    ).resolves.toEqual([]);
+    await expect(
+      invalidProperties({ registry: { ...ENTRY, version: 'a'.repeat(PLUGIN_REGISTRY_ENTRY_VERSION_MAX_LENGTH + 1) } }),
+    ).resolves.toEqual(['registry']);
   });
 
   it('refuses a registry entry that is not an object (#1097)', async () => {

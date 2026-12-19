@@ -161,6 +161,30 @@ describe('PluginRegistryClient (#1097)', () => {
       });
     });
 
+    // `node:dns/promises.lookup` does not accept an AbortSignal, so a stalled
+    // lookup leaves `http.request` pending past abort. The deadline race must
+    // still settle at the timeout, abort the signal, and absorb a later failure.
+    it('gives up at the deadline even when the request does not observe the abort signal (#1097)', async () => {
+      let seenSignal: AbortSignal | undefined;
+      let rejectLater!: (err: unknown) => void;
+      http.request.mockImplementation((_url: string, options: { signal: AbortSignal }) => {
+        seenSignal = options.signal;
+        return new Promise((_resolve, reject) => {
+          rejectLater = reject;
+        });
+      });
+
+      const pending = failure();
+      await jest.advanceTimersByTimeAsync(PLUGIN_REGISTRY_FETCH_TIMEOUT_MS);
+
+      expect(await pending).toEqual(toUnreachable('timeout'));
+      expect(seenSignal?.aborted).toBe(true);
+      expect(jest.getTimerCount()).toBe(0);
+
+      rejectLater(new Error('DNS lookup timed out later'));
+      await Promise.resolve();
+    });
+
     it('leaves no deadline timer behind after a read (#1097)', async () => {
       http.request.mockResolvedValue(answer(index()));
 

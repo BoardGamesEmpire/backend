@@ -13,11 +13,18 @@ export const PLUGIN_ARTIFACT_SHA256_INPUT_MAX_LENGTH = 128;
 export const PLUGIN_ARTIFACT_URL_MAX_LENGTH = 2048;
 
 /**
- * The registry lookup quotes the registry, the plugin and the version back in
- * its refusals, so each is capped at the edge too (#1097). Well past any plugin
- * slug, which is at most 64 characters, and any version a registry lists.
+ * The registry lookup quotes the registry and the plugin back in its refusals,
+ * so each is capped at the edge too (#1097). Well past any plugin slug, which
+ * is at most 64 characters.
  */
 export const PLUGIN_REGISTRY_ENTRY_INPUT_MAX_LENGTH = 128;
+
+/**
+ * Semver accepts canonical versions up to 256 characters, and the registry
+ * parser accepts any canonical version (#1097). Kept separate from the slug
+ * cap so an offered release can always be submitted back.
+ */
+export const PLUGIN_REGISTRY_ENTRY_VERSION_MAX_LENGTH = 256;
 
 /**
  * A registry entry to install or stage from (#1097): which registry, which
@@ -47,9 +54,9 @@ export class PostPluginArtifactRegistryEntryDto {
     description:
       'The release to fetch. It must be one the registry lists on a release channel this server has switched on; ' +
       'it need not be the newest.',
-    maxLength: PLUGIN_REGISTRY_ENTRY_INPUT_MAX_LENGTH,
+    maxLength: PLUGIN_REGISTRY_ENTRY_VERSION_MAX_LENGTH,
   })
-  @MaxLength(PLUGIN_REGISTRY_ENTRY_INPUT_MAX_LENGTH, { message: i18nValidationMessage('validation.maxLength') })
+  @MaxLength(PLUGIN_REGISTRY_ENTRY_VERSION_MAX_LENGTH, { message: i18nValidationMessage('validation.maxLength') })
   @IsNotEmpty({ message: i18nValidationMessage('validation.isNotEmpty') })
   @IsString({ message: i18nValidationMessage('validation.isString') })
   version!: string;

@@ -114,13 +114,20 @@ export class PluginRegistryClient {
 
   /** The request and the parse, throwing the registry errors; nothing is recorded here. */
   private async read(source: PluginRegistrySource): Promise<PluginRegistryRead> {
-    // The service's timeoutMs limits each hop on its own, so a registry that
-    // redirects and stalls on every hop would hold a browse or an install open
-    // for the limit times the redirect cap. This deadline covers the whole
-    // read. A timer rather than AbortSignal.timeout, so tests can drive it.
+    // The service's timeoutMs limits each hop on its own, and its address
+    // lookup does not observe the abort signal. Race the request against one
+    // deadline covering the whole read while still aborting the signal to
+    // cancel in-flight HTTP work. A timer rather than AbortSignal.timeout, so
+    // tests can drive it (#1097).
     const deadline = new AbortController();
-    const timer = setTimeout(() => deadline.abort(), PLUGIN_REGISTRY_FETCH_TIMEOUT_MS);
-    const response = await this.http
+    let timer: NodeJS.Timeout | undefined;
+    const timedOut = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        deadline.abort();
+        reject(new PluginRegistryUnreachableError(source.slug, 'timeout', null, { cause: deadline.signal.reason }));
+      }, PLUGIN_REGISTRY_FETCH_TIMEOUT_MS);
+    });
+    const request = this.http
       .request(source.indexUrl, {
         responseType: 'json',
         timeoutMs: PLUGIN_REGISTRY_FETCH_TIMEOUT_MS,
@@ -132,8 +139,12 @@ export class PluginRegistryClient {
         throw deadline.signal.aborted
           ? new PluginRegistryUnreachableError(source.slug, 'timeout', null, { cause: err })
           : this.unreachable(source.slug, err);
-      })
-      .finally(() => clearTimeout(timer));
+      });
+    // If the deadline wins while a DNS lookup is still pending, keep its
+    // eventual rejection from becoming unhandled.
+    void request.catch(() => undefined);
+
+    const response = await Promise.race([request, timedOut]).finally(() => clearTimeout(timer));
 
     if (response.status < 200 || response.status >= 300) {
       throw new PluginRegistryUnreachableError(source.slug, 'upstream-status', response.status);
