@@ -131,7 +131,12 @@ export async function readOwnerCopies(
   });
 
   for (const { entryId, ...copy } of copies) {
-    byEntry.set(entryId, [...(byEntry.get(entryId) ?? []), toCollectionCopyDto(copy)]);
+    const entryCopies = byEntry.get(entryId);
+    if (entryCopies) {
+      entryCopies.push(toCollectionCopyDto(copy));
+    } else {
+      byEntry.set(entryId, [toCollectionCopyDto(copy)]);
+    }
   }
 
   return byEntry;
