@@ -89,9 +89,14 @@ export class MediaUploadSweepService {
     try {
       return await this.db.$transaction(
         async (tx) => {
-          // Touched since it was read, or taken by another worker's sweep: its
-          // files are not this sweep's to remove.
-          const { count } = await tx.mediaUpload.deleteMany({ where: { id, expiresAt: { lt: now } } });
+          // Touched or claimed since it was read, or taken by another worker's
+          // sweep: its files are not this sweep's to remove. The locator read
+          // is part of the guard, so the bytes deleted below are the ones the
+          // row named when it was deleted; a claim made since leaves it for
+          // the next sweep, which reads the new locator (#1252).
+          const { count } = await tx.mediaUpload.deleteMany({
+            where: { id, expiresAt: { lt: now }, targetDriverSlug, targetDriverKey },
+          });
           if (count === 0) {
             return false;
           }

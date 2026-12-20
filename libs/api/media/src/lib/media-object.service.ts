@@ -95,10 +95,12 @@ export class MediaObjectService {
    * long after its first), the size against what was declared, the file's
    * signature against its type (#1258), an image's dimensions, the subject of
    * a contribution and the storage quota. A refusal there drops the upload,
-   * row and staged file, and rethrows.
+   * row and staged file, unless another finalize has claimed it, and rethrows.
    *
    * Then the row records where the bytes will go, before they go there, so a
-   * crash after `put` leaves a locator the sweep can delete (#1252). The media
+   * crash after `put` leaves a locator the sweep can delete (#1252). That
+   * claim is refused for an upload that has expired, and keeps it from
+   * expiring while the bytes are written (`MediaUploadService.claim`). The media
    * (with its id the upload's), its contribution and the row's delete commit
    * in one transaction. Storage isn't transactional, so a failed transaction
    * deletes the stored bytes; once they are gone the row is dropped too, and
@@ -131,7 +133,7 @@ export class MediaObjectService {
       dimensions = await this.checkStagedUpload(upload, staged, dto);
     } catch (error) {
       await this.uploads
-        .discard(id)
+        .abandon(id)
         .catch((cleanupError: unknown) =>
           logFailure(this.logger, `Refused upload ${id} could not be dropped; the sweep removes it`, cleanupError),
         );
@@ -140,7 +142,7 @@ export class MediaObjectService {
 
     const key = `users/${uploaderId}/${id}`;
     const locator = { driverSlug: this.storage.defaultWriteSlug, driverKey: key };
-    await this.claimUpload(upload, locator);
+    await this.uploads.claim(upload, locator);
 
     const { result, softOverages } = await this.withByteCompensation(
       locator,
@@ -148,6 +150,10 @@ export class MediaObjectService {
         const stored = await this.putStagedFile(key, staged.path, upload);
 
         return this.db.$transaction(async (tx) => {
+          // An open of this uploader's that reads open uploads, then stored
+          // usage, must not see this upload in both (#1251).
+          await this.uploads.lockUploaderWithin(tx, uploaderId);
+
           const created = await this.storeOwnedObjectWithin(tx, {
             id,
             key,
@@ -190,25 +196,6 @@ export class MediaObjectService {
     this.quota.emitSoftOverages(softOverages); // post-commit: never fires for a rolled-back upload
 
     return result;
-  }
-
-  /**
-   * Records where the upload's bytes will go, so a crash after `put` leaves
-   * something the sweep can find (#1252). The write lands only on a row with
-   * no locator yet, which makes it a claim: a second finalize of the same
-   * upload (a retried last request) is refused before it can put over, then
-   * compensate away, the bytes the first one stores. The refusal leaves the
-   * row and the staged file alone; they belong to the finalize that claimed
-   * them (#1251).
-   */
-  private async claimUpload(upload: MediaUpload, locator: StorageLocator): Promise<void> {
-    const { count } = await this.db.mediaUpload.updateMany({
-      where: { id: upload.id, uploaderId: upload.uploaderId, targetDriverKey: null },
-      data: { targetDriverSlug: locator.driverSlug, targetDriverKey: locator.driverKey },
-    });
-    if (count === 0) {
-      throw new CodedHttpException(Http.Conflict, 'UPLOAD_ALREADY_FINISHING', t('errors.upload.already_finishing'));
-    }
   }
 
   /**

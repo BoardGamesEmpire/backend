@@ -351,13 +351,91 @@ describe('MediaUploadService (#1251)', () => {
   });
 
   describe('abandon', () => {
-    it('deletes the row only while no bytes were stored for it, and removes its staged file (#1252)', async () => {
-      db.mediaUpload.deleteMany.mockResolvedValue({ count: 0 } as never);
+    it('deletes a row no finalize has claimed, and its staged file (#1252)', async () => {
+      db.mediaUpload.deleteMany.mockResolvedValue({ count: 1 } as never);
 
       await service.abandon('upload1');
 
       expect(db.mediaUpload.deleteMany).toHaveBeenCalledWith({ where: { id: 'upload1', targetDriverKey: null } });
       expect(staging.remove).toHaveBeenCalledWith('upload1');
+    });
+
+    // A refused finalize abandons its upload. If another finalize claimed it
+    // meanwhile, the row is that finalize's locator for its bytes and the
+    // staged file what it is reading, so both stay (#1251).
+    it('leaves a claimed row and its staged file alone (#1251)', async () => {
+      db.mediaUpload.deleteMany.mockResolvedValue({ count: 0 } as never);
+
+      await service.abandon('upload1');
+
+      expect(staging.remove).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('lockUploaderWithin', () => {
+    it("takes a transaction lock on the uploader's uploads, on the client it is given (#1251)", async () => {
+      await service.lockUploaderWithin(tx as never, 'uploader1');
+
+      expect(order).toEqual([expect.stringContaining('pg_advisory_xact_lock(hashtextextended(')]);
+      expect(tx.$executeRaw.mock.calls[0]).toContain('media-upload:uploader1');
+      expect(db.$executeRaw).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('claim', () => {
+    const locator = { driverSlug: 'localdisk', driverKey: `users/${MOCK_ACTING_USER_ID}/upload1` };
+
+    beforeEach(() => {
+      jest.useFakeTimers({ now: new Date('2026-12-18T12:00:00Z') });
+    });
+
+    // Written only where no locator is set yet, and only while the upload is
+    // unexpired; a claim keeps it from expiring for one idle window, so the
+    // sweep can't take it while its bytes are written (#1251, #1252).
+    it('records the locator on an unclaimed, unexpired upload, and renews its expiry (#1252)', async () => {
+      db.mediaUpload.updateMany.mockResolvedValue({ count: 1 } as never);
+
+      await service.claim(uploadRow(), locator);
+
+      expect(db.mediaUpload.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: 'upload1',
+          uploaderId: MOCK_ACTING_USER_ID,
+          targetDriverKey: null,
+          expiresAt: { gt: new Date('2026-12-18T12:00:00Z') },
+        },
+        data: {
+          targetDriverSlug: 'localdisk',
+          targetDriverKey: locator.driverKey,
+          expiresAt: new Date('2026-12-19T12:00:00Z'),
+        },
+      });
+    });
+
+    it('refuses with 409 UPLOAD_ALREADY_FINISHING when another finalize holds the upload (#1251)', async () => {
+      db.mediaUpload.updateMany.mockResolvedValue({ count: 0 } as never);
+      db.mediaUpload.findUnique.mockResolvedValue({ targetDriverKey: 'users/u/other' } as never);
+
+      const error = await refusal(service.claim(uploadRow(), locator));
+
+      expect(error).toBeInstanceOf(CodedHttpException);
+      expect((error as CodedHttpException).getStatus()).toBe(Http.Conflict);
+      expect((error as CodedHttpException).code).toBe('UPLOAD_ALREADY_FINISHING');
+    });
+
+    // An expired upload is the sweep's, which may be deleting it as this runs.
+    it.each([
+      ['has expired', { targetDriverKey: null }],
+      ['is gone', null],
+    ])('refuses with 404 UPLOAD_NOT_FOUND an upload that %s (#1252)', async (_state, current) => {
+      db.mediaUpload.updateMany.mockResolvedValue({ count: 0 } as never);
+      db.mediaUpload.findUnique.mockResolvedValue(current as never);
+
+      const error = await refusal(service.claim(uploadRow(), locator));
+
+      expect(error).toBeInstanceOf(CodedHttpException);
+      expect((error as CodedHttpException).getStatus()).toBe(Http.NotFound);
+      expect((error as CodedHttpException).code).toBe('UPLOAD_NOT_FOUND');
     });
   });
 });

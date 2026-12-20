@@ -198,6 +198,35 @@ describe('MediaUploadStorage (#1251)', () => {
     expect(idle).toBe(true);
   });
 
+  // A file stored after the body broke off is dropped through `_removeFile`
+  // once multer has already finished the abort, so after the interceptor
+  // began to wait (#1251).
+  it('waits on a drop that starts while it is already waiting (#1251)', async () => {
+    const finish: Array<() => void> = [];
+    deps.discard.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          finish.push(resolve);
+        }),
+    );
+    const storage = new MediaUploadStorage(deps, 5n, 5n);
+    storage._removeFile({}, { uploadId: 'upload1' } as unknown as Express.Multer.File, () => undefined);
+
+    let idle = false;
+    const settled = storage.idle().then(() => {
+      idle = true;
+    });
+    storage._removeFile({}, { uploadId: 'upload2' } as unknown as Express.Multer.File, () => undefined);
+
+    finish[0]();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(idle).toBe(false);
+
+    finish[1]();
+    await settled;
+    expect(idle).toBe(true);
+  });
+
   it('has nothing to drop for a file it never stored (#1251)', async () => {
     const storage = new MediaUploadStorage(deps, 5n, 5n);
     const callback = jest.fn();

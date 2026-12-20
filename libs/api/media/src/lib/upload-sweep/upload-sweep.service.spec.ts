@@ -78,7 +78,12 @@ describe('MediaUploadSweepService (#62, #1252)', () => {
 
     await expect(service.sweep(NOW)).resolves.toEqual({ expired: 2, orphans: 0 });
 
-    expect(db.mediaUpload.deleteMany).toHaveBeenCalledWith({ where: { id: 'u1', expiresAt: { lt: NOW } } });
+    expect(db.mediaUpload.deleteMany).toHaveBeenCalledWith({
+      where: { id: 'u1', expiresAt: { lt: NOW }, targetDriverSlug: 'localdisk', targetDriverKey: 'users/a/u1' },
+    });
+    expect(db.mediaUpload.deleteMany).toHaveBeenCalledWith({
+      where: { id: 'u2', expiresAt: { lt: NOW }, targetDriverSlug: null, targetDriverKey: null },
+    });
     expect(staging.remove).toHaveBeenCalledWith('u1');
     expect(staging.remove).toHaveBeenCalledWith('u2');
     expect(storage.delete).toHaveBeenCalledTimes(1);
@@ -123,6 +128,21 @@ describe('MediaUploadSweepService (#62, #1252)', () => {
       { id: 'u1', targetDriverSlug: 'localdisk', targetDriverKey: 'users/a/u1' },
     ] as never);
     db.mediaUpload.deleteMany.mockResolvedValue({ count: 0 } as never);
+
+    await expect(service.sweep(NOW)).resolves.toEqual({ expired: 0, orphans: 0 });
+
+    expect(staging.remove).not.toHaveBeenCalled();
+    expect(storage.delete).not.toHaveBeenCalled();
+  });
+
+  // A finalize that claims the upload after the read records a locator the
+  // sweep never saw. The locator is part of the delete's guard, so the row,
+  // and the bytes it now names, stay for the next sweep to read (#1252).
+  it('keeps an upload claimed since it was read, so its new locator is not lost (#1252)', async () => {
+    db.mediaUpload.findMany.mockResolvedValue([{ id: 'u1', targetDriverSlug: null, targetDriverKey: null }] as never);
+    db.mediaUpload.deleteMany.mockImplementation((async ({ where }: { where: { targetDriverKey: string | null } }) => ({
+      count: where.targetDriverKey === 'users/a/u1' ? 1 : 0,
+    })) as never);
 
     await expect(service.sweep(NOW)).resolves.toEqual({ expired: 0, orphans: 0 });
 

@@ -92,9 +92,14 @@ export class MediaUploadStorage implements StorageEngine {
    * Settles once every file this engine is storing or removing has been
    * stored or dropped. Multer answers a body that breaks off without waiting
    * for the engine, so the interceptor waits here before the refusal goes out.
+   * Work that starts while it waits is waited on too: multer can drop a file
+   * stored after the body broke off, through `_removeFile`, once the first
+   * wait has begun.
    */
   async idle(): Promise<void> {
-    await Promise.allSettled([...this.inFlight]);
+    while (this.inFlight.size > 0) {
+      await Promise.allSettled([...this.inFlight]);
+    }
   }
 
   /**

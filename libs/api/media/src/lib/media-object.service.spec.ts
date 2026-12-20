@@ -72,7 +72,7 @@ describe('MediaObjectService', () => {
   let contributions: jest.Mocked<Pick<MediaContributionService, 'createContributionWithin'>>;
   let mediaLink: jest.Mocked<Pick<MediaLinkService, 'assertSubjectReadable' | 'canLink'>>;
   let compose: jest.SpyInstance;
-  let uploads: jest.Mocked<Pick<MediaUploadService, 'discard'>>;
+  let uploads: jest.Mocked<Pick<MediaUploadService, 'abandon' | 'claim' | 'discard' | 'lockUploaderWithin'>>;
   let staging: UploadStaging;
   let mediaRoot: string;
   let order: string[];
@@ -126,9 +126,20 @@ describe('MediaObjectService', () => {
     } as unknown as ConfigService);
     await staging.onModuleInit();
     uploads = {
+      // As for an upload no other finalize has claimed: the row goes, and its staged file with it.
+      abandon: jest.fn(async (id: string) => {
+        order.push('abandon');
+        await staging.remove(id);
+      }),
+      claim: jest.fn<Promise<void>, Parameters<MediaUploadService['claim']>>(async () => {
+        order.push('claim');
+      }),
       discard: jest.fn(async (id: string) => {
         order.push('discard');
         await staging.remove(id);
+      }),
+      lockUploaderWithin: jest.fn<Promise<void>, Parameters<MediaUploadService['lockUploaderWithin']>>(async () => {
+        order.push('lock-uploader');
       }),
     };
 
@@ -253,10 +264,6 @@ describe('MediaObjectService', () => {
 
     beforeEach(() => {
       db.mediaObject.create.mockResolvedValue(row);
-      db.mediaUpload.updateMany.mockImplementation((async () => {
-        order.push('claim');
-        return { count: 1 };
-      }) as never);
       db.mediaUpload.delete.mockImplementation((async () => {
         order.push('delete-row');
         return upload();
@@ -315,23 +322,36 @@ describe('MediaObjectService', () => {
     });
 
     // A crash after `put` must leave something the sweep can find, so the
-    // locator goes on the row first (#1252). Writing it only where none is
-    // set yet makes it a claim: one finalize of an upload gets to put (#1251).
+    // locator goes on the row first (#1252). The claim itself is
+    // MediaUploadService's; its spec covers what it refuses.
     it('claims the upload by recording where its bytes will go, before putting them (#1252)', async () => {
       await service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG));
 
-      expect(db.mediaUpload.updateMany).toHaveBeenCalledWith({
-        where: { id: UPLOAD_ID, uploaderId: MOCK_ACTING_USER_ID, targetDriverKey: null },
-        data: { targetDriverSlug: 'localdisk', targetDriverKey: key },
+      expect(uploads.claim).toHaveBeenCalledWith(expect.objectContaining({ id: UPLOAD_ID }), {
+        driverSlug: 'localdisk',
+        driverKey: key,
       });
-      expect(order).toEqual(['claim', 'put', 'begin', 'delete-row', 'commit']);
+      expect(order).toEqual(['claim', 'put', 'begin', 'lock-uploader', 'delete-row', 'commit']);
+    });
+
+    // An open of the same uploader reads open uploads, then stored usage.
+    // Without the lock, this commit could land between the two reads and the
+    // open would count the bytes twice (#1251).
+    it("takes the uploader's lock first in the transaction that turns the upload into media (#1251)", async () => {
+      await service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG));
+
+      expect(uploads.lockUploaderWithin).toHaveBeenCalledWith(db, MOCK_ACTING_USER_ID);
+      // The database mocks keep their own call counter, so the order array says it.
+      expect(order.slice(order.indexOf('begin'), order.indexOf('begin') + 2)).toEqual(['begin', 'lock-uploader']);
     });
 
     // A second finalize of one upload (a retried last request) must not put
     // over, then compensate away, the bytes the first one stored. The row and
     // the staged file belong to the finalize that claimed them (#1251).
     it('refuses with 409 UPLOAD_ALREADY_FINISHING when another finalize holds the upload, touching nothing (#1251)', async () => {
-      db.mediaUpload.updateMany.mockResolvedValue({ count: 0 });
+      uploads.claim.mockRejectedValue(
+        new CodedHttpException(Http.Conflict, 'UPLOAD_ALREADY_FINISHING', t('errors.upload.already_finishing')),
+      );
 
       const error = await refusal(service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG)));
 
@@ -375,7 +395,7 @@ describe('MediaObjectService', () => {
       expect((error as CodedHttpException).getStatus()).toBe(Http.Forbidden);
       expect((error as CodedHttpException).code).toBe('UPLOAD_FORBIDDEN');
       expect((error as CodedHttpException).getResponse()).toMatchObject({ message: t('common.forbidden.action') });
-      expect(uploads.discard).toHaveBeenCalledWith(UPLOAD_ID);
+      expect(uploads.abandon).toHaveBeenCalledWith(UPLOAD_ID);
       expect(storage.put).not.toHaveBeenCalled();
       await expect(isStaged()).resolves.toBe(false);
     });
@@ -408,7 +428,7 @@ describe('MediaObjectService', () => {
       expect(error).toBeInstanceOf(CodedHttpException);
       expect((error as CodedHttpException).getStatus()).toBe(Http.PayloadTooLarge);
       expect((error as CodedHttpException).code).toBe('UPLOAD_TOO_LARGE');
-      expect(uploads.discard).toHaveBeenCalledWith(UPLOAD_ID);
+      expect(uploads.abandon).toHaveBeenCalledWith(UPLOAD_ID);
       expect(storage.put).not.toHaveBeenCalled();
     });
 
@@ -423,7 +443,7 @@ describe('MediaObjectService', () => {
       expect((error as CodedHttpException).getStatus()).toBe(Http.UnsupportedMediaType);
       expect((error as CodedHttpException).code).toBe('UPLOAD_TYPE_MISMATCH');
       expect(JSON.stringify((error as CodedHttpException).getResponse())).toContain('image/png');
-      expect(uploads.discard).toHaveBeenCalledWith(UPLOAD_ID);
+      expect(uploads.abandon).toHaveBeenCalledWith(UPLOAD_ID);
       expect(storage.put).not.toHaveBeenCalled();
       await expect(isStaged()).resolves.toBe(false);
     });
@@ -436,7 +456,7 @@ describe('MediaObjectService', () => {
       expect(error).toBeInstanceOf(CodedHttpException);
       expect((error as CodedHttpException).getStatus()).toBe(Http.UnsupportedMediaType);
       expect((error as CodedHttpException).code).toBe('UPLOAD_IMAGE_UNREADABLE');
-      expect(uploads.discard).toHaveBeenCalledWith(UPLOAD_ID);
+      expect(uploads.abandon).toHaveBeenCalledWith(UPLOAD_ID);
       expect(storage.put).not.toHaveBeenCalled();
     });
 
@@ -446,7 +466,7 @@ describe('MediaObjectService', () => {
       await expect(service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG), contributeDto)).rejects.toBeInstanceOf(
         BadRequestException,
       );
-      expect(uploads.discard).toHaveBeenCalledWith(UPLOAD_ID);
+      expect(uploads.abandon).toHaveBeenCalledWith(UPLOAD_ID);
       expect(storage.put).not.toHaveBeenCalled();
     });
 
@@ -479,7 +499,7 @@ describe('MediaObjectService', () => {
       await expect(service.finalizeUpload(upload(), staged)).rejects.toBeInstanceOf(QuotaExceededException);
 
       expect(quota.check).toHaveBeenCalledWith('storage_bytes', staged.size, { userId: MOCK_ACTING_USER_ID }, db);
-      expect(uploads.discard).toHaveBeenCalledWith(UPLOAD_ID);
+      expect(uploads.abandon).toHaveBeenCalledWith(UPLOAD_ID);
       expect(storage.put).not.toHaveBeenCalled();
       expect(db.mediaObject.create).not.toHaveBeenCalled();
     });
@@ -586,7 +606,7 @@ describe('MediaObjectService', () => {
       );
       expect(mediaLink.canLink).toHaveBeenCalledWith('image/png', ResourceType.Game);
       expect(result).toEqual({ media: postFlip, contribution: { id: 'c1' } });
-      expect(order).toEqual(['claim', 'put', 'begin', 'delete-row', 'commit']);
+      expect(order).toEqual(['claim', 'put', 'begin', 'lock-uploader', 'delete-row', 'commit']);
     });
 
     // A tus upload carries its contribution on the row, since no form comes

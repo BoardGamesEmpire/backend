@@ -1,8 +1,9 @@
-import type { MediaUpload } from '@bge/database';
+import type { MediaUpload, Prisma } from '@bge/database';
 import { DatabaseService, MediaUploadProtocol } from '@bge/database';
 import { CodedHttpException, t } from '@bge/i18n';
 import { AbilityService } from '@bge/permissions';
 import { QuotaService } from '@bge/quota';
+import type { StorageLocator } from '@boardgamesempire/storage-contract';
 import { BadRequestException, Injectable, UnsupportedMediaTypeException } from '@nestjs/common';
 import { createId } from '@paralleldrive/cuid2';
 import { Http } from '@status/codes';
@@ -93,9 +94,7 @@ export class MediaUploadService {
     const now = new Date();
 
     return this.db.$transaction(async (tx) => {
-      // Held to the end of the transaction. `hashtextextended` gives the
-      // bigint the lock takes; a collision only serializes two uploaders.
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`media-upload:${uploaderId}`}::text, 0))`;
+      await this.lockUploaderWithin(tx, uploaderId);
 
       const open = await tx.mediaUpload.aggregate({
         where: { uploaderId, expiresAt: { gt: now } },
@@ -111,8 +110,10 @@ export class MediaUploadService {
         );
       }
 
-      // Stored usage only, read outside the transaction; the lock above
-      // already keeps this uploader's other opens from passing meanwhile.
+      // Stored usage only. The lock above keeps this uploader's other opens
+      // from passing meanwhile, and a finalize from moving an upload's bytes
+      // from open to stored between the two reads, which would count them
+      // twice.
       await assertWithinStorageQuota(this.quota, uploaderId, declaredBytes + (open._sum.declaredBytes ?? 0n), tx);
 
       return tx.mediaUpload.create({
@@ -130,6 +131,57 @@ export class MediaUploadService {
         },
       });
     });
+  }
+
+  /**
+   * Takes the lock on `uploaderId`'s uploads, held to the end of `tx` (#1251).
+   * Opening an upload takes it, and so does the transaction that turns one into
+   * media. `hashtextextended` gives the bigint the lock takes; a collision only
+   * serializes two uploaders.
+   */
+  async lockUploaderWithin(tx: Prisma.TransactionClient, uploaderId: string): Promise<void> {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`media-upload:${uploaderId}`}::text, 0))`;
+  }
+
+  /**
+   * Records where the upload's bytes will go, so a crash after `put` leaves
+   * something the sweep can find (#1252). The write lands only on a row with
+   * no locator yet, which makes it a claim: a second finalize of the same
+   * upload (a retried last request) is refused before it can put over, then
+   * compensate away, the bytes the first one stores. The refusal leaves the
+   * row and the staged file alone; they belong to the finalize that claimed
+   * them (#1251).
+   *
+   * An upload that has expired can't be claimed: it is the sweep's from then
+   * on. A claim keeps the upload for one more idle window, so the sweep can't
+   * take the row, or delete the bytes it names, while its finalize is still
+   * writing them.
+   */
+  async claim(upload: MediaUpload, locator: StorageLocator): Promise<void> {
+    const { idleExpiryMs } = await this.settings.read();
+    const now = new Date();
+
+    const { count } = await this.db.mediaUpload.updateMany({
+      where: { id: upload.id, uploaderId: upload.uploaderId, targetDriverKey: null, expiresAt: { gt: now } },
+      data: {
+        targetDriverSlug: locator.driverSlug,
+        targetDriverKey: locator.driverKey,
+        expiresAt: new Date(now.getTime() + idleExpiryMs),
+      },
+    });
+    if (count > 0) {
+      return;
+    }
+
+    const current = await this.db.mediaUpload.findUnique({
+      where: { id: upload.id },
+      select: { targetDriverKey: true },
+    });
+    if (current !== null && current.targetDriverKey !== null) {
+      throw new CodedHttpException(Http.Conflict, 'UPLOAD_ALREADY_FINISHING', t('errors.upload.already_finishing'));
+    }
+
+    throw new CodedHttpException(Http.NotFound, 'UPLOAD_NOT_FOUND', t('errors.upload.not_found'));
   }
 
   /** Keeps an upload open for another idle window from now, and returns its new expiry. */
@@ -165,13 +217,17 @@ export class MediaUploadService {
   }
 
   /**
-   * Drops an upload whose request ended without finishing it, unless bytes
-   * were already stored for it: a row that records where its bytes went
-   * stays, so the sweep deletes them when it expires (#1252). Its staged file
-   * goes either way.
+   * Drops an upload that was refused, or whose request ended without
+   * finishing it, unless a finalize has claimed it: a row that records where
+   * its bytes go stays, with its staged file, for the finalize that claimed it
+   * or, once it expires, the sweep (#1251, #1252). The staged file goes only
+   * with the row, so a refusal never pulls it from under a finalize still
+   * reading it.
    */
   async abandon(id: string): Promise<void> {
-    await this.db.mediaUpload.deleteMany({ where: { id, targetDriverKey: null } });
-    await this.staging.remove(id);
+    const { count } = await this.db.mediaUpload.deleteMany({ where: { id, targetDriverKey: null } });
+    if (count > 0) {
+      await this.staging.remove(id);
+    }
   }
 }
