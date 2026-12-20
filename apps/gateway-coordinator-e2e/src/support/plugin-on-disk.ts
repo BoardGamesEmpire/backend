@@ -22,7 +22,7 @@ import { FIRST_BUILD } from './fixture-build';
  */
 
 const FIXTURE_DIR = path.join(__dirname, '..', 'fixtures', 'in-memory-gateway-plugin');
-const STUBS_DIR = path.join(FIXTURE_DIR, 'stubs');
+const STUBS_DIR = path.join(__dirname, '..', '..', '..', '..', 'libs', 'scripts', 'src', 'plugin-bundle', 'stubs');
 
 /** The export condition that resolves a workspace package to its sources, as `tsconfig.base.json` names it. */
 const WORKSPACE_SOURCE_CONDITION = '@board-games-empire/backend';
@@ -120,7 +120,8 @@ export function usePluginsRoot(): () => string {
  * is outside the workspace, so nothing resolves from `node_modules` when the
  * coordinator imports it. `@nestjs/microservices` and `@jest/globals`, which
  * the workspace packages it bundles import and the plugin never calls, are
- * swapped for the stubs beside the fixture.
+ * swapped for the stubs that `libs/scripts/src/bin/bundle-plugin.mjs` uses too
+ * (#1084).
  *
  * The directory is named for a checksum of the three files. An install names
  * it for the checksum of the plugin artifact it received. Either way the name

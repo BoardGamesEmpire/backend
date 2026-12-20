@@ -15,6 +15,7 @@ Nothing imports this library. Its entrypoints are invoked by path, from Nx targe
 | `src/bin/check-bundle-externals.js`  | the root `Dockerfile`, after its production-only install             |
 | `src/bin/find-published-images.js`   | `ci.yml`'s `build-push` job, on `master`                             |
 | `src/bin/publish-images.js`          | `ci.yml`'s `publish` job, on `master`                                |
+| `src/bin/bundle-plugin.mjs`          | each in-tree plugin's `bundle` target (#1084)                        |
 
 Because the call sites are command strings rather than imports, Nx cannot infer
 the dependency. Each consuming target declares these files in its own `inputs`.
@@ -37,6 +38,11 @@ six of those run under `npm start`. The sources are plain CommonJS `.js` for the
 same reason — they run before anything has been built.
 
 `jest.config.cts` matches the repo convention; the sources it tests are JS.
+
+`bundle-plugin.mjs` is the one ES module here, because it imports `esbuild`.
+The two stubs it swaps into a plugin's bundle, in `src/plugin-bundle/stubs/`,
+are TypeScript: esbuild compiles them into the bundle, so nothing builds them
+here (#1084).
 
 ## What is tested
 
