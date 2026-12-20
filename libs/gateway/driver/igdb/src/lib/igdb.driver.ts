@@ -11,6 +11,7 @@ import type { Observable } from 'rxjs';
 import { concat, defer, EMPTY, forkJoin, from, merge, of, throwError } from 'rxjs';
 import { catchError, endWith, expand, filter, map, mergeMap, reduce, shareReplay, tap } from 'rxjs/operators';
 import type { IgdbRequest } from './client/igdb-client.interface';
+import type { IgdbCredentials } from './igdb-caller';
 import { DEFAULT_RATE_LIMIT_RETRY_MS, IgdbCaller, isRateLimit } from './igdb-caller';
 import {
   IGDB_CONTENT_TYPES,
@@ -47,8 +48,11 @@ export interface IgdbDriverOptions {
   /** IGDB's API. Defaults to `https://api.igdb.com/v4`. */
   baseUrl?: string;
 
-  clientId: string;
-  clientSecret: string;
+  /**
+   * Read on every request, so a new pair reaches a running driver (#1084).
+   * The id and secret come as one pair per use.
+   */
+  credentials: () => IgdbCredentials;
 
   /** How the driver reaches IGDB and Twitch; it has no other way (#1082). */
   fetch: UpstreamFetch;
@@ -105,8 +109,7 @@ export class IgdbDriver implements DataGatewayDriver {
     this.rateLimitRetryMs = options.timing?.rateLimitRetryMs ?? DEFAULT_RATE_LIMIT_RETRY_MS;
     this.caller = new IgdbCaller({
       fetch: options.fetch,
-      clientId: options.clientId,
-      clientSecret: options.clientSecret,
+      credentials: options.credentials,
       tokenUrl: options.tokenUrl,
       baseUrl: options.baseUrl,
       logger: options.logger,

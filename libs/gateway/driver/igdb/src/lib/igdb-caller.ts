@@ -14,12 +14,22 @@ const TOO_MANY_REQUESTS = 429;
 /** The wait before retrying a 429; IGDB names none and allows 4 requests a second. */
 export const DEFAULT_RATE_LIMIT_RETRY_MS = 1000;
 
+/** The Twitch application IGDB's API is asked for, id and secret as one pair. */
+export interface IgdbCredentials {
+  readonly clientId: string;
+  readonly clientSecret: string;
+}
+
 export interface IgdbCallerOptions {
   /** IGDB's API. Defaults to `https://api.igdb.com/v4`. */
   baseUrl?: string;
 
-  clientId: string;
-  clientSecret: string;
+  /**
+   * Read on every request, so a new pair reaches a running driver (#1084).
+   * The id and secret come as one pair per use, so a rotation never mixes
+   * the old id with the new secret.
+   */
+  credentials: () => IgdbCredentials;
 
   /** How the caller reaches IGDB and Twitch; it has no other way (#1082). */
   fetch: UpstreamFetch;
@@ -41,6 +51,12 @@ export interface IgdbCallerOptions {
  * let their queries clobber each other. A 401 refreshes the token once, the
  * refresh shared by every call that sees one, then retries; a 429 waits, then
  * retries. Anything else propagates. Unsubscribing aborts the attempt.
+ *
+ * A refresh belongs to the call that started it, and a plugin's fetch refuses
+ * once that call has ended, so the refresh can fail for a reason that is not
+ * a waiting call's own. A call still subscribed then starts one refresh of its
+ * own, shared with any call doing the same, and fails with that one's error
+ * (#1084).
  */
 export class IgdbCaller {
   /**
@@ -70,7 +86,13 @@ export class IgdbCaller {
       catchError((err: unknown) => {
         if (err instanceof IgdbHttpError && err.status === UNAUTHORIZED) {
           this.options.logger.warn('Unauthorized error received, refreshing access token...');
-          return from(this.refreshAccessToken()).pipe(switchMap(() => attempt()));
+          return from(this.refreshAccessToken()).pipe(
+            catchError((refreshErr: unknown) => {
+              this.options.logger.warn(`IGDB access token refresh failed, retrying once: ${failureKind(refreshErr)}`);
+              return from(this.refreshAccessToken());
+            }),
+            switchMap(() => attempt()),
+          );
         }
 
         if (isRateLimit(err)) {
@@ -87,7 +109,7 @@ export class IgdbCaller {
   private query(): IgdbQuery {
     return new IgdbQuery({
       fetch: this.options.fetch,
-      clientId: this.options.clientId,
+      clientId: this.options.credentials().clientId,
       accessToken: this.accessToken,
       baseUrl: this.options.baseUrl,
     });
@@ -108,9 +130,10 @@ export class IgdbCaller {
    * @see https://dev.twitch.tv/docs/authentication/refresh-tokens
    */
   private async performRefresh(): Promise<void> {
+    const { clientId, clientSecret } = this.options.credentials();
     const token = await fetchAccessToken(
       this.options.fetch,
-      { client_id: this.options.clientId, client_secret: this.options.clientSecret },
+      { client_id: clientId, client_secret: clientSecret },
       this.options.tokenUrl ?? TWITCH_TOKEN_URL,
     );
 
@@ -118,6 +141,21 @@ export class IgdbCaller {
     this.options.logger.info('IGDB access token refreshed');
   }
 }
+
+/**
+ * What a failed refresh says about itself without its text, which a plugin's
+ * fetch may build from the token URL, and that URL carries the client secret.
+ */
+const failureKind = (err: unknown): string => {
+  if (!(err instanceof Error)) {
+    return typeof err;
+  }
+
+  const code =
+    'code' in err && (typeof err.code === 'number' || typeof err.code === 'string') ? `, code ${err.code}` : '';
+
+  return `${err.name}${code}`;
+};
 
 /** A 429 as the query throws it, which a call that still sees one answers throttled (#1770). */
 export function isRateLimit(err: unknown): err is IgdbHttpError {

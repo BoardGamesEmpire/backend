@@ -5,6 +5,7 @@ import { firstValueFrom } from 'rxjs';
 import type { IGDBClient, IgdbRequest } from './client/igdb-client.interface';
 import { IgdbHttpError } from './client/igdb-http.error';
 import { IgdbQuery } from './client/igdb-query';
+import type { IgdbCredentials } from './igdb-caller';
 import { IgdbCaller } from './igdb-caller';
 import type { IgdbGame } from './types';
 
@@ -25,14 +26,11 @@ describe('IgdbCaller', () => {
   const tokenRequests = () => fetch.requests.filter(({ url }) => isTokenRequest(url));
 
   /** A caller over `fetch`, its first token fetched as the app's boot would. */
-  const started = async (over: FakeFetch) => {
-    const started = new IgdbCaller({
-      fetch: over,
-      clientId: 'test-client-id',
-      clientSecret: 'test-client-secret',
-      tokenUrl: TOKEN_URL,
-      logger,
-    });
+  const started = async (
+    over: FakeFetch,
+    credentials: () => IgdbCredentials = () => ({ clientId: 'test-client-id', clientSecret: 'test-client-secret' }),
+  ) => {
+    const started = new IgdbCaller({ fetch: over, credentials, tokenUrl: TOKEN_URL, logger });
     await started.start();
 
     return started;
@@ -139,6 +137,123 @@ describe('IgdbCaller', () => {
       await expect(firstValueFrom(caller.call(request))).rejects.toMatchObject({ status: 401 });
       expect(tokenRequests()).toHaveLength(2);
       expect(request).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('call — credentials read on each use (#1084)', () => {
+    it('a 401 refreshes with the credentials the getter answers now, and later queries send the new client id (#1084)', async () => {
+      let credentials: IgdbCredentials = { clientId: 'a', clientSecret: 'x' };
+      const rotating = await started(fetch, () => credentials);
+      credentials = { clientId: 'b', clientSecret: 'y' };
+
+      let tries = 0;
+      const request: IgdbRequest<IgdbGame[]> = jest.fn(async (client, signal) => {
+        const answer = await client.fields('id').request<IgdbGame>('/games', signal);
+
+        if (++tries === 1) {
+          throw new IgdbHttpError(401, '/games');
+        }
+
+        return answer.data;
+      });
+
+      await expect(firstValueFrom(rotating.call(request))).resolves.toEqual(MOCK_GAMES);
+
+      const [oldPair, newPair] = tokenRequests().slice(-2);
+      expect(Object.fromEntries(oldPair.url.searchParams)).toMatchObject({ client_id: 'a', client_secret: 'x' });
+      expect(Object.fromEntries(newPair.url.searchParams)).toMatchObject({ client_id: 'b', client_secret: 'y' });
+      expect(fetch.requests.at(-1)?.headers['client-id']).toBe('b');
+    });
+  });
+
+  describe('call — a refresh another call started fails (#1084)', () => {
+    /** Token requests answer from `answers` in turn; every other request answers an empty list. */
+    const withTokenAnswers = (answers: (() => FakeFetchReply | Promise<FakeFetchReply>)[]) => {
+      let asked = 0;
+
+      return createFakeFetch(({ url }) => (isTokenRequest(url) ? answers[asked++]() : { body: '[]' }));
+    };
+
+    const callEnded = () => Promise.reject(Object.assign(new Error('call ended'), { code: 'PLUGIN_CALL_ENDED' }));
+
+    // A refresh shared by every call that sees a 401 starts under one of them,
+    // and a plugin's fetch refuses once that call has ended. The others are
+    // still live and must not fail for it.
+    it('a call waiting on a refresh that another call started retries once when that refresh fails (#1084)', async () => {
+      const upstream = withTokenAnswers([callEnded, () => tokenReply('token-2')]);
+      const waiting = new IgdbCaller({
+        fetch: upstream,
+        credentials: () => ({ clientId: 'id', clientSecret: 'secret' }),
+        tokenUrl: TOKEN_URL,
+        logger,
+      });
+
+      const answers = Promise.all([
+        firstValueFrom(waiting.call(makeRequest401ThenSuccess<string>('result-a'))),
+        firstValueFrom(waiting.call(makeRequest401ThenSuccess<string>('result-b'))),
+      ]);
+
+      await expect(answers).resolves.toEqual(['result-a', 'result-b']);
+      expect(upstream.requests.filter(({ url }) => isTokenRequest(url))).toHaveLength(2);
+      expect(logger.warn).toHaveBeenCalledWith(
+        'IGDB access token refresh failed, retrying once: Error, code PLUGIN_CALL_ENDED',
+      );
+    });
+
+    // The refresh starts under call A. A ends before it fails, as a plugin's
+    // call does, and B, still live, must be the one that starts the next.
+    it('a live call survives the refresh of a call that ended first, which does not retry for itself (#1084)', async () => {
+      let refuse: () => void = () => undefined;
+      let asked = 0;
+      const upstream = createFakeFetch(({ url }) => {
+        if (!isTokenRequest(url)) {
+          return { body: '[]' };
+        }
+
+        return ++asked === 1
+          ? new Promise<FakeFetchReply>((_resolve, reject) => {
+              refuse = () => reject(Object.assign(new Error('call ended'), { code: 'PLUGIN_CALL_ENDED' }));
+            })
+          : tokenReply('token-2');
+      });
+      const racing = new IgdbCaller({
+        fetch: upstream,
+        credentials: () => ({ clientId: 'id', clientSecret: 'secret' }),
+        tokenUrl: TOKEN_URL,
+        logger,
+      });
+      const requestA = makeRequest401ThenSuccess<string>('result-a');
+      const requestB = makeRequest401ThenSuccess<string>('result-b');
+
+      const subscriptionA = racing.call(requestA).subscribe();
+      const answerB = firstValueFrom(racing.call(requestB));
+      await new Promise((resolve) => setTimeout(resolve, 5));
+
+      subscriptionA.unsubscribe();
+      refuse();
+
+      await expect(answerB).resolves.toBe('result-b');
+      expect(upstream.requests.filter(({ url }) => isTokenRequest(url))).toHaveLength(2);
+      expect(requestA).toHaveBeenCalledTimes(1);
+    });
+
+    it('a refresh that fails twice fails the call with the second error (#1084)', async () => {
+      const upstream = withTokenAnswers([
+        () => Promise.reject(new Error('first refusal')),
+        () => Promise.reject(new Error('second refusal')),
+        () => tokenReply('never-asked'),
+      ]);
+      const failing = new IgdbCaller({
+        fetch: upstream,
+        credentials: () => ({ clientId: 'id', clientSecret: 'secret' }),
+        tokenUrl: TOKEN_URL,
+        logger,
+      });
+
+      await expect(firstValueFrom(failing.call(makeRequest401ThenSuccess<string>('result')))).rejects.toThrow(
+        'second refusal',
+      );
+      expect(upstream.requests.filter(({ url }) => isTokenRequest(url))).toHaveLength(2);
     });
   });
 

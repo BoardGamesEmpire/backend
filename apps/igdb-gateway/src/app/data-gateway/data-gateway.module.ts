@@ -20,13 +20,18 @@ import type { IGDBConfig } from '../igdb/configuration/igdb.config';
     {
       provide: DATA_GATEWAY_DRIVER,
       inject: [ConfigService],
-      useFactory: (config: ConfigService) =>
-        new IgdbDriver({
-          ...config.getOrThrow<IGDBConfig>('igdb'),
+      useFactory: (config: ConfigService) => {
+        // This remote DataGateway reads its credentials from its environment once, at start (#1084).
+        const { clientId, clientSecret, ...rest } = config.getOrThrow<IGDBConfig>('igdb');
+
+        return new IgdbDriver({
+          ...rest,
+          credentials: () => ({ clientId, clientSecret }),
           fetch: nodeUpstreamFetch,
           version: BGE_VERSION,
           logger: createDriverLogger(IgdbDriver.name),
-        }),
+        });
+      },
     },
   ],
 })

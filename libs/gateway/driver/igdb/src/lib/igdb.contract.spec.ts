@@ -24,8 +24,7 @@ const silent: DriverLogger = {
 runDataGatewayDriverContract('IgdbDriver', async () => {
   const driver = new IgdbDriver({
     fetch: igdbFixtureFetch(FIXTURES),
-    clientId: 'contract-client',
-    clientSecret: 'contract-secret',
+    credentials: () => ({ clientId: 'contract-client', clientSecret: 'contract-secret' }),
     version: '0.0.0-contract',
     logger: silent,
     timing: { rateLimitRetryMs: 1 },
@@ -65,8 +64,7 @@ describe('IgdbDriver', () => {
     const fetch = createFakeFetch(({ url }) => (url.host === 'api.igdb.com' ? neverReply() : { body: TOKEN }));
     const driver = new IgdbDriver({
       fetch,
-      clientId: 'id',
-      clientSecret: 'secret',
+      credentials: () => ({ clientId: 'id', clientSecret: 'secret' }),
       tokenUrl: 'https://tokens.example.test/oauth2/token',
       version: '0.0.0',
       logger: silent,
@@ -114,8 +112,7 @@ describe('IgdbDriver', () => {
     const fetch = createFakeFetch(() => ({ status: 503, statusText: 'Service Unavailable' }));
     const driver = new IgdbDriver({
       fetch,
-      clientId: 'id',
-      clientSecret: 'secret',
+      credentials: () => ({ clientId: 'id', clientSecret: 'secret' }),
       version: '0.0.0',
       logger: silent,
     });
