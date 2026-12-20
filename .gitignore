@@ -5,6 +5,12 @@ dist
 tmp
 out-tsc
 
+# in-tree plugins: the bundle, its test entry and metafile, and the plugin artifacts built from them (#1084)
+plugins/*/dist
+plugins/*/dist-test
+plugins/*/dist-meta
+plugins/*/bge-artifacts
+
 # data directory - ignore everything except .gitkeep
 data/**
 !data/**/

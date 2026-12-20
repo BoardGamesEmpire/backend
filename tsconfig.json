@@ -290,6 +290,9 @@
     },
     {
       "path": "./libs/api/party-invite"
+    },
+    {
+      "path": "./plugins/boardgamegeek"
     }
   ]
 }

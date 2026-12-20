@@ -1,0 +1,62 @@
+{
+  "name": "plugin-data-gateway-boardgamegeek",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "plugins/boardgamegeek/src",
+  "projectType": "application",
+  "tags": ["plugins", "official-plugin"],
+  "targets": {
+    "bundle": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "inputs": [
+        "{projectRoot}/manifest.json",
+        "{projectRoot}/package.json",
+        "{projectRoot}/src/**/*.ts",
+        "!{projectRoot}/src/**/*.spec.ts",
+        "^production",
+        { "externalDependencies": ["esbuild"] },
+        "{workspaceRoot}/tsconfig.base.json",
+        "{workspaceRoot}/package-lock.json",
+        "{workspaceRoot}/libs/scripts/src/bin/bundle-plugin.mjs",
+        "{workspaceRoot}/libs/scripts/src/plugin-bundle/stubs/*.ts",
+        "!{workspaceRoot}/libs/scripts/src/plugin-bundle/stubs/*.spec.ts"
+      ],
+      "outputs": ["{projectRoot}/dist", "{projectRoot}/dist-test", "{projectRoot}/dist-meta"],
+      "options": {
+        "command": "node libs/scripts/src/bin/bundle-plugin.mjs plugins/boardgamegeek",
+        "cwd": "{workspaceRoot}"
+      },
+      "metadata": {
+        "description": "Bundles the plugin whole into dist/index.js, with its third-party notices, a test entry over recorded upstream answers in dist-test, and the bundle's metafile in dist-meta (#1084)."
+      }
+    },
+    "test": {
+      "dependsOn": ["bundle", { "projects": ["plugin-toolkit"], "target": "build" }],
+      "// inputs": "The list @nx/jest infers, plus what the bundle and the CLI built: the specs read dist, dist-meta and the CLI's output, so a rebuilt bundle must re-run them rather than replay a cached pass (#1084). An explicit inputs list replaces the inferred one. See docs/NX_CACHING.md.",
+      "inputs": [
+        "default",
+        "^production",
+        "{workspaceRoot}/jest.preset.js",
+        {
+          "externalDependencies": ["jest", "@nx/jest", "reflect-metadata", "@swc/jest"]
+        },
+        {
+          "dependentTasksOutputFiles": "**/*"
+        }
+      ]
+    },
+    "artifact": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": ["bundle", { "projects": ["plugin-toolkit"], "target": "build" }],
+      "outputs": ["{projectRoot}/bge-artifacts"],
+      "options": {
+        "command": "node libs/plugin/toolkit/dist/bin/bge-plugin.js build plugins/boardgamegeek",
+        "cwd": "{workspaceRoot}"
+      },
+      "metadata": {
+        "description": "Builds the plugin artifact, a .tgz and its checksum, into bge-artifacts with the workspace's own bge-plugin CLI (#1084)."
+      }
+    }
+  }
+}
