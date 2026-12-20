@@ -664,7 +664,9 @@ export class EventService {
     // Then the answer, for the create and the replay alike, under abilities
     // built again from the evicted graph (#1026). It comes after the emits:
     // the create has committed, so a failure here answers 500 with its
-    // notifications already sent, and the client's retry replays it.
+    // notifications already sent. A retry carrying the same client request id
+    // replays it; one without an id creates the event again, until the id is
+    // required on create.
     await this.abilityService.primeCurrentActor();
 
     return this.readCreatedEvent(committed);
