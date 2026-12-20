@@ -293,6 +293,9 @@
     },
     {
       "path": "./plugins/boardgamegeek"
+    },
+    {
+      "path": "./plugins/igdb"
     }
   ]
 }

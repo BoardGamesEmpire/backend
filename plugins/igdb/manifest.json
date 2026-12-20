@@ -1,0 +1,42 @@
+{
+  "slug": "data-gateway-igdb",
+  "version": "0.1.0",
+  "bgeCompat": ">=0.0.0 <1.0.0",
+  "category": "data-gateway",
+  "scope": "server",
+  "displayName": { "en": "IGDB" },
+  "description": {
+    "en": "Searches IGDB, the Internet Game Database, and imports its video games into the game catalog."
+  },
+  "features": [],
+  "permissions": { "declares": [], "checks": [] },
+  "events": { "subscribes": [], "emits": [] },
+  "topics": [],
+  "network": { "outboundDomains": ["api.igdb.com", "id.twitch.tv"] },
+  "storage": { "ownTables": [], "readsCore": [], "writesCore": [] },
+  "jobs": { "queues": [], "schedules": [] },
+  "config": {
+    "server": {
+      "schema": { "type": "object" },
+      "secrets": [
+        {
+          "name": "clientId",
+          "label": { "en": "Twitch client ID" },
+          "description": {
+            "en": "The client ID of the Twitch application this server uses IGDB through. IGDB signs in with Twitch."
+          },
+          "required": true
+        },
+        {
+          "name": "clientSecret",
+          "label": { "en": "Twitch client secret" },
+          "description": {
+            "en": "The client secret of the same Twitch application. Keep it private: it lets whoever holds it act as the application."
+          },
+          "required": true
+        }
+      ]
+    }
+  },
+  "metadataSchemaVersion": 1
+}

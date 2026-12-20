@@ -1,0 +1,44 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "out-tsc/lib",
+    "tsBuildInfoFile": "out-tsc/lib/tsconfig.lib.tsbuildinfo",
+    "emitDeclarationOnly": true,
+    "forceConsistentCasingInFileNames": true,
+    "types": ["node"],
+    "target": "esnext",
+    "strictNullChecks": true,
+    "noImplicitAny": true,
+    "strictBindCallApply": true,
+    "noFallthroughCasesInSwitch": true
+  },
+  "include": ["src/**/*.ts"],
+  "references": [
+    {
+      "path": "../../libs/gateway/driver/igdb/tsconfig.lib.json"
+    },
+    {
+      "path": "../../libs/proto/gateway/tsconfig.lib.json"
+    },
+    {
+      "path": "../../libs/plugin/contract/tsconfig.lib.json"
+    },
+    {
+      "path": "../../libs/gateway/driver/contract-testing/tsconfig.lib.json"
+    },
+    {
+      "path": "../../libs/gateway/driver/contract/tsconfig.lib.json"
+    },
+    {
+      "path": "../../libs/plugin/manifest/tsconfig.lib.json"
+    },
+    {
+      "path": "../../libs/common/version/tsconfig.lib.json"
+    },
+    {
+      "path": "../../libs/plugin/runtime/tsconfig.lib.json"
+    }
+  ],
+  "exclude": ["jest.config.ts", "jest.config.cts", "src/**/*.spec.ts", "src/**/*.test.ts", "src/**/testing/**"]
+}

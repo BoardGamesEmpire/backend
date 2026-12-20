@@ -14,6 +14,12 @@ exactly what it was asked before. It replaced `igdb-api-node`, whose
 rejects. The token endpoint stays a parameter, so the gateway app keeps
 `IGDB_TOKEN_URL`.
 
+## The `testing` export
+
+`@bge/gateway-driver-igdb/testing` (`src/testing.ts`) gives the IGDB plugin's
+test entry `igdbFixtureFetch` and the name of the folder its fixtures take
+(#1084). It stays out of the main entry so the shipped plugin never carries it.
+
 ## Parity and recording
 
 `igdb.parity.spec.ts` holds the driver to golden outputs recorded from the

@@ -12,7 +12,8 @@
     "src/**/*.test.ts",
     "src/**/*.spec.ts",
     "src/**/*.d.ts",
-    "src/**/testing/**/*.ts"
+    "src/**/testing/**/*.ts",
+    "src/testing.ts"
   ],
   "references": [
     {
