@@ -99,6 +99,23 @@ describe('withListRowParts (#1026)', () => {
     expect(b.policy).toEqual(toEventPolicyView(policyB as never));
   });
 
+  // The grouping appends to each event's bucket rather than copying it per
+  // date (#1026), and must keep the read's order within an event.
+  it("keeps each event's dates in the order they were read, when events interleave", async () => {
+    const dates = [
+      makeEventOccurrence({ eventId: 'a', startDate: hoursFromNow(1), endDate: null }),
+      makeEventOccurrence({ eventId: 'b', startDate: hoursFromNow(2), endDate: null }),
+      makeEventOccurrence({ eventId: 'a', startDate: hoursFromNow(3), endDate: null }),
+      makeEventOccurrence({ eventId: 'a', startDate: hoursFromNow(4), endDate: null }),
+    ];
+    db.eventOccurrence.findMany.mockResolvedValue(dates as never);
+
+    const [a, b] = await read([makeEvent({ id: 'a' }), makeEvent({ id: 'b' })]);
+
+    expect(a.occurrences.map(({ id }) => id)).toEqual([dates[0].id, dates[2].id, dates[3].id]);
+    expect(b.occurrences.map(({ id }) => id)).toEqual([dates[1].id]);
+  });
+
   // An event whose policy the ceiling hides, or that has none, is served
   // `policy: null`, never a missing key.
   it('serves null for a row whose policy the read did not return', async () => {

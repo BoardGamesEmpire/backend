@@ -82,7 +82,12 @@ function groupByEvent<T extends { eventId: string }>(rows: readonly T[]): Readon
   const byEvent = new Map<string, T[]>();
 
   for (const row of rows) {
-    byEvent.set(row.eventId, [...(byEvent.get(row.eventId) ?? []), row]);
+    const bucket = byEvent.get(row.eventId);
+    if (bucket) {
+      bucket.push(row);
+    } else {
+      byEvent.set(row.eventId, [row]);
+    }
   }
 
   return byEvent;

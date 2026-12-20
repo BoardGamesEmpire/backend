@@ -36,7 +36,12 @@ export async function readRosters(
   const rosters = new Map<string, RosterRow[]>();
 
   for (const member of members) {
-    rosters.set(member.householdId, [...(rosters.get(member.householdId) ?? []), member]);
+    const roster = rosters.get(member.householdId);
+    if (roster) {
+      roster.push(member);
+    } else {
+      rosters.set(member.householdId, [member]);
+    }
   }
 
   return rosters;
