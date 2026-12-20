@@ -7,12 +7,18 @@
 ALTER TYPE "resource_types" ADD VALUE 'DefaultHomeLayout';
 ALTER TYPE "resource_types" ADD VALUE 'UserHomeLayout';
 
+-- One sequence numbers the versions of every home layout, a user's own and
+-- the default, so a version is never reused, not even after a layout is
+-- removed and saved again. A device holding a version from before the removal
+-- then gets a conflict, never a match.
+CREATE SEQUENCE "home_layout_versions" AS INTEGER;
+
 -- CreateTable
 CREATE TABLE "user_home_layouts" (
     "id" TEXT NOT NULL,
     "user_id" TEXT NOT NULL,
     "entries" JSONB NOT NULL,
-    "version" INTEGER NOT NULL DEFAULT 1,
+    "version" INTEGER NOT NULL,
     "created_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updated_at" TIMESTAMPTZ(3) NOT NULL,
 
@@ -24,7 +30,7 @@ CREATE TABLE "default_home_layouts" (
     "id" TEXT NOT NULL,
     "singleton" BOOLEAN NOT NULL DEFAULT true,
     "entries" JSONB NOT NULL,
-    "version" INTEGER NOT NULL DEFAULT 1,
+    "version" INTEGER NOT NULL,
     "created_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updated_at" TIMESTAMPTZ(3) NOT NULL,
 

@@ -3,7 +3,7 @@ import { AbilityService } from '@bge/permissions';
 import { Injectable } from '@nestjs/common';
 import { DefaultHomeLayoutService } from './default-home-layout.service';
 import type { HomeLayoutEntry } from './home-layout-entries';
-import { LAYOUT_SELECT, toJsonEntries, toStoredLayout } from './home-layout.rows';
+import { LAYOUT_SELECT, nextLayoutVersion, toJsonEntries, toStoredLayout } from './home-layout.rows';
 import type { StoredLayout } from './home-layout.view';
 import type { VersionedLayoutOps } from './versioned-layout-write';
 import { removeLayout, replaceLayout } from './versioned-layout-write';
@@ -62,13 +62,13 @@ export class UserHomeLayoutService {
     return {
       create: async (entries) => {
         const jsonEntries = toJsonEntries(entries);
-        const prospective = { entries: jsonEntries, userId, version: 1 };
+        const prospective = { entries: jsonEntries, userId };
         this.abilityService.assertCurrentActorCan(Action.update, ResourceType.UserHomeLayout, prospective);
         this.abilityService.assertCurrentActorCan(Action.read, ResourceType.UserHomeLayout, prospective);
 
         return toStoredLayout(
           await this.db.userHomeLayout.create({
-            data: { entries: jsonEntries, userId },
+            data: { entries: jsonEntries, userId, version: await nextLayoutVersion(this.db) },
             select: LAYOUT_SELECT,
           }),
         );
@@ -90,7 +90,7 @@ export class UserHomeLayoutService {
       },
       updateIf: async (baseVersion, entries) => {
         const [row] = await this.db.userHomeLayout.updateManyAndReturn({
-          data: { entries: toJsonEntries(entries), version: baseVersion + 1 },
+          data: { entries: toJsonEntries(entries), version: await nextLayoutVersion(this.db) },
           select: LAYOUT_SELECT,
 
           where: { AND: conditions(Action.update), userId, version: baseVersion },

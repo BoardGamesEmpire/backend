@@ -14,10 +14,12 @@ model UserHomeLayout {
   /// uninstalled, keeps its place.
   entries Json
 
-  /// Goes up by one on every write. A write names the version it was made
-  /// from, and a stale one is refused, so a device's queued offline write
-  /// can't overwrite a newer change made elsewhere.
-  version Int @default(1)
+  /// A new value on every write, from the `home_layout_versions` sequence,
+  /// so it goes up and is never reused, not even after the row is removed and
+  /// saved again. A write names the version it was made from, and a stale one
+  /// is refused, so a device's queued offline write can't overwrite a newer
+  /// change made elsewhere.
+  version Int
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)

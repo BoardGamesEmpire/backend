@@ -56,20 +56,25 @@ describe('DefaultHomeLayoutService', () => {
 
   it('authorizes the prospective row before creating a first default and audits it (#1830)', async () => {
     db.defaultHomeLayout.findUnique.mockResolvedValue(null);
-    db.defaultHomeLayout.create.mockResolvedValue({ ...ROW, version: 1 } as never);
+    db.$queryRaw.mockResolvedValue([{ version: 5 }] as never);
+    db.defaultHomeLayout.create.mockResolvedValue({ ...ROW, version: 5 } as never);
 
     await service.replace([{ hidden: false, id: 'core.stats' }], null);
 
+    // A first default takes its version from the sequence too, never 1 (#1830).
+    expect(db.defaultHomeLayout.create).toHaveBeenCalledWith({
+      data: { entries: [{ hidden: false, id: 'core.stats' }], version: 5 },
+      select: LAYOUT_SELECT,
+    });
     expect(abilityService.assertCurrentActorCan).toHaveBeenCalledWith(Action.manage, ResourceType.DefaultHomeLayout, {
       entries: [{ hidden: false, id: 'core.stats' }],
       singleton: true,
-      version: 1,
     });
     expect(emit).toHaveBeenCalledTimes(1);
     const [name, event] = emit.mock.calls[0];
     expect(name).toBe(DefaultHomeLayoutEvents.Replaced);
     expect(event).toBeInstanceOf(DefaultHomeLayoutReplacedEvent);
-    expect(event).toMatchObject({ after: { version: 1 }, before: null, subjectId: 'default-1' });
+    expect(event).toMatchObject({ after: { version: 5 }, before: null, subjectId: 'default-1' });
   });
 
   it('refuses a first default when manage conditions exclude the prospective row (#1830)', async () => {
@@ -83,10 +88,13 @@ describe('DefaultHomeLayoutService', () => {
     expect(emit).not.toHaveBeenCalled();
   });
 
-  it('audits a later save with the layout it replaced and applies manage conditions (#1830)', async () => {
+  // The new version comes from the sequence, never base + 1, so it is not
+  // reused after the default is removed and designed again (#1830).
+  it('audits a later save with the layout it replaced, at the next sequence version, under manage conditions (#1830)', async () => {
     db.defaultHomeLayout.findUnique.mockResolvedValue(ROW as never);
+    db.$queryRaw.mockResolvedValue([{ version: 9 }] as never);
     db.defaultHomeLayout.updateManyAndReturn.mockResolvedValue([
-      { ...ROW, entries: [{ hidden: true, id: 'core.stats' }], version: 3 },
+      { ...ROW, entries: [{ hidden: true, id: 'core.stats' }], version: 9 },
     ] as never);
 
     await service.replace([{ hidden: true, id: 'core.stats' }], 2);
@@ -99,12 +107,12 @@ describe('DefaultHomeLayoutService', () => {
       version: ROW.version,
     });
     expect(db.defaultHomeLayout.updateManyAndReturn).toHaveBeenCalledWith({
-      data: { entries: [{ hidden: true, id: 'core.stats' }], version: 3 },
+      data: { entries: [{ hidden: true, id: 'core.stats' }], version: 9 },
       select: LAYOUT_SELECT,
       where: { AND: [MANAGE_CONDITION], singleton: true, version: 2 },
     });
     expect(emit).toHaveBeenCalledTimes(1);
-    expect(emit.mock.calls[0][1]).toMatchObject({ after: { version: 3 }, before: { version: 2 } });
+    expect(emit.mock.calls[0][1]).toMatchObject({ after: { version: 9 }, before: { version: 2 } });
   });
 
   it('emits nothing for a save that changes nothing (#1830)', async () => {

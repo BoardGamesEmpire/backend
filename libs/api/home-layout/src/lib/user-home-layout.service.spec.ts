@@ -60,10 +60,11 @@ describe('UserHomeLayoutService', () => {
 
   it('authorizes update and read on the prospective row before creating a first layout (#1830)', async () => {
     db.userHomeLayout.findUnique.mockResolvedValue(null);
-    db.userHomeLayout.create.mockResolvedValue({ ...ROW, version: 1 } as never);
+    db.$queryRaw.mockResolvedValue([{ version: 5 }] as never);
+    db.userHomeLayout.create.mockResolvedValue({ ...ROW, version: 5 } as never);
 
-    await expect(service.replaceOwn([{ hidden: true, id: 'core.stats' }], null)).resolves.toMatchObject({ version: 1 });
-    const prospective = { entries: [{ hidden: true, id: 'core.stats' }], userId: MOCK_ACTING_USER_ID, version: 1 };
+    await expect(service.replaceOwn([{ hidden: true, id: 'core.stats' }], null)).resolves.toMatchObject({ version: 5 });
+    const prospective = { entries: [{ hidden: true, id: 'core.stats' }], userId: MOCK_ACTING_USER_ID };
     expect(abilityService.assertCurrentActorCan).toHaveBeenCalledWith(
       Action.update,
       ResourceType.UserHomeLayout,
@@ -75,7 +76,7 @@ describe('UserHomeLayoutService', () => {
       prospective,
     );
     expect(db.userHomeLayout.create).toHaveBeenCalledWith({
-      data: { entries: [{ hidden: true, id: 'core.stats' }], userId: MOCK_ACTING_USER_ID },
+      data: { entries: [{ hidden: true, id: 'core.stats' }], userId: MOCK_ACTING_USER_ID, version: 5 },
       select: LAYOUT_SELECT,
     });
   });
@@ -94,14 +95,15 @@ describe('UserHomeLayoutService', () => {
   // the caller's id itself and can never reach another user's row (#1830).
   it("updates only the caller's own row at the base version, naming their id beside the conditions (#1830)", async () => {
     db.userHomeLayout.findUnique.mockResolvedValue(ROW as never);
-    db.userHomeLayout.updateManyAndReturn.mockResolvedValue([{ ...ROW, version: 4 }] as never);
+    db.$queryRaw.mockResolvedValue([{ version: 11 }] as never);
+    db.userHomeLayout.updateManyAndReturn.mockResolvedValue([{ ...ROW, version: 11 }] as never);
 
     await expect(
       service.replaceOwn([{ hidden: true, id: 'core.stats', settings: { n: 5 } }], 3),
-    ).resolves.toMatchObject({ version: 4 });
+    ).resolves.toMatchObject({ version: 11 });
 
     expect(db.userHomeLayout.updateManyAndReturn).toHaveBeenCalledWith({
-      data: { entries: [{ hidden: true, id: 'core.stats', settings: { n: 5 } }], version: 4 },
+      data: { entries: [{ hidden: true, id: 'core.stats', settings: { n: 5 } }], version: 11 },
       select: LAYOUT_SELECT,
       where: { AND: [CONDITIONS[Action.update]], userId: MOCK_ACTING_USER_ID, version: 3 },
     });

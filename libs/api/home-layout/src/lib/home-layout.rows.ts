@@ -1,4 +1,4 @@
-import type { Prisma } from '@bge/database';
+import type { DatabaseService, Prisma } from '@bge/database';
 import { isPlainJsonObject } from '@boardgamesempire/plugin-manifest';
 import type { HomeLayoutEntry } from './home-layout-entries';
 import type { StoredLayout } from './home-layout.view';
@@ -10,6 +10,23 @@ export const LAYOUT_SELECT = {
   updatedAt: true,
   version: true,
 } as const satisfies Prisma.UserHomeLayoutSelect & Prisma.DefaultHomeLayoutSelect;
+
+/**
+ * The next home layout version (#1830), from the sequence that numbers every
+ * layout's versions, a user's own and the default. A version is therefore
+ * never reused, not even after a layout is removed and saved again, so a
+ * device holding a version from before the removal gets a 409 rather than
+ * overwriting the new layout. Creates and updates both take it from here:
+ * the column has no default, since Prisma reads a sequence default as its own
+ * autoincrement and would drop the shared sequence in its next migration.
+ */
+export async function nextLayoutVersion(db: DatabaseService): Promise<number> {
+  const [{ version }] = await db.$queryRaw<[{ version: number }]>`
+    SELECT nextval('home_layout_versions')::integer AS version
+  `;
+
+  return version;
+}
 
 /** A home layout row as {@link LAYOUT_SELECT} reads it. */
 export interface LayoutRow {

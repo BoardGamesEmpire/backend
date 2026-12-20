@@ -14,7 +14,8 @@ import { createTestDatabase } from '../support/test-db';
  * names the version it was made from, and changes to the default are audited.
  *
  * The between-test sweep empties both tables, so each test starts with no
- * layout and no default.
+ * layout and no default. Versions come from one sequence the sweep doesn't
+ * reset, so the tests compare versions with each other, never with a number.
  */
 describe('home layouts (#1830)', () => {
   const baseUrl = requireBaseUrl(process.env);
@@ -69,12 +70,12 @@ describe('home layouts (#1830)', () => {
     const first = await putOwn(user.headers, { baseVersion: null, entries: STATS }).expect(200);
 
     expect(first.body).toEqual({
-      layout: { entries: STATS, updatedAt: expect.stringMatching(/Z$/), version: 1 },
+      layout: { entries: STATS, updatedAt: expect.stringMatching(/Z$/), version: expect.any(Number) },
     });
 
     // The same save again, as a retry would send it: no conflict, no new version.
     const repeat = await putOwn(user.headers, { baseVersion: null, entries: STATS }).expect(200);
-    expect(repeat.body.layout.version).toBe(1);
+    expect(repeat.body.layout.version).toBe(first.body.layout.version);
 
     const read = await request(baseUrl).get(OWN).set(user.headers).expect(200);
     expect(read.body).toEqual({ default: null, layout: first.body.layout });
@@ -85,25 +86,48 @@ describe('home layouts (#1830)', () => {
 
   it('refuses a save made from a stale version, with the layout as it stands (#1830)', async () => {
     const user = await actors.user();
-    await putOwn(user.headers, { baseVersion: null, entries: STATS }).expect(200);
-    await putOwn(user.headers, { baseVersion: 1, entries: STATS_HIDDEN }).expect(200);
+    const first = await putOwn(user.headers, { baseVersion: null, entries: STATS }).expect(200);
+    const { version } = first.body.layout;
+    const second = await putOwn(user.headers, { baseVersion: version, entries: STATS_HIDDEN }).expect(200);
+    expect(second.body.layout.version).toBeGreaterThan(version);
 
-    const stale = await putOwn(user.headers, { baseVersion: 1, entries: [{ hidden: false, id: 'core.other' }] });
+    const stale = await putOwn(user.headers, { baseVersion: version, entries: [{ hidden: false, id: 'core.other' }] });
 
     expectErrorEnvelope(stale, { status: 409, code: 'HOME_LAYOUT_CHANGED' });
-    expect(stale.body.current).toMatchObject({ entries: STATS_HIDDEN, version: 2 });
+    expect(stale.body.current).toMatchObject({ entries: STATS_HIDDEN, version: second.body.layout.version });
+  });
+
+  // A layout saved again after a removal never takes a version it had before,
+  // so a device's queued write from before the removal is refused rather than
+  // landing on a layout it never saw (#1830).
+  it('refuses a write and a removal made from a version read before the layout was removed (#1830)', async () => {
+    const user = await actors.user();
+    const first = await putOwn(user.headers, { baseVersion: null, entries: STATS }).expect(200);
+    const { version } = first.body.layout;
+    await request(baseUrl).delete(OWN).query({ baseVersion: version }).set(user.headers).expect(204);
+    const again = await putOwn(user.headers, { baseVersion: null, entries: STATS_HIDDEN }).expect(200);
+    expect(again.body.layout.version).not.toBe(version);
+
+    const stale = await putOwn(user.headers, { baseVersion: version, entries: [{ hidden: false, id: 'core.other' }] });
+    expectErrorEnvelope(stale, { status: 409, code: 'HOME_LAYOUT_CHANGED' });
+    expect(stale.body.current).toMatchObject({ entries: STATS_HIDDEN, version: again.body.layout.version });
+
+    const staleRemoval = await request(baseUrl).delete(OWN).query({ baseVersion: version }).set(user.headers);
+    expectErrorEnvelope(staleRemoval, { status: 409, code: 'HOME_LAYOUT_CHANGED' });
+    await expect(db.client.userHomeLayout.count({ where: { userId: user.user.id } })).resolves.toBe(1);
   });
 
   it('goes back to the default on a removal, and answers a second removal as done (#1830)', async () => {
     const user = await actors.user();
-    await putOwn(user.headers, { baseVersion: null, entries: STATS }).expect(200);
+    const saved = await putOwn(user.headers, { baseVersion: null, entries: STATS }).expect(200);
+    const { version } = saved.body.layout;
 
-    await request(baseUrl).delete(OWN).query({ baseVersion: 1 }).set(user.headers).expect(204);
+    await request(baseUrl).delete(OWN).query({ baseVersion: version }).set(user.headers).expect(204);
 
     const read = await request(baseUrl).get(OWN).set(user.headers).expect(200);
     expect(read.body.layout).toBeNull();
 
-    await request(baseUrl).delete(OWN).query({ baseVersion: 1 }).set(user.headers).expect(204);
+    await request(baseUrl).delete(OWN).query({ baseVersion: version }).set(user.headers).expect(204);
   });
 
   // The global pipe converts values to their declared types; a layout's
@@ -122,7 +146,7 @@ describe('home layouts (#1830)', () => {
 
   it('compares settings by value, so keys in another order are the same layout (#1830)', async () => {
     const user = await actors.user();
-    await putOwn(user.headers, {
+    const first = await putOwn(user.headers, {
       baseVersion: null,
       entries: [{ hidden: false, id: 'core.stats', settings: { b: 1, a: 2 } }],
     }).expect(200);
@@ -132,7 +156,7 @@ describe('home layouts (#1830)', () => {
       entries: [{ hidden: false, id: 'core.stats', settings: { a: 2, b: 1 } }],
     }).expect(200);
 
-    expect(again.body.layout.version).toBe(1);
+    expect(again.body.layout.version).toBe(first.body.layout.version);
     expect(again.body.layout.entries[0].settings).toEqual({ a: 2, b: 1 });
   });
 
@@ -151,8 +175,10 @@ describe('home layouts (#1830)', () => {
     const first = await raw('-0').expect(200);
     const retried = await raw('-0').expect(200);
 
-    expect(first.body.layout.version).toBe(1);
-    expect(retried.body.layout).toMatchObject({ entries: [{ settings: { n: 0 } }], version: 1 });
+    expect(retried.body.layout).toMatchObject({
+      entries: [{ settings: { n: 0 } }],
+      version: first.body.layout.version,
+    });
 
     const huge = await raw('1e400');
 
@@ -171,19 +197,20 @@ describe('home layouts (#1830)', () => {
       .set(admin.headers)
       .send({ baseVersion: null, entries: STATS })
       .expect(200);
-    expect(saved.body.default).toMatchObject({ entries: STATS, version: 1 });
+    const { version } = saved.body.default;
+    expect(saved.body.default).toMatchObject({ entries: STATS, version: expect.any(Number) });
 
     await expect(request(baseUrl).get(DEFAULT).set(user.headers).expect(200)).resolves.toMatchObject({
-      body: { default: { entries: STATS, version: 1 } },
+      body: { default: { entries: STATS, version } },
     });
     await expect(request(baseUrl).get(OWN).set(user.headers).expect(200)).resolves.toMatchObject({
-      body: { default: { entries: STATS, version: 1 }, layout: null },
+      body: { default: { entries: STATS, version }, layout: null },
     });
 
     const replaced = await auditEntriesOnceOneIs('default_home_layout.replaced');
     expect(replaced).toHaveLength(1);
 
-    await request(baseUrl).delete(DEFAULT).query({ baseVersion: 1 }).set(admin.headers).expect(204);
+    await request(baseUrl).delete(DEFAULT).query({ baseVersion: version }).set(admin.headers).expect(204);
     await expect(request(baseUrl).get(DEFAULT).set(user.headers).expect(200)).resolves.toMatchObject({
       body: { default: null },
     });

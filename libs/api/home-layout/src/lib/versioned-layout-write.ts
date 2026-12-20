@@ -13,7 +13,10 @@ import { toHomeLayoutView } from './home-layout.view';
  * win.
  */
 export interface VersionedLayoutOps {
-  /** Creates the row at version 1. Throws Prisma's unique violation when one exists. */
+  /**
+   * Creates the row at a version never used before, not even by a layout
+   * since removed. Throws Prisma's unique violation when one exists.
+   */
   create(entries: HomeLayoutEntry[]): Promise<StoredLayout>;
 
   /** Deletes the row if it is at `baseVersion`. False when no row matched. */
@@ -22,10 +25,10 @@ export interface VersionedLayoutOps {
   read(): Promise<StoredLayout | null>;
 
   /**
-   * Replaces the entries and moves the version on by one, if the row is at
-   * `baseVersion`, and returns the row as this write left it. Null when no row
-   * matched. The row comes from the write itself, never a second read, which
-   * could see a later write instead (#1830).
+   * Replaces the entries and moves the version on to one never used before,
+   * if the row is at `baseVersion`, and returns the row as this write left it.
+   * Null when no row matched. The row comes from the write itself, never a
+   * second read, which could see a later write instead (#1830).
    */
   updateIf(baseVersion: number, entries: HomeLayoutEntry[]): Promise<StoredLayout | null>;
 }

@@ -4,7 +4,7 @@ import { Injectable } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import type { HomeLayoutEntry } from './home-layout-entries';
 import { DefaultHomeLayoutRemovedEvent, DefaultHomeLayoutReplacedEvent } from './home-layout.events';
-import { LAYOUT_SELECT, toJsonEntries, toStoredLayout } from './home-layout.rows';
+import { LAYOUT_SELECT, nextLayoutVersion, toJsonEntries, toStoredLayout } from './home-layout.rows';
 import type { StoredLayout } from './home-layout.view';
 import type { VersionedLayoutOps } from './versioned-layout-write';
 import { removeLayout, replaceLayout } from './versioned-layout-write';
@@ -26,11 +26,13 @@ export class DefaultHomeLayoutService {
       this.abilityService.assertCurrentActorCan(Action.manage, ResourceType.DefaultHomeLayout, {
         entries: jsonEntries,
         singleton: true,
-        version: 1,
       });
 
       return toStoredLayout(
-        await this.db.defaultHomeLayout.create({ data: { entries: jsonEntries }, select: LAYOUT_SELECT }),
+        await this.db.defaultHomeLayout.create({
+          data: { entries: jsonEntries, version: await nextLayoutVersion(this.db) },
+          select: LAYOUT_SELECT,
+        }),
       );
     },
     deleteIf: async (baseVersion) =>
@@ -49,7 +51,7 @@ export class DefaultHomeLayoutService {
     },
     updateIf: async (baseVersion, entries) => {
       const [row] = await this.db.defaultHomeLayout.updateManyAndReturn({
-        data: { entries: toJsonEntries(entries), version: baseVersion + 1 },
+        data: { entries: toJsonEntries(entries), version: await nextLayoutVersion(this.db) },
         select: LAYOUT_SELECT,
         where: { AND: this.manageConditions(), ...SINGLETON, version: baseVersion },
       });

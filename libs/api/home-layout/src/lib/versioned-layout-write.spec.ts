@@ -10,7 +10,8 @@ const B: HomeLayoutEntry[] = [{ hidden: true, id: 'core.stats' }];
 
 /**
  * An in-memory layout row behind the ops, with hooks to make another device's
- * write land between this write's read and its own.
+ * write land between this write's read and its own. Its versions come from a
+ * counter that a removal doesn't reset, as the database's sequence does.
  */
 class FakeLayout implements VersionedLayoutOps {
   row: StoredLayout | null;
@@ -22,8 +23,11 @@ class FakeLayout implements VersionedLayoutOps {
   /** Runs just after `updateIf` writes: another device's write landing before this call returns. */
   afterWrite: (() => void) | null = null;
 
+  private lastVersion: number;
+
   constructor(row: StoredLayout | null = null) {
     this.row = row;
+    this.lastVersion = row?.version ?? 0;
   }
 
   async create(entries: HomeLayoutEntry[]): Promise<StoredLayout> {
@@ -36,7 +40,7 @@ class FakeLayout implements VersionedLayoutOps {
       });
     }
 
-    this.row = { entries, id: 'layout-1', updatedAt: new Date(), version: 1 };
+    this.row = { entries, id: 'layout-1', updatedAt: new Date(), version: this.nextVersion() };
     return this.row;
   }
 
@@ -62,10 +66,15 @@ class FakeLayout implements VersionedLayoutOps {
       return null;
     }
 
-    const written = { entries, id: 'layout-1', updatedAt: new Date(), version: baseVersion + 1 };
+    const written = { entries, id: 'layout-1', updatedAt: new Date(), version: this.nextVersion() };
     this.row = written;
     this.afterWrite?.();
     return written;
+  }
+
+  private nextVersion(): number {
+    this.lastVersion = Math.max(this.lastVersion, this.row?.version ?? 0) + 1;
+    return this.lastVersion;
   }
 
   private runInterleave(): void {
@@ -137,7 +146,7 @@ describe('replaceLayout', () => {
     },
   );
 
-  it('replaces the layout at the version the client read, moving it on by one (#1830)', async () => {
+  it('replaces the layout at the version the client read, moving it on to a new version (#1830)', async () => {
     const layout = new FakeLayout(at(A, 3));
 
     await expect(replaceLayout(layout, B, 3)).resolves.toMatchObject({
@@ -277,5 +286,22 @@ describe('removeLayout', () => {
     const body = await conflictOf(removeLayout(layout, 2));
 
     expect(body['current']).toMatchObject({ entries: B, version: 3 });
+  });
+});
+
+describe('a layout removed and saved again', () => {
+  // A device that read the layout before it was removed still holds that
+  // version. The new layout never takes it again, so the device's queued
+  // write is refused rather than landing on a layout it never saw (#1830).
+  it('refuses a write or a removal made from a version read before the removal (#1830)', async () => {
+    const layout = new FakeLayout(at(A, 2));
+    await removeLayout(layout, 2);
+    const { layout: recreated } = await replaceLayout(layout, B, null);
+
+    expect(recreated.version).toBeGreaterThan(2);
+    const write = await conflictOf(replaceLayout(layout, A, 2));
+    expect(write['current']).toMatchObject({ entries: B, version: recreated.version });
+    await conflictOf(removeLayout(layout, 2));
+    expect(layout.row).toMatchObject({ entries: B });
   });
 });
