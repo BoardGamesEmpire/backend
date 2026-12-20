@@ -164,7 +164,7 @@ describe('BggCaller', () => {
         { body: '<items total="0" termsofuse=""></items>' },
       ];
       const fetch = createFakeFetch(() => replies.shift() ?? {});
-      const realCaller = new BggCaller(createBggClient({ fetch, apiKey: 'test-key' }), logger);
+      const realCaller = new BggCaller(createBggClient({ fetch, apiKey: () => 'test-key' }), logger);
 
       const result$ = firstValueFrom(realCaller.call((bgg) => defer(() => bgg.search.query({ query: 'catan' }))));
       await jest.runAllTimersAsync();

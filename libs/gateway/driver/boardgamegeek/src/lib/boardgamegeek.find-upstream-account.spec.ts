@@ -20,7 +20,7 @@ type DriverOptions = ConstructorParameters<typeof BoardGameGeekDriver>[0];
 const driverOver = (fetch: DriverOptions['fetch'], timing: DriverOptions['timing'] = {}) =>
   new BoardGameGeekDriver({
     fetch,
-    apiKey: 'test-key',
+    apiKey: () => 'test-key',
     version: '0.0.0-test',
     logger: silent,
     timing: { rateLimitRetryMs: 1, ...timing },
@@ -159,7 +159,7 @@ describe('BoardGameGeekDriver findUpstreamAccount (#1226)', () => {
       Promise.reject(new Error('Request to https://boardgamegeek.com/xmlapi2/user?name=bgfan timed out'));
     const driver = new BoardGameGeekDriver({
       fetch,
-      apiKey: 'test-key',
+      apiKey: () => 'test-key',
       version: '0.0.0-test',
       logger: { ...silent, error },
       timing: { rateLimitRetryMs: 1 },

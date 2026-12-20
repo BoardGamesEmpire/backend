@@ -176,7 +176,7 @@ describe('searchGamesRequest', () => {
 describe('searchGamesRequest through createBggClient (#969)', () => {
   it('sends the query in the URL so that BGG reads it as typed', async () => {
     const fetch = createFakeFetch(() => ({ body: '<items total="0" termsofuse=""></items>' }));
-    const client = createBggClient({ fetch, apiKey: 'test-key' });
+    const client = createBggClient({ fetch, apiKey: () => 'test-key' });
     const queries = ['Dungeons & Dragons', '1+1', '#'];
 
     for (const query of queries) {

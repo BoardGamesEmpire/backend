@@ -16,13 +16,17 @@ import type { BoardGameGeekConfig } from '../configuration/boardgamegeek.config'
     {
       provide: DATA_GATEWAY_DRIVER,
       inject: [ConfigService],
-      useFactory: (config: ConfigService) =>
-        new BoardGameGeekDriver({
+      useFactory: (config: ConfigService) => {
+        // This remote DataGateway reads its key from its environment once, at start (#1084).
+        const { apiKey } = config.getOrThrow<BoardGameGeekConfig>('boardgamegeek');
+
+        return new BoardGameGeekDriver({
           fetch: nodeUpstreamFetch,
-          apiKey: config.getOrThrow<BoardGameGeekConfig>('boardgamegeek').apiKey,
+          apiKey: () => apiKey,
           version: BGE_VERSION,
           logger: createDriverLogger(BoardGameGeekDriver.name),
-        }),
+        });
+      },
     },
   ],
 })

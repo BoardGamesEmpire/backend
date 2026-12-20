@@ -18,7 +18,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 describe('createBggClient', () => {
   it('asks /thing with the API key, each parameter in the order given', async () => {
     const fetch = createFakeFetch(() => ({ body: NO_THINGS }));
-    const client = createBggClient({ fetch, apiKey: 'key-1' });
+    const client = createBggClient({ fetch, apiKey: () => 'key-1' });
 
     await client.thing.query({ id: [1, 2], type: ['boardgame', 'boardgameexpansion'], stats: 1, versions: 0 });
 
@@ -30,10 +30,23 @@ describe('createBggClient', () => {
     expect(fetch.requests[0].headers).toEqual({ Authorization: 'Bearer key-1' });
   });
 
+  it('asks with the key the getter answers now, so a new key reaches a running client (#1084)', async () => {
+    const fetch = createFakeFetch(() => ({ body: NO_THINGS }));
+    let key = 'first';
+    const client = createBggClient({ fetch, apiKey: () => key });
+
+    await client.thing.query({ id: 1 });
+    key = 'second';
+    await client.thing.query({ id: 1 });
+
+    expect(fetch.requests[0].headers.Authorization).toBe('Bearer first');
+    expect(fetch.requests[1].headers.Authorization).toBe('Bearer second');
+  });
+
   it('leaves out a parameter that has no value', async () => {
     const fetch = createFakeFetch(() => ({ body: NO_THINGS }));
 
-    await createBggClient({ fetch, apiKey: 'key' }).thing.query({ id: 7, type: 'boardgame', stats: undefined });
+    await createBggClient({ fetch, apiKey: () => 'key' }).thing.query({ id: 7, type: 'boardgame', stats: undefined });
 
     expect(fetch.requests[0].url.search).toBe('?id=7&type=boardgame');
   });
@@ -42,7 +55,7 @@ describe('createBggClient', () => {
   // query and a # cut it off (#969).
   it('sends a search query as one value, whatever characters it holds', async () => {
     const fetch = createFakeFetch(() => ({ body: NO_RESULTS }));
-    const client = createBggClient({ fetch, apiKey: 'key' });
+    const client = createBggClient({ fetch, apiKey: () => 'key' });
 
     for (const query of ['Ticket to Ride: Europe & More', "Tzolk'in", '1+1 = "2" #', 'Ōkami, 大神']) {
       await client.search.query({ query, type: ['boardgame'] });
@@ -63,7 +76,7 @@ describe('createBggClient', () => {
         '<name type="primary" sortindex="1" value="Series: Catan"/>' +
         '<link type="boardgamefamily" id="13" value="Catan" inbound="true"/></item></items>',
     }));
-    const client = createBggClient({ fetch, apiKey: 'key-1' });
+    const client = createBggClient({ fetch, apiKey: () => 'key-1' });
 
     await expect(client.family.query({ id: 7, type: 'boardgamefamily' })).resolves.toEqual([
       { id: 7, name: 'Series: Catan', memberIds: [13] },
@@ -75,7 +88,7 @@ describe('createBggClient', () => {
 
   it('asks /user for a name, encoded, and reads the answer', async () => {
     const fetch = createFakeFetch(() => ({ body: '<user id="1" name="Mary Ann" termsofuse=""></user>' }));
-    const client = createBggClient({ fetch, apiKey: 'key-1' });
+    const client = createBggClient({ fetch, apiKey: () => 'key-1' });
 
     await expect(client.user.query({ name: 'Mary Ann' })).resolves.toEqual({ id: '1', name: 'Mary Ann' });
 
@@ -91,7 +104,9 @@ describe('createBggClient', () => {
       body: '<!DOCTYPE html><html></html>',
     }));
 
-    await expect(createBggClient({ fetch, apiKey: 'key' }).user.query({ name: 'nobody' })).resolves.toBeUndefined();
+    await expect(
+      createBggClient({ fetch, apiKey: () => 'key' }).user.query({ name: 'nobody' }),
+    ).resolves.toBeUndefined();
   });
 
   it.each([
@@ -100,13 +115,13 @@ describe('createBggClient', () => {
   ])('still fails on %s', async (_name, ask, status) => {
     const fetch = createFakeFetch(() => ({ status, statusText: 'Failed', body: '' }));
 
-    await expect(ask(createBggClient({ fetch, apiKey: 'key' }))).rejects.toMatchObject({ status });
+    await expect(ask(createBggClient({ fetch, apiKey: () => 'key' }))).rejects.toMatchObject({ status });
   });
 
   it('reads the search answer it gets', async () => {
     const fetch = createFakeFetch(() => ({ body: NO_RESULTS }));
 
-    await expect(createBggClient({ fetch, apiKey: 'key' }).search.query({ query: 'nothing' })).resolves.toEqual([
+    await expect(createBggClient({ fetch, apiKey: () => 'key' }).search.query({ query: 'nothing' })).resolves.toEqual([
       { total: 0, items: undefined },
     ]);
   });
@@ -117,7 +132,7 @@ describe('createBggClient', () => {
       const fetch = createFakeFetch(() => replies.shift() ?? { body: NO_THINGS });
 
       await expect(
-        createBggClient({ fetch, apiKey: 'key', acceptedRetryMs: 1 }).thing.query({ id: 1 }),
+        createBggClient({ fetch, apiKey: () => 'key', acceptedRetryMs: 1 }).thing.query({ id: 1 }),
       ).resolves.toEqual([]);
 
       expect(fetch.requests).toHaveLength(3);
@@ -127,7 +142,7 @@ describe('createBggClient', () => {
       const fetch = createFakeFetch(() => STILL_PREPARING);
 
       await expect(
-        createBggClient({ fetch, apiKey: 'key', acceptedRetryMs: 1 }).thing.query({ id: 1 }),
+        createBggClient({ fetch, apiKey: () => 'key', acceptedRetryMs: 1 }).thing.query({ id: 1 }),
       ).rejects.toThrow('BGG API still processing after 5 retries');
 
       expect(fetch.requests).toHaveLength(6);
@@ -138,7 +153,7 @@ describe('createBggClient', () => {
       const fetch = createFakeFetch(() => STILL_PREPARING);
       const controller = new AbortController();
 
-      const answer = createBggClient({ fetch, apiKey: 'key', acceptedRetryMs: 60_000 }).thing.query(
+      const answer = createBggClient({ fetch, apiKey: () => 'key', acceptedRetryMs: 60_000 }).thing.query(
         { id: 1 },
         controller.signal,
       );
@@ -161,7 +176,7 @@ describe('createBggClient', () => {
       headers: { 'content-type': 'text/html' },
     }));
 
-    const failure = await createBggClient({ fetch, apiKey: 'key' })
+    const failure = await createBggClient({ fetch, apiKey: () => 'key' })
       .thing.query({ id: 1 })
       .catch((err: unknown) => err);
 
@@ -180,7 +195,7 @@ describe('createBggClient', () => {
       headers: { 'retry-after': '3' },
     }));
 
-    await expect(createBggClient({ fetch, apiKey: 'key' }).thing.query({ id: 1 })).rejects.toMatchObject({
+    await expect(createBggClient({ fetch, apiKey: () => 'key' }).thing.query({ id: 1 })).rejects.toMatchObject({
       status: 429,
       retryAfterMs: 3000,
     });

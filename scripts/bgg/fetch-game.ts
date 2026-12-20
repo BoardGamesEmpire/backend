@@ -14,7 +14,7 @@ async function main() {
 
   await fs.mkdir(tmpDir, { recursive: true });
 
-  const client = createBggClient({ fetch, apiKey });
+  const client = createBggClient({ fetch, apiKey: () => apiKey });
   const fetchResults = await client.thing.query({
     id: 421282,
     stats: 1,

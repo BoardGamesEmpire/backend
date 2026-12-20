@@ -89,7 +89,8 @@ const toUpstreamAccount = (user: BggUser): proto.UpstreamAccountData => {
 };
 
 export interface BoardGameGeekDriverOptions {
-  apiKey: string;
+  /** BGG's API key, read on every request, so a new key reaches a running driver (#1084). */
+  apiKey: () => string;
 
   /** BGG's XML API 2. Defaults to `https://boardgamegeek.com/xmlapi2`. */
   baseUrl?: string;
