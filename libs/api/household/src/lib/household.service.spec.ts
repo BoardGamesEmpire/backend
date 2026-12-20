@@ -68,7 +68,10 @@ describe('HouseholdService', () => {
   let service: HouseholdService;
   let db: MockDatabaseService;
   let abilityService: jest.Mocked<
-    Pick<AbilityService, 'getCurrentResourceConditions' | 'getActingUserId' | 'getCurrentAbilities'>
+    Pick<
+      AbilityService,
+      'getCurrentResourceConditions' | 'getActingUserId' | 'getCurrentAbilities' | 'getActingApiKeyId'
+    >
   >;
   let permissions: jest.Mocked<Pick<PermissionsService, 'invalidateUser' | 'invalidateUsers'>>;
   let invites: jest.Mocked<
@@ -82,6 +85,7 @@ describe('HouseholdService', () => {
       getCurrentResourceConditions: jest.fn().mockReturnValue([COND]),
       getActingUserId: jest.fn().mockReturnValue('user-1'),
       getCurrentAbilities: jest.fn().mockReturnValue([{ can: () => true }]),
+      getActingApiKeyId: jest.fn().mockReturnValue(null),
     };
     permissions = {
       invalidateUser: jest.fn().mockResolvedValue(undefined),
@@ -1948,6 +1952,50 @@ describe('HouseholdService', () => {
 
       expect(tx.householdMember.findMany).not.toHaveBeenCalled();
       expect(page.rows).toEqual([{ id: 'hh-1', members: [], restorableUntil: UNTIL }]);
+    });
+
+    // The member read above is type-level, so a key limited to friends'
+    // rosters passes it. A key's scopes narrow its owner, so it gets the
+    // deleted roster only with the roster slug itself, unpinned (#1837).
+    it('reads the roster for an API key holding the roster scope unpinned', async () => {
+      abilityService.getActingApiKeyId.mockReturnValue('key-1');
+      tx.apiKeyScope.findFirst.mockResolvedValue({ id: 'scope-1' } as never);
+      tx.household.findMany.mockResolvedValue([{ id: 'hh-1' }] as never);
+      tx.household.count.mockResolvedValue(1);
+
+      await read(service);
+
+      expect(tx.apiKeyScope.findFirst).toHaveBeenCalledWith({
+        where: {
+          apiKeyId: 'key-1',
+          resourceId: null,
+          permission: { slug: 'read:household_member', retiredAt: null },
+        },
+        select: { id: true },
+      });
+      expect(tx.householdMember.findMany).toHaveBeenCalled();
+    });
+
+    it('reads no roster for an API key whose member read is not the roster scope', async () => {
+      abilityService.getActingApiKeyId.mockReturnValue('key-1');
+      tx.apiKeyScope.findFirst.mockResolvedValue(null);
+      tx.household.findMany.mockResolvedValue([{ id: 'hh-1' }] as never);
+      tx.household.count.mockResolvedValue(1);
+
+      const page = await read(service);
+
+      expect(tx.householdMember.findMany).not.toHaveBeenCalled();
+      expect(page.rows).toEqual([{ id: 'hh-1', members: [], restorableUntil: UNTIL }]);
+    });
+
+    it('asks a session for no key scope', async () => {
+      tx.household.findMany.mockResolvedValue([{ id: 'hh-1' }] as never);
+      tx.household.count.mockResolvedValue(1);
+
+      await read(service);
+
+      expect(tx.apiKeyScope.findFirst).not.toHaveBeenCalled();
+      expect(tx.householdMember.findMany).toHaveBeenCalled();
     });
 
     it('gives each row the end of the acting user’s restore window, null when it has none', async () => {

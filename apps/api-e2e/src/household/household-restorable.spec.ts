@@ -291,6 +291,41 @@ describe('restorable households (#542)', () => {
     await restore(restorer, id).expect(200);
   });
 
+  // A deleted household's roster is read with no member ceiling, since its
+  // household roles no longer render. Some member read is not enough for a
+  // key: one limited to friends' rosters would get a roster its scopes don't
+  // reach. Only the roster scope itself serves it (#1837).
+  it("serves a deleted household's roster to an API key only when it holds the roster scope (#1837)", async () => {
+    const owner = await actors.user();
+    const member = await actors.user();
+
+    // A live household too, so the owner holds the roster read somewhere and
+    // a key's roster scope renders.
+    await actors.householdWithMembers({ owner, name: 'Still standing' });
+    const fixture = await actors.householdWithMembers({
+      owner,
+      name: 'Deleted with its roster',
+      members: [{ actor: member, role: SystemRole.HouseholdMember }],
+    });
+    const id = fixture.household.id;
+
+    await remove(owner, id).expect(200);
+
+    const keyWithMemberRead = (memberSlug: string) =>
+      mintApiKeyWithArrangedScopes(baseUrl, db.client, owner, [
+        { slugs: ['read:households', RESTORE_SLUG], resourceType: ResourceType.Household },
+        { slugs: [memberSlug], resourceType: ResourceType.HouseholdMember },
+      ]);
+
+    const [friendsOnly] = (await restorable(await keyWithMemberRead('read:household_member:friends'))).households;
+    expect(friendsOnly?.id).toBe(id);
+    expect(friendsOnly?.members).toEqual([]);
+
+    const [withRoster] = (await restorable(await keyWithMemberRead('read:household_member'))).households;
+    expect(withRoster?.id).toBe(id);
+    expect(withRoster?.members.map((entry) => entry.userId).sort()).toEqual([owner.user.id, member.user.id].sort());
+  });
+
   it('pages newest household first, over the shared envelope', async () => {
     const owner = await actors.user();
     const older = await actors.householdWithMembers({ owner, name: 'Created first' });

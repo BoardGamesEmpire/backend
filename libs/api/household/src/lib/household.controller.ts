@@ -99,7 +99,8 @@ export class HouseholdController {
       'undo: it is not part of the client’s hydrate. Nor is it a membership list, so a client never purges a ' +
       'household because it is missing here. An **API key** is floored by its key scopes (effective access is what ' +
       'both the key and its key owner may do): a key lists a household only when its key scopes allow reading ' +
-      'households and restoring that household (#266). Paginated: `?page=` (1-based) and `?limit=`, with the `pagination` envelope `GET /households` ' +
+      'households and restoring that household (#266). Its rows carry the roster only when its key scopes ' +
+      'include `read:household_member`, unpinned; otherwise `members` is `[]` (#1837). Paginated: `?page=` (1-based) and `?limit=`, with the `pagination` envelope `GET /households` ' +
       'carries. See #542.',
   })
   @ApiPaginatedEnvelope('households')

@@ -38,7 +38,11 @@ import {
 } from '@nestjs/common';
 import { Http } from '@status/codes';
 import assert from 'node:assert';
-import { HOUSEHOLD_RESTORE_PERMISSION_SLUG, HOUSEHOLD_RESTORE_WINDOW_MS } from './constants/household.constants';
+import {
+  HOUSEHOLD_RESTORE_PERMISSION_SLUG,
+  HOUSEHOLD_RESTORE_WINDOW_MS,
+  HOUSEHOLD_ROSTER_READ_PERMISSION_SLUG,
+} from './constants/household.constants';
 import type { UpdateHouseholdSettingsDto } from './dto';
 import { CreateHouseholdDto, UpdateHouseholdDto } from './dto';
 import { HouseholdEventPublisher, householdWebhook } from './events/household-event.publisher';
@@ -796,9 +800,9 @@ export class HouseholdService {
         // Its household roles no longer render, so that ceiling matches no
         // member of a deleted household, and the `read` composition above is
         // what entitles the actor to it, as for the household (#542). An
-        // actor with no member read at all, such as a key limited to
-        // households, gets no roster, as on the live routes (#1837).
-        const rosters = this.mayReadMembers()
+        // actor with no member read at all gets no roster, and an API key
+        // only with the roster scope itself ({@link mayReadDeletedRosters}).
+        const rosters = (await this.mayReadDeletedRosters(tx))
           ? await readRosters(tx, { householdId: { in: households.map(({ id }) => id) } })
           : new Map<string, RosterRow[]>();
 
@@ -859,23 +863,56 @@ export class HouseholdService {
   }
 
   /**
+   * Whether the actor gets the rosters of the deleted households it may
+   * restore, which are read with no member ceiling (#542, #1837).
+   *
+   * Every one of the actor's abilities, the key's and its owner's for an API
+   * key, must hold some read on `HouseholdMember`, as `PoliciesGuard` would
+   * check it. That check is type-level, so it can't tell a member read
+   * limited by conditions from the roster read. For a session that is the
+   * owner's own graph, which the restore grant already entitles to the roster.
+   * A key's scopes narrow its owner, so a key also needs the roster slug
+   * itself, unpinned: one holding only `read:household_member:friends` would
+   * otherwise be served a roster its member read does not reach.
+   *
+   * The key's scope rows are read on the caller's transaction. A key's scopes
+   * are fixed when it is made, so this agrees with the ability it was built
+   * with.
+   */
+  private async mayReadDeletedRosters(tx: Prisma.TransactionClient): Promise<boolean> {
+    const abilities = this.abilityService.getCurrentAbilities();
+
+    // No abilities read nothing: `[].every` would pass vacuously.
+    if (
+      abilities.length === 0 ||
+      !abilities.every((ability) => ability.can(Action.read, ResourceType.HouseholdMember))
+    ) {
+      return false;
+    }
+
+    const apiKeyId = this.abilityService.getActingApiKeyId();
+    if (apiKeyId === null) {
+      return true;
+    }
+
+    const rosterScope = await tx.apiKeyScope.findFirst({
+      where: {
+        apiKeyId,
+        resourceId: null,
+        permission: { slug: HOUSEHOLD_ROSTER_READ_PERMISSION_SLUG, retiredAt: null },
+      },
+      select: { id: true },
+    });
+
+    return rosterScope !== null;
+  }
+
+  /**
    * The `HouseholdMember` read ceiling over these households' rosters (#1837).
    * A household read serves its roster from a read of its own under this, so
    * an actor who may read a household but not its members, such as an API key
    * scoped to households, gets `members: []`.
    */
-  /**
-   * Whether every one of the actor's abilities, the key's and its owner's
-   * for an API key, holds some read on `HouseholdMember`, as `PoliciesGuard`
-   * would check it.
-   */
-  private mayReadMembers(): boolean {
-    const abilities = this.abilityService.getCurrentAbilities();
-
-    // No abilities read nothing: `[].every` would pass vacuously.
-    return abilities.length > 0 && abilities.every((ability) => ability.can(Action.read, ResourceType.HouseholdMember));
-  }
-
   private rosterWhere(householdIds: readonly string[]): Prisma.HouseholdMemberWhereInput {
     return this.scopeComposer.compose(ResourceType.HouseholdMember, Action.read, {
       householdId: { in: [...householdIds] },
