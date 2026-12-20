@@ -6,6 +6,25 @@ import { matchesFileSignature, readFileHead, SIGNATURE_PROBE_BYTES } from './fil
 
 const ascii = (text: string): number[] => [...Buffer.from(text, 'latin1')];
 
+/**
+ * An EBML header as libwebm writes it, naming `docType`: EBMLVersion,
+ * EBMLReadVersion, EBMLMaxIDLength, EBMLMaxSizeLength, DocType,
+ * DocTypeVersion and DocTypeReadVersion, each with a one-byte size.
+ */
+const ebmlHeader = (docType: string): number[] => {
+  const body = [
+    ...[0x42, 0x86, 0x81, 0x01],
+    ...[0x42, 0xf7, 0x81, 0x01],
+    ...[0x42, 0xf2, 0x81, 0x04],
+    ...[0x42, 0xf3, 0x81, 0x08],
+    ...[0x42, 0x82, 0x80 | docType.length, ...ascii(docType)],
+    ...[0x42, 0x87, 0x81, 0x04],
+    ...[0x42, 0x85, 0x81, 0x02],
+  ];
+
+  return [0x1a, 0x45, 0xdf, 0xa3, 0x80 | body.length, ...body];
+};
+
 /** The first bytes of a file of each type, padded the way a real file's head is. */
 const HEADS: Record<string, number[]> = {
   'image/jpeg': [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, ...ascii('JFIF')],
@@ -15,7 +34,7 @@ const HEADS: Record<string, number[]> = {
   'image/avif': [0x00, 0x00, 0x00, 0x1c, ...ascii('ftypavif'), 0x00, 0x00, 0x00, 0x00],
   'application/pdf': [...ascii('%PDF-1.7\n')],
   'video/mp4': [0x00, 0x00, 0x00, 0x20, ...ascii('ftypisom'), 0x00, 0x00, 0x02, 0x00],
-  'video/webm': [0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81],
+  'video/webm': ebmlHeader('webm'),
   'audio/mpeg': [...ascii('ID3'), 0x04, 0x00, 0x00, 0x00, 0x00],
   'audio/ogg': [...ascii('OggS'), 0x00, 0x02, 0x00, 0x00],
   'audio/wav': [...ascii('RIFF'), 0x24, 0x00, 0x00, 0x00, ...ascii('WAVEfmt ')],
@@ -111,6 +130,52 @@ describe('matchesFileSignature (#1258)', () => {
       expect(matchesFileSignature(mp4, 'image/avif')).toBe(false);
     });
 
+    it('refuses a HEIC image declared as an MP4', () => {
+      const heic = Uint8Array.from([
+        0x00,
+        0x00,
+        0x00,
+        0x18,
+        ...ascii('ftypheic'),
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        ...ascii('mif1heic'),
+      ]);
+
+      expect(matchesFileSignature(heic, 'video/mp4')).toBe(false);
+    });
+
+    it('refuses a HEIF image whose only brand is the generic mif1, declared as an MP4', () => {
+      const heif = Uint8Array.from([0x00, 0x00, 0x00, 0x10, ...ascii('ftypmif1'), 0x00, 0x00, 0x00, 0x00]);
+
+      expect(matchesFileSignature(heif, 'video/mp4')).toBe(false);
+    });
+
+    it('tells a WebM from a Matroska file by the document type in its EBML header', () => {
+      expect(matchesFileSignature(Uint8Array.from(ebmlHeader('matroska')), 'video/webm')).toBe(false);
+    });
+
+    it('accepts a WebM whose header gives every field an eight-byte size, past byte 64', () => {
+      const wide = (id: number[], data: number[]): number[] => [...id, 0x01, 0, 0, 0, 0, 0, 0, data.length, ...data];
+      const body = [
+        ...wide([0x42, 0x86], [0x01]),
+        ...wide([0x42, 0xf7], [0x01]),
+        ...wide([0x42, 0xf2], [0x04]),
+        ...wide([0x42, 0xf3], [0x08]),
+        ...wide([0x42, 0x82], ascii('webm')),
+      ];
+      const webm = Uint8Array.from([0x1a, 0x45, 0xdf, 0xa3, 0x01, 0, 0, 0, 0, 0, 0, body.length, ...body]);
+
+      expect(webm.length).toBeGreaterThan(64);
+      expect(matchesFileSignature(webm, 'video/webm')).toBe(true);
+    });
+
+    it('refuses an EBML header that ends before it names a document type, declared as WebM', () => {
+      expect(matchesFileSignature(Uint8Array.from(ebmlHeader('webm').slice(0, 20)), 'video/webm')).toBe(false);
+    });
+
     it('accepts an MP4 whatever its other brand is', () => {
       const quicktime = Uint8Array.from([0x00, 0x00, 0x00, 0x14, ...ascii('ftypM4V '), 0x00, 0x00, 0x00, 0x00]);
 
@@ -121,6 +186,17 @@ describe('matchesFileSignature (#1258)', () => {
   describe('audio/mpeg', () => {
     it('accepts an MPEG frame with no ID3 tag in front of it', () => {
       expect(matchesFileSignature(Uint8Array.from([0xff, 0xfb, 0x90, 0x64]), 'audio/mpeg')).toBe(true);
+    });
+
+    it.each([
+      ['an MPEG-4 AAC', 0xf1],
+      ['an MPEG-2 AAC', 0xf9],
+    ])('refuses %s ADTS header, whose layer bits are the reserved 00', (_kind, second) => {
+      expect(matchesFileSignature(Uint8Array.from([0xff, second, 0x50, 0x80]), 'audio/mpeg')).toBe(false);
+    });
+
+    it('refuses a frame header with the reserved version bits 01', () => {
+      expect(matchesFileSignature(Uint8Array.from([0xff, 0xeb, 0x90, 0x64]), 'audio/mpeg')).toBe(false);
     });
 
     it('refuses a 0xFF byte whose next byte does not set the frame sync bits', () => {

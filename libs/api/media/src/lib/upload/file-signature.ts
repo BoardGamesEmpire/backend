@@ -1,11 +1,12 @@
 import { open } from 'node:fs/promises';
 
 /**
- * How many bytes from the start of a file decide its type: the longest
- * signature below ends at byte 12, and the rest is room for a tag in front of
- * an MPEG frame (#1258).
+ * How many bytes from the start of a file decide its type (#1258). A WebM's
+ * header names its document type after up to four other fields, each of which
+ * a writer may give an eight-byte size, so it can end past byte 64; the
+ * compatible brands of an ISO base media file run on as long as its `ftyp` box.
  */
-export const SIGNATURE_PROBE_BYTES = 64;
+export const SIGNATURE_PROBE_BYTES = 256;
 
 type Signature = (head: Uint8Array) => boolean;
 
@@ -21,7 +22,7 @@ const hasTextAt = (head: Uint8Array, offset: number, text: string): boolean =>
  * Whether an ISO base media file names one of `brands`: its `ftyp` box holds
  * the box size at 0, `ftyp` at 4, the major brand at 8, a minor version at 12,
  * then compatible brands, four bytes each, to the end of the box. Only the
- * brands inside `head` are read; the 64 bytes hold twelve compatible ones.
+ * brands inside `head` are read.
  */
 function hasBrand(head: Uint8Array, brands: readonly string[]): boolean {
   if (!hasTextAt(head, 4, 'ftyp')) {
@@ -45,6 +46,90 @@ function hasBrand(head: Uint8Array, brands: readonly string[]): boolean {
 const isAvif: Signature = (head) => hasBrand(head, ['avif', 'avis']);
 
 /**
+ * The brands of a HEIF image or image sequence: HEIC, AVIF and the generic
+ * `mif1`/`msf1` and `miaf` structure brands. An ISO base media file that names
+ * one is a still image, not a video (#1258).
+ */
+const HEIF_BRANDS = ['mif1', 'msf1', 'miaf', 'heic', 'heix', 'heim', 'heis', 'hevc', 'hevx', 'avif', 'avis', 'avci'];
+
+/**
+ * The length of the EBML variable-size integer whose first byte is `first`: its
+ * leading zero bits, plus one. A zero byte starts no integer an EBML header
+ * uses, so it gives 0.
+ */
+const vintLength = (first: number): number => (first === 0 ? 0 : Math.clz32(first) - 23);
+
+/**
+ * The document type an EBML header names, or `null` when the header isn't
+ * whole inside `head` or doesn't name one. The header is the EBML element
+ * (`1A 45 DF A3`), its size, then child elements, each an ID, a size and the
+ * data; `DocType` is ID `42 82`. Matroska and WebM share the format, and only
+ * this field tells them apart (#1258).
+ */
+function ebmlDocType(head: Uint8Array): string | null {
+  if (!hasBytesAt(head, 0, [0x1a, 0x45, 0xdf, 0xa3]) || head.length < 5) {
+    return null;
+  }
+
+  // Reads the size at `offset`, with its length marker cleared. Sizes past
+  // 2^53 don't fit the header of a file this small, so they read as unknown.
+  const readSize = (offset: number): { length: number; value: number } | null => {
+    const length = offset < head.length ? vintLength(head[offset]) : 0;
+    if (length === 0 || offset + length > head.length) {
+      return null;
+    }
+
+    let value = head[offset] & (0xff >> length);
+    for (let index = 1; index < length; index++) {
+      value = value * 256 + head[offset + index];
+    }
+
+    return Number.isSafeInteger(value) ? { length, value } : null;
+  };
+
+  const headerSize = readSize(4);
+  if (headerSize === null) {
+    return null;
+  }
+
+  let offset = 4 + headerSize.length;
+  const headerEnd = offset + headerSize.value;
+  while (offset < headerEnd) {
+    const idLength = offset < head.length ? vintLength(head[offset]) : 0;
+    const size = idLength === 0 ? null : readSize(offset + idLength);
+    if (size === null) {
+      return null;
+    }
+
+    const dataStart = offset + idLength + size.length;
+    const dataEnd = dataStart + size.value;
+    if (dataEnd > head.length) {
+      return null;
+    }
+
+    if (idLength === 2 && head[offset] === 0x42 && head[offset + 1] === 0x82) {
+      return Buffer.from(head.subarray(dataStart, dataEnd)).toString('latin1').replace(/\0+$/, '');
+    }
+
+    offset = dataEnd;
+  }
+
+  return null;
+}
+
+/**
+ * A bare MPEG audio frame header: eleven sync bits, then a version that isn't
+ * the reserved `01` and a layer that isn't the reserved `00`. An AAC file's
+ * ADTS header shares the sync bits but always has layer `00` (#1258).
+ */
+const isMpegAudioFrame: Signature = (head) =>
+  head.length >= 2 &&
+  head[0] === 0xff &&
+  (head[1] & 0xe0) === 0xe0 &&
+  (head[1] & 0x18) !== 0x08 &&
+  (head[1] & 0x06) !== 0;
+
+/**
  * What a file starts with, for each type the server accepts (#1258). It is a
  * table in the tree, not a dependency: the detection libraries are ESM-only,
  * and these eleven types are all the upload policy lets in.
@@ -61,15 +146,14 @@ const SIGNATURES: Readonly<Record<string, Signature>> = {
   'image/avif': isAvif,
   'application/pdf': (head) => hasTextAt(head, 0, '%PDF-'),
 
-  // An ISO base media file that is not an AVIF image. Any other brand passes:
-  // `isom`, `mp42`, `M4V ` and `qt  ` are all played as MP4.
-  'video/mp4': (head) => hasTextAt(head, 4, 'ftyp') && head.length >= 12 && !isAvif(head),
-  'video/webm': (head) => hasBytesAt(head, 0, [0x1a, 0x45, 0xdf, 0xa3]),
+  // An ISO base media file that is not a HEIF image, AVIF or HEIC. Any other
+  // brand passes: `isom`, `mp42`, `M4V ` and `qt  ` are all played as MP4.
+  'video/mp4': (head) => hasTextAt(head, 4, 'ftyp') && head.length >= 12 && !hasBrand(head, HEIF_BRANDS),
+  // An EBML header naming `webm`: a Matroska file has the same header, naming `matroska`.
+  'video/webm': (head) => ebmlDocType(head) === 'webm',
 
-  // An ID3 tag, or a bare frame: eleven sync bits, a 0xFF byte then the top
-  // three bits of the next.
-  'audio/mpeg': (head) =>
-    hasTextAt(head, 0, 'ID3') || (head.length >= 2 && head[0] === 0xff && (head[1] & 0xe0) === 0xe0),
+  // An ID3 tag, or a bare frame.
+  'audio/mpeg': (head) => hasTextAt(head, 0, 'ID3') || isMpegAudioFrame(head),
   'audio/ogg': (head) => hasTextAt(head, 0, 'OggS'),
   'audio/wav': (head) => hasTextAt(head, 0, 'RIFF') && hasTextAt(head, 8, 'WAVE'),
 };
