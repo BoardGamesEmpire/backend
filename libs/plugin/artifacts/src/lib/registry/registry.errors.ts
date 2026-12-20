@@ -68,6 +68,24 @@ export class PluginRegistryIndexMalformedError extends Error {
 }
 
 /**
+ * The index names another registry than the registry source it was read for
+ * (#1097): the source's index URL leads somewhere else, such as a fork's
+ * index. Nothing of it is used, so its entries are never shown under this
+ * source, badged official through it, or recorded with its slug. The index's
+ * slug passed the plugin slug pattern, so it is safe to show and to log.
+ */
+export class PluginRegistryIdentityMismatchError extends Error {
+  override readonly name = 'PluginRegistryIdentityMismatchError';
+
+  constructor(
+    readonly registrySlug: string,
+    readonly indexSlug: string,
+  ) {
+    super(`Plugin registry '${registrySlug}' sent the index of another registry, '${indexSlug}'.`);
+  }
+}
+
+/**
  * The registry's index has a `registrySchemaVersion` this server does not read
  * (#1097), and no entry of it was read.
  */

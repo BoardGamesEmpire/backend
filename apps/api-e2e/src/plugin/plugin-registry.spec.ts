@@ -1,6 +1,7 @@
 import { OFFICIAL_REGISTRY_SOURCE, PluginReleaseChannel } from '@bge/database';
 import type { Actors, SessionActor } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
+import { pollUntil } from '@bge/testing-e2e/poll';
 import request from 'supertest';
 import { requireBaseUrl } from '../support/e2e-env';
 import { expectErrorEnvelope } from '../support/error-envelope';
@@ -51,6 +52,29 @@ describe('browsing and installing from a plugin registry (#1097)', () => {
 
   const listSources = (actor: SessionActor) => request(baseUrl).get(REGISTRIES_PATH).set(actor.headers);
 
+  /**
+   * Waits until the api's running policy treats loopback as `expected`. The
+   * policy route answers once the change is published, and the api's snapshot
+   * catches up when the publication reaches it, so neither the answer nor the
+   * stored row proves what the next request meets (#1097). The probe is a link
+   * to the fake registry: refused by the policy, or a download that fails
+   * before placement. Neither writes anything, and a browse would record a
+   * fetch that the first test expects not to find.
+   */
+  const awaitLoopback = (admin: SessionActor, expected: 'allowed' | 'refused') =>
+    pollUntil(
+      async () => {
+        const probe = await request(baseUrl)
+          .post(ARTIFACTS_PATH)
+          .set(admin.headers)
+          .send({ url: `${registry.url}/policy-probe.tgz`, sha256: SHA });
+        const refused = probe.body.code === 'PLUGIN_ARTIFACT_LINK_REFUSED' && probe.body.reason === 'blocked-by-policy';
+
+        return refused === (expected === 'refused') ? true : undefined;
+      },
+      { description: `the api's running policy to have loopback ${expected}` },
+    );
+
   beforeAll(async () => {
     db = createTestDatabase();
     actors = createActors({ baseUrl, prisma: db.client });
@@ -69,6 +93,7 @@ describe('browsing and installing from a plugin registry (#1097)', () => {
 
     const owner = await actors.owner();
     await patchPolicy(owner, [...policy.allowedCidrs, '127.0.0.1/32']).expect(200);
+    await awaitLoopback(await actors.admin(), 'allowed');
     await db.client.pluginRegistrySource.update({
       where: { slug: OFFICIAL },
       data: { indexUrl: `${registry.url}${FAKE_REGISTRY_INDEX_PATH}` },
@@ -98,9 +123,11 @@ describe('browsing and installing from a plugin registry (#1097)', () => {
     await attempt(async () => {
       await patchPolicy(await actors.owner(), policy.allowedCidrs).expect(200);
 
-      // Read back from the table: loopback must be refused again for every spec after this one.
+      // Loopback must be refused again for every spec after this one: the
+      // table says what was stored, and the probe that the api applies it.
       const restored = await db.client.safeHttpPolicy.findUniqueOrThrow({ where: { id: policy.id } });
       expect(restored.allowedCidrs).toEqual(policy.allowedCidrs);
+      await awaitLoopback(await actors.admin(), 'refused');
     });
     await attempt(() =>
       db.client.systemSetting.update({ where: { id: settingsId }, data: { pluginReleaseChannels: releaseChannels } }),
@@ -180,6 +207,19 @@ describe('browsing and installing from a plugin registry (#1097)', () => {
       lastFetchError: 'PLUGIN_REGISTRY_SCHEMA_UNSUPPORTED',
       registrySchemaVersion: 2,
     });
+  });
+
+  it('an index that names another registry is refused, and nothing of it is shown (#1097)', async () => {
+    const admin = await actors.admin();
+    registry.serve({ ...indexOf([]), slug: 'someone-else' });
+
+    const refused = await browse(admin).expect(502);
+
+    expectErrorEnvelope(refused, { status: 502, code: 'PLUGIN_REGISTRY_IDENTITY_MISMATCH' });
+    expect(refused.body).toMatchObject({ registrySlug: OFFICIAL, indexSlug: 'someone-else' });
+
+    const { body } = await listSources(admin).expect(200);
+    expect(sourceRow(body)).toMatchObject({ lastFetchError: 'PLUGIN_REGISTRY_IDENTITY_MISMATCH' });
   });
 
   it('a body that is not an index, such as a captive portal page, is refused as malformed, never a 500 (#1097)', async () => {

@@ -18,7 +18,7 @@ import { PLUGIN_ARCHIVE_MAX_COMPRESSED_BYTES } from '@boardgamesempire/plugin-ma
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { rm } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import { readArtifactSlug } from '../archive/read-artifact-slug';
+import { readArtifactIdentity } from '../archive/read-artifact-identity';
 import {
   PluginArtifactChecksumMismatchError,
   PluginArtifactDownloadFailedError,
@@ -299,7 +299,7 @@ export class PluginArtifactReceiver {
    * must be the entry's, and is compared before anything is downloaded.
    *
    * The artifact must be what the entry lists: a manifest with another slug or
-   * version is refused, and no row is written. The row records the registry
+   * version is refused before it is placed, and no row is written. The row records the registry
    * source's slug.
    */
   async receiveFromRegistry(input: ReceivePluginArtifactFromRegistryInput): Promise<PluginArtifactReceipt> {
@@ -480,9 +480,9 @@ export class PluginArtifactReceiver {
   /**
    * The steps every receive path shares once the archive's bytes are counted.
    * With `provenance`, the artifact must be the release its registry entry
-   * lists (#1097): another slug is refused before placement, and another
-   * version, which only the assessed manifest says, before the row is
-   * written.
+   * lists (#1097): another slug or version is refused before placement, so the
+   * refusal leaves nothing behind. A placed directory waits for the sweep, and
+   * the sweep keeps every directory while the database holds no plugin row.
    */
   private async accept(
     extractDir: string,
@@ -500,10 +500,22 @@ export class PluginArtifactReceiver {
     }
 
     await extractPluginArchive(archive.archivePath, extractDir);
-    const slug = await readArtifactSlug(extractDir);
+    const declared = await readArtifactIdentity(extractDir);
+    const { slug } = declared;
 
     if (provenance !== undefined && slug !== provenance.listed.slug) {
       throw new PluginRegistryReleaseMismatchError(provenance.registrySlug, 'slug', provenance.listed.slug, slug);
+    }
+
+    // A manifest with no string version is not a mismatch: the assessment
+    // refuses it below, with the manifest's own copy, as for a link or upload.
+    if (provenance !== undefined && declared.version !== null && declared.version !== provenance.listed.version) {
+      throw new PluginRegistryReleaseMismatchError(
+        provenance.registrySlug,
+        'version',
+        provenance.listed.version,
+        declared.version,
+      );
     }
 
     await placePluginArtifact(extractDir, this.options.pluginsRoot, slug, expected);
@@ -512,15 +524,6 @@ export class PluginArtifactReceiver {
     const directory = await this.directories.confirm(placedDirectory(this.options.pluginsRoot, slug, expected));
     const assessment = await this.installer.assess(directory);
     const { version } = assessment.validated.manifest;
-
-    if (provenance !== undefined && version !== provenance.listed.version) {
-      throw new PluginRegistryReleaseMismatchError(
-        provenance.registrySlug,
-        'version',
-        provenance.listed.version,
-        version,
-      );
-    }
 
     // Every read comes before the row is written, so any failure leaves no row.
     // The install assessment above has already validated the manifest (#1096).

@@ -13,6 +13,7 @@ import { quoteUntrustedText } from '@boardgamesempire/plugin-analysis';
 import { Logger } from '@nestjs/common';
 import { PLUGIN_REGISTRY_FETCH_TIMEOUT_MS, PluginRegistryClient } from './plugin-registry.client';
 import {
+  PluginRegistryIdentityMismatchError,
   PluginRegistryIndexMalformedError,
   PluginRegistrySchemaUnsupportedError,
   PluginRegistryUnreachableError,
@@ -248,6 +249,22 @@ describe('PluginRegistryClient (#1097)', () => {
     expect(db.pluginRegistrySource.update).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ lastFetchError: 'PLUGIN_REGISTRY_INDEX_MALFORMED' }) }),
     );
+  });
+
+  // The index names its own registry. One that names another is not the
+  // source's: its entries must not be shown, badged official or recorded with
+  // this source's provenance (#1097).
+  it("refuses an index that names another registry than the source's, and records why", async () => {
+    http.request.mockResolvedValue(answer({ ...index(), slug: 'someone-else' }));
+
+    const err = await failure();
+
+    expect(err).toBeInstanceOf(PluginRegistryIdentityMismatchError);
+    expect(err).toMatchObject({ registrySlug: 'bge-official', indexSlug: 'someone-else' });
+    expect(db.pluginRegistrySource.update).toHaveBeenCalledWith({
+      where: { slug: 'bge-official' },
+      data: { lastFetchError: 'PLUGIN_REGISTRY_IDENTITY_MISMATCH' },
+    });
   });
 
   it('reports an unsupported schema version and records it on the row', async () => {

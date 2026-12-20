@@ -961,9 +961,30 @@ describe('PluginArtifactReceiver (#1094)', () => {
 
       expect(err).toBeInstanceOf(PluginRegistryReleaseMismatchError);
       expect(err).toMatchObject({ registrySlug: REGISTRY, field: 'version', listed: '1.3.0', actual: '1.2.0' });
-      // The version is read from the placed manifest, so the directory is left for the sweep.
-      expect(await exists(join(await placedAt(), 'manifest.json'))).toBe(true);
+      // Refused before placement, like a slug: a server with no plugin row never
+      // sweeps a placed directory, so a refused release must leave none (#1097).
+      expect(await readdir(root)).toEqual(['.incoming']);
       expect(await incoming()).toEqual([]);
+      expect(installer.assess).not.toHaveBeenCalled();
+      expect(store.recordReceived).not.toHaveBeenCalled();
+    });
+
+    // A manifest with no string version is not the registry's mismatch: it goes
+    // on to the assessment, which refuses it with the manifest's own copy, as a
+    // link or an upload would be (#1097).
+    it('leaves a manifest with no version to the assessment rather than calling it a version mismatch (#1097)', async () => {
+      const versionless = await buildPluginTarball([
+        { name: 'package/manifest.json', content: JSON.stringify({ slug: 'demo-sink' }) },
+        { name: 'package/package.json', content: '{}' },
+      ]);
+      origin().intercept({ path: PATH, method: 'GET' }).reply(200, versionless);
+      catalog.resolveRelease.mockResolvedValue(listed({ sha256: sha256Of(versionless) }));
+      installer.assess.mockRejectedValueOnce(new Error('manifest has no version'));
+
+      const err = await failure(fromRegistry());
+
+      expect(err).not.toBeInstanceOf(PluginRegistryReleaseMismatchError);
+      expect(installer.assess).toHaveBeenCalled();
       expect(store.recordReceived).not.toHaveBeenCalled();
     });
 

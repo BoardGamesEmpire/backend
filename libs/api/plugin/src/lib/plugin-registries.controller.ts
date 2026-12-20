@@ -91,8 +91,9 @@ export class PluginRegistriesController {
     status: Http.BadGateway,
     description:
       "The registry's index could not be read: PLUGIN_REGISTRY_UNREACHABLE (`reason` says why, " +
-      '`upstreamStatus` is the status it answered with), PLUGIN_REGISTRY_INDEX_MALFORMED or ' +
-      'PLUGIN_REGISTRY_SCHEMA_UNSUPPORTED. Installing from a link or a file still works.',
+      '`upstreamStatus` is the status it answered with), PLUGIN_REGISTRY_INDEX_MALFORMED, ' +
+      'PLUGIN_REGISTRY_SCHEMA_UNSUPPORTED, or PLUGIN_REGISTRY_IDENTITY_MISMATCH (the index names another ' +
+      'registry, `indexSlug`). Installing from a link or a file still works.',
   })
   @CheckPolicies((ability) => ability.can(Action.manage, ResourceType.Plugin))
   // Out of the response cache: a browse right after switching a release channel on must show it.

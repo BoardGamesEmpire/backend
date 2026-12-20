@@ -10,7 +10,7 @@ export type {
   PluginArchiveExtraction,
   PluginTarballEntry,
 } from '@boardgamesempire/plugin-analysis';
-export * from './lib/archive/read-artifact-slug';
+export * from './lib/archive/read-artifact-identity';
 export * from './lib/artifacts.errors';
 export * from './lib/install/plugin-artifact.installer';
 export * from './lib/placement/place-plugin-artifact';

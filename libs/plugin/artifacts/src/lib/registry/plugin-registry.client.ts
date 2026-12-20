@@ -7,6 +7,7 @@ import { parseRegistryIndex } from '@boardgamesempire/plugin-manifest';
 import { Injectable, Logger } from '@nestjs/common';
 import { outboundFailure } from '../receive/outbound-failure';
 import {
+  PluginRegistryIdentityMismatchError,
   PluginRegistryIndexMalformedError,
   PluginRegistrySchemaUnsupportedError,
   PluginRegistryUnreachableError,
@@ -155,6 +156,12 @@ export class PluginRegistryClient {
 
     switch (parsed.kind) {
       case 'parsed':
+        // The index names its registry; one naming another is not this
+        // source's, whatever the address served it (#1097).
+        if (parsed.index.slug !== source.slug) {
+          throw new PluginRegistryIdentityMismatchError(source.slug, parsed.index.slug);
+        }
+
         return { index: parsed.index, skipped: parsed.skipped };
 
       case 'unsupported':
@@ -193,9 +200,11 @@ export class PluginRegistryClient {
       await this.record(registrySlug, failureRecord('PLUGIN_REGISTRY_INDEX_MALFORMED'));
     } else if (err instanceof PluginRegistrySchemaUnsupportedError) {
       await this.record(registrySlug, failureRecord('PLUGIN_REGISTRY_SCHEMA_UNSUPPORTED', err.registrySchemaVersion));
+    } else if (err instanceof PluginRegistryIdentityMismatchError) {
+      await this.record(registrySlug, failureRecord('PLUGIN_REGISTRY_IDENTITY_MISMATCH'));
     }
 
-    if (err instanceof PluginRegistryIndexMalformedError) {
+    if (err instanceof PluginRegistryIndexMalformedError || err instanceof PluginRegistryIdentityMismatchError) {
       this.logger.warn(`Plugin registry ${registrySlug} sent an index the server cannot read: ${describeFailure(err)}`);
     } else if (err instanceof PluginRegistryUnreachableError) {
       this.logger.warn(`Plugin registry ${registrySlug} could not be read: ${describeFailure(err.cause ?? err)}`);

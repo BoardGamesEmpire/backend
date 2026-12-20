@@ -159,7 +159,8 @@ export class PluginArtifactsController {
     status: Http.BadGateway,
     description:
       "The download failed (`reason` says how), or a registry entry's registry could not be read " +
-      '(PLUGIN_REGISTRY_UNREACHABLE, PLUGIN_REGISTRY_INDEX_MALFORMED or PLUGIN_REGISTRY_SCHEMA_UNSUPPORTED)',
+      '(PLUGIN_REGISTRY_UNREACHABLE, PLUGIN_REGISTRY_INDEX_MALFORMED, PLUGIN_REGISTRY_SCHEMA_UNSUPPORTED or ' +
+      'PLUGIN_REGISTRY_IDENTITY_MISMATCH, with `indexSlug`, the registry the index names)',
   })
   @ApiResponse({
     status: Http.ServiceUnavailable,

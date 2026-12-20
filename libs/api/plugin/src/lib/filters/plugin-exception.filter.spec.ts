@@ -63,6 +63,7 @@ import {
   PluginArtifactTooLargeError,
   PluginRegistryEntryChecksumMismatchError,
   PluginRegistryEntryNotFoundError,
+  PluginRegistryIdentityMismatchError,
   PluginRegistryIndexMalformedError,
   PluginRegistryReleaseMismatchError,
   PluginRegistryReleaseNotOfferedError,
@@ -967,6 +968,16 @@ describe('PluginExceptionFilter', () => {
       expect(body()['message']).toBe('t:errors.plugin.registry_index_malformed');
       expect(body()['registrySlug']).toBe('bge-official');
       expect(JSON.stringify(body())).not.toContain('index is not an object');
+    });
+
+    it('renders an index that names another registry as 502 with both slugs (#1097)', () => {
+      filter.catch(new PluginRegistryIdentityMismatchError('bge-official', 'someone-else'), host);
+
+      expect(rendered().getStatus()).toBe(Http.BadGateway);
+      expect(body()['code']).toBe('PLUGIN_REGISTRY_IDENTITY_MISMATCH');
+      expect(body()['message']).toBe('t:errors.plugin.registry_identity_mismatch');
+      expect(body()['registrySlug']).toBe('bge-official');
+      expect(body()['indexSlug']).toBe('someone-else');
     });
 
     it('renders a schema version this server does not read as 502 with the version', () => {

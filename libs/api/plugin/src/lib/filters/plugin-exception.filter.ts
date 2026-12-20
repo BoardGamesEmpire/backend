@@ -95,6 +95,7 @@ import {
   PluginArtifactTooLargeError,
   PluginRegistryEntryChecksumMismatchError,
   PluginRegistryEntryNotFoundError,
+  PluginRegistryIdentityMismatchError,
   PluginRegistryIndexMalformedError,
   PluginRegistryReleaseMismatchError,
   PluginRegistryReleaseNotOfferedError,
@@ -881,6 +882,12 @@ function buildRenderers(): RendererMap {
     status: Http.BadGateway,
     message: t('errors.plugin.registry_index_malformed'),
     fields: { registrySlug: exception.registrySlug },
+  }));
+
+  renders(PluginRegistryIdentityMismatchError, (exception) => ({
+    status: Http.BadGateway,
+    message: t('errors.plugin.registry_identity_mismatch'),
+    fields: { registrySlug: exception.registrySlug, indexSlug: exception.indexSlug },
   }));
 
   renders(PluginRegistrySchemaUnsupportedError, (exception) => ({
