@@ -401,7 +401,7 @@ describe('ChatMuteService (#1552)', () => {
 
         const defaultQueryRaw = tx.$queryRaw.getMockImplementation();
         tx.$queryRaw.mockImplementation((async (query: unknown) => {
-          const result = await defaultQueryRaw?.(query);
+          const result = await defaultQueryRaw?.(query as never);
 
           if (/FROM event_attendees WHERE id = \? AND event_id = \? FOR NO KEY UPDATE$/.test(rawQueryText(query))) {
             jest.setSystemTime(afterEnd);
