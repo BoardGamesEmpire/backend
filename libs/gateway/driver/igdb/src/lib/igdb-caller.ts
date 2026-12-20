@@ -1,7 +1,7 @@
 import type { DriverLogger, UpstreamFetch } from '@boardgamesempire/gateway-driver-contract';
 import { fromAbortable } from '@boardgamesempire/gateway-driver-contract';
 import type { Observable } from 'rxjs';
-import { from, throwError, timer } from 'rxjs';
+import { defer, throwError, timer } from 'rxjs';
 import { catchError, switchMap } from 'rxjs/operators';
 import { fetchAccessToken, TWITCH_TOKEN_URL } from './client/fetch-access-token';
 import type { IgdbRequest } from './client/igdb-client.interface';
@@ -10,6 +10,14 @@ import { IgdbQuery } from './client/igdb-query';
 
 const UNAUTHORIZED = 401;
 const TOO_MANY_REQUESTS = 429;
+
+/**
+ * The most refreshes one call takes part in after a 401. Past the first, a
+ * refresh is retried once for any failure, and again only when it ended with
+ * the call that started it. Each such failure is another call ending, so the
+ * bound only matters if this call's own refreshes are refused (#1084).
+ */
+const MAX_REFRESH_ATTEMPTS = 4;
 
 /** The wait before retrying a 429; IGDB names none and allows 4 requests a second. */
 export const DEFAULT_RATE_LIMIT_RETRY_MS = 1000;
@@ -54,9 +62,11 @@ export interface IgdbCallerOptions {
  *
  * A refresh belongs to the call that started it, and a plugin's fetch refuses
  * once that call has ended, so the refresh can fail for a reason that is not
- * a waiting call's own. A call still subscribed then starts one refresh of its
- * own, shared with any call doing the same, and fails with that one's error
- * (#1084).
+ * a waiting call's own. A call still subscribed then joins the next shared
+ * refresh. That one belongs to whichever waiting call reaches it first and can
+ * end the same way, so a call keeps joining while a refresh fails because its
+ * call ended, up to {@link MAX_REFRESH_ATTEMPTS}. Any other failure is retried
+ * once, and the call fails with the last error (#1084).
  */
 export class IgdbCaller {
   /**
@@ -86,13 +96,7 @@ export class IgdbCaller {
       catchError((err: unknown) => {
         if (err instanceof IgdbHttpError && err.status === UNAUTHORIZED) {
           this.options.logger.warn('Unauthorized error received, refreshing access token...');
-          return from(this.refreshAccessToken()).pipe(
-            catchError((refreshErr: unknown) => {
-              this.options.logger.warn(`IGDB access token refresh failed, retrying once: ${failureKind(refreshErr)}`);
-              return from(this.refreshAccessToken());
-            }),
-            switchMap(() => attempt()),
-          );
+          return this.refreshForCall().pipe(switchMap(() => attempt()));
         }
 
         if (isRateLimit(err)) {
@@ -101,6 +105,22 @@ export class IgdbCaller {
         }
 
         return throwError(() => err);
+      }),
+    );
+  }
+
+  /** The shared refresh, joined again while it fails as {@link IgdbCaller} describes. */
+  private refreshForCall(attempt = 1): Observable<void> {
+    return defer(() => this.refreshAccessToken()).pipe(
+      catchError((refreshErr: unknown) => {
+        const retry = attempt < MAX_REFRESH_ATTEMPTS && (attempt === 1 || endedWithItsCall(refreshErr));
+
+        if (!retry) {
+          return throwError(() => refreshErr);
+        }
+
+        this.options.logger.warn(`IGDB access token refresh failed, retrying: ${failureKind(refreshErr)}`);
+        return this.refreshForCall(attempt + 1);
       }),
     );
   }
@@ -156,6 +176,13 @@ const failureKind = (err: unknown): string => {
 
   return `${err.name}${code}`;
 };
+
+/**
+ * A refresh a plugin's fetch refused because the call it ran under had ended.
+ * Matched by code: the driver does not depend on the plugin runtime.
+ */
+const endedWithItsCall = (err: unknown): boolean =>
+  err instanceof Error && 'code' in err && err.code === 'PLUGIN_CALL_ENDED';
 
 /** A 429 as the query throws it, which a call that still sees one answers throttled (#1770). */
 export function isRateLimit(err: unknown): err is IgdbHttpError {

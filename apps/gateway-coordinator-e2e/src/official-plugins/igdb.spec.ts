@@ -27,7 +27,7 @@ const EXPIRE_THE_TOKEN = 'expire the token';
 const UNAUTHORIZED_LINE = 'Unauthorized error received, refreshing access token';
 
 /** What the driver logs when a refresh it waited on failed, and it starts one of its own. */
-const RETRY_LINE = 'IGDB access token refresh failed, retrying once';
+const RETRY_LINE = 'IGDB access token refresh failed, retrying';
 
 const OUTPUT_WAIT_MS = 10_000;
 const OUTPUT_POLL_MS = 25;
@@ -205,7 +205,8 @@ describeOnSupportedNode('the IGDB plugin, loaded by the coordinator (#1084)', ()
  * A token refresh is shared by every call that gets a 401, and in a separate
  * process it belongs to the call that started it: once that call ends, the
  * server refuses its requests with PLUGIN_CALL_ENDED. A call still waiting on
- * that refresh retries it once, as its own, and answers (#1084).
+ * that refresh joins the next one, which here it starts itself, and answers
+ * (#1084).
  *
  * In a describe of its own, with its own placement and coordinator: once a
  * query asks to expire the token, the scenario stays on for that driver, and

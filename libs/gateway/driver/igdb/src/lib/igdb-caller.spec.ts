@@ -196,7 +196,7 @@ describe('IgdbCaller', () => {
       await expect(answers).resolves.toEqual(['result-a', 'result-b']);
       expect(upstream.requests.filter(({ url }) => isTokenRequest(url))).toHaveLength(2);
       expect(logger.warn).toHaveBeenCalledWith(
-        'IGDB access token refresh failed, retrying once: Error, code PLUGIN_CALL_ENDED',
+        'IGDB access token refresh failed, retrying: Error, code PLUGIN_CALL_ENDED',
       );
     });
 
@@ -235,6 +235,64 @@ describe('IgdbCaller', () => {
       await expect(answerB).resolves.toBe('result-b');
       expect(upstream.requests.filter(({ url }) => isTokenRequest(url))).toHaveLength(2);
       expect(requestA).toHaveBeenCalledTimes(1);
+    });
+
+    // The retry refresh is shared too, so it starts under whichever waiting
+    // call reaches it first. A ends, then B ends while its retry is in flight;
+    // C, still live, must start the next refresh rather than fail with B's.
+    it('a live call survives two refreshes in a row that ended with the calls that started them (#1084)', async () => {
+      const refusals: (() => void)[] = [];
+      let asked = 0;
+      const upstream = createFakeFetch(({ url }) => {
+        if (!isTokenRequest(url)) {
+          return { body: '[]' };
+        }
+
+        return ++asked <= 2
+          ? new Promise<FakeFetchReply>((_resolve, reject) => {
+              refusals.push(() => reject(Object.assign(new Error('call ended'), { code: 'PLUGIN_CALL_ENDED' })));
+            })
+          : tokenReply('token-3');
+      });
+      const racing = new IgdbCaller({
+        fetch: upstream,
+        credentials: () => ({ clientId: 'id', clientSecret: 'secret' }),
+        tokenUrl: TOKEN_URL,
+        logger,
+      });
+      const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+      const subscriptionA = racing.call(makeRequest401ThenSuccess<string>('result-a')).subscribe();
+      const subscriptionB = racing.call(makeRequest401ThenSuccess<string>('result-b')).subscribe();
+      const answerC = firstValueFrom(racing.call(makeRequest401ThenSuccess<string>('result-c')));
+      await settle();
+
+      subscriptionA.unsubscribe();
+      refusals[0]();
+      await settle();
+
+      subscriptionB.unsubscribe();
+      refusals[1]();
+
+      await expect(answerC).resolves.toBe('result-c');
+      expect(upstream.requests.filter(({ url }) => isTokenRequest(url))).toHaveLength(3);
+    });
+
+    // Each refusal for an ended call is another call ending, so the bound is
+    // reached only if this call's own refreshes keep being refused.
+    it('stops joining refreshes that ended with their call after four, failing with the last (#1084)', async () => {
+      const upstream = withTokenAnswers([callEnded, callEnded, callEnded, callEnded, () => tokenReply('never-asked')]);
+      const refused = new IgdbCaller({
+        fetch: upstream,
+        credentials: () => ({ clientId: 'id', clientSecret: 'secret' }),
+        tokenUrl: TOKEN_URL,
+        logger,
+      });
+
+      await expect(firstValueFrom(refused.call(makeRequest401ThenSuccess<string>('result')))).rejects.toThrow(
+        'call ended',
+      );
+      expect(upstream.requests.filter(({ url }) => isTokenRequest(url))).toHaveLength(4);
     });
 
     it('a refresh that fails twice fails the call with the second error (#1084)', async () => {
