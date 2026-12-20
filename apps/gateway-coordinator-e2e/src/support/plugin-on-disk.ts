@@ -1,5 +1,7 @@
 import type { Prisma, PrismaClient } from '@bge/database';
 import { PluginCategory, PluginScope } from '@bge/database';
+import { BGG_FIXTURES_DIRNAME } from '@bge/gateway-driver-boardgamegeek/testing';
+import { IGDB_FIXTURES_DIRNAME } from '@bge/gateway-driver-igdb/testing';
 import { FALLBACK_LOCALE } from '@bge/i18n';
 import { BGE_VERSION } from '@bge/version';
 import type { PluginManifest } from '@boardgamesempire/plugin-manifest';
@@ -7,7 +9,8 @@ import { resolveLocalizedString, validatePluginManifest } from '@boardgamesempir
 import { afterAll, beforeAll } from '@jest/globals';
 import { build as bundle } from 'esbuild';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import type { FixtureBuild } from './fixture-build';
@@ -22,7 +25,12 @@ import { FIRST_BUILD } from './fixture-build';
  */
 
 const FIXTURE_DIR = path.join(__dirname, '..', 'fixtures', 'in-memory-gateway-plugin');
-const STUBS_DIR = path.join(__dirname, '..', '..', '..', '..', 'libs', 'scripts', 'src', 'plugin-bundle', 'stubs');
+
+/** apps/gateway-coordinator-e2e/src/support → the workspace's `libs` and `plugins`. */
+const LIBS_DIR = path.join(__dirname, '..', '..', '..', '..', 'libs');
+const PLUGINS_DIR = path.join(__dirname, '..', '..', '..', '..', 'plugins');
+
+const STUBS_DIR = path.join(LIBS_DIR, 'scripts', 'src', 'plugin-bundle', 'stubs');
 
 /** The export condition that resolves a workspace package to its sources, as `tsconfig.base.json` names it. */
 const WORKSPACE_SOURCE_CONDITION = '@board-games-empire/backend';
@@ -123,9 +131,8 @@ export function usePluginsRoot(): () => string {
  * swapped for the stubs that `libs/scripts/src/bin/bundle-plugin.mjs` uses too
  * (#1084).
  *
- * The directory is named for a checksum of the three files. An install names
- * it for the checksum of the plugin artifact it received. Either way the name
- * is what the row records, and two builds get two directories.
+ * The directory is named for a checksum of the three files, as
+ * {@link writeArtifactDirectory} writes them.
  */
 export async function placeFixturePlugin(pluginsRoot: string, placement: FixturePlacement): Promise<PlacedPlugin> {
   const { entry, slug, build = FIRST_BUILD, manifestFields = {} } = placement;
@@ -165,18 +172,143 @@ export async function placeFixturePlugin(pluginsRoot: string, placement: Fixture
   // says follows from the build above, an ES module at `dist/index.js`.
   const descriptor = { name: slug, version: build.version, type: 'module', main: './dist/index.js' };
 
-  const manifestText = `${JSON.stringify(manifest, null, 2)}\n`;
-  const descriptorText = `${JSON.stringify(descriptor, null, 2)}\n`;
-
-  const sha256 = createHash('sha256').update(code.contents).update(manifestText).update(descriptorText).digest('hex');
-
-  const directory = path.join(pluginsRoot, slug, sha256);
-  await mkdir(path.join(directory, 'dist'), { recursive: true });
-  await writeFile(path.join(directory, 'dist', 'index.js'), code.contents);
-  await writeFile(path.join(directory, 'manifest.json'), manifestText);
-  await writeFile(path.join(directory, 'package.json'), descriptorText);
+  const sha256 = await writeArtifactDirectory(
+    pluginsRoot,
+    slug,
+    new Map<string, Buffer | string>([
+      ['dist/index.js', Buffer.from(code.contents)],
+      ['manifest.json', `${JSON.stringify(manifest, null, 2)}\n`],
+      ['package.json', `${JSON.stringify(descriptor, null, 2)}\n`],
+    ]),
+  );
 
   return { slug, version: build.version, sha256, manifest };
+}
+
+/** An official plugin, by its folder under `plugins/` (#1084). */
+export type BuiltPluginName = 'boardgamegeek' | 'igdb';
+
+export interface BuiltPluginPlacement {
+  /**
+   * Which of its bundle's entries runs as its `dist/index.js`: `index`, the
+   * plugin as it ships, or `recorded-upstream`, the same plugin answering
+   * from its driver's recorded upstream fixtures instead of the network.
+   */
+  readonly entry: 'index' | 'recorded-upstream';
+
+  readonly plugin: BuiltPluginName;
+}
+
+/**
+ * Where each official plugin's driver keeps the recorded upstream answers its
+ * test entry reads, and the folder beside `dist` the test entry reads them from.
+ */
+const RECORDED_UPSTREAM: Readonly<Record<BuiltPluginName, { readonly dirname: string; readonly source: string }>> = {
+  boardgamegeek: {
+    dirname: BGG_FIXTURES_DIRNAME,
+    source: path.join(LIBS_DIR, 'gateway', 'driver', 'boardgamegeek', 'src', 'testing', 'fixtures'),
+  },
+  igdb: {
+    dirname: IGDB_FIXTURES_DIRNAME,
+    source: path.join(LIBS_DIR, 'gateway', 'driver', 'igdb', 'src', 'testing', 'fixtures'),
+  },
+};
+
+/** Each entry's file, as the plugin's `bundle` target writes it. */
+const BUILT_ENTRY_FILES: Readonly<Record<BuiltPluginPlacement['entry'], string>> = {
+  index: path.join('dist', 'index.js'),
+  'recorded-upstream': path.join('dist-test', 'recorded-upstream.js'),
+};
+
+/**
+ * Places an official plugin as its `bundle` target built it (#1084): its
+ * plugin manifest and `package.json` as they are in `plugins/<plugin>`, and
+ * the entry's file as `dist/index.js`, under
+ * `<pluginsRoot>/<slug>/<sha256>/`. For the `recorded-upstream` entry, the
+ * driver's recorded upstream answers go in the folder beside `dist` that
+ * entry reads them from.
+ *
+ * Nothing is bundled here: the e2e's Nx target depends on each plugin's
+ * `bundle`, so the file is the one the plugin's own specs ran against. A
+ * missing file fails naming the command that builds it.
+ */
+export async function placeBuiltPlugin(pluginsRoot: string, placement: BuiltPluginPlacement): Promise<PlacedPlugin> {
+  const { plugin, entry } = placement;
+  const pluginDir = path.join(PLUGINS_DIR, plugin);
+  const entryFile = path.join(pluginDir, BUILT_ENTRY_FILES[entry]);
+
+  if (!existsSync(entryFile)) {
+    throw new Error(
+      `The ${plugin} plugin's '${entry}' entry is not built: ${entryFile} is missing. ` +
+        `Run 'npm run nx run plugin-data-gateway-${plugin}:bundle', or run this suite through its Nx e2e target, which builds it.`,
+    );
+  }
+
+  const manifestText = await readFile(path.join(pluginDir, 'manifest.json'));
+  const manifest = JSON.parse(manifestText.toString('utf8')) as Record<string, unknown>;
+  const { slug, version } = manifest;
+
+  if (typeof slug !== 'string' || typeof version !== 'string') {
+    throw new Error(`The ${plugin} plugin's manifest.json names no slug or version`);
+  }
+
+  const files = new Map<string, Buffer | string>([
+    ['dist/index.js', await readFile(entryFile)],
+    ['manifest.json', manifestText],
+    ['package.json', await readFile(path.join(pluginDir, 'package.json'))],
+  ]);
+
+  if (entry === 'recorded-upstream') {
+    const { dirname, source } = RECORDED_UPSTREAM[plugin];
+
+    for (const name of await readdir(source, { recursive: true })) {
+      const file = path.join(source, name);
+
+      if ((await stat(file)).isFile()) {
+        files.set(`${dirname}/${name.split(path.sep).join('/')}`, await readFile(file));
+      }
+    }
+  }
+
+  const sha256 = await writeArtifactDirectory(pluginsRoot, slug, files);
+
+  return { slug, version, sha256, manifest };
+}
+
+/**
+ * Writes `files`, each by its path relative to the artifact directory, into
+ * `<pluginsRoot>/<slug>/<sha256>/`, and answers the checksum. An install names
+ * the directory for the checksum of the plugin artifact it received; here it
+ * is a SHA-256 over every file written, each path then its contents, in path
+ * order. Either way the name is what the row records, and two builds get two
+ * directories.
+ */
+async function writeArtifactDirectory(
+  pluginsRoot: string,
+  slug: string,
+  files: ReadonlyMap<string, Buffer | string>,
+): Promise<string> {
+  const paths = [...files.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+
+  const hash = createHash('sha256');
+  for (const file of paths) {
+    hash
+      .update(file)
+      .update('\0')
+      .update(files.get(file) ?? '')
+      .update('\0');
+  }
+
+  const sha256 = hash.digest('hex');
+  const directory = path.join(pluginsRoot, slug, sha256);
+
+  for (const file of paths) {
+    const target = path.join(directory, ...file.split('/'));
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, files.get(file) ?? '');
+  }
+
+  return sha256;
 }
 
 /**

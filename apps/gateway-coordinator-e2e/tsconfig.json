@@ -10,7 +10,7 @@
   "include": ["jest.config.ts", "src/**/*.ts"],
   "references": [
     {
-      "path": "../../libs/gateway/driver/runtime"
+      "path": "../../libs/common/services"
     },
     {
       "path": "../../libs/api/gateway-coordinator-client"
@@ -25,7 +25,16 @@
       "path": "../../libs/common/i18n"
     },
     {
+      "path": "../../libs/gateway/driver/boardgamegeek"
+    },
+    {
       "path": "../../libs/common/shared"
+    },
+    {
+      "path": "../../libs/plugin/runtime"
+    },
+    {
+      "path": "../../libs/gateway/driver/runtime"
     },
     {
       "path": "../../libs/database"
@@ -37,7 +46,7 @@
       "path": "../../libs/common/testing-e2e"
     },
     {
-      "path": "../../libs/proto/gateway"
+      "path": "../../libs/gateway/driver/igdb"
     },
     {
       "path": "../../libs/plugin/contract"
@@ -49,10 +58,7 @@
       "path": "../../libs/gateway/driver/contract"
     },
     {
-      "path": "../../libs/plugin/runtime"
-    },
-    {
-      "path": "../../libs/common/services"
+      "path": "../../libs/proto/gateway"
     }
   ]
 }

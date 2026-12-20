@@ -144,6 +144,61 @@ describe('launchChild', () => {
     expect(fromScripts.outputTail).toEqual([fs.realpathSync(scripts)]);
   });
 
+  it('hands every output line to onLine, those before readiness included', async () => {
+    // A spec that checks what a child logged, such as that no secret value
+    // reached the coordinator's output, needs every line, not the tail the
+    // launch keeps for a boot failure (#1084).
+    const bundle = script(
+      'prints-then-ready.cjs',
+      [
+        `console.log('before readiness');`,
+        `console.error('to stderr');`,
+        `setTimeout(() => require('node:fs').writeFileSync(${JSON.stringify(path.join(scripts, 'ready'))}, ''), 100);`,
+        `setTimeout(() => console.log('after readiness'), 300);`,
+        `setInterval(() => undefined, 1_000);`,
+      ].join('\n'),
+    );
+
+    const lines: string[] = [];
+    const outcome = await launch(bundle, {
+      onLine: (line) => lines.push(line),
+      isReady: () => Promise.resolve(fs.existsSync(path.join(scripts, 'ready'))),
+    });
+
+    try {
+      expect(outcome.kind).toBe('ready');
+      expect(lines).toEqual(expect.arrayContaining(['before readiness', 'to stderr']));
+
+      // Written 300 ms in: waited for, not slept past.
+      while (!lines.includes('after readiness')) {
+        await delay(10);
+      }
+
+      expect(lines).toContain('after readiness');
+    } finally {
+      await stopChild(outcome.child);
+    }
+  });
+
+  it('hands onLine a line its child wrote in two pieces once, whole', async () => {
+    // A pipe can split a line between two chunks. Handed on as two lines, a
+    // value a spec looks for could be cut in half and missed (#1084).
+    const bundle = script(
+      'split-line.cjs',
+      [
+        `process.stdout.write('first half, ');`,
+        `setTimeout(() => { process.stdout.write('second half\\nnext line\\n'); process.exit(3); }, 100);`,
+      ].join('\n'),
+    );
+
+    const lines: string[] = [];
+    const outcome = await launch(bundle, { onLine: (line) => lines.push(line) });
+
+    expect(outcome.kind).toBe('exited');
+    expect(lines).toEqual(['first half, second half', 'next line']);
+    expect(outcome.outputTail).toEqual(['first half, second half', 'next line']);
+  });
+
   it('has stopped a child it gave up on by the time it returns', async () => {
     const outcome = await launch(script('never-ready.cjs', 'setInterval(() => undefined, 1_000);'), {
       timeoutMs: 300,

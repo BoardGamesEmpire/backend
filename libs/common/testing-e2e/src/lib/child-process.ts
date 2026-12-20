@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as net from 'node:net';
 import * as path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import { setTimeout as delay } from 'node:timers/promises';
 
 /**
@@ -79,6 +80,14 @@ export interface ChildLaunch {
   /** How the child is named in log lines and failure messages. */
   readonly label: string;
 
+  /**
+   * Called with every line the child writes, to stdout or stderr, from its
+   * first line on, readiness or not, for as long as it runs. The launch keeps
+   * only the last lines, for a boot failure; a spec that checks what a child
+   * logged, such as that no secret value reached it, needs them all (#1084).
+   */
+  readonly onLine?: (line: string) => void;
+
   readonly pollMs: number;
   readonly timeoutMs: number;
   readonly verbose: boolean;
@@ -128,6 +137,38 @@ async function settleWithin<T>(promise: Promise<T>, ms: number, fallback: T): Pr
 }
 
 /**
+ * Splits one output stream into lines, whole, however its chunks fall: a
+ * pipe can cut a line, or a multi-byte character, between two chunks. Empty
+ * lines are dropped. What is left unterminated when the stream ends is a line
+ * too.
+ */
+class OutputLines {
+  private readonly decoder = new StringDecoder('utf8');
+  private partial = '';
+
+  constructor(private readonly onLine: (line: string) => void) {}
+
+  end(): void {
+    this.split(`${this.decoder.end()}\n`);
+  }
+
+  push(chunk: Buffer): void {
+    this.split(this.decoder.write(chunk));
+  }
+
+  private split(text: string): void {
+    const pieces = `${this.partial}${text}`.split('\n');
+    this.partial = pieces.pop() ?? '';
+
+    for (const line of pieces) {
+      if (line.length > 0) {
+        this.onLine(line);
+      }
+    }
+  }
+}
+
+/**
  * Spawns `node <bundle>` and polls `isReady` until it passes, the child exits,
  * or the deadline lapses. An exit seen while a probe is out outranks what the
  * probe then answers. A probe that never settles counts as not ready, so
@@ -150,25 +191,29 @@ export async function launchChild(launch: ChildLaunch): Promise<ChildLaunchOutco
   });
 
   const outputTail: string[] = [];
-  const capture = (chunk: Buffer, sink: NodeJS.WriteStream): void => {
-    if (verbose) {
-      sink.write(chunk);
+  const keep = (line: string): void => {
+    outputTail.push(line);
+    if (outputTail.length > OUTPUT_TAIL_LINES) {
+      outputTail.shift();
     }
 
-    for (const line of chunk.toString('utf8').split('\n')) {
-      if (line.length === 0) {
-        continue;
-      }
-
-      outputTail.push(line);
-      if (outputTail.length > OUTPUT_TAIL_LINES) {
-        outputTail.shift();
-      }
-    }
+    launch.onLine?.(line);
   };
 
-  child.stdout?.on('data', (chunk: Buffer) => capture(chunk, process.stdout));
-  child.stderr?.on('data', (chunk: Buffer) => capture(chunk, process.stderr));
+  const capture = (stream: NodeJS.ReadableStream | null, sink: NodeJS.WriteStream): void => {
+    const lines = new OutputLines(keep);
+    stream?.on('data', (chunk: Buffer) => {
+      if (verbose) {
+        sink.write(chunk);
+      }
+
+      lines.push(chunk);
+    });
+    stream?.on('end', () => lines.end());
+  };
+
+  capture(child.stdout, process.stdout);
+  capture(child.stderr, process.stderr);
 
   let exited = false;
   child.once('exit', () => {
