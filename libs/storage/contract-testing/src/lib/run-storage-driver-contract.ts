@@ -102,7 +102,8 @@ export function runStorageDriverContract(
       });
 
       it('get with a range reports the whole object size', async () => {
-        const { metadata } = await driver.get('docs/alphabet.txt', { range: { start: 2, end: 5 } });
+        const { body: stream, metadata } = await driver.get('docs/alphabet.txt', { range: { start: 2, end: 5 } });
+        await drain(stream); // an unread file stream keeps its descriptor open
         expect(metadata.size).toBe(BigInt(alphabet.byteLength));
       });
     });

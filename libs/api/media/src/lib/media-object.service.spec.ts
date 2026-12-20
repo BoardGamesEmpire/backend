@@ -42,7 +42,7 @@ import { Http } from '@status/codes';
 import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Readable } from 'node:stream';
+import { PassThrough, Readable } from 'node:stream';
 import { MediaLinkService } from './link/link.service';
 import { MediaContributionService } from './media-contribution.service';
 import { MediaObjectService } from './media-object.service';
@@ -65,7 +65,7 @@ describe('MediaObjectService', () => {
   let service: MediaObjectService;
   let db: MockDatabaseService;
   let ability: MockAbilityService;
-  let storage: jest.Mocked<Pick<StorageService, 'put' | 'get' | 'delete' | 'signedUrl'>> & {
+  let storage: jest.Mocked<Pick<StorageService, 'put' | 'get' | 'head' | 'delete' | 'signedUrl'>> & {
     defaultWriteSlug: string;
   };
   let signer: jest.Mocked<Pick<MediaUrlSigner, 'verify'>>;
@@ -166,6 +166,7 @@ describe('MediaObjectService', () => {
         return stored;
       }),
       get: jest.fn(),
+      head: jest.fn(),
       delete: jest.fn().mockResolvedValue(undefined),
       signedUrl: jest.fn(),
     };
@@ -876,6 +877,7 @@ describe('MediaObjectService', () => {
       });
 
       it('refuses a range outside the file with 416 MEDIA_RANGE_NOT_SATISFIABLE, carrying the size, before reading bytes', async () => {
+        storage.head.mockResolvedValue({ ...stored, size: 10n });
         const refusal = await service.getVerifiedStream(query, { range: 'bytes=20-' }).catch((error: unknown) => error);
 
         if (!(refusal instanceof RangeNotSatisfiableException)) {
@@ -885,6 +887,34 @@ describe('MediaObjectService', () => {
         expect(refusal.getStatus()).toBe(416);
         expect(refusal).toMatchObject({ code: 'MEDIA_RANGE_NOT_SATISFIABLE', size: 10 });
         expect(storage.get).not.toHaveBeenCalled();
+        expect(storage.head).toHaveBeenCalledWith({ driverSlug: 'localdisk', driverKey: 'users/u/m1' });
+      });
+
+      // A 416 says the file is whole and only the offset is wrong, which is
+      // false of a file that is gone or cut short; those answer as a request
+      // without a range does (#62).
+      it('answers 404, not 416, when the bytes behind an unsatisfiable range are missing', async () => {
+        storage.head.mockRejectedValue(new ObjectNotFoundError('users/u/m1'));
+
+        await expect(service.getVerifiedStream(query, { range: 'bytes=20-' })).rejects.toBeInstanceOf(
+          NotFoundException,
+        );
+      });
+
+      it('answers 404, not 416, when the driver behind an unsatisfiable range is no longer configured (#100)', async () => {
+        storage.head.mockRejectedValue(new DriverNotRegisteredError('localdisk'));
+
+        await expect(service.getVerifiedStream(query, { range: 'bytes=20-' })).rejects.toBeInstanceOf(
+          NotFoundException,
+        );
+      });
+
+      it('answers 404, not 416, when the bytes behind an unsatisfiable range differ in size from the row', async () => {
+        storage.head.mockResolvedValue({ ...stored, size: 4n });
+
+        await expect(service.getVerifiedStream(query, { range: 'bytes=20-' })).rejects.toBeInstanceOf(
+          NotFoundException,
+        );
       });
 
       it('checks the signature before it answers a range, so a bad signature is never a 416', async () => {
@@ -910,6 +940,24 @@ describe('MediaObjectService', () => {
 
       await expect(service.getVerifiedStream(query)).rejects.toBeInstanceOf(NotFoundException);
       expect(body.destroyed).toBe(true);
+    });
+
+    // A file stream opens after `get` returns, so a file removed in between
+    // errors after the refusal; with no listener that error ends the process (#62).
+    it('keeps an error from the refused body after the size refusal from reaching the process (#62)', async () => {
+      signer.verify.mockResolvedValue(undefined);
+      const body = new PassThrough();
+      storage.get.mockResolvedValue({ body, metadata: { ...stored, size: 4n } });
+      db.mediaObject.findUnique.mockResolvedValue({
+        ownerId: MOCK_ACTING_USER_ID,
+        mimeType: 'application/pdf',
+        originalName: 'a.pdf',
+        sizeBytes: 10n,
+        checksum: 'abc123',
+      } as never);
+
+      await expect(service.getVerifiedStream(query)).rejects.toBeInstanceOf(NotFoundException);
+      expect(() => body.emit('error', new Error('ENOENT'))).not.toThrow();
     });
 
     it('404s when the recorded driver is no longer configured (#100)', async () => {

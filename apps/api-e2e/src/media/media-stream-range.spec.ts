@@ -141,6 +141,44 @@ describe('signed media download ranges', () => {
     expect(response.headers['content-range']).toBe('bytes */10');
   });
 
+  // Range handling is defined only for GET (RFC 9110 §14.2), and Express
+  // routes HEAD to the GET handler, so HEAD describes the whole file.
+  it('answers HEAD with the whole file however its Range reads', async () => {
+    const response = await request(baseUrl).head(streamTarget).set({ Range: 'bytes=2-5' }).expect(200);
+
+    expect(response.headers['content-length']).toBe('10');
+    expect(response.headers['content-range']).toBeUndefined();
+  });
+
+  it('answers HEAD with a range past the end as the whole file, not 416', async () => {
+    await request(baseUrl).head(streamTarget).set({ Range: 'bytes=20-' }).expect(200);
+  });
+
+  describe('from another origin', () => {
+    const origin = new URL(baseUrl).origin;
+
+    it('lets a browser preflight Range and If-Range, which it must for a suffix range or a validator', async () => {
+      const response = await request(baseUrl)
+        .options(streamTarget)
+        .set({
+          Origin: origin,
+          'Access-Control-Request-Method': 'GET',
+          'Access-Control-Request-Headers': 'range,if-range',
+        })
+        .expect(204);
+
+      const allowed = String(response.headers['access-control-allow-headers']).toLowerCase().split(',');
+      expect(allowed).toEqual(expect.arrayContaining(['range', 'if-range']));
+    });
+
+    it('shows a script the entity tag and Content-Range it needs to resume', async () => {
+      const response = await download({ Origin: origin, Range: 'bytes=2-5' }).expect(206);
+
+      const exposed = String(response.headers['access-control-expose-headers']).toLowerCase().split(',');
+      expect(exposed).toEqual(expect.arrayContaining(['etag', 'content-range', 'accept-ranges']));
+    });
+  });
+
   describe('If-Range', () => {
     it('answers the whole file when the validator is a stale entity tag', async () => {
       const response = await download({ Range: 'bytes=2-5', 'If-Range': '"stale"' }).expect(200);

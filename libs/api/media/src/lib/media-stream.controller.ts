@@ -1,8 +1,8 @@
-import { Controller, Get, Header, Headers, Query, Res, StreamableFile, UseFilters } from '@nestjs/common';
+import { Controller, Get, Header, Headers, Query, Req, Res, StreamableFile, UseFilters } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { Http } from '@status/codes';
 import { AllowAnonymous } from '@thallesp/nestjs-better-auth';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import { from, throwError } from 'rxjs';
 import { catchError, map } from 'rxjs/operators';
 import { StreamMediaQueryDto } from './dto';
@@ -18,7 +18,9 @@ import { RangeNotSatisfiableException } from './range/range-not-satisfiable.exce
  *
  * Answers single-range `Range` requests with 206 (#62). The stored checksum is
  * the strong `ETag`, and a range outside the file is a 416 whose
- * `Content-Range` names the size.
+ * `Content-Range` names the size. Express also routes HEAD here, and range
+ * handling is defined only for GET (RFC 9110 §14.2), so a HEAD request is
+ * answered as the whole file whatever its `Range` says.
  */
 @ApiTags('media')
 @UseFilters(StorageExceptionFilter)
@@ -34,9 +36,12 @@ export class MediaStreamController {
     @Query() query: StreamMediaQueryDto,
     @Headers('range') range: string | undefined,
     @Headers('if-range') ifRange: string | undefined,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
-    return from(this.media.getVerifiedStream(query, { range, ifRange })).pipe(
+    const rangeHeaders = req.method === 'GET' ? { range, ifRange } : {};
+
+    return from(this.media.getVerifiedStream(query, rangeHeaders)).pipe(
       map(({ stream, contentType, contentDisposition, size, etag, range: served }) => {
         res.setHeader('ETag', etag);
 

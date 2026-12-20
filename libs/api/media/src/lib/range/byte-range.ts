@@ -65,7 +65,7 @@ export function resolveByteRange(
     return FULL;
   }
 
-  return first === '' ? resolveSuffix(Number(last), size) : resolveBounds(Number(first), last, size);
+  return first === '' ? resolveSuffix(Number(last), size) : resolveBounds(first, last, size);
 }
 
 /** `bytes=-n`: the last `n` bytes. A suffix too large to count is still longer than the file, so it selects the whole file. */
@@ -77,13 +77,18 @@ function resolveSuffix(length: number, size: number): RangeOutcome {
   return { kind: 'partial', range: { start: Math.max(size - length, 0), end: size - 1 } };
 }
 
-/** `bytes=a-b` and `bytes=a-`. */
-function resolveBounds(start: number, last: string, size: number): RangeOutcome {
-  const end = last === '' ? Number.POSITIVE_INFINITY : Number(last);
-  if (end < start) {
+/**
+ * `bytes=a-b` and `bytes=a-`. The bounds are ordered as written, before either
+ * becomes a `Number`: two bounds past 2^53 can round to the same double, and a
+ * reversed pair must still be ignored rather than refused.
+ */
+function resolveBounds(first: string, last: string, size: number): RangeOutcome {
+  if (last !== '' && BigInt(last) < BigInt(first)) {
     return FULL; // invalid, so ignored (RFC 9110 §14.1.2)
   }
 
+  const start = Number(first);
+  const end = last === '' ? Number.POSITIVE_INFINITY : Number(last);
   if (!Number.isSafeInteger(start) || start >= size) {
     return UNSATISFIABLE;
   }
