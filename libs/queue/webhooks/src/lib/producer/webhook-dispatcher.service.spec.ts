@@ -128,7 +128,7 @@ describe('WebhookDispatcherService', () => {
           ],
         }),
         // The key a subscription was made through is judged too (#723).
-        select: { id: true, createdById: true, apiKeyId: true },
+        select: { id: true, createdById: true, apiKeyId: true, householdId: true },
       }),
     );
   });
@@ -147,8 +147,8 @@ describe('WebhookDispatcherService', () => {
 
   it('enqueues one delivery per visible subscription with retry/backoff options', async () => {
     db.webhookSubscription.findMany.mockResolvedValue([
-      { id: 'sub-1', createdById: 'owner-1', apiKeyId: null },
-      { id: 'sub-2', createdById: 'owner-2', apiKeyId: null },
+      { id: 'sub-1', createdById: 'owner-1', apiKeyId: null, householdId: null },
+      { id: 'sub-2', createdById: 'owner-2', apiKeyId: null, householdId: null },
     ] as WebhookSubscription[]);
 
     await dispatch(WebhookEventType.EventCreated, event());
@@ -172,7 +172,7 @@ describe('WebhookDispatcherService', () => {
 
   it('derives a deterministic jobId/deliveryId from a stable occurrenceId (idempotent dispatch)', async () => {
     db.webhookSubscription.findMany.mockResolvedValue([
-      { id: 'sub-1', createdById: 'owner-1', apiKeyId: null } as WebhookSubscription,
+      { id: 'sub-1', createdById: 'owner-1', apiKeyId: null, householdId: null } as WebhookSubscription,
     ]);
 
     await dispatch(WebhookEventType.EventCreated, event({ occurrenceId: 'mutation-42' }));
@@ -187,7 +187,7 @@ describe('WebhookDispatcherService', () => {
 
   it('falls back to a random jobId when no occurrenceId is supplied', async () => {
     db.webhookSubscription.findMany.mockResolvedValue([
-      { id: 'sub-1', createdById: 'owner-1', apiKeyId: null } as WebhookSubscription,
+      { id: 'sub-1', createdById: 'owner-1', apiKeyId: null, householdId: null } as WebhookSubscription,
     ]);
 
     await dispatch(WebhookEventType.EventCreated, event());
@@ -199,7 +199,7 @@ describe('WebhookDispatcherService', () => {
 
   it("builds each subscriber's ability from the graph the database holds now, never the cache (#732)", async () => {
     db.webhookSubscription.findMany.mockResolvedValue([
-      { id: 'sub-1', createdById: 'owner-1', apiKeyId: null } as WebhookSubscription,
+      { id: 'sub-1', createdById: 'owner-1', apiKeyId: null, householdId: null } as WebhookSubscription,
     ]);
     const graph = { id: 'owner-1' } as UserWithRoles;
     permissions.loadUserRoleGraphs.mockResolvedValue(new Map([['owner-1', graph]]));
@@ -213,9 +213,9 @@ describe('WebhookDispatcherService', () => {
   // One read for many subscribers, not one each: an event can have many (#732).
   it('reads the graphs of every distinct subscriber in one read per fan-out (#732)', async () => {
     db.webhookSubscription.findMany.mockResolvedValue([
-      { id: 'sub-1', createdById: 'owner-1', apiKeyId: null },
-      { id: 'sub-2', createdById: 'owner-2', apiKeyId: null },
-      { id: 'sub-3', createdById: 'owner-1', apiKeyId: null },
+      { id: 'sub-1', createdById: 'owner-1', apiKeyId: null, householdId: null },
+      { id: 'sub-2', createdById: 'owner-2', apiKeyId: null, householdId: null },
+      { id: 'sub-3', createdById: 'owner-1', apiKeyId: null, householdId: null },
     ] as WebhookSubscription[]);
 
     await dispatch(WebhookEventType.EventCreated, event());
@@ -229,6 +229,7 @@ describe('WebhookDispatcherService', () => {
       id: `sub-${i}`,
       createdById: `owner-${i}`,
       apiKeyId: null,
+      householdId: null,
     })) as WebhookSubscription[];
 
   // A graph is large and grows with its user's events, so the graphs held at
@@ -256,7 +257,7 @@ describe('WebhookDispatcherService', () => {
 
   it('skips a banned or deleted subscriber, who has no graph, without a visibility query (#906)', async () => {
     db.webhookSubscription.findMany.mockResolvedValue([
-      { id: 'sub-1', createdById: 'owner-1', apiKeyId: null } as WebhookSubscription,
+      { id: 'sub-1', createdById: 'owner-1', apiKeyId: null, householdId: null } as WebhookSubscription,
     ]);
     permissions.loadUserRoleGraphs.mockResolvedValue(new Map());
 
@@ -273,7 +274,7 @@ describe('WebhookDispatcherService', () => {
     // it (#266).
     it("judges it by its creator's ability and the key's, the key read from the database", async () => {
       db.webhookSubscription.findMany.mockResolvedValue([
-        { id: 'sub-1', createdById: 'owner-1', apiKeyId: 'key-1' },
+        { id: 'sub-1', createdById: 'owner-1', apiKeyId: 'key-1', householdId: null },
       ] as WebhookSubscription[]);
       const keyGraph = keyGraphOf('key-1');
       permissions.loadApiKeyScopeGraphs.mockResolvedValue(new Map([['key-1', keyGraph]]));
@@ -293,10 +294,10 @@ describe('WebhookDispatcherService', () => {
 
     it('reads the keys of a batch in one read', async () => {
       db.webhookSubscription.findMany.mockResolvedValue([
-        { id: 'sub-1', createdById: 'owner-1', apiKeyId: 'key-1' },
-        { id: 'sub-2', createdById: 'owner-2', apiKeyId: 'key-2' },
-        { id: 'sub-3', createdById: 'owner-1', apiKeyId: 'key-1' },
-        { id: 'sub-4', createdById: 'owner-2', apiKeyId: null },
+        { id: 'sub-1', createdById: 'owner-1', apiKeyId: 'key-1', householdId: null },
+        { id: 'sub-2', createdById: 'owner-2', apiKeyId: 'key-2', householdId: null },
+        { id: 'sub-3', createdById: 'owner-1', apiKeyId: 'key-1', householdId: null },
+        { id: 'sub-4', createdById: 'owner-2', apiKeyId: null, householdId: null },
       ] as WebhookSubscription[]);
 
       await dispatch(WebhookEventType.EventCreated, event());
@@ -307,7 +308,7 @@ describe('WebhookDispatcherService', () => {
 
     it('delivers nothing once its key is deleted, disabled or expired, without a visibility query', async () => {
       db.webhookSubscription.findMany.mockResolvedValue([
-        { id: 'sub-1', createdById: 'owner-1', apiKeyId: 'key-1' },
+        { id: 'sub-1', createdById: 'owner-1', apiKeyId: 'key-1', householdId: null },
       ] as WebhookSubscription[]);
       permissions.loadApiKeyScopeGraphs.mockResolvedValue(new Map());
 
@@ -321,7 +322,7 @@ describe('WebhookDispatcherService', () => {
     // owner. A row that does anyway fails closed.
     it("delivers nothing through a key that isn't its creator's own, without a visibility query", async () => {
       db.webhookSubscription.findMany.mockResolvedValue([
-        { id: 'sub-1', createdById: 'owner-1', apiKeyId: 'key-2' },
+        { id: 'sub-1', createdById: 'owner-1', apiKeyId: 'key-2', householdId: null },
       ] as WebhookSubscription[]);
 
       await dispatch(WebhookEventType.EventCreated, event());
@@ -333,9 +334,9 @@ describe('WebhookDispatcherService', () => {
 
     it("builds a creator's ability once, however many keys they made webhook subscriptions through", async () => {
       db.webhookSubscription.findMany.mockResolvedValue([
-        { id: 'sub-session', createdById: 'owner-1', apiKeyId: null },
-        { id: 'sub-key-a', createdById: 'owner-1', apiKeyId: 'key-a' },
-        { id: 'sub-key-b', createdById: 'owner-1', apiKeyId: 'key-b' },
+        { id: 'sub-session', createdById: 'owner-1', apiKeyId: null, householdId: null },
+        { id: 'sub-key-a', createdById: 'owner-1', apiKeyId: 'key-a', householdId: null },
+        { id: 'sub-key-b', createdById: 'owner-1', apiKeyId: 'key-b', householdId: null },
       ] as WebhookSubscription[]);
       permissions.loadApiKeyScopeGraphs.mockResolvedValue(
         new Map([
@@ -358,8 +359,18 @@ describe('WebhookDispatcherService', () => {
       ['the key’s first', ['sub-key', 'sub-session']],
     ])('does not let one owner’s session and key subscriptions answer for each other (%s)', async (_order, order) => {
       const rows: Record<string, WebhookSubscription> = {
-        'sub-session': { id: 'sub-session', createdById: 'owner-1', apiKeyId: null } as WebhookSubscription,
-        'sub-key': { id: 'sub-key', createdById: 'owner-1', apiKeyId: 'key-1' } as WebhookSubscription,
+        'sub-session': {
+          id: 'sub-session',
+          createdById: 'owner-1',
+          apiKeyId: null,
+          householdId: null,
+        } as WebhookSubscription,
+        'sub-key': {
+          id: 'sub-key',
+          createdById: 'owner-1',
+          apiKeyId: 'key-1',
+          householdId: null,
+        } as WebhookSubscription,
       };
       db.webhookSubscription.findMany.mockResolvedValue(order.map((id) => rows[id]));
       // The owner reaches the subject; the key does not.
@@ -372,7 +383,7 @@ describe('WebhookDispatcherService', () => {
 
     it('delivers nothing to a banned owner, even through a usable key (#906)', async () => {
       db.webhookSubscription.findMany.mockResolvedValue([
-        { id: 'sub-1', createdById: 'owner-1', apiKeyId: 'key-1' },
+        { id: 'sub-1', createdById: 'owner-1', apiKeyId: 'key-1', householdId: null },
       ] as WebhookSubscription[]);
       permissions.loadUserRoleGraphs.mockResolvedValue(new Map());
 
@@ -385,9 +396,9 @@ describe('WebhookDispatcherService', () => {
 
     it("still delivers its batch's session-made webhook subscriptions when the keys fail to read", async () => {
       db.webhookSubscription.findMany.mockResolvedValue([
-        { id: 'sub-key', createdById: 'owner-1', apiKeyId: 'key-1' },
-        { id: 'sub-session', createdById: 'owner-1', apiKeyId: null },
-        { id: 'sub-other', createdById: 'owner-2', apiKeyId: null },
+        { id: 'sub-key', createdById: 'owner-1', apiKeyId: 'key-1', householdId: null },
+        { id: 'sub-session', createdById: 'owner-1', apiKeyId: null, householdId: null },
+        { id: 'sub-other', createdById: 'owner-2', apiKeyId: null, householdId: null },
       ] as WebhookSubscription[]);
       permissions.loadApiKeyScopeGraphs.mockRejectedValueOnce(new Error('db blip'));
 
@@ -414,7 +425,7 @@ describe('WebhookDispatcherService', () => {
 
   it('does not enqueue for a subscription whose owner cannot see the subject', async () => {
     db.webhookSubscription.findMany.mockResolvedValue([
-      { id: 'sub-1', createdById: 'owner-1', apiKeyId: null } as WebhookSubscription,
+      { id: 'sub-1', createdById: 'owner-1', apiKeyId: null, householdId: null } as WebhookSubscription,
     ]);
     visibility.isVisibleTo.mockResolvedValue(false);
 
@@ -431,7 +442,7 @@ describe('WebhookDispatcherService', () => {
       requiredAction: Action.update,
     });
     db.webhookSubscription.findMany.mockResolvedValue([
-      { id: 'sub-1', createdById: 'owner-1', apiKeyId: null } as WebhookSubscription,
+      { id: 'sub-1', createdById: 'owner-1', apiKeyId: null, householdId: null } as WebhookSubscription,
     ]);
 
     await dispatch(WebhookEventType.EventUpdated, event());
@@ -444,7 +455,7 @@ describe('WebhookDispatcherService', () => {
 
   it('checks a delete against the deleted row, still for read (#538)', async () => {
     db.webhookSubscription.findMany.mockResolvedValue([
-      { id: 'sub-1', createdById: 'owner-1', apiKeyId: null } as WebhookSubscription,
+      { id: 'sub-1', createdById: 'owner-1', apiKeyId: null, householdId: null } as WebhookSubscription,
     ]);
 
     await dispatch(WebhookEventType.EventDeleted, event());
@@ -458,7 +469,7 @@ describe('WebhookDispatcherService', () => {
 
   it('checks every other event against the live row', async () => {
     db.webhookSubscription.findMany.mockResolvedValue([
-      { id: 'sub-1', createdById: 'owner-1', apiKeyId: null } as WebhookSubscription,
+      { id: 'sub-1', createdById: 'owner-1', apiKeyId: null, householdId: null } as WebhookSubscription,
     ]);
 
     await dispatch(WebhookEventType.EventCreated, event());
@@ -469,10 +480,91 @@ describe('WebhookDispatcherService', () => {
     });
   });
 
+  /**
+   * #727. Creating or reactivating a webhook subscription that names a
+   * household needs its creator to see the household, so dispatch asks too,
+   * and the reads' WEBHOOK_SUBSCRIPTION_HOUSEHOLD_FORBIDDEN means what it says.
+   */
+  describe('a webhook subscription that names a household (#727)', () => {
+    const scoped = (id: string, createdById = 'owner-1') =>
+      ({ id, createdById, apiKeyId: null, householdId: 'hh-1' }) as WebhookSubscription;
+
+    it('delivers nothing once its creator can no longer see the household, though they see the subject', async () => {
+      db.webhookSubscription.findMany.mockResolvedValue([scoped('sub-1')]);
+      visibility.isVisibleTo.mockImplementation(async (subject) => subject !== ResourceType.Household);
+
+      await dispatch(WebhookEventType.EventCreated, event());
+
+      expect(visibility.isVisibleTo).toHaveBeenCalledWith(ResourceType.Household, 'hh-1', [ability], {
+        subjectDeleted: false,
+      });
+      expect(queue.add).not.toHaveBeenCalled();
+    });
+
+    it('still delivers the same subscriber’s webhook subscriptions that name no household', async () => {
+      db.webhookSubscription.findMany.mockResolvedValue([
+        scoped('sub-scoped'),
+        { id: 'sub-open', createdById: 'owner-1', apiKeyId: null, householdId: null } as WebhookSubscription,
+      ]);
+      visibility.isVisibleTo.mockImplementation(async (subject) => subject !== ResourceType.Household);
+
+      await dispatch(WebhookEventType.EventCreated, event());
+
+      expect(queue.add.mock.calls.map(([, job]) => job.subscriptionId)).toEqual(['sub-open']);
+    });
+
+    it('asks once per subscriber and key, however many of their webhook subscriptions name it', async () => {
+      db.webhookSubscription.findMany.mockResolvedValue([scoped('sub-1'), scoped('sub-2')]);
+
+      await dispatch(WebhookEventType.EventCreated, event());
+
+      expect(visibility.isVisibleTo).toHaveBeenCalledTimes(2);
+      expect(queue.add).toHaveBeenCalledTimes(2);
+    });
+
+    it('asks nothing of the household when the subject is already out of reach', async () => {
+      db.webhookSubscription.findMany.mockResolvedValue([scoped('sub-1')]);
+      visibility.isVisibleTo.mockResolvedValue(false);
+
+      await dispatch(WebhookEventType.EventCreated, event());
+
+      expect(visibility.isVisibleTo).toHaveBeenCalledTimes(1);
+      expect(visibility.isVisibleTo).not.toHaveBeenCalledWith(
+        ResourceType.Household,
+        expect.anything(),
+        expect.anything(),
+        expect.anything(),
+      );
+    });
+
+    it('reads the deleted household for an event that fires after a delete', async () => {
+      db.webhookSubscription.findMany.mockResolvedValue([scoped('sub-1')]);
+
+      await dispatch(WebhookEventType.EventDeleted, event());
+
+      expect(visibility.isVisibleTo).toHaveBeenCalledWith(ResourceType.Household, 'hh-1', [ability], {
+        subjectDeleted: true,
+      });
+      expect(queue.add).toHaveBeenCalledTimes(1);
+    });
+
+    it('judges the household through the key the webhook subscription records', async () => {
+      db.webhookSubscription.findMany.mockResolvedValue([
+        { id: 'sub-1', createdById: 'owner-1', apiKeyId: 'key-1', householdId: 'hh-1' } as WebhookSubscription,
+      ]);
+
+      await dispatch(WebhookEventType.EventCreated, event());
+
+      expect(visibility.isVisibleTo).toHaveBeenCalledWith(ResourceType.Household, 'hh-1', [ability, keyAbility], {
+        subjectDeleted: false,
+      });
+    });
+  });
+
   it('carries the CLS actor when present', async () => {
     auditContext.getActor.mockReturnValue({ kind: 'user', userId: 'user-7' });
     db.webhookSubscription.findMany.mockResolvedValue([
-      { id: 'sub-1', createdById: 'owner-1', apiKeyId: null } as WebhookSubscription,
+      { id: 'sub-1', createdById: 'owner-1', apiKeyId: null, householdId: null } as WebhookSubscription,
     ]);
 
     await dispatch(WebhookEventType.EventCreated, event());
@@ -491,9 +583,9 @@ describe('WebhookDispatcherService', () => {
 
   it('isolates a failed enqueue so the remaining subscribers still receive the event', async () => {
     db.webhookSubscription.findMany.mockResolvedValue([
-      { id: 'sub-1', createdById: 'owner-1', apiKeyId: null },
-      { id: 'sub-2', createdById: 'owner-2', apiKeyId: null },
-      { id: 'sub-3', createdById: 'owner-3', apiKeyId: null },
+      { id: 'sub-1', createdById: 'owner-1', apiKeyId: null, householdId: null },
+      { id: 'sub-2', createdById: 'owner-2', apiKeyId: null, householdId: null },
+      { id: 'sub-3', createdById: 'owner-3', apiKeyId: null, householdId: null },
     ] as WebhookSubscription[]);
     // sub-2's enqueue fails (transient Redis blip); sub-1 and sub-3 must still enqueue.
     queue.add

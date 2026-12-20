@@ -4,6 +4,7 @@ import { QuotaModule } from '@bge/quota';
 import { ServicesModule } from '@bge/services';
 import { WebhooksModule } from '@bge/webhooks';
 import { Module } from '@nestjs/common';
+import { WebhookDeliveryJudge } from './webhook-delivery-judge';
 import { WebhookSubscriptionController } from './webhook-subscription.controller';
 import { WebhookSubscriptionService } from './webhook-subscription.service';
 
@@ -17,7 +18,7 @@ import { WebhookSubscriptionService } from './webhook-subscription.service';
 @Module({
   imports: [DatabaseModule, PermissionsModule, QuotaModule, ServicesModule, WebhooksModule],
   controllers: [WebhookSubscriptionController],
-  providers: [WebhookSubscriptionService],
+  providers: [WebhookSubscriptionService, WebhookDeliveryJudge],
   exports: [WebhookSubscriptionService],
 })
 export class WebhookSubscriptionModule {}
