@@ -1,0 +1,130 @@
+# Writing a plugin DataGateway
+
+This guide is for someone writing a plugin that adds a DataGateway: a plugin
+whose category is `data-gateway`. It walks through the choices that trip
+authors up, and points at the two official plugins as worked examples
+(#1356, #1084):
+
+- BoardGameGeek: `plugins/boardgamegeek/src/plugin.ts`
+- IGDB: `plugins/igdb/src/plugin.ts`
+
+The general rules for every plugin live in the
+[plugin contract README](../libs/plugin/contract/README.md). The
+[plugin toolkit README](../libs/plugin/toolkit/README.md) covers `bge-plugin`,
+the command that validates and builds a plugin artifact.
+
+## Module format
+
+A plugin is an ES module whose `export default` is the plugin's factory.
+
+- Each official plugin has `"type": "module"` in its `package.json` and an
+  `src/index.ts` that default-exports the factory, for example
+  `export default createIgdbPlugin({ ... })` in `plugins/igdb/src/index.ts`.
+- The bundler writes ES module output (`format: 'esm'` in
+  `libs/scripts/src/bin/bundle-plugin.mjs`) and bundles everything the plugin
+  runs into one file. A separate process can't read a dependency from anywhere
+  else, so the plugin has no runtime dependencies.
+- The server loads the file with `import()` and takes the module's `default`
+  (`libs/plugin/runtime/src/lib/loader/plugin-factory-of.ts`). If that isn't a
+  function, the load fails with a `PluginModuleShapeError`.
+- A CommonJS module imported this way arrives with its own `default` wrapped
+  once more, as `default.default`. The loader unwraps that one level when
+  `default` is an object whose own `default` is a function. Don't rely on it:
+  write an ES module. Whether the loader should keep accepting that shape is
+  still open (#1356).
+
+## The driver factory
+
+The plugin's default export is a plugin factory. The server calls it once with
+a `PluginContext`, and it returns the driver factory: the function the server
+calls whenever it needs a driver for the plugin's DataGateway.
+
+- **A new driver on each call.** The server disposes every driver it is
+  handed, so the driver factory must never return the same one twice. Both
+  official plugins build a new driver inside the returned function.
+- **It may be async.** `plugins/igdb/src/plugin.ts` awaits `driver.start()`
+  before it returns, because the driver fetches its first access token from
+  Twitch there. A token Twitch refuses fails the build, so the server sees a
+  plugin that can't reach IGDB instead of a driver that fails every call.
+  `plugins/boardgamegeek/src/plugin.ts` returns its driver straight away.
+- **Call `start()` inside the factory.** Hand the server a driver that is
+  ready. If `start()` throws, dispose the driver before you rethrow, as IGDB's
+  does, because the server never sees a driver that didn't come back.
+- **The build has 30 seconds.** A driver factory that takes longer fails with
+  `PluginDataGatewayBuildTimeoutError`
+  (`PLUGIN_DRIVER_BUILD_TIMEOUT_MS` in
+  `libs/gateway/plugin-host/src/lib/plugin-data-gateway.source.ts`). Do slow
+  work, if you must, in a way that fits that limit.
+- **Operations are found by name.** The driver is an object whose methods are
+  its operations, or a function carrying them as properties. A `Proxy` that
+  makes up methods its keys don't list is refused.
+
+## The upstream
+
+An upstream is the external service your DataGateway draws its data from. A
+plugin reaches it with `context.http.fetch` and nothing else.
+
+- **`context.http.fetch` only.** In a separate process Node refuses every
+  other way out, `fetch` and sockets included. The official plugins' shipped
+  entries pass `context.http.fetch` to the driver as its upstream `fetch`
+  (`fetchOf: (context) => context.http.fetch` in each `src/index.ts`).
+- **Declared hosts only.** List every host in the manifest's
+  `network.outboundDomains`; IGDB declares `api.igdb.com` and `id.twitch.tv`
+  in `plugins/igdb/manifest.json`. A request to any other host is refused with
+  `PLUGIN_OUTBOUND_DOMAIN_NOT_DECLARED`.
+- **Redirects count.** The check runs on the first address and on every
+  redirect, so a redirect to a host you didn't declare is refused too
+  (`libs/plugin/contract/src/lib/context/plugin-http.ts`). The server's
+  outbound HTTP policy applies on top.
+- **Pass an abort signal on every call.** `PluginHttpRequest` takes a
+  `signal`, and a cancelled request rejects with the signal's reason. The
+  official drivers pass one on each request, so the server can cancel a slow
+  search, and the IGDB token request carries its own timeout.
+- **Test against recorded answers.** The plugin's `src/plugin.ts` takes the
+  fetch as an option. The test entry hands the driver a fetch backed by
+  recorded fixtures (`src/testing/recorded-upstream.ts` in each plugin), so
+  tests never touch the network.
+
+## Credentials
+
+A credential is a plugin secret the server admin saves for your plugin,
+declared under `config.server.secrets` in the manifest. See `clientId` and
+`clientSecret` in `plugins/igdb/manifest.json`.
+
+- **Read it on each request.** Call `context.secrets.current()` when you need
+  the value, as `requiredSecret` does in each `src/plugin.ts`. Never copy the
+  value when the driver is built. A server admin can save a new key, or clear
+  one, while the driver runs, and reading on each use is what lets the change
+  reach it. The official drivers take a getter for this: `apiKey: () => string`
+  in the BoardGameGeek driver, `credentials: () => IgdbCredentials` in IGDB's.
+- **A missing credential fails by name.** `requiredSecret` throws
+  `The 'apiKey' secret is not set` when the value is absent or empty. It names
+  the secret and never quotes a value, so a request never goes out with
+  `undefined` in its authorization header.
+
+## Bundling
+
+The official plugins' `bundle` target writes the bundled `dist/index.js` with
+esbuild, through `libs/scripts/src/bin/bundle-plugin.mjs`. `bge-plugin build`,
+which their `artifact` target runs, then packages that into the plugin
+artifact in `bge-artifacts/`.
+
+- **The `@nestjs/microservices` stub.** The generated DataGateway protos
+  import `@nestjs/microservices` for the controllers a NestJS server mounts.
+  A plugin mounts none, and uses the protos only for their enums. The bundler
+  aliases that package to `libs/scripts/src/plugin-bundle/stubs/nestjs-microservices.ts`,
+  so the real package, and the NestJS it needs, stay out of the bundle.
+  The stub's decorators throw if shipped code ever applies one.
+- **This is temporary.** The stub stays until #1353.
+- **A missing stub export fails the build.** If esbuild reports an import the
+  stub doesn't export, add it to the stub.
+
+## What a separate process changes
+
+Data-gateway plugins run in a child process of the server unless a server
+admin overrides that. ADR 0010 explains why, and its section
+[How a plugin sees the difference](adr/0010-plugins-run-in-a-child-process-without-network-access.md#how-a-plugin-sees-the-difference)
+lists the edges: work started after a call has ended is refused, an emit
+payload must survive the structured clone, a dispose hook gets less time, and
+a driver's operations must be found by name. Write a plugin that works in both
+modes.

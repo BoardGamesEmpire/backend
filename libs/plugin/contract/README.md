@@ -4,6 +4,8 @@ The contract a plugin is written against: the factory it exports by default
 (`PluginFactory`), the `PluginContext` the server hands that factory, and the
 errors and constants a plugin reads.
 
+For a plugin DataGateway in particular, see the [plugin author guide](../../../docs/PLUGIN_AUTHOR_GUIDE.md).
+
 ## Where a plugin runs
 
 The server decides where a plugin's code runs, its execution mode, each time
