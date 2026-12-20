@@ -34,6 +34,7 @@ It names no execution mode, so the server runs it in its own process.
 | `package.json`, `package-lock.json` | What `bge-plugin build` needs. The plugin has no dependencies: the bundle carries everything it runs. |
 | `src/index.ts`                      | The entry: the plugin over `context.http.fetch`.                                                      |
 | `src/testing/recorded-upstream.ts`  | The same plugin over IGDB's recorded answers. The coordinator e2e loads it. Never shipped.            |
+| `src/testing/expiring-token.ts`     | The test entry's one scenario: a token refresh whose starting call ends first, for the e2e.           |
 
 `manifest.json` and `package.json` carry the same version, which a spec holds
 them to until `bge-plugin` checks it itself (#1855). Change both together.
