@@ -14,7 +14,11 @@ import { NotificationsService } from '@bge/notifications-service';
 import { Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { AttendeeEvents } from '../attendee/constants';
-import type { AttendeeRemovedEvent, AttendeeStatusUpdatedEvent } from '../attendee/events/attendee.events';
+import type {
+  AttendeeRemovedEvent,
+  AttendeeRoleChangedEvent,
+  AttendeeStatusUpdatedEvent,
+} from '../attendee/events/attendee.events';
 import { EventEvents } from '../constants/event-events.constant';
 import type { EventCreatedEvent, EventDeletedEvent } from '../events/event.events';
 import { receivedEventInviteWhere } from '../invite/received-event-invites';
@@ -287,6 +291,38 @@ export class EventNotificationListener {
       });
     } catch (err) {
       logFailure(this.logger, `Failed to notify on AttendeeRemoved eventId=${eventId}`, err);
+    }
+  }
+
+  /**
+   * The attendee whose event role someone else changed is told (#1171). One
+   * who changed their own knows, and one without an account has nobody to tell.
+   */
+  @OnEvent(AttendeeEvents.AttendeeRoleChanged, { async: true })
+  async onAttendeeRoleChanged(event: AttendeeRoleChangedEvent): Promise<void> {
+    const { eventId, role, userId } = event.after;
+
+    if (userId === null || userId === event.actingUserId || role === null) {
+      return this.logger.debug(`No notification needed for AttendeeRoleChanged eventId=${eventId}`);
+    }
+
+    try {
+      const [eventRecord, changedByName] = await Promise.all([
+        this.db.event.findUnique({ where: { id: eventId }, select: { title: true } }),
+        this.nameOf(event.actingUserId),
+      ]);
+
+      if (!eventRecord) {
+        return this.logger.warn(`Event not found for AttendeeRoleChanged notification, eventId=${eventId}`);
+      }
+
+      await this.notifications.create({
+        userId,
+        type: NotificationType.EventRoleChanged,
+        payload: { eventId, eventTitle: eventRecord.title, role, changedByName },
+      });
+    } catch (err) {
+      logFailure(this.logger, `Failed to notify on AttendeeRoleChanged eventId=${eventId}`, err);
     }
   }
 

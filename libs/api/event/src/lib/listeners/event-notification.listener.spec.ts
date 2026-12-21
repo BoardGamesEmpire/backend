@@ -16,7 +16,11 @@ import type { MockDatabaseService } from '@bge/testing';
 import { createTestingModuleWithDb, makeEvent, makeHouseholdMember, makePlatformGame } from '@bge/testing';
 import { Logger } from '@nestjs/common';
 import { AttendeeEvents } from '../attendee/constants';
-import { AttendeeRemovedEvent, AttendeeStatusUpdatedEvent } from '../attendee/events/attendee.events';
+import {
+  AttendeeRemovedEvent,
+  AttendeeRoleChangedEvent,
+  AttendeeStatusUpdatedEvent,
+} from '../attendee/events/attendee.events';
 import { EventCreatedEvent, EventDeletedEvent } from '../events/event.events';
 import { receivedEventInviteWhere } from '../invite/received-event-invites';
 import { EventCancelledEvent, EventReopenedEvent } from '../lifecycle/events/event-lifecycle.events';
@@ -1093,6 +1097,73 @@ describe('EventNotificationListener', () => {
           payload: { eventId: 'ev-1', eventTitle: 'Game Night' },
         },
       ]);
+    });
+  });
+
+  describe('onAttendeeRoleChanged', () => {
+    const change = (userId: string | null, actingUserId: string) => {
+      const ids = { id: 'att-1', eventId: 'ev-1', userId };
+
+      return new AttendeeRoleChangedEvent(
+        { ...ids, role: SystemRole.EventParticipant },
+        { ...ids, role: SystemRole.EventCoHost },
+        actingUserId,
+        new Date(),
+      );
+    };
+
+    beforeEach(() => {
+      db.event.findUnique.mockResolvedValue(makeEvent({ id: 'ev-1', title: 'Game Night' }));
+      db.user.findUnique.mockResolvedValue({ username: 'sam', profile: { displayName: 'Sam' } } as never);
+    });
+
+    const told = (changedByName: string | null) => ({
+      userId: 'u-a',
+      type: NotificationType.EventRoleChanged,
+      payload: { eventId: 'ev-1', eventTitle: 'Game Night', role: SystemRole.EventCoHost, changedByName },
+    });
+
+    it('tells the attendee whose event role someone else changed (#1171)', async () => {
+      await listener.onAttendeeRoleChanged(change('u-a', 'u-host'));
+
+      expect(notifications.create).toHaveBeenCalledWith(told('Sam'));
+    });
+
+    it('names nobody when the user who changed it is gone (#1171)', async () => {
+      db.user.findUnique.mockResolvedValue(null);
+
+      await listener.onAttendeeRoleChanged(change('u-a', 'u-host'));
+
+      expect(notifications.create).toHaveBeenCalledWith(told(null));
+    });
+
+    it.each<[string, string | null]>([
+      ['they changed it themselves', 'u-host'],
+      ['they have no account', null],
+    ])('tells nobody when %s (#1171)', async (_why, userId) => {
+      await listener.onAttendeeRoleChanged(change(userId, 'u-host'));
+
+      expect(notifications.create).not.toHaveBeenCalled();
+    });
+
+    it('warns and tells nobody when the event is gone (#1171)', async () => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+      db.event.findUnique.mockResolvedValue(null);
+
+      await listener.onAttendeeRoleChanged(change('u-a', 'u-host'));
+
+      expect(notifications.create).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalled();
+      warn.mockRestore();
+    });
+
+    it('logs a failed write rather than throwing it (#1171)', async () => {
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      notifications.create.mockRejectedValue(new Error('db down'));
+
+      await expect(listener.onAttendeeRoleChanged(change('u-a', 'u-host'))).resolves.toBeUndefined();
+      expect(error).toHaveBeenCalled();
+      error.mockRestore();
     });
   });
 

@@ -165,6 +165,15 @@ export interface EventRsvpReceivedPayload extends EventRefPayload {
   attendeeName: string | null;
 }
 
+/** Someone else changed the recipient's event role (#1171). */
+export interface EventRoleChangedPayload extends EventRefPayload {
+  /** `null` when the user who changed it is gone; the message then names nobody. */
+  changedByName: string | null;
+
+  /** The event role they hold now, by its stable name, such as `EventCoHost`. */
+  role: string;
+}
+
 /** Someone else changed the recipient's RSVP to an event (#802). */
 export interface EventRsvpChangedPayload extends EventRefPayload {
   /** `null` when the person who changed it is not a user; the message then names nobody (#1608). */
@@ -422,6 +431,7 @@ export type NotificationPayloadMap = {
 
   [NotificationType.EventOccurrenceRescheduled]: OccurrenceChangePayload;
   [NotificationType.EventReopened]: EventRefPayload;
+  [NotificationType.EventRoleChanged]: EventRoleChangedPayload;
   [NotificationType.EventRsvpChanged]: EventRsvpChangedPayload;
   [NotificationType.EventRsvpReceived]: EventRsvpReceivedPayload;
   [NotificationType.ExpansionImported]: GameImportedPayload;

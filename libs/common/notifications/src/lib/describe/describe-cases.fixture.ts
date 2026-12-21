@@ -4,6 +4,7 @@ import {
   JobType,
   NotificationType,
   ResourceType,
+  SystemRole,
 } from '@bge/database';
 import { t } from '@bge/i18n';
 import type { NotificationPayloadMap } from '../interfaces';
@@ -584,6 +585,109 @@ export const DESCRIBE_CASES: readonly AnyDescribeCase[] = [
       target: { kind: 'event', eventId: 'event-1' },
     },
     text: { title: 'Sam changed your RSVP to Game night' },
+  },
+  {
+    type: NotificationType.EventRoleChanged,
+    name: 'to co host',
+    payload: { ...EVENT, changedByName: 'Sam', role: SystemRole.EventCoHost },
+    expected: {
+      message: {
+        title: t('notifications.event_role_changed.title', { changedByName: 'Sam', eventTitle: 'Game night' }),
+        body: t('notifications.event_role_changed.body_co_host'),
+      },
+      target: { kind: 'event', eventId: 'event-1' },
+    },
+    text: { title: 'Sam changed your role in Game night', body: 'Now: Co-host' },
+  },
+  {
+    type: NotificationType.EventRoleChanged,
+    name: 'to organizer',
+    payload: { ...EVENT, changedByName: 'Sam', role: SystemRole.EventOrganizer },
+    expected: {
+      message: {
+        title: t('notifications.event_role_changed.title', { changedByName: 'Sam', eventTitle: 'Game night' }),
+        body: t('notifications.event_role_changed.body_organizer'),
+      },
+      target: { kind: 'event', eventId: 'event-1' },
+    },
+    text: { title: 'Sam changed your role in Game night', body: 'Now: Organizer' },
+  },
+  {
+    type: NotificationType.EventRoleChanged,
+    name: 'to moderator',
+    payload: { ...EVENT, changedByName: 'Sam', role: SystemRole.EventModerator },
+    expected: {
+      message: {
+        title: t('notifications.event_role_changed.title', { changedByName: 'Sam', eventTitle: 'Game night' }),
+        body: t('notifications.event_role_changed.body_moderator'),
+      },
+      target: { kind: 'event', eventId: 'event-1' },
+    },
+    text: { title: 'Sam changed your role in Game night', body: 'Now: Event moderator' },
+  },
+  {
+    type: NotificationType.EventRoleChanged,
+    name: 'to participant',
+    payload: { ...EVENT, changedByName: 'Sam', role: SystemRole.EventParticipant },
+    expected: {
+      message: {
+        title: t('notifications.event_role_changed.title', { changedByName: 'Sam', eventTitle: 'Game night' }),
+        body: t('notifications.event_role_changed.body_participant'),
+      },
+      target: { kind: 'event', eventId: 'event-1' },
+    },
+    text: { title: 'Sam changed your role in Game night', body: 'Now: Participant' },
+  },
+  {
+    type: NotificationType.EventRoleChanged,
+    name: 'to guest',
+    payload: { ...EVENT, changedByName: 'Sam', role: SystemRole.EventGuest },
+    expected: {
+      message: {
+        title: t('notifications.event_role_changed.title', { changedByName: 'Sam', eventTitle: 'Game night' }),
+        body: t('notifications.event_role_changed.body_guest'),
+      },
+      target: { kind: 'event', eventId: 'event-1' },
+    },
+    text: { title: 'Sam changed your role in Game night', body: 'Now: Guest' },
+  },
+  {
+    type: NotificationType.EventRoleChanged,
+    name: 'to spectator',
+    payload: { ...EVENT, changedByName: 'Sam', role: SystemRole.EventSpectator },
+    expected: {
+      message: {
+        title: t('notifications.event_role_changed.title', { changedByName: 'Sam', eventTitle: 'Game night' }),
+        body: t('notifications.event_role_changed.body_spectator'),
+      },
+      target: { kind: 'event', eventId: 'event-1' },
+    },
+    text: { title: 'Sam changed your role in Game night', body: 'Now: Spectator' },
+  },
+  {
+    type: NotificationType.EventRoleChanged,
+    name: 'by a user since deleted',
+    payload: { ...EVENT, changedByName: null, role: SystemRole.EventGuest },
+    expected: {
+      message: {
+        title: t('notifications.event_role_changed.title_unnamed', { eventTitle: 'Game night' }),
+        body: t('notifications.event_role_changed.body_guest'),
+      },
+      target: { kind: 'event', eventId: 'event-1' },
+    },
+    text: { title: 'Your role in Game night was changed', body: 'Now: Guest' },
+  },
+  {
+    type: NotificationType.EventRoleChanged,
+    name: 'to a role this build has no words for',
+    payload: { ...EVENT, changedByName: 'Sam', role: 'EventTimekeeper' },
+    expected: {
+      message: {
+        title: t('notifications.event_role_changed.title', { changedByName: 'Sam', eventTitle: 'Game night' }),
+      },
+      target: { kind: 'event', eventId: 'event-1' },
+    },
+    text: { title: 'Sam changed your role in Game night' },
   },
   {
     type: NotificationType.EventInviteReceived,
