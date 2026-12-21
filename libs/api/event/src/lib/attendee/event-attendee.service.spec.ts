@@ -10,9 +10,10 @@ import {
   SystemRole,
 } from '@bge/database';
 import { CodedHttpException, t } from '@bge/i18n';
-import type { OutstandingInviteRevocation } from '@bge/invites';
+import type { InviteSnapshot, OutstandingInviteRevocation } from '@bge/invites';
 import { InviteService } from '@bge/invites';
 import { LineupRemovalReason } from '@bge/notifications-service';
+import type { UserAbilityCheck } from '@bge/permissions';
 import { AbilityService, PermissionsService, ScopeComposer } from '@bge/permissions';
 import type { MockAbilityService, MockDatabaseService } from '@bge/testing';
 import {
@@ -36,6 +37,7 @@ import {
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Http } from '@status/codes';
+import { ChatHostUnmutedEvent } from '../chat/events/chat.events';
 import { ATTENDEE_USER_AND_ROLE_INCLUDE } from '../constants/attendee-user-and-role.constant';
 import {
   GameRemovedFromEventEvent,
@@ -51,6 +53,7 @@ import { EventAttendeeService } from './event-attendee.service';
 import {
   AttendeeAddedEvent,
   AttendeeRemovedEvent,
+  AttendeeRoleChangedEvent,
   AttendeeStatusUpdatedEvent,
   GameAddedToListEvent,
   GameRemovedFromListEvent,
@@ -65,7 +68,9 @@ describe('EventAttendeeService', () => {
   let abilityService: MockAbilityService;
   let permissions: jest.Mocked<Pick<PermissionsService, 'invalidateUser'>>;
   let emitter: { emit: jest.Mock };
-  let invites: jest.Mocked<Pick<InviteService, 'revokeOutstandingOfUserWithin' | 'emit'>>;
+  let invites: jest.Mocked<
+    Pick<InviteService, 'revokeOutstandingOfUserWithin' | 'revokeOutstandingSentByWithin' | 'emit'>
+  >;
   let compose: jest.SpyInstance;
   let forAttendees: jest.SpyInstance;
   // The service's log lines by level: a refusal the route is specified to
@@ -82,6 +87,7 @@ describe('EventAttendeeService', () => {
     emitter = { emit: jest.fn() };
     invites = {
       revokeOutstandingOfUserWithin: jest.fn().mockResolvedValue({ count: 0, events: [] }),
+      revokeOutstandingSentByWithin: jest.fn().mockResolvedValue({ count: 0, events: [] }),
       emit: jest.fn(),
     };
 
@@ -512,6 +518,296 @@ describe('EventAttendeeService', () => {
         const removedGame = emitter.emit.mock.calls.find(([name]) => name === GameRemovedFromEventEvent.eventName)?.[1];
         expect(removedGame.reason).toBe(LineupRemovalReason.SupplierLeft);
         expect(removedGame.actingUserId).toBe('user-host');
+      });
+    });
+
+    describe('changeRole (#1171)', () => {
+      const toCoHost = { role: SystemRole.EventCoHost } as const;
+      const roleRow = (name: SystemRole) => ({ role: { name } });
+
+      /** The row as the judging read selects it, in `role`, on a household's event. */
+      const standing = (role: SystemRole | null) =>
+        db.eventAttendee.findUniqueOrThrow.mockResolvedValueOnce({
+          role: role === null ? null : roleRow(role),
+          event: { householdId: 'hh-1' },
+        } as never);
+
+      const changed = (overrides: object = {}) => ({
+        ...attendeeRow(),
+        role: roleRow(SystemRole.EventCoHost),
+        ...overrides,
+      });
+
+      /** The row as the host mute's read selects it: no account's chat state unless a test says so. */
+      const chatRow = (chatState: object | null = null) => ({
+        id: 'att-1',
+        eventId: 'event-1',
+        userId: 'user-1',
+        status: EventParticipationStatus.Attending,
+        role: {
+          role: { name: SystemRole.EventCoHost, permissions: [{ permission: { slug: 'delete:event_chat_message' } }] },
+        },
+        event: { cancelledAt: null, archivedAt: null, policy: null },
+        chatState,
+      });
+
+      const change = () => service.changeRole('event-1', 'att-1', toCoHost);
+
+      beforeEach(() => {
+        lockedAttendee({ removedAt: null });
+        standing(SystemRole.EventParticipant);
+        db.eventAttendee.findUniqueOrThrow.mockResolvedValue(changed() as never);
+        db.eventAttendee.findUnique.mockResolvedValue(chatRow() as never);
+      });
+
+      const expectNothingDone = () => {
+        expect(db.eventAttendeeRole.upsert).not.toHaveBeenCalled();
+        expect(permissions.invalidateUser).not.toHaveBeenCalled();
+        expect(emitter.emit).not.toHaveBeenCalled();
+        expect(invites.revokeOutstandingSentByWithin).not.toHaveBeenCalled();
+        expect(errorLog).not.toHaveBeenCalled();
+      };
+
+      const subjectAs = (role: object | null) => ({ eventId: 'event-1', event: { householdId: 'hh-1' }, role });
+
+      it('asks delete of the current role and create of the new one, under the row lock', async () => {
+        const order: string[] = [];
+        db.$queryRaw.mockImplementation(((query: unknown) => {
+          const attendee = /FROM event_attendees/.test(rawQueryText(query));
+          order.push(attendee ? 'attendee lock' : 'event lock');
+
+          return Promise.resolve(attendee ? [{ removedAt: null }] : []);
+        }) as never);
+        abilityService.currentActorCan.mockImplementation((action) => {
+          order.push(action);
+
+          return true;
+        });
+
+        await change();
+
+        expect(order).toEqual(['event lock', 'attendee lock', Action.delete, Action.create]);
+        const [, [attendeeLock]] = db.$queryRaw.mock.calls;
+        expect(rawQueryText(attendeeLock)).toMatch(
+          /^SELECT removed_at AS "removedAt" FROM event_attendees WHERE id = \? AND event_id = \? FOR NO KEY UPDATE$/,
+        );
+        expect(abilityService.currentActorCan.mock.calls).toEqual([
+          [Action.delete, ResourceType.EventAttendee, subjectAs(roleRow(SystemRole.EventParticipant))],
+          [Action.create, ResourceType.EventAttendee, subjectAs(roleRow(SystemRole.EventCoHost))],
+        ]);
+        expect(db.eventAttendeeRole.upsert).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: { eventAttendeeId: 'att-1' },
+            update: { role: { connect: { name: SystemRole.EventCoHost } } },
+          }),
+        );
+      });
+
+      it.each([Action.delete, Action.create])('answers 403 when %s is refused, and writes nothing', async (refused) => {
+        abilityService.currentActorCan.mockImplementation((action) => action !== refused);
+
+        await expect(change()).rejects.toThrow(new ForbiddenException(t('errors.attendee.forbidden_change_role')));
+        expectNothingDone();
+      });
+
+      it('gives an attendee with no role row one', async () => {
+        db.eventAttendee.findUniqueOrThrow.mockReset();
+        standing(null);
+        db.eventAttendee.findUniqueOrThrow.mockResolvedValue(changed() as never);
+
+        await change();
+
+        expect(abilityService.currentActorCan).toHaveBeenCalledWith(
+          Action.delete,
+          ResourceType.EventAttendee,
+          subjectAs(null),
+        );
+        expect(db.eventAttendeeRole.upsert).toHaveBeenCalledWith(
+          expect.objectContaining({
+            create: {
+              eventAttendee: { connect: { id: 'att-1' } },
+              role: { connect: { name: SystemRole.EventCoHost } },
+            },
+          }),
+        );
+        expect(emitter.emit).toHaveBeenCalledWith(
+          AttendeeRoleChangedEvent.eventName,
+          expect.objectContaining({ before: expect.objectContaining({ role: null }) }),
+        );
+      });
+
+      describe("the host's row", () => {
+        beforeEach(() => {
+          db.eventAttendee.findUniqueOrThrow.mockReset();
+          standing(SystemRole.EventHost);
+        });
+
+        it('is refused with ATTENDEE_HOST_ROLE_FIXED, 409', async () => {
+          const refusal = await change().catch((error: unknown) => error);
+
+          expect(refusal).toBeInstanceOf(CodedHttpException);
+          expect(refusal).toMatchObject({ status: Http.Conflict, code: 'ATTENDEE_HOST_ROLE_FIXED' });
+          expectNothingDone();
+        });
+
+        it('is refused with 403 to someone who may not change it anyway', async () => {
+          abilityService.currentActorCan.mockReturnValue(false);
+
+          await expect(change()).rejects.toThrow(ForbiddenException);
+          expectNothingDone();
+        });
+      });
+
+      it.each<[string, object | null]>([
+        ['is removed', { removedAt: new Date() }],
+        ['is gone', null],
+      ])('answers 404 when the attendee %s by the time the lock is held', async (_what, row) => {
+        lockedAttendee(row);
+
+        await expect(change()).rejects.toThrow(NotFoundException);
+        expectNothingDone();
+      });
+
+      it('writes nothing and emits nothing for the role already held', async () => {
+        db.eventAttendee.findUniqueOrThrow.mockReset();
+        standing(SystemRole.EventCoHost);
+        db.eventAttendee.findUniqueOrThrow.mockResolvedValue(changed() as never);
+
+        await expect(change()).resolves.toMatchObject({ id: 'att-1', availableGames: [] });
+        expectNothingDone();
+      });
+
+      it('answers the attendee with the new role, as read after the write', async () => {
+        const order: string[] = [];
+        db.eventAttendeeRole.upsert.mockImplementation((async () => order.push('write')) as never);
+        db.eventAttendee.findUniqueOrThrow.mockReset();
+        standing(SystemRole.EventParticipant);
+        db.eventAttendee.findUniqueOrThrow.mockImplementation((async () => (order.push('read'), changed())) as never);
+
+        await expect(change()).resolves.toMatchObject({ role: roleRow(SystemRole.EventCoHost) });
+        expect(order).toEqual(['write', 'read']);
+        expect(db.eventAttendee.findUniqueOrThrow).toHaveBeenLastCalledWith({
+          where: { id: 'att-1' },
+          include: ATTENDEE_USER_AND_ROLE_INCLUDE,
+        });
+      });
+
+      it('evicts the cached graph, then announces the change, the ended host mute and the revoked invites, after the commit', async () => {
+        const order: string[] = [];
+        const revoked = [{ eventName: 'invite.revoked', subjectId: 'invite-1' } as never];
+        db.eventAttendee.findUnique.mockResolvedValue(
+          chatRow({ hostMutedAt: new Date('2026-12-01T00:00:00Z'), hostMutedUntil: null }) as never,
+        );
+        db.$transaction.mockImplementation((async (work: (tx: MockDatabaseService) => Promise<unknown>) => {
+          const result = await work(db);
+          order.push('commit');
+
+          return result;
+        }) as never);
+        permissions.invalidateUser.mockImplementation(async () => void order.push('evict'));
+        emitter.emit.mockImplementation((name: string) => order.push(name));
+        invites.revokeOutstandingSentByWithin.mockResolvedValue({ count: 1, events: revoked });
+        invites.emit.mockImplementation(() => void order.push('invites'));
+
+        await change();
+
+        expect(order).toEqual([
+          'commit',
+          'evict',
+          AttendeeRoleChangedEvent.eventName,
+          ChatHostUnmutedEvent.eventName,
+          'invites',
+        ]);
+        expect(permissions.invalidateUser).toHaveBeenCalledWith('user-1');
+        expect(invites.emit).toHaveBeenCalledWith(revoked);
+
+        const ids = { id: 'att-1', eventId: 'event-1', userId: 'user-1' };
+        expect(emitter.emit.mock.calls[0][1]).toMatchObject({
+          before: { ...ids, role: SystemRole.EventParticipant },
+          after: { ...ids, role: SystemRole.EventCoHost },
+          actingUserId: MOCK_ACTING_USER_ID,
+          subjectId: 'att-1',
+        });
+      });
+
+      it("doesn't fail a committed change when a listener throws, and still announces the rest", async () => {
+        emitter.emit.mockImplementation(() => {
+          throw new Error('listener down');
+        });
+
+        await expect(change()).resolves.toMatchObject({ id: 'att-1' });
+        expect(invites.emit).toHaveBeenCalled();
+      });
+
+      it('changes the role of an attendee with no account, and touches no invites', async () => {
+        db.eventAttendee.findUniqueOrThrow.mockReset();
+        standing(SystemRole.EventParticipant);
+        db.eventAttendee.findUniqueOrThrow.mockResolvedValue(changed({ userId: null, guestName: 'Pat' }) as never);
+        db.eventAttendee.findUnique.mockResolvedValue({ ...chatRow(), userId: null } as never);
+
+        await expect(change()).resolves.toMatchObject({ userId: null });
+        expect(db.eventAttendeeRole.upsert).toHaveBeenCalled();
+        expect(invites.revokeOutstandingSentByWithin).not.toHaveBeenCalled();
+      });
+
+      describe('the invites the attendee sent (#1522)', () => {
+        const ROLE_NAMES: Record<string, string> = {
+          'role-cohost': SystemRole.EventCoHost,
+          'role-drift': SystemRole.Owner,
+        };
+        const invite = (roleId: string | null) => ({ id: 'invite-1', inviterId: 'user-1', roleId }) as InviteSnapshot;
+        let senderCan: jest.Mock<boolean, Parameters<UserAbilityCheck>>;
+
+        beforeEach(() => {
+          senderCan = jest.fn().mockReturnValue(true);
+          abilityService.userAbilityWithin.mockResolvedValue(senderCan as never);
+          db.role.findUnique.mockImplementation(((args: { where: { id: string } }) =>
+            Promise.resolve({ name: ROLE_NAMES[args.where.id] })) as never);
+          db.event.findUnique.mockResolvedValue({ householdId: 'hh-1', policy: null, attendees: [] } as never);
+        });
+
+        /** Changes the role, answering what `keep` said of each invite offered it, in turn. */
+        const keptOf = async (...roleIds: (string | null)[]) => {
+          const kept: boolean[] = [];
+          invites.revokeOutstandingSentByWithin.mockImplementation(async (_tx, _scope, _inviterId, keep) => {
+            for (const roleId of roleIds) {
+              kept.push(await keep(invite(roleId)));
+            }
+
+            return { count: 0, events: [] };
+          });
+          await change();
+
+          return kept;
+        };
+
+        it('stay only where the attendee could still send them', async () => {
+          // The invite grant holds; the one that gives out a co-host does not.
+          senderCan.mockImplementation((_action, type) => type === ResourceType.Invite);
+
+          await expect(keptOf('role-cohost', null)).resolves.toEqual([false, true]);
+          expect(invites.revokeOutstandingSentByWithin).toHaveBeenCalledWith(
+            db,
+            { eventId: 'event-1' },
+            'user-1',
+            expect.any(Function),
+          );
+        });
+
+        it('are asked about once per role offered, and one offering no role reads none', async () => {
+          await expect(keptOf('role-cohost', 'role-cohost', null, null)).resolves.toEqual([true, true, true, true]);
+
+          expect(abilityService.userAbilityWithin).toHaveBeenCalledTimes(2);
+          expect(db.role.findUnique).toHaveBeenCalledTimes(1);
+          expect(db.event.findUnique).toHaveBeenCalledTimes(1);
+        });
+
+        it('are left alone when they offer a role no attendee can hold, and the change still commits', async () => {
+          await expect(keptOf('role-drift')).resolves.toEqual([true]);
+
+          expect(abilityService.userAbilityWithin).not.toHaveBeenCalled();
+          expect(emitter.emit).toHaveBeenCalledWith(AttendeeRoleChangedEvent.eventName, expect.anything());
+        });
       });
     });
 

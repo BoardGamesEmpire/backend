@@ -89,6 +89,11 @@ export async function lockLiveEvent(tx: Prisma.TransactionClient, id: string): P
  *   inviter's attendee row is the foreign key's `FOR KEY SHARE`, which the
  *   removal's `FOR NO KEY UPDATE` does not conflict with. Changing that lock
  *   mode would let the two wait on each other.
+ * - An attendee's event role changed (`EventAttendeeService.changeRole`,
+ *   #1171): this, then the attendee's row `FOR NO KEY UPDATE`, then their role
+ *   row, their chat state and the outstanding invites they sent, as a removal
+ *   takes them. It never locks the row of whoever makes the change, so two
+ *   attendees changing each other's role don't wait on each other.
  * - An event created with invitees (#742): the household's row as a share
  *   (`lockExistingHousehold`), then the new event's as a share, then the
  *   invite rows.
