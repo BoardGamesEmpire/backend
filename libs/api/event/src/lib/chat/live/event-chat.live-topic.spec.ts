@@ -6,7 +6,11 @@ import type { LiveSubscriber } from '@bge/live';
 import type { MockDatabaseService } from '@bge/testing';
 import { createMockDatabaseService } from '@bge/testing';
 import { Http } from '@status/codes';
-import { AttendeeRemovedEvent, AttendeeStatusUpdatedEvent } from '../../attendee/events/attendee.events';
+import {
+  AttendeeRemovedEvent,
+  AttendeeRoleChangedEvent,
+  AttendeeStatusUpdatedEvent,
+} from '../../attendee/events/attendee.events';
 import { EventDeletedEvent } from '../../events/event.events';
 import {
   EventArchivedEvent,
@@ -237,6 +241,7 @@ describe('EventChatLiveTopic (#1546)', () => {
           ChatHostMutedEvent.eventName,
           ChatHostUnmutedEvent.eventName,
           AttendeeRemovedEvent.eventName,
+          AttendeeRoleChangedEvent.eventName,
           AttendeeStatusUpdatedEvent.eventName,
           EventPolicyUpdatedEvent.eventName,
           EventCancelledEvent.eventName,
@@ -251,6 +256,25 @@ describe('EventChatLiveTopic (#1546)', () => {
     it('re-checks the one user removed, and nobody for a guest', () => {
       expect(targetsOf(removed('user-9'), AttendeeRemovedEvent.eventName)).toEqual([{ topic: chat, userId: 'user-9' }]);
       expect(targetsOf(removed(null), AttendeeRemovedEvent.eventName)).toEqual([]);
+    });
+
+    // Reading, posting and moderating all follow the event role (#1547).
+    it('re-checks the one user whose event role changed, and nobody for an attendee with no account', () => {
+      const changed = (userId: string | null) => {
+        const ids = { id: 'attendee-1', eventId: 'event-1', userId };
+
+        return new AttendeeRoleChangedEvent(
+          { ...ids, role: SystemRole.EventParticipant },
+          { ...ids, role: SystemRole.EventSpectator },
+          'host-1',
+          INITIATED,
+        );
+      };
+
+      expect(targetsOf(changed('user-9'), AttendeeRoleChangedEvent.eventName)).toEqual([
+        { topic: chat, userId: 'user-9' },
+      ]);
+      expect(targetsOf(changed(null), AttendeeRoleChangedEvent.eventName)).toEqual([]);
     });
 
     it('re-checks the one user whose RSVP changed', () => {

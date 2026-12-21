@@ -2,7 +2,11 @@ import { DatabaseService } from '@bge/database';
 import type { LiveAuthorization, LiveSubscriber, LiveTopicAffectedBy, LiveTopicType } from '@bge/live';
 import { RegisterLiveTopicType } from '@bge/live';
 import { Injectable } from '@nestjs/common';
-import { AttendeeRemovedEvent, AttendeeStatusUpdatedEvent } from '../../attendee/events/attendee.events';
+import {
+  AttendeeRemovedEvent,
+  AttendeeRoleChangedEvent,
+  AttendeeStatusUpdatedEvent,
+} from '../../attendee/events/attendee.events';
 import { EventDeletedEvent } from '../../events/event.events';
 import {
   EventArchivedEvent,
@@ -75,6 +79,12 @@ export class EventChatLiveTopic implements LiveTopicType<{ eventId: string }, Ch
       event: AttendeeRemovedEvent.eventName,
       targets: (payload) =>
         payload instanceof AttendeeRemovedEvent ? userTarget(payload.after.eventId, payload.after.userId) : [],
+    },
+    // What an attendee may read, post and moderate follows their event role (#1547).
+    {
+      event: AttendeeRoleChangedEvent.eventName,
+      targets: (payload) =>
+        payload instanceof AttendeeRoleChangedEvent ? userTarget(payload.after.eventId, payload.after.userId) : [],
     },
     // A host mute, or its lifting, is on one attendee, whose `topic:state` then
     // carries `EVENT_CHAT_MUTED` and its `mutedUntil`, or lets them post again,
