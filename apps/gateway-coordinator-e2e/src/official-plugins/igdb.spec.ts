@@ -3,6 +3,7 @@ import { runDataGatewayDriverContract } from '@boardgamesempire/gateway-driver-c
 import * as proto from '@boardgamesempire/proto-gateway';
 import { status } from '@grpc/grpc-js';
 import { setTimeout as delay } from 'node:timers/promises';
+import type { RunningCoordinator } from '../support/coordinator';
 import { useCoordinator } from '../support/coordinator';
 import type { PlacedPlugin, SeededPlugin } from '../support/plugin-on-disk';
 import { clearPluginRows, placeBuiltPlugin, seedPluginRows, usePluginsRoot } from '../support/plugin-on-disk';
@@ -100,9 +101,16 @@ function useIgdbPlugin(): {
   return { db, coordinator, placed: placedNow, plugin: pluginNow };
 }
 
-/** Fails naming a secret value the coordinator output holds, and fails if the plugin's slug isn't there at all. */
-function expectNoSecretIn(output: readonly string[], slug: string): void {
-  const text = output.join('\n');
+/**
+ * Stops the coordinator, then fails naming a secret value its output holds,
+ * and fails if the plugin's slug isn't there at all. Stopped first, so every
+ * line it wrote has been read: a reply can arrive before the last lines logged
+ * on its way. Nothing after this in the same describe can call it.
+ */
+async function expectNoSecretInOutput(coordinator: RunningCoordinator, slug: string): Promise<void> {
+  await coordinator.stop();
+
+  const text = coordinator.output().join('\n');
   expect(text).toContain(slug);
 
   for (const value of Object.values(SECRETS)) {
@@ -197,7 +205,7 @@ describeOnSupportedNode('the IGDB plugin, loaded by the coordinator (#1084)', ()
   it('no secret value appears in the coordinator output', async () => {
     await coordinator().service.fetchGame(plugin.gatewayId, '424242424');
 
-    expectNoSecretIn(coordinator().output(), placed.slug);
+    await expectNoSecretInOutput(coordinator(), placed.slug);
   });
 });
 
@@ -252,6 +260,6 @@ describeOnSupportedNode('the IGDB plugin when the call that started a token refr
     );
     expect(lines.filter((line) => line.includes(RETRY_LINE))).toEqual([expect.stringContaining('PLUGIN_CALL_ENDED')]);
 
-    expectNoSecretIn(coordinator().output(), placed().slug);
+    await expectNoSecretInOutput(coordinator(), placed().slug);
   });
 });

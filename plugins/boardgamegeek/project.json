@@ -11,6 +11,7 @@
       "inputs": [
         "{projectRoot}/manifest.json",
         "{projectRoot}/package.json",
+        "{projectRoot}/tsconfig.json",
         "{projectRoot}/src/**/*.ts",
         "!{projectRoot}/src/**/*.spec.ts",
         "^production",

@@ -37,7 +37,7 @@ export const E2E_VERBOSE_VAR = 'BGE_E2E_VERBOSE';
 const OUTPUT_TAIL_LINES = 120;
 const SIGTERM_GRACE_MS = 10_000;
 
-/** How long a failed child's pipes get to finish before its output is reported without the rest. */
+/** How long an ended child's pipes get to finish before its output is taken without the rest. */
 const OUTPUT_DRAIN_MS = 1_000;
 
 /**
@@ -366,6 +366,10 @@ function describeLostPort(line: string): string {
  * SIGTERM first — every app launched here registers graceful shutdown
  * handlers and should exit cleanly — with a SIGKILL fallback so a wedged
  * process can't hang the suite forever.
+ *
+ * Returns once the child's last output has been read too, so a spec that
+ * stops a child and then checks what it logged has every line (#1084). That
+ * wait is bounded, since a process the child started can hold the pipes open.
  */
 export async function stopChild(child: ChildProcess | undefined): Promise<void> {
   if (!child || child.exitCode !== null || child.signalCode !== null) {
@@ -373,6 +377,7 @@ export async function stopChild(child: ChildProcess | undefined): Promise<void> 
   }
 
   const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
+  const closed = new Promise<void>((resolve) => child.once('close', () => resolve()));
 
   child.kill('SIGTERM');
   await settleWithin(exited, SIGTERM_GRACE_MS, undefined);
@@ -381,6 +386,8 @@ export async function stopChild(child: ChildProcess | undefined): Promise<void> 
     child.kill('SIGKILL');
     await exited;
   }
+
+  await settleWithin(closed, OUTPUT_DRAIN_MS, undefined);
 }
 
 /**

@@ -12,7 +12,7 @@ A clean report is not a security guarantee. It means the checks the CLI can
 run found nothing a server would refuse. See
 [What the CLI cannot check](#what-the-cli-cannot-check).
 
-See the [plugin author guide](../../../docs/PLUGIN_AUTHOR_GUIDE.md) for writing a plugin DataGateway.
+See the [plugin author guide](https://github.com/BoardGamesEmpire/backend/blob/master/docs/PLUGIN_AUTHOR_GUIDE.md) for writing a plugin DataGateway.
 
 ## Commands
 

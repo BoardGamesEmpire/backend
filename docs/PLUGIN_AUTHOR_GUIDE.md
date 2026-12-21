@@ -47,9 +47,11 @@ calls whenever it needs a driver for the plugin's DataGateway.
   Twitch there. A token Twitch refuses fails the build, so the server sees a
   plugin that can't reach IGDB instead of a driver that fails every call.
   `plugins/boardgamegeek/src/plugin.ts` returns its driver straight away.
-- **Call `start()` inside the factory.** Hand the server a driver that is
-  ready. If `start()` throws, dispose the driver before you rethrow, as IGDB's
-  does, because the server never sees a driver that didn't come back.
+- **Do any startup work inside the factory.** Hand the server a driver that is
+  ready: the server calls only its operations and `dispose`, never a `start()`.
+  If your driver has one, as IGDB's does, await it in the factory. If it
+  throws, dispose the driver before you rethrow, because the server never sees
+  a driver that didn't come back.
 - **The build has 30 seconds.** A driver factory that takes longer fails with
   `PluginDataGatewayBuildTimeoutError`
   (`PLUGIN_DRIVER_BUILD_TIMEOUT_MS` in
@@ -97,6 +99,11 @@ declared under `config.server.secrets` in the manifest. See `clientId` and
   one, while the driver runs, and reading on each use is what lets the change
   reach it. The official drivers take a getter for this: `apiKey: () => string`
   in the BoardGameGeek driver, `credentials: () => IgdbCredentials` in IGDB's.
+- **What you derive from a credential changes with it.** If you keep an access
+  token, keep the credentials it was issued to beside it, and get a new one when
+  they no longer match. `IgdbCaller` in
+  `libs/gateway/driver/igdb/src/lib/igdb-caller.ts` does this, so a new
+  `clientId` is never sent with the old application's token.
 - **A missing credential fails by name.** `requiredSecret` throws
   `The 'apiKey' secret is not set` when the value is absent or empty. It names
   the secret and never quotes a value, so a request never goes out with

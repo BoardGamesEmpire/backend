@@ -105,6 +105,10 @@ describeOnSupportedNode('the BoardGameGeek plugin, loaded by the coordinator (#1
   it('no secret value appears in the coordinator output', async () => {
     await coordinator().service.fetchGame(plugin.gatewayId, '424242424');
 
+    // Stopped first, so every line it wrote has been read: a reply can arrive
+    // before the last lines logged on its way. This spec runs last for that.
+    await coordinator().stop();
+
     const lines = coordinator().output();
     const output = lines.join('\n');
     expect(output).toContain(placed.slug);
