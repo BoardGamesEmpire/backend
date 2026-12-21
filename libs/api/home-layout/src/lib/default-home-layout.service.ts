@@ -41,6 +41,7 @@ export class DefaultHomeLayoutService {
           where: { AND: this.manageConditions(), ...SINGLETON, version: baseVersion },
         })
       ).count === 1,
+    // The write path's read: unlike the public `read()`, it asserts the caller can manage the row.
     read: async () => {
       const row = await this.read();
       if (row) {
@@ -81,7 +82,11 @@ export class DefaultHomeLayoutService {
     return this.abilityService.getCurrentResourceConditions(ResourceType.DefaultHomeLayout, Action.manage);
   }
 
-  /** The default home layout, or null when no server admin has designed one. */
+  /**
+   * The default home layout, or null when no server admin has designed one.
+   * Checks no permission: any signed-in user may read it, an anonymous user
+   * included, since it is the only layout their home page can have (#1830).
+   */
   async read(): Promise<StoredLayout | null> {
     const row = await this.db.defaultHomeLayout.findUnique({ select: LAYOUT_SELECT, where: SINGLETON });
 

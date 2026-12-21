@@ -34,7 +34,7 @@ export class PutHomeLayoutDto {
       properties: {
         id: { type: 'string', example: 'core.upcoming_events', maxLength: HOME_SECTION_ID_MAX_LENGTH },
         hidden: { type: 'boolean', example: false },
-        settings: { type: 'object', additionalProperties: true, nullable: true },
+        settings: { type: 'object', additionalProperties: true },
       },
     },
     minItems: 1,

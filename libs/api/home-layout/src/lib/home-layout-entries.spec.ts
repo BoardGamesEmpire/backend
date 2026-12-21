@@ -22,12 +22,12 @@ function refusalOf(raw: unknown): { body: Record<string, unknown>; status: numbe
 const entry = (id: string, extra: Record<string, unknown> = {}) => ({ id, hidden: false, ...extra });
 
 describe('parseHomeLayoutEntries', () => {
-  it('accepts core and plugin sections and returns them normalized (#1830)', () => {
+  it('accepts core and plugin home sections and returns them normalized (#1830)', () => {
     expect(
       parse([
         { id: 'core.upcoming_events', hidden: false },
         { id: 'plugin.bgg-news.top-ten', hidden: true, settings: { n: 5 } },
-        { id: 'core.stats', hidden: false, settings: null },
+        { id: 'core.stats', hidden: false },
       ]),
     ).toStrictEqual([
       { id: 'core.upcoming_events', hidden: false },
@@ -81,6 +81,7 @@ describe('parseHomeLayoutEntries', () => {
     ['hidden given as 0', [{ id: 'core.stats', hidden: 0 }], 0],
     ['hidden left out', [{ id: 'core.stats' }], 0],
     ['settings that are a list', [entry('core.stats', { settings: [] })], 0],
+    ['settings that are null', [entry('core.stats', { settings: null })], 0],
     ['settings that are text', [entry('core.a'), entry('core.stats', { settings: 'x' })], 1],
     // A body's 1e400 parses to Infinity, which JSON can't store as sent (#1830).
     ['settings holding a number too large for JSON', [entry('core.stats', { settings: JSON.parse('{"n":1e400}') })], 0],

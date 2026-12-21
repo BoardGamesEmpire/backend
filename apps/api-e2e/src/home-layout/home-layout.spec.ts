@@ -219,6 +219,30 @@ describe('home layouts (#1830)', () => {
     expect(all.map((entry) => entry.event)).toEqual(['default_home_layout.replaced', 'default_home_layout.removed']);
   });
 
+  // An anonymous user can't hold a layout of their own, so the default is the
+  // only one their home page can have (#1830).
+  it('lets an anonymous user read the default, but not change it or hold a layout of their own (#1830)', async () => {
+    const [admin, anonymousUser] = await Promise.all([actors.admin(), actors.anonymous()]);
+    const saved = await request(baseUrl)
+      .put(DEFAULT)
+      .set(admin.headers)
+      .send({ baseVersion: null, entries: STATS })
+      .expect(200);
+
+    const read = await request(baseUrl).get(DEFAULT).set(anonymousUser.headers).expect(200);
+    expect(read.body).toEqual({ default: saved.body.default });
+
+    const { version } = saved.body.default;
+    await request(baseUrl)
+      .put(DEFAULT)
+      .set(anonymousUser.headers)
+      .send({ baseVersion: version, entries: STATS_HIDDEN })
+      .expect(403);
+    await request(baseUrl).delete(DEFAULT).query({ baseVersion: version }).set(anonymousUser.headers).expect(403);
+    await request(baseUrl).get(OWN).set(anonymousUser.headers).expect(403);
+    await putOwn(anonymousUser.headers, { baseVersion: null, entries: STATS }).expect(403);
+  });
+
   it('refuses the default to someone who is not signed in (#1830)', async () => {
     expectErrorEnvelope(await request(baseUrl).get(DEFAULT), { status: 401, code: 'UNAUTHORIZED' });
   });

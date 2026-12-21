@@ -9,22 +9,12 @@ export interface StoredLayout {
 }
 
 /**
- * A home layout as the API returns it (#1830). `version` is what a client
- * sends back as `baseVersion` when it next writes this layout.
- */
-export interface HomeLayoutView {
-  readonly entries: HomeLayoutEntry[];
-  readonly updatedAt: string;
-  readonly version: number;
-}
-
-/**
- * Wraps a section's `settings` so `I18nResponseInterceptor` skips it (#1830):
- * the interceptor descends only plain objects and arrays, so arbitrary JSON
- * settings shaped like `{ __i18nMessage: true, key: '...' }` pass through
+ * Wraps a home section's `settings` so `I18nResponseInterceptor` skips it
+ * (#1830): the interceptor descends only plain objects and arrays, so arbitrary
+ * JSON settings shaped like `{ __i18nMessage: true, key: '...' }` pass through
  * unchanged and serialize to their original object via `toJSON`.
  */
-class OpaqueJson {
+export class OpaqueJson {
   constructor(private readonly value: Record<string, unknown>) {}
 
   toJSON(): Record<string, unknown> {
@@ -32,13 +22,25 @@ class OpaqueJson {
   }
 }
 
-function viewOfEntry(entry: HomeLayoutEntry): HomeLayoutEntry {
-  if (entry.settings === undefined) {
-    return entry;
-  }
+/** One entry of a home layout as the API returns it (#1830). `settings` serializes to the object that was saved. */
+export interface HomeLayoutEntryView {
+  readonly hidden: boolean;
+  readonly id: string;
+  readonly settings?: OpaqueJson;
+}
 
-  // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- OpaqueJson serializes to this exact shape via toJSON()
-  return { ...entry, settings: new OpaqueJson(entry.settings) as unknown as Record<string, unknown> };
+/**
+ * A home layout as the API returns it (#1830). `version` is what a client
+ * sends back as `baseVersion` when it next writes this layout.
+ */
+export interface HomeLayoutView {
+  readonly entries: HomeLayoutEntryView[];
+  readonly updatedAt: string;
+  readonly version: number;
+}
+
+function viewOfEntry({ hidden, id, settings }: HomeLayoutEntry): HomeLayoutEntryView {
+  return settings === undefined ? { hidden, id } : { hidden, id, settings: new OpaqueJson(settings) };
 }
 
 /** The view of a stored layout, as the routes answer with it (#1830). */

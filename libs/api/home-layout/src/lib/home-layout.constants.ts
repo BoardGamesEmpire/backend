@@ -1,8 +1,8 @@
 /**
- * The most entries a home layout may hold (#1830). The app's own sections are
- * a handful, and each plugin adds a few, so a hundred is room to spare. The
- * client's Customize screen keeps focus state for every entry, so an unbounded
- * list could stall it.
+ * The most entries a home layout may hold (#1830). The app's own home
+ * sections are a handful, and each plugin adds a few, so a hundred is room to
+ * spare. The client's Customize screen keeps focus state for every entry, so an
+ * unbounded list could stall it.
  */
 export const HOME_LAYOUT_MAX_ENTRIES = 100;
 
@@ -11,7 +11,7 @@ export const HOME_SECTION_ID_MAX_LENGTH = 128;
 
 /**
  * The most a home section's settings may take, in UTF-8 bytes of their JSON
- * (#1830). No section of the app's own has settings yet. Bytes, not
+ * (#1830). None of the app's own home sections has settings yet. Bytes, not
  * characters, so text in any script is held to the same size it is stored at.
  */
 export const HOME_SECTION_SETTINGS_MAX_BYTES = 1024;

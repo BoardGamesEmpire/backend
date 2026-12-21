@@ -21,7 +21,7 @@ export interface HomeLayoutEntry {
 }
 
 /** A home section's name within its family, and a plugin home section's key: `core.<name>`, `plugin.<slug>.<key>`. */
-const SECTION_NAME = '[a-z][a-z0-9_-]*';
+const HOME_SECTION_NAME = '[a-z][a-z0-9_-]*';
 
 /**
  * Which ids a home section may have (#1830): the app's own, `core.<name>`, or
@@ -31,7 +31,7 @@ const SECTION_NAME = '[a-z][a-z0-9_-]*';
  * splits cleanly.
  */
 const HOME_SECTION_ID_PATTERN = new RegExp(
-  `^(?:core\\.${SECTION_NAME}|plugin\\.${PLUGIN_SLUG_PATTERN.source.slice(1, -1)}\\.${SECTION_NAME})$`,
+  `^(?:core\\.${HOME_SECTION_NAME}|plugin\\.${PLUGIN_SLUG_PATTERN.source.slice(1, -1)}\\.${HOME_SECTION_NAME})$`,
 );
 
 /** The 400 a home layout is refused with. `index` counts from 0, and the message says the 1-based position. */
@@ -120,7 +120,7 @@ export function parseHomeLayoutEntries(raw: unknown, whose: 'default' | 'own'): 
     }
 
     const settings = candidate['settings'];
-    if (settings === undefined || settings === null) {
+    if (settings === undefined) {
       return { id, hidden };
     }
 

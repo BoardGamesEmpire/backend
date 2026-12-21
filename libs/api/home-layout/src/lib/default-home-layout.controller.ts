@@ -28,7 +28,7 @@ export class DefaultHomeLayoutController {
   @ApiOperation({
     summary: 'Read the default home layout',
     description:
-      'Any signed-in user may read it. `default` is null when no server admin has designed one, and the app’s ' +
+      'Any signed-in user may read it, an anonymous user included. `default` is null when no server admin has designed one, and the app’s ' +
       'built-in order applies.',
   })
   @ApiResponse({ status: Http.Ok, type: DefaultHomeLayoutResponseDto })

@@ -1,6 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import type { HomeLayoutEntry } from '../home-layout-entries';
-import type { HomeLayoutView } from '../home-layout.view';
+import type { HomeLayoutEntryView, HomeLayoutView } from '../home-layout.view';
 
 /** A home layout as the API returns it (#1830). */
 export class HomeLayoutViewDto implements HomeLayoutView {
@@ -17,7 +16,7 @@ export class HomeLayoutViewDto implements HomeLayoutView {
       },
     },
   })
-  entries!: HomeLayoutEntry[];
+  entries!: HomeLayoutEntryView[];
 
   @ApiProperty({ description: 'When the layout was last saved.', format: 'date-time' })
   updatedAt!: string;
