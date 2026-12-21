@@ -3,6 +3,7 @@ import type { Actors, SessionActor } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
 import { pollUntil } from '@bge/testing-e2e/poll';
 import request from 'supertest';
+import { resetDatabase } from '../support/database-reset';
 import { requireBaseUrl } from '../support/e2e-env';
 import { expectErrorEnvelope } from '../support/error-envelope';
 import type { FakePluginRegistry } from '../support/fake-plugin-registry';
@@ -90,6 +91,11 @@ describe('browsing and installing from a plugin registry (#1097)', () => {
     });
     settingsId = settings.id;
     releaseChannels = settings.pluginReleaseChannels;
+
+    // The sweep between tests has not run yet at this point, so the users of
+    // whichever file ran before this one are still here, and one of them holds
+    // the Owner seat this hook needs (#1097).
+    await resetDatabase(db.client, db.schema);
 
     const owner = await actors.owner();
     await patchPolicy(owner, [...policy.allowedCidrs, '127.0.0.1/32']).expect(200);
