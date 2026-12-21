@@ -130,8 +130,9 @@ export type InviteScopeOf<Type extends ContextualInviteType> = Type extends type
  * they hold over the context, so `invite.withdrawn` always means its sender
  * took it back and `invite.revoked` means someone else cancelled it, the
  * context closed (`revokeOutstandingWithin`, which revokes the closer's own
- * invites with the rest), or someone left it (`revokeOutstandingOfUserWithin`,
- * which revokes the invites they sent).
+ * invites with the rest), someone left it (`revokeOutstandingOfUserWithin`,
+ * which revokes the invites they sent), or someone in it can no longer send
+ * the ones they sent (`revokeOutstandingSentByWithin`).
  */
 export interface RevokeInviteParams {
   readonly inviteId: string;
