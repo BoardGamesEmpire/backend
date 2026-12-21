@@ -16,6 +16,7 @@ import { chatAccess, DEFAULT_CHAT_POLICY } from '../chat-access';
 import { ChatMessageService } from '../chat-message.service';
 import type { ChatReader } from '../chat-refusals';
 import { chatReadRefusal } from '../chat-refusals';
+import { ChatHostMutedEvent, ChatHostUnmutedEvent } from '../events/chat.events';
 import { EVENT_CHAT_LIVE_TOPIC_TYPE, eventChatTopic } from './event-chat-live.constants';
 
 /** The live topic strings this type owns: `event:<eventId>:chat`. */
@@ -51,8 +52,9 @@ interface ChatTopicState {
  * today. Only a chat the subscriber has no part in reads as not found; the
  * other refusals are met only by an attendee, and pass through.
  *
- * Three changes can alter the answer and are in no `affectedBy` entry, so the
- * live sweep finds them, within 5 minutes:
+ * A host mute and its lifting each have an `affectedBy` entry, which re-checks
+ * the one attendee at once (#1552). Three changes can alter the answer and are
+ * in no entry, so the live sweep finds them, within 5 minutes:
  * - A household's deletion, which takes its events out of the live ones. It
  *   refuses every chat write from then on, so nothing is published to a
  *   subscriber in between.
@@ -74,6 +76,11 @@ export class EventChatLiveTopic implements LiveTopicType<{ eventId: string }, Ch
       targets: (payload) =>
         payload instanceof AttendeeRemovedEvent ? userTarget(payload.after.eventId, payload.after.userId) : [],
     },
+    // A host mute, or its lifting, is on one attendee, whose `topic:state` then
+    // carries `EVENT_CHAT_MUTED` and its `mutedUntil`, or lets them post again,
+    // at once and not at the sweep (#1552).
+    hostMuteChange(ChatHostMutedEvent.eventName, ChatHostMutedEvent),
+    hostMuteChange(ChatHostUnmutedEvent.eventName, ChatHostUnmutedEvent),
     {
       // A change to the notes alone emits this too (#903), and alters nothing here.
       event: AttendeeStatusUpdatedEvent.eventName,
@@ -134,6 +141,21 @@ export class EventChatLiveTopic implements LiveTopicType<{ eventId: string }, Ch
 /** The one user's subscription to the event's chat, or nobody for a guest, who has no account. */
 function userTarget(eventId: string, userId: string | null) {
   return userId === null ? [] : [{ topic: eventChatTopic(eventId), userId }];
+}
+
+/**
+ * An entry that re-checks the one user a host mute event is about, on the chat
+ * of the event it names. The user and the event are read from `after`, which
+ * both a host mute and its lifting set (#1552).
+ */
+function hostMuteChange(
+  event: string,
+  type: abstract new (...args: never[]) => ChatHostMutedEvent | ChatHostUnmutedEvent,
+): LiveTopicAffectedBy {
+  return {
+    event,
+    targets: (payload) => (payload instanceof type ? userTarget(payload.after.eventId, payload.after.userId) : []),
+  };
 }
 
 /** An entry that re-checks everyone on the chat of the event a domain event of `type` is about. */

@@ -4,6 +4,8 @@ import { ResourceType } from '@bge/database';
 import { Reflector } from '@nestjs/core';
 import { ChatEvents } from '../constants';
 import {
+  ChatHostMutedEvent,
+  ChatHostUnmutedEvent,
   ChatMessageDeletedEvent,
   ChatMessageEditedEvent,
   ChatMessageRemovedEvent,
@@ -95,6 +97,49 @@ describe.each([
 
     expect(event.after).toStrictEqual({ ...ids, deletedAt: Event === ChatMessageSentEvent ? null : DELETED });
     expect(event.before).toStrictEqual(Event === ChatMessageSentEvent ? null : { ...ids, deletedAt: null });
+    expect(JSON.stringify(event)).not.toContain(TEXT);
+  });
+});
+
+// A host mute is moderation, so both of its events are audited, unlike the
+// everyday writes above (#1552).
+describe.each([
+  ['ChatHostMutedEvent', ChatHostMutedEvent, 'event.chat.host_muted'],
+  ['ChatHostUnmutedEvent', ChatHostUnmutedEvent, 'event.chat.host_unmuted'],
+] as const)('%s (#1552)', (_name, Event, eventName) => {
+  const MUTED_AT = new Date('2026-12-17T12:00:00.000Z');
+  const MUTED_UNTIL = new Date('2026-12-18T12:00:00.000Z');
+  const ids = { id: 'attendee-1', eventId: 'event-1', userId: 'user-2' };
+  const none = { ...ids, hostMutedAt: null, hostMutedUntil: null };
+  const muted = { ...ids, hostMutedAt: MUTED_AT, hostMutedUntil: MUTED_UNTIL };
+
+  const build = () =>
+    Event === ChatHostMutedEvent ? new Event(none, muted, INITIATED) : new Event(muted, none, INITIATED);
+
+  it("is an update of the attendee's host mute, under its own name, audited as every MutationEvent is", () => {
+    const event = build();
+
+    expect(Event.eventName).toBe(eventName);
+    expect(event).toBeInstanceOf(MutationEvent);
+    expect(event.action).toBe('update');
+    expect(event.subject).toBe(ResourceType.EventAttendee);
+    expect(event.subjectId).toBe('attendee-1');
+    expect(event.initiatedAt).toBe(INITIATED);
+    expect(new Reflector().get(Auditable, Event)).not.toBe(false);
+  });
+
+  // The snapshots are picked by name, so a whole attendee row handed in, which
+  // TypeScript allows, doesn't carry its notes or guest name into the log.
+  it('keeps only the ids and the host mute of a whole row it is given', () => {
+    const row = { ...muted, notes: TEXT, guestName: TEXT, status: 'Attending' };
+    const bare = { ...none, notes: TEXT };
+    const event =
+      Event === ChatHostMutedEvent
+        ? new ChatHostMutedEvent(bare, row, INITIATED)
+        : new ChatHostUnmutedEvent(row, bare, INITIATED);
+
+    expect(event.before).toStrictEqual(Event === ChatHostMutedEvent ? none : muted);
+    expect(event.after).toStrictEqual(Event === ChatHostMutedEvent ? muted : none);
     expect(JSON.stringify(event)).not.toContain(TEXT);
   });
 });

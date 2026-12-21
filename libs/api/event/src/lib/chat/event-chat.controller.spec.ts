@@ -17,6 +17,8 @@ import { ChatMessageService } from './chat-message.service';
 import type { ChatHistoryDto } from './dto/chat-history.dto';
 import type { ChatMessageDto } from './dto/chat-message.dto';
 import { EventChatController } from './event-chat.controller';
+import { ChatMuteController } from './mute/chat-mute.controller';
+import { ChatMuteService } from './mute/chat-mute.service';
 
 const USER: Actor = { kind: 'user', userId: 'user-1' };
 
@@ -200,21 +202,31 @@ describe('EventChatController (#1545)', () => {
   // `chatAccess` decides, so a route-level check could only refuse, with an
   // uncoded 403, someone it would admit or refuse with its own code, such as an
   // API key (ADR 0009). Nothing may be added to a route later without this
-  // failing.
-  describe('no policy check', () => {
+  // failing. The host mute's routes are chat routes too (#1552).
+  describe.each([
+    ['EventChatController', EventChatController, 4],
+    ['ChatMuteController', ChatMuteController, 3],
+  ] as const)('no policy check on %s', (_name, Controller, routes) => {
+    const handlersOf = (): unknown[] =>
+      Object.getOwnPropertyNames(Controller.prototype)
+        .filter(
+          (name) =>
+            name !== 'constructor' &&
+            typeof Object.getOwnPropertyDescriptor(Controller.prototype, name)?.value === 'function',
+        )
+        .map((name) => Object.getOwnPropertyDescriptor(Controller.prototype, name)?.value);
+
     it('has no guard and no policy on the class', () => {
-      expect(Reflect.getMetadata(GUARDS_METADATA, EventChatController)).toBeUndefined();
-      expect(Reflect.getMetadata(CHECK_POLICIES_KEY, EventChatController)).toBeUndefined();
+      expect(Reflect.getMetadata(GUARDS_METADATA, Controller)).toBeUndefined();
+      expect(Reflect.getMetadata(CHECK_POLICIES_KEY, Controller)).toBeUndefined();
     });
 
     it('has no guard and no policy on any route', () => {
-      const names = routeNames();
+      const handlers = handlersOf();
 
-      expect(names.length).toBeGreaterThanOrEqual(4);
+      expect(handlers.length).toBeGreaterThanOrEqual(routes);
 
-      for (const name of names) {
-        const handler: unknown = Object.getOwnPropertyDescriptor(EventChatController.prototype, name)?.value;
-
+      for (const handler of handlers) {
         expect(Reflect.getMetadata(GUARDS_METADATA, handler as object)).toBeUndefined();
         expect(Reflect.getMetadata(CHECK_POLICIES_KEY, handler as object)).toBeUndefined();
       }
@@ -260,6 +272,52 @@ describe('EventChatController: a caller who is no attendee (#1545)', () => {
     const names = routeNames();
 
     expect(names.length).toBeGreaterThanOrEqual(4);
+    expect([...names].sort()).toEqual(Object.keys(calls).sort());
+
+    for (const name of names) {
+      await expect(calls[name]()).rejects.toMatchObject({
+        status: Http.NotFound,
+        response: expect.objectContaining({ code: 'EVENT_CHAT_NOT_FOUND' }),
+      });
+    }
+
+    expect(attendeeLookup).toHaveBeenCalledTimes(names.length);
+  });
+});
+
+/**
+ * The host mute's routes, called through the real controller and the real
+ * service, for a user who is no attendee of the event: each is refused 404
+ * `EVENT_CHAT_NOT_FOUND`, as the chat's own routes are, so an Owner, Admin or
+ * Moderator who doesn't attend is turned away too (ADR 0009, #1552).
+ */
+describe('ChatMuteController: a caller who is no attendee (#1552)', () => {
+  let controller: ChatMuteController;
+  let attendeeLookup: MockDatabaseService['eventAttendee']['findFirst'];
+
+  beforeEach(async () => {
+    const { module, db } = await createTestingModuleWithDb({
+      controllers: [ChatMuteController],
+      providers: [
+        ChatMuteService,
+        { provide: EventEmitter2, useValue: { emit: jest.fn() } },
+        { provide: AuditContextService, useValue: { getActor: jest.fn().mockReturnValue(USER) } },
+      ],
+    });
+
+    attendeeLookup = db.eventAttendee.findFirst;
+    attendeeLookup.mockResolvedValue(null);
+    controller = module.get(ChatMuteController);
+  });
+
+  it('refuses every route with EVENT_CHAT_NOT_FOUND', async () => {
+    const calls: Record<string, () => Promise<unknown>> = {
+      getMutes: () => firstValueFrom(controller.getMutes('event-1')),
+      muteAttendee: () => firstValueFrom(controller.muteAttendee('event-1', 'attendee-2', {})),
+      unmuteAttendee: () => firstValueFrom(controller.unmuteAttendee('event-1', 'attendee-2')),
+    };
+    const names = Object.getOwnPropertyNames(ChatMuteController.prototype).filter((name) => name !== 'constructor');
+
     expect([...names].sort()).toEqual(Object.keys(calls).sort());
 
     for (const name of names) {

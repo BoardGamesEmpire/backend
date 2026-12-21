@@ -119,7 +119,11 @@
     "too_many_mentions": "A message can mention at most {max} people.",
     "reply_not_found": "The message you're replying to isn't in this event chat.",
     "occurrence_not_found": "This date isn't one of this event's dates.",
-    "cursor_conflict": "Ask for messages before a point or after one, not both."
+    "cursor_conflict": "Ask for messages before a point or after one, not both.",
+    "mute_not_allowed": "Only a host, co-host or event moderator can set a host mute or lift one.",
+    "attendee_not_found": "This person isn't an attendee of this event, was removed from it, or has no account.",
+    "attendee_not_mutable": "A host, co-host or event moderator can't be given a host mute, or have one lifted.",
+    "mute_end_past": "A host mute has to end at a time that hasn't passed yet."
   },
   "event_check_in": {
     "not_open_yet": {

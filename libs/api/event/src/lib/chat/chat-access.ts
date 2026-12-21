@@ -70,9 +70,10 @@ function refusePost(refusal: ChatPostRefusal, mutedUntil: Date | null = null): C
 
 /**
  * A host mute holds from when it was set until its end, if it has one. At its
- * end it no longer holds (#1543).
+ * end it no longer holds (#1543). The host mute's routes read it the same way
+ * (#1552).
  */
-function isHostMuted(facts: ChatFacts, now: Date): boolean {
+export function isHostMuted(facts: ChatFacts, now: Date): boolean {
   return facts.hostMutedAt !== null && (facts.hostMutedUntil === null || facts.hostMutedUntil > now);
 }
 

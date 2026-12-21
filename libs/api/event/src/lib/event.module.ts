@@ -11,6 +11,8 @@ import { ChatMessageService } from './chat/chat-message.service';
 import { EventChatController } from './chat/event-chat.controller';
 import { EventChatLiveListener } from './chat/live/event-chat-live.listener';
 import { EventChatLiveTopic } from './chat/live/event-chat.live-topic';
+import { ChatMuteController } from './chat/mute/chat-mute.controller';
+import { ChatMuteService } from './chat/mute/chat-mute.service';
 import { EventCheckInController } from './check-in/event-check-in.controller';
 import { EventCheckInService } from './check-in/event-check-in.service';
 import { EventController } from './event.controller';
@@ -46,6 +48,7 @@ import { EventPolicyService } from './policy/event-policy.service';
   //
   // AuditContextModule supplies AuditContextService, which EventChatController
   // reads the request's actor from and passes to ChatMessageService (#1545).
+  // ChatMuteController reads it for ChatMuteService too (#1552).
   imports: [
     AuditContextModule,
     DatabaseModule,
@@ -68,6 +71,7 @@ import { EventPolicyService } from './policy/event-policy.service';
     EventPolicyController,
     EventInviteController,
     EventChatController,
+    ChatMuteController,
   ],
   providers: [
     EventService,
@@ -84,6 +88,7 @@ import { EventPolicyService } from './policy/event-policy.service';
     EventInviteService,
     EventInviteResponder,
     ChatMessageService,
+    ChatMuteService,
     EventChatLiveListener,
     EventChatLiveTopic,
   ],

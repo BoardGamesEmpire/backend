@@ -128,6 +128,29 @@ export const CHAT_FACTS_SELECT = {
   chatState: { select: { hostMutedAt: true, hostMutedUntil: true } },
 } as const satisfies Prisma.EventAttendeeSelect;
 
+/**
+ * The attendee rows whose event role holds the moderate grant (#1552), read
+ * from the same grants {@link CHAT_FACTS_SELECT} reads, so it agrees with
+ * `ChatFacts.grants.moderate`: a revoked grant, a retired permission and an
+ * inverted one count for nothing. It names no role.
+ */
+export const CHAT_MODERATOR_WHERE = {
+  role: {
+    is: {
+      role: {
+        is: {
+          permissions: {
+            some: {
+              revokedAt: null,
+              permission: { is: { slug: CHAT_MODERATE_SLUG, retiredAt: null, inverted: false } },
+            },
+          },
+        },
+      },
+    },
+  },
+} as const satisfies Prisma.EventAttendeeWhereInput;
+
 /** An attendee row as {@link CHAT_FACTS_SELECT} reads it. */
 type ChatFactsRow = Prisma.EventAttendeeGetPayload<{ select: typeof CHAT_FACTS_SELECT }>;
 

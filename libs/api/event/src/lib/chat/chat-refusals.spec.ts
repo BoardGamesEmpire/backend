@@ -11,11 +11,15 @@ import type { ChatPostRefusal, ChatReadRefusal } from './chat-access';
 import type { ChatPolicy } from './chat-facts';
 import {
   assertMayPost,
+  chatAttendeeNotFound,
+  chatAttendeeNotMutable,
   chatCursorConflict,
   chatDeleteNotAllowed,
   chatMessageDeleted,
   chatMessageEmpty,
   chatMessageNotFound,
+  chatMuteEndPast,
+  chatMuteNotAllowed,
   chatNotAuthor,
   chatOccurrenceNotFound,
   chatReadRefusal,
@@ -127,6 +131,20 @@ describe('the refusals of a message request (#1545)', () => {
     expect(refusal.getResponse()).toEqual(
       body(400, 'EVENT_CHAT_TOO_MANY_MENTIONS', t('errors.event_chat.too_many_mentions', { max: 20 }), { max: 20 }),
     );
+  });
+});
+
+describe('the refusals of a host mute request (#1552)', () => {
+  it.each<[string, number, () => CodedHttpException, I18nPath]>([
+    ['EVENT_CHAT_MUTE_NOT_ALLOWED', 403, chatMuteNotAllowed, 'errors.event_chat.mute_not_allowed'],
+    ['EVENT_CHAT_ATTENDEE_NOT_FOUND', 404, chatAttendeeNotFound, 'errors.event_chat.attendee_not_found'],
+    ['EVENT_CHAT_ATTENDEE_NOT_MUTABLE', 409, chatAttendeeNotMutable, 'errors.event_chat.attendee_not_mutable'],
+    ['EVENT_CHAT_MUTE_END_PAST', 400, chatMuteEndPast, 'errors.event_chat.mute_end_past'],
+  ])('answers %s with %i and no fields', (code, status, refuse, key) => {
+    const refusal = refuse();
+
+    expect(refusal.getStatus()).toBe(status);
+    expect(refusal.getResponse()).toEqual(body(status, code, t(key)));
   });
 });
 

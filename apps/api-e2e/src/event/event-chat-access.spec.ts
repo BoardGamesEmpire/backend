@@ -580,8 +580,9 @@ describe('who an event chat admits (#1545)', () => {
     await chat.sent(attendee, eventId, { body: 'Replying too', replyToId: deniedId });
   });
 
-  // The routes that set a host mute are #1552's. This is what the chat makes
-  // of the row they will write.
+  // What the chat makes of the row a host mute is written to, set here by hand.
+  // The routes that write it have their own spec, `event-chat-mute.spec.ts`
+  // (#1552).
   describe('a host mute', () => {
     it.each([
       ['with no end', null],

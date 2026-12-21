@@ -70,7 +70,9 @@
   "event_chat": {
     "sent": "Message sent",
     "edited": "Message edited",
-    "deleted": "Message deleted"
+    "deleted": "Message deleted",
+    "muted": "Host mute set",
+    "unmuted": "Host mute lifted"
   },
   "event_check_in": {
     "checked_in": "Checked in",
