@@ -172,6 +172,23 @@ describe('matchesFileSignature (#1258)', () => {
       expect(matchesFileSignature(webm, 'video/webm')).toBe(true);
     });
 
+    // Void, which any EBML element may hold as padding, can put DocType well into the file.
+    const paddedEbmlHeader = (docType: string, padding: number): Uint8Array => {
+      const body = [
+        ...[0xec, 0x40 | (padding >> 8), padding & 0xff, ...new Array<number>(padding).fill(0)],
+        ...[0x42, 0x82, 0x80 | docType.length, ...ascii(docType)],
+      ];
+
+      return Uint8Array.from([0x1a, 0x45, 0xdf, 0xa3, 0x40 | (body.length >> 8), body.length & 0xff, ...body]);
+    };
+
+    it('reads the document type after 2 KiB of padding, and still tells a WebM from a Matroska file', () => {
+      const probed = (docType: string) => paddedEbmlHeader(docType, 2048).subarray(0, SIGNATURE_PROBE_BYTES);
+
+      expect(matchesFileSignature(probed('webm'), 'video/webm')).toBe(true);
+      expect(matchesFileSignature(probed('matroska'), 'video/webm')).toBe(false);
+    });
+
     it('refuses an EBML header that ends before it names a document type, declared as WebM', () => {
       expect(matchesFileSignature(Uint8Array.from(ebmlHeader('webm').slice(0, 20)), 'video/webm')).toBe(false);
     });

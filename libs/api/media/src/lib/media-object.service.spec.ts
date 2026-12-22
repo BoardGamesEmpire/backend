@@ -72,7 +72,9 @@ describe('MediaObjectService', () => {
   let contributions: jest.Mocked<Pick<MediaContributionService, 'createContributionWithin'>>;
   let mediaLink: jest.Mocked<Pick<MediaLinkService, 'assertSubjectReadable' | 'canLink'>>;
   let compose: jest.SpyInstance;
-  let uploads: jest.Mocked<Pick<MediaUploadService, 'abandon' | 'claim' | 'discard' | 'lockUploaderWithin'>>;
+  let uploads: jest.Mocked<
+    Pick<MediaUploadService, 'abandon' | 'claim' | 'completeWithin' | 'discard' | 'lockUploaderWithin'>
+  >;
   let staging: UploadStaging;
   let mediaRoot: string;
   let order: string[];
@@ -133,6 +135,9 @@ describe('MediaObjectService', () => {
       }),
       claim: jest.fn<Promise<void>, Parameters<MediaUploadService['claim']>>(async () => {
         order.push('claim');
+      }),
+      completeWithin: jest.fn<Promise<void>, Parameters<MediaUploadService['completeWithin']>>(async () => {
+        order.push('delete-row');
       }),
       discard: jest.fn(async (id: string) => {
         order.push('discard');
@@ -263,10 +268,9 @@ describe('MediaObjectService', () => {
     }
 
     beforeEach(() => {
-      db.mediaObject.create.mockResolvedValue(row);
-      db.mediaUpload.delete.mockImplementation((async () => {
-        order.push('delete-row');
-        return upload();
+      db.mediaObject.create.mockImplementation((async () => {
+        order.push('create-media');
+        return row;
       }) as never);
       db.$transaction.mockImplementation(async (fn) => {
         order.push('begin');
@@ -331,7 +335,7 @@ describe('MediaObjectService', () => {
         driverSlug: 'localdisk',
         driverKey: key,
       });
-      expect(order).toEqual(['claim', 'put', 'begin', 'lock-uploader', 'delete-row', 'commit']);
+      expect(order).toEqual(['claim', 'put', 'begin', 'lock-uploader', 'create-media', 'delete-row', 'commit']);
     });
 
     // An open of the same uploader reads open uploads, then stored usage.
@@ -369,10 +373,8 @@ describe('MediaObjectService', () => {
     it('deletes the row inside the transaction that creates the media, then removes the staged file (#1251)', async () => {
       await service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG));
 
-      expect(db.mediaUpload.delete).toHaveBeenCalledWith({ where: { id: UPLOAD_ID } });
-      expect(db.mediaObject.create.mock.invocationCallOrder[0]).toBeLessThan(
-        db.mediaUpload.delete.mock.invocationCallOrder[0],
-      );
+      expect(uploads.completeWithin).toHaveBeenCalledWith(db, UPLOAD_ID);
+      expect(order).toEqual(['claim', 'put', 'begin', 'lock-uploader', 'create-media', 'delete-row', 'commit']);
       expect(uploads.discard).not.toHaveBeenCalled();
       await expect(isStaged()).resolves.toBe(false);
     });
@@ -554,6 +556,35 @@ describe('MediaObjectService', () => {
       await expect(isStaged()).resolves.toBe(false);
     });
 
+    // A driver may do other work before it reads the body. A stream that
+    // failed to open meanwhile has no listener yet, and its unhandled 'error'
+    // would end the process, so the file is opened before the driver is called.
+    it('rejects, and drops the upload, when the staged file cannot be opened for the put (#1251)', async () => {
+      const staged = await stage(ONE_PIXEL_PNG);
+      uploads.claim.mockImplementation(async () => {
+        await staging.remove(UPLOAD_ID); // gone once the checks have read it
+      });
+
+      await expect(service.finalizeUpload(upload(), staged)).rejects.toMatchObject({ code: 'ENOENT' });
+
+      expect(storage.put).not.toHaveBeenCalled();
+      expect(uploads.discard).toHaveBeenCalledWith(UPLOAD_ID);
+    });
+
+    // The sweep may take the upload while its bytes are still being written, if
+    // that outlasts the idle window. The media is then never committed (#1252).
+    it('commits no media, and deletes the bytes, when the upload expired while they were written (#1252)', async () => {
+      uploads.completeWithin.mockRejectedValue(
+        new CodedHttpException(Http.NotFound, 'UPLOAD_NOT_FOUND', t('errors.upload.not_found')),
+      );
+
+      const error = await refusal(service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG)));
+
+      expect((error as CodedHttpException).code).toBe('UPLOAD_NOT_FOUND');
+      expect(order).not.toContain('commit');
+      expect(storage.delete).toHaveBeenCalledWith({ driverSlug: 'localdisk', driverKey: key });
+    });
+
     it('deletes what it may have written when the put itself fails (#1252)', async () => {
       storage.put.mockRejectedValue(new Error('disk full'));
 
@@ -606,7 +637,7 @@ describe('MediaObjectService', () => {
       );
       expect(mediaLink.canLink).toHaveBeenCalledWith('image/png', ResourceType.Game);
       expect(result).toEqual({ media: postFlip, contribution: { id: 'c1' } });
-      expect(order).toEqual(['claim', 'put', 'begin', 'lock-uploader', 'delete-row', 'commit']);
+      expect(order).toEqual(['claim', 'put', 'begin', 'lock-uploader', 'create-media', 'delete-row', 'commit']);
     });
 
     // A tus upload carries its contribution on the row, since no form comes
@@ -661,7 +692,7 @@ describe('MediaObjectService', () => {
 
       expect(storage.delete).toHaveBeenCalledWith({ driverSlug: 'localdisk', driverKey: key });
       expect(quota.emitSoftOverages).not.toHaveBeenCalled();
-      expect(db.mediaUpload.delete).not.toHaveBeenCalled();
+      expect(uploads.completeWithin).not.toHaveBeenCalled();
     });
   });
 

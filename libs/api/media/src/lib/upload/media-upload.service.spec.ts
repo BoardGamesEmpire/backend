@@ -228,6 +228,27 @@ describe('MediaUploadService (#1251)', () => {
       });
     });
 
+    // An open may wait on the lock behind another. An upload that expires
+    // during the wait no longer holds a slot, so the clock is read after it.
+    it('reads the clock once it holds the lock, for the count and the new expiry (#1251)', async () => {
+      jest.useFakeTimers({ now: new Date('2026-12-18T12:00:00Z') });
+      tx.$executeRaw.mockImplementation((async () => {
+        jest.setSystemTime(new Date('2026-12-18T12:00:04Z'));
+        return 0;
+      }) as never);
+
+      await service.open(params);
+
+      expect(tx.mediaUpload.aggregate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { uploaderId: MOCK_ACTING_USER_ID, expiresAt: { gt: new Date('2026-12-18T12:00:04Z') } },
+        }),
+      );
+      expect(tx.mediaUpload.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ expiresAt: new Date('2026-12-19T12:00:04Z') }),
+      });
+    });
+
     // The bytes still on their way count as used: three 1 GiB uploads opened
     // at once must not each pass a quota that has room for only one.
     // The check reads on the transaction's own connection: taking a second
@@ -382,6 +403,35 @@ describe('MediaUploadService (#1251)', () => {
     });
   });
 
+  describe('completeWithin', () => {
+    beforeEach(() => {
+      jest.useFakeTimers({ now: new Date('2026-12-18T12:00:00Z') });
+    });
+
+    // The sweep takes only expired rows and this only unexpired ones, so a
+    // sweep still deleting an upload's bytes never deletes committed media's.
+    it('deletes the row of an unexpired upload, on the client it is given (#1252)', async () => {
+      tx.mediaUpload.deleteMany.mockResolvedValue({ count: 1 } as never);
+
+      await service.completeWithin(tx as never, 'upload1');
+
+      expect(tx.mediaUpload.deleteMany).toHaveBeenCalledWith({
+        where: { id: 'upload1', expiresAt: { gt: new Date('2026-12-18T12:00:00Z') } },
+      });
+      expect(db.mediaUpload.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('refuses with 404 UPLOAD_NOT_FOUND an upload that expired or was swept (#1252)', async () => {
+      tx.mediaUpload.deleteMany.mockResolvedValue({ count: 0 } as never);
+
+      const error = await refusal(service.completeWithin(tx as never, 'upload1'));
+
+      expect(error).toBeInstanceOf(CodedHttpException);
+      expect((error as CodedHttpException).getStatus()).toBe(Http.NotFound);
+      expect((error as CodedHttpException).code).toBe('UPLOAD_NOT_FOUND');
+    });
+  });
+
   describe('claim', () => {
     const locator = { driverSlug: 'localdisk', driverKey: `users/${MOCK_ACTING_USER_ID}/upload1` };
 
@@ -414,7 +464,10 @@ describe('MediaUploadService (#1251)', () => {
 
     it('refuses with 409 UPLOAD_ALREADY_FINISHING when another finalize holds the upload (#1251)', async () => {
       db.mediaUpload.updateMany.mockResolvedValue({ count: 0 } as never);
-      db.mediaUpload.findUnique.mockResolvedValue({ targetDriverKey: 'users/u/other' } as never);
+      db.mediaUpload.findUnique.mockResolvedValue({
+        targetDriverKey: 'users/u/other',
+        expiresAt: new Date('2026-12-18T12:00:01Z'),
+      } as never);
 
       const error = await refusal(service.claim(uploadRow(), locator));
 
@@ -425,7 +478,8 @@ describe('MediaUploadService (#1251)', () => {
 
     // An expired upload is the sweep's, which may be deleting it as this runs.
     it.each([
-      ['has expired', { targetDriverKey: null }],
+      ['has expired', { targetDriverKey: null, expiresAt: new Date('2026-12-18T12:00:00Z') }],
+      ['was claimed, then expired', { targetDriverKey: 'users/u/other', expiresAt: new Date('2026-12-18T12:00:00Z') }],
       ['is gone', null],
     ])('refuses with 404 UPLOAD_NOT_FOUND an upload that %s (#1252)', async (_state, current) => {
       db.mediaUpload.updateMany.mockResolvedValue({ count: 0 } as never);

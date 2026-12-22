@@ -2,11 +2,12 @@ import { open } from 'node:fs/promises';
 
 /**
  * How many bytes from the start of a file decide its type (#1258). A WebM's
- * header names its document type after up to four other fields, each of which
- * a writer may give an eight-byte size, so it can end past byte 64; the
- * compatible brands of an ISO base media file run on as long as its `ftyp` box.
+ * header names its document type after other fields and any padding (EBML's
+ * Void) its writer put there; the compatible brands of an ISO base media file
+ * run on as long as its `ftyp` box. Neither has a set limit, so this one is
+ * ours, and a header that runs past it is refused.
  */
-export const SIGNATURE_PROBE_BYTES = 256;
+export const SIGNATURE_PROBE_BYTES = 4096;
 
 type Signature = (head: Uint8Array) => boolean;
 

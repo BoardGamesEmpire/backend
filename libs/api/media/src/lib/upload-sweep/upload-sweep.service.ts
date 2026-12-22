@@ -36,6 +36,12 @@ const SWEEP_ROW_TRANSACTION_TIMEOUT_MS = 30_000;
 export class MediaUploadSweepService {
   private readonly logger = new Logger(MediaUploadSweepService.name);
 
+  /**
+   * The last id of the previous tick's batch when that batch was full, where
+   * the next tick starts. Kept in memory: a restart only starts over.
+   */
+  private resumeAfterId: string | null = null;
+
   constructor(
     private readonly db: DatabaseService,
     private readonly staging: UploadStaging,
@@ -61,12 +67,21 @@ export class MediaUploadSweepService {
     return { expired, orphans };
   }
 
+  /**
+   * Sweeps the next batch of expired uploads, by id. A row that can't be swept
+   * stays expired, so reading from the start every tick would let a full batch
+   * of them hold back every row behind it. Each tick goes on from the last one
+   * instead, and starts over once it reaches the end, which tries the failed
+   * rows again (#1252).
+   */
   private async sweepExpired(now: Date): Promise<number> {
     const rows = await this.db.mediaUpload.findMany({
-      where: { expiresAt: { lt: now } },
+      where: { expiresAt: { lt: now }, ...(this.resumeAfterId !== null && { id: { gt: this.resumeAfterId } }) },
       select: { id: true, targetDriverSlug: true, targetDriverKey: true },
+      orderBy: { id: 'asc' },
       take: SWEEP_BATCH_SIZE,
     });
+    this.resumeAfterId = rows.length === SWEEP_BATCH_SIZE ? rows[rows.length - 1].id : null;
 
     let swept = 0;
     for (const row of rows) {

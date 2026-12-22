@@ -91,10 +91,10 @@ export class MediaUploadService {
     }
 
     const uploaderId = this.ability.getActingUserId();
-    const now = new Date();
 
     return this.db.$transaction(async (tx) => {
       await this.lockUploaderWithin(tx, uploaderId);
+      const now = new Date(); // after the wait for the lock, during which an upload may expire
 
       const open = await tx.mediaUpload.aggregate({
         where: { uploaderId, expiresAt: { gt: now } },
@@ -152,10 +152,10 @@ export class MediaUploadService {
    * row and the staged file alone; they belong to the finalize that claimed
    * them (#1251).
    *
-   * An upload that has expired can't be claimed: it is the sweep's from then
-   * on. A claim keeps the upload for one more idle window, so the sweep can't
-   * take the row, or delete the bytes it names, while its finalize is still
-   * writing them.
+   * An upload that has expired can't be claimed, even if an earlier finalize
+   * claimed it: it is the sweep's from then on. A claim keeps the upload for
+   * one more idle window, so the sweep can't take the row, or delete the bytes
+   * it names, while its finalize is still writing them.
    */
   async claim(upload: MediaUpload, locator: StorageLocator): Promise<void> {
     const { idleExpiryMs } = await this.settings.read();
@@ -175,13 +175,27 @@ export class MediaUploadService {
 
     const current = await this.db.mediaUpload.findUnique({
       where: { id: upload.id },
-      select: { targetDriverKey: true },
+      select: { targetDriverKey: true, expiresAt: true },
     });
-    if (current !== null && current.targetDriverKey !== null) {
+    if (current !== null && current.targetDriverKey !== null && current.expiresAt > now) {
       throw new CodedHttpException(Http.Conflict, 'UPLOAD_ALREADY_FINISHING', t('errors.upload.already_finishing'));
     }
 
     throw new CodedHttpException(Http.NotFound, 'UPLOAD_NOT_FOUND', t('errors.upload.not_found'));
+  }
+
+  /**
+   * Deletes the row of an upload that is becoming media, in the transaction
+   * that commits the media. An upload that expired while its bytes were
+   * written is refused, even if its row is still there: the sweep may have
+   * started deleting those bytes, and storage can't call that back when the
+   * sweep's own transaction fails (#1252).
+   */
+  async completeWithin(tx: Prisma.TransactionClient, id: string): Promise<void> {
+    const { count } = await tx.mediaUpload.deleteMany({ where: { id, expiresAt: { gt: new Date() } } });
+    if (count === 0) {
+      throw new CodedHttpException(Http.NotFound, 'UPLOAD_NOT_FOUND', t('errors.upload.not_found'));
+    }
   }
 
   /** Keeps an upload open for another idle window from now, and returns its new expiry. */

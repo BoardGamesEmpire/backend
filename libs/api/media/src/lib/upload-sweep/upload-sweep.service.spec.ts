@@ -66,8 +66,34 @@ describe('MediaUploadSweepService (#62, #1252)', () => {
     expect(db.mediaUpload.findMany).toHaveBeenCalledWith({
       where: { expiresAt: { lt: NOW } },
       select: { id: true, targetDriverSlug: true, targetDriverKey: true },
+      orderBy: { id: 'asc' },
       take: 200,
     });
+  });
+
+  // A row whose bytes can't be deleted, such as one naming a driver that is no
+  // longer configured, stays expired for good. A full batch of them must not
+  // be read again every tick while later rows wait.
+  it('starts each tick after the last full batch, so rows that keep failing do not hold back later ones (#1252)', async () => {
+    const row = (id: string) => ({ id, targetDriverSlug: 'gone', targetDriverKey: `users/a/${id}` });
+    const stuck = Array.from({ length: 200 }, (_, index) => row(`a${String(index).padStart(3, '0')}`));
+    const table = [...stuck, row('b')];
+    db.mediaUpload.findMany.mockImplementation((async ({ where }: { where: { id?: { gt: string } } }) =>
+      table.filter(({ id }) => id > (where.id?.gt ?? '')).slice(0, 200)) as never);
+    storage.delete.mockImplementation(async ({ driverKey }) => {
+      if (driverKey !== 'users/a/b') {
+        throw new Error('driver not registered');
+      }
+    });
+
+    await expect(service.sweep(NOW)).resolves.toMatchObject({ expired: 0 });
+    await expect(service.sweep(NOW)).resolves.toMatchObject({ expired: 1 });
+    expect(staging.remove).toHaveBeenCalledWith('b');
+
+    // The end of the table was reached, so the next tick tries the failed rows again.
+    storage.delete.mockClear();
+    await service.sweep(NOW);
+    expect(storage.delete).toHaveBeenCalledWith({ driverSlug: 'gone', driverKey: 'users/a/a000' });
   });
 
   it('removes an expired upload with its staged file and the bytes its locator names (#1252)', async () => {

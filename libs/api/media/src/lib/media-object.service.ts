@@ -34,7 +34,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Http } from '@status/codes';
-import { createReadStream } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { formatContentDisposition } from './content-disposition.util';
 import { CONTRIBUTABLE_SUBJECT_TYPES, ContributeMediaDto, StreamMediaQueryDto } from './dto';
@@ -178,7 +178,7 @@ export class MediaObjectService {
             media = await tx.mediaObject.findUniqueOrThrow({ where: { id } });
           }
 
-          await tx.mediaUpload.delete({ where: { id } });
+          await this.uploads.completeWithin(tx, id);
 
           return { result: { media, contribution: record }, softOverages: created.softOverages };
         });
@@ -268,8 +268,14 @@ export class MediaObjectService {
     return dimensions;
   }
 
+  /**
+   * Stores the staged file's bytes. The file is opened before the driver is
+   * called: a stream that opens its own file emits 'error' when it can't, and a
+   * driver still doing other work has no listener on it yet, which would end
+   * the process (#1251).
+   */
   private async putStagedFile(key: string, path: string, upload: MediaUpload): Promise<StoredObject> {
-    const body = createReadStream(path);
+    const body = (await open(path, 'r')).createReadStream();
 
     try {
       return await this.storage.put(key, body, {
