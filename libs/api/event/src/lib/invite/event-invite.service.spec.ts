@@ -74,7 +74,11 @@ describe('EventInviteService', () => {
   let abilityService: jest.Mocked<
     Pick<
       AbilityService,
-      'getActingUserId' | 'assertCurrentActorCan' | 'currentActorCan' | 'getCurrentResourceConditions'
+      | 'getActingUserId'
+      | 'assertCurrentActorCan'
+      | 'currentActorCan'
+      | 'getCurrentResourceConditions'
+      | 'userAbilityWithin'
     >
   >;
   let invites: jest.Mocked<Pick<InviteService, 'createWithin' | 'revokeWithin' | 'emit'>>;
@@ -104,6 +108,7 @@ describe('EventInviteService', () => {
       assertCurrentActorCan: jest.fn(),
       currentActorCan: jest.fn().mockReturnValue(true),
       getCurrentResourceConditions: jest.fn().mockReturnValue([COND]),
+      userAbilityWithin: jest.fn().mockResolvedValue(() => true),
     };
     creation = {
       invite: partyView(),
@@ -165,8 +170,8 @@ describe('EventInviteService', () => {
       // Logged by hand: the database double's mocks do not share the call
       // counter the other doubles use.
       const steps: string[] = [];
-      db.$queryRaw.mockImplementation((() => {
-        steps.push('lock');
+      db.$queryRaw.mockImplementation(((query: unknown) => {
+        steps.push(rawQueryText(query));
         return Promise.resolve([{ id: 'ev-1' }]);
       }) as never);
       db.event.findUnique.mockImplementation((() => {
@@ -176,6 +181,10 @@ describe('EventInviteService', () => {
       abilityService.assertCurrentActorCan.mockImplementation(() => {
         steps.push('check');
       });
+      abilityService.userAbilityWithin.mockImplementation((async () => {
+        steps.push('check as they stand now');
+        return () => true;
+      }) as never);
       invites.createWithin.mockImplementation(() => {
         steps.push('insert');
         return Promise.resolve(creation);
@@ -183,8 +192,17 @@ describe('EventInviteService', () => {
 
       await service.createInvite('ev-1', dto());
 
-      expect(steps).toEqual(['lock', 'roster', 'check', 'insert']);
-      expect(rawQueryText(db.$queryRaw.mock.calls[0]?.[0])).toMatch(/FOR SHARE$/);
+      // The inviter's attendee row makes this take turns with a change to
+      // their role, and their user row with their account's deletion (#1522).
+      expect(steps).toEqual([
+        'SELECT id FROM users WHERE id = ? FOR KEY SHARE',
+        'SELECT id FROM events WHERE id = ? FOR SHARE',
+        'SELECT id FROM event_attendees WHERE event_id = ? AND user_id = ? FOR SHARE',
+        'roster',
+        'check',
+        'check as they stand now',
+        'insert',
+      ]);
       expect(db.event.findUnique).toHaveBeenCalledWith({
         where: { id: 'ev-1' },
         select: {
@@ -244,6 +262,20 @@ describe('EventInviteService', () => {
       expect(db.user.findUnique).not.toHaveBeenCalled();
       expect(db.eventAttendee.findFirst).not.toHaveBeenCalled();
       expect(quotas.consume).not.toHaveBeenCalled();
+      expect(invites.createWithin).not.toHaveBeenCalled();
+      expect(invites.emit).not.toHaveBeenCalled();
+    });
+
+    it('refuses an inviter whose grants as they stand now no longer give out the role, whatever the request loaded (#1522)', async () => {
+      const inviterCan = jest.fn((_action: Action, type: string) => type === ResourceType.Invite);
+      abilityService.userAbilityWithin.mockResolvedValue(inviterCan as never);
+
+      await expect(service.createInvite('ev-1', dto({ role: SystemRole.EventCoHost }))).rejects.toThrow(
+        new ForbiddenException(t('common.forbidden.action')),
+      );
+
+      expect(abilityService.userAbilityWithin).toHaveBeenCalledWith(db, 'host-1');
+      expect(db.user.findUnique).not.toHaveBeenCalled();
       expect(invites.createWithin).not.toHaveBeenCalled();
       expect(invites.emit).not.toHaveBeenCalled();
     });

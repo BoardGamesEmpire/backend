@@ -94,6 +94,13 @@ export async function lockLiveEvent(tx: Prisma.TransactionClient, id: string): P
  *   row, their chat state and the outstanding invites they sent, as a removal
  *   takes them. It never locks the row of whoever makes the change, so two
  *   attendees changing each other's role don't wait on each other.
+ * - An event invite sent (`EventInviteService.createInvite`, #1522): the
+ *   inviter's user row `FOR KEY SHARE`, then this, then the inviter's attendee
+ *   row `FOR SHARE`, then the invite rows. The attendee's share makes it take
+ *   turns with a change to the inviter's role and with their removal, which
+ *   take that row before the invites too. The user's row comes first for the
+ *   reason a chat write's does: the invite's foreign key takes it, and deleting
+ *   the account locks it before it reaches the attendee's row.
  * - An event created with invitees (#742): the household's row as a share
  *   (`lockExistingHousehold`), then the new event's as a share, then the
  *   invite rows.

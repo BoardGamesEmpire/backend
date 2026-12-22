@@ -30,7 +30,7 @@ describe("changing an attendee's event role (#1171)", () => {
   const baseUrl = requireBaseUrl(process.env);
   const chat = createEventChatClient(baseUrl);
   const { createdEventId } = createEventClient(baseUrl);
-  const { sentInvite } = createEventInviteClient(baseUrl);
+  const { invite, sentInvite } = createEventInviteClient(baseUrl);
 
   let db: TestDatabase;
   let actors: Actors;
@@ -371,6 +371,53 @@ describe("changing an attendee's event role (#1171)", () => {
 
       expect(answers.map(({ status }) => status)).toEqual([200, 200]);
       expect(await storedMute(attendeeId)).toEqual({ hostMutedAt: null, hostMutedUntil: null });
+    });
+
+    it("refuses a co-host's own request for the role just taken from them", async () => {
+      const { host, eventId, actor, attendeeId } = await hostAndAttendee(SystemRole.EventCoHost);
+
+      // Theirs is past the route's check, as a co-host, before the host's change commits.
+      const { answers } = await queued({
+        lock: attendeeRow(attendeeId),
+        first: () => change(host, eventId, attendeeId, SystemRole.EventParticipant),
+        second: () => change(actor, eventId, attendeeId, SystemRole.EventCoHost),
+      });
+
+      expect(answers.map(({ status }) => status)).toEqual([200, 403]);
+      expect(await storedRole(attendeeId)).toBe(SystemRole.EventParticipant);
+    });
+
+    describe('an invite they send that only their old role could (#1522)', () => {
+      const coHostInvitesBy = (inviterId: string, eventId: string) =>
+        db.client.invite.findMany({ where: { eventId, inviterId }, select: { status: true } });
+
+      it('is refused when it comes second', async () => {
+        const { host, eventId, actor, attendeeId } = await hostAndAttendee(SystemRole.EventCoHost);
+        const invitee = await actors.user();
+
+        const { answers } = await queued({
+          lock: attendeeRow(attendeeId),
+          first: () => change(host, eventId, attendeeId, SystemRole.EventParticipant),
+          second: () => invite(actor, eventId, { userId: invitee.user.id, role: SystemRole.EventCoHost }),
+        });
+
+        expect(answers.map(({ status }) => status)).toEqual([200, 403]);
+        expect(await coHostInvitesBy(actor.user.id, eventId)).toEqual([]);
+      });
+
+      it('is revoked when it comes first', async () => {
+        const { host, eventId, actor, attendeeId } = await hostAndAttendee(SystemRole.EventCoHost);
+        const invitee = await actors.user();
+
+        const { answers } = await queued({
+          lock: attendeeRow(attendeeId),
+          first: () => invite(actor, eventId, { userId: invitee.user.id, role: SystemRole.EventCoHost }),
+          second: () => change(host, eventId, attendeeId, SystemRole.EventParticipant),
+        });
+
+        expect(answers.map(({ status }) => status)).toEqual([201, 200]);
+        expect(await coHostInvitesBy(actor.user.id, eventId)).toEqual([{ status: InviteStatus.Revoked }]);
+      });
     });
   });
 });

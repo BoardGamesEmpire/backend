@@ -610,6 +610,18 @@ describe('EventAttendeeService', () => {
         expectNothingDone();
       });
 
+      it.each([Action.delete, Action.create])(
+        "answers 403 when the caller's grants as they stand now no longer allow %s, whatever the request loaded (#1171)",
+        async (withdrawn) => {
+          const callerCan = jest.fn((action: Action) => action !== withdrawn);
+          abilityService.userAbilityWithin.mockResolvedValue(callerCan as never);
+
+          await expect(change()).rejects.toThrow(new ForbiddenException(t('errors.attendee.forbidden_change_role')));
+          expect(abilityService.userAbilityWithin).toHaveBeenCalledWith(db, MOCK_ACTING_USER_ID);
+          expectNothingDone();
+        },
+      );
+
       it('gives an attendee with no role row one', async () => {
         db.eventAttendee.findUniqueOrThrow.mockReset();
         standing(null);
@@ -760,11 +772,17 @@ describe('EventAttendeeService', () => {
 
         beforeEach(() => {
           senderCan = jest.fn().mockReturnValue(true);
-          abilityService.userAbilityWithin.mockResolvedValue(senderCan as never);
+          // The sender's grants only: the caller's own are asked for too, and allow the change.
+          abilityService.userAbilityWithin.mockImplementation((async (_tx: unknown, userId: string) =>
+            userId === 'user-1' ? senderCan : () => true) as never);
           db.role.findUnique.mockImplementation(((args: { where: { id: string } }) =>
             Promise.resolve({ name: ROLE_NAMES[args.where.id] })) as never);
           db.event.findUnique.mockResolvedValue({ householdId: 'hh-1', policy: null, attendees: [] } as never);
         });
+
+        /** How often the sender's grants were loaded. */
+        const senderAsked = () =>
+          abilityService.userAbilityWithin.mock.calls.filter(([, userId]) => userId === 'user-1').length;
 
         /** Changes the role, answering what `keep` said of each invite offered it, in turn. */
         const keptOf = async (...roleIds: (string | null)[]) => {
@@ -794,10 +812,13 @@ describe('EventAttendeeService', () => {
           );
         });
 
-        it('are asked about once per role offered, and one offering no role reads none', async () => {
-          await expect(keptOf('role-cohost', 'role-cohost', null, null)).resolves.toEqual([true, true, true, true]);
+        it.each([true, false])('are asked about once per role offered, when the answer is %s', async (answer) => {
+          senderCan.mockReturnValue(answer);
 
-          expect(abilityService.userAbilityWithin).toHaveBeenCalledTimes(2);
+          await expect(keptOf('role-cohost', 'role-cohost', null, null)).resolves.toEqual(Array(4).fill(answer));
+
+          // One offering no role is a participant's, and reads no role.
+          expect(senderAsked()).toBe(2);
           expect(db.role.findUnique).toHaveBeenCalledTimes(1);
           expect(db.event.findUnique).toHaveBeenCalledTimes(1);
         });
@@ -805,7 +826,7 @@ describe('EventAttendeeService', () => {
         it('are left alone when they offer a role no attendee can hold, and the change still commits', async () => {
           await expect(keptOf('role-drift')).resolves.toEqual([true]);
 
-          expect(abilityService.userAbilityWithin).not.toHaveBeenCalled();
+          expect(senderAsked()).toBe(0);
           expect(emitter.emit).toHaveBeenCalledWith(AttendeeRoleChangedEvent.eventName, expect.anything());
         });
       });

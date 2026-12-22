@@ -417,6 +417,11 @@ export class EventAttendeeService {
    * for their RSVP. The host's row is refused to whoever passes that, since
    * `manage:event_attendee` matches it and moving hosting is a transfer (#547).
    *
+   * Both are asked of the caller's grants as they stand under the lock too, not
+   * only of those the request loaded. A co-host whose role was just taken away
+   * could otherwise give it back to themselves with a request already under way,
+   * or while a failed eviction leaves their old grants cached.
+   *
    * Two things follow the role in the same transaction: a host mute ends once
    * they moderate the event chat (`endHostMuteOfModeratorWithin`), and the
    * outstanding invites they sent and could no longer send are revoked
@@ -434,7 +439,7 @@ export class EventAttendeeService {
 
     try {
       written = await this.db.$transaction((tx) =>
-        this.changeRoleWithin(tx, eventId, attendeeId, dto.role, initiatedAt),
+        this.changeRoleWithin(tx, { eventId, attendeeId, actingUserId, role: dto.role, now: initiatedAt }),
       );
     } catch (error) {
       // A refusal the route is specified to produce: rethrown, not logged as a failure (#238).
@@ -992,11 +997,16 @@ export class EventAttendeeService {
    */
   private async changeRoleWithin(
     tx: Prisma.TransactionClient,
-    eventId: string,
-    attendeeId: string,
-    role: AssignableAttendeeRole,
-    now: Date,
+    params: {
+      readonly actingUserId: string;
+      readonly attendeeId: string;
+      readonly eventId: string;
+      readonly now: Date;
+      readonly role: AssignableAttendeeRole;
+    },
   ): Promise<{ attendee: AttendeeRow; change: RoleChange | null }> {
+    const { actingUserId, attendeeId, eventId, now, role } = params;
+
     await shareLiveEvent(tx, eventId);
 
     const [locked] = await tx.$queryRaw<{ removedAt: Date | null }[]>(
@@ -1009,12 +1019,21 @@ export class EventAttendeeService {
       select: { event: { select: { householdId: true } }, role: { select: { role: { select: { name: true } } } } },
     });
     const replaced = standing.role?.role.name ?? null;
-    const mayAs = (action: Action, name: string | null) =>
-      this.abilityService.currentActorCan(action, ResourceType.EventAttendee, {
+    // The request's abilities hold an API key to its scopes; the fresh read
+    // drops a grant the caller has lost since the request loaded theirs.
+    const callerCanNow = await this.abilityService.userAbilityWithin(tx, actingUserId);
+    const mayAs = (action: Action, name: string | null) => {
+      const subject = {
         eventId,
         event: { householdId: standing.event.householdId },
         role: name === null ? null : { role: { name } },
-      });
+      };
+
+      return (
+        this.abilityService.currentActorCan(action, ResourceType.EventAttendee, subject) &&
+        callerCanNow(action, ResourceType.EventAttendee, subject)
+      );
+    };
 
     if (!mayAs(Action.delete, replaced) || !mayAs(Action.create, role)) {
       throw new ForbiddenException(t('errors.attendee.forbidden_change_role'));
