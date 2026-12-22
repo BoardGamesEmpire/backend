@@ -700,5 +700,9 @@
     "invalid": "This isn't a live topic the server offers.",
     "limit_reached": "One connection can follow at most {max} live topics. Stop following one before adding another.",
     "unavailable": "This live topic can't be checked right now. Try following it again in a moment."
+  },
+  "analytics": {
+    "busy": "The server can't take analytics right now. Your app will try again later.",
+    "names_sender": "These analytics events include your account id, so they weren't sent on. This is a problem with the app, not something you did."
   }
 }

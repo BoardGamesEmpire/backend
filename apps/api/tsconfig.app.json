@@ -24,6 +24,9 @@
   ],
   "references": [
     {
+      "path": "../../libs/api/analytics/tsconfig.lib.json"
+    },
+    {
       "path": "../../libs/plugin/analytics-host/tsconfig.lib.json"
     },
     {

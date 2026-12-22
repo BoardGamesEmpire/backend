@@ -5,6 +5,7 @@ import {
   HttpActorMiddleware,
   LocaleResolutionMiddleware,
 } from '@bge/actor-context-transport';
+import { AnalyticsModule } from '@bge/analytics';
 import { ApiKeyModule } from '@bge/api-key';
 import { AuditLogApiModule } from '@bge/audit-log';
 import { AuthModule } from '@bge/auth';
@@ -207,6 +208,9 @@ import { apiPluginModuleOptions } from './plugin-module.options';
     I18nConfigModule,
 
     // Feature modules
+    // Analytics ingest: the events of users who agreed, passed to the
+    // analytics sinks they named (#49).
+    AnalyticsModule,
     // A user's own API keys: the permissions a new key may hold (#1417).
     ApiKeyModule,
     // Audit capture (onAny listener) + the admin read endpoint. The listener
