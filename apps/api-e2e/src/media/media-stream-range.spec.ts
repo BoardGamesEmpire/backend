@@ -154,7 +154,10 @@ describe('signed media download ranges', () => {
     await request(baseUrl).head(streamTarget).set({ Range: 'bytes=20-' }).expect(200);
   });
 
-  describe('from another origin', () => {
+  // The header lists go out whatever the `Origin`, so each test also checks that
+  // the origin itself is allowed: without that a browser drops the answer. The
+  // public origin is the only one a preflight allows until #1507.
+  describe('from a browser on an allowed origin', () => {
     const origin = new URL(baseUrl).origin;
 
     it('lets a browser preflight Range and If-Range, which it must for a suffix range or a validator', async () => {
@@ -167,6 +170,7 @@ describe('signed media download ranges', () => {
         })
         .expect(204);
 
+      expect(response.headers['access-control-allow-origin']).toBe(origin);
       const allowed = String(response.headers['access-control-allow-headers']).toLowerCase().split(',');
       expect(allowed).toEqual(expect.arrayContaining(['range', 'if-range']));
     });
@@ -174,6 +178,7 @@ describe('signed media download ranges', () => {
     it('shows a script the entity tag and Content-Range it needs to resume', async () => {
       const response = await download({ Origin: origin, Range: 'bytes=2-5' }).expect(206);
 
+      expect(response.headers['access-control-allow-origin']).toBe(origin);
       const exposed = String(response.headers['access-control-expose-headers']).toLowerCase().split(',');
       expect(exposed).toEqual(expect.arrayContaining(['etag', 'content-range', 'accept-ranges']));
     });
