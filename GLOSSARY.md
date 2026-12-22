@@ -1042,8 +1042,24 @@ _Avoid_: upsert; fetch (that is only the first half)
 Asking one DataGateway for a game's full data: the first half of an import, before the result is stored.
 
 **Import batch**:
-One import request, the game asked for plus any add-ons chosen with it and any base game the server added because one of them needed it, tracked and reported as a group with one overall outcome.
+The games of one import request, tracked and reported as a group with one overall outcome: each requested game, its chosen expansions, and any added base game. A game is in it once, however many reasons there are for it.
 _Avoid_: import flow, co-import
+
+**Requested game**:
+A game an import request asks for by name. One request can ask for many, from more than one DataGateway.
+_Avoid_: base job, main game; base game (what a game is, not why it is imported)
+
+**Chosen expansion**:
+An add-on picked along with a requested game, imported once that game is in the game catalog. Two requested games can share one.
+_Avoid_: co-import, child import
+
+**Added base game**:
+A base game the server adds to an import batch because a game in it needs one that is not in the game catalog.
+_Avoid_: missing base, implied game
+
+**Job origin**:
+Why a game is in its import batch: as a requested game, a chosen expansion or an added base game. It says nothing about whether the game is an expansion.
+_Avoid_: job type, role
 
 **Re-import**:
 Fetching a game again from the DataGateway it came from.
