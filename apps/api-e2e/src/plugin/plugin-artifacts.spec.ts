@@ -1,10 +1,11 @@
-import { PluginGrantStatus, RiskLevel } from '@bge/database';
+import { PluginGrantStatus, PluginLifecycleEventType, Prisma, RiskLevel } from '@bge/database';
 import type { Actors } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
 import { pollUntil } from '@bge/testing-e2e/poll';
 import type { PluginManifest } from '@boardgamesempire/plugin-manifest';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { inspect } from 'node:util';
 import request from 'supertest';
 import { restoreShippedCatalog } from '../permission-catalog/shipped-catalog';
 import { requireBaseUrl } from '../support/e2e-env';
@@ -21,12 +22,14 @@ import {
 } from './consent-act-fixtures';
 import type { BuiltArtifact } from './plugin-artifact-fixtures';
 import {
-  ARTIFACTS_PATH,
   artifactRoutes,
+  ARTIFACTS_PATH,
   buildArtifact,
+  DEV_ONLY_LOCKFILE,
   exists,
   freshPluginSlug,
   pluginsRoot,
+  UNREADABLE_LOCKFILE,
 } from './plugin-artifact-fixtures';
 
 /**
@@ -39,7 +42,7 @@ import {
  */
 describe('plugin install ingress (#1094)', () => {
   const baseUrl = requireBaseUrl(process.env);
-  const { upload, readBack, install } = artifactRoutes(baseUrl);
+  const { upload, readBack, recheck, install } = artifactRoutes(baseUrl);
 
   let db: TestDatabase;
   let actors: Actors;
@@ -473,12 +476,221 @@ describe('plugin install ingress (#1094)', () => {
     expect(refused.body.reason).toBe('blocked-by-policy');
   });
 
+  describe('the advisory check (#1095)', () => {
+    /** The payload of the plugin's `Installed` row, which the listener writes after the response. */
+    const installedPayload = async (slug: string) => {
+      const { id: pluginId } = await db.client.plugin.findUniqueOrThrow({ where: { slug } });
+      const row = await pollUntil(
+        async () =>
+          (await db.client.pluginLifecycleEvent.findFirst({
+            where: { pluginId, event: PluginLifecycleEventType.Installed },
+          })) ?? undefined,
+        { description: `the Installed lifecycle row for '${slug}'`, timeoutMs: 5_000 },
+      );
+
+      return row.payload;
+    };
+
+    it('is skipped for an artifact with no lockfile, which installs with nothing to confirm (#1095)', async () => {
+      const admin = await actors.admin();
+      const artifact = await buildArtifact();
+
+      const posted = await upload(admin, artifact).expect(200);
+
+      expect(posted.body.advisoryCheck).toMatchObject({
+        outcome: 'NoLockfile',
+        code: 'PLUGIN_ADVISORY_NO_LOCKFILE',
+        message: expect.stringContaining('no package-lock.json'),
+        failure: null,
+        findings: null,
+        packagesToReenter: [],
+        skipConfirmationRequired: false,
+      });
+
+      await install(admin, { sha256: artifact.sha256 }).expect(201);
+
+      expect(await installedPayload(artifact.slug)).toMatchObject({
+        advisoryCheck: { outcome: 'NoLockfile', findings: null, skipConfirmed: false, acknowledgedPackages: [] },
+      });
+    });
+
+    it('has nothing to check in a lockfile of development dependencies only (#1095)', async () => {
+      const admin = await actors.admin();
+      const artifact = await buildArtifact({ lockfile: DEV_ONLY_LOCKFILE });
+
+      const posted = await upload(admin, artifact).expect(200);
+
+      expect(posted.body.advisoryCheck).toMatchObject({ outcome: 'NothingToCheck', findings: null });
+
+      await install(admin, { sha256: artifact.sha256 }).expect(201);
+    });
+
+    it('that failed is shown, and installing needs the skip confirmed (#1095)', async () => {
+      const admin = await actors.admin();
+      const artifact = await buildArtifact({ lockfile: UNREADABLE_LOCKFILE });
+
+      // A failed check does not fail the post.
+      const posted = await upload(admin, artifact).expect(200);
+
+      expect(posted.body.advisoryCheck).toMatchObject({
+        outcome: 'Failed',
+        failure: 'LockfileUnreadable',
+        code: 'PLUGIN_ADVISORY_LOCKFILE_UNREADABLE',
+        findings: null,
+        skipConfirmationRequired: true,
+      });
+
+      const refused = await install(admin, { sha256: artifact.sha256 }).expect(409);
+
+      expectErrorEnvelope(refused, { status: 409, code: 'PLUGIN_ADVISORY_CONFIRMATION' });
+      expect(refused.body).toMatchObject({
+        slug: artifact.slug,
+        problem: 'skip-required',
+        message: expect.stringContaining('confirm that you want to go on without it'),
+      });
+      expect(await db.client.plugin.count({ where: { slug: artifact.slug } })).toBe(0);
+
+      await install(admin, { sha256: artifact.sha256, confirmAdvisorySkip: true }).expect(201);
+
+      expect(await installedPayload(artifact.slug)).toMatchObject({
+        advisoryCheck: {
+          outcome: 'Failed',
+          failure: 'LockfileUnreadable',
+          findings: null,
+          skipConfirmed: true,
+          acknowledgedPackages: [],
+        },
+      });
+    });
+
+    it('that found a critical advisory needs the package retyped (#1095)', async () => {
+      const admin = await actors.admin();
+      const artifact = await buildArtifact();
+      const finding = {
+        advisoryUrl: 'https://github.com/advisories/GHSA-xxxx',
+        packageName: 'left-pad',
+        severity: 'critical',
+        title: 'A problem',
+        version: '1.3.0',
+      };
+
+      await upload(admin, artifact).expect(200);
+      // As a check that reached npm would have left the row: no spec may ask npm.
+      await db.client.pluginArtifact.update({
+        where: { sha256: artifact.sha256 },
+        data: { advisoryOutcome: 'Checked', advisoryFindings: [finding] },
+      });
+
+      const read = await readBack(admin, artifact.sha256).expect(200);
+
+      expect(read.body.advisoryCheck).toMatchObject({
+        code: 'PLUGIN_ADVISORY_CHECKED_FOUND',
+        findings: [finding],
+        packagesToReenter: ['left-pad'],
+      });
+
+      const refused = await install(admin, { sha256: artifact.sha256 }).expect(409);
+
+      expect(refused.body).toMatchObject({
+        code: 'PLUGIN_ADVISORY_CONFIRMATION',
+        problem: 'packages',
+        expectedPackages: ['left-pad'],
+        receivedPackages: [],
+      });
+
+      await install(admin, { sha256: artifact.sha256, acknowledgeAdvisoryPackages: ['left-pad'] }).expect(201);
+
+      expect(await installedPayload(artifact.slug)).toMatchObject({
+        advisoryCheck: {
+          outcome: 'Checked',
+          findings: [finding],
+          skipConfirmed: false,
+          acknowledgedPackages: ['left-pad'],
+        },
+      });
+    });
+
+    it('runs again on a waiting artifact, and not on an installed one (#1095)', async () => {
+      const admin = await actors.admin();
+      const artifact = await buildArtifact();
+      const posted = await upload(admin, artifact).expect(200);
+
+      const rechecked = await recheck(admin, artifact.sha256).expect(200);
+
+      expect(rechecked.body.artifact.sha256).toBe(artifact.sha256);
+      expect(rechecked.body.advisoryCheck.outcome).toBe('NoLockfile');
+      expect(Date.parse(rechecked.body.advisoryCheck.checkedAt)).toBeGreaterThan(
+        Date.parse(posted.body.advisoryCheck.checkedAt),
+      );
+
+      await install(admin, { sha256: artifact.sha256 }).expect(201);
+
+      const gone = await recheck(admin, artifact.sha256).expect(404);
+
+      expect(gone.body.code).toBe('PLUGIN_ARTIFACT_NOT_FOUND');
+    });
+
+    // The rules live in a hand-written migration, which Prisma cannot model,
+    // so only a real database can show they are there.
+    it.each<[string, string, Prisma.PluginArtifactUpdateInput]>([
+      [
+        'a failure reason on a check that did not fail',
+        'plugin_artifacts_advisory_failure_when_failed',
+        { advisoryFailure: 'Timeout' },
+      ],
+      ['a failed check with no reason', 'plugin_artifacts_advisory_failure_when_failed', { advisoryOutcome: 'Failed' }],
+      [
+        'a check that asked npm with no findings',
+        'plugin_artifacts_advisory_findings_when_checked',
+        { advisoryOutcome: 'Checked', advisoryFindings: Prisma.DbNull },
+      ],
+      [
+        'findings on a check that never asked npm',
+        'plugin_artifacts_advisory_findings_when_checked',
+        { advisoryFindings: [] },
+      ],
+      [
+        'findings that are not a list',
+        'plugin_artifacts_advisory_findings_array',
+        { advisoryOutcome: 'Checked', advisoryFindings: {} },
+      ],
+      [
+        'findings that are a JSON null',
+        'plugin_artifacts_advisory_findings_array',
+        { advisoryOutcome: 'Checked', advisoryFindings: Prisma.JsonNull },
+      ],
+      [
+        'a status on a failure that is not an error status',
+        'plugin_artifacts_advisory_upstream_status',
+        { advisoryOutcome: 'Failed', advisoryFailure: 'Timeout', advisoryUpstreamStatus: 503 },
+      ],
+      [
+        'an error status failure with no status',
+        'plugin_artifacts_advisory_upstream_status',
+        { advisoryOutcome: 'Failed', advisoryFailure: 'UpstreamStatus' },
+      ],
+    ])('cannot be stored with %s (#1095)', async (_case, constraint, data) => {
+      const admin = await actors.admin();
+      const artifact = await buildArtifact();
+
+      await upload(admin, artifact).expect(200);
+
+      const refusal = await db.client.pluginArtifact.update({ where: { sha256: artifact.sha256 }, data }).then(
+        () => 'nothing threw: the constraint is missing from the schema',
+        (error: unknown) => inspect(error, { depth: null, showHidden: true, getters: true }),
+      );
+
+      expect(refusal).toContain(constraint);
+    });
+  });
+
   it('each route refuses an actor without manage Plugin (#1094)', async () => {
     const user = await actors.user();
     const artifact = await buildArtifact();
 
     await upload(user, artifact).expect(403);
     await readBack(user, artifact.sha256).expect(403);
+    await recheck(user, artifact.sha256).expect(403);
     await install(user, { sha256: artifact.sha256 }).expect(403);
     expect(await db.client.pluginArtifact.count({ where: { slug: artifact.slug } })).toBe(0);
   });

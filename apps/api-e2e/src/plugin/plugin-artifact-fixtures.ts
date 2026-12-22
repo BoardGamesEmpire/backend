@@ -38,6 +38,14 @@ export interface ArtifactOptions {
   readonly indexJs?: string;
 
   /**
+   * Written as the artifact's `package-lock.json` (#1095); without one the
+   * artifact has no lockfile. No spec may make the api ask npm, so use only
+   * {@link UNREADABLE_LOCKFILE} or {@link DEV_ONLY_LOCKFILE}: both are answered
+   * without a request. A spec that needs findings writes them on the row.
+   */
+  readonly lockfile?: unknown;
+
+  /**
    * Written over the manifest built for the slug, as `buildPluginManifest`
    * merges its overrides: `version` for a second version of one slug,
    * `category`, `displayName` or `permissions` for what that version changes.
@@ -47,6 +55,15 @@ export interface ArtifactOptions {
   /** Defaults to a fresh `ingress-` slug, so each call is its own plugin. */
   readonly slug?: string;
 }
+
+/** A version 1 lockfile, which the advisory check can't read (#1095). */
+export const UNREADABLE_LOCKFILE = { lockfileVersion: 1, dependencies: { 'left-pad': { version: '1.3.0' } } };
+
+/** A lockfile whose only dependency is a development one, so there is nothing to check (#1095). */
+export const DEV_ONLY_LOCKFILE = {
+  lockfileVersion: 3,
+  packages: { '': { name: 'fixture' }, 'node_modules/jest': { version: '30.0.0', dev: true } },
+};
 
 /** A slug no other test uses. */
 export const freshPluginSlug = (prefix: string): string => `${prefix}-${randomBytes(6).toString('hex')}`;
@@ -93,7 +110,10 @@ export const artifactManifest = (
   });
 };
 
-/** A plugin artifact the server accepts: a tarball of the manifest, its package file and `index.js`. */
+/**
+ * A plugin artifact the server accepts: a tarball of the manifest, its package
+ * file, `index.js` and the lockfile, if one is asked for.
+ */
 export const buildArtifact = async (options: ArtifactOptions = {}): Promise<BuiltArtifact> => {
   const slug = options.slug ?? freshPluginSlug('ingress');
   const manifest = artifactManifest(slug, options.manifest, options.extraChecks);
@@ -105,6 +125,11 @@ export const buildArtifact = async (options: ArtifactOptions = {}): Promise<Buil
     },
     { name: 'package/index.js', content: options.indexJs ?? 'module.exports = () => ({});\n' },
   ];
+
+  if (options.lockfile !== undefined) {
+    entries.push({ name: 'package/package-lock.json', content: JSON.stringify(options.lockfile) });
+  }
+
   const bytes = await buildPluginTarball(entries);
 
   return {
@@ -129,6 +154,10 @@ export const artifactRoutes = (baseUrl: string) => ({
       .attach('file', artifact.bytes, { filename: `${artifact.slug}.tgz`, contentType: 'application/gzip' }),
 
   readBack: (actor: Caller, sha256: string) => request(baseUrl).get(`${ARTIFACTS_PATH}/${sha256}`).set(actor.headers),
+
+  /** Runs the artifact's advisory check again (#1095). */
+  recheck: (actor: Caller, sha256: string) =>
+    request(baseUrl).post(`${ARTIFACTS_PATH}/${sha256}/advisory-check`).set(actor.headers),
 
   /** Sends the risks the artifact read shows, as a client would; a spec's body overrides them (#1336). */
   install: (actor: Caller, body: { readonly sha256: string } & Record<string, unknown>) =>
