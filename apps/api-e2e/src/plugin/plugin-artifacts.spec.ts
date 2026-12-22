@@ -640,6 +640,11 @@ describe('plugin install ingress (#1094)', () => {
       ],
       ['a failed check with no reason', 'plugin_artifacts_advisory_failure_when_failed', { advisoryOutcome: 'Failed' }],
       [
+        'a check that did not fail and no time it completed',
+        'plugin_artifacts_advisory_completed_at_when_completed',
+        { advisoryCompletedAt: null },
+      ],
+      [
         'a check that asked npm with no findings',
         'plugin_artifacts_advisory_findings_when_checked',
         { advisoryOutcome: 'Checked', advisoryFindings: Prisma.DbNull },

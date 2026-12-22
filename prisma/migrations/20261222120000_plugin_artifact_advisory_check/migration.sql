@@ -36,6 +36,7 @@ DO $$ BEGIN
     ALTER TABLE "plugin_artifacts"
       ADD COLUMN "advisory_outcome" "PluginAdvisoryOutcome" NOT NULL,
       ADD COLUMN "advisory_checked_at" TIMESTAMPTZ(3) NOT NULL,
+      ADD COLUMN "advisory_completed_at" TIMESTAMPTZ(3),
       ADD COLUMN "advisory_failure" "PluginAdvisoryFailure",
       ADD COLUMN "advisory_upstream_status" INTEGER,
       ADD COLUMN "advisory_findings" JSONB;
@@ -45,6 +46,11 @@ END $$;
 -- A failure reason exactly when the check failed.
 ALTER TABLE "plugin_artifacts" DROP CONSTRAINT IF EXISTS "plugin_artifacts_advisory_failure_when_failed";
 ALTER TABLE "plugin_artifacts" ADD CONSTRAINT "plugin_artifacts_advisory_failure_when_failed" CHECK (("advisory_outcome" = 'Failed') = ("advisory_failure" IS NOT NULL));
+
+-- A completed result is the last one that completed. Without its time, a check
+-- that began before it could replace it.
+ALTER TABLE "plugin_artifacts" DROP CONSTRAINT IF EXISTS "plugin_artifacts_advisory_completed_at_when_completed";
+ALTER TABLE "plugin_artifacts" ADD CONSTRAINT "plugin_artifacts_advisory_completed_at_when_completed" CHECK ("advisory_outcome" = 'Failed' OR "advisory_completed_at" IS NOT DISTINCT FROM "advisory_checked_at");
 
 -- Findings exactly when npm was asked and answered, so "none found" is never
 -- read from a check that did not happen.

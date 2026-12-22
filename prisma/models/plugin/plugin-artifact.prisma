@@ -44,9 +44,15 @@ model PluginArtifact {
 
   advisoryOutcome PluginAdvisoryOutcome @map("advisory_outcome")
 
-  /// When the stored result was written. A check that started before this
-  /// never replaces it.
+  /// When the stored result was written. A check that started before this and
+  /// failed never replaces it.
   advisoryCheckedAt DateTime @map("advisory_checked_at") @db.Timestamptz(3)
+
+  /// When a check last came to anything but Failed; null when none has. It
+  /// stays when a failure replaces that result. A check that started before
+  /// this never replaces the stored result, but one that completed may replace
+  /// a failure written since it started.
+  advisoryCompletedAt DateTime? @map("advisory_completed_at") @db.Timestamptz(3)
 
   /// Why the check failed; set exactly when the outcome is Failed.
   advisoryFailure PluginAdvisoryFailure? @map("advisory_failure")

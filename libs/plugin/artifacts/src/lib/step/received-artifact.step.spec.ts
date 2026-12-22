@@ -26,6 +26,7 @@ describe('ReceivedArtifactStep (#1367)', () => {
       slug: 'demo-sink',
       advisoryOutcome: packageName === null ? 'NoLockfile' : 'Checked',
       advisoryCheckedAt: new Date('2026-12-21T10:00:00.000Z'),
+      advisoryCompletedAt: new Date('2026-12-21T10:00:00.000Z'),
       advisoryFailure: null,
       advisoryUpstreamStatus: null,
       advisoryFindings:

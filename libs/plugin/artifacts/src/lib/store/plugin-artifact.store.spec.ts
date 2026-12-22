@@ -35,6 +35,7 @@ describe('PluginArtifactStore (#1094)', () => {
     expiresAt,
     advisoryOutcome: 'Checked',
     advisoryCheckedAt: now,
+    advisoryCompletedAt: now,
     advisoryFailure: null,
     advisoryUpstreamStatus: null,
     advisoryFindings: [finding],
@@ -76,6 +77,7 @@ describe('PluginArtifactStore (#1094)', () => {
             expiresAt,
             advisoryOutcome: 'Checked',
             advisoryCheckedAt: now,
+            advisoryCompletedAt: now,
             advisoryFailure: null,
             advisoryUpstreamStatus: null,
             advisoryFindings: [finding],
@@ -167,11 +169,12 @@ describe('PluginArtifactStore (#1094)', () => {
         where: {
           sha256,
           expiresAt: { gt: now },
-          OR: [{ advisoryCheckedAt: { lte: startedAt } }, { advisoryOutcome: 'Failed' }],
+          OR: [{ advisoryCompletedAt: null }, { advisoryCompletedAt: { lte: startedAt } }],
         },
         data: {
           advisoryOutcome: 'Checked',
           advisoryCheckedAt: now,
+          advisoryCompletedAt: now,
           advisoryFailure: null,
           advisoryUpstreamStatus: null,
           advisoryFindings: [finding],
@@ -263,7 +266,13 @@ describe('PluginArtifactStore (#1094)', () => {
     const after = new Date(startedAt.getTime() + 1_000);
     const timedOut: AdvisoryCheckResult = { outcome: 'Failed', failure: 'Timeout', upstreamStatus: null };
     const failedSince = () =>
-      row({ advisoryCheckedAt: after, advisoryOutcome: 'Failed', advisoryFailure: 'Timeout', advisoryFindings: null });
+      row({
+        advisoryCheckedAt: after,
+        advisoryCompletedAt: null,
+        advisoryOutcome: 'Failed',
+        advisoryFailure: 'Timeout',
+        advisoryFindings: null,
+      });
 
     it.each<[string, AdvisoryCheckResult]>([
       ['Checked', checked],
@@ -278,7 +287,7 @@ describe('PluginArtifactStore (#1094)', () => {
     });
 
     it.each([
-      ['a completed result', row({ advisoryCheckedAt: after })],
+      ['a completed result', row({ advisoryCheckedAt: after, advisoryCompletedAt: after })],
       ['a failure', failedSince()],
     ])('a failed result does not replace %s stored after its check began (#1095)', async (_label, newer) => {
       holding(newer);
@@ -287,12 +296,34 @@ describe('PluginArtifactStore (#1094)', () => {
     });
 
     it('a completed result does not replace a completed one stored after its check began (#1095)', async () => {
-      const newer = row({ advisoryCheckedAt: after });
+      const newer = row({ advisoryCheckedAt: after, advisoryCompletedAt: after });
       holding(newer);
 
       await expect(
         store.recordAdvisoryCheck(sha256, { outcome: 'Checked', findings: [] }, startedAt, now),
       ).resolves.toEqual(newer);
+    });
+
+    // Four overlapping checks: the slowest began first and found nothing, a
+    // later one found a problem, and one after that timed out. The failure must
+    // not open the way for the first one's older answer.
+    it('a failure in between does not let a check replace an answer stored after it began (#1095)', async () => {
+      const at = (seconds: number) => new Date(startedAt.getTime() + seconds * 1_000);
+      holding(row({ advisoryCheckedAt: startedAt, advisoryCompletedAt: startedAt, advisoryFindings: [] }));
+
+      await store.recordAdvisoryCheck(sha256, checked, at(1), at(2));
+      const failed = await store.recordAdvisoryCheck(sha256, timedOut, at(2), at(3));
+      expect(failed).toMatchObject({ advisoryOutcome: 'Failed', advisoryCompletedAt: at(2) });
+
+      await expect(
+        store.recordAdvisoryCheck(sha256, { outcome: 'Checked', findings: [] }, startedAt, at(4)),
+      ).resolves.toEqual(failed);
+
+      // One that began after the last answer still replaces the failure.
+      await expect(store.recordAdvisoryCheck(sha256, checked, at(2), at(5))).resolves.toMatchObject({
+        advisoryOutcome: 'Checked',
+        advisoryFindings: [finding],
+      });
     });
 
     it('a post of a row that is there already replaces a newer failure with what its check found (#1095)', async () => {

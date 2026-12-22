@@ -153,6 +153,7 @@ const assessmentOf = async (directory: PluginArtifactDirectory): Promise<PluginI
 const advisoryColumns = (result: AdvisoryCheckResult, now: Date) => ({
   advisoryOutcome: result.outcome,
   advisoryCheckedAt: now,
+  advisoryCompletedAt: result.outcome === 'Failed' ? null : now,
   advisoryFailure: result.outcome === 'Failed' ? result.failure : null,
   advisoryUpstreamStatus: result.outcome === 'Failed' ? result.upstreamStatus : null,
   advisoryFindings: result.outcome === 'Checked' ? [...result.findings] : null,

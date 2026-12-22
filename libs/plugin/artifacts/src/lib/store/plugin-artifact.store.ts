@@ -51,8 +51,10 @@ export const readStoredAdvisoryCheck = (row: PluginArtifact): StoredAdvisoryChec
 };
 
 /**
- * A result as all five columns, so a write of one never leaves part of the
- * last: findings are cleared unless this result has them (#1095).
+ * A result as the columns that hold it, so a write of one never leaves part of
+ * the last: findings are cleared unless this result has them (#1095). Only a
+ * failure leaves `advisoryCompletedAt` as it was, since it says when a check
+ * last completed, whatever failed afterwards.
  */
 const advisoryColumns = (result: AdvisoryCheckResult, now: Date) => ({
   advisoryOutcome: result.outcome,
@@ -60,6 +62,7 @@ const advisoryColumns = (result: AdvisoryCheckResult, now: Date) => ({
   advisoryFailure: result.outcome === 'Failed' ? result.failure : null,
   advisoryUpstreamStatus: result.outcome === 'Failed' ? result.upstreamStatus : null,
   advisoryFindings: result.outcome === 'Checked' ? [...result.findings] : Prisma.DbNull,
+  ...(result.outcome === 'Failed' ? {} : { advisoryCompletedAt: now }),
 });
 
 /** The `PluginArtifact` rows: one per distinct received archive, keyed by checksum (#1094). */
@@ -114,10 +117,12 @@ export class PluginArtifactStore {
    * unless a result was written since: a check that times out after another
    * one answered must not replace the answer (#1095). A result that is not a
    * failure also replaces a failed one, whenever that was written: a check
-   * that hung and timed out tells nothing against one that began later and got
-   * an answer. The row's expiry does not move. Answers the live row as it now
-   * stands, or null when there is none, so nothing is ever created for an
-   * artifact that is gone.
+   * that hung and timed out tells nothing against one that got an answer. It is
+   * held to the last check that completed instead, even when a failure has
+   * replaced that one's result, so a failure never lets an older answer in. The
+   * row's expiry does not move. Answers the live row as it now stands, or null
+   * when there is none, so nothing is ever created for an artifact that is
+   * gone.
    */
   async recordAdvisoryCheck(
     sha256: PluginArtifactSha256,
@@ -125,13 +130,13 @@ export class PluginArtifactStore {
     startedAt: Date,
     now: Date,
   ): Promise<PluginArtifact | null> {
-    const notNewer = { advisoryCheckedAt: { lte: startedAt } };
-
     await this.db.pluginArtifact.updateMany({
       where: {
         sha256,
         expiresAt: { gt: now },
-        ...(result.outcome === 'Failed' ? notNewer : { OR: [notNewer, { advisoryOutcome: 'Failed' }] }),
+        ...(result.outcome === 'Failed'
+          ? { advisoryCheckedAt: { lte: startedAt } }
+          : { OR: [{ advisoryCompletedAt: null }, { advisoryCompletedAt: { lte: startedAt } }] }),
       },
       data: advisoryColumns(result, now),
     });
