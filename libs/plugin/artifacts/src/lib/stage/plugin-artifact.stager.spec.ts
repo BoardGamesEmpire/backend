@@ -51,6 +51,11 @@ describe('PluginArtifactStager (#1096)', () => {
     receivedById: 'admin-1',
     receivedAt: new Date('2026-11-16T12:00:00.000Z'),
     expiresAt: new Date(Date.parse('2026-11-16T12:00:00.000Z') + PLUGIN_ARTIFACT_TTL_MS),
+    advisoryOutcome: 'NoLockfile',
+    advisoryCheckedAt: new Date('2026-11-16T12:00:00.000Z'),
+    advisoryFailure: null,
+    advisoryUpstreamStatus: null,
+    advisoryFindings: null,
     ...overrides,
   });
 

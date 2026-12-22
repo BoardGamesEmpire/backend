@@ -43,6 +43,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Dispatcher } from 'undici';
 import { MockAgent } from 'undici';
+import type { AdvisoryCheckResult } from '../advisory/npm-advisory.client';
+import type { PluginAdvisoryCheck } from '../advisory/plugin-advisory-check';
 import {
   PluginArchiveRefusedError,
   PluginArtifactChecksumMismatchError,
@@ -147,10 +149,26 @@ const assessmentOf = async (directory: PluginArtifactDirectory): Promise<PluginI
     dataGatewayNameConflict: null,
   }) as unknown as PluginInstallAssessment;
 
+/** The advisory columns a result is stored as. */
+const advisoryColumns = (result: AdvisoryCheckResult, now: Date) => ({
+  advisoryOutcome: result.outcome,
+  advisoryCheckedAt: now,
+  advisoryFailure: result.outcome === 'Failed' ? result.failure : null,
+  advisoryUpstreamStatus: result.outcome === 'Failed' ? result.upstreamStatus : null,
+  advisoryFindings: result.outcome === 'Checked' ? [...result.findings] : null,
+});
+
 const artifactRow = (input: RecordReceivedArtifactInput, now: Date): PluginArtifact => ({
-  ...input,
+  sha256: input.sha256,
+  slug: input.slug,
+  version: input.version,
+  compressedBytes: input.compressedBytes,
+  url: input.url,
+  registrySlug: input.registrySlug,
+  receivedById: input.receivedById,
   receivedAt: now,
   expiresAt: new Date(now.getTime() + PLUGIN_ARTIFACT_TTL_MS),
+  ...advisoryColumns(input.advisoryCheck, now),
 });
 
 /** The error a call rejects with; the test fails if the call resolves. */
@@ -197,7 +215,14 @@ describe('PluginArtifactReceiver (#1094)', () => {
   let root: string;
   let mockAgent: MockAgent;
   let http: SecureHttpService;
-  let store: { findLive: jest.Mock; recordReceived: jest.Mock; refreshForInstall: jest.Mock; remove: jest.Mock };
+  let store: {
+    findLive: jest.Mock;
+    recordAdvisoryCheck: jest.Mock;
+    recordReceived: jest.Mock;
+    refreshForInstall: jest.Mock;
+    remove: jest.Mock;
+  };
+  let advisories: { run: jest.Mock };
   let installer: { assess: jest.Mock };
   let updates: { assess: jest.Mock };
   let resolver: PluginDirectoryResolverService;
@@ -225,9 +250,11 @@ describe('PluginArtifactReceiver (#1094)', () => {
     store = {
       recordReceived: jest.fn(async (input: RecordReceivedArtifactInput, now: Date) => artifactRow(input, now)),
       findLive: jest.fn(),
+      recordAdvisoryCheck: jest.fn(),
       refreshForInstall: jest.fn(),
       remove: jest.fn(),
     };
+    advisories = { run: jest.fn().mockResolvedValue({ outcome: 'NoLockfile' }) };
     installer = { assess: jest.fn(assessmentOf) };
     // No living plugin has the slug, as before a first install.
     updates = { assess: jest.fn().mockResolvedValue(null) };
@@ -246,6 +273,7 @@ describe('PluginArtifactReceiver (#1094)', () => {
       resolver,
       authority as unknown as PluginGrantAuthorityService,
       catalog as unknown as PluginRegistryCatalog,
+      advisories as unknown as PluginAdvisoryCheck,
       db as unknown as DatabaseService,
       buildPluginModuleOptions({ pluginsRoot: root }),
     );
@@ -342,6 +370,8 @@ describe('PluginArtifactReceiver (#1094)', () => {
           url: LINK,
           registrySlug: null,
           receivedById: ADMIN,
+          advisoryCheck: { outcome: 'NoLockfile' },
+          advisoryStartedAt: expect.any(Date),
         },
         expect.any(Date),
       );
@@ -656,6 +686,8 @@ describe('PluginArtifactReceiver (#1094)', () => {
           url: null,
           registrySlug: null,
           receivedById: ADMIN,
+          advisoryCheck: { outcome: 'NoLockfile' },
+          advisoryStartedAt: expect.any(Date),
         },
         expect.any(Date),
       );
@@ -852,6 +884,8 @@ describe('PluginArtifactReceiver (#1094)', () => {
           url: LINK,
           registrySlug: REGISTRY,
           receivedById: ADMIN,
+          advisoryCheck: { outcome: 'NoLockfile' },
+          advisoryStartedAt: expect.any(Date),
         },
         expect.any(Date),
       );
@@ -1140,6 +1174,8 @@ describe('PluginArtifactReceiver (#1094)', () => {
             url: LINK,
             registrySlug: null,
             receivedById: ADMIN,
+            advisoryCheck: { outcome: 'NoLockfile' },
+            advisoryStartedAt: now,
           },
           now,
         ),
@@ -1278,6 +1314,174 @@ describe('PluginArtifactReceiver (#1094)', () => {
 
       expect(updates.assess).toHaveBeenCalledWith(received.directory);
       expect(receipt.update).toBe(update);
+    });
+  });
+
+  describe('the advisory check (#1095)', () => {
+    const finding = {
+      advisoryUrl: 'https://github.com/advisories/GHSA-x',
+      packageName: 'lodash',
+      severity: 'high' as const,
+      title: 'T',
+      version: '4.17.15',
+    };
+    const timedOut: AdvisoryCheckResult = { outcome: 'Failed', failure: 'Timeout', upstreamStatus: null };
+    const checked: AdvisoryCheckResult = { outcome: 'Checked', findings: [finding] };
+
+    /** A received artifact whose check failed, ready to be checked again. */
+    const waiting = async (): Promise<PluginArtifactReceipt> => {
+      advisories.run.mockResolvedValueOnce(timedOut);
+      const received = await byUpload();
+      store.findLive.mockResolvedValue(received.artifact);
+      advisories.run.mockClear();
+      return received;
+    };
+
+    const STARTED = new Date('2026-12-21T12:00:00.000Z');
+    const ANSWERED = new Date('2026-12-21T12:00:30.000Z');
+
+    /** Only the clock is faked: the archive and the files are real, and need real timers. */
+    const fakeClock = (): void => {
+      jest.useFakeTimers({
+        doNotFake: [
+          'clearImmediate',
+          'clearInterval',
+          'clearTimeout',
+          'hrtime',
+          'nextTick',
+          'performance',
+          'queueMicrotask',
+          'setImmediate',
+          'setInterval',
+          'setTimeout',
+        ],
+        now: STARTED,
+      });
+    };
+
+    /** A check that takes 30 seconds by the clock. */
+    const slowly = (result: AdvisoryCheckResult) => async (): Promise<AdvisoryCheckResult> => {
+      jest.setSystemTime(ANSWERED);
+
+      return result;
+    };
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('checks the placed directory and records the result with the artifact (#1095)', async () => {
+      fakeClock();
+      advisories.run.mockImplementation(slowly(checked));
+
+      const receipt = await byUpload();
+
+      expect(advisories.run).toHaveBeenCalledWith(receipt.directory);
+      const [input, now] = store.recordReceived.mock.calls[0] as [RecordReceivedArtifactInput, Date];
+      expect(input.advisoryCheck).toEqual(checked);
+      // When the check began, not when it answered: a result written in between is newer.
+      expect(input.advisoryStartedAt).toEqual(STARTED);
+      expect(now).toEqual(ANSWERED);
+      expect(receipt.advisoryCheck).toEqual({
+        checkedAt: now,
+        failure: null,
+        findings: [finding],
+        outcome: 'Checked',
+        upstreamStatus: null,
+      });
+    });
+
+    it('checks advisories last, so a refused artifact contacts nobody (#1095)', async () => {
+      const refusal = new Error('the assessment refused it');
+      installer.assess.mockRejectedValueOnce(refusal);
+      await expect(byUpload()).rejects.toBe(refusal);
+
+      updates.assess.mockRejectedValueOnce(refusal);
+      await expect(byUpload()).rejects.toBe(refusal);
+
+      db.plugin.findUnique.mockRejectedValueOnce(refusal);
+      await expect(byUpload()).rejects.toBe(refusal);
+
+      await expect(byUpload({ expectedSha256: 'f'.repeat(64) })).rejects.toBeInstanceOf(
+        PluginArtifactChecksumMismatchError,
+      );
+
+      expect(advisories.run).not.toHaveBeenCalled();
+      expect(store.recordReceived).not.toHaveBeenCalled();
+    });
+
+    it('a failed check still answers, and is stored (#1095)', async () => {
+      advisories.run.mockResolvedValue(timedOut);
+
+      const receipt = await byUpload();
+
+      expect(store.recordReceived).toHaveBeenCalledWith(
+        expect.objectContaining({ advisoryCheck: timedOut }),
+        expect.any(Date),
+      );
+      expect(receipt.advisoryCheck).toMatchObject({ outcome: 'Failed', failure: 'Timeout', findings: null });
+    });
+
+    it('reading back does not ask npm (#1095)', async () => {
+      const received = await waiting();
+
+      const receipt = await receiver.read(sha256, ADMIN);
+
+      expect(advisories.run).not.toHaveBeenCalled();
+      expect(receipt.advisoryCheck).toEqual(received.advisoryCheck);
+    });
+
+    it('running the check again replaces the result (#1095)', async () => {
+      const received = await waiting();
+      fakeClock();
+      advisories.run.mockImplementation(slowly(checked));
+      store.recordAdvisoryCheck.mockImplementation(
+        async (_sha256: string, result: AdvisoryCheckResult, _startedAt: Date, now: Date) => ({
+          ...received.artifact,
+          ...advisoryColumns(result, now),
+        }),
+      );
+
+      const receipt = await receiver.recheckAdvisories(` ${sha256.toUpperCase()}`, ADMIN);
+
+      expect(advisories.run).toHaveBeenCalledWith(received.directory);
+      expect(store.recordAdvisoryCheck).toHaveBeenCalledWith(sha256, checked, STARTED, ANSWERED);
+      expect(receipt).toMatchObject({
+        directory: received.directory,
+        installedPlugin: received.installedPlugin,
+        advisoryCheck: { outcome: 'Checked', findings: [finding] },
+      });
+    });
+
+    it.each(['not a checksum', 'b'.repeat(64)])(
+      'running it on %j, which names no live artifact, is not found and asks nobody (#1095)',
+      async (value) => {
+        store.findLive.mockResolvedValue(null);
+
+        await expect(receiver.recheckAdvisories(value, ADMIN)).rejects.toBeInstanceOf(PluginArtifactNotFoundError);
+
+        expect(advisories.run).not.toHaveBeenCalled();
+        expect(store.recordAdvisoryCheck).not.toHaveBeenCalled();
+      },
+    );
+
+    it('an artifact installed or expired while the check ran is not found, and nothing is created (#1095)', async () => {
+      await waiting();
+      store.recordReceived.mockClear();
+      store.recordAdvisoryCheck.mockResolvedValue(null);
+
+      await expect(receiver.recheckAdvisories(sha256, ADMIN)).rejects.toBeInstanceOf(PluginArtifactNotFoundError);
+
+      expect(store.recordReceived).not.toHaveBeenCalled();
+    });
+
+    it('only a server admin can run the check again (#1095)', async () => {
+      authority.isServerAdmin.mockResolvedValue(false);
+
+      await expect(receiver.recheckAdvisories(sha256, 'member-1')).rejects.toBeInstanceOf(PluginInstallAuthorityError);
+
+      expect(store.findLive).not.toHaveBeenCalled();
+      expect(advisories.run).not.toHaveBeenCalled();
     });
   });
 });
