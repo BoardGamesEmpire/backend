@@ -1,6 +1,8 @@
 import { AuditContextModule } from '@bge/actor-context';
 import { DatabaseModule } from '@bge/database';
 import { Module } from '@nestjs/common';
+import { NpmAdvisoryClient } from './advisory/npm-advisory.client';
+import { PluginAdvisoryCheck } from './advisory/plugin-advisory-check';
 import { PluginArtifactInstaller } from './install/plugin-artifact.installer';
 import { PluginArtifactReceiver } from './receive/plugin-artifact.receiver';
 import { PluginRegistryCatalog } from './registry/plugin-registry.catalog';
@@ -22,9 +24,10 @@ import { PluginArtifactSweepService } from './sweep/plugin-artifact-sweep.servic
  * update service, the directory resolver, the authority check and its module
  * options, which name the plugins root. Importing `PluginModule` here would
  * build a second runtime with no options. `SecureHttpModule` provides the
- * download. The database module is not global, so it is imported, and so is
- * `AuditContextModule`, which provides the sweep's system actor scope over the
- * host's global `ClsModule`.
+ * download, and the request to npm's advisory database (#1095). The database
+ * module is not global, so it is imported, and so is `AuditContextModule`,
+ * which provides the sweep's system actor scope over the host's global
+ * `ClsModule`.
  *
  * The sweep runs at boot and hourly wherever this module is imported: in the
  * api, through `PluginsApiModule`, where `ScheduleModule.forRoot()` drives
@@ -33,6 +36,8 @@ import { PluginArtifactSweepService } from './sweep/plugin-artifact-sweep.servic
 @Module({
   imports: [AuditContextModule, DatabaseModule],
   providers: [
+    NpmAdvisoryClient,
+    PluginAdvisoryCheck,
     PluginArtifactReceiver,
     PluginArtifactInstaller,
     PluginArtifactStager,
