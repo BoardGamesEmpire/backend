@@ -368,26 +368,39 @@ function describeLostPort(line: string): string {
  * process can't hang the suite forever.
  *
  * Returns once the child's last output has been read too, so a spec that
- * stops a child and then checks what it logged has every line (#1084). That
- * wait is bounded, since a process the child started can hold the pipes open.
+ * stops a child and then checks what it logged has every line (#1084), even if
+ * the child had already exited by itself. That wait is bounded, since a
+ * process the child started can hold the pipes open.
  */
 export async function stopChild(child: ChildProcess | undefined): Promise<void> {
-  if (!child || child.exitCode !== null || child.signalCode !== null) {
+  if (!child) {
     return;
   }
 
-  const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
-  const closed = new Promise<void>((resolve) => child.once('close', () => resolve()));
+  const closed = untilOutputCloses(child);
 
-  child.kill('SIGTERM');
-  await settleWithin(exited, SIGTERM_GRACE_MS, undefined);
+  if (!hasExited(child)) {
+    const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
 
-  if (child.exitCode === null && child.signalCode === null) {
-    child.kill('SIGKILL');
-    await exited;
+    child.kill('SIGTERM');
+    await settleWithin(exited, SIGTERM_GRACE_MS, undefined);
+
+    if (!hasExited(child)) {
+      child.kill('SIGKILL');
+      await exited;
+    }
   }
 
   await settleWithin(closed, OUTPUT_DRAIN_MS, undefined);
+}
+
+const hasExited = (child: ChildProcess): boolean => child.exitCode !== null || child.signalCode !== null;
+
+/** Resolves once the child's pipes have closed, at once if they already have: 'close' doesn't come twice. */
+function untilOutputCloses(child: ChildProcess): Promise<void> {
+  const open = [child.stdout, child.stderr].some((stream) => stream !== null && !stream.closed);
+
+  return open ? new Promise((resolve) => child.once('close', () => resolve())) : Promise.resolve();
 }
 
 /**

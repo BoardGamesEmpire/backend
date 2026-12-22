@@ -251,6 +251,50 @@ describe('stopChild', () => {
       fs.rmSync(scripts, { recursive: true, force: true });
     }
   });
+
+  it('reads the output still to come from a child that has already exited, and returns at once after that', async () => {
+    const scripts = fs.mkdtempSync(path.join(os.tmpdir(), 'bge-stop-child-'));
+    const bundle = path.join(scripts, 'logs-after-it-exits.cjs');
+    fs.writeFileSync(
+      bundle,
+      [
+        `const late = "setTimeout(() => console.log('last line'), 200)";`,
+        `console.log('up');`,
+        `setTimeout(() => {`,
+        `  require('node:child_process').spawn(process.execPath, ['-e', late], { stdio: 'inherit' });`,
+        `  process.exit(1);`,
+        `}, 200);`,
+      ].join('\n'),
+    );
+    const lines: string[] = [];
+
+    try {
+      const outcome = await launchChild({
+        label: 'fixture',
+        bundle,
+        env: process.env,
+        isReady: () => Promise.resolve(lines.includes('up')),
+        onLine: (line) => lines.push(line),
+        pollMs: 10,
+        timeoutMs: 10_000,
+        verbose: false,
+      });
+      expect(outcome.kind).toBe('ready');
+      await new Promise<void>((resolve) => outcome.child.once('exit', () => resolve()));
+      expect(lines).not.toContain('last line');
+
+      await stopChild(outcome.child);
+
+      expect(lines.at(-1)).toBe('last line');
+
+      // Its 'close' has been and gone, so waiting for another would take the whole bound.
+      const again = Date.now();
+      await stopChild(outcome.child);
+      expect(Date.now() - again).toBeLessThan(500);
+    } finally {
+      fs.rmSync(scripts, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('getFreePort', () => {

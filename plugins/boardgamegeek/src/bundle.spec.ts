@@ -105,11 +105,15 @@ describe('the BoardGameGeek plugin bundle', () => {
     expect(code.match(/(?<!function\s)\b__require\s*\((?!\s*\))/g) ?? []).toEqual([]);
   });
 
-  it('bge-plugin validate reports no error on the plugin folder (#1084)', () => {
+  it('bge-plugin validate reports no error or warning on the plugin folder (#1084)', () => {
     const cli = join(WORKSPACE_ROOT, 'libs', 'plugin', 'toolkit', 'dist', 'bin', 'bge-plugin.js');
     const run = spawnSync(process.execPath, [cli, 'validate', PLUGIN_DIR, '--json'], { encoding: 'utf8' });
     const report = JSON.parse(run.stdout);
 
-    expect({ ok: report.ok, errors: report.errors }).toEqual({ ok: true, errors: [] });
+    expect({ ok: report.ok, errors: report.errors, warnings: report.warnings }).toEqual({
+      ok: true,
+      errors: [],
+      warnings: [],
+    });
   });
 });
