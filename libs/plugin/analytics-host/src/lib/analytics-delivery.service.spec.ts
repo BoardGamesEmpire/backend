@@ -363,6 +363,52 @@ describe('AnalyticsDeliveryService (#49)', () => {
     expect(lines).toEqual(["Analytics sink 'a' did not take a batch: unknown error"]);
   });
 
+  it.each(['AbortError', 'Error', 'TimeoutError', 'VendorHTTP2Error'])(
+    'logs a failure by its error name, %s',
+    async (name) => {
+      service.accept(batch(), [recipient('a', () => Promise.reject(Object.assign(new Error('broken'), { name })))]);
+      await settle();
+
+      expect(lines).toEqual([`Analytics sink 'a' did not take a batch: ${name}`]);
+    },
+  );
+
+  // A sink can name its error anything, so the name can carry the batch too.
+  it.each([
+    ['the device id', DEVICE_ID],
+    ['a sentence', `Error sending ${DEVICE_ID}`],
+    ['a second line', `Error\n${DEVICE_ID}Error`],
+    ['nothing', ''],
+    ['a very long name', `${'A'.repeat(100)}Error`],
+  ])('logs an error named after %s as an unknown error', async (_case, name) => {
+    service.accept(batch(), [recipient('a', () => Promise.reject(Object.assign(new Error('broken'), { name })))]);
+    await settle();
+
+    expect(lines).toEqual(["Analytics sink 'a' did not take a batch: unknown error"]);
+  });
+
+  it('gives the place back when an error answers its name differently each time', async () => {
+    let reads = 0;
+    const odd = Object.defineProperty(new Error(), 'name', {
+      get: () => {
+        reads++;
+
+        return reads === 1 ? 'TypeError' : Object.create(null);
+      },
+    });
+    const failing = recipient('a', () => Promise.reject(odd));
+
+    service.accept(batch(), [failing]);
+    await settle();
+    expect(lines).toEqual(["Analytics sink 'a' did not take a batch: TypeError"]);
+
+    const next = heldSink('a');
+
+    for (let sent = 0; sent < MAX_DELIVERIES_PER_SINK; sent++) {
+      expect(service.accept(batch(), [next.recipient])).toBe(true);
+    }
+  });
+
   it('refuses new batches while shutting down, and waits up to 5 seconds for those running', async () => {
     jest.useFakeTimers();
     const sink = heldSink('a');

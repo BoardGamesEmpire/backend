@@ -17,6 +17,12 @@ export const SLOW_DELIVERY_WARNING_MS = 30_000;
 /** How long shutdown waits for the deliveries still running. */
 export const ANALYTICS_SHUTDOWN_WAIT_MS = 5_000;
 
+/**
+ * The error names that reach the log: a class name ending in `Error`. A sink
+ * can name its error anything, the device id included, so any other is left out.
+ */
+const LOGGED_ERROR_NAME = /^(?=.{1,64}$)(?:[A-Z][A-Za-z0-9]*)?Error$/;
+
 /** The system task a delivery runs as, and what it names as its trigger. */
 const DELIVERY_REASON = 'analytics-delivery';
 
@@ -129,11 +135,13 @@ export class AnalyticsDeliveryService implements BeforeApplicationShutdown {
   }
 }
 
-/** The name of what a sink threw, which reading can itself throw. */
+/** The name of what a sink threw. It is read once: reading can throw, and can answer differently the next time. */
 function errorName(error: unknown): string {
   try {
-    if (error instanceof Error && typeof error.name === 'string') {
-      return error.name;
+    const name: unknown = error instanceof Error ? error.name : undefined;
+
+    if (typeof name === 'string' && LOGGED_ERROR_NAME.test(name)) {
+      return name;
     }
   } catch {
     // Read below as unknown.
