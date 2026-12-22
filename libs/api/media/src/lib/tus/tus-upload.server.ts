@@ -37,10 +37,15 @@ type TusRequest = Parameters<NonNullable<ServerOptions['onUploadFinish']>>[0];
 
 /** A request the route handed tus for an upload, while tus runs it. */
 interface InFlight {
-  /** Whether bytes of the upload arrived on this request, which then owns the upload's progress minute. */
-  received: boolean;
-
   readonly res: ServerResponse;
+}
+
+/** A part whose bytes are arriving. */
+interface PartInProgress {
+  readonly request: InFlight | undefined;
+
+  /** When its upload was last kept open. */
+  touchedAt: number;
 }
 
 /** What a hook may set on tus's answer. */
@@ -108,8 +113,8 @@ export class TusUploadServer {
   /** The upload the route authorized each request in flight for, by its Node request. */
   private readonly authorized = new WeakMap<object, MediaUpload>();
 
-  /** When each upload with bytes arriving was last kept open. */
-  private readonly lastTouched = new Map<string, number>();
+  /** The part arriving for each upload, by the upload's id, until it is answered. */
+  private readonly parts = new Map<string, PartInProgress>();
 
   /** The request tus is running, for the store's write and the hooks inside it. */
   private readonly requests = new AsyncLocalStorage<InFlight>();
@@ -180,36 +185,45 @@ export class TusUploadServer {
     }
 
     this.authorized.set(req, upload);
-    const request: InFlight = { received: false, res };
+    const request: InFlight = { res };
     try {
       await this.requests.run(request, () => this.tus.handle(req, res));
     } finally {
       this.authorized.delete(req);
-      // Only the request its bytes came on owns the minute.
-      if (request.received) {
-        this.lastTouched.delete(upload.id);
-      }
+      this.endPart(upload.id, res);
     }
   }
 
   /**
    * Bytes are arriving for an upload: keeps it open, at most once a minute
    * after its part's first bytes, so a PATCH that takes longer than the idle
-   * window isn't swept mid-transfer. Only while a request is sending them; a
-   * failure is logged, not thrown: the transfer goes on, and the next minute
-   * tries again.
+   * window isn't swept mid-transfer, and its answer names the new expiry. Only
+   * while a request is sending them; a failure is logged, not thrown: the
+   * transfer goes on, and the next minute tries again.
    */
   async progress(id: string): Promise<void> {
     const now = Date.now();
-    const last = this.lastTouched.get(id);
-    if (last === undefined || now - last < PROGRESS_TOUCH_INTERVAL_MS) {
+    const part = this.parts.get(id);
+    if (!part || now - part.touchedAt < PROGRESS_TOUCH_INTERVAL_MS) {
       return;
     }
 
-    this.lastTouched.set(id, now);
-    await this.uploads
-      .touch(id)
-      .catch((error: unknown) => logFailure(this.logger, `Upload ${id} could not be kept open`, error));
+    part.touchedAt = now;
+    await this.keepOpen(id, part);
+  }
+
+  /** Renews an upload's idle window for the part arriving, and puts the new expiry on the part's answer. */
+  private async keepOpen(id: string, part: PartInProgress): Promise<void> {
+    try {
+      const expiresAt = await this.uploads.touch(id);
+      // A renewal that lands once the part is being answered is too late: a
+      // finished or refused upload's answer has no expiry.
+      if (part.request && this.parts.get(id) === part && !part.request.res.headersSent) {
+        part.request.res.setHeader(UPLOAD_EXPIRES, expiresAt.toUTCString());
+      }
+    } catch (error) {
+      logFailure(this.logger, `Upload ${id} could not be kept open`, error);
+    }
   }
 
   /**
@@ -221,19 +235,9 @@ export class TusUploadServer {
     const request = this.requests.getStore();
 
     return async () => {
-      if (request) {
-        request.received = true;
-      }
-
-      this.lastTouched.set(id, Date.now());
-      try {
-        const expiresAt = await this.uploads.touch(id);
-        if (request && !request.res.headersSent) {
-          request.res.setHeader(UPLOAD_EXPIRES, expiresAt.toUTCString());
-        }
-      } catch (error) {
-        logFailure(this.logger, `Upload ${id} could not be kept open`, error);
-      }
+      const part: PartInProgress = { request, touchedAt: Date.now() };
+      this.parts.set(id, part);
+      await this.keepOpen(id, part);
     };
   }
 
@@ -253,14 +257,14 @@ export class TusUploadServer {
    * later HEAD answers 404 rather than offering a resumable ghost. An outage
    * of storage or the database is no refusal: `finalizeUpload` keeps the
    * upload, and an empty PATCH at its end finishes it later. Not when bytes
-   * already stored couldn't be removed, which takes storage failing between
-   * its `put` and the delete after a failed transaction: the row stays claimed
-   * for the sweep, so the retry answers 409 and HEAD 404. Nor for an upload
-   * sent whole with its creation, whose route drops it, as its client never
-   * got a Location.
+   * already stored couldn't be removed, which takes storage failing part way
+   * through its `put` or between that and the delete after a failed
+   * transaction: the row stays claimed for the sweep, so the retry answers
+   * 409 and HEAD 404. Nor for an upload sent whole with its creation, whose
+   * route drops it, as its client never got a Location.
    */
   private async finish(req: TusRequest, upload: Upload): Promise<TusAnswer> {
-    nodeResponseOf(req)?.removeHeader(UPLOAD_EXPIRES);
+    this.dropExpiry(req, upload.id);
 
     try {
       const row = this.requireAuthorized(req);
@@ -339,7 +343,7 @@ export class TusUploadServer {
     req: TusRequest,
     error: Error | { body: string; status_code: number },
   ): Promise<{ body: string; status_code: number }> {
-    nodeResponseOf(req)?.removeHeader(UPLOAD_EXPIRES);
+    this.dropExpiry(req, this.authorizedFor(req)?.id);
 
     const exception = await this.tusRefusal(req, error);
 
@@ -381,6 +385,23 @@ export class TusUploadServer {
     return new HttpException(t('errors.request.failed'), status);
   }
 
+  /** Takes the expiry off the request's answer, for good: a renewal still under way won't put it back. */
+  private dropExpiry(req: TusRequest, id: string | undefined): void {
+    const res = req.runtime?.node?.res;
+    if (id !== undefined && res) {
+      this.endPart(id, res);
+    }
+
+    res?.removeHeader(UPLOAD_EXPIRES);
+  }
+
+  /** Forgets the part that arrived on the request `res` answers. Another request's part of the upload stays. */
+  private endPart(id: string, res: object): void {
+    if (this.parts.get(id)?.request?.res === res) {
+      this.parts.delete(id);
+    }
+  }
+
   private envelope(exception: HttpException): string {
     return JSON.stringify(
       renderErrorBody(exception.getStatus(), exception.getResponse(), this.i18n, this.auditContext),
@@ -401,8 +422,4 @@ export class TusUploadServer {
 
     return upload;
   }
-}
-
-function nodeResponseOf(req: TusRequest): { removeHeader(name: string): void } | undefined {
-  return req.runtime?.node?.res;
 }

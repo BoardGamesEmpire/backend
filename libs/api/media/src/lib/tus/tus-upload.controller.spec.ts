@@ -73,7 +73,7 @@ function codeOf(error: unknown): unknown {
 describe('TusUploadController (#62)', () => {
   let controller: TusUploadController;
   let ability: MockAbilityService;
-  let uploads: { abandon: jest.Mock; findOwn: jest.Mock; open: jest.Mock };
+  let uploads: { abandon: jest.Mock; findOwn: jest.Mock; open: jest.Mock; releaseOwed: jest.Mock };
   let tus: { handle: jest.Mock };
 
   beforeEach(async () => {
@@ -85,6 +85,7 @@ describe('TusUploadController (#62)', () => {
       open: jest.fn().mockResolvedValue(uploadRow()),
       findOwn: jest.fn().mockResolvedValue(uploadRow()),
       abandon: jest.fn().mockResolvedValue(undefined),
+      releaseOwed: jest.fn().mockResolvedValue(false),
     };
     tus = { handle: jest.fn().mockResolvedValue(undefined) };
 
@@ -330,6 +331,24 @@ describe('TusUploadController (#62)', () => {
 
         expect(codeOf(error)).toMatchObject({ statusCode: Http.Conflict, code: 'UPLOAD_ALREADY_FINISHING' });
         expect(tus.handle).not.toHaveBeenCalled();
+      },
+    );
+
+    // The outage that stopped its finish also kept the claim from being given
+    // back, so the first request after it gives it back (#62).
+    it.each(resumeRoutes.slice(1))(
+      '%s goes on with an upload whose claim was still to be released',
+      async (_m, route) => {
+        const claimed = uploadRow({ targetDriverSlug: 'local', targetDriverKey: 'users/u/upload1' });
+        uploads.findOwn.mockResolvedValue(claimed);
+        uploads.releaseOwed.mockResolvedValue(true);
+        const req = requestWith({});
+        const { res } = response(204);
+
+        await route(controller, req, res);
+
+        expect(uploads.releaseOwed).toHaveBeenCalledWith('upload1');
+        expect(tus.handle).toHaveBeenCalledWith(req, res, claimed);
       },
     );
   });

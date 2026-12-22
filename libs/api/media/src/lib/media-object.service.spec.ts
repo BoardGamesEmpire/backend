@@ -26,6 +26,7 @@ import type { StoredObject } from '@boardgamesempire/storage-contract';
 import {
   DriverNotRegisteredError,
   ObjectNotFoundError,
+  PutCleanupError,
   SignatureExpiredError,
   SignatureInvalidError,
   StorageUnavailableError,
@@ -694,6 +695,63 @@ describe('MediaObjectService', () => {
       expect(uploads.release).not.toHaveBeenCalled();
       expect(uploads.discard).not.toHaveBeenCalled();
       await expect(isStaged()).resolves.toBe(false);
+    });
+
+    // The driver says bytes of the failed put may remain, so the row keeps
+    // their locator for the sweep, whatever protocol sent it (#1252). The
+    // answer is still that of the failure itself.
+    it.each([MediaUploadProtocol.Tus, MediaUploadProtocol.Multipart])(
+      'keeps the claim of a %s upload whose failed put could not be cleaned up, and rethrows the failure (#62)',
+      async (protocol) => {
+        const failure = new StorageUnavailableError('storage down', { retryable: true });
+        storage.put.mockRejectedValue(new PutCleanupError(key, { cause: failure }));
+
+        const error = await refusal(service.finalizeUpload(upload({ protocol }), await stage(ONE_PIXEL_PNG)));
+
+        expect(error).toBe(failure);
+        expect(storage.delete).not.toHaveBeenCalled();
+        expect(uploads.release).not.toHaveBeenCalled();
+        expect(uploads.discard).not.toHaveBeenCalled();
+        await expect(isStaged()).resolves.toBe(false);
+      },
+    );
+
+    // A check the database couldn't answer refused nothing. Nothing is
+    // claimed yet, so keeping the upload is enough to resume it (#62).
+    it.each([
+      ['the quota', () => quota.check],
+      ['the subject of a contribution', () => mediaLink.assertSubjectReadable],
+    ])('keeps a tus upload when the database fails while checking %s (#62)', async (_check, read) => {
+      const reset = new Prisma.PrismaClientKnownRequestError('Server has closed the connection.', {
+        code: 'P1017',
+        clientVersion: '7',
+      });
+      read().mockRejectedValue(reset);
+      const resumable = upload({
+        protocol: MediaUploadProtocol.Tus,
+        contributeSubjectType: ResourceType.Game,
+        contributeSubjectId: 'g1',
+      });
+
+      const error = await refusal(service.finalizeUpload(resumable, await stage(ONE_PIXEL_PNG)));
+
+      expect(error).toBe(reset);
+      expect(uploads.abandon).not.toHaveBeenCalled();
+      expect(uploads.claim).not.toHaveBeenCalled();
+      await expect(isStaged()).resolves.toBe(true);
+    });
+
+    it('drops a multipart upload when the database fails while checking it, as there is nothing to resume (#62)', async () => {
+      quota.check.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('Server has closed the connection.', {
+          code: 'P1017',
+          clientVersion: '7',
+        }),
+      );
+
+      await refusal(service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG)));
+
+      expect(uploads.abandon).toHaveBeenCalledWith(UPLOAD_ID);
     });
 
     it('drops a multipart upload when storage fails, as there is nothing to resume (#1251)', async () => {

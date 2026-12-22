@@ -19,7 +19,7 @@ import { markOperationalRequest } from '@bge/health';
 import type { I18nTranslations } from '@bge/i18n';
 import { ROUTE_VALIDATION_OPTIONS } from '@bge/i18n';
 import { nestLoggerFromPino } from '@bge/logger';
-import { createTusDiscovery, isTusUploadPath, TUS_REQUEST_HEADERS, TusUploadServer } from '@bge/media';
+import { createTusDiscovery, isTusDiscovery, isTusUploadPath, TUS_REQUEST_HEADERS, TusUploadServer } from '@bge/media';
 import { permissionGraphFlushPatterns } from '@bge/permissions';
 import { createWebClient } from '@bge/web-client';
 import type { CorsOptions } from '@nestjs/common';
@@ -181,18 +181,26 @@ async function bootstrap() {
     .use(operationalGate)
     .use(compression())
     .setGlobalPrefix(globalPrefix, { exclude: unprefixedRoutes })
-    // tus protocol discovery, a plain OPTIONS request on the upload route. It
-    // goes ahead of CORS, which answers every OPTIONS request itself (#62).
-    .use(createTusDiscovery(app.get(TusUploadServer)))
-    // A browser's preflight for a tus upload asks to send tus's headers (#62).
+    // A browser's preflight for a tus upload asks to send tus's headers. A
+    // discovery request gets its CORS headers here too, and is passed on to be
+    // answered below, where any other OPTIONS request is answered here (#62).
     .enableCors((req: Request, callback) =>
       callback(
         null,
         isTusUploadPath(req.path)
-          ? { ...corsOptions, allowedHeaders: [...allowedHeaders, ...TUS_REQUEST_HEADERS] }
+          ? {
+              ...corsOptions,
+              allowedHeaders: [...allowedHeaders, ...TUS_REQUEST_HEADERS],
+              preflightContinue: isTusDiscovery(req),
+            }
           : corsOptions,
       ),
     );
+
+  // tus protocol discovery, a plain OPTIONS request on the upload route (#62).
+  // Right after CORS, and ahead of the better-auth module's own CORS
+  // middleware, enabled at init, which answers every OPTIONS request.
+  app.use(createTusDiscovery(app.get(TusUploadServer)));
 
   // The web client, when the image carries its build beside this bundle
   // (#598). It runs before Nest's routes are registered, which is why it is

@@ -508,6 +508,60 @@ describe('MediaUploadService (#1251)', () => {
     });
   });
 
+  // The outage that stopped a finalize usually outlasts it, so the release
+  // fails too, and the upload would stay claimed until it expired (#62).
+  describe('releaseOwed', () => {
+    const locator = { driverSlug: 'local', driverKey: 'users/u1/upload1' };
+    const down = new Error('database down');
+
+    it('gives back a claim whose release failed, once, matching its locator (#62)', async () => {
+      db.mediaUpload.updateMany.mockRejectedValueOnce(down).mockResolvedValue({ count: 1 } as never);
+      await expect(service.release('upload1', locator)).rejects.toBe(down);
+
+      await expect(service.releaseOwed('upload1')).resolves.toBe(true);
+
+      expect(db.mediaUpload.updateMany).toHaveBeenCalledTimes(2);
+      expect(db.mediaUpload.updateMany).toHaveBeenLastCalledWith({
+        where: { id: 'upload1', targetDriverSlug: 'local', targetDriverKey: 'users/u1/upload1' },
+        data: { targetDriverSlug: null, targetDriverKey: null },
+      });
+      await expect(service.releaseOwed('upload1')).resolves.toBe(false);
+    });
+
+    it('stays owed while the database is still down (#62)', async () => {
+      db.mediaUpload.updateMany
+        .mockRejectedValueOnce(down)
+        .mockRejectedValueOnce(down)
+        .mockResolvedValue({ count: 1 } as never);
+      await expect(service.release('upload1', locator)).rejects.toBe(down);
+
+      await expect(service.releaseOwed('upload1')).rejects.toBe(down);
+
+      await expect(service.releaseOwed('upload1')).resolves.toBe(true);
+    });
+
+    it('leaves the claim of a finalize still in progress alone (#62)', async () => {
+      db.mediaUpload.updateMany.mockResolvedValue({ count: 1 } as never);
+      await service.release('upload1', locator);
+      db.mediaUpload.updateMany.mockClear();
+
+      await expect(service.releaseOwed('upload1')).resolves.toBe(false);
+
+      expect(db.mediaUpload.updateMany).not.toHaveBeenCalled();
+    });
+
+    // The release may have landed with only its answer lost. The upload can
+    // then be claimed again, and that claim is not the one owed.
+    it("doesn't take a later claim for the one it owed (#62)", async () => {
+      db.mediaUpload.updateMany.mockRejectedValueOnce(down).mockResolvedValue({ count: 1 } as never);
+      await expect(service.release('upload1', locator)).rejects.toBe(down);
+
+      await service.claim(uploadRow(), locator);
+
+      await expect(service.releaseOwed('upload1')).resolves.toBe(false);
+    });
+  });
+
   describe('uploadNotFound', () => {
     it('is the coded 404 every upload route answers for a missing upload (#62)', () => {
       const error = uploadNotFound();

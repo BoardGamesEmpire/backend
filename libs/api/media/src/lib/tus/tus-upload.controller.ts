@@ -173,7 +173,7 @@ export class TusUploadController {
   @Patch(':id')
   async append(@Param('id') id: string, @Req() req: Request, @Res() res: Response): Promise<void> {
     const upload = await this.ownUpload(id);
-    this.refuseIfFinishing(upload);
+    await this.refuseIfFinishing(upload);
     // The bytes renew it as they arrive, and replace this with the new expiry;
     // a PATCH that is refused or sends nothing renews nothing.
     res.setHeader(UPLOAD_EXPIRES, upload.expiresAt.toUTCString());
@@ -188,7 +188,7 @@ export class TusUploadController {
   async terminate(@Param('id') id: string, @Req() req: Request, @Res() res: Response): Promise<void> {
     const upload = await this.ownUpload(id);
     // The store refuses it again, for a finalize that claims it meanwhile.
-    this.refuseIfFinishing(upload);
+    await this.refuseIfFinishing(upload);
 
     await this.tus.handle(req, res, upload);
   }
@@ -210,10 +210,11 @@ export class TusUploadController {
   /**
    * A finalize has claimed the upload: its bytes are on their way into
    * storage. Another part would run the checks over again, and cancelling
-   * would leave media the client was told was cancelled (#62).
+   * would leave media the client was told was cancelled (#62). A claim left
+   * over from a finalize an outage stopped is given back instead.
    */
-  private refuseIfFinishing(upload: MediaUpload): void {
-    if (upload.targetDriverKey !== null) {
+  private async refuseIfFinishing(upload: MediaUpload): Promise<void> {
+    if (upload.targetDriverKey !== null && !(await this.uploads.releaseOwed(upload.id))) {
       throw uploadAlreadyFinishing();
     }
   }

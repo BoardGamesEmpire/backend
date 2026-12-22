@@ -1,14 +1,16 @@
 import {
   InvalidObjectKeyError,
+  PutCleanupError,
   StorageMisconfiguredError,
   StorageUnavailableError,
 } from '@boardgamesempire/storage-contract';
 import { runStorageDriverContract } from '@boardgamesempire/storage-contract-testing';
 import type { ConfigService } from '@nestjs/config';
 import { Buffer } from 'node:buffer';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { LocalDiskDriver } from './local-disk.driver.js';
 import { MediaUrlSigner } from './media-url-signer.js';
 import type { MediaConfig } from './media.config.js';
@@ -201,6 +203,35 @@ describe('LocalDiskDriver', () => {
       expect(everything.objects.map((object) => object.key)).toEqual(['media/a.png']);
       expect(dotted.objects).toEqual([]);
     });
+
+    // On a real filesystem: the folder turns read-only after the file opened,
+    // so the write's failure can't be cleaned up (#62). Root ignores modes.
+    (process.getuid?.() === 0 ? it.skip : it)(
+      'says that bytes may remain when a failed put could not remove them (#62)',
+      async () => {
+        const folder = join(root, 'media');
+        async function* failing() {
+          yield Buffer.from('partial');
+          while ((await readFile(join(folder, 'a.png'), 'utf8').catch(() => '')) !== 'partial') {
+            await new Promise((resolve) => setTimeout(resolve, 5));
+          }
+
+          await chmod(folder, 0o500);
+          throw new Error('source failed');
+        }
+
+        try {
+          const error = await driver
+            .put('media/a.png', Readable.from(failing()), { contentType: 'image/png' })
+            .catch((e: unknown) => e);
+
+          expect(error).toBeInstanceOf(PutCleanupError);
+          expect(error).toMatchObject({ key: 'media/a.png', cause: { message: 'source failed' } });
+        } finally {
+          await chmod(folder, 0o700);
+        }
+      },
+    );
 
     it('refuses to construct when the configured root does not exist', () => {
       const missing = join(tmpdir(), `bge-localdisk-missing-${Date.now()}`);

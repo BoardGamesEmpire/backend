@@ -21,6 +21,9 @@ import type {
  *  - leave nothing at the key when `put` throws: a caller treats a failed put
  *    as having stored nothing, and doesn't delete after it, as storage that
  *    refused the write may refuse the delete too (#62)
+ *  - throw `PutCleanupError`, with the failure as its cause, from a `put` that
+ *    could not remove what it had written, so the caller keeps a record of the
+ *    key to delete later (#62)
  *  - throw `ObjectNotFoundError` from `get`/`head` for unknown keys
  *  - treat `delete` as idempotent (no error if the key is already absent)
  */

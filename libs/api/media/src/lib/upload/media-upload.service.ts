@@ -59,6 +59,15 @@ export const uploadAlreadyFinishing = (): CodedHttpException =>
  */
 @Injectable()
 export class MediaUploadService {
+  /**
+   * Claims that are still to be given back, by upload id: their release
+   * failed, most often in the database outage that stopped their finalize
+   * (#62). Kept in memory, as the database can't be told: every request of a
+   * tus upload reaches the same api process anyway. A restart forgets them, and
+   * such an upload then stays claimed until it expires, as after a crash.
+   */
+  private readonly owedReleases = new Map<string, StorageLocator>();
+
   constructor(
     private readonly db: DatabaseService,
     private readonly ability: AbilityService,
@@ -175,6 +184,10 @@ export class MediaUploadService {
     const { idleExpiryMs } = await this.settings.read();
     const now = new Date();
 
+    // A release still owed for an upload that can be claimed did land, with
+    // only its answer lost. It must not be taken for this claim's (#62).
+    this.owedReleases.delete(upload.id);
+
     const { count } = await this.db.mediaUpload.updateMany({
       where: { id: upload.id, uploaderId: upload.uploaderId, targetDriverKey: null, expiresAt: { gt: now } },
       data: {
@@ -247,13 +260,38 @@ export class MediaUploadService {
   /**
    * Gives back a finalize's claim on an upload whose bytes didn't stay stored,
    * keeping the row and its staged file, so the upload can be finished again
-   * (#62). Only the claim recorded for `locator` is released.
+   * (#62). Only the claim recorded for `locator` is released. One that fails
+   * is owed, for `releaseOwed` to make later.
    */
   async release(id: string, locator: StorageLocator): Promise<void> {
-    await this.db.mediaUpload.updateMany({
-      where: { id, targetDriverSlug: locator.driverSlug, targetDriverKey: locator.driverKey },
-      data: { targetDriverSlug: null, targetDriverKey: null },
-    });
+    try {
+      await this.db.mediaUpload.updateMany({
+        where: { id, targetDriverSlug: locator.driverSlug, targetDriverKey: locator.driverKey },
+        data: { targetDriverSlug: null, targetDriverKey: null },
+      });
+    } catch (error) {
+      this.owedReleases.set(id, locator);
+      throw error;
+    }
+  }
+
+  /**
+   * Makes the release still owed for a claimed upload, and answers whether
+   * there was one (#62). If not, a finalize in progress holds the claim. It
+   * rejects while the database is still down, and the release stays owed.
+   */
+  async releaseOwed(id: string): Promise<boolean> {
+    const locator = this.owedReleases.get(id);
+    if (!locator) {
+      return false;
+    }
+
+    // Taken before the write, so a second request can't make it as well, and
+    // free a claim the first has gone on to take.
+    this.owedReleases.delete(id);
+    await this.release(id, locator);
+
+    return true;
   }
 
   /**

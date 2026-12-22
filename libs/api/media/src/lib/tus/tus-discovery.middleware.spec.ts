@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
-import { createTusDiscovery } from './tus-discovery.middleware';
+import { createTusDiscovery, isTusDiscovery } from './tus-discovery.middleware';
 import { TUS_UPLOAD_PATH } from './tus-upload.route';
 import type { TusUploadServer } from './tus-upload.server';
 
@@ -48,6 +48,15 @@ describe('createTusDiscovery (#62)', () => {
 
     expect(tus.handle).not.toHaveBeenCalled();
     expect(next).toHaveBeenCalledWith();
+  });
+
+  // The app's CORS middleware asks the same question, to pass a discovery
+  // request on rather than answer it (#62).
+  it('tells a discovery request from a preflight on the same route', () => {
+    expect(isTusDiscovery(requestOf('OPTIONS', TUS_UPLOAD_PATH))).toBe(true);
+    expect(isTusDiscovery(requestOf('OPTIONS', TUS_UPLOAD_PATH, { 'access-control-request-method': 'POST' }))).toBe(
+      false,
+    );
   });
 
   it('passes a failure to Express', async () => {

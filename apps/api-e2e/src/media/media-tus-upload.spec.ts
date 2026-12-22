@@ -407,6 +407,18 @@ describe('media upload over tus (#62)', () => {
     expect(response.headers['tus-extension']).not.toContain('creation-defer-length');
   });
 
+  // A browser's OPTIONS is never a simple request: its preflight passes first,
+  // and then this answer needs the origin's headers of its own to be read.
+  it('answers discovery so that a page on an allowed origin can read it (#62)', async () => {
+    const response = await request(baseUrl).options(ROUTE).set('Origin', baseUrl);
+
+    expect(response.status).toBe(204);
+    expect(response.headers['access-control-allow-origin']).toBe(baseUrl);
+    expect(response.headers['access-control-allow-credentials']).toBe('true');
+    expect(response.headers['access-control-expose-headers']).toContain('Tus-Max-Size');
+    expect(Number(response.headers['tus-max-size'])).toBeGreaterThan(SIZE);
+  });
+
   it("lets a browser's preflight for an upload send tus's headers (#62)", async () => {
     const response = await request(baseUrl)
       .options(`${ROUTE}/${createId()}`)

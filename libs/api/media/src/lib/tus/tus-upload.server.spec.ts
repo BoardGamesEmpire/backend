@@ -384,6 +384,50 @@ describe('TusUploadServer (#62)', () => {
       await part.response;
     });
 
+    it('answers the expiry of the last renewal, not that of the first bytes (#62)', async () => {
+      const LATER = new Date('2026-12-19T14:00:00Z');
+      const row = uploadRow();
+      await create(row);
+      const part = trickle(row, 0);
+      part.send('a');
+      await until(() => uploads.touch.mock.calls.length === 1);
+
+      uploads.touch.mockResolvedValue(LATER);
+      jest.spyOn(Date, 'now').mockReturnValue(Date.now() + PROGRESS_TOUCH_INTERVAL_MS);
+      await tus.progress(row.id);
+      jest.spyOn(Date, 'now').mockRestore();
+      part.end();
+
+      expect((await part.response).headers.get('upload-expires')).toBe(LATER.toUTCString());
+    });
+
+    // A finished upload has no expiry, so a renewal still under way when the
+    // last byte arrives must not put one on its answer.
+    it('puts no expiry on the answer of a finished upload when a renewal lands late (#62)', async () => {
+      const row = uploadRow();
+      await create(row);
+      const part = trickle(row, 0);
+      part.send('a');
+      await until(() => uploads.touch.mock.calls.length === 1);
+
+      let renewed!: (expiresAt: Date) => void;
+      uploads.touch.mockReturnValueOnce(new Promise<Date>((resolve) => (renewed = resolve)));
+      jest.spyOn(Date, 'now').mockReturnValue(Date.now() + PROGRESS_TOUCH_INTERVAL_MS);
+      const renewal = tus.progress(row.id);
+      jest.spyOn(Date, 'now').mockRestore();
+      media.finalizeUpload.mockImplementation(async () => {
+        renewed(RENEWED);
+        await renewal;
+        return finished(row.id);
+      });
+      part.send('bcde');
+      part.end();
+
+      const response = await part.response;
+      expect(response.status).toBe(Http.Ok);
+      expect(response.headers.get('upload-expires')).toBeNull();
+    });
+
     it('does nothing for an upload no request is sending bytes to', async () => {
       await tus.progress('u1');
 

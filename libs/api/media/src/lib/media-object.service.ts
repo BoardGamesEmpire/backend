@@ -24,6 +24,7 @@ import type { StorageLocator, StoredObject } from '@boardgamesempire/storage-con
 import {
   DriverNotRegisteredError,
   ObjectNotFoundError,
+  PutCleanupError,
   SignatureExpiredError,
   SignatureInvalidError,
 } from '@boardgamesempire/storage-contract';
@@ -74,6 +75,19 @@ function contributionOf(upload: MediaUpload): ContributeMediaDto | undefined {
   return { subjectType, subjectId: contributeSubjectId, category: contributeCategory ?? undefined };
 }
 
+/**
+ * Whether `error` is an outage a tus upload is kept through, to be finished
+ * once the server recovers (#62): storage that failed, or a database that
+ * dropped the connection or deadlocked. It refuses nothing about the upload. A
+ * multipart upload has no later request to finish it, so it is never kept.
+ */
+function isResumable(upload: MediaUpload, error: unknown): boolean {
+  return (
+    upload.protocol === MediaUploadProtocol.Tus &&
+    (isStorageError(error) || isDatabaseUnavailableError(error) || isDeadlockError(error))
+  );
+}
+
 @Injectable()
 export class MediaObjectService {
   private readonly logger = new Logger(MediaObjectService.name);
@@ -102,13 +116,15 @@ export class MediaObjectService {
    * signature against its type (#1258), an image's dimensions, the subject of
    * a contribution and the storage quota. A refusal there drops the upload,
    * row and staged file, unless another finalize has claimed it, and rethrows.
+   * An outage that kept a check from being made is no refusal, and leaves a tus
+   * upload as it was (see `isResumable`).
    *
    * Then the row records where the bytes will go, before they go there, so a
    * crash after `put` leaves a locator the sweep can delete (#1252). That
    * claim is refused for an upload that has expired, and keeps it from
    * expiring while the bytes are written (`MediaUploadService.claim`). A `put`
    * that throws stored nothing, by the `StorageDriver` contract, so there is
-   * nothing to delete. The media (with its id the upload's), its contribution
+   * nothing to delete, unless it says it couldn't clean up after itself. The media (with its id the upload's), its contribution
    * and the row's delete commit in one transaction. Storage isn't
    * transactional, so a failed transaction deletes the stored bytes; once they
    * are gone the row is dropped too, and otherwise it keeps the locator for
@@ -141,11 +157,14 @@ export class MediaObjectService {
       dto = contribution ?? contributionOf(upload);
       dimensions = await this.checkStagedUpload(upload, staged, dto);
     } catch (error) {
-      await this.uploads
-        .abandon(id)
-        .catch((cleanupError: unknown) =>
-          logFailure(this.logger, `Refused upload ${id} could not be dropped; the sweep removes it`, cleanupError),
-        );
+      if (!isResumable(upload, error)) {
+        await this.uploads
+          .abandon(id)
+          .catch((cleanupError: unknown) =>
+            logFailure(this.logger, `Refused upload ${id} could not be dropped; the sweep removes it`, cleanupError),
+          );
+      }
+
       throw error;
     }
 
@@ -158,11 +177,19 @@ export class MediaObjectService {
       stored = await this.putStagedFile(key, staged.path, upload);
     } catch (error) {
       // Nothing was stored, so nothing is compensated: in a storage outage the
-      // delete would fail too, and leave the upload claimed for good (#62).
-      await this.afterFailedStore(upload, locator, true, error).catch((cleanupError: unknown) =>
+      // delete would fail too, and leave the upload claimed for good (#62). A
+      // driver that couldn't remove what it wrote says so, and the row then
+      // keeps the locator for the sweep (#1252).
+      const bytesRemain = error instanceof PutCleanupError;
+      const failure = bytesRemain ? error.cause : error;
+      if (bytesRemain) {
+        logFailure(this.logger, `${error.message}; the upload sweep deletes them`, failure);
+      }
+
+      await this.afterFailedStore(upload, locator, !bytesRemain, failure).catch((cleanupError: unknown) =>
         logFailure(this.logger, `Cleanup after a failed upload to ${locator.driverKey} failed`, cleanupError),
       );
-      throw error;
+      throw failure;
     }
 
     const { result, softOverages } = await this.withByteCompensation(
@@ -222,10 +249,10 @@ export class MediaObjectService {
    * An outage is no refusal of the upload, though: a tus upload whose bytes
    * are gone keeps its row and its staged file, with the claim given back, so
    * its client can send the last part again (an empty one) once the server
-   * recovers, rather than the whole file (#62). That covers storage that
-   * failed, and a database that dropped the connection or deadlocked
-   * mid-transaction. A refusal, such as the quota, drops it. A multipart
-   * upload has no later request to finish it, so it is dropped either way.
+   * recovers, rather than the whole file (#62). A database still down fails
+   * the release too, which then waits for that last part
+   * (`MediaUploadService.releaseOwed`). A refusal, such as the quota, drops the
+   * upload, and so does any failure of a multipart one (see `isResumable`).
    */
   private async afterFailedStore(
     upload: MediaUpload,
@@ -237,8 +264,7 @@ export class MediaObjectService {
       return this.staging.remove(upload.id);
     }
 
-    const outage = isStorageError(error) || isDatabaseUnavailableError(error) || isDeadlockError(error);
-    if (upload.protocol === MediaUploadProtocol.Tus && outage) {
+    if (isResumable(upload, error)) {
       return this.uploads.release(upload.id, locator);
     }
 

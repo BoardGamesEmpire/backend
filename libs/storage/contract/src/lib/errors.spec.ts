@@ -2,6 +2,7 @@ import {
   DriverNotRegisteredError,
   InsufficientStorageError,
   ObjectNotFoundError,
+  PutCleanupError,
   SignatureExpiredError,
   SignatureInvalidError,
   StorageError,
@@ -57,6 +58,16 @@ describe('storage errors', () => {
 
   it('StorageUnavailableError can be non-retryable', () => {
     expect(new StorageUnavailableError('denied', { retryable: false }).retryable).toBe(false);
+  });
+
+  it('PutCleanupError carries key, code, and the failure of the put as its cause (#62)', () => {
+    const cause = new InsufficientStorageError('disk full');
+    const err = new PutCleanupError('media/abc', { cause });
+    expect(err).toBeInstanceOf(StorageError);
+    expect(err.code).toBe('PUT_CLEANUP_FAILED');
+    expect(err.key).toBe('media/abc');
+    expect(err.name).toBe('PutCleanupError');
+    expect(err.cause).toBe(cause);
   });
 
   it('InsufficientStorageError carries code, name, and cause', () => {
