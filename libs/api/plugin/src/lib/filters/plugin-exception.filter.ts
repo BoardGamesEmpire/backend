@@ -79,7 +79,12 @@ import {
   PluginUpdateUnknownCorePermissionError,
   PluginUpdateVersionConflictError,
 } from '@bge/plugin';
-import type { PluginArtifactDownloadFailure, PluginArtifactLinkRefusal } from '@bge/plugin-artifacts';
+import type {
+  PluginArtifactChecksumSource,
+  PluginArtifactDownloadFailure,
+  PluginArtifactLinkRefusal,
+  PluginRegistryUnreachableReason,
+} from '@bge/plugin-artifacts';
 import {
   PluginArchiveRefusedError,
   PluginArtifactBelongsToAnotherPluginError,
@@ -88,6 +93,15 @@ import {
   PluginArtifactLinkRefusedError,
   PluginArtifactNotFoundError,
   PluginArtifactTooLargeError,
+  PluginRegistryEntryChecksumMismatchError,
+  PluginRegistryEntryNotFoundError,
+  PluginRegistryIdentityMismatchError,
+  PluginRegistryIndexMalformedError,
+  PluginRegistryReleaseMismatchError,
+  PluginRegistryReleaseNotOfferedError,
+  PluginRegistrySchemaUnsupportedError,
+  PluginRegistrySourceNotFoundError,
+  PluginRegistryUnreachableError,
 } from '@bge/plugin-artifacts';
 import type { PluginArchiveRule, PluginSettingsPart } from '@boardgamesempire/plugin-manifest';
 import { ArgumentsHost, Catch, Logger } from '@nestjs/common';
@@ -172,10 +186,37 @@ const LINK_REFUSAL_COPY: Readonly<Record<PluginArtifactLinkRefusal, I18nPath>> =
   'too-many-redirects': 'errors.plugin.artifact_link_refused_too_many_redirects',
 };
 
+/**
+ * One message per whose checksum a plugin artifact failed to match (#1097). A
+ * checksum a registry entry lists is not one the server admin typed, so its
+ * copy does not tell them to check the link or file they chose.
+ */
+const CHECKSUM_MISMATCH_COPY: Readonly<Record<PluginArtifactChecksumSource, I18nPath>> = {
+  given: 'errors.plugin.artifact_checksum_mismatch',
+  'registry-entry': 'errors.plugin.artifact_checksum_mismatch_registry_entry',
+};
+
 const DOWNLOAD_FAILURE_COPY: Readonly<Record<PluginArtifactDownloadFailure, I18nPath>> = {
   'upstream-status': 'errors.plugin.artifact_download_failed_upstream_status',
   unreachable: 'errors.plugin.artifact_download_failed_unreachable',
   timeout: 'errors.plugin.artifact_download_failed_timeout',
+};
+
+/**
+ * One message per reason a plugin registry could not be read (#1097). Each
+ * ends by saying that installing by link or upload still works. The keys are
+ * spelled out, as the download copy's are, so a renamed key fails the type
+ * check and a reason added without copy fails the record.
+ */
+const REGISTRY_UNREACHABLE_COPY: Readonly<Record<PluginRegistryUnreachableReason, I18nPath>> = {
+  'blocked-by-policy': 'errors.plugin.registry_unreachable_blocked_by_policy',
+  'invalid-link': 'errors.plugin.registry_unreachable_invalid_link',
+  'redirect-blocked': 'errors.plugin.registry_unreachable_redirect_blocked',
+  timeout: 'errors.plugin.registry_unreachable_timeout',
+  'too-large': 'errors.plugin.registry_unreachable_too_large',
+  'too-many-redirects': 'errors.plugin.registry_unreachable_too_many_redirects',
+  unreachable: 'errors.plugin.registry_unreachable_unreachable',
+  'upstream-status': 'errors.plugin.registry_unreachable_upstream_status',
 };
 
 /**
@@ -762,7 +803,7 @@ function buildRenderers(): RendererMap {
 
   renders(PluginArtifactChecksumMismatchError, (exception) => ({
     status: Http.UnprocessableEntity,
-    message: t('errors.plugin.artifact_checksum_mismatch'),
+    message: t(CHECKSUM_MISMATCH_COPY[exception.source]),
     fields: { expectedSha256: exception.expectedSha256, actualSha256: exception.actualSha256 },
   }));
 
@@ -813,6 +854,86 @@ function buildRenderers(): RendererMap {
     status: Http.BadRequest,
     message: t('errors.plugin.artifact_source'),
     fields: { reason: exception.reason },
+  }));
+
+  // ─── Plugin registries (#1097) ────────────────────────────────────────────
+  // A registry is a convenience, never a gate: every refusal here is one the
+  // server admin can route around by installing from a link or a file, and the
+  // copy says so. What a registry sent that the server could not read stays in
+  // the operator's log, out of the body.
+
+  renders(PluginRegistrySourceNotFoundError, (exception) => ({
+    status: Http.NotFound,
+    message: t('errors.plugin.registry_source_not_found'),
+    fields: { registrySlug: exception.registrySlug },
+  }));
+
+  renders(PluginRegistryUnreachableError, (exception) => ({
+    status: Http.BadGateway,
+    message: t(REGISTRY_UNREACHABLE_COPY[exception.reason], { upstreamStatus: exception.upstreamStatus }),
+    fields: {
+      registrySlug: exception.registrySlug,
+      reason: exception.reason,
+      upstreamStatus: exception.upstreamStatus,
+    },
+  }));
+
+  renders(PluginRegistryIndexMalformedError, (exception) => ({
+    status: Http.BadGateway,
+    message: t('errors.plugin.registry_index_malformed'),
+    fields: { registrySlug: exception.registrySlug },
+  }));
+
+  renders(PluginRegistryIdentityMismatchError, (exception) => ({
+    status: Http.BadGateway,
+    message: t('errors.plugin.registry_identity_mismatch'),
+    fields: { registrySlug: exception.registrySlug, indexSlug: exception.indexSlug },
+  }));
+
+  renders(PluginRegistrySchemaUnsupportedError, (exception) => ({
+    status: Http.BadGateway,
+    message: t('errors.plugin.registry_schema_unsupported'),
+    fields: { registrySlug: exception.registrySlug, registrySchemaVersion: exception.registrySchemaVersion },
+  }));
+
+  renders(PluginRegistryEntryNotFoundError, (exception) => ({
+    status: Http.NotFound,
+    message: t('errors.plugin.registry_entry_not_found'),
+    fields: { registrySlug: exception.registrySlug, slug: exception.slug },
+  }));
+
+  renders(PluginRegistryReleaseNotOfferedError, (exception) => ({
+    status: Http.Conflict,
+    message: t('errors.plugin.registry_release_not_offered'),
+    fields: {
+      registrySlug: exception.registrySlug,
+      slug: exception.slug,
+      version: exception.version,
+      offeredVersion: exception.offeredVersion,
+    },
+  }));
+
+  renders(PluginRegistryEntryChecksumMismatchError, (exception) => ({
+    status: Http.UnprocessableEntity,
+    message: t('errors.plugin.registry_entry_checksum_mismatch'),
+    fields: {
+      registrySlug: exception.registrySlug,
+      slug: exception.slug,
+      version: exception.version,
+      sentSha256: exception.sentSha256,
+      listedSha256: exception.listedSha256,
+    },
+  }));
+
+  renders(PluginRegistryReleaseMismatchError, (exception) => ({
+    status: Http.UnprocessableEntity,
+    message: t('errors.plugin.registry_release_mismatch'),
+    fields: {
+      registrySlug: exception.registrySlug,
+      field: exception.field,
+      listed: exception.listed,
+      actual: exception.actual,
+    },
   }));
 
   // The original error's English text stays on the cause, out of the answer.

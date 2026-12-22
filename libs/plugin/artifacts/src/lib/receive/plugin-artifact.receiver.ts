@@ -10,16 +10,7 @@ import {
   PluginInstallerService,
   PluginUpdateService,
 } from '@bge/plugin';
-import {
-  InvalidRequestUrlError,
-  OutboundNetworkError,
-  RedirectLimitExceededError,
-  RedirectToDisallowedTargetError,
-  RequestTimeoutError,
-  ResponseTooLargeError,
-  SecureHttpService,
-  SsrfRejectionError,
-} from '@bge/secure-http';
+import { SecureHttpService } from '@bge/secure-http';
 import { extractPluginArchive } from '@boardgamesempire/plugin-analysis';
 import type { PluginArtifactDirectory, PluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import { PLUGIN_MANIFEST_FILENAME, PLUGIN_PACKAGE_JSON_FILENAME } from '@boardgamesempire/plugin-contract';
@@ -27,7 +18,7 @@ import { PLUGIN_ARCHIVE_MAX_COMPRESSED_BYTES } from '@boardgamesempire/plugin-ma
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { rm } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import { readArtifactSlug } from '../archive/read-artifact-slug';
+import { readArtifactIdentity } from '../archive/read-artifact-identity';
 import {
   PluginArtifactChecksumMismatchError,
   PluginArtifactDownloadFailedError,
@@ -36,9 +27,15 @@ import {
   PluginArtifactTooLargeError,
 } from '../artifacts.errors';
 import { placePluginArtifact } from '../placement/place-plugin-artifact';
+import { PluginRegistryCatalog } from '../registry/plugin-registry.catalog';
+import {
+  PluginRegistryEntryChecksumMismatchError,
+  PluginRegistryReleaseMismatchError,
+} from '../registry/registry.errors';
 import { PluginArtifactStore } from '../store/plugin-artifact.store';
 import type { IncomingWorkspace } from '../workspace/incoming';
 import { allocateIncoming, INCOMING_DIRNAME } from '../workspace/incoming';
+import { outboundFailure } from './outbound-failure';
 import { parseRequestedSha256 } from './requested-sha256';
 
 /**
@@ -90,6 +87,26 @@ export interface ReceivePluginArtifactByLinkInput {
   readonly url: string;
 }
 
+/**
+ * A registry entry to receive a release of (#1097): the registry source's
+ * slug, the entry's slug and the version. The server looks the release up
+ * itself, so the link and the checksum it receives are the entry's.
+ */
+export interface ReceivePluginArtifactFromRegistryInput {
+  readonly actorId: string;
+
+  /**
+   * A checksum the server admin expects, cross-checked against the entry's
+   * before anything is downloaded. Without one, the entry's checksum is the
+   * expected one.
+   */
+  readonly expectedSha256?: string;
+
+  readonly registrySlug: string;
+  readonly slug: string;
+  readonly version: string;
+}
+
 export interface ReceivePluginArtifactUploadInput {
   readonly actorId: string;
 
@@ -120,6 +137,16 @@ export const normalizeExpectedSha256 = (raw: string): PluginArtifactSha256 => {
 
   return parsed;
 };
+
+/**
+ * Where an artifact received from a registry entry came from (#1097): the
+ * registry source's slug, recorded on the row, and the slug and version the
+ * entry lists, which the artifact's manifest must carry.
+ */
+interface RegistryProvenance {
+  readonly listed: { readonly slug: string; readonly version: string };
+  readonly registrySlug: string;
+}
 
 /** A received archive, once its bytes are counted. */
 interface ReceivedArchive {
@@ -189,71 +216,40 @@ const isIncomingArchive = (archivePath: string, pluginsRoot: string): boolean =>
   dirname(resolve(archivePath)) === resolve(pluginsRoot, INCOMING_DIRNAME);
 
 /**
- * The outbound HTTP policy reports a host that does not resolve (no such name, a
- * resolver that is down, an empty or malformed answer) as a rejection with
- * the reason `dns-failure`, on the first hop or on a redirect's. No rule
- * refused an address there: there was no address to judge.
- */
-const unresolvable = (err: unknown): boolean =>
-  (err instanceof SsrfRejectionError && err.reason === 'dns-failure') ||
-  (err instanceof RedirectToDisallowedTargetError &&
-    err.cause instanceof SsrfRejectionError &&
-    err.cause.reason === 'dns-failure');
-
-/**
  * What a failed download means for a plugin artifact (#1094). A link the
  * outbound HTTP policy or URL parsing refuses is refused before anything is kept;
  * a download that fails once allowed failed at the remote end or on the way.
- * A host that does not resolve is unreachable, not refused, so a mistyped
- * link or a resolver outage does not read as the policy's doing. The
- * service's own error is kept as the cause, for the operator's log. A
+ * The service's own error is kept as the cause, for the operator's log. A
  * file-system error on the destination is the server's own, and propagates
  * as it is.
  */
 const artifactDownloadError = (err: unknown): unknown => {
   const options = { cause: err };
+  const failure = outboundFailure(err);
 
-  if (unresolvable(err)) {
-    return new PluginArtifactDownloadFailedError('unreachable', null, options);
+  switch (failure.kind) {
+    case 'download-failed':
+      return new PluginArtifactDownloadFailedError(failure.reason, null, options);
+
+    case 'link-refused':
+      return new PluginArtifactLinkRefusedError(failure.reason, options);
+
+    case 'too-large':
+      return new PluginArtifactTooLargeError(failure.limitBytes, options);
+
+    case 'other':
+      return err;
   }
-
-  if (err instanceof InvalidRequestUrlError) {
-    return new PluginArtifactLinkRefusedError('invalid-link', options);
-  }
-
-  if (err instanceof SsrfRejectionError) {
-    return new PluginArtifactLinkRefusedError('blocked-by-policy', options);
-  }
-
-  if (err instanceof RedirectToDisallowedTargetError) {
-    return new PluginArtifactLinkRefusedError('redirect-blocked', options);
-  }
-
-  if (err instanceof RedirectLimitExceededError) {
-    return new PluginArtifactLinkRefusedError('too-many-redirects', options);
-  }
-
-  if (err instanceof RequestTimeoutError) {
-    return new PluginArtifactDownloadFailedError('timeout', null, options);
-  }
-
-  if (err instanceof OutboundNetworkError) {
-    return new PluginArtifactDownloadFailedError('unreachable', null, options);
-  }
-
-  if (err instanceof ResponseTooLargeError) {
-    return new PluginArtifactTooLargeError(err.limitBytes, options);
-  }
-
-  return err;
 };
 
 /**
- * Receives a plugin artifact, by link or by upload, so a server admin can
- * review what it asks for before installing it by its checksum (#1094).
+ * Receives a plugin artifact, by link, by upload or from a registry entry
+ * (#1097), so a server admin can review what it asks for before installing it
+ * by its checksum (#1094).
  *
  * Every path checks the actor's authority first, before it reads a byte of
- * input. Both receive paths then take the same steps: compare the checksum
+ * input. A registry entry is looked up and then received as a link. Every
+ * receive path then takes the same steps: compare the checksum
  * the server admin expects with the bytes that arrived, extract the archive
  * under the archive rules, place it at `<pluginsRoot>/<slug>/<sha256>/`,
  * confirm and assess the directory, and record the artifact with an expiry.
@@ -276,6 +272,7 @@ export class PluginArtifactReceiver {
     private readonly updates: PluginUpdateService,
     private readonly directories: PluginDirectoryResolverService,
     private readonly authority: PluginGrantAuthorityService,
+    private readonly catalog: PluginRegistryCatalog,
     private readonly db: DatabaseService,
     @Inject(MODULE_OPTIONS_TOKEN) private readonly options: PluginModuleOptions,
   ) {}
@@ -291,25 +288,40 @@ export class PluginArtifactReceiver {
     await this.assertServerAdmin(input.actorId);
     const expected = normalizeExpectedSha256(input.expectedSha256);
 
-    if (carriesCredentials(input.url)) {
-      throw new PluginArtifactLinkRefusedError('invalid-link');
+    return this.fetchLink(input.url, expected, input.actorId);
+  }
+
+  /**
+   * Receives the release a registry entry lists (#1097). The server looks the
+   * entry up in the registry's index, on the release channels it has switched
+   * on, and receives the release's link exactly as `receiveByLink` would, with
+   * the entry's checksum as the expected one. A checksum the server admin sent
+   * must be the entry's, and is compared before anything is downloaded.
+   *
+   * The artifact must be what the entry lists: a manifest with another slug or
+   * version is refused before it is placed, and no row is written. The row records the registry
+   * source's slug.
+   */
+  async receiveFromRegistry(input: ReceivePluginArtifactFromRegistryInput): Promise<PluginArtifactReceipt> {
+    await this.assertServerAdmin(input.actorId);
+    // A sent checksum that is not one is the server admin's to fix: refuse it
+    // before the registry is asked for anything.
+    const sent = input.expectedSha256 === undefined ? undefined : normalizeExpectedSha256(input.expectedSha256);
+    const { registrySlug, slug, release } = await this.catalog.resolveRelease(
+      input.registrySlug,
+      input.slug,
+      input.version,
+    );
+    // The index schema lowercased and checked it; this only brands it.
+    const listedSha256 = normalizeExpectedSha256(release.sha256);
+
+    if (sent !== undefined && sent !== listedSha256) {
+      throw new PluginRegistryEntryChecksumMismatchError(registrySlug, slug, release.version, sent, listedSha256);
     }
 
-    return this.withIncoming(async (incoming) => {
-      const written = await this.download(input.url, incoming.archivePath);
-
-      return this.accept(
-        incoming.extractDir,
-        {
-          archivePath: incoming.archivePath,
-          sha256: written.sha256,
-          bytes: written.bytes,
-          // It parsed: the download succeeded.
-          url: recordedLink(input.url),
-        },
-        expected,
-        input.actorId,
-      );
+    return this.fetchLink(release.tarballUrl, listedSha256, input.actorId, {
+      registrySlug,
+      listed: { slug, version: release.version },
     });
   }
 
@@ -394,6 +406,40 @@ export class PluginArtifactReceiver {
     }
   }
 
+  /**
+   * Downloads a link and receives what arrives: the link's own steps, shared
+   * by a posted link and a registry entry's (#1097). A link with credentials
+   * in it is refused before anything is fetched or written.
+   */
+  private async fetchLink(
+    url: string,
+    expected: PluginArtifactSha256,
+    actorId: string,
+    provenance?: RegistryProvenance,
+  ): Promise<PluginArtifactReceipt> {
+    if (carriesCredentials(url)) {
+      throw new PluginArtifactLinkRefusedError('invalid-link');
+    }
+
+    return this.withIncoming(async (incoming) => {
+      const written = await this.download(url, incoming.archivePath);
+
+      return this.accept(
+        incoming.extractDir,
+        {
+          archivePath: incoming.archivePath,
+          sha256: written.sha256,
+          bytes: written.bytes,
+          // It parsed: the download succeeded.
+          url: recordedLink(url),
+        },
+        expected,
+        actorId,
+        provenance,
+      );
+    });
+  }
+
   /** Runs `step` with a fresh incoming workspace, and removes the workspace afterwards. */
   private async withIncoming<T>(step: (incoming: IncomingWorkspace) => Promise<T>): Promise<T> {
     const incoming = await allocateIncoming(this.options.pluginsRoot);
@@ -431,24 +477,54 @@ export class PluginArtifactReceiver {
     return result.written;
   }
 
-  /** The steps both receive paths share once the archive's bytes are counted. */
+  /**
+   * The steps every receive path shares once the archive's bytes are counted.
+   * With `provenance`, the artifact must be the release its registry entry
+   * lists (#1097): another slug or version is refused before placement, so the
+   * refusal leaves nothing behind. A placed directory waits for the sweep, and
+   * the sweep keeps every directory while the database holds no plugin row.
+   */
   private async accept(
     extractDir: string,
     archive: ReceivedArchive,
     expected: PluginArtifactSha256,
     actorId: string,
+    provenance?: RegistryProvenance,
   ): Promise<PluginArtifactReceipt> {
     if (archive.sha256 !== expected) {
-      throw new PluginArtifactChecksumMismatchError(expected, archive.sha256);
+      throw new PluginArtifactChecksumMismatchError(
+        expected,
+        archive.sha256,
+        provenance === undefined ? 'given' : 'registry-entry',
+      );
     }
 
     await extractPluginArchive(archive.archivePath, extractDir);
-    const slug = await readArtifactSlug(extractDir);
+    const declared = await readArtifactIdentity(extractDir);
+    const { slug } = declared;
+
+    if (provenance !== undefined && slug !== provenance.listed.slug) {
+      throw new PluginRegistryReleaseMismatchError(provenance.registrySlug, 'slug', provenance.listed.slug, slug);
+    }
+
+    // A manifest with no string version is not a mismatch: the assessment
+    // refuses it below, with the manifest's own copy, as for a link or upload.
+    if (provenance !== undefined && declared.version !== null && declared.version !== provenance.listed.version) {
+      throw new PluginRegistryReleaseMismatchError(
+        provenance.registrySlug,
+        'version',
+        provenance.listed.version,
+        declared.version,
+      );
+    }
+
     await placePluginArtifact(extractDir, this.options.pluginsRoot, slug, expected);
 
     // Placed: from here a failure leaves the directory for the sweep.
     const directory = await this.directories.confirm(placedDirectory(this.options.pluginsRoot, slug, expected));
     const assessment = await this.installer.assess(directory);
+    const { version } = assessment.validated.manifest;
+
     // Every read comes before the row is written, so any failure leaves no row.
     // The install assessment above has already validated the manifest (#1096).
     const update = await this.updates.assess(directory);
@@ -458,10 +534,10 @@ export class PluginArtifactReceiver {
       {
         sha256: expected,
         slug,
-        version: assessment.validated.manifest.version,
+        version,
         compressedBytes: archive.bytes,
         url: archive.url,
-        registrySlug: null,
+        registrySlug: provenance?.registrySlug ?? null,
         receivedById: actorId,
       },
       new Date(),

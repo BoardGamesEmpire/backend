@@ -5,7 +5,7 @@ import * as fsPromises from 'node:fs/promises';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readArtifactSlug } from './read-artifact-slug';
+import { readArtifactIdentity } from './read-artifact-identity';
 
 jest.mock('node:fs/promises', () => {
   const actual = jest.requireActual('node:fs/promises');
@@ -17,7 +17,7 @@ const VALID: PluginTarballEntry[] = [
   { name: 'package/package.json', content: '{}' },
 ];
 
-describe('readArtifactSlug (#1094)', () => {
+describe('readArtifactIdentity (#1094)', () => {
   let dir: string;
   let intoDir: string;
 
@@ -35,7 +35,21 @@ describe('readArtifactSlug (#1094)', () => {
     await writeFile(archivePath, await buildPluginTarball(VALID));
     await extractPluginArchive(archivePath, intoDir);
 
-    expect(await readArtifactSlug(intoDir)).toBe('demo-sink');
+    expect(await readArtifactIdentity(intoDir)).toEqual({ slug: 'demo-sink', version: null });
+  });
+
+  // The version as written: the manifest schema does not rewrite it, so this is
+  // what the assessment reports, and a registry receipt can compare it before
+  // placement (#1097).
+  it.each([
+    ['a string, as written', '{"slug": "demo-sink", "version": "1.2.0-beta.1"}', '1.2.0-beta.1'],
+    ['null when it is not a string', '{"slug": "demo-sink", "version": 1}', null],
+    ['null when there is none', '{"slug": "demo-sink"}', null],
+  ])('reads the version: %s (#1097)', async (_label, manifest, version) => {
+    await mkdir(intoDir, { recursive: true });
+    await writeFile(join(intoDir, 'manifest.json'), manifest);
+
+    expect(await readArtifactIdentity(intoDir)).toEqual({ slug: 'demo-sink', version });
   });
 
   it.each([
@@ -48,7 +62,7 @@ describe('readArtifactSlug (#1094)', () => {
     await mkdir(intoDir, { recursive: true });
     await writeFile(join(intoDir, 'manifest.json'), manifest);
 
-    await expect(readArtifactSlug(intoDir)).rejects.toMatchObject({ rule: 'manifest-slug' });
+    await expect(readArtifactIdentity(intoDir)).rejects.toMatchObject({ rule: 'manifest-slug' });
   });
 
   it('reads a manifest of exactly the manifest cap and refuses one a byte over as manifest-size, the checker rule (#1094)', async () => {
@@ -60,22 +74,25 @@ describe('readArtifactSlug (#1094)', () => {
     await mkdir(intoDir, { recursive: true });
 
     await writeFile(join(intoDir, 'manifest.json'), manifestOf(PLUGIN_ARCHIVE_MAX_MANIFEST_BYTES));
-    await expect(readArtifactSlug(intoDir)).resolves.toBe('demo-sink');
+    await expect(readArtifactIdentity(intoDir)).resolves.toMatchObject({ slug: 'demo-sink' });
 
     await writeFile(join(intoDir, 'manifest.json'), manifestOf(PLUGIN_ARCHIVE_MAX_MANIFEST_BYTES + 1));
-    await expect(readArtifactSlug(intoDir)).rejects.toMatchObject({ rule: 'manifest-size', entry: 'manifest.json' });
+    await expect(readArtifactIdentity(intoDir)).rejects.toMatchObject({
+      rule: 'manifest-size',
+      entry: 'manifest.json',
+    });
   });
 
   it('refuses a missing manifest as manifest-slug (#1094)', async () => {
     await mkdir(intoDir, { recursive: true });
 
-    await expect(readArtifactSlug(intoDir)).rejects.toMatchObject({ rule: 'manifest-slug' });
+    await expect(readArtifactIdentity(intoDir)).rejects.toMatchObject({ rule: 'manifest-slug' });
   });
 
   it('refuses a manifest.json that is a directory as manifest-slug (#1094)', async () => {
     await mkdir(join(intoDir, 'manifest.json'), { recursive: true });
 
-    await expect(readArtifactSlug(intoDir)).rejects.toMatchObject({ rule: 'manifest-slug' });
+    await expect(readArtifactIdentity(intoDir)).rejects.toMatchObject({ rule: 'manifest-slug' });
   });
 
   // A disk fault is the server's, not the archive's: it must not reach the
@@ -86,6 +103,6 @@ describe('readArtifactSlug (#1094)', () => {
     const failure = Object.assign(new Error(code), { code, syscall: 'open' });
     (fsPromises.readFile as unknown as jest.Mock).mockRejectedValueOnce(failure);
 
-    await expect(readArtifactSlug(intoDir)).rejects.toBe(failure);
+    await expect(readArtifactIdentity(intoDir)).rejects.toBe(failure);
   });
 });

@@ -10,12 +10,16 @@ export type {
   PluginArchiveExtraction,
   PluginTarballEntry,
 } from '@boardgamesempire/plugin-analysis';
-export * from './lib/archive/read-artifact-slug';
+export * from './lib/archive/read-artifact-identity';
 export * from './lib/artifacts.errors';
 export * from './lib/install/plugin-artifact.installer';
 export * from './lib/placement/place-plugin-artifact';
 export * from './lib/plugin-artifacts.module';
+export * from './lib/receive/outbound-failure';
 export * from './lib/receive/plugin-artifact.receiver';
+export * from './lib/registry/plugin-registry.catalog';
+export * from './lib/registry/plugin-registry.client';
+export * from './lib/registry/registry.errors';
 export * from './lib/stage/plugin-artifact.stager';
 export * from './lib/store/plugin-artifact.store';
 export * from './lib/sweep/plugin-artifact-sweep.service';

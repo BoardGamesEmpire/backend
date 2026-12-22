@@ -51,7 +51,7 @@ export const placePluginArtifact = async (
   slug: string,
   sha256: PluginArtifactSha256,
 ): Promise<'placed' | 'already-present'> => {
-  // A slug is a plain string and becomes a path. `readArtifactSlug` checks it
+  // A slug is a plain string and becomes a path. `readArtifactIdentity` checks it
   // first, so a failure here is a caller's bug, not an archive's.
   if (!PLUGIN_SLUG_PATTERN.test(slug)) {
     throw new Error(`${JSON.stringify(slug)} is not a plugin slug, so it cannot name a directory`);

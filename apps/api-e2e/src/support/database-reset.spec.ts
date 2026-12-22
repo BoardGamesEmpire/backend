@@ -21,6 +21,7 @@ describe('database-reset (pure logic)', () => {
           'language_tags',
           'permissions',
           'platforms',
+          'plugin_registry_sources',
           'roles',
           'role_permissions',
           'safe_http_policy',

@@ -48,6 +48,11 @@ describe('plugin artifact errors (#1094)', () => {
     expect(error).toMatchObject(fields);
   });
 
+  it('says whether the expected checksum was given or listed by a registry entry (#1097)', () => {
+    expect(new PluginArtifactChecksumMismatchError(expected, actual).source).toBe('given');
+    expect(new PluginArtifactChecksumMismatchError(expected, actual, 'registry-entry').source).toBe('registry-entry');
+  });
+
   it('says plainly when the expected value is not a checksum at all (#1094)', () => {
     expect(new PluginArtifactChecksumMismatchError('xyz', null).message).toMatch(/is not a SHA-256 checksum/);
     expect(new PluginArtifactChecksumMismatchError(expected, actual).message).toContain(actual);

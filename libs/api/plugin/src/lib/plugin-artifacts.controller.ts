@@ -42,6 +42,7 @@ import { from } from 'rxjs';
 import { map, switchMap } from 'rxjs/operators';
 import { consentActLocale } from './consent-act-locale';
 import {
+  hasRegistryEntry,
   InstallPluginDto,
   PLUGIN_ARTIFACT_SHA256_INPUT_MAX_LENGTH,
   PluginArtifactResponseDto,
@@ -68,8 +69,8 @@ const UPLOAD_BODY_SCHEMA = {
 };
 
 /**
- * The install ingress (#1094): a server admin posts a plugin artifact by link
- * or by upload, reads what it asks for at their own pace, and installs it by
+ * The install ingress (#1094): a server admin posts a plugin artifact by link,
+ * by upload or from a plugin registry's entry (#1097), reads what it asks for at their own pace, and installs it by
  * naming its checksum. The services behind these routes, and the upload
  * interceptor ahead of the post, check the actor is a server admin before they
  * read a byte, so this edge holds the coarse `manage:plugin` gate and the
@@ -105,10 +106,14 @@ export class PluginArtifactsController {
   ) {}
 
   @ApiOperation({
-    summary: 'Post a plugin artifact, by link or by upload',
+    summary: 'Post a plugin artifact, by link, by upload or from a registry entry',
     description:
-      'Takes the plugin artifact as JSON `{ url, sha256 }`, which the server downloads, or as multipart `file` ' +
-      'and `sha256`. The checksum is the one the server admin expects, and the bytes must match it. The answer is ' +
+      'Takes the plugin artifact as JSON `{ url, sha256 }`, which the server downloads, as multipart `file` ' +
+      'and `sha256`, or as JSON `{ registry: { registrySlug, slug, version } }`, a plugin registry entry whose ' +
+      "release the server looks up and downloads with the entry's checksum as the expected one. The checksum is " +
+      'the one the server admin expects, and the bytes must match it; beside a registry entry it is optional, and ' +
+      "must be the entry's. A plugin artifact from a registry entry must carry the slug and version the entry " +
+      'lists, and records the registry it came from. The answer is ' +
       'what the artifact asks for, so the server admin can decide at their own pace: nothing is installed. Posting ' +
       'the same plugin artifact again answers the same. Unless it is installed, it is kept for 7 days after it was ' +
       'last posted or last read for an install.',
@@ -121,21 +126,42 @@ export class PluginArtifactsController {
   @ApiResponse({
     status: Http.BadRequest,
     description:
-      'Neither a link nor a file, or both, or a multipart upload in a form the route does not take, broken or cut ' +
-      'off (code PLUGIN_ARTIFACT_UPLOAD_INVALID)',
+      'None of a link, a file and a registry entry, or more than one (code PLUGIN_ARTIFACT_SOURCE), or a ' +
+      'multipart upload in a form the route does not take, broken or cut off (code PLUGIN_ARTIFACT_UPLOAD_INVALID)',
   })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
+  @ApiResponse({
+    status: Http.NotFound,
+    description:
+      'From a registry entry: this server has no registry with that slug (PLUGIN_REGISTRY_SOURCE_NOT_FOUND), or ' +
+      'the registry no longer lists the plugin (PLUGIN_REGISTRY_ENTRY_NOT_FOUND)',
+  })
+  @ApiResponse({
+    status: Http.Conflict,
+    description:
+      'From a registry entry: the registry does not offer that version on a release channel this server has ' +
+      'switched on (PLUGIN_REGISTRY_RELEASE_NOT_OFFERED, with `offeredVersion`)',
+  })
   @ApiResponse({ status: Http.PayloadTooLarge, description: 'The plugin artifact is over the size limit' })
   @ApiResponse({
     status: Http.UnprocessableEntity,
     description:
       'The checksum does not match, the archive breaks an archive rule (`rule` says which), the link is refused ' +
-      '(`reason` says why), or the plugin manifest fails validation (PLUGIN_INSTALL_MANIFEST, with `issues`; ' +
-      "a manifest asking to run in its own process where its category can't lists EXECUTION_MODE_UNSUPPORTED). " +
-      'A refused plugin artifact is not kept waiting.',
+      '(`reason` says why), the plugin manifest fails validation (PLUGIN_INSTALL_MANIFEST, with `issues`; ' +
+      "a manifest asking to run in its own process where its category can't lists EXECUTION_MODE_UNSUPPORTED), " +
+      "or a registry entry's plugin artifact has another slug or version than the entry lists " +
+      '(PLUGIN_REGISTRY_RELEASE_MISMATCH, `field` says which), or a checksum sent beside a registry entry is not ' +
+      "the entry's, refused before anything is downloaded (PLUGIN_REGISTRY_ENTRY_CHECKSUM_MISMATCH, with " +
+      '`sentSha256` and `listedSha256`). A refused plugin artifact is not kept waiting.',
   })
-  @ApiResponse({ status: Http.BadGateway, description: 'The download failed (`reason` says how)' })
+  @ApiResponse({
+    status: Http.BadGateway,
+    description:
+      "The download failed (`reason` says how), or a registry entry's registry could not be read " +
+      '(PLUGIN_REGISTRY_UNREACHABLE, PLUGIN_REGISTRY_INDEX_MALFORMED, PLUGIN_REGISTRY_SCHEMA_UNSUPPORTED or ' +
+      'PLUGIN_REGISTRY_IDENTITY_MISMATCH, with `indexSlug`, the registry the index names)',
+  })
   @ApiResponse({
     status: Http.ServiceUnavailable,
     description: 'Static analysis is unavailable on this server; an operator must fix the parser installation',
@@ -149,10 +175,17 @@ export class PluginArtifactsController {
     // A form that submits an empty `url` beside its file is an upload, and an
     // empty `url` alone names no link.
     const url = dto.url === undefined || dto.url === null || dto.url === '' ? undefined : dto.url;
+    const registry = hasRegistryEntry(dto) ? dto.registry : undefined;
+    const sources = [file, url, registry].filter((source) => source !== undefined).length;
 
-    if (file !== undefined && url !== undefined) {
+    // 'both' means more than one source (#1097).
+    if (sources > 1) {
       throw new PluginArtifactSourceError('both');
     }
+
+    // The body requires the checksum with a link or a file; were it missing,
+    // the receiver would refuse the empty value as not a checksum.
+    const expectedSha256 = dto.sha256 ?? '';
 
     const receipt =
       file !== undefined
@@ -160,12 +193,20 @@ export class PluginArtifactsController {
             archivePath: file.path,
             sha256: file.sha256,
             bytes: file.size,
-            expectedSha256: dto.sha256,
+            expectedSha256,
             actorId,
           })
         : url !== undefined
-          ? this.receiver.receiveByLink({ url, expectedSha256: dto.sha256, actorId })
-          : Promise.reject(new PluginArtifactSourceError('none'));
+          ? this.receiver.receiveByLink({ url, expectedSha256, actorId })
+          : registry !== undefined
+            ? this.receiver.receiveFromRegistry({
+                registrySlug: registry.registrySlug,
+                slug: registry.slug,
+                version: registry.version,
+                ...(dto.sha256 === undefined ? {} : { expectedSha256: dto.sha256 }),
+                actorId,
+              })
+            : Promise.reject(new PluginArtifactSourceError('none'));
 
     return from(receipt).pipe(switchMap((received) => this.presentUnderCeiling(received)));
   }

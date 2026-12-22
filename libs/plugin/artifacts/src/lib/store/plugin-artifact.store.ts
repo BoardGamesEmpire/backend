@@ -23,8 +23,13 @@ export class PluginArtifactStore {
 
   /**
    * Records a receipt. Posting the same archive again keeps one row and
-   * moves it to the latest receipt: expiry, link, registry and sender. The
-   * slug, version and size cannot differ for the same checksum.
+   * moves it to the latest receipt: expiry, link and sender. The slug,
+   * version and size cannot differ for the same checksum.
+   *
+   * The registry moves only to another registry. A registry vouched for these
+   * bytes, and the installer and the stager copy it onto the plugin for the
+   * update check, so a later post of them by link or upload, which names no
+   * registry, keeps it (#1097).
    */
   recordReceived(input: RecordReceivedArtifactInput, now: Date): Promise<PluginArtifact> {
     const expiresAt = this.expiryFrom(now);
@@ -33,7 +38,7 @@ export class PluginArtifactStore {
     return this.db.pluginArtifact.upsert({
       where: { sha256 },
       create: { sha256, slug, version, compressedBytes, url, registrySlug, receivedById, receivedAt: now, expiresAt },
-      update: { expiresAt, url, registrySlug, receivedById, receivedAt: now },
+      update: { expiresAt, url, receivedById, receivedAt: now, ...(registrySlug === null ? {} : { registrySlug }) },
     });
   }
 

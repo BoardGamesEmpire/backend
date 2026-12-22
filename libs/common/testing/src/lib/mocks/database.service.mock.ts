@@ -197,6 +197,7 @@ export function createMockDatabaseService(): MockDatabaseService {
     pluginLifecycleEvent: mockDelegate(),
     pluginPermission: mockDelegate(),
     pluginProcessLoad: mockDelegate(),
+    pluginRegistrySource: mockDelegate(),
     pluginSecret: mockDelegate(),
     privacyPolicy: mockDelegate(),
     publisher: mockDelegate(),

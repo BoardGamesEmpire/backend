@@ -141,7 +141,7 @@ export type RegistrySkip =
 
 export type RegistryIndexParse =
   | { index: RegistryIndex; kind: 'parsed'; skipped: RegistrySkip[] }
-  | { kind: 'unsupported'; registrySchemaVersion: unknown }
+  | { kind: 'unsupported'; registrySchemaVersion: number }
   | { issues: string[]; kind: 'malformed' };
 
 const isReleaseChannel = (channel: string): channel is PluginReleaseChannelValue =>

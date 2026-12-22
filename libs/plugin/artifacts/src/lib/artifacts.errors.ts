@@ -2,11 +2,16 @@ import { quoteUntrustedText } from '@boardgamesempire/plugin-analysis';
 
 export { PluginArchiveRefusedError } from '@boardgamesempire/plugin-analysis';
 
+/** Where the expected checksum came from: the server admin, or the plugin registry entry's listing (#1097). */
+export type PluginArtifactChecksumSource = 'given' | 'registry-entry';
+
 /**
  * The plugin artifact's bytes do not have the checksum the server admin
  * expected (#1094), and nothing of them is kept. `actualSha256` is null when
  * the expected value is not a checksum at all, so there was nothing to
- * compare.
+ * compare. `source` says whose checksum was expected: one the server admin
+ * gave, or the one a registry entry lists (#1097), which a server admin cannot
+ * fix by choosing another link or file.
  */
 export class PluginArtifactChecksumMismatchError extends Error {
   override readonly name = 'PluginArtifactChecksumMismatchError';
@@ -14,6 +19,7 @@ export class PluginArtifactChecksumMismatchError extends Error {
   constructor(
     readonly expectedSha256: string,
     readonly actualSha256: string | null,
+    readonly source: PluginArtifactChecksumSource = 'given',
   ) {
     super(
       actualSha256 === null
