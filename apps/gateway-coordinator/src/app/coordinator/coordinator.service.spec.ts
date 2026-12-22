@@ -1,11 +1,9 @@
 import { AuditContextService } from '@bge/actor-context';
-import { FlowProducerNames } from '@bge/game-import';
+import { ImportDispatcherService } from '@bge/game-import';
 import { GatewayRegistryService, GatewayRoutingRefusedError } from '@bge/gateway-registry';
 import { createTestingModuleWithDb } from '@bge/testing';
-import { getFlowProducerToken } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { FlowProducer } from 'bullmq';
 import { CoordinatorService } from './coordinator.service';
 import { GameImportEnqueuerService } from './services/game-import-enqueuer.service';
 
@@ -33,10 +31,11 @@ describe('CoordinatorService', () => {
         GameImportEnqueuerService,
         { provide: AuditContextService, useValue: { getActor: jest.fn().mockReturnValue(null) } },
         {
-          provide: getFlowProducerToken(FlowProducerNames.GamesImport),
+          provide: ImportDispatcherService,
           useValue: {
-            add: jest.fn(),
-          } satisfies Partial<jest.Mocked<FlowProducer>>,
+            dispatch: jest.fn(),
+            plan: jest.fn(),
+          } satisfies Partial<jest.Mocked<ImportDispatcherService>>,
         },
       ],
     });

@@ -31,7 +31,7 @@ export enum JobNames {
 
   /**
    * A batched fetch: one FetchGames call for many games of one DataGateway,
-   * each game its own import batch. It hands each answered game to its own
+   * each game with its own Job row. It hands each answered game to its own
    * import job (#928).
    */
   GamesFetch = 'games.fetch',

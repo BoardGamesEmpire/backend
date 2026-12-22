@@ -7,7 +7,7 @@ import { extractJobMeta, wrapJobData } from '@bge/queue-actor-context';
 import { WebhookEventType } from '@bge/webhooks';
 import * as proto from '@boardgamesempire/proto-gateway';
 import type { EventEmitter2 } from '@nestjs/event-emitter';
-import type { FlowProducer, Job, Queue } from 'bullmq';
+import type { FlowJob, FlowProducer, Job, Queue } from 'bullmq';
 import { DelayedError } from 'bullmq';
 import { concat, from, of, throwError } from 'rxjs';
 import { JobNames, QueueNames } from '../constants/queue.constants';
@@ -296,6 +296,42 @@ describe('BatchedFetchService (#928)', () => {
       removeOnFail: { count: 500 },
       priority: 10,
     });
+  });
+
+  // Its import job spawns them, so a game that lost them would import alone (#122).
+  describe('a game with chosen expansions (#122)', () => {
+    const withExpansions = { ...game(1), expansionExternalIds: ['exp-1', 'exp-2'] };
+
+    it('hands them to its import job with the game', async () => {
+      fetchGames.mockReturnValue(of(found('ext-1')));
+
+      await service.run(makeJob({ games: [withExpansions] }), 'token-1');
+
+      expect(importQueue.add.mock.calls[0][1]).toMatchObject({ expansionExternalIds: ['exp-1', 'exp-2'] });
+    });
+
+    it('keeps them on the ordinary flow it falls back to', async () => {
+      gatewayRegistry.resolve.mockRejectedValue(
+        new GatewayRoutingRefusedError('bgg', 'not_declared', DataGatewayCapability.FetchGames),
+      );
+
+      await service.run(makeJob({ games: [withExpansions] }), 'token-1');
+
+      const [flow] = flowProducer.addBulk.mock.calls[0][0] as FlowJob[];
+      expect(flow.data).toMatchObject({ expansionExternalIds: ['exp-1', 'exp-2'] });
+    });
+  });
+
+  // Its batch was deleted because queueing it failed part way (#122).
+  it('does not fetch a game whose row is gone', async () => {
+    db.job.updateMany.mockResolvedValue({ count: 0 });
+    db.job.findUnique.mockResolvedValue(null);
+
+    await service.run(makeJob(), 'token-1');
+
+    expect(fetchGames).not.toHaveBeenCalled();
+    expect(failure.fail).not.toHaveBeenCalled();
+    expect(importQueue.add).not.toHaveBeenCalled();
   });
 
   it('adds a user-started import job with no priority', async () => {

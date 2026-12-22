@@ -1,21 +1,23 @@
 import type { Actor, AuditContextService } from '@bge/actor-context';
 import type { DatabaseService } from '@bge/database';
-import { JobStatus, Prisma } from '@bge/database';
-import { BACKGROUND_JOB_PRIORITY } from '@bge/game-import';
+import { DataGatewayCapability, JobStatus, Prisma } from '@bge/database';
+import { BACKGROUND_JOB_PRIORITY, ImportDispatcherService } from '@bge/game-import';
 import { extractJobMeta } from '@bge/queue-actor-context';
 import { Logger } from '@nestjs/common';
-import type { FlowJob, FlowProducer } from 'bullmq';
+import type { FlowJob, FlowProducer, Queue } from 'bullmq';
 import type { EnqueueResult, StartGameImportInput } from './game-import-enqueuer.service';
 import { GameImportEnqueuerService } from './game-import-enqueuer.service';
 
 describe('GameImportEnqueuerService', () => {
   let service: GameImportEnqueuerService;
   let addBulk: jest.Mock;
+  let addFetches: jest.Mock;
   let createJobs: jest.Mock;
   let createBatch: jest.Mock;
   let deleteBatch: jest.Mock;
   let deleteJobs: jest.Mock;
   let findBatch: jest.Mock;
+  let findGateways: jest.Mock;
   let getActor: jest.Mock;
   let markQueued: jest.Mock;
   let transaction: jest.Mock;
@@ -71,6 +73,8 @@ describe('GameImportEnqueuerService', () => {
     deleteBatch = jest.fn().mockResolvedValue({ count: 1 });
     deleteJobs = jest.fn().mockResolvedValue({ count: 1 });
     markQueued = jest.fn().mockResolvedValue({ count: 1 });
+    addFetches = jest.fn().mockResolvedValue([]);
+    findGateways = jest.fn().mockResolvedValue([]);
     findBatch = jest.fn().mockResolvedValue(null);
 
     // Writing the batch runs the array form, deleting it an interactive transaction.
@@ -80,14 +84,20 @@ describe('GameImportEnqueuerService', () => {
     const db = {
       $transaction: transaction,
       importBatch: { create: createBatch, deleteMany: deleteBatch, findFirst: findBatch, updateMany: markQueued },
+      dataGateway: { findMany: findGateways },
       job: { createManyAndReturn: createJobs, deleteMany: deleteJobs },
     };
     getActor = jest.fn().mockReturnValue(null);
-    service = new GameImportEnqueuerService(
+    // The real dispatcher, so each game is followed to the queue. No DataGateway
+    // here fetches many games unless a test says so.
+    const dispatcher = new ImportDispatcherService(
       db as unknown as DatabaseService,
+      { addBulk: addFetches } as unknown as Queue,
       { addBulk } as unknown as FlowProducer,
-      { getActor } as unknown as AuditContextService,
     );
+    service = new GameImportEnqueuerService(db as unknown as DatabaseService, dispatcher, {
+      getActor,
+    } as unknown as AuditContextService);
   });
 
   afterEach(() => {
@@ -169,6 +179,36 @@ describe('GameImportEnqueuerService', () => {
       userId: 'user-7',
     });
     expect(createBatch.mock.invocationCallOrder[0]).toBeLessThan(createJobs.mock.invocationCallOrder[0]);
+  });
+
+  const fetchesMany = {
+    id: 'bgg',
+    capabilities: [DataGatewayCapability.FetchGames],
+    disabledCapabilities: [],
+    fetchGamesMaxIds: 20,
+  };
+
+  it('fetches the games of a DataGateway that can in one job, in the one batch (#122)', async () => {
+    findGateways.mockResolvedValue([fetchesMany]);
+
+    const result = await service.enqueue({ ...baseInput, games: [catan, root, catanElsewhere] });
+
+    const [fetch] = addFetches.mock.calls[0][0];
+    const { batchId } = result as { batchId: string };
+    expect(fetch.data.games).toEqual([
+      { batchId, expansionExternalIds: ['ext-exp-1', 'ext-exp-2'], externalId: 'ext-base', jobId: 'job:bgg:ext-base' },
+      { batchId, expansionExternalIds: [], externalId: 'ext-root', jobId: 'job:bgg:ext-root' },
+    ]);
+    expect(flows().map((flow) => flow.opts?.jobId)).toEqual(['job:igdb:ext-base']);
+  });
+
+  it('writes nothing when it cannot read what the DataGateways offer', async () => {
+    const dbDown = new Error('db down');
+    findGateways.mockRejectedValue(dbDown);
+
+    await expect(service.enqueue(baseInput)).rejects.toBe(dbDown);
+
+    expect(createBatch).not.toHaveBeenCalled();
   });
 
   describe('a request sent again (#900)', () => {
@@ -306,12 +346,15 @@ describe('GameImportEnqueuerService', () => {
   describe('when queueing fails (#900)', () => {
     const redisDown = new Error('redis down');
 
-    beforeEach(() => {
-      addBulk.mockRejectedValue(redisDown);
-    });
+    // The two kinds of job go to Redis in two calls, so the other may be queued.
+    it.each([
+      ['ordinary flows', () => addBulk],
+      ['batched fetches', () => addFetches],
+    ])('of the %s, deletes the batch and passes the error on', async (_kind, failing) => {
+      findGateways.mockResolvedValue([fetchesMany]);
+      failing().mockRejectedValue(redisDown);
 
-    it('deletes the batch, so the same request can start it again, and passes the error on', async () => {
-      await expect(service.enqueue(baseInput)).rejects.toBe(redisDown);
+      await expect(service.enqueue({ ...baseInput, games: [catan, root, catanElsewhere] })).rejects.toBe(redisDown);
 
       const { batchId } = createdRows()[0];
       expect(deleteJobs).toHaveBeenCalledWith({ where: { batchId, status: JobStatus.Pending } });
@@ -324,7 +367,7 @@ describe('GameImportEnqueuerService', () => {
     it('deletes the batch when the queue takes nothing because the coordinator is stopping', async () => {
       addBulk.mockResolvedValue(undefined);
 
-      await expect(service.enqueue(baseInput)).rejects.toThrow('the coordinator is stopping');
+      await expect(service.enqueue(baseInput)).rejects.toThrow('the server is stopping');
 
       expect(markQueued).not.toHaveBeenCalled();
       expect(deleteBatch).toHaveBeenCalledTimes(1);
@@ -333,6 +376,7 @@ describe('GameImportEnqueuerService', () => {
     it('keeps a batch that is in use, says so, and still passes the error on', async () => {
       const warned = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
       const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      addBulk.mockRejectedValue(redisDown);
       deleteBatch.mockResolvedValue({ count: 0 });
 
       await expect(service.enqueue(baseInput)).rejects.toBe(redisDown);
@@ -347,6 +391,7 @@ describe('GameImportEnqueuerService', () => {
 
     it('logs a delete that fails too, and still passes on the first error', async () => {
       const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      addBulk.mockRejectedValue(redisDown);
       deleteBatch.mockRejectedValue(new Error('db down'));
 
       await expect(service.enqueue(baseInput)).rejects.toBe(redisDown);

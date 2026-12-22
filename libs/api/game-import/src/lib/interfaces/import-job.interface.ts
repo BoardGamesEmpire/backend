@@ -109,6 +109,10 @@ export interface GameImportJobPayload extends JobContext {
 /** One game of a batched fetch: its Job row, its import batch and its external id (#928). */
 export interface BatchedFetchGame {
   batchId: string;
+
+  /** The expansions chosen with the game, which its import job spawns once it persists (#122). */
+  expansionExternalIds?: string[];
+
   externalId: string;
 
   /** BGE Job.id, and the BullMQ jobId of the import job the game is handed to. */
@@ -117,8 +121,8 @@ export interface BatchedFetchGame {
 
 /**
  * Payload for a batched fetch job (`JobNames.GamesFetch`): one FetchGames call
- * for many games of one DataGateway. Each game is its own import batch, as if
- * imported alone. The job narrows `games` to the ones still unanswered before
+ * for many games of one DataGateway. Each game has a Job row of its own, in an
+ * import batch it may share with the others. The job narrows `games` to the ones still unanswered before
  * it is retried or delayed, so a game it already handed off or failed is never
  * fetched or failed again (#928).
  */
