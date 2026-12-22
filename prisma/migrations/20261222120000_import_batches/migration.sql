@@ -8,6 +8,12 @@
 
 BEGIN;
 
+-- A server still running can start an import while this runs. A job added after
+-- the backfill would have no batch row, so the foreign key below would fail and
+-- the api would refuse to boot. With the lock, such an insert waits for COMMIT
+-- and is then refused in place of the migration.
+LOCK TABLE "jobs" IN SHARE ROW EXCLUSIVE MODE;
+
 -- CreateTable
 CREATE TABLE "import_batches" (
     "id" TEXT NOT NULL,

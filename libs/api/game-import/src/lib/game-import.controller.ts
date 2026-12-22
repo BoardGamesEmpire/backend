@@ -109,7 +109,8 @@ export class GameImportController {
     summary: 'Poll the status of an async game import',
     description:
       'Returns the per-job states of an import batch plus a derived batch ' +
-      'rollup. Once a job reaches Completed its entry carries the persisted ' +
+      'rollup. An API key sees only the jobs its scope admits, and the rollup ' +
+      'covers just those. Once a job reaches Completed its entry carries the persisted ' +
       'gameId and the platformGameIds that collections key on. Pending/Running ' +
       'have no server-side timeout; clients should apply their own polling deadline.',
   })
