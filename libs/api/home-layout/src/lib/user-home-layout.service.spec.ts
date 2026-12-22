@@ -120,6 +120,51 @@ describe('UserHomeLayoutService', () => {
     });
   });
 
+  // Looked up under the read conditions, a row they exclude would seem to be
+  // no layout at all, and the removal would answer as done with it still stored.
+  it.each([Action.read, Action.delete])(
+    'refuses a removal, rather than answering as done, when the %s conditions exclude the stored layout (#1830)',
+    async (denied) => {
+      db.userHomeLayout.findUnique.mockImplementation((({ where }: { where: object }) =>
+        Promise.resolve('AND' in where ? null : ROW)) as never);
+      abilityService.assertCurrentActorCan.mockImplementation((action) => {
+        if (action === denied) {
+          throw new ForbiddenException();
+        }
+      });
+
+      await expect(service.removeOwn(3)).rejects.toThrow(ForbiddenException);
+      expect(db.userHomeLayout.deleteMany).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([Action.read, Action.update])(
+    'refuses a save when the %s conditions exclude the stored layout (#1830)',
+    async (denied) => {
+      db.userHomeLayout.findUnique.mockImplementation((({ where }: { where: object }) =>
+        Promise.resolve('AND' in where ? null : ROW)) as never);
+      abilityService.assertCurrentActorCan.mockImplementation((action) => {
+        if (action === denied) {
+          throw new ForbiddenException();
+        }
+      });
+
+      await expect(service.replaceOwn([{ hidden: true, id: 'core.stats' }], 3)).rejects.toThrow(ForbiddenException);
+      expect(db.userHomeLayout.updateManyAndReturn).not.toHaveBeenCalled();
+    },
+  );
+
+  it('answers a removal as done when no layout is stored (#1830)', async () => {
+    db.userHomeLayout.findUnique.mockResolvedValue(null);
+
+    await expect(service.removeOwn(3)).resolves.toBeUndefined();
+    expect(db.userHomeLayout.findUnique).toHaveBeenCalledWith({
+      select: LAYOUT_SELECT,
+      where: { userId: MOCK_ACTING_USER_ID },
+    });
+    expect(db.userHomeLayout.deleteMany).not.toHaveBeenCalled();
+  });
+
   it('leaves out a stored entry of another shape rather than failing the read (#1830)', async () => {
     db.userHomeLayout.findUnique.mockResolvedValue({
       ...ROW,

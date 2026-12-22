@@ -53,8 +53,7 @@ export class UserHomeLayoutController {
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
   @ApiResponse({ status: Http.Conflict, description: CHANGED })
-  // Read too: the answer, a 200 or a 409, carries the layout, and the write
-  // reads the row under the read conditions first (#1830).
+  // Read too: the answer, a 200 or a 409, carries the layout (#1830).
   @CheckPolicies(
     (ability) =>
       ability.can(Action.update, ResourceType.UserHomeLayout) && ability.can(Action.read, ResourceType.UserHomeLayout),
@@ -75,9 +74,7 @@ export class UserHomeLayoutController {
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
   @ApiResponse({ status: Http.Conflict, description: CHANGED })
-  // Read too: a 409 carries the layout, and the removal reads the row under
-  // the read conditions first, so without read it would find nothing and
-  // answer 204 with the layout still stored (#1830).
+  // Read too: a 409 carries the layout (#1830).
   @CheckPolicies(
     (ability) =>
       ability.can(Action.delete, ResourceType.UserHomeLayout) && ability.can(Action.read, ResourceType.UserHomeLayout),

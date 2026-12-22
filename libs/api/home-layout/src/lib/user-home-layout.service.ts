@@ -33,32 +33,40 @@ export class UserHomeLayoutService {
 
   /** The caller's own home layout, or null when they follow the default, and the default itself. */
   async getOwn(): Promise<OwnHomeLayout> {
-    const [layout, defaultLayout] = await Promise.all([
-      this.opsFor(this.abilityService.getActingUserId()).read(),
+    const [row, defaultLayout] = await Promise.all([
+      this.db.userHomeLayout.findUnique({
+        select: LAYOUT_SELECT,
+        where: { AND: this.conditions(Action.read), userId: this.abilityService.getActingUserId() },
+      }),
       this.defaults.read(),
     ]);
 
-    return { default: defaultLayout, layout };
+    return { default: defaultLayout, layout: row ? toStoredLayout(row) : null };
   }
 
   /** Goes back to the default home layout, written from the copy at `baseVersion`. */
   async removeOwn(baseVersion: number): Promise<void> {
-    await removeLayout(this.opsFor(this.abilityService.getActingUserId()), baseVersion);
+    await removeLayout(this.opsFor(this.abilityService.getActingUserId(), Action.delete), baseVersion);
   }
 
   /** Replaces the caller's own home layout, written from the copy at `baseVersion` (null for none). */
   async replaceOwn(entries: HomeLayoutEntry[], baseVersion: number | null): Promise<StoredLayout> {
-    const { layout } = await replaceLayout(this.opsFor(this.abilityService.getActingUserId()), entries, baseVersion);
+    const { layout } = await replaceLayout(
+      this.opsFor(this.abilityService.getActingUserId(), Action.update),
+      entries,
+      baseVersion,
+    );
 
     return layout;
   }
 
-  /** The caller's row's reads and conditional writes, for `replaceLayout` and `removeLayout`. */
-  private opsFor(userId: string): VersionedLayoutOps {
-    const conditions = (action: Action) =>
-      // eslint-disable-next-line no-restricted-syntax -- reads and writes of the caller's one row, keyed by their user id; never a collection read
-      this.abilityService.getCurrentResourceConditions(ResourceType.UserHomeLayout, action);
+  private conditions(action: Action) {
+    // eslint-disable-next-line no-restricted-syntax -- reads and writes of the caller's one row, keyed by their user id; never a collection read
+    return this.abilityService.getCurrentResourceConditions(ResourceType.UserHomeLayout, action);
+  }
 
+  /** The caller's row's reads and conditional writes, for a `replaceLayout` (update) or a `removeLayout` (delete). */
+  private opsFor(userId: string, write: typeof Action.delete | typeof Action.update): VersionedLayoutOps {
     return {
       create: async (entries) => {
         const jsonEntries = toJsonEntries(entries);
@@ -76,24 +84,30 @@ export class UserHomeLayoutService {
       deleteIf: async (baseVersion) =>
         (
           await this.db.userHomeLayout.deleteMany({
-            where: { AND: conditions(Action.delete), userId, version: baseVersion },
+            where: { AND: this.conditions(Action.delete), userId, version: baseVersion },
           })
         ).count === 1,
+      // Finds the row whatever the permission conditions say, then asserts them.
+      // Found under the conditions, a layout they exclude would pass for no
+      // layout, and a removal would answer as done with it still stored.
       read: async () => {
-        const row = await this.db.userHomeLayout.findUnique({
-          select: LAYOUT_SELECT,
+        const row = await this.db.userHomeLayout.findUnique({ select: LAYOUT_SELECT, where: { userId } });
+        if (!row) {
+          return null;
+        }
 
-          where: { AND: conditions(Action.read), userId },
-        });
+        const stored = { ...row, userId };
+        this.abilityService.assertCurrentActorCan(Action.read, ResourceType.UserHomeLayout, stored);
+        this.abilityService.assertCurrentActorCan(write, ResourceType.UserHomeLayout, stored);
 
-        return row ? toStoredLayout(row) : null;
+        return toStoredLayout(row);
       },
       updateIf: async (baseVersion, entries) => {
         const [row] = await this.db.userHomeLayout.updateManyAndReturn({
           data: { entries: toJsonEntries(entries), version: await nextLayoutVersion(this.db) },
           select: LAYOUT_SELECT,
 
-          where: { AND: conditions(Action.update), userId, version: baseVersion },
+          where: { AND: this.conditions(Action.update), userId, version: baseVersion },
         });
 
         return row ? toStoredLayout(row) : null;

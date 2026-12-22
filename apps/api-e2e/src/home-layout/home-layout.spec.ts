@@ -2,6 +2,7 @@ import { ResourceType } from '@bge/database';
 import type { Actors } from '@bge/testing-e2e';
 import { createActors, pollUntil } from '@bge/testing-e2e';
 import request from 'supertest';
+import { restoreShippedCatalog } from '../permission-catalog/shipped-catalog';
 import { requireBaseUrl } from '../support/e2e-env';
 import { expectErrorEnvelope } from '../support/error-envelope';
 import type { TestDatabase } from '../support/test-db';
@@ -241,6 +242,32 @@ describe('home layouts (#1830)', () => {
     await request(baseUrl).delete(DEFAULT).query({ baseVersion: version }).set(anonymousUser.headers).expect(403);
     await request(baseUrl).get(OWN).set(anonymousUser.headers).expect(403);
     await putOwn(anonymousUser.headers, { baseVersion: null, entries: STATS }).expect(403);
+  });
+
+  // The Owner can narrow a shipped permission. The permission catalog outlives
+  // the between-test sweep, so it is handed back after each case.
+  describe('a permission narrowed past the stored layout (#1830)', () => {
+    afterEach(async () => {
+      await restoreShippedCatalog(db.client);
+    });
+
+    it.each(['read:home_layout:own', 'delete:home_layout:own'])(
+      'refuses a removal it could not make, rather than answering as done, with %s narrowed (#1830)',
+      async (slug) => {
+        const [owner, user] = await Promise.all([actors.owner(), actors.user()]);
+        const saved = await putOwn(user.headers, { baseVersion: null, entries: STATS }).expect(200);
+        const { version } = saved.body.layout;
+
+        await request(baseUrl)
+          .patch(`/api/permission-catalog/permissions/${slug}`)
+          .set(owner.headers)
+          .send({ conditions: { userId: '{{ user.id }}', version: { lt: 0 } } })
+          .expect(200);
+
+        await request(baseUrl).delete(OWN).query({ baseVersion: version }).set(user.headers).expect(403);
+        await expect(db.client.userHomeLayout.count({ where: { userId: user.user.id } })).resolves.toBe(1);
+      },
+    );
   });
 
   it('refuses the default to someone who is not signed in (#1830)', async () => {
