@@ -1,4 +1,4 @@
-import { DEFAULT_THROTTLER_NAME, USER_THROTTLER_NAME } from '@bge/feedback';
+import { DEFAULT_THROTTLER_NAME, USER_THROTTLER_NAME } from '@bge/throttling';
 import type { ExecutionContext } from '@nestjs/common';
 import type { ThrottlerOptions } from '@nestjs/throttler';
 import { seconds } from '@nestjs/throttler';

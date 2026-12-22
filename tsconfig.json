@@ -299,6 +299,9 @@
     },
     {
       "path": "./plugins/igdb"
+    },
+    {
+      "path": "./libs/common/throttling"
     }
   ]
 }

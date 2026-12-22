@@ -13,6 +13,7 @@ import type { AppAbility } from '@bge/permissions';
 import { AbilityService, CHECK_POLICIES_KEY, PoliciesGuard } from '@bge/permissions';
 import type { MockAbilityService } from '@bge/testing';
 import { createMockAbilityService } from '@bge/testing';
+import { DEFAULT_THROTTLER_NAME, PER_USER_THROTTLE_KEY, USER_THROTTLER_NAME } from '@bge/throttling';
 import type { TestingModule } from '@nestjs/testing';
 import { Test } from '@nestjs/testing';
 import { firstValueFrom } from 'rxjs';
@@ -114,13 +115,17 @@ describe('FeedbackController', () => {
       expect(ability.can).toHaveBeenCalledWith(Action.create, ResourceType.FeedbackReport);
     });
 
-    // Throttle decorator correctness lives in `throttling/feedback-throttler.spec.ts`,
-    // which does read `@nestjs/throttler`'s metadata keys. This comment used to
-    // say that was deliberately avoided in favour of an integration test against
-    // a real Redis storage — there is no such test, and no Redis storage is wired
-    // into ThrottlerModule at all. The coupling was worth accepting: without it
-    // nothing caught the tier shipping a 3.6-second window for a policy
-    // documented as hourly (#293).
+    // The decorator's forwarding is pinned in `@bge/throttling`. This pins the
+    // policy feedback gives it: hourly, per user and per IP (#45, #293).
+    it('limits submissions per user and per IP over an hour', () => {
+      const metadata = (key: string): unknown => Reflect.getMetadata(key, FeedbackController.prototype.submitReport);
+
+      expect(metadata(PER_USER_THROTTLE_KEY)).toBe(true);
+      expect(metadata(`THROTTLER:LIMIT${USER_THROTTLER_NAME}`)).toBe(30);
+      expect(metadata(`THROTTLER:LIMIT${DEFAULT_THROTTLER_NAME}`)).toBe(100);
+      expect(metadata(`THROTTLER:TTL${USER_THROTTLER_NAME}`)).toBe(3_600_000);
+      expect(metadata(`THROTTLER:TTL${DEFAULT_THROTTLER_NAME}`)).toBe(3_600_000);
+    });
   });
 });
 

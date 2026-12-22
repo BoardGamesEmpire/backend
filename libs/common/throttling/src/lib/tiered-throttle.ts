@@ -6,15 +6,16 @@ import type { ThrottlerGetTrackerFunction, ThrottlerOptions } from '@nestjs/thro
 import { Throttle } from '@nestjs/throttler';
 
 /**
- * Tiered rate limiting for feedback submission (issue #45): a per-source-IP
- * limit AND an independent per-authenticated-user limit on the same route.
+ * Tiered rate limiting (#45): a per-source-IP limit AND an independent
+ * per-authenticated-user limit on the same route. Feedback submission and
+ * analytics ingest (#49) use it.
  *
  * `@nestjs/throttler` models each tier as a named throttler that runs on every
  * request. The built-in `default` throttler already tracks by IP, so the IP
  * tier is just a per-route `@Throttle({ default })` override. The per-user tier
  * needs a second named throttler (`user`) with a user-id tracker — registered
  * globally in `ThrottlerModule` via {@link createUserThrottler}, but kept inert
- * everywhere except routes that opt in with {@link FeedbackSubmissionThrottle}.
+ * everywhere except routes that opt in with {@link UserAndIpThrottle}.
  *
  * Why the user id comes from CLS and not `req.user`: nothing sets `req.user`
  * (see `HttpActorMiddleware`). The actor that middleware puts in CLS, before
@@ -60,7 +61,7 @@ export const DEFAULT_THROTTLER_NAME = 'default';
  * throttler is registered globally, so without an explicit opt-in it would
  * throttle every authenticated route; this key gates it to routes that want it.
  */
-export const PER_USER_THROTTLE_KEY = 'feedback:per-user-throttle';
+export const PER_USER_THROTTLE_KEY = 'throttle:per-user';
 
 // Stateless metadata reader; safe to construct outside DI.
 const reflector = new Reflector();
@@ -111,10 +112,10 @@ export const createUserThrottler = (ttlMs: number): ThrottlerOptions => ({
 });
 
 /**
- * Applies the full tiered submission policy to a route: the per-user tier
- * opt-in marker plus both `@Throttle` overrides (IP via `default`, user via
- * `user`). Bundling them in one decorator keeps the marker and the throttle
- * overrides from drifting apart.
+ * Applies both tiers to a route: the per-user tier opt-in marker plus both
+ * `@Throttle` overrides (IP via `default`, user via `user`). Bundling them in
+ * one decorator keeps the marker and the throttle overrides from drifting
+ * apart.
  *
  * `ttlMs` is forwarded into `@Throttle` untouched, so it is the library's unit —
  * MILLISECONDS. The parameter is named for it because passing a seconds-shaped
@@ -138,7 +139,7 @@ export const createUserThrottler = (ttlMs: number): ThrottlerOptions => ({
  * Any future route reaching for `@Throttle` directly wants this helper rather
  * than two literals, for the same reason.
  */
-export const FeedbackSubmissionThrottle = (opts: { ipLimit: number; ttlMs: number; userLimit: number }) =>
+export const UserAndIpThrottle = (opts: { ipLimit: number; ttlMs: number; userLimit: number }) =>
   applyDecorators(
     SetMetadata(PER_USER_THROTTLE_KEY, true),
     Throttle({

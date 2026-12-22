@@ -24,6 +24,9 @@
   ],
   "references": [
     {
+      "path": "../../libs/common/throttling/tsconfig.lib.json"
+    },
+    {
       "path": "../../libs/api/web-client/tsconfig.lib.json"
     },
     {
