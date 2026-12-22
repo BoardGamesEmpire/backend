@@ -111,6 +111,11 @@ The server calls `deliver` with a batch of events from one device:
   again.** A recipient is identified by your plugin's slug and the hosts it
   sends to. A plugin whose manifest says `"outboundDomains": "configured"`
   isn't offered to users yet.
+- **Send to one receiver only.** Users agree to a receiver, and the server
+  can't see which one your settings pick. A setting may choose among one
+  receiver's own hosts, such as its regions, but not between two companies:
+  the second would get events users never agreed to send it. Write a
+  plugin for each receiver instead.
 
 ## Building
 
