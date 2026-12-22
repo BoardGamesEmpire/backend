@@ -78,6 +78,9 @@
       "path": "../../libs/api/system-settings/tsconfig.lib.json"
     },
     {
+      "path": "../../libs/api/home-layout/tsconfig.lib.json"
+    },
+    {
       "path": "../../libs/api/permission-catalog/tsconfig.lib.json"
     },
     {

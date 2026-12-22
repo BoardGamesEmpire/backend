@@ -67,6 +67,17 @@ _Avoid_: channel on its own, image channel
 Anything a user or admin changes in the app: a user setting, a system setting or a plugin setting.
 _Avoid_: preference, configuration
 
+**Home section**:
+One part of a user's home page in the app, such as upcoming events, or one a plugin provides.
+_Avoid_: section on its own (a DataGateway vocabulary section); widget; shelf; panel (a part of the admin dashboard)
+
+**Home layout**:
+Which home sections a user's home page shows, and in what order. A user without one follows the default home layout.
+_Avoid_: home page settings, dashboard
+
+**Default home layout**:
+The home layout a server admin designs for users who haven't chosen their own. Without one, the app's built-in order applies.
+
 **Configuration**:
 What an operator sets in a server's environment before it starts.
 _Avoid_: settings, for the environment

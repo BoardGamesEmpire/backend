@@ -1,0 +1,20 @@
+/// The default home layout (#1830): the home page a server admin designs for
+/// users who haven't chosen their own. At most one row. Without one, clients
+/// use the app's built-in order, so the server never needs to know which home
+/// sections a client has.
+model DefaultHomeLayout {
+  id String @id @default(cuid(2))
+
+  singleton Boolean @unique @default(true)
+
+  /// The ordered entries, as `UserHomeLayout.entries`.
+  entries Json
+
+  /// As `UserHomeLayout.version`.
+  version Int
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("default_home_layouts")
+}

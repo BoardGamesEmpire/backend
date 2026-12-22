@@ -40,6 +40,9 @@
       "path": "./libs/api/system-settings"
     },
     {
+      "path": "./libs/api/home-layout"
+    },
+    {
       "path": "./libs/common/permissions"
     },
     {

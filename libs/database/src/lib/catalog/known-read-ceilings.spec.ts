@@ -74,6 +74,9 @@ const KNOWN_READ_CEILINGS: PinnedReadCeilings = {
   PrivacyPolicy: {
     Admin: { 'manage:privacy_policy': 'every row' },
   },
+  DefaultHomeLayout: {
+    Admin: { 'manage:default_home_layout': 'every row' },
+  },
   Media: {},
   MediaObject: {
     User: { 'read:media_object:own': 'binds user.id', 'read:media_object:public': 'fixed filter' },
@@ -125,6 +128,9 @@ const KNOWN_READ_CEILINGS: PinnedReadCeilings = {
       'read:user:profile:extended-network': 'binds user.id',
       'read:user:profile:public': 'fixed filter',
     },
+  },
+  UserHomeLayout: {
+    User: { 'read:home_layout:own': 'binds user.id' },
   },
   UserGameCustomization: {},
   Friendship: {
