@@ -1,4 +1,6 @@
-import { JobStatus, JobType, ResourceType } from '@bge/database';
+import { DatabaseService, JobStatus, JobType, ResourceType } from '@bge/database';
+import { GameImportStatusService } from '@bge/game-import';
+import { ScopeComposer } from '@bge/permissions';
 import type { Actors } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
 import { randomUUID } from 'node:crypto';
@@ -8,7 +10,7 @@ import { mintApiKey } from '../support/api-key';
 import { requireBaseUrl } from '../support/e2e-env';
 import { expectErrorEnvelope } from '../support/error-envelope';
 import type { TestDatabase } from '../support/test-db';
-import { createTestDatabase } from '../support/test-db';
+import { createTestDatabase, requireDatabaseUrl } from '../support/test-db';
 import { batchEnvelope, listBatchesEnvelope } from './import-wire';
 
 /**
@@ -19,8 +21,8 @@ import { batchEnvelope, listBatchesEnvelope } from './import-wire';
  * and the list already named the acting user. What changed is an API key. A
  * key scoped to one job used to list every batch its owner had run, with a raw
  * SQL `total` no ceiling could reach, and read any batch by id. Now the list
- * and its `total` cover only the batches whose base job the key may read, each
- * with only the jobs it may read, and a batch it may read none of is 404.
+ * and its `total` cover only the batches the key may read a job of, each with
+ * only the jobs it may read, and a batch it may read none of is 404 (#411).
  *
  * The jobs are arranged directly: an import runs through the coordinator and
  * its workers, and none of that is under test.
@@ -46,6 +48,16 @@ describe('import status read scope', () => {
   const readBatch = (caller: Caller, batchId: string) =>
     request(baseUrl).get(`${IMPORTS_PATH}/${batchId}`).set(caller.headers);
 
+  /** An import batch with no jobs yet, started at `createdAt`. */
+  const batch = async (userId: string, createdAt: Date): Promise<string> => {
+    const { id } = await db.client.importBatch.create({
+      data: { correlationId: randomUUID(), userId, createdAt },
+      select: { id: true },
+    });
+
+    return id;
+  };
+
   const job = (userId: string, batchId: string, createdAt: Date, parentJobId: string | null = null) =>
     db.client.job.create({
       data: {
@@ -55,7 +67,7 @@ describe('import status read scope', () => {
         batchId,
         parentJobId,
         createdAt,
-        payload: { correlationId: randomUUID(), externalId: randomUUID() },
+        payload: { externalId: randomUUID() },
       },
       select: { id: true },
     });
@@ -67,7 +79,8 @@ describe('import status read scope', () => {
    */
   const arrangeBatches = async (userId: string) => {
     const startedAt = Date.now() - 60 * 60 * 1_000;
-    const [first, second] = [randomUUID(), randomUUID()];
+    const first = await batch(userId, new Date(startedAt));
+    const second = await batch(userId, new Date(startedAt + 60_000));
 
     const firstBase = await job(userId, first, new Date(startedAt));
     const secondBase = await job(userId, second, new Date(startedAt + 60_000));
@@ -92,17 +105,31 @@ describe('import status read scope', () => {
     const page = listBatchesEnvelope(await listImports(owner).expect(200), 'GET /api/games/import as its owner');
 
     // By start: the second batch first, although the first holds the newest job.
-    expect(page.batches.map((batch) => batch.batchId)).toEqual([batches.second, batches.first]);
+    expect(page.batches.map((each) => each.batchId)).toEqual([batches.second, batches.first]);
     expect(page.total).toBe(2);
     expect(page.batches[1].jobs.map((each) => each.jobId).sort()).toEqual(
       [batches.firstBase, batches.expansion].sort(),
     );
   });
 
-  // The list pages and counts batches by their base job. Were the parent key
-  // to detach a deleted base job's expansions instead of deleting them, each
-  // would list as another copy of the batch, and `total` would count it.
-  it('drops a batch whose base job is deleted, rather than listing its expansions as batches', async () => {
+  // A batch used to list by its one job with no parent, so one of three
+  // requested games would have listed three times (#122).
+  it('lists a batch of three requested games once, with all three jobs', async () => {
+    const owner = await actors.user();
+    const startedAt = new Date();
+    const batchId = await batch(owner.user.id, startedAt);
+    const jobs = await Promise.all([1, 2, 3].map(() => job(owner.user.id, batchId, startedAt)));
+
+    const page = listBatchesEnvelope(await listImports(owner).expect(200), 'GET /api/games/import for three games');
+
+    expect(page.batches.map((each) => each.batchId)).toEqual([batchId]);
+    expect(page.batches[0].jobs.map((each) => each.jobId).sort()).toEqual(jobs.map((each) => each.id).sort());
+    expect(page.total).toBe(1);
+  });
+
+  // Deleting a job deletes the games it added, so here the batch has no jobs
+  // left. It is not listed as an import of nothing.
+  it('drops a batch whose jobs are all deleted', async () => {
     const owner = await actors.user();
     const batches = await arrangeBatches(owner.user.id);
     await job(owner.user.id, batches.first, new Date(), batches.firstBase);
@@ -114,8 +141,55 @@ describe('import status read scope', () => {
       'GET /api/games/import after a base job is deleted',
     );
 
-    expect(page.batches.map((batch) => batch.batchId)).toEqual([batches.second]);
+    expect(page.batches.map((each) => each.batchId)).toEqual([batches.second]);
     expect(page.total).toBe(1);
+  });
+
+  // The key reads the batch by id, so the list shows it too (#411).
+  it('lists a key scoped to one expansion its batch, with only that job, and counts one', async () => {
+    const owner = await actors.user();
+    const batches = await arrangeBatches(owner.user.id);
+    const key = await mintApiKey(baseUrl, db.client, owner, {
+      slugs: ['read:job'],
+      resourceType: ResourceType.Job,
+      resourceId: batches.expansion,
+    });
+
+    const page = listBatchesEnvelope(
+      await listImports(key).expect(200),
+      'GET /api/games/import with a key scoped to an expansion',
+    );
+
+    expect(page.batches.map((each) => each.batchId)).toEqual([batches.first]);
+    expect(page.batches[0].jobs.map((each) => each.jobId)).toEqual([batches.expansion]);
+    expect(page.total).toBe(1);
+  });
+
+  /**
+   * A ceiling that admits nothing is CASL's empty `OR`, and Prisma drops one
+   * nested in `AND`, which would list every batch. Only the CASL extension on
+   * the app's own client puts it back. The route's guard refuses such an actor
+   * before the read, so this runs the service itself on that client.
+   */
+  it('lists nothing for an actor whose ceiling admits no job (#411)', async () => {
+    const owner = await actors.user();
+    await arrangeBatches(owner.user.id);
+    const api = new DatabaseService({ getOrThrow: () => requireDatabaseUrl(), get: () => undefined } as never);
+
+    const listUnder = (conditions: object[]) => {
+      const ability = { getActingUserId: () => owner.user.id, getCurrentResourceConditions: () => conditions } as never;
+      const service = new GameImportStatusService(api, ability, new ScopeComposer(ability));
+
+      return service.listBatchesForUser({ pageSize: 20, skip: 0 } as never);
+    };
+
+    try {
+      // The control: with nothing narrowing it, the same read lists both.
+      expect((await listUnder([{}])).total).toBe(2);
+      expect(await listUnder([{ OR: [] }])).toEqual({ rows: [], total: 0 });
+    } finally {
+      await api.onApplicationShutdown();
+    }
   });
 
   it('lists a key scoped to one base job only that batch, with only that job, and counts one', async () => {
@@ -129,7 +203,7 @@ describe('import status read scope', () => {
 
     const page = listBatchesEnvelope(await listImports(key).expect(200), 'GET /api/games/import with a scoped key');
 
-    expect(page.batches.map((batch) => batch.batchId)).toEqual([batches.first]);
+    expect(page.batches.map((each) => each.batchId)).toEqual([batches.first]);
     expect(page.batches[0].jobs.map((each) => each.jobId)).toEqual([batches.firstBase]);
     expect(page.total).toBe(1);
   });

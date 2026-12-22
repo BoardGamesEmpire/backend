@@ -135,6 +135,7 @@ model User {
   quotasCreated Quota[] @relation("QuotaCreatedBy")
   quotasUpdated Quota[] @relation("QuotaUpdatedBy")
 
+  importBatches    ImportBatch[]
   jobs             Job[]
   notifications    Notification[]
   importActivities ImportActivity[]

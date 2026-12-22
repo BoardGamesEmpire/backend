@@ -1,0 +1,24 @@
+/// One import request, or one game of a sync: the jobs that import its games
+/// point to it (#122). Its status is worked out from those jobs.
+model ImportBatch {
+  id            String @id @default(uuid())
+  correlationId String @map("correlation_id")
+
+  // The correlationId of a request a client may send again; null for a batch
+  // the server started itself, whose games share one correlationId (#900).
+  // Unique per user. NULLs are distinct, so the batches of a sync, and the
+  // keys of deleted accounts, never collide.
+  clientRequestId String? @map("client_request_id")
+
+  user   User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+  userId String? @map("user_id")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  jobs Job[]
+
+  @@unique([userId, clientRequestId], map: "import_batch_user_client_request_id_unique")
+  // GET /games/import pages a user's batches, newest first (#411).
+  @@index([userId, createdAt(sort: Desc), id(sort: Desc)])
+  @@map("import_batches")
+}

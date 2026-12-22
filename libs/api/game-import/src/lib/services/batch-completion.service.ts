@@ -48,7 +48,13 @@ export class ImportBatchCompletionService {
 
       const jobs = await this.db.job.findMany({
         where: { batchId, type: JobType.GameImport },
-        select: { id: true, status: true, parentJobId: true, userId: true, payload: true },
+        select: {
+          id: true,
+          status: true,
+          parentJobId: true,
+          userId: true,
+          importBatch: { select: { correlationId: true } },
+        },
       });
 
       if (jobs.length === 0 || jobs.some((job) => !isTerminal(job.status))) {
@@ -56,8 +62,6 @@ export class ImportBatchCompletionService {
       }
 
       const baseJob = jobs.find((job) => job.parentJobId === null) ?? jobs[0];
-      // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma types a JSON column as JsonValue; this lib's producers write the job's payload in this shape (#1321)
-      const payload = (baseJob.payload ?? {}) as { correlationId?: string };
       const status = deriveBatchStatus(jobs.map((job) => job.status));
 
       const counts = jobs.reduce<ImportBatchCounts>(
@@ -78,7 +82,7 @@ export class ImportBatchCompletionService {
       this.events.emit(ImportEvents.BatchComplete, {
         batchId,
         baseJobId: baseJob.id,
-        correlationId: payload.correlationId ?? '',
+        correlationId: baseJob.importBatch?.correlationId ?? '',
         status,
         counts,
         userId: baseJob.userId,

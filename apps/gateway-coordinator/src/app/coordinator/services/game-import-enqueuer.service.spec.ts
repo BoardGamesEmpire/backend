@@ -10,6 +10,7 @@ describe('GameImportEnqueuerService', () => {
   let service: GameImportEnqueuerService;
   let add: jest.Mock;
   let create: jest.Mock;
+  let createBatch: jest.Mock;
   let getActor: jest.Mock;
 
   const baseInput: StartGameImportInput = {
@@ -25,7 +26,13 @@ describe('GameImportEnqueuerService', () => {
     add = jest.fn().mockResolvedValue(undefined);
     create = jest.fn().mockResolvedValue({ id: 'job-base' });
 
-    const db = { job: { create } };
+    createBatch = jest.fn().mockResolvedValue({ id: 'batch-row' });
+
+    const db = {
+      $transaction: jest.fn((operations: Promise<unknown>[]) => Promise.all(operations)),
+      importBatch: { create: createBatch },
+      job: { create },
+    };
     getActor = jest.fn().mockReturnValue(null);
     service = new GameImportEnqueuerService(
       db as unknown as DatabaseService,
@@ -65,6 +72,17 @@ describe('GameImportEnqueuerService', () => {
         }),
       }),
     );
+  });
+
+  it('writes the import batch before its job, with its user and correlation id (#122)', async () => {
+    const { batchId } = await service.enqueue(baseInput);
+
+    expect(createBatch).toHaveBeenCalledWith({
+      data: { id: batchId, correlationId: 'corr-1', userId: 'user-7' },
+      select: { id: true },
+    });
+    expect(createBatch.mock.invocationCallOrder[0]).toBeLessThan(create.mock.invocationCallOrder[0]);
+    expect(create.mock.calls[0][0].data.batchId).toBe(batchId);
   });
 
   it("marks the requested game's job row and both flow nodes as Requested (#971)", async () => {
