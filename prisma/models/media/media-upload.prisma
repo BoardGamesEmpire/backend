@@ -1,0 +1,32 @@
+/// How an upload in progress arrived (#62). Multipart is a single request.
+enum MediaUploadProtocol {
+  Multipart
+
+  @@map("media_upload_protocols")
+}
+
+/// An upload in progress (#62, #1251): the staged file at
+/// `<media root>/.uploads/<id>`, who is uploading it and what it will become.
+/// Deleted in the transaction that creates its MediaObject; an expired row is
+/// removed with its staged file by the worker's upload sweep.
+model MediaUpload {
+  id                    String              @id
+  uploaderId            String              @map("uploader_id")
+  uploader              User                @relation(fields: [uploaderId], references: [id], onDelete: Cascade)
+  protocol              MediaUploadProtocol
+  declaredBytes         BigInt              @map("declared_bytes")
+  mimeType              String              @map("mime_type")
+  originalName          String?             @map("original_name")
+  contributeSubjectType ResourceType?       @map("contribute_subject_type")
+  contributeSubjectId   String?             @map("contribute_subject_id")
+  contributeCategory    String?             @map("contribute_category")
+  targetDriverSlug      String?             @map("target_driver_slug")
+  targetDriverKey       String?             @map("target_driver_key")
+  expiresAt             DateTime            @map("expires_at") @db.Timestamptz(3)
+  createdAt             DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([uploaderId, expiresAt])
+  @@index([expiresAt])
+  @@map("media_uploads")
+}

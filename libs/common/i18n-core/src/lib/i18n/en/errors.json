@@ -269,7 +269,16 @@
   },
   "upload": {
     "too_large": "File exceeds the {maxBytes}-byte limit",
-    "invalid": "Invalid file upload"
+    "invalid": "Invalid file upload",
+    "too_many_open": "You already have {max} uploads in progress. Finish or cancel one, then try again.",
+    "not_found": "Upload not found",
+    "type_mismatch": "The file's contents don't match its type ({mimeType}).",
+    "image_unreadable": "The image's size couldn't be read. It may be damaged or not an image.",
+    "length_required": "The upload must say how large it is (Content-Length).",
+    "too_many_fields": "The upload has more form fields than this route takes ({max}).",
+    "too_many_parts": "The upload has more parts than this route takes.",
+    "field_too_large": "A form field in the upload is too long.",
+    "already_finishing": "This upload is already being finished. Wait for that to complete, then check your media."
   },
   "friendship": {
     "not_found": "Friendship with ID {id} not found",

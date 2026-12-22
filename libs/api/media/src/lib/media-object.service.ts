@@ -1,4 +1,4 @@
-import type { MediaObject } from '@bge/database';
+import type { MediaContribution, MediaObject, MediaUpload } from '@bge/database';
 import {
   Action,
   ContributionOrigin,
@@ -8,7 +8,7 @@ import {
   Reach,
   ResourceType,
 } from '@bge/database';
-import { t } from '@bge/i18n';
+import { CodedHttpException, t } from '@bge/i18n';
 import { logFailure } from '@bge/logger';
 import { AbilityService, resolveScopeSubjectId, ScopeComposer } from '@bge/permissions';
 import type { QuotaSoftOverageEvent } from '@bge/quota';
@@ -31,17 +31,42 @@ import {
   Injectable,
   Logger,
   NotFoundException,
-  UnsupportedMediaTypeException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { createId } from '@paralleldrive/cuid2';
-import { imageSize } from 'image-size';
+import { Http } from '@status/codes';
+import { open } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { formatContentDisposition } from './content-disposition.util';
-import { ContributeMediaDto, StreamMediaQueryDto, UploadedMediaFile } from './dto';
+import { CONTRIBUTABLE_SUBJECT_TYPES, ContributeMediaDto, StreamMediaQueryDto } from './dto';
 import { MediaLinkService } from './link/link.service';
 import { MediaContributionService } from './media-contribution.service';
-import { ALLOWED_UPLOAD_MIME_TYPES, INLINE_SAFE_MIME_TYPES } from './media-mime.policy';
+import { INLINE_SAFE_MIME_TYPES } from './media-mime.policy';
+import { assertWithinStorageQuota } from './storage-quota';
+import { matchesFileSignature, readFileHead } from './upload/file-signature';
+import { readImageDimensions } from './upload/image-dimensions';
+import { MediaUploadService, uploadTooLarge } from './upload/media-upload.service';
+import type { StagedFile } from './upload/staged-file';
+import { UploadStaging } from './upload/upload-staging';
+
+/**
+ * The contribution a tus upload carries on its row (#62), or none. A subject
+ * type the server no longer takes refuses it, as `canLink` would.
+ */
+function contributionOf(upload: MediaUpload): ContributeMediaDto | undefined {
+  const { contributeSubjectType, contributeSubjectId, contributeCategory } = upload;
+  if (contributeSubjectType === null || contributeSubjectId === null) {
+    return undefined;
+  }
+
+  const subjectType = CONTRIBUTABLE_SUBJECT_TYPES.find((type) => type === contributeSubjectType);
+  if (subjectType === undefined) {
+    throw new BadRequestException(
+      t('errors.contribution.cannot_contribute_subject', { subjectType: contributeSubjectType }),
+    );
+  }
+
+  return { subjectType, subjectId: contributeSubjectId, category: contributeCategory ?? undefined };
+}
 
 @Injectable()
 export class MediaObjectService {
@@ -57,88 +82,209 @@ export class MediaObjectService {
     private readonly contributions: MediaContributionService,
     private readonly mediaLink: MediaLinkService,
     private readonly scopeComposer: ScopeComposer,
+    private readonly uploads: MediaUploadService,
+    private readonly staging: UploadStaging,
   ) {}
 
-  async upload(file: UploadedMediaFile) {
-    if (!ALLOWED_UPLOAD_MIME_TYPES.has(file.mimetype)) {
-      throw new UnsupportedMediaTypeException(t('errors.media_object.unsupported_type', { mimeType: file.mimetype }));
-    }
-
-    const userId = this.ability.getActingUserId();
-    await this.assertWithinStorageQuota(userId, BigInt(file.buffer.byteLength)); // early, non-atomic guard
-
-    const prepared = await this.writeBytes(file, userId);
-    const { media, softOverages } = await this.withByteCompensation(
-      { driverSlug: prepared.stored.driverSlug, driverKey: prepared.key },
-      () =>
-        this.db.$transaction((tx) =>
-          this.storeOwnedObjectWithin(tx, { ...prepared, userId, originalName: file.originalname ?? null }),
-        ),
-    );
-    this.quota.emitSoftOverages(softOverages); // post-commit: never fires for a rolled-back upload
-    return media;
-  }
-
   /**
-   * Upload new bytes AND contribute them in one operation (ContributionOrigin.DirectUpload —
-   * media the user uploads solely to give away; swept on reject after the reclaim window).
-   * The object create, quota consume, and contribution all commit in a single transaction;
-   * the bytes are compensated on any rollback.
+   * Turns a finished upload into media (#62, #1251): every upload, multipart
+   * or tus, ends here, from its staged file.
+   *
+   * Everything that can refuse it without storing a byte runs first: the
+   * actor's permission (asked again, as a tus upload's last request may come
+   * long after its first), the size against what was declared, the file's
+   * signature against its type (#1258), an image's dimensions, the subject of
+   * a contribution and the storage quota. A refusal there drops the upload,
+   * row and staged file, unless another finalize has claimed it, and rethrows.
+   *
+   * Then the row records where the bytes will go, before they go there, so a
+   * crash after `put` leaves a locator the sweep can delete (#1252). That
+   * claim is refused for an upload that has expired, and keeps it from
+   * expiring while the bytes are written (`MediaUploadService.claim`). The media
+   * (with its id the upload's), its contribution and the row's delete commit
+   * in one transaction. Storage isn't transactional, so a failed transaction
+   * deletes the stored bytes; once they are gone the row is dropped too, and
+   * otherwise it keeps the locator for the sweep.
+   *
+   * `contribution` is the multipart form's. A tus upload passes none, and its
+   * row's own columns are used. Passing one always yields a contribution.
    */
-  async uploadAndContribute(file: UploadedMediaFile, dto: ContributeMediaDto) {
-    if (!ALLOWED_UPLOAD_MIME_TYPES.has(file.mimetype)) {
-      throw new UnsupportedMediaTypeException(t('errors.media_object.unsupported_type', { mimeType: file.mimetype }));
+  finalizeUpload(
+    upload: MediaUpload,
+    staged: StagedFile,
+    contribution: ContributeMediaDto,
+  ): Promise<{ contribution: MediaContribution; media: MediaObject }>;
+  finalizeUpload(
+    upload: MediaUpload,
+    staged: StagedFile,
+    contribution?: ContributeMediaDto,
+  ): Promise<{ contribution: MediaContribution | null; media: MediaObject }>;
+  async finalizeUpload(
+    upload: MediaUpload,
+    staged: StagedFile,
+    contribution?: ContributeMediaDto,
+  ): Promise<{ contribution: MediaContribution | null; media: MediaObject }> {
+    const { id, uploaderId } = upload;
+    let dimensions: { height: number; width: number } | null;
+    let dto: ContributeMediaDto | undefined;
+
+    try {
+      dto = contribution ?? contributionOf(upload);
+      dimensions = await this.checkStagedUpload(upload, staged, dto);
+    } catch (error) {
+      await this.uploads
+        .abandon(id)
+        .catch((cleanupError: unknown) =>
+          logFailure(this.logger, `Refused upload ${id} could not be dropped; the sweep removes it`, cleanupError),
+        );
+      throw error;
     }
 
-    // Fail fast before writing bytes: a type that can't link to the subject can never be approved.
-    if (!this.mediaLink.canLink(file.mimetype, dto.subjectType)) {
-      throw new BadRequestException(
-        t('errors.contribution.cannot_contribute_subject', { subjectType: dto.subjectType }),
-      );
-    }
+    const key = `users/${uploaderId}/${id}`;
+    const locator = { driverSlug: this.storage.defaultWriteSlug, driverKey: key };
+    await this.uploads.claim(upload, locator);
 
-    const userId = this.ability.getActingUserId();
-    await this.assertWithinStorageQuota(userId, BigInt(file.buffer.byteLength));
-
-    const prepared = await this.writeBytes(file, userId);
     const { result, softOverages } = await this.withByteCompensation(
-      { driverSlug: prepared.stored.driverSlug, driverKey: prepared.key },
-      () =>
-        this.db.$transaction(async (tx) => {
-          const stored = await this.storeOwnedObjectWithin(tx, {
-            ...prepared,
-            userId,
-            originalName: file.originalname ?? null,
+      locator,
+      async () => {
+        const stored = await this.putStagedFile(key, staged.path, upload);
+
+        return this.db.$transaction(async (tx) => {
+          // An open of this uploader's that reads open uploads, then stored
+          // usage, must not see this upload in both (#1251).
+          await this.uploads.lockUploaderWithin(tx, uploaderId);
+
+          const created = await this.storeOwnedObjectWithin(tx, {
+            id,
+            key,
+            stored,
+            dimensions,
+            userId: uploaderId,
+            originalName: upload.originalName,
           });
-          const contribution = await this.contributions.createContributionWithin(
-            tx,
-            stored.media.id,
-            dto,
-            ContributionOrigin.DirectUpload,
-            userId,
-          );
-          // Auto-approval flips ownerId + reach in this same tx, so the create()
-          // result is stale — return the post-flip row.
-          const media = await tx.mediaObject.findUniqueOrThrow({ where: { id: stored.media.id } });
-          return { result: { media, contribution }, softOverages: stored.softOverages };
-        }),
+
+          let media = created.media;
+          let record: MediaContribution | null = null;
+          if (dto) {
+            record = await this.contributions.createContributionWithin(
+              tx,
+              id,
+              dto,
+              ContributionOrigin.DirectUpload,
+              uploaderId,
+            );
+            // Auto-approval flips ownerId + reach in this same tx, so the create()
+            // result is stale — return the post-flip row.
+            media = await tx.mediaObject.findUniqueOrThrow({ where: { id } });
+          }
+
+          await this.uploads.completeWithin(tx, id);
+
+          return { result: { media, contribution: record }, softOverages: created.softOverages };
+        });
+      },
+      // With the bytes gone the upload is dropped, which frees its slot; bytes
+      // that stayed keep the row and its locator for the sweep.
+      (compensated) => (compensated ? this.uploads.discard(id) : this.staging.remove(id)),
     );
+
+    await this.staging
+      .remove(id)
+      .catch((error: unknown) =>
+        logFailure(this.logger, `Upload ${id} became media, but its staged file stays for the sweep`, error),
+      );
     this.quota.emitSoftOverages(softOverages); // post-commit: never fires for a rolled-back upload
+
     return result;
   }
 
-  /** Pre-transaction: allocate id/key, write bytes, probe dimensions. Caller compensates on later failure. */
-  private async writeBytes(
-    file: UploadedMediaFile,
-    userId: string,
-  ): Promise<{ dimensions: { height: number; width: number } | null; id: string; key: string; stored: StoredObject }> {
-    const id = createId();
-    const key = `users/${userId}/${id}`;
-    const stored = await this.storage.put(key, file.buffer, {
-      contentType: file.mimetype,
-      originalName: file.originalname,
-    });
-    return { id, key, stored, dimensions: this.probeImageDimensions(file) };
+  /**
+   * The checks that refuse an upload before a byte of it is stored. Returns an
+   * image's dimensions, or `null` for a type that has none.
+   */
+  private async checkStagedUpload(
+    upload: MediaUpload,
+    staged: StagedFile,
+    contribution: ContributeMediaDto | undefined,
+  ): Promise<{ height: number; width: number } | null> {
+    const { mimeType } = upload;
+
+    const abilities = this.ability.getCurrentAbilities();
+    const permitted =
+      abilities.length > 0 &&
+      abilities.every(
+        (ability) =>
+          ability.can(Action.create, ResourceType.MediaObject) &&
+          (contribution === undefined || ability.can(Action.create, ResourceType.MediaContribution)),
+      );
+    // The route guard's question and copy, asked again: a tus upload's last
+    // request may come long after its first. Coded, so a client can tell this
+    // refusal apart (#1251).
+    if (!permitted) {
+      throw new CodedHttpException(Http.Forbidden, 'UPLOAD_FORBIDDEN', t('common.forbidden.action'));
+    }
+
+    if (staged.size > upload.declaredBytes) {
+      throw uploadTooLarge(upload.declaredBytes);
+    }
+
+    if (!matchesFileSignature(await readFileHead(staged.path), mimeType)) {
+      throw new CodedHttpException(
+        Http.UnsupportedMediaType,
+        'UPLOAD_TYPE_MISMATCH',
+        t('errors.upload.type_mismatch', { mimeType }),
+      );
+    }
+
+    let dimensions: { height: number; width: number } | null = null;
+    if (mimeType.startsWith('image/')) {
+      dimensions = await readImageDimensions(staged.path);
+      if (dimensions === null) {
+        throw new CodedHttpException(
+          Http.UnsupportedMediaType,
+          'UPLOAD_IMAGE_UNREADABLE',
+          t('errors.upload.image_unreadable'),
+        );
+      }
+    }
+
+    if (contribution) {
+      // A type that can't attach to the subject could never be approved.
+      if (!this.mediaLink.canLink(mimeType, contribution.subjectType)) {
+        throw new BadRequestException(
+          t('errors.contribution.cannot_contribute_subject', { subjectType: contribution.subjectType }),
+        );
+      }
+
+      // Asked again in the transaction, as the contribution is made; here it
+      // spares storing bytes for a subject the uploader can't see.
+      await this.mediaLink.assertSubjectReadable(contribution.subjectType, contribution.subjectId);
+    }
+
+    // The quota may have moved since the upload opened. The transaction
+    // consumes it atomically; this only spares copying bytes it would refuse.
+    await assertWithinStorageQuota(this.quota, upload.uploaderId, staged.size, this.db);
+
+    return dimensions;
+  }
+
+  /**
+   * Stores the staged file's bytes. The file is opened before the driver is
+   * called: a stream that opens its own file emits 'error' when it can't, and a
+   * driver still doing other work has no listener on it yet, which would end
+   * the process (#1251).
+   */
+  private async putStagedFile(key: string, path: string, upload: MediaUpload): Promise<StoredObject> {
+    const body = (await open(path, 'r')).createReadStream();
+
+    try {
+      return await this.storage.put(key, body, {
+        contentType: upload.mimeType,
+        originalName: upload.originalName ?? undefined,
+      });
+    } finally {
+      body.destroy(); // a put that failed before reading to the end leaves it open
+    }
   }
 
   /**
@@ -193,21 +339,33 @@ export class MediaObjectService {
   }
 
   /**
-   * Runs `fn`; if it throws, compensates the orphaned bytes (storage isn't transactional) and rethrows.
+   * Runs `fn`; if it throws, deletes the bytes it may have stored (storage
+   * isn't transactional), hands `afterCompensation` whether that delete
+   * succeeded, and rethrows `fn`'s error. Neither the delete nor
+   * `afterCompensation` can replace that error; their failures are logged.
    */
-  private async withByteCompensation<T>(locator: StorageLocator, fn: () => Promise<T>): Promise<T> {
+  private async withByteCompensation<T>(
+    locator: StorageLocator,
+    fn: () => Promise<T>,
+    afterCompensation: (compensated: boolean) => Promise<void>,
+  ): Promise<T> {
     try {
       return await fn();
     } catch (error) {
-      await this.storage
-        .delete(locator)
-        .catch((cleanupError: unknown) =>
+      const compensated = await this.storage.delete(locator).then(
+        () => true,
+        (cleanupError: unknown) => {
           logFailure(
             this.logger,
-            `Orphaned bytes at ${locator.driverSlug}/${locator.driverKey} after failed/over-quota upload; manual cleanup needed`,
+            `Orphaned bytes at ${locator.driverSlug}/${locator.driverKey} after failed/over-quota upload; the upload sweep deletes them`,
             cleanupError,
-          ),
-        );
+          );
+          return false;
+        },
+      );
+      await afterCompensation(compensated).catch((cleanupError: unknown) =>
+        logFailure(this.logger, `Cleanup after a failed upload to ${locator.driverKey} failed`, cleanupError),
+      );
       throw error;
     }
   }
@@ -390,36 +548,6 @@ export class MediaObjectService {
       }
 
       throw error;
-    }
-  }
-
-  /**
-   * Charges the acting user (= owner) for the incoming bytes. Soft-overage caps
-   * are honored inside QuotaService (they allow + emit an event); only a hard
-   * cap blocks here.
-   */
-  private async assertWithinStorageQuota(userId: string, amount: bigint): Promise<void> {
-    const result = await this.quota.check('storage_bytes', amount, { userId });
-    if (!result.allowed) {
-      // `allowed` is false only on a hard violation; the binding fields are then set.
-      // eslint-disable-next-line no-restricted-syntax -- quota metric key, not user copy; QuotaExceededException localizes its message in @bge/quota
-      throw new QuotaExceededException('storage_bytes', result.scope!, result.limit!, result.currentUsage!, amount);
-    }
-  }
-
-  private probeImageDimensions(file: UploadedMediaFile): { height: number; width: number } | null {
-    if (!file.mimetype.startsWith('image/')) {
-      return null;
-    }
-
-    try {
-      const { width, height } = imageSize(file.buffer);
-      return typeof width === 'number' && typeof height === 'number' ? { width, height } : null;
-    } catch (error) {
-      this.logger.warn(
-        `Failed to probe image dimensions for ${file.originalname}: ${error instanceof Error ? error.message : error}`,
-      );
-      return null;
     }
   }
 }

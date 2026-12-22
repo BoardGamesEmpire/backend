@@ -49,6 +49,10 @@ export const SYSTEM_SETTINGS_SELECT = {
   gatewayThrottleMaxWaitHours: true,
   selfCheckInHoursBeforeStart: true,
   pluginReleaseChannels: true,
+
+  maxUploadMebibytes: true,
+  maxOpenUploadsPerUser: true,
+  uploadIdleExpiryHours: true,
 } as const satisfies Prisma.SystemSettingSelect;
 
 /**

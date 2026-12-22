@@ -95,7 +95,7 @@ Ordered roughly by value/size. Each is an independent unit of work (good for par
       35/1; no `assert()` throws in this lib). The **controller-scoped**
       `StorageExceptionFilter` renders responses itself, so it now resolves `t()` markers via the shared
       `translateException` helper (`@bge/i18n`). What multer and its parser refuse is answered in
-      `MediaFileInterceptor`, before any filter, with `errors.upload.*` (#1605). Fixed
+      `MediaUploadInterceptor`, before any filter, with `errors.upload.*` (#1605, #1251). Fixed
       `storage-exception.filter.ts` passing the raw `exception.message` to clients (info-leak → generic
       `errors.storage.insufficient`).
       `QuotaExceededException` is left to the quota lib (message centralized in its ctor); its
@@ -362,8 +362,9 @@ unavailable`; signature/not-found remapped inside `media-object.service.ts` to
   - body-parser's 413 for a body over the limit, and its text for any other request it can't read,
     malformed JSON included: `errors.request.too_large` and `errors.request.unreadable`;
   - Express's text for a path it can't decode: `errors.request.path_unreadable`;
-  - multer's and its parser's text for a media upload they refuse (`MediaFileInterceptor`, #1605):
-    `errors.upload.too_large` and `errors.upload.invalid`;
+  - multer's and its parser's text for a media upload they refuse (`MediaUploadInterceptor`, #1605,
+    #1251): `errors.upload.too_large`, `errors.upload.too_many_fields`, `errors.upload.too_many_parts`,
+    `errors.upload.field_too_large` and `errors.upload.invalid`;
   - Nest's `Cannot GET /x` for a request no route matches: `errors.request.route_not_found`.
 
   `AuthGuard`'s "Unauthorized" and "Insufficient permissions" are gone: the api runs `ActorAuthGuard`

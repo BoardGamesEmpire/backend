@@ -14,7 +14,7 @@ import { getE2EGlobalState } from './global-state';
  * reaper.)
  */
 export default async function globalTeardown(): Promise<void> {
-  const { postgres, redis, mailpit, api, signInProvider, pluginsRoot } = getE2EGlobalState();
+  const { postgres, redis, mailpit, api, signInProvider, mediaRoot, pluginsRoot } = getE2EGlobalState();
 
   await stopChild(api);
 
@@ -24,13 +24,14 @@ export default async function globalTeardown(): Promise<void> {
     postgres?.stop(),
     redis?.stop(),
     mailpit?.stop(),
+    mediaRoot === undefined ? undefined : rm(mediaRoot, { recursive: true, force: true }),
     pluginsRoot === undefined ? undefined : rm(pluginsRoot, { recursive: true, force: true }),
   ]);
 
   const failures = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected');
   if (failures.length > 0) {
     throw new Error(
-      `e2e teardown failed to stop ${failures.length} of the fake sign-in provider, the containers and the plugins root: ${failures.map((f) => String(f.reason)).join('; ')}`,
+      `e2e teardown failed to stop ${failures.length} of the fake sign-in provider, the containers, the media root and the plugins root: ${failures.map((f) => String(f.reason)).join('; ')}`,
     );
   }
 
