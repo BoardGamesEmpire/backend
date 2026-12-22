@@ -218,6 +218,14 @@ export interface RunningCoordinator {
   readonly host: string;
 
   /**
+   * Every line it has written, to stdout or stderr, over every launch of it,
+   * {@link restart}s included, its plugins' separate processes' among them.
+   * A spec reads it to check what reached the logs, such as that no secret
+   * value did (#1084).
+   */
+  output(): readonly string[];
+
+  /**
    * The coordinator's process id, which a {@link restart} changes. A plugin
    * that runs in a separate process runs in a child of it (#197).
    */
@@ -438,8 +446,11 @@ async function hasBooted(address: string): Promise<boolean> {
   }
 }
 
-/** The launch of the bundle on `port`, over the environment as it is now. */
-function childLaunch(launch: CoordinatorLaunch, port: number): ChildLaunch {
+/**
+ * The launch of the bundle on `port`, over the environment as it is now. Each
+ * line the coordinator writes goes to `onLine`.
+ */
+function childLaunch(launch: CoordinatorLaunch, port: number, onLine: (line: string) => void): ChildLaunch {
   const address = coordinatorAddress(port);
   console.log(`[e2e] launching ${COORDINATOR_LABEL} (${COORDINATOR_BUNDLE}) on ${address}...`);
 
@@ -459,6 +470,7 @@ function childLaunch(launch: CoordinatorLaunch, port: number): ChildLaunch {
       DATABASE_MIGRATION_URL: '',
     },
     verbose: process.env[E2E_VERBOSE_VAR] === 'true',
+    onLine,
     isReady: () => hasBooted(address),
     timeoutMs: READINESS_TIMEOUT_MS,
     pollMs: READINESS_POLL_MS,
@@ -472,9 +484,13 @@ function childLaunch(launch: CoordinatorLaunch, port: number): ChildLaunch {
  * held for a moment after the old process exits, so a lost bind is tried
  * again.
  */
-async function launchOnSamePort(launch: CoordinatorLaunch, port: number): Promise<ChildProcess> {
+async function launchOnSamePort(
+  launch: CoordinatorLaunch,
+  port: number,
+  onLine: (line: string) => void,
+): Promise<ChildProcess> {
   for (let attempt = 1; ; attempt += 1) {
-    const outcome = await launchChild(childLaunch(launch, port));
+    const outcome = await launchChild(childLaunch(launch, port, onLine));
 
     if (outcome.kind === 'ready') {
       return outcome.child;
@@ -504,6 +520,10 @@ export function useCoordinator(launch: CoordinatorLaunch): () => RunningCoordina
   let child: ChildProcess | undefined;
   let running: RunningCoordinator | undefined;
   const clients: ServiceClient[] = [];
+  const output: string[] = [];
+  const keepLine = (line: string): void => {
+    output.push(line);
+  };
 
   const stop = async (): Promise<void> => {
     const stopping = child;
@@ -519,7 +539,7 @@ export function useCoordinator(launch: CoordinatorLaunch): () => RunningCoordina
       '@boardgamesempire/gateway-coordinator:build',
     );
 
-    const launched = await launchOnFreePort((port) => childLaunch(launch, port));
+    const launched = await launchOnFreePort((port) => childLaunch(launch, port, keepLine));
     child = launched.child;
 
     const { port } = launched;
@@ -541,10 +561,11 @@ export function useCoordinator(launch: CoordinatorLaunch): () => RunningCoordina
       },
       service: coordinatorClient(coordinator),
       gateway: (options = {}) => pluginGatewayClient(gateway, options),
+      output: () => [...output],
       stop,
       restart: async () => {
         await stop();
-        child = await launchOnSamePort(launch, port);
+        child = await launchOnSamePort(launch, port, keepLine);
       },
     };
   }, LAUNCH_HOOK_TIMEOUT_MS);

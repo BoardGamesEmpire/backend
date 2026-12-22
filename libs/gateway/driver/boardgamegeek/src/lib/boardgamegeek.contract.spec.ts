@@ -25,7 +25,7 @@ const QUICK = { rateLimitRetryMs: 1, acceptedRetryMs: 1, acceptedRetries: 1, sea
 runDataGatewayDriverContract('BoardGameGeekDriver', () => ({
   driver: new BoardGameGeekDriver({
     fetch: bggFixtureFetch(FIXTURES),
-    apiKey: 'contract-key',
+    apiKey: () => 'contract-key',
     version: '0.0.0-contract',
     logger: silent,
     timing: QUICK,
@@ -61,7 +61,7 @@ runDataGatewayDriverContract('BoardGameGeekDriver', () => ({
 describe('BoardGameGeekDriver when it is unsubscribed from', () => {
   const hung = () => {
     const fetch = createFakeFetch(() => neverReply());
-    const driver = new BoardGameGeekDriver({ fetch, apiKey: 'key', version: '0.0.0', logger: silent });
+    const driver = new BoardGameGeekDriver({ fetch, apiKey: () => 'key', version: '0.0.0', logger: silent });
 
     return { fetch, driver };
   };

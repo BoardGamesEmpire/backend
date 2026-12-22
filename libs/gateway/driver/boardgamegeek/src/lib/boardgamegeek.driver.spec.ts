@@ -29,7 +29,7 @@ describe('BoardGameGeekDriver', () => {
 
     driver = new BoardGameGeekDriver({
       fetch: createFakeFetch(() => ({})),
-      apiKey: 'test-key',
+      apiKey: () => 'test-key',
       version: VERSION,
       logger,
     });

@@ -1,0 +1,34 @@
+{
+  "slug": "data-gateway-boardgamegeek",
+  "version": "0.1.0",
+  "bgeCompat": ">=0.0.0 <1.0.0",
+  "category": "data-gateway",
+  "scope": "server",
+  "displayName": { "en": "BoardGameGeek" },
+  "description": {
+    "en": "Searches BoardGameGeek and imports its board games into the game catalog."
+  },
+  "features": [],
+  "permissions": { "declares": [], "checks": [] },
+  "events": { "subscribes": [], "emits": [] },
+  "topics": [],
+  "network": { "outboundDomains": ["boardgamegeek.com"] },
+  "storage": { "ownTables": [], "readsCore": [], "writesCore": [] },
+  "jobs": { "queues": [], "schedules": [] },
+  "config": {
+    "server": {
+      "schema": { "type": "object" },
+      "secrets": [
+        {
+          "name": "apiKey",
+          "label": { "en": "BoardGameGeek API key" },
+          "description": {
+            "en": "The key BoardGameGeek issued for this server. BoardGameGeek refuses requests that don't carry one."
+          },
+          "required": true
+        }
+      ]
+    }
+  },
+  "metadataSchemaVersion": 1
+}

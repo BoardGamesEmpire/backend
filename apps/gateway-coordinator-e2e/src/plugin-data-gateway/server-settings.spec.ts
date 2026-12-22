@@ -1,15 +1,13 @@
-import type { PrismaClient } from '@bge/database';
-import { PLUGIN_CONFIG_UPDATE_CHANNEL, PluginSecretService } from '@bge/plugin';
-import { EncryptionService } from '@bge/services';
+import { PLUGIN_CONFIG_UPDATE_CHANNEL } from '@bge/plugin';
 import { status } from '@grpc/grpc-js';
 import Redis from 'iovalkey';
 import { setTimeout as delay } from 'node:timers/promises';
 import { useCoordinator } from '../support/coordinator';
-import { COORDINATOR_DATA_ENCRYPTION_KEY } from '../support/e2e-env';
 import { FIRST_BUILD } from '../support/fixture-build';
 import type { SeededPlugin } from '../support/plugin-on-disk';
 import { clearPluginRows, placeFixturePlugin, seedPluginRows, usePluginsRoot } from '../support/plugin-on-disk';
 import { readRoutedPlugin, useRelaySource } from '../support/relay-source';
+import { writeServerSecrets } from '../support/server-secrets';
 import { describeOnSupportedNode } from '../support/supported-node';
 import { useTestDatabase } from '../support/test-db';
 
@@ -110,25 +108,6 @@ describeOnSupportedNode('a plugin whose server settings fail (#697)', () => {
     ]);
   });
 });
-
-/**
- * Writes the Server unit's secrets as a server admin's settings write does,
- * through the plugin secret store, encrypted under the key the coordinator
- * runs with. A value sets a secret and `null` clears it (#581).
- */
-async function writeServerSecrets(
-  db: PrismaClient,
-  pluginId: string,
-  changes: Readonly<Record<string, string | null>>,
-): Promise<void> {
-  const encryption = new EncryptionService({
-    get: () => COORDINATOR_DATA_ENCRYPTION_KEY,
-  } as unknown as ConstructorParameters<typeof EncryptionService>[0]);
-
-  await db.$transaction((tx) =>
-    new PluginSecretService(encryption).write(tx, { changes, pluginId, unit: { scopeType: 'Server' } }),
-  );
-}
 
 /**
  * Publishes the reload a settings write publishes once it commits, on the

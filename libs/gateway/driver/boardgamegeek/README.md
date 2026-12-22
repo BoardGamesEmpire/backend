@@ -13,6 +13,13 @@ name like "007" stays "007" (#863). It replaced `bgg-ts-client`, which fetched
 through `isomorphic-unfetch` and turned text that looked like a number into
 one.
 
+## The `testing` export
+
+`@bge/gateway-driver-boardgamegeek/testing` (`src/testing.ts`) gives the
+BoardGameGeek plugin's test entry `bggFixtureFetch` and the name of the folder
+its fixtures take (#1084). It stays out of the main entry so the shipped plugin
+never carries it.
+
 ## Parity and recording
 
 `boardgamegeek.parity.spec.ts` holds the driver to golden outputs recorded

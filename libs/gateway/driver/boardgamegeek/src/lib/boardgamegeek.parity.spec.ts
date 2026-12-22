@@ -55,7 +55,7 @@ describe("BoardGameGeekDriver matches the BoardGameGeek remote DataGateway's rec
   const correlationId = 'golden';
   const driver = new BoardGameGeekDriver({
     fetch: upstream(),
-    apiKey: isRecordingUpstream() ? (process.env.BOARDGAMEGEEK_API_KEY ?? '') : 'golden-key',
+    apiKey: () => (isRecordingUpstream() ? (process.env.BOARDGAMEGEEK_API_KEY ?? '') : 'golden-key'),
     version: '0.0.0-golden',
     logger: silent,
   });

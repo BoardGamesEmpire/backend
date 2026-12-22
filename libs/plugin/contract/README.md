@@ -4,6 +4,8 @@ The contract a plugin is written against: the factory it exports by default
 (`PluginFactory`), the `PluginContext` the server hands that factory, and the
 errors and constants a plugin reads.
 
+For a plugin DataGateway in particular, see the [plugin author guide](https://github.com/BoardGamesEmpire/backend/blob/master/docs/PLUGIN_AUTHOR_GUIDE.md).
+
 ## Where a plugin runs
 
 The server decides where a plugin's code runs, its execution mode, each time
@@ -24,7 +26,7 @@ which the server starts again. The heap cap doesn't cover `Buffer` or
 `ArrayBuffer` memory: a memory limit set on the server's container bounds
 that, for the server and every plugin together, and without one nothing
 does. Three crashes within ten minutes quarantine the plugin.
-[ADR 0010](../../../docs/adr/0010-plugins-run-in-a-child-process-without-network-access.md)
+[ADR 0010](https://github.com/BoardGamesEmpire/backend/blob/master/docs/adr/0010-plugins-run-in-a-child-process-without-network-access.md)
 says why, and what it doesn't cover.
 
 Write a plugin that works in both modes:

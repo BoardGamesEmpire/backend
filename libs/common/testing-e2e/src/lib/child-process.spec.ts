@@ -144,6 +144,61 @@ describe('launchChild', () => {
     expect(fromScripts.outputTail).toEqual([fs.realpathSync(scripts)]);
   });
 
+  it('hands every output line to onLine, those before readiness included', async () => {
+    // A spec that checks what a child logged, such as that no secret value
+    // reached the coordinator's output, needs every line, not the tail the
+    // launch keeps for a boot failure (#1084).
+    const bundle = script(
+      'prints-then-ready.cjs',
+      [
+        `console.log('before readiness');`,
+        `console.error('to stderr');`,
+        `setTimeout(() => require('node:fs').writeFileSync(${JSON.stringify(path.join(scripts, 'ready'))}, ''), 100);`,
+        `setTimeout(() => console.log('after readiness'), 300);`,
+        `setInterval(() => undefined, 1_000);`,
+      ].join('\n'),
+    );
+
+    const lines: string[] = [];
+    const outcome = await launch(bundle, {
+      onLine: (line) => lines.push(line),
+      isReady: () => Promise.resolve(fs.existsSync(path.join(scripts, 'ready'))),
+    });
+
+    try {
+      expect(outcome.kind).toBe('ready');
+      expect(lines).toEqual(expect.arrayContaining(['before readiness', 'to stderr']));
+
+      // Written 300 ms in: waited for, not slept past.
+      while (!lines.includes('after readiness')) {
+        await delay(10);
+      }
+
+      expect(lines).toContain('after readiness');
+    } finally {
+      await stopChild(outcome.child);
+    }
+  });
+
+  it('hands onLine a line its child wrote in two pieces once, whole', async () => {
+    // A pipe can split a line between two chunks. Handed on as two lines, a
+    // value a spec looks for could be cut in half and missed (#1084).
+    const bundle = script(
+      'split-line.cjs',
+      [
+        `process.stdout.write('first half, ');`,
+        `setTimeout(() => { process.stdout.write('second half\\nnext line\\n'); process.exit(3); }, 100);`,
+      ].join('\n'),
+    );
+
+    const lines: string[] = [];
+    const outcome = await launch(bundle, { onLine: (line) => lines.push(line) });
+
+    expect(outcome.kind).toBe('exited');
+    expect(lines).toEqual(['first half, second half', 'next line']);
+    expect(outcome.outputTail).toEqual(['first half, second half', 'next line']);
+  });
+
   it('has stopped a child it gave up on by the time it returns', async () => {
     const outcome = await launch(script('never-ready.cjs', 'setInterval(() => undefined, 1_000);'), {
       timeoutMs: 300,
@@ -151,6 +206,94 @@ describe('launchChild', () => {
 
     expect(outcome.kind).toBe('failed');
     expect(outcome.child.signalCode).toBe('SIGKILL');
+  });
+});
+
+describe('stopChild', () => {
+  // A spec that stops a child and then checks what it logged must see its last
+  // lines, which 'exit' does not wait for (#1084). A process the child started
+  // writes the line here, over the child's own pipe and once the child has
+  // gone, so the line always comes after 'exit'.
+  it('returns once output still to come when the child exits has been read', async () => {
+    const scripts = fs.mkdtempSync(path.join(os.tmpdir(), 'bge-stop-child-'));
+    const bundle = path.join(scripts, 'logs-after-it-stops.cjs');
+    fs.writeFileSync(
+      bundle,
+      [
+        `const late = "setTimeout(() => console.log('last line'), 200)";`,
+        `process.on('SIGTERM', () => {`,
+        `  require('node:child_process').spawn(process.execPath, ['-e', late], { stdio: 'inherit' });`,
+        `  process.exit(0);`,
+        `});`,
+        `console.log('up');`,
+        `setInterval(() => undefined, 1_000);`,
+      ].join('\n'),
+    );
+    const lines: string[] = [];
+
+    try {
+      const outcome = await launchChild({
+        label: 'fixture',
+        bundle,
+        env: process.env,
+        isReady: () => Promise.resolve(lines.includes('up')),
+        onLine: (line) => lines.push(line),
+        pollMs: 10,
+        timeoutMs: 10_000,
+        verbose: false,
+      });
+      expect(outcome.kind).toBe('ready');
+
+      await stopChild(outcome.child);
+
+      expect(lines.at(-1)).toBe('last line');
+    } finally {
+      fs.rmSync(scripts, { recursive: true, force: true });
+    }
+  });
+
+  it('reads the output still to come from a child that has already exited, and returns at once after that', async () => {
+    const scripts = fs.mkdtempSync(path.join(os.tmpdir(), 'bge-stop-child-'));
+    const bundle = path.join(scripts, 'logs-after-it-exits.cjs');
+    fs.writeFileSync(
+      bundle,
+      [
+        `const late = "setTimeout(() => console.log('last line'), 200)";`,
+        `console.log('up');`,
+        `setTimeout(() => {`,
+        `  require('node:child_process').spawn(process.execPath, ['-e', late], { stdio: 'inherit' });`,
+        `  process.exit(1);`,
+        `}, 200);`,
+      ].join('\n'),
+    );
+    const lines: string[] = [];
+
+    try {
+      const outcome = await launchChild({
+        label: 'fixture',
+        bundle,
+        env: process.env,
+        isReady: () => Promise.resolve(lines.includes('up')),
+        onLine: (line) => lines.push(line),
+        pollMs: 10,
+        timeoutMs: 10_000,
+        verbose: false,
+      });
+      expect(outcome.kind).toBe('ready');
+      await new Promise<void>((resolve) => outcome.child.once('exit', () => resolve()));
+      expect(lines).not.toContain('last line');
+
+      await stopChild(outcome.child);
+
+      expect(lines.at(-1)).toBe('last line');
+
+      // Its 'close' has been and gone, so waiting for another would take the whole bound.
+      const again = Date.now();
+      await stopChild(outcome.child);
+      expect(Date.now() - again).toBeLessThan(500);
+    } finally {
+      fs.rmSync(scripts, { recursive: true, force: true });
+    }
   });
 });
 

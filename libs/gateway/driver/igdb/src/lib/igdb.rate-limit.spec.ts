@@ -22,8 +22,7 @@ const igdbAnswering = (reply: FakeFetchReply): FakeFetch =>
 const started = async (fetch: FakeFetch): Promise<IgdbDriver> => {
   const driver = new IgdbDriver({
     fetch,
-    clientId: 'id',
-    clientSecret: 'secret',
+    credentials: () => ({ clientId: 'id', clientSecret: 'secret' }),
     version: '0.0.0-test',
     logger: silent,
     timing: { rateLimitRetryMs: 1 },

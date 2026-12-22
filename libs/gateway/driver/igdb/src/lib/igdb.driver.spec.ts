@@ -27,8 +27,7 @@ describe('IgdbDriver', () => {
 
     driver = new IgdbDriver({
       fetch: createFakeFetch(() => ({})),
-      clientId: 'test-client-id',
-      clientSecret: 'test-client-secret',
+      credentials: () => ({ clientId: 'test-client-id', clientSecret: 'test-client-secret' }),
       version: VERSION,
       logger,
     });
@@ -95,8 +94,7 @@ describe('IgdbDriver', () => {
 
       const smaller = new IgdbDriver({
         fetch: createFakeFetch(() => ({})),
-        clientId: 'id',
-        clientSecret: 'secret',
+        credentials: () => ({ clientId: 'id', clientSecret: 'secret' }),
         version: VERSION,
         logger,
         fetchGamesMaxIds: 7,
@@ -110,8 +108,7 @@ describe('IgdbDriver', () => {
         () =>
           new IgdbDriver({
             fetch: createFakeFetch(() => ({})),
-            clientId: 'id',
-            clientSecret: 'secret',
+            credentials: () => ({ clientId: 'id', clientSecret: 'secret' }),
             version: VERSION,
             logger,
             fetchGamesMaxIds: value,
@@ -394,8 +391,7 @@ describe('IgdbDriver', () => {
     it('uses the limit it was given', async () => {
       const smaller = new IgdbDriver({
         fetch: createFakeFetch(() => ({})),
-        clientId: 'id',
-        clientSecret: 'secret',
+        credentials: () => ({ clientId: 'id', clientSecret: 'secret' }),
         version: VERSION,
         logger,
         fetchGamesMaxIds: 2,

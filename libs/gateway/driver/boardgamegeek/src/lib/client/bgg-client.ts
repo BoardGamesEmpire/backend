@@ -22,7 +22,8 @@ export interface BggClientOptions {
   /** How long to wait before asking again after a 202. Defaults to 6 seconds. */
   acceptedRetryMs?: number;
 
-  apiKey: string;
+  /** BGG's API key, read on every request, so a new key reaches a running client (#1084). */
+  apiKey: () => string;
 
   /** Defaults to {@link BGG_BASE_URL}. */
   baseUrl?: string;
@@ -68,11 +69,12 @@ export function createBggClient(options: BggClientOptions): BggClientLike {
   const baseUrl = options.baseUrl ?? BGG_BASE_URL;
   const acceptedRetryMs = options.acceptedRetryMs ?? 6000;
   const acceptedRetries = options.acceptedRetries ?? 5;
-  const headers = { Authorization: `Bearer ${options.apiKey}` };
 
   const get = async (endpoint: string, params: Readonly<Record<string, QueryValue>>, signal?: AbortSignal) => {
     const url = `${baseUrl}/${endpoint}?${queryString(params)}`;
-    const ask = () => options.fetch(url, { method: 'GET', headers, signal });
+    // Built per try, so a 202 retry sends whatever key is current (#1084).
+    const ask = () =>
+      options.fetch(url, { method: 'GET', headers: { Authorization: `Bearer ${options.apiKey()}` }, signal });
 
     let response = await ask();
 

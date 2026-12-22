@@ -67,8 +67,10 @@ describe("IgdbDriver matches the IGDB remote DataGateway's recorded output", () 
   const correlationId = 'golden';
   const driver = new IgdbDriver({
     fetch: upstream(),
-    clientId: isRecordingUpstream() ? (process.env.IGDB_CLIENT_ID ?? '') : 'golden-client',
-    clientSecret: isRecordingUpstream() ? (process.env.IGDB_CLIENT_SECRET ?? '') : 'golden-secret',
+    credentials: () => ({
+      clientId: isRecordingUpstream() ? (process.env.IGDB_CLIENT_ID ?? '') : 'golden-client',
+      clientSecret: isRecordingUpstream() ? (process.env.IGDB_CLIENT_SECRET ?? '') : 'golden-secret',
+    }),
     version: '0.0.0-golden',
     logger: silent,
   });

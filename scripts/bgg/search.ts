@@ -8,7 +8,7 @@ async function main() {
     throw new Error('BGG API key must be provided');
   }
 
-  const client = createBggClient({ fetch, apiKey });
+  const client = createBggClient({ fetch, apiKey: () => apiKey });
   const searchResults = await client.search.query({
     query: 'catan',
     exact: 0,

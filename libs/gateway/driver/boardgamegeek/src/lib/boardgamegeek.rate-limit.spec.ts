@@ -17,7 +17,7 @@ type DriverOptions = ConstructorParameters<typeof BoardGameGeekDriver>[0];
 const driverOver = (fetch: DriverOptions['fetch']) =>
   new BoardGameGeekDriver({
     fetch,
-    apiKey: 'test-key',
+    apiKey: () => 'test-key',
     version: '0.0.0-test',
     logger: silent,
     timing: { rateLimitRetryMs: 1 },

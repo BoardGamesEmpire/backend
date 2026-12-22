@@ -4,13 +4,17 @@
   "private": true,
   "nx": {
     "implicitDependencies": [
-      "@boardgamesempire/gateway-coordinator"
+      "@boardgamesempire/gateway-coordinator",
+      "plugin-data-gateway-boardgamegeek",
+      "plugin-data-gateway-igdb"
     ],
     "targets": {
       "e2e": {
         "cache": false,
         "dependsOn": [
-          "@boardgamesempire/gateway-coordinator:build"
+          "@boardgamesempire/gateway-coordinator:build",
+          "plugin-data-gateway-boardgamegeek:bundle",
+          "plugin-data-gateway-igdb:bundle"
         ]
       }
     },
