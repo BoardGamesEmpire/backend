@@ -14,11 +14,12 @@ import {
 import type { PluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import type { ManifestWarning } from '@boardgamesempire/plugin-manifest';
 import { Injectable, Logger } from '@nestjs/common';
+import type { AdvisoryConfirmation } from '../advisory/advisory-confirmation';
 import { PluginArtifactBelongsToAnotherPluginError } from '../artifacts.errors';
 import { ReceivedArtifactStep } from '../step/received-artifact.step';
 import { PluginArtifactStore } from '../store/plugin-artifact.store';
 
-export interface StagePluginArtifactInput {
+export interface StagePluginArtifactInput extends AdvisoryConfirmation {
   /** Exact re-entry of every forbidden import static analysis reported on the new version. */
   readonly acknowledgeForbiddenImports?: readonly string[];
 
@@ -93,6 +94,10 @@ export class PluginArtifactStager {
     return this.step.run<PluginArtifactStagingResult>({
       actorId: input.actorId,
       requestedSha256: input.sha256,
+      advisoryConfirmation: {
+        acknowledgeAdvisoryPackages: input.acknowledgeAdvisoryPackages,
+        confirmAdvisorySkip: input.confirmAdvisorySkip,
+      },
       notServerAdmin: () => new PluginUpdateAuthorityError(input.actorId),
       // A plugin that is missing or uninstalled is refused here, before the
       // artifact's row is touched.
@@ -115,8 +120,9 @@ export class PluginArtifactStager {
           throw new PluginArtifactBelongsToAnotherPluginError(input.slug, artifact.slug, artifact.sha256);
         }
       },
-      handOff: async (artifact, directory) => {
+      handOff: async (artifact, directory, advisoryCheck) => {
         const result = await this.updates.stage({
+          advisoryCheck,
           directory,
           url: artifact.url ?? undefined,
           registrySlug: artifact.registrySlug ?? undefined,

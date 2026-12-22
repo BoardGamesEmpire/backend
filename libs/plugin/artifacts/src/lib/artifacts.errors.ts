@@ -1,4 +1,5 @@
 import { quoteUntrustedText } from '@boardgamesempire/plugin-analysis';
+import type { AdvisoryConfirmationProblem } from './advisory/advisory-confirmation';
 
 export { PluginArchiveRefusedError } from '@boardgamesempire/plugin-analysis';
 
@@ -122,5 +123,29 @@ export class PluginArtifactBelongsToAnotherPluginError extends Error {
     readonly sha256: string,
   ) {
     super(`The plugin artifact ${sha256} is for plugin '${artifactSlug}', not '${slug}'.`);
+  }
+}
+
+const CONFIRMATION_PROBLEMS: Readonly<Record<AdvisoryConfirmationProblem, string>> = {
+  packages: 'the packages retyped are not the ones with a High or Critical advisory',
+  'skip-required': 'the check failed, and going on without it was not confirmed',
+  'skip-not-needed': 'there is no failed check to go on without',
+};
+
+/**
+ * What the server admin confirmed does not match the advisory check the server
+ * holds for the artifact (#1095). Nothing is installed or staged, and the
+ * artifact's row is kept. `expectedPackages` and `receivedPackages` are sorted.
+ */
+export class PluginAdvisoryConfirmationError extends Error {
+  override readonly name = 'PluginAdvisoryConfirmationError';
+
+  constructor(
+    readonly slug: string,
+    readonly problem: AdvisoryConfirmationProblem,
+    readonly expectedPackages: readonly string[],
+    readonly receivedPackages: readonly string[],
+  ) {
+    super(`The advisory check of plugin '${slug}' is not confirmed: ${CONFIRMATION_PROBLEMS[problem]}.`);
   }
 }

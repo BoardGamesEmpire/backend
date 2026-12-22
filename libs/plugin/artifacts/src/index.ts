@@ -10,6 +10,7 @@ export type {
   PluginArchiveExtraction,
   PluginTarballEntry,
 } from '@boardgamesempire/plugin-analysis';
+export * from './lib/advisory/advisory-confirmation';
 export * from './lib/advisory/npm-advisory.client';
 export * from './lib/advisory/plugin-advisory-check';
 export * from './lib/archive/read-artifact-identity';

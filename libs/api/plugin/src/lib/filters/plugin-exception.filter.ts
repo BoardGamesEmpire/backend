@@ -80,12 +80,14 @@ import {
   PluginUpdateVersionConflictError,
 } from '@bge/plugin';
 import type {
+  AdvisoryConfirmationProblem,
   PluginArtifactChecksumSource,
   PluginArtifactDownloadFailure,
   PluginArtifactLinkRefusal,
   PluginRegistryUnreachableReason,
 } from '@bge/plugin-artifacts';
 import {
+  PluginAdvisoryConfirmationError,
   PluginArchiveRefusedError,
   PluginArtifactBelongsToAnotherPluginError,
   PluginArtifactChecksumMismatchError,
@@ -184,6 +186,13 @@ const LINK_REFUSAL_COPY: Readonly<Record<PluginArtifactLinkRefusal, I18nPath>> =
   'blocked-by-policy': 'errors.plugin.artifact_link_refused_blocked_by_policy',
   'redirect-blocked': 'errors.plugin.artifact_link_refused_redirect_blocked',
   'too-many-redirects': 'errors.plugin.artifact_link_refused_too_many_redirects',
+};
+
+/** One message per way an advisory confirmation can miss, so the copy says what to do (#1095). */
+const ADVISORY_CONFIRMATION_COPY: Readonly<Record<AdvisoryConfirmationProblem, I18nPath>> = {
+  packages: 'errors.plugin.advisory_confirmation_packages',
+  'skip-not-needed': 'errors.plugin.advisory_confirmation_skip_not_needed',
+  'skip-required': 'errors.plugin.advisory_confirmation_skip_required',
 };
 
 /**
@@ -838,6 +847,20 @@ function buildRenderers(): RendererMap {
     status: Http.NotFound,
     message: t('errors.plugin.artifact_not_found'),
     fields: { sha256: exception.sha256 },
+  }));
+
+  // What was confirmed about the advisory check is not what the server holds
+  // (#1095). Another server admin may have run the check again, so the body
+  // says what it expects now.
+  renders(PluginAdvisoryConfirmationError, (exception) => ({
+    status: Http.Conflict,
+    message: t(ADVISORY_CONFIRMATION_COPY[exception.problem]),
+    fields: {
+      slug: exception.slug,
+      problem: exception.problem,
+      expectedPackages: exception.expectedPackages,
+      receivedPackages: exception.receivedPackages,
+    },
   }));
 
   // An update staged from another plugin's artifact (#1096).

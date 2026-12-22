@@ -5,7 +5,7 @@ import type { PluginArtifactDirectory } from '@boardgamesempire/plugin-contract'
 import { buildPluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import { Logger } from '@nestjs/common';
 import { join } from 'node:path';
-import { PluginArtifactNotFoundError } from '../artifacts.errors';
+import { PluginAdvisoryConfirmationError, PluginArtifactNotFoundError } from '../artifacts.errors';
 import type { PluginArtifactStore } from '../store/plugin-artifact.store';
 import type { ReceivedArtifactPlan } from './received-artifact.step';
 import { ReceivedArtifactStep } from './received-artifact.step';
@@ -20,7 +20,28 @@ describe('ReceivedArtifactStep (#1367)', () => {
     manifestPath: join(rootDir, 'manifest.json'),
     packageJsonPath: join(rootDir, 'package.json'),
   };
-  const artifact = { sha256, slug: 'demo-sink' } as unknown as PluginArtifact;
+  const checkedRow = (packageName: string | null): PluginArtifact =>
+    ({
+      sha256,
+      slug: 'demo-sink',
+      advisoryOutcome: packageName === null ? 'NoLockfile' : 'Checked',
+      advisoryCheckedAt: new Date('2026-12-21T10:00:00.000Z'),
+      advisoryFailure: null,
+      advisoryUpstreamStatus: null,
+      advisoryFindings:
+        packageName === null
+          ? null
+          : [
+              {
+                advisoryUrl: 'https://github.com/advisories/GHSA-xxxx',
+                packageName,
+                severity: 'high',
+                title: 'A problem',
+                version: '1.0.0',
+              },
+            ],
+    }) as unknown as PluginArtifact;
+  const artifact = checkedRow(null);
 
   class NotServerAdmin extends Error {}
 
@@ -41,6 +62,7 @@ describe('ReceivedArtifactStep (#1367)', () => {
   const planOf = (overrides: Partial<ReceivedArtifactPlan<string>> = {}): ReceivedArtifactPlan<string> => ({
     actorId: 'admin-1',
     requestedSha256: sha256,
+    advisoryConfirmation: {},
     alreadyDone: recorded('alreadyDone', () => Promise.resolve(null)),
     assertFits: recorded('assertFits', () => undefined),
     handOff: recorded('handOff', () => Promise.resolve('handed off')),
@@ -78,7 +100,15 @@ describe('ReceivedArtifactStep (#1367)', () => {
     await expect(step.run(plan)).resolves.toBe('handed off');
 
     expect(order).toEqual(['authority', 'alreadyDone', 'refresh', 'assertFits', 'resolve', 'handOff', 'remove']);
-    expect(plan.handOff).toHaveBeenCalledWith(artifact, directory);
+    expect(plan.handOff).toHaveBeenCalledWith(artifact, directory, {
+      acknowledgedPackages: [],
+      checkedAt: '2026-12-21T10:00:00.000Z',
+      failure: null,
+      findings: null,
+      outcome: 'NoLockfile',
+      skipConfirmed: false,
+      upstreamStatus: null,
+    });
     expect(store.remove).toHaveBeenCalledWith(sha256);
   });
 
@@ -169,6 +199,70 @@ describe('ReceivedArtifactStep (#1367)', () => {
 
     expect(store.remove).toHaveBeenCalledWith(sha256);
     expect(plan.handOff).not.toHaveBeenCalled();
+  });
+
+  it('refuses an advisory check that is not confirmed: the row stays and nothing is handed off (#1095)', async () => {
+    store.refreshForInstall.mockResolvedValue(checkedRow('left-pad'));
+    const plan = planOf();
+
+    await expect(step.run(plan)).rejects.toMatchObject({
+      name: 'PluginAdvisoryConfirmationError',
+      slug: 'demo-sink',
+      problem: 'packages',
+      expectedPackages: ['left-pad'],
+    });
+
+    expect(plan.handOff).not.toHaveBeenCalled();
+    expect(store.remove).not.toHaveBeenCalled();
+  });
+
+  it('hands off with what was confirmed (#1095)', async () => {
+    store.refreshForInstall.mockResolvedValue(checkedRow('left-pad'));
+    const plan = planOf({ advisoryConfirmation: { acknowledgeAdvisoryPackages: ['left-pad'] } });
+
+    await step.run(plan);
+
+    expect(plan.handOff).toHaveBeenCalledWith(
+      expect.anything(),
+      directory,
+      expect.objectContaining({ acknowledgedPackages: ['left-pad'], outcome: 'Checked' }),
+    );
+  });
+
+  // Another server admin ran the check again after this one read the artifact.
+  it('a result replaced since the read is refused with the new names (#1095)', async () => {
+    store.refreshForInstall.mockResolvedValue(checkedRow('minimist'));
+    const plan = planOf({ advisoryConfirmation: { acknowledgeAdvisoryPackages: ['left-pad'] } });
+
+    const refused = await step.run(plan).catch((err: unknown) => err);
+
+    expect(refused).toBeInstanceOf(PluginAdvisoryConfirmationError);
+    expect(refused).toMatchObject({ expectedPackages: ['minimist'], receivedPackages: ['left-pad'] });
+    expect(plan.handOff).not.toHaveBeenCalled();
+  });
+
+  // Another request installed the artifact after this one looked, and a check
+  // run again in between changed what had to be confirmed.
+  it('an advisory refusal answers with the winner, when a concurrent call finished first (#1095)', async () => {
+    store.refreshForInstall.mockResolvedValue(checkedRow('left-pad'));
+    const plan = planOf({ winner: jest.fn().mockResolvedValue('the winner') });
+
+    await expect(step.run(plan)).resolves.toBe('the winner');
+
+    expect(plan.winner).toHaveBeenCalledWith(sha256);
+    expect(plan.handOff).not.toHaveBeenCalled();
+    expect(store.remove).not.toHaveBeenCalled();
+  });
+
+  it('an advisory refusal with no winner is the answer, and the row stays (#1095)', async () => {
+    store.refreshForInstall.mockResolvedValue(checkedRow('left-pad'));
+    const plan = planOf();
+
+    await expect(step.run(plan)).rejects.toBeInstanceOf(PluginAdvisoryConfirmationError);
+
+    // The row's read is mocked over here, so it records nothing.
+    expect(order).toEqual(['authority', 'alreadyDone', 'assertFits', 'resolve', 'winner']);
+    expect(store.remove).not.toHaveBeenCalled();
   });
 
   it('a row that cannot be deleted is logged with the situation, and the result stands (#1367)', async () => {

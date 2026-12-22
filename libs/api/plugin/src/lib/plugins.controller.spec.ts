@@ -762,6 +762,8 @@ describe('PluginsController (delegation)', () => {
         controller.stageUpdate('demo-sink', {
           sha256: ARTIFACT_SHA,
           acknowledgeForbiddenImports: ['axios'],
+          acknowledgeAdvisoryPackages: ['left-pad'],
+          confirmAdvisorySkip: true,
           deepScan: true,
         }),
       );
@@ -771,6 +773,8 @@ describe('PluginsController (delegation)', () => {
         sha256: ARTIFACT_SHA,
         actorId: MOCK_ACTING_USER_ID,
         acknowledgeForbiddenImports: ['axios'],
+        acknowledgeAdvisoryPackages: ['left-pad'],
+        confirmAdvisorySkip: true,
         deepScan: true,
       });
       expect(inventory.getBySlug).toHaveBeenCalledWith('demo-sink', 'de');
@@ -781,6 +785,15 @@ describe('PluginsController (delegation)', () => {
         dataGatewayNameConflict: null,
         warnings: [],
       });
+    });
+
+    it('names the advisory refusal in the staging route description and its 409 (#1095)', () => {
+      const stage = PluginsController.prototype.stageUpdate;
+      const operation = Reflect.getMetadata('swagger/apiOperation', stage) as { description: string };
+      const responses = Reflect.getMetadata('swagger/apiResponse', stage) as Record<string, { description: string }>;
+
+      expect(operation.description).toContain('advisory confirmations are checked first');
+      expect(responses['409']?.description).toContain('PLUGIN_ADVISORY_CONFIRMATION');
     });
 
     it('the update stage response carries warnings (#197)', async () => {

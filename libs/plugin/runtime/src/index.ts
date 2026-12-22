@@ -37,6 +37,9 @@ export * from './lib/features/plugin-feature-state.service';
 export * from './lib/grants/consent-grantability';
 export * from './lib/grants/consent-scope.map';
 export * from './lib/grants/plugin-grant-authority.service';
+// The advisory check's retyped package names are compared as the other
+// confirmations are (#1095).
+export { compareExactReentry } from './lib/install/consent-gates';
 export * from './lib/install/install.errors';
 export * from './lib/install/manifest-enum.maps';
 export * from './lib/install/plugin-installer.service';

@@ -54,6 +54,7 @@ import {
 } from '@bge/plugin';
 import * as pluginArtifacts from '@bge/plugin-artifacts';
 import {
+  PluginAdvisoryConfirmationError,
   PluginArchiveRefusedError,
   PluginArtifactBelongsToAnotherPluginError,
   PluginArtifactChecksumMismatchError,
@@ -857,6 +858,23 @@ describe('PluginExceptionFilter', () => {
       expect(body()['message']).toBe('t:errors.plugin.artifact_not_found');
       expect(body()['sha256']).toBe('c'.repeat(64));
     });
+
+    it.each(['packages', 'skip-required', 'skip-not-needed'] as const)(
+      'renders an advisory confirmation refused for %s as 409 with what is expected (#1095)',
+      (problem) => {
+        filter.catch(new PluginAdvisoryConfirmationError('demo-sink', problem, ['left-pad'], ['minimist']), host);
+
+        expect(rendered().getStatus()).toBe(Http.Conflict);
+        expect(body()).toMatchObject({
+          code: 'PLUGIN_ADVISORY_CONFIRMATION',
+          message: `t:errors.plugin.advisory_confirmation_${problem.replaceAll('-', '_')}`,
+          slug: 'demo-sink',
+          problem,
+          expectedPackages: ['left-pad'],
+          receivedPackages: ['minimist'],
+        });
+      },
+    );
 
     it("renders another plugin's artifact named for an update as 409, naming both plugins (#1096)", () => {
       filter.catch(new PluginArtifactBelongsToAnotherPluginError('demo-sink', 'other-sink', 'c'.repeat(64)), host);

@@ -473,7 +473,9 @@ export class PluginsController {
       'and `activated` says which. The plugin comes back as the inventory serves it, so a staged update shows ' +
       'with the stagingId an update approval or a rejection names. Sending it again once it is done, as a retry ' +
       'or a double click does, answers with what is recorded and changes nothing. A wrong or missing ' +
-      'acknowledgement is a 409 challenge carrying what it expected.',
+      'acknowledgement is a 409 challenge carrying what it expected. The advisory confirmations are checked ' +
+      'first (#1095): a request missing those and others gets the advisory 409, then the next one on the next ' +
+      'try. The artifact response lists everything up front.',
   })
   @ApiOkResponse({ type: StagePluginUpdateResponseDto })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
@@ -496,7 +498,9 @@ export class PluginsController {
       'staged (PluginUpdateActiveArtifactMovedError — stage it again); the update would be activated at once ' +
       'and another DataGateway already has the name its DataGateway would take; or a server admin chose to run ' +
       "the plugin in its own process and the update's category can't run that way " +
-      '(PLUGIN_UPDATE_EXECUTION_MODE_OVERRIDE_UNSUPPORTED — clear the choice first)',
+      '(PLUGIN_UPDATE_EXECUTION_MODE_OVERRIDE_UNSUPPORTED — clear the choice first). ' +
+      'PLUGIN_ADVISORY_CONFIRMATION: what was confirmed about the advisory check does not match what the server ' +
+      'holds (`problem` says how, `expectedPackages` what it expects)',
   })
   @ApiResponse({
     status: Http.UnprocessableEntity,
@@ -522,6 +526,8 @@ export class PluginsController {
             sha256: dto.sha256,
             actorId: this.abilityService.getActingUserId(),
             acknowledgeForbiddenImports: dto.acknowledgeForbiddenImports,
+            acknowledgeAdvisoryPackages: dto.acknowledgeAdvisoryPackages,
+            confirmAdvisorySkip: dto.confirmAdvisorySkip,
             deepScan: dto.deepScan,
           }),
         )

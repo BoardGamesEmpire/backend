@@ -9,11 +9,12 @@ import {
 } from '@bge/plugin';
 import type { PluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import { Injectable, Logger } from '@nestjs/common';
+import type { AdvisoryConfirmation } from '../advisory/advisory-confirmation';
 import { ReceivedArtifactStep } from '../step/received-artifact.step';
 import { PluginArtifactStore } from '../store/plugin-artifact.store';
 import { removeArtifactRowBestEffort } from '../store/remove-artifact-row';
 
-export interface InstallPluginArtifactInput {
+export interface InstallPluginArtifactInput extends AdvisoryConfirmation {
   /** Exact re-entry of every forbidden import static analysis reported. */
   readonly acknowledgeForbiddenImports?: readonly string[];
 
@@ -75,6 +76,10 @@ export class PluginArtifactInstaller {
     return this.step.run<PluginArtifactInstallResult>({
       actorId: input.actorId,
       requestedSha256: input.sha256,
+      advisoryConfirmation: {
+        acknowledgeAdvisoryPackages: input.acknowledgeAdvisoryPackages,
+        confirmAdvisorySkip: input.confirmAdvisorySkip,
+      },
       notServerAdmin: () => new PluginInstallAuthorityError(input.actorId),
       alreadyDone: async (sha256) => {
         const installed = await this.installedFrom(sha256);
@@ -96,8 +101,9 @@ export class PluginArtifactInstaller {
         const installed = await this.installedFrom(sha256);
         return installed === null ? null : { plugin: installed };
       },
-      handOff: (artifact, directory) =>
+      handOff: (artifact, directory, advisoryCheck) =>
         this.installer.install({
+          advisoryCheck,
           directory,
           url: artifact.url ?? undefined,
           registrySlug: artifact.registrySlug ?? undefined,

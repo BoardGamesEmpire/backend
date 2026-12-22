@@ -1,5 +1,6 @@
 import { i18nValidationMessage } from '@bge/i18n';
 import { TransformBoolean } from '@bge/shared';
+import { NPM_PACKAGE_NAME_MAX_LENGTH } from '@boardgamesempire/plugin-analysis';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
@@ -16,6 +17,9 @@ import {
 import { CONSENT_ACT_LOCALE_MAX_LENGTH, CONSENT_ACT_MAX_ANSWERS } from './consent-act.dto';
 import { PLUGIN_ARTIFACT_SHA256_INPUT_MAX_LENGTH } from './post-plugin-artifact.dto';
 import { ShownRiskDto } from './shown-risk.dto';
+
+/** The most packages one request body may name when confirming an advisory check (#1095). */
+export const ADVISORY_PACKAGES_MAX = 1000;
 
 /**
  * Shape-only validation, as on the staged update's approval: whether the sets
@@ -72,6 +76,36 @@ export class InstallPluginDto {
   @IsString({ each: true, message: i18nValidationMessage('validation.each.isString') })
   @IsOptional()
   acknowledgeForbiddenImports?: string[];
+
+  @ApiPropertyOptional({
+    description:
+      'Exact re-entry of every package with a High or Critical advisory: the `advisoryCheck.packagesToReenter` ' +
+      'the artifact read reported.',
+    type: [String],
+    maxItems: ADVISORY_PACKAGES_MAX,
+  })
+  @IsArray({ message: i18nValidationMessage('validation.isArray') })
+  @ArrayMaxSize(ADVISORY_PACKAGES_MAX, { message: i18nValidationMessage('validation.arrayMaxSize') })
+  @IsString({ each: true, message: i18nValidationMessage('validation.each.isString') })
+  @MaxLength(NPM_PACKAGE_NAME_MAX_LENGTH, {
+    each: true,
+    message: i18nValidationMessage('validation.each.maxLength'),
+  })
+  @IsOptional()
+  acknowledgeAdvisoryPackages?: string[];
+
+  @ApiPropertyOptional({
+    description:
+      'Install without an advisory check that failed: send true only when the artifact read reported ' +
+      '`advisoryCheck.skipConfirmationRequired`.',
+    default: false,
+  })
+  // As `deepScan`: the global pipe's implicit conversion would turn a
+  // form-encoded `false` into true.
+  @TransformBoolean()
+  @IsBoolean({ message: i18nValidationMessage('validation.isBoolean') })
+  @IsOptional()
+  confirmAdvisorySkip?: boolean;
 
   @ApiPropertyOptional({
     description: 'Also scan node_modules. Its findings only advise; they never block the install.',

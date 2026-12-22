@@ -40,6 +40,7 @@ import {
 import { Http } from '@status/codes';
 import { from } from 'rxjs';
 import { map, switchMap } from 'rxjs/operators';
+import { presentAdvisoryCheck } from './advisory-check.presentation';
 import { consentActLocale } from './consent-act-locale';
 import {
   hasRegistryEntry,
@@ -71,7 +72,7 @@ const UPLOAD_BODY_SCHEMA = {
 /**
  * The install ingress (#1094): a server admin posts a plugin artifact by link,
  * by upload or from a plugin registry's entry (#1097), reads what it asks for at their own pace, and installs it by
- * naming its checksum. The services behind these routes, and the upload
+ * naming its checksum. They can run its advisory check again meanwhile (#1095). The services behind these routes, and the upload
  * interceptor ahead of the post, check the actor is a server admin before they
  * read a byte, so this edge holds the coarse `manage:plugin` gate and the
  * translation of the request. The actor comes from CLS and never from the
@@ -114,9 +115,11 @@ export class PluginArtifactsController {
       'the one the server admin expects, and the bytes must match it; beside a registry entry it is optional, and ' +
       "must be the entry's. A plugin artifact from a registry entry must carry the slug and version the entry " +
       'lists, and records the registry it came from. The answer is ' +
-      'what the artifact asks for, so the server admin can decide at their own pace: nothing is installed. Posting ' +
-      'the same plugin artifact again answers the same. Unless it is installed, it is kept for 7 days after it was ' +
-      'last posted or last read for an install.',
+      'what the artifact asks for, so the server admin can decide at their own pace: nothing is installed. The ' +
+      "names and versions of the dependencies in its lockfile are looked up in npm's advisory database, and what " +
+      'was found, or why it could not be checked, is in `advisoryCheck`; a failed check does not fail the post. ' +
+      'Posting the same plugin artifact again answers the same, with the check run again. Unless it is installed, ' +
+      'it is kept for 7 days after it was last posted or last read for an install.',
   })
   @ApiConsumes('application/json', 'multipart/form-data')
   @ApiBody({
@@ -214,8 +217,8 @@ export class PluginArtifactsController {
   @ApiOperation({
     summary: 'Read a posted plugin artifact back',
     description:
-      'The same answer as posting it: what the plugin artifact asks for, recomputed from its directory. The ' +
-      'checksum may be in either case. 404 when no plugin artifact with the checksum is waiting, whether it ' +
+      'The same answer as posting it: what the plugin artifact asks for, recomputed from its directory, with ' +
+      'the advisory check last run, which reading does not run again. The checksum may be in either case. 404 when no plugin artifact with the checksum is waiting, whether it ' +
       'expired, was installed or was never posted.',
   })
   @ApiResponse({ status: Http.Ok, type: PluginArtifactResponseDto })
@@ -248,12 +251,50 @@ export class PluginArtifactsController {
   }
 
   @ApiOperation({
+    summary: "Run a posted plugin artifact's advisory check again",
+    description:
+      "Looks the dependencies in the artifact's lockfile up in npm's advisory database again, without the " +
+      'artifact being posted again, and answers as reading it does, with the new `advisoryCheck` (#1095). The new ' +
+      'result replaces the old one, a failed one too, except that a check that fails never replaces a result ' +
+      'written after it began. The expiry of the artifact does not move.',
+  })
+  @ApiResponse({ status: Http.Ok, type: PluginArtifactResponseDto })
+  @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
+  @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
+  @ApiResponse({
+    status: Http.NotFound,
+    description: 'No plugin artifact with this checksum is waiting to be installed',
+  })
+  @ApiResponse({
+    status: Http.UnprocessableEntity,
+    description:
+      'The plugin manifest no longer passes validation on this server (PLUGIN_INSTALL_MANIFEST, with `issues`)',
+  })
+  @ApiResponse({
+    status: Http.ServiceUnavailable,
+    description: 'Static analysis is unavailable on this server; an operator must fix the parser installation',
+  })
+  @CheckPolicies((ability) => ability.can(Action.manage, ResourceType.Plugin))
+  @HttpCode(Http.Ok)
+  @Post('artifacts/:sha256/advisory-check')
+  recheckAdvisories(@Param('sha256') sha256: string) {
+    // Cut as the read cuts it.
+    const asked = sha256.slice(0, PLUGIN_ARTIFACT_SHA256_INPUT_MAX_LENGTH);
+
+    return from(this.receiver.recheckAdvisories(asked, this.abilityService.getActingUserId())).pipe(
+      switchMap((received) => this.presentUnderCeiling(received)),
+    );
+  }
+
+  @ApiOperation({
     summary: 'Install a posted plugin artifact by its checksum',
     description:
       'Installs the plugin artifact the checksum names, with the confirmations its read asked for. Answers 201 ' +
       "with the new plugin's inventory entry. Sending it again once it is installed, as a retry or a double click " +
       'does, answers the same and installs nothing. A wrong or missing confirmation is a 409 challenge carrying ' +
-      'what it expected.',
+      'what it expected. The advisory confirmations are checked first (#1095): a request missing those and ' +
+      'others gets the advisory 409, then the next one on the next try. The artifact response lists everything ' +
+      'up front.',
   })
   @ApiResponse({ status: Http.Created, type: PluginInventoryDetailResponseDto })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
@@ -266,7 +307,9 @@ export class PluginArtifactsController {
     status: Http.Conflict,
     description:
       'A confirmation is missing or wrong, the plugin is already installed, someone reinstalled it at the same ' +
-      "moment, or another DataGateway already has the name a data-gateway plugin's DataGateway would take",
+      "moment, or another DataGateway already has the name a data-gateway plugin's DataGateway would take. " +
+      'PLUGIN_ADVISORY_CONFIRMATION: what was confirmed about the advisory check does not match what the server ' +
+      'holds (`problem` says how, `expectedPackages` what it expects)',
   })
   @ApiResponse({
     status: Http.UnprocessableEntity,
@@ -296,6 +339,8 @@ export class PluginArtifactsController {
           shownRisks: dto.shownRisks,
           confirmCriticalSlugs: dto.confirmCriticalSlugs,
           acknowledgeForbiddenImports: dto.acknowledgeForbiddenImports,
+          acknowledgeAdvisoryPackages: dto.acknowledgeAdvisoryPackages,
+          confirmAdvisorySkip: dto.confirmAdvisorySkip,
           deepScan: dto.deepScan,
           locale: presentationLocale,
         })
@@ -398,6 +443,7 @@ export class PluginArtifactsController {
         scannedFileCount: assessment.analysis.scannedFileCount,
       },
       warnings: [...warnings],
+      advisoryCheck: presentAdvisoryCheck(receipt.advisoryCheck),
       installedPlugin: { state: installedPlugin.state, version: installedPlugin.version },
       update: update === null ? null : this.presentUpdate(update),
     };

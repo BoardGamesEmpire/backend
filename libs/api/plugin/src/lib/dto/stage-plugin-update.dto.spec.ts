@@ -43,6 +43,19 @@ describe('StagePluginUpdateDto', () => {
     ]);
   });
 
+  it('takes the advisory confirmations as the install body does (#1095)', async () => {
+    await expect(
+      invalidProperties({ sha256: SHA, acknowledgeAdvisoryPackages: ['left-pad'], confirmAdvisorySkip: true }),
+    ).resolves.toEqual([]);
+    await expect(invalidProperties({ sha256: SHA, acknowledgeAdvisoryPackages: ['a'.repeat(215)] })).resolves.toEqual([
+      'acknowledgeAdvisoryPackages',
+    ]);
+    await expect(
+      invalidProperties({ sha256: SHA, acknowledgeAdvisoryPackages: Array.from({ length: 1001 }, String) }),
+    ).resolves.toEqual(['acknowledgeAdvisoryPackages']);
+    expect(toDto({ sha256: SHA, confirmAdvisorySkip: 'false' }).confirmAdvisorySkip).toBe(false);
+  });
+
   // As on the install body: implicit conversion would turn a form-encoded
   // 'false' into true.
   it("reads a form-encoded 'false' as false, not true (#1096)", async () => {

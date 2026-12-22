@@ -1,16 +1,22 @@
 import type { PluginArtifact } from '@bge/database';
-import type { PluginDirectoryResolverService, PluginGrantAuthorityService } from '@bge/plugin';
+import type { AdvisoryCheckRecord, PluginDirectoryResolverService, PluginGrantAuthorityService } from '@bge/plugin';
 import { PluginDirectoryNotFoundError } from '@bge/plugin';
 import type { PluginArtifactDirectory, PluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import type { Logger } from '@nestjs/common';
+import type { AdvisoryConfirmation } from '../advisory/advisory-confirmation';
+import { confirmAdvisoryCheck } from '../advisory/advisory-confirmation';
 import { PluginArtifactNotFoundError } from '../artifacts.errors';
 import { parseRequestedSha256 } from '../receive/requested-sha256';
 import type { PluginArtifactStore } from '../store/plugin-artifact.store';
+import { readStoredAdvisoryCheck } from '../store/plugin-artifact.store';
 import { removeArtifactRowBestEffort } from '../store/remove-artifact-row';
 
 /** What one caller of the step does with a received plugin artifact: install it, or stage it as an update. */
 export interface ReceivedArtifactPlan<TResult> {
   readonly actorId: string;
+
+  /** What the server admin confirmed about the artifact's advisory check (#1095). */
+  readonly advisoryConfirmation: AdvisoryConfirmation;
 
   /** The answer when the work is already done, looked for before the row is touched. */
   alreadyDone(sha256: PluginArtifactSha256): Promise<TResult | null>;
@@ -18,10 +24,15 @@ export interface ReceivedArtifactPlan<TResult> {
   /** Refuses an artifact that is not for this caller; its row stays. */
   assertFits?(artifact: PluginArtifact): void;
 
-  /** The warning to log when the look for a winner after a refused hand-off fails; without it, nothing is logged. */
+  /** The warning to log when the look for a winner after a refusal fails; without it, nothing is logged. */
   describeFailedLook?(err: unknown): string;
 
-  handOff(artifact: PluginArtifact, directory: PluginArtifactDirectory): Promise<TResult>;
+  handOff(
+    artifact: PluginArtifact,
+    directory: PluginArtifactDirectory,
+    advisoryCheck: AdvisoryCheckRecord,
+  ): Promise<TResult>;
+
   notServerAdmin(): Error;
   readonly requestedSha256: string;
 
@@ -35,8 +46,10 @@ export interface ReceivedArtifactPlan<TResult> {
 /**
  * The steps that installing a received plugin artifact and staging it as an
  * update share (#1367): authority, the checksum, work already done, the row,
- * its directory, the hand-off to the plugin runtime, and the row's deletion.
- * A refusal keeps the row, so the server admin can try again.
+ * its directory, the advisory confirmations (#1095), the hand-off to the plugin
+ * runtime, and the row's deletion.
+ * A refusal keeps the row, so the server admin can try again. A refusal of the
+ * confirmations or of the hand-off looks for a winner first.
  */
 export class ReceivedArtifactStep {
   constructor(
@@ -85,7 +98,18 @@ export class ReceivedArtifactStep {
 
     let result: TResult;
     try {
-      result = await plan.handOff(artifact, directory);
+      // Against the row as just read, so a check run again since the server
+      // admin read the artifact decides. Ahead of the runtime, whose own
+      // confirmations come after these. Inside the `try`: a concurrent call may
+      // have committed already, and then there is nothing left to confirm
+      // (#1095).
+      const advisoryCheck = confirmAdvisoryCheck(
+        artifact.slug,
+        readStoredAdvisoryCheck(artifact),
+        plan.advisoryConfirmation,
+      );
+
+      result = await plan.handOff(artifact, directory, advisoryCheck);
     } catch (err) {
       const winner = await this.winnerAfterRefusal(plan, sha256);
       if (winner === null) {
