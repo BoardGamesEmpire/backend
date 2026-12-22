@@ -134,6 +134,20 @@ describe('AnalyticsBatchDto (#49)', () => {
     await expect(refusedAt(body({ [field]: value }))).resolves.toEqual([field]);
   });
 
+  // Every check on a list runs, whatever the size check says, so a full body
+  // of entries would hold the server up while each was looked at.
+  it('looks no further into a list that is too long than it takes to refuse it', async () => {
+    const recipients = Array.from({ length: 21 }, (_, index) => `recipient-${index}`);
+    const events = Array.from({ length: 101 }, () => event());
+
+    await expect(
+      keysFor(body({ events: [...events, 'x', { id: 1 }], recipients: [...recipients, 'recipient-0', 5] })),
+    ).resolves.toEqual({
+      'events.arrayMaxSize': 'validation.arrayMaxSize',
+      'recipients.arrayMaxSize': 'validation.arrayMaxSize',
+    });
+  });
+
   it.each([
     ['an object', event()],
     ['a list in a list', [[event()]]],

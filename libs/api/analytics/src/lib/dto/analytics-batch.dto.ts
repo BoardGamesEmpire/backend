@@ -1,5 +1,5 @@
 import { i18nValidationMessage } from '@bge/i18n';
-import { TransformAsSent } from '@bge/shared';
+import { TransformAsSent, TransformCutPast } from '@bge/shared';
 import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
@@ -39,6 +39,7 @@ export class AnalyticsBatchDto {
     example: ['9f2b6c1e4a7d4f0f8c3b5a2e1d9c8b7a'],
   })
   @TransformAsSent()
+  @TransformCutPast(MAX_RECIPIENTS_PER_BATCH)
   @IsArray({ message: i18nValidationMessage('validation.isArray') })
   @ArrayNotEmpty({ message: i18nValidationMessage('validation.arrayNotEmpty') })
   @ArrayMaxSize(MAX_RECIPIENTS_PER_BATCH, { message: i18nValidationMessage('validation.arrayMaxSize') })
@@ -61,6 +62,7 @@ export class AnalyticsBatchDto {
   // Not read as sent: that would hand back the plain objects, and nothing in
   // them would be checked.
   @ApiProperty({ type: [AnalyticsEventDto], minItems: 1, maxItems: MAX_EVENTS_PER_BATCH })
+  @TransformCutPast(MAX_EVENTS_PER_BATCH)
   @IsArray({ message: i18nValidationMessage('validation.isArray') })
   @ArrayNotEmpty({ message: i18nValidationMessage('validation.arrayNotEmpty') })
   @ArrayMaxSize(MAX_EVENTS_PER_BATCH, { message: i18nValidationMessage('validation.arrayMaxSize') })
