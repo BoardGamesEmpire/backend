@@ -84,6 +84,34 @@ driver it still holds, together, then your product's dispose hook. Then the
 process ends. Keep each hook well inside 4 seconds and it fits in both
 modes.
 
+## Writing an analytics sink
+
+An analytics-sink plugin's factory returns an `AnalyticsSink`: a `deliver`
+method, and `recipientPrivacyPolicyUrl`, the privacy policy of whoever
+receives the data. Give an `https:` address without a user name or password,
+or `null` when the server's own operator is the receiver. Apps show it when
+they ask a user to agree. `isAnalyticsSink` is the check the server runs: a
+product it refuses doesn't load, and one whose address later turns invalid is
+left out until it is valid again.
+
+The server calls `deliver` with a batch of events from one device:
+
+- **The server doesn't retry, and doesn't store a batch.** Once it has
+  answered the app, a batch `deliver` rejects, or one your sink never got, is
+  lost. Retry inside your plugin if you need to.
+- **`deliver` must always settle.** A sink with 50 deliveries unfinished gets
+  no more until one of them ends, so give every request it makes a time
+  limit.
+- **A sink isn't told who the user is.** A batch names a device id the app
+  made for this server, and `context.actor` shows your plugin acting for the
+  server, not for a user. Don't try to work out who sent it.
+- **Keep the device id out of your log lines.** The server's logs name its
+  users on other lines, and the device id would let the two be matched.
+- **Changing your manifest's `outboundDomains` makes apps ask for consent
+  again.** A recipient is identified by your plugin's slug and the hosts it
+  sends to. A plugin whose manifest says `"outboundDomains": "configured"`
+  isn't offered to users yet.
+
 ## Building
 
 Run `nx build plugin-contract` to build the library.

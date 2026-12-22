@@ -1177,8 +1177,16 @@ _Avoid_: visibility
 A bug report, crash report or feature request a user sends from the app. The server keeps it and forwards it to its sinks, and staff move it through statuses such as acknowledged, in progress and resolved.
 _Avoid_: feedback as a countable noun, ticket; issue (the copy made in an outside tracker)
 
+**Analytics event**:
+Something a user did in the app, such as adding a game to their collection, sent without saying who they are. Only users who agreed send any.
+_Avoid_: event on its own (a gathering), telemetry, tracking
+
+**Analytics recipient**:
+Who receives analytics events from a server, as shown to users when they are asked to agree. Each running analytics sink is one.
+_Avoid_: recipient on its own (a share's), provider
+
 **Sink**:
-A place feedback reports are forwarded to, such as the server's own database or, planned, an issue tracker or chat channel; choosing sinks per household is planned too.
+A place the server forwards feedback reports or analytics events to, such as the server's own database or, planned, an issue tracker or chat channel; choosing sinks per household is planned too.
 _Avoid_: driver, destination
 
 **Forwarding**:
