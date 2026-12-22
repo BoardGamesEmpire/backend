@@ -1,5 +1,5 @@
 import { PluginCategory } from '@bge/database';
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 /**
  * The core areas this server offers (#78), worked out by the server from its
@@ -52,6 +52,35 @@ export class RunningServerPluginDto {
   displayName!: string;
 }
 
+/** Who receives analytics events from this server, as a user is asked to agree to it (#49). */
+export class AnalyticsRecipientDto {
+  @ApiProperty({
+    description:
+      'Opaque id to record consent against and to name in `POST /api/analytics/events`. A recipient whose id ' +
+      'has changed sends somewhere else, so consent must be asked for again.',
+    example: '9f2b6c1e4a7d4f0f8c3b5a2e1d9c8b7a',
+  })
+  id!: string;
+
+  @ApiProperty({
+    description:
+      "The recipient's display name in the request's language, or in the server's default language when the " +
+      'plugin does not provide that one',
+    example: 'PostHog',
+  })
+  displayName!: string;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description:
+      "The privacy policy of whoever receives the data, not this server's. Null when that is the server's own " +
+      "operator, and the server's own privacy policy then applies.",
+    example: 'https://example.org/privacy',
+  })
+  recipientPrivacyPolicyUrl!: string | null;
+}
+
 /**
  * Signed-in server discovery (#78): what a server tells a signed-in client
  * about itself beyond the bge-identity document at `/.well-known/bge-identity`.
@@ -77,4 +106,12 @@ export class ServerDiscoveryDto {
     description: 'The plugins running on this server at server scope, ordered by slug',
   })
   serverPlugins!: RunningServerPluginDto[];
+
+  @ApiPropertyOptional({
+    type: [AnalyticsRecipientDto],
+    description:
+      'Who receives analytics events from this server, ordered by plugin slug. Left out when there is nobody, ' +
+      'and a client reads a missing key as analytics off.',
+  })
+  analyticsRecipients?: AnalyticsRecipientDto[];
 }

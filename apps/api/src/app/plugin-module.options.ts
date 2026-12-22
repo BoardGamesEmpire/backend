@@ -1,4 +1,5 @@
-import { categoriesLoadedBy } from '@bge/database';
+import { analyticsSinkProductCheck } from '@bge/analytics-host';
+import { categoriesLoadedBy, PluginCategory } from '@bge/database';
 import { FALLBACK_LOCALE } from '@bge/i18n';
 import type { PluginModuleOptions } from '@bge/plugin';
 import { BGE_VERSION } from '@bge/version';
@@ -19,6 +20,9 @@ export function apiPluginModuleOptions(config: ConfigService): PluginModuleOptio
     // hosts, as `roleLoading` decides: a category added later loads here
     // unless it is given to another process role.
     loadCategories: categoriesLoadedBy(PROCESS_ROLE),
+    // A product the api couldn't deliver to quarantines its plugin at load,
+    // rather than failing the first batch (#49).
+    productChecks: { [PluginCategory.AnalyticsSink]: analyticsSinkProductCheck },
     // Build-time codegen constant (`@bge/version`) — the version is a
     // property of the artifact, not of the environment it runs in.
     bgeVersion: BGE_VERSION,
