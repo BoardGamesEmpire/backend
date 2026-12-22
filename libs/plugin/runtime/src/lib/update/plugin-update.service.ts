@@ -43,7 +43,9 @@ import { planServerAcceptance, planServerApproval, staleShownRisks } from '../co
 import { writeConsentAct } from '../consent/write-consent-act';
 import { householdSwitchSnapshot, userSwitchSnapshot } from '../events/plugin-event-snapshots';
 import type {
+  AcceptedAtActivation,
   ActivatedRelease,
+  AdvisoryCheckRecord,
   ChangedDecisionRecord,
   DeletedPreConsentRecord,
   GrantedPermissionRecord,
@@ -201,6 +203,13 @@ interface ResolvedPendingApproval extends ResolvedPendingUpdate {
 export interface PluginUpdateStageInput {
   /** Exact re-entry of every forbidden import specifier analysis reported on the NEW version — the same acknowledgement install demands. */
   readonly acknowledgeForbiddenImports?: readonly string[];
+
+  /**
+   * The advisory check of the plugin artifact, with what the server admin
+   * confirmed about it (#1095). Recorded on the update's event and nothing
+   * else: whoever hands it over has already enforced the confirmations.
+   */
+  readonly advisoryCheck?: AdvisoryCheckRecord;
 
   /** Admin opt-in: extend static analysis into node_modules; findings advisory only. */
   readonly deepScan?: boolean;
@@ -805,7 +814,14 @@ export class PluginUpdateService {
       });
 
       if (outcome !== null) {
-        this.emitActivation(plugin, outcome, provenance, next, initiatedAt);
+        this.emitActivation(
+          plugin,
+          outcome,
+          provenance,
+          next,
+          { acknowledgedForbiddenImports, advisoryCheck: input.advisoryCheck ?? null },
+          initiatedAt,
+        );
         this.logger.log(
           `Plugin '${plugin.slug}' updated ${plugin.version} → ${next.manifest.version} without staged consent ` +
             `(no server-gating escalation); restart required to load the new code`,
@@ -882,6 +898,7 @@ export class PluginUpdateService {
         provenance,
         comparison.escalations,
         acknowledgedForbiddenImports,
+        input.advisoryCheck ?? null,
         initiatedAt,
       ),
     );
@@ -1075,7 +1092,8 @@ export class PluginUpdateService {
 
     // The set worked out inside the transaction, not the one above: the
     // event must describe what was actually granted.
-    this.emitActivation(plugin, outcome, provenance, next, initiatedAt);
+    // Nothing was accepted here: the staging's own event holds what was.
+    this.emitActivation(plugin, outcome, provenance, next, null, initiatedAt);
     this.logger.log(
       `Plugin '${plugin.slug}' update approved: ${plugin.version} → ${next.manifest.version}, ` +
         `${outcome.acceptedGrants.length} server consent decision(s) written under act ${act.id}, ` +
@@ -2182,6 +2200,7 @@ export class PluginUpdateService {
     outcome: ActivationOutcome,
     provenance: PluginProvenance,
     next: PluginManifestValidationResult,
+    accepted: AcceptedAtActivation | null,
     initiatedAt: Date,
   ): void {
     // The set worked out inside the transaction: a decision that landed since
@@ -2210,6 +2229,7 @@ export class PluginUpdateService {
         grantedPermissions,
         outcome.changedDecisions,
         outcome.act?.id ?? null,
+        accepted,
         initiatedAt,
       ),
     );

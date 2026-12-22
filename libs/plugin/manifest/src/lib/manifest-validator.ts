@@ -234,7 +234,7 @@ const buildMetadataHintFor = (canonicalVersion: string): string => {
  * the install pipeline, Phase C / #84): `declares[]` collision against the
  * `Permission` table, existence of external `checks[].slug` entries
  * (surfaced via `externalPermissionChecks`), admin denial of required
- * permissions (#60), installer authority, static analysis, npm audit.
+ * permissions (#60), installer authority, static analysis, the advisory check.
  */
 export const validatePluginManifest = (
   input: unknown,

@@ -3,7 +3,7 @@
 /// MutationEvent produces — the double-write is INTENTIONAL:
 /// AuditLog is swept by retention and shaped as {before,after} diffs;
 /// this table is never swept and carries event-specific payloads
-/// (provenance, granted permissions, npm-audit findings, error detail).
+/// (provenance, granted permissions, advisory checks, error detail).
 ///
 /// No relations ON PURPOSE: rows must survive plugin uninstall and
 /// principal deletion, hence the denormalized pluginSlug and plain-String

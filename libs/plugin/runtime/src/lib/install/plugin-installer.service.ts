@@ -33,7 +33,7 @@ import { PluginConsentActStaleError } from '../consent/plugin-consent-act.errors
 import type { ShownRisk } from '../consent/plugin-consent-act.types';
 import { planServerAcceptance, staleShownRisks } from '../consent/server-acceptance';
 import { writeConsentAct } from '../consent/write-consent-act';
-import type { GrantedPermissionRecord, PluginProvenance } from '../events/plugin.events';
+import type { AdvisoryCheckRecord, GrantedPermissionRecord, PluginProvenance } from '../events/plugin.events';
 import { PluginInstalledEvent } from '../events/plugin.events';
 import { PluginExecutionPolicy } from '../execution/plugin-execution-policy.service';
 import { PluginGrantAuthorityService } from '../grants/plugin-grant-authority.service';
@@ -80,6 +80,13 @@ export interface PluginInstallInput {
    * violation appearing in a later tarball cannot ride an old acceptance.
    */
   readonly acknowledgeForbiddenImports?: readonly string[];
+
+  /**
+   * The advisory check of the plugin artifact, with what the server admin
+   * confirmed about it (#1095). Recorded on the installed event and nothing
+   * else: whoever hands it over has already enforced the confirmations.
+   */
+  readonly advisoryCheck?: AdvisoryCheckRecord;
 
   /** Exact re-entry of every Critical + required permission slug. */
   readonly confirmCriticalSlugs?: readonly string[];
@@ -297,6 +304,7 @@ export class PluginInstallerService {
       serverChecks,
       analysis,
       acknowledgedForbiddenImports,
+      input.advisoryCheck ?? null,
       persisted.act.id,
       initiatedAt,
     );
@@ -789,6 +797,7 @@ export class PluginInstallerService {
     serverChecks: readonly NormalizedPermissionRequest[],
     analysis: StaticAnalysisReport,
     acknowledgedForbiddenImports: readonly string[],
+    advisoryCheck: AdvisoryCheckRecord | null,
     actId: string,
     initiatedAt: Date,
   ): void {
@@ -814,9 +823,7 @@ export class PluginInstallerService {
       {
         provenance,
         grantedPermissions,
-        // npm audit consultation is the #84 pipeline's step; it extends this
-        // context with findings when it lands.
-        auditFindings: null,
+        advisoryCheck,
         // Includes any forbidden findings the admin accepted below — an
         // overridden install must record what it let through, not a report
         // filtered down to look clean.

@@ -10,7 +10,12 @@ import type {
   UserPlugin,
 } from '@bge/database';
 import { ResourceType } from '@bge/database';
-import type { StaticAnalysisFinding } from '@boardgamesempire/plugin-analysis';
+import type {
+  AdvisoryFailure,
+  AdvisoryFinding,
+  AdvisoryOutcome,
+  StaticAnalysisFinding,
+} from '@boardgamesempire/plugin-analysis';
 import type { PluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import { PluginEvent } from '@boardgamesempire/plugin-contract';
 import type { PluginConsentScopeValue } from '@boardgamesempire/plugin-manifest';
@@ -61,13 +66,42 @@ export interface GrantedPermissionRecord {
 }
 
 /**
- * Minimal npm-advisory finding recorded alongside an install (#84 step 5).
- * Shape intentionally small; #84 owns the full report and may extend this.
+ * The advisory check a plugin artifact was installed or staged on, and what
+ * the server admin confirmed about it (#1095). The install and update events
+ * keep it, since the artifact's row that held the result is deleted.
  */
-export interface NpmAuditFinding {
-  readonly advisoryUrl: string;
-  readonly module: string;
-  readonly severity: 'low' | 'moderate' | 'high' | 'critical';
+export interface AdvisoryCheckRecord {
+  /** The packages with a High or Critical advisory that the server admin retyped, sorted. */
+  readonly acknowledgedPackages: readonly string[];
+
+  /** When the check ran, as an ISO 8601 time. */
+  readonly checkedAt: string;
+
+  /** Why the check failed; null unless its outcome is `Failed`. */
+  readonly failure: AdvisoryFailure | null;
+
+  /** What npm listed: empty when it listed nothing, null when it was not consulted (#84). */
+  readonly findings: readonly AdvisoryFinding[] | null;
+
+  readonly outcome: AdvisoryOutcome;
+
+  /** True when the check failed and the server admin confirmed going on without it. */
+  readonly skipConfirmed: boolean;
+
+  /** The status npm answered with, for a check that failed on one; null otherwise. */
+  readonly upstreamStatus: number | null;
+}
+
+/**
+ * What the server admin accepted when an update activated as it was staged,
+ * with no staged event to hold it (#1095).
+ */
+export interface AcceptedAtActivation {
+  /** Forbidden import specifiers the staging admin accepted on the new version. */
+  readonly acknowledgedForbiddenImports: readonly string[];
+
+  /** Null when the caller of the staging passed no check. */
+  readonly advisoryCheck: AdvisoryCheckRecord | null;
 }
 
 type PluginInstalledSnapshot = Readonly<Pick<Plugin, 'id' | 'slug' | 'version' | 'category' | 'scope' | 'enabled'>>;
@@ -75,9 +109,9 @@ type PluginInstalledSnapshot = Readonly<Pick<Plugin, 'id' | 'slug' | 'version' |
 /**
  * The install-specific context an installed event carries beyond the row
  * snapshot. A single object rather than a growing positional tail: the
- * pipeline has already added static-analysis findings and the override
- * record, and #84's npm audit step extends this shape too — each of those
- * would otherwise be another argument nobody can read at the call site.
+ * pipeline has added static-analysis findings, the override record and the
+ * advisory check, and each of those would otherwise be another argument nobody
+ * can read at the call site.
  * Reads stay flat (`event.provenance`), so consumers are unaffected.
  */
 export interface PluginInstallAuditContext {
@@ -100,8 +134,8 @@ export interface PluginInstallAuditContext {
    */
   readonly actId: string;
 
-  /** npm advisory findings acknowledged at install, `null` when no lockfile was present (#84). */
-  readonly auditFindings: readonly NpmAuditFinding[] | null;
+  /** The advisory check the artifact was installed on (#1095), or null when the install was handed none. */
+  readonly advisoryCheck: AdvisoryCheckRecord | null;
 
   /** Server-consentable permissions granted by the installing admin. */
   readonly grantedPermissions: readonly GrantedPermissionRecord[];
@@ -121,7 +155,7 @@ export class PluginInstalledEvent extends MutationEvent<Plugin> {
   readonly subjectId: string;
   readonly provenance: PluginProvenance;
   readonly grantedPermissions: readonly GrantedPermissionRecord[];
-  readonly auditFindings: readonly NpmAuditFinding[] | null;
+  readonly advisoryCheck: AdvisoryCheckRecord | null;
   readonly staticAnalysis: readonly StaticAnalysisFinding[];
   readonly acknowledgedForbiddenImports: readonly string[];
   readonly actId: string;
@@ -131,7 +165,7 @@ export class PluginInstalledEvent extends MutationEvent<Plugin> {
     this.subjectId = after.id;
     this.provenance = context.provenance;
     this.grantedPermissions = context.grantedPermissions;
-    this.auditFindings = context.auditFindings;
+    this.advisoryCheck = context.advisoryCheck;
     this.staticAnalysis = context.staticAnalysis;
     this.acknowledgedForbiddenImports = context.acknowledgedForbiddenImports;
     this.actId = context.actId;
@@ -322,6 +356,8 @@ export class PluginUpdatePendingEvent extends MutationEvent<Plugin> {
     public readonly escalations: readonly UpdateEscalation[],
     /** Forbidden import specifiers the staging admin explicitly accepted on the NEW version. */
     public readonly acknowledgedForbiddenImports: readonly string[],
+    /** The advisory check the artifact was staged on (#1095), or null when the staging was handed none. */
+    public readonly advisoryCheck: AdvisoryCheckRecord | null,
     initiatedAt: Date,
   ) {
     super(before, after, initiatedAt);
@@ -404,6 +440,12 @@ export class PluginUpdateApprovedEvent extends MutationEvent<Plugin> {
      * was recorded.
      */
     public readonly actId: string | null,
+    /**
+     * What the server admin accepted, when the update activated as it was
+     * staged (#1095). Null when an approval answered a staged update, whose own
+     * event holds it.
+     */
+    public readonly accepted: AcceptedAtActivation | null,
     initiatedAt: Date,
   ) {
     super(before, after, initiatedAt);
