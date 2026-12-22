@@ -1,5 +1,5 @@
 ---
-updated: 2026-12-21
+updated: 2026-12-22
 ---
 
 # Privacy policy
@@ -56,7 +56,7 @@ Some features send data to other services. This happens only in these cases:
 - **You link your Steam account.** The server sends you to Steam to sign in. Steam tells the server your SteamID, and the server asks Steam to confirm the answer is genuine.
 - **You link your BoardGameGeek account.** The server asks BoardGameGeek, through the DataGateway the server admins added, whether the username exists.
 - **A plugin sends data out.** Plugins the server admins install can send data to other services. They do so only with the permissions consented to them, and only to addresses the server allows.
-- **You agree to share analytics.** The app asks first, and names who receives them. If you agree, it sends the server what you did in the app, such as adding a game, with an id made for your device. The server passes that on to the receivers you agreed to. It doesn't tell them who you are, and it doesn't keep what you sent or record that the id is yours.
+- **You agree to share analytics.** The app asks first, and names who receives them. If you agree, it sends the server what you did in the app, such as adding a game, with an id made for your device. The server passes that on to the receivers you agreed to, without adding your name or your account. It relies on the app to leave personal details out of what it sends. Once it has passed the data on, the server keeps no copy, and it doesn't record that the id is yours. The receivers may keep what they get. The operator can be one of them, and may keep it on this server.
 - **The operator sends out logs and monitoring data.** The operator can have the server send its logs and monitoring data to a monitoring service they choose.
 
 ## Who can see it
