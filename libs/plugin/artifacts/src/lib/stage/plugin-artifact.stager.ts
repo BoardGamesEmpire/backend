@@ -1,7 +1,6 @@
 import type { Plugin } from '@bge/database';
 import { DatabaseService } from '@bge/database';
 import {
-  PluginDirectoryNotFoundError,
   PluginDirectoryResolverService,
   PluginGrantAuthorityService,
   PluginUpdateAuthorityError,
@@ -12,13 +11,12 @@ import {
   PluginUpdateTombstonedError,
   PluginUpdateUnknownCorePermissionError,
 } from '@bge/plugin';
-import type { PluginArtifactDirectory, PluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
+import type { PluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import type { ManifestWarning } from '@boardgamesempire/plugin-manifest';
 import { Injectable, Logger } from '@nestjs/common';
-import { PluginArtifactBelongsToAnotherPluginError, PluginArtifactNotFoundError } from '../artifacts.errors';
-import { parseRequestedSha256 } from '../receive/requested-sha256';
+import { PluginArtifactBelongsToAnotherPluginError } from '../artifacts.errors';
+import { ReceivedArtifactStep } from '../step/received-artifact.step';
 import { PluginArtifactStore } from '../store/plugin-artifact.store';
-import { removeArtifactRowBestEffort } from '../store/remove-artifact-row';
 
 export interface StagePluginArtifactInput {
   /** Exact re-entry of every forbidden import static analysis reported on the new version. */
@@ -79,126 +77,70 @@ export interface PluginArtifactStagingResult {
 @Injectable()
 export class PluginArtifactStager {
   private readonly logger = new Logger(PluginArtifactStager.name);
+  private readonly step: ReceivedArtifactStep;
 
   constructor(
-    private readonly store: PluginArtifactStore,
+    store: PluginArtifactStore,
     private readonly updates: PluginUpdateService,
-    private readonly directories: PluginDirectoryResolverService,
-    private readonly authority: PluginGrantAuthorityService,
+    directories: PluginDirectoryResolverService,
+    authority: PluginGrantAuthorityService,
     private readonly db: DatabaseService,
-  ) {}
+  ) {
+    this.step = new ReceivedArtifactStep(store, directories, authority, this.logger);
+  }
 
-  async stage(input: StagePluginArtifactInput): Promise<PluginArtifactStagingResult> {
-    // Before anything is read: refreshing the artifact's row moves its
-    // expiry, which only a server admin may do. The staging checks again.
-    if (!(await this.authority.isServerAdmin(input.actorId))) {
-      throw new PluginUpdateAuthorityError(input.actorId);
-    }
+  stage(input: StagePluginArtifactInput): Promise<PluginArtifactStagingResult> {
+    return this.step.run<PluginArtifactStagingResult>({
+      actorId: input.actorId,
+      requestedSha256: input.sha256,
+      notServerAdmin: () => new PluginUpdateAuthorityError(input.actorId),
+      // A plugin that is missing or uninstalled is refused here, before the
+      // artifact's row is touched.
+      alreadyDone: async (sha256) => {
+        const plugin = await this.db.plugin.findUnique({ where: { slug: input.slug } });
+        if (plugin === null) {
+          throw new PluginUpdatePluginNotFoundError(input.slug);
+        }
 
-    const sha256 = parseRequestedSha256(input.sha256);
-    if (sha256 === null) {
-      throw new PluginArtifactNotFoundError(input.sha256);
-    }
+        if (plugin.uninstalledAt !== null) {
+          throw new PluginUpdateTombstonedError(plugin.slug, plugin.uninstalledAt);
+        }
 
-    const plugin = await this.db.plugin.findUnique({ where: { slug: input.slug } });
-    if (plugin === null) {
-      throw new PluginUpdatePluginNotFoundError(input.slug);
-    }
-
-    if (plugin.uninstalledAt !== null) {
-      throw new PluginUpdateTombstonedError(plugin.slug, plugin.uninstalledAt);
-    }
-
-    // The first staging deleted the artifact's row, so a repeat would answer
-    // not found: look at what the plugin already has first.
-    const done = await this.alreadyDone(plugin, sha256);
-    if (done !== null) {
-      return done;
-    }
-
-    // The refresh moves the expiry forward as it reads the row, so a sweep
-    // running during the staging keeps the artifact's directory. An expired
-    // row reads as absent.
-    const artifact = await this.store.refreshForInstall(sha256, new Date());
-    if (artifact === null) {
-      // A concurrent staging of the same checksum may have committed and
-      // deleted the row since the read above: the staging is done all the
-      // same.
-      const winner = await this.winner(input.slug, sha256);
-      if (winner !== null) {
-        return winner;
-      }
-
-      throw new PluginArtifactNotFoundError(sha256);
-    }
-
-    if (artifact.slug !== plugin.slug) {
+        return this.doneFor(plugin, sha256);
+      },
+      winner: (sha256) => this.winner(input.slug, sha256),
       // The row stays: it may yet install or update the plugin it is for.
-      throw new PluginArtifactBelongsToAnotherPluginError(plugin.slug, artifact.slug, sha256);
-    }
+      assertFits: (artifact) => {
+        if (artifact.slug !== input.slug) {
+          throw new PluginArtifactBelongsToAnotherPluginError(input.slug, artifact.slug, artifact.sha256);
+        }
+      },
+      handOff: async (artifact, directory) => {
+        const result = await this.updates.stage({
+          directory,
+          url: artifact.url ?? undefined,
+          registrySlug: artifact.registrySlug ?? undefined,
+          initiatorId: input.actorId,
+          acknowledgeForbiddenImports: input.acknowledgeForbiddenImports,
+          deepScan: input.deepScan,
+        });
 
-    let directory: PluginArtifactDirectory;
-    try {
-      directory = await this.directories.resolve(artifact.slug, sha256);
-    } catch (err) {
-      if (err instanceof PluginDirectoryNotFoundError) {
-        // A row without its directory can never be staged: drop it.
-        await removeArtifactRowBestEffort(this.store, this.logger, sha256, "The plugin artifact's directory is gone");
-        throw new PluginArtifactNotFoundError(sha256);
-      }
-
-      throw err;
-    }
-
-    let staged: PluginArtifactStagingResult;
-    try {
-      const result = await this.updates.stage({
-        directory,
-        url: artifact.url ?? undefined,
-        registrySlug: artifact.registrySlug ?? undefined,
-        initiatorId: input.actorId,
-        acknowledgeForbiddenImports: input.acknowledgeForbiddenImports,
-        deepScan: input.deepScan,
-      });
-
-      staged = {
-        plugin: result.plugin,
-        activated: result.activated,
-        dataGatewayNameConflict: result.dataGatewayNameConflict,
-        warnings: result.warnings,
-      };
-    } catch (err) {
-      // A concurrent staging of the same checksum, as from a double click,
-      // committed first, so this one was refused: the staging is done all the
-      // same. While the plugin neither has this checksum staged nor runs it,
-      // the refusal is the answer, whatever it was, and the artifact's row
-      // stays so the server admin can try again. A look for a winner that
-      // fails leaves the refusal as the answer, and a warning as its trace.
-      const winner = await this.winner(input.slug, sha256).catch((readErr: unknown) => {
-        this.logger.warn(
-          `Staging an update of plugin '${input.slug}' was refused, and the look for a staging that won failed: ${
-            readErr instanceof Error ? readErr.message : String(readErr)
-          }`,
-        );
-
-        return null;
-      });
-      if (winner === null) {
-        throw err;
-      }
-
-      return winner;
-    }
-
-    // The staged update names the directory from here, whatever happens next.
-    await removeArtifactRowBestEffort(
-      this.store,
-      this.logger,
-      sha256,
-      staged.activated ? `Plugin '${plugin.slug}' now runs this artifact` : `Plugin '${plugin.slug}' has it staged`,
-    );
-
-    return staged;
+        return {
+          plugin: result.plugin,
+          activated: result.activated,
+          dataGatewayNameConflict: result.dataGatewayNameConflict,
+          warnings: result.warnings,
+        };
+      },
+      // A refused staging leaves its row, so a failed look for a winner is worth a trace.
+      describeFailedLook: (err) =>
+        `Staging an update of plugin '${input.slug}' was refused, and the look for a staging that won failed: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      // The staged update names the directory from here, whatever happens next.
+      situation: (staged) =>
+        staged.activated ? `Plugin '${input.slug}' now runs this artifact` : `Plugin '${input.slug}' has it staged`,
+    });
   }
 
   /**
@@ -208,7 +150,7 @@ export class PluginArtifactStager {
    * assessment reports these two artifacts as `active_version` and
    * `staged_update_waiting`, which for any other artifact are refusals (#1096).
    */
-  private async alreadyDone(plugin: Plugin, sha256: PluginArtifactSha256): Promise<PluginArtifactStagingResult | null> {
+  private async doneFor(plugin: Plugin, sha256: PluginArtifactSha256): Promise<PluginArtifactStagingResult | null> {
     if (plugin.pendingSha256 === sha256) {
       return {
         plugin,
@@ -238,7 +180,7 @@ export class PluginArtifactStager {
       return null;
     }
 
-    return this.alreadyDone(plugin, sha256);
+    return this.doneFor(plugin, sha256);
   }
 
   /**

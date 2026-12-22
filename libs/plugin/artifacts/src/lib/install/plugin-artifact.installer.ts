@@ -2,16 +2,14 @@ import type { Plugin } from '@bge/database';
 import { DatabaseService } from '@bge/database';
 import type { PluginInstallResult, ShownRisk } from '@bge/plugin';
 import {
-  PluginDirectoryNotFoundError,
   PluginDirectoryResolverService,
   PluginGrantAuthorityService,
   PluginInstallAuthorityError,
   PluginInstallerService,
 } from '@bge/plugin';
-import type { PluginArtifactDirectory, PluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
+import type { PluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import { Injectable, Logger } from '@nestjs/common';
-import { PluginArtifactNotFoundError } from '../artifacts.errors';
-import { parseRequestedSha256 } from '../receive/requested-sha256';
+import { ReceivedArtifactStep } from '../step/received-artifact.step';
 import { PluginArtifactStore } from '../store/plugin-artifact.store';
 import { removeArtifactRowBestEffort } from '../store/remove-artifact-row';
 
@@ -61,103 +59,61 @@ export type PluginArtifactInstallResult = Pick<PluginInstallResult, 'plugin'>;
 @Injectable()
 export class PluginArtifactInstaller {
   private readonly logger = new Logger(PluginArtifactInstaller.name);
+  private readonly step: ReceivedArtifactStep;
 
   constructor(
     private readonly store: PluginArtifactStore,
     private readonly installer: PluginInstallerService,
-    private readonly directories: PluginDirectoryResolverService,
-    private readonly authority: PluginGrantAuthorityService,
+    directories: PluginDirectoryResolverService,
+    authority: PluginGrantAuthorityService,
     private readonly db: DatabaseService,
-  ) {}
+  ) {
+    this.step = new ReceivedArtifactStep(store, directories, authority, this.logger);
+  }
 
-  async install(input: InstallPluginArtifactInput): Promise<PluginArtifactInstallResult> {
-    // Before the row is touched: refreshing it moves its expiry, which only a
-    // server admin may do. The runtime install checks again.
-    if (!(await this.authority.isServerAdmin(input.actorId))) {
-      throw new PluginInstallAuthorityError(input.actorId);
-    }
+  install(input: InstallPluginArtifactInput): Promise<PluginArtifactInstallResult> {
+    return this.step.run<PluginArtifactInstallResult>({
+      actorId: input.actorId,
+      requestedSha256: input.sha256,
+      notServerAdmin: () => new PluginInstallAuthorityError(input.actorId),
+      alreadyDone: async (sha256) => {
+        const installed = await this.installedFrom(sha256);
+        if (installed === null) {
+          return null;
+        }
 
-    const sha256 = parseRequestedSha256(input.sha256);
-    if (sha256 === null) {
-      throw new PluginArtifactNotFoundError(input.sha256);
-    }
+        // A row posted again since has nothing left to install.
+        await removeArtifactRowBestEffort(
+          this.store,
+          this.logger,
+          sha256,
+          `Plugin '${installed.slug}' is already installed from this artifact`,
+        );
 
-    // The first install deleted the artifact's row, so a repeat would answer
-    // not found: look for the plugin it installed first.
-    const installed = await this.installedFrom(sha256);
-    if (installed !== null) {
-      // A row posted again since has nothing left to install.
-      await this.removeRow(sha256, `Plugin '${installed.slug}' is already installed from this artifact`);
-      return { plugin: installed };
-    }
-
-    // The refresh moves the expiry forward as it reads the row, so a sweep
-    // running during the install keeps the artifact's directory. An expired
-    // row reads as absent.
-    const artifact = await this.store.refreshForInstall(sha256, new Date());
-    if (artifact === null) {
-      // A concurrent install of the same checksum may have committed and
-      // deleted the row since the look above: the install is done all the
-      // same.
-      const winner = await this.installedFrom(sha256);
-      if (winner !== null) {
-        return { plugin: winner };
-      }
-
-      throw new PluginArtifactNotFoundError(sha256);
-    }
-
-    let directory: PluginArtifactDirectory;
-    try {
-      directory = await this.directories.resolve(artifact.slug, sha256);
-    } catch (err) {
-      if (err instanceof PluginDirectoryNotFoundError) {
-        // A row without its directory can never install: drop it.
-        await this.removeRow(sha256, "The plugin artifact's directory is gone");
-        throw new PluginArtifactNotFoundError(sha256);
-      }
-
-      throw err;
-    }
-
-    let result: PluginArtifactInstallResult;
-    try {
-      result = await this.installer.install({
-        directory,
-        url: artifact.url ?? undefined,
-        registrySlug: artifact.registrySlug ?? undefined,
-        installerId: input.actorId,
-        shownRisks: input.shownRisks,
-        confirmCriticalSlugs: input.confirmCriticalSlugs,
-        acknowledgeForbiddenImports: input.acknowledgeForbiddenImports,
-        deepScan: input.deepScan,
-        locale: input.locale,
-      });
-    } catch (err) {
-      // A concurrent install of the same checksum, as from a double click,
-      // committed first, so this one hit its conflict: the install is done
-      // all the same. While no plugin runs the checksum, the failure is the
-      // answer, whatever it was.
-      const winner = await this.installedFrom(sha256).catch(() => null);
-      if (winner === null) {
-        throw err;
-      }
-
-      return { plugin: winner };
-    }
-
-    // The plugin is installed whatever happens here.
-    await this.removeRow(sha256, `Plugin '${result.plugin.slug}' is installed`);
-
-    return result;
+        return { plugin: installed };
+      },
+      winner: async (sha256) => {
+        const installed = await this.installedFrom(sha256);
+        return installed === null ? null : { plugin: installed };
+      },
+      handOff: (artifact, directory) =>
+        this.installer.install({
+          directory,
+          url: artifact.url ?? undefined,
+          registrySlug: artifact.registrySlug ?? undefined,
+          installerId: input.actorId,
+          shownRisks: input.shownRisks,
+          confirmCriticalSlugs: input.confirmCriticalSlugs,
+          acknowledgeForbiddenImports: input.acknowledgeForbiddenImports,
+          deepScan: input.deepScan,
+          locale: input.locale,
+        }),
+      situation: (result) => `Plugin '${result.plugin.slug}' is installed`,
+    });
   }
 
   /** The living plugin that runs this checksum, if any. */
   private installedFrom(sha256: PluginArtifactSha256): Promise<Plugin | null> {
     return this.db.plugin.findFirst({ where: { installedSha256: sha256, uninstalledAt: null } });
-  }
-
-  private removeRow(sha256: PluginArtifactSha256, situation: string): Promise<void> {
-    return removeArtifactRowBestEffort(this.store, this.logger, sha256, situation);
   }
 }

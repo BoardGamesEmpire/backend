@@ -1,0 +1,181 @@
+import type { PluginArtifact } from '@bge/database';
+import type { PluginDirectoryResolverService, PluginGrantAuthorityService } from '@bge/plugin';
+import { PluginDirectoryNotFoundError } from '@bge/plugin';
+import type { PluginArtifactDirectory } from '@boardgamesempire/plugin-contract';
+import { buildPluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
+import { Logger } from '@nestjs/common';
+import { join } from 'node:path';
+import { PluginArtifactNotFoundError } from '../artifacts.errors';
+import type { PluginArtifactStore } from '../store/plugin-artifact.store';
+import type { ReceivedArtifactPlan } from './received-artifact.step';
+import { ReceivedArtifactStep } from './received-artifact.step';
+
+describe('ReceivedArtifactStep (#1367)', () => {
+  const sha256 = buildPluginArtifactSha256('a');
+  const rootDir = join('/plugins', 'demo-sink', sha256);
+  const directory: PluginArtifactDirectory = {
+    slug: 'demo-sink',
+    sha256,
+    rootDir,
+    manifestPath: join(rootDir, 'manifest.json'),
+    packageJsonPath: join(rootDir, 'package.json'),
+  };
+  const artifact = { sha256, slug: 'demo-sink' } as unknown as PluginArtifact;
+
+  class NotServerAdmin extends Error {}
+
+  let order: string[];
+  let store: { refreshForInstall: jest.Mock; remove: jest.Mock };
+  let directories: { resolve: jest.Mock };
+  let authority: { isServerAdmin: jest.Mock };
+  let warn: jest.SpyInstance;
+  let step: ReceivedArtifactStep;
+
+  /** A mock that records its name in `order` before it answers. */
+  const recorded = <T>(name: string, answer: () => T): jest.Mock =>
+    jest.fn(() => {
+      order.push(name);
+      return answer();
+    });
+
+  const planOf = (overrides: Partial<ReceivedArtifactPlan<string>> = {}): ReceivedArtifactPlan<string> => ({
+    actorId: 'admin-1',
+    requestedSha256: sha256,
+    alreadyDone: recorded('alreadyDone', () => Promise.resolve(null)),
+    assertFits: recorded('assertFits', () => undefined),
+    handOff: recorded('handOff', () => Promise.resolve('handed off')),
+    notServerAdmin: () => new NotServerAdmin(),
+    situation: (result) => `It was ${result}`,
+    winner: recorded('winner', () => Promise.resolve(null)),
+    ...overrides,
+  });
+
+  beforeEach(() => {
+    warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    order = [];
+    store = {
+      refreshForInstall: recorded('refresh', () => Promise.resolve(artifact)),
+      remove: recorded('remove', () => Promise.resolve()),
+    };
+    directories = { resolve: recorded('resolve', () => Promise.resolve(directory)) };
+    authority = { isServerAdmin: recorded('authority', () => Promise.resolve(true)) };
+
+    step = new ReceivedArtifactStep(
+      store as unknown as PluginArtifactStore,
+      directories as unknown as PluginDirectoryResolverService,
+      authority as unknown as PluginGrantAuthorityService,
+      new Logger('ReceivedArtifactStepSpec'),
+    );
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('runs its steps in order (#1367)', async () => {
+    const plan = planOf();
+
+    await expect(step.run(plan)).resolves.toBe('handed off');
+
+    expect(order).toEqual(['authority', 'alreadyDone', 'refresh', 'assertFits', 'resolve', 'handOff', 'remove']);
+    expect(plan.handOff).toHaveBeenCalledWith(artifact, directory);
+    expect(store.remove).toHaveBeenCalledWith(sha256);
+  });
+
+  it('refuses before anything else when the caller is not the server admin (#1367)', async () => {
+    authority.isServerAdmin.mockResolvedValue(false);
+    const plan = planOf({ requestedSha256: 'not a checksum' });
+
+    await expect(step.run(plan)).rejects.toBeInstanceOf(NotServerAdmin);
+
+    expect(plan.alreadyDone).not.toHaveBeenCalled();
+    expect(store.refreshForInstall).not.toHaveBeenCalled();
+  });
+
+  it('a value that is no checksum is not found (#1367)', async () => {
+    const plan = planOf({ requestedSha256: 'not a checksum' });
+
+    await expect(step.run(plan)).rejects.toBeInstanceOf(PluginArtifactNotFoundError);
+
+    expect(plan.alreadyDone).not.toHaveBeenCalled();
+  });
+
+  it('answers work already done without touching the row (#1367)', async () => {
+    const plan = planOf({ alreadyDone: () => Promise.resolve('done before') });
+
+    await expect(step.run(plan)).resolves.toBe('done before');
+
+    expect(order).toEqual(['authority']);
+  });
+
+  it('looks for a winner when the row is gone, and after a refused hand-off (#1367)', async () => {
+    const winner = jest.fn().mockResolvedValue('the winner');
+
+    store.refreshForInstall.mockResolvedValueOnce(null);
+    await expect(step.run(planOf({ winner }))).resolves.toBe('the winner');
+
+    const handOff = jest.fn().mockRejectedValue(new Error('conflict'));
+    await expect(step.run(planOf({ winner, handOff }))).resolves.toBe('the winner');
+
+    expect(winner).toHaveBeenCalledTimes(2);
+    expect(winner).toHaveBeenCalledWith(sha256);
+    expect(store.remove).not.toHaveBeenCalled();
+  });
+
+  it('a row that is gone with no winner is not found, and a failed look there propagates (#1367)', async () => {
+    store.refreshForInstall.mockResolvedValue(null);
+    await expect(step.run(planOf())).rejects.toBeInstanceOf(PluginArtifactNotFoundError);
+
+    const lost = new Error('connection lost');
+    await expect(step.run(planOf({ winner: () => Promise.reject(lost) }))).rejects.toBe(lost);
+  });
+
+  it('a failed look for a winner keeps the refusal, and logs the warning the caller describes (#1367)', async () => {
+    const refusal = new Error('refused');
+    const failing: Partial<ReceivedArtifactPlan<string>> = {
+      handOff: () => Promise.reject(refusal),
+      winner: () => Promise.reject(new Error('connection lost')),
+    };
+
+    await expect(step.run(planOf(failing))).rejects.toBe(refusal);
+    expect(warn).not.toHaveBeenCalled();
+
+    const describeFailedLook = (err: unknown) => `The look failed: ${(err as Error).message}`;
+    await expect(step.run(planOf({ ...failing, describeFailedLook }))).rejects.toBe(refusal);
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith('The look failed: connection lost');
+  });
+
+  it('an artifact refused as not fitting keeps its row (#1367)', async () => {
+    const refusal = new Error('another plugin');
+    const plan = planOf({
+      assertFits: () => {
+        throw refusal;
+      },
+    });
+
+    await expect(step.run(plan)).rejects.toBe(refusal);
+
+    expect(directories.resolve).not.toHaveBeenCalled();
+    expect(store.remove).not.toHaveBeenCalled();
+  });
+
+  it('a row whose directory is gone is removed and not found (#1367)', async () => {
+    directories.resolve.mockRejectedValue(new PluginDirectoryNotFoundError('demo-sink', rootDir));
+    const plan = planOf();
+
+    await expect(step.run(plan)).rejects.toBeInstanceOf(PluginArtifactNotFoundError);
+
+    expect(store.remove).toHaveBeenCalledWith(sha256);
+    expect(plan.handOff).not.toHaveBeenCalled();
+  });
+
+  it('a row that cannot be deleted is logged with the situation, and the result stands (#1367)', async () => {
+    store.remove.mockRejectedValue(new Error('connection lost'));
+
+    await expect(step.run(planOf())).resolves.toBe('handed off');
+
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('It was handed off'));
+  });
+});
