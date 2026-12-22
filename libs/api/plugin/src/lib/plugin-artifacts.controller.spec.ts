@@ -16,6 +16,7 @@ const SHA = 'a'.repeat(64);
 const SHOWN_RISKS = [{ permissionSlug: 'feedback:read', riskLevel: RiskLevel.Medium }];
 const SUPPORTED_LOCALES = { getSupportedTags: () => ['en', 'de'] } as unknown as SupportedLocalesService;
 const EXPIRES = new Date('2026-11-12T00:00:00.000Z');
+const CHECKED_AT = new Date('2026-11-05T12:00:00.000Z');
 /** The inventory detail the install answers with, in its current shape (#197). */
 const INVENTORY_DETAIL = {
   slug: 'demo-sink',
@@ -78,6 +79,21 @@ const receipt = (state: 'none' | 'installed' | 'uninstalled' = 'none') => ({
   },
   // What staging it as an update would do (#1096): nothing, for a slug nobody installed.
   update: null as PluginUpdateAssessment | null,
+  advisoryCheck: {
+    checkedAt: CHECKED_AT,
+    failure: null,
+    findings: [
+      {
+        advisoryUrl: 'https://github.com/advisories/GHSA-xxxx',
+        packageName: 'left-pad',
+        severity: 'high' as const,
+        title: 'A problem',
+        version: '1.0.0',
+      },
+    ],
+    outcome: 'Checked' as const,
+    upstreamStatus: null,
+  },
 });
 
 const ESCALATION = { kind: 'outbound-domain-added', domain: 'api.example.test' } as const;
@@ -106,7 +122,13 @@ const UPLOADED = { path: '/plugins/.incoming/x.tgz', size: 4096, sha256: 'b'.rep
 
 describe('PluginArtifactsController (#1094)', () => {
   let controller: PluginArtifactsController;
-  let receiver: { read: jest.Mock; receiveByLink: jest.Mock; receiveFromRegistry: jest.Mock; receiveUpload: jest.Mock };
+  let receiver: {
+    read: jest.Mock;
+    receiveByLink: jest.Mock;
+    receiveFromRegistry: jest.Mock;
+    receiveUpload: jest.Mock;
+    recheckAdvisories: jest.Mock;
+  };
   let installer: { install: jest.Mock };
   let inventory: jest.Mocked<Pick<PluginInventoryService, 'getBySlug' | 'existsUnderCeiling'>>;
   let auditContext: jest.Mocked<Pick<AuditContextService, 'getLocale'>>;
@@ -132,6 +154,7 @@ describe('PluginArtifactsController (#1094)', () => {
       receiveFromRegistry: jest.fn().mockResolvedValue(receipt()),
       receiveUpload: jest.fn().mockResolvedValue(receipt()),
       read: jest.fn().mockResolvedValue(receipt('installed')),
+      recheckAdvisories: jest.fn().mockResolvedValue(receipt()),
     };
     installer = { install: jest.fn().mockResolvedValue({ plugin: { slug: 'demo-sink' } }) };
     inventory = {
@@ -489,6 +512,65 @@ describe('PluginArtifactsController (#1094)', () => {
     });
   });
 
+  describe("the artifact's advisory check (#1095)", () => {
+    it('is part of what posting and reading answer (#1095)', async () => {
+      const posted = await firstValueFrom(controller.post({ url: 'https://example.test/demo-sink.tgz', sha256: SHA }));
+      const read = await firstValueFrom(controller.read(SHA));
+
+      for (const answered of [posted, read]) {
+        expect(answered.advisoryCheck).toMatchObject({
+          outcome: 'Checked',
+          code: 'PLUGIN_ADVISORY_CHECKED_FOUND',
+          checkedAt: CHECKED_AT,
+          packagesToReenter: ['left-pad'],
+          skipConfirmationRequired: false,
+        });
+      }
+    });
+
+    it('runs again as the acting server admin, and answers as the read does (#1095)', async () => {
+      const result = await firstValueFrom(controller.recheckAdvisories(SHA));
+
+      expect(receiver.recheckAdvisories).toHaveBeenCalledWith(SHA, MOCK_ACTING_USER_ID);
+      expect(result.artifact.sha256).toBe(SHA);
+      expect(result.advisoryCheck.packagesToReenter).toEqual(['left-pad']);
+    });
+
+    it('cuts a route value past 128 characters before running it again (#1095)', async () => {
+      await firstValueFrom(controller.recheckAdvisories('z'.repeat(5000)));
+
+      expect(receiver.recheckAdvisories).toHaveBeenCalledWith('z'.repeat(128), MOCK_ACTING_USER_ID);
+    });
+
+    it('answers 200, not 201: it creates nothing (#1095)', () => {
+      expect(Reflect.getMetadata('__httpCode__', PluginArtifactsController.prototype.recheckAdvisories)).toBe(200);
+    });
+
+    it('passes the advisory confirmations on to the install (#1095)', async () => {
+      await firstValueFrom(
+        controller.install({
+          sha256: SHA,
+          shownRisks: SHOWN_RISKS,
+          acknowledgeAdvisoryPackages: ['left-pad'],
+          confirmAdvisorySkip: true,
+        }),
+      );
+
+      expect(installer.install).toHaveBeenCalledWith(
+        expect.objectContaining({ acknowledgeAdvisoryPackages: ['left-pad'], confirmAdvisorySkip: true }),
+      );
+    });
+
+    it('names the advisory refusal in the install route description and its 409 (#1095)', () => {
+      const install = PluginArtifactsController.prototype.install;
+      const operation = Reflect.getMetadata('swagger/apiOperation', install) as { description: string };
+      const responses = Reflect.getMetadata('swagger/apiResponse', install) as Record<string, { description: string }>;
+
+      expect(operation.description).toContain('advisory confirmations are checked first');
+      expect(responses['409']?.description).toContain('PLUGIN_ADVISORY_CONFIRMATION');
+    });
+  });
+
   describe('POST /plugins/install', () => {
     it('installs by checksum as the acting server admin with the confirmations it was sent (#1094)', async () => {
       await firstValueFrom(
@@ -677,7 +759,7 @@ describe('PluginArtifactsController (#1094)', () => {
       Reflect.getMetadata(CHECK_POLICIES_KEY, PluginArtifactsController.prototype[handler as never]) as
         Array<(ability: AppAbility) => boolean> | undefined;
 
-    it.each(['post', 'read', 'install'] as const)('%s needs manage:plugin (#1094)', (handler) => {
+    it.each(['post', 'read', 'recheckAdvisories', 'install'] as const)('%s needs manage:plugin (#1094)', (handler) => {
       const policies = policiesFor(handler);
       const can = jest.fn().mockReturnValue(true);
 
@@ -699,7 +781,7 @@ describe('PluginArtifactsController (#1094)', () => {
           Reflect.getMetadata('path', PluginArtifactsController.prototype[name as never]) !== undefined,
       );
 
-      expect(routes.sort()).toEqual(['install', 'post', 'read']);
+      expect(routes.sort()).toEqual(['install', 'post', 'read', 'recheckAdvisories']);
       expect(routes.filter((name) => policiesFor(name) === undefined)).toEqual([]);
     });
   });

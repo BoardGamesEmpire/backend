@@ -9,9 +9,10 @@
 /// survive that user's deletion, and this file must not fan edits into the
 /// auth domain models.
 ///
-/// #1095 adds its own columns (the advisory result and the reason a check
-/// failed) later, in a migration of its own; this row holds only what receipt
-/// knows.
+/// The row also holds what the last advisory check of its lockfile's
+/// dependencies came to (#1095). Receipt writes it, and a server admin can run
+/// the check again. CHECK constraints in the migration keep the columns
+/// consistent with the outcome.
 model PluginArtifact {
   /// SHA-256 of the artifact's archive, lowercase hex.
   sha256 String @id
@@ -41,6 +42,48 @@ model PluginArtifact {
   /// After this instant the artifact is eligible for removal.
   expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
 
+  advisoryOutcome PluginAdvisoryOutcome @map("advisory_outcome")
+
+  /// When the stored result was written. A check that started before this and
+  /// failed never replaces it.
+  advisoryCheckedAt DateTime @map("advisory_checked_at") @db.Timestamptz(3)
+
+  /// When a check last came to anything but Failed; null when none has. It
+  /// stays when a failure replaces that result. A check that started before
+  /// this never replaces the stored result, but one that completed may replace
+  /// a failure written since it started.
+  advisoryCompletedAt DateTime? @map("advisory_completed_at") @db.Timestamptz(3)
+
+  /// Why the check failed; set exactly when the outcome is Failed.
+  advisoryFailure PluginAdvisoryFailure? @map("advisory_failure")
+
+  /// The status npm answered with; set exactly when the failure is
+  /// UpstreamStatus.
+  advisoryUpstreamStatus Int? @map("advisory_upstream_status")
+
+  /// The findings, as a JSON array; set exactly when the outcome is Checked, so
+  /// an empty array means npm was asked and had none.
+  advisoryFindings Json? @map("advisory_findings")
+
   @@index([expiresAt])
   @@map("plugin_artifacts")
+}
+
+/// What became of an advisory check (#1095). Only Checked means npm was asked
+/// and answered.
+enum PluginAdvisoryOutcome {
+  Checked
+  NoLockfile
+  NothingToCheck
+  Failed
+}
+
+/// Why an advisory check failed (#1095).
+enum PluginAdvisoryFailure {
+  LockfileUnreadable
+  BlockedByPolicy
+  Unreachable
+  Timeout
+  UpstreamStatus
+  MalformedAnswer
 }

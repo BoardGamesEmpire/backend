@@ -23,7 +23,11 @@ import { buildPluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import { ManifestWarningCode } from '@boardgamesempire/plugin-manifest';
 import { Logger } from '@nestjs/common';
 import { join } from 'node:path';
-import { PluginArtifactBelongsToAnotherPluginError, PluginArtifactNotFoundError } from '../artifacts.errors';
+import {
+  PluginAdvisoryConfirmationError,
+  PluginArtifactBelongsToAnotherPluginError,
+  PluginArtifactNotFoundError,
+} from '../artifacts.errors';
 import type { PluginArtifactStore } from '../store/plugin-artifact.store';
 import { PLUGIN_ARTIFACT_TTL_MS } from '../store/plugin-artifact.store';
 import { PluginArtifactStager } from './plugin-artifact.stager';
@@ -51,6 +55,12 @@ describe('PluginArtifactStager (#1096)', () => {
     receivedById: 'admin-1',
     receivedAt: new Date('2026-11-16T12:00:00.000Z'),
     expiresAt: new Date(Date.parse('2026-11-16T12:00:00.000Z') + PLUGIN_ARTIFACT_TTL_MS),
+    advisoryOutcome: 'NoLockfile',
+    advisoryCheckedAt: new Date('2026-11-16T12:00:00.000Z'),
+    advisoryCompletedAt: new Date('2026-11-16T12:00:00.000Z'),
+    advisoryFailure: null,
+    advisoryUpstreamStatus: null,
+    advisoryFindings: null,
     ...overrides,
   });
 
@@ -83,6 +93,19 @@ describe('PluginArtifactStager (#1096)', () => {
     dataGatewayNameConflict: 'Demo Gateway',
     warnings: [IN_PROCESS_REQUESTED],
   } as unknown as PluginUpdateStageResult;
+
+  const highFindingFor = (packageName: string): Partial<PluginArtifact> => ({
+    advisoryOutcome: 'Checked',
+    advisoryFindings: [
+      {
+        advisoryUrl: 'https://github.com/advisories/GHSA-xxxx',
+        packageName,
+        severity: 'high',
+        title: 'A problem',
+        version: '1.0.0',
+      },
+    ],
+  });
 
   let store: { refreshForInstall: jest.Mock; remove: jest.Mock };
   let updates: { describeStaging: jest.Mock; stage: jest.Mock; stagingWarnings: jest.Mock };
@@ -150,9 +173,61 @@ describe('PluginArtifactStager (#1096)', () => {
       initiatorId: 'admin-1',
       acknowledgeForbiddenImports: ['axios'],
       deepScan: true,
+      advisoryCheck: {
+        acknowledgedPackages: [],
+        checkedAt: '2026-11-16T12:00:00.000Z',
+        failure: null,
+        findings: null,
+        outcome: 'NoLockfile',
+        skipConfirmed: false,
+        upstreamStatus: null,
+      },
     });
     expect(store.remove).toHaveBeenCalledWith(sha256);
     expect(store.remove.mock.invocationCallOrder[0]).toBeGreaterThan(updates.stage.mock.invocationCallOrder[0] ?? 0);
+  });
+
+  it('passes the confirmed advisory check on to the staging (#1095)', async () => {
+    store.refreshForInstall.mockResolvedValue(artifact(highFindingFor('left-pad')));
+
+    await stage({ acknowledgeAdvisoryPackages: ['left-pad'] });
+
+    expect(updates.stage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        advisoryCheck: expect.objectContaining({ acknowledgedPackages: ['left-pad'], outcome: 'Checked' }),
+      }),
+    );
+  });
+
+  it('passes a confirmed skip of a failed check on to the staging (#1095)', async () => {
+    store.refreshForInstall.mockResolvedValue(artifact({ advisoryOutcome: 'Failed', advisoryFailure: 'Unreachable' }));
+
+    await stage({ confirmAdvisorySkip: true });
+
+    expect(updates.stage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        advisoryCheck: expect.objectContaining({ failure: 'Unreachable', skipConfirmed: true }),
+      }),
+    );
+  });
+
+  it('an advisory check that is not confirmed stages nothing and keeps the row (#1095)', async () => {
+    store.refreshForInstall.mockResolvedValue(artifact(highFindingFor('left-pad')));
+
+    const err = await failure(stage());
+
+    expect(err).toBeInstanceOf(PluginAdvisoryConfirmationError);
+    expect(updates.stage).not.toHaveBeenCalled();
+    expect(store.remove).not.toHaveBeenCalled();
+  });
+
+  it('a staging that is already done needs no confirmation (#1095)', async () => {
+    db.plugin.findUnique.mockResolvedValue(running);
+    store.refreshForInstall.mockResolvedValue(artifact(highFindingFor('left-pad')));
+
+    await expect(stage()).resolves.toMatchObject({ activated: true });
+
+    expect(updates.stage).not.toHaveBeenCalled();
   });
 
   it('an uploaded artifact stages with no link or registry (#1096)', async () => {

@@ -6,6 +6,7 @@ import type { RegistryIndex, RegistrySkip } from '@boardgamesempire/plugin-manif
 import { parseRegistryIndex } from '@boardgamesempire/plugin-manifest';
 import { Injectable, Logger } from '@nestjs/common';
 import { outboundFailure } from '../receive/outbound-failure';
+import { requestWithDeadline } from '../receive/request-with-deadline';
 import {
   PluginRegistryIdentityMismatchError,
   PluginRegistryIndexMalformedError,
@@ -115,37 +116,14 @@ export class PluginRegistryClient {
 
   /** The request and the parse, throwing the registry errors; nothing is recorded here. */
   private async read(source: PluginRegistrySource): Promise<PluginRegistryRead> {
-    // The service's timeoutMs limits each hop on its own, and its address
-    // lookup does not observe the abort signal. Race the request against one
-    // deadline covering the whole read while still aborting the signal to
-    // cancel in-flight HTTP work. A timer rather than AbortSignal.timeout, so
-    // tests can drive it (#1097).
-    const deadline = new AbortController();
-    let timer: NodeJS.Timeout | undefined;
-    const timedOut = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => {
-        deadline.abort();
-        reject(new PluginRegistryUnreachableError(source.slug, 'timeout', null, { cause: deadline.signal.reason }));
-      }, PLUGIN_REGISTRY_FETCH_TIMEOUT_MS);
+    const response = await requestWithDeadline(
+      this.http,
+      source.indexUrl,
+      { responseType: 'json' },
+      PLUGIN_REGISTRY_FETCH_TIMEOUT_MS,
+    ).catch((err: unknown) => {
+      throw this.unreachable(source.slug, err);
     });
-    const request = this.http
-      .request(source.indexUrl, {
-        responseType: 'json',
-        timeoutMs: PLUGIN_REGISTRY_FETCH_TIMEOUT_MS,
-        signal: deadline.signal,
-      })
-      .catch((err: unknown) => {
-        // The service reports only its own per-hop timer as a timeout; an
-        // abort of this deadline comes through as whatever the hop threw.
-        throw deadline.signal.aborted
-          ? new PluginRegistryUnreachableError(source.slug, 'timeout', null, { cause: err })
-          : this.unreachable(source.slug, err);
-      });
-    // If the deadline wins while a DNS lookup is still pending, keep its
-    // eventual rejection from becoming unhandled.
-    void request.catch(() => undefined);
-
-    const response = await Promise.race([request, timedOut]).finally(() => clearTimeout(timer));
 
     if (response.status < 200 || response.status >= 300) {
       throw new PluginRegistryUnreachableError(source.slug, 'upstream-status', response.status);

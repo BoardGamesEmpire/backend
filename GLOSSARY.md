@@ -1290,6 +1290,10 @@ _Avoid_: config section, settings block
 Code in a plugin that reaches for the server's internals or for raw network or database access, found by a scan at install. A hit blocks the install unless whoever installs it accepts that exact import on the record, since the scan is a check for honest authors, not a sandbox.
 _Avoid_: sandbox, security scan
 
+**Advisory check**:
+A look at npm's list of known security problems for the dependencies in a plugin artifact's lockfile, made when the artifact is posted or when a server admin runs it again. It leaves out development dependencies. Installing the plugin or staging it as an update needs each package with a High or Critical problem retyped, or, when the check could not run, a confirmation to go on without it.
+_Avoid_: npm audit, audit (that is the audit log), vulnerability scan
+
 **Outbound domains**:
 The internet hosts a plugin declares it will contact. A plugin may instead declare them `configured`, which counts as widening its reach; until what that allows is designed, such a plugin is refused every request (#1293).
 _Avoid_: allowlist, network reach

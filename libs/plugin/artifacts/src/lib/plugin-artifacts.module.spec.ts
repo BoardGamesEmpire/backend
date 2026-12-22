@@ -18,6 +18,8 @@ import { ClsModule } from 'nestjs-cls';
 import { lstat, mkdir, mkdtemp, rm, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { NpmAdvisoryClient } from './advisory/npm-advisory.client';
+import { PluginAdvisoryCheck } from './advisory/plugin-advisory-check';
 import { PluginArtifactInstaller } from './install/plugin-artifact.installer';
 import { PluginArtifactsModule } from './plugin-artifacts.module';
 import { PluginArtifactReceiver } from './receive/plugin-artifact.receiver';
@@ -118,6 +120,14 @@ describe('PluginArtifactsModule (#1094)', () => {
 
     expect(consumer.registryCatalog).toBeInstanceOf(PluginRegistryCatalog);
     expect(consumer.registryClient).toBeInstanceOf(PluginRegistryClient);
+    await moduleRef.close();
+  });
+
+  it('builds the advisory check over the global outbound HTTP service (#1095)', async () => {
+    const moduleRef = await compile(PluginArtifactsModule);
+
+    expect(moduleRef.get(PluginAdvisoryCheck)).toBeInstanceOf(PluginAdvisoryCheck);
+    expect(moduleRef.get(NpmAdvisoryClient)).toBeInstanceOf(NpmAdvisoryClient);
     await moduleRef.close();
   });
 

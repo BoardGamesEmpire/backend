@@ -219,7 +219,7 @@ export class PluginLifecycleListener implements OnModuleInit, OnApplicationShutd
         payload: {
           provenance: event.provenance,
           grantedPermissions: event.grantedPermissions,
-          auditFindings: event.auditFindings,
+          advisoryCheck: event.advisoryCheck,
           staticAnalysis: event.staticAnalysis,
           // Whether an admin waved a forbidden import through, and which
           // ones, is a question asked of this table directly — not one to
@@ -348,6 +348,8 @@ export class PluginLifecycleListener implements OnModuleInit, OnApplicationShutd
           // consent record for WHY approval was demanded.
           escalations: event.escalations,
           acknowledgedForbiddenImports: event.acknowledgedForbiddenImports,
+          // Staging deletes the artifact's row, which held the check (#1095).
+          advisoryCheck: event.advisoryCheck,
         },
       };
     }
@@ -372,6 +374,10 @@ export class PluginLifecycleListener implements OnModuleInit, OnApplicationShutd
           changedDecisions: event.changedDecisions,
           // The UpdateApprove act; null when nothing needed approval (#1336).
           actId: event.actId,
+          // Held here only for an update that activated as it was staged: both
+          // are null after an approval, whose staging has its own row (#1095).
+          acknowledgedForbiddenImports: event.accepted?.acknowledgedForbiddenImports ?? null,
+          advisoryCheck: event.accepted?.advisoryCheck ?? null,
         },
       };
     }

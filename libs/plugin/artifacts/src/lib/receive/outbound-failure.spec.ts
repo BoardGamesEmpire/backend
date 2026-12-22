@@ -8,6 +8,7 @@ import {
   SsrfRejectionError,
 } from '@bge/secure-http';
 import { outboundFailure } from './outbound-failure';
+import { OutboundDeadlineError } from './request-with-deadline';
 
 describe('outboundFailure (#1097)', () => {
   const dnsFailure = () => new SsrfRejectionError('typo.example.test', 'dns-failure');
@@ -35,6 +36,7 @@ describe('outboundFailure (#1097)', () => {
 
   it.each([
     ['a timeout', new RequestTimeoutError('https://a.test/', 1), 'timeout'],
+    ['a missed deadline over a whole request', new OutboundDeadlineError(1), 'timeout'],
     ['a network failure', new OutboundNetworkError('https://a.test/', new Error('ECONNRESET')), 'unreachable'],
     ['a host that does not resolve', dnsFailure(), 'unreachable'],
     [

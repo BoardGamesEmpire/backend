@@ -25,6 +25,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import { PluginConsentActStaleError } from '../consent/plugin-consent-act.errors';
+import type { AdvisoryCheckRecord } from '../events/plugin.events';
 import {
   HouseholdPluginReconsentRequestedEvent,
   HouseholdPluginUpdatedEvent,
@@ -256,6 +257,24 @@ describe('PluginUpdateService', () => {
     initiatorId: 'admin-1',
     ...overrides,
   });
+
+  const advisoryCheck: AdvisoryCheckRecord = {
+    acknowledgedPackages: [],
+    checkedAt: '2026-12-21T10:00:00.000Z',
+    failure: null,
+    findings: [],
+    outcome: 'Checked',
+    skipConfirmed: false,
+    upstreamStatus: null,
+  };
+
+  const forbiddenChildProcess: StaticAnalysisFinding = {
+    kind: 'esm-import',
+    specifier: 'child_process',
+    file: 'dist/index.js',
+    severity: 'forbidden',
+    scanScope: 'default',
+  };
 
   /** The link a plugin artifact was fetched from, for the provenance cases (#1096). */
   const LINK = 'https://registry.example/demo-sink-1.3.0.tgz';
@@ -495,14 +514,7 @@ describe('PluginUpdateService', () => {
     });
 
     it('gates on unacknowledged forbidden imports with exact re-entry, as install does', async () => {
-      const finding: StaticAnalysisFinding = {
-        kind: 'esm-import',
-        specifier: 'child_process',
-        file: 'dist/index.js',
-        severity: 'forbidden',
-        scanScope: 'default',
-      };
-      analyzer.analyze.mockResolvedValue({ ...emptyReport, findings: [finding] });
+      analyzer.analyze.mockResolvedValue({ ...emptyReport, findings: [forbiddenChildProcess] });
       await writeManifest(nextManifest());
 
       await expect(service.stage(input())).rejects.toThrow(PluginUpdateStaticAnalysisError);
@@ -554,6 +566,18 @@ describe('PluginUpdateService', () => {
         expect.any(PluginUpdateApprovedEvent),
       );
       expect(emitter.emit).not.toHaveBeenCalledWith(PluginUpdatePendingEvent.eventName, expect.anything());
+    });
+
+    // Staging deletes the artifact's row, and an update that activates at once
+    // has no staged event, so this event is the only record of either (#1095).
+    it('an update activated at once records the accepted forbidden imports and the check (#1095)', async () => {
+      analyzer.analyze.mockResolvedValue({ ...emptyReport, findings: [forbiddenChildProcess] });
+      await writeManifest(nextManifest());
+
+      const result = await service.stage(input({ acknowledgeForbiddenImports: ['child_process'], advisoryCheck }));
+
+      expect(result.activated).toBe(true);
+      expect(approvedEvent().accepted).toEqual({ acknowledgedForbiddenImports: ['child_process'], advisoryCheck });
     });
 
     // The override is a server admin's choice, never the manifest's, so the
@@ -1016,6 +1040,28 @@ describe('PluginUpdateService', () => {
       );
     });
 
+    it('the pending event carries the advisory check the staging was made on (#1095)', async () => {
+      await writeManifest(nextManifest({ storage: { ...activeManifest.storage, writesCore: ['GameNight'] } }));
+
+      await service.stage(input({ advisoryCheck }));
+
+      expect(emitter.emit).toHaveBeenCalledWith(
+        PluginUpdatePendingEvent.eventName,
+        expect.objectContaining({ advisoryCheck }),
+      );
+    });
+
+    it('the pending event holds no advisory check when the staging was handed none (#1095)', async () => {
+      await writeManifest(nextManifest({ storage: { ...activeManifest.storage, writesCore: ['GameNight'] } }));
+
+      await service.stage(input());
+
+      expect(emitter.emit).toHaveBeenCalledWith(
+        PluginUpdatePendingEvent.eventName,
+        expect.objectContaining({ advisoryCheck: null }),
+      );
+    });
+
     it('stage writes a fresh staging id (#357)', async () => {
       // The id is the staging's identity in both guarded writes, so it must
       // differ between two stagings of the same version from the same bytes.
@@ -1181,7 +1227,7 @@ describe('PluginUpdateService', () => {
           .mockResolvedValueOnce([denied(), digest()]); // the comparison again, as it now stands
         await writeManifest(promoted());
 
-        const result = await service.stage(input());
+        const result = await service.stage(input({ advisoryCheck }));
 
         expect(result.activated).toBe(false);
         expect(result.seededGrants).toEqual([]);
@@ -1198,7 +1244,8 @@ describe('PluginUpdateService', () => {
         expect(emitter.emit).not.toHaveBeenCalledWith(PluginUpdateApprovedEvent.eventName, expect.anything());
         expect(emitter.emit).toHaveBeenCalledWith(
           PluginUpdatePendingEvent.eventName,
-          expect.objectContaining({ escalations: result.comparison.escalations }),
+          // The fallback to staging keeps the check with it (#1095).
+          expect.objectContaining({ escalations: result.comparison.escalations, advisoryCheck }),
         );
       });
 
@@ -1246,6 +1293,14 @@ describe('PluginUpdateService', () => {
         pendingStagingId: 'staging-a',
         ...overrides,
       });
+
+    it("an approval's event accepts nothing of its own: the staging's event holds it (#1095)", async () => {
+      db.plugin.findUnique.mockResolvedValue(pendingPlugin(nextManifest()));
+
+      await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+
+      expect(approvedEvent().accepted).toBeNull();
+    });
 
     it('refuses without a staged pending update', async () => {
       await expect(

@@ -3,8 +3,8 @@ import { PluginReleaseChannel } from '@bge/database';
 import type { StaticAnalysisFinding } from '@boardgamesempire/plugin-analysis';
 import { PluginEvent, buildPluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import type {
+  AdvisoryCheckRecord,
   GrantedPermissionRecord,
-  NpmAuditFinding,
   PluginInstallAuditContext,
   PluginProvenance,
 } from './plugin.events';
@@ -38,9 +38,23 @@ const grantedPermissions: readonly GrantedPermissionRecord[] = [
   },
 ];
 
-const auditFindings: readonly NpmAuditFinding[] = [
-  { module: 'left-pad', severity: 'high', advisoryUrl: 'https://github.com/advisories/GHSA-xxxx' },
-];
+const advisoryCheck: AdvisoryCheckRecord = {
+  acknowledgedPackages: ['left-pad'],
+  checkedAt: '2026-07-22T09:00:00.000Z',
+  failure: null,
+  findings: [
+    {
+      advisoryUrl: 'https://github.com/advisories/GHSA-xxxx',
+      packageName: 'left-pad',
+      severity: 'high',
+      title: 'Padding runs without end',
+      version: '1.0.0',
+    },
+  ],
+  outcome: 'Checked',
+  skipConfirmed: false,
+  upstreamStatus: null,
+};
 
 const staticAnalysis: readonly StaticAnalysisFinding[] = [
   { file: 'index.js', kind: 'esm-import', specifier: 'node:fs', severity: 'warning', scanScope: 'default' },
@@ -60,7 +74,7 @@ describe('plugin lifecycle events', () => {
       {
         provenance,
         grantedPermissions,
-        auditFindings,
+        advisoryCheck,
         staticAnalysis,
         acknowledgedForbiddenImports: ['axios'],
         actId: 'act_1',
@@ -79,7 +93,7 @@ describe('plugin lifecycle events', () => {
     it('carries provenance, grants, and findings as context (off the snapshots)', () => {
       expect(event.provenance).toEqual(provenance);
       expect(event.grantedPermissions).toEqual(grantedPermissions);
-      expect(event.auditFindings).toEqual(auditFindings);
+      expect(event.advisoryCheck).toEqual(advisoryCheck);
       expect(event.staticAnalysis).toEqual(staticAnalysis);
       expect(event.after).not.toHaveProperty('provenance');
     });
@@ -96,7 +110,7 @@ describe('plugin lifecycle events', () => {
       const context: PluginInstallAuditContext = {
         provenance,
         grantedPermissions,
-        auditFindings: null,
+        advisoryCheck: null,
         staticAnalysis: [],
         acknowledgedForbiddenImports: [],
         actId: 'act_2',
@@ -115,7 +129,7 @@ describe('plugin lifecycle events', () => {
       );
 
       expect(clean).not.toHaveProperty('context');
-      expect(clean.auditFindings).toBeNull();
+      expect(clean.advisoryCheck).toBeNull();
       expect(clean.acknowledgedForbiddenImports).toEqual([]);
     });
 

@@ -8,6 +8,7 @@ import {
   SsrfRejectionError,
 } from '@bge/secure-http';
 import type { PluginArtifactLinkRefusal } from '../artifacts.errors';
+import { OutboundDeadlineError } from './request-with-deadline';
 
 /**
  * What a failed outbound request means to a caller that reads a link the
@@ -65,7 +66,7 @@ export const outboundFailure = (err: unknown): OutboundFailure => {
     return { kind: 'link-refused', reason: 'too-many-redirects' };
   }
 
-  if (err instanceof RequestTimeoutError) {
+  if (err instanceof RequestTimeoutError || err instanceof OutboundDeadlineError) {
     return { kind: 'download-failed', reason: 'timeout' };
   }
 

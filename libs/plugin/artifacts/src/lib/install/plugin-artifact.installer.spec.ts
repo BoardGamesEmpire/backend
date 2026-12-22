@@ -16,7 +16,7 @@ import type { PluginArtifactDirectory } from '@boardgamesempire/plugin-contract'
 import { buildPluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import { Logger } from '@nestjs/common';
 import { join } from 'node:path';
-import { PluginArtifactNotFoundError } from '../artifacts.errors';
+import { PluginAdvisoryConfirmationError, PluginArtifactNotFoundError } from '../artifacts.errors';
 import type { PluginArtifactStore } from '../store/plugin-artifact.store';
 import { PLUGIN_ARTIFACT_TTL_MS } from '../store/plugin-artifact.store';
 import { PluginArtifactInstaller } from './plugin-artifact.installer';
@@ -44,7 +44,26 @@ describe('PluginArtifactInstaller (#1094)', () => {
     receivedById: 'admin-1',
     receivedAt: new Date('2026-11-05T12:00:00.000Z'),
     expiresAt: new Date(Date.parse('2026-11-05T12:00:00.000Z') + PLUGIN_ARTIFACT_TTL_MS),
+    advisoryOutcome: 'NoLockfile',
+    advisoryCheckedAt: new Date('2026-11-05T12:00:00.000Z'),
+    advisoryCompletedAt: new Date('2026-11-05T12:00:00.000Z'),
+    advisoryFailure: null,
+    advisoryUpstreamStatus: null,
+    advisoryFindings: null,
     ...overrides,
+  });
+
+  const highFindingFor = (packageName: string): Partial<PluginArtifact> => ({
+    advisoryOutcome: 'Checked',
+    advisoryFindings: [
+      {
+        advisoryUrl: 'https://github.com/advisories/GHSA-xxxx',
+        packageName,
+        severity: 'high',
+        title: 'A problem',
+        version: '1.0.0',
+      },
+    ],
   });
 
   let store: { refreshForInstall: jest.Mock; remove: jest.Mock };
@@ -110,9 +129,66 @@ describe('PluginArtifactInstaller (#1094)', () => {
       confirmCriticalSlugs: ['feedback:read'],
       acknowledgeForbiddenImports: ['axios'],
       deepScan: true,
+      advisoryCheck: {
+        acknowledgedPackages: [],
+        checkedAt: '2026-11-05T12:00:00.000Z',
+        failure: null,
+        findings: null,
+        outcome: 'NoLockfile',
+        skipConfirmed: false,
+        upstreamStatus: null,
+      },
     });
     expect(store.remove).toHaveBeenCalledWith(sha256);
     expect(store.remove.mock.invocationCallOrder[0]).toBeGreaterThan(runtime.install.mock.invocationCallOrder[0] ?? 0);
+  });
+
+  it('passes the confirmed advisory check on to the install (#1095)', async () => {
+    store.refreshForInstall.mockResolvedValue(artifact(highFindingFor('left-pad')));
+
+    await installer.install({ sha256, actorId: 'admin-1', acknowledgeAdvisoryPackages: ['left-pad'] });
+
+    expect(runtime.install).toHaveBeenCalledWith(
+      expect.objectContaining({
+        advisoryCheck: expect.objectContaining({ acknowledgedPackages: ['left-pad'], outcome: 'Checked' }),
+      }),
+    );
+  });
+
+  it('passes a confirmed skip of a failed check on to the install (#1095)', async () => {
+    store.refreshForInstall.mockResolvedValue(artifact({ advisoryOutcome: 'Failed', advisoryFailure: 'Timeout' }));
+
+    await installer.install({ sha256, actorId: 'admin-1', confirmAdvisorySkip: true });
+
+    expect(runtime.install).toHaveBeenCalledWith(
+      expect.objectContaining({
+        advisoryCheck: expect.objectContaining({ failure: 'Timeout', skipConfirmed: true }),
+      }),
+    );
+  });
+
+  // The runtime's own confirmations come after: a request missing both gets the
+  // advisory refusal first.
+  it("the advisory refusal comes before the runtime's own (#1095)", async () => {
+    store.refreshForInstall.mockResolvedValue(artifact(highFindingFor('left-pad')));
+    runtime.install.mockRejectedValue(new PluginInstallCriticalConfirmationError('demo-sink', ['feedback:read'], []));
+
+    const err = await failure(installer.install({ sha256, actorId: 'admin-1' }));
+
+    expect(err).toBeInstanceOf(PluginAdvisoryConfirmationError);
+    expect(runtime.install).not.toHaveBeenCalled();
+    expect(store.remove).not.toHaveBeenCalled();
+  });
+
+  it('a result replaced since the read is refused with the new names (#1095)', async () => {
+    store.refreshForInstall.mockResolvedValue(artifact(highFindingFor('minimist')));
+
+    const err = await failure(
+      installer.install({ sha256, actorId: 'admin-1', acknowledgeAdvisoryPackages: ['left-pad'] }),
+    );
+
+    expect(err).toMatchObject({ problem: 'packages', expectedPackages: ['minimist'] });
+    expect(runtime.install).not.toHaveBeenCalled();
   });
 
   it("passes the server admin's locale to the install, which records its consent act's presentation in it (#1336)", async () => {
@@ -225,6 +301,15 @@ describe('PluginArtifactInstaller (#1094)', () => {
       expect(store.refreshForInstall).not.toHaveBeenCalled();
       // A row posted again since is done with too.
       expect(store.remove).toHaveBeenCalledWith(sha256);
+    });
+
+    // A retry after a lost response carries no confirmations if the client has
+    // dropped them, and the artifact may have been posted again since.
+    it('an install that is already done needs no confirmation (#1095)', async () => {
+      db.plugin.findFirst.mockResolvedValue(installed);
+      store.refreshForInstall.mockResolvedValue(artifact(highFindingFor('left-pad')));
+
+      await expect(installer.install({ sha256, actorId: 'admin-1' })).resolves.toEqual({ plugin: installed });
     });
 
     it('still answers with the plugin when the artifact row cannot be deleted (#1094)', async () => {

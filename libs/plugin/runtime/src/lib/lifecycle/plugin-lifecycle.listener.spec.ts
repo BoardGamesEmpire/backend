@@ -24,7 +24,7 @@ import {
   PluginUnitSwitchedOffEvent,
   PluginUnitSwitchedOnEvent,
 } from '../events/consent-unit.events';
-import type { PluginProvenance } from '../events/plugin.events';
+import type { AdvisoryCheckRecord, PluginProvenance } from '../events/plugin.events';
 import {
   HouseholdPluginConfigUpdatedEvent,
   HouseholdPluginReconsentRequestedEvent,
@@ -53,6 +53,16 @@ class UnrelatedMutationEvent extends MutationEvent<{ id: string }> {
     this.subjectId = after.id;
   }
 }
+
+const advisoryCheck = (findings: AdvisoryCheckRecord['findings']): AdvisoryCheckRecord => ({
+  acknowledgedPackages: [],
+  checkedAt: '2026-12-21T10:00:00.000Z',
+  failure: null,
+  findings,
+  outcome: findings === null ? 'NothingToCheck' : 'Checked',
+  skipConfirmed: false,
+  upstreamStatus: null,
+});
 
 describe('PluginLifecycleListener', () => {
   const initiatedAt = new Date('2026-07-24T00:00:00.000Z');
@@ -146,7 +156,7 @@ describe('PluginLifecycleListener', () => {
   });
 
   describe('row shapes', () => {
-    it('persists an Installed row with provenance, grants, and audit findings in the payload', async () => {
+    it('persists an Installed row with provenance, grants, and the advisory check in the payload', async () => {
       const provenance: PluginProvenance = {
         sha256: sha('b'),
         url: 'https://registry.example/p.tgz',
@@ -166,7 +176,7 @@ describe('PluginLifecycleListener', () => {
           grantedPermissions: [
             { slug: 'plugin.demo-sink.send', required: true, consentScope: 'server', reason: 'Send digests' },
           ],
-          auditFindings: null,
+          advisoryCheck: advisoryCheck([]),
           staticAnalysis: [],
           acknowledgedForbiddenImports: [],
           actId: 'act-install',
@@ -191,7 +201,7 @@ describe('PluginLifecycleListener', () => {
           occurredAt: event.occurredAt,
           payload: expect.objectContaining({
             provenance,
-            auditFindings: null,
+            advisoryCheck: advisoryCheck([]),
             staticAnalysis: [],
             acknowledgedForbiddenImports: [],
             // The InstallAccept act that holds what the server admin was shown (#1336).
@@ -220,6 +230,7 @@ describe('PluginLifecycleListener', () => {
           },
         ],
         'act-approve',
+        null,
         initiatedAt,
       );
 
@@ -250,6 +261,105 @@ describe('PluginLifecycleListener', () => {
       );
     });
 
+    // An absent finding list (npm not consulted) and an empty one (consulted,
+    // nothing found) must stay apart once stored (#1095).
+    it.each([
+      ['no finding list', null],
+      ['an empty finding list', []],
+    ])('keeps %s apart in the Installed row (#1095)', async (_case, findings) => {
+      emitter.emit(
+        PluginEvent.Installed,
+        new PluginInstalledEvent(
+          {
+            id: 'plugin-1',
+            slug: 'demo-sink',
+            version: '1.2.3',
+            category: 'FeedbackSink',
+            scope: 'Server',
+            enabled: false,
+          },
+          {
+            provenance: stagedProvenance,
+            grantedPermissions: [],
+            advisoryCheck: advisoryCheck(findings),
+            staticAnalysis: [],
+            acknowledgedForbiddenImports: [],
+            actId: 'act-install',
+          },
+          initiatedAt,
+        ),
+      );
+      await flush();
+
+      const payload = createdRow()['payload'] as { advisoryCheck: AdvisoryCheckRecord };
+      expect(payload.advisoryCheck.findings).toEqual(findings);
+    });
+
+    it('records on an update activated as it was staged what the server admin accepted (#1095)', async () => {
+      emitter.emit(
+        PluginEvent.UpdateApproved,
+        new PluginUpdateApprovedEvent(
+          { id: 'plugin-1', slug: 'demo-sink', version: '1.2.0', pendingVersion: null, pendingStagingId: null },
+          { id: 'plugin-1', slug: 'demo-sink', version: '1.3.0', pendingVersion: null, pendingStagingId: null },
+          stagedProvenance,
+          [],
+          [],
+          null,
+          { acknowledgedForbiddenImports: ['child_process'], advisoryCheck: advisoryCheck([]) },
+          initiatedAt,
+        ),
+      );
+      await flush();
+
+      expect(createdRow()['payload']).toMatchObject({
+        acknowledgedForbiddenImports: ['child_process'],
+        advisoryCheck: advisoryCheck([]),
+      });
+    });
+
+    it("leaves both to the staging's own row when an approval activates the update (#1095)", async () => {
+      emitter.emit(
+        PluginEvent.UpdateApproved,
+        new PluginUpdateApprovedEvent(
+          { id: 'plugin-1', slug: 'demo-sink', version: '1.2.0', pendingVersion: '1.3.0', pendingStagingId: 's-1' },
+          { id: 'plugin-1', slug: 'demo-sink', version: '1.3.0', pendingVersion: null, pendingStagingId: null },
+          stagedProvenance,
+          [],
+          [],
+          'act-approve',
+          null,
+          initiatedAt,
+        ),
+      );
+      await flush();
+
+      expect(createdRow()['payload']).toMatchObject({ acknowledgedForbiddenImports: null, advisoryCheck: null });
+    });
+
+    it("records the advisory check on the staged update's row (#1095)", async () => {
+      emitter.emit(
+        PluginEvent.UpdatePending,
+        new PluginUpdatePendingEvent(
+          { id: 'plugin-1', slug: 'demo-sink', version: '1.2.0', pendingVersion: null, pendingStagingId: null },
+          {
+            id: 'plugin-1',
+            slug: 'demo-sink',
+            version: '1.2.0',
+            pendingVersion: '1.3.0',
+            pendingStagingId: 'staging-1',
+          },
+          stagedProvenance,
+          [],
+          [],
+          advisoryCheck([]),
+          initiatedAt,
+        ),
+      );
+      await flush();
+
+      expect(createdRow()['payload']).toMatchObject({ advisoryCheck: advisoryCheck([]) });
+    });
+
     it('records which staging an approval answered, from the row before it was cleared (#357)', async () => {
       emitter.emit(
         PluginEvent.UpdateApproved,
@@ -265,6 +375,7 @@ describe('PluginLifecycleListener', () => {
           stagedProvenance,
           [],
           [],
+          null,
           null,
           initiatedAt,
         ),
@@ -292,6 +403,7 @@ describe('PluginLifecycleListener', () => {
           [],
           [],
           'act-approve',
+          null,
           initiatedAt,
         ),
       );
@@ -320,6 +432,7 @@ describe('PluginLifecycleListener', () => {
           stagedProvenance,
           [],
           [],
+          null,
           initiatedAt,
         ),
       );
@@ -346,6 +459,7 @@ describe('PluginLifecycleListener', () => {
           stagedProvenance,
           [],
           [],
+          null,
           initiatedAt,
         ),
       );
@@ -1013,6 +1127,7 @@ describe('PluginLifecycleListener', () => {
           [],
           [],
           actId,
+          null,
           initiatedAt,
         ),
       );

@@ -18,6 +18,7 @@ import { PLUGIN_ARCHIVE_MAX_COMPRESSED_BYTES } from '@boardgamesempire/plugin-ma
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { rm } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
+import { PluginAdvisoryCheck } from '../advisory/plugin-advisory-check';
 import { readArtifactIdentity } from '../archive/read-artifact-identity';
 import {
   PluginArtifactChecksumMismatchError,
@@ -32,7 +33,8 @@ import {
   PluginRegistryEntryChecksumMismatchError,
   PluginRegistryReleaseMismatchError,
 } from '../registry/registry.errors';
-import { PluginArtifactStore } from '../store/plugin-artifact.store';
+import type { StoredAdvisoryCheck } from '../store/plugin-artifact.store';
+import { PluginArtifactStore, readStoredAdvisoryCheck } from '../store/plugin-artifact.store';
 import type { IncomingWorkspace } from '../workspace/incoming';
 import { allocateIncoming, INCOMING_DIRNAME } from '../workspace/incoming';
 import { outboundFailure } from './outbound-failure';
@@ -49,10 +51,12 @@ export const PLUGIN_ARTIFACT_DOWNLOAD_TIMEOUT_MS = 15 * 60 * 1000;
 /**
  * What the server knows about a received plugin artifact (#1094): its row,
  * its directory, what installing it would ask the server admin to confirm,
- * whether a plugin with its slug is installed already, and what an update
- * over that plugin would do (#1096).
+ * whether a plugin with its slug is installed already, what an update over
+ * that plugin would do (#1096), and what the last advisory check of its
+ * dependencies came to (#1095).
  */
 export interface PluginArtifactReceipt {
+  readonly advisoryCheck: StoredAdvisoryCheck;
   readonly artifact: PluginArtifact;
   readonly assessment: PluginInstallAssessment;
   readonly directory: PluginArtifactDirectory;
@@ -252,7 +256,8 @@ const artifactDownloadError = (err: unknown): unknown => {
  * receive path then takes the same steps: compare the checksum
  * the server admin expects with the bytes that arrived, extract the archive
  * under the archive rules, place it at `<pluginsRoot>/<slug>/<sha256>/`,
- * confirm and assess the directory, and record the artifact with an expiry.
+ * confirm and assess the directory, check its locked dependencies for
+ * advisories (#1095), and record the artifact with an expiry.
  * Scratch files under `<pluginsRoot>/.incoming/` are removed whatever
  * happens.
  *
@@ -273,6 +278,7 @@ export class PluginArtifactReceiver {
     private readonly directories: PluginDirectoryResolverService,
     private readonly authority: PluginGrantAuthorityService,
     private readonly catalog: PluginRegistryCatalog,
+    private readonly advisories: PluginAdvisoryCheck,
     private readonly db: DatabaseService,
     @Inject(MODULE_OPTIONS_TOKEN) private readonly options: PluginModuleOptions,
   ) {}
@@ -380,7 +386,35 @@ export class PluginArtifactReceiver {
    */
   async read(sha256: string, actorId: string): Promise<PluginArtifactReceipt> {
     await this.assertServerAdmin(actorId);
+    const { artifact, directory } = await this.openArtifact(sha256);
 
+    return this.receiptOf(artifact, directory);
+  }
+
+  /**
+   * Runs the advisory check of a waiting artifact again, without the artifact
+   * being posted again, and answers as `read` does (#1095). The new result
+   * replaces the old one, a failed one too. An artifact that is unknown,
+   * expired, or installed while the check ran answers not found.
+   */
+  async recheckAdvisories(sha256: string, actorId: string): Promise<PluginArtifactReceipt> {
+    await this.assertServerAdmin(actorId);
+    const { artifact, directory } = await this.openArtifact(sha256);
+
+    const startedAt = new Date();
+    const result = await this.advisories.run(directory);
+    const checked = await this.store.recordAdvisoryCheck(directory.sha256, result, startedAt, new Date());
+    if (checked === null) {
+      throw new PluginArtifactNotFoundError(artifact.sha256);
+    }
+
+    return this.receiptOf(checked, directory);
+  }
+
+  /** A live artifact and its directory, or not found. */
+  private async openArtifact(
+    sha256: string,
+  ): Promise<{ readonly artifact: PluginArtifact; readonly directory: PluginArtifactDirectory }> {
     const checksum = parseRequestedSha256(sha256);
     if (checksum === null) {
       throw new PluginArtifactNotFoundError(sha256);
@@ -391,12 +425,26 @@ export class PluginArtifactReceiver {
       throw new PluginArtifactNotFoundError(checksum);
     }
 
-    const directory = await this.locate(artifact.slug, checksum);
+    return { artifact, directory: await this.locate(artifact.slug, checksum) };
+  }
+
+  /** What `read` answers about a live artifact. */
+  private async receiptOf(
+    artifact: PluginArtifact,
+    directory: PluginArtifactDirectory,
+  ): Promise<PluginArtifactReceipt> {
     const assessment = await this.installer.assess(directory);
     // Assessed again, as the install is: the living plugin may have changed since the post (#1096).
     const update = await this.updates.assess(directory);
 
-    return { artifact, directory, assessment, installedPlugin: await this.installedPlugin(artifact.slug), update };
+    return {
+      artifact,
+      directory,
+      assessment,
+      installedPlugin: await this.installedPlugin(artifact.slug),
+      update,
+      advisoryCheck: readStoredAdvisoryCheck(artifact),
+    };
   }
 
   /** Before anything else, on every path: anyone but a server admin triggers no read, write or download (#1094). */
@@ -530,6 +578,11 @@ export class PluginArtifactReceiver {
     const update = await this.updates.assess(directory);
     const installedPlugin = await this.installedPlugin(slug);
 
+    // Last before the row, so a refused artifact contacts nobody (#1095). A
+    // check that fails is a result like any other, and is recorded.
+    const advisoryStartedAt = new Date();
+    const advisoryCheck = await this.advisories.run(directory);
+
     const artifact = await this.store.recordReceived(
       {
         sha256: expected,
@@ -539,11 +592,20 @@ export class PluginArtifactReceiver {
         url: archive.url,
         registrySlug: provenance?.registrySlug ?? null,
         receivedById: actorId,
+        advisoryCheck,
+        advisoryStartedAt,
       },
       new Date(),
     );
 
-    return { artifact, directory, assessment, installedPlugin, update };
+    return {
+      artifact,
+      directory,
+      assessment,
+      installedPlugin,
+      update,
+      advisoryCheck: readStoredAdvisoryCheck(artifact),
+    };
   }
 
   /** The artifact's directory, as the resolver finds and confirms it; a missing one is not found. */

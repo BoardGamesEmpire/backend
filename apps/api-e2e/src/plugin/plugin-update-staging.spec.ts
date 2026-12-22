@@ -22,7 +22,14 @@ import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
 import { readStagedShownRisks } from './consent-act-fixtures';
 import type { BuiltArtifact } from './plugin-artifact-fixtures';
-import { artifactRoutes, buildArtifact, exists, freshPluginSlug, pluginsRoot } from './plugin-artifact-fixtures';
+import {
+  artifactRoutes,
+  buildArtifact,
+  exists,
+  freshPluginSlug,
+  pluginsRoot,
+  UNREADABLE_LOCKFILE,
+} from './plugin-artifact-fixtures';
 import { FIXTURE_ACT_ID } from './plugin-row-fixtures';
 
 /**
@@ -243,6 +250,42 @@ describe('staging a plugin update from a plugin artifact (#1096)', () => {
 
     expect(repeated.body).toEqual(staged.body);
     expect(await settledLifecycleRows(admin, first.slug, PluginLifecycleEventType.UpdateApproved)).toHaveLength(1);
+  });
+
+  // An update activated at once has no approval, so its `UpdateApproved` row is
+  // the only record of what the server admin confirmed (#1095).
+  it('an update activated at once records its advisory check and accepted imports (#1095)', async () => {
+    const admin = await actors.admin();
+    const first = await installFirstVersion(admin);
+    const next = await buildArtifact({
+      slug: first.slug,
+      manifest: { displayName: { en: `Staged ${first.slug}` }, version: '1.3.0' },
+      indexJs: "const { DatabaseService } = require('@bge/database');\nmodule.exports = DatabaseService;\n",
+      lockfile: UNREADABLE_LOCKFILE,
+    });
+    const accepted = { sha256: next.sha256, acknowledgeForbiddenImports: ['@bge/database'] };
+
+    await upload(admin, next).expect(200);
+
+    const refused = await stage(admin, first.slug, accepted).expect(409);
+
+    expect(refused.body).toMatchObject({ code: 'PLUGIN_ADVISORY_CONFIRMATION', problem: 'skip-required' });
+    expect(await pluginRow(first.slug)).toMatchObject({ version: '1.2.0', installedSha256: first.sha256 });
+
+    const staged = await stage(admin, first.slug, { ...accepted, confirmAdvisorySkip: true }).expect(200);
+
+    expect(staged.body).toMatchObject({ activated: true });
+
+    const rows = await settledLifecycleRows(admin, first.slug, PluginLifecycleEventType.UpdateApproved);
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.payload).toMatchObject({
+      acknowledgedForbiddenImports: ['@bge/database'],
+      advisoryCheck: { outcome: 'Failed', failure: 'LockfileUnreadable', findings: null, skipConfirmed: true },
+    });
+
+    // A retry after a lost response needs no confirmation: the update is done.
+    await stage(admin, first.slug, { sha256: next.sha256 }).expect(200);
   });
 
   it('an update that adds a server-consented permission waits for approval (#1096)', async () => {

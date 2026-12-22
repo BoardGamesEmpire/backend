@@ -30,6 +30,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import { PluginConsentActStaleError } from '../consent/plugin-consent-act.errors';
+import type { AdvisoryCheckRecord } from '../events/plugin.events';
 import { PluginInstalledEvent } from '../events/plugin.events';
 import { PluginExecutionPolicy } from '../execution/plugin-execution-policy.service';
 import type { PluginGrantAuthorityService } from '../grants/plugin-grant-authority.service';
@@ -390,9 +391,25 @@ describe('PluginInstallerService', () => {
           reason: 'Reads submitted feedback to compose the weekly digest.',
         },
       ]);
-      expect(event.auditFindings).toBeNull();
+      expect(event.advisoryCheck).toBeNull();
       expect(event.staticAnalysis).toEqual([warningFinding]);
       expect(event.acknowledgedForbiddenImports).toEqual([]);
+    });
+
+    it('records the advisory check it is handed on the installed event (#1095)', async () => {
+      const advisoryCheck: AdvisoryCheckRecord = {
+        acknowledgedPackages: [],
+        checkedAt: '2026-12-21T10:00:00.000Z',
+        failure: 'Timeout',
+        findings: null,
+        outcome: 'Failed',
+        skipConfirmed: true,
+        upstreamStatus: null,
+      };
+
+      await service.install(input({ advisoryCheck }));
+
+      expect(installedEvent().advisoryCheck).toEqual(advisoryCheck);
     });
 
     it('passes the deep-scan opt-in through to the analyzer', async () => {

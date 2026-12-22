@@ -153,6 +153,12 @@ A DataGateway can answer that its upstream is busy, and say how long to wait. An
 - **An import gives up after `gatewayThrottleMaxWaitHours`**: 24 hours by default, at least 1 and at most 168 (a week). The time is counted from the first of the waits in a row. If the next wait would end past it, the import fails right away with `GATEWAY_THROTTLED` ("The DataGateway stayed busy for too long. Try the import again later."), and the user can import the game again. An attempt that ends any other way, such as a failed call that is retried, ends the run of waits: the next wait starts a new count, with the backoff back at 5 seconds. A server admin sets the limit with `PATCH /api/system-settings/:id`, and a change applies to the next wait, with no restart.
 - While an import waits, its status still reads Running (#1805).
 
+## What plugins make the server contact
+
+Posting a plugin artifact sends the names and versions of the dependencies in its `package-lock.json` to npm, at `registry.npmjs.org`, to look up known security problems: the advisory check (#1095). Development dependencies are left out, and nothing else is sent. A dependency is looked up by name wherever it came from, so the name of one from a private registry or a git repository is sent too, and a patched copy that kept npm's name and version is reported like the original. A server admin can run the check again on a waiting artifact with `POST /api/plugins/artifacts/<sha256>/advisory-check`. An artifact with no lockfile, or with nothing in it to check, contacts nobody.
+
+A server that can't reach npm still installs plugins. The artifact response says the dependencies were not checked, and why, and installing the plugin or staging it as an update then needs `"confirmAdvisorySkip": true`. The request goes through the outbound HTTP policy, so adding `registry.npmjs.org` to its `blockedHosts` stops it; that also blocks everything else the server would fetch from that host.
+
 ## Your server's privacy policy
 
 As the operator, you are responsible for the privacy policy your server gives the people who use it (#934). The server ships a standard privacy policy in English. It says what the server itself keeps about people, why, and where it sends it. It can't say how people reach you, or how long you keep logs and backups, so read it, and replace it where it doesn't fit how you run the server.

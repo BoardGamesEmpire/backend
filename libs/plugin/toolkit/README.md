@@ -68,6 +68,13 @@ writes its plugin artifact and the artifact's checksum file. In order, it:
 
 The temporary folder is always removed.
 
+A server that receives the plugin artifact looks its locked dependencies up in
+npm's list of known security problems (#1095), and leaves development
+dependencies out. So a dependency your build compiles into the plugin's own code
+should be listed in `dependencies`, not `devDependencies`, or the check won't
+see it. The look-up sends npm the name and version of every such dependency,
+including one from a private registry or a git repository.
+
 ## Options
 
 | Option                    | Commands | What it does                                                                                                                                                                           |

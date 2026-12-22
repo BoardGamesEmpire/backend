@@ -4,8 +4,8 @@ import { isContained, realpathOrNull } from './path-containment';
 
 /**
  * The subset of `package.json` the loader reads. Everything else in the
- * descriptor is ignored — npm-audit and integrity concerns are the install
- * pipeline's job (#84), not the boot path's.
+ * descriptor is ignored — advisory-check and integrity concerns are the
+ * install pipeline's job (#84), not the boot path's.
  */
 export interface PluginPackageDescriptor {
   readonly exports?: PackageExportsField;

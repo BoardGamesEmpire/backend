@@ -1,4 +1,5 @@
 import { RiskLevel } from '@bge/database';
+import type { I18nMessage } from '@bge/i18n';
 import type {
   PluginArtifactCheckPresentation,
   PluginUpdateAssessment,
@@ -9,6 +10,8 @@ import type {
   UpdateEscalationComparison,
 } from '@bge/plugin';
 import { PLUGIN_UPDATE_STAGING_REFUSALS } from '@bge/plugin';
+import type { AdvisoryFailure, AdvisoryFinding, AdvisoryOutcome } from '@boardgamesempire/plugin-analysis';
+import { ADVISORY_SEVERITIES } from '@boardgamesempire/plugin-analysis';
 import type { PluginExecutionModeValue, ResolvedLocalizedString } from '@boardgamesempire/plugin-manifest';
 import {
   PLUGIN_CATEGORIES,
@@ -17,6 +20,7 @@ import {
   PLUGIN_SCOPES,
 } from '@boardgamesempire/plugin-manifest';
 import { ApiProperty } from '@nestjs/swagger';
+import { ADVISORY_CHECK_CODES, ADVISORY_FAILURES } from '../advisory-check.presentation';
 import { ExecutionModeReadingDto } from './plugin-inventory.response';
 import { ManifestWarningDto, UpdateEscalationDto } from './plugin-update.response';
 
@@ -189,6 +193,93 @@ class ArtifactAnalysisDto {
   scannedFileCount!: number;
 }
 
+class AdvisoryFindingDto implements AdvisoryFinding {
+  @ApiProperty({ description: 'The https link to the advisory' })
+  advisoryUrl!: string;
+
+  @ApiProperty({ description: 'The name the package is published under, which is the name to retype' })
+  packageName!: string;
+
+  @ApiProperty({ enum: ADVISORY_SEVERITIES })
+  severity!: AdvisoryFinding['severity'];
+
+  @ApiProperty({ description: "The advisory's title, as npm words it" })
+  title!: string;
+
+  @ApiProperty({ description: 'The locked version the advisory affects' })
+  version!: string;
+}
+
+// Keyed by every outcome there is, so a new one fails to compile here.
+const ADVISORY_OUTCOME_KEYS = {
+  Checked: true,
+  NoLockfile: true,
+  NothingToCheck: true,
+  Failed: true,
+} satisfies Record<AdvisoryOutcome, true>;
+
+/**
+ * The advisory check of the plugin artifact's locked dependencies (#1095): the
+ * last one run, and what installing or staging the artifact needs confirmed.
+ */
+export class PluginArtifactAdvisoryCheckDto {
+  @ApiProperty({
+    enum: Object.keys(ADVISORY_OUTCOME_KEYS),
+    description:
+      'Checked: npm was asked and answered. NoLockfile: the artifact has no package-lock.json. NothingToCheck: ' +
+      'its lockfile lists no dependency to send. Failed: the dependencies could not be checked.',
+  })
+  outcome!: AdvisoryOutcome;
+
+  @ApiProperty({ enum: ADVISORY_CHECK_CODES, description: 'The stable code of what the check came to' })
+  code!: string;
+
+  // The runtime value is a deferred translation, and the response carries it as
+  // text in the request's locale.
+  @ApiProperty({ type: String, description: 'What the check came to, in plain language' })
+  message!: I18nMessage;
+
+  @ApiProperty({
+    type: String,
+    enum: ADVISORY_FAILURES,
+    nullable: true,
+    description: 'Why the check failed; null unless the outcome is Failed',
+  })
+  failure!: AdvisoryFailure | null;
+
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    description: 'The status npm answered with, when the check failed on it; null otherwise',
+  })
+  upstreamStatus!: number | null;
+
+  @ApiProperty({ type: Date, description: 'When the check ran' })
+  checkedAt!: Date;
+
+  @ApiProperty({
+    type: [AdvisoryFindingDto],
+    nullable: true,
+    description: 'What npm lists for the locked versions: empty when it lists nothing, null when it was not consulted',
+  })
+  findings!: AdvisoryFindingDto[] | null;
+
+  @ApiProperty({
+    type: [String],
+    description:
+      'The packages with a High or Critical advisory, to retype as `acknowledgeAdvisoryPackages` when ' +
+      'installing or staging',
+  })
+  packagesToReenter!: string[];
+
+  @ApiProperty({
+    description:
+      'True when the check failed: installing or staging then needs `confirmAdvisorySkip: true`, or a check ' +
+      'that does not fail',
+  })
+  skipConfirmationRequired!: boolean;
+}
+
 class InstalledPluginDto {
   @ApiProperty({
     enum: ['none', 'installed', 'uninstalled'],
@@ -294,8 +385,8 @@ class ArtifactUpdateDto implements Omit<PluginUpdateAssessment, 'changes'> {
 
 /**
  * What posting a plugin artifact, and reading it back, answer: the artifact,
- * what its manifest says, and everything installing it would ask the server
- * admin to confirm. Every localized field is resolved for the request.
+ * what its manifest says, what the advisory check found, and everything
+ * installing it would ask the server admin to confirm. Every localized field is resolved for the request.
  */
 export class PluginArtifactResponseDto {
   @ApiProperty({ type: ArtifactRowDto })
@@ -361,6 +452,9 @@ export class PluginArtifactResponseDto {
     description: 'Author guidance from manifest validation; it never blocks an install',
   })
   warnings!: ManifestWarningDto[];
+
+  @ApiProperty({ type: PluginArtifactAdvisoryCheckDto })
+  advisoryCheck!: PluginArtifactAdvisoryCheckDto;
 
   @ApiProperty({ type: InstalledPluginDto })
   installedPlugin!: InstalledPluginDto;

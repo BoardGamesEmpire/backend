@@ -30,6 +30,9 @@
       "path": "../../plugin/manifest/tsconfig.lib.json"
     },
     {
+      "path": "../../plugin/analysis/tsconfig.lib.json"
+    },
+    {
       "path": "../../plugin/runtime/tsconfig.lib.json"
     },
     {
