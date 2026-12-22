@@ -4,6 +4,7 @@ import {
   freshLoadHeartbeat,
   hasLivePluginLoad,
   isPluginProcessRole,
+  listLivePluginLoads,
   PLUGIN_LOAD_STALE_MS,
   PLUGIN_PROCESS_ROLES,
   roleLoading,
@@ -99,6 +100,97 @@ describe('hasLivePluginLoad', () => {
 
     table.rows = [record({ heartbeatAt: new Date(current) })];
     await expect(hasLivePluginLoad(db, plugin, 'coordinator')).resolves.toBe(true);
+  });
+});
+
+describe('listLivePluginLoads', () => {
+  const now = new Date('2026-11-16T12:00:00Z');
+  const installedAt = new Date('2026-11-01T00:00:00Z');
+
+  const findMany = jest.fn();
+  const db = { pluginProcessLoad: { findMany } } as unknown as Parameters<typeof listLivePluginLoads>[0];
+
+  beforeEach(() => findMany.mockReset());
+
+  it('asks once, for each plugin in the role that loads its category (#1325)', async () => {
+    findMany.mockResolvedValue([{ slug: 'gw' }]);
+
+    const live = await listLivePluginLoads(
+      db,
+      [
+        { slug: 'gw', installedAt, category: PluginCategory.DataGateway },
+        { slug: 'sink', installedAt, category: PluginCategory.FeedbackSink },
+      ],
+      now,
+    );
+
+    expect([...live]).toEqual(['gw']);
+    expect(findMany).toHaveBeenCalledTimes(1);
+    expect(findMany).toHaveBeenCalledWith({
+      where: {
+        OR: [
+          { slug: 'gw', installedAt, processRole: 'coordinator' },
+          { slug: 'sink', installedAt, processRole: 'api' },
+        ],
+        ready: true,
+        heartbeatAt: freshLoadHeartbeat(now),
+      },
+      select: { slug: true },
+    });
+  });
+
+  it('answers an empty set without a query when given no plugins (#1325)', async () => {
+    expect((await listLivePluginLoads(db, [], now)).size).toBe(0);
+    expect(findMany).not.toHaveBeenCalled();
+  });
+});
+
+// The list asks the one-plugin question of many plugins at once, so the two
+// must never answer the same records differently.
+describe('hasLivePluginLoad and listLivePluginLoads (#1325)', () => {
+  const now = new Date('2026-11-16T12:00:00Z');
+  const installedAt = new Date('2026-11-01T00:00:00Z');
+  const plugin = { slug: 'demo-gateway', installedAt, category: PluginCategory.DataGateway };
+  const ago = (ms: number): Date => new Date(now.getTime() - ms);
+
+  const table = fakePluginLoadRecords();
+  const db = { pluginProcessLoad: table } as unknown as Parameters<typeof hasLivePluginLoad>[0] &
+    Parameters<typeof listLivePluginLoads>[0];
+
+  const record = (overrides: Partial<PluginLoadRecordRow> = {}): PluginLoadRecordRow => ({
+    slug: plugin.slug,
+    processRole: 'coordinator',
+    installedAt,
+    ready: true,
+    heartbeatAt: ago(60_000),
+    ...overrides,
+  });
+
+  it.each([
+    { records: 'a live record', rows: [record()], loaded: true },
+    { records: 'a record of another process role', rows: [record({ processRole: 'api' })], loaded: false },
+    {
+      records: 'a record of an earlier install',
+      rows: [record({ installedAt: new Date('2026-10-01T00:00:00Z') })],
+      loaded: false,
+    },
+    { records: 'a record that is not ready', rows: [record({ ready: false })], loaded: false },
+    {
+      records: 'a record with a stale heartbeat',
+      rows: [record({ heartbeatAt: ago(PLUGIN_LOAD_STALE_MS) })],
+      loaded: false,
+    },
+    { records: 'a live record in each process role', rows: [record({ processRole: 'api' }), record()], loaded: true },
+    {
+      records: 'a record in each process role, live only in the other one',
+      rows: [record({ processRole: 'api' }), record({ ready: false })],
+      loaded: false,
+    },
+  ])('agree on $records', async ({ rows, loaded }) => {
+    table.rows = rows;
+
+    await expect(hasLivePluginLoad(db, plugin, roleLoading(plugin.category), now)).resolves.toBe(loaded);
+    expect((await listLivePluginLoads(db, [plugin], now)).has(plugin.slug)).toBe(loaded);
   });
 });
 

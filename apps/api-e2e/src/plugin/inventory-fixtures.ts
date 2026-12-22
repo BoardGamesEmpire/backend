@@ -1,5 +1,5 @@
-import type { Plugin, PrismaClient } from '@bge/database';
-import { PluginCategory, PluginScope, RiskLevel } from '@bge/database';
+import type { Plugin, PluginProcessLoad, Prisma, PrismaClient } from '@bge/database';
+import { PluginCategory, PluginScope, RiskLevel, roleLoading } from '@bge/database';
 import type { PluginManifest } from '@boardgamesempire/plugin-manifest';
 import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
 import { randomUUID } from 'node:crypto';
@@ -101,3 +101,26 @@ export const arrangeInventoryPlugin = async (
 
   return plugin;
 };
+
+/**
+ * A plugin load record saying a process has loaded `plugin`'s install: ready,
+ * with a fresh heartbeat, in the process role that loads its category (#1325).
+ * No process of that name runs, so the suite that arranges one removes it.
+ */
+export const arrangePluginLoad = (
+  prisma: PrismaClient,
+  plugin: Plugin,
+  overrides: Partial<Prisma.PluginProcessLoadUncheckedCreateInput> = {},
+): Promise<PluginProcessLoad> =>
+  prisma.pluginProcessLoad.create({
+    data: {
+      processId: `process-${randomUUID()}`,
+      processRole: roleLoading(plugin.category),
+      slug: plugin.slug,
+      sha256: plugin.installedSha256,
+      installedAt: plugin.installedAt,
+      ready: true,
+      heartbeatAt: new Date(),
+      ...overrides,
+    },
+  });
