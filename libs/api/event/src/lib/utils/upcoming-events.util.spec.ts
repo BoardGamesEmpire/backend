@@ -1,7 +1,7 @@
 import type { DatabaseService } from '@bge/database';
 import { EventParticipationStatus, EventStatus, liveEventWhere, OccurrenceStatus, Prisma } from '@bge/database';
 import type { MockDatabaseService } from '@bge/testing';
-import { createMockDatabaseService, makeEvent, makeEventOccurrence, makeEventPolicy } from '@bge/testing';
+import { createMockDatabaseService, makeEvent, makeEventOccurrence } from '@bge/testing';
 import { OCCURRENCE_ORDER } from '../constants/occurrence-order.constant';
 import type { LiveClock } from '../occurrence/live-state';
 import {
@@ -11,6 +11,7 @@ import {
 } from '../occurrence/live-state';
 import type { OwnAttendeeWhere } from './event-attendance.util';
 import { EVENT_ATTENDANCE_SELECT } from './event-attendance.util';
+import type { ListPartsWhere } from './list-row-parts.util';
 import { pageUpcomingEvents, upcomingDateWhere, upcomingEventWhere } from './upcoming-events.util';
 
 const now = new Date('2026-11-01T12:00:00Z');
@@ -79,8 +80,14 @@ describe('pageUpcomingEvents (#962)', () => {
 
   let ownAttendeeWhere: jest.Mock;
 
+  /** The parts' ceilings a service hands over (#1026), as sentinels. */
+  const PARTS_WHERE: ListPartsWhere = {
+    occurrences: () => ({ id: 'sentinel-occurrences' }),
+    policies: () => ({ id: 'sentinel-policies' }),
+  };
+
   const page = (builder: OwnAttendeeWhere | null = ownAttendeeWhere) =>
-    pageUpcomingEvents(db as unknown as DatabaseService, WHERE, { skip: 25, take: 25 }, now, builder);
+    pageUpcomingEvents(db as unknown as DatabaseService, WHERE, { skip: 25, take: 25 }, now, builder, PARTS_WHERE);
 
   beforeEach(() => {
     db = createMockDatabaseService();
@@ -89,6 +96,8 @@ describe('pageUpcomingEvents (#962)', () => {
     groupBy.mockResolvedValue([]);
     db.event.count.mockResolvedValue(0);
     db.event.findMany.mockResolvedValue([]);
+    db.eventOccurrence.findMany.mockResolvedValue([]);
+    db.eventPolicy.findMany.mockResolvedValue([]);
     db.eventAttendee.findMany.mockResolvedValue([]);
     ownAttendeeWhere = jest.fn().mockReturnValue(OWN_WHERE);
   });
@@ -138,30 +147,30 @@ describe('pageUpcomingEvents (#962)', () => {
     );
   });
 
-  it('reads the rows by id with every date and the policy, and serves them in page order', async () => {
+  // The parts are read apart, each under its own ceiling (#1026); the row
+  // read takes the event alone.
+  it('reads the rows by id alone, takes their parts under the ceilings, and serves them in page order', async () => {
     groupBy.mockResolvedValue([{ eventId: 'b' }, { eventId: 'a' }]);
-    db.event.findMany.mockResolvedValue([
-      {
-        ...makeEvent({ id: 'a' }),
-        occurrences: [makeEventOccurrence({ eventId: 'a', startDate: hoursFromNow(2), endDate: null })],
-        policy: makeEventPolicy('a'),
-      },
-      {
-        ...makeEvent({ id: 'b' }),
-        occurrences: [makeEventOccurrence({ eventId: 'b', startDate: hoursFromNow(-1), endDate: hoursFromNow(1) })],
-        policy: makeEventPolicy('b'),
-      },
+    db.event.findMany.mockResolvedValue([makeEvent({ id: 'a' }), makeEvent({ id: 'b' })] as never);
+    // Both date reads, the served one and the status one, see the same dates here.
+    db.eventOccurrence.findMany.mockResolvedValue([
+      makeEventOccurrence({ eventId: 'a', startDate: hoursFromNow(2), endDate: null }),
+      makeEventOccurrence({ eventId: 'b', startDate: hoursFromNow(-1), endDate: hoursFromNow(1) }),
     ] as never);
 
     const { rows } = await page();
 
-    expect(db.event.findMany).toHaveBeenCalledWith({
-      where: { id: { in: ['b', 'a'] } },
-      include: { occurrences: { orderBy: OCCURRENCE_ORDER }, policy: true },
+    expect(db.event.findMany).toHaveBeenCalledWith({ where: { id: { in: ['b', 'a'] } } });
+    expect(db.eventOccurrence.findMany).toHaveBeenCalledWith({
+      where: PARTS_WHERE.occurrences(['b', 'a']),
+      orderBy: OCCURRENCE_ORDER,
     });
-    expect(rows.map(({ id, status }) => ({ id, status }))).toEqual([
-      { id: 'b', status: EventStatus.Ongoing },
-      { id: 'a', status: EventStatus.Scheduled },
+    expect(db.eventPolicy.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: PARTS_WHERE.policies(['b', 'a']) }),
+    );
+    expect(rows.map(({ id, status, policy }) => ({ id, status, policy }))).toEqual([
+      { id: 'b', status: EventStatus.Ongoing, policy: null },
+      { id: 'a', status: EventStatus.Scheduled, policy: null },
     ]);
   });
 
@@ -177,9 +186,8 @@ describe('pageUpcomingEvents (#962)', () => {
     });
     groupBy.mockResolvedValue([{ eventId: 'a' }]);
     db.systemSetting.findFirst.mockResolvedValue({ liveDateAutoEndHours: 6 } as never);
-    db.event.findMany.mockResolvedValue([
-      { ...makeEvent({ id: 'a' }), occurrences: [opened], policy: makeEventPolicy('a') },
-    ] as never);
+    db.event.findMany.mockResolvedValue([makeEvent({ id: 'a' })] as never);
+    db.eventOccurrence.findMany.mockResolvedValue([opened] as never);
 
     const { rows } = await page();
 
@@ -221,10 +229,7 @@ describe('pageUpcomingEvents (#962)', () => {
   describe("the acting user's attendance (#867)", () => {
     const pageOfTwo = () => {
       groupBy.mockResolvedValue([{ eventId: 'b' }, { eventId: 'a' }]);
-      db.event.findMany.mockResolvedValue([
-        { ...makeEvent({ id: 'a' }), occurrences: [], policy: null },
-        { ...makeEvent({ id: 'b' }), occurrences: [], policy: null },
-      ] as never);
+      db.event.findMany.mockResolvedValue([makeEvent({ id: 'a' }), makeEvent({ id: 'b' })] as never);
     };
 
     it("builds the where from the page's ids in page order, and reads on the page's transaction", async () => {
@@ -233,6 +238,8 @@ describe('pageUpcomingEvents (#962)', () => {
       tx.eventOccurrence.groupBy = groupBy as never;
       tx.event.count.mockResolvedValue(2);
       tx.event.findMany = db.event.findMany;
+      tx.eventOccurrence.findMany.mockResolvedValue([]);
+      tx.eventPolicy.findMany.mockResolvedValue([]);
       tx.eventAttendee.findMany.mockResolvedValue([]);
       db.$transaction.mockImplementation((cb) => cb(tx));
 

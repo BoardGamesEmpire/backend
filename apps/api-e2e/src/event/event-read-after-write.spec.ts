@@ -1,12 +1,14 @@
+import { ResourceType } from '@bge/database';
 import type { Actors, AuthenticatedActor } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
 import request from 'supertest';
+import { mintApiKey } from '../support/api-key';
 import { requireBaseUrl } from '../support/e2e-env';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
 import { inviteAndAccept } from './event-join';
 import { createEventClient, EVENTS_PATH } from './event-request';
-import { eventEnvelope, listEventsEnvelope } from './event-wire';
+import { eventDetailEnvelope, eventEnvelope, eventReplayEnvelope, listEventsEnvelope } from './event-wire';
 
 /**
  * Event reads that follow a write to what they read, and must reflect it
@@ -38,7 +40,7 @@ describe('event reads after a write', () => {
     await db.close();
   });
 
-  const { createdEventId } = createEventClient(baseUrl);
+  const { createdEventId, createEvent } = createEventClient(baseUrl);
 
   const readEvent = (actor: AuthenticatedActor, eventId: string) =>
     request(baseUrl).get(`${EVENTS_PATH}/${eventId}`).set(actor.headers);
@@ -77,5 +79,53 @@ describe('event reads after a write', () => {
 
     const after = eventEnvelope(await readEvent(host, eventId).expect(200), 'GET /api/events/:id after the edit');
     expect(after.title).toBe('After the edit');
+  });
+  /**
+   * #1026. The create answers with its parts read under their own ceilings, as
+   * `GET /events/:id` reads them. The request's abilities were built before the
+   * host role existed, and outside a household that role is the creator's only
+   * read on the parts, so the answer is read after the creator's graph is
+   * evicted and the abilities built again, as the replay reads it.
+   */
+  describe("the create's answer (#1026)", () => {
+    const soon = () => ({ occurrences: [{ startDate: new Date(Date.now() + 2 * 3_600_000).toISOString() }] });
+
+    it('serves the creator its policy, its dates and their own host row', async () => {
+      const host = await actors.user();
+
+      const event = eventReplayEnvelope(await createEvent(host, soon()).expect(201), 'POST /api/events');
+
+      expect(event.policy).toEqual(expect.objectContaining({ eventId: event.id, allowedPlatformTypes: [] }));
+      expect(event.occurrences).toHaveLength(1);
+      expect(event.attendees.map(({ userId }) => userId)).toEqual([host.user.id]);
+    });
+
+    it('serves a key that may create events but not read their parts none of them', async () => {
+      const owner = await actors.user();
+      const key = await mintApiKey(baseUrl, db.client, owner, {
+        // The only slug it holds: a key scope renders only where its owner
+        // holds the permission (#266), and a new user hosts nothing yet.
+        slugs: ['create:event'],
+        resourceType: ResourceType.Event,
+      });
+
+      const event = eventReplayEnvelope(
+        await request(baseUrl)
+          .post(EVENTS_PATH)
+          .set(key.headers)
+          .send({ title: 'e2e key event', ...soon() })
+          .expect(201),
+        'POST /api/events as a key',
+      );
+
+      expect(event.policy).toBeNull();
+      expect(event.occurrences).toEqual([]);
+      expect(event.attendees).toEqual([]);
+
+      // The control: the owner's session reads the policy and the dates.
+      const detail = eventDetailEnvelope(await readEvent(owner, event.id).expect(200), 'GET /api/events/:id');
+      expect(detail.policy).not.toBeNull();
+      expect(detail.occurrences).toHaveLength(1);
+    });
   });
 });

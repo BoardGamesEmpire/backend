@@ -1,5 +1,6 @@
 import type { EventOccurrence, EventParticipationStatus, Prisma } from '@bge/database';
 import type { LiveFields } from '../occurrence/live-state';
+import type { EventPolicyView } from '../policy/policy-view';
 import type { EventWithStatus } from './event-status.util';
 
 /**
@@ -84,9 +85,11 @@ export function withEventAttendance<T extends { id: string }>(
 
 /**
  * An event as a list serves it: the row, its status, the acting user's
- * attendance, and every one of its dates with its live state (#1747).
+ * attendance, and the dates, with their live state (#1747), and policy the
+ * actor may read, each under its own ceiling (#1026).
  */
 export type EventListRow = EventWithStatus & {
   attendance: EventAttendance | null;
   occurrences: (EventOccurrence & LiveFields)[];
+  policy: EventPolicyView | null;
 };

@@ -25,6 +25,13 @@ export const HOUSEHOLD_RESTORE_WINDOW_MS = HOUSEHOLD_RESTORE_WINDOW_DAYS * 24 * 
 export const HOUSEHOLD_RESTORE_PERMISSION_SLUG = 'update:household:restore' satisfies PermissionSlug;
 
 /**
+ * The catalog slug that reads the roster of a household the actor belongs to.
+ * A deleted household's roster goes to an API key only when the key holds this
+ * slug unpinned, not merely some member read (#1837).
+ */
+export const HOUSEHOLD_ROSTER_READ_PERMISSION_SLUG = 'read:household_member' satisfies PermissionSlug;
+
+/**
  * Wire-contract caps on a household invite's free text (#162). The name is
  * what a context reader sees beside the inviter, so it is a display name's
  * length; the message is a note to the invitee, not a document.
@@ -101,3 +108,11 @@ export const HOUSEHOLD_MEMBER_UNIQUE_COLUMNS = ['household_id', 'user_id'] as co
  * outranks public-API status for a discriminator.
  */
 export const HOUSEHOLD_MEMBER_UNIQUE_FIELDS = ['householdId', 'userId'] as const;
+
+/**
+ * What a household row's `members` holds (#1837): the roster is read under
+ * its own read permission, apart from the household.
+ */
+export const HOUSEHOLD_ROSTER_DESCRIPTION =
+  'Each household\u2019s `members` are the members the actor may read, checked on their own: `[]` for an actor ' +
+  'who may read the household but not its members, such as an API key limited to households.';

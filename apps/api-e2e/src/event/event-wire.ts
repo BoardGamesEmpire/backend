@@ -60,8 +60,16 @@ export type EventReadWire = EventWire & {
   readonly attendance: EventAttendanceWire | null;
 };
 
+/**
+ * A row of an event list: the event read, with the dates and policy the actor
+ * may read, each under its own type's ceiling (#1026). `occurrences` is `[]`
+ * and `policy` `null` for an actor without a read on them; `status` holds
+ * whatever they may read.
+ */
+export type EventListRowWire = EventReadWire & Pick<EventEmbedsWire, 'occurrences' | 'policy'>;
+
 export interface ListEventsEnvelope {
-  readonly events: readonly EventReadWire[];
+  readonly events: readonly EventListRowWire[];
   readonly total: number;
 }
 
@@ -477,13 +485,23 @@ export function occurrencePolicyEnvelope(
 const ROW_WITH_ID = 'an object with a string id';
 
 /** What a row must be for {@link eventRow}. */
-const EVENT_ROW = "an object with a string id and an 'attendance' object or null";
+const EVENT_ROW =
+  "an object with a string id, an 'attendance' object or null, an 'occurrences' array and a 'policy' object or null";
 
-/** An event list's row: an id, and `attendance`, which every list read carries (#867). */
-function eventRow(value: unknown): EventReadWire | undefined {
-  const row = withId<EventReadWire>(value);
+/**
+ * An event list's row: an id, `attendance`, which every list read carries
+ * (#867), and its `occurrences` and `policy`, which every row carries whatever
+ * the actor may read of them (#1026). A missing key would read as "none".
+ */
+function eventRow(value: unknown): EventListRowWire | undefined {
+  const row = withId<EventListRowWire>(value);
 
-  return row !== undefined && hasAttendance(row) ? row : undefined;
+  return row !== undefined &&
+    hasAttendance(row) &&
+    Array.isArray(row.occurrences) &&
+    (row.policy === null || isRecord(row.policy))
+    ? row
+    : undefined;
 }
 
 /** What a row must be for {@link occurrenceRow}. */
