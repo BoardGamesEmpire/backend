@@ -9,6 +9,7 @@ import type {
 } from '@bge/database';
 import {
   DatabaseService,
+  listLivePluginLoads,
   listNotRunning,
   loadJudgedSecretNames,
   PluginCategory,
@@ -569,10 +570,11 @@ export class PluginInventoryService {
 
   /**
    * The plugins running at server scope, for signed-in server discovery (#78):
-   * enabled, installed, not failed at load, and with a stored plugin manifest
-   * that still re-validates. A plugin whose plugin manifest no longer validates
-   * is left out rather than degraded, because the ability path refuses it too,
-   * so it is not running; one bad row never takes out the rest of the list.
+   * enabled, installed, not failed at load, loaded, and with a stored plugin
+   * manifest that still re-validates. A plugin whose plugin manifest no longer
+   * validates is left out rather than degraded, because the ability path refuses
+   * it too, so it is not running; one bad row never takes out the rest of the
+   * list.
    * So is one whose server settings the active schema cannot use or rejects
    * (#697): the dormancy rule finds its Server unit dormant and every other
    * unit `unavailable`, so it serves no unit until a server admin saves
@@ -582,24 +584,38 @@ export class PluginInventoryService {
    * plugin by switching it off and marking the failure, and an admin who
    * switches it back on leaves the failure marked until a restart loads it.
    *
+   * Loaded means a running process of the role that loads the plugin's
+   * category has finished loading this install (#1325), which the plugin load
+   * records say. The api's own instance registry would not do: data-gateway
+   * plugins load in the coordinator. So a plugin switched on and waiting for a
+   * restart is left out, as is one whose separate process has gone until the
+   * next one has loaded it. An updated plugin stays listed while its old
+   * version runs, since an update keeps the install's `installedAt`, unless
+   * the update moves it to a category another process role loads: then it is
+   * off the list until that role has loaded it.
+   *
    * Deliberately not composed under the actor's ceiling, unlike the lists
    * above. Which plugins run on the server is a fact of the server that every
    * signed-in actor reads, an anonymous user included, and an anonymous user
    * holds no plugin read at all. What it reveals is bounded by the shape: slug,
    * plugin category and display name, no unit state and nothing operational.
    *
-   * One statement with no page and no count, so there is no transaction to
-   * hold two reads consistent.
+   * No page and no count, so there is no transaction to hold its reads
+   * consistent.
    */
   async listRunningOnServer(locale?: string): Promise<RunningServerPlugin[]> {
     const rows = await this.db.plugin.findMany({
       where: { scope: PluginScope.Server, enabled: true, uninstalledAt: null, loadFailed: false },
-      select: IDENTITY_SELECT,
+      select: { ...IDENTITY_SELECT, installedAt: true },
       orderBy: { slug: 'asc' },
     });
+    const loaded = await listLivePluginLoads(this.db, rows);
 
     const resolveText = this.textResolver(locale);
-    const judged = await this.judgeRows(rows, SERVER_PLUGIN_UNIT);
+    const judged = await this.judgeRows(
+      rows.filter((row) => loaded.has(row.slug)),
+      SERVER_PLUGIN_UNIT,
+    );
 
     return judged.flatMap((entry) => {
       const { row, validated } = entry;

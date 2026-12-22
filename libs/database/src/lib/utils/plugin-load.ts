@@ -101,3 +101,31 @@ export async function hasLivePluginLoad(
 
   return record !== null;
 }
+
+/**
+ * Which of these plugins a running process has loaded (#1325):
+ * {@link hasLivePluginLoad}'s rule, each plugin asked for in the process role
+ * {@link roleLoading} gives its category, as one query for the whole list and
+ * none when it is empty. Answers their slugs. No cache, for the same reason
+ * as there.
+ */
+export async function listLivePluginLoads(
+  db: Pick<PrismaClient, 'pluginProcessLoad'>,
+  plugins: readonly { readonly category: PluginCategory; readonly installedAt: Date; readonly slug: string }[],
+  now: Date = new Date(),
+): Promise<ReadonlySet<string>> {
+  if (plugins.length === 0) {
+    return new Set();
+  }
+
+  const records = await db.pluginProcessLoad.findMany({
+    where: {
+      OR: plugins.map(({ category, installedAt, slug }) => ({ slug, installedAt, processRole: roleLoading(category) })),
+      ready: true,
+      heartbeatAt: freshLoadHeartbeat(now),
+    },
+    select: { slug: true },
+  });
+
+  return new Set(records.map(({ slug }) => slug));
+}

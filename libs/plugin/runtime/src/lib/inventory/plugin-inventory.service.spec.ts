@@ -9,6 +9,7 @@ import {
   Prisma,
   RiskLevel,
 } from '@bge/database';
+import { fakePluginLoadRecords } from '@bge/database/testing';
 import { I18N_CATALOG_DIR, t } from '@bge/i18n';
 import type { MockDatabaseService } from '@bge/testing';
 import { batchTransactionCall, createMockDatabaseService, UNIT_BOUND_RULES } from '@bge/testing';
@@ -706,6 +707,25 @@ describe('PluginInventoryService', () => {
     /** The fixture plugin manifest's display name in one locale, read rather than restated. */
     const nameIn = (locale: string) => (manifest.displayName as Record<string, string>)[locale];
 
+    const loads = fakePluginLoadRecords();
+
+    /** A live load of the fixture install of each of these plugins, in the api, which loads their category. */
+    const loadPlugins = (...slugs: string[]) => {
+      loads.rows = slugs.map((slug) => ({
+        slug,
+        processRole: 'api',
+        installedAt: INSTALLED_AT,
+        ready: true,
+        heartbeatAt: new Date(),
+      }));
+    };
+
+    // Most rows here are `demo-sink`, so it is loaded unless a test says not.
+    beforeEach(() => {
+      loadPlugins('demo-sink');
+      db.pluginProcessLoad.findMany.mockImplementation(loads.findMany as never);
+    });
+
     it('reads only enabled, installed, loaded server-scope plugins, by slug, with no ceiling', async () => {
       db.plugin.findMany.mockResolvedValue([row()] as never);
 
@@ -713,10 +733,16 @@ describe('PluginInventoryService', () => {
 
       expect(db.plugin.findMany).toHaveBeenCalledWith({
         where: { scope: PluginScope.Server, enabled: true, uninstalledAt: null, loadFailed: false },
-        select: expect.objectContaining({ slug: true, category: true, version: true, manifestJson: true }),
+        select: expect.objectContaining({
+          slug: true,
+          category: true,
+          version: true,
+          manifestJson: true,
+          installedAt: true,
+        }),
         orderBy: { slug: 'asc' },
       });
-      // One statement, so there is no total to keep consistent with it.
+      // No page and no count, so there is no total to keep consistent with it.
       expect(db.$transaction).not.toHaveBeenCalled();
     });
 
@@ -737,6 +763,8 @@ describe('PluginInventoryService', () => {
     });
 
     it('leaves out a plugin whose stored plugin manifest no longer validates, and still returns the rest', async () => {
+      // Loaded, so only the re-validation can leave it out.
+      loadPlugins('demo-sink', 'broken');
       db.plugin.findMany.mockResolvedValue([
         row({ id: 'plugin-2', slug: 'broken', manifestJson: { nonsense: true } }),
         row(),
@@ -763,6 +791,38 @@ describe('PluginInventoryService', () => {
         }),
         row(),
       ] as never);
+
+      await expect(service.listRunningOnServer()).resolves.toEqual([expect.objectContaining({ slug: 'demo-sink' })]);
+    });
+
+    it('leaves out a plugin no process has loaded (#1325)', async () => {
+      // Every slug in the plugin manifest is its own, or the re-validation
+      // would leave it out whatever its load records say.
+      const idle = row({
+        id: 'plugin-2',
+        slug: 'idle-sink',
+        manifestJson: buildPluginManifest({
+          slug: 'idle-sink',
+          events: { emits: ['plugin.idle-sink.digest-sent'] },
+          jobs: { queues: ['plugin.idle-sink.digest'] },
+          storage: { ownTables: ['plugin_idle_sink_digests'] },
+        }),
+      });
+      db.plugin.findMany.mockResolvedValue([row(), idle] as never);
+
+      loadPlugins('demo-sink', 'idle-sink');
+      await expect(service.listRunningOnServer()).resolves.toHaveLength(2);
+
+      loadPlugins('demo-sink');
+
+      await expect(service.listRunningOnServer()).resolves.toEqual([expect.objectContaining({ slug: 'demo-sink' })]);
+    });
+
+    // Shows only that `restartRequired` does not drop a loaded plugin: the
+    // load is arranged for the install's `installedAt`, which an update leaves
+    // alone.
+    it('keeps an updated plugin whose old version is still running (#1325)', async () => {
+      db.plugin.findMany.mockResolvedValue([row({ restartRequired: true })] as never);
 
       await expect(service.listRunningOnServer()).resolves.toEqual([expect.objectContaining({ slug: 'demo-sink' })]);
     });

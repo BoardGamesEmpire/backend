@@ -1,9 +1,9 @@
 import type { Plugin } from '@bge/database';
-import { PluginScope } from '@bge/database';
+import { PluginCategory, PluginScope } from '@bge/database';
 import type { Actors } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
 import request from 'supertest';
-import { arrangeInventoryPlugin } from '../plugin/inventory-fixtures';
+import { arrangeInventoryPlugin, arrangePluginLoad } from '../plugin/inventory-fixtures';
 import { requireBaseUrl } from '../support/e2e-env';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
@@ -13,9 +13,9 @@ import { createTestDatabase } from '../support/test-db';
  * which plugins it lists and in which language, that it is never served from
  * a cache, and that the bge-identity document points at it.
  *
- * Plugin rows are arranged directly, as the other plugin suites do. The read
- * lists every running server-scope plugin, so each test asserts on its own
- * slug, never on the whole list.
+ * Plugin rows and plugin load records are arranged directly, as the other
+ * plugin suites do. The read lists every running server-scope plugin, so each
+ * test asserts on its own slug, never on the whole list.
  */
 describe('signed-in server discovery (#78)', () => {
   const baseUrl = requireBaseUrl(process.env);
@@ -29,12 +29,29 @@ describe('signed-in server discovery (#78)', () => {
     actors = createActors({ baseUrl, prisma: db.client });
   });
 
+  /** The processes the load records name, removed once the suite ends. */
+  const processIds: string[] = [];
+
   afterAll(async () => {
+    await db.client.pluginProcessLoad.deleteMany({ where: { processId: { in: processIds } } });
     await db.close();
   });
 
-  const arrangeRunning = (row: Record<string, unknown> = {}): Promise<Plugin> =>
+  /** A server-scope plugin switched on, which no process has loaded. */
+  const arrangeSwitchedOn = (row: Record<string, unknown> = {}): Promise<Plugin> =>
     arrangeInventoryPlugin(db.client, { row: { scope: PluginScope.Server, enabled: true, ...row } });
+
+  const arrangeLoad = async (plugin: Plugin, overrides?: Parameters<typeof arrangePluginLoad>[2]): Promise<void> => {
+    const { processId } = await arrangePluginLoad(db.client, plugin, overrides);
+    processIds.push(processId);
+  };
+
+  const arrangeRunning = async (row: Record<string, unknown> = {}): Promise<Plugin> => {
+    const plugin = await arrangeSwitchedOn(row);
+    await arrangeLoad(plugin);
+
+    return plugin;
+  };
 
   const readAs = async (headers: Record<string, string>) => request(baseUrl).get(PATH).set(headers).expect(200);
 
@@ -129,6 +146,50 @@ describe('signed-in server discovery (#78)', () => {
     expect(entryFor(body, uninstalled.slug)).toBeUndefined();
     expect(entryFor(body, householdScope.slug)).toBeUndefined();
     expect(entryFor(body, failedToLoad.slug)).toBeUndefined();
+  });
+
+  it('leaves out a plugin switched on but not loaded yet (#1325)', async () => {
+    const user = await actors.user();
+    const running = await arrangeRunning();
+    const waiting = await arrangeSwitchedOn({ restartRequired: true });
+
+    const { body } = await readAs(user.headers);
+
+    expect(entryFor(body, running.slug)).toBeDefined();
+    expect(entryFor(body, waiting.slug)).toBeUndefined();
+  });
+
+  // An update keeps the install's `installedAt`, so the load record of the
+  // version still running is a record of this install.
+  it('keeps an updated plugin whose old version is still running (#1325)', async () => {
+    const user = await actors.user();
+    const updated = await arrangeRunning({ restartRequired: true });
+
+    const { body } = await readAs(user.headers);
+
+    expect(entryFor(body, updated.slug)).toBeDefined();
+  });
+
+  it('lists a data-gateway plugin the coordinator has loaded (#1325)', async () => {
+    const user = await actors.user();
+    const plugin = await arrangeSwitchedOn({ category: PluginCategory.DataGateway });
+    await arrangeLoad(plugin, { processRole: 'coordinator' });
+
+    const { body } = await readAs(user.headers);
+
+    expect(entryFor(body, plugin.slug)).toMatchObject({ category: 'DataGateway' });
+  });
+
+  it('leaves out a plugin whose only load is for an earlier install (#1325)', async () => {
+    const user = await actors.user();
+    const running = await arrangeRunning();
+    const reinstalled = await arrangeSwitchedOn();
+    await arrangeLoad(reinstalled, { installedAt: new Date(reinstalled.installedAt.getTime() - 60_000) });
+
+    const { body } = await readAs(user.headers);
+
+    expect(entryFor(body, running.slug)).toBeDefined();
+    expect(entryFor(body, reinstalled.slug)).toBeUndefined();
   });
 
   it('is private, never cached by the api, and revalidates to 304', async () => {
