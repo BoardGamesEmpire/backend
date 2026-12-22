@@ -48,7 +48,7 @@ export class IpPolicyService {
   async evaluate(url: URL, snapshot: SafeHttpPolicySnapshot): Promise<IpPolicyDecision> {
     // ── 1. Scheme ────────────────────────────────────────────────
     if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-      this.logger.warn(`Rejecting URL(${url.href}) with disallowed scheme: ${url.protocol}`);
+      this.logger.warn(`Rejecting URL(${schemeAndHost(url)}) with disallowed scheme: ${url.protocol}`);
 
       return this.reject({
         hostname: url.hostname,
@@ -65,7 +65,7 @@ export class IpPolicyService {
 
     // ── 2. Hostname permanent blocklist ──────────────────────────
     if (PERMANENT_BLOCKED_HOSTNAMES.has(listedName)) {
-      this.logger.warn(`Rejecting URL(${url.href}) with permanently blocked hostname: ${hostname}`);
+      this.logger.warn(`Rejecting URL(${schemeAndHost(url)}) with permanently blocked hostname: ${hostname}`);
 
       return this.reject({
         hostname,
@@ -76,7 +76,7 @@ export class IpPolicyService {
 
     // ── 3. Hostname admin blocklist ──────────────────────────────
     if (hostnameMatchesAny(listedName, snapshot.blockedHosts, !snapshot.strictMode)) {
-      this.logger.warn(`Rejecting URL(${url.href}) with admin-blocked hostname: ${hostname}`);
+      this.logger.warn(`Rejecting URL(${schemeAndHost(url)}) with admin-blocked hostname: ${hostname}`);
 
       return this.reject({
         hostname,
@@ -248,6 +248,15 @@ export class IpPolicyService {
   private reject(reject: Omit<IpPolicyReject, 'allowed'>): IpPolicyReject {
     return { allowed: false, ...reject };
   }
+}
+
+/**
+ * What a log line says of a refused address: never its path or query, which can
+ * hold a key, or an id that names a person (#49), and never its user name or
+ * password. Not `url.origin`, which is `null` for a scheme such as `gopher:`.
+ */
+function schemeAndHost(url: URL): string {
+  return `${url.protocol}//${url.host}`;
 }
 
 function cidrLabel(cidr: ParsedCidr): string {
