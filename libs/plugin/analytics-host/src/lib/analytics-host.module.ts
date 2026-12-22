@@ -1,12 +1,14 @@
 import { AuditContextModule } from '@bge/actor-context';
 import { Module } from '@nestjs/common';
+import { AnalyticsDeliveryService } from './analytics-delivery.service';
 import { AnalyticsRecipientsService } from './analytics-recipients.service';
 import { AnalyticsSinkScope } from './analytics-sink-scope';
 
 /**
- * Analytics recipients (#49), for the api: discovery names them and ingest
- * delivers to them. A lib of its own under `libs/plugin`, so those two
- * feature libs share it without one importing the other.
+ * Analytics recipients and delivery to them (#49), for the api: discovery
+ * names them and ingest delivers to them. A lib of its own under
+ * `libs/plugin`, so those two feature libs share it without one importing the
+ * other.
  *
  * No import for the `PluginInstanceRegistry` it reads: the plugin runtime is a
  * global module, configured once by the host's forRootAsync, and importing
@@ -14,7 +16,7 @@ import { AnalyticsSinkScope } from './analytics-sink-scope';
  */
 @Module({
   imports: [AuditContextModule],
-  providers: [AnalyticsRecipientsService, AnalyticsSinkScope],
-  exports: [AnalyticsRecipientsService],
+  providers: [AnalyticsDeliveryService, AnalyticsRecipientsService, AnalyticsSinkScope],
+  exports: [AnalyticsDeliveryService, AnalyticsRecipientsService],
 })
 export class AnalyticsHostModule {}
