@@ -35,12 +35,14 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { Http } from '@status/codes';
 import { open } from 'node:fs/promises';
-import { Readable } from 'node:stream';
 import { formatContentDisposition } from './content-disposition.util';
 import { CONTRIBUTABLE_SUBJECT_TYPES, ContributeMediaDto, StreamMediaQueryDto } from './dto';
 import { MediaLinkService } from './link/link.service';
 import { MediaContributionService } from './media-contribution.service';
 import { INLINE_SAFE_MIME_TYPES } from './media-mime.policy';
+import type { StreamRangeHeaders } from './range/byte-range';
+import { resolveByteRange } from './range/byte-range';
+import { RangeNotSatisfiableException } from './range/range-not-satisfiable.exception';
 import { assertWithinStorageQuota } from './storage-quota';
 import { matchesFileSignature, readFileHead } from './upload/file-signature';
 import { readImageDimensions } from './upload/image-dimensions';
@@ -470,13 +472,18 @@ export class MediaObjectService {
    * signature is the authorization. An unknown key returns the SAME 403 as a bad
    * signature so existence isn't leaked to probes; 410 only reaches a caller who
    * presented a cryptographically-valid (i.e. previously-issued) but expired URL.
+   *
+   * Answers `Range` (#62): the stored checksum is the strong entity tag, a single
+   * satisfiable range reads only those bytes, and one outside the file is a 416
+   * that carries the size. The signature is checked first, so an unsigned probe
+   * never learns a size from a 416.
    */
-  async getVerifiedStream(query: StreamMediaQueryDto) {
+  async getVerifiedStream(query: StreamMediaQueryDto, headers: StreamRangeHeaders = {}) {
     const { slug, key, op, exp, sig } = query;
 
     const media = await this.db.mediaObject.findUnique({
       where: { driverSlug_driverKey: { driverSlug: slug, driverKey: key } },
-      select: { ownerId: true, mimeType: true, originalName: true }, // hot path: only what we use
+      select: { ownerId: true, mimeType: true, originalName: true, sizeBytes: true, checksum: true }, // hot path: only what we use
     });
 
     if (!media) {
@@ -500,22 +507,32 @@ export class MediaObjectService {
       throw error;
     }
 
-    let body: Readable;
+    // A row's size is whole bytes well inside a double's exact range, as `Content-Length` needs.
+    const size = Number(media.sizeBytes);
+    const etag = `"${media.checksum}"`;
+    const locator: StorageLocator = { driverSlug: slug, driverKey: key };
+    const outcome = resolveByteRange(headers.range, headers.ifRange, size, etag);
+    if (outcome.kind === 'unsatisfiable') {
+      // A 416 tells the client the file is whole and only the offset is wrong,
+      // so it is sent only for bytes that are there to serve; missing bytes
+      // answer 404, as a request without a range does (#62).
+      const metadata = await this.readStored(locator, () => this.storage.head(locator));
+      this.assertStoredSize(locator, metadata.size, media.sizeBytes);
+      throw new RangeNotSatisfiableException(size);
+    }
+
+    const range = outcome.kind === 'partial' ? outcome.range : undefined;
+    const { body, metadata } = await this.readStored(locator, () =>
+      this.storage.get(locator, range ? { range } : undefined),
+    );
+
     try {
-      ({ body } = await this.storage.get({ driverSlug: slug, driverKey: key }));
+      this.assertStoredSize(locator, metadata.size, media.sizeBytes);
     } catch (error) {
-      // The slug here is signature-bound, so this only runs for a valid URL. An
-      // object whose recorded driver is no longer configured (#100) is unservable —
-      // log it loud, but return the same 404 as missing bytes (no internals leaked).
-      if (error instanceof DriverNotRegisteredError) {
-        logFailure(this.logger, `Media ${slug}/${key} references unregistered driver '${error.slug}'`, error);
-        throw new NotFoundException(t('errors.media_object.not_found_generic'));
-      }
-
-      if (error instanceof ObjectNotFoundError) {
-        throw new NotFoundException(t('errors.media_object.not_found_generic'));
-      }
-
+      // The file opens after `get` returns, so one removed in between errors
+      // after this; an `error` event with no listener would end the process (#62).
+      body.on('error', () => undefined);
+      body.destroy();
       throw error;
     }
 
@@ -524,6 +541,9 @@ export class MediaObjectService {
       stream: body,
       contentType: media.mimeType,
       contentDisposition: formatContentDisposition(inline ? 'inline' : 'attachment', media.originalName ?? 'download'),
+      size,
+      etag,
+      range,
     };
   }
 
@@ -533,6 +553,48 @@ export class MediaObjectService {
 
   async unpublish(id: string) {
     return this.setReach(id, Reach.Private);
+  }
+
+  /**
+   * Runs a read of a signed media object's bytes. The slug is signature-bound,
+   * so this only runs for a valid URL. Missing bytes, and an object whose
+   * recorded driver is no longer configured (#100), are both unservable: the
+   * second is logged loud, and both answer the same 404 (no internals leaked).
+   */
+  private async readStored<T>(locator: StorageLocator, read: () => Promise<T>): Promise<T> {
+    try {
+      return await read();
+    } catch (error) {
+      if (error instanceof DriverNotRegisteredError) {
+        logFailure(
+          this.logger,
+          `Media ${locator.driverSlug}/${locator.driverKey} references unregistered driver '${error.slug}'`,
+          error,
+        );
+        throw new NotFoundException(t('errors.media_object.not_found_generic'));
+      }
+
+      if (error instanceof ObjectNotFoundError) {
+        throw new NotFoundException(t('errors.media_object.not_found_generic'));
+      }
+
+      throw error;
+    }
+  }
+
+  /**
+   * The route sends `Content-Length` and `Content-Range` from the row. Bytes
+   * that are shorter than the row says (truncated on disk after the row was
+   * written) would leave the client waiting for the rest, so the media is
+   * unservable, as missing bytes are (#62).
+   */
+  private assertStoredSize(locator: StorageLocator, stored: bigint, recorded: bigint): void {
+    if (stored !== recorded) {
+      this.logger.error(
+        `Media ${locator.driverSlug}/${locator.driverKey} holds ${stored} bytes but its row records ${recorded}; refusing to serve it`,
+      );
+      throw new NotFoundException(t('errors.media_object.not_found_generic'));
+    }
   }
 
   private async setReach(id: string, reach: Reach) {

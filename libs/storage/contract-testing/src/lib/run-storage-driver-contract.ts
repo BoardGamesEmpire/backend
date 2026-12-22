@@ -79,6 +79,35 @@ export function runStorageDriverContract(
       expect(metadata.checksum).toBe(sha256(body));
     });
 
+    describe('get with a range (#62)', () => {
+      const alphabet = Buffer.from('abcdefghij', 'utf8');
+
+      beforeEach(async () => {
+        await driver.put('docs/alphabet.txt', alphabet, meta);
+      });
+
+      it('get with a range streams exactly those bytes', async () => {
+        const { body: stream } = await driver.get('docs/alphabet.txt', { range: { start: 2, end: 5 } });
+        expect((await drain(stream)).toString('utf8')).toBe('cdef');
+      });
+
+      it('get with a range to the last byte', async () => {
+        const { body: stream } = await driver.get('docs/alphabet.txt', { range: { start: 7, end: 9 } });
+        expect((await drain(stream)).toString('utf8')).toBe('hij');
+      });
+
+      it('get with an end past the last byte reads to the end', async () => {
+        const { body: stream } = await driver.get('docs/alphabet.txt', { range: { start: 7, end: 100 } });
+        expect((await drain(stream)).toString('utf8')).toBe('hij');
+      });
+
+      it('get with a range reports the whole object size', async () => {
+        const { body: stream, metadata } = await driver.get('docs/alphabet.txt', { range: { start: 2, end: 5 } });
+        await drain(stream); // an unread file stream keeps its descriptor open
+        expect(metadata.size).toBe(BigInt(alphabet.byteLength));
+      });
+    });
+
     it('accepts a Readable body', async () => {
       const stored = await driver.put('docs/stream.txt', Readable.from(body), meta);
       expect(stored.checksum).toBe(sha256(body));

@@ -178,7 +178,11 @@ async function bootstrap() {
       origin: [env.provide('BETTER_AUTH_URL', { defaultValue: '*' }), '*'],
       credentials: true,
       methods: ['GET', 'PATCH', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'HEAD'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept'],
+      // A browser preflights `If-Range` and any `Range` but `bytes=a-` or
+      // `bytes=a-b`, and shows a script only the response headers listed here
+      // beyond the safelisted few, so a download can resume cross-origin (#62).
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Range', 'If-Range'],
+      exposedHeaders: ['Accept-Ranges', 'Content-Range', 'ETag'],
     });
 
   // The web client, when the image carries its build beside this bundle

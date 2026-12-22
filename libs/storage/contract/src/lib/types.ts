@@ -36,6 +36,18 @@ export interface StoredObject {
   readonly size: bigint;
 }
 
+/** Inclusive byte offsets, `0 <= start <= end`. An `end` past the last byte reads to the last byte. */
+export interface ByteRange {
+  readonly end: number;
+  readonly start: number;
+}
+
+/** Options for a streaming read. */
+export interface GetOptions {
+  /** Read only these bytes. `metadata.size` of the result still describes the whole object (#62). */
+  readonly range?: ByteRange;
+}
+
 /** Result of a streaming read: the body plus the object's metadata. */
 export interface RetrievedObject {
   readonly body: Readable;

@@ -1,4 +1,5 @@
 import type {
+  GetOptions,
   ListOptions,
   ListResult,
   ObjectMeta,
@@ -192,9 +193,17 @@ export class LocalDiskDriver implements StorageDriver {
     }
   }
 
-  async get(key: string): Promise<RetrievedObject> {
+  async get(key: string, options: GetOptions = {}): Promise<RetrievedObject> {
     const metadata = await this.head(key); // throws ObjectNotFoundError when absent
-    return { body: createReadStream(this.resolveKey(key)), metadata };
+    const { range } = options;
+
+    // `end` is inclusive in both the contract and `createReadStream`; a stream
+    // whose `end` runs past the file's real end simply ends at the last byte (#62).
+    const body = range
+      ? createReadStream(this.resolveKey(key), { start: range.start, end: range.end })
+      : createReadStream(this.resolveKey(key));
+
+    return { body, metadata };
   }
 
   async head(key: string): Promise<StoredObject> {
