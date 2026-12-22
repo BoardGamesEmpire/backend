@@ -75,10 +75,6 @@ export interface GameFetchJobPayload extends JobContext {
   throttle?: ThrottleState;
 }
 
-export interface ExpansionFetchJobPayload extends GameFetchJobPayload {
-  requestedExternalId: string;
-}
-
 /**
  * Payload for GameImport / ExpansionImport jobs. The import processor reads
  * the game's GameData from its fetch child's return value, or from
@@ -143,15 +139,6 @@ export interface BatchedFetchJobPayload {
   throttle?: ThrottleState;
 
   userId: string | null;
-}
-
-export interface ExpansionImportJobPayload extends GameImportJobPayload {
-  /**
-   * External id of the requested game this expansion was chosen with, on the
-   * same DataGateway. Linked as its base game only when the DataGateway names
-   * none (#971).
-   */
-  requestedExternalId: string;
 }
 
 /**

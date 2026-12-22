@@ -863,7 +863,6 @@ describe('GameUpsertService', () => {
         externalId: '926',
         contentType: StoredContentType.DLC,
         baseExternalIds: ['13', '143065'],
-        fallbackBaseExternalId: undefined,
       });
     });
 
@@ -907,12 +906,13 @@ describe('GameUpsertService', () => {
       expect(baseGameLinks.link).toHaveBeenCalledWith(expect.objectContaining({ contentType: StoredContentType.DLC }));
     });
 
-    it('passes the fallback base game to the link step', async () => {
+    it("passes the batch's choices to the link step (#122)", async () => {
       stubNewGameCreation('game-expansion');
+      const choices = { chosenExpansionExternalIds: ['5'], fallbackBaseExternalIds: ['13', '822'] };
 
-      await service.upsert(expansionData({ baseGameExternalIds: [] }), GATEWAY_ID, ContentFormat.PlainText, '13');
+      await service.upsert(expansionData({ baseGameExternalIds: [] }), GATEWAY_ID, ContentFormat.PlainText, choices);
 
-      expect(baseGameLinks.link).toHaveBeenCalledWith(expect.objectContaining({ fallbackBaseExternalId: '13' }));
+      expect(baseGameLinks.link).toHaveBeenCalledWith(expect.objectContaining(choices));
     });
 
     it('reports the base games linked and the base game to add', async () => {

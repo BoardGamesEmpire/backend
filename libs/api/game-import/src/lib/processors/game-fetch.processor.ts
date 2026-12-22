@@ -10,11 +10,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Job } from 'bullmq';
 import { firstValueFrom } from 'rxjs';
 import { JobNames, QueueNames } from '../constants/queue.constants';
-import type {
-  BatchedFetchJobPayload,
-  ExpansionFetchJobPayload,
-  GameFetchJobPayload,
-} from '../interfaces/import-job.interface';
+import type { BatchedFetchJobPayload, GameFetchJobPayload } from '../interfaces/import-job.interface';
 import { batchedFetchGameContext, BatchedFetchService } from '../services/batched-fetch.service';
 import { FetchJobFailureService } from '../services/fetch-job-failure.service';
 import { GatewayFetchFailedError } from '../utils/gateway-fetch-failed.error';
@@ -26,7 +22,7 @@ import { isFinalFailure, willFailFinally } from '../utils/is-final-failure';
 import { startFetchJobRow } from '../utils/start-fetch-job-row';
 import { decideThrottleWait, delayJobUntil } from '../utils/throttle-wait';
 
-type SingleFetchJob = Job<GameFetchJobPayload | ExpansionFetchJobPayload>;
+type SingleFetchJob = Job<GameFetchJobPayload>;
 type FetchQueueJob = SingleFetchJob | Job<BatchedFetchJobPayload>;
 
 /**
@@ -61,7 +57,7 @@ function isBatchedFetchJob(job: FetchQueueJob): job is Job<BatchedFetchJobPayloa
  */
 @Processor(QueueNames.GatewayFetch)
 export class GameFetchProcessor extends ActorAwareWorkerHost<
-  GameFetchJobPayload | ExpansionFetchJobPayload | BatchedFetchJobPayload,
+  GameFetchJobPayload | BatchedFetchJobPayload,
   proto.GameData | undefined
 > {
   private readonly logger = new Logger(GameFetchProcessor.name);

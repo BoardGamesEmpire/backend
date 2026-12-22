@@ -743,10 +743,7 @@ describe('GameFetchProcessor', () => {
         name: JobNames.ExpansionFetch,
         id: '9',
         queueName: 'gateway-fetch',
-        data: wrapJobData(
-          { ...payload, jobId: 'exp-job', requestedExternalId: 'base-ext', origin: ImportJobOrigin.ChosenExpansion },
-          meta,
-        ),
+        data: wrapJobData({ ...payload, jobId: 'exp-job', origin: ImportJobOrigin.ChosenExpansion }, meta),
         attemptsMade: 5,
         opts: { attempts: 5 },
       } as unknown as Job<GameFetchJobPayload>;

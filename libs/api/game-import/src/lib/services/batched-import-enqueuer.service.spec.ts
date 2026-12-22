@@ -109,7 +109,7 @@ describe('BatchedImportEnqueuerService (#928)', () => {
         userId: 'user-7',
         batchId: batchIds[0],
         parentJobId: null,
-        idempotencyKey: `${batchIds[0]}:base:a`,
+        idempotencyKey: `${batchIds[0]}:bgg:a`,
         payload: {
           correlationId: 'corr-1',
           gatewayId: 'bgg',

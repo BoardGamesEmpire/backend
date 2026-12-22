@@ -1,7 +1,19 @@
 import { ADD_ON_CONTENT_TYPES, ContentType, DatabaseService, isPrismaUniqueConstraintError } from '@bge/database';
 import { Injectable, Logger } from '@nestjs/common';
 
-export interface LinkBaseGamesInput {
+/** The choices of an import request that bear on one game's base game links (#122). */
+export interface ImportChoices {
+  /** The expansions chosen with the game. Each is linked to it when its own DataGateway link names no base game. */
+  chosenExpansionExternalIds?: readonly string[];
+
+  /**
+   * The requested games of the import batch the game was chosen with, as an
+   * expansion. Linked only when the DataGateway names no base game (#971).
+   */
+  fallbackBaseExternalIds?: readonly string[];
+}
+
+export interface LinkBaseGamesInput extends ImportChoices {
   /** Every base game its DataGateway names for it, primary first. */
   baseExternalIds: string[];
 
@@ -10,12 +22,6 @@ export interface LinkBaseGamesInput {
 
   /** The game's external id on `gatewayId`. */
   externalId: string;
-
-  /**
-   * The requested game of the import batch, for an expansion chosen with it.
-   * Linked only when the DataGateway names no base game (#971).
-   */
-  fallbackBaseExternalId?: string;
 
   /** The game just imported. */
   gameId: string;
@@ -72,6 +78,10 @@ export class BaseGameLinkService {
    * it looks for the other side, so whichever of the two looks second finds
    * the first. When both look at once, both write the same link, and the one
    * that loses the unique constraint counts it as made.
+   *
+   * The same holds for an expansion whose DataGateway names no base game and
+   * the requested games it was chosen with, which look for each other by the
+   * request's choices instead (#122).
    */
   async link(input: LinkBaseGamesInput): Promise<LinkBaseGamesResult> {
     const named = this.namedBaseGames(input);
@@ -83,6 +93,7 @@ export class BaseGameLinkService {
     const [baseGameIds] = await Promise.all([
       this.linkToBaseGames(input, named.externalIds, isAddOn),
       this.linkAddOns(input),
+      this.linkChosenExpansions(input),
     ]);
 
     const needsOne =
@@ -100,19 +111,17 @@ export class BaseGameLinkService {
 
   /**
    * The base games to look for: those the DataGateway names, leaving out the
-   * game itself, or else the requested game it was chosen with. A DataGateway
-   * that names other base games decides; the requested game is not linked
+   * game itself, or else the requested games it was chosen with. A DataGateway
+   * that names other base games decides; the requested games are not linked
    * then (#971).
    */
   private namedBaseGames(input: LinkBaseGamesInput): { externalIds: string[]; fromDataGateway: boolean } {
-    const fromDataGateway = [...new Set(input.baseExternalIds)].filter((id) => id !== input.externalId);
+    const fromDataGateway = otherGames(input.baseExternalIds, input.externalId);
     if (fromDataGateway.length > 0) {
       return { externalIds: fromDataGateway, fromDataGateway: true };
     }
 
-    const fallback = input.fallbackBaseExternalId;
-    const externalIds = fallback && fallback !== input.externalId ? [fallback] : [];
-    return { externalIds, fromDataGateway: false };
+    return { externalIds: otherGames(input.fallbackBaseExternalIds ?? [], input.externalId), fromDataGateway: false };
   }
 
   /**
@@ -178,6 +187,34 @@ export class BaseGameLinkService {
   }
 
   /**
+   * Links the expansions chosen with this game that are in the game catalog
+   * already and whose DataGateway links name no base game. Each looks for the
+   * games it was chosen with when it is imported, and misses the ones
+   * imported after it (#122).
+   */
+  private async linkChosenExpansions(input: LinkBaseGamesInput): Promise<void> {
+    const chosen = otherGames(input.chosenExpansionExternalIds ?? [], input.externalId);
+    if (chosen.length === 0) {
+      return;
+    }
+
+    const expansions = await this.db.gameSource.findMany({
+      where: {
+        gatewayId: input.gatewayId,
+        externalId: { in: chosen },
+        gameId: { not: input.gameId },
+        game: { is: { contentType: { in: [...ADD_ON_CONTENT_TYPES] } } },
+      },
+      select: { baseExternalIds: true, externalId: true, gameId: true },
+    });
+    const withoutBaseGame = expansions.filter(
+      ({ baseExternalIds, externalId }) => otherGames(baseExternalIds, externalId).length === 0,
+    );
+
+    await Promise.all(withoutBaseGame.map(({ gameId }) => this.linkPair(input.gameId, gameId)));
+  }
+
+  /**
    * Writes one add-on link. It has no kind of its own: the add-on's content
    * type is its kind, so the write names the pair alone (#1391). Another
    * import may write the same link first (see `link`), and losing that race
@@ -198,4 +235,9 @@ export class BaseGameLinkService {
       this.logger.debug(`Base game link ${baseGameId} ← ${expansionGameId} was made by another import`);
     }
   }
+}
+
+/** The ids, each once, without the game's own: a DataGateway can list a game as its own base game. */
+function otherGames(externalIds: readonly string[], ownExternalId: string): string[] {
+  return [...new Set(externalIds)].filter((id) => id !== ownExternalId);
 }

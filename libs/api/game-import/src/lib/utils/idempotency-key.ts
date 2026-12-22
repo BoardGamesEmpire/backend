@@ -1,20 +1,16 @@
 /**
- * Builds a `Job.idempotencyKey` value by joining its parts with `:`. Generic:
- * each producer chooses the parts. The import path namespaces by batch and by
- * job origin so a requested game, a chosen expansion and an added base game
- * sharing an externalId (self-referential data, or a gateway echoing the
- * requested id into its expansion list) can't collide onto one row:
+ * The `Job.idempotencyKey` of an import job: one per game of a DataGateway in
+ * an import batch (#122). How the game came into the batch is not part of it,
+ * so a game that was asked for, chosen as an expansion and needed as a base
+ * game all at once still has one job, whichever of them adds it first.
  *
- *   requested game   → idempotencyKeyFor(batchId, 'base', externalId)
- *   chosen expansion → idempotencyKeyFor(batchId, 'exp', externalId)
- *   added base game  → idempotencyKeyFor(batchId, 'added-base', externalId)
+ * The DataGateway is part of it because each numbers its own games: one batch
+ * can ask two of them for different games with the same external id. The
+ * external id comes last because only it may hold a colon.
  *
- * An added base game has one row per batch however many games need it, and
- * none when the batch already imports it under either other origin (#971).
- *
- * Namespacing by batch also means re-importing the same game in a later batch
- * is not treated as a duplicate, while a retry within the same batch is.
+ * A later batch importing the same game gets a key of its own, so that is not
+ * a duplicate, while a retry within the batch is.
  */
-export function idempotencyKeyFor(...parts: string[]): string {
-  return parts.join(':');
+export function importJobKey(batchId: string, gatewayId: string, externalId: string): string {
+  return `${batchId}:${gatewayId}:${externalId}`;
 }

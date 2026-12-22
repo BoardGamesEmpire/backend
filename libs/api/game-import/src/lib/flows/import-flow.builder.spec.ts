@@ -1,7 +1,7 @@
 import { InitiatorType } from '@bge/database';
 import type { JobActorMeta } from '@bge/queue-actor-context';
 import { BACKGROUND_JOB_PRIORITY } from '../constants/queue.constants';
-import type { ExpansionImportJobPayload, GameImportJobPayload } from '../interfaces/import-job.interface';
+import type { GameImportJobPayload } from '../interfaces/import-job.interface';
 import { ImportJobOrigin } from '../interfaces/import-job.interface';
 import { buildBaseFlow, buildExpansionFlow } from './import-flow.builder';
 
@@ -18,11 +18,7 @@ const payload: GameImportJobPayload = {
   origin: ImportJobOrigin.Requested,
 };
 
-const expansionPayload: ExpansionImportJobPayload = {
-  ...payload,
-  origin: ImportJobOrigin.ChosenExpansion,
-  requestedExternalId: 'ext-base',
-};
+const expansionPayload: GameImportJobPayload = { ...payload, origin: ImportJobOrigin.ChosenExpansion };
 
 /**
  * A background job runs after the ones a user started. BullMQ runs a job with

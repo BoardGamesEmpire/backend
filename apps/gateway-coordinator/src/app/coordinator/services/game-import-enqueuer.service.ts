@@ -1,7 +1,7 @@
 import { AuditContextService } from '@bge/actor-context';
 import { DatabaseService, InitiatorType, JobStatus, JobType } from '@bge/database';
 import type { GameImportJobPayload } from '@bge/game-import';
-import { buildBaseFlow, FlowProducerNames, idempotencyKeyFor, ImportJobOrigin } from '@bge/game-import';
+import { buildBaseFlow, FlowProducerNames, importJobKey, ImportJobOrigin } from '@bge/game-import';
 import type { JobActorMeta } from '@bge/queue-actor-context';
 import { InjectFlowProducer } from '@nestjs/bullmq';
 import { Injectable, Logger } from '@nestjs/common';
@@ -101,7 +101,7 @@ export class GameImportEnqueuerService {
         userId: input.userId,
         batchId,
         parentJobId: null,
-        idempotencyKey: idempotencyKeyFor(batchId, 'base', input.externalId),
+        idempotencyKey: importJobKey(batchId, input.gatewayId, input.externalId),
         payload: {
           correlationId: input.correlationId,
           gatewayId: input.gatewayId,

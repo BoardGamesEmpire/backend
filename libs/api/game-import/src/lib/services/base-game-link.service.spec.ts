@@ -22,7 +22,7 @@ describe('BaseGameLinkService', () => {
   /** DataGateway links by external id, as the game catalog holds them. */
   let catalog: Record<string, { contentType?: ContentType; gameId: string }>;
   /** DataGateway links whose stored base game ids name another game. */
-  let addOns: { baseExternalIds: string[]; contentType: ContentType; gameId: string }[];
+  let addOns: { baseExternalIds: string[]; contentType: ContentType; externalId?: string; gameId: string }[];
 
   beforeEach(async () => {
     const { module, db: mockDb } = await createTestingModuleWithDb({ providers: [BaseGameLinkService] });
@@ -35,6 +35,19 @@ describe('BaseGameLinkService', () => {
     db.gameSource.findMany.mockImplementation((async (args: Prisma.GameSourceFindManyArgs) => {
       const where = args.where ?? {};
       const externalIds = (where.externalId as { in?: string[] } | undefined)?.in;
+      const excluded = (where.gameId as { not?: string } | undefined)?.not;
+      const addOnTypes = (where.game as { is?: { contentType?: { in?: ContentType[] } } } | undefined)?.is?.contentType
+        ?.in;
+      if (externalIds && addOnTypes) {
+        return addOns.filter(
+          ({ contentType, externalId, gameId }) =>
+            externalId !== undefined &&
+            externalIds.includes(externalId) &&
+            gameId !== excluded &&
+            addOnTypes.includes(contentType),
+        );
+      }
+
       if (externalIds) {
         return externalIds
           .filter((externalId) => catalog[externalId])
@@ -42,9 +55,6 @@ describe('BaseGameLinkService', () => {
       }
 
       const named = (where.baseExternalIds as { has?: string } | undefined)?.has;
-      const excluded = (where.gameId as { not?: string } | undefined)?.not;
-      const addOnTypes = (where.game as { is?: { contentType?: { in?: ContentType[] } } } | undefined)?.is?.contentType
-        ?.in;
       if (named) {
         return addOns
           .filter(
@@ -242,19 +252,48 @@ describe('BaseGameLinkService', () => {
     });
   });
 
-  it('falls back to the requested game when the DataGateway names no base game', async () => {
-    catalog = { '13': { gameId: 'game-catan' } };
+  it('falls back to every requested game it was chosen with when the DataGateway names no base game (#122)', async () => {
+    catalog = { '13': { gameId: 'game-catan' }, '822': { gameId: 'game-carcassonne' } };
 
-    const result = await service.link(input({ baseExternalIds: [], fallbackBaseExternalId: '13' }));
+    const result = await service.link(input({ baseExternalIds: [], fallbackBaseExternalIds: ['13', '822', '404'] }));
 
-    expect(result).toEqual({ baseGameIds: ['game-catan'], isExpansion: true });
-    expect(linkedPairs()).toEqual([['game-catan', 'game-expansion']]);
+    expect(result).toEqual({ baseGameIds: ['game-catan', 'game-carcassonne'], isExpansion: true });
+    expect(linkedPairs()).toEqual([
+      ['game-catan', 'game-expansion'],
+      ['game-carcassonne', 'game-expansion'],
+    ]);
+  });
+
+  // The other half: the expansion can be stored before a game it was chosen with (#122).
+  it('links the expansions chosen with this game that are in the game catalog and name no base game', async () => {
+    const contentType = ContentType.Expansion;
+    addOns = [
+      { gameId: 'game-names-none', externalId: '1', baseExternalIds: [], contentType },
+      { gameId: 'game-names-itself', externalId: '2', baseExternalIds: ['2'], contentType },
+      { gameId: 'game-names-another', externalId: '3', baseExternalIds: ['99'], contentType },
+      { gameId: 'game-no-add-on', externalId: '4', baseExternalIds: [], contentType: ContentType.BaseGame },
+      { gameId: 'game-not-chosen', externalId: '5', baseExternalIds: [], contentType },
+    ];
+
+    await service.link(
+      input({
+        gameId: 'game-catan',
+        externalId: '13',
+        contentType: ContentType.BaseGame,
+        chosenExpansionExternalIds: ['1', '2', '3', '4', '13'],
+      }),
+    );
+
+    expect(linkedPairs()).toEqual([
+      ['game-catan', 'game-names-none'],
+      ['game-catan', 'game-names-itself'],
+    ]);
   });
 
   it('ignores the fallback when the DataGateway names other base games', async () => {
     catalog = { '13': { gameId: 'game-catan' }, '143065': { gameId: 'game-tribes' } };
 
-    const result = await service.link(input({ baseExternalIds: ['143065'], fallbackBaseExternalId: '13' }));
+    const result = await service.link(input({ baseExternalIds: ['143065'], fallbackBaseExternalIds: ['13'] }));
 
     expect(result).toEqual({ baseGameIds: ['game-tribes'], isExpansion: true });
     expect(db.gameSource.findMany).toHaveBeenCalledWith(
@@ -263,7 +302,7 @@ describe('BaseGameLinkService', () => {
   });
 
   it('never adds the fallback game, which is already in its import batch', async () => {
-    const result = await service.link(input({ baseExternalIds: [], fallbackBaseExternalId: '13' }));
+    const result = await service.link(input({ baseExternalIds: [], fallbackBaseExternalIds: ['13'] }));
 
     expect(result).toEqual({ baseGameIds: [], isExpansion: false });
   });

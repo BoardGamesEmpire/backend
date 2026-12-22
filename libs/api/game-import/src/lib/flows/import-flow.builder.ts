@@ -2,7 +2,7 @@ import type { JobActorMeta } from '@bge/queue-actor-context';
 import { wrapJobData } from '@bge/queue-actor-context';
 import type { FlowJob, JobsOptions } from 'bullmq';
 import { BACKGROUND_JOB_PRIORITY, JobNames, QueueNames } from '../constants/queue.constants';
-import type { ExpansionImportJobPayload, GameImportJobPayload } from '../interfaces/import-job.interface';
+import type { GameImportJobPayload } from '../interfaces/import-job.interface';
 
 const KEEP_HISTORY = {
   removeOnComplete: { count: 100 },
@@ -98,6 +98,6 @@ export function buildBaseFlow(payload: GameImportJobPayload, meta: JobActorMeta)
  * expansion failure never cascades to the already-completed base. Spawned by
  * the base processor and enqueued with `FlowProducer.addBulk`.
  */
-export function buildExpansionFlow(payload: ExpansionImportJobPayload, meta: JobActorMeta): FlowJob {
+export function buildExpansionFlow(payload: GameImportJobPayload, meta: JobActorMeta): FlowJob {
   return buildImportFlow({ import: JobNames.ExpansionImport, fetch: JobNames.ExpansionFetch }, payload, meta);
 }
