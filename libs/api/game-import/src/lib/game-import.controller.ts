@@ -8,7 +8,7 @@ import { ApiBearerAuth, ApiOperation, ApiParam, ApiResponse, ApiSecurity, ApiTag
 import { Http } from '@status/codes';
 import { from } from 'rxjs';
 import { map, tap } from 'rxjs/operators';
-import { ImportStartDto } from './dto/import-start.dto';
+import { ImportStartDto, ImportStartResponseDto, MAX_IMPORT_GAMES } from './dto/import-start.dto';
 import { ImportBatchStatusResponseDto } from './dto/import-status.dto';
 import { GameImportStatusService } from './services/import-status.service';
 
@@ -44,40 +44,79 @@ export class GameImportController {
   ) {}
 
   @ApiOperation({
-    summary: 'Trigger a game import from an external gateway',
+    summary: 'Import games from one or more DataGateways',
     description:
-      'Enqueues an import flow via the coordinator and returns batch/job IDs ' +
+      'Starts one import batch for all the games asked for, each with its own ' +
+      'expansions, and returns the batch id and a job id per game ' +
       'immediately. The actual fetch and persistence happen asynchronously in ' +
       'worker processes. Poll GET /games/import/{batchId} to observe progress ' +
       'and, on completion, obtain the persisted gameId and platformGameIds.',
   })
-  @ApiResponse({ status: Http.Created, description: 'Import enqueued successfully' })
+  @ApiResponse({
+    status: Http.Created,
+    type: ImportStartResponseDto,
+    description: 'Import started, or already started by the same request',
+  })
+  @ApiResponse({ status: Http.BadRequest, description: 'Invalid request, or too many games: IMPORT_TOO_MANY_GAMES' })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
+  @ApiResponse({
+    status: Http.Conflict,
+    description: 'The correlationId started an import of different games: IMPORT_CORRELATION_ID_REUSED',
+  })
   @CheckPolicies((ability) => ability.can(Action.create, ResourceType.Game))
   @Post()
   startImport(@Body() dto: ImportStartDto) {
     const userId = this.abilityService.getActingUserId();
-    this.logger.log(`REST import: user=${userId} gateway=${dto.gatewayId} externalId=${dto.externalId}`);
+    const expansions = dto.games.reduce((count, game) => count + (game.expansionExternalIds?.length ?? 0), 0);
+    const requested = dto.games.length + expansions;
+
+    // One request is one transaction and one coordinator call, so its size has
+    // a limit. Counted before a game listed twice is merged, so a client can
+    // work the number out from what it sends.
+    if (requested > MAX_IMPORT_GAMES) {
+      throw new CodedHttpException(
+        Http.BadRequest,
+        'IMPORT_TOO_MANY_GAMES',
+        t('errors.game_import.too_many_games', { max: MAX_IMPORT_GAMES, requested }),
+        { fields: { max: MAX_IMPORT_GAMES, requested } },
+      );
+    }
+
+    this.logger.log(`REST import: user=${userId} games=${dto.games.length} expansions=${expansions}`);
 
     return this.coordinator
       .startGameImport({
         correlationId: dto.correlationId,
-        gatewayId: dto.gatewayId,
-        externalId: dto.externalId,
-        expansionExternalIds: dto.expansionExternalIds ?? [],
+        games: dto.games.map(({ gatewayId, externalId, expansionExternalIds = [] }) => ({
+          gatewayId,
+          externalId,
+          expansionExternalIds,
+        })),
         locale: dto.locale,
         userId,
       })
       .pipe(
-        tap((result) => this.logger.log(`Import enqueued: batchId=${result.batchId} baseJobId=${result.baseJobId}`)),
-        map((result) => ({
-          message: t('success.game_import.enqueued'),
-          batchId: result.batchId,
-          baseJobId: result.baseJobId,
-          expansionJobIds: result.expansionJobIds,
-          correlationId: result.correlationId,
-        })),
+        map((result) => {
+          // The one reason the coordinator gives: the id started an import of
+          // different games. Answering with that one would drop this request
+          // without a word (#900).
+          if (result.refusalReason) {
+            throw new CodedHttpException(
+              Http.Conflict,
+              'IMPORT_CORRELATION_ID_REUSED',
+              t('errors.game_import.correlation_id_reused'),
+            );
+          }
+
+          return {
+            message: t('success.game_import.enqueued'),
+            batchId: result.batchId,
+            correlationId: result.correlationId,
+            jobs: result.jobs ?? [],
+          };
+        }),
+        tap((result) => this.logger.log(`Import enqueued: batchId=${result.batchId} jobs=${result.jobs.length}`)),
       );
   }
 

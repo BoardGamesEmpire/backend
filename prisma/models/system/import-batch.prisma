@@ -15,6 +15,11 @@ model ImportBatch {
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
+  // When the jobs of a request's games were all with Redis. Null until then,
+  // so a repeat of the request knows to queue them (#900). A sync's batches
+  // never set it, having no request to repeat.
+  queuedAt DateTime? @map("queued_at") @db.Timestamptz(3)
+
   jobs Job[]
 
   @@unique([userId, clientRequestId], map: "import_batch_user_client_request_id_unique")

@@ -87,7 +87,7 @@ function buildImportFlow(
   };
 }
 
-/** Base import flow: `GameImport` parent + its `GameFetch` child. */
+/** Import flow of a requested game or an added base game: `GameImport` parent + its `GameFetch` child. */
 export function buildBaseFlow(payload: GameImportJobPayload, meta: JobActorMeta): FlowJob {
   return buildImportFlow({ import: JobNames.GameImport, fetch: JobNames.GameFetch }, payload, meta);
 }

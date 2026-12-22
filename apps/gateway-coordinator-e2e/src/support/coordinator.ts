@@ -135,6 +135,27 @@ export interface GatewayAdminReply {
   readonly success: boolean;
 }
 
+/** One game an import asks for (#122). */
+export interface ImportGameCall {
+  readonly expansionExternalIds?: readonly string[];
+  readonly externalId: string;
+  readonly gatewayId: string;
+}
+
+export interface StartGameImportCall {
+  readonly correlationId: string;
+  readonly games: readonly ImportGameCall[];
+  readonly userId?: string;
+}
+
+/** StartGameImport's reply. An unset optional field is absent. */
+export interface StartGameImportReply {
+  readonly batchId: string;
+  readonly correlationId: string;
+  readonly jobs: readonly { readonly externalId: string; readonly gatewayId: string; readonly jobId: string }[];
+  readonly refusalReason?: string;
+}
+
 export interface ConnectGatewayCall {
   readonly authType: string;
   readonly connectionPort: number;
@@ -158,6 +179,8 @@ export interface CoordinatorClient {
 
   /** Every frame of a search that names `gatewayId`. `query` keys the coordinator's search cache. */
   searchGames(gatewayId: string, query: string, actor?: Actor): Promise<CoordinatorSearchFrame[]>;
+
+  startGameImport(call: StartGameImportCall): Promise<StartGameImportReply>;
 }
 
 /** One frame of a DataGateway's SearchGames stream: enums by name. */
@@ -369,6 +392,7 @@ function coordinatorClient(client: ServiceClient): CoordinatorClient {
       unary(client, 'FindUpstreamAccount', { correlationId: randomUUID(), gatewayId, ...key }, callMetadata(E2E_ACTOR)),
     reinterviewGateway: (gatewayId) => unary(client, 'ReinterviewGateway', { gatewayId }, callMetadata(E2E_ACTOR)),
     connectGateway: (call) => unary(client, 'ConnectGateway', call, callMetadata(E2E_ACTOR)),
+    startGameImport: (call) => unary(client, 'StartGameImport', call, callMetadata(E2E_ACTOR)),
   };
 }
 

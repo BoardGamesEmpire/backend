@@ -48,6 +48,7 @@ export class ImportBatchCompletionService {
 
       const jobs = await this.db.job.findMany({
         where: { batchId, type: JobType.GameImport },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
         select: {
           id: true,
           status: true,
@@ -61,7 +62,9 @@ export class ImportBatchCompletionService {
         return;
       }
 
-      const baseJob = jobs.find((job) => job.parentJobId === null) ?? jobs[0];
+      // A webhook has one subject, so a batch of several requested games is
+      // delivered under its first (#122).
+      const requestedJob = jobs.find((job) => job.parentJobId === null) ?? jobs[0];
       const status = deriveBatchStatus(jobs.map((job) => job.status));
 
       const counts = jobs.reduce<ImportBatchCounts>(
@@ -81,19 +84,18 @@ export class ImportBatchCompletionService {
       // so the audit listener intentionally ignores it.
       this.events.emit(ImportEvents.BatchComplete, {
         batchId,
-        baseJobId: baseJob.id,
-        correlationId: baseJob.importBatch?.correlationId ?? '',
+        correlationId: requestedJob.importBatch?.correlationId ?? '',
         status,
         counts,
-        userId: baseJob.userId,
+        userId: requestedJob.userId,
       } satisfies ImportBatchCompletedEvent);
 
       this.events.emit(
         WebhookEventType.ImportBatchCompleted,
         webhookEnvelope({
-          subjectId: baseJob.id,
+          subjectId: requestedJob.id,
           occurrenceId: batchId,
-          data: { batchId, baseJobId: baseJob.id, status, counts },
+          data: { batchId, status, counts },
         }),
       );
     } catch (err) {

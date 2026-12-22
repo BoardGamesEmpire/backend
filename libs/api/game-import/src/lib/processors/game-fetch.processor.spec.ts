@@ -21,6 +21,7 @@ import { GatewayFetchFailedError } from '../utils/gateway-fetch-failed.error';
 import { GatewayGameNotFoundError } from '../utils/gateway-game-not-found.error';
 import { GatewayThrottledTooLongError } from '../utils/gateway-throttled-too-long.error';
 import { ImportAlreadyFailedError } from '../utils/import-already-failed.error';
+import { ImportJobGoneError } from '../utils/import-job-gone.error';
 import { LostLockError } from '../utils/lost-lock.error';
 import type { ThrottleState } from '../utils/throttle-decision';
 import { GameFetchProcessor } from './game-fetch.processor';
@@ -508,6 +509,33 @@ describe('GameFetchProcessor', () => {
         await expect(processor.process(makeJob({ attemptsMade: 1 }), 'token-1')).resolves.toBe(game);
 
         expect(db.job.findUnique).toHaveBeenCalledWith({ where: { id: 'job-1' }, select: { status: true } });
+      });
+    });
+
+    // Queueing a batch can fail after Redis took some of its jobs. The batch is
+    // then deleted, and a job left behind must import nothing (#122).
+    describe('a job whose row is gone (#122)', () => {
+      beforeEach(() => {
+        db.job.updateMany.mockResolvedValue({ count: 0 });
+        db.job.findUnique.mockResolvedValue(null);
+      });
+
+      it('fetches nothing, is not retried, and says nothing about the DataGateway', async () => {
+        const failure: unknown = await processor.process(makeJob(), 'token-1').catch((error: unknown) => error);
+
+        expect(failure).toBeInstanceOf(ImportJobGoneError);
+        expect(failure).toBeInstanceOf(UnrecoverableError);
+        expect(gatewayRegistry.resolve).not.toHaveBeenCalled();
+        expect(gatewayRegistry.reportSuccess).not.toHaveBeenCalled();
+        expect(gatewayRegistry.reportFailure).not.toHaveBeenCalled();
+      });
+
+      it('emits nothing when it fails', async () => {
+        await processor.process(makeJob(), 'token-1').catch(() => undefined);
+        await processor.onFailed(makeJob({ attemptsMade: 1 }), new ImportJobGoneError('job-1'));
+
+        expect(events.emit).not.toHaveBeenCalled();
+        expect(batchCompletion.checkAndEmit).not.toHaveBeenCalled();
       });
     });
 

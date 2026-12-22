@@ -3,6 +3,7 @@ import { ContentFormat, InitiatorType, JobStatus, ResourceType } from '@bge/data
 import type { JobActorMeta } from '@bge/queue-actor-context';
 import { wrapJobData } from '@bge/queue-actor-context';
 import { WebhookEventType } from '@bge/webhooks';
+import { Logger } from '@nestjs/common';
 import type { EventEmitter2 } from '@nestjs/event-emitter';
 import type { Job } from 'bullmq';
 import { UnrecoverableError } from 'bullmq';
@@ -14,6 +15,7 @@ import type { ImportBatchCompletionService } from '../services/batch-completion.
 import type { ExpansionSpawnerService } from '../services/expansion-spawner.service';
 import type { GameUpsertService } from '../services/game.service';
 import { extractGameDataFromChildren } from '../utils/extract-game-data';
+import { ImportJobGoneError } from '../utils/import-job-gone.error';
 import { GameImportProcessor } from './game-import.processor';
 
 jest.mock('../utils/extract-game-data');
@@ -21,7 +23,10 @@ const extractMock = extractGameDataFromChildren as jest.MockedFunction<typeof ex
 
 describe('GameImportProcessor', () => {
   let processor: GameImportProcessor;
-  let db: { dataGateway: { findUnique: jest.Mock }; job: { update: jest.Mock; updateMany: jest.Mock } };
+  let db: {
+    dataGateway: { findUnique: jest.Mock };
+    job: { findUnique: jest.Mock; update: jest.Mock; updateMany: jest.Mock };
+  };
   let gameUpsert: jest.Mocked<Pick<GameUpsertService, 'upsert'>>;
   let events: { emit: jest.Mock };
   let batchCompletion: { checkAndEmit: jest.Mock };
@@ -61,6 +66,7 @@ describe('GameImportProcessor', () => {
   beforeEach(() => {
     db = {
       job: {
+        findUnique: jest.fn().mockResolvedValue({ id: 'job-1' }),
         update: jest.fn().mockResolvedValue(undefined),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
@@ -321,6 +327,37 @@ describe('GameImportProcessor', () => {
     expect(gameUpsert.upsert).toHaveBeenCalled(); // idempotent persist still ran
     expect(events.emit).not.toHaveBeenCalledWith(ImportJobCompletedEvent.eventName, expect.anything());
     expect(batchCompletion.checkAndEmit).not.toHaveBeenCalled();
+  });
+
+  // Queueing a batch failed part way, so the batch was deleted, but Redis had
+  // taken this game's flow. Its import would go unannounced, and the game
+  // would then read as a re-import when the user asks for it again.
+  describe('a job whose row is gone (#122)', () => {
+    beforeEach(() => {
+      db.job.updateMany.mockResolvedValue({ count: 0 });
+      db.job.findUnique.mockResolvedValue(null);
+    });
+
+    it('imports nothing', async () => {
+      const failure: unknown = await processor
+        .process(makeJob(JobNames.GameImport, basePayload))
+        .catch((error: unknown) => error);
+
+      expect(failure).toBeInstanceOf(ImportJobGoneError);
+      expect(gameUpsert.upsert).not.toHaveBeenCalled();
+      expect(events.emit).not.toHaveBeenCalled();
+    });
+
+    it('reports no failure', async () => {
+      const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+      await processor.onFailed(makeJob(JobNames.GameImport, basePayload), new ImportJobGoneError('job-1'));
+
+      expect(logged).not.toHaveBeenCalled();
+      expect(events.emit).not.toHaveBeenCalled();
+      expect(batchCompletion.checkAndEmit).not.toHaveBeenCalled();
+      logged.mockRestore();
+    });
   });
 
   it('persists the durable result summary (platformGames included) and checks batch completion', async () => {

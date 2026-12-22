@@ -65,7 +65,6 @@ describe('ImportBatchCompletionService', () => {
       ImportEvents.BatchComplete,
       expect.objectContaining({
         batchId: 'batch-1',
-        baseJobId: 'base-job',
         correlationId: 'corr-1',
         status: ImportBatchStatus.PartiallyCompleted,
         counts: { total: 3, completed: 2, failed: 1, cancelled: 0 },
@@ -86,6 +85,26 @@ describe('ImportBatchCompletionService', () => {
     // the audit listener ignores it (each Job transition is audited itself).
     const batchCall = events.emit.mock.calls.find(([name]) => name === ImportEvents.BatchComplete);
     expect(batchCall![1]).not.toBeInstanceOf(MutationEvent);
+  });
+
+  it('delivers a batch of several requested games once, under the first of them (#122)', async () => {
+    db.job.findMany.mockResolvedValue([
+      baseRow(JobStatus.Failed),
+      { ...baseRow(JobStatus.Completed), id: 'second-requested' },
+    ]);
+
+    await service.checkAndEmit('batch-1');
+
+    expect(db.job.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] }),
+    );
+    const deliveries = events.emit.mock.calls.filter(([name]) => name === WebhookEventType.ImportBatchCompleted);
+    expect(deliveries).toHaveLength(1);
+    expect(deliveries[0][1]).toMatchObject({
+      subjectId: 'base-job',
+      data: { batchId: 'batch-1', status: ImportBatchStatus.PartiallyCompleted },
+    });
+    expect(deliveries[0][1].data).not.toHaveProperty('baseJobId');
   });
 
   it('never throws into the caller when the query fails', async () => {

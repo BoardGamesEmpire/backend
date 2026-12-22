@@ -53,7 +53,9 @@ service CoordinatorService {
   // ERROR with the reason in its message.
   rpc FindUpstreamAccount(CoordinatorFindUpstreamAccountRequest) returns (CoordinatorFindUpstreamAccountResponse);
 
-  // Enqueues an import flow for a base game and optional expansions.
+  // Starts one import batch for the requested games, each with the expansions
+  // chosen with it. A request with a user is safe to send again: its
+  // correlation_id names the batch, and a repeat answers with it (#900).
   // Returns immediately with job IDs — actual gateway fetches and DB
   // upserts happen asynchronously in worker processes (gateway-worker
   // for fetches, worker for upserts).
@@ -226,19 +228,41 @@ message CoordinatorFindUpstreamAccountResponse {
   optional int32 retry_after_ms = 6;
 }
 
+// One game an import asks for, with the expansions chosen with it.
+message ImportGame {
+  string gateway_id = 1;
+  string external_id = 2;
+  // On the same DataGateway as the game.
+  repeated string expansion_external_ids = 3;
+}
+
+// The job that imports a requested game.
+message ImportGameJob {
+  string gateway_id = 1;
+  string external_id = 2;
+  string job_id = 3;
+}
+
 message StartGameImportRequest {
+  reserved 2, 3, 4;
+  reserved "gateway_id", "external_id", "expansion_external_ids";
   string correlation_id = 1;
-  string gateway_id = 2;
-  string external_id = 3;
-  repeated string expansion_external_ids = 4;
   optional string locale = 5;
   // null when triggered by system processes (e.g., scheduled enrichment)
   optional string user_id = 6;
+  repeated ImportGame games = 7;
 }
 
 message StartGameImportResponse {
   string correlation_id = 1;
   string batch_id = 2;
-  string base_job_id = 3;
-  repeated string expansion_job_ids = 4;
+  reserved 3, 4;
+  reserved "base_job_id", "expansion_job_ids";
+  // One per requested game, in the order requested. A game requested twice has
+  // one.
+  repeated ImportGameJob jobs = 5;
+  // Set, with no batch, when the request was refused: CORRELATION_ID_REUSED
+  // when the user already started an import of different games with this
+  // correlation_id.
+  optional string refusal_reason = 6;
 }

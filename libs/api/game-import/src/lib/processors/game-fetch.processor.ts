@@ -18,6 +18,7 @@ import { GatewayGameNotFoundError } from '../utils/gateway-game-not-found.error'
 import { GatewayThrottledTooLongError } from '../utils/gateway-throttled-too-long.error';
 import { holdsLock } from '../utils/holds-lock';
 import { ImportAlreadyFailedError } from '../utils/import-already-failed.error';
+import { ImportJobGoneError } from '../utils/import-job-gone.error';
 import { isFinalFailure, willFailFinally } from '../utils/is-final-failure';
 import { startFetchJobRow } from '../utils/start-fetch-job-row';
 import { decideThrottleWait, delayJobUntil } from '../utils/throttle-wait';
@@ -138,6 +139,10 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
     // the import has already reported as failed (#928).
     if (status === JobStatus.Failed) {
       throw new ImportAlreadyFailedError(jobId);
+    }
+
+    if (status === undefined) {
+      throw new ImportJobGoneError(jobId);
     }
 
     // Resolve (lazily connecting on a cache miss) outside the try below:
@@ -297,8 +302,9 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
     const { jobId, batchId, gatewayId, externalId, origin } = job.data;
 
     // The row already holds the failure an earlier attempt wrote, and the log
-    // has it; FetchJobFailureService leaves the row alone too (#928).
-    if (!(error instanceof ImportAlreadyFailedError)) {
+    // has it; FetchJobFailureService leaves the row alone too (#928). A row
+    // that is gone is no failure to report (#122).
+    if (!(error instanceof ImportAlreadyFailedError || error instanceof ImportJobGoneError)) {
       this.logger.error(`${job.name} jobId=${jobId} failed permanently`, error.stack);
     }
 

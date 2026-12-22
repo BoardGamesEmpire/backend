@@ -259,7 +259,7 @@ export async function startImport(
   const response = await fetch(`${baseUrl}/api/games/import`, {
     method: 'POST',
     headers: { ...bearer(session), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ correlationId: randomUUID(), gatewayId, externalId }),
+    body: JSON.stringify({ correlationId: randomUUID(), games: [{ gatewayId, externalId }] }),
   });
 
   return expectOk(response, 'Starting the import');

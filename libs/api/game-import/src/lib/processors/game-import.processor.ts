@@ -21,6 +21,7 @@ import { ExpansionSpawnerService } from '../services/expansion-spawner.service';
 import { GameUpsertService } from '../services/game.service';
 import { emitJobFailedEvents } from '../utils/emit-job-failed';
 import { extractGameDataFromChildren } from '../utils/extract-game-data';
+import { ImportJobGoneError } from '../utils/import-job-gone.error';
 import { isFinalFailure } from '../utils/is-final-failure';
 import { ImportErrorCode, importErrorMessage, sanitizeImportError } from '../utils/sanitize-import-error';
 
@@ -79,7 +80,10 @@ export class GameImportProcessor extends ActorAwareWorkerHost<GameImportJobPaylo
     // own bullmqJobId — it must not re-stamp startedAt, or the true start time
     // (which JobStarted semantics and the status endpoints report) would shift
     // later to when this parent job ran.
-    await this.markRunning(jobId, job.id!.toString());
+    const running = await this.markRunning(jobId, job.id!.toString());
+    if (running.count === 0) {
+      await this.assertRowExists(jobId);
+    }
 
     const contentFormat = await this.contentFormatOf(gatewayId);
     // Asked of the batch, not read off this job: a game has one job however
@@ -157,6 +161,20 @@ export class GameImportProcessor extends ActorAwareWorkerHost<GameImportJobPaylo
     await this.batchCompletion.checkAndEmit(batchId);
 
     return result;
+  }
+
+  /**
+   * Throws when the job's row is gone, rather than finished: its batch was
+   * deleted after Redis took the job. Importing the game would announce
+   * nothing, and asking for it again would then read as a re-import and
+   * announce nothing either (#122).
+   */
+  private async assertRowExists(jobId: string): Promise<void> {
+    const row = await this.db.job.findUnique({ where: { id: jobId }, select: { id: true } });
+
+    if (row === null) {
+      throw new ImportJobGoneError(jobId);
+    }
   }
 
   /**
@@ -259,7 +277,10 @@ export class GameImportProcessor extends ActorAwareWorkerHost<GameImportJobPaylo
     // rejection and crash the worker (taking down every in-flight job with it).
     await guardWorkerEvent(this.logger, `game import job ${jobId} terminal-failure handling`, () =>
       this.runInActorScope(job, async () => {
-        this.logger.error(`Import job failed: jobId=${jobId}`, error.stack);
+        // A row that is gone is no failure to report (#122).
+        if (!(error instanceof ImportJobGoneError)) {
+          this.logger.error(`Import job failed: jobId=${jobId}`, error.stack);
+        }
 
         const sanitized = sanitizeImportError(error, 'persist');
         const persistedFailure: PersistedJobFailure = { errorCode: sanitized.code, error: sanitized.message };

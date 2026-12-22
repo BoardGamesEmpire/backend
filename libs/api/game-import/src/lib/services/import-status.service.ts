@@ -31,9 +31,9 @@ const JOB_SELECT = {
 type JobRow = Prisma.JobGetPayload<{ select: typeof JOB_SELECT }>;
 
 /**
- * Base job first (parentJobId null), then expansions. The expansions of a batch
- * are created together, after their base, so createdAt does not order them
- * among themselves; id breaks ties deterministically.
+ * Requested games first (parentJobId null), then the games their jobs added.
+ * Rows of one insert share a createdAt, so it does not order them among
+ * themselves; id breaks ties deterministically.
  */
 const BATCH_JOB_ORDER = [
   { parentJobId: { sort: 'asc', nulls: 'first' } },
@@ -91,39 +91,42 @@ export class GameImportStatusService {
    *
    * Two checks, because a pinned permission can narrow the ceiling either way:
    * - Every job the batch has now must be readable. That catches a denial
-   *   pinned to one of them. The counts and the base job come from one
+   *   pinned to one of them. The counts and the requested job come from one
    *   snapshot, so a job created between them can't skew the comparison.
-   * - An expansion job the base job could spawn next must be readable. It has
-   *   no id yet, so an allow pinned to an existing job's id can't admit it.
+   * - An expansion job a requested job could spawn next must be readable. It
+   *   has no id yet, so an allow pinned to an existing job's id can't admit it.
+   *   One requested job stands for all of the batch's: they come from one
+   *   request, so they share its user and its initiator.
    */
   async isWholeBatchReadable(batchId: string): Promise<boolean> {
     const batchJobs = { batchId, type: JobType.GameImport } satisfies Prisma.JobWhereInput;
-    const [total, readable, base] = await this.db.$transaction(
+    const [total, readable, requested] = await this.db.$transaction(
       [
         this.db.job.count({ where: batchJobs }),
         this.db.job.count({ where: this.readableBatchJobsWhere(batchId) }),
         this.db.job.findFirst({
           where: { ...batchJobs, parentJobId: null },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
           select: { id: true, initiatorType: true, userId: true },
         }),
       ],
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
 
-    if (base === null || total === 0 || readable !== total) {
+    if (requested === null || total === 0 || readable !== total) {
       return false;
     }
 
-    // The expansion the base job would spawn next. Its id is empty, so it
+    // The expansion the requested job would spawn next. Its id is empty, so it
     // matches no rule pinned to a job that exists.
     return this.abilityService.currentActorCan(Action.read, ResourceType.Job, {
       id: '',
       type: JobType.GameImport,
       status: JobStatus.Pending,
-      initiatorType: base.initiatorType,
-      userId: base.userId,
+      initiatorType: requested.initiatorType,
+      userId: requested.userId,
       batchId,
-      parentJobId: base.id,
+      parentJobId: requested.id,
     });
   }
 
@@ -233,6 +236,7 @@ export class GameImportStatusService {
     const payload = (job.payload ?? {}) as {
       expansionExternalIds?: string[];
       externalId?: string;
+      gatewayId?: string;
       origin: ImportJobOrigin;
     };
     // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma types a JSON column as JsonValue; this lib's processors write the job's result in this shape (#1321)
@@ -249,6 +253,7 @@ export class GameImportStatusService {
       // spawned — or never spawned, if it failed — as pending/skipped nodes.
       requestedExpansions: payload.expansionExternalIds,
       externalId: payload.externalId ?? '',
+      gatewayId: payload.gatewayId ?? '',
       gameId: job.gameId ?? result?.gameId,
       gameTitle: result?.gameTitle,
       thumbnail: result?.thumbnail,

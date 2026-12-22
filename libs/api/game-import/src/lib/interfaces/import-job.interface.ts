@@ -9,9 +9,9 @@ import type { ThrottleState } from '../utils/throttle-decision';
  * games.
  */
 export enum ImportJobOrigin {
-  /** The game the import request asked for. */
+  /** A game the import request asked for. */
   Requested = 'Requested',
-  /** An expansion chosen with the requested game. */
+  /** An expansion chosen with a requested game. */
   ChosenExpansion = 'ChosenExpansion',
   /** A base game the server added because a game in the batch needed it. */
   AddedBaseGame = 'AddedBaseGame',
@@ -20,7 +20,7 @@ export enum ImportJobOrigin {
 /**
  * Common fields shared by every job in the import flow. The DB Job row
  * is the user-facing tracking entity; one row per game-being-imported
- * (the requested game, each chosen expansion, and any added base game).
+ * (each requested game, chosen expansion and added base game).
  */
 interface JobContext {
   /**
@@ -82,8 +82,8 @@ export interface GameFetchJobPayload extends JobContext {
  */
 export interface GameImportJobPayload extends JobContext {
   /**
-   * External ids of expansions to co-import once this base game persists.
-   * Base jobs only. The base import processor spawns one expansion flow per id
+   * External ids of the expansions chosen with this requested game, imported
+   * once it persists. The import processor spawns one expansion flow per id
    * *after* the base source exists, so expansions never run before their base
    * (the ordering bug this replaces). Empty/absent on expansion jobs.
    */
@@ -100,8 +100,8 @@ export interface GameImportJobPayload extends JobContext {
   gameData?: GameData;
 
   /**
-   * Locale forwarded to the expansion fetch jobs this base spawns. Base jobs
-   * only; expansion fetch payloads carry their own locale directly.
+   * Locale forwarded to the fetch jobs of the expansions this requested game
+   * spawns. Requested games only; expansion fetch payloads carry their own locale directly.
    */
   locale?: string;
 }
@@ -222,7 +222,6 @@ export interface PersistedJobFailure {
  * batchId occurrenceId, in-process listeners must tolerate a duplicate.
  */
 export interface ImportBatchCompletedEvent {
-  baseJobId: string;
   batchId: string;
   correlationId: string;
   counts: ImportBatchCounts;

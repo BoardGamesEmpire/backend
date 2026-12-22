@@ -95,7 +95,6 @@ describe('ImportLiveListener (#1541)', () => {
 
   it('publishes a finished batch with its id and status, and none of the counts', async () => {
     const event: ImportBatchCompletedEvent = {
-      baseJobId: 'base-1',
       batchId: 'b1',
       correlationId: 'corr-1',
       counts: { cancelled: 0, completed: 1, failed: 1, total: 2 },
