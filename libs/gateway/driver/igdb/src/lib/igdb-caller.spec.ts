@@ -278,6 +278,22 @@ describe('IgdbCaller', () => {
       await expect(waiting).resolves.toEqual(MOCK_GAMES);
       expect(queries(upstream)).toEqual([['b', 'Bearer b-3']]);
     });
+
+    // The first token is kept although its pair is already old: that is what
+    // tells the first query to fetch another. Without it the query would go
+    // out with no token and spend the call's one retry on the 401.
+    it('a pair saved while the driver starts gets its own token before the first query', async () => {
+      const { upstream } = strictUpstream();
+      let credentials = PAIR_A;
+      const starting = started(upstream, () => credentials);
+      credentials = PAIR_B;
+      const rotating = await starting;
+
+      await expect(firstValueFrom(rotating.call(search))).resolves.toEqual(MOCK_GAMES);
+
+      expect(tokenPairs(upstream)).toEqual([PAIR_A, PAIR_B]);
+      expect(queries(upstream)).toEqual([['b', 'Bearer b-2']]);
+    });
   });
 
   describe('call — a refresh another call started fails (#1084)', () => {

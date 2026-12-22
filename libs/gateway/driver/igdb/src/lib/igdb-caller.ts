@@ -76,8 +76,9 @@ interface Refresh {
  * A token belongs to the credentials it was issued to. Once the credentials
  * change, a new token is fetched before the next query, and a query always
  * carries the client id its token was issued to. A refresh for the old pair
- * is never shared with a call under the new one, and what it brings back late
- * is dropped (#1084).
+ * is never shared with a call under the new one. Its token is dropped if a
+ * refresh for the new pair has replaced it, and otherwise kept until the next
+ * query, which sees the old pair on it and fetches another (#1084).
  *
  * A refresh belongs to the call that started it, and a plugin's fetch refuses
  * once that call has ended, so the refresh can fail for a reason that is not
@@ -190,6 +191,8 @@ export class IgdbCaller {
       done: this.fetchToken(credentials)
         .then((token) => {
           // Replaced meanwhile by a refresh for newer credentials: that one's token stands.
+          // Not replaced, the token is kept even if its pair is old by now: with no token
+          // at all, the next query would go out without one and spend its retry on the 401.
           if (this.refreshing === refresh) {
             this.token = token;
             this.options.logger.info('IGDB access token refreshed');
