@@ -1,5 +1,6 @@
 import type { ContentFormat } from '@bge/database';
 import { DatabaseService, JobStatus, Prisma } from '@bge/database';
+import { logFailure } from '@bge/logger';
 import { ActorAwareWorkerHost, extractJobMeta } from '@bge/queue-actor-context';
 import { guardWorkerEvent } from '@bge/utils';
 import { WebhookEventType, webhookEnvelope } from '@bge/webhooks';
@@ -16,6 +17,7 @@ import type {
   PersistedJobResult,
 } from '../interfaces/import-job.interface';
 import { ImportJobOrigin } from '../interfaces/import-job.interface';
+import { BaseGameLinkService } from '../services/base-game-link.service';
 import { ImportBatchCompletionService } from '../services/batch-completion.service';
 import { ExpansionSpawnerService } from '../services/expansion-spawner.service';
 import { GameUpsertService } from '../services/game.service';
@@ -46,6 +48,7 @@ export class GameImportProcessor extends ActorAwareWorkerHost<GameImportJobPaylo
     private readonly events: EventEmitter2,
     private readonly batchCompletion: ImportBatchCompletionService,
     private readonly expansionSpawner: ExpansionSpawnerService,
+    private readonly baseGameLinks: BaseGameLinkService,
   ) {
     super();
   }
@@ -95,7 +98,6 @@ export class GameImportProcessor extends ActorAwareWorkerHost<GameImportJobPaylo
       gatewayId,
     });
     const result = await this.gameUpsert.upsert(gameData, gatewayId, contentFormat, {
-      chosenExpansionExternalIds: job.data.expansionExternalIds,
       fallbackBaseExternalIds: chosenWith,
     });
 
@@ -106,6 +108,7 @@ export class GameImportProcessor extends ActorAwareWorkerHost<GameImportJobPaylo
     // Idempotent, so a retry after a mid-spawn crash converges rather than
     // duplicating work.
     if (origin === ImportJobOrigin.Requested) {
+      await this.linkImportedExpansions(job.data);
       await this.spawnExpansions(job);
     }
 
@@ -124,6 +127,10 @@ export class GameImportProcessor extends ActorAwareWorkerHost<GameImportJobPaylo
       thumbnail: gameData.thumbnailUrl ?? null,
       platformGames: result.platformGames,
     });
+
+    if (chosenWith.length > 0) {
+      await this.linkToGamesThatChose(job.data, chosenWith);
+    }
 
     if (completed.count === 0) {
       // The row was already terminal — e.g. cancelled by its base's failure
@@ -189,6 +196,52 @@ export class GameImportProcessor extends ActorAwareWorkerHost<GameImportJobPaylo
     });
 
     return gateway?.contentFormat ?? null;
+  }
+
+  /**
+   * Links a just-persisted requested game to the expansions chosen with it
+   * that its batch imported first. One still to be imported is passed over: it
+   * looks for this game itself, with what its DataGateway says of it now
+   * (#122).
+   */
+  private async linkImportedExpansions(data: GameImportJobPayload): Promise<void> {
+    const { batchId, externalId, gatewayId } = data;
+    const imported = await this.expansionSpawner.importedGames({
+      batchId,
+      externalIds: data.expansionExternalIds ?? [],
+      gatewayId,
+    });
+
+    if (imported.length > 0) {
+      await this.baseGameLinks.linkChosen({
+        baseExternalIds: [externalId],
+        expansionExternalIds: imported,
+        gatewayId,
+      });
+    }
+  }
+
+  /**
+   * Looks once more for the requested games that chose this one, now that its
+   * row is Completed. Until then they pass it over (`linkImportedExpansions`),
+   * so one stored since the import looked for it would go unlinked. Whichever
+   * of the two is last to say it is done finds the other (#122).
+   *
+   * Never throws: the row is Completed, so the import's events must still go
+   * out, and no retry would send them.
+   */
+  private async linkToGamesThatChose(data: GameImportJobPayload, chosenWith: readonly string[]): Promise<void> {
+    const { externalId, gatewayId, jobId } = data;
+
+    try {
+      await this.baseGameLinks.linkChosen({
+        baseExternalIds: chosenWith,
+        expansionExternalIds: [externalId],
+        gatewayId,
+      });
+    } catch (error) {
+      logFailure(this.logger, `Could not link jobId=${jobId} to the games it was chosen with`, error);
+    }
   }
 
   /**

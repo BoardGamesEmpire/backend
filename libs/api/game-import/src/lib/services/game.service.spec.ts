@@ -908,7 +908,7 @@ describe('GameUpsertService', () => {
 
     it("passes the batch's choices to the link step (#122)", async () => {
       stubNewGameCreation('game-expansion');
-      const choices = { chosenExpansionExternalIds: ['5'], fallbackBaseExternalIds: ['13', '822'] };
+      const choices = { fallbackBaseExternalIds: ['13', '822'] };
 
       await service.upsert(expansionData({ baseGameExternalIds: [] }), GATEWAY_ID, ContentFormat.PlainText, choices);
 

@@ -65,6 +65,13 @@ export interface BatchGame {
   gatewayId: string;
 }
 
+/** Games of an import batch, all of one DataGateway. */
+export interface BatchGames {
+  batchId: string;
+  externalIds: readonly string[];
+  gatewayId: string;
+}
+
 /** A row this job added to the batch whose flow has yet to run. */
 interface ClaimedRow {
   externalId: string;
@@ -170,6 +177,26 @@ export class ExpansionSpawnerService {
 
       return chooser === undefined ? [] : [chooser];
     });
+  }
+
+  /**
+   * Those of the games that the batch has finished importing, so the game
+   * catalog holds what their DataGateway says of them now (#122).
+   */
+  async importedGames({ batchId, externalIds, gatewayId }: BatchGames): Promise<string[]> {
+    if (externalIds.length === 0) {
+      return [];
+    }
+
+    const externalIdByKey = new Map(
+      externalIds.map((externalId) => [importJobKey(batchId, gatewayId, externalId), externalId]),
+    );
+    const rows = await this.db.job.findMany({
+      where: { idempotencyKey: { in: [...externalIdByKey.keys()] }, status: JobStatus.Completed },
+      select: { idempotencyKey: true },
+    });
+
+    return rows.flatMap(({ idempotencyKey }) => externalIdByKey.get(idempotencyKey ?? '') ?? []);
   }
 
   /**

@@ -265,8 +265,9 @@ describe('BaseGameLinkService', () => {
   });
 
   // The other half: the expansion can be stored before a game it was chosen with (#122).
-  it('links the expansions chosen with this game that are in the game catalog and name no base game', async () => {
+  it('links expansions to the requested games that chose them, both in the game catalog, when they name no base game', async () => {
     const contentType = ContentType.Expansion;
+    catalog = { '13': { gameId: 'game-catan' }, '822': { gameId: 'game-carcassonne' } };
     addOns = [
       { gameId: 'game-names-none', externalId: '1', baseExternalIds: [], contentType },
       { gameId: 'game-names-itself', externalId: '2', baseExternalIds: ['2'], contentType },
@@ -275,19 +276,27 @@ describe('BaseGameLinkService', () => {
       { gameId: 'game-not-chosen', externalId: '5', baseExternalIds: [], contentType },
     ];
 
-    await service.link(
-      input({
-        gameId: 'game-catan',
-        externalId: '13',
-        contentType: ContentType.BaseGame,
-        chosenExpansionExternalIds: ['1', '2', '3', '4', '13'],
-      }),
-    );
+    await service.linkChosen({
+      baseExternalIds: ['13', '822', '404'],
+      expansionExternalIds: ['1', '2', '3', '4'],
+      gatewayId: GATEWAY_ID,
+    });
 
     expect(linkedPairs()).toEqual([
       ['game-catan', 'game-names-none'],
       ['game-catan', 'game-names-itself'],
+      ['game-carcassonne', 'game-names-none'],
+      ['game-carcassonne', 'game-names-itself'],
     ]);
+  });
+
+  it('never links a chosen expansion to itself', async () => {
+    catalog = { '1': { gameId: 'game-1' } };
+    addOns = [{ gameId: 'game-1', externalId: '1', baseExternalIds: [], contentType: ContentType.Expansion }];
+
+    await service.linkChosen({ baseExternalIds: ['1'], expansionExternalIds: ['1'], gatewayId: GATEWAY_ID });
+
+    expect(db.gameExpansion.upsert).not.toHaveBeenCalled();
   });
 
   it('ignores the fallback when the DataGateway names other base games', async () => {

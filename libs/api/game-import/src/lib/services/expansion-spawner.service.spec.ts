@@ -243,4 +243,25 @@ describe('ExpansionSpawnerService', () => {
       expect(add).not.toHaveBeenCalled();
     });
   });
+
+  describe('importedGames', () => {
+    it('answers which of the games the batch has imported already (#122)', async () => {
+      findMany.mockResolvedValue([{ idempotencyKey: importJobKey('batch-1', 'bgg', '2') }]);
+
+      const imported = await service.importedGames({ batchId: 'batch-1', externalIds: ['1', '2'], gatewayId: 'bgg' });
+
+      expect(imported).toEqual(['2']);
+      expect(findMany.mock.calls[0][0].where).toEqual({
+        idempotencyKey: { in: [importJobKey('batch-1', 'bgg', '1'), importJobKey('batch-1', 'bgg', '2')] },
+        status: JobStatus.Completed,
+      });
+    });
+
+    it('asks nothing about no games', async () => {
+      await expect(service.importedGames({ batchId: 'batch-1', externalIds: [], gatewayId: 'bgg' })).resolves.toEqual(
+        [],
+      );
+      expect(findMany).not.toHaveBeenCalled();
+    });
+  });
 });

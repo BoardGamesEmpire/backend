@@ -11,6 +11,7 @@ import { JobNames } from '../constants/queue.constants';
 import { ImportJobCompletedEvent, ImportJobFailedEvent } from '../events/import.events';
 import type { GameImportJobPayload, ImportJobResult } from '../interfaces/import-job.interface';
 import { ImportJobOrigin } from '../interfaces/import-job.interface';
+import type { BaseGameLinkService } from '../services/base-game-link.service';
 import type { ImportBatchCompletionService } from '../services/batch-completion.service';
 import type { ExpansionSpawnerService } from '../services/expansion-spawner.service';
 import type { GameUpsertService } from '../services/game.service';
@@ -30,7 +31,13 @@ describe('GameImportProcessor', () => {
   let gameUpsert: jest.Mocked<Pick<GameUpsertService, 'upsert'>>;
   let events: { emit: jest.Mock };
   let batchCompletion: { checkAndEmit: jest.Mock };
-  let expansionSpawner: { requestedGamesThatChose: jest.Mock; spawn: jest.Mock; spawnBaseGame: jest.Mock };
+  let expansionSpawner: {
+    importedGames: jest.Mock;
+    requestedGamesThatChose: jest.Mock;
+    spawn: jest.Mock;
+    spawnBaseGame: jest.Mock;
+  };
+  let baseGameLinks: { linkChosen: jest.Mock };
   let runWith: jest.Mock;
 
   const meta: JobActorMeta = { actor: { kind: 'user', userId: 'user-7' }, correlationId: 'corr-1' };
@@ -75,7 +82,9 @@ describe('GameImportProcessor', () => {
     gameUpsert = { upsert: jest.fn() };
     events = { emit: jest.fn() };
     batchCompletion = { checkAndEmit: jest.fn().mockResolvedValue(undefined) };
+    baseGameLinks = { linkChosen: jest.fn().mockResolvedValue(undefined) };
     expansionSpawner = {
+      importedGames: jest.fn().mockResolvedValue([]),
       requestedGamesThatChose: jest.fn().mockResolvedValue([]),
       spawn: jest.fn().mockResolvedValue(undefined),
       spawnBaseGame: jest.fn().mockResolvedValue(undefined),
@@ -91,6 +100,7 @@ describe('GameImportProcessor', () => {
       events as unknown as EventEmitter2,
       batchCompletion as unknown as ImportBatchCompletionService,
       expansionSpawner as unknown as ExpansionSpawnerService,
+      baseGameLinks as unknown as BaseGameLinkService,
     );
     // ActorAwareWorkerHost injects auditContext as a property; set it directly.
     (processor as unknown as { auditContext: { runWith: typeof runWith } }).auditContext = { runWith };
@@ -492,12 +502,90 @@ describe('GameImportProcessor', () => {
       },
     );
 
-    it('passes on the expansions chosen with a requested game, which may be stored already (#122)', async () => {
+    // An expansion of an earlier import may name a base game by now, and only
+    // its own import in this batch finds out (#122).
+    it('links a requested game, once stored, to the expansions chosen with it that the batch has imported', async () => {
+      const calls: string[] = [];
+      gameUpsert.upsert.mockImplementation(async () => {
+        calls.push('store');
+        return linkedTo([]);
+      });
+      expansionSpawner.importedGames.mockImplementation(async () => {
+        calls.push('ask');
+        return ['exp-a'];
+      });
+
+      await processor.process(
+        makeJob(JobNames.GameImport, { ...basePayload, expansionExternalIds: ['exp-a', 'exp-b'] }),
+      );
+
+      expect(calls).toEqual(['store', 'ask']);
+      expect(expansionSpawner.importedGames).toHaveBeenCalledWith({
+        batchId: 'batch-1',
+        externalIds: ['exp-a', 'exp-b'],
+        gatewayId: 'bgg',
+      });
+      expect(baseGameLinks.linkChosen).toHaveBeenCalledTimes(1);
+      expect(baseGameLinks.linkChosen).toHaveBeenCalledWith({
+        baseExternalIds: ['ext-1'],
+        expansionExternalIds: ['exp-a'],
+        gatewayId: 'bgg',
+      });
+    });
+
+    it('links nothing more for a requested game when the batch has imported none of its expansions', async () => {
       gameUpsert.upsert.mockResolvedValue(linkedTo([]));
 
       await processor.process(makeJob(JobNames.GameImport, { ...basePayload, expansionExternalIds: ['exp-a'] }));
 
-      expect(gameUpsert.upsert.mock.calls[0][3]).toMatchObject({ chosenExpansionExternalIds: ['exp-a'] });
+      expect(baseGameLinks.linkChosen).not.toHaveBeenCalled();
+    });
+
+    // A game that chose it passes it over until it is Completed, so one stored
+    // after the import looked for it is found only by looking again (#122).
+    it.each([1, 0])(
+      'looks again for the games that chose an expansion once its row is terminal (%s rows completed)',
+      async (count) => {
+        expansionSpawner.requestedGamesThatChose.mockResolvedValue(['13', '822']);
+        gameUpsert.upsert.mockResolvedValue(linkedTo([]));
+        db.job.updateMany.mockImplementation(async ({ data }) => {
+          if (data.status !== JobStatus.Completed) {
+            return { count: 1 };
+          }
+
+          expect(baseGameLinks.linkChosen).not.toHaveBeenCalled();
+          return { count };
+        });
+
+        await processor.process(
+          makeJob(JobNames.ExpansionImport, { ...basePayload, origin: ImportJobOrigin.ChosenExpansion }),
+        );
+
+        expect(baseGameLinks.linkChosen).toHaveBeenCalledTimes(1);
+        expect(baseGameLinks.linkChosen).toHaveBeenCalledWith({
+          baseExternalIds: ['13', '822'],
+          expansionExternalIds: ['ext-1'],
+          gatewayId: 'bgg',
+        });
+      },
+    );
+
+    // The row is Completed already, so a throw would lose its events and the
+    // batch's, and no retry would send them.
+    it('still announces an expansion when looking again fails', async () => {
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      expansionSpawner.requestedGamesThatChose.mockResolvedValue(['13']);
+      gameUpsert.upsert.mockResolvedValue(linkedTo(['g-13']));
+      baseGameLinks.linkChosen.mockRejectedValue(new Error('connection reset'));
+
+      await processor.process(
+        makeJob(JobNames.ExpansionImport, { ...basePayload, origin: ImportJobOrigin.ChosenExpansion }),
+      );
+
+      expect(completedEvent()).toMatchObject({ isExpansion: true });
+      expect(batchCompletion.checkAndEmit).toHaveBeenCalledWith('batch-1');
+      expect(error).toHaveBeenCalledTimes(1);
+      error.mockRestore();
     });
 
     it('carries the origin on the failed event and webhook, with no isExpansion', async () => {
