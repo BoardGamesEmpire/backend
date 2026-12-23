@@ -1,5 +1,6 @@
 import { actorUserId, AuditContextService } from '@bge/actor-context';
 import { Action, ResourceType } from '@bge/database';
+import { LANGUAGE_TAG_MAX_LENGTH } from '@bge/locale';
 import { CheckPolicies, PoliciesGuard } from '@bge/permissions';
 import {
   Body,
@@ -28,7 +29,7 @@ import {
 import { Http } from '@status/codes';
 import { AllowAnonymous } from '@thallesp/nestjs-better-auth';
 import type { Response } from 'express';
-import { PRIVACY_POLICY_LANG_MAX_LENGTH, PrivacyPolicyQueryDto } from './dto/privacy-policy-query.dto';
+import { PrivacyPolicyQueryDto } from './dto/privacy-policy-query.dto';
 import { PrivacyPolicyResponseDto } from './dto/privacy-policy.dto';
 import { PutPrivacyPolicyDto } from './dto/put-privacy-policy.dto';
 import { PRIVACY_POLICY_MAX_LENGTH, PrivacyPolicyErrorCode } from './privacy-policy.constants';
@@ -87,7 +88,7 @@ export class PrivacyPolicyController {
   })
   @ApiResponse({
     status: Http.BadRequest,
-    description: `A \`lang\` longer than ${PRIVACY_POLICY_LANG_MAX_LENGTH} characters, or an unknown query parameter`,
+    description: `A \`lang\` longer than ${LANGUAGE_TAG_MAX_LENGTH} characters, or an unknown query parameter`,
   })
   @AllowAnonymous()
   @Get()

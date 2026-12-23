@@ -1,6 +1,7 @@
+import { LANGUAGE_TAG_MAX_LENGTH } from '@bge/locale';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
-import { PRIVACY_POLICY_LANG_MAX_LENGTH, PrivacyPolicyQueryDto } from './privacy-policy-query.dto';
+import { PrivacyPolicyQueryDto } from './privacy-policy-query.dto';
 
 /**
  * #934. The global validation pipe refuses a query parameter no validator
@@ -18,7 +19,7 @@ describe('PrivacyPolicyQueryDto', () => {
 
   it('accepts no lang, and a lang at its limit', async () => {
     expect(await failingFields({})).toEqual([]);
-    expect(await failingFields({ lang: 'a'.repeat(PRIVACY_POLICY_LANG_MAX_LENGTH) })).toEqual([]);
+    expect(await failingFields({ lang: 'a'.repeat(LANGUAGE_TAG_MAX_LENGTH) })).toEqual([]);
   });
 
   // Nonsense that fits is matched against nothing and falls back to English.
@@ -27,7 +28,7 @@ describe('PrivacyPolicyQueryDto', () => {
   });
 
   it('refuses a lang one character past the limit', async () => {
-    expect(await failingFields({ lang: 'a'.repeat(PRIVACY_POLICY_LANG_MAX_LENGTH + 1) })).toEqual(['lang']);
+    expect(await failingFields({ lang: 'a'.repeat(LANGUAGE_TAG_MAX_LENGTH + 1) })).toEqual(['lang']);
   });
 
   it('refuses any other query parameter', async () => {
