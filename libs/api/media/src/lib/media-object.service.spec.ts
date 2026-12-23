@@ -26,8 +26,10 @@ import type { StoredObject } from '@boardgamesempire/storage-contract';
 import {
   DriverNotRegisteredError,
   ObjectNotFoundError,
+  PutCleanupError,
   SignatureExpiredError,
   SignatureInvalidError,
+  StorageUnavailableError,
 } from '@boardgamesempire/storage-contract';
 import {
   BadRequestException,
@@ -47,6 +49,7 @@ import { MediaLinkService } from './link/link.service';
 import { MediaContributionService } from './media-contribution.service';
 import { MediaObjectService } from './media-object.service';
 import { RangeNotSatisfiableException } from './range/range-not-satisfiable.exception';
+import type { UploadClaim } from './upload/media-upload.service';
 import { MediaUploadService } from './upload/media-upload.service';
 import type { StagedFile } from './upload/staged-file';
 import { UploadStaging } from './upload/upload-staging';
@@ -61,6 +64,8 @@ const PDF_BYTES = Buffer.from('%PDF-1.7\n1 0 obj\n<<>>\nendobj\n');
 
 const UPLOAD_ID = createId();
 
+const CLAIM: UploadClaim = { id: 'claim1', expiresAt: new Date('2026-12-19T12:00:00Z') };
+
 describe('MediaObjectService', () => {
   let service: MediaObjectService;
   let db: MockDatabaseService;
@@ -74,7 +79,7 @@ describe('MediaObjectService', () => {
   let mediaLink: jest.Mocked<Pick<MediaLinkService, 'assertSubjectReadable' | 'canLink'>>;
   let compose: jest.SpyInstance;
   let uploads: jest.Mocked<
-    Pick<MediaUploadService, 'abandon' | 'claim' | 'completeWithin' | 'discard' | 'lockUploaderWithin'>
+    Pick<MediaUploadService, 'abandon' | 'claim' | 'completeWithin' | 'discard' | 'lockUploaderWithin' | 'release'>
   >;
   let staging: UploadStaging;
   let mediaRoot: string;
@@ -134,8 +139,9 @@ describe('MediaObjectService', () => {
         order.push('abandon');
         await staging.remove(id);
       }),
-      claim: jest.fn<Promise<void>, Parameters<MediaUploadService['claim']>>(async () => {
+      claim: jest.fn<Promise<UploadClaim>, Parameters<MediaUploadService['claim']>>(async () => {
         order.push('claim');
+        return CLAIM;
       }),
       completeWithin: jest.fn<Promise<void>, Parameters<MediaUploadService['completeWithin']>>(async () => {
         order.push('delete-row');
@@ -147,6 +153,7 @@ describe('MediaObjectService', () => {
       lockUploaderWithin: jest.fn<Promise<void>, Parameters<MediaUploadService['lockUploaderWithin']>>(async () => {
         order.push('lock-uploader');
       }),
+      release: jest.fn().mockResolvedValue(undefined),
     };
 
     ability = createMockAbilityService();
@@ -239,6 +246,8 @@ describe('MediaObjectService', () => {
         contributeCategory: null,
         targetDriverSlug: null,
         targetDriverKey: null,
+        claimId: null,
+        tusUpload: null,
         expiresAt: new Date('2026-12-19T12:00:00Z'),
         createdAt: new Date('2026-12-18T12:00:00Z'),
         updatedAt: new Date('2026-12-18T12:00:00Z'),
@@ -565,6 +574,7 @@ describe('MediaObjectService', () => {
       const staged = await stage(ONE_PIXEL_PNG);
       uploads.claim.mockImplementation(async () => {
         await staging.remove(UPLOAD_ID); // gone once the checks have read it
+        return CLAIM;
       });
 
       await expect(service.finalizeUpload(upload(), staged)).rejects.toMatchObject({ code: 'ENOENT' });
@@ -587,12 +597,252 @@ describe('MediaObjectService', () => {
       expect(storage.delete).toHaveBeenCalledWith({ driverSlug: 'localdisk', driverKey: key });
     });
 
-    it('deletes what it may have written when the put itself fails (#1252)', async () => {
+    // A put that throws stored nothing (the StorageDriver contract), so no
+    // delete follows it: in an outage the delete would fail too (#62).
+    it('deletes nothing, and drops a multipart upload, when the put itself fails (#62)', async () => {
       storage.put.mockRejectedValue(new Error('disk full'));
 
       await expect(service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG))).rejects.toThrow('disk full');
 
+      expect(storage.delete).not.toHaveBeenCalled();
+      expect(uploads.discard).toHaveBeenCalledWith(UPLOAD_ID);
+    });
+
+    // A storage outage isn't a refusal of the upload: a resumable upload keeps
+    // its row and its staged file, so the client can send its last part again
+    // once storage is back, rather than the whole file (#62).
+    it('keeps a tus upload, releasing its claim, when storage refuses the put (#62)', async () => {
+      storage.put.mockRejectedValue(new StorageUnavailableError('storage down', { retryable: true }));
+
+      const error = await refusal(
+        service.finalizeUpload(upload({ protocol: MediaUploadProtocol.Tus }), await stage(ONE_PIXEL_PNG)),
+      );
+
+      expect(error).toBeInstanceOf(StorageUnavailableError);
+      expect(storage.delete).not.toHaveBeenCalled();
+      expect(uploads.release).toHaveBeenCalledWith(UPLOAD_ID, CLAIM);
+      expect(uploads.discard).not.toHaveBeenCalled();
+      await expect(isStaged()).resolves.toBe(true);
+    });
+
+    it('keeps a tus upload when the database drops the connection mid-transaction, once its bytes are deleted (#62)', async () => {
+      const reset = new Prisma.PrismaClientKnownRequestError('Server has closed the connection.', {
+        code: 'P1017',
+        clientVersion: '7',
+      });
+      db.mediaObject.create.mockRejectedValue(reset);
+
+      const error = await refusal(
+        service.finalizeUpload(upload({ protocol: MediaUploadProtocol.Tus }), await stage(ONE_PIXEL_PNG)),
+      );
+
+      expect(error).toBe(reset);
       expect(storage.delete).toHaveBeenCalledWith({ driverSlug: 'localdisk', driverKey: key });
+      expect(uploads.release).toHaveBeenCalledWith(UPLOAD_ID, CLAIM);
+      expect(uploads.discard).not.toHaveBeenCalled();
+      await expect(isStaged()).resolves.toBe(true);
+    });
+
+    it('keeps a tus upload whose transaction deadlocked (#62)', async () => {
+      db.mediaObject.create.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('write conflict or a deadlock', { code: 'P2034', clientVersion: '7' }),
+      );
+
+      await refusal(service.finalizeUpload(upload({ protocol: MediaUploadProtocol.Tus }), await stage(ONE_PIXEL_PNG)));
+
+      expect(uploads.release).toHaveBeenCalledWith(UPLOAD_ID, CLAIM);
+      expect(uploads.discard).not.toHaveBeenCalled();
+    });
+
+    // The database can commit and lose the connection before it says so. The
+    // media then exists, and deleting its bytes would leave it broken for good.
+    describe('when the commit fails (#62)', () => {
+      const lost = new Prisma.PrismaClientKnownRequestError('Server has closed the connection.', {
+        code: 'P1017',
+        clientVersion: '7',
+      });
+
+      /** The first transaction runs to its end, then its commit fails; later ones answer as usual. */
+      const failCommit = () =>
+        db.$transaction.mockImplementationOnce(async (fn) => {
+          await fn(db);
+          throw lost;
+        });
+
+      it.each([MediaUploadProtocol.Tus, MediaUploadProtocol.Multipart])(
+        'answers with the media of a %s upload, keeping its bytes, when the commit had landed',
+        async (protocol) => {
+          failCommit();
+          db.mediaObject.findUnique.mockResolvedValue({ id: UPLOAD_ID } as never);
+
+          await expect(service.finalizeUpload(upload({ protocol }), await stage(ONE_PIXEL_PNG))).resolves.toEqual({
+            media: row,
+            contribution: null,
+          });
+
+          expect(storage.delete).not.toHaveBeenCalled();
+          expect(uploads.release).not.toHaveBeenCalled();
+          expect(uploads.discard).not.toHaveBeenCalled();
+          await expect(isStaged()).resolves.toBe(false);
+        },
+      );
+
+      // The lock is held to the end of the transaction that lost its
+      // connection, so waiting for it means that transaction is settled.
+      it("asks under the uploader's lock whether it had landed", async () => {
+        failCommit();
+        db.mediaObject.findUnique.mockImplementation((async () => {
+          order.push('look-up');
+          return { id: UPLOAD_ID };
+        }) as never);
+
+        await service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG));
+
+        expect(order.slice(-4)).toEqual(['begin', 'lock-uploader', 'look-up', 'commit']);
+      });
+
+      it('deletes the bytes and keeps a tus upload to be finished again when it had not', async () => {
+        failCommit();
+        db.mediaObject.findUnique.mockResolvedValue(null);
+
+        const error = await refusal(
+          service.finalizeUpload(upload({ protocol: MediaUploadProtocol.Tus }), await stage(ONE_PIXEL_PNG)),
+        );
+
+        expect(error).toBe(lost);
+        expect(storage.delete).toHaveBeenCalledWith({ driverSlug: 'localdisk', driverKey: key });
+        expect(uploads.release).toHaveBeenCalledWith(UPLOAD_ID, CLAIM);
+      });
+
+      // The row, if it is still there, keeps the locator: the sweep deletes the
+      // bytes with it. If it isn't, the bytes are the media's.
+      it('keeps the bytes and the claim when the database is still down and cannot say', async () => {
+        failCommit();
+        db.$transaction.mockRejectedValueOnce(new Error('still down'));
+
+        const error = await refusal(
+          service.finalizeUpload(upload({ protocol: MediaUploadProtocol.Tus }), await stage(ONE_PIXEL_PNG)),
+        );
+
+        expect(error).toBe(lost);
+        expect(storage.delete).not.toHaveBeenCalled();
+        expect(uploads.release).not.toHaveBeenCalled();
+        expect(uploads.discard).not.toHaveBeenCalled();
+      });
+    });
+
+    it('drops a tus upload the transaction refuses, such as over quota (#62)', async () => {
+      quota.consume.mockResolvedValue({
+        allowed: false,
+        scope: QuotaScope.User,
+        currentUsage: 100n,
+        limit: 100n,
+        softOverage: false,
+        constraints: [],
+        softOverages: [],
+      });
+
+      await expect(
+        service.finalizeUpload(upload({ protocol: MediaUploadProtocol.Tus }), await stage(ONE_PIXEL_PNG)),
+      ).rejects.toBeInstanceOf(QuotaExceededException);
+
+      expect(uploads.release).not.toHaveBeenCalled();
+      expect(uploads.discard).toHaveBeenCalledWith(UPLOAD_ID);
+    });
+
+    it('drops a tus upload when what failed is not an outage (#62)', async () => {
+      storage.put.mockRejectedValue(new Error('unexpected'));
+
+      await expect(
+        service.finalizeUpload(upload({ protocol: MediaUploadProtocol.Tus }), await stage(ONE_PIXEL_PNG)),
+      ).rejects.toThrow('unexpected');
+
+      expect(uploads.release).not.toHaveBeenCalled();
+      expect(uploads.discard).toHaveBeenCalledWith(UPLOAD_ID);
+    });
+
+    // Bytes that may still be stored keep the locator for the sweep, so the
+    // claim can't be released (#1252). That takes storage failing between
+    // the put and the delete after a failed transaction.
+    it('keeps the claim of a tus upload whose stored bytes could not be deleted (#62)', async () => {
+      db.mediaObject.create.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('Server has closed the connection.', {
+          code: 'P1017',
+          clientVersion: '7',
+        }),
+      );
+      storage.delete.mockRejectedValue(new StorageUnavailableError('storage down', { retryable: true }));
+
+      await refusal(service.finalizeUpload(upload({ protocol: MediaUploadProtocol.Tus }), await stage(ONE_PIXEL_PNG)));
+
+      expect(uploads.release).not.toHaveBeenCalled();
+      expect(uploads.discard).not.toHaveBeenCalled();
+      await expect(isStaged()).resolves.toBe(false);
+    });
+
+    // The driver says bytes of the failed put may remain, so the row keeps
+    // their locator for the sweep, whatever protocol sent it (#1252). The
+    // answer is still that of the failure itself.
+    it.each([MediaUploadProtocol.Tus, MediaUploadProtocol.Multipart])(
+      'keeps the claim of a %s upload whose failed put could not be cleaned up, and rethrows the failure (#62)',
+      async (protocol) => {
+        const failure = new StorageUnavailableError('storage down', { retryable: true });
+        storage.put.mockRejectedValue(new PutCleanupError(key, { cause: failure }));
+
+        const error = await refusal(service.finalizeUpload(upload({ protocol }), await stage(ONE_PIXEL_PNG)));
+
+        expect(error).toBe(failure);
+        expect(storage.delete).not.toHaveBeenCalled();
+        expect(uploads.release).not.toHaveBeenCalled();
+        expect(uploads.discard).not.toHaveBeenCalled();
+        await expect(isStaged()).resolves.toBe(false);
+      },
+    );
+
+    // A check the database couldn't answer refused nothing. Nothing is
+    // claimed yet, so keeping the upload is enough to resume it (#62).
+    it.each([
+      ['the quota', () => quota.check],
+      ['the subject of a contribution', () => mediaLink.assertSubjectReadable],
+    ])('keeps a tus upload when the database fails while checking %s (#62)', async (_check, read) => {
+      const reset = new Prisma.PrismaClientKnownRequestError('Server has closed the connection.', {
+        code: 'P1017',
+        clientVersion: '7',
+      });
+      read().mockRejectedValue(reset);
+      const resumable = upload({
+        protocol: MediaUploadProtocol.Tus,
+        contributeSubjectType: ResourceType.Game,
+        contributeSubjectId: 'g1',
+      });
+
+      const error = await refusal(service.finalizeUpload(resumable, await stage(ONE_PIXEL_PNG)));
+
+      expect(error).toBe(reset);
+      expect(uploads.abandon).not.toHaveBeenCalled();
+      expect(uploads.claim).not.toHaveBeenCalled();
+      await expect(isStaged()).resolves.toBe(true);
+    });
+
+    it('drops a multipart upload when the database fails while checking it, as there is nothing to resume (#62)', async () => {
+      quota.check.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('Server has closed the connection.', {
+          code: 'P1017',
+          clientVersion: '7',
+        }),
+      );
+
+      await refusal(service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG)));
+
+      expect(uploads.abandon).toHaveBeenCalledWith(UPLOAD_ID);
+    });
+
+    it('drops a multipart upload when storage fails, as there is nothing to resume (#1251)', async () => {
+      storage.put.mockRejectedValue(new StorageUnavailableError('storage down', { retryable: true }));
+
+      await refusal(service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG)));
+
+      expect(uploads.release).not.toHaveBeenCalled();
       expect(uploads.discard).toHaveBeenCalledWith(UPLOAD_ID);
     });
 

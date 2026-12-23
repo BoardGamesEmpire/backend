@@ -1,11 +1,13 @@
 import {
   InsufficientStorageError,
   ObjectNotFoundError,
+  PutCleanupError,
   StorageMisconfiguredError,
   StorageUnavailableError,
 } from '@boardgamesempire/storage-contract';
 import type { ConfigService } from '@nestjs/config';
 import { Buffer } from 'node:buffer';
+import type { EventEmitter } from 'node:events';
 import type { Stats } from 'node:fs';
 import { statSync } from 'node:fs';
 import { mkdir, readFile, readdir, rm, stat } from 'node:fs/promises';
@@ -28,7 +30,9 @@ jest.mock('node:fs/promises', () => ({
 jest.mock('node:stream/promises', () => ({ pipeline: jest.fn() }));
 jest.mock('node:fs', () => ({
   createReadStream: jest.fn(),
-  createWriteStream: jest.fn(() => ({})),
+  createWriteStream: jest.fn(
+    () => new (jest.requireActual<typeof import('node:events')>('node:events').EventEmitter)(),
+  ),
   statSync: jest.fn(() => ({ isDirectory: () => true, dev: 1 })),
 }));
 
@@ -93,6 +97,36 @@ describe('LocalDiskDriver error classification', () => {
       StorageUnavailableError,
     );
     expect(mockRm).toHaveBeenCalled();
+  });
+
+  /** A write that fails once the file is open, so part of it may be on disk. */
+  const failOnceOpen = (code: string) =>
+    mockPipeline.mockImplementation((async (...streams: unknown[]) => {
+      (streams[streams.length - 1] as EventEmitter).emit('open', 3);
+      throw errno(code);
+    }) as never);
+
+  // The caller would otherwise take a failed put as having stored nothing,
+  // and drop the only record of where the bytes are (#62, #1252).
+  it('put says so when what it wrote could not be removed, with the failure as its cause (#62)', async () => {
+    failOnceOpen('EIO');
+    mockRm.mockRejectedValue(errno('EROFS'));
+
+    const err = await driver.put('users/u/x', Buffer.from('x'), { contentType: 'text/plain' }).catch((e) => e);
+
+    expect(err).toBeInstanceOf(PutCleanupError);
+    expect(err.key).toBe('users/u/x');
+    expect(err.cause).toBeInstanceOf(StorageUnavailableError);
+    expect(mockRm).toHaveBeenCalledTimes(2); // the sidecar is still tried when the file fails
+  });
+
+  it('put reports only the failure when the file never opened, as it wrote nothing (#62)', async () => {
+    mockPipeline.mockRejectedValue(errno('EACCES'));
+    mockRm.mockRejectedValue(errno('EACCES'));
+
+    await expect(driver.put('users/u/x', Buffer.from('x'), { contentType: 'text/plain' })).rejects.toBeInstanceOf(
+      StorageUnavailableError,
+    );
   });
 
   it('put rethrows an unmodeled errno raw (stays a 500)', async () => {

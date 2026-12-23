@@ -14,6 +14,7 @@ import {
   InsufficientStorageError,
   InvalidObjectKeyError,
   ObjectNotFoundError,
+  PutCleanupError,
   StorageMisconfiguredError,
   StorageUnavailableError,
 } from '@boardgamesempire/storage-contract';
@@ -159,6 +160,7 @@ export class LocalDiskDriver implements StorageDriver {
       }
     }
 
+    let opened = false;
     try {
       await mkdir(dirname(filePath), { recursive: true });
 
@@ -171,7 +173,11 @@ export class LocalDiskDriver implements StorageDriver {
       });
 
       const source = Buffer.isBuffer(body) ? Readable.from(body) : body;
-      await pipeline(source, meter, createWriteStream(filePath));
+      const file = createWriteStream(filePath);
+      file.once('open', () => {
+        opened = true;
+      });
+      await pipeline(source, meter, file);
 
       const checksum = hash.digest('hex');
       const sidecar: Sidecar = {
@@ -187,9 +193,19 @@ export class LocalDiskDriver implements StorageDriver {
     } catch (error) {
       // "A failed put leaves no bytes": drop any partial data/sidecar before
       // translating, so a disk-full write doesn't strand a half-written object.
-      await rm(filePath, { force: true }).catch(() => undefined);
-      await rm(this.sidecarPath(filePath), { force: true }).catch(() => undefined);
-      throw this.classify(error, key) ?? error;
+      const removals = await Promise.allSettled([
+        rm(filePath, { force: true }),
+        rm(this.sidecarPath(filePath), { force: true }),
+      ]);
+      const failure = this.classify(error, key) ?? error;
+
+      // A file that never opened left nothing, whatever its removal answered:
+      // a folder the api can't reach refuses both (#62).
+      if (opened && removals.some(({ status }) => status === 'rejected')) {
+        throw new PutCleanupError(key, { cause: failure });
+      }
+
+      throw failure;
     }
   }
 

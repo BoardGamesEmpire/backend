@@ -26,6 +26,15 @@ export interface OpenUploadParams {
   readonly protocol: MediaUploadProtocol;
 }
 
+/** One finalize's hold on an upload (#62). */
+export interface UploadClaim {
+  /** When the upload expires, the claim with it, unless it is finished or given back first. */
+  readonly expiresAt: Date;
+
+  /** What tells this claim from every other: each finalize of an upload names the same locator. */
+  readonly id: string;
+}
+
 /**
  * A refusal of a file over `limit` bytes, the same for every upload path
  * (#1251). `cause` keeps the error that noticed it, such as multer's, for logs.
@@ -39,12 +48,37 @@ export const uploadTooLarge = (limit: bigint, cause?: unknown): CodedHttpExcepti
   );
 
 /**
+ * The answer for an upload that isn't there, or isn't the caller's: the two
+ * read the same, so an id tells a caller nothing (#62, #1251).
+ */
+export const uploadNotFound = (): CodedHttpException =>
+  new CodedHttpException(Http.NotFound, 'UPLOAD_NOT_FOUND', t('errors.upload.not_found'));
+
+/**
+ * The answer for an upload a finalize has claimed: its bytes are on their way
+ * into storage, so it can't be sent to, finished again or cancelled (#62, #1251).
+ */
+export const uploadAlreadyFinishing = (): CodedHttpException =>
+  new CodedHttpException(Http.Conflict, 'UPLOAD_ALREADY_FINISHING', t('errors.upload.already_finishing'));
+
+/**
  * Uploads in progress (#62, #1251): each one a `MediaUpload` row and a staged
  * file. Opening one checks everything that can be checked before a byte is
  * read, so a refused upload costs the server nothing.
  */
 @Injectable()
 export class MediaUploadService {
+  /**
+   * The claims that are still to be given back, by id, with when each expires:
+   * their release failed, or the claim itself did, most often in the database
+   * outage that stopped their finalize (#62). Each id names one claim of one
+   * finalize, so nothing here can free another's. Kept in memory, as the
+   * database can't be told: every request of a tus upload reaches the same api
+   * process anyway. A restart forgets them, and such an upload then stays
+   * claimed until it expires, as after a crash.
+   */
+  private readonly owedReleases = new Map<string, Date>();
+
   constructor(
     private readonly db: DatabaseService,
     private readonly ability: AbilityService,
@@ -156,21 +190,35 @@ export class MediaUploadService {
    * claimed it: it is the sweep's from then on. A claim keeps the upload for
    * one more idle window, so the sweep can't take the row, or delete the bytes
    * it names, while its finalize is still writing them.
+   *
+   * Answers the claim, which `release` takes (#62).
    */
-  async claim(upload: MediaUpload, locator: StorageLocator): Promise<void> {
+  async claim(upload: MediaUpload, locator: StorageLocator): Promise<UploadClaim> {
     const { idleExpiryMs } = await this.settings.read();
     const now = new Date();
+    const claim: UploadClaim = { id: createId(), expiresAt: new Date(now.getTime() + idleExpiryMs) };
 
-    const { count } = await this.db.mediaUpload.updateMany({
-      where: { id: upload.id, uploaderId: upload.uploaderId, targetDriverKey: null, expiresAt: { gt: now } },
-      data: {
-        targetDriverSlug: locator.driverSlug,
-        targetDriverKey: locator.driverKey,
-        expiresAt: new Date(now.getTime() + idleExpiryMs),
-      },
-    });
+    const { count } = await this.db.mediaUpload
+      .updateMany({
+        where: { id: upload.id, uploaderId: upload.uploaderId, targetDriverKey: null, expiresAt: { gt: now } },
+        data: {
+          targetDriverSlug: locator.driverSlug,
+          targetDriverKey: locator.driverKey,
+          claimId: claim.id,
+          expiresAt: claim.expiresAt,
+        },
+      })
+      .catch((error: unknown) => {
+        // The claim may have landed with only its answer lost. Nothing is put
+        // under it, so a tus upload's next request gives it back (#62).
+        if (upload.protocol === MediaUploadProtocol.Tus) {
+          this.oweRelease(claim);
+        }
+
+        throw error;
+      });
     if (count > 0) {
-      return;
+      return claim;
     }
 
     const current = await this.db.mediaUpload.findUnique({
@@ -178,10 +226,10 @@ export class MediaUploadService {
       select: { targetDriverKey: true, expiresAt: true },
     });
     if (current !== null && current.targetDriverKey !== null && current.expiresAt > now) {
-      throw new CodedHttpException(Http.Conflict, 'UPLOAD_ALREADY_FINISHING', t('errors.upload.already_finishing'));
+      throw uploadAlreadyFinishing();
     }
 
-    throw new CodedHttpException(Http.NotFound, 'UPLOAD_NOT_FOUND', t('errors.upload.not_found'));
+    throw uploadNotFound();
   }
 
   /**
@@ -194,18 +242,27 @@ export class MediaUploadService {
   async completeWithin(tx: Prisma.TransactionClient, id: string): Promise<void> {
     const { count } = await tx.mediaUpload.deleteMany({ where: { id, expiresAt: { gt: new Date() } } });
     if (count === 0) {
-      throw new CodedHttpException(Http.NotFound, 'UPLOAD_NOT_FOUND', t('errors.upload.not_found'));
+      throw uploadNotFound();
     }
   }
 
-  /** Keeps an upload open for another idle window from now, and returns its new expiry. */
-  async touch(id: string): Promise<Date> {
+  /**
+   * Keeps an upload open for another idle window from now, and returns its new
+   * expiry, or `null` when it is gone or has expired. An expired one is never
+   * revived: another upload may have its slot by now, and the sweep may be
+   * deleting it (#62).
+   */
+  async touch(id: string): Promise<Date | null> {
     const { idleExpiryMs } = await this.settings.read();
-    const expiresAt = new Date(Date.now() + idleExpiryMs);
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + idleExpiryMs);
 
-    await this.db.mediaUpload.update({ where: { id }, data: { expiresAt } });
+    const { count } = await this.db.mediaUpload.updateMany({
+      where: { id, expiresAt: { gt: now } },
+      data: { expiresAt },
+    });
 
-    return expiresAt;
+    return count > 0 ? expiresAt : null;
   }
 
   /**
@@ -218,7 +275,7 @@ export class MediaUploadService {
     });
 
     if (!upload) {
-      throw new CodedHttpException(Http.NotFound, 'UPLOAD_NOT_FOUND', t('errors.upload.not_found'));
+      throw uploadNotFound();
     }
 
     return upload;
@@ -228,6 +285,64 @@ export class MediaUploadService {
   async discard(id: string): Promise<void> {
     await this.db.mediaUpload.deleteMany({ where: { id } });
     await this.staging.remove(id);
+  }
+
+  /**
+   * Gives back a finalize's claim on an upload whose bytes didn't stay stored,
+   * keeping the row and its staged file, so the upload can be finished again
+   * (#62). Only `claim` is released, never a later one. A release that fails
+   * is owed, for `releaseOwed` to make later.
+   */
+  async release(id: string, claim: UploadClaim): Promise<void> {
+    try {
+      await this.clearClaim(id, claim.id);
+    } catch (error) {
+      this.oweRelease(claim);
+      throw error;
+    }
+  }
+
+  /**
+   * Gives back the claim `upload` was read with, if its release is still
+   * owed, and answers whether it did (#62). If not, a finalize in progress
+   * holds the upload, or has claimed it since it was read. It rejects while the
+   * database is still down, and the release stays owed.
+   */
+  async releaseOwed({ id, claimId }: Pick<MediaUpload, 'claimId' | 'id'>): Promise<boolean> {
+    if (claimId === null || !this.owedReleases.has(claimId)) {
+      return false;
+    }
+
+    const released = await this.clearClaim(id, claimId);
+    this.owedReleases.delete(claimId);
+
+    return released;
+  }
+
+  /**
+   * Remembers a claim that is still to be given back. Forgets those that have
+   * expired, which nothing else would when their client never came back: an
+   * expired upload is the sweep's, and no request reaches it (#62).
+   */
+  private oweRelease(claim: UploadClaim): void {
+    const now = new Date();
+    for (const [id, expiresAt] of this.owedReleases) {
+      if (expiresAt <= now) {
+        this.owedReleases.delete(id);
+      }
+    }
+
+    this.owedReleases.set(claim.id, claim.expiresAt);
+  }
+
+  /** Clears the claim `claimId` off the upload, and answers whether the upload still had it. */
+  private async clearClaim(id: string, claimId: string): Promise<boolean> {
+    const { count } = await this.db.mediaUpload.updateMany({
+      where: { id, claimId },
+      data: { targetDriverSlug: null, targetDriverKey: null, claimId: null },
+    });
+
+    return count > 0;
   }
 
   /**

@@ -16,7 +16,7 @@ import { Http } from '@status/codes';
 import { MediaLinkService } from '../link/link.service';
 import type { MediaUploadLimits } from './media-upload-settings';
 import { MediaUploadSettings } from './media-upload-settings';
-import { MediaUploadService } from './media-upload.service';
+import { MediaUploadService, uploadNotFound } from './media-upload.service';
 import { UploadStaging } from './upload-staging';
 
 const MiB = 1024n * 1024n;
@@ -59,6 +59,8 @@ function uploadRow(overrides: Partial<MediaUpload> = {}): MediaUpload {
     contributeCategory: null,
     targetDriverSlug: null,
     targetDriverKey: null,
+    claimId: null,
+    tusUpload: null,
     expiresAt: new Date('2026-12-19T12:00:00Z'),
     createdAt: new Date('2026-12-18T12:00:00Z'),
     updatedAt: new Date('2026-12-18T12:00:00Z'),
@@ -319,13 +321,21 @@ describe('MediaUploadService (#1251)', () => {
   describe('touch', () => {
     it('moves the expiry one idle window past now and returns it (#1251)', async () => {
       jest.useFakeTimers({ now: new Date('2026-12-18T12:00:00Z') });
-      db.mediaUpload.update.mockResolvedValue(uploadRow() as never);
+      db.mediaUpload.updateMany.mockResolvedValue({ count: 1 } as never);
 
       await expect(service.touch('upload1')).resolves.toEqual(new Date('2026-12-19T12:00:00Z'));
-      expect(db.mediaUpload.update).toHaveBeenCalledWith({
-        where: { id: 'upload1' },
+      expect(db.mediaUpload.updateMany).toHaveBeenCalledWith({
+        where: { id: 'upload1', expiresAt: { gt: new Date('2026-12-18T12:00:00Z') } },
         data: { expiresAt: new Date('2026-12-19T12:00:00Z') },
       });
+    });
+
+    // Its slot may have gone to another upload since, so reviving it would put
+    // its uploader over the cap on open uploads (#62).
+    it('renews nothing for an upload that has expired or is gone, and says so (#62)', async () => {
+      db.mediaUpload.updateMany.mockResolvedValue({ count: 0 } as never);
+
+      await expect(service.touch('upload1')).resolves.toBeNull();
     });
   });
 
@@ -457,9 +467,24 @@ describe('MediaUploadService (#1251)', () => {
         data: {
           targetDriverSlug: 'localdisk',
           targetDriverKey: locator.driverKey,
+          claimId: expect.any(String),
           expiresAt: new Date('2026-12-19T12:00:00Z'),
         },
       });
+    });
+
+    // Every finalize of an upload names the same locator, so only the id tells
+    // one claim from the next (#62).
+    it('claims under a new id each time, and answers it (#62)', async () => {
+      db.mediaUpload.updateMany.mockResolvedValue({ count: 1 } as never);
+
+      const first = await service.claim(uploadRow(), locator);
+      const second = await service.claim(uploadRow(), locator);
+
+      expect(first.id).not.toBe(second.id);
+      expect(db.mediaUpload.updateMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ claimId: second.id, expiresAt: second.expiresAt }) }),
+      );
     });
 
     it('refuses with 409 UPLOAD_ALREADY_FINISHING when another finalize holds the upload (#1251)', async () => {
@@ -490,6 +515,150 @@ describe('MediaUploadService (#1251)', () => {
       expect(error).toBeInstanceOf(CodedHttpException);
       expect((error as CodedHttpException).getStatus()).toBe(Http.NotFound);
       expect((error as CodedHttpException).code).toBe('UPLOAD_NOT_FOUND');
+    });
+  });
+
+  describe('release', () => {
+    it('clears only the claim it is given, keeping the row and its staged file (#62)', async () => {
+      db.mediaUpload.updateMany.mockResolvedValue({ count: 1 } as never);
+
+      await service.release('upload1', { id: 'claimA', expiresAt: new Date('2026-12-19T12:00:00Z') });
+
+      expect(db.mediaUpload.updateMany).toHaveBeenCalledWith({
+        where: { id: 'upload1', claimId: 'claimA' },
+        data: { targetDriverSlug: null, targetDriverKey: null, claimId: null },
+      });
+      expect(staging.remove).not.toHaveBeenCalled();
+    });
+  });
+
+  // The outage that stopped a finalize usually outlasts it, so the release
+  // fails too, and the upload would stay claimed until it expired (#62).
+  describe('releaseOwed', () => {
+    const locator = { driverSlug: 'local', driverKey: 'users/u1/upload1' };
+    const down = new Error('database down');
+    const claimA = { id: 'claimA', expiresAt: new Date('2026-12-19T12:00:00Z') };
+    const claimedBy = (claimId: string) =>
+      uploadRow({
+        protocol: MediaUploadProtocol.Tus,
+        targetDriverSlug: 'local',
+        targetDriverKey: 'users/u1/upload1',
+        claimId,
+      });
+
+    beforeEach(() => {
+      jest.useFakeTimers({ now: new Date('2026-12-18T12:00:00Z') });
+    });
+
+    it('gives back a claim whose release failed, once (#62)', async () => {
+      db.mediaUpload.updateMany.mockRejectedValueOnce(down).mockResolvedValue({ count: 1 } as never);
+      await expect(service.release('upload1', claimA)).rejects.toBe(down);
+
+      await expect(service.releaseOwed(claimedBy('claimA'))).resolves.toBe(true);
+
+      expect(db.mediaUpload.updateMany).toHaveBeenCalledTimes(2);
+      expect(db.mediaUpload.updateMany).toHaveBeenLastCalledWith({
+        where: { id: 'upload1', claimId: 'claimA' },
+        data: { targetDriverSlug: null, targetDriverKey: null, claimId: null },
+      });
+      await expect(service.releaseOwed(claimedBy('claimA'))).resolves.toBe(false);
+    });
+
+    it('stays owed while the database is still down (#62)', async () => {
+      db.mediaUpload.updateMany
+        .mockRejectedValueOnce(down)
+        .mockRejectedValueOnce(down)
+        .mockResolvedValue({ count: 1 } as never);
+      await expect(service.release('upload1', claimA)).rejects.toBe(down);
+
+      await expect(service.releaseOwed(claimedBy('claimA'))).rejects.toBe(down);
+
+      await expect(service.releaseOwed(claimedBy('claimA'))).resolves.toBe(true);
+    });
+
+    it('leaves the claim of a finalize still in progress alone (#62)', async () => {
+      db.mediaUpload.updateMany.mockResolvedValue({ count: 1 } as never);
+      const claim = await service.claim(claimedBy('none'), locator);
+      db.mediaUpload.updateMany.mockClear();
+
+      await expect(service.releaseOwed(claimedBy(claim.id))).resolves.toBe(false);
+
+      expect(db.mediaUpload.updateMany).not.toHaveBeenCalled();
+    });
+
+    // The release may have landed with only its answer lost, and another
+    // finalize may have claimed the upload before the failure is known. That
+    // claim is not the one owed.
+    it("doesn't take another finalize's claim for the one it owes (#62)", async () => {
+      db.mediaUpload.updateMany.mockRejectedValueOnce(down);
+      await expect(service.release('upload1', claimA)).rejects.toBe(down);
+      db.mediaUpload.updateMany.mockClear();
+
+      await expect(service.releaseOwed(claimedBy('claimB'))).resolves.toBe(false);
+
+      expect(db.mediaUpload.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('answers that nothing was given back when the claim changed since the row was read (#62)', async () => {
+      db.mediaUpload.updateMany.mockRejectedValueOnce(down).mockResolvedValue({ count: 0 } as never);
+      await expect(service.release('upload1', claimA)).rejects.toBe(down);
+
+      await expect(service.releaseOwed(claimedBy('claimA'))).resolves.toBe(false);
+    });
+
+    // A second request can read the upload before the first one's claim, then
+    // be refused by it. The first claim's release must outlive that.
+    it.each([
+      ['is refused', () => db.mediaUpload.updateMany.mockResolvedValueOnce({ count: 0 } as never)],
+      ['fails', () => db.mediaUpload.updateMany.mockRejectedValueOnce(down)],
+    ])('stays owed when a later claim %s (#62)', async (_outcome, answer) => {
+      db.mediaUpload.updateMany.mockRejectedValueOnce(down);
+      await expect(service.release('upload1', claimA)).rejects.toBe(down);
+      answer();
+      db.mediaUpload.findUnique.mockResolvedValue(null);
+      await refusal(service.claim(uploadRow({ protocol: MediaUploadProtocol.Tus }), locator));
+      db.mediaUpload.updateMany.mockResolvedValue({ count: 1 } as never);
+
+      await expect(service.releaseOwed(claimedBy('claimA'))).resolves.toBe(true);
+    });
+
+    // The claim may have landed with only its answer lost. Nothing was put
+    // under it, so it is given back like one whose release failed.
+    it('gives back a claim whose own answer was lost (#62)', async () => {
+      db.mediaUpload.updateMany.mockRejectedValueOnce(down).mockResolvedValue({ count: 1 } as never);
+      await expect(service.claim(uploadRow({ protocol: MediaUploadProtocol.Tus }), locator)).rejects.toBe(down);
+      const { claimId } = db.mediaUpload.updateMany.mock.calls[0][0].data as { claimId: string };
+
+      await expect(service.releaseOwed(claimedBy(claimId))).resolves.toBe(true);
+    });
+
+    // An upload whose client never comes back would otherwise leave its claim
+    // here until the api restarts. Once the claim expires the upload is the
+    // sweep's, and no request reaches it (#62).
+    it('forgets an owed claim that has expired when it next owes one, keeping the rest (#62)', async () => {
+      const claimB = { id: 'claimB', expiresAt: new Date('2026-12-20T12:00:00Z') };
+      const claimC = { id: 'claimC', expiresAt: new Date('2026-12-20T13:00:00Z') };
+      db.mediaUpload.updateMany.mockRejectedValue(down);
+      jest.setSystemTime(new Date('2026-12-18T12:00:00Z'));
+      await expect(service.release('upload1', claimA)).rejects.toBe(down);
+      await expect(service.release('upload2', claimB)).rejects.toBe(down);
+
+      jest.setSystemTime(new Date('2026-12-19T12:00:00Z'));
+      await expect(service.release('upload3', claimC)).rejects.toBe(down);
+      db.mediaUpload.updateMany.mockResolvedValue({ count: 1 } as never);
+
+      await expect(service.releaseOwed(claimedBy('claimA'))).resolves.toBe(false);
+      await expect(service.releaseOwed(claimedBy('claimB'))).resolves.toBe(true);
+      await expect(service.releaseOwed(claimedBy('claimC'))).resolves.toBe(true);
+    });
+  });
+
+  describe('uploadNotFound', () => {
+    it('is the coded 404 every upload route answers for a missing upload (#62)', () => {
+      const error = uploadNotFound();
+
+      expect(error.getStatus()).toBe(Http.NotFound);
+      expect(error.getResponse()).toMatchObject({ code: 'UPLOAD_NOT_FOUND' });
     });
   });
 });

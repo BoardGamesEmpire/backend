@@ -77,6 +77,22 @@ export class StorageUnavailableError extends StorageError {
   }
 }
 
+/**
+ * A `put` failed, and what it had written could not be removed, so bytes may
+ * remain at `key` (#62). `cause` is the failure of the put itself, the one to
+ * answer a request with.
+ */
+export class PutCleanupError extends StorageError {
+  readonly code = 'PUT_CLEANUP_FAILED';
+
+  constructor(
+    readonly key: string,
+    options: { cause: unknown },
+  ) {
+    super(`A failed put may have left bytes at '${key}'`, options);
+  }
+}
+
 export class InsufficientStorageError extends StorageError {
   readonly code = 'INSUFFICIENT_STORAGE';
 

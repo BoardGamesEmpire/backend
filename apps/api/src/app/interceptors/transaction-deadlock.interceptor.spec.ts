@@ -1,9 +1,9 @@
 import { deadlock, uniqueViolation } from '@bge/database/testing';
-import { CodedHttpException, t } from '@bge/i18n';
+import { CodedHttpException, t, TransactionDeadlockError } from '@bge/i18n';
 import type { CallHandler, ExecutionContext } from '@nestjs/common';
 import { Http } from '@status/codes';
 import { lastValueFrom, of, throwError } from 'rxjs';
-import { TransactionDeadlockError, TransactionDeadlockInterceptor } from './transaction-deadlock.interceptor';
+import { TransactionDeadlockInterceptor } from './transaction-deadlock.interceptor';
 
 describe('TransactionDeadlockInterceptor', () => {
   const interceptor = new TransactionDeadlockInterceptor();

@@ -17,14 +17,18 @@ import {
 import { createPrismaCliMigrator, runBootstrap } from '@bge/bootstrap';
 import { markOperationalRequest } from '@bge/health';
 import type { I18nTranslations } from '@bge/i18n';
+import { ROUTE_VALIDATION_OPTIONS } from '@bge/i18n';
 import { nestLoggerFromPino } from '@bge/logger';
+import { createTusDiscovery, isTusDiscovery, isTusUploadPath, TUS_REQUEST_HEADERS, TusUploadServer } from '@bge/media';
 import { permissionGraphFlushPatterns } from '@bge/permissions';
 import { createWebClient } from '@bge/web-client';
+import type { CorsOptions } from '@nestjs/common';
 import { Logger, RequestMethod } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import compression from 'compression';
+import type { Request } from 'express';
 import { I18nService } from 'nestjs-i18n';
 import { Logger as PinoLogger } from 'nestjs-pino';
 import type { Server } from 'node:http';
@@ -89,6 +93,8 @@ async function bootstrap() {
 
   app.useLogger(app.get(PinoLogger));
 
+  // `TUS_UPLOAD_PATH` (@bge/media) spells this prefix out for tus's Location
+  // and the CORS rules below; change both together (#62).
   const globalPrefix = 'api';
   // The routes that sit outside the global prefix. The bundled web client
   // never answers under these or under the prefix itself, so it can't answer
@@ -139,27 +145,28 @@ async function bootstrap() {
     );
   }
 
+  // For `enableCors` at the end of the chain below.
+  // A browser preflights `If-Range` and any `Range` but `bytes=a-` or
+  // `bytes=a-b`, and shows a script only the response headers listed here
+  // beyond the safelisted few, so a download can resume cross-origin (#62).
+  const allowedHeaders = ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Range', 'If-Range'];
+  const corsOptions: CorsOptions = {
+    origin: [env.provide('BETTER_AUTH_URL', { defaultValue: '*' }), '*'],
+    credentials: true,
+    methods: ['GET', 'PATCH', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'HEAD'],
+    allowedHeaders,
+    exposedHeaders: ['Accept-Ranges', 'Content-Range', 'ETag'],
+  };
+
   app
     // I18nValidationPipe is ValidationPipe with an i18n-aware exceptionFactory:
     // decorator messages tagged via `i18nValidationMessage` (see @bge/i18n) are
     // resolved against the request locale by the I18nValidationExceptionFilter
-    // (app.module). Options are unchanged from the plain ValidationPipe; #142.
+    // (app.module). Its options are shared with routes that validate input
+    // the pipe can't reach (#142, #62).
     // RouteValidationPipe applies it to routes only: a gateway's frames keep
     // their handlers' own pipes (#180).
-    .useGlobalPipes(
-      new RouteValidationPipe(app.get(AuditContextService), {
-        forbidNonWhitelisted: true,
-        transform: true,
-        whitelist: true,
-        validationError: {
-          target: false,
-          value: false,
-        },
-        transformOptions: {
-          enableImplicitConversion: true,
-        },
-      }),
-    )
+    .useGlobalPipes(new RouteValidationPipe(app.get(AuditContextService), ROUTE_VALIDATION_OPTIONS))
     // helmet's headers, without the https upgrade on the operational port, which
     // is plain HTTP (#1511).
     .use(createSecurityHeaders())
@@ -174,16 +181,26 @@ async function bootstrap() {
     .use(operationalGate)
     .use(compression())
     .setGlobalPrefix(globalPrefix, { exclude: unprefixedRoutes })
-    .enableCors({
-      origin: [env.provide('BETTER_AUTH_URL', { defaultValue: '*' }), '*'],
-      credentials: true,
-      methods: ['GET', 'PATCH', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'HEAD'],
-      // A browser preflights `If-Range` and any `Range` but `bytes=a-` or
-      // `bytes=a-b`, and shows a script only the response headers listed here
-      // beyond the safelisted few, so a download can resume cross-origin (#62).
-      allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Range', 'If-Range'],
-      exposedHeaders: ['Accept-Ranges', 'Content-Range', 'ETag'],
-    });
+    // A browser's preflight for a tus upload asks to send tus's headers. A
+    // discovery request gets its CORS headers here too, and is passed on to be
+    // answered below, where any other OPTIONS request is answered here (#62).
+    .enableCors((req: Request, callback) =>
+      callback(
+        null,
+        isTusUploadPath(req.path)
+          ? {
+              ...corsOptions,
+              allowedHeaders: [...allowedHeaders, ...TUS_REQUEST_HEADERS],
+              preflightContinue: isTusDiscovery(req),
+            }
+          : corsOptions,
+      ),
+    );
+
+  // tus protocol discovery, a plain OPTIONS request on the upload route (#62).
+  // Right after CORS, and ahead of the better-auth module's own CORS
+  // middleware, enabled at init, which answers every OPTIONS request.
+  app.use(createTusDiscovery(app.get(TusUploadServer)));
 
   // The web client, when the image carries its build beside this bundle
   // (#598). It runs before Nest's routes are registered, which is why it is
