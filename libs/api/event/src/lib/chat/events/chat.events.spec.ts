@@ -10,6 +10,7 @@ import {
   ChatMessageEditedEvent,
   ChatMessageRemovedEvent,
   ChatMessageSentEvent,
+  ChatReactionChangedEvent,
 } from './chat.events';
 
 const TEXT = 'the quick brown fox';
@@ -97,6 +98,33 @@ describe.each([
 
     expect(event.after).toStrictEqual({ ...ids, deletedAt: Event === ChatMessageSentEvent ? null : DELETED });
     expect(event.before).toStrictEqual(Event === ChatMessageSentEvent ? null : { ...ids, deletedAt: null });
+    expect(JSON.stringify(event)).not.toContain(TEXT);
+  });
+});
+
+// What a live topic publishes a reaction change from. It names the message and
+// nothing of the reaction, and is not audited (#1548).
+describe('ChatReactionChangedEvent (#1548)', () => {
+  const ids = { id: 'message-1', eventId: 'event-1', authorId: 'user-2', sequence: 7, deletedAt: null };
+
+  it('is an update of the message, under its own name, and not audited', () => {
+    const event = new ChatReactionChangedEvent(message, INITIATED);
+
+    expect(ChatReactionChangedEvent.eventName).toBe(ChatEvents.ReactionChanged);
+    expect(ChatEvents.ReactionChanged).toBe('event.chat.reaction_changed');
+    expect(event).toBeInstanceOf(MutationEvent);
+    expect(event.action).toBe('update');
+    expect(event.subject).toBe(ResourceType.EventChatMessage);
+    expect(event.subjectId).toBe('message-1');
+    expect(event.initiatedAt).toBe(INITIATED);
+    expect(new Reflector().get(Auditable, ChatReactionChangedEvent)).toBe(false);
+  });
+
+  it('keeps only the ids, the sequence and the deletion of a whole row it is given, before and after', () => {
+    const event = new ChatReactionChangedEvent(message, INITIATED);
+
+    expect(event.before).toStrictEqual(ids);
+    expect(event.after).toStrictEqual(ids);
     expect(JSON.stringify(event)).not.toContain(TEXT);
   });
 });

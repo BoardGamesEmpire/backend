@@ -21,9 +21,9 @@ export type ChatHostMuteSnapshot = Readonly<
 >;
 
 /*
- * A send, an edit and a delete announce the message once their transaction has
- * committed, for the live topic to publish it from (#1546). None is audited: a
- * chat's everyday writes aren't moderation, so the audit log keeps only
+ * A send, an edit, a delete and a reaction change announce the message once
+ * their transaction has committed, for the live topic to publish it from
+ * (#1546). None is audited: a chat's everyday writes aren't moderation, so the audit log keeps only
  * `ChatMessageRemovedEvent`. Who wrote is the actor in CLS.
  *
  * Every event's snapshots are picked by name here, not taken as they are
@@ -75,6 +75,25 @@ export class ChatMessageDeletedEvent extends MutationEvent<EventChatMessage> {
   constructor(before: ChatMessageSnapshot, after: ChatMessageSnapshot, initiatedAt: Date) {
     super(snapshotOf(before), snapshotOf(after), initiatedAt);
     this.subjectId = after.id;
+  }
+}
+
+/**
+ * A reaction was added to a chat message or removed from it (#1548). It keeps
+ * nothing of the reaction, neither the emoji nor who reacted, so the snapshots
+ * are equal.
+ */
+@Auditable(false)
+export class ChatReactionChangedEvent extends MutationEvent<EventChatMessage> {
+  static readonly eventName = ChatEvents.ReactionChanged;
+  declare readonly before: ChatMessageSnapshot;
+  declare readonly after: ChatMessageSnapshot;
+  readonly subject = ResourceType.EventChatMessage;
+  readonly subjectId: string;
+
+  constructor(message: ChatMessageSnapshot, initiatedAt: Date) {
+    super(snapshotOf(message), snapshotOf(message), initiatedAt);
+    this.subjectId = message.id;
   }
 }
 

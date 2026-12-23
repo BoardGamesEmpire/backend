@@ -6,6 +6,7 @@ export enum ChatLiveFrames {
   MessageCreated = 'chat:message_created',
   MessageDeleted = 'chat:message_deleted',
   MessageEdited = 'chat:message_edited',
+  ReactionChanged = 'chat:reaction_changed',
 }
 
 /** The live topic of one event's event chat (#1546). */

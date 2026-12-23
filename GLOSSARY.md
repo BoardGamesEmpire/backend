@@ -597,6 +597,9 @@ _Avoid_: event messages, group chat
 **Chat message**:
 One message in an event chat. When it is deleted, a placeholder stays in its place and its text is erased.
 
+**Reaction**:
+One emoji a user puts on a chat message. Deleting the message erases its reactions.
+
 **Mention**:
 A chat message's naming of a user by `<@id>`, kept only for a user who can read the chat.
 _Avoid_: tag (that is the occurrence tag)

@@ -4,7 +4,12 @@ import type { OnEventMetadata } from '@nestjs/event-emitter';
 import type { ChatMessageService } from '../chat-message.service';
 import { ChatEvents } from '../constants';
 import type { ChatMessageDto } from '../dto/chat-message.dto';
-import { ChatMessageDeletedEvent, ChatMessageEditedEvent, ChatMessageSentEvent } from '../events/chat.events';
+import {
+  ChatMessageDeletedEvent,
+  ChatMessageEditedEvent,
+  ChatMessageSentEvent,
+  ChatReactionChangedEvent,
+} from '../events/chat.events';
 import { ChatLiveFrames, eventChatTopic } from './event-chat-live.constants';
 import { EventChatLiveListener } from './event-chat-live.listener';
 
@@ -18,7 +23,7 @@ const message = { id: 'message-1', eventId: 'event-1', body: TEXT } as unknown a
 /** The key `@OnEvent` stores on a method, read back to see which domain event it hears. */
 const LISTENS_KEY = 'EVENT_LISTENER_METADATA';
 
-type Handler = 'handleDeleted' | 'handleEdited' | 'handleSent';
+type Handler = 'handleDeleted' | 'handleEdited' | 'handleReactionChanged' | 'handleSent';
 
 describe('EventChatLiveListener (#1546)', () => {
   let publish: jest.Mock;
@@ -31,12 +36,14 @@ describe('EventChatLiveListener (#1546)', () => {
     handleEdited: () => listener.handleEdited(new ChatMessageEditedEvent(SNAPSHOT, SNAPSHOT, INITIATED)),
     handleDeleted: () =>
       listener.handleDeleted(new ChatMessageDeletedEvent(SNAPSHOT, { ...SNAPSHOT, deletedAt: INITIATED }, INITIATED)),
+    handleReactionChanged: () => listener.handleReactionChanged(new ChatReactionChangedEvent(SNAPSHOT, INITIATED)),
   };
 
   const ROWS: [Handler, ChatEvents, ChatLiveFrames][] = [
     ['handleSent', ChatEvents.MessageSent, ChatLiveFrames.MessageCreated],
     ['handleEdited', ChatEvents.MessageEdited, ChatLiveFrames.MessageEdited],
     ['handleDeleted', ChatEvents.MessageDeleted, ChatLiveFrames.MessageDeleted],
+    ['handleReactionChanged', ChatEvents.ReactionChanged, ChatLiveFrames.ReactionChanged],
   ];
 
   beforeEach(() => {
@@ -50,6 +57,11 @@ describe('EventChatLiveListener (#1546)', () => {
   });
 
   afterEach(() => jest.restoreAllMocks());
+
+  // The name a client listens for.
+  it('names the frame of a reaction change (#1548)', () => {
+    expect(ChatLiveFrames.ReactionChanged).toBe('chat:reaction_changed');
+  });
 
   it.each(ROWS)('%s hears %s', (handler, event) => {
     const listens: OnEventMetadata[] = Reflect.getMetadata(LISTENS_KEY, EventChatLiveListener.prototype[handler]);

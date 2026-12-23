@@ -58,8 +58,8 @@ export class EventChatController {
       'place in the chat, and never by page number: `before` reads the messages below a sequence, newest first, ' +
       '`after` the messages above it, oldest first, and neither reads the newest, newest first. Both together ' +
       'answer 400 `EVENT_CHAT_CURSOR_CONFLICT`. `pagination` carries `hasMore` and `limit`, and no total. A ' +
-      'deleted message is in the page, with no text. An edit or a delete keeps the message’s sequence, so `after` ' +
-      'finds new messages only: a client that was away also reads again the pages it holds, and keeps each ' +
+      'deleted message is in the page, with no text. An edit, a reaction change or a delete keeps the message’s ' +
+      'sequence, so `after` finds new messages only: a client that was away also reads again the pages it holds, and keeps each ' +
       'message’s newer copy by `revision`. `occurrenceId` keeps the messages tagged with that ' +
       'occurrence. Who may read is the event policy’s `chatReadAccess`, read live with the caller’s RSVP and ' +
       `event role: ${CHAT_ACCESS_LEVELS_DESCRIPTION} Only the event’s attendees take part: a server ` +
@@ -182,7 +182,8 @@ export class EventChatController {
   @ApiOperation({
     summary: 'Delete a chat message',
     description:
-      'Deletes a message, leaving a placeholder in its place with no text, which the answer carries. Its author ' +
+      'Deletes a message, leaving a placeholder in its place with no text and no reactions, which the answer ' +
+      'carries. Its author ' +
       'may delete it where their event role holds the grant to delete one’s own messages, and a host, co-host or ' +
       'event moderator may delete anyone’s. Neither needs to post, so it works under a host mute and in a ' +
       'cancelled or archived event. A message already deleted answers its placeholder again, to someone who may ' +

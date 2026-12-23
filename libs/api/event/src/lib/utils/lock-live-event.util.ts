@@ -107,9 +107,11 @@ export async function lockLiveEvent(tx: Prisma.TransactionClient, id: string): P
  * - A chat write (`lockChatReader`, #1545): the caller's user row
  *   `FOR KEY SHARE`, then this as a share, then the caller's attendee row as a
  *   share. Then a send takes the event's chat counter, then the message's row,
- *   never before the counter, then the caller's chat state. An edit or a delete
- *   takes the message's row alone, last, and waits on nothing while it holds
- *   it. The user row comes first because the account's deletion locks it, then
+ *   never before the counter, then the caller's chat state. An edit, a delete
+ *   or a reaction (#1548) takes the message's row last. An edit and a reaction
+ *   wait on nothing while they hold it. A delete then erases the message's
+ *   reactions, which waits only where an account's deletion is removing one of
+ *   them. The user row comes first because the account's deletion locks it, then
  *   reaches attendee and event rows through its foreign keys. The rest crosses
  *   the supply check in order, and is safe because both take the event's and
  *   attendee's rows as shares. A write that updates the attendee's row (an
@@ -120,10 +122,16 @@ export async function lockLiveEvent(tx: Prisma.TransactionClient, id: string): P
  *   conflicts with neither share. One limit: deleting another user's account
  *   locks that user's messages and updates the events they cancelled or
  *   deleted, so if its foreign keys reach the messages first, it and a host's,
- *   co-host's or event moderator's delete of that user's message in an event
- *   that user cancelled can wait on each other, which ends as a retryable
- *   deadlock for one of them.
- *   Sends and edits are refused in a cancelled event, so they can't.
+ *   co-host's or event moderator's delete of that user's message, or anyone's
+ *   removal of a reaction from it, in an event that user cancelled can wait on
+ *   each other (sends, edits and new reactions are refused in a cancelled
+ *   event, so they can't). So can it and a delete of a message that user
+ *   reacted to, where its foreign keys have reached the reaction and still want
+ *   the message or the event. Postgres then fails one of the two: the chat
+ *   write answers 409 TRANSACTION_DEADLOCK, to be tried again, or the
+ *   account's removal answers 500 AUTH_FAILED with its sign-in methods already
+ *   gone, since better-auth deletes outside a transaction, and has to be
+ *   repeated.
  * - A host mute, or lifting one (`ChatMuteService`, #1552): a chat write's
  *   locks first (`lockChatReader`: the caller's user row `FOR KEY SHARE`, this
  *   as a share, the caller's attendee row as a share), then the target's
