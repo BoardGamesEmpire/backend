@@ -235,6 +235,21 @@ describe('PluginLoaderService', () => {
       );
     });
 
+    // The import scan and bge-plugin accept such a file, as npm and Node.js do (#1855).
+    it('loads a plugin whose package.json starts with a byte order mark (#1855)', async () => {
+      const row = makePluginRow();
+      db.plugin.findMany.mockResolvedValue([row]);
+      const directory = await scaffoldDirectory(row.slug);
+      await writeFile(directory.packageJsonPath, '\uFEFF{"exports":"./dist/index.js"}');
+      directories.resolve.mockResolvedValue(directory);
+      importer.importModule.mockResolvedValue({ default: jest.fn().mockReturnValue({}) });
+
+      await loader.loadAllEnabled();
+
+      expect(importer.importModule).toHaveBeenCalledWith(join(workDir, row.slug, 'dist', 'index.js'));
+      expect(registry.isEnabled(row.slug)).toBe(true);
+    });
+
     // A CommonJS entrypoint imported as ESM wraps its own `default` once more (#197).
     it('loads a plugin whose factory sits under a CommonJS double default (#197)', async () => {
       const row = makePluginRow();

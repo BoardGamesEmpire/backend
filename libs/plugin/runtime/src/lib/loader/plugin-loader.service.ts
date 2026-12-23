@@ -8,6 +8,7 @@ import {
   PluginExecutionMode,
 } from '@bge/database';
 import { describeThrown, logFailure } from '@bge/logger';
+import { parseNpmJson } from '@boardgamesempire/plugin-analysis';
 import type { PluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import { parsePluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import type { PluginManifest, PluginManifestValidationResult } from '@boardgamesempire/plugin-manifest';
@@ -711,8 +712,7 @@ export class PluginLoaderService implements OnApplicationBootstrap {
   }
 
   private async readPackageDescriptor(slug: string, packageJsonPath: string): Promise<PluginPackageDescriptor> {
-    const raw = await readFile(packageJsonPath, 'utf8');
-    const parsed: unknown = JSON.parse(raw);
+    const parsed = parseNpmJson(await readFile(packageJsonPath, 'utf8'));
 
     if (!isPlainJsonObject(parsed)) {
       throw new PluginEntrypointError(slug, 'package.json is not a JSON object');
