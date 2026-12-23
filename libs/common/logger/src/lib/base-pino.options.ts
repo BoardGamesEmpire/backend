@@ -223,6 +223,11 @@ function routedPaths(address: string): readonly string[] {
  * not percent-encoded. A route named by its own pattern, as a span's
  * `http.route` names it, holds nothing of a request and is left alone.
  *
+ * Where it can't tell whether Express would route an address, it withholds. A
+ * request with repeated trailing slashes, or a backslash for the last slash,
+ * may reach no route and is withheld all the same: what the segment holds is
+ * the same text, and an address that was matched too narrowly would log it.
+ *
  * Every request's path passes through here, so it is split and compared
  * segment by segment, at a cost linear in its length (see
  * {@link normalizeRequestPath}).

@@ -57,8 +57,8 @@ export class ChatReactionController {
       `message holds at most ${MAX_DISTINCT_REACTIONS} different emoji, and anyone may still add one of those. A ` +
       'reaction needs what a send needs, so it is refused where the chat is read-only (a cancelled or archived ' +
       'event), under a host mute (the answer carries `mutedUntil`), or where the caller’s RSVP or event role may ' +
-      'not post. One the caller already has is answered all the same, so a repeat is safe to send. A change raises ' +
-      'the message’s `revision`.',
+      'not post. A reaction the caller already has is answered all the same, so a repeat is safe to send. A change ' +
+      'raises the message’s `revision`.',
   })
   @ApiResponse({ status: Http.Ok, type: ChatMessageResponseDto, description: 'Reaction added' })
   @ApiResponse({ status: Http.BadRequest, description: NOT_AN_EMOJI })

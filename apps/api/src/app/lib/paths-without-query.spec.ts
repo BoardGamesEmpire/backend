@@ -129,8 +129,10 @@ describe('PATHS_WITHOUT_LAST_SEGMENT', () => {
     ['with a fragment', `${path}#${EMOJI}`],
     ['in absolute form', `http://api.example${path}`],
     ['in absolute form with a backslash', `http://api.example${route.replace('/:emoji', `\\${EMOJI}`)}`],
+    // Express reads a backslash as a slash here too, where the path holds a fragment.
+    ['with a backslash and a fragment', `${route.replace('/:emoji', `\\${EMOJI}`)}#x`],
     ['with a backslash in the segment', route.replace(':emoji', `x\\${EMOJI}`)],
-    ['with a backslash in an id', path.replace('event-1', 'a\\b')],
+    ['with a backslash in an id', path.replaceAll('event-1', 'a\\b')],
     ['with dot segments for ids', path.replace('event-1', '%2E%2E').replace('message-1', '..')],
   ])('withholds the emoji of a reaction sent %s', async (_, target) => {
     await expect(sent('PUT', target)).resolves.toBe(200);

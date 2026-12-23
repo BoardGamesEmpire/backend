@@ -25,7 +25,10 @@ export const CHAT_USER_SELECT = ATTENDEE_USER_AND_ROLE_INCLUDE.user.select;
  *
  * It names no relation of the event's, so a message can't carry the event or
  * its attendees out with it. A reaction is read by its emoji and its user's id
- * alone, oldest first (#1548). The occurrence tag is read from the message's
+ * alone, oldest first (#1548). Prisma reads the reactions in a statement after
+ * the message's own, so an answer read while one changes can hold reactions
+ * newer than its `revision`, never older, and the change's own frame, at the
+ * higher revision, follows it. The occurrence tag is read from the message's
  * own columns, as it was when the message was sent, never from the occurrence.
  */
 export const CHAT_MESSAGE_SELECT = {
