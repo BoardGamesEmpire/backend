@@ -1,4 +1,5 @@
 import { Reach } from '@bge/database';
+import { LANGUAGE_TAG_MAX_LENGTH } from '@bge/locale';
 import { MAX_CLIENT_REQUEST_ID_LENGTH } from '@bge/shared';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
@@ -63,6 +64,15 @@ describe('CreateHouseholdDto', () => {
       await expect(propertiesWithErrors({ ...VALID_PAYLOAD, reach })).resolves.toEqual(['reach']);
     },
   );
+
+  // Reading a tag takes time that grows with the square of its length, so a
+  // body-sized one would hold up every other request for seconds (#725).
+  it('rejects a language longer than a tag has to be, before anything reads it (#725)', async () => {
+    const longest = 'en-u-'.padEnd(LANGUAGE_TAG_MAX_LENGTH, 'a');
+
+    await expect(propertiesWithErrors({ ...VALID_PAYLOAD, language: longest })).resolves.toEqual([]);
+    await expect(propertiesWithErrors({ ...VALID_PAYLOAD, language: `${longest}a` })).resolves.toEqual(['language']);
+  });
 
   describe('clientRequestId (#210)', () => {
     it('is optional', async () => {

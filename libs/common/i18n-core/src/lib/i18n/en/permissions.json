@@ -15,6 +15,8 @@
   "read:home_layout:own": "See which home sections your own home page shows, and in what order.",
   "update:home_layout:own": "Change your own home layout.",
   "delete:home_layout:own": "Go back to the default home layout.",
+  "read:user_settings:own": "See your own settings.",
+  "update:user_settings:own": "Change your own settings.",
   "create:friendship": "Send a friend request.",
   "read:friendships:own": "View your friendships and friend requests.",
   "update:friendship:own": "Respond to or withdraw a friend request, or block someone, in a friendship you are part of.",

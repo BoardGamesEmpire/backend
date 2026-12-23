@@ -18,7 +18,27 @@
       "libs",
       "common",
       "invites"
-    ]
+    ],
+    "targets": {
+      "test": {
+        "// inputs": "The inferred list plus the Prisma schema and its parser: invitee-gate.spec.ts compares the invite policy defaults the gate copies with the schema's, so without them a schema-only change replays a cached pass (#725).",
+        "inputs": [
+          "default",
+          "^production",
+          "{workspaceRoot}/jest.preset.js",
+          "{workspaceRoot}/prisma/**/*.prisma",
+          {
+            "externalDependencies": [
+              "jest",
+              "@nx/jest",
+              "reflect-metadata",
+              "@swc/jest",
+              "@prisma/get-dmmf"
+            ]
+          }
+        ]
+      }
+    }
   },
   "dependencies": {}
 }

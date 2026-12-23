@@ -2,8 +2,8 @@ import type { HttpResponseLike, RequestDescription } from '../support/wire';
 import { envelopeFailure, isRecord } from '../support/wire';
 
 /**
- * Fail-loud parsers for `GET /api/users/search` and the profile routes, on
- * the pattern `household/household-wire.ts` sets.
+ * Fail-loud parsers for `GET /api/users/search` and the profile and settings
+ * routes, on the pattern `household/household-wire.ts` sets.
  */
 
 export interface SearchedUserWire {
@@ -63,4 +63,46 @@ export function userProfile(response: HttpResponseLike, request: RequestDescript
   }
 
   return profile as UserProfileWire;
+}
+
+/** The keys `settings` carries, each one a setting that does something (#725). */
+const SETTING_KEYS = [
+  'accentColor',
+  'allowEventInvitesFrom',
+  'allowFriendRequests',
+  'allowHouseholdInvitesFrom',
+  'language',
+  'showCollectionToFriends',
+  'theme',
+];
+
+const LIMIT_KEYS = ['eventInviteePolicy', 'householdInviteePolicy'];
+
+export interface UserSettingsWire {
+  readonly limits: Readonly<Record<string, unknown>>;
+  readonly settings: Readonly<Record<string, unknown>>;
+}
+
+/** Whether the object has exactly these keys: one missing or one extra is a changed wire shape. */
+function hasExactly(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
+  return isRecord(value) && Object.keys(value).sort().join() === [...keys].sort().join();
+}
+
+/** `{ limits: { ... }, settings: { ... } }`, from `/api/users/me/settings` (#725), and no key besides. */
+export function userSettings(response: HttpResponseLike, request: RequestDescription): UserSettingsWire {
+  const { body } = response;
+  if (!hasExactly(body, ['limits', 'settings'])) {
+    return fail("the body is not exactly 'limits' and 'settings'", request, response);
+  }
+
+  const { limits, settings } = body;
+  if (!hasExactly(limits, LIMIT_KEYS)) {
+    return fail(`'limits' is not exactly ${LIMIT_KEYS.join(', ')}`, request, response);
+  }
+
+  if (!hasExactly(settings, SETTING_KEYS)) {
+    return fail(`'settings' is not exactly ${SETTING_KEYS.join(', ')}`, request, response);
+  }
+
+  return { limits, settings };
 }

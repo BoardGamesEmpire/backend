@@ -17,7 +17,27 @@
     "tags": [
       "api",
       "users"
-    ]
+    ],
+    "targets": {
+      "test": {
+        "// inputs": "The inferred list plus the Prisma schema and its parser: user-settings.service.spec.ts compares the setting defaults it copies with the schema's, so without them a schema-only change replays a cached pass (#725).",
+        "inputs": [
+          "default",
+          "^production",
+          "{workspaceRoot}/jest.preset.js",
+          "{workspaceRoot}/prisma/**/*.prisma",
+          {
+            "externalDependencies": [
+              "jest",
+              "@nx/jest",
+              "reflect-metadata",
+              "@swc/jest",
+              "@prisma/get-dmmf"
+            ]
+          }
+        ]
+      }
+    }
   },
   "dependencies": {}
 }

@@ -133,6 +133,9 @@ const KNOWN_READ_CEILINGS: PinnedReadCeilings = {
     User: { 'read:home_layout:own': 'binds user.id' },
   },
   UserGameCustomization: {},
+  UserPreferences: {
+    User: { 'read:user_settings:own': 'binds user.id' },
+  },
   Friendship: {
     User: { 'read:friendships:own': 'binds user.id' },
   },

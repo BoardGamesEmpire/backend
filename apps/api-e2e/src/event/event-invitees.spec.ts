@@ -102,7 +102,7 @@ describe('inviting a user to an event (#546, #742)', () => {
       },
     });
 
-  /** No route writes a preference yet (#725), so it is written here. */
+  /** Written directly, so arranging the invitee leaves the settings route (#725) out of the gate's tests. */
   const prefer = (
     actor: SessionActor,
     preferences: { allowEventInvitesFrom?: Reach; allowHouseholdInvitesFrom?: Reach },

@@ -1,10 +1,11 @@
 import { Reach } from '@bge/database';
 import { i18nValidationMessage } from '@bge/i18n';
+import { LANGUAGE_TAG_MAX_LENGTH } from '@bge/locale';
 import { ClientRequestIdProperty, ReachProperty } from '@bge/shared';
 import { applyDecorators } from '@nestjs/common';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsNotEmpty, IsOptional, IsString, ValidateIf } from 'class-validator';
+import { IsNotEmpty, IsOptional, IsString, MaxLength, ValidateIf } from 'class-validator';
 
 /**
  * The rungs a household read rule serves (see {@link HouseholdReachProperty}).
@@ -72,9 +73,13 @@ export class CreateHouseholdDto {
   @IsString({ message: i18nValidationMessage('validation.isString') })
   image?: string;
 
-  @ApiPropertyOptional({ description: "IETF BCP 47 language tag, e.g. 'en', 'pt-BR', 'zh-Hant'" })
+  @ApiPropertyOptional({
+    description: "IETF BCP 47 language tag, e.g. 'en', 'pt-BR', 'zh-Hant'",
+    maxLength: LANGUAGE_TAG_MAX_LENGTH,
+  })
   @IsOptional()
   @IsString({ message: i18nValidationMessage('validation.isString') })
+  @MaxLength(LANGUAGE_TAG_MAX_LENGTH, { message: i18nValidationMessage('validation.maxLength') })
   language?: string;
 
   @ClientRequestIdProperty('household')

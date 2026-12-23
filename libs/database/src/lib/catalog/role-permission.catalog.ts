@@ -503,6 +503,10 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'read:home_layout:own',
     'update:home_layout:own',
 
+    // user settings
+    'read:user_settings:own',
+    'update:user_settings:own',
+
     // webhook
     'manage:webhook_subscription:own',
     'read:webhook_subscription:own',

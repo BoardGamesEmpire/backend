@@ -24,6 +24,7 @@ enum ResourceType {
   User
   UserProfile
   UserHomeLayout
+  UserPreferences
   UserGameCustomization
   Friendship
   UpstreamAccount
