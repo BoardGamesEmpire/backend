@@ -163,6 +163,9 @@ Messages are in English for now (#1514).
   `build` before npm installs anything, and fails `validate` of a plugin
   folder, with `SHRINKWRAP_REFUSED`. Delete it and run `npm install` to bring
   `package-lock.json` up to date.
+- **One version.** `package.json`'s `version`, when it has one, must equal the
+  plugin manifest's (`PACKAGE_VERSION_MISMATCH`). A server doesn't check this.
+  A plugin folder always needs one, because npm won't pack it without.
 - **Symbolic links.** npm leaves a plugin author's symbolic links out of its
   selection, as `npm publish` would. Only a linked `manifest.json` or
   `package-lock.json`, or a link under `node_modules` after the install,

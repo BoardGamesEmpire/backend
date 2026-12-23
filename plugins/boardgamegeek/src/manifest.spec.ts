@@ -17,7 +17,6 @@ interface ManifestFile {
 
   readonly network: unknown;
   readonly slug: string;
-  readonly version: string;
 }
 
 const readJson = (name: string): ManifestFile => JSON.parse(readFileSync(join(PLUGIN_DIR, name), 'utf8'));
@@ -43,11 +42,6 @@ describe('the BoardGameGeek plugin manifest', () => {
 
   it('names the slug data-gateway-boardgamegeek (#1084)', () => {
     expect(manifest.slug).toBe('data-gateway-boardgamegeek');
-  });
-
-  it('package.json and manifest.json give the same version (#1855)', () => {
-    // Until #1855 makes the CLI check it: the bundle reads the manifest's, the artifact is named for it, and npm reads the other.
-    expect(readJson('package.json').version).toBe(manifest.version);
   });
 
   it('declares boardgamegeek.com as its only outbound domain (#1084)', () => {

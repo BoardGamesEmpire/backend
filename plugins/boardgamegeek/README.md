@@ -28,8 +28,9 @@ It names no execution mode, so the server runs it in its own process.
 | `src/index.ts`                      | The entry: the plugin over `context.http.fetch`.                                                      |
 | `src/testing/recorded-upstream.ts`  | The same plugin over BoardGameGeek's recorded answers. The coordinator e2e loads it. Never shipped.   |
 
-`manifest.json` and `package.json` carry the same version, which a spec holds
-them to until `bge-plugin` checks it itself (#1855). Change both together.
+`manifest.json` and `package.json` carry the same version, and `bge-plugin`
+refuses the plugin when they differ (`PACKAGE_VERSION_MISMATCH`). Change both
+together.
 
 ## Commands
 

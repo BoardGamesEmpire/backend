@@ -16,6 +16,7 @@ import type { ValidateOptions } from '../options.js';
 import type { ReportItem, ValidationReport } from '../report.js';
 import { reportWithError } from '../report.js';
 import { ToolkitError } from '../toolkit.errors.js';
+import { packageVersionErrors } from './package-version.js';
 import { readAgainstManifest } from './read-against-manifest.js';
 
 const MANIFEST_FILE = 'manifest.json';
@@ -95,7 +96,9 @@ export interface ValidatePluginTreeContext {
  * an earlier version of the plugin, the consent comparison a server makes on
  * an update. Manifest issues and gating forbidden imports are errors, unless
  * the plugin author accepted the import; advisory findings and the
- * validator's warnings are warnings; notes say what was not checked.
+ * validator's warnings are warnings; notes say what was not checked. One error
+ * is the CLI's own and no server verdict: a package.json version other than
+ * the plugin manifest's (#1855).
  */
 export const validatePluginTree = async (
   rootDir: string,
@@ -145,6 +148,8 @@ export const validatePluginTree = async (
       );
     }
   }
+
+  errors.push(...(await packageVersionErrors(rootDir, raw['version'])));
 
   const slug = typeof raw['slug'] === 'string' ? raw['slug'] : 'plugin';
   const scan = await new PluginStaticAnalyzer().analyze(
