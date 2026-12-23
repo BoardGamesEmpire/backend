@@ -94,6 +94,19 @@ describe('starting an import through the coordinator', () => {
     expect(await db().importBatch.count({ where: { userId } })).toBe(1);
   });
 
+  // What a caller built against another version of the request reads as here.
+  it('fails for a request that names no game, and leaves its correlation id free (#122)', async () => {
+    const userId = await newUser();
+    const correlationId = randomUUID();
+
+    await expect(coordinator().service.startGameImport({ correlationId, games: [], userId })).rejects.toThrow();
+    expect(await db().importBatch.count({ where: { userId } })).toBe(0);
+
+    const reply = await coordinator().service.startGameImport({ correlationId, games: twoGames, userId });
+    expect(reply.refusalReason).toBeUndefined();
+    expect(reply.jobs).toHaveLength(2);
+  });
+
   it("starts another user's import under the same correlation id", async () => {
     const correlationId = randomUUID();
     const [first, second] = await Promise.all([newUser(), newUser()]);

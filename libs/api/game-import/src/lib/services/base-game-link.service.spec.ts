@@ -301,8 +301,18 @@ describe('BaseGameLinkService', () => {
     );
   });
 
-  it('never adds the fallback game, which is already in its import batch', async () => {
+  // The requested game that chose it links the two when it is stored, so which
+  // of them comes first doesn't change what the expansion is announced as.
+  it('counts an add-on as an expansion before the requested game that chose it is stored, and never adds that game (#122)', async () => {
     const result = await service.link(input({ baseExternalIds: [], fallbackBaseExternalIds: ['13'] }));
+
+    expect(result).toEqual({ baseGameIds: [], isExpansion: true });
+  });
+
+  it('does not count a chosen game of another content type as an expansion', async () => {
+    const result = await service.link(
+      input({ contentType: ContentType.BaseGame, baseExternalIds: [], fallbackBaseExternalIds: ['13'] }),
+    );
 
     expect(result).toEqual({ baseGameIds: [], isExpansion: false });
   });

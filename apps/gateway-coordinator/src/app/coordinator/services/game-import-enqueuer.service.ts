@@ -28,6 +28,13 @@ interface RequestedBatch {
   queuedAt: Date | null;
 }
 
+/** An import batch that can't be deleted, because its jobs may still run: rolls the delete back. */
+class BatchInUseError extends Error {
+  constructor(batchId: string) {
+    super(`Import batchId=${batchId} is kept after queueing it failed: a repeat queued it, or a job of it has started`);
+  }
+}
+
 @Injectable()
 export class GameImportEnqueuerService {
   private readonly logger = new Logger(GameImportEnqueuerService.name);
@@ -58,9 +65,19 @@ export class GameImportEnqueuerService {
    * The first batch is only answered once it is known to be queued. Its first
    * send may have stopped after writing it, or may still be queueing it and
    * about to fail, so a repeat that finds it unqueued queues it too.
+   *
+   * Fails for a request with no games, before anything is written. The API
+   * refuses one itself, but gRPC reads a list it doesn't know as an empty one,
+   * so a caller of another version can send it. Its batch would have no job to
+   * finish it, and would hold the correlation id (#122).
    */
   async enqueue(input: StartGameImportInput): Promise<EnqueueResult> {
     const games = mergeRequestedGames(input.games);
+
+    if (games.length === 0) {
+      throw new Error('An import needs at least one game, and the request names none');
+    }
+
     const { userId } = input;
     const clientRequestId = userId === null ? undefined : normalizeClientRequestId(input.correlationId);
 
@@ -101,9 +118,10 @@ export class GameImportEnqueuerService {
    * nothing will run. Redis may have taken the jobs, or some of them, so a
    * worker leaves out a game whose row is gone.
    *
-   * A repeat may have queued the batch meanwhile and answered with it, so only
-   * a batch still not queued is deleted. When the delete fails, a repeat
-   * finds the batch unqueued and queues it.
+   * A batch that is in use is kept: a repeat may have queued it meanwhile and
+   * answered with it, or a worker may have started a job Redis did take, which
+   * would then import a game no batch accounts for. When the batch is kept or
+   * the delete fails, a repeat finds it unqueued and queues it.
    */
   private async queueOrDelete(
     batch: RequestedBatch,
@@ -113,14 +131,38 @@ export class GameImportEnqueuerService {
     try {
       await this.queue(batch, games, input);
     } catch (error) {
-      await this.db.importBatch
-        .deleteMany({ where: { id: batch.id, queuedAt: null } })
-        .catch((deleteError: unknown) => {
-          logFailure(this.logger, `Could not delete import batchId=${batch.id} after queueing it failed`, deleteError);
-        });
+      await this.deleteUnused(batch.id).catch((deleteError: unknown) => {
+        if (deleteError instanceof BatchInUseError) {
+          this.logger.warn(deleteError.message);
+          return;
+        }
+
+        logFailure(this.logger, `Could not delete import batchId=${batch.id} after queueing it failed`, deleteError);
+      });
 
       throw error;
     }
+  }
+
+  /**
+   * Deletes a batch no repeat has queued and no worker has started. Its jobs go
+   * first, each only while it is Pending. A worker starts a job by moving its
+   * row off Pending, so of the two writes the second waits for the first and
+   * then finds the row changed: either the worker finds the row gone and does
+   * nothing, or the row is left here, and the batch and its jobs are kept.
+   */
+  private async deleteUnused(batchId: string): Promise<void> {
+    await this.db.$transaction(async (tx) => {
+      await tx.job.deleteMany({ where: { batchId, status: JobStatus.Pending } });
+
+      const { count } = await tx.importBatch.deleteMany({
+        where: { id: batchId, jobs: { none: {} }, queuedAt: null },
+      });
+
+      if (count === 0) {
+        throw new BatchInUseError(batchId);
+      }
+    });
   }
 
   /**
@@ -168,7 +210,13 @@ export class GameImportEnqueuerService {
       ];
     });
 
-    await this.flowProducer.addBulk(flows);
+    // A producer that is closing takes nothing and answers undefined. A request
+    // still running when the coordinator stops can meet one, and marking its
+    // batch queued then would leave it with no jobs for good (#900).
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- BullMQ types the answer as always a list
+    if ((await this.flowProducer.addBulk(flows)) === undefined) {
+      throw new Error(`Import batchId=${batchId} was not queued: the coordinator is stopping`);
+    }
 
     const { count } = await this.db.importBatch.updateMany({
       where: { id: batchId },
@@ -206,7 +254,10 @@ export class GameImportEnqueuerService {
    * processor transitions it to Running on first attempt. The
    * `expansionExternalIds` snapshot lets the status endpoint render the full
    * requested graph (including expansions not yet spawned), and tells a repeat
-   * of the request from another request with the same correlation id.
+   * of the request from another request with the same correlation id. The
+   * `position` is the game's place in the request, which nothing else on the
+   * row gives: the rows of one insert share a createdAt, and their ids are
+   * random.
    */
   private async createBatch(
     games: readonly RequestedGame[],
@@ -222,7 +273,7 @@ export class GameImportEnqueuerService {
         select: { id: true, queuedAt: true },
       }),
       this.db.job.createManyAndReturn({
-        data: games.map(({ expansionExternalIds, externalId, gatewayId }) => ({
+        data: games.map(({ expansionExternalIds, externalId, gatewayId }, position) => ({
           type: JobType.GameImport,
           status: JobStatus.Pending,
           initiatorType: initiatorTypeOf(input),
@@ -236,6 +287,7 @@ export class GameImportEnqueuerService {
             externalId,
             expansionExternalIds: [...expansionExternalIds],
             origin: ImportJobOrigin.Requested,
+            position,
           },
         })),
         select: REQUESTED_JOB_SELECT,

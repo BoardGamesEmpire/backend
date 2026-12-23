@@ -6,6 +6,7 @@ import {
   IsArray,
   IsBoolean,
   IsNotEmpty,
+  IsObject,
   IsOptional,
   IsString,
   IsUUID,
@@ -76,7 +77,10 @@ export class ImportStartDto {
       `The games to import, from one DataGateway or several. At most ${MAX_IMPORT_GAMES}, counting expansions: ` +
       'more is refused with 400 IMPORT_TOO_MANY_GAMES. A game listed twice is imported once, with the expansions of both.',
   })
+  // @ValidateNested checks the entries of a list within the list, and an empty
+  // one passes; IsObject refuses it (#122).
   @ValidateNested({ each: true })
+  @IsObject({ each: true, message: i18nValidationMessage('validation.each.isObject') })
   @Type(() => ImportGameDto)
   @ArrayNotEmpty({ message: i18nValidationMessage('validation.arrayNotEmpty') })
   @IsArray({ message: i18nValidationMessage('validation.isArray') })

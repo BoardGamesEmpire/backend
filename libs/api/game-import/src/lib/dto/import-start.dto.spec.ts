@@ -35,6 +35,7 @@ describe('ImportStartDto', () => {
   it.each([
     ['no games', [], 'arrayNotEmpty'],
     ['games that are no list', 'bgg', 'isArray'],
+    ['a list in place of a game', [[]], 'isObject'],
     ['a blank external id', [{ gatewayId: 'bgg', externalId: '  ' }], 'isNotEmpty'],
     ['no DataGateway', [{ externalId: '13' }], 'isString'],
     ['an external id over 128 characters', [{ gatewayId: 'bgg', externalId: '1'.repeat(129) }], 'maxLength'],

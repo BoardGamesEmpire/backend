@@ -1,3 +1,4 @@
+import type { Prisma } from '@bge/database';
 import { DatabaseService, JobStatus, JobType } from '@bge/database';
 import { logFailure } from '@bge/logger';
 import { WebhookEventType, webhookEnvelope } from '@bge/webhooks';
@@ -51,6 +52,7 @@ export class ImportBatchCompletionService {
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
         select: {
           id: true,
+          payload: true,
           status: true,
           parentJobId: true,
           userId: true,
@@ -64,7 +66,7 @@ export class ImportBatchCompletionService {
 
       // A webhook has one subject, so a batch of several requested games is
       // delivered under its first (#122).
-      const requestedJob = jobs.find((job) => job.parentJobId === null) ?? jobs[0];
+      const requestedJob = firstRequested(jobs) ?? jobs[0];
       const status = deriveBatchStatus(jobs.map((job) => job.status));
 
       const counts = jobs.reduce<ImportBatchCounts>(
@@ -102,4 +104,25 @@ export class ImportBatchCompletionService {
       logFailure(this.logger, `Batch completion check failed for batchId=${batchId}`, err);
     }
   }
+}
+
+type RequestedJobRow = Pick<Prisma.JobGetPayload<object>, 'parentJobId' | 'payload'>;
+
+/**
+ * The job of the game the request named first. Rows of one insert share a
+ * createdAt and have random ids, so the order they are read in doesn't say
+ * (#122). The one job of a sync's batch has no position and needs none.
+ */
+function firstRequested<T extends RequestedJobRow>(jobs: readonly T[]): T | undefined {
+  return jobs
+    .filter((job) => job.parentJobId === null)
+    .reduce<T | undefined>(
+      (first, job) => (first === undefined || positionOf(job) < positionOf(first) ? job : first),
+      undefined,
+    );
+}
+
+function positionOf({ payload }: RequestedJobRow): number {
+  // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma types a JSON column as JsonValue; every producer writes a job's payload in this shape (#1321)
+  return ((payload ?? {}) as { position?: number }).position ?? 0;
 }

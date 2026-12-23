@@ -4,6 +4,7 @@ import type { JobActorMeta } from '@bge/queue-actor-context';
 import { extractJobMeta } from '@bge/queue-actor-context';
 import type { FlowJob, FlowProducer } from 'bullmq';
 import { BACKGROUND_JOB_PRIORITY } from '../constants/queue.constants';
+import { importJobKey } from '../utils/idempotency-key';
 import type { SpawnBaseGameInput, SpawnExpansionsInput } from './expansion-spawner.service';
 import { ExpansionSpawnerService } from './expansion-spawner.service';
 
@@ -50,8 +51,8 @@ describe('ExpansionSpawnerService', () => {
     };
 
     const bothPending = [
-      { id: 'exp-job-1', idempotencyKey: 'batch-1:bgg:exp-1' },
-      { id: 'exp-job-2', idempotencyKey: 'batch-1:bgg:exp-2' },
+      { id: 'exp-job-1', idempotencyKey: importJobKey('batch-1', 'bgg', 'exp-1') },
+      { id: 'exp-job-2', idempotencyKey: importJobKey('batch-1', 'bgg', 'exp-2') },
     ];
 
     it('is a no-op when there are no expansions', async () => {
@@ -75,7 +76,7 @@ describe('ExpansionSpawnerService', () => {
         userId: 'user-7',
         batchId: 'batch-1',
         parentJobId: 'base-job',
-        idempotencyKey: 'batch-1:bgg:exp-1',
+        idempotencyKey: importJobKey('batch-1', 'bgg', 'exp-1'),
         payload: {
           correlationId: 'corr-1',
           gatewayId: 'bgg',
@@ -99,7 +100,7 @@ describe('ExpansionSpawnerService', () => {
       expect(findMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: {
-            idempotencyKey: { in: ['batch-1:bgg:exp-1', 'batch-1:bgg:exp-2'] },
+            idempotencyKey: { in: [importJobKey('batch-1', 'bgg', 'exp-1'), importJobKey('batch-1', 'bgg', 'exp-2')] },
             parentJobId: 'base-job',
             payload: { path: ['origin'], equals: 'ChosenExpansion' },
             status: JobStatus.Pending,
@@ -127,7 +128,10 @@ describe('ExpansionSpawnerService', () => {
     it('adds rows in key order, each once, whatever order the expansions were chosen in (#122)', async () => {
       await service.spawn({ ...input, expansionExternalIds: ['b', 'a', 'b'] }, meta);
 
-      expect(createdRows().map((row) => row['idempotencyKey'])).toEqual(['batch-1:bgg:a', 'batch-1:bgg:b']);
+      expect(createdRows().map((row) => row['idempotencyKey'])).toEqual([
+        importJobKey('batch-1', 'bgg', 'a'),
+        importJobKey('batch-1', 'bgg', 'b'),
+      ]);
     });
 
     it("marks each chosen expansion's flow as ChosenExpansion (#971)", async () => {
@@ -183,7 +187,7 @@ describe('ExpansionSpawnerService', () => {
     };
 
     beforeEach(() => {
-      findMany.mockResolvedValue([{ id: 'base-job-13', idempotencyKey: 'batch-1:bgg:13' }]);
+      findMany.mockResolvedValue([{ id: 'base-job-13', idempotencyKey: importJobKey('batch-1', 'bgg', '13') }]);
     });
 
     it('adds one base game row and flow under the job that needed it', async () => {
@@ -197,7 +201,7 @@ describe('ExpansionSpawnerService', () => {
           userId: 'user-7',
           batchId: 'batch-1',
           parentJobId: 'exp-job-1',
-          idempotencyKey: 'batch-1:bgg:13',
+          idempotencyKey: importJobKey('batch-1', 'bgg', '13'),
           payload: { correlationId: 'corr-1', gatewayId: 'bgg', externalId: '13', origin: 'AddedBaseGame' },
         },
       ]);

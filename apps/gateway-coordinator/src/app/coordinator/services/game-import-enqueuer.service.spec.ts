@@ -14,6 +14,7 @@ describe('GameImportEnqueuerService', () => {
   let createJobs: jest.Mock;
   let createBatch: jest.Mock;
   let deleteBatch: jest.Mock;
+  let deleteJobs: jest.Mock;
   let findBatch: jest.Mock;
   let getActor: jest.Mock;
   let markQueued: jest.Mock;
@@ -67,13 +68,17 @@ describe('GameImportEnqueuerService', () => {
     );
     createBatch = jest.fn(async ({ data }: { data: { id: string } }) => ({ id: data.id, queuedAt: null }));
     deleteBatch = jest.fn().mockResolvedValue({ count: 1 });
+    deleteJobs = jest.fn().mockResolvedValue({ count: 1 });
     markQueued = jest.fn().mockResolvedValue({ count: 1 });
     findBatch = jest.fn().mockResolvedValue(null);
 
     const db = {
-      $transaction: jest.fn((operations: Promise<unknown>[]) => Promise.all(operations)),
+      // Writing the batch runs the array form, deleting it an interactive transaction.
+      $transaction: jest.fn((work: ((tx: unknown) => Promise<unknown>) | Promise<unknown>[]): Promise<unknown> =>
+        Array.isArray(work) ? Promise.all(work) : work(db),
+      ),
       importBatch: { create: createBatch, deleteMany: deleteBatch, findFirst: findBatch, updateMany: markQueued },
-      job: { createManyAndReturn: createJobs },
+      job: { createManyAndReturn: createJobs, deleteMany: deleteJobs },
     };
     getActor = jest.fn().mockReturnValue(null);
     service = new GameImportEnqueuerService(
@@ -112,6 +117,24 @@ describe('GameImportEnqueuerService', () => {
         { gatewayId: 'igdb', externalId: 'ext-base', jobId: 'job:igdb:ext-base' },
       ],
     });
+  });
+
+  // Rows of one insert carry nothing else to order them by.
+  it("keeps each game's place in the request on its row (#122)", async () => {
+    await service.enqueue({ ...baseInput, games: [catan, root, catan] });
+
+    expect(createdRows().map(({ payload }) => [payload['externalId'], payload['position']])).toEqual([
+      ['ext-base', 0],
+      ['ext-root', 1],
+    ]);
+  });
+
+  it('fails for a request that names no game, and writes nothing (#122)', async () => {
+    await expect(service.enqueue({ ...baseInput, games: [] })).rejects.toThrow('at least one game');
+
+    expect(findBatch).not.toHaveBeenCalled();
+    expect(createBatch).not.toHaveBeenCalled();
+    expect(addBulk).not.toHaveBeenCalled();
   });
 
   it("defers each game's expansions to the worker, on its row and its flow", async () => {
@@ -288,8 +311,32 @@ describe('GameImportEnqueuerService', () => {
     it('deletes the batch, so the same request can start it again, and passes the error on', async () => {
       await expect(service.enqueue(baseInput)).rejects.toBe(redisDown);
 
-      expect(deleteBatch).toHaveBeenCalledWith({ where: { id: createdRows()[0].batchId, queuedAt: null } });
+      const { batchId } = createdRows()[0];
+      expect(deleteJobs).toHaveBeenCalledWith({ where: { batchId, status: JobStatus.Pending } });
+      expect(deleteBatch).toHaveBeenCalledWith({ where: { id: batchId, jobs: { none: {} }, queuedAt: null } });
+      expect(deleteJobs.mock.invocationCallOrder[0]).toBeLessThan(deleteBatch.mock.invocationCallOrder[0]);
       expect(markQueued).not.toHaveBeenCalled();
+    });
+
+    // BullMQ answers so once its producer is closing, without queueing anything.
+    it('deletes the batch when the queue takes nothing because the coordinator is stopping', async () => {
+      addBulk.mockResolvedValue(undefined);
+
+      await expect(service.enqueue(baseInput)).rejects.toThrow('the coordinator is stopping');
+
+      expect(markQueued).not.toHaveBeenCalled();
+      expect(deleteBatch).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps a batch that is in use, says so, and still passes the error on', async () => {
+      const warned = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      deleteBatch.mockResolvedValue({ count: 0 });
+
+      await expect(service.enqueue(baseInput)).rejects.toBe(redisDown);
+
+      expect(warned.mock.calls[0][0]).toContain(createdRows()[0].batchId);
+      expect(logged).not.toHaveBeenCalled();
     });
 
     it('logs a delete that fails too, and still passes on the first error', async () => {

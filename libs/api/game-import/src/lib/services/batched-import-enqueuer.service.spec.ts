@@ -6,6 +6,7 @@ import type { FlowJob, FlowProducer, Queue } from 'bullmq';
 import { JobNames, QueueNames } from '../constants/queue.constants';
 import type { BatchedFetchJobPayload } from '../interfaces/import-job.interface';
 import { ImportJobOrigin } from '../interfaces/import-job.interface';
+import { importJobKey } from '../utils/idempotency-key';
 import type { BatchedImportInput } from './batched-import-enqueuer.service';
 import { BatchedImportEnqueuerService } from './batched-import-enqueuer.service';
 
@@ -109,7 +110,7 @@ describe('BatchedImportEnqueuerService (#928)', () => {
         userId: 'user-7',
         batchId: batchIds[0],
         parentJobId: null,
-        idempotencyKey: `${batchIds[0]}:bgg:a`,
+        idempotencyKey: importJobKey(batchIds[0], 'bgg', 'a'),
         payload: {
           correlationId: 'corr-1',
           gatewayId: 'bgg',

@@ -41,8 +41,8 @@ export interface LinkBaseGamesResult {
   baseGameToAdd?: string;
 
   /**
-   * True when the game is an add-on that has a base game: linked to one, or
-   * missing the one it needs. A game of any other content type is not an
+   * True when the game is an add-on that has a base game: linked to one,
+   * missing the one it needs, or chosen with a requested game. A game of any other content type is not an
    * expansion and gets no add-on link (#971, #1391).
    */
   isExpansion: boolean;
@@ -102,9 +102,12 @@ export class BaseGameLinkService {
     // A game of an add-on content type with a base game is an expansion to
     // the import's events, notifications and game watches; a game of any
     // other content type is not, and gets no add-on link (#971, #658, #1391).
-    // An add-on whose base game is being added counts already: the base
-    // game's own import makes the link, after this game's events fired.
-    const isExpansion = isAddOn && (baseGameIds.length > 0 || baseGameToAdd !== undefined);
+    // An add-on whose base game is being imported counts already, whether it is
+    // being added or is a requested game that chose this one: the base game's
+    // own import makes the link, after this game's events fired. So the answer
+    // never depends on which of the two is stored first (#122).
+    const isChosen = !named.fromDataGateway && named.externalIds.length > 0;
+    const isExpansion = isAddOn && (baseGameIds.length > 0 || baseGameToAdd !== undefined || isChosen);
 
     return baseGameToAdd ? { baseGameIds, baseGameToAdd, isExpansion } : { baseGameIds, isExpansion };
   }

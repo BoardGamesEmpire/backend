@@ -14,6 +14,7 @@ describe('ImportBatchCompletionService', () => {
 
   const baseRow = (status: JobStatus) => ({
     id: 'base-job',
+    payload: {},
     status,
     parentJobId: null,
     userId: 'user-7',
@@ -21,6 +22,7 @@ describe('ImportBatchCompletionService', () => {
   });
   const expansionRow = (status: JobStatus, id = 'exp-job') => ({
     id,
+    payload: {},
     status,
     parentJobId: 'base-job',
     userId: 'user-7',
@@ -87,17 +89,18 @@ describe('ImportBatchCompletionService', () => {
     expect(batchCall![1]).not.toBeInstanceOf(MutationEvent);
   });
 
-  it('delivers a batch of several requested games once, under the first of them (#122)', async () => {
+  // One insert writes the requested games' rows, so nothing but their position
+  // orders them: they are read here in another order than asked for.
+  it('delivers a batch of several requested games once, under the first one asked for (#122)', async () => {
     db.job.findMany.mockResolvedValue([
-      baseRow(JobStatus.Failed),
-      { ...baseRow(JobStatus.Completed), id: 'second-requested' },
+      { ...baseRow(JobStatus.Completed), id: 'third-requested', payload: { position: 2 } },
+      { ...baseRow(JobStatus.Failed), payload: { position: 0 } },
+      { ...baseRow(JobStatus.Completed), id: 'second-requested', payload: { position: 1 } },
+      expansionRow(JobStatus.Completed),
     ]);
 
     await service.checkAndEmit('batch-1');
 
-    expect(db.job.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] }),
-    );
     const deliveries = events.emit.mock.calls.filter(([name]) => name === WebhookEventType.ImportBatchCompleted);
     expect(deliveries).toHaveLength(1);
     expect(deliveries[0][1]).toMatchObject({

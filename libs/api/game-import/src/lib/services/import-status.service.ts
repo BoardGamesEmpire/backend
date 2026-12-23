@@ -91,12 +91,12 @@ export class GameImportStatusService {
    *
    * Two checks, because a pinned permission can narrow the ceiling either way:
    * - Every job the batch has now must be readable. That catches a denial
-   *   pinned to one of them. The counts and the requested job come from one
+   *   pinned to one of them. The counts and the requested jobs come from one
    *   snapshot, so a job created between them can't skew the comparison.
-   * - An expansion job a requested job could spawn next must be readable. It
-   *   has no id yet, so an allow pinned to an existing job's id can't admit it.
-   *   One requested job stands for all of the batch's: they come from one
-   *   request, so they share its user and its initiator.
+   * - An expansion job that each requested job could spawn next must be
+   *   readable. It has no id yet, so an allow pinned to an existing job's id
+   *   can't admit it. Each is asked about, because a permission pinned to one
+   *   parent job says nothing of what the others spawn (#122).
    */
   async isWholeBatchReadable(batchId: string): Promise<boolean> {
     const batchJobs = { batchId, type: JobType.GameImport } satisfies Prisma.JobWhereInput;
@@ -104,30 +104,31 @@ export class GameImportStatusService {
       [
         this.db.job.count({ where: batchJobs }),
         this.db.job.count({ where: this.readableBatchJobsWhere(batchId) }),
-        this.db.job.findFirst({
+        this.db.job.findMany({
           where: { ...batchJobs, parentJobId: null },
-          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
           select: { id: true, initiatorType: true, userId: true },
         }),
       ],
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
 
-    if (requested === null || total === 0 || readable !== total) {
+    if (requested.length === 0 || readable !== total) {
       return false;
     }
 
-    // The expansion the requested job would spawn next. Its id is empty, so it
+    // The expansion each requested job would spawn next. Its id is empty, so it
     // matches no rule pinned to a job that exists.
-    return this.abilityService.currentActorCan(Action.read, ResourceType.Job, {
-      id: '',
-      type: JobType.GameImport,
-      status: JobStatus.Pending,
-      initiatorType: requested.initiatorType,
-      userId: requested.userId,
-      batchId,
-      parentJobId: requested.id,
-    });
+    return requested.every(({ id, initiatorType, userId }) =>
+      this.abilityService.currentActorCan(Action.read, ResourceType.Job, {
+        id: '',
+        type: JobType.GameImport,
+        status: JobStatus.Pending,
+        initiatorType,
+        userId,
+        batchId,
+        parentJobId: id,
+      }),
+    );
   }
 
   /**
