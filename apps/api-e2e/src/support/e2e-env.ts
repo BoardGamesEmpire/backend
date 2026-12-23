@@ -232,7 +232,9 @@ export interface ApiLaunchAddresses {
  * may list only one, though, and the harness serves on `127.0.0.1`: an
  * `Origin: http://127.0.0.1:<port>` does not match a trusted
  * `http://localhost:<port>`. Both spellings are pinned so a spec may address
- * the server either way. It also names `API_CONFIGURED_SERVER_NAME`.
+ * the server either way. It also names `API_CONFIGURED_SERVER_NAME`, and a
+ * wildcard below it. The Host check reads these entries as well, so the server
+ * answers at any name the wildcard matches (#1507).
  *
  * `DISABLE_ORIGIN_CHECK` is pinned off, as CI and `.env.example` have it. A
  * developer's `.env` may turn it on, and then every cookie is accepted from
@@ -269,7 +271,12 @@ export function apiEnvOverrides({
   pluginsRoot,
   port,
 }: ApiLaunchAddresses): Record<string, string> {
-  const trustedOrigins = [baseUrl, baseUrl.replace('127.0.0.1', 'localhost'), `https://${API_CONFIGURED_SERVER_NAME}`];
+  const trustedOrigins = [
+    baseUrl,
+    baseUrl.replace('127.0.0.1', 'localhost'),
+    `https://${API_CONFIGURED_SERVER_NAME}`,
+    `https://*.preview.${API_CONFIGURED_SERVER_NAME}`,
+  ];
 
   return {
     [API_PORT_VAR]: String(port),

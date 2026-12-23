@@ -167,8 +167,9 @@ describe('WebSocket credentials', () => {
       await searches(socket);
     });
 
+    // An untrusted Origin never gets this far: its handshake is refused before
+    // the socket opens (#1507, origin-check.spec.ts).
     it.each([
-      ['an untrusted origin', { origin: UNTRUSTED_ORIGIN }],
       ['an untrusted Referer', { referer: `${UNTRUSTED_ORIGIN}/` }],
       ['no origin at all', {}],
     ])('is refused from %s on `connect_error`, without ever being accepted', async (_, origin) => {

@@ -4,6 +4,9 @@ import Joi from 'joi';
 import type { OidcProviderConfig } from './oidc-providers';
 import { readOidcProviders } from './oidc-providers';
 
+/** Both spellings of this machine, since a browser sends whichever one it was given. */
+const LOCAL_ORIGINS = 'http://localhost:{PORT},http://127.0.0.1:{PORT}';
+
 export interface AuthConfig {
   disableOriginCheck: boolean;
   oidcProviders: readonly OidcProviderConfig[];
@@ -36,7 +39,16 @@ export default registerAs('auth', (): AuthConfig => {
     {
       keyTo: 'trustedOrigins',
       key: 'TRUSTED_ORIGINS',
-      defaultValue: 'http://localhost',
+      // `BETTER_AUTH_URL`'s origin is always trusted, so a server reachable from
+      // outside needs no more than that. Trusting localhost there would trust
+      // whatever page a visitor's own machine serves, and leave only the
+      // cookie's `SameSite` between it and their account (#1507).
+      // The api's port replaces `{PORT}`.
+      defaultsFor: {
+        development: LOCAL_ORIGINS,
+        test: LOCAL_ORIGINS,
+      },
+      defaultValue: '',
       mutators: splitTrimFilter,
     },
     {

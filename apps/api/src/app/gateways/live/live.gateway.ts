@@ -107,10 +107,7 @@ const liveFramePipe = (): WsValidationPipe =>
  * leave is recorded in `LiveSubscriptions`, so a re-check and a subscribe
  * never undo one another.
  */
-@WebSocketGateway({
-  namespace: LIVE_NAMESPACE,
-  cors: { origin: '*', credentials: true },
-})
+@WebSocketGateway({ namespace: LIVE_NAMESPACE })
 @UseFilters(LiveFrameFilter)
 export class LiveGateway extends AuthenticatedGateway {
   protected readonly logger = new Logger(LiveGateway.name);

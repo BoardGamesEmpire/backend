@@ -146,17 +146,47 @@ export class AuthService {
    * connection the browser attaches the cookie to, and reading what it hears.
    */
   async isTrustedCookieRequest(headers: IncomingHttpHeaders): Promise<boolean> {
-    const context = await this.auth.$context;
-    if (context.skipCSRFCheck || context.skipOriginCheck === true) {
+    if (await this.isOriginCheckOff()) {
       return true;
     }
 
-    const origin = headers.origin || headers.referer;
+    return this.isTrustedOrigin(headers.origin || headers.referer || '');
+  }
+
+  /**
+   * Whether a page at `origin` is trusted: at `BETTER_AUTH_URL`'s own origin
+   * or one in `TRUSTED_ORIGINS`, matched as better-auth matches them (#1507).
+   * The opaque `null` origin never is.
+   *
+   * `DISABLE_ORIGIN_CHECK` does not lift it. CORS reads this answer, and
+   * lifting it there would let every site read the api's answers.
+   */
+  async isTrustedOrigin(origin: string): Promise<boolean> {
     if (!origin || origin === 'null') {
       return false;
     }
 
+    const context = await this.auth.$context;
+
     return context.isTrustedOrigin(origin);
+  }
+
+  /**
+   * Whether a Socket.IO handshake with these headers may open a connection
+   * (#1507). One that names an `Origin` must come from a trusted one. One
+   * without may open: the official native app sends none, and a socket that
+   * then authenticates by cookie still answers to
+   * {@link isTrustedCookieRequest}. A credential doesn't excuse an untrusted
+   * `Origin`: a token sent in `auth` isn't in these headers, so nothing here
+   * tells such a client from a page on another site.
+   * `DISABLE_ORIGIN_CHECK` lifts the rule, as it does there.
+   */
+  async isTrustedHandshake(headers: IncomingHttpHeaders): Promise<boolean> {
+    if (headers.origin === undefined || (await this.isOriginCheckOff())) {
+      return true;
+    }
+
+    return this.isTrustedOrigin(headers.origin);
   }
 
   /**
@@ -255,6 +285,12 @@ export class AuthService {
    */
   hasSessionCredential(headers: IncomingHttpHeaders): boolean {
     return hasSessionCookie(headers.cookie) || isBearerAuthorization(headers.authorization);
+  }
+
+  private async isOriginCheckOff(): Promise<boolean> {
+    const context = await this.auth.$context;
+
+    return context.skipCSRFCheck || context.skipOriginCheck === true;
   }
 
   private toFetchHeaders(headers: IncomingHttpHeaders): Headers {

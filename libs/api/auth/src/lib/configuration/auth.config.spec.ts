@@ -1,4 +1,4 @@
-import { missingVariables } from '@bge/testing';
+import { missingVariables, withEnvironment } from '@bge/testing';
 import authConfig from './auth.config';
 
 describe('the auth config', () => {
@@ -29,5 +29,37 @@ describe('the auth config', () => {
         OIDC_PROVIDERS: 'a',
       }),
     ).toEqual(['OIDC_A_DISCOVERY_URL', 'OIDC_A_CLIENT_ID', 'OIDC_A_CLIENT_SECRET', 'OIDC_A_DISPLAY_NAME']);
+  });
+
+  describe('the trusted origins', () => {
+    const REQUIRED = { BETTER_AUTH_SECRET: 'a-long-enough-secret', BETTER_AUTH_URL: 'https://bge.example' };
+    const originsWith = (variables: Record<string, string>) =>
+      withEnvironment({ ...REQUIRED, ...variables }, () => authConfig().trustedOrigins);
+
+    it.each(['development', 'test'])(
+      "are both spellings of this machine, at the api's port, under NODE_ENV=%s (#1507)",
+      (environment) => {
+        const local = ['http://localhost:{PORT}', 'http://127.0.0.1:{PORT}'];
+
+        expect(originsWith({ NODE_ENV: environment })).toEqual(local);
+        expect(originsWith({ NODE_ENV: environment, TRUSTED_ORIGINS: '' })).toEqual(local);
+      },
+    );
+
+    // Trusting localhost there would trust whatever page a visitor's own
+    // machine serves. BETTER_AUTH_URL's origin is trusted anyway (#1507).
+    it.each(['staging', 'production'])('are none by default under NODE_ENV=%s (#1507)', (environment) => {
+      expect(originsWith({ NODE_ENV: environment })).toEqual([]);
+      expect(originsWith({ NODE_ENV: environment, TRUSTED_ORIGINS: '' })).toEqual([]);
+    });
+
+    it.each(['development', 'production'])('are the ones listed, under NODE_ENV=%s (#1507)', (environment) => {
+      const TRUSTED_ORIGINS = 'https://a.example, https://*.b.example';
+
+      expect(originsWith({ NODE_ENV: environment, TRUSTED_ORIGINS })).toEqual([
+        'https://a.example',
+        'https://*.b.example',
+      ]);
+    });
   });
 });

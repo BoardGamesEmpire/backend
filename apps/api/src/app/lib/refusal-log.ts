@@ -1,7 +1,9 @@
 import type { Logger } from '@nestjs/common';
 
 const MAX_LOGGED_NAMES = 100;
-const LOG_WINDOW_MS = 60 * 60 * 1000;
+
+/** How long a check ahead of Nest keeps quiet about what it has already logged. */
+export const LOG_WINDOW_MS = 60 * 60 * 1000;
 
 export interface RefusalLogOptions {
   /** The line logged once the cap is reached, given the cap. */

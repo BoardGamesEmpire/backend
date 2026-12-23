@@ -496,6 +496,8 @@ describe('media upload over tus (#62)', () => {
     expect(response.headers['access-control-allow-origin']).toBe(baseUrl);
     expect(response.headers['access-control-allow-credentials']).toBe('true');
     expect(response.headers['access-control-expose-headers']).toContain('Tus-Max-Size');
+    // The api's own list stays beside tus's (#1507, #202).
+    expect(response.headers['access-control-expose-headers']).toContain('Retry-After');
     expect(Number(response.headers['tus-max-size'])).toBeGreaterThan(SIZE);
   });
 

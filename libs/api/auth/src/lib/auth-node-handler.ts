@@ -13,6 +13,8 @@ export interface AuthNodeHandlerOptions {
   readonly render: (key: I18nPath) => string;
 }
 
+const EXPOSE_HEADERS = 'access-control-expose-headers';
+
 /** The stable code a request whose body is over the limit carries (#1057). */
 const REQUEST_TOO_LARGE = 'REQUEST_TOO_LARGE';
 
@@ -53,6 +55,9 @@ const BAD_REQUEST = 'BAD_REQUEST';
  * so no more of it is held. Closing instead would leave the client writing to
  * a closed socket, whose reset can throw away the refusal before the client
  * reads it.
+ *
+ * An answer's `Access-Control-Expose-Headers` is added to the one CORS set,
+ * where `toNodeHandler` would replace it (#1507).
  *
  * A request whose URL can't be built from its `Host` and
  * `X-Forwarded-Proto` is answered 400 `BAD_REQUEST`, where Express would
@@ -117,8 +122,33 @@ export function createAuthNodeHandler(
       return refuse(request, response);
     }
 
+    keepExposedHeaders(response, answer);
     await setResponse(response, answer);
   };
+}
+
+/**
+ * Adds the headers CORS has already exposed on `response` to the ones `answer`
+ * exposes (#1507). better-auth's bearer plugin exposes its token header on an
+ * answer that starts a session, and better-call's `setResponse` replaces a
+ * header already set, so a page on another origin couldn't read `Date` there
+ * (#202).
+ */
+function keepExposedHeaders(response: ServerResponse, answer: Response): void {
+  const already = response.getHeader(EXPOSE_HEADERS);
+  const added = answer.headers.get(EXPOSE_HEADERS);
+  if (already === undefined || added === null) {
+    return;
+  }
+
+  const byName = new Map<string, string>();
+  for (const name of `${already},${added}`.split(',').map((listed) => listed.trim())) {
+    if (name !== '' && !byName.has(name.toLowerCase())) {
+      byName.set(name.toLowerCase(), name);
+    }
+  }
+
+  answer.headers.set(EXPOSE_HEADERS, [...byName.values()].join(', '));
 }
 
 /** The origin a request was sent to, worked out as better-call's `toNodeHandler` does. */

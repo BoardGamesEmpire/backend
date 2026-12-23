@@ -36,6 +36,8 @@ const trimmingClient = () => ({
   xTrim: jest.fn().mockResolvedValue(0),
 });
 
+const handshakePolicy = () => ({ allowRequest: jest.fn(), cors: { origin: 'https://app.example' } });
+
 describe('RedisIoAdapter', () => {
   afterEach(() => jest.restoreAllMocks());
 
@@ -44,38 +46,41 @@ describe('RedisIoAdapter', () => {
       .spyOn(IoAdapter.prototype, 'createIOServer')
       .mockReturnValue({ adapter: jest.fn() } as never);
 
-    new RedisIoAdapter(jest.fn()).createIOServer(0, {} as ServerOptions);
+    new RedisIoAdapter(handshakePolicy()).createIOServer(0, {} as ServerOptions);
 
     const [, options] = createIOServer.mock.calls[0];
     expect(options).not.toHaveProperty('connectionStateRecovery');
   });
 
-  it('hands the Host check to engine.io, which answers ahead of Express (#977)', () => {
+  it('hands the handshake check and the CORS options to engine.io, which answers ahead of Express (#977, #1507)', () => {
     const createIOServer = jest
       .spyOn(IoAdapter.prototype, 'createIOServer')
       .mockReturnValue({ adapter: jest.fn() } as never);
-    const allowRequest = jest.fn();
+    const policy = handshakePolicy();
 
-    new RedisIoAdapter(allowRequest).createIOServer(0, {} as ServerOptions);
+    new RedisIoAdapter(policy).createIOServer(0, {} as ServerOptions);
 
-    expect(createIOServer).toHaveBeenCalledWith(0, expect.objectContaining({ allowRequest }));
+    expect(createIOServer).toHaveBeenCalledWith(0, expect.objectContaining(policy));
   });
 
-  it("keeps the Host check when a gateway's options name their own allowRequest (#977)", () => {
+  it("keeps both when a gateway's options name their own (#977, #1507)", () => {
     const createIOServer = jest
       .spyOn(IoAdapter.prototype, 'createIOServer')
       .mockReturnValue({ adapter: jest.fn() } as never);
-    const allowRequest = jest.fn();
+    const policy = handshakePolicy();
+    const gatewayOptions = { allowRequest: jest.fn(), cors: { origin: '*' } } as unknown as ServerOptions;
 
-    new RedisIoAdapter(allowRequest).createIOServer(0, { allowRequest: jest.fn() } as unknown as ServerOptions);
+    new RedisIoAdapter(policy).createIOServer(0, gatewayOptions);
 
-    expect(createIOServer).toHaveBeenCalledWith(0, expect.objectContaining({ allowRequest }));
+    const [, options] = createIOServer.mock.calls[0];
+    expect(options?.allowRequest).toBe(policy.allowRequest);
+    expect(options?.cors).toBe(policy.cors);
   });
 
   it('pins the adapter to the one stream the emitter writes to, so worker frames reach it (#1538)', async () => {
     const configService = { getOrThrow: jest.fn().mockReturnValue({}) } as unknown as ConfigService;
 
-    await new RedisIoAdapter(jest.fn()).connectToRedis(configService);
+    await new RedisIoAdapter(handshakePolicy()).connectToRedis(configService);
 
     expect(createAdapter).toHaveBeenCalledWith(
       expect.anything(),
@@ -95,7 +100,7 @@ describe('RedisIoAdapter', () => {
     jest.mocked(createClient).mockReturnValue(client as never);
     const config = { getOrThrow: jest.fn().mockReturnValue({}) } as unknown as ConfigService;
 
-    await new RedisIoAdapter(jest.fn()).connectToRedis(config);
+    await new RedisIoAdapter(handshakePolicy()).connectToRedis(config);
 
     const [handed] = jest.mocked(createAdapter).mock.lastCall as unknown as [Pick<RedisClientType, 'publish'>];
     expect(handed).toBe(client);
@@ -116,7 +121,7 @@ describe('RedisIoAdapter stream trim (#1546)', () => {
     jest.useFakeTimers();
     client = trimmingClient();
     jest.mocked(createClient).mockReturnValue(client as never);
-    adapter = new RedisIoAdapter(jest.fn());
+    adapter = new RedisIoAdapter(handshakePolicy());
   });
 
   afterEach(async () => {

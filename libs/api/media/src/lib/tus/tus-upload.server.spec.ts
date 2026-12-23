@@ -2,6 +2,7 @@ import { AuditContextService } from '@bge/actor-context';
 import type { MediaUpload } from '@bge/database';
 import { MediaUploadProtocol, Prisma } from '@bge/database';
 import { CodedHttpException, t } from '@bge/i18n';
+import { CORS_EXPOSED_HEADERS } from '@bge/shared';
 import { InsufficientStorageError, StorageUnavailableError } from '@boardgamesempire/storage-contract';
 import { Logger } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -206,6 +207,21 @@ describe('TusUploadServer (#62)', () => {
     // The app's CORS middleware decides the origin, not tus.
     expect(response.headers.get('access-control-allow-origin')).toBeNull();
     await expect(readdir(dir)).resolves.toEqual([row.id]);
+  });
+
+  // tus writes the header itself on every answer but a GET's, in place of the
+  // CORS middleware's, so its list must hold the api's names too (#1507, #202).
+  it.each([
+    ['a success', { ...tusHeaders, 'Upload-Length': '5' }, Http.Created],
+    ['a refusal tus answers without its error hook', { 'Upload-Length': '5' }, Http.PreconditionFailed],
+  ])("exposes the api's headers beside tus's own, on %s (#1507)", async (_, headers, status) => {
+    current = uploadRow();
+
+    const response = await fetch(`${baseUrl}${TUS_UPLOAD_PATH}`, { method: 'POST', headers });
+
+    expect(response.status).toBe(status);
+    const exposed = String(response.headers.get('access-control-expose-headers')).split(/,\s*/);
+    expect(exposed).toEqual(expect.arrayContaining([...CORS_EXPOSED_HEADERS, 'Upload-Offset', 'Upload-Expires']));
   });
 
   it('maps a tus 409 to UPLOAD_OFFSET_MISMATCH in the error envelope, as JSON (#62)', async () => {
