@@ -23,10 +23,16 @@ import { GatewayConfigEventsModule } from '@bge/gateway-registry';
 import { HealthModule } from '@bge/health';
 import { HomeLayoutModule } from '@bge/home-layout';
 import { HouseholdModule } from '@bge/household';
-import { I18nConfigModule, I18nExceptionFilter, I18nResponseInterceptor, UnknownErrorFilter } from '@bge/i18n';
+import {
+  I18nConfigModule,
+  I18nExceptionFilter,
+  I18nResponseInterceptor,
+  UnknownErrorFilter,
+  WITHHELD_REQUEST_ADDRESS,
+} from '@bge/i18n';
 import { LanguageModule } from '@bge/language';
 import { ListModule } from '@bge/list';
-import { buildRequestSerializer } from '@bge/logger';
+import { buildLastSegmentWithholder } from '@bge/logger';
 import { MediaModule } from '@bge/media';
 import { MetricsModule } from '@bge/metrics';
 import { NotificationsModule } from '@bge/notifications';
@@ -72,7 +78,7 @@ import { UnreadablePathMiddleware } from './http/unreadable-path.middleware';
 import { TransactionDeadlockInterceptor } from './interceptors/transaction-deadlock.interceptor';
 import { UserAwareCacheInterceptor } from './interceptors/user-aware-cache.interceptor';
 import { baseLogger } from './lib/logger';
-import { PATHS_WITHOUT_QUERY } from './lib/paths-without-query';
+import { PATHS_WITHOUT_LAST_SEGMENT, requestSerializer } from './lib/paths-without-query';
 import { RateLimitGuard } from './lib/rate-limit.guard';
 import { RedisThrottlerStorage } from './lib/redis-throttler.storage';
 import { createThrottlers } from './lib/throttlers';
@@ -168,14 +174,15 @@ import { apiPluginModuleOptions } from './plugin-module.options';
     // log.
     //
     // The Steam sign-in return is logged by path alone: its query carries the
-    // SteamID, which stays out of the logs because unlinking deletes it. The
-    // same list keeps it out of the trace spans, from main.ts (#935).
+    // SteamID, which stays out of the logs because unlinking deletes it (#935).
+    // A reaction's route is logged without its last segment, the emoji (#1548).
+    // The same lists keep both out of the trace spans, from main.ts.
     LoggerModule.forRoot({
       forRoutes: ['*'],
       pinoHttp: {
         logger: baseLogger,
         serializers: {
-          req: buildRequestSerializer({ pathsWithoutQuery: PATHS_WITHOUT_QUERY }),
+          req: requestSerializer,
         },
       },
     }),
@@ -287,6 +294,10 @@ import { apiPluginModuleOptions } from './plugin-module.options';
   ],
   controllers: [],
   providers: [
+    // Keeps what the request log withholds out of the filters' line for a path
+    // they can't decode (#1548).
+    { provide: WITHHELD_REQUEST_ADDRESS, useValue: buildLastSegmentWithholder(PATHS_WITHOUT_LAST_SEGMENT) },
+
     // Nest evaluates global (APP_FILTER) filters in REVERSE registration
     // order and takes the first match, so the narrowest filter is declared
     // last. Do not reorder these three providers (locked by integration tests).

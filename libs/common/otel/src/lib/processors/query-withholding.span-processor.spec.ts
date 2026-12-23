@@ -89,4 +89,68 @@ describe('QueryWithholdingSpanProcessor (#935)', () => {
 
     expect(exported({ 'db.system': 'postgresql' })).toEqual({ 'db.system': 'postgresql' });
   });
+
+  describe('a route whose last segment is withheld (#1548)', () => {
+    const ROUTE = '/api/events/:eventId/chat/messages/:messageId/reactions/:emoji';
+    const REACTIONS = '/api/events/e1/chat/messages/m1/reactions';
+    const EMOJI = '%F0%9F%91%8D';
+
+    beforeEach(() => processor.withholdLastSegmentFor([ROUTE]));
+
+    it("withholds it from the HTTP server span's path, and drops the query", () => {
+      const attributes = exported({
+        'url.path': `${REACTIONS}/${EMOJI}`,
+        'url.query': `again=${EMOJI}`,
+        'url.scheme': 'http',
+      });
+
+      expect(attributes).toEqual({ 'url.path': `${REACTIONS}/[withheld]`, 'url.scheme': 'http' });
+    });
+
+    it('withholds it from every attribute that holds an address', () => {
+      const address = `${REACTIONS}/${EMOJI}?q=1`;
+
+      const attributes = exported({
+        'http.url': `http://localhost:33333${address}`,
+        'http.target': address,
+        'url.full': address,
+      });
+
+      expect(attributes).toEqual({
+        'http.url': `${REACTIONS}/[withheld]`,
+        'http.target': `${REACTIONS}/[withheld]`,
+        'url.full': `${REACTIONS}/[withheld]`,
+      });
+    });
+
+    // The router instrumentation reads the path a wildcard middleware matched
+    // into `req.baseUrl`, and records that as the span's route.
+    it("withholds it from a middleware span's route, which holds the request's path", () => {
+      expect(exported({ 'http.route': `${REACTIONS}/${EMOJI}` })).toEqual({
+        'http.route': `${REACTIONS}/[withheld]`,
+      });
+    });
+
+    it('keeps a route named by its pattern', () => {
+      expect(exported({ 'http.route': ROUTE })).toEqual({ 'http.route': ROUTE });
+    });
+
+    it('keeps another request as it is', () => {
+      const attributes = { 'url.path': '/api/games', 'url.query': 'q=catan', 'http.route': '/api/games' };
+
+      expect(exported(attributes)).toEqual(attributes);
+    });
+
+    // The HTTP instrumentation reads `url.path` through a URL parser, which
+    // resolves `%2E%2E` and so would hide the route from the match.
+    it("answers the server span's path as the request sent it, for the instrumentation to start with", () => {
+      const sent = `/api/events/%2E%2E/chat/messages/m1/reactions/${EMOJI}?q=1`;
+
+      expect(processor.incomingRequestAttributes(sent)).toEqual({
+        'url.path': '/api/events/%2E%2E/chat/messages/m1/reactions/[withheld]',
+      });
+      expect(processor.incomingRequestAttributes('/api/games?q=1')).toEqual({});
+      expect(processor.incomingRequestAttributes(undefined)).toEqual({});
+    });
+  });
 });

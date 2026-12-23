@@ -56,10 +56,12 @@ export function answerHttpError(error: HttpError, logger: Logger): HttpException
 
 /**
  * The answer to a path Express can't decode: the coded 400, with the error's
- * own text, which quotes the path, only in the log (#1261).
+ * own text, which quotes the path, only in the log (#1261). Where the path
+ * holds what no log line may carry (`withheld`), the quoted part is left out
+ * of the log too (#1548).
  */
-export function answerUndecodablePath(error: URIError, logger: Logger): HttpException {
-  warnUnreadable(logger, Http.BadRequest, error.message);
+export function answerUndecodablePath(error: URIError, logger: Logger, withheld: boolean): HttpException {
+  warnUnreadable(logger, Http.BadRequest, withheld ? "Failed to decode param '[withheld]'" : error.message);
   return new RequestPathUnreadableException({ cause: error });
 }
 

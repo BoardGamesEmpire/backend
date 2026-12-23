@@ -6,6 +6,7 @@ import { HTTP_CODE_METADATA, METHOD_METADATA, PATH_METADATA } from '@nestjs/comm
 import { Test } from '@nestjs/testing';
 import 'reflect-metadata';
 import { firstValueFrom } from 'rxjs';
+import { CHAT_REACTION_PATH } from '../constants';
 import type { ChatMessageDto } from '../dto/chat-message.dto';
 import { ChatReactionController } from './chat-reaction.controller';
 import { ChatReactionService } from './chat-reaction.service';
@@ -41,6 +42,15 @@ describe('ChatReactionController (#1548)', () => {
     expect(Reflect.getMetadata(PATH_METADATA, ChatReactionController)).toBe(
       'events/:eventId/chat/messages/:messageId/reactions',
     );
+  });
+
+  // The api keeps the last segment of the path it lists out of its logs and
+  // traces, so the constant it lists has to be the route served (#1548).
+  it.each(['addReaction', 'removeReaction'] as const)('serves %s at CHAT_REACTION_PATH', (name) => {
+    const under = Reflect.getMetadata(PATH_METADATA, ChatReactionController) as string;
+    const handler = Reflect.getMetadata(PATH_METADATA, ChatReactionController.prototype[name]) as string;
+
+    expect(`/api/${under}/${handler}`).toBe(CHAT_REACTION_PATH);
   });
 
   // Each answers 200: neither sets a status of its own, and a PUT and a DELETE default to it.

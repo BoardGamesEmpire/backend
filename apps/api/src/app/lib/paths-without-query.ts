@@ -1,4 +1,6 @@
 import { APP_SIGN_IN_START_PATH } from '@bge/auth';
+import { CHAT_REACTION_PATH } from '@bge/event';
+import { buildRequestSerializer } from '@bge/logger';
 import { STEAM_RETURN_PATH } from '@bge/upstream-account';
 
 /**
@@ -13,3 +15,20 @@ import { STEAM_RETURN_PATH } from '@bge/upstream-account';
  *   before the app retries (#1049).
  */
 export const PATHS_WITHOUT_QUERY: readonly string[] = [STEAM_RETURN_PATH, APP_SIGN_IN_START_PATH];
+
+/**
+ * Route patterns whose last path segment reaches neither a log line nor a
+ * trace span. A request to one is logged and traced by its path with
+ * `[withheld]` there, and without the query and the decoded parameters, which
+ * repeat the segment.
+ *
+ * - A reaction's route ends in the emoji the caller chose, and no log line
+ *   holds one (#1548).
+ */
+export const PATHS_WITHOUT_LAST_SEGMENT: readonly string[] = [CHAT_REACTION_PATH];
+
+/** The request log's `req` serializer, withholding what the two lists name. */
+export const requestSerializer = buildRequestSerializer({
+  pathsWithoutLastSegment: PATHS_WITHOUT_LAST_SEGMENT,
+  pathsWithoutQuery: PATHS_WITHOUT_QUERY,
+});
