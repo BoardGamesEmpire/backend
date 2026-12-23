@@ -308,6 +308,40 @@ describe('media upload over tus (#62)', () => {
     expect(last.body.contribution.mediaObjectId).toBe(last.body.media.id);
   });
 
+  // A finishing PATCH would be refused at finalize, which drops the upload, so
+  // the key has to be stopped before it reaches the upload at all.
+  it("refuses to let an API key that may only create media reach its owner's contribution (#62)", async () => {
+    const user = await actors.user();
+    const game = await db.client.game.create({
+      data: { title: `e2e game ${createId().slice(0, 8)}`, reach: Reach.Public, createdById: user.user.id },
+      select: { id: true },
+    });
+    const location = await started(
+      user,
+      `${PNG_METADATA},contributeSubjectType ${b64('Game')},contributeSubjectId ${b64(game.id)}`,
+    );
+    const key = await mintApiKey(baseUrl, db.client, user, {
+      slugs: ['create:media_object'],
+      resourceType: ResourceType.MediaObject,
+    });
+    const headers = { ...key.headers, 'Tus-Resumable': '1.0.0' };
+
+    const status = await request(baseUrl).head(location).set(headers);
+    const whole = await request(baseUrl)
+      .patch(location)
+      .set(headers)
+      .set('Upload-Offset', '0')
+      .set('Content-Type', 'application/offset+octet-stream')
+      .send(LARGE_PNG);
+    const cancel = await request(baseUrl).delete(location).set(headers);
+
+    expect(status.status).toBe(403);
+    expectErrorEnvelope(whole, { status: 403, code: 'UPLOAD_FORBIDDEN' });
+    expectErrorEnvelope(cancel, { status: 403, code: 'UPLOAD_FORBIDDEN' });
+    // Untouched, and still the owner's to go on with.
+    expect((await head(user, location)).headers['upload-offset']).toBe('0');
+  });
+
   // Refused when the upload opens, not once every byte has arrived. A
   // missing game answers as one the user can't see does, 403 (#62).
   it('refuses an upload that contributes to a game that does not exist before any byte is sent (#62)', async () => {

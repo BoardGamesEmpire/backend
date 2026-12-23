@@ -321,13 +321,21 @@ describe('MediaUploadService (#1251)', () => {
   describe('touch', () => {
     it('moves the expiry one idle window past now and returns it (#1251)', async () => {
       jest.useFakeTimers({ now: new Date('2026-12-18T12:00:00Z') });
-      db.mediaUpload.update.mockResolvedValue(uploadRow() as never);
+      db.mediaUpload.updateMany.mockResolvedValue({ count: 1 } as never);
 
       await expect(service.touch('upload1')).resolves.toEqual(new Date('2026-12-19T12:00:00Z'));
-      expect(db.mediaUpload.update).toHaveBeenCalledWith({
-        where: { id: 'upload1' },
+      expect(db.mediaUpload.updateMany).toHaveBeenCalledWith({
+        where: { id: 'upload1', expiresAt: { gt: new Date('2026-12-18T12:00:00Z') } },
         data: { expiresAt: new Date('2026-12-19T12:00:00Z') },
       });
+    });
+
+    // Its slot may have gone to another upload since, so reviving it would put
+    // its uploader over the cap on open uploads (#62).
+    it('renews nothing for an upload that has expired or is gone, and says so (#62)', async () => {
+      db.mediaUpload.updateMany.mockResolvedValue({ count: 0 } as never);
+
+      await expect(service.touch('upload1')).resolves.toBeNull();
     });
   });
 
@@ -473,9 +481,9 @@ describe('MediaUploadService (#1251)', () => {
       const first = await service.claim(uploadRow(), locator);
       const second = await service.claim(uploadRow(), locator);
 
-      expect(first).not.toBe(second);
+      expect(first.id).not.toBe(second.id);
       expect(db.mediaUpload.updateMany).toHaveBeenLastCalledWith(
-        expect.objectContaining({ data: expect.objectContaining({ claimId: second }) }),
+        expect.objectContaining({ data: expect.objectContaining({ claimId: second.id, expiresAt: second.expiresAt }) }),
       );
     });
 
@@ -514,7 +522,7 @@ describe('MediaUploadService (#1251)', () => {
     it('clears only the claim it is given, keeping the row and its staged file (#62)', async () => {
       db.mediaUpload.updateMany.mockResolvedValue({ count: 1 } as never);
 
-      await service.release('upload1', 'claimA');
+      await service.release('upload1', { id: 'claimA', expiresAt: new Date('2026-12-19T12:00:00Z') });
 
       expect(db.mediaUpload.updateMany).toHaveBeenCalledWith({
         where: { id: 'upload1', claimId: 'claimA' },
@@ -529,6 +537,7 @@ describe('MediaUploadService (#1251)', () => {
   describe('releaseOwed', () => {
     const locator = { driverSlug: 'local', driverKey: 'users/u1/upload1' };
     const down = new Error('database down');
+    const claimA = { id: 'claimA', expiresAt: new Date('2026-12-19T12:00:00Z') };
     const claimedBy = (claimId: string) =>
       uploadRow({
         protocol: MediaUploadProtocol.Tus,
@@ -537,9 +546,13 @@ describe('MediaUploadService (#1251)', () => {
         claimId,
       });
 
+    beforeEach(() => {
+      jest.useFakeTimers({ now: new Date('2026-12-18T12:00:00Z') });
+    });
+
     it('gives back a claim whose release failed, once (#62)', async () => {
       db.mediaUpload.updateMany.mockRejectedValueOnce(down).mockResolvedValue({ count: 1 } as never);
-      await expect(service.release('upload1', 'claimA')).rejects.toBe(down);
+      await expect(service.release('upload1', claimA)).rejects.toBe(down);
 
       await expect(service.releaseOwed(claimedBy('claimA'))).resolves.toBe(true);
 
@@ -556,7 +569,7 @@ describe('MediaUploadService (#1251)', () => {
         .mockRejectedValueOnce(down)
         .mockRejectedValueOnce(down)
         .mockResolvedValue({ count: 1 } as never);
-      await expect(service.release('upload1', 'claimA')).rejects.toBe(down);
+      await expect(service.release('upload1', claimA)).rejects.toBe(down);
 
       await expect(service.releaseOwed(claimedBy('claimA'))).rejects.toBe(down);
 
@@ -565,10 +578,10 @@ describe('MediaUploadService (#1251)', () => {
 
     it('leaves the claim of a finalize still in progress alone (#62)', async () => {
       db.mediaUpload.updateMany.mockResolvedValue({ count: 1 } as never);
-      const claimId = await service.claim(claimedBy('none'), locator);
+      const claim = await service.claim(claimedBy('none'), locator);
       db.mediaUpload.updateMany.mockClear();
 
-      await expect(service.releaseOwed(claimedBy(claimId))).resolves.toBe(false);
+      await expect(service.releaseOwed(claimedBy(claim.id))).resolves.toBe(false);
 
       expect(db.mediaUpload.updateMany).not.toHaveBeenCalled();
     });
@@ -578,7 +591,7 @@ describe('MediaUploadService (#1251)', () => {
     // claim is not the one owed.
     it("doesn't take another finalize's claim for the one it owes (#62)", async () => {
       db.mediaUpload.updateMany.mockRejectedValueOnce(down);
-      await expect(service.release('upload1', 'claimA')).rejects.toBe(down);
+      await expect(service.release('upload1', claimA)).rejects.toBe(down);
       db.mediaUpload.updateMany.mockClear();
 
       await expect(service.releaseOwed(claimedBy('claimB'))).resolves.toBe(false);
@@ -588,7 +601,7 @@ describe('MediaUploadService (#1251)', () => {
 
     it('answers that nothing was given back when the claim changed since the row was read (#62)', async () => {
       db.mediaUpload.updateMany.mockRejectedValueOnce(down).mockResolvedValue({ count: 0 } as never);
-      await expect(service.release('upload1', 'claimA')).rejects.toBe(down);
+      await expect(service.release('upload1', claimA)).rejects.toBe(down);
 
       await expect(service.releaseOwed(claimedBy('claimA'))).resolves.toBe(false);
     });
@@ -600,7 +613,7 @@ describe('MediaUploadService (#1251)', () => {
       ['fails', () => db.mediaUpload.updateMany.mockRejectedValueOnce(down)],
     ])('stays owed when a later claim %s (#62)', async (_outcome, answer) => {
       db.mediaUpload.updateMany.mockRejectedValueOnce(down);
-      await expect(service.release('upload1', 'claimA')).rejects.toBe(down);
+      await expect(service.release('upload1', claimA)).rejects.toBe(down);
       answer();
       db.mediaUpload.findUnique.mockResolvedValue(null);
       await refusal(service.claim(uploadRow({ protocol: MediaUploadProtocol.Tus }), locator));
@@ -617,6 +630,26 @@ describe('MediaUploadService (#1251)', () => {
       const { claimId } = db.mediaUpload.updateMany.mock.calls[0][0].data as { claimId: string };
 
       await expect(service.releaseOwed(claimedBy(claimId))).resolves.toBe(true);
+    });
+
+    // An upload whose client never comes back would otherwise leave its claim
+    // here until the api restarts. Once the claim expires the upload is the
+    // sweep's, and no request reaches it (#62).
+    it('forgets an owed claim that has expired when it next owes one, keeping the rest (#62)', async () => {
+      const claimB = { id: 'claimB', expiresAt: new Date('2026-12-20T12:00:00Z') };
+      const claimC = { id: 'claimC', expiresAt: new Date('2026-12-20T13:00:00Z') };
+      db.mediaUpload.updateMany.mockRejectedValue(down);
+      jest.setSystemTime(new Date('2026-12-18T12:00:00Z'));
+      await expect(service.release('upload1', claimA)).rejects.toBe(down);
+      await expect(service.release('upload2', claimB)).rejects.toBe(down);
+
+      jest.setSystemTime(new Date('2026-12-19T12:00:00Z'));
+      await expect(service.release('upload3', claimC)).rejects.toBe(down);
+      db.mediaUpload.updateMany.mockResolvedValue({ count: 1 } as never);
+
+      await expect(service.releaseOwed(claimedBy('claimA'))).resolves.toBe(false);
+      await expect(service.releaseOwed(claimedBy('claimB'))).resolves.toBe(true);
+      await expect(service.releaseOwed(claimedBy('claimC'))).resolves.toBe(true);
     });
   });
 

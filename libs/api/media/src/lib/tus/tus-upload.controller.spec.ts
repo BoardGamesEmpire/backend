@@ -328,6 +328,51 @@ describe('TusUploadController (#62)', () => {
       expect(tus.handle).not.toHaveBeenCalled();
     });
 
+    // Starting it asked for create on contributions too. Without the same
+    // question here, a key that may only create media could add bytes to, or
+    // cancel, a contribution its owner is sending, and its last PATCH would be
+    // refused at finalize, which drops the upload (#62).
+    describe('an upload that is a contribution', () => {
+      const contributing = uploadRow({ contributeSubjectType: ResourceType.Game, contributeSubjectId: 'g1' });
+      const mediaOnly = {
+        can: (action: Action, subject: ResourceType) =>
+          action === Action.create && subject === ResourceType.MediaObject,
+      };
+      const both = { can: () => true };
+
+      it.each(resumeRoutes)('%s refuses it with 403 unless every ability may contribute (#62)', async (_m, route) => {
+        uploads.findOwn.mockResolvedValue(contributing);
+        ability.getCurrentAbilities.mockReturnValue([both, mediaOnly] as never);
+
+        const error = await refusal(route(controller, requestWith({}), response().res));
+
+        expect(codeOf(error)).toMatchObject({ statusCode: Http.Forbidden, code: 'UPLOAD_FORBIDDEN' });
+        expect(uploads.releaseOwed).not.toHaveBeenCalled();
+        expect(tus.handle).not.toHaveBeenCalled();
+      });
+
+      it.each(resumeRoutes)('%s hands it to tus when every ability may contribute (#62)', async (_m, route) => {
+        uploads.findOwn.mockResolvedValue(contributing);
+        const req = requestWith({});
+        const { res } = response(204);
+
+        await route(controller, req, res);
+
+        expect(tus.handle).toHaveBeenCalledWith(req, res, contributing);
+      });
+
+      it.each(resumeRoutes)(
+        '%s asks nothing about contributing for an upload that is none (#62)',
+        async (_m, route) => {
+          ability.getCurrentAbilities.mockReturnValue([mediaOnly] as never);
+
+          await route(controller, requestWith({}), response(204).res);
+
+          expect(tus.handle).toHaveBeenCalled();
+        },
+      );
+    });
+
     // Bytes renew the window as they arrive (TusUploadServer); a PATCH that is
     // refused or sends nothing renews nothing (#62).
     it.each(resumeRoutes.slice(0, 2))(

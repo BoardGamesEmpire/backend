@@ -464,6 +464,19 @@ describe('TusUploadServer (#62)', () => {
       expect(uploads.touch).not.toHaveBeenCalled();
     });
 
+    // The route found it unexpired, and its window passed before the bytes came.
+    it('answers the expiry the upload had when it expired before its bytes arrived (#62)', async () => {
+      const row = uploadRow();
+      await create(row);
+      uploads.touch.mockResolvedValue(null);
+
+      const response = await patch(row, 0, Buffer.from('ab'));
+
+      expect(response.status).toBe(Http.NoContent);
+      expect(response.headers.get('upload-expires')).toBe(EXPIRES.toUTCString());
+      expect(Logger.prototype.error).not.toHaveBeenCalled();
+    });
+
     it('logs a failed renewal rather than failing the transfer', async () => {
       const row = uploadRow();
       await create(row);
@@ -640,12 +653,10 @@ describe('TusUploadServer (#62)', () => {
       await expect(response.json()).resolves.toMatchObject({ media: { id: row.id } });
     });
 
-    it("answers 404 and drops the staged file when the sweep already took the upload's row", async () => {
+    it('answers 404 and drops the staged file when the upload expired before its last byte, or the sweep took it', async () => {
       const row = uploadRow();
       await create(row);
-      uploads.touch.mockRejectedValue(
-        new Prisma.PrismaClientKnownRequestError('No record found', { code: 'P2025', clientVersion: 'test' }),
-      );
+      uploads.touch.mockResolvedValue(null);
 
       const response = await patch(row, 0, Buffer.from('abcde'));
 

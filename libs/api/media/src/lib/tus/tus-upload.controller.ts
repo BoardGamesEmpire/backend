@@ -38,7 +38,8 @@ function headerOf(req: Request, name: string): string | undefined {
  * multipart upload, and the others find the actor's own upload, so an
  * upload's id is never enough on its own to reach it. All of them need the
  * permission to create media: an API key without it acts as its owner, and
- * could otherwise change or cancel an upload the owner is sending. tus's
+ * could otherwise change or cancel an upload the owner is sending. An upload
+ * that is a contribution needs the permission to contribute media too. tus's
  * protocol discovery (OPTIONS) is open to anyone, and is answered right after
  * the CORS middleware by `createTusDiscovery`, never by a route.
  */
@@ -99,8 +100,8 @@ export class TusUploadController {
     }
 
     const contribution = await this.contributionOf(metadata);
-    if (contribution && !this.mayContribute()) {
-      throw new CodedHttpException(Http.Forbidden, 'UPLOAD_FORBIDDEN', t('common.forbidden.action'));
+    if (contribution) {
+      this.assertMayContribute();
     }
 
     const upload = await this.uploads.open({
@@ -137,7 +138,12 @@ export class TusUploadController {
 
   @ApiOperation({ summary: 'How much of a resumable upload has arrived (tus Upload-Offset)' })
   @ApiResponse({ status: Http.NotFound, description: 'No such upload of the caller (code UPLOAD_NOT_FOUND)' })
-  @ApiResponse({ status: Http.Forbidden, description: 'May not create media (no code)' })
+  @ApiResponse({
+    status: Http.Forbidden,
+    description:
+      'May not create media (no code), or the upload is a contribution and the caller may not contribute ' +
+      'media (code UPLOAD_FORBIDDEN)',
+  })
   @UseGuards(PoliciesGuard)
   @CheckPolicies(mayCreateMedia)
   @Head(':id')
@@ -182,7 +188,9 @@ export class TusUploadController {
   })
   @ApiResponse({
     status: Http.Forbidden,
-    description: 'May not create media (no code), or no longer may once finishing it (code UPLOAD_FORBIDDEN)',
+    description:
+      'May not create media (no code), or no longer may once finishing it, or the upload is a contribution ' +
+      'and the caller may not contribute media (code UPLOAD_FORBIDDEN)',
   })
   @UseGuards(PoliciesGuard)
   @CheckPolicies(mayCreateMedia)
@@ -200,7 +208,12 @@ export class TusUploadController {
   @ApiOperation({ summary: 'Cancel a resumable upload (tus termination)' })
   @ApiResponse({ status: Http.NotFound, description: 'No such upload of the caller (code UPLOAD_NOT_FOUND)' })
   @ApiResponse({ status: Http.Conflict, description: 'Already being finished (code UPLOAD_ALREADY_FINISHING)' })
-  @ApiResponse({ status: Http.Forbidden, description: 'May not create media (no code)' })
+  @ApiResponse({
+    status: Http.Forbidden,
+    description:
+      'May not create media (no code), or the upload is a contribution and the caller may not contribute ' +
+      'media (code UPLOAD_FORBIDDEN)',
+  })
   @UseGuards(PoliciesGuard)
   @CheckPolicies(mayCreateMedia)
   @Delete(':id')
@@ -216,11 +229,19 @@ export class TusUploadController {
    * The actor's own tus upload. One whose idle window has passed answers as a
    * missing one, even before the sweep removes it, and so does a multipart
    * upload in progress.
+   *
+   * One that is a contribution asks for the permission to contribute, as
+   * starting it did: a key without it would be refused only at finalize, which
+   * drops the upload its owner was sending (#62).
    */
   private async ownUpload(id: string): Promise<MediaUpload> {
     const upload = await this.uploads.findOwn(id);
     if (upload.protocol !== MediaUploadProtocol.Tus || upload.expiresAt <= new Date()) {
       throw uploadNotFound();
+    }
+
+    if (upload.contributeSubjectType !== null) {
+      this.assertMayContribute();
     }
 
     return upload;
@@ -272,7 +293,9 @@ export class TusUploadController {
   }
 
   /** The guard's rule for the multipart contribute route, asked of every ability the request acts with. */
-  private mayContribute(): boolean {
-    return everyAbilityCan(this.ability.getCurrentAbilities(), Action.create, ResourceType.MediaContribution);
+  private assertMayContribute(): void {
+    if (!everyAbilityCan(this.ability.getCurrentAbilities(), Action.create, ResourceType.MediaContribution)) {
+      throw new CodedHttpException(Http.Forbidden, 'UPLOAD_FORBIDDEN', t('common.forbidden.action'));
+    }
   }
 }

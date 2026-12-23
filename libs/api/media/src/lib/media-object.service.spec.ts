@@ -49,6 +49,7 @@ import { MediaLinkService } from './link/link.service';
 import { MediaContributionService } from './media-contribution.service';
 import { MediaObjectService } from './media-object.service';
 import { RangeNotSatisfiableException } from './range/range-not-satisfiable.exception';
+import type { UploadClaim } from './upload/media-upload.service';
 import { MediaUploadService } from './upload/media-upload.service';
 import type { StagedFile } from './upload/staged-file';
 import { UploadStaging } from './upload/upload-staging';
@@ -62,6 +63,8 @@ const ONE_PIXEL_PNG = Buffer.from(
 const PDF_BYTES = Buffer.from('%PDF-1.7\n1 0 obj\n<<>>\nendobj\n');
 
 const UPLOAD_ID = createId();
+
+const CLAIM: UploadClaim = { id: 'claim1', expiresAt: new Date('2026-12-19T12:00:00Z') };
 
 describe('MediaObjectService', () => {
   let service: MediaObjectService;
@@ -136,9 +139,9 @@ describe('MediaObjectService', () => {
         order.push('abandon');
         await staging.remove(id);
       }),
-      claim: jest.fn<Promise<string>, Parameters<MediaUploadService['claim']>>(async () => {
+      claim: jest.fn<Promise<UploadClaim>, Parameters<MediaUploadService['claim']>>(async () => {
         order.push('claim');
-        return 'claim1';
+        return CLAIM;
       }),
       completeWithin: jest.fn<Promise<void>, Parameters<MediaUploadService['completeWithin']>>(async () => {
         order.push('delete-row');
@@ -571,7 +574,7 @@ describe('MediaObjectService', () => {
       const staged = await stage(ONE_PIXEL_PNG);
       uploads.claim.mockImplementation(async () => {
         await staging.remove(UPLOAD_ID); // gone once the checks have read it
-        return 'claim1';
+        return CLAIM;
       });
 
       await expect(service.finalizeUpload(upload(), staged)).rejects.toMatchObject({ code: 'ENOENT' });
@@ -617,7 +620,7 @@ describe('MediaObjectService', () => {
 
       expect(error).toBeInstanceOf(StorageUnavailableError);
       expect(storage.delete).not.toHaveBeenCalled();
-      expect(uploads.release).toHaveBeenCalledWith(UPLOAD_ID, 'claim1');
+      expect(uploads.release).toHaveBeenCalledWith(UPLOAD_ID, CLAIM);
       expect(uploads.discard).not.toHaveBeenCalled();
       await expect(isStaged()).resolves.toBe(true);
     });
@@ -635,7 +638,7 @@ describe('MediaObjectService', () => {
 
       expect(error).toBe(reset);
       expect(storage.delete).toHaveBeenCalledWith({ driverSlug: 'localdisk', driverKey: key });
-      expect(uploads.release).toHaveBeenCalledWith(UPLOAD_ID, 'claim1');
+      expect(uploads.release).toHaveBeenCalledWith(UPLOAD_ID, CLAIM);
       expect(uploads.discard).not.toHaveBeenCalled();
       await expect(isStaged()).resolves.toBe(true);
     });
@@ -647,7 +650,7 @@ describe('MediaObjectService', () => {
 
       await refusal(service.finalizeUpload(upload({ protocol: MediaUploadProtocol.Tus }), await stage(ONE_PIXEL_PNG)));
 
-      expect(uploads.release).toHaveBeenCalledWith(UPLOAD_ID, 'claim1');
+      expect(uploads.release).toHaveBeenCalledWith(UPLOAD_ID, CLAIM);
       expect(uploads.discard).not.toHaveBeenCalled();
     });
 
@@ -708,7 +711,7 @@ describe('MediaObjectService', () => {
 
         expect(error).toBe(lost);
         expect(storage.delete).toHaveBeenCalledWith({ driverSlug: 'localdisk', driverKey: key });
-        expect(uploads.release).toHaveBeenCalledWith(UPLOAD_ID, 'claim1');
+        expect(uploads.release).toHaveBeenCalledWith(UPLOAD_ID, CLAIM);
       });
 
       // The row, if it is still there, keeps the locator: the sweep deletes the

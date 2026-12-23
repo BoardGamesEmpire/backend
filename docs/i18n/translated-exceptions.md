@@ -193,8 +193,11 @@ leaves as the envelope with catalog copy (`errors.request.*`, or
   with `errors.upload.declared_length_required` is a 400 there, as tus's
   protocol asks, where the multipart routes answer it with 411 and
   `errors.upload.length_required`; `UPLOAD_METADATA_INVALID` with
-  `errors.upload.metadata_invalid`; and `UPLOAD_ALREADY_FINISHING` for a part
-  or a cancel of an upload a finalize has claimed.
+  `errors.upload.metadata_invalid`; `UPLOAD_FORBIDDEN` with
+  `common.forbidden.action` for any request of an upload that is a
+  contribution, when the caller may not contribute media; and
+  `UPLOAD_ALREADY_FINISHING` for a part or a cancel of an upload a finalize has
+  claimed.
 - **`RateLimitGuard`** replaces `ThrottlerGuard` app-wide, and is the base of
   `WsThrottlerGuard`. It throws a `CodedHttpException` 429, `RATE_LIMITED`,
   in place of "ThrottlerException: Too Many Requests". The headers the

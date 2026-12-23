@@ -51,6 +51,7 @@ import { assertWithinStorageQuota } from './storage-quota';
 import { isStorageError } from './storage-refusal';
 import { matchesFileSignature, readFileHead } from './upload/file-signature';
 import { readImageDimensions } from './upload/image-dimensions';
+import type { UploadClaim } from './upload/media-upload.service';
 import { MediaUploadService, uploadTooLarge } from './upload/media-upload.service';
 import type { StagedFile } from './upload/staged-file';
 import { UploadStaging } from './upload/upload-staging';
@@ -172,7 +173,7 @@ export class MediaObjectService {
 
     const key = `users/${uploaderId}/${id}`;
     const locator = { driverSlug: this.storage.defaultWriteSlug, driverKey: key };
-    const claimId = await this.uploads.claim(upload, locator);
+    const claim = await this.uploads.claim(upload, locator);
 
     let stored: StoredObject;
     try {
@@ -188,7 +189,7 @@ export class MediaObjectService {
         logFailure(this.logger, `${error.message}; the upload sweep deletes them`, failure);
       }
 
-      await this.afterFailedStore(upload, claimId, !bytesRemain, failure).catch((cleanupError: unknown) =>
+      await this.afterFailedStore(upload, claim, !bytesRemain, failure).catch((cleanupError: unknown) =>
         logFailure(this.logger, `Cleanup after a failed upload to ${locator.driverKey} failed`, cleanupError),
       );
       throw failure;
@@ -241,7 +242,7 @@ export class MediaObjectService {
           return finished;
         }),
       async () => (finished && (await this.becameMedia(upload)) ? finished : undefined),
-      (compensated, error) => this.afterFailedStore(upload, claimId, compensated, error),
+      (compensated, error) => this.afterFailedStore(upload, claim, compensated, error),
     );
 
     await this.staging
@@ -271,7 +272,7 @@ export class MediaObjectService {
    */
   private async afterFailedStore(
     upload: MediaUpload,
-    claimId: string,
+    claim: UploadClaim,
     compensated: boolean,
     error: unknown,
   ): Promise<void> {
@@ -280,7 +281,7 @@ export class MediaObjectService {
     }
 
     if (isResumable(upload, error)) {
-      return this.uploads.release(upload.id, claimId);
+      return this.uploads.release(upload.id, claim);
     }
 
     return this.uploads.discard(upload.id);

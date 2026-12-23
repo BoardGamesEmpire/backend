@@ -1,6 +1,5 @@
 import { AuditContextService } from '@bge/actor-context';
 import type { MediaUpload } from '@bge/database';
-import { isPrismaDependentRecordNotFoundError } from '@bge/database';
 import type { I18nTranslations } from '@bge/i18n';
 import { asDatabaseUnavailable, CodedHttpException, renderErrorBody, t } from '@bge/i18n';
 import { logFailure } from '@bge/logger';
@@ -216,6 +215,12 @@ export class TusUploadServer {
   private async keepOpen(id: string, part: PartInProgress): Promise<void> {
     try {
       const expiresAt = await this.uploads.touch(id);
+      // Expired since the route found it, or swept: finishing it answers 404,
+      // and until then its answers keep the expiry that has passed.
+      if (expiresAt === null) {
+        return;
+      }
+
       // A renewal that lands once the part is being answered is too late: a
       // finished or refused upload's answer has no expiry.
       if (part.request && this.parts.get(id) === part && !part.request.res.headersSent) {
@@ -292,22 +297,21 @@ export class TusUploadServer {
     }
   }
 
-  /** Touches the row before finishing; a row the sweep already took answers 404, and its staged file goes too. */
+  /**
+   * Touches the row before finishing. An upload that expired, or that the sweep
+   * took, answers 404, and its staged file goes.
+   */
   private async keepForFinish(id: string): Promise<void> {
-    try {
-      await this.uploads.touch(id);
-    } catch (error) {
-      if (!isPrismaDependentRecordNotFoundError(error)) {
-        throw error;
-      }
-
-      await this.staging
-        .remove(id)
-        .catch((cleanupError: unknown) =>
-          logFailure(this.logger, `Staged file of swept upload ${id} could not be removed`, cleanupError),
-        );
-      throw uploadNotFound();
+    if ((await this.uploads.touch(id)) !== null) {
+      return;
     }
+
+    await this.staging
+      .remove(id)
+      .catch((cleanupError: unknown) =>
+        logFailure(this.logger, `Staged file of expired upload ${id} could not be removed`, cleanupError),
+      );
+    throw uploadNotFound();
   }
 
   /** A failed finish as tus's answer: the envelope of the refusal, or of the storage failure or server error behind it. */
