@@ -18,6 +18,7 @@ describe('GameImportEnqueuerService', () => {
   let findBatch: jest.Mock;
   let getActor: jest.Mock;
   let markQueued: jest.Mock;
+  let transaction: jest.Mock;
 
   const catan = { gatewayId: 'bgg', externalId: 'ext-base', expansionExternalIds: ['ext-exp-1', 'ext-exp-2'] };
   const root = { gatewayId: 'bgg', externalId: 'ext-root', expansionExternalIds: [] };
@@ -72,11 +73,12 @@ describe('GameImportEnqueuerService', () => {
     markQueued = jest.fn().mockResolvedValue({ count: 1 });
     findBatch = jest.fn().mockResolvedValue(null);
 
+    // Writing the batch runs the array form, deleting it an interactive transaction.
+    transaction = jest.fn((work: ((tx: unknown) => Promise<unknown>) | Promise<unknown>[]): Promise<unknown> =>
+      Array.isArray(work) ? Promise.all(work) : work(db),
+    );
     const db = {
-      // Writing the batch runs the array form, deleting it an interactive transaction.
-      $transaction: jest.fn((work: ((tx: unknown) => Promise<unknown>) | Promise<unknown>[]): Promise<unknown> =>
-        Array.isArray(work) ? Promise.all(work) : work(db),
-      ),
+      $transaction: transaction,
       importBatch: { create: createBatch, deleteMany: deleteBatch, findFirst: findBatch, updateMany: markQueued },
       job: { createManyAndReturn: createJobs, deleteMany: deleteJobs },
     };
@@ -335,8 +337,12 @@ describe('GameImportEnqueuerService', () => {
 
       await expect(service.enqueue(baseInput)).rejects.toBe(redisDown);
 
-      expect(warned.mock.calls[0][0]).toContain(createdRows()[0].batchId);
+      const { batchId } = createdRows()[0];
+      expect(warned.mock.calls[0][0]).toContain(batchId);
       expect(logged).not.toHaveBeenCalled();
+      // The delete's own transaction fails, which puts back the Pending jobs it
+      // had deleted, so a repeat still finds every game of the batch.
+      await expect(transaction.mock.results.at(-1)?.value).rejects.toThrow(batchId);
     });
 
     it('logs a delete that fails too, and still passes on the first error', async () => {

@@ -149,7 +149,8 @@ export class GameImportEnqueuerService {
    * first, each only while it is Pending. A worker starts a job by moving its
    * row off Pending, so of the two writes the second waits for the first and
    * then finds the row changed: either the worker finds the row gone and does
-   * nothing, or the row is left here, and the batch and its jobs are kept.
+   * nothing, or the row is left here. The batch then can't go, and the error
+   * rolls the delete back, so a repeat finds every job the batch had.
    */
   private async deleteUnused(batchId: string): Promise<void> {
     await this.db.$transaction(async (tx) => {
