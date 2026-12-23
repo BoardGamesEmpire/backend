@@ -1,41 +1,13 @@
-import { isDeadlockError } from '@bge/database';
-import { CodedHttpException, t, toErrorCode } from '@bge/i18n';
+import { asTransactionDeadlock } from '@bge/i18n';
 import type { CallHandler, ExecutionContext, NestInterceptor } from '@nestjs/common';
 import { Injectable } from '@nestjs/common';
-import { Http } from '@status/codes';
 import type { Observable } from 'rxjs';
 import { catchError, throwError } from 'rxjs';
 
-/** Pinned rather than read from the class, so the code survives a rename or minification. */
-const DEADLOCK_NAME = 'TransactionDeadlockError';
-
-/**
- * A deadlock, rendered as the client's answer rather than as a bare 500 (#398).
- *
- * 409 because the state is curable and the cure is the caller's: nothing about
- * the request was wrong, a concurrent writer and this one wanted the same rows
- * in an order Postgres broke by aborting one of them. `retryable: true` says so
- * without the client having to parse copy. The code, `TRANSACTION_DEADLOCK`, is
- * derived from the class name with `toErrorCode`, as every plugin refusal's
- * code is (#1260).
- *
- * NOT 503: the service is available and the next attempt is likely to succeed,
- * and a 503 invites clients to back off from the whole API over one row.
- */
-export class TransactionDeadlockError extends CodedHttpException {
-  override readonly name = DEADLOCK_NAME;
-
-  constructor(cause: unknown) {
-    super(Http.Conflict, toErrorCode(DEADLOCK_NAME), t('errors.database.deadlock'), {
-      fields: { retryable: true },
-      cause,
-    });
-  }
-}
-
 /**
  * Turns a Postgres deadlock into {@link TransactionDeadlockError}, everywhere,
- * once.
+ * once. A route that answers its own errors, such as the tus upload route, asks
+ * `asTransactionDeadlock` itself (#62).
  *
  * An INTERCEPTOR rather than an exception filter, deliberately. A deadlock
  * reaches the edge as a `PrismaClientKnownRequestError` whose code depends on
@@ -75,12 +47,6 @@ export class TransactionDeadlockInterceptor implements NestInterceptor {
       return next.handle();
     }
 
-    return next
-      .handle()
-      .pipe(
-        catchError((error: unknown) =>
-          throwError(() => (isDeadlockError(error) ? new TransactionDeadlockError(error) : error)),
-        ),
-      );
+    return next.handle().pipe(catchError((error: unknown) => throwError(() => asTransactionDeadlock(error) ?? error)));
   }
 }

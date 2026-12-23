@@ -165,8 +165,9 @@ export class TusUploadController {
   @ApiResponse({
     status: Http.Conflict,
     description:
-      'Upload-Offset is not where the upload ends (code UPLOAD_OFFSET_MISMATCH), or it is already being ' +
-      'finished (code UPLOAD_ALREADY_FINISHING)',
+      'Upload-Offset is not where the upload ends (code UPLOAD_OFFSET_MISMATCH), it is already being ' +
+      'finished (code UPLOAD_ALREADY_FINISHING), or finishing it met a deadlock (code TRANSACTION_DEADLOCK): ' +
+      'send an empty PATCH at its end to finish it',
   })
   @ApiResponse({
     status: Http.ServiceUnavailable,

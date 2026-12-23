@@ -605,6 +605,28 @@ describe('TusUploadServer (#62)', () => {
       });
     });
 
+    // The route's interceptor never sees what tus answers, so the deadlock's
+    // coded refusal is given here (#398).
+    it('answers a deadlock at finalize with 409 TRANSACTION_DEADLOCK, as the interceptor would (#62)', async () => {
+      const row = uploadRow();
+      media.finalizeUpload.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('Transaction failed due to a write conflict or a deadlock.', {
+          code: 'P2034',
+          clientVersion: '7',
+        }),
+      );
+      await create(row);
+
+      const response = await patch(row, 0, Buffer.from('abcde'));
+
+      expect(response.status).toBe(Http.Conflict);
+      await expect(response.json()).resolves.toMatchObject({
+        code: 'TRANSACTION_DEADLOCK',
+        message: 't:errors.database.deadlock',
+        retryable: true,
+      });
+    });
+
     // finalizeUpload keeps a tus upload that a storage outage stopped, so an
     // empty PATCH at its end finishes it once storage is back (#62).
     it('answers a passing outage with Retry-After, then finishes the upload on an empty PATCH at its end', async () => {

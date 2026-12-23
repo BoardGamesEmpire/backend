@@ -1,7 +1,7 @@
 import { AuditContextService } from '@bge/actor-context';
 import type { MediaUpload } from '@bge/database';
 import type { I18nTranslations } from '@bge/i18n';
-import { asDatabaseUnavailable, CodedHttpException, renderErrorBody, t } from '@bge/i18n';
+import { asDatabaseUnavailable, asTransactionDeadlock, CodedHttpException, renderErrorBody, t } from '@bge/i18n';
 import { logFailure } from '@bge/logger';
 import { HttpException, Injectable, Logger } from '@nestjs/common';
 import { Http } from '@status/codes';
@@ -319,11 +319,11 @@ export class TusUploadServer {
     const headers: Record<string, string> = { 'Content-Type': JSON_CONTENT_TYPE };
     let exception: HttpException;
 
-    const outage = this.databaseOutage(error);
+    const databaseRefusal = this.databaseRefusal(error);
     if (error instanceof HttpException) {
       exception = error;
-    } else if (outage) {
-      exception = outage;
+    } else if (databaseRefusal) {
+      exception = databaseRefusal;
     } else if (isStorageError(error)) {
       const refusal = storageRefusal(error, this.logger);
       if (refusal.retryAfterSeconds !== null) {
@@ -340,17 +340,19 @@ export class TusUploadServer {
   }
 
   /**
-   * The answer to a database outage, logged, or `undefined` for any other
-   * error. The HTTP fallback filter gives the same one everywhere else, but
-   * tus answers its own requests, so they never reach it (#1172).
+   * The answer to a database outage, logged, or to a deadlock, or `undefined`
+   * for any other error. The HTTP fallback filter and the deadlock interceptor
+   * give the same ones everywhere else, but tus answers its own requests, so
+   * they never reach either (#1172, #398).
    */
-  private databaseOutage(error: unknown): HttpException | undefined {
+  private databaseRefusal(error: unknown): HttpException | undefined {
     const outage = asDatabaseUnavailable(error);
     if (outage) {
       logFailure(this.logger, 'Answered 503: the database could not be reached', error);
+      return outage;
     }
 
-    return outage;
+    return asTransactionDeadlock(error);
   }
 
   /**
@@ -380,9 +382,9 @@ export class TusUploadServer {
 
     // tus reads and writes its record of the upload itself, so the database
     // can fail inside it, after the route found the upload.
-    const outage = this.databaseOutage(error);
-    if (outage) {
-      return outage;
+    const databaseRefusal = this.databaseRefusal(error);
+    if (databaseRefusal) {
+      return databaseRefusal;
     }
 
     const status = 'status_code' in error && typeof error.status_code === 'number' ? error.status_code : 500;
