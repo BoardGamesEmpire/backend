@@ -1,5 +1,7 @@
 import { API_KEY_HEADER } from '@bge/actor-context-transport';
+import { markOperationalRequest } from '@bge/health';
 import type { I18nPath } from '@bge/i18n';
+import { TUS_REQUEST_HEADERS, TUS_UPLOAD_PATH } from '@bge/media';
 import { ExpressAdapter } from '@nestjs/platform-express';
 import type { IncomingMessage } from 'node:http';
 import request from 'supertest';
@@ -96,6 +98,72 @@ describe('createOriginCheck (#1507)', () => {
       expect(status).toBe(200);
       expect(headers).not.toHaveProperty('access-control-allow-origin');
       expect(error).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('httpCors', () => {
+    /** An Express app as main.ts builds it: the listener's mark first, then `httpCors`. */
+    const appOn = (listener: 'public' | 'operational') => {
+      const adapter = new ExpressAdapter();
+      adapter.use((req: IncomingMessage, _res: unknown, next: () => void) => {
+        if (listener === 'operational') {
+          markOperationalRequest(req);
+        }
+
+        next();
+      });
+      adapter.enableCors(check().httpCors);
+      adapter.get('/metrics', (_req: unknown, res: { json: (body: unknown) => void }) => res.json({ ok: true }));
+      return adapter.getInstance();
+    };
+
+    it('lets a trusted page read the public listener', async () => {
+      const { headers } = await request(appOn('public')).get('/metrics').set('Origin', TRUSTED);
+
+      expect(headers['access-control-allow-origin']).toBe(TRUSTED);
+    });
+
+    it("lets a trusted page's preflight send tus's headers on the upload route, and only there (#62)", async () => {
+      const allowedOn = async (path: string) => {
+        const { headers, status } = await request(appOn('public'))
+          .options(path)
+          .set('Origin', TRUSTED)
+          .set('Access-Control-Request-Method', 'PATCH');
+
+        expect(status).toBe(204);
+        expect(headers['access-control-allow-origin']).toBe(TRUSTED);
+        return headers['access-control-allow-headers'].split(',');
+      };
+
+      expect(await allowedOn(`${TUS_UPLOAD_PATH}/upload1`)).toEqual(
+        expect.arrayContaining([API_KEY_HEADER, ...TUS_REQUEST_HEADERS]),
+      );
+      expect(await allowedOn('/metrics')).not.toContain('Upload-Offset');
+    });
+
+    // `createTusDiscovery` follows this middleware and answers it (#62).
+    it.each([
+      ['a trusted page', TRUSTED, TRUSTED],
+      ['an untrusted page', UNTRUSTED, undefined],
+    ])('passes tus discovery from %s on, with its CORS answer set', async (_, origin, allowed) => {
+      const app = appOn('public');
+      app.use((_req: unknown, res: { status: (code: number) => { end: () => void } }) => res.status(299).end());
+
+      const { headers, status } = await request(app).options(TUS_UPLOAD_PATH).set('Origin', origin);
+
+      expect(status).toBe(299);
+      expect(headers['access-control-allow-origin']).toBe(allowed);
+    });
+
+    // A TRUSTED_ORIGINS entry grants the public api, not metrics or the API
+    // document, and the operational port doesn't wait on better-auth (#1507).
+    it('gives no page, trusted or not, CORS on the operational listener, and looks nothing up', async () => {
+      const { headers, status } = await request(appOn('operational')).get('/metrics').set('Origin', TRUSTED);
+
+      expect(status).toBe(200);
+      expect(headers).not.toHaveProperty('access-control-allow-origin');
+      expect(headers).not.toHaveProperty('access-control-allow-credentials');
+      expect(isTrustedOrigin).not.toHaveBeenCalled();
     });
   });
 

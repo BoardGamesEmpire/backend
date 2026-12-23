@@ -20,7 +20,7 @@ import { markOperationalRequest } from '@bge/health';
 import type { I18nTranslations } from '@bge/i18n';
 import { ROUTE_VALIDATION_OPTIONS } from '@bge/i18n';
 import { nestLoggerFromPino } from '@bge/logger';
-import { createTusDiscovery, isTusDiscovery, isTusUploadPath, TUS_REQUEST_HEADERS, TusUploadServer } from '@bge/media';
+import { createTusDiscovery, TusUploadServer } from '@bge/media';
 import { permissionGraphFlushPatterns } from '@bge/permissions';
 import { createWebClient } from '@bge/web-client';
 import { Logger, RequestMethod } from '@nestjs/common';
@@ -28,7 +28,6 @@ import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import compression from 'compression';
-import type { Request } from 'express';
 import { I18nService } from 'nestjs-i18n';
 import { Logger as PinoLogger } from 'nestjs-pino';
 import type { Server } from 'node:http';
@@ -47,7 +46,7 @@ import type { ServerNames } from './app/lib/host-rule';
 import { allowsEveryHost, createHostRule } from './app/lib/host-rule';
 import { createOperationalGate, OPERATIONAL_PATHS } from './app/lib/operational-gate';
 import { createSourceRule } from './app/lib/operational-sources';
-import { ALLOWED_HEADERS, allOf, createOriginCheck } from './app/lib/origin-check';
+import { allOf, createOriginCheck } from './app/lib/origin-check';
 import { PATHS_WITHOUT_QUERY } from './app/lib/paths-without-query';
 import { RouteValidationPipe } from './app/lib/route-validation.pipe';
 import { createSecurityHeaders } from './app/lib/security-headers';
@@ -171,22 +170,8 @@ async function bootstrap() {
     .use(compression())
     .setGlobalPrefix(globalPrefix, { exclude: unprefixedRoutes })
     // Also ahead of the better-auth mount, so `/api/auth/*` answers by the same
-    // options (#1507). A browser's preflight for a tus upload asks to send tus's
-    // headers. A discovery request gets its CORS headers here too, and is passed
-    // on to be answered below, where any other OPTIONS request is answered here
-    // (#62).
-    .enableCors((req: Request, callback) =>
-      callback(
-        null,
-        isTusUploadPath(req.path)
-          ? {
-              ...originCheck.cors,
-              allowedHeaders: [...ALLOWED_HEADERS, ...TUS_REQUEST_HEADERS],
-              preflightContinue: isTusDiscovery(req),
-            }
-          : originCheck.cors,
-      ),
-    );
+    // options (#1507).
+    .enableCors(originCheck.httpCors);
 
   // tus protocol discovery, a plain OPTIONS request on the upload route (#62).
   // Right after CORS, which passes it on with the headers a page on another

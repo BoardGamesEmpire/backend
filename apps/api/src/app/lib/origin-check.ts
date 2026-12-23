@@ -1,9 +1,12 @@
 import { API_KEY_HEADER } from '@bge/actor-context-transport';
 import type { AuthService } from '@bge/auth';
+import { isOperationalRequest } from '@bge/health';
 import type { I18nPath } from '@bge/i18n';
 import { logFailure } from '@bge/logger';
+import { isTusDiscovery, isTusUploadPath, TUS_REQUEST_HEADERS } from '@bge/media';
 import { Logger } from '@nestjs/common';
-import type { CorsOptions } from '@nestjs/common/interfaces/external/cors-options.interface';
+import type { CorsOptions, CorsOptionsDelegate } from '@nestjs/common/interfaces/external/cors-options.interface';
+import type { Request } from 'express';
 import type { HostCheck } from './host-check';
 import { createRefusalLog, LOG_WINDOW_MS } from './refusal-log';
 
@@ -14,7 +17,7 @@ const REFUSAL_MESSAGE_KEY: I18nPath = 'errors.origin.not_allowed';
  * What a page may send. A browser preflights `If-Range` and any `Range` but
  * `bytes=a-` or `bytes=a-b`, so a download can resume cross-origin (#62).
  */
-export const ALLOWED_HEADERS: readonly string[] = [
+const ALLOWED_HEADERS: readonly string[] = [
   'Content-Type',
   'Authorization',
   'X-Requested-With',
@@ -42,8 +45,16 @@ export interface OriginCheck {
   /** Refuses a Socket.IO handshake a page on an untrusted origin opens. */
   readonly allowRequest: AllowRequest;
 
-  /** For the Express app and Socket.IO's polling transport alike. */
+  /** For Socket.IO's polling transport, and the Express app's public listener. */
   readonly cors: CorsOptions;
+
+  /**
+   * For the Express app: {@link cors} on the public listener, and no CORS at
+   * all on the operational one, which serves scrapers and probes, not pages
+   * on other sites (#1507). A `TRUSTED_ORIGINS` entry grants the public api
+   * only. The upload route also takes tus's headers (#62).
+   */
+  readonly httpCors: CorsOptionsDelegate<Request>;
 }
 
 /**
@@ -94,6 +105,39 @@ export function createOriginCheck({ auth, render, logger = new Logger('OriginChe
     }
   };
 
+  const cors: CorsOptions = {
+    // An empty list, never `false`: on a falsy answer `cors` sets no header
+    // at all, `Vary` included, and hands a preflight on to the routes (#1507).
+    origin: async (origin, callback) => {
+      const trusted = origin !== undefined && (await answerOf(auth.isTrustedOrigin(origin))) === true;
+      callback(null, trusted ? origin : []);
+    },
+    credentials: true,
+    methods: ['GET', 'PATCH', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'HEAD'],
+    allowedHeaders: [...ALLOWED_HEADERS],
+    // A browser shows a script only these, beyond the safelisted few. `Date`
+    // lets a page measure its clock against the server's (#202), the two
+    // `Retry-After` headers say how long a rate limit lasts, and the rest let
+    // a download resume (#62).
+    exposedHeaders: ['Date', 'Retry-After', 'X-Retry-After', 'Accept-Ranges', 'Content-Range', 'ETag'],
+  };
+
+  // A browser's preflight for a tus upload asks to send tus's headers. A
+  // discovery request gets its CORS headers here too, and is passed on for
+  // `createTusDiscovery`, where any other OPTIONS request is answered here (#62).
+  const publicCors = (req: Request): CorsOptions =>
+    isTusUploadPath(req.path)
+      ? {
+          ...cors,
+          allowedHeaders: [...ALLOWED_HEADERS, ...TUS_REQUEST_HEADERS],
+          preflightContinue: isTusDiscovery(req),
+        }
+      : cors;
+
+  // `false` here is meant: no header at all, and no trust lookup, so nothing
+  // on the operational port waits on better-auth's start either (#1507).
+  const noCors: CorsOptions = { origin: false };
+
   return {
     allowRequest: async (req, callback) => {
       const trusted = await answerOf(auth.isTrustedHandshake(req.headers));
@@ -111,22 +155,8 @@ export function createOriginCheck({ auth, render, logger = new Logger('OriginChe
       callback(refusal(), false);
     },
 
-    cors: {
-      // An empty list, never `false`: on a falsy answer `cors` sets no header
-      // at all, `Vary` included, and hands a preflight on to the routes (#1507).
-      origin: async (origin, callback) => {
-        const trusted = origin !== undefined && (await answerOf(auth.isTrustedOrigin(origin))) === true;
-        callback(null, trusted ? origin : []);
-      },
-      credentials: true,
-      methods: ['GET', 'PATCH', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'HEAD'],
-      allowedHeaders: [...ALLOWED_HEADERS],
-      // A browser shows a script only these, beyond the safelisted few. `Date`
-      // lets a page measure its clock against the server's (#202), the two
-      // `Retry-After` headers say how long a rate limit lasts, and the rest let
-      // a download resume (#62).
-      exposedHeaders: ['Date', 'Retry-After', 'X-Retry-After', 'Accept-Ranges', 'Content-Range', 'ETag'],
-    },
+    cors,
+    httpCors: (req, callback) => callback(null, isOperationalRequest(req) ? noCors : publicCors(req)),
   };
 }
 

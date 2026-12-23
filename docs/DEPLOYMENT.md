@@ -267,6 +267,7 @@ A web page may sign in, read the api's answers and open a Socket.IO connection o
 - **To serve a web client from somewhere else**, such as a CDN, add its origin to `TRUSTED_ORIGINS`, for example `https://app.example`. Its pages can then send an API key too, in `x-api-key`. A browser sends the session cookie only to the same site (`SameSite=Lax`), so a client that signs in by cookie needs an address under the same domain as the api's, such as `app.example.com` beside `bge.example.com`.
 - **`localhost` is not trusted by default in production**, unlike in the Host check above. To sign in at `http://localhost:33333` on a server whose `BETTER_AUTH_URL` is another address, list it.
 - **A refused connection** answers with the code `ORIGIN_NOT_ALLOWED`, a 403 on polling and a 400 on a websocket, and the api logs the origin to add. An ordinary request from another origin still runs, but its answer carries no `Access-Control-Allow-Origin`, so the browser keeps it from the page.
+- **The grant covers the public port only.** The [operational port](#the-operational-port) sends no CORS headers to any page, so a page at a trusted origin can't read metrics, the health report or the API document from a browser on an allowed network.
 - **Native apps and scripts** are unaffected when they send no `Origin`, as the official app and most scripts don't. An app built on a web view, or on a framework that fills `Origin` in, is held to the same rule as a page. If its live updates fail while the rest works, the api's log names the origin to add.
 
 ## Upload limits
