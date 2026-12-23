@@ -9,6 +9,12 @@ export enum LiveEvents {
    */
   Subscribe = 'subscribe',
   Unsubscribe = 'unsubscribe',
+  /**
+   * A short-lived notice to the others following a live topic the socket already follows, such as that its user is
+   * typing: `{ topic, name, correlationId? }` (#1549). Never stored. Answered only when refused, on `exception`. A
+   * client may send one every 3 seconds per live topic and name; the server drops repeats sooner than 2.5 seconds.
+   */
+  Signal = 'signal',
   Subscribed = 'topic:subscribed',
   Revoked = 'topic:revoked',
   State = 'topic:state',
@@ -24,6 +30,9 @@ export const MAX_LIVE_TOPICS_PER_SOCKET = 200;
 
 /** The longest live topic string a client may send, in characters (#1533). */
 export const MAX_LIVE_TOPIC_LENGTH = 256;
+
+/** The longest signal name a client may send, in characters (#1549). */
+export const MAX_LIVE_SIGNAL_NAME_LENGTH = 64;
 
 /** What a live topic's frame carries: the live topic it belongs to and its payload (#1533). */
 export interface LiveFrame<Data> {

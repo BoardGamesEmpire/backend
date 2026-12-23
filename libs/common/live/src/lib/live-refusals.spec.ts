@@ -4,12 +4,16 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   isRefusal,
+  LIVE_SIGNAL_INVALID,
   LIVE_TOPIC_INVALID,
   LIVE_TOPIC_LIMIT_REACHED,
+  LIVE_TOPIC_NOT_FOLLOWED,
   LIVE_TOPIC_NOT_FOUND,
   LIVE_TOPIC_UNAVAILABLE,
+  liveSignalInvalid,
   liveTopicInvalid,
   liveTopicLimitReached,
+  liveTopicNotFollowed,
   liveTopicNotFound,
   liveTopicUnavailable,
 } from './live-refusals';
@@ -73,6 +77,40 @@ describe('the refusals of the live namespace (#1533)', () => {
     );
   });
 
+  it('a signal the live topic does not take is 400 LIVE_SIGNAL_INVALID (#1549)', () => {
+    const refusal = liveSignalInvalid();
+
+    expect(refusal.getStatus()).toBe(400);
+    expect(refusal.getResponse()).toEqual({
+      statusCode: 400,
+      error: 'Bad Request',
+      code: 'LIVE_SIGNAL_INVALID',
+      message: t('errors.live_topic.signal_invalid'),
+    });
+  });
+
+  it('a signal to a live topic the socket does not follow is 409 LIVE_TOPIC_NOT_FOLLOWED (#1549)', () => {
+    const refusal = liveTopicNotFollowed();
+
+    expect(refusal.getStatus()).toBe(409);
+    expect(refusal.getResponse()).toEqual({
+      statusCode: 409,
+      error: 'Conflict',
+      code: 'LIVE_TOPIC_NOT_FOLLOWED',
+      message: t('errors.live_topic.not_followed'),
+    });
+  });
+
+  // `t()` only names a catalog key, so the copy is read from the shipped catalog itself.
+  it('says what to do about a signal that is refused (#1549)', () => {
+    const catalog = JSON.parse(readFileSync(join(I18N_CATALOG_DIR, 'en', 'errors.json'), 'utf8')) as {
+      live_topic: { not_followed: string; signal_invalid: string };
+    };
+
+    expect(catalog.live_topic.signal_invalid).toBe("This live topic doesn't take that signal.");
+    expect(catalog.live_topic.not_followed).toBe('Follow this live topic before you send a signal to it.');
+  });
+
   // A caller that needs only the code reads the constant, rather than building an exception to read it from (#1534).
   it('exports each stable code as the refusal carries it (#1534)', () => {
     expect([
@@ -80,7 +118,16 @@ describe('the refusals of the live namespace (#1533)', () => {
       liveTopicInvalid().code,
       liveTopicLimitReached(1).code,
       liveTopicUnavailable().code,
-    ]).toEqual([LIVE_TOPIC_NOT_FOUND, LIVE_TOPIC_INVALID, LIVE_TOPIC_LIMIT_REACHED, LIVE_TOPIC_UNAVAILABLE]);
+      liveSignalInvalid().code,
+      liveTopicNotFollowed().code,
+    ]).toEqual([
+      LIVE_TOPIC_NOT_FOUND,
+      LIVE_TOPIC_INVALID,
+      LIVE_TOPIC_LIMIT_REACHED,
+      LIVE_TOPIC_UNAVAILABLE,
+      LIVE_SIGNAL_INVALID,
+      LIVE_TOPIC_NOT_FOLLOWED,
+    ]);
   });
 });
 

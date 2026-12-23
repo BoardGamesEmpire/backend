@@ -1,4 +1,4 @@
-import type { LiveTopicAffectedBy, LiveTopicType } from '@bge/live';
+import type { LiveTopicAffectedBy, LiveTopicSignals, LiveTopicType } from '@bge/live';
 import { RegisterLiveTopicType } from '@bge/live';
 import type { OnModuleInit } from '@nestjs/common';
 import { Injectable } from '@nestjs/common';
@@ -39,7 +39,7 @@ export class LiveTopicRegistry implements OnModuleInit {
       const instance: unknown = wrapper.instance;
       if (!isLiveTopicType(instance)) {
         throw new Error(
-          `${wrapper.name} is marked with @RegisterLiveTopicType() but is not a live topic type. It needs a non-empty name, parse and authorize methods, and affectedBy as an array of { event, targets } entries, each with a string event and a targets function.`,
+          `${wrapper.name} is marked with @RegisterLiveTopicType() but is not a live topic type. It needs a non-empty name, parse and authorize methods, affectedBy as an array of { event, targets } entries, each with a string event and a targets function, and, if it takes signals, signals with a decide method and a non-empty array of non-empty names.`,
         );
       }
 
@@ -130,6 +130,19 @@ function isAffectedBy(value: unknown): value is LiveTopicAffectedBy {
   );
 }
 
+function isSignals(value: unknown): value is LiveTopicSignals {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'decide' in value &&
+    typeof value.decide === 'function' &&
+    'names' in value &&
+    Array.isArray(value.names) &&
+    value.names.length > 0 &&
+    value.names.every((name: unknown) => typeof name === 'string' && name.length > 0)
+  );
+}
+
 /** Checks every member a live topic type claims, since a marked provider's shape is not checked anywhere else (#1533). */
 function isLiveTopicType(value: unknown): value is LiveTopicType {
   return (
@@ -144,6 +157,7 @@ function isLiveTopicType(value: unknown): value is LiveTopicType {
     typeof value.authorize === 'function' &&
     'affectedBy' in value &&
     Array.isArray(value.affectedBy) &&
-    value.affectedBy.every(isAffectedBy)
+    value.affectedBy.every(isAffectedBy) &&
+    (!('signals' in value) || value.signals === undefined || isSignals(value.signals))
   );
 }

@@ -12,6 +12,7 @@ Event chat is the first feature that needs the server to push shared content to 
 - **Payloads are hints where they can be.** Catalog, notification and import topics carry ids, and the client re-fetches over REST, which applies the normal permissions. Chat carries the message itself, so for chat the room check and eviction are what keep it private.
 - **Connection state recovery is off for the whole server.** Socket.IO would restore a recovered socket's rooms and replay missed packets without any check running again, and the option is per server, not per namespace. A reconnecting client re-subscribes and catches up over REST from its last cursor.
 - **Processes without a socket server publish through `@socket.io/redis-streams-emitter`**, matching the Redis streams adapter, through the same `publish` contract.
+- **A signal is relayed, never stored.** A client may send `signal { topic, name }` on a live topic it already follows. The type names the signals it takes and decides each one as the sender, and the server relays it to everyone else there. Writes still go through REST, and the server drops repeats so that a signal can't crowd the shared stream.
 
 ## Considered options
 

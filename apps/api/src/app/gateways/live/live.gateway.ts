@@ -1,19 +1,23 @@
 import { AuthService } from '@bge/auth';
 import { CodedHttpException } from '@bge/i18n';
-import type { LiveSubscribed } from '@bge/live';
+import type { LiveSignalVerdict, LiveSubscribed } from '@bge/live';
 import {
   isRefusal,
   LIVE_NAMESPACE,
   LIVE_TOPIC_UNAVAILABLE,
   LiveEvents,
+  liveSignalInvalid,
   liveTopicInvalid,
   liveTopicLimitReached,
+  liveTopicNotFollowed,
+  liveTopicNotFound,
   liveTopicRoom,
   liveTopicUnavailable,
   MAX_LIVE_TOPICS_PER_SOCKET,
 } from '@bge/live';
 import { LivePresenceRecorder } from '@bge/live-emitter';
 import { logFailure } from '@bge/logger';
+import type { BaseClientData } from '@bge/shared';
 import { DEFAULT_THROTTLER_NAME } from '@bge/throttling';
 import type { HttpException } from '@nestjs/common';
 import { Logger, UseFilters, UsePipes } from '@nestjs/common';
@@ -25,11 +29,12 @@ import { WsFrameScope } from '../base/ws-frame-scope';
 import { WsTranslator } from '../base/ws-translator';
 import { WsValidationPipe } from '../base/ws-validation.pipe';
 import { isRefused } from '../filters';
-import { SubscribeLiveTopicDto, UnsubscribeLiveTopicDto } from './dto/live-topic-frame.dto';
+import { LiveSignalDto, SubscribeLiveTopicDto, UnsubscribeLiveTopicDto } from './dto/live-topic-frame.dto';
 import { LiveFrameArrival, LiveFrameOrder } from './live-frame-order';
 import { LiveFrameFilter } from './live-frame.filter';
 import { followedLiveTopics } from './live-recheck-targets';
 import { LiveRecheck } from './live-recheck.service';
+import { LiveSignalInterval } from './live-signal-interval';
 import type { InFlightSubscribe } from './live-subscriptions';
 import { LiveSubscriptions } from './live-subscriptions';
 import { LiveTopicRegistry } from './live-topic.registry';
@@ -47,6 +52,13 @@ import { SocketLivePublisher } from './socket-live.publisher';
 const LIVE_FRAMES_PER_WINDOW = 2 * MAX_LIVE_TOPICS_PER_SOCKET;
 
 /**
+ * How many signals one user may send in a throttle window, across all their
+ * sockets (#1549): a guard against floods, above what a client typing in
+ * several chats sends. The interval, not this, keeps repeats off the stream.
+ */
+const LIVE_SIGNALS_PER_WINDOW = 120;
+
+/**
  * How many times a subscribe asks its live topic's type before it gives up
  * (#1534). It asks again whenever a re-check began while it waited for an
  * answer, an allow or a refusal, since that answer may be older than the
@@ -60,12 +72,12 @@ const LIVE_SUBSCRIBE_ATTEMPTS = 3;
 type SubscribeAnswer =
   { readonly allowed: true; readonly state: unknown } | { readonly allowed: false; readonly refusal: HttpException };
 
-/** The live handlers' own limit on the `default` tier, in place of the app's (#1533). */
+/** The subscribe and unsubscribe handlers' own limit on the `default` tier, in place of the app's (#1533). */
 const liveFrameThrottle = (): MethodDecorator =>
   Throttle({ [DEFAULT_THROTTLER_NAME]: { limit: LIVE_FRAMES_PER_WINDOW } });
 
 /**
- * The validation both frames get (#1533). WsValidationPipe leaves a
+ * The validation every live frame gets (#1533). WsValidationPipe leaves a
  * decorator's catalog marker for WsErrorFilter to translate in the frame's
  * locale (#180). Unlike the search frames, no implicit conversion: it would
  * turn a non-string live topic such as `42` into `'42'` before `IsString` saw
@@ -83,21 +95,23 @@ const liveFramePipe = (): WsValidationPipe =>
   });
 
 /**
- * The live namespace, where a client follows live topics (#1533). The
- * gateway is the boundary: a socket joins a live topic's room only after the
- * live topic type that owns it allowed the subscriber, and the publisher emits
- * to that room alone, so nothing else hears it.
+ * The live namespace, where a client follows live topics (#1533) and sends
+ * signals on the ones it follows (#1549). The gateway is the boundary: a
+ * socket joins a live topic's room only after the live topic type that owns it
+ * allowed the subscriber, and the publisher emits to that room alone, so
+ * nothing else hears it.
  *
- * Neither handler carries `@CheckPolicies`. Whether a subscriber may follow a
- * live topic depends on the resource it names, which only its type can judge,
- * so the type decides, as the subscriber (#1533). `PoliciesGuard`, inherited
- * from `AuthenticatedGateway`, lets a handler with no policy through; the
- * session, throttle and frame-scope guards still run on every frame. The
- * throttle counts the live frames against a limit of their own, sized to the
- * cap rather than the app's default.
+ * No handler carries `@CheckPolicies`. Whether a subscriber may follow a live
+ * topic, or send a signal on one, depends on the resource it names, which only
+ * its type can judge, so the type decides, as the subscriber (#1533, #1549).
+ * `PoliciesGuard`, inherited from `AuthenticatedGateway`, lets a handler with
+ * no policy through; the session, throttle and frame-scope guards still run on
+ * every frame. The throttle counts the live frames against limits of their
+ * own: subscribes and unsubscribes sized to the cap rather than the app's
+ * default, and signals to a flood's worth.
  *
- * `LiveFrameOrder` keeps each socket's frames in the order it sent them. Every
- * frame it numbers is ended once: by its handler, or, when a guard or the pipe
+ * `LiveFrameOrder` keeps each socket's subscribes and unsubscribes in the order
+ * it sent them. Every frame it numbers is ended once: by its handler, or, when a guard or the pipe
  * refuses it first, by `LiveFrameFilter`, bound here in place of
  * `WsErrorFilter`.
  *
@@ -127,6 +141,7 @@ export class LiveGateway extends AuthenticatedGateway {
     private readonly publisher: SocketLivePublisher,
     private readonly recheck: LiveRecheck,
     private readonly registry: LiveTopicRegistry,
+    private readonly signalInterval: LiveSignalInterval,
     private readonly subscriptions: LiveSubscriptions,
     translator: WsTranslator,
   ) {
@@ -145,7 +160,7 @@ export class LiveGateway extends AuthenticatedGateway {
     this.presence.attach(namespace);
   }
 
-  /** Numbers the connection's live frames as they arrive, so the handlers can tell their order (#1533). */
+  /** Numbers the connection's subscribes and unsubscribes as they arrive, so their handlers can tell their order (#1533). */
   override handleConnection(client: Socket): void {
     super.handleConnection(client);
     this.order.watch(client);
@@ -217,6 +232,69 @@ export class LiveGateway extends AuthenticatedGateway {
     } finally {
       this.order.release(client, arrival);
     }
+  }
+
+  /**
+   * A short-lived notice to the others following a live topic, such as that
+   * the sender is typing (#1549). Nothing is stored, and only a refusal is
+   * answered. In order: the live topic has a type, the type takes a signal of
+   * this name, and the socket follows the live topic, which is its own state
+   * and says nothing of it. A repeat inside the interval is then dropped, with
+   * nothing asked of its type. The type decides the rest as the sender, since
+   * following the live topic says only that they could read it when they
+   * subscribed.
+   *
+   * A signal is not numbered by `LiveFrameOrder`: it changes no subscription,
+   * so it can neither overtake a subscribe nor be overtaken.
+   */
+  @Throttle({ [DEFAULT_THROTTLER_NAME]: { limit: LIVE_SIGNALS_PER_WINDOW } })
+  @UsePipes(liveFramePipe())
+  @SubscribeMessage(LiveEvents.Signal)
+  async signal(@ConnectedSocket() client: Socket, @MessageBody() dto: LiveSignalDto): Promise<void> {
+    const { name, topic } = dto;
+    const resolved = this.registry.resolve(topic);
+    if (!resolved) {
+      throw liveTopicInvalid();
+    }
+
+    const { signals } = resolved.type;
+    if (!signals?.names.includes(name)) {
+      throw liveSignalInvalid();
+    }
+
+    const room = liveTopicRoom(topic);
+    if (!client.rooms.has(room)) {
+      throw liveTopicNotFollowed();
+    }
+
+    const { actor, sessionId, userId }: BaseClientData = client.data;
+    if (!this.signalInterval.claim(userId, topic, name)) {
+      return;
+    }
+
+    const verdict: LiveSignalVerdict = await signals.decide({
+      name,
+      params: resolved.params,
+      subscriber: { actor, sessionId, userId },
+    });
+
+    if (verdict.outcome === 'refuse') {
+      throw verdict.refusal === 'not-found' ? liveTopicNotFound() : verdict.refusal;
+    }
+
+    if (verdict.outcome === 'drop') {
+      return;
+    }
+
+    // Checked with no await before the emit: the socket may have unsubscribed, been taken out by a re-check, or gone
+    // while its type decided. A socket being refused is still connected while its `auth:error` flushes (#1535).
+    if (!client.connected || isRefused(client) || !client.rooms.has(room)) {
+      this.logger.debug(`Live signal dropped, socket no longer follows: socketId=${client.id} topic=${topic}`);
+
+      return;
+    }
+
+    this.publisher.relay(topic, verdict.frame, verdict.data, userId);
   }
 
   /** The subscribe, once it has its turn: recorded as pending for the cap while it is checked and joined. */

@@ -1,8 +1,14 @@
 import { AuthService } from '@bge/auth';
 import { databaseUnreachable } from '@bge/database/testing';
-import { DatabaseUnavailableException } from '@bge/i18n';
-import type { LiveAuthorization, LivePublisher, LiveSubscribed } from '@bge/live';
-import { LiveEvents, liveTopicRoom, MAX_LIVE_TOPIC_LENGTH, MAX_LIVE_TOPICS_PER_SOCKET } from '@bge/live';
+import { CodedHttpException, DatabaseUnavailableException, t } from '@bge/i18n';
+import type { LiveAuthorization, LivePublisher, LiveSignalVerdict, LiveSubscribed } from '@bge/live';
+import {
+  LiveEvents,
+  liveTopicRoom,
+  MAX_LIVE_SIGNAL_NAME_LENGTH,
+  MAX_LIVE_TOPIC_LENGTH,
+  MAX_LIVE_TOPICS_PER_SOCKET,
+} from '@bge/live';
 import { PoliciesGuard } from '@bge/permissions';
 import type { WsErrorPayload } from '@bge/shared';
 import { WsErrorEvents } from '@bge/shared';
@@ -14,9 +20,11 @@ import type { Namespace } from 'socket.io';
 import type { Socket as ClientSocket } from 'socket.io-client';
 import { endSessionOnEveryNamespace } from '../base/authenticated.gateway';
 import { LiveFrameOrder } from './live-frame-order';
+import { LiveRecheck } from './live-recheck.service';
+import { LiveSignalInterval } from './live-signal-interval';
 import { SocketLivePublisher } from './socket-live.publisher';
 import type { Frame, LiveHarness, NoteState, NoteTopicType, SubscribeAnswer } from './testing/live-harness';
-import { noteTopic, PublishingFeature, sessionIdOf, startLiveHarness, until } from './testing/live-harness';
+import { noteTopic, PublishingFeature, sessionIdOf, SHARED, startLiveHarness, until } from './testing/live-harness';
 
 const OWNER = 'user-owner';
 const OTHER = 'user-other';
@@ -673,9 +681,9 @@ describe('LiveGateway (over a real socket) (#1533)', () => {
   // LiveFrameFilter is tried before it, and an interceptor that swallows the
   // pipe's refusal keeps it from any filter; either leaves the frame in
   // flight, and the socket holds every later live topic for good (#1533).
-  describe('every way a live frame ends (#1533)', () => {
+  describe('every way a subscribe or unsubscribe ends (#1533)', () => {
     /**
-     * Fails unless every live frame the socket has sent has ended. A frame
+     * Fails unless every subscribe and unsubscribe the socket has sent has ended. A frame
      * still in flight keeps the live topic of any frame sent after it held,
      * so once a probe unsubscribe sent now is handled, the socket must come
      * to hold nothing. Waits on the probe alone, never on the frame's answer,
@@ -825,6 +833,475 @@ describe('LiveGateway (over a real socket) (#1533)', () => {
       });
       expect(membersOf(topic)).toEqual([]);
       expect(socket.connected).toBe(true);
+    });
+  });
+
+  // A signal is relayed, never stored (#1549): the gateway checks the room and
+  // drops repeats, the live topic's type decides, and everyone else following
+  // the live topic hears it.
+  describe('a signal (#1549)', () => {
+    /**
+     * A live topic of its own for each test, which everyone may follow. The
+     * interval that drops repeats is kept per user, live topic and signal, and
+     * lasts past a test.
+     */
+    const freshTopic = (): string => noteTopic(SHARED, `signal-${randomUUID()}`);
+
+    const ping = (socket: ClientSocket, topic: string, correlationId?: string): void => {
+      socket.emit(LiveEvents.Signal, { correlationId, name: 'ping', topic });
+    };
+
+    const nextRefusal = (socket: ClientSocket): Promise<WsErrorPayload> =>
+      new Promise((resolve) => socket.once(WsErrorEvents.Exception, resolve));
+
+    const nextPing = (socket: ClientSocket): Promise<unknown> =>
+      new Promise((resolve) => socket.once('note:pinged', resolve));
+
+    const pingsIn = (frames: readonly Frame[]): unknown[] =>
+      frames.filter(({ event }) => event === 'note:pinged').map(({ args }) => args[0]);
+
+    const exceptionsIn = (frames: readonly Frame[]): unknown[] =>
+      frames.filter(({ event }) => event === WsErrorEvents.Exception).map(({ args }) => args[0]);
+
+    /** The signaller and someone to hear it, both following `topic`. */
+    const signallerAndListener = async (topic: string, userId = OWNER): Promise<[ClientSocket, ClientSocket]> => {
+      const [signaller, listener] = await Promise.all([connectedAs(userId), connectedAs(OTHER)]);
+      await subscribed(signaller, topic);
+      await subscribed(listener, topic);
+
+      return [signaller, listener];
+    };
+
+    /**
+     * Holds the next `decide` until `release` is called, then answers with
+     * `answer`, the type's own answer by default. `started` resolves once it
+     * is held, and `decided` once it has answered or thrown and the handler
+     * has had a turn to act on it.
+     */
+    const holdNextDecide = (answer?: () => Promise<LiveSignalVerdict>) => {
+      let release: () => void = () => undefined;
+      let markStarted: () => void = () => undefined;
+      let markDecided: () => void = () => undefined;
+      const started = new Promise<void>((resolve) => (markStarted = resolve));
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const decided = new Promise<void>((resolve) => (markDecided = resolve));
+      const signals = note.signals;
+      const decide = signals.decide.bind(signals);
+
+      const spy = jest.spyOn(signals, 'decide').mockImplementationOnce(async (signal) => {
+        markStarted();
+        await gate;
+
+        try {
+          return await (answer ? answer() : decide(signal));
+        } finally {
+          setImmediate(markDecided);
+        }
+      });
+
+      return { decided, release: () => release(), spy, started };
+    };
+
+    it('relays a signal to everyone else on the live topic, as { topic, data }, and to no socket of the sender (#1549)', async () => {
+      const topic = freshTopic();
+      const [signaller, listener] = await signallerAndListener(topic);
+      const secondTab = await connectedAs(OWNER);
+      await subscribed(secondTab, topic);
+      const [heard, own, second] = [framesOf(listener), framesOf(signaller), framesOf(secondTab)];
+
+      const relayed = nextPing(listener);
+      ping(signaller, topic);
+      expect(await relayed).toEqual({ topic, data: { userId: OWNER } });
+      await Promise.all([
+        sentinel(listener, OTHER),
+        new Promise<void>((resolve) => {
+          secondTab.once('after', () => resolve());
+          publisher.publish(topic, 'after', {});
+        }),
+      ]);
+
+      expect(pingsIn(heard)).toHaveLength(1);
+      // The second tab is following, as the publish shows, and still heard no ping.
+      expect(second.map(({ event }) => event)).not.toContain('note:pinged');
+      expect(own.map(({ event }) => event)).not.toContain('note:pinged');
+      expect(exceptionsIn(own)).toEqual([]);
+    });
+
+    it('asks the type as the sender, with the live topic it parsed (#1549)', async () => {
+      const topic = freshTopic();
+      const [signaller, listener] = await signallerAndListener(topic);
+
+      const relayed = nextPing(listener);
+      ping(signaller, topic);
+      await relayed;
+
+      expect(note.signalled).toEqual([
+        {
+          name: 'ping',
+          params: note.parse(topic),
+          subscriber: { actor: { kind: 'user', userId: OWNER }, sessionId: sessionIdOf(OWNER), userId: OWNER },
+        },
+      ]);
+    });
+
+    it('refuses a signal to a live topic no type offers as LIVE_TOPIC_INVALID (#1549)', async () => {
+      const socket = await connectedAs(OWNER);
+      const correlationId = randomUUID();
+      const refusal = nextRefusal(socket);
+
+      ping(socket, 'chess:1', correlationId);
+
+      expect(await refusal).toEqual({
+        statusCode: 400,
+        error: 'Bad Request',
+        code: 'LIVE_TOPIC_INVALID',
+        message: INVALID,
+        pattern: 'signal',
+        correlationId,
+      });
+      expect(note.signalled).toEqual([]);
+    });
+
+    // Judged before the room, so it doesn't matter here that nothing was subscribed.
+    it('refuses a signal the type does not take as LIVE_SIGNAL_INVALID (#1549)', async () => {
+      const socket = await connectedAs(OWNER);
+      const correlationId = randomUUID();
+      const refusal = nextRefusal(socket);
+
+      socket.emit(LiveEvents.Signal, { correlationId, name: 'wave', topic: freshTopic() });
+
+      expect(await refusal).toEqual({
+        statusCode: 400,
+        error: 'Bad Request',
+        code: 'LIVE_SIGNAL_INVALID',
+        message: "This live topic doesn't take that signal.",
+        pattern: 'signal',
+        correlationId,
+      });
+      expect(note.signalled).toEqual([]);
+    });
+
+    it('refuses every signal to a type that takes none (#1549)', async () => {
+      const topic = freshTopic();
+      const socket = await connectedAs(OWNER);
+      await subscribed(socket, topic);
+      jest.replaceProperty(note, 'signals', undefined as never);
+      const refusal = nextRefusal(socket);
+
+      ping(socket, topic);
+
+      expect(await refusal).toMatchObject({ statusCode: 400, code: 'LIVE_SIGNAL_INVALID' });
+    });
+
+    it('refuses a signal to a live topic the socket does not follow as LIVE_TOPIC_NOT_FOLLOWED, whether or not it may (#1549)', async () => {
+      const socket = await connectedAs(OWNER);
+      const answers: WsErrorPayload[] = [];
+
+      for (const topic of [freshTopic(), noteTopic(OTHER, 'diary')]) {
+        const refusal = nextRefusal(socket);
+        ping(socket, topic, randomUUID());
+        answers.push(await refusal);
+      }
+
+      for (const answer of answers) {
+        expect(answer).toMatchObject({
+          statusCode: 409,
+          code: 'LIVE_TOPIC_NOT_FOLLOWED',
+          message: 'Follow this live topic before you send a signal to it.',
+          pattern: 'signal',
+        });
+      }
+
+      expect(note.signalled).toEqual([]);
+    });
+
+    // A signal that never got past the room holds nothing back.
+    it('relays at once a signal sent after following, when one before it was not followed (#1549)', async () => {
+      const topic = freshTopic();
+      const [signaller, listener] = await Promise.all([connectedAs(OWNER), connectedAs(OTHER)]);
+      await subscribed(listener, topic);
+      const refusal = nextRefusal(signaller);
+      ping(signaller, topic);
+      await refusal;
+      await subscribed(signaller, topic);
+
+      const relayed = nextPing(listener);
+      ping(signaller, topic);
+
+      expect(await relayed).toEqual({ topic, data: { userId: OWNER } });
+    });
+
+    /** Waits until the interval has been asked `count` times, which is when a dropped signal is done with. */
+    const claims = () => {
+      const claim = jest.spyOn(app.get(LiveSignalInterval), 'claim');
+
+      return async (count: number): Promise<unknown[]> => {
+        await until(() => claim.mock.results.length === count);
+
+        return claim.mock.results.map(({ value }) => value);
+      };
+    };
+
+    it('drops a repeat sooner than the interval, with no answer and nothing asked (#1549)', async () => {
+      const topic = freshTopic();
+      const [signaller, listener] = await signallerAndListener(topic);
+      const claimed = claims();
+      const [own, heard] = [framesOf(signaller), framesOf(listener)];
+
+      const relayed = nextPing(listener);
+      ping(signaller, topic);
+      await relayed;
+      ping(signaller, topic, randomUUID());
+
+      expect(await claimed(2)).toEqual([true, false]);
+      await Promise.all([sentinel(signaller, OWNER), sentinel(listener, OTHER)]);
+      expect(pingsIn(heard)).toHaveLength(1);
+      expect(exceptionsIn(own)).toEqual([]);
+      expect(note.signalled).toHaveLength(1);
+    });
+
+    // So a client typing under a host mute is told once an interval, not at every keystroke.
+    it('tells the sender of a refused signal once an interval (#1549)', async () => {
+      const topic = freshTopic();
+      const [signaller] = await signallerAndListener(topic);
+      const claimed = claims();
+      const own = framesOf(signaller);
+      const decide = jest.spyOn(note.signals, 'decide').mockResolvedValue({ outcome: 'refuse', refusal: 'not-found' });
+
+      const refusal = nextRefusal(signaller);
+      ping(signaller, topic);
+      await refusal;
+      ping(signaller, topic);
+
+      expect(await claimed(2)).toEqual([true, false]);
+      await sentinel(signaller, OWNER);
+      expect(exceptionsIn(own)).toHaveLength(1);
+      expect(decide).toHaveBeenCalledTimes(1);
+    });
+
+    // A check that couldn't decide, as when the database is down, waits out the interval too.
+    it('answers a decide that throws, and drops the next try inside the interval (#1549)', async () => {
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      const topic = freshTopic();
+      const [signaller, listener] = await signallerAndListener(topic);
+      const claimed = claims();
+      const [own, heard] = [framesOf(signaller), framesOf(listener)];
+      const decide = jest.spyOn(note.signals, 'decide').mockRejectedValueOnce(databaseUnreachable());
+
+      const refusal = nextRefusal(signaller);
+      const correlationId = randomUUID();
+      ping(signaller, topic, correlationId);
+      expect(await refusal).toEqual({
+        statusCode: 503,
+        error: 'Service Unavailable',
+        code: 'DATABASE_UNAVAILABLE',
+        message: DATABASE_UNAVAILABLE,
+        pattern: 'signal',
+        correlationId,
+      });
+      ping(signaller, topic);
+
+      expect(await claimed(2)).toEqual([true, false]);
+      await Promise.all([sentinel(signaller, OWNER), sentinel(listener, OTHER)]);
+      expect(exceptionsIn(own)).toHaveLength(1);
+      expect(pingsIn(heard)).toEqual([]);
+      expect(decide).toHaveBeenCalledTimes(1);
+      expect(signaller.connected).toBe(true);
+    });
+
+    it.each<[string, LiveSignalVerdict, object]>([
+      [
+        "a type's not-found",
+        { outcome: 'refuse', refusal: 'not-found' },
+        { statusCode: 404, code: 'LIVE_TOPIC_NOT_FOUND', message: NOT_FOUND },
+      ],
+      [
+        "a type's own refusal, with its fields",
+        {
+          outcome: 'refuse',
+          refusal: new CodedHttpException(403, 'NOTE_LOCKED', t('common.forbidden.action'), {
+            fields: { lockedUntil: null },
+          }),
+        },
+        { statusCode: 403, code: 'NOTE_LOCKED', lockedUntil: null },
+      ],
+    ])('answers %s to the sender alone, and relays nothing (#1549)', async (_what, verdict, expected) => {
+      const topic = freshTopic();
+      const [signaller, listener] = await signallerAndListener(topic);
+      const heard = framesOf(listener);
+      jest.spyOn(note.signals, 'decide').mockResolvedValueOnce(verdict);
+      const correlationId = randomUUID();
+      const refusal = nextRefusal(signaller);
+
+      ping(signaller, topic, correlationId);
+
+      expect(await refusal).toMatchObject({ ...expected, correlationId, pattern: 'signal' });
+      await sentinel(listener, OTHER);
+      expect(heard.map(({ event }) => event)).toEqual(['sentinel']);
+    });
+
+    it('sends nothing at all for a signal the type drops (#1549)', async () => {
+      const topic = freshTopic();
+      const [signaller, listener] = await signallerAndListener(topic);
+      const third = await connectedAs(IDLE);
+      await subscribed(third, topic);
+      const [own, heard] = [framesOf(signaller), framesOf(listener)];
+      const held = holdNextDecide(async () => ({ outcome: 'drop' }));
+
+      ping(signaller, topic, randomUUID());
+      await held.started;
+      held.release();
+      await held.decided;
+      // Someone else's signal does arrive, so the listener is listening.
+      const relayed = nextPing(listener);
+      ping(third, topic);
+      await relayed;
+      await sentinel(signaller, OWNER);
+
+      expect(pingsIn(heard)).toEqual([{ topic, data: { userId: IDLE } }]);
+      expect(exceptionsIn(own)).toEqual([]);
+    });
+
+    // A user of its own for the ended session: each namespace remembers the end, and would refuse the user's next
+    // socket.
+    const ENDING = 'user-ending-mid-signal';
+
+    it.each<[string, string, (signaller: ClientSocket, topic: string) => Promise<void>]>([
+      [
+        'unsubscribed',
+        OWNER,
+        async (signaller, topic) => {
+          signaller.emit(LiveEvents.Unsubscribe, { topic });
+          await until(() => !membersOf(topic).includes(String(signaller.id)));
+        },
+      ],
+      [
+        'disconnected',
+        OWNER,
+        async (signaller, topic) => {
+          const serverSocket = harness.serverSocketOf(signaller);
+          signaller.disconnect();
+          await until(() => !serverSocket.connected && !membersOf(topic).includes(serverSocket.id));
+        },
+      ],
+      [
+        'was taken out by a re-check',
+        OWNER,
+        async (signaller, topic) => {
+          note.deny.add(`${OWNER}~${topic.split('~')[1]}`);
+          await app.get(LiveRecheck).recheck(note, [{ topic, userId: OWNER }]);
+          await until(() => !membersOf(topic).includes(String(signaller.id)));
+        },
+      ],
+      [
+        'had its session ended',
+        ENDING,
+        async (signaller, topic) => {
+          const id = String(signaller.id);
+          endSessionOnEveryNamespace({ kind: 'session', sessionId: sessionIdOf(ENDING), userId: ENDING });
+          await until(() => !membersOf(topic).includes(id));
+        },
+      ],
+    ])('relays nothing for a socket that %s while the type decided (#1549)', async (_what, userId, leave) => {
+      const topic = freshTopic();
+      const [signaller, listener] = await signallerAndListener(topic, userId);
+      const third = await connectedAs(IDLE);
+      await subscribed(third, topic);
+      const heard = framesOf(listener);
+      const held = holdNextDecide();
+
+      ping(signaller, topic);
+      await held.started;
+      await leave(signaller, topic);
+      held.release();
+      await held.decided;
+      // Someone else's signal does arrive, so the listener is listening.
+      const relayed = nextPing(listener);
+      ping(third, topic);
+      await relayed;
+
+      expect(pingsIn(heard)).toEqual([{ topic, data: { userId: IDLE } }]);
+    });
+
+    // A subscribe is numbered so that later frames can overtake it; a signal isn't one of them.
+    it("leaves a subscribe's outcome alone when a signal arrives before its answer (#1549)", async () => {
+      const topic = freshTopic();
+      const socket = await connectedAs(OWNER);
+      const held = harness.holdNextAuthorize();
+      const answer = subscribe(socket, { correlationId: randomUUID(), topic });
+      await held.started;
+      const refusal = nextRefusal(socket);
+
+      ping(socket, topic);
+
+      expect(await refusal).toMatchObject({ code: 'LIVE_TOPIC_NOT_FOLLOWED', pattern: 'signal' });
+      held.release();
+      expect(await answer).toMatchObject({ subscribed: { topic } });
+      expect(membersOf(topic)).toEqual([socket.id]);
+    });
+
+    it('refuses a malformed signal with its correlation id, without asking any type, and keeps the socket open (#1549)', async () => {
+      const parse = jest.spyOn(note, 'parse');
+      const socket = await connectedAs(OWNER);
+      const topic = freshTopic();
+      const frames = [
+        { correlationId: randomUUID(), topic },
+        { correlationId: randomUUID(), name: 42, topic },
+        { correlationId: randomUUID(), name: '', topic },
+        { correlationId: randomUUID(), name: 'x'.repeat(MAX_LIVE_SIGNAL_NAME_LENGTH + 1), topic },
+        { correlationId: randomUUID(), name: 'ping' },
+        { correlationId: randomUUID(), name: 'ping', topic: 42 },
+        { correlationId: randomUUID(), name: 'ping', topic: `note:${'x'.repeat(MAX_LIVE_TOPIC_LENGTH)}` },
+        { correlationId: randomUUID(), name: 'ping', topic, extra: true },
+        { correlationId: 'not-a-uuid', name: 'ping', topic },
+      ];
+
+      for (const frame of frames) {
+        const refusal = nextRefusal(socket);
+        socket.emit(LiveEvents.Signal, frame);
+
+        expect(await refusal).toMatchObject({
+          statusCode: 400,
+          error: 'Bad Request',
+          pattern: 'signal',
+          correlationId: frame.correlationId,
+        });
+      }
+
+      expect(parse).not.toHaveBeenCalled();
+      expect(socket.connected).toBe(true);
+    });
+
+    it.each([null, 'note:a'])(
+      'refuses a signal whose body is not an object, %p, as a 400, and keeps the socket open (#1549)',
+      async (body) => {
+        const socket = await connectedAs(OWNER);
+        const refusal = nextRefusal(socket);
+
+        socket.emit(LiveEvents.Signal, body);
+
+        expect(await refusal).toMatchObject({ statusCode: 400, pattern: 'signal' });
+        expect(socket.connected).toBe(true);
+      },
+    );
+
+    // The app's default is 20 frames per handler, which a client typing in a few chats would pass.
+    it('takes 120 signals from one user in a throttle window, and refuses the next (#1549)', async () => {
+      const topic = freshTopic();
+      const [signaller] = await signallerAndListener(topic);
+      const own = framesOf(signaller);
+
+      for (let sent = 0; sent < 120; sent++) {
+        ping(signaller, topic);
+      }
+
+      const refusal = nextRefusal(signaller);
+      const correlationId = randomUUID();
+      ping(signaller, topic, correlationId);
+
+      expect(await refusal).toMatchObject({ statusCode: 429, code: 'RATE_LIMITED', correlationId });
+      await sentinel(signaller, OWNER);
+      expect(exceptionsIn(own)).toHaveLength(1);
     });
   });
 });

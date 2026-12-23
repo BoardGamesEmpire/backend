@@ -1,5 +1,5 @@
 import { i18nValidationMessage } from '@bge/i18n';
-import { MAX_LIVE_TOPIC_LENGTH } from '@bge/live';
+import { MAX_LIVE_SIGNAL_NAME_LENGTH, MAX_LIVE_TOPIC_LENGTH } from '@bge/live';
 import { IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
 
 /**
@@ -29,6 +29,27 @@ export class UnsubscribeLiveTopicDto {
   @IsOptional()
   @IsUUID(undefined, { message: i18nValidationMessage('validation.isUUID') })
   correlationId?: string;
+
+  @IsString({ message: i18nValidationMessage('validation.isString') })
+  @MinLength(1, { message: i18nValidationMessage('validation.minLength') })
+  @MaxLength(MAX_LIVE_TOPIC_LENGTH, { message: i18nValidationMessage('validation.maxLength') })
+  topic!: string;
+}
+
+/**
+ * A short-lived notice for the others following a live topic, such as that the
+ * sender is typing (#1549). Only a refusal is answered, on `exception`, with the
+ * frame's correlation id if it carries one.
+ */
+export class LiveSignalDto {
+  @IsOptional()
+  @IsUUID(undefined, { message: i18nValidationMessage('validation.isUUID') })
+  correlationId?: string;
+
+  @IsString({ message: i18nValidationMessage('validation.isString') })
+  @MinLength(1, { message: i18nValidationMessage('validation.minLength') })
+  @MaxLength(MAX_LIVE_SIGNAL_NAME_LENGTH, { message: i18nValidationMessage('validation.maxLength') })
+  name!: string;
 
   @IsString({ message: i18nValidationMessage('validation.isString') })
   @MinLength(1, { message: i18nValidationMessage('validation.minLength') })

@@ -615,6 +615,10 @@ _Avoid_: topic on its own (that is an inbound stream entry); domain event; gatew
 The single WebSocket namespace through which a client subscribes to every live topic. Game search keeps a namespace of its own.
 _Avoid_: gateway on its own (it also names WebSocket endpoints and DataGateways)
 
+**Signal**:
+A short-lived notice one user sends to the others following a live topic, such as that they are typing. It is relayed and never stored.
+_Avoid_: domain event, notification
+
 **Host mute**:
 A host, co-host or event moderator stopping one attendee from posting in an event chat.
 _Avoid_: mute on its own
