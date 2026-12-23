@@ -797,8 +797,9 @@ async function unwritten(tx: Prisma.TransactionClient, messageId: string): Promi
  * delete anyone's message may delete it. Whether the caller may is judged
  * before whether it is deleted already, so one who may not is refused either
  * way. Of two deletes at once one writes, by the guard {@link editMessage}
- * describes. The write alone locks the message's row, and is the last
- * statement.
+ * describes. The write alone locks the message's row. Only the erasing of its
+ * reactions follows it: a reaction is added or removed under the same row's
+ * lock, so none can land in between (#1548).
  */
 async function deleteMessage(
   tx: Prisma.TransactionClient,
@@ -835,6 +836,8 @@ async function deleteMessage(
   if (count === 0) {
     return null;
   }
+
+  await tx.eventChatReaction.deleteMany({ where: { messageId } });
 
   return { before: message, after: { ...message, deletedAt }, moderated: !isOwn };
 }

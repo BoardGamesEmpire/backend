@@ -134,6 +134,7 @@ const row = (overrides: Partial<ChatMessageRow> = {}): ChatMessageRow => ({
   deletedAt: null,
   author: AUTHOR,
   replyTo: null,
+  reactions: [],
   ...overrides,
 });
 
@@ -555,6 +556,7 @@ describe('ChatMessageService.send (#1545)', () => {
         body: null,
         deletedAt: DELETED,
         mentions: [],
+        reactions: [],
       });
     });
 
@@ -1190,6 +1192,7 @@ describe('ChatMessageService.send (#1545)', () => {
         replyTo: null,
         occurrence: { id: 'occurrence-1', label: 'Day 1', startDate: STARTS, removed: false },
         mentions: [{ userId: 'ana', username: 'ana', displayName: 'Ana B' }],
+        reactions: [],
         clientRequestId: 'key-1',
         createdAt: SENT,
         editedAt: null,
@@ -2115,6 +2118,7 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
       expect(client.eventChatMessage.updateMany).not.toHaveBeenCalled();
       expect(client.eventChatMessage.delete).not.toHaveBeenCalled();
       expect(client.eventChatMessage.deleteMany).not.toHaveBeenCalled();
+      expect(client.eventChatReaction.deleteMany).not.toHaveBeenCalled();
       expect(client.$executeRaw).not.toHaveBeenCalled();
     }
   };
@@ -2230,6 +2234,7 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
       return isReread ? foundAfterWrite : foundUnderLock;
     }) as never);
     tx.eventChatMessage.updateMany.mockImplementation(step('tx: write', () => ({ count: changed })));
+    tx.eventChatReaction.deleteMany.mockImplementation(step('tx: erase reactions', () => ({ count: 0 })));
 
     tx.$queryRaw.mockImplementation((async (query: unknown) => {
       const statement = rawQueryText(query);
@@ -2354,6 +2359,7 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
         replyTo: null,
         occurrence: null,
         mentions: [],
+        reactions: [],
         clientRequestId: null,
         createdAt: SENT,
         editedAt: EDITED,
@@ -2767,6 +2773,7 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
         ...LOCKS,
         'tx: message',
         'tx: write',
+        'tx: erase reactions',
         'transaction ends',
         'emit',
         'emit',
@@ -2860,6 +2867,17 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
         ]);
       });
 
+      // In the delete's own transaction, after the write that holds the
+      // message's row, so no reaction can be added in between (#1548).
+      it("erases the message's reactions (#1548)", async () => {
+        await remove();
+
+        expect(tx.eventChatReaction.deleteMany.mock.calls).toStrictEqual([[{ where: { messageId: 'message-1' } }]]);
+        expect(order.indexOf('tx: write')).toBeLessThan(order.indexOf('tx: erase reactions'));
+        expect(order.indexOf('tx: erase reactions')).toBeLessThan(order.indexOf('transaction ends'));
+        expect(db.eventChatReaction.deleteMany).not.toHaveBeenCalled();
+      });
+
       it('reads none of the text', async () => {
         await remove();
 
@@ -2913,6 +2931,7 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
 
         await expect(remove()).resolves.toMatchObject({ body: null, deletedAt: DELETED });
         expect(order).toContain('tx: write');
+        expect(tx.eventChatReaction.deleteMany).not.toHaveBeenCalled();
         nothingEmitted();
       });
     });

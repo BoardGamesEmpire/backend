@@ -57,6 +57,14 @@ const chatMentionWireSchema = z
   })
   .readonly();
 
+/** One emoji on a message and who reacted with it. An emoji nobody holds any more is not listed (#1548). */
+const chatReactionWireSchema = z
+  .strictObject({
+    emoji: z.string().min(1),
+    userIds: z.array(z.string().min(1)).min(1).readonly(),
+  })
+  .readonly();
+
 /** A chat message as every reader of its event chat is served it. */
 const chatMessageWireSchema = z
   .strictObject({
@@ -70,6 +78,7 @@ const chatMessageWireSchema = z
     id: z.string().min(1),
     mentions: z.array(chatMentionWireSchema).readonly(),
     occurrence: chatOccurrenceTagWireSchema.nullable(),
+    reactions: z.array(chatReactionWireSchema).readonly(),
     replyTo: chatReplyToWireSchema.nullable(),
     revision: z.int().positive(),
     sequence: z.int().positive(),

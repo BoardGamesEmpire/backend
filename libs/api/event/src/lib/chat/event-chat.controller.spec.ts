@@ -32,6 +32,7 @@ const CHAT_MESSAGE: ChatMessageDto = {
   replyTo: null,
   occurrence: null,
   mentions: [],
+  reactions: [],
   clientRequestId: null,
   createdAt: new Date('2026-11-26T12:00:00.000Z'),
   editedAt: null,
