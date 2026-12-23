@@ -1,3 +1,4 @@
+import { parseNpmJson } from '@boardgamesempire/plugin-analysis';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -47,7 +48,7 @@ export const parseLockfile = (text: string): Lockfile => {
   let json: unknown;
 
   try {
-    json = JSON.parse(text);
+    json = parseNpmJson(text);
   } catch {
     throw new ToolkitError('LOCKFILE_UNSUPPORTED', LOCKFILE, 'It is not valid JSON.');
   }
