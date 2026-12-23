@@ -19,6 +19,7 @@ const row = (fields: Record<string, unknown> = {}) => ({
   allowFriendRequests: false,
   allowHouseholdInvitesFrom: Reach.Private,
   languageTag: { tag: 'pt-BR' },
+  shareTyping: false,
   showCollectionToFriends: false,
   theme: Theme.Dark,
   ...fields,
@@ -67,6 +68,7 @@ describe('UserSettingsService', () => {
         allowFriendRequests: false,
         allowHouseholdInvitesFrom: Reach.Private,
         language: 'pt-BR',
+        shareTyping: false,
         showCollectionToFriends: false,
         theme: Theme.Dark,
       });
@@ -85,9 +87,13 @@ describe('UserSettingsService', () => {
         allowFriendRequests: defaults.allowFriendRequests,
         allowHouseholdInvitesFrom: defaults.allowHouseholdInvitesFrom,
         language: defaults.languageTagId,
+        shareTyping: defaults.shareTyping,
         showCollectionToFriends: defaults.showCollectionToFriends,
         theme: defaults.theme,
       });
+      // `toEqual` takes a missing key for an undefined one, so a column the
+      // schema doesn't have would agree with a view that doesn't serve it (#1549).
+      expect(settings.shareTyping).toBe(true);
       expect(db.userPreferences.upsert).not.toHaveBeenCalled();
     });
 

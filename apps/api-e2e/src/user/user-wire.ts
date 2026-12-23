@@ -72,6 +72,7 @@ const SETTING_KEYS = [
   'allowFriendRequests',
   'allowHouseholdInvitesFrom',
   'language',
+  'shareTyping',
   'showCollectionToFriends',
   'theme',
 ];

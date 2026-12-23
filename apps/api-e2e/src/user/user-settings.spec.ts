@@ -17,6 +17,7 @@ const DEFAULTS = {
   allowFriendRequests: true,
   allowHouseholdInvitesFrom: Reach.Public,
   language: null,
+  shareTyping: true,
   showCollectionToFriends: true,
   theme: Theme.System,
 };
@@ -81,6 +82,7 @@ describe('user settings', () => {
       allowEventInvitesFrom: Reach.Friends,
       allowFriendRequests: false,
       language: 'pt-br',
+      shareTyping: false,
       showCollectionToFriends: false,
       theme: Theme.Dark,
     };
@@ -104,6 +106,8 @@ describe('user settings', () => {
     for (const body of [
       { allowFriendRequests: 'false' },
       { showCollectionToFriends: null },
+      { shareTyping: 'false' },
+      { shareTyping: null },
       { theme: null },
       { allowHouseholdInvitesFrom: Reach.ExtendedNetwork },
       { accentColor: 'red' },
