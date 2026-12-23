@@ -72,8 +72,12 @@ function warnUnreadable(logger: Logger, status: number, text: string): void {
 /** body-parser's `type` for a body that isn't valid JSON. */
 const BODY_PARSE_FAILED = 'entity.parse.failed';
 
-/** The position `JSON.parse` states, which holds only digits, never the body's text. */
-const JSON_POSITION = /\bat position \d+(?: \(line \d+ column \d+\))?|\bline \d+ column \d+/;
+/**
+ * The position `JSON.parse` states at the end of its message. A message that
+ * quotes the body ends in "is not valid JSON" instead, so the anchor keeps text
+ * in the body that reads like a position from matching (#1895).
+ */
+const JSON_POSITION = / (?:in|after) JSON (at position \d+(?: \(line \d+ column \d+\))?)$/;
 
 /**
  * Malformed JSON: body-parser's `SyntaxError`, whose text from `JSON.parse` can
@@ -85,10 +89,10 @@ function isBodyParseFailure(error: HttpError): boolean {
 
 /** The failure, and its position when the parser states one, with none of the body (#1895). */
 function describeBodyParseFailure(message: string): string {
-  const position = JSON_POSITION.exec(message);
+  const position = JSON_POSITION.exec(message)?.[1];
   const description = `the body is not valid JSON (${BODY_PARSE_FAILED})`;
 
-  return position ? `${description} ${position[0]}` : description;
+  return position ? `${description} ${position}` : description;
 }
 
 /**

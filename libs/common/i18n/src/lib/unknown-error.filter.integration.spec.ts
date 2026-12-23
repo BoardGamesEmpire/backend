@@ -292,6 +292,34 @@ describe('UnknownErrorFilter (integration, #527)', () => {
       expect(warned).not.toHaveBeenCalledWith(expect.stringContaining('b1f0c2d4e6'));
     });
 
+    // The parser quotes a short body whole, so the body can hold text that reads
+    // like a position (#1895).
+    it.each(['at position 1234', 'line 1234 column 5'])(
+      'logs no position the body itself wrote (%s) (#1895)',
+      async (body) => {
+        await fetch(await url('/named'), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body,
+        });
+
+        expect(warned).toHaveBeenCalledTimes(1);
+        expect(warned).toHaveBeenCalledWith(expect.stringContaining('not valid JSON (entity.parse.failed)'));
+        expect(warned).not.toHaveBeenCalledWith(expect.stringContaining('1234'));
+      },
+    );
+
+    it('keeps the position of text after the JSON (#1895)', async () => {
+      await fetch(await url('/named'), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{"a":1} b1f0c2d4e6',
+      });
+
+      expect(warned).toHaveBeenCalledWith(expect.stringMatching(/at position 8 \(line 1 column 9\)$/));
+      expect(warned).not.toHaveBeenCalledWith(expect.stringContaining('b1f0c2d4e6'));
+    });
+
     // The route matched, so it is no ROUTE_NOT_FOUND either.
     it('leaves an exposed 404 uncoded by the parser rules (#634)', async () => {
       const res = await fetch(await url('/http-error/404/true'));
