@@ -84,7 +84,10 @@ describe('WebSocket live import topic (#1541)', () => {
 
   /** A batch of one running base job, owned by `userId`. */
   const arrangeBatch = async (userId: string): Promise<{ batchId: string; jobId: string }> => {
-    const batchId = randomUUID();
+    const { id: batchId } = await db.client.importBatch.create({
+      data: { correlationId: randomUUID(), userId },
+      select: { id: true },
+    });
     const { id: jobId } = await db.client.job.create({
       data: {
         type: JobType.GameImport,

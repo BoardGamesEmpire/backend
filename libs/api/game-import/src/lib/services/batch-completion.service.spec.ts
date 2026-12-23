@@ -17,14 +17,14 @@ describe('ImportBatchCompletionService', () => {
     status,
     parentJobId: null,
     userId: 'user-7',
-    payload: { correlationId: 'corr-1' },
+    importBatch: { correlationId: 'corr-1' },
   });
   const expansionRow = (status: JobStatus, id = 'exp-job') => ({
     id,
     status,
     parentJobId: 'base-job',
     userId: 'user-7',
-    payload: { correlationId: 'corr-1' },
+    importBatch: { correlationId: 'corr-1' },
   });
 
   beforeEach(() => {

@@ -104,7 +104,9 @@ export class ImportBatchStatusResponseDto {
   @ApiProperty({
     enum: ImportBatchStatus,
     description:
-      'Rollup of every job in the batch. Terminal states: Completed, PartiallyCompleted, Failed, Cancelled. ' +
+      'Rollup of the jobs listed in this response. An API key that may read only some of the batch’s jobs ' +
+      'gets the rollup of those, which can differ from the whole batch’s. ' +
+      'Terminal states: Completed, PartiallyCompleted, Failed, Cancelled. ' +
       'Pending/Running have no server-side timeout — clients should apply their own polling deadline.',
   })
   status!: ImportBatchStatus;

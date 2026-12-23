@@ -9,6 +9,7 @@ export * from './lib/game-import-producer.module';
 export * from './lib/interfaces/import-job.interface';
 export * from './lib/live/import-live.constants';
 export * from './lib/services/batched-import-enqueuer.service';
+export * from './lib/services/import-status.service';
 export * from './lib/utils/batch-status';
 export * from './lib/utils/idempotency-key';
 export * from './lib/utils/sanitize-import-error';

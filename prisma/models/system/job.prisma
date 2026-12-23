@@ -13,8 +13,11 @@ model Job {
   gameId String? @map("game_id")
   game   Game?   @relation(fields: [gameId], references: [id], onDelete: SetNull)
 
-  // Groups expansion children with their base game import
-  batchId String? @map("batch_id")
+  // The import batch a game import belongs to. Cascade: a batch that could not
+  // be queued is deleted with its jobs, so a repeat of its request starts
+  // again (#900).
+  importBatch ImportBatch? @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  batchId     String?      @map("batch_id")
 
   // BullMQ job ID for correlation with queue state
   bullmqJobId String? @map("bullmq_job_id")
@@ -31,9 +34,8 @@ model Job {
   error   String?
   note    String?
 
-  // Cascade, not SetNull: an import batch has exactly one base job (no
-  // parent), and GET /games/import pages and counts batches by it. Detached,
-  // each expansion of a deleted base job would list as a batch of its own.
+  // Cascade, not SetNull: a job with no parent is a game its import batch asked
+  // for (#122). Detached, each game a deleted job added would read as one.
   parentJob   Job?    @relation("JobHierarchy", fields: [parentJobId], references: [id], onDelete: Cascade)
   parentJobId String? @map("parent_job_id")
   childJobs   Job[]   @relation("JobHierarchy")

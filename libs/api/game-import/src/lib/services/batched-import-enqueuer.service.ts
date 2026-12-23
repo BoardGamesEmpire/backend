@@ -150,8 +150,8 @@ export class BatchedImportEnqueuerService {
 
   /**
    * One Pending Job row per game, each in an import batch of its own, as the
-   * game the batch asked for. `$transaction` keeps the order, so row i is
-   * external id i.
+   * game the batch asked for. The batches come first, since their jobs
+   * point to them. `$transaction` keeps the order, so row i is external id i.
    */
   private async createJobRows(
     externalIds: readonly string[],
@@ -160,8 +160,11 @@ export class BatchedImportEnqueuerService {
   ): Promise<BatchedFetchGame[]> {
     const batchIds = externalIds.map(() => crypto.randomUUID());
 
-    const rows = await this.db.$transaction(
-      externalIds.map((externalId, index) =>
+    const [, ...rows] = await this.db.$transaction([
+      this.db.importBatch.createMany({
+        data: batchIds.map((id) => ({ id, correlationId: input.correlationId, userId: input.userId })),
+      }),
+      ...externalIds.map((externalId, index) =>
         this.db.job.create({
           data: {
             type: JobType.GameImport,
@@ -182,7 +185,7 @@ export class BatchedImportEnqueuerService {
           select: { id: true },
         }),
       ),
-    );
+    ]);
 
     return rows.map((row, index) => ({ externalId: externalIds[index], batchId: batchIds[index], jobId: row.id }));
   }

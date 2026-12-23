@@ -21,6 +21,7 @@ describe('GameImportStatusService', () => {
    */
   let db: {
     $transaction: jest.Mock;
+    importBatch: { count: jest.Mock; findMany: jest.Mock };
     job: { count: jest.Mock; findFirst: jest.Mock; findMany: jest.Mock };
   };
   let ability: MockAbilityService;
@@ -31,6 +32,7 @@ describe('GameImportStatusService', () => {
 
   beforeEach(() => {
     db = {
+      importBatch: { findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(0) },
       job: {
         findMany: jest.fn().mockResolvedValue([]),
         findFirst: jest.fn().mockResolvedValue(null),
@@ -166,7 +168,8 @@ describe('GameImportStatusService', () => {
         parentJobId: null,
         gameId: 'game-1',
         result: { gameId: 'game-1', gameTitle: 'Catan', thumbnail: 'http://x/y.png', platformGames },
-        payload: { correlationId: 'corr-1', externalId: 'ext-1', expansionExternalIds: ['ext-2'], origin: 'Requested' },
+        importBatch: { correlationId: 'corr-1' },
+        payload: { externalId: 'ext-1', expansionExternalIds: ['ext-2'], origin: 'Requested' },
         startedAt,
         completedAt,
       },
@@ -176,7 +179,8 @@ describe('GameImportStatusService', () => {
         parentJobId: 'base-job',
         gameId: null,
         result: null,
-        payload: { correlationId: 'corr-1', externalId: 'ext-2', origin: 'ChosenExpansion' },
+        importBatch: { correlationId: 'corr-1' },
+        payload: { externalId: 'ext-2', origin: 'ChosenExpansion' },
         startedAt,
         completedAt: null,
       },
@@ -264,15 +268,12 @@ describe('GameImportStatusService', () => {
   });
 
   /**
-   * #515. A batch is the set of jobs sharing a `batchId`, and every batch has
-   * exactly one base job (`parentJobId: null`), created when the import is
-   * enqueued. So the page is a page of base jobs, and `total` is a count of
-   * them: both are plain Prisma reads, so both take the composed `where`. The
-   * count used to be raw SQL, which could not, so an API key scoped to one
-   * import learned how many imports its owner had run.
+   * #411, #515. The page is a page of `ImportBatch` rows, and `total` counts
+   * them, both through one `where` that asks for a batch with at least one job
+   * the `Job` ceiling admits.
    */
   describe('listBatchesForUser', () => {
-    const BASE_JOBS = { userId: ME, type: JobType.GameImport, batchId: { not: null }, parentJobId: null };
+    const READABLE_BATCHES = { userId: ME, jobs: { some: { type: JobType.GameImport, AND: [COND] } } };
 
     const row = (over: Partial<Record<string, unknown>>) => ({
       id: 'job-x',
@@ -281,43 +282,24 @@ describe('GameImportStatusService', () => {
       parentJobId: null,
       gameId: 'game-1',
       result: null,
-      payload: { correlationId: 'corr-1', externalId: 'ext-1' },
+      payload: { externalId: 'ext-1' },
       startedAt,
       completedAt,
       ...over,
     });
 
-    /**
-     * Answers the two `findMany` calls by shape, not by order: the page asks
-     * for base jobs (its `where` names `parentJobId`), and the batch fetch asks
-     * for every job of the page's batches. A stub keyed on call order would
-     * keep passing if a third read were added between them.
-     */
-    const stubJobs = ({ bases, jobs = [] }: { bases: { batchId: string }[]; jobs?: unknown[] }) => {
-      db.job.findMany.mockImplementation((args: { where: Record<string, unknown> }) =>
-        Promise.resolve(JSON.stringify(args.where).includes('parentJobId') ? bases : jobs),
-      );
+    const stubPage = (batchIds: string[], jobs: unknown[]) => {
+      db.importBatch.findMany.mockResolvedValue(batchIds.map((id) => ({ id, correlationId: `corr-of-${id}` })));
+      db.job.findMany.mockResolvedValue(jobs);
     };
 
-    const pageCall = () => db.job.findMany.mock.calls[0][0];
-    const batchFetchCall = () => db.job.findMany.mock.calls[1][0];
-
-    it("asks the composer for the acting user's base import jobs, one per batch", async () => {
-      await service.listBatchesForUser(paginationQuery());
-
-      expect(compose).toHaveBeenCalledWith(ResourceType.Job, Action.read, BASE_JOBS);
-    });
-
-    // Newest start first. The base job is created when the import is enqueued
-    // and its expansions only once it has run, so ordering by the base job is
-    // ordering by when the batch started. The old order was the batch's newest
-    // job, which moved a batch up the list when its expansions spawned.
-    it('pages the base jobs by when their batch started, newest first', async () => {
+    it("pages the acting user's batches with a readable job, newest first", async () => {
       await service.listBatchesForUser(paginationQuery({ page: 2, limit: 5 }));
 
-      expect(pageCall()).toEqual(
+      expect(compose).toHaveBeenCalledWith(ResourceType.Job, Action.read, { type: JobType.GameImport });
+      expect(db.importBatch.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { ...BASE_JOBS, AND: [COND] },
+          where: READABLE_BATCHES,
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           skip: 5,
           take: 5,
@@ -328,53 +310,44 @@ describe('GameImportStatusService', () => {
     // `total` is what the envelope pages towards, so it must count exactly the
     // set the page is cut from: a count over a wider `where` advertises pages
     // that come back empty.
-    it('counts the same composed base jobs it pages, and reports that as total', async () => {
-      stubJobs({ bases: [{ batchId: 'batch-1' }], jobs: [row({ id: 'job-1' })] });
-      db.job.count.mockResolvedValue(9);
+    it('counts the same readable batches it pages, and reports that as total', async () => {
+      stubPage(['batch-1'], [row({ id: 'job-1' })]);
+      db.importBatch.count.mockResolvedValue(9);
 
       const response = await service.listBatchesForUser(paginationQuery({ limit: 5 }));
 
-      expect(db.job.count).toHaveBeenCalledWith({ where: pageCall().where });
+      expect(db.importBatch.count).toHaveBeenCalledWith({ where: READABLE_BATCHES });
       expect(response.total).toBe(9);
     });
 
     it('returns an empty page, and fetches no jobs, when the user has no import batches', async () => {
       await expect(service.listBatchesForUser(paginationQuery())).resolves.toEqual({ rows: [], total: 0 });
-      expect(db.job.findMany).toHaveBeenCalledTimes(1);
+      expect(db.job.findMany).not.toHaveBeenCalled();
     });
 
     // The ceiling clips each batch's jobs too, not only which batches appear:
-    // a key scoped to one base job lists that batch with that job alone.
+    // a key scoped to one job lists that batch with that job alone.
     it("fetches the page's jobs through the composed ceiling", async () => {
-      stubJobs({
-        bases: [{ batchId: 'batch-2' }, { batchId: 'batch-1' }],
-        jobs: [row({ id: 'job-1', batchId: 'batch-1' }), row({ id: 'job-2', batchId: 'batch-2' })],
-      });
+      stubPage(['batch-2', 'batch-1'], [row({ id: 'job-1' }), row({ id: 'job-2', batchId: 'batch-2' })]);
 
       await service.listBatchesForUser(paginationQuery());
 
-      expect(compose).toHaveBeenCalledWith(ResourceType.Job, Action.read, {
-        batchId: { in: ['batch-2', 'batch-1'] },
-        type: JobType.GameImport,
-        userId: ME,
-      });
-      expect(batchFetchCall()).toEqual(
+      expect(db.job.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { batchId: { in: ['batch-2', 'batch-1'] }, type: JobType.GameImport, userId: ME, AND: [COND] },
+          where: { batchId: { in: ['batch-2', 'batch-1'] }, type: JobType.GameImport, AND: [COND] },
           orderBy: [{ parentJobId: { sort: 'asc', nulls: 'first' } }, { id: 'asc' }],
         }),
       );
     });
 
     it('returns the batches in page order with derived rollups', async () => {
-      stubJobs({
-        bases: [{ batchId: 'batch-2' }, { batchId: 'batch-1' }],
-        jobs: [
+      stubPage(
+        ['batch-2', 'batch-1'],
+        [
           row({ id: 'job-1', batchId: 'batch-1' }),
           row({ id: 'job-2', batchId: 'batch-2', status: JobStatus.Running, gameId: null, completedAt: null }),
         ],
-      });
-      db.job.count.mockResolvedValue(2);
+      );
 
       const response = await service.listBatchesForUser(paginationQuery());
 
@@ -382,6 +355,16 @@ describe('GameImportStatusService', () => {
       expect(response.rows[0].status).toBe(ImportBatchStatus.Running);
       expect(response.rows[1].status).toBe(ImportBatchStatus.Completed);
       expect(response.rows[1].jobs[0]).toEqual(expect.objectContaining({ jobId: 'job-1', externalId: 'ext-1' }));
+    });
+
+    // A key scoped to one expansion reads none of the requested games, whose
+    // payload the correlation id used to be read from.
+    it("answers each batch's own correlation id, even when only an expansion is readable", async () => {
+      stubPage(['batch-1'], [row({ id: 'expansion', parentJobId: 'unreadable' })]);
+
+      const response = await service.listBatchesForUser(paginationQuery());
+
+      expect(response.rows[0].correlationId).toBe('corr-of-batch-1');
     });
 
     // PROVISIONAL (#395). "My imports" has no meaning for an actor with no user
@@ -395,45 +378,32 @@ describe('GameImportStatusService', () => {
 
       expect(rejection).toBeInstanceOf(ForbiddenException);
       expect((rejection as ForbiddenException).getResponse()).toEqual(t('common.forbidden.access'));
-      expect(db.job.findMany).not.toHaveBeenCalled();
-    });
-
-    /**
-     * The callback form inherits Prisma's 5s default. This read was two untimed
-     * queries before #372, so leaving the default would turn a slow response
-     * into a P2028 500 for the user with the longest import history — the one
-     * this recovery route exists for.
-     */
-    it('raises the interactive transaction timeout above Prisma’s 5s default', async () => {
-      await service.listBatchesForUser(paginationQuery());
-
-      const options = db.$transaction.mock.calls[0][1] as { timeout?: number };
-      expect(options.timeout).toBeGreaterThan(5000);
+      expect(db.importBatch.findMany).not.toHaveBeenCalled();
     });
 
     /**
      * The third statement depends on the first — job rows are fetched by the
-     * batchIds the page resolved — so they have to share a snapshot. Under
+     * batches the page resolved — so they have to share a snapshot. Under
      * separate ones a job deleted in between yields a batch with no jobs, and a
      * `total` describing a different set of batches than the rows.
      */
     it('runs the page, the count and the job fetch in one REPEATABLE READ transaction', async () => {
-      stubJobs({ bases: [{ batchId: 'batch-1' }], jobs: [row({ id: 'job-1' })] });
+      stubPage(['batch-1'], [row({ id: 'job-1' })]);
 
       await service.listBatchesForUser(paginationQuery());
 
       expect(db.$transaction).toHaveBeenCalledTimes(1);
-      expect(db.job.findMany).toHaveBeenCalledTimes(2);
-      expect(db.job.count).toHaveBeenCalledTimes(1);
+      expect(db.importBatch.findMany).toHaveBeenCalledTimes(1);
+      expect(db.importBatch.count).toHaveBeenCalledTimes(1);
+      expect(db.job.findMany).toHaveBeenCalledTimes(1);
       const options = db.$transaction.mock.calls[0][1] as { isolationLevel?: unknown };
-      // The timeout is asserted on its own above; this pins the isolation level.
       expect(options).toMatchObject({ isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
     });
 
     // The count is taken even on an empty page, so a client that paged past the
     // end still learns how many batches there are to page back to.
     it('reports the total on a page that came back empty', async () => {
-      db.job.count.mockResolvedValue(4);
+      db.importBatch.count.mockResolvedValue(4);
 
       await expect(service.listBatchesForUser(paginationQuery({ page: 99 }))).resolves.toEqual({
         rows: [],

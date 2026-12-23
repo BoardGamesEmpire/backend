@@ -31,21 +31,6 @@ const JOB_SELECT = {
 type JobRow = Prisma.JobGetPayload<{ select: typeof JOB_SELECT }>;
 
 /**
- * The user's import batches, one row each: every batch has exactly one base
- * job (`parentJobId: null`), which the coordinator creates when the import is
- * enqueued. Expansion jobs join the batch later, as the base job spawns them.
- * The parent foreign key cascades, so deleting a base job deletes its
- * expansions rather than leaving each one parentless, and so a base job.
- *
- * So a page of base jobs is a page of batches, and counting them counts
- * batches. Both are plain Prisma reads, which is what lets the page and its
- * `total` take one composed `where` (#515): `total` used to be a raw
- * `COUNT(DISTINCT batch_id)`, which no ceiling could reach.
- */
-const batchBaseJobs = (userId: string) =>
-  ({ userId, type: JobType.GameImport, batchId: { not: null }, parentJobId: null }) satisfies Prisma.JobWhereInput;
-
-/**
  * Base job first (parentJobId null), then expansions. The expansions of a batch
  * are created together, after their base, so createdAt does not order them
  * among themselves; id breaks ties deterministically.
@@ -60,7 +45,8 @@ const BATCH_JOB_ORDER = [
  * POST /games/import) to the per-job states persisted on the Job rows,
  * plus a derived batch rollup. Runs in the API process against Postgres
  * only — the polling hot path touches neither Redis nor the coordinator,
- * and queries are covered by the Job.batchId / Job.[userId, type] indexes.
+ * and queries are covered by the ImportBatch.[userId, createdAt, id] and
+ * Job.batchId indexes.
  */
 @Injectable()
 export class GameImportStatusService {
@@ -80,14 +66,14 @@ export class GameImportStatusService {
     const jobs = await this.db.job.findMany({
       where: this.readableBatchJobsWhere(batchId),
       orderBy: BATCH_JOB_ORDER,
-      select: JOB_SELECT,
+      select: { ...JOB_SELECT, importBatch: { select: { correlationId: true } } },
     });
 
     if (jobs.length === 0) {
       throw new NotFoundException(t('errors.game_import.batch_not_found', { batchId }));
     }
 
-    return this.toBatchDto(batchId, jobs);
+    return this.toBatchDto(batchId, jobs[0].importBatch?.correlationId ?? '', jobs);
   }
 
   /**
@@ -142,17 +128,16 @@ export class GameImportStatusService {
   }
 
   /**
-   * The initiating user's import batches, most recently started first.
-   * This is how a client recovers batch/job ids it no longer holds
-   * (page refresh, reinstall) — the create-time response is the only
-   * other place they appear.
+   * The acting user's import batches, most recently started first. This is how
+   * a client recovers batch/job ids it no longer holds (page refresh,
+   * reinstall) — the create-time response is the only other place they appear.
    *
-   * The scope is the acting user's base import jobs, and the `Job` ceiling
-   * clips it (#515). For a session nothing changes. For an API key scoped to
-   * some jobs, the page lists only the batches whose base job the key may
-   * read, each with only the jobs it may read, and `total` counts just those
-   * batches. A key that admits an expansion but not its base job lists no
-   * batch for it, so the narrowing fails closed.
+   * A batch is listed when the `Job` ceiling admits at least one of its jobs
+   * (#411, #515), which is also when `getBatchStatus` answers for it. For a
+   * session that is every batch. For an API key scoped to some jobs, the page
+   * lists only those jobs' batches, each with only the jobs the key may read,
+   * and `total` counts just those batches. A batch with no jobs left is not
+   * listed.
    *
    * `resolveScopeSubjectId` refuses `plugin`, `system` and `external` actors:
    * "my imports" has no meaning without a user, and the refusal must never
@@ -160,12 +145,18 @@ export class GameImportStatusService {
    */
   async listBatchesForUser(pagination: PaginationQueryDto): Promise<PaginatedRows<ImportBatchStatusResponseDto>> {
     const userId = resolveScopeSubjectId(this.abilityService);
-    const baseJobs = this.scopeComposer.compose(ResourceType.Job, Action.read, batchBaseJobs(userId));
+    // The ceiling sits inside a relation filter, where Prisma would drop a
+    // deny-all's empty `OR` and so list every batch. The CASL extension on
+    // DatabaseService restores it, from anywhere in a top-level `where`.
+    const readableBatches = {
+      userId,
+      jobs: { some: this.scopeComposer.compose(ResourceType.Job, Action.read, { type: JobType.GameImport }) },
+    } satisfies Prisma.ImportBatchWhereInput;
 
     /**
      * All three statements run in ONE interactive REPEATABLE READ transaction,
      * rather than the array form the other paginated reads use, because the
-     * third depends on the first: the job rows are fetched by the batchIds the
+     * third depends on the first: the job rows are fetched by the batches the
      * page resolved. Under separate snapshots a job deleted between them would
      * yield a batch with no jobs. One snapshot removes the possibility instead
      * of tolerating it, and it is also what makes `total` describe the same set
@@ -173,75 +164,49 @@ export class GameImportStatusService {
      */
     return this.db.$transaction(
       async (tx) => {
-        const bases = await tx.job.findMany({
-          where: baseJobs,
-          select: { batchId: true },
-          // The base job is the batch's first row, so its createdAt is when the
-          // batch started. `id` breaks ties, so batches started in the same
-          // millisecond hold their place across page boundaries.
+        const batches = await tx.importBatch.findMany({
+          where: readableBatches,
+          select: { id: true, correlationId: true },
+          // `id` breaks ties, so batches started in the same millisecond hold
+          // their place across page boundaries.
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           skip: pagination.skip,
           take: pagination.pageSize,
         });
 
-        const total = await tx.job.count({ where: baseJobs });
-        const batchIds = bases.map((base) => base.batchId).filter((id): id is string => id !== null);
+        const total = await tx.importBatch.count({ where: readableBatches });
 
-        if (batchIds.length === 0) {
+        if (batches.length === 0) {
           return { rows: [], total };
         }
 
-        // userId is redundant today — batchId is a fresh UUID minted per enqueue
-        // call and never shared across users — but costs nothing and guards
-        // against ever mixing another user's rows into this user-scoped view.
-        const rows = await tx.job.findMany({
+        const jobs = await tx.job.findMany({
           where: this.scopeComposer.compose(ResourceType.Job, Action.read, {
-            batchId: { in: batchIds },
+            batchId: { in: batches.map((batch) => batch.id) },
             type: JobType.GameImport,
-            userId,
           }),
           orderBy: BATCH_JOB_ORDER,
           select: JOB_SELECT,
         });
 
-        const rowsByBatch = new Map<string, JobRow[]>();
-        for (const row of rows) {
-          if (row.batchId === null) {
-            continue;
-          }
-
-          const bucket = rowsByBatch.get(row.batchId) ?? [];
-          bucket.push(row);
-          rowsByBatch.set(row.batchId, bucket);
+        const jobsByBatch = new Map<string | null, JobRow[]>();
+        for (const job of jobs) {
+          const bucket = jobsByBatch.get(job.batchId) ?? [];
+          bucket.push(job);
+          jobsByBatch.set(job.batchId, bucket);
         }
 
-        // batchIds carries the page's order. Every id came from a base job the
-        // ceiling admitted in this same snapshot, and the job fetch is clipped
-        // by the same ceiling, so each lookup holds at least that base job.
+        // `batches` carries the page's order. The ceiling admitted at least one
+        // job of each in this same snapshot, and it clips the job fetch the
+        // same way, so no lookup comes back empty.
         return {
-          rows: batchIds.map((batchId) => this.toBatchDto(batchId, rowsByBatch.get(batchId) ?? [])),
+          rows: batches.map(({ id, correlationId }) => this.toBatchDto(id, correlationId, jobsByBatch.get(id) ?? [])),
           total,
         };
       },
-      {
-        isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
-        // The array form the sibling reads use takes no timeout; the callback
-        // form inherits Prisma's 5s default, which this read has to raise. It
-        // was two untimed queries before #372, so a user with a long import
-        // history — exactly the caller this recovery route exists for — would
-        // trade a slow response for a P2028 500.
-        //
-        // The ceiling stays on the request path rather than being removed with
-        // the transaction, and that is the trade being made: an interactive
-        // transaction holds a pooled connection and an open snapshot for as
-        // long as it runs. Dropping it would return the count to a separate
-        // snapshot from the page, which is the defect the transaction is here
-        // for. So the hold is accepted and bounded instead. 15s is a ceiling,
-        // not a budget — the read is a paged, indexed scan of the user's base
-        // jobs plus a count of them. Whether that holds for a user's whole
-        // history is #411's to measure.
-        timeout: 15_000,
-      },
+      // Prisma's default 5 s timeout is plenty: for a user with 2,000 batches
+      // the three statements took about 2 ms together (#411).
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
   }
 
@@ -254,13 +219,10 @@ export class GameImportStatusService {
     return this.scopeComposer.compose(ResourceType.Job, Action.read, { batchId, type: JobType.GameImport });
   }
 
-  private toBatchDto(batchId: string, jobs: JobRow[]): ImportBatchStatusResponseDto {
-    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma types a JSON column as JsonValue; this lib's producers write the job's payload in this shape (#1321)
-    const basePayload = (jobs.find((job) => job.parentJobId === null)?.payload ?? {}) as { correlationId?: string };
-
+  private toBatchDto(batchId: string, correlationId: string, jobs: JobRow[]): ImportBatchStatusResponseDto {
     return {
       batchId,
-      correlationId: basePayload.correlationId ?? '',
+      correlationId,
       status: deriveBatchStatus(jobs.map((job) => job.status)),
       jobs: jobs.map((job) => this.toJobDto(job)),
     };

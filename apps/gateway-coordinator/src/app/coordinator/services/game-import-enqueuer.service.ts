@@ -78,7 +78,8 @@ export class GameImportEnqueuerService {
   }
 
   /**
-   * Creates the base Job row. Status starts Pending; the fetch processor
+   * Creates the import batch and the base Job row together, so neither exists
+   * without the other. Status starts Pending; the fetch processor
    * transitions it to Running on first attempt. The `expansionExternalIds`
    * snapshot lets the status endpoint render the full requested graph (including
    * expansions not yet spawned) and gives the base processor its spawn list.
@@ -88,7 +89,11 @@ export class GameImportEnqueuerService {
     input: StartGameImportInput,
     initiatorType: InitiatorType,
   ): Promise<string> {
-    const baseJob = await this.db.job.create({
+    const batch = this.db.importBatch.create({
+      data: { id: batchId, correlationId: input.correlationId, userId: input.userId },
+      select: { id: true },
+    });
+    const job = this.db.job.create({
       data: {
         type: JobType.GameImport,
         status: JobStatus.Pending,
@@ -107,6 +112,8 @@ export class GameImportEnqueuerService {
       },
       select: { id: true },
     });
+
+    const [, baseJob] = await this.db.$transaction([batch, job]);
 
     return baseJob.id;
   }

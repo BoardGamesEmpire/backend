@@ -18,6 +18,7 @@ interface BulkJob {
 describe('BatchedImportEnqueuerService (#928)', () => {
   let service: BatchedImportEnqueuerService;
   let create: jest.Mock;
+  let createBatches: jest.Mock;
   let findUnique: jest.Mock;
   let fetchQueue: { addBulk: jest.Mock };
   let flowProducer: { addBulk: jest.Mock };
@@ -44,6 +45,7 @@ describe('BatchedImportEnqueuerService (#928)', () => {
   beforeEach(() => {
     let row = 0;
     create = jest.fn().mockImplementation(async () => ({ id: `row-${++row}` }));
+    createBatches = jest.fn().mockResolvedValue({ count: 0 });
     findUnique = jest.fn().mockResolvedValue(batchedFetchGateway);
     fetchQueue = { addBulk: jest.fn().mockResolvedValue(undefined) };
     flowProducer = { addBulk: jest.fn().mockResolvedValue(undefined) };
@@ -52,6 +54,7 @@ describe('BatchedImportEnqueuerService (#928)', () => {
     const db = {
       $transaction: jest.fn((operations: Promise<unknown>[]) => Promise.all(operations)),
       dataGateway: { findUnique },
+      importBatch: { createMany: createBatches },
       job: { create },
     };
 
@@ -119,6 +122,18 @@ describe('BatchedImportEnqueuerService (#928)', () => {
     });
     expect(result.jobs[0]).toEqual({ externalId: 'a', batchId: batchIds[0], jobId: 'row-1' });
     expect(result.jobs.map(({ jobId }) => jobId)).toEqual(['row-1', 'row-2', 'row-3', 'row-4', 'row-5']);
+  });
+
+  // No clientRequestId: the batches of one sync share a correlationId, and a
+  // key would refuse the second game (#900).
+  it('writes an import batch for each job, before it, with no client request id (#122)', async () => {
+    const { jobs } = await service.enqueue(input);
+
+    expect(createBatches).toHaveBeenCalledTimes(1);
+    expect(createBatches).toHaveBeenCalledWith({
+      data: jobs.map(({ batchId }) => ({ id: batchId, correlationId: 'corr-1', userId: 'user-7' })),
+    });
+    expect(createBatches.mock.invocationCallOrder[0]).toBeLessThan(create.mock.invocationCallOrder[0]);
   });
 
   it('marks a job with no user as started by the system', async () => {
