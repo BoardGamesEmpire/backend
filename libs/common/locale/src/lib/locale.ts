@@ -9,6 +9,14 @@
  * always canonical case ("zh-Hant", "en-US").
  */
 
+/**
+ * The longest language tag a request may send: 35 characters, the length
+ * RFC 5646 (section 4.4.1) asks every language tag reader to support. Cap a
+ * tag from a request body before `canonicalizeTag` reads it, since the time
+ * that takes grows with the square of the tag's length.
+ */
+export const LANGUAGE_TAG_MAX_LENGTH = 35;
+
 export interface ParsedTag {
   /** Primary language subtag, lowercase: "zh", "en", "cmn". */
   language: string;

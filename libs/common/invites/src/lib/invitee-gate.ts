@@ -46,7 +46,7 @@ const GATE_SETTINGS = {
   {
     friendsOfFriendsOnly: string;
     friendsOnly: string;
-    policy: keyof Prisma.SystemSettingSelect;
+    policy: keyof Awaited<ReturnType<typeof serverInviteePolicies>>;
     preference: keyof Prisma.UserPreferencesSelect;
     refused: string;
   }
@@ -105,7 +105,7 @@ export async function gateInvitee(
   invitee: StoredInvitee,
 ): Promise<{ readonly withheld: boolean }> {
   const settings = GATE_SETTINGS[type];
-  const policy = await serverInviteePolicy(tx, settings);
+  const policy = (await serverInviteePolicies(tx))[settings.policy];
 
   if (invitee.inviteeId === null) {
     if (policy !== Reach.Public) {
@@ -169,16 +169,22 @@ function policyRefusal(settings: GateSettings, policy: Reach): ForbiddenExceptio
 }
 
 /**
- * The server's policy for the type, read in the caller's transaction. No
- * settings row reads as the column's default.
+ * The server's two invite policies. No settings row reads as the columns'
+ * default. The gate reads through this, and so do the limits a user is shown
+ * beside their own settings (#725), so the default is written once.
  */
-async function serverInviteePolicy(tx: Prisma.TransactionClient, settings: GateSettings): Promise<Reach> {
-  const row = await tx.systemSetting.findUnique({
+export async function serverInviteePolicies(
+  db: Pick<Prisma.TransactionClient, 'systemSetting'>,
+): Promise<{ eventInviteePolicy: Reach; householdInviteePolicy: Reach }> {
+  const row = await db.systemSetting.findUnique({
     where: { singleton: true },
     select: { householdInviteePolicy: true, eventInviteePolicy: true },
   });
 
-  return row?.[settings.policy] ?? Reach.Public;
+  return {
+    eventInviteePolicy: row?.eventInviteePolicy ?? Reach.Public,
+    householdInviteePolicy: row?.householdInviteePolicy ?? Reach.Public,
+  };
 }
 
 /**

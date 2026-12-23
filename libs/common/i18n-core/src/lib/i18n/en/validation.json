@@ -32,6 +32,7 @@
   "isSha256": "{property} must be 64 lowercase hexadecimal characters",
   "isNumberString": "{property} must be a number string",
   "nonNegativeIntegerString": "{property} must be a non-negative integer string",
+  "isHexColor": "{property} must be a six-digit hex color, such as #1a2b3c",
   "isHostnameOrWildcard": "Each entry must be a valid hostname or wildcard (e.g. \"example.com\" or \"*.example.com\")",
   "isCidr": "Each entry must be a valid CIDR (e.g. \"10.0.0.0/8\" or \"fc00::/7\"). Single IPs require explicit prefix (e.g. \"10.0.0.5/32\"). Remove any IPv6 zone ID (e.g. \"%eth0\")",
   "skipWithinCeiling": "page is too deep: (page - 1) × limit must not exceed {constraints.0}",

@@ -93,7 +93,7 @@ describe('household invite gating', () => {
       },
     });
 
-  /** No route writes a preference yet (#725), so it is written here. */
+  /** Written directly, so arranging the invitee leaves the settings route (#725) out of the gate's tests. */
   const prefer = (actor: SessionActor, allowHouseholdInvitesFrom: Reach) =>
     db.client.userPreferences.upsert({
       where: { userId: actor.user.id },

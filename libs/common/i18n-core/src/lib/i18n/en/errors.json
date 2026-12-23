@@ -301,6 +301,10 @@
     "cannot_remove_blocker": "You cannot remove a relationship that has blocked you",
     "forbidden_modify": "You don't have permission to modify this friendship"
   },
+  "user_settings": {
+    "language_invalid": "{tag} isn't a valid language tag. A language tag looks like en, pt-BR or zh-Hant.",
+    "language_unknown": "This server doesn't know the language {tag}."
+  },
   "user": {
     "not_found": "User with ID {id} not found",
     "profile_not_found": "Profile for user with ID {id} not found"

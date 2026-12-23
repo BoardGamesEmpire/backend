@@ -21,6 +21,12 @@
       "path": "../../database/tsconfig.lib.json"
     },
     {
+      "path": "../../common/invites/tsconfig.lib.json"
+    },
+    {
+      "path": "../../common/locale/tsconfig.lib.json"
+    },
+    {
       "path": "../../common/permissions/tsconfig.lib.json"
     },
     {
