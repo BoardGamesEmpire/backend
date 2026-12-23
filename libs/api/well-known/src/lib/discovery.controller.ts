@@ -48,8 +48,11 @@ export class DiscoveryController {
       'server works these out from its own state, and a client reads a missing key as not offered. ' +
       '`serverPlugins` lists the plugins running at server scope, ordered by slug, each with its plugin ' +
       "category and its display name in the request's language. A plugin switched off, uninstalled, failed at load, " +
-      'not loaded yet or no longer running, or whose plugin manifest can no longer be read is not listed. The ' +
-      'response is private and revalidated on every use, so a change shows on the next read.',
+      'not loaded yet or no longer running, or whose plugin manifest can no longer be read is not listed. ' +
+      '`analyticsRecipients` names who receives analytics events: ask a user to agree to them before sending any. ' +
+      "A null `recipientPrivacyPolicyUrl` means this server's own privacy policy applies. A changed `id` is a " +
+      'new recipient, so consent must be asked for again. The key is left out when there is no recipient. ' +
+      'The response is private and revalidated on every use, so a change shows on the next read.',
   })
   @ApiOkResponse({ type: ServerDiscoveryDto, description: 'What this server offers' })
   @ApiResponse({ status: Http.Unauthorized, description: 'The request is not signed in' })

@@ -1,6 +1,7 @@
 import { Action, ResourceType } from '@bge/database';
 import { t } from '@bge/i18n';
 import { AbilityService, AppAbility, CheckPolicies, PoliciesGuard } from '@bge/permissions';
+import { UserAndIpThrottle } from '@bge/throttling';
 import { Body, Controller, HttpCode, Logger, Post, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { Http } from '@status/codes';
@@ -13,7 +14,6 @@ import {
 import { CreateFeedbackReportDto } from './dto/create-feedback-report.dto';
 import { FeedbackReceiptDto } from './dto/feedback-receipt.dto';
 import { FeedbackService } from './feedback.service';
-import { FeedbackSubmissionThrottle } from './throttling/feedback-throttler';
 
 interface SubmitFeedbackResponse {
   readonly feedbackReport: FeedbackReceiptDto;
@@ -53,7 +53,7 @@ export class FeedbackController {
   @ApiResponse({ status: Http.Forbidden, description: 'Submission denied (insufficient permissions or feedback ban)' })
   @ApiResponse({ status: Http.TooManyRequests, description: 'Submission rate limit exceeded' })
   @CheckPolicies((ability: AppAbility) => ability.can(Action.create, ResourceType.FeedbackReport))
-  @FeedbackSubmissionThrottle({
+  @UserAndIpThrottle({
     userLimit: FEEDBACK_USER_THROTTLE_LIMIT,
     ipLimit: FEEDBACK_IP_THROTTLE_LIMIT,
     ttlMs: FEEDBACK_THROTTLE_TTL_MS,

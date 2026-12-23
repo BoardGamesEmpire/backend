@@ -1,17 +1,27 @@
+import { AnalyticsRecipientsService } from '@bge/analytics-host';
 import { PluginInventoryService } from '@bge/plugin';
 import { Injectable } from '@nestjs/common';
 import { SERVER_DISCOVERY_SCHEMA_VERSION } from './constants';
-import { RunningServerPluginDto, ServerCoreAreasDto, ServerDiscoveryDto } from './dto/server-discovery.dto';
+import {
+  AnalyticsRecipientDto,
+  RunningServerPluginDto,
+  ServerCoreAreasDto,
+  ServerDiscoveryDto,
+} from './dto/server-discovery.dto';
 
 /**
- * Builds signed-in server discovery (#78): the core areas the server offers
- * and the plugins running on it at server scope. Both are worked out from the
- * server's state on every read; nothing here is cached, so a plugin switched
- * off is gone from the next answer.
+ * Builds signed-in server discovery (#78): the core areas the server offers,
+ * the plugins running on it at server scope, and who receives analytics
+ * events from it (#49). All are worked out from the server's state on every
+ * read; nothing here is cached, so a plugin switched off is gone from the next
+ * answer.
  */
 @Injectable()
 export class ServerDiscoveryService {
-  constructor(private readonly inventory: PluginInventoryService) {}
+  constructor(
+    private readonly inventory: PluginInventoryService,
+    private readonly analyticsRecipients: AnalyticsRecipientsService,
+  ) {}
 
   async getServerDiscovery(locale?: string): Promise<ServerDiscoveryDto> {
     const running = await this.inventory.listRunningOnServer(locale);
@@ -27,6 +37,20 @@ export class ServerDiscoveryService {
 
       return entry;
     });
+
+    const recipients = this.analyticsRecipients.among(running).map((recipient) => {
+      const entry = new AnalyticsRecipientDto();
+      entry.id = recipient.id;
+      entry.displayName = recipient.displayName;
+      entry.recipientPrivacyPolicyUrl = recipient.recipientPrivacyPolicyUrl;
+
+      return entry;
+    });
+
+    // Left out, not empty: a client reads an absent key as analytics off.
+    if (recipients.length > 0) {
+      dto.analyticsRecipients = recipients;
+    }
 
     return dto;
   }

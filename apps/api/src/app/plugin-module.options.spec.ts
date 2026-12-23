@@ -1,3 +1,4 @@
+import { analyticsSinkProductCheck } from '@bge/analytics-host';
 import { PluginCategory, roleLoading } from '@bge/database';
 import { ConfigService } from '@nestjs/config';
 import { apiPluginModuleOptions } from './plugin-module.options';
@@ -25,6 +26,10 @@ describe("the api's plugin runtime options", () => {
 
   it('labels its plugin load records with its own process role (#1083)', () => {
     expect(options.processRole).toBe('api');
+  });
+
+  it('refuses an analytics-sink plugin whose product is not a sink (#49)', () => {
+    expect(options.productChecks?.[PluginCategory.AnalyticsSink]).toBe(analyticsSinkProductCheck);
   });
 
   it('reads the plugins root from its config (#1083)', () => {

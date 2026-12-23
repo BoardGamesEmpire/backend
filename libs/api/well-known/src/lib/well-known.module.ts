@@ -1,4 +1,5 @@
 import { AuditContextModule } from '@bge/actor-context';
+import { AnalyticsHostModule } from '@bge/analytics-host';
 import { DatabaseModule } from '@bge/database';
 import { ServicesModule } from '@bge/services';
 import { Module } from '@nestjs/common';
@@ -18,6 +19,8 @@ import { WellKnownController } from './well-known.controller';
     // Supplies AuditContextService to DiscoveryController, which reads the
     // request locale to name the running plugins in it (#78).
     AuditContextModule,
+    // Which running analytics sinks discovery names as recipients (#49).
+    AnalyticsHostModule,
     DatabaseModule,
     ServicesModule,
     // No import for ServerDiscoveryService's PluginInventoryService: the

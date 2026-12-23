@@ -1,3 +1,5 @@
+import type { AnalyticsRecipient } from '@bge/analytics-host';
+import { AnalyticsRecipientsService } from '@bge/analytics-host';
 import { PluginCategory } from '@bge/database';
 import type { RunningServerPlugin } from '@bge/plugin';
 import { PluginInventoryService } from '@bge/plugin';
@@ -21,12 +23,27 @@ const DOCUMENTED_CORE_AREA_KEYS = ['events', 'friendships', 'households'].sort()
 describe('ServerDiscoveryService (#78)', () => {
   let service: ServerDiscoveryService;
   let inventory: { listRunningOnServer: jest.Mock<Promise<RunningServerPlugin[]>, [string?]> };
+  let recipients: { among: jest.Mock<AnalyticsRecipient[], [readonly RunningServerPlugin[]]> };
+
+  const recipient = (slug: string, recipientPrivacyPolicyUrl: string | null): AnalyticsRecipient => ({
+    displayName: `Name of ${slug}`,
+    id: `id-of-${slug}`,
+    pluginId: `plugin-${slug}`,
+    recipientPrivacyPolicyUrl,
+    sink: { deliver: async () => undefined },
+    slug,
+  });
 
   beforeEach(async () => {
     inventory = { listRunningOnServer: jest.fn().mockResolvedValue([]) };
+    recipients = { among: jest.fn().mockReturnValue([]) };
 
     const { module } = await createTestingModuleWithDb({
-      providers: [ServerDiscoveryService, { provide: PluginInventoryService, useValue: inventory }],
+      providers: [
+        ServerDiscoveryService,
+        { provide: PluginInventoryService, useValue: inventory },
+        { provide: AnalyticsRecipientsService, useValue: recipients },
+      ],
     });
 
     service = module.get(ServerDiscoveryService);
@@ -76,5 +93,32 @@ describe('ServerDiscoveryService (#78)', () => {
     const { serverPlugins } = await service.getServerDiscovery();
 
     expect(serverPlugins).toEqual([]);
+  });
+
+  it('names each analytics recipient by id, display name and policy address alone (#49)', async () => {
+    const running = [{ slug: 'vendor', category: PluginCategory.AnalyticsSink, displayName: 'Name of vendor' }];
+    inventory.listRunningOnServer.mockResolvedValue(running);
+    recipients.among.mockReturnValue([
+      recipient('vendor', 'https://vendor.example.test/privacy'),
+      recipient('own', null),
+    ]);
+
+    const discovery = await service.getServerDiscovery();
+
+    expect(recipients.among).toHaveBeenCalledWith(running);
+    expect(JSON.parse(JSON.stringify(discovery)).analyticsRecipients).toStrictEqual([
+      {
+        id: 'id-of-vendor',
+        displayName: 'Name of vendor',
+        recipientPrivacyPolicyUrl: 'https://vendor.example.test/privacy',
+      },
+      { id: 'id-of-own', displayName: 'Name of own', recipientPrivacyPolicyUrl: null },
+    ]);
+  });
+
+  it('leaves analyticsRecipients out altogether when there is no recipient (#49)', async () => {
+    const discovery = await service.getServerDiscovery();
+
+    expect(JSON.parse(JSON.stringify(discovery))).not.toHaveProperty('analyticsRecipients');
   });
 });

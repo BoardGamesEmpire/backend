@@ -1,5 +1,4 @@
 import { AuthService } from '@bge/auth';
-import { DEFAULT_THROTTLER_NAME } from '@bge/feedback';
 import { CodedHttpException } from '@bge/i18n';
 import type { LiveSubscribed } from '@bge/live';
 import {
@@ -15,6 +14,7 @@ import {
 } from '@bge/live';
 import { LivePresenceRecorder } from '@bge/live-emitter';
 import { logFailure } from '@bge/logger';
+import { DEFAULT_THROTTLER_NAME } from '@bge/throttling';
 import type { HttpException } from '@nestjs/common';
 import { Logger, UseFilters, UsePipes } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';

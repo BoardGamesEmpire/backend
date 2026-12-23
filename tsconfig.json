@@ -299,6 +299,15 @@
     },
     {
       "path": "./plugins/igdb"
+    },
+    {
+      "path": "./libs/common/throttling"
+    },
+    {
+      "path": "./libs/plugin/analytics-host"
+    },
+    {
+      "path": "./libs/api/analytics"
     }
   ]
 }

@@ -1,3 +1,4 @@
+export * from './lib/analytics-sink.js';
 export * from './lib/context/plugin-actor-view.js';
 export * from './lib/context/plugin-context.js';
 export * from './lib/context/plugin-http.js';

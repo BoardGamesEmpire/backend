@@ -373,4 +373,33 @@ describe('IpPolicyService', () => {
       }
     });
   });
+
+  describe('what a rejection logs', () => {
+    // A path or a query can hold a key, or an id that names a person (#49).
+    const rest = '/secret-path?token=secret-query#secret-fragment';
+
+    it.each([
+      ['a disallowed scheme', `ftp://secret-user:secret-password@files.example.com${rest}`, 'ftp://files.example.com'],
+      ['a scheme with no origin of its own', `gopher://files.example.com${rest}`, 'gopher://files.example.com'],
+      [
+        'a permanently blocked hostname',
+        `http://metadata.google.internal:8080${rest}`,
+        'http://metadata.google.internal:8080',
+      ],
+      ['an admin-blocked hostname', `https://secret-user@blocked.example.com${rest}`, 'https://blocked.example.com'],
+    ])('names the scheme and host of %s, and nothing else in the address', async (_case, address, named) => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+
+      const decision = await service.evaluate(
+        new URL(address),
+        buildSnapshot({ blockedHosts: ['blocked.example.com'] }),
+      );
+
+      expect(decision.allowed).toBe(false);
+
+      const logged = warn.mock.calls.flat().map(String).join('\n');
+      expect(logged).toContain(`(${named})`);
+      expect(logged).not.toContain('secret');
+    });
+  });
 });

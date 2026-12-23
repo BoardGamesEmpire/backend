@@ -1,4 +1,4 @@
-import { createUserThrottler, DEFAULT_THROTTLER_NAME, throttleWindow } from '@bge/feedback';
+import { createUserThrottler, DEFAULT_THROTTLER_NAME, throttleWindow } from '@bge/throttling';
 import type { ThrottlerOptions } from '@nestjs/throttler';
 import { createIpTracker } from './ip-tracker';
 

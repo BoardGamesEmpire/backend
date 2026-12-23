@@ -18,6 +18,9 @@
   "include": ["src/**/*.ts"],
   "references": [
     {
+      "path": "../../plugin/analytics-host/tsconfig.lib.json"
+    },
+    {
       "path": "../../common/mail/tsconfig.lib.json"
     },
     {

@@ -24,6 +24,15 @@
   ],
   "references": [
     {
+      "path": "../../libs/api/analytics/tsconfig.lib.json"
+    },
+    {
+      "path": "../../libs/plugin/analytics-host/tsconfig.lib.json"
+    },
+    {
+      "path": "../../libs/common/throttling/tsconfig.lib.json"
+    },
+    {
       "path": "../../libs/api/web-client/tsconfig.lib.json"
     },
     {
