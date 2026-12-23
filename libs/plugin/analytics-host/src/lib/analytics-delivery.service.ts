@@ -33,9 +33,9 @@ const DELIVERY_REASON = 'analytics-delivery';
  * Capacity is per sink, so a slow sink never takes room from a healthy one. A
  * sink with no room misses the batch, as it would in an outage.
  *
- * A sink never learns who sent a batch: everything a delivery does runs in the
- * sink's scope (`AnalyticsSinkScope`), where nothing of the request can be
- * seen, the server's own warnings about it included.
+ * The server never tells a sink who sent a batch: everything a delivery does
+ * runs in the sink's scope (`AnalyticsSinkScope`), where nothing of the request
+ * can be seen, the server's own warnings about it included.
  */
 @Injectable()
 export class AnalyticsDeliveryService implements BeforeApplicationShutdown {

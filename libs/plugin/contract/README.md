@@ -105,6 +105,10 @@ The server calls `deliver` with a batch of events from one device:
 - **A sink isn't told who the user is.** A batch names a device id the app
   made for this server, and `context.actor` shows your plugin acting for the
   server, not for a user. Don't try to work out who sent it.
+- **Don't treat a batch as anonymous.** The server doesn't add who the user
+  is, and apps are told to leave personal details out, but it checks the shape
+  of a property's value and not its meaning. A one-word name passes as a
+  token, and a phone number as a count.
 - **Keep the device id out of your log lines.** The server's logs name its
   users on other lines, and the device id would let the two be matched.
 - **Changing your manifest's `outboundDomains` makes apps ask for consent
