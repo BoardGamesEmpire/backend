@@ -60,13 +60,15 @@ export const uploadAlreadyFinishing = (): CodedHttpException =>
 @Injectable()
 export class MediaUploadService {
   /**
-   * Claims that are still to be given back, by upload id: their release
-   * failed, most often in the database outage that stopped their finalize
-   * (#62). Kept in memory, as the database can't be told: every request of a
-   * tus upload reaches the same api process anyway. A restart forgets them, and
-   * such an upload then stays claimed until it expires, as after a crash.
+   * The ids of claims that are still to be given back: their release failed,
+   * or the claim itself did, most often in the database outage that stopped
+   * their finalize (#62). Each id names one claim of one finalize, so nothing
+   * here can free another's. Kept in memory, as the database can't be told:
+   * every request of a tus upload reaches the same api process anyway. A
+   * restart forgets them, and such an upload then stays claimed until it
+   * expires, as after a crash.
    */
-  private readonly owedReleases = new Map<string, StorageLocator>();
+  private readonly owedReleases = new Set<string>();
 
   constructor(
     private readonly db: DatabaseService,
@@ -179,25 +181,36 @@ export class MediaUploadService {
    * claimed it: it is the sweep's from then on. A claim keeps the upload for
    * one more idle window, so the sweep can't take the row, or delete the bytes
    * it names, while its finalize is still writing them.
+   *
+   * Answers the claim's id, which `release` takes: every finalize of an upload
+   * names the same locator, so only the id tells one claim from the next (#62).
    */
-  async claim(upload: MediaUpload, locator: StorageLocator): Promise<void> {
+  async claim(upload: MediaUpload, locator: StorageLocator): Promise<string> {
     const { idleExpiryMs } = await this.settings.read();
     const now = new Date();
+    const claimId = createId();
 
-    // A release still owed for an upload that can be claimed did land, with
-    // only its answer lost. It must not be taken for this claim's (#62).
-    this.owedReleases.delete(upload.id);
+    const { count } = await this.db.mediaUpload
+      .updateMany({
+        where: { id: upload.id, uploaderId: upload.uploaderId, targetDriverKey: null, expiresAt: { gt: now } },
+        data: {
+          targetDriverSlug: locator.driverSlug,
+          targetDriverKey: locator.driverKey,
+          claimId,
+          expiresAt: new Date(now.getTime() + idleExpiryMs),
+        },
+      })
+      .catch((error: unknown) => {
+        // The claim may have landed with only its answer lost. Nothing is put
+        // under it, so a tus upload's next request gives it back (#62).
+        if (upload.protocol === MediaUploadProtocol.Tus) {
+          this.owedReleases.add(claimId);
+        }
 
-    const { count } = await this.db.mediaUpload.updateMany({
-      where: { id: upload.id, uploaderId: upload.uploaderId, targetDriverKey: null, expiresAt: { gt: now } },
-      data: {
-        targetDriverSlug: locator.driverSlug,
-        targetDriverKey: locator.driverKey,
-        expiresAt: new Date(now.getTime() + idleExpiryMs),
-      },
-    });
+        throw error;
+      });
     if (count > 0) {
-      return;
+      return claimId;
     }
 
     const current = await this.db.mediaUpload.findUnique({
@@ -260,38 +273,43 @@ export class MediaUploadService {
   /**
    * Gives back a finalize's claim on an upload whose bytes didn't stay stored,
    * keeping the row and its staged file, so the upload can be finished again
-   * (#62). Only the claim recorded for `locator` is released. One that fails
+   * (#62). Only the claim `claimId` names is released. A release that fails
    * is owed, for `releaseOwed` to make later.
    */
-  async release(id: string, locator: StorageLocator): Promise<void> {
+  async release(id: string, claimId: string): Promise<void> {
     try {
-      await this.db.mediaUpload.updateMany({
-        where: { id, targetDriverSlug: locator.driverSlug, targetDriverKey: locator.driverKey },
-        data: { targetDriverSlug: null, targetDriverKey: null },
-      });
+      await this.clearClaim(id, claimId);
     } catch (error) {
-      this.owedReleases.set(id, locator);
+      this.owedReleases.add(claimId);
       throw error;
     }
   }
 
   /**
-   * Makes the release still owed for a claimed upload, and answers whether
-   * there was one (#62). If not, a finalize in progress holds the claim. It
-   * rejects while the database is still down, and the release stays owed.
+   * Gives back the claim `upload` was read with, if its release is still
+   * owed, and answers whether it did (#62). If not, a finalize in progress
+   * holds the upload, or has claimed it since it was read. It rejects while the
+   * database is still down, and the release stays owed.
    */
-  async releaseOwed(id: string): Promise<boolean> {
-    const locator = this.owedReleases.get(id);
-    if (!locator) {
+  async releaseOwed({ id, claimId }: Pick<MediaUpload, 'claimId' | 'id'>): Promise<boolean> {
+    if (claimId === null || !this.owedReleases.has(claimId)) {
       return false;
     }
 
-    // Taken before the write, so a second request can't make it as well, and
-    // free a claim the first has gone on to take.
-    this.owedReleases.delete(id);
-    await this.release(id, locator);
+    const released = await this.clearClaim(id, claimId);
+    this.owedReleases.delete(claimId);
 
-    return true;
+    return released;
+  }
+
+  /** Clears the claim `claimId` off the upload, and answers whether the upload still had it. */
+  private async clearClaim(id: string, claimId: string): Promise<boolean> {
+    const { count } = await this.db.mediaUpload.updateMany({
+      where: { id, claimId },
+      data: { targetDriverSlug: null, targetDriverKey: null, claimId: null },
+    });
+
+    return count > 0;
   }
 
   /**

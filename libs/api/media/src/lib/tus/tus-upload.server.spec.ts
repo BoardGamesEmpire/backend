@@ -68,6 +68,7 @@ function uploadRow(overrides: Partial<MediaUpload> = {}): MediaUpload {
     contributeCategory: null,
     targetDriverSlug: null,
     targetDriverKey: null,
+    claimId: null,
     tusUpload: null,
     expiresAt: EXPIRES,
     createdAt: new Date('2026-12-18T12:00:00Z'),
@@ -267,6 +268,35 @@ describe('TusUploadServer (#62)', () => {
     expect(body).not.toHaveProperty('code');
     expect(Logger.prototype.error).toHaveBeenCalled();
   });
+
+  // tus reads the upload's record itself, after the route found the upload, so
+  // the database can go down in between (#1172).
+  it.each(['PATCH', 'HEAD', 'DELETE'])(
+    'answers a %s that a database outage stops inside tus with 503, not 500 (#62)',
+    async (method) => {
+      const row = uploadRow();
+      await create(row);
+      const reset = new Prisma.PrismaClientKnownRequestError('Server has closed the connection.', {
+        code: 'P1017',
+        clientVersion: '7',
+      });
+      jest.spyOn(store, 'get').mockRejectedValue(reset);
+      jest.spyOn(store, 'deleteUnclaimed').mockRejectedValue(reset);
+
+      const response =
+        method === 'PATCH'
+          ? await patch(row, 0, Buffer.from('ab'))
+          : await fetch(`${baseUrl}${TUS_UPLOAD_PATH}/${row.id}`, { method, headers: tusHeaders });
+
+      expect(response.status).toBe(Http.ServiceUnavailable);
+      if (method !== 'HEAD') {
+        await expect(response.json()).resolves.toMatchObject({
+          code: 'DATABASE_UNAVAILABLE',
+          message: 't:errors.database.unavailable',
+        });
+      }
+    },
+  );
 
   it('answers a request tus refuses before any hook runs, such as one without Tus-Resumable, in the envelope (#62)', async () => {
     current = uploadRow();

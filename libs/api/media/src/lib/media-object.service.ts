@@ -128,8 +128,10 @@ export class MediaObjectService {
    * and the row's delete commit in one transaction. Storage isn't
    * transactional, so a failed transaction deletes the stored bytes; once they
    * are gone the row is dropped too, and otherwise it keeps the locator for
-   * the sweep. A tus upload stopped by an outage, of storage or the database,
-   * is kept to be finished again (see `afterFailedStore`).
+   * the sweep. A commit that failed may still have landed, so it is looked up
+   * first: if it had, the upload is media, and that is the answer (#62). A tus
+   * upload stopped by an outage, of storage or the database, is kept to be
+   * finished again (see `afterFailedStore`).
    *
    * `contribution` is the multipart form's. A tus upload passes none, and its
    * row's own columns are used. Passing one always yields a contribution.
@@ -170,7 +172,7 @@ export class MediaObjectService {
 
     const key = `users/${uploaderId}/${id}`;
     const locator = { driverSlug: this.storage.defaultWriteSlug, driverKey: key };
-    await this.uploads.claim(upload, locator);
+    const claimId = await this.uploads.claim(upload, locator);
 
     let stored: StoredObject;
     try {
@@ -186,11 +188,19 @@ export class MediaObjectService {
         logFailure(this.logger, `${error.message}; the upload sweep deletes them`, failure);
       }
 
-      await this.afterFailedStore(upload, locator, !bytesRemain, failure).catch((cleanupError: unknown) =>
+      await this.afterFailedStore(upload, claimId, !bytesRemain, failure).catch((cleanupError: unknown) =>
         logFailure(this.logger, `Cleanup after a failed upload to ${locator.driverKey} failed`, cleanupError),
       );
       throw failure;
     }
+
+    // What the transaction answers, known before its commit is asked for.
+    let finished:
+      | {
+          readonly result: { contribution: MediaContribution | null; media: MediaObject };
+          readonly softOverages: readonly QuotaSoftOverageEvent[];
+        }
+      | undefined;
 
     const { result, softOverages } = await this.withByteCompensation(
       locator,
@@ -226,9 +236,12 @@ export class MediaObjectService {
 
           await this.uploads.completeWithin(tx, id);
 
-          return { result: { media, contribution: record }, softOverages: created.softOverages };
+          finished = { result: { media, contribution: record }, softOverages: created.softOverages };
+
+          return finished;
         }),
-      (compensated, error) => this.afterFailedStore(upload, locator, compensated, error),
+      async () => (finished && (await this.becameMedia(upload)) ? finished : undefined),
+      (compensated, error) => this.afterFailedStore(upload, claimId, compensated, error),
     );
 
     await this.staging
@@ -244,7 +257,9 @@ export class MediaObjectService {
   /**
    * Cleans up after a finalize that failed once it claimed the upload. With
    * the bytes gone the upload is dropped, which frees its slot; bytes that
-   * stayed keep the row and its locator for the sweep (#1252).
+   * stayed keep the row and its locator for the sweep (#1252). They stay when
+   * they couldn't be deleted, or when it isn't known whether the upload became
+   * media.
    *
    * An outage is no refusal of the upload, though: a tus upload whose bytes
    * are gone keeps its row and its staged file, with the claim given back, so
@@ -256,7 +271,7 @@ export class MediaObjectService {
    */
   private async afterFailedStore(
     upload: MediaUpload,
-    locator: StorageLocator,
+    claimId: string,
     compensated: boolean,
     error: unknown,
   ): Promise<void> {
@@ -265,7 +280,7 @@ export class MediaObjectService {
     }
 
     if (isResumable(upload, error)) {
-      return this.uploads.release(upload.id, locator);
+      return this.uploads.release(upload.id, claimId);
     }
 
     return this.uploads.discard(upload.id);
@@ -412,35 +427,76 @@ export class MediaObjectService {
   }
 
   /**
-   * Runs `fn`; if it throws, deletes the bytes it may have stored (storage
-   * isn't transactional), hands `afterCompensation` whether that delete
-   * succeeded, and rethrows `fn`'s error. Neither the delete nor
-   * `afterCompensation` can replace that error; their failures are logged.
+   * Whether an upload's media was committed, asked when the answer to the
+   * commit was lost (#62). It waits for the uploader's lock, which that
+   * transaction holds to its end, so it never asks while the commit is still on
+   * its way. The media has the upload's id.
+   */
+  private async becameMedia({ id, uploaderId }: MediaUpload): Promise<boolean> {
+    return this.db.$transaction(async (tx) => {
+      await this.uploads.lockUploaderWithin(tx, uploaderId);
+      const media = await tx.mediaObject.findUnique({ where: { id }, select: { id: true } });
+
+      return media !== null;
+    });
+  }
+
+  /**
+   * Runs `fn`; if it throws, deletes the bytes stored for it (storage isn't
+   * transactional), hands `afterCompensation` whether that delete succeeded,
+   * and rethrows `fn`'s error. Neither the delete nor `afterCompensation` can
+   * replace that error; their failures are logged.
+   *
+   * `landed` is asked first whether `fn` took effect despite its error, and
+   * answers its result if so, which is then returned: the bytes are in use. If
+   * it can't tell, they are kept, as bytes that couldn't be deleted are.
    */
   private async withByteCompensation<T>(
     locator: StorageLocator,
     fn: () => Promise<T>,
+    landed: () => Promise<T | undefined>,
     afterCompensation: (compensated: boolean, error: unknown) => Promise<void>,
   ): Promise<T> {
     try {
       return await fn();
     } catch (error) {
-      const compensated = await this.storage.delete(locator).then(
-        () => true,
-        (cleanupError: unknown) => {
-          logFailure(
-            this.logger,
-            `Orphaned bytes at ${locator.driverSlug}/${locator.driverKey} after failed/over-quota upload; the upload sweep deletes them`,
-            cleanupError,
-          );
-          return false;
-        },
-      );
+      let known = true;
+      const result = await landed().catch((lookupError: unknown) => {
+        known = false;
+        logFailure(
+          this.logger,
+          `Whether the upload to ${locator.driverSlug}/${locator.driverKey} was committed is unknown; its bytes stay, for its media or the upload sweep`,
+          lookupError,
+        );
+
+        return undefined;
+      });
+      if (result !== undefined) {
+        logFailure(this.logger, `The upload to ${locator.driverKey} was committed, though its commit failed`, error);
+        return result;
+      }
+
+      const compensated = known && (await this.deleteOrphan(locator));
       await afterCompensation(compensated, error).catch((cleanupError: unknown) =>
         logFailure(this.logger, `Cleanup after a failed upload to ${locator.driverKey} failed`, cleanupError),
       );
       throw error;
     }
+  }
+
+  /** Deletes the bytes of an upload that failed, and answers whether it could. */
+  private async deleteOrphan(locator: StorageLocator): Promise<boolean> {
+    return this.storage.delete(locator).then(
+      () => true,
+      (cleanupError: unknown) => {
+        logFailure(
+          this.logger,
+          `Orphaned bytes at ${locator.driverSlug}/${locator.driverKey} after failed/over-quota upload; the upload sweep deletes them`,
+          cleanupError,
+        );
+        return false;
+      },
+    );
   }
 
   async findById(id: string) {

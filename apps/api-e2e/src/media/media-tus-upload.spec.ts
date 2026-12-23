@@ -1,5 +1,5 @@
 import type { DatabaseService } from '@bge/database';
-import { MediaUploadProtocol, QuotaScope, Reach } from '@bge/database';
+import { MediaUploadProtocol, QuotaScope, Reach, ResourceType } from '@bge/database';
 import { ServiceAccountService } from '@bge/services';
 import type { Actors, AuthenticatedActor } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
@@ -8,6 +8,7 @@ import { chmod, mkdir, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
 import { join, resolve } from 'node:path';
 import request from 'supertest';
+import { mintApiKey } from '../support/api-key';
 import { E2E_MEDIA_ROOT_VAR, requireBaseUrl } from '../support/e2e-env';
 import { expectErrorEnvelope } from '../support/error-envelope';
 import type { TestDatabase } from '../support/test-db';
@@ -165,6 +166,51 @@ describe('media upload over tus (#62)', () => {
 
     expectErrorEnvelope(response, { status: 401, code: 'UNAUTHORIZED' });
     expect((await head(user, location)).headers['upload-offset']).toBe('0');
+  });
+
+  // A key acts as its owner, so the upload is its own too. Only the key's own
+  // permissions keep it from changing or cancelling what the owner sends.
+  it("refuses to let an API key that may not create media read, continue or cancel its owner's upload (#62)", async () => {
+    const user = await actors.user();
+    const location = await started(user);
+    const key = await mintApiKey(baseUrl, db.client, user, {
+      slugs: ['read:media_object:own'],
+      resourceType: ResourceType.MediaObject,
+    });
+    const headers = { ...key.headers, 'Tus-Resumable': '1.0.0' };
+
+    const status = await request(baseUrl).head(location).set(headers);
+    const part = await request(baseUrl)
+      .patch(location)
+      .set(headers)
+      .set('Upload-Offset', '0')
+      .set('Content-Type', 'application/offset+octet-stream')
+      .send(LARGE_PNG.subarray(0, 10));
+    const cancel = await request(baseUrl).delete(location).set(headers);
+
+    expect([status.status, part.status, cancel.status]).toEqual([403, 403, 403]);
+    // Untouched, and still the owner's to finish.
+    expect((await head(user, location)).headers['upload-offset']).toBe('0');
+    expect((await patch(user, location, 0, LARGE_PNG)).status).toBe(200);
+  });
+
+  it("lets an API key that may create media continue its owner's upload (#62)", async () => {
+    const user = await actors.user();
+    const location = await started(user);
+    const key = await mintApiKey(baseUrl, db.client, user, {
+      slugs: ['create:media_object'],
+      resourceType: ResourceType.MediaObject,
+    });
+
+    const part = await request(baseUrl)
+      .patch(location)
+      .set({ ...key.headers, 'Tus-Resumable': '1.0.0' })
+      .set('Upload-Offset', '0')
+      .set('Content-Type', 'application/offset+octet-stream')
+      .send(LARGE_PNG.subarray(0, FIRST_PART));
+
+    expect(part.status).toBe(204);
+    expect(part.headers['upload-offset']).toBe(String(FIRST_PART));
   });
 
   it('answers 404 for an upload whose idle window has passed, before the sweep removes it (#62)', async () => {

@@ -2,6 +2,7 @@ import type { MediaUpload } from '@bge/database';
 import { Action, MediaUploadProtocol, ResourceType } from '@bge/database';
 import { CodedHttpException, ROUTE_VALIDATION_OPTIONS, t } from '@bge/i18n';
 import { logFailure } from '@bge/logger';
+import type { PolicyHandler } from '@bge/permissions';
 import { AbilityService, CheckPolicies, everyAbilityCan, PoliciesGuard } from '@bge/permissions';
 import { Controller, Delete, Head, Logger, Param, Patch, Post, Req, Res, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiSecurity, ApiTags } from '@nestjs/swagger';
@@ -15,6 +16,9 @@ import { TusUploadServer } from './tus-upload.server';
 import { parseUploadMetadata } from './upload-metadata';
 
 const DIGITS = /^\d+$/;
+
+/** What every route here asks of each ability the request acts with. */
+const mayCreateMedia: PolicyHandler = (ability) => ability.can(Action.create, ResourceType.MediaObject);
 
 /** A request header's first value, as Node may give a repeated one as a list. */
 function headerOf(req: Request, name: string): string | undefined {
@@ -32,9 +36,11 @@ function headerOf(req: Request, name: string): string | undefined {
  * Every route here needs the actor, and each is checked before tus reads the
  * request: POST opens the upload under the same limits and checks as a
  * multipart upload, and the others find the actor's own upload, so an
- * upload's id is never enough on its own to reach it. tus's protocol
- * discovery (OPTIONS) is open to anyone, and is answered ahead of the CORS
- * middleware by `createTusDiscovery`, never by a route.
+ * upload's id is never enough on its own to reach it. All of them need the
+ * permission to create media: an API key without it acts as its owner, and
+ * could otherwise change or cancel an upload the owner is sending. tus's
+ * protocol discovery (OPTIONS) is open to anyone, and is answered right after
+ * the CORS middleware by `createTusDiscovery`, never by a route.
  */
 @ApiBearerAuth()
 @ApiSecurity('api_key')
@@ -77,7 +83,7 @@ export class TusUploadController {
   @ApiResponse({ status: Http.PayloadTooLarge, description: 'File exceeds the size limit (code UPLOAD_TOO_LARGE)' })
   @ApiResponse({ status: Http.UnsupportedMediaType, description: 'Disallowed media type (no code)' })
   @UseGuards(PoliciesGuard)
-  @CheckPolicies((ability) => ability.can(Action.create, ResourceType.MediaObject))
+  @CheckPolicies(mayCreateMedia)
   @Post()
   async create(@Req() req: Request, @Res() res: Response): Promise<void> {
     // tus answers that it doesn't take uploads in parallel parts (501).
@@ -131,6 +137,9 @@ export class TusUploadController {
 
   @ApiOperation({ summary: 'How much of a resumable upload has arrived (tus Upload-Offset)' })
   @ApiResponse({ status: Http.NotFound, description: 'No such upload of the caller (code UPLOAD_NOT_FOUND)' })
+  @ApiResponse({ status: Http.Forbidden, description: 'May not create media (no code)' })
+  @UseGuards(PoliciesGuard)
+  @CheckPolicies(mayCreateMedia)
   @Head(':id')
   async status(@Param('id') id: string, @Req() req: Request, @Res() res: Response): Promise<void> {
     const upload = await this.ownUpload(id);
@@ -160,7 +169,8 @@ export class TusUploadController {
       'is usually kept: if HEAD still answers for it, send an empty PATCH at its end to finish it, after ' +
       'Retry-After when given. If bytes it had already stored could not be removed, the upload stays ' +
       'claimed until it expires: the empty PATCH answers 409 UPLOAD_ALREADY_FINISHING and HEAD 404, and ' +
-      'the file must be sent again. An upload sent whole with its POST is dropped on this answer, as no ' +
+      'the file must be sent again. If the database went down as the upload was committed, both answer 404 ' +
+      'when it had become media. An upload sent whole with its POST is dropped on this answer, as no ' +
       'Location reached the client',
   })
   @ApiResponse({ status: Http.PayloadTooLarge, description: 'More bytes than declared (code UPLOAD_TOO_LARGE)' })
@@ -170,6 +180,12 @@ export class TusUploadController {
       "Contents that don't match the type (code UPLOAD_TYPE_MISMATCH), or an image whose size can't be read " +
       '(code UPLOAD_IMAGE_UNREADABLE)',
   })
+  @ApiResponse({
+    status: Http.Forbidden,
+    description: 'May not create media (no code), or no longer may once finishing it (code UPLOAD_FORBIDDEN)',
+  })
+  @UseGuards(PoliciesGuard)
+  @CheckPolicies(mayCreateMedia)
   @Patch(':id')
   async append(@Param('id') id: string, @Req() req: Request, @Res() res: Response): Promise<void> {
     const upload = await this.ownUpload(id);
@@ -184,6 +200,9 @@ export class TusUploadController {
   @ApiOperation({ summary: 'Cancel a resumable upload (tus termination)' })
   @ApiResponse({ status: Http.NotFound, description: 'No such upload of the caller (code UPLOAD_NOT_FOUND)' })
   @ApiResponse({ status: Http.Conflict, description: 'Already being finished (code UPLOAD_ALREADY_FINISHING)' })
+  @ApiResponse({ status: Http.Forbidden, description: 'May not create media (no code)' })
+  @UseGuards(PoliciesGuard)
+  @CheckPolicies(mayCreateMedia)
   @Delete(':id')
   async terminate(@Param('id') id: string, @Req() req: Request, @Res() res: Response): Promise<void> {
     const upload = await this.ownUpload(id);
@@ -214,7 +233,7 @@ export class TusUploadController {
    * over from a finalize an outage stopped is given back instead.
    */
   private async refuseIfFinishing(upload: MediaUpload): Promise<void> {
-    if (upload.targetDriverKey !== null && !(await this.uploads.releaseOwed(upload.id))) {
+    if (upload.targetDriverKey !== null && !(await this.uploads.releaseOwed(upload))) {
       throw uploadAlreadyFinishing();
     }
   }

@@ -1,7 +1,8 @@
 import type { MediaUpload } from '@bge/database';
 import { Action, MediaUploadProtocol, ResourceType } from '@bge/database';
 import { CodedHttpException } from '@bge/i18n';
-import { AbilityService } from '@bge/permissions';
+import type { AppAbility } from '@bge/permissions';
+import { AbilityService, CHECK_POLICIES_KEY, PoliciesGuard } from '@bge/permissions';
 import type { MockAbilityService } from '@bge/testing';
 import { createMockAbilityService, MOCK_ACTING_USER_ID } from '@bge/testing';
 import { Logger } from '@nestjs/common';
@@ -30,6 +31,7 @@ function uploadRow(overrides: Partial<MediaUpload> = {}): MediaUpload {
     contributeCategory: null,
     targetDriverSlug: null,
     targetDriverKey: null,
+    claimId: null,
     tusUpload: null,
     expiresAt: EXPIRES,
     createdAt: NOW,
@@ -107,6 +109,23 @@ describe('TusUploadController (#62)', () => {
   });
 
   const pngMetadata = `filename ${b64('cat.png')},filetype ${b64('image/png')}`;
+
+  // An upload is its uploader's, but an API key acts with less than its
+  // owner's authority: without the permission, it could change or cancel an
+  // upload the owner's client is sending (#62).
+  it.each(['create', 'status', 'append', 'terminate'] as const)(
+    '%s asks for create on media, of every ability the request acts with (#62)',
+    (route) => {
+      const handler = TusUploadController.prototype[route];
+      const handlers = Reflect.getMetadata(CHECK_POLICIES_KEY, handler) as Array<(ability: AppAbility) => boolean>;
+      const can = jest.fn().mockReturnValue(true);
+
+      expect(Reflect.getMetadata('__guards__', handler)).toEqual([PoliciesGuard]);
+      expect(handlers).toHaveLength(1);
+      handlers[0]({ can } as unknown as AppAbility);
+      expect(can.mock.calls).toEqual([[Action.create, ResourceType.MediaObject]]);
+    },
+  );
 
   describe('POST (creating an upload)', () => {
     it('opens a tus upload for the declared length and type, sets its expiry, then hands the request to tus', async () => {
@@ -347,7 +366,7 @@ describe('TusUploadController (#62)', () => {
 
         await route(controller, req, res);
 
-        expect(uploads.releaseOwed).toHaveBeenCalledWith('upload1');
+        expect(uploads.releaseOwed).toHaveBeenCalledWith(claimed);
         expect(tus.handle).toHaveBeenCalledWith(req, res, claimed);
       },
     );

@@ -24,6 +24,9 @@ model MediaUpload {
   contributeCategory    String?             @map("contribute_category")
   targetDriverSlug      String?             @map("target_driver_slug")
   targetDriverKey       String?             @map("target_driver_key")
+  /// Which finalize recorded that locator (#62). A new id each time, as every
+  /// finalize of an upload names the same locator. Null when unclaimed.
+  claimId               String?             @map("claim_id")
   /// tus's own record of the upload, written through `TusUploadStore` (#62).
   /// Null for a multipart upload.
   tusUpload             Json?               @map("tus_upload")

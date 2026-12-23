@@ -260,8 +260,10 @@ export class TusUploadServer {
    * already stored couldn't be removed, which takes storage failing part way
    * through its `put` or between that and the delete after a failed
    * transaction: the row stays claimed for the sweep, so the retry answers
-   * 409 and HEAD 404. Nor for an upload sent whole with its creation, whose
-   * route drops it, as its client never got a Location.
+   * 409 and HEAD 404. Nor when the database went down at the commit and stayed
+   * down, so that it isn't known whether the upload became media. Nor for an
+   * upload sent whole with its creation, whose route drops it, as its client
+   * never got a Location.
    */
   private async finish(req: TusRequest, upload: Upload): Promise<TusAnswer> {
     this.dropExpiry(req, upload.id);
@@ -313,12 +315,11 @@ export class TusUploadServer {
     const headers: Record<string, string> = { 'Content-Type': JSON_CONTENT_TYPE };
     let exception: HttpException;
 
-    const databaseUnavailable = asDatabaseUnavailable(error);
+    const outage = this.databaseOutage(error);
     if (error instanceof HttpException) {
       exception = error;
-    } else if (databaseUnavailable) {
-      // The answer the HTTP fallback filter gives, which this route bypasses (#1172).
-      exception = databaseUnavailable;
+    } else if (outage) {
+      exception = outage;
     } else if (isStorageError(error)) {
       const refusal = storageRefusal(error, this.logger);
       if (refusal.retryAfterSeconds !== null) {
@@ -332,6 +333,20 @@ export class TusUploadServer {
     }
 
     return { status_code: exception.getStatus(), headers, body: this.envelope(exception) };
+  }
+
+  /**
+   * The answer to a database outage, logged, or `undefined` for any other
+   * error. The HTTP fallback filter gives the same one everywhere else, but
+   * tus answers its own requests, so they never reach it (#1172).
+   */
+  private databaseOutage(error: unknown): HttpException | undefined {
+    const outage = asDatabaseUnavailable(error);
+    if (outage) {
+      logFailure(this.logger, 'Answered 503: the database could not be reached', error);
+    }
+
+    return outage;
   }
 
   /**
@@ -357,6 +372,13 @@ export class TusUploadServer {
     // Thrown by the store's termination, which refuses a claimed upload.
     if (error instanceof HttpException) {
       return error;
+    }
+
+    // tus reads and writes its record of the upload itself, so the database
+    // can fail inside it, after the route found the upload.
+    const outage = this.databaseOutage(error);
+    if (outage) {
+      return outage;
     }
 
     const status = 'status_code' in error && typeof error.status_code === 'number' ? error.status_code : 500;

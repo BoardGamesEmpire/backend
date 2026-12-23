@@ -136,8 +136,9 @@ describe('MediaObjectService', () => {
         order.push('abandon');
         await staging.remove(id);
       }),
-      claim: jest.fn<Promise<void>, Parameters<MediaUploadService['claim']>>(async () => {
+      claim: jest.fn<Promise<string>, Parameters<MediaUploadService['claim']>>(async () => {
         order.push('claim');
+        return 'claim1';
       }),
       completeWithin: jest.fn<Promise<void>, Parameters<MediaUploadService['completeWithin']>>(async () => {
         order.push('delete-row');
@@ -242,6 +243,7 @@ describe('MediaObjectService', () => {
         contributeCategory: null,
         targetDriverSlug: null,
         targetDriverKey: null,
+        claimId: null,
         tusUpload: null,
         expiresAt: new Date('2026-12-19T12:00:00Z'),
         createdAt: new Date('2026-12-18T12:00:00Z'),
@@ -569,6 +571,7 @@ describe('MediaObjectService', () => {
       const staged = await stage(ONE_PIXEL_PNG);
       uploads.claim.mockImplementation(async () => {
         await staging.remove(UPLOAD_ID); // gone once the checks have read it
+        return 'claim1';
       });
 
       await expect(service.finalizeUpload(upload(), staged)).rejects.toMatchObject({ code: 'ENOENT' });
@@ -614,7 +617,7 @@ describe('MediaObjectService', () => {
 
       expect(error).toBeInstanceOf(StorageUnavailableError);
       expect(storage.delete).not.toHaveBeenCalled();
-      expect(uploads.release).toHaveBeenCalledWith(UPLOAD_ID, { driverSlug: 'localdisk', driverKey: key });
+      expect(uploads.release).toHaveBeenCalledWith(UPLOAD_ID, 'claim1');
       expect(uploads.discard).not.toHaveBeenCalled();
       await expect(isStaged()).resolves.toBe(true);
     });
@@ -632,7 +635,7 @@ describe('MediaObjectService', () => {
 
       expect(error).toBe(reset);
       expect(storage.delete).toHaveBeenCalledWith({ driverSlug: 'localdisk', driverKey: key });
-      expect(uploads.release).toHaveBeenCalledWith(UPLOAD_ID, { driverSlug: 'localdisk', driverKey: key });
+      expect(uploads.release).toHaveBeenCalledWith(UPLOAD_ID, 'claim1');
       expect(uploads.discard).not.toHaveBeenCalled();
       await expect(isStaged()).resolves.toBe(true);
     });
@@ -644,8 +647,85 @@ describe('MediaObjectService', () => {
 
       await refusal(service.finalizeUpload(upload({ protocol: MediaUploadProtocol.Tus }), await stage(ONE_PIXEL_PNG)));
 
-      expect(uploads.release).toHaveBeenCalledWith(UPLOAD_ID, { driverSlug: 'localdisk', driverKey: key });
+      expect(uploads.release).toHaveBeenCalledWith(UPLOAD_ID, 'claim1');
       expect(uploads.discard).not.toHaveBeenCalled();
+    });
+
+    // The database can commit and lose the connection before it says so. The
+    // media then exists, and deleting its bytes would leave it broken for good.
+    describe('when the commit fails (#62)', () => {
+      const lost = new Prisma.PrismaClientKnownRequestError('Server has closed the connection.', {
+        code: 'P1017',
+        clientVersion: '7',
+      });
+
+      /** The first transaction runs to its end, then its commit fails; later ones answer as usual. */
+      const failCommit = () =>
+        db.$transaction.mockImplementationOnce(async (fn) => {
+          await fn(db);
+          throw lost;
+        });
+
+      it.each([MediaUploadProtocol.Tus, MediaUploadProtocol.Multipart])(
+        'answers with the media of a %s upload, keeping its bytes, when the commit had landed',
+        async (protocol) => {
+          failCommit();
+          db.mediaObject.findUnique.mockResolvedValue({ id: UPLOAD_ID } as never);
+
+          await expect(service.finalizeUpload(upload({ protocol }), await stage(ONE_PIXEL_PNG))).resolves.toEqual({
+            media: row,
+            contribution: null,
+          });
+
+          expect(storage.delete).not.toHaveBeenCalled();
+          expect(uploads.release).not.toHaveBeenCalled();
+          expect(uploads.discard).not.toHaveBeenCalled();
+          await expect(isStaged()).resolves.toBe(false);
+        },
+      );
+
+      // The lock is held to the end of the transaction that lost its
+      // connection, so waiting for it means that transaction is settled.
+      it("asks under the uploader's lock whether it had landed", async () => {
+        failCommit();
+        db.mediaObject.findUnique.mockImplementation((async () => {
+          order.push('look-up');
+          return { id: UPLOAD_ID };
+        }) as never);
+
+        await service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG));
+
+        expect(order.slice(-4)).toEqual(['begin', 'lock-uploader', 'look-up', 'commit']);
+      });
+
+      it('deletes the bytes and keeps a tus upload to be finished again when it had not', async () => {
+        failCommit();
+        db.mediaObject.findUnique.mockResolvedValue(null);
+
+        const error = await refusal(
+          service.finalizeUpload(upload({ protocol: MediaUploadProtocol.Tus }), await stage(ONE_PIXEL_PNG)),
+        );
+
+        expect(error).toBe(lost);
+        expect(storage.delete).toHaveBeenCalledWith({ driverSlug: 'localdisk', driverKey: key });
+        expect(uploads.release).toHaveBeenCalledWith(UPLOAD_ID, 'claim1');
+      });
+
+      // The row, if it is still there, keeps the locator: the sweep deletes the
+      // bytes with it. If it isn't, the bytes are the media's.
+      it('keeps the bytes and the claim when the database is still down and cannot say', async () => {
+        failCommit();
+        db.$transaction.mockRejectedValueOnce(new Error('still down'));
+
+        const error = await refusal(
+          service.finalizeUpload(upload({ protocol: MediaUploadProtocol.Tus }), await stage(ONE_PIXEL_PNG)),
+        );
+
+        expect(error).toBe(lost);
+        expect(storage.delete).not.toHaveBeenCalled();
+        expect(uploads.release).not.toHaveBeenCalled();
+        expect(uploads.discard).not.toHaveBeenCalled();
+      });
     });
 
     it('drops a tus upload the transaction refuses, such as over quota (#62)', async () => {
