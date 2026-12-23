@@ -73,8 +73,8 @@ export class ChatMuteController {
       'moderator may, and never on one who is such themself. Putting a host mute on someone who is under one, with the ' +
       'same `until`, changes nothing; with another, it changes the end and keeps when it was set. A host mute that has ' +
       'ended is no host mute, so setting one anew starts it again. It works with the chat off and in a cancelled or ' +
-      'archived event. An attendee under one can’t add a reaction, and can remove their own. Refusing them typing is ' +
-      'the work of that feature.',
+      'archived event. An attendee under one can’t add a reaction, and can remove their own. Their typing signal ' +
+      'in the chat is refused too (code EVENT_CHAT_MUTED).',
   })
   @ApiParam({ name: 'attendeeId', type: String })
   @ApiResponse({ status: Http.Ok, type: ChatMuteResponseDto, description: 'The host mute, as it stands' })

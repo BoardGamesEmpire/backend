@@ -21,7 +21,7 @@ import {
 import { EventPolicyUpdatedEvent } from '../../policy/events/event-policy.events';
 import type { ChatMessageService } from '../chat-message.service';
 import { ChatHostMutedEvent, ChatHostUnmutedEvent } from '../events/chat.events';
-import { eventChatTopic } from './event-chat-live.constants';
+import { ChatLiveFrames, eventChatTopic } from './event-chat-live.constants';
 import { EventChatLiveTopic } from './event-chat.live-topic';
 
 const SUBSCRIBER_ID = 'subscriber-1';
@@ -187,6 +187,111 @@ describe('EventChatLiveTopic (#1546)', () => {
           state: { post: { allowed: false, mutedUntil: null, refusal: 'EVENT_CHAT_READ_ONLY' } },
         });
       });
+    });
+  });
+
+  // Typing is relayed, never stored, so what it may say is decided here as the sender, each time (#1549).
+  describe('the typing signal (#1549)', () => {
+    const type = (actor?: Actor) =>
+      topic.signals.decide({ name: 'typing', params: { eventId: 'event-1' }, subscriber: subscriber(actor) });
+
+    const relayed = { outcome: 'relay', frame: ChatLiveFrames.Typing, data: { userId: SUBSCRIBER_ID } };
+
+    beforeEach(() => {
+      db.userPreferences.findUnique.mockResolvedValue(null as never);
+    });
+
+    it('takes `typing` and no other signal (#1549)', () => {
+      expect(topic.signals.names).toEqual(['typing']);
+    });
+
+    it("sends `chat:typing` with the sender's id and nothing else (#1549)", async () => {
+      await expect(type()).resolves.toEqual(relayed);
+      expect(ChatLiveFrames.Typing).toBe('chat:typing');
+    });
+
+    it("reads the sender's own setting, and access for their own actor (#1549)", async () => {
+      await type();
+
+      expect(db.userPreferences.findUnique).toHaveBeenCalledWith({
+        where: { userId: SUBSCRIBER_ID },
+        select: { shareTyping: true },
+      });
+      expect(db.eventAttendee.findFirst.mock.calls[0][0]?.where).toMatchObject({
+        userId: SUBSCRIBER_ID,
+        eventId: 'event-1',
+      });
+    });
+
+    it('relays for a sender who shares typing (#1549)', async () => {
+      db.userPreferences.findUnique.mockResolvedValue({ shareTyping: true } as never);
+
+      await expect(type()).resolves.toEqual(relayed);
+    });
+
+    // Nothing of the chat is asked, so a sender who turned it off costs one read.
+    it('drops the signal of a sender who turned sharing off, asking nothing of the chat (#1549)', async () => {
+      db.userPreferences.findUnique.mockResolvedValue({ shareTyping: false } as never);
+
+      await expect(type()).resolves.toEqual({ outcome: 'drop' });
+      expect(db.eventAttendee.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('refuses an event the sender has no chat in as not found (#1549)', async () => {
+      db.eventAttendee.findFirst.mockResolvedValue(null as never);
+
+      await expect(type()).resolves.toEqual({ outcome: 'refuse', refusal: 'not-found' });
+    });
+
+    it.each<[string, string, object, object?]>([
+      ['the chat is off', 'EVENT_CHAT_OFF', policy({ chatEnabled: false })],
+      [
+        'their RSVP is below the read level',
+        'EVENT_CHAT_READ_NOT_ALLOWED',
+        { status: EventParticipationStatus.Maybe, ...policy({ chatReadAccess: EventChatAccess.Attending }) },
+      ],
+      [
+        'their RSVP is below the post level',
+        'EVENT_CHAT_POST_NOT_ALLOWED',
+        { status: EventParticipationStatus.Maybe, ...policy({ chatPostAccess: EventChatAccess.Attending }) },
+      ],
+      [
+        'the chat is read-only',
+        'EVENT_CHAT_READ_ONLY',
+        { event: { cancelledAt: new Date(0), archivedAt: null, policy: null } },
+      ],
+      [
+        'they are under a host mute',
+        'EVENT_CHAT_MUTED',
+        { chatState: { hostMutedAt: new Date(0), hostMutedUntil: MUTED_UNTIL } },
+        { mutedUntil: MUTED_UNTIL.toISOString() },
+      ],
+    ])('refuses when %s as a send would be, with %s (#1549)', async (_name, code, overrides, fields = {}) => {
+      db.eventAttendee.findFirst.mockResolvedValue(facts(overrides) as never);
+
+      await expect(type()).resolves.toEqual({
+        outcome: 'refuse',
+        refusal: expect.objectContaining({
+          status: Http.Forbidden,
+          response: expect.objectContaining({ code, ...fields }),
+        }),
+      });
+    });
+
+    it('refuses an API key as needing a signed-in user (#1549)', async () => {
+      await expect(type({ kind: 'apiKey', apiKeyId: 'key-1', userId: SUBSCRIBER_ID })).resolves.toMatchObject({
+        outcome: 'refuse',
+        refusal: expect.objectContaining({ response: expect.objectContaining({ code: 'EVENT_CHAT_USER_REQUIRED' }) }),
+      });
+    });
+
+    // No domain event announces a host mute's end, so a signal must judge it by the clock, not wait for a re-check.
+    it('relays once a host mute has ended by the clock (#1549)', async () => {
+      db.eventAttendee.findFirst.mockResolvedValue(
+        facts({ chatState: { hostMutedAt: new Date(0), hostMutedUntil: new Date(1) } }) as never,
+      );
+
+      await expect(type()).resolves.toEqual(relayed);
     });
   });
 

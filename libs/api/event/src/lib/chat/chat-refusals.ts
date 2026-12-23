@@ -78,20 +78,26 @@ export async function requireChatReader(
 }
 
 /**
- * Refuses, with 403, a reader whose `post` isn't allowed (#1545). Give it a
- * reader's `post` for a send and their `edit` for an edit. Only a host mute
- * has an end to wait for, so only `EVENT_CHAT_MUTED` carries `mutedUntil`: an
- * ISO string, or null while the host mute holds until it is lifted.
+ * The 403 a reader whose `post` isn't allowed is refused with (#1545). Only a
+ * host mute has an end to wait for, so only `EVENT_CHAT_MUTED` carries
+ * `mutedUntil`: an ISO string, or null while the host mute holds until it is
+ * lifted. The chat's live topic refuses a typing signal with it too (#1549).
  */
-export function assertMayPost(post: ChatPost): void {
-  if (post.allowed) {
-    return;
-  }
-
+export function chatPostRefusal(post: Extract<ChatPost, { allowed: false }>): CodedHttpException {
   const { mutedUntil, refusal } = post;
   const fields = refusal === 'EVENT_CHAT_MUTED' ? { mutedUntil: mutedUntil?.toISOString() ?? null } : undefined;
 
-  throw new CodedHttpException(Http.Forbidden, refusal, t(ACCESS_MESSAGE[refusal]), { fields });
+  return new CodedHttpException(Http.Forbidden, refusal, t(ACCESS_MESSAGE[refusal]), { fields });
+}
+
+/**
+ * Refuses a reader whose `post` isn't allowed, with {@link chatPostRefusal}
+ * (#1545). Give it a reader's `post` for a send and their `edit` for an edit.
+ */
+export function assertMayPost(post: ChatPost): void {
+  if (!post.allowed) {
+    throw chatPostRefusal(post);
+  }
 }
 
 /** 403 for deleting a message that isn't the reader's to delete, by the delete-own grant or by moderating (#1545). */

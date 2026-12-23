@@ -22,6 +22,7 @@ import {
   chatMuteNotAllowed,
   chatNotAuthor,
   chatOccurrenceNotFound,
+  chatPostRefusal,
   chatReactionInvalid,
   chatReadRefusal,
   chatReplyNotFound,
@@ -106,6 +107,31 @@ describe('assertMayPost (#1545)', () => {
       status: Http.Forbidden,
       response: body(403, 'EVENT_CHAT_MUTED', t('errors.event_chat.muted'), { mutedUntil: sent }),
     });
+  });
+});
+
+// The chat's live topic refuses a typing signal with what a send is refused with, without throwing it (#1549).
+describe('chatPostRefusal (#1549)', () => {
+  it('builds the refusal assertMayPost throws, a host mute’s end included (#1549)', () => {
+    const post = { allowed: false, refusal: 'EVENT_CHAT_MUTED', mutedUntil: MUTED_UNTIL } as const;
+
+    expect(chatPostRefusal(post)).toMatchObject({
+      status: Http.Forbidden,
+      response: body(403, 'EVENT_CHAT_MUTED', t('errors.event_chat.muted'), {
+        mutedUntil: '2026-11-26T13:00:00.000Z',
+      }),
+    });
+    expect(thrownBy(() => assertMayPost(post))).toEqual(chatPostRefusal(post));
+  });
+
+  it('carries no mutedUntil for any other refusal (#1549)', () => {
+    const refusal = chatPostRefusal({ allowed: false, refusal: 'EVENT_CHAT_READ_ONLY', mutedUntil: null });
+
+    expect(refusal).toMatchObject({
+      status: Http.Forbidden,
+      response: body(403, 'EVENT_CHAT_READ_ONLY', t('errors.event_chat.read_only')),
+    });
+    expect(refusal).not.toHaveProperty('response.mutedUntil');
   });
 });
 
