@@ -4,6 +4,7 @@ import { isOperationalRequest } from '@bge/health';
 import type { I18nPath } from '@bge/i18n';
 import { logFailure } from '@bge/logger';
 import { isTusDiscovery, isTusUploadPath, TUS_REQUEST_HEADERS } from '@bge/media';
+import { CORS_EXPOSED_HEADERS } from '@bge/shared';
 import { Logger } from '@nestjs/common';
 import type { CorsOptions, CorsOptionsDelegate } from '@nestjs/common/interfaces/external/cors-options.interface';
 import type { Request } from 'express';
@@ -115,11 +116,7 @@ export function createOriginCheck({ auth, render, logger = new Logger('OriginChe
     credentials: true,
     methods: ['GET', 'PATCH', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'HEAD'],
     allowedHeaders: [...ALLOWED_HEADERS],
-    // A browser shows a script only these, beyond the safelisted few. `Date`
-    // lets a page measure its clock against the server's (#202), the two
-    // `Retry-After` headers say how long a rate limit lasts, and the rest let
-    // a download resume (#62).
-    exposedHeaders: ['Date', 'Retry-After', 'X-Retry-After', 'Accept-Ranges', 'Content-Range', 'ETag'],
+    exposedHeaders: [...CORS_EXPOSED_HEADERS],
   };
 
   // A browser's preflight for a tus upload asks to send tus's headers. A

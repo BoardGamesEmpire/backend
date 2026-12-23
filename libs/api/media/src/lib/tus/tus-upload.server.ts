@@ -3,6 +3,7 @@ import type { MediaUpload } from '@bge/database';
 import type { I18nTranslations } from '@bge/i18n';
 import { asDatabaseUnavailable, asTransactionDeadlock, CodedHttpException, renderErrorBody, t } from '@bge/i18n';
 import { logFailure } from '@bge/logger';
+import { CORS_EXPOSED_HEADERS } from '@bge/shared';
 import { HttpException, Injectable, Logger } from '@nestjs/common';
 import { Http } from '@status/codes';
 import type { ServerOptions } from '@tus/server';
@@ -151,7 +152,9 @@ export class TusUploadServer {
         // would otherwise overwrite it with `*`, which a request with
         // credentials can't use.
         allowedOrigins: () => false,
-        exposedHeaders: [UPLOAD_EXPIRES],
+        // tus writes this header itself, in place of the CORS middleware's, so
+        // the api's own list goes in beside tus's (#1507, #202).
+        exposedHeaders: [UPLOAD_EXPIRES, ...CORS_EXPOSED_HEADERS],
         // No expiration of tus's own: the row's rolling idle window decides, and
         // the worker's sweep removes what outlives it.
         datastore: new TusFileStore(

@@ -155,8 +155,7 @@ describe('signed media download ranges', () => {
   });
 
   // The header lists go out whatever the `Origin`, so each test also checks that
-  // the origin itself is allowed: without that a browser drops the answer. The
-  // public origin is the only one a preflight allows until #1507.
+  // the origin itself is allowed: without that a browser drops the answer.
   describe('from a browser on an allowed origin', () => {
     const origin = new URL(baseUrl).origin;
 
