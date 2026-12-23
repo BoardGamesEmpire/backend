@@ -45,7 +45,7 @@ describe('pluginRegistrySourcesSeed', () => {
 
   it('names the official registry as the one with slug bge-official and the plugin-registry index URL (#1098)', () => {
     expect(OFFICIAL_REGISTRY_SOURCE).toEqual({
-      indexUrl: 'https://raw.githubusercontent.com/BoardGamesEmpire/plugin-registry/main/registry/index.json',
+      indexUrl: 'https://raw.githubusercontent.com/BoardGamesEmpire/plugin-registry/master/registry/index.json',
       name: 'Board Games Empire official registry',
       slug: 'bge-official',
     });
