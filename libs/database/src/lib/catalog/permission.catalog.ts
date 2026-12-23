@@ -551,6 +551,27 @@ export const PERMISSION_CATALOG = [
     reason: 'Go back to the default home layout',
   }),
 
+  // --- User settings ---
+  // A user's own settings. They sit apart from `UserProfile`, which others may
+  // read, and each slug binds the row to `user.id`, so neither slug reaches
+  // another user's settings (#725).
+  permission({
+    action: Action.read,
+    subject: ResourceType.UserPreferences,
+    conditions: { userId: '{{ user.id }}' },
+    slug: 'read:user_settings:own',
+    riskLevel: RiskLevel.Low,
+    reason: 'See your own settings',
+  }),
+  permission({
+    action: Action.update,
+    subject: ResourceType.UserPreferences,
+    conditions: { userId: '{{ user.id }}' },
+    slug: 'update:user_settings:own',
+    riskLevel: RiskLevel.Low,
+    reason: 'Change your own settings',
+  }),
+
   // --- Friendships ---
   // Self-management: the acting user is a participant (requester or addressee).
   permission({

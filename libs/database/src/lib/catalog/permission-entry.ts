@@ -132,6 +132,7 @@ export type SubjectWhereInput = ForEverySubject<{
   UserGameCustomization: Prisma.UserGameCustomizationWhereInput;
   UserHomeLayout: Prisma.UserHomeLayoutWhereInput;
   UserPlugin: Prisma.UserPluginWhereInput;
+  UserPreferences: Prisma.UserPreferencesWhereInput;
   UserProfile: Prisma.UserProfileWhereInput;
   WebhookSubscription: Prisma.WebhookSubscriptionWhereInput;
 }>;
@@ -220,6 +221,7 @@ export type SubjectScalarField = ForEverySubject<{
   UserGameCustomization: Prisma.UserGameCustomizationScalarFieldEnum;
   UserHomeLayout: Prisma.UserHomeLayoutScalarFieldEnum;
   UserPlugin: Prisma.UserPluginScalarFieldEnum;
+  UserPreferences: Prisma.UserPreferencesScalarFieldEnum;
   UserProfile: Prisma.UserProfileScalarFieldEnum;
   WebhookSubscription: Prisma.WebhookSubscriptionScalarFieldEnum;
 }>;

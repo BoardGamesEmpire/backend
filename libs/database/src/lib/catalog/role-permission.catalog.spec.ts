@@ -494,6 +494,24 @@ describe('the shipped catalogs', () => {
       expect(ROLE_PERMISSION_CATALOG[SystemRole.AnonymousUser]).not.toContain('read:home_layout:own');
     });
 
+    // A user's settings are theirs alone, under a resource type apart from
+    // their profile, which others may read (#725).
+    it('let User read and change its own settings, bound to its id (#725)', () => {
+      const entryOf = (slug: string) => PERMISSION_CATALOG.find((entry) => entry.slug === slug);
+      const ownSlugs = ['read:user_settings:own', 'update:user_settings:own'];
+
+      for (const slug of ownSlugs) {
+        expect(entryOf(slug)?.subject).toBe(ResourceType.UserPreferences);
+        expect(entryOf(slug)?.conditions).toStrictEqual({ userId: '{{ user.id }}' });
+      }
+
+      expect(ROLE_PERMISSION_CATALOG[SystemRole.User]).toEqual(expect.arrayContaining(ownSlugs));
+
+      for (const slug of ownSlugs) {
+        expect(ROLE_PERMISSION_CATALOG[SystemRole.AnonymousUser]).not.toContain(slug);
+      }
+    });
+
     // The ladder reads upwards: a reach wider than `Friends` still admits a
     // friend. Each of these but the collection rule once tested `Friends`
     // alone, so widening a household or an event to `Public` hid it from the
