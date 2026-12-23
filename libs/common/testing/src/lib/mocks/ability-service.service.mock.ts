@@ -16,6 +16,7 @@ declare class AbilityService {
   resolveAbilitiesForActor(actor: unknown): Promise<unknown[]>;
   assertCurrentActorCan(action: string, resourceType: string, instance: Record<string, unknown>): void;
   currentActorCan(action: string, resourceType: string, instance: Record<string, unknown>): boolean;
+  userAbilityWithin(tx: unknown, userId: string): Promise<AbilityService['currentActorCan']>;
 }
 
 /** Stable sentinel returned by the mocked condition resolvers, so specs can
@@ -44,6 +45,7 @@ export type MockAbilityService = Mocked<
     | 'resolveAbilitiesForActor'
     | 'assertCurrentActorCan'
     | 'currentActorCan'
+    | 'userAbilityWithin'
   >
 >;
 
@@ -54,7 +56,7 @@ export type MockAbilityService = Mocked<
  * `[MOCK_ABILITY]`, `getCurrentAccess` answers `{}`, `getActingUserId`
  * returns `MOCK_ACTING_USER_ID`, `getActingApiKeyId` returns `null` (a
  * session, not a key), and the instance check `assertCurrentActorCan` allows
- * (returns without throwing), as `currentActorCan` does (answers `true`). Override per spec via the returned
+ * (returns without throwing), as `currentActorCan` and `userAbilityWithin`'s check do (answer `true`). Override per spec via the returned
  * jest.fns or the `overrides` argument.
  *
  * @example
@@ -79,6 +81,7 @@ export function createMockAbilityService(overrides: Partial<MockAbilityService> 
     resolveAbilitiesForActor: jest.fn<AbilityService['resolveAbilitiesForActor']>().mockResolvedValue([MOCK_ABILITY]),
     assertCurrentActorCan: jest.fn<AbilityService['assertCurrentActorCan']>(),
     currentActorCan: jest.fn<AbilityService['currentActorCan']>().mockReturnValue(true),
+    userAbilityWithin: jest.fn<AbilityService['userAbilityWithin']>().mockResolvedValue(() => true),
     ...overrides,
   };
 }

@@ -1768,6 +1768,72 @@ describe('InviteService', () => {
     });
   });
 
+  describe('revokeOutstandingSentByWithin', () => {
+    const SENDER_ID = 'user-1';
+    const sentBy = { eventId: 'ev-1', inviterId: SENDER_ID };
+    const kept = rowWithToken({ id: 'inv-a', inviterId: SENDER_ID, roleId: 'role-kept' });
+    const ended = rowWithToken({ id: 'inv-b', inviterId: SENDER_ID, roleId: 'role-ended' });
+
+    it('revokes the outstanding invites the user sent, all but those the caller keeps (#1522)', async () => {
+      tx.invite.findMany.mockResolvedValue([kept, ended] as never);
+      tx.invite.updateManyAndReturn
+        .mockResolvedValueOnce([] as never)
+        .mockResolvedValueOnce([{ ...ended, status: InviteStatus.Revoked }] as never);
+      const keep = jest.fn((invite: { roleId: string | null }) => Promise.resolve(invite.roleId === 'role-kept'));
+
+      const { count, events } = await service.revokeOutstandingSentByWithin(
+        asTx(tx),
+        { eventId: 'ev-1' },
+        SENDER_ID,
+        keep,
+      );
+
+      expect(tx.invite.findMany).toHaveBeenCalledWith({
+        where: { ...sentBy, status: { in: [...OUTSTANDING_INVITE_STATUSES] } },
+        select: INVITE_SNAPSHOT_SELECT,
+      });
+      // Asked about as a snapshot, so the token never reaches the caller.
+      expect(keep.mock.calls).toEqual([[toInviteSnapshot(kept)], [toInviteSnapshot(ended)]]);
+
+      // The write restates the guard, so an invite that settled in between stays as it was.
+      expect(tx.invite.updateManyAndReturn.mock.calls.map(([args]) => args)).toEqual(
+        OUTSTANDING_INVITE_STATUSES.map((status) => ({
+          where: { ...sentBy, id: { in: ['inv-b'] }, status },
+          data: { status: InviteStatus.Revoked, respondedAt: expect.any(Date) },
+          select: INVITE_SNAPSHOT_SELECT,
+        })),
+      );
+
+      expect(count).toBe(1);
+      expect(events).toEqual([expect.any(InviteRevokedEvent)]);
+      expect(events[0].subjectId).toBe('inv-b');
+      events.forEach(expectNoToken);
+      expect(emitter.emit).not.toHaveBeenCalled();
+    });
+
+    it('writes nothing when the user sent none (#1522)', async () => {
+      tx.invite.findMany.mockResolvedValue([] as never);
+      const keep = jest.fn();
+
+      await expect(
+        service.revokeOutstandingSentByWithin(asTx(tx), { eventId: 'ev-1' }, SENDER_ID, keep),
+      ).resolves.toEqual({ count: 0, events: [] });
+      expect(keep).not.toHaveBeenCalled();
+      expect(tx.invite.updateManyAndReturn).not.toHaveBeenCalled();
+    });
+
+    it('writes nothing when the caller keeps them all (#1522)', async () => {
+      tx.invite.findMany.mockResolvedValue([kept, ended] as never);
+      const keep = jest.fn().mockResolvedValue(true);
+
+      await expect(
+        service.revokeOutstandingSentByWithin(asTx(tx), { eventId: 'ev-1' }, SENDER_ID, keep),
+      ).resolves.toEqual({ count: 0, events: [] });
+      expect(keep).toHaveBeenCalledTimes(2);
+      expect(tx.invite.updateManyAndReturn).not.toHaveBeenCalled();
+    });
+  });
+
   describe('withholdOutstandingToAddressWithin', () => {
     it('withholds the outstanding invites by address into the context, normalising the address (#782)', async () => {
       tx.invite.updateMany.mockResolvedValue({ count: 2 } as never);

@@ -3,7 +3,6 @@ import { emitAfterCommit } from '@bge/actor-context';
 import { DatabaseService, Prisma } from '@bge/database';
 import { Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { isHostMuted } from '../chat-access';
 import type { ChatFacts } from '../chat-facts';
 import { CHAT_FACTS_SELECT, CHAT_MODERATOR_WHERE, chatAttendeesWhere, toChatFacts } from '../chat-facts';
 import { lockChatReader } from '../chat-lock';
@@ -21,6 +20,8 @@ import type { ChatHostMuteSnapshot } from '../events/chat.events';
 import { ChatHostMutedEvent, ChatHostUnmutedEvent } from '../events/chat.events';
 import type { ChatMuteDto } from './dto/chat-mute.dto';
 import type { MuteAttendeeDto } from './dto/mute-attendee.dto';
+import type { HostMute } from './host-mute';
+import { heldAt, NO_HOST_MUTE } from './host-mute';
 
 /** What a host mute's routes read of the attendee it is set on, as the chat's facts and the user are read. */
 const MUTE_TARGET_SELECT = {
@@ -35,14 +36,6 @@ interface MuteTarget {
   readonly user: ChatUserRow;
   readonly userId: string;
 }
-
-/** A host mute as the chat state holds it: both columns null for none. */
-interface HostMute {
-  readonly hostMutedAt: Date | null;
-  readonly hostMutedUntil: Date | null;
-}
-
-const NO_HOST_MUTE: HostMute = { hostMutedAt: null, hostMutedUntil: null };
 
 /** What a write under the locks did: what it changed, and what to announce of it. */
 interface MuteWrite {
@@ -339,16 +332,6 @@ async function liftHostMute(
   await tx.eventChatState.update({ where: { attendeeId }, data: NO_HOST_MUTE, select: { id: true } });
 
   return { changed: true, before: snapshot(held), after: snapshot(NO_HOST_MUTE) };
-}
-
-/**
- * The host mute that holds at `now`, as `chatAccess` reads it, or none. One
- * that has ended is none, so a snapshot of it reads as no host mute.
- */
-function heldAt(facts: ChatFacts, now: Date): HostMute {
-  return isHostMuted(facts, now)
-    ? { hostMutedAt: facts.hostMutedAt, hostMutedUntil: facts.hostMutedUntil }
-    : NO_HOST_MUTE;
 }
 
 /** The end a request names, null for none. The DTO has checked it is a time with its offset that `Date` reads. */

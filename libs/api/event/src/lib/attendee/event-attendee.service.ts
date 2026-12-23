@@ -1,3 +1,4 @@
+import { emitAfterCommit } from '@bge/actor-context';
 import {
   Action,
   ADD_ON_CONTENT_TYPES,
@@ -33,11 +34,14 @@ import {
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Http } from '@status/codes';
 import assert from 'node:assert';
+import { ChatHostUnmutedEvent } from '../chat/events/chat.events';
+import { endHostMuteOfModeratorWithin } from '../chat/mute/host-mute';
 import { ATTENDEE_ORDER } from '../constants/attendee-order.constant';
 import { ATTENDEE_USER_AND_ROLE_INCLUDE } from '../constants/attendee-user-and-role.constant';
 import { LIVE_OFFER } from '../constants/live-offer.constant';
 import { NOT_REMOVED } from '../constants/not-removed.constant';
 import { assertEventExists, requireEvent } from '../event-access.helpers';
+import { stillSendableBy } from '../invite/event-invite-authority';
 import { OFFERED_GAME_SELECT } from '../offered-game/offered-game.select';
 import { OfferedGameService } from '../offered-game/offered-game.service';
 import type { OfferedGame, OfferedGameEntry } from '../offered-game/offered-game.types';
@@ -51,14 +55,17 @@ import {
   lineupStillAhead,
   syncSuppliedGames,
 } from './attendance';
+import type { AssignableAttendeeRole } from './dto/add-attendee.dto';
 import { AddAttendeeDto, namesUser } from './dto/add-attendee.dto';
 import { AddGameToListDto } from './dto/add-game-to-list.dto';
+import { ChangeAttendeeRoleDto } from './dto/change-attendee-role.dto';
 import type { OfferGameItemDto } from './dto/offer-games.dto';
 import { OfferGamesDto } from './dto/offer-games.dto';
 import { UpdateAttendeeStatusDto } from './dto/update-attendee-status.dto';
 import {
   AttendeeAddedEvent,
   AttendeeRemovedEvent,
+  AttendeeRoleChangedEvent,
   AttendeeStatusUpdatedEvent,
   GameAddedToListEvent,
   GameRemovedFromListEvent,
@@ -74,6 +81,17 @@ import { OfferRefusal, offerRefusalMessage } from './offer-outcome';
 export type AttendeeWithGames = AttendeeRow & {
   availableGames: OfferedGame[];
 };
+
+/** What a role change wrote, for the caller to announce once it commits (#1171). */
+interface RoleChange {
+  /** The event role it replaced; null for an attendee who had no role row. */
+  readonly replaced: string | null;
+
+  readonly revokedInvites: readonly InviteRevokedEvent[];
+
+  /** The end of the host mute that was holding on them, if the new role moderates the chat. */
+  readonly unmuted: ChatHostUnmutedEvent | null;
+}
 
 @Injectable()
 export class EventAttendeeService {
@@ -386,6 +404,79 @@ export class EventAttendeeService {
     // Outside the try: the removal has committed, so a failure here is the
     // read's, never a refused removal (#1187).
     return this.withGamesOf(taken, initiatedAt);
+  }
+
+  /**
+   * Gives an attendee another event role, in place (#1171): their RSVP, notes
+   * and offered games stay as they are.
+   *
+   * It takes `delete` on the attendee in the role they hold and `create` on
+   * them in the new one, which are the limits a removal and an add have, so an
+   * organizer or moderator only moves an attendee between the roles they may
+   * give out. Never `update`: every attending role holds one on their own row,
+   * for their RSVP. The host's row is refused to whoever passes that, since
+   * `manage:event_attendee` matches it and moving hosting is a transfer (#547).
+   *
+   * Both are asked of the caller's grants as they stand under the lock too, not
+   * only of those the request loaded. A co-host whose role was just taken away
+   * could otherwise give it back to themselves with a request already under way,
+   * or while a failed eviction leaves their old grants cached.
+   *
+   * Two things follow the role in the same transaction: a host mute ends once
+   * they moderate the event chat (`endHostMuteOfModeratorWithin`), and the
+   * outstanding invites they sent and could no longer send are revoked
+   * (`stillSendableBy`, #1522). The role they already hold writes nothing and
+   * announces nothing.
+   */
+  async changeRole(eventId: string, attendeeId: string, dto: ChangeAttendeeRoleDto): Promise<AttendeeWithGames> {
+    const initiatedAt = new Date();
+    // Attribution guard, as for a removal: giving out an event's roles is a
+    // user's act. The id also spares them a notification of it.
+    const actingUserId = this.abilityService.getActingUserId();
+    await assertEventExists(this.db, eventId);
+
+    let written: { attendee: AttendeeRow; change: RoleChange | null };
+
+    try {
+      written = await this.db.$transaction((tx) =>
+        this.changeRoleWithin(tx, { eventId, attendeeId, actingUserId, role: dto.role, now: initiatedAt }),
+      );
+    } catch (error) {
+      // A refusal the route is specified to produce: rethrown, not logged as a failure (#238).
+      if (!(error instanceof HttpException && error.getStatus() < 500)) {
+        logFailure(this.logger, `Error changing the role of attendee ${attendeeId} on event ${eventId}`, error);
+      }
+
+      throw error;
+    }
+
+    const { attendee, change } = written;
+
+    if (change) {
+      // Before the announcements: the chat's live topic re-checks this user as
+      // the event fires, and must not read the graph the change replaced (#1534).
+      await this.permissions.invalidateUser(attendee.userId);
+
+      const ids = { id: attendee.id, eventId: attendee.eventId, userId: attendee.userId };
+      this.announce(
+        AttendeeRoleChangedEvent.eventName,
+        new AttendeeRoleChangedEvent(
+          { ...ids, role: change.replaced },
+          { ...ids, role: dto.role },
+          actingUserId,
+          initiatedAt,
+        ),
+        attendeeId,
+      );
+
+      if (change.unmuted) {
+        this.announce(ChatHostUnmutedEvent.eventName, change.unmuted, attendeeId);
+      }
+
+      this.invites.emit(change.revokedInvites);
+    }
+
+    return this.withGamesOf(attendee, initiatedAt);
   }
 
   async updateStatus(eventId: string, attendeeId: string, dto: UpdateAttendeeStatusDto): Promise<AttendeeWithGames> {
@@ -897,6 +988,94 @@ export class EventAttendeeService {
     });
 
     return attendee;
+  }
+
+  /**
+   * The transaction of {@link changeRole}. Its locks are a removal's, in the
+   * same order (`shareLiveEvent`), and the attendee is judged from what is
+   * read under them. `change` is null when they already held the role.
+   */
+  private async changeRoleWithin(
+    tx: Prisma.TransactionClient,
+    params: {
+      readonly actingUserId: string;
+      readonly attendeeId: string;
+      readonly eventId: string;
+      readonly now: Date;
+      readonly role: AssignableAttendeeRole;
+    },
+  ): Promise<{ attendee: AttendeeRow; change: RoleChange | null }> {
+    const { actingUserId, attendeeId, eventId, now, role } = params;
+
+    await shareLiveEvent(tx, eventId);
+
+    const [locked] = await tx.$queryRaw<{ removedAt: Date | null }[]>(
+      Prisma.sql`SELECT removed_at AS "removedAt" FROM event_attendees WHERE id = ${attendeeId} AND event_id = ${eventId} FOR NO KEY UPDATE`,
+    );
+    assert(locked && !locked.removedAt, new NotFoundException(t('errors.attendee.not_found', { attendeeId, eventId })));
+
+    const standing = await tx.eventAttendee.findUniqueOrThrow({
+      where: { id: attendeeId },
+      select: { event: { select: { householdId: true } }, role: { select: { role: { select: { name: true } } } } },
+    });
+    const replaced = standing.role?.role.name ?? null;
+    // The request's abilities hold an API key to its scopes; the fresh read
+    // drops a grant the caller has lost since the request loaded theirs.
+    const callerCanNow = await this.abilityService.userAbilityWithin(tx, actingUserId);
+    const mayAs = (action: Action, name: string | null) => {
+      const subject = {
+        eventId,
+        event: { householdId: standing.event.householdId },
+        role: name === null ? null : { role: { name } },
+      };
+
+      return (
+        this.abilityService.currentActorCan(action, ResourceType.EventAttendee, subject) &&
+        callerCanNow(action, ResourceType.EventAttendee, subject)
+      );
+    };
+
+    if (!mayAs(Action.delete, replaced) || !mayAs(Action.create, role)) {
+      throw new ForbiddenException(t('errors.attendee.forbidden_change_role'));
+    }
+
+    if (replaced === SystemRole.EventHost) {
+      throw new CodedHttpException(Http.Conflict, 'ATTENDEE_HOST_ROLE_FIXED', t('errors.attendee.host_role_fixed'));
+    }
+
+    const readAttendee = () =>
+      tx.eventAttendee.findUniqueOrThrow({ where: { id: attendeeId }, include: ATTENDEE_USER_AND_ROLE_INCLUDE });
+
+    if (replaced === role) {
+      return { attendee: await readAttendee(), change: null };
+    }
+
+    await tx.eventAttendeeRole.upsert({
+      where: { eventAttendeeId: attendeeId },
+      create: { eventAttendee: { connect: { id: attendeeId } }, role: { connect: { name: role } } },
+      update: { role: { connect: { name: role } } },
+      select: { id: true },
+    });
+
+    const attendee = await readAttendee();
+    const unmuted = await endHostMuteOfModeratorWithin(tx, attendeeId, now);
+    const revokedInvites = attendee.userId
+      ? (
+          await this.invites.revokeOutstandingSentByWithin(
+            tx,
+            { eventId },
+            attendee.userId,
+            stillSendableBy(this.abilityService, tx, eventId, attendee.userId),
+          )
+        ).events
+      : [];
+
+    return { attendee, change: { replaced, revokedInvites, unmuted } };
+  }
+
+  /** Emits a domain event for a change to an attendee that has committed (#245). */
+  private announce(name: string, event: object, attendeeId: string): void {
+    emitAfterCommit(this.eventEmitter, this.logger, name, event, `attendee ${attendeeId}`);
   }
 
   /**

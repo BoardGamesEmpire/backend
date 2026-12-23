@@ -10,8 +10,9 @@ import { AttendeeEvents } from '../constants';
  * Payloads carry ROW STATE (before/after snapshots) plus listener-facing
  * context fields; the acting actor, source, and correlationId live in CLS and
  * are read at handle time. The one exception is the acting user's id on
- * {@link AttendeeRemovedEvent} and {@link AttendeeStatusUpdatedEvent}, a
- * context field for the listener that spares them the notification (#802).
+ * {@link AttendeeRemovedEvent}, {@link AttendeeRoleChangedEvent} and
+ * {@link AttendeeStatusUpdatedEvent}, a context field for the listener that
+ * spares them the notification (#802).
  * All events here are audited by default (opt out per class with
  * `@Auditable(false)`); only before/after reach the audit row, so context
  * fields stay out of persistence.
@@ -64,6 +65,38 @@ export class AttendeeRemovedEvent extends MutationEvent<EventAttendee> {
     before: AttendeeRemovedSnapshot,
     after: AttendeeRemovedSnapshot,
     /** The user who removed the attendee. Context for listeners, not audited (#802). */
+    public readonly actingUserId: string,
+    initiatedAt: Date,
+  ) {
+    super(before, after, initiatedAt);
+    this.subjectId = after.id;
+  }
+}
+
+/** An attendee's row ids and the name of their event role, null for one with no role row (#1547). */
+export interface AttendeeRoleSnapshot {
+  readonly eventId: string;
+  readonly id: string;
+  readonly role: string | null;
+  readonly userId: string | null;
+}
+
+/**
+ * An attendee's event role changed (#1547). Emitted only when it did, and
+ * after their cached permission graph is evicted, so a listener that builds
+ * their abilities reads the new role.
+ */
+export class AttendeeRoleChangedEvent extends MutationEvent<AttendeeRoleSnapshot> {
+  static readonly eventName = AttendeeEvents.AttendeeRoleChanged;
+  declare readonly before: AttendeeRoleSnapshot;
+  declare readonly after: AttendeeRoleSnapshot;
+  readonly subject = ResourceType.EventAttendee;
+  readonly subjectId: string;
+
+  constructor(
+    before: AttendeeRoleSnapshot,
+    after: AttendeeRoleSnapshot,
+    /** The user who changed the role. Context for listeners, not audited (#1171). */
     public readonly actingUserId: string,
     initiatedAt: Date,
   ) {

@@ -97,6 +97,7 @@
     "added": "Attendee added successfully",
     "removed": "Attendee removed successfully",
     "status_updated": "Attendee status updated",
+    "role_changed": "Event role changed",
     "game_added": "Game added to list",
     "game_removed": "Game removed from list"
   },

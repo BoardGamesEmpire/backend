@@ -10,6 +10,7 @@ import { from } from 'rxjs';
 import { map, tap } from 'rxjs/operators';
 import { AddAttendeeDto } from './dto/add-attendee.dto';
 import { AddGameToListDto } from './dto/add-game-to-list.dto';
+import { ChangeAttendeeRoleDto } from './dto/change-attendee-role.dto';
 import { OFFER_GAMES_MAX_IDS, OfferGamesDto } from './dto/offer-games.dto';
 import { UpdateAttendeeStatusDto } from './dto/update-attendee-status.dto';
 import { EventAttendeeService } from './event-attendee.service';
@@ -150,6 +151,47 @@ export class EventAttendeeController {
         message: t('success.attendee.removed'),
         attendee,
       })),
+    );
+  }
+
+  @ApiOperation({
+    summary: "Change an attendee's event role",
+    description:
+      'Gives the attendee another event role in place (#1171): their RSVP, notes and offered games stay as they ' +
+      'are. A host, co-host, or owner or admin of its household gives any of the roles; an organizer or moderator ' +
+      'moves an attendee only between participant, guest and spectator. Outstanding invites the attendee sent, ' +
+      'and could no longer send, are revoked. A role that moderates the event chat ends a host mute on them. ' +
+      'The attendee is notified, unless they made the change. The role they already hold changes nothing.',
+  })
+  @ApiParam({ name: 'eventId', type: String })
+  @ApiParam({ name: 'attendeeId', type: String })
+  @ApiResponse({ status: Http.Ok, description: 'Role changed, or already held' })
+  @ApiResponse({ status: Http.BadRequest, description: 'Not a role an attendee can be given' })
+  @ApiResponse({
+    status: Http.Forbidden,
+    description: 'No attendee grant on this event that covers both the role they hold and the one asked for',
+  })
+  @ApiResponse({ status: Http.NotFound, description: 'Attendee or event not found, or the attendee was removed' })
+  @ApiResponse({
+    status: Http.Conflict,
+    description: "The attendee is the event's host, whose role can't be changed (code `ATTENDEE_HOST_ROLE_FIXED`)",
+  })
+  // Never `update`: every attending role holds one on their own row, for their
+  // RSVP, and nothing enforces its field limit (#589), so asking it here would
+  // let a participant make themselves a co-host (#1171).
+  @CheckPolicies(
+    (ability) =>
+      ability.can(Action.create, ResourceType.EventAttendee) && ability.can(Action.delete, ResourceType.EventAttendee),
+  )
+  @Patch(':attendeeId/role')
+  changeRole(
+    @Param('eventId') eventId: string,
+    @Param('attendeeId') attendeeId: string,
+    @Body() dto: ChangeAttendeeRoleDto,
+  ) {
+    return from(this.attendeeService.changeRole(eventId, attendeeId, dto)).pipe(
+      tap(() => this.logger.log(`Attendee ${attendeeId} given the role ${dto.role} on event ${eventId}`)),
+      map((attendee) => ({ message: t('success.attendee.role_changed'), attendee })),
     );
   }
 

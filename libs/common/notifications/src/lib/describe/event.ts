@@ -1,4 +1,4 @@
-import { EventParticipationStatus, NotificationType } from '@bge/database';
+import { EventParticipationStatus, NotificationType, SystemRole } from '@bge/database';
 import type { I18nPath } from '@bge/i18n';
 import { t } from '@bge/i18n';
 import type { OccurrenceChangePayload } from '../interfaces';
@@ -11,6 +11,15 @@ const RSVP_BODIES: Readonly<Partial<Record<EventParticipationStatus, I18nPath>>>
   [EventParticipationStatus.Maybe]: 'notifications.event_rsvp_changed.body_maybe',
   [EventParticipationStatus.NotAttending]: 'notifications.event_rsvp_changed.body_not_attending',
 } satisfies Record<EventParticipationStatus, I18nPath>;
+
+const ROLE_BODIES: Readonly<Record<string, I18nPath>> = {
+  [SystemRole.EventCoHost]: 'notifications.event_role_changed.body_co_host',
+  [SystemRole.EventGuest]: 'notifications.event_role_changed.body_guest',
+  [SystemRole.EventModerator]: 'notifications.event_role_changed.body_moderator',
+  [SystemRole.EventOrganizer]: 'notifications.event_role_changed.body_organizer',
+  [SystemRole.EventParticipant]: 'notifications.event_role_changed.body_participant',
+  [SystemRole.EventSpectator]: 'notifications.event_role_changed.body_spectator',
+};
 
 function describeOccurrenceChange(
   titleKey: I18nPath,
@@ -92,6 +101,19 @@ export const EVENT_DESCRIBERS = {
 
   [NotificationType.EventReopened]: ({ eventId, eventTitle }) =>
     describeAs(t('notifications.event_reopened.title', { eventTitle }), { target: { kind: 'event', eventId } }),
+
+  [NotificationType.EventRoleChanged]: ({ changedByName, eventId, eventTitle, role }) => {
+    const name = present(changedByName);
+    // Own keys only: a stored role may be one this version doesn't know (#1608).
+    const bodyKey = Object.hasOwn(ROLE_BODIES, role) ? ROLE_BODIES[role] : undefined;
+
+    return describeAs(
+      name
+        ? t('notifications.event_role_changed.title', { changedByName: name, eventTitle })
+        : t('notifications.event_role_changed.title_unnamed', { eventTitle }),
+      { body: bodyKey && t(bodyKey), target: { kind: 'event', eventId } },
+    );
+  },
 
   [NotificationType.EventRsvpChanged]: ({ changedByName, eventId, eventTitle, status }) => {
     const name = present(changedByName);

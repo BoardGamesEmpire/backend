@@ -188,6 +188,8 @@
     "name_required": "Give a name for the person you're adding.",
     "user_needs_invite": "This user is registered, so invite them to the event instead. They join it by accepting the invite. Only people without an account are added directly, by name.",
     "already_attendee": "User is already an attendee of this event.",
+    "forbidden_change_role": "You don't have permission to give this attendee that role.",
+    "host_role_fixed": "The host's role can't be changed.",
     "forbidden_remove": "You don't have permission to remove this attendee.",
     "forbidden_update": "You don't have permission to update this attendee.",
     "game_already_in_list": "This game is already in the attendee's list.",

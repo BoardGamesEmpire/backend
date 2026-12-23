@@ -1,5 +1,5 @@
 import type { EventAttendee, EventAttendeeGameList } from '@bge/database';
-import { EventParticipationStatus, ResourceType } from '@bge/database';
+import { EventParticipationStatus, ResourceType, SystemRole } from '@bge/database';
 import { t } from '@bge/i18n';
 import { PoliciesGuard } from '@bge/permissions';
 import { ListScopeNotComposedError } from '@bge/shared';
@@ -12,6 +12,7 @@ import { ClsServiceManager } from 'nestjs-cls';
 import { firstValueFrom } from 'rxjs';
 import type { OfferedGame } from '../offered-game/offered-game.types';
 import type { AddAttendeeDto } from './dto/add-attendee.dto';
+import type { ChangeAttendeeRoleDto } from './dto/change-attendee-role.dto';
 import type { UpdateAttendeeStatusDto } from './dto/update-attendee-status.dto';
 import { EventAttendeeController } from './event-attendee.controller';
 import type { AttendeeWithGames } from './event-attendee.service';
@@ -27,6 +28,7 @@ describe('EventAttendeeController', () => {
       | 'getAttendees'
       | 'getAttendee'
       | 'addAttendee'
+      | 'changeRole'
       | 'removeAttendee'
       | 'updateStatus'
       | 'getGameList'
@@ -40,6 +42,7 @@ describe('EventAttendeeController', () => {
       getAttendees: jest.fn(),
       getAttendee: jest.fn(),
       addAttendee: jest.fn(),
+      changeRole: jest.fn(),
       removeAttendee: jest.fn(),
       updateStatus: jest.fn(),
       getGameList: jest.fn(),
@@ -168,6 +171,19 @@ describe('EventAttendeeController', () => {
         message: t('success.attendee.status_updated'),
         attendee: updated,
       });
+    });
+  });
+
+  describe('changeRole', () => {
+    it("changes the attendee's event role and answers them (#1171)", async () => {
+      const changed = stubAttendee();
+      service.changeRole.mockResolvedValue(changed);
+
+      const dto: ChangeAttendeeRoleDto = { role: SystemRole.EventCoHost };
+      const result = await firstValueFrom(controller.changeRole('event-1', 'att-1', dto));
+
+      expect(service.changeRole).toHaveBeenCalledWith('event-1', 'att-1', dto);
+      expect(result).toEqual({ message: t('success.attendee.role_changed'), attendee: changed });
     });
   });
 

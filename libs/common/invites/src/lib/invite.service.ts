@@ -681,6 +681,51 @@ export class InviteService {
   }
 
   /**
+   * Closes the outstanding invites into a context that one user sent, all but
+   * those `keep` answers true for, as a change to that user's standing in it
+   * does (#1522). The caller asks there whether they could still send each.
+   * Invites that name the user as invitee are left alone: they are other
+   * people's to take back.
+   *
+   * The caller locks its context row first, as for
+   * {@link revokeOutstandingWithin}. The write restates the guard, so an
+   * invite settled since the read stays as it was.
+   */
+  async revokeOutstandingSentByWithin(
+    tx: Prisma.TransactionClient,
+    scope: InviteContextScope,
+    inviterId: string,
+    keep: (invite: InviteSnapshot) => Promise<boolean>,
+  ): Promise<OutstandingInviteRevocation> {
+    const sent = await tx.invite.findMany({
+      where: { ...scope, inviterId, status: { in: [...OUTSTANDING_INVITE_STATUSES] } },
+      select: INVITE_SNAPSHOT_SELECT,
+    });
+    const ending: string[] = [];
+
+    for (const row of sent) {
+      if (!(await keep(toInviteSnapshot(row)))) {
+        ending.push(row.id);
+      }
+    }
+
+    if (ending.length === 0) {
+      return { count: 0, events: [] };
+    }
+
+    const now = new Date();
+    const { events } = await this.settleOutstandingWithin(
+      tx,
+      { ...scope, inviterId, id: { in: ending } },
+      { status: InviteStatus.Revoked, respondedAt: now },
+      InviteRevokedEvent,
+      now,
+    );
+
+    return { count: events.length, events };
+  }
+
+  /**
    * Withholds the outstanding invites into a context that name no user and
    * go to one address, as a household ban does to the banned user's address
    * (#782). A withheld invite is unreachable by id, by address and by its

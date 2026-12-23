@@ -79,6 +79,16 @@
     "title": "{attendeeName} RSVP'd to {eventTitle}",
     "title_without_account": "Someone without an account RSVP'd to {eventTitle}"
   },
+  "event_role_changed": {
+    "title": "{changedByName} changed your role in {eventTitle}",
+    "title_unnamed": "Your role in {eventTitle} was changed",
+    "body_co_host": "Now: Co-host",
+    "body_organizer": "Now: Organizer",
+    "body_moderator": "Now: Event moderator",
+    "body_participant": "Now: Participant",
+    "body_guest": "Now: Guest",
+    "body_spectator": "Now: Spectator"
+  },
   "event_rsvp_changed": {
     "title": "{changedByName} changed your RSVP to {eventTitle}",
     "title_unnamed": "Your RSVP to {eventTitle} was changed",

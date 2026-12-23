@@ -128,6 +128,12 @@ enum NotificationType {
   EventRsvpChanged
 
   /**
+   * An attendee's event role was changed by someone else. Goes to that
+   * attendee, never to the person who changed it (#1171).
+   */
+  EventRoleChanged
+
+  /**
    * An event was deleted. Goes to its attendees who were not removed, except
    * the person deleting it (#802).
    */

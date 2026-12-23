@@ -1,6 +1,7 @@
 import type { DatabaseService, Prisma } from '@bge/database';
 import { Action, ResourceType, SystemRole } from '@bge/database';
 import { CodedHttpException, t } from '@bge/i18n';
+import type { InviteSnapshot } from '@bge/invites';
 import type { AbilityService } from '@bge/permissions';
 import { Http } from '@status/codes';
 import type { AssignableAttendeeRole } from '../attendee/dto/add-attendee.dto';
@@ -195,4 +196,48 @@ export async function senderCouldStillSend(
     (!offersMoreThanParticipant(sender.role) ||
       senderCan(Action.create, ResourceType.EventAttendee, eventAttendeeSubject(authority, sender.role)))
   );
+}
+
+/**
+ * {@link senderCouldStillSend}, asked of the invites one attendee sent once
+ * their event role has changed (#1522), as the `keep` that
+ * `InviteService.revokeOutstandingSentByWithin` takes. Build it after the role
+ * is written on `tx`, since it reads the roster and the sender's grants there.
+ *
+ * The answer turns only on the role an invite offers, so each role is asked
+ * about once, and nothing is read until an invite is. An invite offering a
+ * role no attendee can hold is drift in the data that an accept reports, and
+ * no reason to refuse a role change, so it is kept as it is.
+ */
+export function stillSendableBy(
+  abilities: AbilityService,
+  tx: Prisma.TransactionClient,
+  eventId: string,
+  inviterId: string,
+): (invite: InviteSnapshot) => Promise<boolean> {
+  const answers = new Map<string | null, boolean>();
+  let authority: EventInviteAuthority | undefined;
+
+  const ask = async (roleId: string | null): Promise<boolean> => {
+    const name =
+      roleId === null
+        ? SystemRole.EventParticipant
+        : (await tx.role.findUnique({ where: { id: roleId }, select: { name: true } }))?.name;
+    const role = ASSIGNABLE_ATTENDEE_ROLES.find((assignable) => assignable === name);
+
+    if (role === undefined) {
+      return true;
+    }
+
+    authority ??= await readEventInviteAuthority(tx, eventId);
+
+    return senderCouldStillSend(abilities, tx, authority, { inviterId, role });
+  };
+
+  return async ({ roleId }) => {
+    const answer = answers.get(roleId) ?? (await ask(roleId));
+    answers.set(roleId, answer);
+
+    return answer;
+  };
 }

@@ -13,7 +13,13 @@ import { AbilityService, ScopeComposer } from '@bge/permissions';
 import type { QuotaSoftOverageEvent } from '@bge/quota';
 import { QuotaExceededException, QuotaService } from '@bge/quota';
 import type { PaginatedRows } from '@bge/shared';
-import { BadRequestException, ConflictException, Injectable, InternalServerErrorException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  InternalServerErrorException,
+} from '@nestjs/common';
 import type { AssignableAttendeeRole } from '../attendee/dto/add-attendee.dto';
 import { assertInvitable } from '../attendee/invitable';
 import { NOT_REMOVED } from '../constants/not-removed.constant';
@@ -21,7 +27,12 @@ import { assertEventExists } from '../event-access.helpers';
 import { lockLiveEvent, shareLiveEvent } from '../utils/lock-live-event.util';
 import { CreateEventInviteDto } from './dto/create-event-invite.dto';
 import { ListEventInvitesQueryDto } from './dto/list-event-invites-query.dto';
-import { assertMayInvite, eventInviteSubject, readEventInviteAuthority } from './event-invite-authority';
+import {
+  assertMayInvite,
+  eventInviteSubject,
+  readEventInviteAuthority,
+  senderCouldStillSend,
+} from './event-invite-authority';
 
 /**
  * The column a revoke names, as the household revoke names it
@@ -76,12 +87,21 @@ export class EventInviteService {
    *    waits on the share, and then revokes every outstanding invite, so an
    *    invite inserted under the lock is never left open on a deleted event.
    *    An event that isn't live answers 404.
-   * 2. The event's roster and policy are read under the lock, so a role
+   * 2. The inviter's own attendee row is share-locked, if they attend. A
+   *    change to their event role and their removal both write to it and then
+   *    revoke the invites they can no longer send, so each takes turns with
+   *    this: an invite that lands first is there to be revoked, and one that
+   *    comes second is judged without the role they lost (#1522). Their user
+   *    row is locked before either, for the reason `shareLiveEvent` gives.
+   * 3. The event's roster and policy are read under the locks, so a role
    *    change or removal that landed first is seen.
-   * 3. The acting user's authority is asked before anything about the
+   * 4. The acting user's authority is asked before anything about the
    *    invitee, so a caller with no say over the event learns nothing about
-   *    who exists or attends it ({@link assertMayInvite}).
-   * 4. {@link inviteWithin}: whom they may invite, the daily invite
+   *    who exists or attends it ({@link assertMayInvite}). It is asked again
+   *    of their grants as they stand now, as an accept asks
+   *    ({@link senderCouldStillSend}): the grants the request loaded can be
+   *    from before a role change this waited for.
+   * 5. {@link inviteWithin}: whom they may invite, the daily invite
    *    quota, the insert.
    *
    * The domain events go out after commit, then any soft quota the invite went
@@ -92,10 +112,18 @@ export class EventInviteService {
     const role = dto.role ?? SystemRole.EventParticipant;
 
     const { invite, events, softOverages } = await this.db.$transaction(async (tx) => {
+      await tx.$queryRaw(Prisma.sql`SELECT id FROM users WHERE id = ${inviterId} FOR KEY SHARE`);
       await shareLiveEvent(tx, eventId);
+      await tx.$queryRaw(
+        Prisma.sql`SELECT id FROM event_attendees WHERE event_id = ${eventId} AND user_id = ${inviterId} FOR SHARE`,
+      );
       const authority = await readEventInviteAuthority(tx, eventId);
 
       assertMayInvite(this.abilityService, authority, role);
+
+      if (!(await senderCouldStillSend(this.abilityService, tx, authority, { inviterId, role }))) {
+        throw new ForbiddenException(t('common.forbidden.action'));
+      }
 
       return this.inviteWithin(tx, { eventId, inviterId, userId: dto.userId, role, message: dto.message ?? null });
     });

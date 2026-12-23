@@ -412,6 +412,42 @@ describe("an event chat's live topic (#1546)", () => {
     });
   });
 
+  describe('an event role', () => {
+    it('tells the subscriber whose event role changed whether they may still post, and keeps their frames coming (#1547)', async () => {
+      const { host, participant, eventId, attendeeId } = await hostAndParticipant();
+      await chat.setPolicy(host, eventId, { chatSpectatorsMayPost: false }).expect(200);
+      const topic = eventChatTopic(eventId);
+      const [changed, control] = [await follower(participant, eventId), await follower(host, eventId)];
+      const controlReceived = framesOn(control);
+
+      const changeTo = (role: SystemRole) =>
+        request(baseUrl)
+          .patch(`${attendeesPath(eventId)}/${attendeeId}/role`)
+          .set(host.headers)
+          .send({ role })
+          .expect(200);
+
+      const [spectating] = await Promise.all([stateChange(changed), changeTo(SystemRole.EventSpectator)]);
+      expect(spectating).toEqual({
+        topic,
+        state: expect.objectContaining({ post: expect.objectContaining({ allowed: false }) }),
+      });
+
+      // Still on the live topic: a spectator reads the chat.
+      const [heard, sent] = await Promise.all([
+        nextMessage(changed, ChatLiveFrames.MessageCreated),
+        chat.sent(host, eventId, 'Still here'),
+      ]);
+      expect(heard.data).toEqual(sent);
+
+      const [participating] = await Promise.all([stateChange(changed), changeTo(SystemRole.EventParticipant)]);
+      expect(participating).toEqual({ topic, state: expect.objectContaining({ post: { allowed: true } }) });
+
+      // The host's own socket was never told its state changed.
+      expect(controlReceived.filter(({ event }) => event === LiveEvents.State)).toEqual([]);
+    });
+  });
+
   describe('who may subscribe, as REST reads', () => {
     /** Fails unless a subscribe is answered as the history read is: both admit, or both refuse with one code. */
     const expectParity = async (actor: SessionActor, eventId: string) => {
