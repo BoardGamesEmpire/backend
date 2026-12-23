@@ -225,12 +225,15 @@ a plugin still decides.
 
 ```sh
 npm run nx -- build plugin-toolkit
-node libs/plugin/toolkit/dist/bin/bge-plugin.js validate path/to/plugin
-node libs/plugin/toolkit/dist/bin/bge-plugin.js build path/to/plugin
+node_modules/.bin/bge-plugin validate path/to/plugin
+node_modules/.bin/bge-plugin build path/to/plugin
 ```
 
-Run these from the repository root after building. An installed copy of the
-package (from npm) provides the `bge-plugin` command itself.
+Run these from the repository root. `npm ci` links the `bge-plugin` command,
+before anything is built, and until the CLI is built the command only says how
+to build it. A checkout installed before the command was linked this way has no
+link yet: if `bge-plugin` isn't found, run `npm ci` again. An installed copy of
+the package (from npm) provides the `bge-plugin` command itself.
 
 ## Building
 

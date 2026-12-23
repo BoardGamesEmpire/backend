@@ -52,7 +52,7 @@
       "dependsOn": ["bundle", { "projects": ["plugin-toolkit"], "target": "build" }],
       "outputs": ["{projectRoot}/bge-artifacts"],
       "options": {
-        "command": "node libs/plugin/toolkit/dist/bin/bge-plugin.js build plugins/igdb",
+        "command": "node libs/plugin/toolkit/bin/bge-plugin.js build plugins/igdb",
         "cwd": "{workspaceRoot}"
       },
       "metadata": {
