@@ -4,12 +4,13 @@ import {
   PLUGIN_ARCHIVE_MAX_PATH_BYTES,
   PLUGIN_ARCHIVE_MAX_SEGMENT_BYTES,
 } from '@boardgamesempire/plugin-manifest';
+import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as fsPromises from 'node:fs/promises';
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Writable } from 'node:stream';
+import { Readable, Writable } from 'node:stream';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import type { PluginTarballEntry } from '../testing/plugin-tarball.js';
 import { buildPluginTarball } from '../testing/plugin-tarball.js';
@@ -27,7 +28,11 @@ jest.mock('node:fs/promises', () => {
 
 jest.mock('node:fs', () => {
   const actual = jest.requireActual('node:fs');
-  return { ...actual, createWriteStream: jest.fn(actual.createWriteStream) };
+  return {
+    ...actual,
+    createReadStream: jest.fn(actual.createReadStream),
+    createWriteStream: jest.fn(actual.createWriteStream),
+  };
 });
 
 /** Rewrites bytes in the first tar header, fixes its checksum and re-gzips. */
@@ -184,6 +189,17 @@ describe('extractPluginArchive (#1094)', () => {
     expect((await refusal()).rule).toBe('corrupt');
   });
 
+  // The gzip is whole, so gunzip has finished by the time the tar stream fails:
+  // the tar stream's own error is all that says the archive is damaged.
+  it('refuses a tar cut short inside a whole gzip stream as corrupt (#1167)', async () => {
+    const tar = gunzipSync(await buildPluginTarball(VALID));
+    // The first header block and five bytes of its body.
+    await writeFile(archivePath, gzipSync(tar.subarray(0, 517)));
+
+    expect((await refusal()).rule).toBe('corrupt');
+    expect(await exists(intoDir)).toBe(false);
+  });
+
   it('refuses a missing required file at the end, leaving no files (#1094)', async () => {
     await write([{ name: 'package/manifest.json', content: '{}' }]);
 
@@ -288,6 +304,53 @@ describe('extractPluginArchive (#1094)', () => {
 
     expect(err).not.toBeInstanceOf(PluginArchiveRefusedError);
     expect(err).toMatchObject({ code: 'ENOSPC', syscall: 'write' });
+    expect(await exists(intoDir)).toBe(false);
+  });
+
+  it('lets a bug in the entry loop propagate, not read as corrupt (#1167)', async () => {
+    await write(VALID);
+    const bug = new TypeError('bug');
+    (fs.createWriteStream as unknown as jest.Mock).mockImplementationOnce(() => {
+      throw bug;
+    });
+
+    await expect(extractPluginArchive(archivePath, intoDir)).rejects.toBe(bug);
+    expect(await exists(intoDir)).toBe(false);
+  });
+
+  // A write stream's error also destroys the tar stream, which then fails with
+  // the same error. A file that fits in the streams' buffers is read whole
+  // before its write fails, so only one far larger than those shows that.
+  it('lets a bug in the write stream of a file still arriving propagate (#1167)', async () => {
+    await write([{ name: 'package/big.js', content: randomBytes(600_000).toString('hex') }, ...VALID]);
+    const bug = new TypeError('bug');
+    (fs.createWriteStream as unknown as jest.Mock).mockImplementationOnce(
+      () =>
+        new Writable({
+          write(_chunk, _encoding, callback) {
+            callback(bug);
+          },
+        }),
+    );
+
+    await expect(extractPluginArchive(archivePath, intoDir)).rejects.toBe(bug);
+    expect(await exists(intoDir)).toBe(false);
+  });
+
+  // A failed read destroys the gunzip and tar streams with its error too.
+  it('lets a failure reading the archive propagate, not read as corrupt (#1167)', async () => {
+    await write(VALID);
+    const failure = Object.assign(new Error('i/o error'), { code: 'EIO', syscall: 'read' });
+    (fs.createReadStream as unknown as jest.Mock).mockImplementationOnce(
+      () =>
+        new Readable({
+          read() {
+            this.destroy(failure);
+          },
+        }),
+    );
+
+    await expect(extractPluginArchive(archivePath, intoDir)).rejects.toBe(failure);
     expect(await exists(intoDir)).toBe(false);
   });
 

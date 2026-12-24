@@ -77,11 +77,17 @@ const errorCode = (err: unknown): string | undefined =>
   typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string' ? err.code : undefined;
 
 /**
- * A filesystem error carries the failed `syscall`; a zlib or tar error does
- * not. The first is not the archive's fault and must propagate as it is.
+ * A filesystem error carries the failed `syscall`. It is the server's fault
+ * unless its code shows the archive caused it (a collision, a name too long).
+ * A damaged archive is not told apart by the error's shape, but by which stream
+ * failed first (#1167).
  */
 const isFilesystemError = (err: unknown): boolean =>
   typeof err === 'object' && err !== null && 'syscall' in err && typeof err.syscall === 'string';
+
+interface ErrorEmitter {
+  once(event: 'error', listener: (error: unknown) => void): unknown;
+}
 
 const readHead = async (path: string): Promise<Buffer> => {
   const file = await open(path, 'r');
@@ -148,10 +154,34 @@ const extractInto = async (
   let entryCount = 0;
   let extractedBytes = 0;
 
+  // Only the gunzip and tar streams fail because the archive is damaged, so of
+  // the errors the streams raise, only theirs are reported as `corrupt`. A
+  // refusal keeps its own rule, and any other error propagates as it is
+  // (#1167). One failure destroys the other streams with the same error, so the
+  // stream that failed first is its source.
+  let first: { readonly error: unknown; readonly ofArchive: boolean } | undefined;
+
+  // Call before the stream is given to `pipeline`, so this listener runs ahead
+  // of the one that destroys the other streams.
+  const watch = <S extends ErrorEmitter>(stream: S, ofArchive: boolean): S => {
+    stream.once('error', (error) => {
+      first ??= { error, ofArchive };
+    });
+
+    return stream;
+  };
+
+  watch(tar, true);
+
   // Runs alongside the loop below. A failure surfaces there (the extract
   // stream is destroyed with it); the rejection here is only awaited at the
   // end, so it must not also escape as unhandled.
-  const reading = pipeline(createReadStream(archivePath), createGunzip(), countDecompressed(maxDecompressedBytes), tar);
+  const reading = pipeline(
+    watch(createReadStream(archivePath), false),
+    watch(createGunzip(), true),
+    watch(countDecompressed(maxDecompressedBytes), false),
+    tar,
+  );
   reading.catch(() => undefined);
 
   try {
@@ -195,7 +225,7 @@ const extractInto = async (
           throw new PluginArchiveRefusedError('corrupt', header.name);
         }
 
-        await pipeline(entry, createWriteStream(target, { flags: 'wx', mode: 0o644 }));
+        await pipeline(entry, watch(createWriteStream(target, { flags: 'wx', mode: 0o644 }), false));
       } catch (err) {
         // A duplicate name, or a file and a directory at one path.
         if (isFilesystemError(err)) {
@@ -227,11 +257,11 @@ const extractInto = async (
     tar.destroy();
     await reading.catch(() => undefined);
 
-    if (err instanceof PluginArchiveRefusedError || isFilesystemError(err)) {
-      throw err;
+    // A zlib or tar error: the archive is damaged.
+    if (first?.ofArchive === true && first.error === err) {
+      throw new PluginArchiveRefusedError('corrupt');
     }
 
-    // A zlib or tar error: the archive is damaged.
-    throw new PluginArchiveRefusedError('corrupt');
+    throw err;
   }
 };
