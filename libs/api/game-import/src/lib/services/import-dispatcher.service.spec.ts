@@ -6,7 +6,7 @@ import type { FlowJob, FlowProducer, Queue } from 'bullmq';
 import { JobNames, QueueNames } from '../constants/queue.constants';
 import type { BatchedFetchJobPayload } from '../interfaces/import-job.interface';
 import { ImportJobOrigin } from '../interfaces/import-job.interface';
-import type { DispatchContext, DispatchedGame } from './import-dispatcher.service';
+import type { DispatchContext, DispatchedGame, GatewayFetchRoutes } from './import-dispatcher.service';
 import { ImportDispatcherService } from './import-dispatcher.service';
 
 interface BulkJob {
@@ -29,6 +29,10 @@ describe('ImportDispatcherService (#122, #928)', () => {
     locale: 'en',
     userId: 'user-7',
   };
+
+  const fetchesBoth: GatewayFetchRoutes = { fetchesOne: true, maxPerFetch: 20 };
+  const fetchesOne: GatewayFetchRoutes = { fetchesOne: true, maxPerFetch: null };
+  const fetchesManyOnly: GatewayFetchRoutes = { fetchesOne: false, maxPerFetch: 20 };
 
   const gamesAt = (gatewayId: string, count: number): DispatchedGame[] =>
     Array.from({ length: count }, (_, index) => ({
@@ -66,14 +70,14 @@ describe('ImportDispatcherService (#122, #928)', () => {
     it('reads every DataGateway once, in one query', async () => {
       findMany.mockResolvedValue([fetchesMany]);
 
-      const limits = await service.plan(['bgg', 'igdb', 'bgg']);
+      const plan = await service.plan(['bgg', 'igdb', 'bgg']);
 
       expect(findMany).toHaveBeenCalledTimes(1);
       expect(findMany.mock.calls[0][0].where).toEqual({ id: { in: ['bgg', 'igdb'] } });
       // igdb's row is gone.
-      expect([...limits]).toEqual([
-        ['bgg', 20],
-        ['igdb', null],
+      expect([...plan]).toEqual([
+        ['bgg', { fetchesOne: true, maxPerFetch: 20 }],
+        ['igdb', { fetchesOne: false, maxPerFetch: null }],
       ]);
     });
 
@@ -88,13 +92,22 @@ describe('ImportDispatcherService (#122, #928)', () => {
     ])('has no limit for a DataGateway that %s', async (_case, over) => {
       findMany.mockResolvedValue([{ ...fetchesMany, ...over }]);
 
-      expect((await service.plan(['bgg'])).get('bgg')).toBeNull();
+      expect((await service.plan(['bgg'])).get('bgg')).toEqual({ fetchesOne: true, maxPerFetch: null });
+    });
+
+    it.each([
+      ['does not declare Fetch', { capabilities: [DataGatewayCapability.FetchGames] }],
+      ['had Fetch switched off by an admin', { disabledCapabilities: [DataGatewayCapability.Fetch] }],
+    ])('says so for a DataGateway that %s', async (_case, over) => {
+      findMany.mockResolvedValue([{ ...fetchesMany, ...over }]);
+
+      expect((await service.plan(['bgg'])).get('bgg')).toEqual({ fetchesOne: false, maxPerFetch: 20 });
     });
   });
 
   describe('dispatch', () => {
     it('groups the games of a DataGateway that fetches many, up to its limit', async () => {
-      await service.dispatch(gamesAt('bgg', 45), new Map([['bgg', 20]]), context, meta);
+      await service.dispatch(gamesAt('bgg', 45), new Map([['bgg', fetchesBoth]]), context, meta);
 
       expect(addJobs).toHaveBeenCalledTimes(1);
       expect(addFlows).not.toHaveBeenCalled();
@@ -133,8 +146,8 @@ describe('ImportDispatcherService (#122, #928)', () => {
       await service.dispatch(
         [games[0], games[2], games[1], games[3]],
         new Map([
-          ['bgg', 20],
-          ['igdb', 20],
+          ['bgg', fetchesBoth],
+          ['igdb', fetchesBoth],
         ]),
         context,
         meta,
@@ -147,7 +160,7 @@ describe('ImportDispatcherService (#122, #928)', () => {
     });
 
     it('adds the ordinary flow for a game that is alone at its DataGateway', async () => {
-      await service.dispatch(gamesAt('bgg', 1), new Map([['bgg', 20]]), context, meta);
+      await service.dispatch(gamesAt('bgg', 1), new Map([['bgg', fetchesBoth]]), context, meta);
 
       expect(addJobs).not.toHaveBeenCalled();
       expect(flows()).toHaveLength(1);
@@ -169,12 +182,20 @@ describe('ImportDispatcherService (#122, #928)', () => {
       expect(extractJobMeta(flows()[0].data)).toEqual(meta);
     });
 
+    // Its ordinary flow would be refused, though a FetchGames call for one game works.
+    it('adds a batched fetch for a game that is alone at a DataGateway with only FetchGames in use', async () => {
+      await service.dispatch(gamesAt('bgg', 1), new Map([['bgg', fetchesManyOnly]]), context, meta);
+
+      expect(addFlows).not.toHaveBeenCalled();
+      expect(batchedFetches().map(({ data }) => data.games.map(({ jobId }) => jobId))).toEqual([['bgg-0']]);
+    });
+
     it('sends each kind to Redis in one call when the DataGateways differ', async () => {
       await service.dispatch(
         [...gamesAt('bgg', 3), ...gamesAt('igdb', 2)],
         new Map([
-          ['bgg', 20],
-          ['igdb', null],
+          ['bgg', fetchesBoth],
+          ['igdb', fetchesOne],
         ]),
         context,
         meta,
@@ -189,7 +210,7 @@ describe('ImportDispatcherService (#122, #928)', () => {
     it('adds background imports of both kinds at the background priority', async () => {
       await service.dispatch(
         [...gamesAt('bgg', 2), ...gamesAt('igdb', 1)],
-        new Map([['bgg', 20]]),
+        new Map([['bgg', fetchesBoth]]),
         { ...context, background: true },
         meta,
       );
@@ -203,12 +224,12 @@ describe('ImportDispatcherService (#122, #928)', () => {
     describe('a second time', () => {
       it('adds the same batched fetches, under the ids they had', async () => {
         const games = gamesAt('bgg', 45);
-        const limits = new Map([['bgg', 20]]);
+        const plan = new Map([['bgg', fetchesBoth]]);
 
-        await service.dispatch(games, limits, context, meta);
+        await service.dispatch(games, plan, context, meta);
         await service.dispatch(
           games.map((game, index) => ({ ...game, started: index < 5 })),
-          limits,
+          plan,
           context,
           meta,
         );
@@ -216,6 +237,19 @@ describe('ImportDispatcherService (#122, #928)', () => {
         const ids = batchedFetches().map(({ opts }) => opts['jobId']);
         expect(new Set(ids.slice(0, 3)).size).toBe(3);
         expect(ids.slice(3)).toEqual(ids.slice(0, 3));
+      });
+
+      // A repeat may list the games in another order. Grouped by it, they would
+      // get other ids, and a game would be fetched by two jobs at once.
+      it('adds the same batched fetches for the games in another order', async () => {
+        const games = gamesAt('bgg', 45);
+        const plan = new Map([['bgg', fetchesBoth]]);
+
+        await service.dispatch(games, plan, context, meta);
+        await service.dispatch([...games].reverse(), plan, context, meta);
+
+        const added = batchedFetches().map(({ data, opts }) => [opts['jobId'], data.games]);
+        expect(added.slice(3)).toEqual(added.slice(0, 3));
       });
 
       // BullMQ may have dropped the finished fetch job of a game still
@@ -234,7 +268,7 @@ describe('ImportDispatcherService (#122, #928)', () => {
       addFlows.mockResolvedValue(undefined);
 
       await expect(
-        service.dispatch([...gamesAt('bgg', 2), ...gamesAt('igdb', 1)], new Map([['bgg', 20]]), context, meta),
+        service.dispatch([...gamesAt('bgg', 2), ...gamesAt('igdb', 1)], new Map([['bgg', fetchesBoth]]), context, meta),
       ).rejects.toThrow('the server is stopping');
 
       expect(addJobs).not.toHaveBeenCalled();

@@ -52,7 +52,7 @@ export class BatchedImportEnqueuerService {
       return { jobs: [] };
     }
 
-    const limits = await this.dispatcher.plan([input.gatewayId]);
+    const plan = await this.dispatcher.plan([input.gatewayId]);
 
     const initiatorType = input.userId ? InitiatorType.User : InitiatorType.System;
     const games = await this.createJobRows(externalIds, input, initiatorType);
@@ -70,7 +70,7 @@ export class BatchedImportEnqueuerService {
 
     await this.dispatcher.dispatch(
       games.map((game) => ({ ...game, expansionExternalIds: [], gatewayId: input.gatewayId })),
-      limits,
+      plan,
       {
         background: input.background,
         correlationId: input.correlationId,

@@ -8,7 +8,7 @@ import {
   JobType,
   normalizeClientRequestId,
 } from '@bge/database';
-import type { BatchedFetchLimits, RequestedGame } from '@bge/game-import';
+import type { FetchPlan, RequestedGame } from '@bge/game-import';
 import { ImportDispatcherService, importJobKey, ImportJobOrigin, mergeRequestedGames } from '@bge/game-import';
 import { logFailure } from '@bge/logger';
 import type { JobActorMeta } from '@bge/queue-actor-context';
@@ -80,7 +80,7 @@ export class GameImportEnqueuerService {
     const clientRequestId = userId === null ? undefined : normalizeClientRequestId(input.correlationId);
 
     // Read before any row is written, so a lookup that fails leaves no batch.
-    const limits = await this.dispatcher.plan(games.map((game) => game.gatewayId));
+    const plan = await this.dispatcher.plan(games.map((game) => game.gatewayId));
 
     const { row: batch, replayed } = await createOrReplay<RequestedBatch>({
       clientRequestId,
@@ -105,9 +105,9 @@ export class GameImportEnqueuerService {
     }));
 
     if (!replayed) {
-      await this.queueOrDelete(batch, games, limits, input);
+      await this.queueOrDelete(batch, games, plan, input);
     } else if (batch.queuedAt === null) {
-      await this.queue(batch, games, limits, input);
+      await this.queue(batch, games, plan, input);
     }
 
     return { batchId: batch.id, jobs, kind: 'queued' };
@@ -127,11 +127,11 @@ export class GameImportEnqueuerService {
   private async queueOrDelete(
     batch: RequestedBatch,
     games: readonly RequestedGame[],
-    limits: BatchedFetchLimits,
+    plan: FetchPlan,
     input: StartGameImportInput,
   ): Promise<void> {
     try {
-      await this.queue(batch, games, limits, input);
+      await this.queue(batch, games, plan, input);
     } catch (error) {
       await this.deleteUnused(batch.id).catch((deleteError: unknown) => {
         if (deleteError instanceof BatchInUseError) {
@@ -178,7 +178,7 @@ export class GameImportEnqueuerService {
   private async queue(
     batch: RequestedBatch,
     games: readonly RequestedGame[],
-    limits: BatchedFetchLimits,
+    plan: FetchPlan,
     input: StartGameImportInput,
   ): Promise<void> {
     const batchId = batch.id;
@@ -189,7 +189,7 @@ export class GameImportEnqueuerService {
 
         return { ...game, batchId, jobId: id, started: status !== JobStatus.Pending };
       }),
-      limits,
+      plan,
       {
         background: input.background,
         correlationId: input.correlationId,

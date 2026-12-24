@@ -33,17 +33,27 @@ export interface DispatchContext {
   userId: string | null;
 }
 
-/** The most games one FetchGames call takes, by DataGateway; null where games are fetched one at a time. */
-export type BatchedFetchLimits = ReadonlyMap<string, number | null>;
+/** The ways a DataGateway can be asked for games now. */
+export interface GatewayFetchRoutes {
+  /** Whether it can be asked for one game (Fetch). It can offer FetchGames and not this. */
+  fetchesOne: boolean;
+
+  /** The most games one FetchGames call takes; null when it can't be asked for many at once. */
+  maxPerFetch: number | null;
+}
+
+/** How each DataGateway of a dispatch can be asked for games, by its id. */
+export type FetchPlan = ReadonlyMap<string, GatewayFetchRoutes>;
 
 /**
  * Queues requested games, the way each one's DataGateway fetches best (#122,
  * #928). A DataGateway that fetches many games in one call (it declares
  * FetchGames, and no admin switched it off) gets one batched fetch job per
  * group of up to its `fetchGamesMaxIds`. Any other gets the ordinary flow per
- * game, and so does a game that is alone at its DataGateway. Should the
- * DataGateway stop fetching many games before a batched fetch job runs, that
- * job falls back to the ordinary flows itself.
+ * game, and so does a game that is alone at its DataGateway, unless only
+ * FetchGames is in use there. Should the DataGateway stop fetching many games
+ * before a batched fetch job runs, that job falls back to the ordinary flows
+ * itself.
  */
 @Injectable()
 export class ImportDispatcherService {
@@ -58,34 +68,36 @@ export class ImportDispatcherService {
   ) {}
 
   /**
-   * Each DataGateway's batched fetch limit, read in one query. Read it before
-   * writing any row: a lookup that fails then leaves no Pending row behind
-   * with no job to run it (#928).
+   * How each DataGateway can be asked for games, read in one query. Read it
+   * before writing any row: a lookup that fails then leaves no Pending row
+   * behind with no job to run it (#928).
    *
-   * The limit is null when the DataGateway doesn't declare FetchGames, an
+   * `maxPerFetch` is null when the DataGateway doesn't declare FetchGames, an
    * admin switched it off, or its row is gone (the ordinary flows then refuse
    * it one game at a time). The interview drops FetchGames when a DataGateway
    * declares no usable limit, so a declared FetchGames comes with one.
    */
-  async plan(gatewayIds: readonly string[]): Promise<BatchedFetchLimits> {
+  async plan(gatewayIds: readonly string[]): Promise<FetchPlan> {
     const ids = [...new Set(gatewayIds)];
     const gateways = await this.db.dataGateway.findMany({
       where: { id: { in: ids } },
       select: { id: true, capabilities: true, disabledCapabilities: true, fetchGamesMaxIds: true },
     });
-    const limits = new Map<string, number | null>(ids.map((id) => [id, null]));
+    const plan = new Map<string, GatewayFetchRoutes>(ids.map((id) => [id, NO_ROUTES]));
 
     for (const { id, capabilities, disabledCapabilities, fetchGamesMaxIds } of gateways) {
+      const offers = (capability: DataGatewayCapability): boolean =>
+        capabilities.includes(capability) && !disabledCapabilities.includes(capability);
       const fetchesMany =
-        capabilities.includes(DataGatewayCapability.FetchGames) &&
-        !disabledCapabilities.includes(DataGatewayCapability.FetchGames);
+        offers(DataGatewayCapability.FetchGames) && fetchGamesMaxIds !== null && fetchGamesMaxIds >= 1;
 
-      if (fetchesMany && fetchGamesMaxIds !== null && fetchGamesMaxIds >= 1) {
-        limits.set(id, fetchGamesMaxIds);
-      }
+      plan.set(id, {
+        fetchesOne: offers(DataGatewayCapability.Fetch),
+        maxPerFetch: fetchesMany ? fetchGamesMaxIds : null,
+      });
     }
 
-    return limits;
+    return plan;
   }
 
   /**
@@ -99,10 +111,16 @@ export class ImportDispatcherService {
    * ordinary flow of a game that has started is left out: added again, its
    * fetch would become a child the running import has to wait for. A batched
    * fetch drops the games that finished, or that an import job owns, itself.
+   *
+   * The games are grouped in the order of their Job row ids, so a repeat that
+   * lists them in another order makes the same batched fetches. A plan that
+   * changed in between can still group them differently. Two jobs may then
+   * fetch the same game, but it is imported once, since its import job's id is
+   * its Job row's.
    */
   async dispatch(
     games: readonly DispatchedGame[],
-    limits: BatchedFetchLimits,
+    plan: FetchPlan,
     context: DispatchContext,
     meta: JobActorMeta,
   ): Promise<void> {
@@ -110,12 +128,12 @@ export class ImportDispatcherService {
     const groups: { games: DispatchedGame[]; gatewayId: string }[] = [];
 
     for (const [gatewayId, held] of byDataGateway(games)) {
-      const limit = limits.get(gatewayId) ?? null;
+      const { fetchesOne, maxPerFetch } = plan.get(gatewayId) ?? NO_ROUTES;
 
-      if (limit === null || held.length === 1) {
+      if (maxPerFetch === null || (held.length === 1 && fetchesOne)) {
         alone.push(...held);
       } else {
-        groups.push(...chunk(held, limit).map((group) => ({ games: group, gatewayId })));
+        groups.push(...chunk([...held].sort(byJobId), maxPerFetch).map((group) => ({ games: group, gatewayId })));
       }
     }
 
@@ -154,6 +172,13 @@ export class ImportDispatcherService {
       `Queued ${games.length} import(s): ${notStarted.length} ordinary flow(s), ${groups.length} batched fetch(es)`,
     );
   }
+}
+
+/** A DataGateway that can't be asked for games: its ordinary flows refuse them one at a time. */
+const NO_ROUTES: GatewayFetchRoutes = { fetchesOne: false, maxPerFetch: null };
+
+function byJobId(a: DispatchedGame, b: DispatchedGame): number {
+  return a.jobId < b.jobId ? -1 : 1;
 }
 
 /**
