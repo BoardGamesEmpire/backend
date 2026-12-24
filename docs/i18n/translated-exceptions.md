@@ -354,9 +354,12 @@ super(Http.PaymentRequired, 'QUOTA_EXCEEDED', t(QUOTA_EXCEEDED_MESSAGE[resource]
 });
 ```
 
-`renderErrorBody` renders **just the `message`** in the request locale and
-keeps every other field, the status and the `cause`. Its `error` is the
-status's reason phrase, `"Payment Required"`, like every other error's (#1260).
+`renderErrorBody` renders the `message` in the request locale and keeps every
+other field, the status and the `cause`. A `t()` marker inside a field is
+rendered too, up to eight levels down, by the walk the success path uses
+(`resolveMarkers`), so a list of issues can carry one marker per issue (#1173).
+Its `error` is the status's reason phrase, `"Payment Required"`, like every
+other error's (#1260).
 
 ### Plugin refusals
 

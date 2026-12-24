@@ -1,12 +1,11 @@
 import { AuditContextService } from '@bge/actor-context';
 import type { I18nTranslations } from '@bge/i18n-core';
-import { isI18nMessage } from '@bge/i18n-core';
 import { CallHandler, ExecutionContext, Injectable, NestInterceptor } from '@nestjs/common';
 import { I18nService } from 'nestjs-i18n';
 import { Observable } from 'rxjs';
 import { map } from 'rxjs/operators';
 import { FALLBACK_LOCALE } from './locale.constants';
-import { renderMarkerOrKey } from './render-marker';
+import { resolveMarkers } from './resolve-markers';
 
 /**
  * Success-path counterpart to {@link I18nExceptionFilter}. Controllers embed a
@@ -19,21 +18,16 @@ import { renderMarkerOrKey } from './render-marker';
  * Only the HTTP path is transformed. Locale comes from
  * `AuditContextService.getLocale()` (the CLS value resolved before guards run),
  * matching the filter; if no CLS scope is active it degrades to
- * {@link FALLBACK_LOCALE}. Marker-free bodies are returned by reference — the
- * walk allocates nothing unless it actually rewrites a marker.
+ * {@link FALLBACK_LOCALE}. Marker-free bodies are returned by reference: see
+ * {@link resolveMarkers}, the walk an error body's fields share (#1173).
  *
  * Registered as the outermost interceptor, outside the response cache: the
  * cache stores locale-independent markers, and on a cache hit this interceptor
  * still resolves the marker even though Valkey rehydrates it as a prototype-less
- * object — {@link isI18nMessage} matches its serializable brand, not `instanceof`.
+ * object — `isI18nMessage` matches its serializable brand, not `instanceof`.
  */
 @Injectable()
 export class I18nResponseInterceptor implements NestInterceptor {
-  // Bounds the recursion for pathological/cyclic bodies. Response DTOs nest far
-  // shallower than this; a marker below it simply renders untranslated rather
-  // than risking an unbounded walk.
-  private static readonly MAX_DEPTH = 8;
-
   constructor(
     private readonly i18n: I18nService<I18nTranslations>,
     private readonly auditContext: AuditContextService,
@@ -44,7 +38,7 @@ export class I18nResponseInterceptor implements NestInterceptor {
       return next.handle();
     }
 
-    return next.handle().pipe(map((body) => this.resolve(body, this.locale(), 0)));
+    return next.handle().pipe(map((body) => resolveMarkers(body, this.i18n, this.locale())));
   }
 
   private locale(): string {
@@ -56,63 +50,4 @@ export class I18nResponseInterceptor implements NestInterceptor {
       return FALLBACK_LOCALE;
     }
   }
-
-  /**
-   * Recursively replaces {@link I18nMessage} markers with their translated
-   * string. Descends only plain objects/arrays (never `Date`s, class instances,
-   * etc.). A container is cloned **lazily** — only once one of its own children
-   * actually changes — and unchanged subtrees are returned by reference, so a
-   * marker-free body (the common case, incl. large list responses) walks through
-   * allocating nothing.
-   */
-  private resolve(value: unknown, lang: string, depth: number): unknown {
-    if (isI18nMessage(value)) {
-      // A throw here would turn a request that succeeded into a 500.
-      return renderMarkerOrKey(value, this.i18n, lang);
-    }
-
-    if (depth >= I18nResponseInterceptor.MAX_DEPTH) {
-      return value;
-    }
-
-    if (Array.isArray(value)) {
-      let clone: unknown[] | undefined;
-      for (let i = 0; i < value.length; i++) {
-        const resolved = this.resolve(value[i], lang, depth + 1);
-        if (resolved !== value[i]) {
-          (clone ??= value.slice())[i] = resolved;
-        }
-      }
-
-      return clone ?? value;
-    }
-
-    if (isPlainObject(value)) {
-      let clone: Record<string, unknown> | undefined;
-      for (const key in value) {
-        if (!Object.prototype.hasOwnProperty.call(value, key)) {
-          continue;
-        }
-
-        const resolved = this.resolve(value[key], lang, depth + 1);
-        if (resolved !== value[key]) {
-          (clone ??= { ...value })[key] = resolved;
-        }
-      }
-
-      return clone ?? value;
-    }
-
-    return value;
-  }
-}
-
-/** Plain data object only — excludes `Date`, class instances, and `null`. */
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (value === null || typeof value !== 'object') {
-    return false;
-  }
-
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
 }
