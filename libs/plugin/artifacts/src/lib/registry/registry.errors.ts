@@ -25,6 +25,40 @@ export class PluginRegistrySourceDisabledError extends Error {
   }
 }
 
+/**
+ * A source already has the slug the added index names (#1101), `bge-official`
+ * included. A registry's slug passed the plugin slug pattern, so it is safe to
+ * show.
+ */
+export class PluginRegistrySourceSlugTakenError extends Error {
+  override readonly name = 'PluginRegistrySourceSlugTakenError';
+
+  constructor(readonly registrySlug: string) {
+    super(`This server already has a plugin registry named '${registrySlug}'.`);
+  }
+}
+
+/**
+ * The address of a registry being added is one the server won't store (#1101):
+ * it has a username or password in it. The message leaves the address out.
+ */
+export class PluginRegistrySourceAddressError extends Error {
+  override readonly name = 'PluginRegistrySourceAddressError';
+
+  constructor(readonly reason: 'credentials') {
+    super("A plugin registry's address can't have a username or password in it.");
+  }
+}
+
+/** The official registry can't be removed (#1101); it can be switched off. */
+export class PluginRegistrySourceOfficialError extends Error {
+  override readonly name = 'PluginRegistrySourceOfficialError';
+
+  constructor(readonly registrySlug: string) {
+    super(`Plugin registry '${registrySlug}' is the official registry, which can't be removed.`);
+  }
+}
+
 /** How a message names the registry: an address being added has no slug yet (#1101). */
 const named = (registrySlug: string | null): string =>
   registrySlug === null ? 'The registry' : `Plugin registry '${registrySlug}'`;

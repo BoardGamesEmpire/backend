@@ -104,8 +104,11 @@ import {
   PluginRegistryReleaseMismatchError,
   PluginRegistryReleaseNotOfferedError,
   PluginRegistrySchemaUnsupportedError,
+  PluginRegistrySourceAddressError,
   PluginRegistrySourceDisabledError,
   PluginRegistrySourceNotFoundError,
+  PluginRegistrySourceOfficialError,
+  PluginRegistrySourceSlugTakenError,
   PluginRegistryUnreachableError,
 } from '@bge/plugin-artifacts';
 import type { PluginArchiveRule, PluginSettingsPart } from '@boardgamesempire/plugin-manifest';
@@ -946,6 +949,24 @@ function buildRenderers(): RendererMap {
   renders(PluginRegistrySourceDisabledError, (exception) => ({
     status: Http.Conflict,
     message: t('errors.plugin.registry_source_disabled'),
+    fields: { registrySlug: exception.registrySlug },
+  }));
+
+  renders(PluginRegistrySourceSlugTakenError, (exception) => ({
+    status: Http.Conflict,
+    message: t('errors.plugin.registry_source_slug_taken'),
+    fields: { registrySlug: exception.registrySlug },
+  }));
+
+  renders(PluginRegistrySourceAddressError, (exception) => ({
+    status: Http.UnprocessableEntity,
+    message: t('errors.plugin.registry_source_address'),
+    fields: { reason: exception.reason },
+  }));
+
+  renders(PluginRegistrySourceOfficialError, (exception) => ({
+    status: Http.Conflict,
+    message: t('errors.plugin.registry_source_official'),
     fields: { registrySlug: exception.registrySlug },
   }));
 

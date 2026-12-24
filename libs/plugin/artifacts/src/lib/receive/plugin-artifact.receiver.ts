@@ -187,10 +187,11 @@ const placedDirectory = (pluginsRoot: string, slug: string, sha256: PluginArtifa
  * A link with a username or password in it (`https://user:token@host/…`).
  * The link is recorded on the artifact's row, then as the installed plugin's
  * provenance, which the plugin inventory serves, and on its installed event,
- * so a secret in it would leak. A link that does not parse is left to the
+ * so a secret in it would leak. A registry source's address is stored and
+ * shown the same way (#1101). A link that does not parse is left to the
  * download, which refuses it as not usable.
  */
-const carriesCredentials = (link: string): boolean => {
+export const carriesCredentials = (link: string): boolean => {
   try {
     const url = new URL(link);
     return url.username !== '' || url.password !== '';
