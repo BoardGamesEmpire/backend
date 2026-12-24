@@ -14,6 +14,7 @@ import { SecureHttpService } from '@bge/secure-http';
 import { extractPluginArchive } from '@boardgamesempire/plugin-analysis';
 import type { PluginArtifactDirectory, PluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import { PLUGIN_MANIFEST_FILENAME, PLUGIN_PACKAGE_JSON_FILENAME } from '@boardgamesempire/plugin-contract';
+import type { PluginReleaseChannelValue } from '@boardgamesempire/plugin-manifest';
 import { PLUGIN_ARCHIVE_MAX_COMPRESSED_BYTES } from '@boardgamesempire/plugin-manifest';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { rm } from 'node:fs/promises';
@@ -71,6 +72,19 @@ export interface PluginArtifactReceipt {
      */
     readonly executionModeOverride: PluginExecutionMode | null;
 
+    /**
+     * True when the artifact comes from another registry than the installed
+     * version did: two registries can list one slug (#1101). False when either
+     * is not known, as for a link or an upload.
+     */
+    readonly registryChanged: boolean;
+
+    /**
+     * The registry a living plugin's installed version came from; null when it
+     * came from none, and for an uninstalled plugin or no plugin at all.
+     */
+    readonly registrySlug: string | null;
+
     readonly state: 'none' | 'installed' | 'uninstalled';
     readonly version: string | null;
   };
@@ -101,6 +115,13 @@ export interface ReceivePluginArtifactFromRegistryInput {
   readonly actorId: string;
 
   /**
+   * The release channel to take the version from, since one version can be on
+   * two channels with different files (#1101). Without one, the most settled
+   * enabled channel listing the version.
+   */
+  readonly channel?: PluginReleaseChannelValue;
+
+  /**
    * A checksum the server admin expects, cross-checked against the entry's
    * before anything is downloaded. Without one, the entry's checksum is the
    * expected one.
@@ -126,6 +147,18 @@ export interface ReceivePluginArtifactUploadInput {
   /** The archive's checksum and size, which the upload storage counted as the bytes arrived. */
   readonly sha256: string;
 }
+
+/** The installed plugin as its row alone tells it, before the artifact is compared with it. */
+type InstalledPluginRead = Omit<PluginArtifactReceipt['installedPlugin'], 'registryChanged'>;
+
+const comparedWithRegistry = (
+  installed: InstalledPluginRead,
+  artifactRegistrySlug: string | null,
+): PluginArtifactReceipt['installedPlugin'] => ({
+  ...installed,
+  registryChanged:
+    installed.registrySlug !== null && artifactRegistrySlug !== null && installed.registrySlug !== artifactRegistrySlug,
+});
 
 /**
  * The checksum a server admin expects, trimmed and lowercased, so a value
@@ -323,6 +356,7 @@ export class PluginArtifactReceiver {
       input.registrySlug,
       input.slug,
       input.version,
+      input.channel,
     );
     // The index schema lowercased and checked it; this only brands it.
     const listedSha256 = normalizeExpectedSha256(release.sha256);
@@ -447,7 +481,7 @@ export class PluginArtifactReceiver {
       artifact,
       directory,
       assessment,
-      installedPlugin: await this.installedPlugin(artifact.slug),
+      installedPlugin: comparedWithRegistry(await this.installedPlugin(artifact.slug), artifact.registrySlug),
       update,
       advisoryCheck: readStoredAdvisoryCheck(artifact),
     };
@@ -607,7 +641,9 @@ export class PluginArtifactReceiver {
       artifact,
       directory,
       assessment,
-      installedPlugin,
+      // Against the row's registry, not this post's: a post by link or upload
+      // keeps the registry the row had.
+      installedPlugin: comparedWithRegistry(installedPlugin, artifact.registrySlug),
       update,
       advisoryCheck: readStoredAdvisoryCheck(artifact),
     };
@@ -627,21 +663,23 @@ export class PluginArtifactReceiver {
   }
 
   /** Whether a plugin with this slug is installed, uninstalled, or has no row at all. */
-  private async installedPlugin(slug: string): Promise<PluginArtifactReceipt['installedPlugin']> {
+  private async installedPlugin(slug: string): Promise<InstalledPluginRead> {
     const plugin = await this.db.plugin.findUnique({
       where: { slug },
-      select: { version: true, uninstalledAt: true, executionModeOverride: true },
+      select: { version: true, uninstalledAt: true, executionModeOverride: true, registrySlug: true },
     });
 
     if (plugin === null) {
-      return { state: 'none', version: null, executionModeOverride: null };
+      return { state: 'none', version: null, executionModeOverride: null, registrySlug: null };
     }
 
     if (plugin.uninstalledAt !== null) {
-      return { state: 'uninstalled', version: plugin.version, executionModeOverride: null };
+      return { state: 'uninstalled', version: plugin.version, executionModeOverride: null, registrySlug: null };
     }
 
-    return { state: 'installed', version: plugin.version, executionModeOverride: plugin.executionModeOverride };
+    const { version, executionModeOverride, registrySlug } = plugin;
+
+    return { state: 'installed', version, executionModeOverride, registrySlug };
   }
 
   /**

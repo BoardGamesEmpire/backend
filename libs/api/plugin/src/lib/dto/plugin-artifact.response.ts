@@ -289,6 +289,23 @@ class InstalledPluginDto {
 
   @ApiProperty({ type: String, nullable: true, description: 'That plugin’s version; null when there is none' })
   version!: string | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description:
+      'The plugin registry the installed version came from. Null when it came from none, as for a link or an ' +
+      'upload, when no plugin is installed, or when the caller may not manage that plugin',
+  })
+  registrySlug!: string | null;
+
+  @ApiProperty({
+    description:
+      'True when the plugin artifact comes from another plugin registry than the installed version did, since ' +
+      'two registries can list the same plugin. A notice: nothing has to be confirmed. False when either ' +
+      'registry is unknown, or when the caller may not manage that plugin',
+  })
+  registryChanged!: boolean;
 }
 
 class ArtifactUpdateDeclaresDto implements PluginUpdateDeclaresDiff {

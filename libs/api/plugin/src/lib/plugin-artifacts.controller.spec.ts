@@ -1,5 +1,12 @@
 import type { AuditContextService } from '@bge/actor-context';
-import { Action, PluginCategory, PluginExecutionMode, ResourceType, RiskLevel } from '@bge/database';
+import {
+  Action,
+  PluginCategory,
+  PluginExecutionMode,
+  PluginReleaseChannel,
+  ResourceType,
+  RiskLevel,
+} from '@bge/database';
 import type { SupportedLocalesService } from '@bge/i18n';
 import { I18nResponseInterceptor } from '@bge/i18n';
 import type { AppAbility } from '@bge/permissions';
@@ -79,6 +86,8 @@ const receipt = (state: 'none' | 'installed' | 'uninstalled' = 'none') => ({
     state,
     version: state === 'none' ? null : '1.0.0',
     executionModeOverride: null as PluginExecutionMode | null,
+    registrySlug: null as string | null,
+    registryChanged: false,
   },
   // What staging it as an update would do (#1096): nothing, for a slug nobody installed.
   update: null as PluginUpdateAssessment | null,
@@ -199,7 +208,7 @@ describe('PluginArtifactsController (#1094)', () => {
           forbiddenImportsToAccept: ['axios'],
           analysis: { findings: [], truncated: false, scannedFileCount: 3 },
           warnings: [],
-          installedPlugin: { state: 'none', version: null },
+          installedPlugin: { state: 'none', version: null, registrySlug: null, registryChanged: false },
         }),
       );
     });
@@ -291,6 +300,20 @@ describe('PluginArtifactsController (#1094)', () => {
         });
         expect(receiver.receiveByLink).not.toHaveBeenCalled();
         expect(receiver.receiveUpload).not.toHaveBeenCalled();
+      });
+
+      // The API spells a release channel as its Prisma enum does; the catalog
+      // takes the manifest's word (#1101).
+      it('passes a named release channel on as the manifest spells it (#1101)', async () => {
+        await firstValueFrom(controller.post({ registry: { ...REGISTRY_ENTRY, channel: PluginReleaseChannel.Beta } }));
+
+        expect(receiver.receiveFromRegistry).toHaveBeenCalledWith({
+          registrySlug: 'bge-official',
+          slug: 'demo-sink',
+          version: '1.2.0',
+          channel: 'beta',
+          actorId: MOCK_ACTING_USER_ID,
+        });
       });
 
       it('passes a checksum sent beside the entry on, for the receiver to cross-check', async () => {
@@ -532,7 +555,12 @@ describe('PluginArtifactsController (#1094)', () => {
       const result = await firstValueFrom(controller.read(SHA));
 
       expect(receiver.read).toHaveBeenCalledWith(SHA, MOCK_ACTING_USER_ID);
-      expect(result.installedPlugin).toEqual({ state: 'installed', version: '1.0.0' });
+      expect(result.installedPlugin).toEqual({
+        state: 'installed',
+        version: '1.0.0',
+        registrySlug: null,
+        registryChanged: false,
+      });
       expect(result.artifact.sha256).toBe(SHA);
     });
 
@@ -770,6 +798,49 @@ describe('PluginArtifactsController (#1094)', () => {
           effective: PluginExecutionMode.InProcess,
           requested: null,
           override: PluginExecutionMode.InProcess,
+        });
+      },
+    );
+
+    // Where the installed version came from is the plugin's state too, so it is
+    // withheld with the block, even when there is no block and no override to
+    // withhold (#1101).
+    it.each(routes)(
+      "$route withholds the installed plugin's registry outside the ceiling (#1101)",
+      async ({ call, received }) => {
+        const installed = receipt('installed');
+        installed.installedPlugin.registrySlug = 'a';
+        installed.installedPlugin.registryChanged = true;
+        received().mockResolvedValue(installed);
+        inventory.existsUnderCeiling.mockResolvedValue(false);
+
+        const result = await firstValueFrom(call());
+
+        expect(inventory.existsUnderCeiling).toHaveBeenCalledTimes(1);
+        expect(result.installedPlugin).toEqual({
+          state: 'installed',
+          version: '1.0.0',
+          registrySlug: null,
+          registryChanged: false,
+        });
+      },
+    );
+
+    it.each(routes)(
+      "$route presents the installed plugin's registry under the ceiling (#1101)",
+      async ({ call, received }) => {
+        const installed = receipt('installed');
+        installed.installedPlugin.registrySlug = 'a';
+        installed.installedPlugin.registryChanged = true;
+        received().mockResolvedValue(installed);
+
+        const result = await firstValueFrom(call());
+
+        expect(result.installedPlugin).toEqual({
+          state: 'installed',
+          version: '1.0.0',
+          registrySlug: 'a',
+          registryChanged: true,
         });
       },
     );

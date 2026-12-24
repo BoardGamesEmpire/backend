@@ -10,6 +10,7 @@ import {
   PluginExecutionPolicy,
   PluginInventoryService,
   presentArtifactChecks,
+  PRISMA_RELEASE_CHANNEL_TO_MANIFEST,
 } from '@bge/plugin';
 import type { PluginArtifactReceipt } from '@bge/plugin-artifacts';
 import { PluginArtifactInstaller, PluginArtifactReceiver } from '@bge/plugin-artifacts';
@@ -217,6 +218,9 @@ export class PluginArtifactsController {
                 registrySlug: registry.registrySlug,
                 slug: registry.slug,
                 version: registry.version,
+                ...(registry.channel === undefined
+                  ? {}
+                  : { channel: PRISMA_RELEASE_CHANNEL_TO_MANIFEST[registry.channel] }),
                 ...(dto.sha256 === undefined ? {} : { expectedSha256: dto.sha256 }),
                 actorId,
               })
@@ -380,12 +384,15 @@ export class PluginArtifactsController {
    * execution mode is worked out as for a plugin with none (#197). The
    * receiver reads the update and the installed plugin apart, so an override
    * can arrive with no block (a reinstall and an override between the two
-   * reads), and the ceiling is read for it all the same. The rest of the
-   * receipt is the artifact's own, apart from `installedPlugin`'s state and
-   * version, which these routes served before the block.
+   * reads), and the ceiling is read for it all the same. The registry the
+   * installed version came from, and whether the artifact's differs, are
+   * withheld the same way (#1101). The rest of the receipt is the artifact's
+   * own, apart from `installedPlugin`'s state and version, which these routes
+   * served before the block.
    */
   private async presentUnderCeiling(receipt: PluginArtifactReceipt): Promise<PluginArtifactAnswer> {
-    if (receipt.update === null && receipt.installedPlugin.executionModeOverride === null) {
+    const { executionModeOverride, registrySlug } = receipt.installedPlugin;
+    if (receipt.update === null && executionModeOverride === null && registrySlug === null) {
       return this.present(receipt);
     }
 
@@ -397,7 +404,16 @@ export class PluginArtifactsController {
     return this.present(
       underCeiling
         ? receipt
-        : { ...receipt, update: null, installedPlugin: { ...receipt.installedPlugin, executionModeOverride: null } },
+        : {
+            ...receipt,
+            update: null,
+            installedPlugin: {
+              ...receipt.installedPlugin,
+              executionModeOverride: null,
+              registrySlug: null,
+              registryChanged: false,
+            },
+          },
     );
   }
 
@@ -458,7 +474,12 @@ export class PluginArtifactsController {
       },
       warnings: presentManifestWarnings(warnings),
       advisoryCheck: presentAdvisoryCheck(receipt.advisoryCheck),
-      installedPlugin: { state: installedPlugin.state, version: installedPlugin.version },
+      installedPlugin: {
+        state: installedPlugin.state,
+        version: installedPlugin.version,
+        registrySlug: installedPlugin.registrySlug,
+        registryChanged: installedPlugin.registryChanged,
+      },
       update: update === null ? null : this.presentUpdate(update),
     };
   }
