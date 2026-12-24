@@ -10,6 +10,7 @@ import { WsFrameScope } from '../base/ws-frame-scope';
 import { WsTranslator } from '../base/ws-translator';
 import { LiveFrameOrder } from './live-frame-order';
 import { LiveRecheck } from './live-recheck.service';
+import { LiveSignalInterval } from './live-signal-interval';
 import { LiveSubscriptions } from './live-subscriptions';
 import { LiveSweep } from './live-sweep.service';
 import { LiveTopicRegistry } from './live-topic.registry';
@@ -32,7 +33,8 @@ import { SocketLivePublisher } from './socket-live.publisher';
  * for the translator. `WsFrameScope` and `WsTranslator` hold no state, so this
  * module provides its own, as AppModule does for `games/search`.
  * `LiveFrameOrder` is shared by the gateway and its filter, which ends a frame
- * refused before its handler.
+ * refused before its handler. `LiveSignalInterval` drops a signal repeated too
+ * soon (#1549).
  *
  * `LiveRecheck` checks subscribers again when a domain event may have changed
  * their access, and `LiveSubscriptions` is the bookkeeping it shares with the
@@ -71,6 +73,7 @@ import { SocketLivePublisher } from './socket-live.publisher';
     WsTranslator,
     LiveFrameOrder,
     LiveRecheck,
+    LiveSignalInterval,
     LiveSubscriptions,
     LiveSweep,
     SessionEndRelay,

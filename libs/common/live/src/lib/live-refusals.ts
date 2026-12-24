@@ -18,6 +18,12 @@ export const LIVE_TOPIC_LIMIT_REACHED = 'LIVE_TOPIC_LIMIT_REACHED';
  */
 export const LIVE_TOPIC_UNAVAILABLE = 'LIVE_TOPIC_UNAVAILABLE';
 
+/** The stable code of {@link liveSignalInvalid} (#1549). */
+export const LIVE_SIGNAL_INVALID = 'LIVE_SIGNAL_INVALID';
+
+/** The stable code of {@link liveTopicNotFollowed} (#1549). */
+export const LIVE_TOPIC_NOT_FOLLOWED = 'LIVE_TOPIC_NOT_FOLLOWED';
+
 /**
  * 404 for a live topic that can't be found or can't be read by the
  * subscriber. One answer for both, so a subscriber learns nothing of what they
@@ -34,6 +40,16 @@ export function liveTopicNotFound(): CodedHttpException {
  */
 export function liveTopicInvalid(): CodedHttpException {
   return new CodedHttpException(Http.BadRequest, LIVE_TOPIC_INVALID, t('errors.live_topic.invalid'));
+}
+
+/** 400 for a signal the live topic's type doesn't take, by its name (#1549). */
+export function liveSignalInvalid(): CodedHttpException {
+  return new CodedHttpException(Http.BadRequest, LIVE_SIGNAL_INVALID, t('errors.live_topic.signal_invalid'));
+}
+
+/** 409 for a signal to a live topic the socket doesn't follow, which only its own state decides (#1549). */
+export function liveTopicNotFollowed(): CodedHttpException {
+  return new CodedHttpException(Http.Conflict, LIVE_TOPIC_NOT_FOLLOWED, t('errors.live_topic.not_followed'));
 }
 
 /** 409 for a socket already following `max` live topics. The limit is kept as a field (#1533). */

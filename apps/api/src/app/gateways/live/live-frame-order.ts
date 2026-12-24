@@ -7,8 +7,9 @@ import type { Event, Socket } from 'socket.io';
 const ORDERED_LIVE_FRAMES: ReadonlySet<string> = new Set([LiveEvents.Subscribe, LiveEvents.Unsubscribe]);
 
 /**
- * Each live frame's place in the order frames reached the server, keyed by the
- * frame's body as socket.io handed it over (#1533). Guards await, so frames
+ * The place of each subscribe and unsubscribe in the order frames reached the
+ * server, keyed by the frame's body as socket.io handed it over (#1533). A
+ * signal changes no subscription, so it gets none (#1549). Guards await, so frames
  * reach their handlers in whatever order their guards finish, not the order
  * they were sent. The number is given before any guard runs. Keyed weakly, so
  * a frame leaves nothing here once it is done.
@@ -61,7 +62,7 @@ export const LiveFrameArrival = createParamDecorator((_data: unknown, context: E
   return arrival;
 });
 
-/** One socket's live frames: those not yet done, and the latest about each live topic. */
+/** One socket's subscribes and unsubscribes: those not yet done, and the latest about each live topic. */
 interface SocketFrames {
   /** The arrival numbers of the frames that reached the server and are not yet done. */
   readonly inFlight: Set<number>;
@@ -71,7 +72,7 @@ interface SocketFrames {
 }
 
 /**
- * The order of each socket's live frames, so a frame never undoes what a frame
+ * The order of each socket's subscribes and unsubscribes, so one never undoes what a frame
  * sent after it did (#1533). A frame's guards and a subscribe's type both
  * await, so an older frame can reach its handler, or an older allow can
  * answer, after a later frame was handled.
@@ -89,7 +90,7 @@ interface SocketFrames {
 export class LiveFrameOrder {
   private readonly sockets = new WeakMap<Socket, SocketFrames>();
 
-  /** Numbers each live frame `client` sends as it arrives, before Nest runs a guard on it. */
+  /** Numbers each subscribe and unsubscribe `client` sends as it arrives, before Nest runs a guard on it. */
   watch(client: Socket): void {
     client.use(([event, body]: Event, next) => {
       if (ORDERED_LIVE_FRAMES.has(event) && isNumberable(body)) {

@@ -1,5 +1,14 @@
 import { DatabaseService } from '@bge/database';
-import type { LiveAuthorization, LiveSubscriber, LiveTopicAffectedBy, LiveTopicType } from '@bge/live';
+import type {
+  LiveAuthorization,
+  LiveRefusal,
+  LiveSignal,
+  LiveSignalVerdict,
+  LiveSubscriber,
+  LiveTopicAffectedBy,
+  LiveTopicSignals,
+  LiveTopicType,
+} from '@bge/live';
 import { RegisterLiveTopicType } from '@bge/live';
 import { Injectable } from '@nestjs/common';
 import {
@@ -15,13 +24,18 @@ import {
   EventUnarchivedEvent,
 } from '../../lifecycle/events/event-lifecycle.events';
 import { EventPolicyUpdatedEvent } from '../../policy/events/event-policy.events';
-import type { ChatPost, ChatPostRefusal } from '../chat-access';
+import type { ChatPost, ChatPostRefusal, ChatReadRefusal } from '../chat-access';
 import { chatAccess, DEFAULT_CHAT_POLICY } from '../chat-access';
 import { ChatMessageService } from '../chat-message.service';
 import type { ChatReader } from '../chat-refusals';
-import { chatReadRefusal } from '../chat-refusals';
+import { chatPostRefusal, chatReadRefusal } from '../chat-refusals';
 import { ChatHostMutedEvent, ChatHostUnmutedEvent } from '../events/chat.events';
-import { EVENT_CHAT_LIVE_TOPIC_TYPE, eventChatTopic } from './event-chat-live.constants';
+import {
+  CHAT_TYPING_SIGNAL,
+  ChatLiveFrames,
+  EVENT_CHAT_LIVE_TOPIC_TYPE,
+  eventChatTopic,
+} from './event-chat-live.constants';
 
 /** The live topic strings this type owns: `event:<eventId>:chat`. */
 const TOPIC_PATTERN = /^event:([A-Za-z0-9_-]+):chat$/;
@@ -56,6 +70,11 @@ interface ChatTopicState {
  * REST read, which leaves those messages out. No route writes such a denial
  * today. Only a chat the subscriber has no part in reads as not found; the
  * other refusals are met only by an attendee, and pass through.
+ *
+ * It takes one signal, `typing`, relayed to everyone else as `chat:typing`
+ * (#1549). Each one is judged as its sender, as a send would be: a sender who
+ * turned sharing typing off is dropped, and one who couldn't post is refused.
+ * A host mute that has ended counts by the clock here, with no re-check.
  *
  * A host mute and its lifting each have an `affectedBy` entry, which re-checks
  * the one attendee at once (#1552). Three changes can alter the answer and are
@@ -117,6 +136,11 @@ export class EventChatLiveTopic implements LiveTopicType<{ eventId: string }, Ch
 
   readonly name = EVENT_CHAT_LIVE_TOPIC_TYPE;
 
+  readonly signals: LiveTopicSignals<{ eventId: string }> = {
+    decide: (signal) => this.decideTyping(signal),
+    names: [CHAT_TYPING_SIGNAL],
+  };
+
   constructor(
     private readonly db: DatabaseService,
     private readonly messages: ChatMessageService,
@@ -129,10 +153,7 @@ export class EventChatLiveTopic implements LiveTopicType<{ eventId: string }, Ch
     const access = await chatAccess(this.db, actor, eventId);
 
     if (!access.canRead) {
-      return {
-        allowed: false,
-        refusal: access.refusal === 'EVENT_CHAT_NOT_FOUND' ? 'not-found' : chatReadRefusal(access.refusal),
-      };
+      return { allowed: false, refusal: readRefusal(access.refusal) };
     }
 
     if (!(await this.messages.isWholeChatReadable(eventId))) {
@@ -147,6 +168,38 @@ export class EventChatLiveTopic implements LiveTopicType<{ eventId: string }, Ch
 
     return eventId === undefined ? null : { eventId };
   }
+
+  /**
+   * The verdict on a `typing` signal (#1549). The sender's own setting is read
+   * first, so a sender who turned sharing typing off costs nothing more, and is
+   * answered nothing. A user with no settings row shares it, as the column's
+   * default says.
+   */
+  private async decideTyping({ params, subscriber }: LiveSignal<{ eventId: string }>): Promise<LiveSignalVerdict> {
+    const settings = await this.db.userPreferences.findUnique({
+      where: { userId: subscriber.userId },
+      select: { shareTyping: true },
+    });
+    if (settings?.shareTyping === false) {
+      return { outcome: 'drop' };
+    }
+
+    const access = await chatAccess(this.db, subscriber.actor, params.eventId);
+    if (!access.canRead) {
+      return { outcome: 'refuse', refusal: readRefusal(access.refusal) };
+    }
+
+    if (!access.post.allowed) {
+      return { outcome: 'refuse', refusal: chatPostRefusal(access.post) };
+    }
+
+    return { outcome: 'relay', frame: ChatLiveFrames.Typing, data: { userId: subscriber.userId } };
+  }
+}
+
+/** A read refusal as the live namespace takes it: a chat the user has no part in is its plain not-found (#1546). */
+function readRefusal(refusal: ChatReadRefusal): LiveRefusal {
+  return refusal === 'EVENT_CHAT_NOT_FOUND' ? 'not-found' : chatReadRefusal(refusal);
 }
 
 /** The one user's subscription to the event's chat, or nobody for a guest, who has no account. */

@@ -13,7 +13,7 @@ const bind = (plain: Record<string, unknown>) =>
 const keysFor = async (plain: Record<string, unknown>) =>
   validationCatalogKeys(await validate(bind(plain), { whitelist: true, forbidNonWhitelisted: true }));
 
-const SWITCHES = ['allowFriendRequests', 'showCollectionToFriends'];
+const SWITCHES = ['allowFriendRequests', 'shareTyping', 'showCollectionToFriends'];
 const INVITE_SETTINGS = ['allowEventInvitesFrom', 'allowHouseholdInvitesFrom'];
 
 describe('UpdateUserSettingsDto', () => {
@@ -25,6 +25,7 @@ describe('UpdateUserSettingsDto', () => {
         allowFriendRequests: false,
         allowHouseholdInvitesFrom: Reach.Private,
         language: 'pt-BR',
+        shareTyping: false,
         showCollectionToFriends: true,
         theme: Theme.Dark,
       }),

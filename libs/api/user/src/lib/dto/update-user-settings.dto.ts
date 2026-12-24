@@ -77,6 +77,14 @@ export class UpdateUserSettingsDto {
   language?: string | null;
 
   @ApiPropertyOptional({
+    description: 'Whether others in an event chat are told that the user is typing there.',
+  })
+  @validatedWhenSent
+  @asSent
+  @IsBoolean({ message: i18nValidationMessage('validation.isBoolean') })
+  shareTyping?: boolean;
+
+  @ApiPropertyOptional({
     description:
       "Whether the user's friends, friends of friends and extended network may see their collection, each entry as far " +
       "as its reach allows. When false, everyone still sees `Public` entries, and the user's households still see the " +

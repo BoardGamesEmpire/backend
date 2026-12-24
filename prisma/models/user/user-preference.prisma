@@ -14,6 +14,8 @@ model UserPreferences {
   allowFriendRequests     Boolean @default(true) @map("allow_friend_requests")
   showCollectionToFriends Boolean @default(true) @map("show_collection_to_friends")
   showGamePlayHistory     Boolean @default(true) @map("show_game_play_history")
+  // Whether others in an event chat are told that this user is typing (#1549).
+  shareTyping             Boolean @default(true) @map("share_typing")
 
   // Who may invite this user to a household (#278): `Public`,
   // `FriendsOfFriends` (#496), `Friends`, or `Private` for nobody. The server's

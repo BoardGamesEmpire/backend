@@ -727,7 +727,9 @@
     "not_found": "This live topic can't be found.",
     "invalid": "This isn't a live topic the server offers.",
     "limit_reached": "One connection can follow at most {max} live topics. Stop following one before adding another.",
-    "unavailable": "This live topic can't be checked right now. Try following it again in a moment."
+    "unavailable": "This live topic can't be checked right now. Try following it again in a moment.",
+    "signal_invalid": "This live topic doesn't take that signal.",
+    "not_followed": "Follow this live topic before you send a signal to it."
   },
   "analytics": {
     "busy": "The server can't take analytics right now. Your app will try again later.",

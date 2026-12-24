@@ -11,6 +11,9 @@ export interface UserSettingsView {
   /** A language tag, such as `pt-BR`. */
   readonly language: string | null;
 
+  /** Whether others in an event chat are told that this user is typing (#1549). */
+  readonly shareTyping: boolean;
+
   readonly showCollectionToFriends: boolean;
   readonly theme: Theme;
 }
@@ -27,6 +30,7 @@ export const USER_SETTINGS_SELECT = {
   allowFriendRequests: true,
   allowHouseholdInvitesFrom: true,
   languageTag: { select: { tag: true } },
+  shareTyping: true,
   showCollectionToFriends: true,
   theme: true,
 } as const satisfies Prisma.UserPreferencesSelect;
@@ -43,6 +47,7 @@ const DEFAULT_SETTINGS: UserSettingsView = {
   allowFriendRequests: true,
   allowHouseholdInvitesFrom: Reach.Public,
   language: null,
+  shareTyping: true,
   showCollectionToFriends: true,
   theme: Theme.System,
 };

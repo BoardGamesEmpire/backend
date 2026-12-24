@@ -14,9 +14,11 @@ import {
 import type {
   LiveAuthorization,
   LivePublisher,
+  LiveSignal,
   LiveSubscribed,
   LiveSubscriber,
   LiveTopicAffectedBy,
+  LiveTopicSignals,
   LiveTopicType,
 } from '@bge/live';
 import { LIVE_NAMESPACE, LIVE_PUBLISHER, LiveEvents, liveTopicRoom, RegisterLiveTopicType, userRoom } from '@bge/live';
@@ -52,9 +54,11 @@ import { SocketLivePublisher } from '../socket-live.publisher';
  */
 
 /**
- * The app's defaults. The live handlers carry a limit of their own, sized to
- * the cap, so the cap tests' 201 subscribes pass where the app's 20 would
- * refuse the 21st (#1533). The counts are cleared after each test.
+ * The app's defaults. The live handlers carry limits of their own, so the
+ * app's 20 applies to none of them: the subscribe and unsubscribe limit is
+ * sized to the cap, so the cap tests' 201 subscribes pass where 20 would
+ * refuse the 21st (#1533), and the signal limit is its own (#1549). The counts
+ * are cleared after each test.
  */
 export const THROTTLE_CONFIG: Record<string, number> = {
   'throttle.ttlMs': 60_000,
@@ -135,6 +139,10 @@ export interface NoteState {
  * inert until a spec sets one. {@link LiveHarness.reset} clears those a spec
  * sets per test: `deny`, `fail`, `permits` and `stateOf`. `affectedBy` is set
  * once, before the app boots, and stays for the harness's life.
+ *
+ * It takes one signal, `ping`, which it relays as `note:pinged` with its
+ * sender's id (#1549). A spec that wants another answer spies on
+ * `signals.decide`, which `reset` restores.
  */
 @Injectable()
 @RegisterLiveTopicType()
@@ -153,6 +161,18 @@ export class NoteTopicType implements LiveTopicType<NoteParams, NoteState> {
   readonly fail = new Set<string>();
 
   readonly name = 'note';
+
+  /** Every signal `signals.decide` was given, in order, cleared by `reset` (#1549). */
+  readonly signalled: LiveSignal<NoteParams>[] = [];
+
+  readonly signals: LiveTopicSignals<NoteParams> = {
+    decide: async (signal) => {
+      this.signalled.push(signal);
+
+      return { data: { userId: signal.subscriber.userId }, frame: 'note:pinged', outcome: 'relay' };
+    },
+    names: ['ping'],
+  };
 
   /**
    * When set, a subscriber must also pass it. It runs inside `authorize`, so
@@ -632,6 +652,7 @@ export async function startLiveHarness(overrides?: {
       throttlerStorage.onApplicationShutdown();
       throttlerStorage.storage.clear();
       note.subscribers.length = 0;
+      note.signalled.length = 0;
       note.deny.clear();
       note.fail.clear();
       note.permits = undefined;

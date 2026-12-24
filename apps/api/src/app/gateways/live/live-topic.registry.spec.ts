@@ -152,6 +152,64 @@ class EmptyEventAffectedByType {
   }
 }
 
+const decide = () => Promise.resolve({ outcome: 'drop' as const });
+
+@Injectable()
+@RegisterLiveTopicType()
+class SignallingType extends ChatType {
+  override readonly name = 'signalling';
+  readonly signals = { decide, names: ['typing'] };
+}
+
+@Injectable()
+@RegisterLiveTopicType()
+class NullSignalsType extends ChatType {
+  override readonly name = 'null-signals';
+  readonly signals = null;
+}
+
+@Injectable()
+@RegisterLiveTopicType()
+class NoDecideSignalsType extends ChatType {
+  override readonly name = 'no-decide-signals';
+  readonly signals = { names: ['typing'] };
+}
+
+@Injectable()
+@RegisterLiveTopicType()
+class NoNamesSignalsType extends ChatType {
+  override readonly name = 'no-names-signals';
+  readonly signals = { decide };
+}
+
+@Injectable()
+@RegisterLiveTopicType()
+class EmptyNamesSignalsType extends ChatType {
+  override readonly name = 'empty-names-signals';
+  readonly signals = { decide, names: [] };
+}
+
+@Injectable()
+@RegisterLiveTopicType()
+class StringNamesSignalsType extends ChatType {
+  override readonly name = 'string-names-signals';
+  readonly signals = { decide, names: 'typing' };
+}
+
+@Injectable()
+@RegisterLiveTopicType()
+class EmptyNameSignalsType extends ChatType {
+  override readonly name = 'empty-name-signals';
+  readonly signals = { decide, names: ['typing', ''] };
+}
+
+@Injectable()
+@RegisterLiveTopicType()
+class NumericNameSignalsType extends ChatType {
+  override readonly name = 'numeric-name-signals';
+  readonly signals = { decide, names: [42] };
+}
+
 /** Two types that name the same domain event, so the registry groups them under it (#1534). */
 @Injectable()
 @RegisterLiveTopicType()
@@ -236,6 +294,31 @@ describe('LiveTopicRegistry (#1533)', () => {
     const { registry } = await boot(ChatType, type);
 
     expect(() => registry.onModuleInit()).toThrow(new RegExp(`${type.name}.*not a live topic type`));
+  });
+
+  it.each([
+    ['is null', NullSignalsType],
+    ['has no decide function', NoDecideSignalsType],
+    ['has no names', NoNamesSignalsType],
+    ['has no name in its names', EmptyNamesSignalsType],
+    ['has names that are not an array', StringNamesSignalsType],
+    ['has an empty name among its names', EmptyNameSignalsType],
+    ['has a name that is not a string', NumericNameSignalsType],
+  ])('refuses to start when a marked provider whose signals %s, naming it (#1549)', async (_shape, type) => {
+    const { registry } = await boot(type);
+
+    expect(() => registry.onModuleInit()).toThrow(
+      new RegExp(`${type.name}.*not a live topic type.*signals with a decide method and a non-empty array`),
+    );
+  });
+
+  // Most types take no signal.
+  it('starts with a type that takes signals beside one that takes none (#1549)', async () => {
+    const { module, registry } = await boot(SignallingType, PollType);
+
+    expect(() => registry.onModuleInit()).not.toThrow();
+    expect(registry.typeOf('chat:1')).toBe(module.get(SignallingType));
+    expect(registry.typeOf('poll:1')).toBe(module.get(PollType));
   });
 
   it('groups the types that list one domain event under that event name (#1534)', async () => {

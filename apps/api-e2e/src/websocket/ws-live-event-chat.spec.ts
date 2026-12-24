@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Socket } from 'socket.io-client';
 import request from 'supertest';
+import { auditRowsDuring } from '../event/event-audit';
 import { createEventChatClient, freshMarker } from '../event/event-chat-request';
 import type { ChatMessageWire } from '../event/event-chat-wire';
 import { chatMessageEnvelope } from '../event/event-chat-wire';
@@ -473,6 +474,154 @@ describe("an event chat's live topic (#1546)", () => {
 
       // The host's own socket was never told its state changed.
       expect(controlReceived.filter(({ event }) => event === LiveEvents.State)).toEqual([]);
+    });
+  });
+
+  // Typing is relayed, never stored: the others hear who, and nothing is written (#1549).
+  describe('typing', () => {
+    const type = (socket: Socket, eventId: string): void => {
+      socket.emit(LiveEvents.Signal, { topic: eventChatTopic(eventId), name: 'typing', correlationId: randomUUID() });
+    };
+
+    const nextTyping = (socket: Socket) => nextEvent<LiveFrame<{ userId: string }>>(socket, ChatLiveFrames.Typing);
+
+    const typingIn = (received: readonly Received[]): unknown[] =>
+      received.filter(({ event }) => event === ChatLiveFrames.Typing).map(({ payload }) => payload);
+
+    const refusalsIn = (received: readonly Received[]): unknown[] =>
+      received.filter(({ event }) => event === WsErrorEvents.Exception).map(({ payload }) => payload);
+
+    /**
+     * Sends a message and waits for each socket's frame of it, then the time that took again, and a second. A signal
+     * that is dropped is answered nothing, so its decision may still be under way when the message arrives.
+     */
+    const afterAMessage = async (host: SessionActor, eventId: string, ...heardBy: Socket[]): Promise<void> => {
+      const startedAt = Date.now();
+      const frames = heardBy.map((socket) => nextMessage(socket, ChatLiveFrames.MessageCreated));
+      await chat.sent(host, eventId, 'And then');
+      await Promise.all(frames);
+      await sleep(Date.now() - startedAt + 1_000);
+    };
+
+    /**
+     * The rows typing could plausibly write: the chat's messages, chat states and counter, and the settings of those
+     * in it. Whole rows, so that a change to one shows as a new one does. Nothing writes to them after a request has
+     * answered, unlike the notification and audit tables.
+     */
+    const chatRows = async (eventId: string, userIds: string[]) => ({
+      counters: await db.client.eventChatCounter.findMany({ where: { eventId } }),
+      messages: await db.client.eventChatMessage.findMany({ where: { eventId }, orderBy: { id: 'asc' } }),
+      settings: await db.client.userPreferences.findMany({
+        where: { userId: { in: userIds } },
+        orderBy: { userId: 'asc' },
+      }),
+      states: await db.client.eventChatState.findMany({ where: { attendee: { eventId } }, orderBy: { id: 'asc' } }),
+    });
+
+    it('tells the others who is typing, and no socket of the typist, and drops an immediate repeat (#1549)', async () => {
+      const { host, participant, eventId } = await hostAndParticipant();
+      const topic = eventChatTopic(eventId);
+      const typist = await follower(participant, eventId);
+      const secondTab = await follower(participant, eventId);
+      const reader = await follower(host, eventId);
+      const [atTypist, atSecondTab, atReader] = [framesOn(typist), framesOn(secondTab), framesOn(reader)];
+
+      const heard = nextTyping(reader);
+      type(typist, eventId);
+      expect(await heard).toEqual({ topic, data: { userId: participant.user.id } });
+
+      type(typist, eventId);
+      await afterAMessage(host, eventId, reader, typist, secondTab);
+
+      expect(typingIn(atReader)).toHaveLength(1);
+      expect(typingIn(atTypist)).toEqual([]);
+      expect(typingIn(atSecondTab)).toEqual([]);
+      expect(refusalsIn(atTypist)).toEqual([]);
+
+      // The second tab does hear someone else type.
+      const back = nextTyping(secondTab);
+      type(reader, eventId);
+      expect(await back).toEqual({ topic, data: { userId: host.user.id } });
+    });
+
+    it('refuses someone under a host mute, naming its end, and nobody hears it (#1549)', async () => {
+      const { host, participant, eventId, attendeeId } = await hostAndParticipant();
+      const bystander = await actors.user();
+      await inviteAndAccept(baseUrl, host, bystander, eventId);
+      const [muted, other, reader] = [
+        await follower(participant, eventId),
+        await follower(bystander, eventId),
+        await follower(host, eventId),
+      ];
+      const until = new Date(Date.now() + 3_600_000).toISOString();
+      await Promise.all([stateChange(muted), chat.muted(host, eventId, attendeeId, { until })]);
+      const atReader = framesOn(reader);
+
+      const refusal = nextEvent<WsErrorPayload>(muted, WsErrorEvents.Exception);
+      type(muted, eventId);
+      expect(await refusal).toMatchObject({
+        statusCode: 403,
+        code: 'EVENT_CHAT_MUTED',
+        mutedUntil: until,
+        pattern: LiveEvents.Signal,
+      });
+
+      // Someone else's typing does arrive.
+      const heard = nextTyping(reader);
+      type(other, eventId);
+      await heard;
+      await afterAMessage(host, eventId, reader);
+
+      expect(typingIn(atReader)).toEqual([{ topic: eventChatTopic(eventId), data: { userId: bystander.user.id } }]);
+    });
+
+    it('relays nothing, and answers nothing, for someone who turned sharing typing off (#1549)', async () => {
+      const { host, participant, eventId } = await hostAndParticipant();
+      const bystander = await actors.user();
+      await inviteAndAccept(baseUrl, host, bystander, eventId);
+      await request(baseUrl)
+        .patch('/api/users/me/settings')
+        .set(participant.headers)
+        .send({ shareTyping: false })
+        .expect(200);
+      const [quiet, other, reader] = [
+        await follower(participant, eventId),
+        await follower(bystander, eventId),
+        await follower(host, eventId),
+      ];
+      const [atQuiet, atReader] = [framesOn(quiet), framesOn(reader)];
+
+      type(quiet, eventId);
+      // Sent after, and it asks more of the server than a signal that is dropped on the setting.
+      const heard = nextTyping(reader);
+      type(other, eventId);
+      await heard;
+      await afterAMessage(host, eventId, reader, quiet);
+
+      expect(typingIn(atReader)).toEqual([{ topic: eventChatTopic(eventId), data: { userId: bystander.user.id } }]);
+      expect(refusalsIn(atQuiet)).toEqual([]);
+    });
+
+    it('writes no row and no audit entry (#1549)', async () => {
+      const { host, participant, eventId } = await hostAndParticipant();
+      const typist = await follower(participant, eventId);
+      const reader = await follower(host, eventId);
+      const rows = () => chatRows(eventId, [host.user.id, participant.user.id]);
+      const before = await rows();
+
+      // Audit rows are written after what caused them was answered, so they are counted once the listener has caught up.
+      const { auditRows } = await auditRowsDuring(baseUrl, db.client, participant, async () => {
+        const heard = nextTyping(reader);
+        type(typist, eventId);
+        await heard;
+      });
+
+      expect(auditRows).toBe(0);
+      expect(await rows()).toEqual(before);
+
+      // The comparison does see a write.
+      await chat.sent(host, eventId, 'Written');
+      expect(await rows()).not.toEqual(before);
     });
   });
 

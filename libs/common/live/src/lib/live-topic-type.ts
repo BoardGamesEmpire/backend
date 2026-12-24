@@ -41,6 +41,36 @@ export interface LiveTopicAffectedBy {
 }
 
 /**
+ * A signal one subscriber sent on a live topic they follow, such as that they are typing (#1549). `params` are the live
+ * topic's, as the type parsed them.
+ */
+export interface LiveSignal<Params = unknown> {
+  readonly name: string;
+  readonly params: Params;
+  readonly subscriber: LiveSubscriber;
+}
+
+/**
+ * A live topic type's answer to a signal (#1549): send nothing, refuse it to its sender, or relay `data` as `frame` to
+ * everyone else following the live topic.
+ */
+export type LiveSignalVerdict =
+  | { readonly outcome: 'drop' }
+  | { readonly outcome: 'refuse'; readonly refusal: LiveRefusal }
+  | { readonly data: unknown; readonly frame: string; readonly outcome: 'relay' };
+
+/**
+ * The signals a live topic type takes (#1549). `decide` judges each one as the sender, as `authorize` judges a
+ * subscribe: that the socket follows the live topic says only that it could when it subscribed.
+ */
+export interface LiveTopicSignals<Params = unknown> {
+  decide(signal: LiveSignal<Params>): Promise<LiveSignalVerdict>;
+
+  /** The names it takes; a signal of any other name is refused (#1549). */
+  readonly names: readonly string[];
+}
+
+/**
  * One kind of live topic, such as an event chat. It parses the live topic
  * strings it owns and decides, as the subscriber, whether they may follow one
  * (#1533).
@@ -56,6 +86,9 @@ export interface LiveTopicType<Params = unknown, State = unknown> {
 
   /** Params when `topic` is this type's, else null. Never throws. */
   parse(topic: string): Params | null;
+
+  /** The signals it takes; a type without any takes no signal (#1549). */
+  readonly signals?: LiveTopicSignals<Params>;
 }
 
 /**

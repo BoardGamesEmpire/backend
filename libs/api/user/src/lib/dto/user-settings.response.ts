@@ -18,6 +18,9 @@ export class UserSettingsResponseDto implements UserSettingsView {
   @ApiProperty({ type: String, nullable: true, description: 'A language tag, such as `pt-BR`' })
   language!: string | null;
 
+  @ApiProperty({ description: 'Whether others in an event chat are told that the user is typing there' })
+  shareTyping!: boolean;
+
   @ApiProperty({
     description:
       "Whether the user's friends, friends of friends and extended network may see their collection. When false, " +
