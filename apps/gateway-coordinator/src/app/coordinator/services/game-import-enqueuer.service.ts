@@ -8,13 +8,11 @@ import {
   JobType,
   normalizeClientRequestId,
 } from '@bge/database';
-import type { RequestedGame } from '@bge/game-import';
-import { buildBaseFlow, FlowProducerNames, importJobKey, ImportJobOrigin, mergeRequestedGames } from '@bge/game-import';
+import type { FetchPlan, RequestedGame } from '@bge/game-import';
+import { ImportDispatcherService, importJobKey, ImportJobOrigin, mergeRequestedGames } from '@bge/game-import';
 import { logFailure } from '@bge/logger';
 import type { JobActorMeta } from '@bge/queue-actor-context';
-import { InjectFlowProducer } from '@nestjs/bullmq';
 import { Injectable, Logger } from '@nestjs/common';
-import { FlowProducer } from 'bullmq';
 import * as crypto from 'node:crypto';
 
 /** An import batch as a request reads it back: its requested games' jobs, not the ones those added. */
@@ -41,14 +39,14 @@ export class GameImportEnqueuerService {
 
   constructor(
     private readonly db: DatabaseService,
-    @InjectFlowProducer(FlowProducerNames.GamesImport)
-    private readonly flowProducer: FlowProducer,
+    private readonly dispatcher: ImportDispatcherService,
     private readonly auditContext: AuditContextService,
   ) {}
 
   /**
    * Starts one import batch for the requested games (#122): a job for each,
-   * and its import flow.
+   * and its import flow. A DataGateway that can fetch several in one call does
+   * (ImportDispatcherService).
    *
    *   GameImport (requested game) — persists the game, then spawns expansion flows
    *   └── GameFetch — fetches the game's data, returns GameData
@@ -81,6 +79,9 @@ export class GameImportEnqueuerService {
     const { userId } = input;
     const clientRequestId = userId === null ? undefined : normalizeClientRequestId(input.correlationId);
 
+    // Read before any row is written, so a lookup that fails leaves no batch.
+    const plan = await this.dispatcher.plan(games.map((game) => game.gatewayId));
+
     const { row: batch, replayed } = await createOrReplay<RequestedBatch>({
       clientRequestId,
       create: () => this.createBatch(games, input, clientRequestId),
@@ -104,9 +105,9 @@ export class GameImportEnqueuerService {
     }));
 
     if (!replayed) {
-      await this.queueOrDelete(batch, games, input);
+      await this.queueOrDelete(batch, games, plan, input);
     } else if (batch.queuedAt === null) {
-      await this.queue(batch, games, input);
+      await this.queue(batch, games, plan, input);
     }
 
     return { batchId: batch.id, jobs, kind: 'queued' };
@@ -126,10 +127,11 @@ export class GameImportEnqueuerService {
   private async queueOrDelete(
     batch: RequestedBatch,
     games: readonly RequestedGame[],
+    plan: FetchPlan,
     input: StartGameImportInput,
   ): Promise<void> {
     try {
-      await this.queue(batch, games, input);
+      await this.queue(batch, games, plan, input);
     } catch (error) {
       await this.deleteUnused(batch.id).catch((deleteError: unknown) => {
         if (deleteError instanceof BatchInUseError) {
@@ -168,7 +170,7 @@ export class GameImportEnqueuerService {
 
   /**
    * Queues the batch's games, then marks it queued. Doing so twice, even at the
-   * same moment, runs each game once, since a flow's ids are its Job row's.
+   * same moment, runs each game once (ImportDispatcherService.dispatch).
    *
    * Fails when the batch is gone by then: the send that made it failed to
    * queue it and deleted it, so its jobs will do nothing.
@@ -176,48 +178,27 @@ export class GameImportEnqueuerService {
   private async queue(
     batch: RequestedBatch,
     games: readonly RequestedGame[],
+    plan: FetchPlan,
     input: StartGameImportInput,
   ): Promise<void> {
     const batchId = batch.id;
 
-    const meta = this.actorMeta(input);
-    const flows = games.flatMap((game) => {
-      const { id, status } = jobOf(batch, game);
+    await this.dispatcher.dispatch(
+      games.map((game) => {
+        const { id, status } = jobOf(batch, game);
 
-      // BullMQ drops a flow whose id it holds, but forgets a finished job in
-      // time. Added again then, the fetch of a game that has started would
-      // become a child its running import has to wait for.
-      if (status !== JobStatus.Pending) {
-        return [];
-      }
-
-      return [
-        buildBaseFlow(
-          {
-            jobId: id,
-            background: input.background,
-            batchId,
-            correlationId: input.correlationId,
-            gatewayId: game.gatewayId,
-            externalId: game.externalId,
-            initiatorType: initiatorTypeOf(input),
-            userId: input.userId,
-            expansionExternalIds: [...game.expansionExternalIds],
-            locale: input.locale,
-            origin: ImportJobOrigin.Requested,
-          },
-          meta,
-        ),
-      ];
-    });
-
-    // A producer that is closing takes nothing and answers undefined. A request
-    // still running when the coordinator stops can meet one, and marking its
-    // batch queued then would leave it with no jobs for good (#900).
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- BullMQ types the answer as always a list
-    if ((await this.flowProducer.addBulk(flows)) === undefined) {
-      throw new Error(`Import batchId=${batchId} was not queued: the coordinator is stopping`);
-    }
+        return { ...game, batchId, jobId: id, started: status !== JobStatus.Pending };
+      }),
+      plan,
+      {
+        background: input.background,
+        correlationId: input.correlationId,
+        initiatorType: initiatorTypeOf(input),
+        locale: input.locale,
+        userId: input.userId,
+      },
+      this.actorMeta(input),
+    );
 
     const { count } = await this.db.importBatch.updateMany({
       where: { id: batchId },

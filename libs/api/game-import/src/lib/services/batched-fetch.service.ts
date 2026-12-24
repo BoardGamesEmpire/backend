@@ -471,7 +471,7 @@ export class BatchedFetchService {
 
   /**
    * The ordinary import payload for one game. Every game of a batched fetch
-   * is the game its import batch asked for.
+   * is one its import batch asked for, with the expansions chosen with it.
    */
   private importPayload(job: Job<BatchedFetchJobPayload>, game: BatchedFetchGame): GameImportJobPayload {
     const { background, correlationId, gatewayId, initiatorType, locale, userId } = job.data;
@@ -485,6 +485,7 @@ export class BatchedFetchService {
       externalId: game.externalId,
       initiatorType,
       userId,
+      expansionExternalIds: game.expansionExternalIds,
       locale,
       origin: ImportJobOrigin.Requested,
     };
@@ -493,7 +494,7 @@ export class BatchedFetchService {
 
 /**
  * The event context of one game of a batched fetch. Every game of a batched
- * fetch is the game its import batch asked for (#928).
+ * fetch is one its import batch asked for (#928).
  */
 export function batchedFetchGameContext(
   data: Pick<BatchedFetchJobPayload, 'gatewayId'>,

@@ -3,24 +3,22 @@ import type { DatabaseService } from '@bge/database';
 import { DataGatewayCapability, InitiatorType, JobStatus, JobType } from '@bge/database';
 import { extractJobMeta } from '@bge/queue-actor-context';
 import type { FlowJob, FlowProducer, Queue } from 'bullmq';
-import { JobNames, QueueNames } from '../constants/queue.constants';
 import type { BatchedFetchJobPayload } from '../interfaces/import-job.interface';
 import { ImportJobOrigin } from '../interfaces/import-job.interface';
 import { importJobKey } from '../utils/idempotency-key';
 import type { BatchedImportInput } from './batched-import-enqueuer.service';
 import { BatchedImportEnqueuerService } from './batched-import-enqueuer.service';
+import { ImportDispatcherService } from './import-dispatcher.service';
 
 interface BulkJob {
   data: BatchedFetchJobPayload;
-  name: string;
-  opts: Record<string, unknown>;
 }
 
 describe('BatchedImportEnqueuerService (#928)', () => {
   let service: BatchedImportEnqueuerService;
   let create: jest.Mock;
   let createBatches: jest.Mock;
-  let findUnique: jest.Mock;
+  let findMany: jest.Mock;
   let fetchQueue: { addBulk: jest.Mock };
   let flowProducer: { addBulk: jest.Mock };
   let getActor: jest.Mock;
@@ -35,6 +33,7 @@ describe('BatchedImportEnqueuerService (#928)', () => {
   };
 
   const batchedFetchGateway = {
+    id: 'bgg',
     capabilities: [DataGatewayCapability.Fetch, DataGatewayCapability.FetchGames],
     disabledCapabilities: [],
     fetchGamesMaxIds: 2,
@@ -47,24 +46,27 @@ describe('BatchedImportEnqueuerService (#928)', () => {
     let row = 0;
     create = jest.fn().mockImplementation(async () => ({ id: `row-${++row}` }));
     createBatches = jest.fn().mockResolvedValue({ count: 0 });
-    findUnique = jest.fn().mockResolvedValue(batchedFetchGateway);
-    fetchQueue = { addBulk: jest.fn().mockResolvedValue(undefined) };
-    flowProducer = { addBulk: jest.fn().mockResolvedValue(undefined) };
+    findMany = jest.fn().mockResolvedValue([batchedFetchGateway]);
+    fetchQueue = { addBulk: jest.fn().mockResolvedValue([]) };
+    flowProducer = { addBulk: jest.fn().mockResolvedValue([]) };
     getActor = jest.fn().mockReturnValue(null);
 
     const db = {
       $transaction: jest.fn((operations: Promise<unknown>[]) => Promise.all(operations)),
-      dataGateway: { findUnique },
+      dataGateway: { findMany },
       importBatch: { createMany: createBatches },
       job: { create },
     };
 
-    service = new BatchedImportEnqueuerService(
+    // The real dispatcher, so a sync's games are followed to the queue.
+    const dispatcher = new ImportDispatcherService(
       db as unknown as DatabaseService,
       fetchQueue as unknown as Queue,
       flowProducer as unknown as FlowProducer,
-      { getActor } as unknown as AuditContextService,
     );
+    service = new BatchedImportEnqueuerService(db as unknown as DatabaseService, dispatcher, {
+      getActor,
+    } as unknown as AuditContextService);
   });
 
   afterEach(() => jest.clearAllMocks());
@@ -87,7 +89,7 @@ describe('BatchedImportEnqueuerService (#928)', () => {
   // Rows written first would stay Pending with no job to run them.
   it('writes no row when the DataGateway lookup fails', async () => {
     const dbDown = new Error('connection reset');
-    findUnique.mockRejectedValue(dbDown);
+    findMany.mockRejectedValue(dbDown);
 
     await expect(service.enqueue(input)).rejects.toBe(dbDown);
 
@@ -145,121 +147,32 @@ describe('BatchedImportEnqueuerService (#928)', () => {
     );
   });
 
-  describe('a DataGateway that fetches many games', () => {
-    it('adds one batched fetch job per group of up to its limit', async () => {
-      await service.enqueue(input);
+  // How they are grouped is ImportDispatcherService's, and its spec's.
+  it('fetches its games together where the DataGateway can, with no expansions', async () => {
+    await service.enqueue({ ...input, background: true });
 
-      expect(findUnique).toHaveBeenCalledWith({
-        where: { id: 'bgg' },
-        select: { capabilities: true, disabledCapabilities: true, fetchGamesMaxIds: true },
-      });
-      expect(flowProducer.addBulk).not.toHaveBeenCalled();
-      expect(fetchQueue.addBulk).toHaveBeenCalledTimes(1);
-
-      const jobs = bulkJobs();
-      expect(jobs.map(({ data }) => data.games.map(({ externalId }) => externalId))).toEqual([
-        ['a', 'b'],
-        ['c', 'd'],
-        ['e'],
-      ]);
-      expect(jobs[0].name).toBe(JobNames.GamesFetch);
-      expect(jobs[0].data).toMatchObject({
-        gatewayId: 'bgg',
-        correlationId: 'corr-1',
-        locale: 'en',
-        background: false,
-        initiatorType: InitiatorType.User,
-        userId: 'user-7',
-        games: [
-          { externalId: 'a', batchId: expect.any(String), jobId: 'row-1' },
-          { externalId: 'b', batchId: expect.any(String), jobId: 'row-2' },
-        ],
-      });
-      expect(jobs[0].opts).toEqual({
-        removeOnComplete: { count: 100 },
-        removeOnFail: { count: 500 },
-        attempts: 3,
-        backoff: { type: 'exponential', delay: 2_000 },
-      });
-    });
-
-    it('adds a background import at the background priority', async () => {
-      await service.enqueue({ ...input, background: true });
-
-      for (const { data, opts } of bulkJobs()) {
-        expect(opts).toMatchObject({ priority: 10 });
-        expect(data.background).toBe(true);
-      }
-    });
-
-    // The interview drops FetchGames when a DataGateway declares no usable
-    // limit, so these rows shouldn't occur; with no limit to group by, the
-    // games import the ordinary way.
-    it.each([
-      ['no limit', null],
-      ['a limit of 0', 0],
-    ])('imports the ordinary way when it declares FetchGames with %s', async (_name, fetchGamesMaxIds) => {
-      findUnique.mockResolvedValue({ ...batchedFetchGateway, fetchGamesMaxIds });
-
-      await service.enqueue(input);
-
-      expect(fetchQueue.addBulk).not.toHaveBeenCalled();
-      expect(flowProducer.addBulk).toHaveBeenCalledTimes(1);
-      expect(flows()).toHaveLength(5);
-    });
-
-    it('imports the ordinary way when an admin switched FetchGames off for it', async () => {
-      findUnique.mockResolvedValue({
-        ...batchedFetchGateway,
-        disabledCapabilities: [DataGatewayCapability.FetchGames],
-      });
-
-      await service.enqueue(input);
-
-      expect(fetchQueue.addBulk).not.toHaveBeenCalled();
-      expect(flows()).toHaveLength(5);
+    expect(flowProducer.addBulk).not.toHaveBeenCalled();
+    expect(bulkJobs().map(({ data }) => data.games.map(({ externalId }) => externalId))).toEqual([
+      ['a', 'b'],
+      ['c', 'd'],
+      ['e'],
+    ]);
+    expect(bulkJobs()[0].data).toMatchObject({ background: true, locale: 'en' });
+    expect(bulkJobs()[0].data.games[0]).toEqual({
+      batchId: expect.any(String),
+      expansionExternalIds: [],
+      externalId: 'a',
+      jobId: 'row-1',
     });
   });
 
-  describe('a DataGateway that fetches one game at a time', () => {
-    it('adds one ordinary flow per game', async () => {
-      findUnique.mockResolvedValue({
-        capabilities: [DataGatewayCapability.Fetch],
-        disabledCapabilities: [],
-        fetchGamesMaxIds: null,
-      });
+  it('adds one ordinary flow per game where it cannot', async () => {
+    findMany.mockResolvedValue([{ ...batchedFetchGateway, capabilities: [DataGatewayCapability.Fetch] }]);
 
-      await service.enqueue({ ...input, background: true });
+    await service.enqueue(input);
 
-      expect(fetchQueue.addBulk).not.toHaveBeenCalled();
-      expect(flowProducer.addBulk).toHaveBeenCalledTimes(1);
-      const added = flows();
-      expect(added).toHaveLength(5);
-      expect(added[0]).toMatchObject({
-        name: JobNames.GameImport,
-        queueName: QueueNames.GamesImport,
-        opts: { jobId: 'row-1', priority: 10 },
-        data: {
-          jobId: 'row-1',
-          externalId: 'a',
-          gatewayId: 'bgg',
-          locale: 'en',
-          background: true,
-          expansionExternalIds: [],
-          origin: ImportJobOrigin.Requested,
-        },
-        children: [{ name: JobNames.GameFetch, opts: { jobId: 'row-1' } }],
-      });
-    });
-
-    // The ordinary flows refuse a DataGateway that's gone, one game at a time.
-    it('adds ordinary flows for a DataGateway that no longer exists', async () => {
-      findUnique.mockResolvedValue(null);
-
-      await service.enqueue(input);
-
-      expect(flows()).toHaveLength(5);
-    });
+    expect(fetchQueue.addBulk).not.toHaveBeenCalled();
+    expect(flows().map((flow) => flow.opts?.jobId)).toEqual(['row-1', 'row-2', 'row-3', 'row-4', 'row-5']);
   });
 
   describe('the actor the jobs run as', () => {
