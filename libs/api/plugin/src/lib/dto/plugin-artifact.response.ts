@@ -21,8 +21,9 @@ import {
 } from '@boardgamesempire/plugin-manifest';
 import { ApiProperty } from '@nestjs/swagger';
 import { ADVISORY_CHECK_CODES, ADVISORY_FAILURES } from '../advisory-check.presentation';
-import { ExecutionModeReadingDto } from './plugin-inventory.response';
+import { ExecutionModeReadingDto, PluginInventoryDetailResponseDto } from './plugin-inventory.response';
 import { ManifestWarningDto, UpdateEscalationDto } from './plugin-update.response';
+import { REGISTRY_WARNING_PROPERTY, RegistryWarningDto } from './registry-warning.response';
 
 /**
  * OpenAPI models for the install ingress's artifact read (#1094). Each class
@@ -476,6 +477,9 @@ export class PluginArtifactResponseDto {
   @ApiProperty({ type: InstalledPluginDto })
   installedPlugin!: InstalledPluginDto;
 
+  @ApiProperty(REGISTRY_WARNING_PROPERTY)
+  registryWarning!: RegistryWarningDto | null;
+
   @ApiProperty({
     type: ArtifactUpdateDto,
     nullable: true,
@@ -485,4 +489,10 @@ export class PluginArtifactResponseDto {
       'manage that plugin, as for an API key whose scope names another plugin.',
   })
   update!: ArtifactUpdateDto | null;
+}
+
+/** What installing a posted plugin artifact answers (#1094): the plugin, and any warning about its registry (#1101). */
+export class InstallPluginResponseDto extends PluginInventoryDetailResponseDto {
+  @ApiProperty(REGISTRY_WARNING_PROPERTY)
+  registryWarning!: RegistryWarningDto | null;
 }

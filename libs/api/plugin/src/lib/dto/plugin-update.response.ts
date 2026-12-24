@@ -18,6 +18,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { PluginInventoryDetailDto } from './plugin-inventory.response';
 import { DIAGNOSTIC_MESSAGE_DESCRIPTION, DIAGNOSTIC_PARAMS_PROPERTY } from './plugin-issue.response';
 import { PluginRowDto } from './plugin-write.response';
+import { REGISTRY_WARNING_PROPERTY, RegistryWarningDto } from './registry-warning.response';
 
 /**
  * OpenAPI models for the staged update's routes: staging one from a plugin
@@ -259,6 +260,9 @@ export class ApprovePluginUpdateResponseDto {
     description: 'Users who owe a fresh decision under the new version. They keep running meanwhile.',
   })
   reconsentUserUnits!: ReconsentUserUnitDto[];
+
+  @ApiProperty(REGISTRY_WARNING_PROPERTY)
+  registryWarning!: RegistryWarningDto | null;
 }
 
 /** Author guidance from validating a plugin manifest; it never blocks (#1094, #197). */
@@ -319,4 +323,7 @@ export class StagePluginUpdateResponseDto {
       'they are empty then only when that manifest no longer passes validation.',
   })
   warnings!: ManifestWarningDto[];
+
+  @ApiProperty(REGISTRY_WARNING_PROPERTY)
+  registryWarning!: RegistryWarningDto | null;
 }

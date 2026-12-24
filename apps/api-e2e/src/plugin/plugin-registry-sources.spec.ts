@@ -30,7 +30,7 @@ import { ARTIFACTS_PATH, artifactRoutes, buildArtifact } from './plugin-artifact
  */
 describe('registry sources and the read of every registry (#1101)', () => {
   const baseUrl = requireBaseUrl(process.env);
-  const { install } = artifactRoutes(baseUrl);
+  const { install, readBack } = artifactRoutes(baseUrl);
   const REGISTRIES_PATH = '/api/plugin-registries';
   const OFFICIAL: string = OFFICIAL_REGISTRY_SOURCE.slug;
   const FIRST = 'e2e-first';
@@ -408,7 +408,7 @@ describe('registry sources and the read of every registry (#1101)', () => {
 
   // Switching a source off stops new plugin artifacts, not one a server admin
   // already posted and reviewed (#1101).
-  it('still installs an artifact that was already received when its source was switched off', async () => {
+  it('still installs an artifact that was already received when its source was switched off, with a warning', async () => {
     const admin = await actors.admin();
     serveAs(first, FIRST);
     await add(admin, indexUrlOf(first)).expect(201);
@@ -416,9 +416,21 @@ describe('registry sources and the read of every registry (#1101)', () => {
     serveAs(first, FIRST, [entryOf(artifact, { stable: releaseOf(first, artifact) })]);
     await postEntry(admin, { registrySlug: FIRST, slug: artifact.slug, version: artifact.version }).expect(200);
 
+    const inUse = await readBack(admin, artifact.sha256).expect(200);
+    expect(inUse.body.registryWarning).toBeNull();
+
     await change(admin, FIRST, { enabled: false }).expect(200);
 
-    await install(admin, { sha256: artifact.sha256 }).expect(201);
+    const read = await readBack(admin, artifact.sha256).expect(200);
+    expect(read.body.registryWarning).toMatchObject({ code: 'PLUGIN_REGISTRY_SWITCHED_OFF', registrySlug: FIRST });
+    expect(read.body.registryWarning.message).toMatch(/switched off on this server/);
+
+    // The registry goes for good between the read and the install.
+    await remove(admin, FIRST).expect(200);
+
+    const installed = await install(admin, { sha256: artifact.sha256 }).expect(201);
+    expect(installed.body.registryWarning).toMatchObject({ code: 'PLUGIN_REGISTRY_REMOVED', registrySlug: FIRST });
+    expect(installed.body.registryWarning.message).toMatch(/was removed from this server/);
   });
 
   it('removes a source, listing the plugins installed from it, which stay as they were', async () => {

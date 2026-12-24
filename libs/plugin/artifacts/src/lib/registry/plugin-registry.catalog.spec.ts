@@ -580,6 +580,27 @@ describe('PluginRegistryCatalog (#1097)', () => {
     });
   });
 
+  describe('outOfUse (#1101)', () => {
+    it.each([
+      ['a source in use', { enabled: true }, null],
+      ['a source switched off', { enabled: false }, { registrySlug: 'acme', state: 'switched_off' }],
+      ['a source removed', null, { registrySlug: 'acme', state: 'removed' }],
+    ])('answers for %s', async (_label, row, expected) => {
+      db.pluginRegistrySource.findUnique.mockResolvedValue(row as never);
+
+      await expect(catalog.outOfUse('acme')).resolves.toEqual(expected);
+      expect(db.pluginRegistrySource.findUnique).toHaveBeenCalledWith({
+        where: { slug: 'acme' },
+        select: { enabled: true },
+      });
+    });
+
+    it('answers null without a query for what came from no registry', async () => {
+      await expect(catalog.outOfUse(null)).resolves.toBeNull();
+      expect(db.pluginRegistrySource.findUnique).not.toHaveBeenCalled();
+    });
+  });
+
   describe('listSources', () => {
     it('lists the registry sources for a server admin, the official one first', async () => {
       db.pluginRegistrySource.findMany.mockResolvedValue([sourceRow()] as never);

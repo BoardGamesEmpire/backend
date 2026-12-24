@@ -42,7 +42,7 @@ import {
   PluginUpdatePluginNotFoundError,
   PluginUpdateTombstonedError,
 } from '@bge/plugin';
-import type { PluginArtifactStager } from '@bge/plugin-artifacts';
+import type { PluginArtifactStager, PluginRegistryCatalog } from '@bge/plugin-artifacts';
 import { ListScopeNotComposedError } from '@bge/shared';
 import type { MockAbilityService } from '@bge/testing';
 import { createMockAbilityService, MOCK_ACTING_USER_ID, shippedReadReaches } from '@bge/testing';
@@ -206,6 +206,7 @@ describe('PluginsController (delegation)', () => {
   >;
   let updates: jest.Mocked<Pick<PluginUpdateService, 'approve' | 'reject' | 'describePending'>>;
   let stager: jest.Mocked<Pick<PluginArtifactStager, 'stage'>>;
+  let catalog: jest.Mocked<Pick<PluginRegistryCatalog, 'outOfUse'>>;
   let presentation: jest.Mocked<
     Pick<PluginConsentPresentationService, 'presentPendingFromRow' | 'presentForUnitBySlug'>
   >;
@@ -379,6 +380,7 @@ describe('PluginsController (delegation)', () => {
         .fn()
         .mockResolvedValue({ plugin: STAGED_ROW, activated: false, dataGatewayNameConflict: null, warnings: [] }),
     };
+    catalog = { outOfUse: jest.fn().mockResolvedValue(null) };
     presentation = {
       presentPendingFromRow: jest.fn().mockResolvedValue(PRESENTATION),
       presentForUnitBySlug: jest.fn().mockResolvedValue(ACTIVE_PRESENTATION),
@@ -414,6 +416,7 @@ describe('PluginsController (delegation)', () => {
       { getSupportedTags: () => ['en', 'de'] } as unknown as SupportedLocalesService,
       stager as never,
       activity as never,
+      catalog as never,
     );
   });
 
@@ -590,6 +593,7 @@ describe('PluginsController (delegation)', () => {
         restartProcessRoles: ['api'],
         reconsentHouseholdUnits: RECONSENT_HOUSEHOLDS,
         reconsentUserUnits: [],
+        registryWarning: null,
       });
     });
 
@@ -708,6 +712,7 @@ describe('PluginsController (delegation)', () => {
         // decisions stop conferring once it is approved (#577, #1152).
         noLongerRequested: NO_LONGER_REQUESTED,
         dataGatewayNameConflict: null,
+        registryWarning: null,
         presentation: PRESENTATION,
       });
     });
@@ -740,6 +745,59 @@ describe('PluginsController (delegation)', () => {
       presentation.presentPendingFromRow.mockResolvedValue(null);
 
       await expect(firstValueFrom(controller.pendingUpdate('demo-sink'))).rejects.toThrow(PluginUpdateNoPendingError);
+    });
+  });
+
+  // The registry may have been switched off or removed at any point between the
+  // post and the approval, so each step toward running a version says so.
+  describe('a version whose registry is out of use (#1101)', () => {
+    const OUT_OF_USE = { registrySlug: 'acme', state: 'switched_off' } as const;
+    const WARNING = expect.objectContaining({ code: 'PLUGIN_REGISTRY_SWITCHED_OFF', registrySlug: 'acme' });
+
+    beforeEach(() => catalog.outOfUse.mockResolvedValue(OUT_OF_USE));
+
+    it.each([
+      [
+        'staged',
+        { plugin: { ...STAGED_ROW, registrySlug: 'active-registry', pendingRegistrySlug: 'acme' }, activated: false },
+      ],
+      [
+        'activated at once',
+        { plugin: { ...ACTIVATED_ROW, registrySlug: 'acme', pendingRegistrySlug: null }, activated: true },
+      ],
+    ])("the staging answer warns about the new version's registry when it is %s", async (_label, staging) => {
+      stager.stage.mockResolvedValue({ ...staging, dataGatewayNameConflict: null, warnings: [] } as never);
+
+      const result = await firstValueFrom(controller.stageUpdate('demo-sink', { sha256: ARTIFACT_SHA }));
+
+      expect(catalog.outOfUse).toHaveBeenCalledWith('acme');
+      expect(result.registryWarning).toEqual(WARNING);
+    });
+
+    it("the staged-update read warns about the staged version's registry", async () => {
+      updates.describePending.mockResolvedValue({
+        plugin: { ...(PENDING_PLUGIN as object), registrySlug: 'active-registry', pendingRegistrySlug: 'acme' },
+        comparison: COMPARISON,
+      } as never);
+
+      const result = await firstValueFrom(controller.pendingUpdate('demo-sink'));
+
+      expect(catalog.outOfUse).toHaveBeenCalledWith('acme');
+      expect(result['registryWarning']).toEqual(WARNING);
+    });
+
+    it("the approval warns about the now active version's registry", async () => {
+      updates.approve.mockResolvedValue({
+        plugin: { ...(PLUGIN as object), registrySlug: 'acme' },
+        act: APPROVE_ACT,
+      } as never);
+
+      const result = await firstValueFrom(
+        controller.approveUpdate('demo-sink', { stagingId: 'staging-a', shownRisks: SHOWN_RISKS }),
+      );
+
+      expect(catalog.outOfUse).toHaveBeenCalledWith('acme');
+      expect(result.registryWarning).toEqual(WARNING);
     });
   });
 
@@ -784,6 +842,7 @@ describe('PluginsController (delegation)', () => {
         plugin: DETAIL,
         dataGatewayNameConflict: null,
         warnings: [],
+        registryWarning: null,
       });
     });
 

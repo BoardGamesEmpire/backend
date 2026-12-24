@@ -78,6 +78,12 @@ export type RegistryBrowseOutcome =
       readonly source: PluginRegistrySource;
     };
 
+/** A registry that something came from, and that the server no longer takes anything new from (#1101). */
+export interface RegistryOutOfUse {
+  readonly registrySlug: string;
+  readonly state: 'removed' | 'switched_off';
+}
+
 /** The release an install from an entry fetches (#1097). */
 export interface ResolvedRegistryRelease {
   readonly channel: PluginReleaseChannelValue;
@@ -154,11 +160,12 @@ const mapWithLimit = async <T, R>(items: readonly T[], limit: number, run: (item
  * one release an install from an entry names. It is the only reader of the
  * sources' indexes for browsing and installing.
  *
- * Every public method but `resolveRelease` checks `isServerAdmin` first, the
- * way the artifact receiver does, so anyone else triggers no read and no
- * fetch. `resolveRelease` is the receiver's to call, after the receiver has
- * checked the actor itself, so it leaves that check to its caller rather than
- * making it twice.
+ * Every public method but `resolveRelease` and `outOfUse` checks
+ * `isServerAdmin` first, the way the artifact receiver does, so anyone else
+ * triggers no read and no fetch. `resolveRelease` is the receiver's to call,
+ * after the receiver has checked the actor itself, so it leaves that check to
+ * its caller rather than making it twice. `outOfUse` fetches nothing, and says
+ * something only about a registry the caller's own answer already names.
  *
  * The enabled release channels are read fresh on each call: the server holds
  * no copy of the index or of the setting.
@@ -239,6 +246,29 @@ export class PluginRegistryCatalog {
     // One switched off or removed while it was read is left out, as one already
     // off or gone is.
     return outcomes.filter((outcome) => outcome !== null).filter((outcome) => outcome.source.enabled);
+  }
+
+  /**
+   * Whether the registry a plugin artifact or a plugin came from is switched
+   * off or removed, or null when it is in use, or when there was none. What was
+   * already received from it can still be installed, so the answers on the way
+   * there warn instead (#1101).
+   */
+  async outOfUse(registrySlug: string | null): Promise<RegistryOutOfUse | null> {
+    if (registrySlug === null) {
+      return null;
+    }
+
+    const source = await this.db.pluginRegistrySource.findUnique({
+      where: { slug: registrySlug },
+      select: { enabled: true },
+    });
+
+    if (source === null) {
+      return { registrySlug, state: 'removed' };
+    }
+
+    return source.enabled ? null : { registrySlug, state: 'switched_off' };
   }
 
   /**

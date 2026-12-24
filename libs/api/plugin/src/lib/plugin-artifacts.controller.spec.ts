@@ -142,6 +142,7 @@ describe('PluginArtifactsController (#1094)', () => {
     recheckAdvisories: jest.Mock;
   };
   let installer: { install: jest.Mock };
+  let catalog: { outOfUse: jest.Mock };
   let inventory: jest.Mocked<Pick<PluginInventoryService, 'getBySlug' | 'existsUnderCeiling'>>;
   let auditContext: jest.Mocked<Pick<AuditContextService, 'getLocale'>>;
   let abilityService: MockAbilityService;
@@ -158,6 +159,7 @@ describe('PluginArtifactsController (#1094)', () => {
       SUPPORTED_LOCALES,
       scopeComposer,
       POLICY,
+      catalog as never,
     );
 
   beforeEach(() => {
@@ -168,7 +170,8 @@ describe('PluginArtifactsController (#1094)', () => {
       read: jest.fn().mockResolvedValue(receipt('installed')),
       recheckAdvisories: jest.fn().mockResolvedValue(receipt()),
     };
-    installer = { install: jest.fn().mockResolvedValue({ plugin: { slug: 'demo-sink' } }) };
+    installer = { install: jest.fn().mockResolvedValue({ plugin: { slug: 'demo-sink', registrySlug: null } }) };
+    catalog = { outOfUse: jest.fn().mockResolvedValue(null) };
     inventory = {
       getBySlug: jest.fn().mockResolvedValue(INVENTORY_DETAIL as never),
       existsUnderCeiling: jest.fn().mockResolvedValue(true),
@@ -186,6 +189,7 @@ describe('PluginArtifactsController (#1094)', () => {
       SUPPORTED_LOCALES,
       scopeComposer,
       POLICY,
+      catalog as never,
     );
   });
 
@@ -245,6 +249,33 @@ describe('PluginArtifactsController (#1094)', () => {
       await expect(firstValueFrom(edge.intercept(http, { handle: () => of(result) }))).resolves.toMatchObject({
         warnings: [{ ...warning, message: 'de:errors.plugin_manifest.in_process_requested' }],
       });
+    });
+
+    it("warns on every artifact answer when the artifact's registry is switched off (#1101)", async () => {
+      const received = receipt();
+      const fromAcme = { ...received, artifact: { ...received.artifact, registrySlug: 'acme' } };
+      receiver.receiveByLink.mockResolvedValue(fromAcme);
+      receiver.read.mockResolvedValue(fromAcme);
+      receiver.recheckAdvisories.mockResolvedValue(fromAcme);
+      catalog.outOfUse.mockResolvedValue({ registrySlug: 'acme', state: 'switched_off' });
+
+      const answers = [
+        await firstValueFrom(controller.post({ url: 'https://example.test/demo-sink.tgz', sha256: SHA })),
+        await firstValueFrom(controller.read(SHA)),
+        await firstValueFrom(controller.recheckAdvisories(SHA)),
+      ];
+
+      expect(catalog.outOfUse.mock.calls).toEqual([['acme'], ['acme'], ['acme']]);
+      for (const { registryWarning } of answers) {
+        expect(registryWarning).toEqual({
+          code: 'PLUGIN_REGISTRY_SWITCHED_OFF',
+          message: expect.objectContaining({
+            key: 'errors.plugin.registry_warning_switched_off',
+            args: { registrySlug: 'acme' },
+          }),
+          registrySlug: 'acme',
+        });
+      }
     });
 
     it('hands an upload to the receiver with the counted checksum and size (#1094)', async () => {
@@ -703,7 +734,19 @@ describe('PluginArtifactsController (#1094)', () => {
       const result = await firstValueFrom(controller.install({ sha256: SHA, shownRisks: SHOWN_RISKS }));
 
       expect(inventory.getBySlug).toHaveBeenCalledWith('demo-sink', 'de');
-      expect(result).toEqual({ plugin: INVENTORY_DETAIL });
+      expect(result).toEqual({ plugin: INVENTORY_DETAIL, registryWarning: null });
+    });
+
+    // It may have been switched off after the server admin read the artifact,
+    // so the install says so itself.
+    it('warns when the registry the plugin came from is switched off or removed (#1101)', async () => {
+      installer.install.mockResolvedValue({ plugin: { slug: 'demo-sink', registrySlug: 'acme' } });
+      catalog.outOfUse.mockResolvedValue({ registrySlug: 'acme', state: 'removed' });
+
+      const result = await firstValueFrom(controller.install({ sha256: SHA, shownRisks: SHOWN_RISKS }));
+
+      expect(catalog.outOfUse).toHaveBeenCalledWith('acme');
+      expect(result.registryWarning).toMatchObject({ code: 'PLUGIN_REGISTRY_REMOVED', registrySlug: 'acme' });
     });
 
     it('answers 201, the default for a POST that creates (#1094)', () => {

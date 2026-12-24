@@ -35,7 +35,7 @@ model PluginRegistrySource {
 
   /// False when a server admin has switched the source off: the read of every
   /// registry leaves it out, and no new plugin artifact is taken from it. One
-  /// already received can still be installed, and plugins already installed from
+  /// already received can still be installed, with a warning, and plugins already installed from
   /// it are untouched (#1101).
   enabled Boolean @default(true)
 

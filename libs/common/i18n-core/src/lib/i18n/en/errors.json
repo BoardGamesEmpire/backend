@@ -626,6 +626,8 @@
     "advisory_confirmation_skip_not_needed": "There is no failed check to skip for this plugin. Read the plugin artifact again to see what it needs.",
     "registry_source_not_found": "This server has no plugin registry with that name.",
     "registry_source_disabled": "This plugin registry is switched off on this server. Switch it on to install from it.",
+    "registry_warning_switched_off": "This version came from the plugin registry '{registrySlug}', which is switched off on this server. Find out why before you use it.",
+    "registry_warning_removed": "This version came from the plugin registry '{registrySlug}', which was removed from this server. Find out why before you use it.",
     "registry_source_slug_taken": "This server already has a plugin registry with that name.",
     "registry_source_address": "The registry's address can't have a username or password in it.",
     "registry_source_official": "The official registry can't be removed. You can switch it off instead.",

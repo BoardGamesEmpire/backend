@@ -12,7 +12,7 @@ export class UpdatePluginRegistrySourceDto {
   @ApiPropertyOptional({
     description:
       'False switches the registry off: it is left out of the read of every registry, and no new plugin artifact ' +
-      'is taken from it. One already received can still be installed, and plugins already installed from it are ' +
+      'is taken from it. One already received can still be installed, with a warning, and plugins already installed from it are ' +
       'untouched.',
   })
   // Not IsOptional, which would let a null through.
