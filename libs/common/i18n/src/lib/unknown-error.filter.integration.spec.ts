@@ -262,6 +262,64 @@ describe('UnknownErrorFilter (integration, #527)', () => {
       expect(logged).not.toHaveBeenCalled();
     });
 
+    // The parser's text can quote the body, which may hold personal data or a
+    // secret, so the warning names the failure without it (#1895).
+    it.each([
+      ['an unquoted value', '{"deviceId":b1f0c2d4e6}', 'b1f0c2d4e6'],
+      ['a value that is not an object', '"b1f0c2d4e6"', 'b1f0c2d4e6'],
+    ])('logs malformed JSON (%s) without quoting the body (#1895)', async (_, body, secret) => {
+      const res = await fetch(await url('/named'), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body,
+      });
+
+      expect(res.status).toBe(400);
+      await expect(res.json()).resolves.toMatchObject({ code: 'REQUEST_UNREADABLE' });
+      expect(warned).toHaveBeenCalledTimes(1);
+      expect(warned).toHaveBeenCalledWith(expect.stringContaining('not valid JSON (entity.parse.failed)'));
+      expect(warned).not.toHaveBeenCalledWith(expect.stringContaining(secret));
+    });
+
+    it('keeps the position the parser states in the malformed-JSON warning (#1895)', async () => {
+      await fetch(await url('/named'), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{b1f0c2d4e6}',
+      });
+
+      expect(warned).toHaveBeenCalledWith(expect.stringMatching(/at position 1 \(line 1 column 2\)$/));
+      expect(warned).not.toHaveBeenCalledWith(expect.stringContaining('b1f0c2d4e6'));
+    });
+
+    // The parser quotes a short body whole, so the body can hold text that reads
+    // like a position (#1895).
+    it.each(['at position 1234', 'line 1234 column 5'])(
+      'logs no position the body itself wrote (%s) (#1895)',
+      async (body) => {
+        await fetch(await url('/named'), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body,
+        });
+
+        expect(warned).toHaveBeenCalledTimes(1);
+        expect(warned).toHaveBeenCalledWith(expect.stringContaining('not valid JSON (entity.parse.failed)'));
+        expect(warned).not.toHaveBeenCalledWith(expect.stringContaining('1234'));
+      },
+    );
+
+    it('keeps the position of text after the JSON (#1895)', async () => {
+      await fetch(await url('/named'), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{"a":1} b1f0c2d4e6',
+      });
+
+      expect(warned).toHaveBeenCalledWith(expect.stringMatching(/at position 8 \(line 1 column 9\)$/));
+      expect(warned).not.toHaveBeenCalledWith(expect.stringContaining('b1f0c2d4e6'));
+    });
+
     // The route matched, so it is no ROUTE_NOT_FOUND either.
     it('leaves an exposed 404 uncoded by the parser rules (#634)', async () => {
       const res = await fetch(await url('/http-error/404/true'));

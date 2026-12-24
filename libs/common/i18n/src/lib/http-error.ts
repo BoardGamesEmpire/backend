@@ -27,7 +27,9 @@ export interface HttpError {
  *   `REQUEST_TOO_LARGE`, the one `/api/auth` answers;
  * - any other request the parser or Express can't read keeps its 4xx status
  *   and is the coded refusal `REQUEST_UNREADABLE` (#1261). The error's own text
- *   goes to the log, as a warning: the request was the client's to fix;
+ *   goes to the log, as a warning: the request was the client's to fix. For
+ *   malformed JSON that text can quote the body, so the warning names the
+ *   failure and its position instead (#1895);
  * - a 404 is answered the same way but with no code, so that one for a request
  *   no route matched still becomes `ROUTE_NOT_FOUND` (#634);
  * - a 5xx, or an error marked unexposed, is logged and answered as a 500 with
@@ -41,7 +43,7 @@ export function answerHttpError(error: HttpError, logger: Logger): HttpException
   }
 
   if (status < Http.InternalServerError && error.expose) {
-    warnUnreadable(logger, status, error.message);
+    warnUnreadable(logger, status, isBodyParseFailure(error) ? describeBodyParseFailure(error.message) : error.message);
 
     if (status === Http.NotFound) {
       return new HttpException(t('errors.request.unreadable'), status, { cause: error });
@@ -65,6 +67,32 @@ export function answerUndecodablePath(error: URIError, logger: Logger): HttpExce
 
 function warnUnreadable(logger: Logger, status: number, text: string): void {
   logger.warn(`Refused a request the server couldn't read (${status}): ${text}`);
+}
+
+/** body-parser's `type` for a body that isn't valid JSON. */
+const BODY_PARSE_FAILED = 'entity.parse.failed';
+
+/**
+ * The position `JSON.parse` states at the end of its message. A message that
+ * quotes the body ends in "is not valid JSON" instead, so the anchor keeps text
+ * in the body that reads like a position from matching (#1895).
+ */
+const JSON_POSITION = / (?:in|after) JSON (at position \d+(?: \(line \d+ column \d+\))?)$/;
+
+/**
+ * Malformed JSON: body-parser's `SyntaxError`, whose text from `JSON.parse` can
+ * quote part of the body (#1895).
+ */
+function isBodyParseFailure(error: HttpError): boolean {
+  return error instanceof SyntaxError || ('type' in error && error.type === BODY_PARSE_FAILED);
+}
+
+/** The failure, and its position when the parser states one, with none of the body (#1895). */
+function describeBodyParseFailure(message: string): string {
+  const position = JSON_POSITION.exec(message)?.[1];
+  const description = `the body is not valid JSON (${BODY_PARSE_FAILED})`;
+
+  return position ? `${description} ${position}` : description;
 }
 
 /**
