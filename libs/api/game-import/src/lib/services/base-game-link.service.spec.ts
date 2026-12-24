@@ -276,12 +276,13 @@ describe('BaseGameLinkService', () => {
       { gameId: 'game-not-chosen', externalId: '5', baseExternalIds: [], contentType },
     ];
 
-    await service.linkChosen({
+    const links = await service.linkChosen({
       baseExternalIds: ['13', '822', '404'],
       expansionExternalIds: ['1', '2', '3', '4'],
       gatewayId: GATEWAY_ID,
     });
 
+    expect(links.map(({ baseGameId, expansionGameId }) => [baseGameId, expansionGameId])).toEqual(linkedPairs());
     expect(linkedPairs()).toEqual([
       ['game-catan', 'game-names-none'],
       ['game-catan', 'game-names-itself'],

@@ -156,7 +156,9 @@ export interface PlatformGameRef {
 export interface ImportJobResult {
   /**
    * The base games the game is linked to, in the order its DataGateway named
-   * them. Empty for a game linked to none (#971).
+   * them. Empty for a game linked to none (#971). A requested game that chose
+   * it is one of them only once stored, and makes the link itself when it is
+   * stored later (#122).
    */
   baseGameIds: string[];
 

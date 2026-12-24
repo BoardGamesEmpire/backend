@@ -97,7 +97,7 @@ export class GameImportProcessor extends ActorAwareWorkerHost<GameImportJobPaylo
       externalId: job.data.externalId,
       gatewayId,
     });
-    const result = await this.gameUpsert.upsert(gameData, gatewayId, contentFormat, {
+    const upserted = await this.gameUpsert.upsert(gameData, gatewayId, contentFormat, {
       fallbackBaseExternalIds: chosenWith,
     });
 
@@ -117,20 +117,24 @@ export class GameImportProcessor extends ActorAwareWorkerHost<GameImportJobPaylo
     // named do: an added base game never adds another (#971), unless a
     // requested game chose it too (#122).
     const isNamedByRequest = origin !== ImportJobOrigin.AddedBaseGame || chosenWith.length > 0;
-    if (result.baseGameToAdd && isNamedByRequest) {
-      await this.spawnBaseGame(job, result.baseGameToAdd);
+    if (upserted.baseGameToAdd && isNamedByRequest) {
+      await this.spawnBaseGame(job, upserted.baseGameToAdd);
     }
 
     const completed = await this.markCompleted(jobId, {
-      gameId: result.gameId,
+      gameId: upserted.gameId,
       gameTitle: gameData.title,
       thumbnail: gameData.thumbnailUrl ?? null,
-      platformGames: result.platformGames,
+      platformGames: upserted.platformGames,
     });
 
-    if (chosenWith.length > 0) {
-      await this.linkToGamesThatChose(job.data, chosenWith);
-    }
+    // Base games found only now are part of the answer too, so the events
+    // name every one the game is linked to when they go out (#122).
+    const foundSince = chosenWith.length > 0 ? await this.linkToGamesThatChose(job.data, chosenWith) : [];
+    const result: ImportJobResult = {
+      ...upserted,
+      baseGameIds: [...new Set([...upserted.baseGameIds, ...foundSince])],
+    };
 
     if (completed.count === 0) {
       // The row was already terminal — e.g. cancelled by its base's failure
@@ -225,22 +229,27 @@ export class GameImportProcessor extends ActorAwareWorkerHost<GameImportJobPaylo
    * Looks once more for the requested games that chose this one, now that its
    * row is Completed. Until then they pass it over (`linkImportedExpansions`),
    * so one stored since the import looked for it would go unlinked. Whichever
-   * of the two is last to say it is done finds the other (#122).
+   * of the two is last to say it is done finds the other (#122). Answers the
+   * game ids of those it is linked to.
    *
    * Never throws: the row is Completed, so the import's events must still go
    * out, and no retry would send them.
    */
-  private async linkToGamesThatChose(data: GameImportJobPayload, chosenWith: readonly string[]): Promise<void> {
+  private async linkToGamesThatChose(data: GameImportJobPayload, chosenWith: readonly string[]): Promise<string[]> {
     const { externalId, gatewayId, jobId } = data;
 
     try {
-      await this.baseGameLinks.linkChosen({
+      const links = await this.baseGameLinks.linkChosen({
         baseExternalIds: chosenWith,
         expansionExternalIds: [externalId],
         gatewayId,
       });
+
+      return links.map(({ baseGameId }) => baseGameId);
     } catch (error) {
       logFailure(this.logger, `Could not link jobId=${jobId} to the games it was chosen with`, error);
+
+      return [];
     }
   }
 

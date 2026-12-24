@@ -37,6 +37,12 @@ export interface LinkChosenInput {
   gatewayId: string;
 }
 
+/** An add-on and a base game it is linked to. */
+export interface AddOnLink {
+  baseGameId: string;
+  expansionGameId: string;
+}
+
 export interface LinkBaseGamesResult {
   /** The base games the game is now linked to, in the order its DataGateway named them. */
   baseGameIds: string[];
@@ -127,8 +133,10 @@ export class BaseGameLinkService {
    * Only for expansions the import batch has imported. A link stored by an
    * earlier import can name no base game where the DataGateway now names one,
    * and nothing takes a wrong add-on link away again (#1178).
+   *
+   * Answers the links between them, those that were there already included.
    */
-  async linkChosen({ baseExternalIds, expansionExternalIds, gatewayId }: LinkChosenInput): Promise<void> {
+  async linkChosen({ baseExternalIds, expansionExternalIds, gatewayId }: LinkChosenInput): Promise<AddOnLink[]> {
     const [bases, expansions] = await Promise.all([
       this.db.gameSource.findMany({
         where: { gatewayId, externalId: { in: [...baseExternalIds] } },
@@ -147,13 +155,15 @@ export class BaseGameLinkService {
       (expansion) => otherGames(expansion.baseExternalIds, expansion.externalId).length === 0,
     );
 
-    await Promise.all(
-      bases.flatMap((base) =>
-        withoutBaseGame
-          .filter((expansion) => expansion.gameId !== base.gameId)
-          .map((expansion) => this.linkPair(base.gameId, expansion.gameId)),
-      ),
+    const links = bases.flatMap((base) =>
+      withoutBaseGame
+        .filter((expansion) => expansion.gameId !== base.gameId)
+        .map((expansion) => ({ baseGameId: base.gameId, expansionGameId: expansion.gameId })),
     );
+
+    await Promise.all(links.map(({ baseGameId, expansionGameId }) => this.linkPair(baseGameId, expansionGameId)));
+
+    return links;
   }
 
   /**

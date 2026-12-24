@@ -82,7 +82,7 @@ describe('GameImportProcessor', () => {
     gameUpsert = { upsert: jest.fn() };
     events = { emit: jest.fn() };
     batchCompletion = { checkAndEmit: jest.fn().mockResolvedValue(undefined) };
-    baseGameLinks = { linkChosen: jest.fn().mockResolvedValue(undefined) };
+    baseGameLinks = { linkChosen: jest.fn().mockResolvedValue([]) };
     expansionSpawner = {
       importedGames: jest.fn().mockResolvedValue([]),
       requestedGamesThatChose: jest.fn().mockResolvedValue([]),
@@ -154,7 +154,7 @@ describe('GameImportProcessor', () => {
     });
     // The acting user rides CLS, never the payload.
     expect(completed).not.toHaveProperty('userId');
-    expect(returned).toBe(result);
+    expect(returned).toEqual(result);
   });
 
   // A batched fetch hands each game it fetched to its own import job, with the
@@ -570,6 +570,36 @@ describe('GameImportProcessor', () => {
       },
     );
 
+    // The first look found one of the two; the other was stored since, and its
+    // link is made before the import is announced (#122).
+    it.each([1, 0])('reports the base games it is linked to by looking again (%s rows completed)', async (count) => {
+      expansionSpawner.requestedGamesThatChose.mockResolvedValue(['13', '822']);
+      gameUpsert.upsert.mockResolvedValue(linkedTo(['g-13']));
+      baseGameLinks.linkChosen.mockResolvedValue([
+        { baseGameId: 'g-822', expansionGameId: 'game-1' },
+        { baseGameId: 'g-13', expansionGameId: 'game-1' },
+      ]);
+      db.job.updateMany.mockImplementation(async ({ data }) => ({
+        count: data.status === JobStatus.Completed ? count : 1,
+      }));
+
+      const result = await processor.process(
+        makeJob(JobNames.ExpansionImport, { ...basePayload, origin: ImportJobOrigin.ChosenExpansion }),
+      );
+
+      expect(result).toMatchObject({ isExpansion: true, baseGameIds: ['g-13', 'g-822'] });
+      if (count === 0) {
+        expect(completedEvent()).toBeUndefined();
+        return;
+      }
+
+      expect(completedEvent()).toMatchObject({ isExpansion: true, baseGameIds: ['g-13', 'g-822'] });
+      expect(events.emit).toHaveBeenCalledWith(
+        WebhookEventType.GameImported,
+        expect.objectContaining({ data: expect.objectContaining({ baseGameIds: ['g-13', 'g-822'] }) }),
+      );
+    });
+
     // The row is Completed already, so a throw would lose its events and the
     // batch's, and no retry would send them.
     it('still announces an expansion when looking again fails', async () => {
@@ -582,7 +612,7 @@ describe('GameImportProcessor', () => {
         makeJob(JobNames.ExpansionImport, { ...basePayload, origin: ImportJobOrigin.ChosenExpansion }),
       );
 
-      expect(completedEvent()).toMatchObject({ isExpansion: true });
+      expect(completedEvent()).toMatchObject({ isExpansion: true, baseGameIds: ['g-13'] });
       expect(batchCompletion.checkAndEmit).toHaveBeenCalledWith('batch-1');
       expect(error).toHaveBeenCalledTimes(1);
       error.mockRestore();
