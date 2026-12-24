@@ -243,8 +243,9 @@ export class PluginRegistrySourceService {
   }
 
   /**
-   * A slug from a request path is unvalidated text, and Postgres refuses a NUL
-   * byte in text, so a slug no source can have is not asked about.
+   * A slug no source can have is not asked about. The routes' own `%00` is
+   * refused before routing (#1504), so this keeps a caller that doesn't come
+   * through them from sending Postgres a NUL byte, which it refuses in text.
    */
   private assertPossibleSlug(registrySlug: string): void {
     if (!PLUGIN_SLUG_PATTERN.test(registrySlug)) {

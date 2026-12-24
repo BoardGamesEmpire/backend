@@ -642,7 +642,7 @@
     "registry_schema_unsupported": "The plugin registry uses a format this server does not read. Updating the server may fix this. You can still install a plugin from a link or a file.",
     "registry_entry_checksum_mismatch": "The checksum you gave is not the one the plugin registry lists for this release, so nothing was downloaded. Check that you copied the whole 64-character SHA-256 checksum, or leave it out and the server uses the one the registry lists.",
     "registry_entry_not_found": "The plugin registry no longer lists this plugin.",
-    "registry_release_not_offered": "This version is not offered on the release channels this server has switched on. Browse the plugin registry again to see what is offered.",
+    "registry_release_not_offered": "This version is not offered on the release channel you chose, or, if you chose none, on any release channel enabled for this plugin registry. Browse the plugin registry again to see what is offered.",
     "registry_release_mismatch": "The plugin artifact the plugin registry links to does not match what it lists for it, so nothing was kept.",
     "directory_layout": "The files of plugin '{slug}' on the server do not match its record, so the server cannot use them. The server's operator needs to check the plugins directory.",
     "directory_not_found": "The files of plugin '{slug}' are missing from the server. The server's operator needs to check the plugins directory.",

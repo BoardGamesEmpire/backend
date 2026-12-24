@@ -314,8 +314,8 @@ describe('PluginRegistrySourceService (#1101)', () => {
     });
   });
 
-  // Postgres refuses a NUL byte in text, so without this `%00` in the path
-  // would be a 500.
+  // Postgres refuses a NUL byte in text. The routes' `%00` is refused before
+  // routing (#1504), so this is for a caller that doesn't come through them.
   describe('a slug no source can have', () => {
     it.each([
       ['update', () => service.update({ actorId: ADMIN, registrySlug: 'ac\u0000me', enabled: false })],

@@ -111,14 +111,25 @@ const enabledOnly = (entries: RegistryBrowseEntry[]): RegistryBrowseEntry[] =>
     .map((listed) => ({ ...listed, releases: listed.releases.filter((release) => release.enabled) }))
     .filter((listed) => listed.releases.length > 0);
 
-/** `Promise.all` over `items`, with no more than `limit` of them running at once. */
+/**
+ * `Promise.all` over `items`, with no more than `limit` of them running at
+ * once. Once one has thrown, no more are started (#1101).
+ */
 const mapWithLimit = async <T, R>(items: readonly T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> => {
   const results: R[] = [];
   // One iterator for every worker, so each item is taken once.
   const queue = items.entries();
+  let failed = false;
   const worker = async (): Promise<void> => {
     for (const [position, item] of queue) {
-      results[position] = await run(item);
+      results[position] = await run(item).catch((err: unknown) => {
+        failed = true;
+        throw err;
+      });
+
+      if (failed) {
+        return;
+      }
     }
   };
 
@@ -166,10 +177,12 @@ export class PluginRegistryCatalog {
     await this.assertServerAdmin(actorId);
 
     const source = await this.findSource(registrySlug);
-    const enabledChannels = channelsFor(source, await this.serverChannels());
     // The fetch wrote its outcome on the row and hands the row back, so the
-    // answer shows this attempt's outcome, not the last attempt's.
+    // answer shows this attempt's outcome, not the last attempt's. Its
+    // channels come from that row too, which a server admin may have changed
+    // while the index was read (#1101).
     const { index, source: fetched } = await this.client.fetchIndex(source);
+    const enabledChannels = channelsFor(fetched, await this.serverChannels());
 
     return { source: fetched, enabledChannels, entries: toEntries(index, fetched, enabledChannels) };
   }
@@ -188,9 +201,11 @@ export class PluginRegistryCatalog {
     });
     const serverChannels = await this.serverChannels();
 
-    return mapWithLimit(sources, PLUGIN_REGISTRY_READ_CONCURRENCY, async (source) => {
-      const enabledChannels = channelsFor(source, serverChannels);
+    const read = async (source: PluginRegistrySource): Promise<RegistryBrowseOutcome> => {
       const outcome = await this.client.readSource(source);
+      // From the row the read handed back, as the answer's source is: a server
+      // admin may have changed it while the index was read.
+      const enabledChannels = channelsFor(outcome.source, serverChannels);
 
       if (outcome.kind === 'failed') {
         return { kind: 'failed', source: outcome.source, enabledChannels, error: outcome.error };
@@ -202,7 +217,12 @@ export class PluginRegistryCatalog {
         enabledChannels,
         entries: enabledOnly(toEntries(outcome.index, outcome.source, enabledChannels)),
       };
-    });
+    };
+
+    const outcomes = await mapWithLimit(sources, PLUGIN_REGISTRY_READ_CONCURRENCY, read);
+
+    // One switched off while it was read is left out, as one already off is.
+    return outcomes.filter((outcome) => outcome.source.enabled);
   }
 
   /**
@@ -258,8 +278,9 @@ export class PluginRegistryCatalog {
   }
 
   private async findSource(registrySlug: string): Promise<PluginRegistrySource> {
-    // A slug from a request path is unvalidated text, and Postgres refuses a
-    // NUL byte in text, so a slug no source can have is not asked about (#1101).
+    // A slug no source can have is not asked about (#1101): it may come from
+    // the body of a post, or from a caller outside HTTP, and Postgres refuses a
+    // NUL byte in text. A path's `%00` is refused before routing (#1504).
     const source = PLUGIN_SLUG_PATTERN.test(registrySlug)
       ? await this.db.pluginRegistrySource.findUnique({ where: { slug: registrySlug } })
       : null;

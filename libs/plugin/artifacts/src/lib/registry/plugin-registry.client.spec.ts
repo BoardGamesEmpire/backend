@@ -457,6 +457,52 @@ describe('PluginRegistryClient (#1097)', () => {
     });
   });
 
+  // An address may carry a token in its query, as may a redirect's target, and
+  // the outbound errors quote both in their messages (#1101).
+  describe('what a failed request leaves in the log (#1101)', () => {
+    const ADDRESS = 'https://registry.example.test/index.json?token=secret';
+
+    const refused = () => Object.assign(new Error('connect ECONNREFUSED 203.0.113.5:443'), { code: 'ECONNREFUSED' });
+
+    const logged = () => warn.mock.calls.map(([line]) => String(line)).join('\n');
+
+    it.each([
+      [
+        'a network failure',
+        () => new OutboundNetworkError(ADDRESS, refused()),
+        ['could not reach the registry', 'OutboundNetworkError', 'OUTBOUND_NETWORK_ERROR', 'ECONNREFUSED'],
+      ],
+      [
+        'a timeout',
+        () => new RequestTimeoutError(ADDRESS, 30_000),
+        ['did not answer within the time limit', 'RequestTimeoutError', 'REQUEST_TIMEOUT'],
+      ],
+      [
+        'a redirect the policy refuses',
+        () =>
+          new RedirectToDisallowedTargetError(
+            ADDRESS,
+            'https://10.0.0.5/index.json?signature=secret',
+            new SsrfRejectionError('10.0.0.5', 'private-range'),
+          ),
+        ['RedirectToDisallowedTargetError', 'REDIRECT_DENIED', 'SSRF_REJECTION', 'private-range'],
+      ],
+    ])('names %s by its class and code, never its message', async (_, thrown, expected) => {
+      http.request.mockRejectedValue(thrown());
+
+      await client.readSource({ ...SOURCE, indexUrl: ADDRESS });
+
+      expect(logged()).not.toContain('secret');
+      for (const part of expected) {
+        expect(logged()).toContain(part);
+      }
+
+      await expect(client.readAddress(ADDRESS)).rejects.toBeInstanceOf(PluginRegistryUnreachableError);
+      expect(logged()).not.toContain('secret');
+      expect(warn.mock.calls.at(-1)?.[0]).toContain(expected.at(-1));
+    });
+  });
+
   describe('readAddress (#1101)', () => {
     const ADDRESS = 'https://other.example.test/index.json?token=secret';
 

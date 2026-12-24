@@ -127,7 +127,7 @@ export class PostPluginArtifactDto {
   @ApiPropertyOptional({
     description:
       "A plugin registry's entry to fetch a release of (#1097). The server reads the registry's index, finds the " +
-      "release on a release channel it has switched on, and downloads it with the entry's checksum as the " +
+      "release on a release channel enabled for the registry, and downloads it with the entry's checksum as the " +
       'expected one. Send exactly one of it, a `url` or a `file`.',
     type: () => PostPluginArtifactRegistryEntryDto,
   })

@@ -39,6 +39,7 @@ import type { StoredAdvisoryCheck } from '../store/plugin-artifact.store';
 import { PluginArtifactStore, readStoredAdvisoryCheck } from '../store/plugin-artifact.store';
 import type { IncomingWorkspace } from '../workspace/incoming';
 import { allocateIncoming, INCOMING_DIRNAME } from '../workspace/incoming';
+import { describeCause } from './describe-thrown';
 import { outboundFailure } from './outbound-failure';
 import { parseRequestedSha256 } from './requested-sha256';
 
@@ -338,10 +339,11 @@ export class PluginArtifactReceiver {
 
   /**
    * Receives the release a registry entry lists (#1097). The server looks the
-   * entry up in the registry's index, on the release channels it has switched
-   * on, and receives the release's link exactly as `receiveByLink` would, with
-   * the entry's checksum as the expected one. A checksum the server admin sent
-   * must be the entry's, and is compared before anything is downloaded.
+   * entry up in the registry's index, on the release channels enabled for the
+   * registry, and receives the release's link exactly as `receiveByLink`
+   * would, with the entry's checksum as the expected one. A checksum the server
+   * admin sent must be the entry's, and is compared before anything is
+   * downloaded.
    *
    * The artifact must be what the entry lists: a manifest with another slug or
    * version is refused before it is placed, and no row is written. The row records the registry
@@ -702,31 +704,9 @@ export class PluginArtifactReceiver {
       // The link did not parse; the refusal says so.
     }
 
-    // Name, code and reason only. The reason is a fixed vocabulary (a DNS
-    // failure reads differently from a policy block), where a message could
-    // quote the link.
-    const named = (value: unknown): string => {
-      if (!(value instanceof Error)) {
-        return 'a non-error value';
-      }
-
-      const code = 'code' in value ? value.code : undefined;
-      const reason = 'reason' in value ? value.reason : undefined;
-      const details = [
-        typeof code === 'string' ? `code ${code}` : null,
-        typeof reason === 'string' ? `reason ${reason}` : null,
-      ].filter((detail) => detail !== null);
-      return details.length > 0 ? `${value.name} (${details.join(', ')})` : value.name;
-    };
-
-    const inner = cause instanceof Error && cause.cause !== undefined ? `, caused by ${named(cause.cause)}` : '';
     const hasUpstreamStatus = mapped instanceof PluginArtifactDownloadFailedError && mapped.upstreamStatus !== null;
     const detail =
-      cause === undefined
-        ? hasUpstreamStatus
-          ? `HTTP status ${mapped.upstreamStatus}`
-          : ''
-        : `${named(cause)}${inner}`;
+      cause === undefined ? (hasUpstreamStatus ? `HTTP status ${mapped.upstreamStatus}` : '') : describeCause(cause);
 
     this.logger.warn(`Downloading a plugin artifact from ${host} failed as ${mapped.name}: ${detail}`);
   }

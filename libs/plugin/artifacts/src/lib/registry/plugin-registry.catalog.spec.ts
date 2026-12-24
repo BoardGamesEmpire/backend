@@ -197,6 +197,23 @@ describe('PluginRegistryCatalog (#1097)', () => {
       expect(db.pluginRegistrySource.findUnique).toHaveBeenCalledTimes(1);
     });
 
+    it('answers the channels of the row the fetch returned, so one answer agrees with itself (#1101)', async () => {
+      const onBoth = entry('digest', { releases: { stable: release('1.0.0'), beta: release('1.1.0') } });
+      client.fetchIndex.mockResolvedValue({
+        index: indexOf([onBoth]),
+        skipped: [],
+        source: sourceRow({ releaseChannels: ['Beta'] }),
+      });
+
+      const browse = await catalog.browse('bge-official', ADMIN);
+
+      expect(browse.enabledChannels).toEqual(['beta']);
+      expect(browse.entries[0].releases.map(({ channel, enabled }) => [channel, enabled])).toEqual([
+        ['stable', false],
+        ['beta', true],
+      ]);
+    });
+
     it('browse of an index with no plugins is an empty list', async () => {
       serve();
 
@@ -279,8 +296,9 @@ describe('PluginRegistryCatalog (#1097)', () => {
   });
 
   describe('a slug no source can have (#1101)', () => {
-    // Postgres refuses a NUL byte in text, so without this `%00` in the path
-    // would be a 500.
+    // Postgres refuses a NUL byte in text. A path's `%00` is refused before
+    // routing (#1504), so this is for a slug in a post's body or from a caller
+    // outside HTTP.
     it.each(['bge\u0000official', 'BGE', 'a'])('answers %j not found without a query', async (slug) => {
       await expect(catalog.browse(slug, ADMIN)).rejects.toBeInstanceOf(PluginRegistrySourceNotFoundError);
       await expect(catalog.resolveRelease(slug, 'digest', '1.2.0')).rejects.toBeInstanceOf(
@@ -366,6 +384,49 @@ describe('PluginRegistryCatalog (#1097)', () => {
       ]);
     });
 
+    it('takes the channels from the row each read returned, a failed one too (#1101)', async () => {
+      list(...rows({ slug: 'registry-a' }, { slug: 'registry-b' }));
+      client.readSource.mockImplementation(async (source: { slug: string }) => {
+        const changed = { ...source, releaseChannels: ['Beta'] };
+
+        return source.slug === 'registry-a'
+          ? read(changed, onBoth)
+          : {
+              kind: 'failed',
+              source: changed,
+              error: new PluginRegistryUnreachableError(source.slug, 'timeout', null),
+            };
+      });
+
+      const outcomes = await catalog.browseAll(ADMIN);
+
+      expect(outcomes.map((o) => o.enabledChannels)).toEqual([['beta'], ['beta']]);
+      expect(outcomes[0].kind === 'read' && outcomes[0].entries[0].releases.map((r) => r.channel)).toEqual(['beta']);
+    });
+
+    it.each(['read', 'failed'])('leaves out a source switched off while its index was %s (#1101)', async (kind) => {
+      list(...rows({ slug: 'registry-a' }, { slug: 'registry-b' }));
+      client.readSource.mockImplementation(async (source: { slug: string }) => {
+        if (source.slug !== 'registry-b') {
+          return read(source, onBoth);
+        }
+
+        const switchedOff = { ...source, enabled: false };
+
+        return kind === 'read'
+          ? read(switchedOff, onBoth)
+          : {
+              kind: 'failed',
+              source: switchedOff,
+              error: new PluginRegistryUnreachableError(source.slug, 'timeout', null),
+            };
+      });
+
+      const outcomes = await catalog.browseAll(ADMIN);
+
+      expect(outcomes.map((o) => o.source.slug)).toEqual(['registry-a']);
+    });
+
     it('badges an entry official only for an official source', async () => {
       const [a, b] = rows({ slug: 'registry-a' }, { slug: 'registry-b', official: false });
       list(a, b);
@@ -426,6 +487,27 @@ describe('PluginRegistryCatalog (#1097)', () => {
       client.readSource.mockRejectedValue(broken);
 
       await expect(catalog.browseAll(ADMIN)).rejects.toBe(broken);
+    });
+
+    it('starts no more reads once one has failed with something that is not a read error (#1101)', async () => {
+      list(...rows(...Array.from({ length: 20 }, (_, i) => ({ slug: `registry-${i}` }))));
+      const broken = new Error('the database is down');
+      const open: Array<() => void> = [];
+      client.readSource.mockImplementation((source: { slug: string }) =>
+        source.slug === 'registry-0'
+          ? Promise.reject(broken)
+          : new Promise((resolve) => open.push(() => resolve(read(source)))),
+      );
+
+      await expect(catalog.browseAll(ADMIN)).rejects.toBe(broken);
+      expect(client.readSource).toHaveBeenCalledTimes(8);
+
+      for (const finish of [...open]) {
+        finish();
+      }
+
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(client.readSource).toHaveBeenCalledTimes(8);
     });
 
     it('has no more than 8 registries open at once, and answers them in order', async () => {

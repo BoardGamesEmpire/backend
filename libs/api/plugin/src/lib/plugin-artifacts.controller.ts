@@ -121,8 +121,9 @@ export class PluginArtifactsController {
     summary: 'Post a plugin artifact, by link, by upload or from a registry entry',
     description:
       'Takes the plugin artifact as JSON `{ url, sha256 }`, which the server downloads, as multipart `file` ' +
-      'and `sha256`, or as JSON `{ registry: { registrySlug, slug, version } }`, a plugin registry entry whose ' +
-      "release the server looks up and downloads with the entry's checksum as the expected one. The checksum is " +
+      'and `sha256`, or as JSON `{ registry: { registrySlug, slug, version, channel } }`, a plugin registry entry ' +
+      "whose release the server looks up and downloads with the entry's checksum as the expected one; `channel` " +
+      'is optional and names the release channel to take the version from. The checksum is ' +
       'the one the server admin expects, and the bytes must match it; beside a registry entry it is optional, and ' +
       "must be the entry's. A plugin artifact from a registry entry must carry the slug and version the entry " +
       'lists, and records the registry it came from. The answer is ' +
@@ -154,8 +155,9 @@ export class PluginArtifactsController {
   @ApiResponse({
     status: Http.Conflict,
     description:
-      'From a registry entry: the registry does not offer that version on a release channel this server has ' +
-      'switched on (PLUGIN_REGISTRY_RELEASE_NOT_OFFERED, with `offeredVersion`)',
+      'From a registry entry: the registry does not offer that version on the release channel named, or with none ' +
+      'named on any release channel enabled for the registry (PLUGIN_REGISTRY_RELEASE_NOT_OFFERED, with ' +
+      '`offeredVersion`), or the registry is switched off on this server (PLUGIN_REGISTRY_SOURCE_DISABLED)',
   })
   @ApiResponse({ status: Http.PayloadTooLarge, description: 'The plugin artifact is over the size limit' })
   @ApiResponse({

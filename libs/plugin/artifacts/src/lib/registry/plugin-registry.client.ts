@@ -5,6 +5,7 @@ import { quoteUntrustedText } from '@boardgamesempire/plugin-analysis';
 import type { RegistryIndex, RegistrySkip } from '@boardgamesempire/plugin-manifest';
 import { parseRegistryIndex } from '@boardgamesempire/plugin-manifest';
 import { Injectable, Logger } from '@nestjs/common';
+import { describeCause } from '../receive/describe-thrown';
 import { outboundFailure } from '../receive/outbound-failure';
 import { requestWithDeadline } from '../receive/request-with-deadline';
 import type { PluginRegistryReadError } from './registry.errors';
@@ -78,6 +79,14 @@ const describeSkip = (skip: RegistrySkip): string => {
 };
 
 const describeFailure = (err: unknown): string => (err instanceof Error ? `${err.name}: ${err.message}` : String(err));
+
+/**
+ * A failed read for the log: the read error's own message, which holds no
+ * address, and what caused it by class and code, since a cause's message
+ * quotes the whole address (#1101).
+ */
+const describeReadFailure = (err: PluginRegistryReadError): string =>
+  err.cause === undefined ? describeFailure(err) : `${describeFailure(err)} (${describeCause(err.cause)})`;
 
 /**
  * Reads a plugin registry's index (#1097). One request per call, through the
@@ -154,9 +163,8 @@ export class PluginRegistryClient {
 
       return index;
     } catch (err) {
-      // The message holds no address, which may carry a token.
       if (isPluginRegistryReadError(err)) {
-        this.logger.warn(`A plugin registry could not be added: ${describeFailure(err)}`);
+        this.logger.warn(`A plugin registry could not be added: ${describeReadFailure(err)}`);
       }
 
       throw err;
@@ -244,7 +252,7 @@ export class PluginRegistryClient {
     if (err instanceof PluginRegistryIndexMalformedError || err instanceof PluginRegistryIdentityMismatchError) {
       this.logger.warn(`Plugin registry ${registrySlug} sent an index the server cannot read: ${describeFailure(err)}`);
     } else if (err instanceof PluginRegistryUnreachableError) {
-      this.logger.warn(`Plugin registry ${registrySlug} could not be read: ${describeFailure(err.cause ?? err)}`);
+      this.logger.warn(`Plugin registry ${registrySlug} could not be read: ${describeReadFailure(err)}`);
     }
 
     return recorded;
