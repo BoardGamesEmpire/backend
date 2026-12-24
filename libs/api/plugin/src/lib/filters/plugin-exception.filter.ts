@@ -86,7 +86,7 @@ import type {
   PluginArtifactDownloadFailure,
   PluginArtifactLinkRefusal,
   PluginArtifactLinkSource,
-  PluginRegistryUnreachableReason,
+  PluginRegistryReadError,
 } from '@bge/plugin-artifacts';
 import {
   PluginAdvisoryConfirmationError,
@@ -120,6 +120,7 @@ import { presentManifestIssues } from '../issues/manifest-issue.presentation';
 import { presentSettingsIssues } from '../issues/settings-issue.presentation';
 import { PluginArtifactSourceError } from '../plugin-artifact-source.error';
 import { PluginArtifactUploadInvalidError } from '../upload/plugin-artifact-upload-invalid.error';
+import { describeRegistryReadError } from './registry-read-error.rendering';
 
 /**
  * How one plugin domain error renders over HTTP: the status, the localized
@@ -250,23 +251,6 @@ const DOWNLOAD_FAILURE_COPY: Readonly<
     unreachable: 'errors.plugin.artifact_download_failed_unreachable_registry_entry',
     timeout: 'errors.plugin.artifact_download_failed_timeout_registry_entry',
   },
-};
-
-/**
- * One message per reason a plugin registry could not be read (#1097). Each
- * ends by saying that installing by link or upload still works. The keys are
- * spelled out, as the download copy's are, so a renamed key fails the type
- * check and a reason added without copy fails the record.
- */
-const REGISTRY_UNREACHABLE_COPY: Readonly<Record<PluginRegistryUnreachableReason, I18nPath>> = {
-  'blocked-by-policy': 'errors.plugin.registry_unreachable_blocked_by_policy',
-  'invalid-link': 'errors.plugin.registry_unreachable_invalid_link',
-  'redirect-blocked': 'errors.plugin.registry_unreachable_redirect_blocked',
-  timeout: 'errors.plugin.registry_unreachable_timeout',
-  'too-large': 'errors.plugin.registry_unreachable_too_large',
-  'too-many-redirects': 'errors.plugin.registry_unreachable_too_many_redirects',
-  unreachable: 'errors.plugin.registry_unreachable_unreachable',
-  'upstream-status': 'errors.plugin.registry_unreachable_upstream_status',
 };
 
 /**
@@ -970,33 +954,18 @@ function buildRenderers(): RendererMap {
     fields: { registrySlug: exception.registrySlug },
   }));
 
-  renders(PluginRegistryUnreachableError, (exception) => ({
-    status: Http.BadGateway,
-    message: t(REGISTRY_UNREACHABLE_COPY[exception.reason], { upstreamStatus: exception.upstreamStatus }),
-    fields: {
-      registrySlug: exception.registrySlug,
-      reason: exception.reason,
-      upstreamStatus: exception.upstreamStatus,
-    },
-  }));
+  // The index could not be read. The read of every registry reports the same
+  // failures without failing (#1101).
+  const registryNotRead = (exception: PluginRegistryReadError): PluginErrorRendering => {
+    const { fields, message } = describeRegistryReadError(exception);
 
-  renders(PluginRegistryIndexMalformedError, (exception) => ({
-    status: Http.BadGateway,
-    message: t('errors.plugin.registry_index_malformed'),
-    fields: { registrySlug: exception.registrySlug },
-  }));
+    return { status: Http.BadGateway, message, fields: { registrySlug: exception.registrySlug, ...fields } };
+  };
 
-  renders(PluginRegistryIdentityMismatchError, (exception) => ({
-    status: Http.BadGateway,
-    message: t('errors.plugin.registry_identity_mismatch'),
-    fields: { registrySlug: exception.registrySlug, indexSlug: exception.indexSlug },
-  }));
-
-  renders(PluginRegistrySchemaUnsupportedError, (exception) => ({
-    status: Http.BadGateway,
-    message: t('errors.plugin.registry_schema_unsupported'),
-    fields: { registrySlug: exception.registrySlug, registrySchemaVersion: exception.registrySchemaVersion },
-  }));
+  renders(PluginRegistryUnreachableError, registryNotRead);
+  renders(PluginRegistryIndexMalformedError, registryNotRead);
+  renders(PluginRegistryIdentityMismatchError, registryNotRead);
+  renders(PluginRegistrySchemaUnsupportedError, registryNotRead);
 
   renders(PluginRegistryEntryNotFoundError, (exception) => ({
     status: Http.NotFound,

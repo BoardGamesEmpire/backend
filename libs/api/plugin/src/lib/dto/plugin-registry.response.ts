@@ -1,11 +1,19 @@
 import type { PluginRegistrySource } from '@bge/database';
 import { PluginReleaseChannel } from '@bge/database';
+import type { I18nMessage } from '@bge/i18n';
+import { toErrorCode } from '@bge/i18n';
 import { MANIFEST_RELEASE_CHANNEL_TO_PRISMA } from '@bge/plugin';
-import type { RegistryBrowse, RegistryBrowseEntry } from '@bge/plugin-artifacts';
+import type {
+  PluginRegistryReadError,
+  RegistryBrowse,
+  RegistryBrowseEntry,
+  RegistryBrowseOutcome,
+} from '@bge/plugin-artifacts';
 import { recordedLink } from '@bge/plugin-artifacts';
 import type { LocalizedString } from '@boardgamesempire/plugin-manifest';
 import { PLUGIN_CATEGORIES } from '@boardgamesempire/plugin-manifest';
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { describeRegistryReadError } from '../filters/registry-read-error.rendering';
 
 /**
  * OpenAPI models for browsing a plugin registry (#1097). Release channels go
@@ -174,6 +182,72 @@ export class PluginRegistryBrowseResponseDto {
   entries!: PluginRegistryEntryResponseDto[];
 }
 
+export class PluginRegistryReadErrorDto {
+  @ApiProperty({
+    description:
+      'PLUGIN_REGISTRY_UNREACHABLE, PLUGIN_REGISTRY_INDEX_MALFORMED, PLUGIN_REGISTRY_SCHEMA_UNSUPPORTED or ' +
+      'PLUGIN_REGISTRY_IDENTITY_MISMATCH',
+  })
+  code!: string;
+
+  @ApiProperty({ type: String, description: 'What happened, localized for the request' })
+  message!: I18nMessage;
+
+  @ApiPropertyOptional({ description: 'For PLUGIN_REGISTRY_UNREACHABLE: why it could not be reached' })
+  reason?: string;
+
+  @ApiPropertyOptional({
+    type: Number,
+    nullable: true,
+    description: 'For PLUGIN_REGISTRY_UNREACHABLE: the status the registry answered with, if it answered',
+  })
+  upstreamStatus?: number | null;
+
+  @ApiPropertyOptional({ description: 'For PLUGIN_REGISTRY_IDENTITY_MISMATCH: the slug the index names' })
+  indexSlug?: string;
+
+  @ApiPropertyOptional({
+    description: 'For PLUGIN_REGISTRY_SCHEMA_UNSUPPORTED: the registry schema version the index announced',
+  })
+  registrySchemaVersion?: number;
+}
+
+export class PluginRegistryReadOutcomeDto {
+  @ApiProperty({ type: PluginRegistrySourceResponseDto })
+  source!: PluginRegistrySourceResponseDto;
+
+  @ApiProperty({
+    enum: PluginReleaseChannel,
+    enumName: 'PluginReleaseChannel',
+    isArray: true,
+    description: "The release channels enabled for this registry: its own set, or the server's",
+  })
+  enabledChannels!: PluginReleaseChannel[];
+
+  @ApiProperty({
+    type: PluginRegistryReadErrorDto,
+    nullable: true,
+    description: 'Why the registry could not be read, in which case it has no entries; null when it was read',
+  })
+  error!: PluginRegistryReadErrorDto | null;
+}
+
+export class PluginRegistryAllEntriesResponseDto {
+  @ApiProperty({
+    type: [PluginRegistryReadOutcomeDto],
+    description: 'Every switched-on registry, the official one first, each read or with why it was not',
+  })
+  registries!: PluginRegistryReadOutcomeDto[];
+
+  @ApiProperty({
+    type: [PluginRegistryEntryResponseDto],
+    description:
+      'The entries of every registry that was read, each naming its registry, with the releases on the channels ' +
+      'enabled for it. Two registries listing one slug give two entries; an entry with no such release is left out',
+  })
+  entries!: PluginRegistryEntryResponseDto[];
+}
+
 /** A registry source's own fields, as a server admin reads them. */
 export const presentRegistrySource = ({
   enabled,
@@ -237,3 +311,43 @@ export const presentRegistryBrowse = (
   enabledChannels: browse.enabledChannels.map((channel) => MANIFEST_RELEASE_CHANNEL_TO_PRISMA[channel]),
   entries: browse.entries.map((entry) => presentEntry(browse.source.slug, entry, text)),
 });
+
+const presentReadError = (error: PluginRegistryReadError): PluginRegistryReadErrorDto => {
+  const { fields, message } = describeRegistryReadError(error);
+
+  return { code: toErrorCode(error.name), message, ...fields };
+};
+
+/**
+ * Every registry's read together (#1101). A registry that was not read is
+ * listed with why; its message is translated by the app's response interceptor.
+ */
+export const presentRegistryBrowseOutcomes = (
+  outcomes: RegistryBrowseOutcome[],
+  text: (value: LocalizedString) => string,
+): PluginRegistryAllEntriesResponseDto => ({
+  registries: outcomes.map((outcome) => ({
+    source: presentRegistrySource(outcome.source),
+    enabledChannels: outcome.enabledChannels.map((channel) => MANIFEST_RELEASE_CHANNEL_TO_PRISMA[channel]),
+    error: outcome.kind === 'failed' ? presentReadError(outcome.error) : null,
+  })),
+  entries: outcomes.flatMap((outcome) =>
+    outcome.kind === 'read' ? outcome.entries.map((entry) => presentEntry(outcome.source.slug, entry, text)) : [],
+  ),
+});
+
+export class PluginFromRemovedRegistryDto {
+  @ApiProperty({ description: "The plugin's slug" })
+  slug!: string;
+
+  @ApiProperty({ description: 'The installed version' })
+  version!: string;
+}
+
+export class RemovePluginRegistrySourceResponseDto {
+  @ApiProperty({
+    type: [PluginFromRemovedRegistryDto],
+    description: 'The installed plugins that came from the removed registry. They stay installed',
+  })
+  plugins!: PluginFromRemovedRegistryDto[];
+}

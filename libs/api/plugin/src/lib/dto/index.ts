@@ -1,3 +1,4 @@
+export * from './add-plugin-registry-source.dto';
 export * from './approve-plugin-update.dto';
 export * from './consent-act.dto';
 export * from './consent-act.response';
@@ -22,3 +23,4 @@ export * from './shown-risk.dto';
 export * from './stage-plugin-update.dto';
 export * from './uninstall-plugin.dto';
 export * from './update-plugin-config.dto';
+export * from './update-plugin-registry-source.dto';
