@@ -27,6 +27,7 @@ import {
   PluginActivityQueryDto,
   pluginActivityQueryOf,
   PluginActivityReadResponseDto,
+  PluginSettingsRefusalDto,
   PluginSettingsResponseDto,
   PluginUnitInventoryEntryDto,
   ReviewConsentDto,
@@ -181,6 +182,7 @@ export class UserPluginsController {
   @ApiResponse({ status: Http.Gone, description: 'The plugin was uninstalled' })
   @ApiResponse({
     status: Http.Conflict,
+    type: PluginSettingsRefusalDto,
     description:
       'PLUGIN_CONSENT_ACT_STALE: the plugin or a permission risk changed since the consent surface was read; ' +
       'read it again and answer again. PLUGIN_CONSENT_ACT_UNGRANTABLE: a required permission cannot be granted ' +
@@ -195,12 +197,14 @@ export class UserPluginsController {
   })
   @ApiResponse({
     status: Http.UnprocessableEntity,
+    type: PluginSettingsRefusalDto,
     description:
       'PLUGIN_CONSENT_ACT_REQUIRED_SET: a required permission was left out (missingSlugs) or Denied ' +
       '(refusedSlugs). PLUGIN_CONSENT_ACT_ANSWER: an answer does not match what the plugin asks for (rule and ' +
       "permissionSlugs say which). PLUGIN_CONFIG_VALIDATION: config does not match the plugin's user settings " +
-      "schema, or a sent secret is refused; issues[] names every violation of both together, a document's by " +
-      "its JSON pointer and a secret's by the path secrets.<name> with the keyword " +
+      "schema, or a sent secret is refused; issues[] names the violations of both together, a setting's by " +
+      "its JSON pointer, one that is missing or not accepted included, and a secret's by the path secrets.<name> " +
+      'with the keyword ' +
       `${SENT_SECRET_ISSUE_KEYWORDS_TEXT}. PLUGIN_SETTINGS_UNDECLARED: config or secrets were sent, but the ` +
       'plugin has no user settings. PLUGIN_CONSENT_ACT_LOCALE: locale is not one this server supports. Also a ' +
       'body that fails validation.',
@@ -358,9 +362,11 @@ export class UserPluginsController {
   @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled' })
   @ApiResponse({
     status: Http.UnprocessableEntity,
+    type: PluginSettingsRefusalDto,
     description:
       'PLUGIN_CONFIG_VALIDATION: the settings document does not fit the user settings schema, or a sent secret ' +
-      "is refused; issues[] names every violation of both together, a document's by its JSON pointer and a " +
+      "is refused; issues[] names the violations of both together, a setting's by its JSON pointer, " +
+      'one that is missing or not accepted included, and a ' +
       `secret's by the path secrets.<name> with the keyword ${SENT_SECRET_ISSUE_KEYWORDS_TEXT}. ` +
       'PLUGIN_SETTINGS_UNDECLARED: the plugin has no user settings, so neither a document nor a secret can be ' +
       'written (#228).',

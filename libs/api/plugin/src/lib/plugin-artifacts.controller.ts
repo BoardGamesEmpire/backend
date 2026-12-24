@@ -4,6 +4,7 @@ import { SupportedLocalesService } from '@bge/i18n';
 import { AbilityService, CheckPolicies, PoliciesGuard, ScopeComposer } from '@bge/permissions';
 import type { PluginModuleOptions, PluginUpdateAssessment } from '@bge/plugin';
 import {
+  cutText,
   MANIFEST_CATEGORY_TO_PRISMA,
   MODULE_OPTIONS_TOKEN,
   PluginExecutionPolicy,
@@ -12,6 +13,7 @@ import {
 } from '@bge/plugin';
 import type { PluginArtifactReceipt } from '@bge/plugin-artifacts';
 import { PluginArtifactInstaller, PluginArtifactReceiver } from '@bge/plugin-artifacts';
+import type { ManifestWarning } from '@boardgamesempire/plugin-manifest';
 import { resolveLocalizedString } from '@boardgamesempire/plugin-manifest';
 import {
   Body,
@@ -48,12 +50,20 @@ import {
   PLUGIN_ARTIFACT_SHA256_INPUT_MAX_LENGTH,
   PluginArtifactResponseDto,
   PluginInventoryDetailResponseDto,
+  PluginManifestRefusalDto,
   PostPluginArtifactDto,
 } from './dto';
 import { PluginExceptionFilter } from './filters/plugin-exception.filter';
+import { presentManifestWarnings } from './issues/manifest-issue.presentation';
+import type { Translated } from './issues/value-copy';
 import { PluginArtifactSourceError } from './plugin-artifact-source.error';
 import { PluginArtifactUploadInterceptor } from './upload/plugin-artifact-upload.interceptor';
 import type { PluginArtifactUploadedFile } from './upload/plugin-artifact-upload.storage';
+
+/** The response before the edge renders the warnings' text in the reader's language (#1173). */
+type PluginArtifactAnswer = Omit<PluginArtifactResponseDto, 'warnings'> & {
+  readonly warnings: Translated<ManifestWarning>[];
+};
 
 /** The multipart body as OpenAPI documents it: the same route also takes the JSON body below. */
 const UPLOAD_BODY_SCHEMA = {
@@ -149,6 +159,7 @@ export class PluginArtifactsController {
   @ApiResponse({ status: Http.PayloadTooLarge, description: 'The plugin artifact is over the size limit' })
   @ApiResponse({
     status: Http.UnprocessableEntity,
+    type: PluginManifestRefusalDto,
     description:
       'The checksum does not match, the archive breaks an archive rule (`rule` says which), the link is refused ' +
       '(`reason` says why), the plugin manifest fails validation (PLUGIN_INSTALL_MANIFEST, with `issues`; ' +
@@ -230,6 +241,7 @@ export class PluginArtifactsController {
   })
   @ApiResponse({
     status: Http.UnprocessableEntity,
+    type: PluginManifestRefusalDto,
     description:
       'The plugin manifest no longer passes validation on this server (PLUGIN_INSTALL_MANIFEST, with `issues`)',
   })
@@ -243,7 +255,7 @@ export class PluginArtifactsController {
   read(@Param('sha256') sha256: string) {
     // Past the cap it is not a checksum whatever it holds. Cutting it keeps the
     // 404 from echoing an arbitrarily long path segment back.
-    const asked = sha256.slice(0, PLUGIN_ARTIFACT_SHA256_INPUT_MAX_LENGTH);
+    const asked = cutText(sha256, PLUGIN_ARTIFACT_SHA256_INPUT_MAX_LENGTH);
 
     return from(this.receiver.read(asked, this.abilityService.getActingUserId())).pipe(
       switchMap((received) => this.presentUnderCeiling(received)),
@@ -267,6 +279,7 @@ export class PluginArtifactsController {
   })
   @ApiResponse({
     status: Http.UnprocessableEntity,
+    type: PluginManifestRefusalDto,
     description:
       'The plugin manifest no longer passes validation on this server (PLUGIN_INSTALL_MANIFEST, with `issues`)',
   })
@@ -279,7 +292,7 @@ export class PluginArtifactsController {
   @Post('artifacts/:sha256/advisory-check')
   recheckAdvisories(@Param('sha256') sha256: string) {
     // Cut as the read cuts it.
-    const asked = sha256.slice(0, PLUGIN_ARTIFACT_SHA256_INPUT_MAX_LENGTH);
+    const asked = cutText(sha256, PLUGIN_ARTIFACT_SHA256_INPUT_MAX_LENGTH);
 
     return from(this.receiver.recheckAdvisories(asked, this.abilityService.getActingUserId())).pipe(
       switchMap((received) => this.presentUnderCeiling(received)),
@@ -313,6 +326,7 @@ export class PluginArtifactsController {
   })
   @ApiResponse({
     status: Http.UnprocessableEntity,
+    type: PluginManifestRefusalDto,
     description:
       'PLUGIN_CONSENT_ACT_LOCALE: locale is not one this server supports. PLUGIN_INSTALL_MANIFEST: the plugin ' +
       'manifest fails validation on this server, with `issues` (EXECUTION_MODE_UNSUPPORTED among them for a ' +
@@ -370,7 +384,7 @@ export class PluginArtifactsController {
    * receipt is the artifact's own, apart from `installedPlugin`'s state and
    * version, which these routes served before the block.
    */
-  private async presentUnderCeiling(receipt: PluginArtifactReceipt): Promise<PluginArtifactResponseDto> {
+  private async presentUnderCeiling(receipt: PluginArtifactReceipt): Promise<PluginArtifactAnswer> {
     if (receipt.update === null && receipt.installedPlugin.executionModeOverride === null) {
       return this.present(receipt);
     }
@@ -387,7 +401,7 @@ export class PluginArtifactsController {
     );
   }
 
-  private present(receipt: PluginArtifactReceipt): PluginArtifactResponseDto {
+  private present(receipt: PluginArtifactReceipt): PluginArtifactAnswer {
     const locale = this.auditContext.getLocale() ?? undefined;
     const { defaultLocale } = this.options;
     const { artifact, assessment, installedPlugin, update } = receipt;
@@ -442,7 +456,7 @@ export class PluginArtifactsController {
         truncated: assessment.analysis.truncated,
         scannedFileCount: assessment.analysis.scannedFileCount,
       },
-      warnings: [...warnings],
+      warnings: presentManifestWarnings(warnings),
       advisoryCheck: presentAdvisoryCheck(receipt.advisoryCheck),
       installedPlugin: { state: installedPlugin.state, version: installedPlugin.version },
       update: update === null ? null : this.presentUpdate(update),

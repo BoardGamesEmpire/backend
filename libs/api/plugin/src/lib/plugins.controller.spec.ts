@@ -796,11 +796,12 @@ describe('PluginsController (delegation)', () => {
       expect(responses['409']?.description).toContain('PLUGIN_ADVISORY_CONFIRMATION');
     });
 
-    it('the update stage response carries warnings (#197)', async () => {
+    it('the update stage response carries warnings, their text left for the edge to translate (#197, #1173)', async () => {
       const warning = {
         code: ManifestWarningCode.IN_PROCESS_REQUESTED,
         path: 'executionMode',
         message: 'The plugin asks to run inside the server.',
+        params: {},
       };
       stager.stage.mockResolvedValue({
         plugin: STAGED_ROW,
@@ -811,7 +812,9 @@ describe('PluginsController (delegation)', () => {
 
       const result = await firstValueFrom(controller.stageUpdate('demo-sink', { sha256: ARTIFACT_SHA }));
 
-      expect(result.warnings).toEqual([warning]);
+      expect(result.warnings).toEqual([
+        { ...warning, message: expect.objectContaining({ key: 'errors.plugin_manifest.in_process_requested' }) },
+      ]);
     });
 
     it('says the update is active and names the process role when it was activated at once', async () => {

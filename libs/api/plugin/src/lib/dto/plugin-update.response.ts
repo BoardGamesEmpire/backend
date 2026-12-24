@@ -12,10 +12,11 @@ import type {
   UpdateEscalation,
   UpdateEscalationComparison,
 } from '@bge/plugin';
-import type { ManifestWarning, PluginConsentScopeValue } from '@boardgamesempire/plugin-manifest';
+import type { DiagnosticParams, ManifestWarning, PluginConsentScopeValue } from '@boardgamesempire/plugin-manifest';
 import { ManifestWarningCode, PLUGIN_CONSENT_SCOPES } from '@boardgamesempire/plugin-manifest';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { PluginInventoryDetailDto } from './plugin-inventory.response';
+import { DIAGNOSTIC_MESSAGE_DESCRIPTION, DIAGNOSTIC_PARAMS_PROPERTY } from './plugin-issue.response';
 import { PluginRowDto } from './plugin-write.response';
 
 /**
@@ -265,11 +266,14 @@ export class ManifestWarningDto implements ManifestWarning {
   @ApiProperty({ enum: ManifestWarningCode, enumName: 'ManifestWarningCode' })
   code!: ManifestWarningCode;
 
-  @ApiProperty()
+  @ApiProperty({ description: 'Where in the plugin manifest' })
   path!: string;
 
-  @ApiProperty()
+  @ApiProperty({ description: DIAGNOSTIC_MESSAGE_DESCRIPTION })
   message!: string;
+
+  @ApiProperty(DIAGNOSTIC_PARAMS_PROPERTY)
+  params!: DiagnosticParams;
 }
 
 /** What staging an update from a plugin artifact answers, whether it was activated at once or staged (#1096). */

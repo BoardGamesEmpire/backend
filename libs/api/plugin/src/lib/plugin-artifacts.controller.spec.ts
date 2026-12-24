@@ -1,14 +1,17 @@
 import type { AuditContextService } from '@bge/actor-context';
 import { Action, PluginCategory, PluginExecutionMode, ResourceType, RiskLevel } from '@bge/database';
 import type { SupportedLocalesService } from '@bge/i18n';
+import { I18nResponseInterceptor } from '@bge/i18n';
 import type { AppAbility } from '@bge/permissions';
 import { CHECK_POLICIES_KEY, PoliciesGuard, ScopeComposer } from '@bge/permissions';
 import type { PluginInventoryService, PluginUpdateAssessment } from '@bge/plugin';
 import { PluginConsentActLocaleError, PluginExecutionPolicy } from '@bge/plugin';
 import type { MockAbilityService } from '@bge/testing';
 import { createMockAbilityService, MOCK_ACTING_USER_ID } from '@bge/testing';
+import { ManifestWarningCode } from '@boardgamesempire/plugin-manifest';
+import type { ExecutionContext } from '@nestjs/common';
 import 'reflect-metadata';
-import { firstValueFrom } from 'rxjs';
+import { firstValueFrom, of } from 'rxjs';
 import { PluginArtifactSourceError } from './plugin-artifact-source.error';
 import { PluginArtifactsController } from './plugin-artifacts.controller';
 
@@ -199,6 +202,40 @@ describe('PluginArtifactsController (#1094)', () => {
           installedPlugin: { state: 'none', version: null },
         }),
       );
+    });
+
+    it("answers the manifest's warnings with their text left for the edge to translate (#1173)", async () => {
+      const warning = {
+        code: ManifestWarningCode.IN_PROCESS_REQUESTED,
+        path: 'executionMode',
+        message: 'The plugin asks to run inside the server.',
+        params: {},
+      };
+      const received = receipt();
+      const { assessment } = received;
+      receiver.receiveByLink.mockResolvedValue({
+        ...received,
+        assessment: { ...assessment, validated: { ...assessment.validated, warnings: [warning] } },
+      } as never);
+
+      const result = await firstValueFrom(
+        controller.post({ url: 'https://example.test/demo-sink.tgz', sha256: SHA }, undefined),
+      );
+
+      expect(result.warnings).toEqual([
+        { ...warning, message: expect.objectContaining({ key: 'errors.plugin_manifest.in_process_requested' }) },
+      ]);
+
+      // The app's response interceptor is what translates it.
+      const edge = new I18nResponseInterceptor(
+        { translate: (key: string, { lang }: { lang: string }) => `${lang}:${key}` } as never,
+        { getLocale: () => 'de' } as never,
+      );
+      const http = { getType: () => 'http' } as ExecutionContext;
+
+      await expect(firstValueFrom(edge.intercept(http, { handle: () => of(result) }))).resolves.toMatchObject({
+        warnings: [{ ...warning, message: 'de:errors.plugin_manifest.in_process_requested' }],
+      });
     });
 
     it('hands an upload to the receiver with the counted checksum and size (#1094)', async () => {
@@ -505,6 +542,12 @@ describe('PluginArtifactsController (#1094)', () => {
       expect(receiver.read).toHaveBeenCalledWith('z'.repeat(128), MOCK_ACTING_USER_ID);
     });
 
+    it('cuts a route value before a character that crosses the cut (#1173)', async () => {
+      await firstValueFrom(controller.read(`${'z'.repeat(127)}😀`));
+
+      expect(receiver.read).toHaveBeenCalledWith('z'.repeat(127), MOCK_ACTING_USER_ID);
+    });
+
     it('passes a route value of exactly 128 characters as it is (#1094)', async () => {
       await firstValueFrom(controller.read('y'.repeat(128)));
 
@@ -540,6 +583,12 @@ describe('PluginArtifactsController (#1094)', () => {
       await firstValueFrom(controller.recheckAdvisories('z'.repeat(5000)));
 
       expect(receiver.recheckAdvisories).toHaveBeenCalledWith('z'.repeat(128), MOCK_ACTING_USER_ID);
+    });
+
+    it('cuts a route value before a character that crosses the cut, before running it again (#1173)', async () => {
+      await firstValueFrom(controller.recheckAdvisories(`${'z'.repeat(127)}😀`));
+
+      expect(receiver.recheckAdvisories).toHaveBeenCalledWith('z'.repeat(127), MOCK_ACTING_USER_ID);
     });
 
     it('answers 200, not 201: it creates nothing (#1095)', () => {

@@ -22,6 +22,7 @@ export * from './lib/consent/plugin-consent-presentation.service';
 export * from './lib/consent/plugin-consent-standing.service';
 export * from './lib/consent/plugin-consent-standing.types';
 export * from './lib/consent/plugin-server-consent-act.service';
+export * from './lib/cut-text';
 // The one context error the server's side of a plugin's separate process
 // meets: what a call to a plugin whose process has exited fails with (#197).
 export { PluginProcessExitedError } from './lib/context/context.errors';

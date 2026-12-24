@@ -1,5 +1,7 @@
+import type { DiagnosticParams } from '@boardgamesempire/plugin-manifest';
 import { PLUGIN_SECRET_MAX_LENGTH } from '@boardgamesempire/plugin-manifest';
 import type { PluginConfigIssue } from '../config/config-schema.errors';
+import { shownIssueName } from '../config/shown-issue-name';
 
 /**
  * How a plugin secret is refused (#581). A refused secret is not an error
@@ -20,27 +22,13 @@ export const PLUGIN_SECRET_ISSUE_KEYWORDS = [
 export type PluginSecretIssueKeyword = (typeof PLUGIN_SECRET_ISSUE_KEYWORDS)[number];
 
 /**
- * The longest name an issue repeats back (#581). A declared name is short,
- * but an undeclared one is whatever key the client sent, at any length, and
- * the issue reaches the response and the logs.
- */
-export const PLUGIN_SECRET_ISSUE_NAME_MAX_LENGTH = 64;
-
-/** A sent name as an issue repeats it: cut to {@link PLUGIN_SECRET_ISSUE_NAME_MAX_LENGTH} characters, marked with `…`. */
-function shownName(name: string): string {
-  return name.length > PLUGIN_SECRET_ISSUE_NAME_MAX_LENGTH
-    ? `${name.slice(0, PLUGIN_SECRET_ISSUE_NAME_MAX_LENGTH)}…`
-    : name;
-}
-
-/**
  * Where a secret's issue points: `secrets.<name>` (#581). A schema issue's
  * path is a JSON pointer into the settings document (`/webhookUrl`, `''`),
  * which always starts with `/` or is empty, so the two can never collide.
  * An overlong name is cut, as in the message.
  */
 export function pluginSecretIssuePath(name: string): string {
-  return `secrets.${shownName(name)}`;
+  return `secrets.${shownIssueName(name)}`;
 }
 
 /**
@@ -49,7 +37,19 @@ export function pluginSecretIssuePath(name: string): string {
  * the error that carries it reaches the API response and the logs (#581).
  */
 export function pluginSecretIssue(slug: string, name: string, keyword: PluginSecretIssueKeyword): PluginConfigIssue {
-  return { path: pluginSecretIssuePath(name), keyword, message: secretIssueMessage(slug, shownName(name), keyword) };
+  const shown = shownIssueName(name);
+
+  return {
+    path: pluginSecretIssuePath(name),
+    keyword,
+    message: secretIssueMessage(slug, shown, keyword),
+    params: secretIssueParams(shown, keyword),
+  };
+}
+
+/** The values the message is built from (#1173), never the secret's own. */
+function secretIssueParams(name: string, keyword: PluginSecretIssueKeyword): DiagnosticParams {
+  return keyword === 'secret-too-long' ? { name, maxLength: PLUGIN_SECRET_MAX_LENGTH } : { name };
 }
 
 function secretIssueMessage(slug: string, name: string, keyword: PluginSecretIssueKeyword): string {

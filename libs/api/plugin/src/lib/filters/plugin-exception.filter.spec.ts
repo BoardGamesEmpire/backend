@@ -3,6 +3,7 @@ import { toErrorCode } from '@bge/i18n';
 import type { PluginConfigIssue, StaticAnalysisFinding } from '@bge/plugin';
 import * as pluginRuntime from '@bge/plugin';
 import {
+  PluginConfigValidationError,
   PluginConsentPresentationManifestError,
   PluginConsentPresentationNoStagedUpdateError,
   PluginConsentPresentationNotFoundError,
@@ -22,6 +23,8 @@ import {
   PluginInstallPermissionCollisionError,
   PluginInstallStaticAnalysisError,
   PluginInstallUnknownCorePermissionError,
+  PluginInventoryManifestError,
+  PluginLifecycleManifestError,
   PluginLifecyclePluginChangedError,
   PluginReinstallConflictError,
   PluginServerSettingsRequiredError,
@@ -94,6 +97,7 @@ const SCHEMA_ISSUE: ManifestIssue = {
   code: ManifestErrorCode.BGE_COMPAT_UNSATISFIED,
   path: 'bgeCompat',
   message: 'range not satisfied',
+  params: { range: '>=2.0.0', bgeVersion: '1.0.0' },
 };
 
 const TOMBSTONED_AT = new Date('2026-08-01T00:00:00.000Z');
@@ -105,7 +109,12 @@ const CONFIG_ISSUE: PluginConfigIssue = {
   path: '/webhookUrl',
   keyword: 'required',
   message: "must have required property 'webhookUrl'",
+  params: {},
 };
+
+/** The issues as a response carries them: only the message changes (#1173). */
+const SCHEMA_ISSUE_ANSWERED = { ...SCHEMA_ISSUE, message: 't:errors.plugin_manifest.bge_compat_unsatisfied' };
+const CONFIG_ISSUE_ANSWERED = { ...CONFIG_ISSUE, message: 't:errors.invalid_value.required' };
 
 describe('PluginExceptionFilter', () => {
   let filter: PluginExceptionFilter;
@@ -418,7 +427,7 @@ describe('PluginExceptionFilter', () => {
 
       expect(rendered().getStatus()).toBe(Http.UnprocessableEntity);
       expect(body()['message']).toBe(`t:errors.plugin.${key}`);
-      expect(body()['issues']).toEqual([SCHEMA_ISSUE]);
+      expect(body()['issues']).toEqual([SCHEMA_ISSUE_ANSWERED]);
       expect(Logger.prototype.error).not.toHaveBeenCalled();
     });
 
@@ -442,7 +451,7 @@ describe('PluginExceptionFilter', () => {
       expect(rendered().getStatus()).toBe(Http.InternalServerError);
       expect(body()['message']).toBe('t:errors.plugin.stored_manifest_invalid');
       expect(body()['source']).toBe('active');
-      expect(body()['issues']).toEqual([SCHEMA_ISSUE]);
+      expect(body()['issues']).toEqual([SCHEMA_ISSUE_ANSWERED]);
       expect(Logger.prototype.error).toHaveBeenCalled();
     });
 
@@ -566,7 +575,7 @@ describe('PluginExceptionFilter', () => {
       expect(rendered().getStatus()).toBe(Http.Conflict);
       expect(body()['message']).toBe('t:errors.plugin.unit_config_required');
       expect(body()['slug']).toBe('sample');
-      expect(body()['issues']).toEqual([CONFIG_ISSUE]);
+      expect(body()['issues']).toEqual([CONFIG_ISSUE_ANSWERED]);
     });
 
     // A switch-on refused while the server's settings fail the active schema,
@@ -676,7 +685,7 @@ describe('PluginExceptionFilter', () => {
 
       expect(rendered().getStatus()).toBe(Http.InternalServerError);
       expect(body()['message']).toBe('t:errors.plugin.stored_manifest_invalid');
-      expect(body()['issues']).toEqual([SCHEMA_ISSUE]);
+      expect(body()['issues']).toEqual([SCHEMA_ISSUE_ANSWERED]);
     });
   });
 
@@ -692,7 +701,7 @@ describe('PluginExceptionFilter', () => {
       expect(body()['slug']).toBe('sample');
       // Admin-diagnosable: the re-validation issues describe the plugin's own
       // stored manifest, not infrastructure state — they render (class doc).
-      expect(body()['issues']).toEqual([SCHEMA_ISSUE]);
+      expect(body()['issues']).toEqual([SCHEMA_ISSUE_ANSWERED]);
       // ...and the operator log carries the structured fields, not just the
       // prose message — diagnosable without request replay.
       expect(Logger.prototype.error).toHaveBeenCalledWith(
@@ -728,6 +737,71 @@ describe('PluginExceptionFilter', () => {
     });
   });
 
+  describe("issues in the reader's language (#1173)", () => {
+    const secretIssue: PluginConfigIssue = {
+      path: 'secrets.apiKey',
+      keyword: 'secret-required',
+      message: "Secret 'apiKey' of plugin 'sample' is required and isn't set",
+      params: { name: 'apiKey' },
+    };
+
+    beforeEach(() => {
+      translate.mockImplementation((key: string, { lang }: { lang: string }) => `${lang}:${key}`);
+      filter = new PluginExceptionFilter(
+        { translate } as never,
+        { getLocale: () => 'de' } as never,
+        { getCurrentAbilities, getActingUserId: () => 'user-1' } as never,
+      );
+    });
+
+    it.each([
+      [new PluginInstallManifestError('sample', 'detail', [SCHEMA_ISSUE])],
+      [new PluginUpdateManifestError('sample', 'new', 'detail', [SCHEMA_ISSUE])],
+      [new PluginUpdateManifestError('sample', 'pending', 'detail', [SCHEMA_ISSUE])],
+      [new PluginUpdateManifestError('sample', 'active', 'detail', [SCHEMA_ISSUE])],
+      [new PluginFeatureStateManifestError('sample', 'detail', [SCHEMA_ISSUE])],
+      [new PluginConsentPresentationManifestError('sample', 'detail', [SCHEMA_ISSUE])],
+      [new PluginLifecycleManifestError('sample', 'detail', [SCHEMA_ISSUE])],
+      [new PluginUnitManifestError('sample', 'detail', [SCHEMA_ISSUE])],
+      [new PluginInventoryManifestError('sample', 'detail', [SCHEMA_ISSUE])],
+    ])('translates the manifest issues of %s, and no other field of them', (exception) => {
+      filter.catch(exception, host);
+
+      expect(body()['issues']).toEqual([
+        { ...SCHEMA_ISSUE, message: 'de:errors.plugin_manifest.bge_compat_unsatisfied' },
+      ]);
+    });
+
+    it.each([
+      [new PluginConfigValidationError('sample', [CONFIG_ISSUE, secretIssue])],
+      [new PluginUnitConfigRequiredError('sample', [CONFIG_ISSUE, secretIssue])],
+    ])('translates the settings and secret issues of %s, and no other field of them', (exception) => {
+      filter.catch(exception, host);
+
+      expect(body()['issues']).toEqual([
+        { ...CONFIG_ISSUE, message: 'de:errors.invalid_value.required' },
+        { ...secretIssue, message: 'de:errors.plugin_secret.required' },
+      ]);
+    });
+
+    it.each([
+      [new PluginUnitManifestError('sample', 'detail', [SCHEMA_ISSUE])],
+      [new PluginUpdateManifestError('sample', 'active', 'detail', [SCHEMA_ISSUE])],
+      [new PluginUpdateManifestError('sample', 'pending', 'detail', [SCHEMA_ISSUE])],
+    ])("logs %s with each issue's English text, for the operator", (exception) => {
+      filter.catch(exception, host);
+
+      expect(Logger.prototype.error).toHaveBeenCalledWith(
+        expect.stringContaining(SCHEMA_ISSUE.message),
+        expect.any(String),
+      );
+      expect(Logger.prototype.error).not.toHaveBeenCalledWith(
+        expect.stringContaining('__i18nMessage'),
+        expect.anything(),
+      );
+    });
+  });
+
   describe('delegation', () => {
     it('hands an unmapped error to the base filter untouched', () => {
       // Unreachable through @Catch (every caught class has a mapped ancestor),
@@ -753,7 +827,7 @@ describe('PluginExceptionFilter', () => {
 
       expect(rendered().getStatus()).toBe(Http.UnprocessableEntity);
       expect(body()['message']).toBe('t:errors.plugin.update_manifest');
-      expect(body()['issues']).toEqual([SCHEMA_ISSUE]);
+      expect(body()['issues']).toEqual([SCHEMA_ISSUE_ANSWERED]);
       // The runtime pins `name` as a literal instance field, so the subclass
       // inherits the ancestor's wire code — the dispatch contract stays stable.
       expect(body()['code']).toBe('PLUGIN_UPDATE_MANIFEST');
@@ -844,10 +918,55 @@ describe('PluginExceptionFilter', () => {
       );
     });
 
+    // A server admin who picked a registry entry has no link to check or
+    // correct, so its copy names the plugin registry instead (#1864).
+    it.each([
+      [
+        new PluginArtifactLinkRefusedError('invalid-link', { source: 'registry-entry' }),
+        'artifact_link_refused_invalid_link',
+      ],
+      [
+        new PluginArtifactLinkRefusedError('blocked-by-policy', { source: 'registry-entry' }),
+        'artifact_link_refused_blocked_by_policy',
+      ],
+      [
+        new PluginArtifactLinkRefusedError('redirect-blocked', { source: 'registry-entry' }),
+        'artifact_link_refused_redirect_blocked',
+      ],
+      [
+        new PluginArtifactLinkRefusedError('too-many-redirects', { source: 'registry-entry' }),
+        'artifact_link_refused_too_many_redirects',
+      ],
+      [
+        new PluginArtifactDownloadFailedError('upstream-status', 404, { source: 'registry-entry' }),
+        'artifact_download_failed_upstream_status',
+      ],
+      [
+        new PluginArtifactDownloadFailedError('unreachable', null, { source: 'registry-entry' }),
+        'artifact_download_failed_unreachable',
+      ],
+      [
+        new PluginArtifactDownloadFailedError('timeout', null, { source: 'registry-entry' }),
+        'artifact_download_failed_timeout',
+      ],
+    ])("says it is the plugin registry's link in %s, and sends no source (#1864)", (exception, key) => {
+      filter.catch(exception, host);
+
+      expect(body()['message']).toBe(`t:errors.plugin.${key}_registry_entry`);
+      expect(body()['reason']).toBe(exception.reason);
+      expect(body()).not.toHaveProperty('source');
+    });
+
     it('cuts an archive entry name to 200 characters in the body (#1094)', () => {
       filter.catch(new PluginArchiveRefusedError('unsafe-path', '../'.repeat(300)), host);
 
       expect((body()['entry'] as string).length).toBe(200);
+    });
+
+    it('cuts an archive entry name before a character that crosses the cut (#1173)', () => {
+      filter.catch(new PluginArchiveRefusedError('unsafe-path', `${'x'.repeat(199)}😀`), host);
+
+      expect(body()['entry']).toBe('x'.repeat(199));
     });
 
     it('renders an unknown plugin artifact as 404 with the checksum asked for (#1094)', () => {

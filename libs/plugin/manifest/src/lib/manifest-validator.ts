@@ -15,7 +15,7 @@ import {
   pluginTablePrefix,
   RESERVED_PLUGIN_SLUGS,
 } from './constants.js';
-import type { ManifestIssue, ManifestWarning } from './errors.js';
+import type { DiagnosticParams, ManifestIssue, ManifestWarning } from './errors.js';
 import { ManifestErrorCode, ManifestWarningCode, PluginManifestValidationError } from './errors.js';
 import { isPlainJsonObject } from './is-plain-json-object.js';
 import type { LocalizedString } from './localized-string.js';
@@ -29,6 +29,7 @@ import type {
   PluginSettingsPartBase,
 } from './manifest.types.js';
 import { expandPluginPermissionSlug, PLUGIN_PERMISSION_DELIMITER } from './plugin-permission-slug.js';
+import { schemaIssueParams } from './schema-issue.js';
 import { isCanonicalVersion } from './version-order.js';
 
 export interface ManifestValidationOptions {
@@ -217,8 +218,7 @@ const nextPrereleaseOf = (canonicalVersion: string): string | null => {
   return next !== null && isCanonicalVersion(next) ? next : null;
 };
 
-const buildMetadataHintFor = (canonicalVersion: string): string => {
-  const suggestion = nextPrereleaseOf(canonicalVersion);
+const buildMetadataHintFor = (suggestion: string | null): string => {
   const example = suggestion === null ? '' : `, such as '${suggestion}'`;
 
   return `: build metadata doesn't tell versions apart, so bump a prerelease instead${example}`;
@@ -248,6 +248,7 @@ export const validatePluginManifest = (
         code: ManifestErrorCode.SCHEMA_INVALID,
         path: formatIssuePath(issue.path),
         message: issue.message,
+        params: schemaIssueParams(issue, input),
       })),
     );
   }
@@ -268,24 +269,34 @@ export const validatePluginManifest = (
   const issues: ManifestIssue[] = [];
   const warnings: ManifestWarning[] = [];
   const minReasonLength = options.minReasonLength ?? DEFAULT_MIN_REASON_LENGTH;
-  const push = (code: ManifestErrorCode, path: string, message: string): void => {
-    issues.push({ code, path, message });
+  const push = (code: ManifestErrorCode, path: string, message: string, params: DiagnosticParams): void => {
+    issues.push({ code, path, message, params });
   };
 
   // ── version / bgeCompat ────────────────────────────────────────────
   const canonicalVersion = valid(manifest.version);
 
   if (canonicalVersion === null) {
-    push(ManifestErrorCode.VERSION_INVALID, 'version', `'${manifest.version}' is not a valid semver version`);
+    push(ManifestErrorCode.VERSION_INVALID, 'version', `'${manifest.version}' is not a valid semver version`, {
+      version: manifest.version,
+    });
   } else if (!isCanonicalVersion(manifest.version)) {
     // Writing the version in the form semver prints makes string equality
     // semver equality, which the update path's `===` checks rely on (#318).
-    const buildMetadataHint = manifest.version.includes('+') ? buildMetadataHintFor(canonicalVersion) : '';
+    const hasBuildMetadata = manifest.version.includes('+');
+    const suggestion = hasBuildMetadata ? nextPrereleaseOf(canonicalVersion) : null;
+    const buildMetadataHint = hasBuildMetadata ? buildMetadataHintFor(suggestion) : '';
 
     push(
       ManifestErrorCode.VERSION_NOT_CANONICAL,
       'version',
       `'${manifest.version}' must be written as '${canonicalVersion}'${buildMetadataHint}`,
+      {
+        version: manifest.version,
+        canonical: canonicalVersion,
+        reason: hasBuildMetadata ? 'build-metadata' : 'rewritten',
+        ...(suggestion === null ? {} : { suggestion }),
+      },
     );
   }
 
@@ -294,6 +305,7 @@ export const validatePluginManifest = (
       ManifestErrorCode.BGE_COMPAT_INVALID_RANGE,
       'bgeCompat',
       `'${manifest.bgeCompat}' is not a valid semver range`,
+      { range: manifest.bgeCompat },
     );
   } else if (
     (options.enforceBgeCompat ?? true) &&
@@ -303,6 +315,7 @@ export const validatePluginManifest = (
       ManifestErrorCode.BGE_COMPAT_UNSATISFIED,
       'bgeCompat',
       `BGE ${options.bgeVersion} does not satisfy required range '${manifest.bgeCompat}'`,
+      { range: manifest.bgeCompat, bgeVersion: options.bgeVersion },
     );
   }
 
@@ -312,6 +325,7 @@ export const validatePluginManifest = (
       ManifestErrorCode.SLUG_RESERVED,
       'slug',
       `'${manifest.slug}' is reserved: 'plugin.${manifest.slug}.*' emit namespaces would be ambiguous against the 'plugin.*' lifecycle routing keys for wildcard listeners`,
+      { slug: manifest.slug },
     );
   }
 
@@ -325,6 +339,7 @@ export const validatePluginManifest = (
       ManifestErrorCode.SCOPE_INCOHERENT,
       'config.household',
       'A server-scope plugin has no household switch-on, so no household could hold household settings',
+      { reason: 'household-settings' },
     );
   }
 
@@ -338,6 +353,7 @@ export const validatePluginManifest = (
       ManifestErrorCode.SCOPE_INCOHERENT,
       'config.user',
       'No permission is requested at user scope, so no user can switch the plugin on to hold user settings',
+      { reason: 'user-settings' },
     );
   }
 
@@ -355,6 +371,7 @@ export const validatePluginManifest = (
         ManifestErrorCode.EXECUTION_MODE_UNSUPPORTED,
         'executionMode',
         `This plugin asks to run in its own process, and plugins of the '${manifest.category}' category can't run that way yet.`,
+        { category: manifest.category },
       );
     }
 
@@ -362,6 +379,7 @@ export const validatePluginManifest = (
       warnings.push({
         code: ManifestWarningCode.IN_PROCESS_REQUESTED,
         path: 'executionMode',
+        params: {},
         message:
           "The plugin's author asks to run it inside the server. It runs in its own process unless a server admin chooses otherwise.",
       });
@@ -385,6 +403,7 @@ export const validatePluginManifest = (
           `config.${part}.schema.properties.${name}`,
           `'${name}' is a reserved name: the server removes 'constructor', '__proto__' and 'prototype' from ` +
             'every request, so a setting by that name could never be set; choose another name',
+          { name },
         );
       }
     }
@@ -397,6 +416,7 @@ export const validatePluginManifest = (
           ManifestErrorCode.SECRET_NAME_INVALID,
           path,
           `'${secret.name}' must be camelCase: a lowercase letter, then letters and digits`,
+          { name: secret.name, part },
         );
       }
 
@@ -411,6 +431,7 @@ export const validatePluginManifest = (
           `'${secret.name}' is a reserved name: the server removes 'constructor', '__proto__' and 'prototype' from ` +
             'every request, and a name every JavaScript object already has could shadow one of its members; ' +
             'choose another name',
+          { name: secret.name, part },
         );
       }
 
@@ -419,6 +440,7 @@ export const validatePluginManifest = (
           ManifestErrorCode.SECRET_NAME_SHADOWS_SETTING,
           path,
           `'${secret.name}' is also a property of the ${part} settings schema; a value belongs in one or the other`,
+          { name: secret.name, part },
         );
       }
     });
@@ -430,6 +452,7 @@ export const validatePluginManifest = (
           ManifestErrorCode.SECRET_NAME_DUPLICATE,
           `config.${part}.secrets[${index}].name`,
           `Secret '${name}' is declared more than once in the ${part} settings`,
+          { name, part },
         );
       },
     );
@@ -446,7 +469,9 @@ export const validatePluginManifest = (
 
     for (const tag of tags) {
       if (!isWellFormedBcp47(tag)) {
-        push(ManifestErrorCode.LOCALE_TAG_INVALID, `${field.path}.${tag}`, `'${tag}' is not a well-formed BCP 47 tag`);
+        push(ManifestErrorCode.LOCALE_TAG_INVALID, `${field.path}.${tag}`, `'${tag}' is not a well-formed BCP 47 tag`, {
+          locale: tag,
+        });
       }
     }
 
@@ -459,6 +484,7 @@ export const validatePluginManifest = (
         ManifestErrorCode.LOCALE_DEFAULT_MISSING,
         field.path,
         `Localized map must include the configured default locale '${options.defaultLocale}'`,
+        { locale: options.defaultLocale },
       );
     }
   }
@@ -472,6 +498,7 @@ export const validatePluginManifest = (
       ManifestErrorCode.PERMISSION_DECLARE_DUPLICATE,
       `permissions.declares[${index}]`,
       `'${slug}' declared more than once`,
+      { slug },
     );
   });
 
@@ -509,12 +536,14 @@ export const validatePluginManifest = (
         ManifestErrorCode.PERMISSION_CHECK_SHAPE,
         `${path}.slug`,
         `'${check.slug}' — write bare '<action>:<subject>' slugs; the 'plugin|' envelope is generated at activation and the Phase A 'plugin:' prefix convention is retired. Cross-plugin permission checks are not expressible.`,
+        { slug: check.slug, reason: 'prefixed' },
       );
     } else if (!CORE_PERMISSION_SLUG_PATTERN.test(check.slug)) {
       push(
         ManifestErrorCode.PERMISSION_CHECK_SHAPE,
         `${path}.slug`,
         `'${check.slug}' is neither a declared bare slug nor shaped like a core permission slug (e.g. 'read:game')`,
+        { slug: check.slug, reason: 'malformed' },
       );
     } else {
       externalPermissionChecks.push(check.slug);
@@ -530,6 +559,7 @@ export const validatePluginManifest = (
         ManifestErrorCode.SCOPE_INCOHERENT,
         `${path}.consentScope`,
         `'${check.slug}' requests household-scope consent, but a server-scope plugin has no HouseholdPlugin enable surface to collect it`,
+        { slug: check.slug, reason: 'household-consent' },
       );
     }
 
@@ -538,6 +568,7 @@ export const validatePluginManifest = (
         ManifestErrorCode.FEATURE_REF_UNKNOWN,
         `${path}.feature`,
         `'${check.feature}' does not match any features[].name`,
+        { name: check.feature },
       );
     }
 
@@ -547,6 +578,7 @@ export const validatePluginManifest = (
           ManifestErrorCode.REASON_TRIVIAL,
           `${path}.reason`,
           `Reason must be a meaningful explanation (min ${minReasonLength} chars)`,
+          { minLength: minReasonLength },
         );
       }
     } else {
@@ -556,6 +588,7 @@ export const validatePluginManifest = (
             ManifestErrorCode.REASON_TRIVIAL,
             `${path}.reason.${tag}`,
             `Reason for locale '${tag}' must be a meaningful explanation (min ${minReasonLength} chars)`,
+            { minLength: minReasonLength, locale: tag },
           );
         }
       }
@@ -565,6 +598,7 @@ export const validatePluginManifest = (
       warnings.push({
         code: ManifestWarningCode.REQUIRED_UNIT_SCOPE_PERMISSION,
         path,
+        params: { slug: check.slug, consentScope },
         message:
           `'${check.slug}' is required at '${consentScope}' consent scope: introducing it, or making it required, is an escalation ` +
           'that sends each household or user that has not consented to review pending, so it belongs in a major release (#59)',
@@ -579,6 +613,7 @@ export const validatePluginManifest = (
         ManifestErrorCode.PERMISSION_CHECK_DUPLICATE,
         `permissions.checks[${index}].slug`,
         `'${slug}' requested more than once`,
+        { slug },
       );
     },
   );
@@ -587,7 +622,12 @@ export const validatePluginManifest = (
   eachDuplicate(
     manifest.features.map((feature) => feature.name),
     (name, index) => {
-      push(ManifestErrorCode.FEATURE_NAME_DUPLICATE, `features[${index}].name`, `Feature name '${name}' is duplicated`);
+      push(
+        ManifestErrorCode.FEATURE_NAME_DUPLICATE,
+        `features[${index}].name`,
+        `Feature name '${name}' is duplicated`,
+        { name },
+      );
     },
   );
 
@@ -599,6 +639,7 @@ export const validatePluginManifest = (
           ManifestErrorCode.OUTBOUND_DOMAIN_INVALID,
           `network.outboundDomains[${index}]`,
           `'${domain}' is not a bare lowercase FQDN (no scheme, port, path, wildcard, or IP literal)`,
+          { name: domain },
         );
       }
     });
@@ -608,6 +649,7 @@ export const validatePluginManifest = (
         ManifestErrorCode.OUTBOUND_DOMAIN_DUPLICATE,
         `network.outboundDomains[${index}]`,
         `'${domain}' listed more than once`,
+        { name: domain },
       );
     });
   }
@@ -620,6 +662,7 @@ export const validatePluginManifest = (
         ManifestErrorCode.TOPIC_NAME_DUPLICATE,
         `topics[${index}].name`,
         `Topic '${name}' is declared more than once`,
+        { name },
       );
     },
   );
@@ -632,11 +675,14 @@ export const validatePluginManifest = (
       ManifestErrorCode.EVENT_SUBSCRIBE_DUPLICATE,
       `events.subscribes[${index}]`,
       `'${pattern}' listed more than once`,
+      { name: pattern },
     );
   });
 
   eachDuplicate(manifest.events.emits, (eventName, index) => {
-    push(ManifestErrorCode.EVENT_EMIT_DUPLICATE, `events.emits[${index}]`, `'${eventName}' listed more than once`);
+    push(ManifestErrorCode.EVENT_EMIT_DUPLICATE, `events.emits[${index}]`, `'${eventName}' listed more than once`, {
+      name: eventName,
+    });
   });
 
   manifest.events.emits.forEach((eventName, index) => {
@@ -645,12 +691,14 @@ export const validatePluginManifest = (
         ManifestErrorCode.EVENT_NAME_INVALID,
         `events.emits[${index}]`,
         `'${eventName}' is not a valid dotted event name`,
+        { name: eventName },
       );
     } else if (!eventName.startsWith(emitPrefix)) {
       push(
         ManifestErrorCode.EVENT_EMIT_NAMESPACE,
         `events.emits[${index}]`,
         `Emitted events must be namespaced under '${emitPrefix}'`,
+        { name: eventName, prefix: emitPrefix },
       );
     }
   });
@@ -664,6 +712,7 @@ export const validatePluginManifest = (
         ManifestErrorCode.QUEUE_NAMESPACE,
         `jobs.queues[${index}]`,
         `Queue names must be namespaced under '${queuePrefix}'`,
+        { name: queue, prefix: queuePrefix },
       );
     } else if (!IDENTIFIER_PATTERN.test(queue.slice(queuePrefix.length))) {
       // Kebab-case keeps out `:`, which BullMQ refuses in a queue name, and
@@ -672,12 +721,15 @@ export const validatePluginManifest = (
         ManifestErrorCode.QUEUE_NAME_INVALID,
         `jobs.queues[${index}]`,
         `'${queue}' must be '${queuePrefix}' followed by a kebab-case name`,
+        { name: queue, prefix: queuePrefix },
       );
     }
   });
 
   eachDuplicate(manifest.jobs.queues, (queue, index) => {
-    push(ManifestErrorCode.QUEUE_DUPLICATE, `jobs.queues[${index}]`, `'${queue}' listed more than once`);
+    push(ManifestErrorCode.QUEUE_DUPLICATE, `jobs.queues[${index}]`, `'${queue}' listed more than once`, {
+      name: queue,
+    });
   });
 
   manifest.jobs.schedules.forEach((schedule, index) => {
@@ -686,6 +738,7 @@ export const validatePluginManifest = (
         ManifestErrorCode.SCHEDULE_NAME_INVALID,
         `jobs.schedules[${index}].name`,
         `'${schedule.name}' must be kebab-case`,
+        { name: schedule.name },
       );
     }
 
@@ -696,6 +749,7 @@ export const validatePluginManifest = (
         ManifestErrorCode.CRON_INVALID,
         `jobs.schedules[${index}].cron`,
         `'${schedule.cron}' is not a 5–6 field cron expression (full parse happens at schedule registration)`,
+        { cron: schedule.cron },
       );
     }
   });
@@ -707,6 +761,7 @@ export const validatePluginManifest = (
         ManifestErrorCode.SCHEDULE_NAME_DUPLICATE,
         `jobs.schedules[${index}].name`,
         `Schedule '${name}' is duplicated`,
+        { name },
       );
     },
   );
@@ -722,12 +777,15 @@ export const validatePluginManifest = (
         ManifestErrorCode.OWN_TABLE_PREFIX,
         `storage.ownTables[${index}]`,
         `'${table}' must be snake_case and prefixed with '${tablePrefix}'`,
+        { name: table, prefix: tablePrefix },
       );
     }
   });
 
   eachDuplicate(manifest.storage.ownTables, (table, index) => {
-    push(ManifestErrorCode.OWN_TABLE_DUPLICATE, `storage.ownTables[${index}]`, `'${table}' listed more than once`);
+    push(ManifestErrorCode.OWN_TABLE_DUPLICATE, `storage.ownTables[${index}]`, `'${table}' listed more than once`, {
+      name: table,
+    });
   });
 
   // ── updateCheck (#84 opt-in polling) ─────────────────────────────────
@@ -739,6 +797,7 @@ export const validatePluginManifest = (
         ManifestErrorCode.UPDATE_CHECK_URL_INVALID,
         'updateCheck.url',
         'Update check URL must be a valid https:// URL',
+        {},
       );
     }
   }

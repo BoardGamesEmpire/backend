@@ -61,9 +61,27 @@ export enum ManifestWarningCode {
   REQUIRED_UNIT_SCOPE_PERMISSION_INTRODUCED = 'REQUIRED_UNIT_SCOPE_PERMISSION_INTRODUCED',
 }
 
+/**
+ * One value a diagnostic's message is built from (#1173). Never an object: a
+ * plugin's manifest can put any JSON in a schema, and none of it may reach a
+ * client as one.
+ */
+export type DiagnosticParam = boolean | number | string | readonly string[];
+
+/**
+ * The values behind a diagnostic's `message`, so a reader can say the same
+ * thing in its own words, or in another language, from the code and these
+ * (#1173). Where one code has several texts, `reason` tells them apart.
+ */
+export type DiagnosticParams = Readonly<Record<string, DiagnosticParam>>;
+
 export interface ManifestIssue {
   readonly code: ManifestErrorCode;
+
+  /** English, for logs and `bge-plugin`. The API answers in the reader's language instead (#1173). */
   readonly message: string;
+
+  readonly params: DiagnosticParams;
 
   /** JSON-pointer-ish path into the manifest document, e.g. `permissions.checks[2].reason.de`. */
   readonly path: string;
@@ -71,7 +89,11 @@ export interface ManifestIssue {
 
 export interface ManifestWarning {
   readonly code: ManifestWarningCode;
+
+  /** English, as an issue's is (#1173). */
   readonly message: string;
+
+  readonly params: DiagnosticParams;
   readonly path: string;
 }
 

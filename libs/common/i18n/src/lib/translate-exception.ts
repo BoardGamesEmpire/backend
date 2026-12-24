@@ -7,6 +7,7 @@ import type { ErrorEnvelope } from './error-envelope';
 import { errorEnvelope, reasonPhrase } from './error-envelope';
 import { FALLBACK_LOCALE } from './locale.constants';
 import { renderMarkerOrKey } from './render-marker';
+import { resolveMarkers } from './resolve-markers';
 
 const logger = new Logger('translateException');
 
@@ -38,7 +39,8 @@ export function resolveEdgeLocale(locale: EdgeLocaleSource): string {
  * - a whole-body marker (`throw new NotFoundException(t('errors.…', { … }))`)
  *   becomes the message, rendered in the request locale;
  * - a structured body (a coded refusal's `code`, a quota's `limit`) keeps every
- *   field, and its `message` marker is rendered in place;
+ *   field, and its `message` marker, like any marker inside a field (#1173), is
+ *   rendered in place;
  * - a plain string body (`new BadRequestException('…')` from a library) is the
  *   message as it was.
  *
@@ -79,7 +81,8 @@ export function translateException(
  *   string; a list (a validation 400) is read item by item the same way. No
  *   message at all gives the status's reason phrase, and so does one that is
  *   none of these, which is logged. Every other key, apart from the
- *   envelope's own, becomes a field.
+ *   envelope's own, becomes a field, with any marker nested in it rendered, so
+ *   a list of issues can say each one in the reader's language (#1173).
  *
  * For {@link translateException}, and for an edge component that answers with
  * the envelope itself rather than through an exception (the WebSocket filter).
@@ -101,10 +104,21 @@ export function renderErrorBody(
   if (body !== null && typeof body === 'object') {
     // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- TypeScript has no narrowing from `object` to an indexable record, and the rest takes every other field (#1321)
     const { message, ...fields } = body as Record<string, unknown>;
-    return errorEnvelope(status, renderMessage(status, message, i18n, locale), fields);
+    return errorEnvelope(status, renderMessage(status, message, i18n, locale), renderFields(fields, i18n, locale));
   }
 
   return errorEnvelope(status, reasonPhrase(status));
+}
+
+/** Each field of a body, with every marker nested in it rendered (#1173). */
+function renderFields(
+  fields: Readonly<Record<string, unknown>>,
+  i18n: I18nService<I18nTranslations>,
+  locale: EdgeLocaleSource,
+): Record<string, unknown> {
+  const lang = resolveEdgeLocale(locale);
+
+  return Object.fromEntries(Object.entries(fields).map(([name, value]) => [name, resolveMarkers(value, i18n, lang)]));
 }
 
 function renderMessage(

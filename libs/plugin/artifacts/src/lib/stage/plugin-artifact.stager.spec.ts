@@ -85,6 +85,7 @@ describe('PluginArtifactStager (#1096)', () => {
     code: ManifestWarningCode.IN_PROCESS_REQUESTED,
     path: 'executionMode',
     message: 'The plugin asks to run inside the server.',
+    params: {},
   };
 
   const stageResult = {

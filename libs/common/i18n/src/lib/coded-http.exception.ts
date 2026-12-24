@@ -9,7 +9,9 @@ export interface CodedHttpExceptionOptions {
 
   /**
    * Machine-readable detail beside the message: a quota's `limit`, a permission
-   * catalog refusal's `problems`. A record's status travels as `state`, never
+   * catalog refusal's `problems`. A field may hold `t()` markers at any depth
+   * the edge walks, such as each issue's `message`; the edge renders them with
+   * the body's own message (#1173). A record's status travels as `state`, never
    * `status`: RFC 9457 problem details keep `status` for the HTTP status code
    * (#1114).
    */

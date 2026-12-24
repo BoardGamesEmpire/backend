@@ -1058,6 +1058,60 @@ describe('PluginArtifactReceiver (#1094)', () => {
       expect(await exists(join(root, '.incoming'))).toBe(false);
     });
 
+    // The source picks the copy a server admin reads: a link they typed is
+    // theirs to correct, and the registry entry's is not (#1864).
+    describe.each([
+      ['a posted link', 'given', (url: string) => byLink({ url })],
+      [
+        "a registry entry's link",
+        'registry-entry',
+        (url: string) => {
+          catalog.resolveRelease.mockResolvedValue(listed({ tarballUrl: url }));
+          return fromRegistry();
+        },
+      ],
+    ] as const)('%s that delivers nothing fails with the source %s (#1864)', (_label, source, receive) => {
+      it.each<[string, () => string, new (...args: never[]) => Error, string]>([
+        [
+          'it carries credentials',
+          () => `https://user:token@${HOST}${PATH}`,
+          PluginArtifactLinkRefusedError,
+          'invalid-link',
+        ],
+        [
+          'the outbound HTTP policy refuses it',
+          () => `https://${BLOCKED_HOST}${PATH}`,
+          PluginArtifactLinkRefusedError,
+          'blocked-by-policy',
+        ],
+        [
+          'it answers 404',
+          () => {
+            origin().intercept({ path: PATH }).reply(404, 'gone');
+            return LINK;
+          },
+          PluginArtifactDownloadFailedError,
+          'upstream-status',
+        ],
+        [
+          'it runs out of time',
+          () => {
+            jest
+              .spyOn(http, 'download')
+              .mockRejectedValue(new RequestTimeoutError(LINK, PLUGIN_ARTIFACT_DOWNLOAD_TIMEOUT_MS));
+            return LINK;
+          },
+          PluginArtifactDownloadFailedError,
+          'timeout',
+        ],
+      ])('when %s (#1864)', async (_when, arrange, type, reason) => {
+        const err = await failure(receive(arrange()));
+
+        expect(err).toBeInstanceOf(type);
+        expect(err).toMatchObject({ reason, source });
+      });
+    });
+
     it('a link or an upload still records no registry (#1097)', async () => {
       serve();
 

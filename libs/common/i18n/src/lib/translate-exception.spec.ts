@@ -8,6 +8,7 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { CodedHttpException } from './coded-http.exception';
 import { translateException } from './translate-exception';
 
 describe('translateException', () => {
@@ -271,6 +272,34 @@ describe('translateException', () => {
 
     expect(out.getStatus()).toBe(409);
     expect(out.getResponse()).toEqual({ statusCode: 409, error: 'Conflict', message: 'm', code: 'X' });
+  });
+
+  it('renders a marker nested in a field, in the request locale (#1173)', () => {
+    const original = new CodedHttpException(422, 'PLUGIN_CONFIG_VALIDATION', t('errors.plugin.config_invalid'), {
+      fields: { issues: [{ path: '/a', message: t('errors.game.not_found', { id: '1' }) }] },
+    });
+
+    const out = translateException(original, i18n as never, { getLocale: () => 'de' } as never);
+
+    expect(translate).toHaveBeenCalledWith('errors.game.not_found', { lang: 'de', args: { id: '1' } });
+    expect(out.getResponse()).toEqual({
+      statusCode: 422,
+      error: 'Unprocessable Entity',
+      message: 't:errors.plugin.config_invalid',
+      code: 'PLUGIN_CONFIG_VALIDATION',
+      issues: [{ path: '/a', message: 't:errors.game.not_found' }],
+    });
+  });
+
+  it('keeps a field that holds no marker by reference (#1173)', () => {
+    const issues = [{ path: '/a', message: 'plain' }];
+    const original = new CodedHttpException(422, 'PLUGIN_CONFIG_VALIDATION', t('errors.plugin.config_invalid'), {
+      fields: { issues },
+    });
+
+    const body = translateException(original, i18n as never, auditContext).getResponse();
+
+    expect((body as { issues: unknown }).issues).toBe(issues);
   });
 
   it("keeps a plain exception's cause across the re-issue (#1260)", () => {
