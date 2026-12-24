@@ -58,7 +58,14 @@ export function configDocumentIssues(
   configSchema.assertUsable(target);
 
   if (!isPlainJsonObject(document)) {
-    return [{ path: '', keyword: 'type', message: 'the stored settings are not a JSON object' }];
+    return [
+      {
+        path: '',
+        keyword: 'type',
+        message: 'the stored settings are not a JSON object',
+        params: { types: ['object'] },
+      },
+    ];
   }
 
   return configSchema.validate({ ...target, config: document });

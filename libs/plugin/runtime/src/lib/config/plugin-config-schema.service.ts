@@ -5,6 +5,8 @@ import Ajv2020 from 'ajv/dist/2020';
 import { createHash } from 'node:crypto';
 import type { PluginConfigIssue } from './config-schema.errors';
 import { PluginConfigSchemaUnusableError } from './config-schema.errors';
+import { settingsIssueOf } from './settings-issue';
+import { limitedIssues } from './settings-issue-limit';
 
 export interface PluginConfigValidationInput {
   readonly config: Record<string, unknown>;
@@ -84,7 +86,8 @@ export class PluginConfigSchemaService {
   }
 
   /**
-   * Returns every violation (empty when the payload conforms); throws
+   * Returns every violation, up to `SETTINGS_ISSUES_MAX` and then an issue
+   * that says there are more (empty when the payload conforms); throws
    * `PluginConfigSchemaUnusableError` when the schema cannot compile.
    *
    * A validator that throws on a payload answers one root issue, not the
@@ -107,11 +110,7 @@ export class PluginConfigSchemaService {
       return [];
     }
 
-    return (validator.errors ?? []).map((error): PluginConfigIssue => ({
-      path: error.instancePath,
-      keyword: error.keyword,
-      message: error.message ?? error.keyword,
-    }));
+    return limitedIssues(validator.errors ?? [], settingsIssueOf);
   }
 
   private compiledValidator(input: Omit<PluginConfigValidationInput, 'config'>): ValidateFunction {
@@ -164,6 +163,7 @@ const UNCHECKABLE_PAYLOAD: PluginConfigIssue = {
   path: '',
   keyword: 'uncheckable',
   message: 'the settings could not be checked against the schema',
+  params: {},
 };
 
 const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));

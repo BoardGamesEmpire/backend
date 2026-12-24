@@ -17,11 +17,13 @@ describe('missingSecretIssues (#581)', () => {
         path: 'secrets.apiKey',
         keyword: 'secret-required',
         message: "Secret 'apiKey' of plugin 'demo-sink' is required and isn't set",
+        params: { name: 'apiKey' },
       },
       {
         path: 'secrets.token',
         keyword: 'secret-required',
         message: "Secret 'token' of plugin 'demo-sink' is required and isn't set",
+        params: { name: 'token' },
       },
     ]);
   });

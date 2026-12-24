@@ -44,6 +44,7 @@ export const compareUnitConsentRequirements = (
     warnings.push({
       code: ManifestWarningCode.REQUIRED_UNIT_SCOPE_PERMISSION_INTRODUCED,
       path: `permissions.checks[${index}]`,
+      params: { slug: check.slug, consentScope: check.consentScope, majorBumped },
       message:
         `'${check.slug}' is newly required at '${check.consentScope}' consent scope. This is an escalation: ` +
         'each household or user that has not consented to it goes to review pending, and the plugin runs for them ' +

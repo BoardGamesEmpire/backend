@@ -180,7 +180,9 @@ describe('validatePluginManifest', () => {
     ])('refuses %p, which semver reads but writes differently, naming the form to write (#318)', (version, message) => {
       const error = expectRejection(manifest({ version }), ManifestErrorCode.VERSION_NOT_CANONICAL);
 
-      expect(error.issues).toContainEqual({ code: ManifestErrorCode.VERSION_NOT_CANONICAL, message, path: 'version' });
+      expect(error.issues).toContainEqual(
+        expect.objectContaining({ code: ManifestErrorCode.VERSION_NOT_CANONICAL, message, path: 'version' }),
+      );
     });
 
     it('reports a version semver cannot read once, as VERSION_INVALID only (#318)', () => {
@@ -674,6 +676,7 @@ describe('validatePluginManifest', () => {
           {
             code: ManifestErrorCode.EXECUTION_MODE_UNSUPPORTED,
             path: 'executionMode',
+            params: { category: 'feedback-sink' },
             message:
               "This plugin asks to run in its own process, and plugins of the 'feedback-sink' category can't run that way yet.",
           },
@@ -720,6 +723,7 @@ describe('validatePluginManifest', () => {
         {
           code: ManifestWarningCode.IN_PROCESS_REQUESTED,
           path: 'executionMode',
+          params: {},
           message:
             "The plugin's author asks to run it inside the server. It runs in its own process unless a server admin chooses otherwise.",
         },

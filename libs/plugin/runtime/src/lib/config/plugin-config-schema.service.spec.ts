@@ -1,6 +1,7 @@
 import Ajv2020 from 'ajv/dist/2020';
 import { PluginConfigSchemaUnusableError } from './config-schema.errors';
 import { PluginConfigSchemaService } from './plugin-config-schema.service';
+import { SETTINGS_ISSUES_MAX } from './settings-issue-limit';
 
 describe('PluginConfigSchemaService', () => {
   let service: PluginConfigSchemaService;
@@ -83,6 +84,36 @@ describe('PluginConfigSchemaService', () => {
     });
   });
 
+  describe('a payload with more violations than one answer lists (#1173)', () => {
+    const schema = { properties: { zones: { items: { enum: Intl.supportedValuesOf('timeZone') } } } };
+
+    it('lists every one up to the limit', () => {
+      const issues = validate(schema, { zones: new Array(SETTINGS_ISSUES_MAX).fill(1) });
+
+      expect(issues).toHaveLength(SETTINGS_ISSUES_MAX);
+      expect(issues.every((issue) => issue.keyword === 'enum')).toBe(true);
+    });
+
+    it('stops at the limit, and says there are more', () => {
+      const issues = validate(schema, { zones: new Array(SETTINGS_ISSUES_MAX + 1).fill(1) });
+
+      expect(issues).toHaveLength(SETTINGS_ISSUES_MAX + 1);
+      expect(issues.at(-1)).toEqual({
+        path: '',
+        keyword: 'more-issues',
+        message: `only the first ${SETTINGS_ISSUES_MAX} problems are listed`,
+        params: { limit: SETTINGS_ISSUES_MAX },
+      });
+    });
+
+    // The most items a request body has room for, each refused by a long enum.
+    it('answers a body full of refused items with a small list', () => {
+      const issues = validate(schema, { zones: new Array(125_000).fill(1) });
+
+      expect(JSON.stringify(issues).length).toBeLessThan(100_000);
+    });
+  });
+
   describe('a payload the validator cannot get through (#1151)', () => {
     // A schema that refers to itself is run once per level of the payload, so
     // a payload nested deep enough overflows the stack inside the validator.
@@ -103,7 +134,12 @@ describe('PluginConfigSchemaService', () => {
 
     it('answers one root issue instead of the throw, and still judges the next payload', () => {
       expect(validate(recursive, nested(200_000))).toEqual([
-        { path: '', keyword: 'uncheckable', message: 'the settings could not be checked against the schema' },
+        {
+          path: '',
+          keyword: 'uncheckable',
+          message: 'the settings could not be checked against the schema',
+          params: {},
+        },
       ]);
 
       // The schema is as usable as it was: the answer was about that payload.

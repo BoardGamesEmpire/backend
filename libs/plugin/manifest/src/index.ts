@@ -12,6 +12,8 @@ export * from './lib/manifest.types.js';
 export * from './lib/plugin-admin-permissions.js';
 export * from './lib/plugin-permission-slug.js';
 export * from './lib/registry-index.js';
+export * from './lib/schema-issue.js';
 export * from './lib/testing/manifest-fixture.js';
+export * from './lib/testing/manifest-issue-cases.js';
 export * from './lib/unit-consent-comparison.js';
 export * from './lib/version-order.js';

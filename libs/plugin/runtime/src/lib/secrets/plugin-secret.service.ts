@@ -5,6 +5,7 @@ import type { PluginSecretDeclaration } from '@boardgamesempire/plugin-manifest'
 import { PLUGIN_SECRET_MAX_LENGTH } from '@boardgamesempire/plugin-manifest';
 import { Injectable } from '@nestjs/common';
 import type { PluginConfigIssue } from '../config/config-schema.errors';
+import { limitedIssues } from '../config/settings-issue-limit';
 import type { PluginSecretTimestamps } from '../events/plugin.events';
 import type { PluginSecretIssueKeyword } from './plugin-secret.errors';
 import { pluginSecretIssue } from './plugin-secret.errors';
@@ -101,7 +102,8 @@ export class PluginSecretService {
    * required property can't be left out of the document that replaces it: a
    * write never takes away what the unit needs to be served. A value is a
    * non-empty string of at most `PLUGIN_SECRET_MAX_LENGTH` characters.
-   * Messages name the secret, never the value.
+   * Messages name the secret, never the value. At most `SETTINGS_ISSUES_MAX`
+   * are listed, then an issue that says there are more.
    */
   validateChanges(
     slug: string,
@@ -109,17 +111,17 @@ export class PluginSecretService {
     changes: Readonly<Record<string, unknown>>,
   ): readonly PluginConfigIssue[] {
     const declarations = new Map(declared.map((secret) => [secret.name, secret]));
-    const issues: PluginConfigIssue[] = [];
+    const refused: { readonly keyword: PluginSecretIssueKeyword; readonly name: string }[] = [];
 
     for (const [name, value] of Object.entries(changes)) {
       const declaration = declarations.get(name);
       const keyword = declaration === undefined ? 'secret-undeclared' : valueIssueOf(value, declaration.required);
       if (keyword !== null) {
-        issues.push(pluginSecretIssue(slug, name, keyword));
+        refused.push({ keyword, name });
       }
     }
 
-    return issues;
+    return limitedIssues(refused, ({ keyword, name }) => pluginSecretIssue(slug, name, keyword));
   }
 
   /**

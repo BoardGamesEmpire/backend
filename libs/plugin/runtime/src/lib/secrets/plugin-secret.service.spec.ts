@@ -4,6 +4,7 @@ import { EncryptionService } from '@bge/services';
 import type { PluginSecretDeclaration } from '@boardgamesempire/plugin-manifest';
 import { PLUGIN_SECRET_MAX_LENGTH } from '@boardgamesempire/plugin-manifest';
 import { Logger } from '@nestjs/common';
+import { SETTINGS_ISSUES_MAX } from '../config/settings-issue-limit';
 import { changedSecretNames, PluginSecretService, secretTimestampsOf } from './plugin-secret.service';
 
 /** One `plugin_secrets` row as the fake table holds it. */
@@ -354,23 +355,31 @@ describe('PluginSecretService (#581)', () => {
 
     // The last column is the sent value as text, which no issue may repeat.
     it.each([
-      ['an undeclared name', { password: 'hunter2' }, 'password', 'secret-undeclared', 'hunter2'],
-      ['an undeclared name, even to clear it', { password: null }, 'password', 'secret-undeclared', 'null'],
-      ['a number', { apiKey: 51_234 }, 'apiKey', 'secret-not-string', '51234'],
-      ['an object', { apiKey: { value: 'hunter2' } }, 'apiKey', 'secret-not-string', 'hunter2'],
-      ['an empty string', { apiKey: '' }, 'apiKey', 'secret-empty', null],
-      ['a clear of a required secret', { apiKey: null }, 'apiKey', 'secret-required-clear', null],
+      ['an undeclared name', { password: 'hunter2' }, 'password', 'secret-undeclared', {}, 'hunter2'],
+      ['an undeclared name, even to clear it', { password: null }, 'password', 'secret-undeclared', {}, 'null'],
+      ['a number', { apiKey: 51_234 }, 'apiKey', 'secret-not-string', {}, '51234'],
+      ['an object', { apiKey: { value: 'hunter2' } }, 'apiKey', 'secret-not-string', {}, 'hunter2'],
+      ['an empty string', { apiKey: '' }, 'apiKey', 'secret-empty', {}, null],
+      ['a clear of a required secret', { apiKey: null }, 'apiKey', 'secret-required-clear', {}, null],
       [
         `a value over ${PLUGIN_SECRET_MAX_LENGTH} characters`,
         { apiKey: tooLong },
         'apiKey',
         'secret-too-long',
+        { maxLength: PLUGIN_SECRET_MAX_LENGTH },
         tooLong,
       ],
-    ])('refuses %s (#581)', (_case, changes, name, keyword, valueText) => {
+    ])('refuses %s (#581)', (_case, changes, name, keyword, params, valueText) => {
       const issues = service.validateChanges('discord-notify', declared, changes);
 
-      expect(issues).toEqual([{ path: `secrets.${name}`, keyword, message: expect.stringContaining(name) }]);
+      expect(issues).toEqual([
+        {
+          path: `secrets.${name}`,
+          keyword,
+          message: expect.stringContaining(name),
+          params: { name, ...params },
+        },
+      ]);
       if (valueText !== null) {
         expect(JSON.stringify(issues)).not.toContain(valueText);
       }
@@ -406,6 +415,16 @@ describe('PluginSecretService (#581)', () => {
       expect(
         service.validateChanges('discord-notify', declared, { apiKey: '', webhookUrl: 5, other: 'x' }),
       ).toHaveLength(3);
+    });
+
+    // An undeclared name is a few bytes to send, and its issue is hundreds.
+    it('stops at the limit, and says there are more (#1173)', () => {
+      const names = Array.from({ length: SETTINGS_ISSUES_MAX + 1 }, (_, index) => [`s${index}`, 'x']);
+
+      const issues = service.validateChanges('discord-notify', declared, Object.fromEntries(names));
+
+      expect(issues).toHaveLength(SETTINGS_ISSUES_MAX + 1);
+      expect(issues.at(-1)).toMatchObject({ keyword: 'more-issues', path: '' });
     });
   });
 

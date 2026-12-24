@@ -94,6 +94,7 @@ const SCHEMA_ISSUE: ManifestIssue = {
   code: ManifestErrorCode.BGE_COMPAT_UNSATISFIED,
   path: 'bgeCompat',
   message: 'range not satisfied',
+  params: { range: '>=2.0.0', bgeVersion: '1.0.0' },
 };
 
 const TOMBSTONED_AT = new Date('2026-08-01T00:00:00.000Z');
@@ -105,6 +106,7 @@ const CONFIG_ISSUE: PluginConfigIssue = {
   path: '/webhookUrl',
   keyword: 'required',
   message: "must have required property 'webhookUrl'",
+  params: {},
 };
 
 describe('PluginExceptionFilter', () => {

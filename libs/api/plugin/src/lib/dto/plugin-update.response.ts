@@ -12,7 +12,7 @@ import type {
   UpdateEscalation,
   UpdateEscalationComparison,
 } from '@bge/plugin';
-import type { ManifestWarning, PluginConsentScopeValue } from '@boardgamesempire/plugin-manifest';
+import type { DiagnosticParams, ManifestWarning, PluginConsentScopeValue } from '@boardgamesempire/plugin-manifest';
 import { ManifestWarningCode, PLUGIN_CONSENT_SCOPES } from '@boardgamesempire/plugin-manifest';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { PluginInventoryDetailDto } from './plugin-inventory.response';
@@ -270,6 +270,20 @@ export class ManifestWarningDto implements ManifestWarning {
 
   @ApiProperty()
   message!: string;
+
+  @ApiProperty({
+    type: 'object',
+    additionalProperties: {
+      oneOf: [
+        { type: 'string' },
+        { type: 'number' },
+        { type: 'boolean' },
+        { type: 'array', items: { type: 'string' } },
+      ],
+    },
+    description: 'The values the message is built from (#1173): text, numbers, booleans and lists of text',
+  })
+  params!: DiagnosticParams;
 }
 
 /** What staging an update from a plugin artifact answers, whether it was activated at once or staged (#1096). */

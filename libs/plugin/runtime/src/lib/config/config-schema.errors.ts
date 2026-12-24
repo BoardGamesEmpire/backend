@@ -1,4 +1,4 @@
-import type { PluginSettingsPart } from '@boardgamesempire/plugin-manifest';
+import type { DiagnosticParams, PluginSettingsPart } from '@boardgamesempire/plugin-manifest';
 
 /**
  * Typed failures for settings-payload validation against the schema of a
@@ -14,13 +14,22 @@ import type { PluginSettingsPart } from '@boardgamesempire/plugin-manifest';
 
 /**
  * One issue with submitted settings. For a schema violation, `path` is a JSON
- * pointer into the document, '' for the root. For a plugin secret, it is
+ * pointer into the document, '' for the root. It points at the setting the
+ * issue is about, one that is missing or that the schema doesn't know
+ * included, so a form can show the message beside that field and tell a screen
+ * reader which field it belongs to (#1173). For a plugin secret, it is
  * `secrets.<name>` and the keyword starts with `secret-` (#581): no JSON
  * pointer can equal it, since a pointer starts with `/` or is empty.
  */
 export interface PluginConfigIssue {
   readonly keyword: string;
+
+  /** English, for logs. The API answers in the reader's language instead (#1173). */
   readonly message: string;
+
+  /** The values the message is built from (#1173). */
+  readonly params: DiagnosticParams;
+
   readonly path: string;
 }
 

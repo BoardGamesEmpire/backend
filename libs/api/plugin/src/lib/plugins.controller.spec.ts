@@ -801,6 +801,7 @@ describe('PluginsController (delegation)', () => {
         code: ManifestWarningCode.IN_PROCESS_REQUESTED,
         path: 'executionMode',
         message: 'The plugin asks to run inside the server.',
+        params: {},
       };
       stager.stage.mockResolvedValue({
         plugin: STAGED_ROW,

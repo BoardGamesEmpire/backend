@@ -1742,7 +1742,7 @@ describe('PluginLoaderService', () => {
       // The rule's judgement finds an issue, the reason's second look finds none.
       jest
         .spyOn(configSchema, 'validate')
-        .mockReturnValueOnce([{ path: '', keyword: 'required', message: 'is required' }])
+        .mockReturnValueOnce([{ path: '', keyword: 'required', message: 'is required', params: {} }])
         .mockReturnValueOnce([]);
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
 
@@ -1765,7 +1765,7 @@ describe('PluginLoaderService', () => {
       validateMock.mockReturnValue(validatedWith(requiringSchema));
       jest
         .spyOn(configSchema, 'validate')
-        .mockReturnValueOnce([{ path: '', keyword: 'required', message: 'is required' }])
+        .mockReturnValueOnce([{ path: '', keyword: 'required', message: 'is required', params: {} }])
         .mockImplementationOnce(() => {
           throw new Error('validator broke');
         });
