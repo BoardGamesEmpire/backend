@@ -9,9 +9,9 @@ import type { ThrottleState } from '../utils/throttle-decision';
  * games.
  */
 export enum ImportJobOrigin {
-  /** The game the import request asked for. */
+  /** A game the import request asked for. */
   Requested = 'Requested',
-  /** An expansion chosen with the requested game. */
+  /** An expansion chosen with a requested game. */
   ChosenExpansion = 'ChosenExpansion',
   /** A base game the server added because a game in the batch needed it. */
   AddedBaseGame = 'AddedBaseGame',
@@ -20,7 +20,7 @@ export enum ImportJobOrigin {
 /**
  * Common fields shared by every job in the import flow. The DB Job row
  * is the user-facing tracking entity; one row per game-being-imported
- * (the requested game, each chosen expansion, and any added base game).
+ * (each requested game, chosen expansion and added base game).
  */
 interface JobContext {
   /**
@@ -75,10 +75,6 @@ export interface GameFetchJobPayload extends JobContext {
   throttle?: ThrottleState;
 }
 
-export interface ExpansionFetchJobPayload extends GameFetchJobPayload {
-  requestedExternalId: string;
-}
-
 /**
  * Payload for GameImport / ExpansionImport jobs. The import processor reads
  * the game's GameData from its fetch child's return value, or from
@@ -86,8 +82,8 @@ export interface ExpansionFetchJobPayload extends GameFetchJobPayload {
  */
 export interface GameImportJobPayload extends JobContext {
   /**
-   * External ids of expansions to co-import once this base game persists.
-   * Base jobs only. The base import processor spawns one expansion flow per id
+   * External ids of the expansions chosen with this requested game, imported
+   * once it persists. The import processor spawns one expansion flow per id
    * *after* the base source exists, so expansions never run before their base
    * (the ordering bug this replaces). Empty/absent on expansion jobs.
    */
@@ -104,8 +100,8 @@ export interface GameImportJobPayload extends JobContext {
   gameData?: GameData;
 
   /**
-   * Locale forwarded to the expansion fetch jobs this base spawns. Base jobs
-   * only; expansion fetch payloads carry their own locale directly.
+   * Locale forwarded to the fetch jobs of the expansions this requested game
+   * spawns. Requested games only; expansion fetch payloads carry their own locale directly.
    */
   locale?: string;
 }
@@ -145,15 +141,6 @@ export interface BatchedFetchJobPayload {
   userId: string | null;
 }
 
-export interface ExpansionImportJobPayload extends GameImportJobPayload {
-  /**
-   * External id of the requested game this expansion was chosen with, on the
-   * same DataGateway. Linked as its base game only when the DataGateway names
-   * none (#971).
-   */
-  requestedExternalId: string;
-}
-
 /**
  * PlatformGame ids created/resolved for the imported game — one per
  * platform the gateway reported. Collections (and everything else
@@ -169,7 +156,9 @@ export interface PlatformGameRef {
 export interface ImportJobResult {
   /**
    * The base games the game is linked to, in the order its DataGateway named
-   * them. Empty for a game linked to none (#971).
+   * them. Empty for a game linked to none (#971). A requested game that chose
+   * it is one of them only once stored, and makes the link itself when it is
+   * stored later (#122).
    */
   baseGameIds: string[];
 
@@ -189,8 +178,9 @@ export interface ImportJobResult {
 
   /**
    * True when the game is an add-on (an expansion, DLC, mod, standalone
-   * expansion or accessory) with a base game: linked to one, or missing the
-   * one it needs and adding it to the batch (#971).
+   * expansion or accessory) with a base game: linked to one, missing the one
+   * it needs and adding it to the batch (#971), or chosen with a requested game
+   * that is still to be stored (#122).
    */
   isExpansion: boolean;
 
@@ -235,7 +225,6 @@ export interface PersistedJobFailure {
  * batchId occurrenceId, in-process listeners must tolerate a duplicate.
  */
 export interface ImportBatchCompletedEvent {
-  baseJobId: string;
   batchId: string;
   correlationId: string;
   counts: ImportBatchCounts;

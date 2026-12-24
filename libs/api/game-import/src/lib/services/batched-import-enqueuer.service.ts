@@ -14,7 +14,7 @@ import type {
   GameImportJobPayload,
 } from '../interfaces/import-job.interface';
 import { ImportJobOrigin } from '../interfaces/import-job.interface';
-import { idempotencyKeyFor } from '../utils/idempotency-key';
+import { importJobKey } from '../utils/idempotency-key';
 
 /** Many games of one DataGateway to import, such as a sync's (#928). */
 export interface BatchedImportInput {
@@ -173,7 +173,7 @@ export class BatchedImportEnqueuerService {
             userId: input.userId,
             batchId: batchIds[index],
             parentJobId: null,
-            idempotencyKey: idempotencyKeyFor(batchIds[index], 'base', externalId),
+            idempotencyKey: importJobKey(batchIds[index], input.gatewayId, externalId),
             payload: {
               correlationId: input.correlationId,
               gatewayId: input.gatewayId,

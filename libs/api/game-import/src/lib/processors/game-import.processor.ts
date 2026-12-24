@@ -1,5 +1,6 @@
 import type { ContentFormat } from '@bge/database';
 import { DatabaseService, JobStatus, Prisma } from '@bge/database';
+import { logFailure } from '@bge/logger';
 import { ActorAwareWorkerHost, extractJobMeta } from '@bge/queue-actor-context';
 import { guardWorkerEvent } from '@bge/utils';
 import { WebhookEventType, webhookEnvelope } from '@bge/webhooks';
@@ -10,18 +11,19 @@ import { Job } from 'bullmq';
 import { JobNames, QueueNames } from '../constants/queue.constants';
 import { ImportJobCompletedEvent } from '../events/import.events';
 import type {
-  ExpansionImportJobPayload,
   GameImportJobPayload,
   ImportJobResult,
   PersistedJobFailure,
   PersistedJobResult,
 } from '../interfaces/import-job.interface';
 import { ImportJobOrigin } from '../interfaces/import-job.interface';
+import { BaseGameLinkService } from '../services/base-game-link.service';
 import { ImportBatchCompletionService } from '../services/batch-completion.service';
 import { ExpansionSpawnerService } from '../services/expansion-spawner.service';
 import { GameUpsertService } from '../services/game.service';
 import { emitJobFailedEvents } from '../utils/emit-job-failed';
 import { extractGameDataFromChildren } from '../utils/extract-game-data';
+import { ImportJobGoneError } from '../utils/import-job-gone.error';
 import { isFinalFailure } from '../utils/is-final-failure';
 import { ImportErrorCode, importErrorMessage, sanitizeImportError } from '../utils/sanitize-import-error';
 
@@ -37,10 +39,7 @@ import { ImportErrorCode, importErrorMessage, sanitizeImportError } from '../uti
  * finish in doesn't matter.
  */
 @Processor(QueueNames.GamesImport)
-export class GameImportProcessor extends ActorAwareWorkerHost<
-  GameImportJobPayload | ExpansionImportJobPayload,
-  ImportJobResult
-> {
+export class GameImportProcessor extends ActorAwareWorkerHost<GameImportJobPayload, ImportJobResult> {
   private readonly logger = new Logger(GameImportProcessor.name);
 
   constructor(
@@ -49,11 +48,12 @@ export class GameImportProcessor extends ActorAwareWorkerHost<
     private readonly events: EventEmitter2,
     private readonly batchCompletion: ImportBatchCompletionService,
     private readonly expansionSpawner: ExpansionSpawnerService,
+    private readonly baseGameLinks: BaseGameLinkService,
   ) {
     super();
   }
 
-  protected processJob(job: Job<GameImportJobPayload | ExpansionImportJobPayload>): Promise<ImportJobResult> {
+  protected processJob(job: Job<GameImportJobPayload>): Promise<ImportJobResult> {
     switch (job.name) {
       case JobNames.GameImport:
       case JobNames.ExpansionImport: {
@@ -66,7 +66,7 @@ export class GameImportProcessor extends ActorAwareWorkerHost<
     }
   }
 
-  private async processImport(job: Job<GameImportJobPayload | ExpansionImportJobPayload>): Promise<ImportJobResult> {
+  private async processImport(job: Job<GameImportJobPayload>): Promise<ImportJobResult> {
     const initiatedAt = new Date();
     const { jobId, batchId, gatewayId, origin } = job.data;
 
@@ -83,19 +83,23 @@ export class GameImportProcessor extends ActorAwareWorkerHost<
     // own bullmqJobId — it must not re-stamp startedAt, or the true start time
     // (which JobStarted semantics and the status endpoints report) would shift
     // later to when this parent job ran.
-    await this.markRunning(jobId, job.id!.toString());
+    const running = await this.markRunning(jobId, job.id!.toString());
+    if (running.count === 0) {
+      await this.assertRowExists(jobId);
+    }
 
     const contentFormat = await this.contentFormatOf(gatewayId);
-    // A chosen expansion falls back on the requested game as its base game
-    // when its DataGateway names none (#971).
-    const result = await this.gameUpsert.upsert(
-      gameData,
+    // Asked of the batch, not read off this job: a game has one job however
+    // many requested games chose it, and its origin is only the first reason
+    // the batch had for it (#122).
+    const chosenWith = await this.expansionSpawner.requestedGamesThatChose({
+      batchId,
+      externalId: job.data.externalId,
       gatewayId,
-      contentFormat,
-      origin === ImportJobOrigin.ChosenExpansion && 'requestedExternalId' in job.data
-        ? job.data.requestedExternalId
-        : undefined,
-    );
+    });
+    const upserted = await this.gameUpsert.upsert(gameData, gatewayId, contentFormat, {
+      fallbackBaseExternalIds: chosenWith,
+    });
 
     // The requested game's GameSource now exists, so the expansions chosen
     // with it can fall back on it. Spawn their flows BEFORE marking it
@@ -104,22 +108,33 @@ export class GameImportProcessor extends ActorAwareWorkerHost<
     // Idempotent, so a retry after a mid-spawn crash converges rather than
     // duplicating work.
     if (origin === ImportJobOrigin.Requested) {
+      await this.linkImportedExpansions(job.data);
       await this.spawnExpansions(job);
     }
 
     // A game that needs a base game the game catalog lacks adds it to the
     // batch, before Completed for the same reason. Only the games the request
-    // named do: an added base game never adds another (#971).
-    if (result.baseGameToAdd && origin !== ImportJobOrigin.AddedBaseGame) {
-      await this.spawnBaseGame(job, result.baseGameToAdd);
+    // named do: an added base game never adds another (#971), unless a
+    // requested game chose it too (#122).
+    const isNamedByRequest = origin !== ImportJobOrigin.AddedBaseGame || chosenWith.length > 0;
+    if (upserted.baseGameToAdd && isNamedByRequest) {
+      await this.spawnBaseGame(job, upserted.baseGameToAdd);
     }
 
     const completed = await this.markCompleted(jobId, {
-      gameId: result.gameId,
+      gameId: upserted.gameId,
       gameTitle: gameData.title,
       thumbnail: gameData.thumbnailUrl ?? null,
-      platformGames: result.platformGames,
+      platformGames: upserted.platformGames,
     });
+
+    // Base games found only now are part of the answer too, so the events
+    // name every one the game is linked to when they go out (#122).
+    const foundSince = chosenWith.length > 0 ? await this.linkToGamesThatChose(job.data, chosenWith) : [];
+    const result: ImportJobResult = {
+      ...upserted,
+      baseGameIds: [...new Set([...upserted.baseGameIds, ...foundSince])],
+    };
 
     if (completed.count === 0) {
       // The row was already terminal — e.g. cancelled by its base's failure
@@ -160,6 +175,20 @@ export class GameImportProcessor extends ActorAwareWorkerHost<
   }
 
   /**
+   * Throws when the job's row is gone, rather than finished: its batch was
+   * deleted after Redis took the job. Importing the game would announce
+   * nothing, and asking for it again would then read as a re-import and
+   * announce nothing either (#122).
+   */
+  private async assertRowExists(jobId: string): Promise<void> {
+    const row = await this.db.job.findUnique({ where: { id: jobId }, select: { id: true } });
+
+    if (row === null) {
+      throw new ImportJobGoneError(jobId);
+    }
+  }
+
+  /**
    * The content format the DataGateway's free text arrives in, as its last
    * interview stored it. Null when it declared none, or when its row is gone,
    * and the text is then read as plain text.
@@ -171,6 +200,57 @@ export class GameImportProcessor extends ActorAwareWorkerHost<
     });
 
     return gateway?.contentFormat ?? null;
+  }
+
+  /**
+   * Links a just-persisted requested game to the expansions chosen with it
+   * that its batch imported first. One still to be imported is passed over: it
+   * looks for this game itself, with what its DataGateway says of it now
+   * (#122).
+   */
+  private async linkImportedExpansions(data: GameImportJobPayload): Promise<void> {
+    const { batchId, externalId, gatewayId } = data;
+    const imported = await this.expansionSpawner.importedGames({
+      batchId,
+      externalIds: data.expansionExternalIds ?? [],
+      gatewayId,
+    });
+
+    if (imported.length > 0) {
+      await this.baseGameLinks.linkChosen({
+        baseExternalIds: [externalId],
+        expansionExternalIds: imported,
+        gatewayId,
+      });
+    }
+  }
+
+  /**
+   * Looks once more for the requested games that chose this one, now that its
+   * row is Completed. Until then they pass it over (`linkImportedExpansions`),
+   * so one stored since the import looked for it would go unlinked. Whichever
+   * of the two is last to say it is done finds the other (#122). Answers the
+   * game ids of those it is linked to.
+   *
+   * Never throws: the row is Completed, so the import's events must still go
+   * out, and no retry would send them.
+   */
+  private async linkToGamesThatChose(data: GameImportJobPayload, chosenWith: readonly string[]): Promise<string[]> {
+    const { externalId, gatewayId, jobId } = data;
+
+    try {
+      const links = await this.baseGameLinks.linkChosen({
+        baseExternalIds: chosenWith,
+        expansionExternalIds: [externalId],
+        gatewayId,
+      });
+
+      return links.map(({ baseGameId }) => baseGameId);
+    } catch (error) {
+      logFailure(this.logger, `Could not link jobId=${jobId} to the games it was chosen with`, error);
+
+      return [];
+    }
   }
 
   /**
@@ -198,11 +278,10 @@ export class GameImportProcessor extends ActorAwareWorkerHost<
     await this.expansionSpawner.spawn(
       {
         background: data.background,
-        baseJobId: data.jobId,
+        parentJobId: data.jobId,
         batchId: data.batchId,
         correlationId: data.correlationId,
         gatewayId: data.gatewayId,
-        requestedExternalId: data.externalId,
         expansionExternalIds,
         locale: data.locale,
         initiatorType: data.initiatorType,
@@ -241,7 +320,7 @@ export class GameImportProcessor extends ActorAwareWorkerHost<
   }
 
   @OnWorkerEvent('failed')
-  async onFailed(job: Job<GameImportJobPayload | ExpansionImportJobPayload>, error: Error): Promise<void> {
+  async onFailed(job: Job<GameImportJobPayload>, error: Error): Promise<void> {
     const { jobId, batchId, gatewayId, externalId, origin } = job.data;
 
     if (!isFinalFailure(job, error)) {
@@ -260,7 +339,10 @@ export class GameImportProcessor extends ActorAwareWorkerHost<
     // rejection and crash the worker (taking down every in-flight job with it).
     await guardWorkerEvent(this.logger, `game import job ${jobId} terminal-failure handling`, () =>
       this.runInActorScope(job, async () => {
-        this.logger.error(`Import job failed: jobId=${jobId}`, error.stack);
+        // A row that is gone is no failure to report (#122).
+        if (!(error instanceof ImportJobGoneError)) {
+          this.logger.error(`Import job failed: jobId=${jobId}`, error.stack);
+        }
 
         const sanitized = sanitizeImportError(error, 'persist');
         const persistedFailure: PersistedJobFailure = { errorCode: sanitized.code, error: sanitized.message };

@@ -24,7 +24,7 @@ model Job {
 
   // Optional producer-supplied dedup key for idempotent creation. Generic:
   // each producer chooses the semantic (the import spawner uses
-  // `<batchId>:<externalId>`) so a retry can `createMany`/`upsert` without
+  // `importJobKey`) so a retry can `createMany`/`upsert` without
   // duplicating rows. NULL for jobs that don't opt in (NULLs are distinct in
   // Postgres, so unkeyed jobs never collide).
   idempotencyKey String? @unique @map("idempotency_key")

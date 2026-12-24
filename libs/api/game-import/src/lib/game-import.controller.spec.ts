@@ -1,16 +1,20 @@
 import { GatewayCoordinatorClientService } from '@bge/coordinator';
 import { JobStatus, ResourceType } from '@bge/database';
+import { CodedHttpException, t } from '@bge/i18n';
 import { AbilityService, PoliciesGuard } from '@bge/permissions';
 import { ListScopeNotComposedError } from '@bge/shared';
 import { createMockAbilityService, createTestingModuleWithDb, paginationQuery } from '@bge/testing';
 import { ClsServiceManager } from 'nestjs-cls';
-import { firstValueFrom, of } from 'rxjs';
+import { defer, firstValueFrom, of } from 'rxjs';
+import type { ImportGameDto } from './dto/import-start.dto';
 import { GameImportController } from './game-import.controller';
 import { ImportBatchStatus } from './interfaces/import-job.interface';
 import { GameImportStatusService } from './services/import-status.service';
+import { CORRELATION_ID_REUSED } from './utils/requested-games';
 
 describe('GameImportController', () => {
   let controller: GameImportController;
+  let startGameImport: jest.Mock;
   let importStatus: { getBatchStatus: jest.Mock; listBatchesForUser: jest.Mock };
 
   const batchStatus = {
@@ -39,6 +43,14 @@ describe('GameImportController', () => {
       listBatchesForUser: jest.fn().mockResolvedValue({ rows: [batchStatus], total: 1 }),
     };
 
+    startGameImport = jest.fn().mockReturnValue(
+      of({
+        correlationId: 'corr-1',
+        batchId: 'batch-1',
+        jobs: [{ gatewayId: 'bgg', externalId: '13', jobId: 'job-1' }],
+      }),
+    );
+
     const { module } = await createTestingModuleWithDb({
       controllers: [GameImportController],
       overrideGuards: [PoliciesGuard],
@@ -46,14 +58,7 @@ describe('GameImportController', () => {
         {
           provide: GatewayCoordinatorClientService,
           useValue: {
-            startGameImport: jest.fn().mockReturnValue(
-              of({
-                correlationId: 'test',
-                batchId: 'batch-1',
-                baseJobId: 'job-1',
-                expansionJobIds: [],
-              }),
-            ),
+            startGameImport,
           } satisfies Partial<jest.Mocked<GatewayCoordinatorClientService>>,
         },
         { provide: GameImportStatusService, useValue: importStatus },
@@ -66,6 +71,73 @@ describe('GameImportController', () => {
 
   it('should be defined', () => {
     expect(controller).toBeDefined();
+  });
+
+  describe('startImport', () => {
+    const start = (games: ImportGameDto[]) =>
+      firstValueFrom(defer(() => controller.startImport({ correlationId: 'corr-1', games, locale: 'en' })));
+
+    it('sends every game with its expansions, and answers a job for each game (#122)', async () => {
+      const response = await start([
+        { gatewayId: 'bgg', externalId: '13', expansionExternalIds: ['926'] },
+        { gatewayId: 'igdb', externalId: '13' },
+      ]);
+
+      expect(startGameImport).toHaveBeenCalledWith(
+        expect.objectContaining({
+          correlationId: 'corr-1',
+          locale: 'en',
+          games: [
+            { gatewayId: 'bgg', externalId: '13', expansionExternalIds: ['926'] },
+            { gatewayId: 'igdb', externalId: '13', expansionExternalIds: [] },
+          ],
+        }),
+      );
+      expect(response).toEqual({
+        message: t('success.game_import.enqueued'),
+        batchId: 'batch-1',
+        correlationId: 'corr-1',
+        jobs: [{ gatewayId: 'bgg', externalId: '13', jobId: 'job-1' }],
+      });
+    });
+
+    /** `count` games in all: one requested game, and the rest its expansions. */
+    const gamesInAll = (count: number): ImportGameDto[] => [
+      {
+        gatewayId: 'bgg',
+        externalId: 'base',
+        expansionExternalIds: Array.from({ length: count - 1 }, (_, index) => `${index}`),
+      },
+    ];
+
+    it('takes 1,000 games, counting expansions', async () => {
+      await expect(start(gamesInAll(1_000))).resolves.toMatchObject({ batchId: 'batch-1' });
+    });
+
+    it('refuses more than 1,000 games, counting expansions, and starts nothing', async () => {
+      const refusal: unknown = await start(gamesInAll(1_001)).catch((error: unknown) => error);
+
+      expect(refusal).toBeInstanceOf(CodedHttpException);
+      expect((refusal as CodedHttpException).getStatus()).toBe(400);
+      expect((refusal as CodedHttpException).getResponse()).toMatchObject({
+        code: 'IMPORT_TOO_MANY_GAMES',
+        max: 1_000,
+        requested: 1_001,
+      });
+      expect(startGameImport).not.toHaveBeenCalled();
+    });
+
+    it('answers 409 when the correlation id started an import of different games (#900)', async () => {
+      startGameImport.mockReturnValue(
+        of({ correlationId: 'corr-1', batchId: '', jobs: [], refusalReason: CORRELATION_ID_REUSED }),
+      );
+
+      const refusal: unknown = await start([{ gatewayId: 'bgg', externalId: '13' }]).catch((error: unknown) => error);
+
+      expect(refusal).toBeInstanceOf(CodedHttpException);
+      expect((refusal as CodedHttpException).getStatus()).toBe(409);
+      expect((refusal as CodedHttpException).getResponse()).toMatchObject({ code: 'IMPORT_CORRELATION_ID_REUSED' });
+    });
   });
 
   describe('getImportStatus', () => {

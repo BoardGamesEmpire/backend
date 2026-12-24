@@ -15,6 +15,7 @@ import type { GameData } from '@boardgamesempire/proto-gateway';
 import { DlcData } from '@boardgamesempire/proto-gateway';
 import { Injectable, Logger } from '@nestjs/common';
 import type { ImportJobResult, PlatformGameRef } from '../interfaces/import-job.interface';
+import type { ImportChoices } from './base-game-link.service';
 import { BaseGameLinkService } from './base-game-link.service';
 import { toReleaseDate, toReleaseRegion } from './helpers';
 import { PersonUpsertService } from './person.service';
@@ -52,15 +53,15 @@ export class GameUpsertService {
    *
    * The game's DataGateway link stores the base game ids its DataGateway sent,
    * and the game is then linked to its base games and its add-ons in the game
-   * catalog. `fallbackBaseExternalId` is the requested game of the import
-   * batch, for an expansion chosen with it: linked as its base game when the
-   * DataGateway names none (#971).
+   * catalog. `choices` are the import request's: they link an expansion to the
+   * games it was chosen with when its DataGateway names no base game (#971,
+   * #122).
    */
   async upsert(
     fetched: GameData,
     gatewayId: string,
     contentFormat: ContentFormat | null,
-    fallbackBaseExternalId?: string,
+    choices: ImportChoices = {},
   ): Promise<ImportJobResult> {
     const gameData = inMarkdown(fetched, contentFormat);
     const { contentType, gameId, gameCreated, sourceCreated } = await this.upsertGameRecord(gameData, gatewayId);
@@ -75,7 +76,7 @@ export class GameUpsertService {
       externalId: gameData.externalId,
       contentType,
       baseExternalIds: gameData.baseGameExternalIds ?? [],
-      fallbackBaseExternalId,
+      ...choices,
     });
 
     return { gameId, gameCreated, sourceCreated, platformGames, baseGameIds, baseGameToAdd, isExpansion };

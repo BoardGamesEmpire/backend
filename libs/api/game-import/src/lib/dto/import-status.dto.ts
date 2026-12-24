@@ -14,7 +14,7 @@ export class ImportPlatformGameDto {
 }
 
 export class ImportJobStatusDto {
-  @ApiProperty({ description: 'BGE Job id (baseJobId / expansionJobIds from POST /games/import)' })
+  @ApiProperty({ description: "The job's id. For a requested game, the jobId POST /games/import answered" })
   jobId!: string;
 
   @ApiProperty({
@@ -27,8 +27,8 @@ export class ImportJobStatusDto {
     enum: ImportJobOrigin,
     enumName: 'ImportJobOrigin',
     description:
-      'Why the job is in the batch: Requested is the game the import asked for, ChosenExpansion is an ' +
-      'expansion chosen with it, and AddedBaseGame is a base game the server added because a game in the ' +
+      'Why the job is in the batch: Requested is a game the import asked for, ChosenExpansion is an ' +
+      'expansion chosen with one, and AddedBaseGame is a base game the server added because a game in the ' +
       'batch needed it. It says nothing about whether the game is an expansion; see the game itself.',
   })
   origin!: ImportJobOrigin;
@@ -38,8 +38,8 @@ export class ImportJobStatusDto {
     nullable: true,
     description:
       'Job id of the job that brought this one into the batch: the requested game for a chosen expansion, ' +
-      'or the game that needed an added base game. Null for the requested game. Lets a client draw the ' +
-      "batch's graph.",
+      'or the game that needed an added base game. Null for a requested game. A game has one job per ' +
+      'batch, so an expansion two requested games share is under whichever of them added it first.',
   })
   parentJobId?: string | null;
 
@@ -48,12 +48,20 @@ export class ImportJobStatusDto {
     description:
       'External ids of the expansions chosen with the requested game. Present on its job only. Their jobs ' +
       'are added once the requested game persists, so before then (or if it fails) they have no job entry ' +
-      'yet — render these as pending or skipped nodes off the requested game.',
+      'yet — render these as pending or skipped nodes off the requested game. One that another requested ' +
+      'game shares, or that the import also asked for, has its job elsewhere in the batch: match it by ' +
+      "externalId and this job's gatewayId, since two DataGateways can use the same external id.",
   })
   requestedExpansions?: string[];
 
-  @ApiProperty({ description: 'External id of the game on the gateway' })
+  @ApiProperty({ description: 'External id of the game at its DataGateway' })
   externalId!: string;
+
+  @ApiProperty({
+    description:
+      'Id of the DataGateway the game is imported from. Together with externalId it names one game of the batch',
+  })
+  gatewayId!: string;
 
   @ApiPropertyOptional({ description: 'Persisted Game id — present once the job completes' })
   gameId?: string;
@@ -111,6 +119,6 @@ export class ImportBatchStatusResponseDto {
   })
   status!: ImportBatchStatus;
 
-  @ApiProperty({ type: [ImportJobStatusDto], description: 'Base job first, then expansions' })
+  @ApiProperty({ type: [ImportJobStatusDto], description: 'Requested games first, then the games their jobs added' })
   jobs!: ImportJobStatusDto[];
 }

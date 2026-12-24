@@ -1,27 +1,18 @@
-import {
-  DatabaseService,
-  InitiatorType,
-  isPrismaUniqueConstraintError,
-  JobStatus,
-  JobType,
-  Prisma,
-} from '@bge/database';
+import type { Prisma } from '@bge/database';
+import { DatabaseService, InitiatorType, JobStatus, JobType } from '@bge/database';
 import type { JobActorMeta } from '@bge/queue-actor-context';
 import { InjectFlowProducer } from '@nestjs/bullmq';
 import { Injectable, Logger } from '@nestjs/common';
 import { FlowProducer } from 'bullmq';
 import { FlowProducerNames } from '../constants/queue.constants';
 import { buildBaseFlow, buildExpansionFlow } from '../flows/import-flow.builder';
-import type { ExpansionImportJobPayload, GameImportJobPayload } from '../interfaces/import-job.interface';
+import type { GameImportJobPayload } from '../interfaces/import-job.interface';
 import { ImportJobOrigin } from '../interfaces/import-job.interface';
-import { idempotencyKeyFor } from '../utils/idempotency-key';
+import { importJobKey } from '../utils/idempotency-key';
 
 export interface SpawnExpansionsInput {
   /** Whether the import is background traffic; its expansion flows inherit it (#928). */
   background?: boolean;
-
-  /** The base Job row id — becomes each expansion row's parentJobId. */
-  baseJobId: string;
 
   batchId: string;
   correlationId: string;
@@ -30,11 +21,8 @@ export interface SpawnExpansionsInput {
   initiatorType: InitiatorType;
   locale?: string;
 
-  /**
-   * External id of the requested game — recorded on each expansion, which
-   * links to it when its DataGateway names no base game (#971).
-   */
-  requestedExternalId: string;
+  /** The requested game's Job row id — becomes each expansion row's parentJobId. */
+  parentJobId: string;
 
   userId: string | null;
 }
@@ -59,6 +47,37 @@ export interface SpawnBaseGameInput {
   userId: string | null;
 }
 
+interface ClaimInput {
+  batchId: string;
+  correlationId: string;
+  externalIds: readonly string[];
+  gatewayId: string;
+  initiatorType: InitiatorType;
+  origin: ImportJobOrigin;
+  parentJobId: string;
+  userId: string | null;
+}
+
+/** One game of an import batch. */
+export interface BatchGame {
+  batchId: string;
+  externalId: string;
+  gatewayId: string;
+}
+
+/** Games of an import batch, all of one DataGateway. */
+export interface BatchGames {
+  batchId: string;
+  externalIds: readonly string[];
+  gatewayId: string;
+}
+
+/** A row this job added to the batch whose flow has yet to run. */
+interface ClaimedRow {
+  externalId: string;
+  id: string;
+}
+
 /**
  * Creates and enqueues the flows of the expansions chosen with a requested
  * game, once its DataGateway link exists, and the flow of a base game that a
@@ -66,13 +85,18 @@ export interface SpawnBaseGameInput {
  * fetch queue — it never consumes fetch jobs, so the worker still never calls
  * a gateway).
  *
- * Idempotent by construction, so a retry of the requested game's import
- * re-runs it harmlessly:
- *   1. rows are upserted on a per-expansion `idempotencyKey`
- *      (`batchId:exp:externalId`) — a prior attempt's row is returned
- *      untouched (`update: {}`) rather than duplicated;
- *   2. only rows still Pending are (re-)enqueued — completed expansions from a
- *      prior attempt are skipped;
+ * A game has one job per batch, and the job that added it first owns it
+ * (#122). Two requested games can share an expansion, and an expansion or a
+ * base game can also be one the batch asked for. Whoever comes second finds
+ * the row and leaves it to its owner, so nothing is imported twice. The row
+ * says only why its owner added it. Who else wanted the game is read from the
+ * requested games' rows, which hold their choices from the start.
+ *
+ * Idempotent by construction, so a retry of the owner's import re-runs it
+ * harmlessly:
+ *   1. a row that exists is left untouched rather than duplicated;
+ *   2. only this job's rows still Pending are (re-)enqueued — a terminal one
+ *      from a prior attempt must not be resurrected;
  *   3. each flow's jobId is pinned to its Job row id, so a re-add of a
  *      still-queued job de-dupes at BullMQ.
  */
@@ -87,107 +111,116 @@ export class ExpansionSpawnerService {
   ) {}
 
   async spawn(input: SpawnExpansionsInput, meta: JobActorMeta): Promise<void> {
-    const { baseJobId, batchId } = input;
-    // Dedupe: a repeated externalId would otherwise upsert the same row twice (a
-    // no-op update) and then enqueue two flows sharing one jobId.
-    const externalIds = [...new Set(input.expansionExternalIds)];
-    if (externalIds.length === 0) {
+    const { batchId, parentJobId } = input;
+    const rows = await this.claimRows({
+      batchId,
+      correlationId: input.correlationId,
+      externalIds: input.expansionExternalIds,
+      gatewayId: input.gatewayId,
+      initiatorType: input.initiatorType,
+      origin: ImportJobOrigin.ChosenExpansion,
+      parentJobId,
+      userId: input.userId,
+    });
+
+    if (rows.length === 0) {
       return;
     }
 
-    // Upsert one row per expansion, keyed on a batch+role-namespaced
-    // idempotencyKey, atomically. A base-import retry re-runs this harmlessly:
-    // an existing row is returned untouched (`update: {}`), so ids stay stable
-    // and no duplicate rows appear. The 'exp' namespace keeps an expansion whose
-    // externalId equals the base's from colliding onto the base row.
-    // `$transaction` preserves order, so rows[i] pairs with externalIds[i].
-    const rows = await this.db.$transaction(
-      externalIds.map((externalId) => {
-        const key = idempotencyKeyFor(batchId, 'exp', externalId);
-        return this.db.job.upsert({
-          where: { idempotencyKey: key },
-          create: {
-            type: JobType.GameImport,
-            status: JobStatus.Pending,
-            initiatorType: input.initiatorType,
-            userId: input.userId,
-            batchId,
-            parentJobId: baseJobId,
-            idempotencyKey: key,
-            payload: {
-              correlationId: input.correlationId,
-              gatewayId: input.gatewayId,
-              externalId,
-              requestedExternalId: input.requestedExternalId,
-              origin: ImportJobOrigin.ChosenExpansion,
-            } satisfies Prisma.InputJsonObject,
-          },
-          update: {},
-          select: { id: true, status: true },
-        });
-      }),
-    );
-
-    // Enqueue a flow only for rows still Pending: on a retry, expansions already
-    // Running/Completed/Failed from a prior attempt are left as-is (a still-queued
-    // job's jobId de-dupes the re-add; a terminal one must not be resurrected).
-    const flows = rows
-      .map((row, index) => ({ row, externalId: externalIds[index] }))
-      .filter(({ row }) => row.status === JobStatus.Pending)
-      .map(({ row, externalId }) =>
+    await this.flowProducer.addBulk(
+      rows.map(({ externalId, id }) =>
         buildExpansionFlow(
           {
-            jobId: row.id,
+            jobId: id,
             background: input.background,
             batchId,
             correlationId: input.correlationId,
             gatewayId: input.gatewayId,
             externalId,
-            requestedExternalId: input.requestedExternalId,
             initiatorType: input.initiatorType,
             userId: input.userId,
             locale: input.locale,
             origin: ImportJobOrigin.ChosenExpansion,
-          } satisfies ExpansionImportJobPayload,
+          } satisfies GameImportJobPayload,
           meta,
         ),
-      );
+      ),
+    );
 
-    if (flows.length === 0) {
-      return;
+    this.logger.log(`Spawned ${rows.length} expansion flow(s) for jobId=${parentJobId} batchId=${batchId}`);
+  }
+
+  /**
+   * The external ids of the batch's requested games that chose the game as an
+   * expansion, at the DataGateway they share. The game's own row can't say:
+   * it may be there as a requested game or an added base game, and it names
+   * one parent where several can have chosen it (#122).
+   */
+  async requestedGamesThatChose({ batchId, externalId, gatewayId }: BatchGame): Promise<string[]> {
+    const choosers = await this.db.job.findMany({
+      where: {
+        batchId,
+        type: JobType.GameImport,
+        parentJobId: null,
+        AND: [
+          { payload: { path: ['gatewayId'], equals: gatewayId } },
+          { payload: { path: ['expansionExternalIds'], array_contains: [externalId] } },
+        ],
+      },
+      select: { payload: true },
+      orderBy: { id: 'asc' },
+    });
+
+    return choosers.flatMap(({ payload }) => {
+      // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma types a JSON column as JsonValue; every producer writes a job's payload in this shape (#1321)
+      const { externalId: chooser } = (payload ?? {}) as { externalId?: string };
+
+      return chooser === undefined ? [] : [chooser];
+    });
+  }
+
+  /**
+   * Those of the games that the batch has finished importing, so the game
+   * catalog holds what their DataGateway says of them now (#122).
+   */
+  async importedGames({ batchId, externalIds, gatewayId }: BatchGames): Promise<string[]> {
+    if (externalIds.length === 0) {
+      return [];
     }
 
-    await this.flowProducer.addBulk(flows);
+    const externalIdByKey = new Map(
+      externalIds.map((externalId) => [importJobKey(batchId, gatewayId, externalId), externalId]),
+    );
+    const rows = await this.db.job.findMany({
+      where: { idempotencyKey: { in: [...externalIdByKey.keys()] }, status: JobStatus.Completed },
+      select: { idempotencyKey: true },
+    });
 
-    this.logger.log(`Spawned ${flows.length} expansion flow(s) for baseJobId=${baseJobId} batchId=${batchId}`);
+    return rows.flatMap(({ idempotencyKey }) => externalIdByKey.get(idempotencyKey ?? '') ?? []);
   }
 
   /**
    * Adds a base game to the import batch, for a game whose DataGateway names
    * base games none of which is in the game catalog (#971). The base game is
-   * imported as any game is, and adds no base game of its own.
-   *
-   * One row per base game per batch, on an `added-base` idempotencyKey: when
-   * two chosen expansions need the same base game, the second finds the
-   * first's row and adds nothing, so the row stays parented on whichever got
-   * there first. A flow is enqueued only while the row is Pending, and its
-   * jobId is the row id, so a re-add de-dupes at BullMQ.
-   *
-   * Nothing is added when the batch already imports the game as its requested
-   * game or a chosen expansion, such as an expansion chosen with the base game
-   * it expands: that job imports it, and whichever of the two persists second
-   * links them.
+   * imported as any game is, and adds no base game of its own. Nothing is
+   * added when the batch already imports the game, however it came into it.
    */
   async spawnBaseGame(input: SpawnBaseGameInput, meta: JobActorMeta): Promise<void> {
-    if (await this.batchImports(input.batchId, input.externalId)) {
+    const [row] = await this.claimRows({
+      batchId: input.batchId,
+      correlationId: input.correlationId,
+      externalIds: [input.externalId],
+      gatewayId: input.gatewayId,
+      initiatorType: input.initiatorType,
+      origin: ImportJobOrigin.AddedBaseGame,
+      parentJobId: input.parentJobId,
+      userId: input.userId,
+    });
+
+    if (row === undefined) {
       this.logger.log(
         `Base game externalId=${input.externalId} for jobId=${input.parentJobId} is already in batchId=${input.batchId}`,
       );
-      return;
-    }
-
-    const row = await this.addBaseGameRow(input);
-    if (row.status !== JobStatus.Pending) {
       return;
     }
 
@@ -215,65 +248,60 @@ export class ExpansionSpawnerService {
   }
 
   /**
-   * True when the batch already has a job importing the game as its requested
-   * game or a chosen expansion. Both rows exist before any job in the batch
-   * can add a base game: the requested game's row comes with the batch, and
-   * the chosen expansions' rows are written before their flows start.
+   * Adds a row for each game the batch does not import yet, and answers the
+   * rows whose flows this job has to start: its own, of this origin, still
+   * Pending.
+   *
+   * The insert skips rows that exist. An upsert would raise a unique violation
+   * when two games add the same one at the same moment, and fail an import
+   * that has a single attempt. It is one statement, over sorted keys, in no
+   * wider transaction: two inserts taking the same keys in different orders
+   * would deadlock.
    */
-  private async batchImports(batchId: string, externalId: string): Promise<boolean> {
-    const row = await this.db.job.findFirst({
-      where: {
-        idempotencyKey: {
-          in: [idempotencyKeyFor(batchId, 'base', externalId), idempotencyKeyFor(batchId, 'exp', externalId)],
-        },
-      },
-      select: { id: true },
+  private async claimRows(input: ClaimInput): Promise<ClaimedRow[]> {
+    const externalIdByKey = new Map(
+      input.externalIds.map((externalId) => [importJobKey(input.batchId, input.gatewayId, externalId), externalId]),
+    );
+    const keys = [...externalIdByKey.keys()].sort();
+
+    if (keys.length === 0) {
+      return [];
+    }
+
+    await this.db.job.createMany({
+      data: keys.map((key) => ({
+        type: JobType.GameImport,
+        status: JobStatus.Pending,
+        initiatorType: input.initiatorType,
+        userId: input.userId,
+        batchId: input.batchId,
+        parentJobId: input.parentJobId,
+        idempotencyKey: key,
+        payload: {
+          correlationId: input.correlationId,
+          gatewayId: input.gatewayId,
+          externalId: externalIdByKey.get(key),
+          origin: input.origin,
+        } satisfies Prisma.InputJsonObject,
+      })),
+      skipDuplicates: true,
     });
 
-    return row !== null;
-  }
+    const rows = await this.db.job.findMany({
+      where: {
+        idempotencyKey: { in: keys },
+        parentJobId: input.parentJobId,
+        payload: { path: ['origin'], equals: input.origin },
+        status: JobStatus.Pending,
+      },
+      select: { id: true, idempotencyKey: true },
+      orderBy: { idempotencyKey: 'asc' },
+    });
 
-  /**
-   * Upserts the added base game's row. Two imports needing the same base game
-   * at the same moment can both miss the row and race to create it; the one
-   * that loses the unique constraint reads the winner's row instead.
-   */
-  private async addBaseGameRow(input: SpawnBaseGameInput): Promise<{ id: string; status: JobStatus }> {
-    const key = idempotencyKeyFor(input.batchId, 'added-base', input.externalId);
-    const select = { id: true, status: true } as const;
+    return rows.flatMap(({ id, idempotencyKey }) => {
+      const externalId = externalIdByKey.get(idempotencyKey ?? '');
 
-    try {
-      return await this.db.job.upsert({
-        where: { idempotencyKey: key },
-        create: {
-          type: JobType.GameImport,
-          status: JobStatus.Pending,
-          initiatorType: input.initiatorType,
-          userId: input.userId,
-          batchId: input.batchId,
-          parentJobId: input.parentJobId,
-          idempotencyKey: key,
-          payload: {
-            correlationId: input.correlationId,
-            gatewayId: input.gatewayId,
-            externalId: input.externalId,
-            origin: ImportJobOrigin.AddedBaseGame,
-          } satisfies Prisma.InputJsonObject,
-        },
-        update: {},
-        select,
-      });
-    } catch (error) {
-      if (!isPrismaUniqueConstraintError(error)) {
-        throw error;
-      }
-
-      const raced = await this.db.job.findUnique({ where: { idempotencyKey: key }, select });
-      if (!raced) {
-        throw error;
-      }
-
-      return raced;
-    }
+      return externalId === undefined ? [] : [{ externalId, id }];
+    });
   }
 }

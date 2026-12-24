@@ -1,4 +1,5 @@
 import { SkipActorContext } from '@bge/actor-context-transport';
+import { CORRELATION_ID_REUSED } from '@bge/game-import';
 import { GatewayGameSearchService } from '@bge/gateway-game-search';
 import type * as proto from '@boardgamesempire/proto-gateway';
 import { CoordinatorServiceController, CoordinatorServiceControllerMethods } from '@boardgamesempire/proto-gateway';
@@ -68,27 +69,32 @@ export class CoordinatorController implements CoordinatorServiceController {
   }
 
   /**
-   * Creates a new import job for a base game and optional expansions.
+   * Starts one import batch for the requested games, or answers with the one an
+   * earlier send of the same request started (#900).
    */
   startGameImport(request: proto.StartGameImportRequest): Observable<proto.StartGameImportResponse> {
     return from(
       this.gameImportEnqueuer.enqueue({
         correlationId: request.correlationId,
-        gatewayId: request.gatewayId,
-        externalId: request.externalId,
-        expansionExternalIds: request.expansionExternalIds ?? [],
+        // gRPC leaves an empty list out of a message.
+        games: (request.games ?? []).map(({ gatewayId, externalId, expansionExternalIds }) => ({
+          gatewayId,
+          externalId,
+          expansionExternalIds: expansionExternalIds ?? [],
+        })),
         locale: request.locale ?? undefined,
         userId: request.userId ?? null,
       }),
     ).pipe(
-      map(
-        (result) =>
-          ({
-            correlationId: request.correlationId,
-            batchId: result.batchId,
-            baseJobId: result.baseJobId,
-            expansionJobIds: result.expansionJobIds,
-          }) satisfies proto.StartGameImportResponse,
+      map((result): proto.StartGameImportResponse =>
+        result.kind === 'queued'
+          ? { correlationId: request.correlationId, batchId: result.batchId, jobs: result.jobs }
+          : {
+              correlationId: request.correlationId,
+              batchId: '',
+              jobs: [],
+              refusalReason: CORRELATION_ID_REUSED,
+            },
       ),
     );
   }

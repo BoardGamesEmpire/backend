@@ -3,6 +3,7 @@ import { ContentFormat, InitiatorType, JobStatus, ResourceType } from '@bge/data
 import type { JobActorMeta } from '@bge/queue-actor-context';
 import { wrapJobData } from '@bge/queue-actor-context';
 import { WebhookEventType } from '@bge/webhooks';
+import { Logger } from '@nestjs/common';
 import type { EventEmitter2 } from '@nestjs/event-emitter';
 import type { Job } from 'bullmq';
 import { UnrecoverableError } from 'bullmq';
@@ -10,10 +11,12 @@ import { JobNames } from '../constants/queue.constants';
 import { ImportJobCompletedEvent, ImportJobFailedEvent } from '../events/import.events';
 import type { GameImportJobPayload, ImportJobResult } from '../interfaces/import-job.interface';
 import { ImportJobOrigin } from '../interfaces/import-job.interface';
+import type { BaseGameLinkService } from '../services/base-game-link.service';
 import type { ImportBatchCompletionService } from '../services/batch-completion.service';
 import type { ExpansionSpawnerService } from '../services/expansion-spawner.service';
 import type { GameUpsertService } from '../services/game.service';
 import { extractGameDataFromChildren } from '../utils/extract-game-data';
+import { ImportJobGoneError } from '../utils/import-job-gone.error';
 import { GameImportProcessor } from './game-import.processor';
 
 jest.mock('../utils/extract-game-data');
@@ -21,11 +24,20 @@ const extractMock = extractGameDataFromChildren as jest.MockedFunction<typeof ex
 
 describe('GameImportProcessor', () => {
   let processor: GameImportProcessor;
-  let db: { dataGateway: { findUnique: jest.Mock }; job: { update: jest.Mock; updateMany: jest.Mock } };
+  let db: {
+    dataGateway: { findUnique: jest.Mock };
+    job: { findUnique: jest.Mock; update: jest.Mock; updateMany: jest.Mock };
+  };
   let gameUpsert: jest.Mocked<Pick<GameUpsertService, 'upsert'>>;
   let events: { emit: jest.Mock };
   let batchCompletion: { checkAndEmit: jest.Mock };
-  let expansionSpawner: { spawn: jest.Mock; spawnBaseGame: jest.Mock };
+  let expansionSpawner: {
+    importedGames: jest.Mock;
+    requestedGamesThatChose: jest.Mock;
+    spawn: jest.Mock;
+    spawnBaseGame: jest.Mock;
+  };
+  let baseGameLinks: { linkChosen: jest.Mock };
   let runWith: jest.Mock;
 
   const meta: JobActorMeta = { actor: { kind: 'user', userId: 'user-7' }, correlationId: 'corr-1' };
@@ -39,6 +51,9 @@ describe('GameImportProcessor', () => {
     userId: 'user-7',
     origin: ImportJobOrigin.Requested,
   };
+
+  /** A game nobody chose as an expansion, with no expansions of its own. */
+  const noChoices = { fallbackBaseExternalIds: [] };
 
   const makeJob = (
     name: string,
@@ -58,6 +73,7 @@ describe('GameImportProcessor', () => {
   beforeEach(() => {
     db = {
       job: {
+        findUnique: jest.fn().mockResolvedValue({ id: 'job-1' }),
         update: jest.fn().mockResolvedValue(undefined),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
@@ -66,7 +82,10 @@ describe('GameImportProcessor', () => {
     gameUpsert = { upsert: jest.fn() };
     events = { emit: jest.fn() };
     batchCompletion = { checkAndEmit: jest.fn().mockResolvedValue(undefined) };
+    baseGameLinks = { linkChosen: jest.fn().mockResolvedValue([]) };
     expansionSpawner = {
+      importedGames: jest.fn().mockResolvedValue([]),
+      requestedGamesThatChose: jest.fn().mockResolvedValue([]),
       spawn: jest.fn().mockResolvedValue(undefined),
       spawnBaseGame: jest.fn().mockResolvedValue(undefined),
     };
@@ -81,6 +100,7 @@ describe('GameImportProcessor', () => {
       events as unknown as EventEmitter2,
       batchCompletion as unknown as ImportBatchCompletionService,
       expansionSpawner as unknown as ExpansionSpawnerService,
+      baseGameLinks as unknown as BaseGameLinkService,
     );
     // ActorAwareWorkerHost injects auditContext as a property; set it directly.
     (processor as unknown as { auditContext: { runWith: typeof runWith } }).auditContext = { runWith };
@@ -110,7 +130,7 @@ describe('GameImportProcessor', () => {
       expect.objectContaining({ externalId: 'ext-1' }),
       'bgg',
       ContentFormat.PlainText,
-      undefined,
+      noChoices,
     );
 
     const completedCall = events.emit.mock.calls.find(([name]) => name === ImportJobCompletedEvent.eventName);
@@ -134,7 +154,7 @@ describe('GameImportProcessor', () => {
     });
     // The acting user rides CLS, never the payload.
     expect(completed).not.toHaveProperty('userId');
-    expect(returned).toBe(result);
+    expect(returned).toEqual(result);
   });
 
   // A batched fetch hands each game it fetched to its own import job, with the
@@ -155,7 +175,7 @@ describe('GameImportProcessor', () => {
 
     expect(job.getChildrenValues).not.toHaveBeenCalled();
     expect(extractMock).not.toHaveBeenCalled();
-    expect(gameUpsert.upsert).toHaveBeenCalledWith(gameData, 'bgg', ContentFormat.PlainText, undefined);
+    expect(gameUpsert.upsert).toHaveBeenCalledWith(gameData, 'bgg', ContentFormat.PlainText, noChoices);
   });
 
   describe('content format', () => {
@@ -176,7 +196,7 @@ describe('GameImportProcessor', () => {
 
       expect(db.dataGateway.findUnique).toHaveBeenCalledTimes(1);
       expect(db.dataGateway.findUnique).toHaveBeenCalledWith({ where: { id: 'bgg' }, select: { contentFormat: true } });
-      expect(gameUpsert.upsert).toHaveBeenCalledWith(expect.anything(), 'bgg', ContentFormat.Html, undefined);
+      expect(gameUpsert.upsert).toHaveBeenCalledWith(expect.anything(), 'bgg', ContentFormat.Html, noChoices);
     });
 
     it("imports an expansion with its DataGateway's content format", async () => {
@@ -184,14 +204,10 @@ describe('GameImportProcessor', () => {
       gameUpsert.upsert.mockResolvedValue({ ...imported, baseGameIds: ['game-base'], isExpansion: true });
 
       await processor.process(
-        makeJob(JobNames.ExpansionImport, {
-          ...basePayload,
-          origin: ImportJobOrigin.ChosenExpansion,
-          requestedExternalId: 'base-1',
-        }),
+        makeJob(JobNames.ExpansionImport, { ...basePayload, origin: ImportJobOrigin.ChosenExpansion }),
       );
 
-      expect(gameUpsert.upsert).toHaveBeenCalledWith(expect.anything(), 'bgg', ContentFormat.BBCode, 'base-1');
+      expect(gameUpsert.upsert).toHaveBeenCalledWith(expect.anything(), 'bgg', ContentFormat.BBCode, noChoices);
     });
 
     it.each([
@@ -203,7 +219,7 @@ describe('GameImportProcessor', () => {
 
       await processor.process(makeJob(JobNames.GameImport, basePayload));
 
-      expect(gameUpsert.upsert).toHaveBeenCalledWith(expect.anything(), 'bgg', null, undefined);
+      expect(gameUpsert.upsert).toHaveBeenCalledWith(expect.anything(), 'bgg', null, noChoices);
     });
   });
 
@@ -226,10 +242,9 @@ describe('GameImportProcessor', () => {
 
     expect(expansionSpawner.spawn).toHaveBeenCalledWith(
       expect.objectContaining({
-        baseJobId: 'job-1',
+        parentJobId: 'job-1',
         batchId: 'batch-1',
         gatewayId: 'bgg',
-        requestedExternalId: 'ext-1',
         expansionExternalIds: ['exp-a', 'exp-b'],
         locale: 'en',
         userId: 'user-7',
@@ -322,6 +337,37 @@ describe('GameImportProcessor', () => {
     expect(gameUpsert.upsert).toHaveBeenCalled(); // idempotent persist still ran
     expect(events.emit).not.toHaveBeenCalledWith(ImportJobCompletedEvent.eventName, expect.anything());
     expect(batchCompletion.checkAndEmit).not.toHaveBeenCalled();
+  });
+
+  // Queueing a batch failed part way, so the batch was deleted, but Redis had
+  // taken this game's flow. Its import would go unannounced, and the game
+  // would then read as a re-import when the user asks for it again.
+  describe('a job whose row is gone (#122)', () => {
+    beforeEach(() => {
+      db.job.updateMany.mockResolvedValue({ count: 0 });
+      db.job.findUnique.mockResolvedValue(null);
+    });
+
+    it('imports nothing', async () => {
+      const failure: unknown = await processor
+        .process(makeJob(JobNames.GameImport, basePayload))
+        .catch((error: unknown) => error);
+
+      expect(failure).toBeInstanceOf(ImportJobGoneError);
+      expect(gameUpsert.upsert).not.toHaveBeenCalled();
+      expect(events.emit).not.toHaveBeenCalled();
+    });
+
+    it('reports no failure', async () => {
+      const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+      await processor.onFailed(makeJob(JobNames.GameImport, basePayload), new ImportJobGoneError('job-1'));
+
+      expect(logged).not.toHaveBeenCalled();
+      expect(events.emit).not.toHaveBeenCalled();
+      expect(batchCompletion.checkAndEmit).not.toHaveBeenCalled();
+      logged.mockRestore();
+    });
   });
 
   it('persists the durable result summary (platformGames included) and checks batch completion', async () => {
@@ -431,35 +477,145 @@ describe('GameImportProcessor', () => {
       gameUpsert.upsert.mockResolvedValue(linkedTo([]));
 
       await processor.process(
-        makeJob(JobNames.ExpansionImport, {
-          ...basePayload,
-          origin: ImportJobOrigin.ChosenExpansion,
-          requestedExternalId: 'ext-base',
-        }),
+        makeJob(JobNames.ExpansionImport, { ...basePayload, origin: ImportJobOrigin.ChosenExpansion }),
       );
 
       expect(completedEvent()).toMatchObject({ origin: 'ChosenExpansion', isExpansion: false, baseGameIds: [] });
     });
 
-    it('passes the requested game as the fallback base game for a chosen expansion only', async () => {
+    // One job imports a game however many reasons the batch has for it, so
+    // its origin doesn't say whether a requested game chose it.
+    it.each(Object.values(ImportJobOrigin))(
+      'passes every requested game that chose a game as its fallback base games, whatever its origin: %s (#122)',
+      async (origin) => {
+        expansionSpawner.requestedGamesThatChose.mockResolvedValue(['13', '822']);
+        gameUpsert.upsert.mockResolvedValue(linkedTo([]));
+
+        await processor.process(makeJob(JobNames.GameImport, { ...basePayload, origin }));
+
+        expect(expansionSpawner.requestedGamesThatChose).toHaveBeenCalledWith({
+          batchId: 'batch-1',
+          externalId: 'ext-1',
+          gatewayId: 'bgg',
+        });
+        expect(gameUpsert.upsert.mock.calls[0][3]).toMatchObject({ fallbackBaseExternalIds: ['13', '822'] });
+      },
+    );
+
+    // An expansion of an earlier import may name a base game by now, and only
+    // its own import in this batch finds out (#122).
+    it('links a requested game, once stored, to the expansions chosen with it that the batch has imported', async () => {
+      const calls: string[] = [];
+      gameUpsert.upsert.mockImplementation(async () => {
+        calls.push('store');
+        return linkedTo([]);
+      });
+      expansionSpawner.importedGames.mockImplementation(async () => {
+        calls.push('ask');
+        return ['exp-a'];
+      });
+
+      await processor.process(
+        makeJob(JobNames.GameImport, { ...basePayload, expansionExternalIds: ['exp-a', 'exp-b'] }),
+      );
+
+      expect(calls).toEqual(['store', 'ask']);
+      expect(expansionSpawner.importedGames).toHaveBeenCalledWith({
+        batchId: 'batch-1',
+        externalIds: ['exp-a', 'exp-b'],
+        gatewayId: 'bgg',
+      });
+      expect(baseGameLinks.linkChosen).toHaveBeenCalledTimes(1);
+      expect(baseGameLinks.linkChosen).toHaveBeenCalledWith({
+        baseExternalIds: ['ext-1'],
+        expansionExternalIds: ['exp-a'],
+        gatewayId: 'bgg',
+      });
+    });
+
+    it('links nothing more for a requested game when the batch has imported none of its expansions', async () => {
       gameUpsert.upsert.mockResolvedValue(linkedTo([]));
 
-      await processor.process(
-        makeJob(JobNames.ExpansionImport, {
-          ...basePayload,
-          origin: ImportJobOrigin.ChosenExpansion,
-          requestedExternalId: 'ext-base',
-        }),
-      );
-      await processor.process(
-        makeJob(JobNames.GameImport, {
-          ...basePayload,
-          origin: ImportJobOrigin.AddedBaseGame,
-          requestedExternalId: 'x',
-        }),
+      await processor.process(makeJob(JobNames.GameImport, { ...basePayload, expansionExternalIds: ['exp-a'] }));
+
+      expect(baseGameLinks.linkChosen).not.toHaveBeenCalled();
+    });
+
+    // A game that chose it passes it over until it is Completed, so one stored
+    // after the import looked for it is found only by looking again (#122).
+    it.each([1, 0])(
+      'looks again for the games that chose an expansion once its row is terminal (%s rows completed)',
+      async (count) => {
+        expansionSpawner.requestedGamesThatChose.mockResolvedValue(['13', '822']);
+        gameUpsert.upsert.mockResolvedValue(linkedTo([]));
+        db.job.updateMany.mockImplementation(async ({ data }) => {
+          if (data.status !== JobStatus.Completed) {
+            return { count: 1 };
+          }
+
+          expect(baseGameLinks.linkChosen).not.toHaveBeenCalled();
+          return { count };
+        });
+
+        await processor.process(
+          makeJob(JobNames.ExpansionImport, { ...basePayload, origin: ImportJobOrigin.ChosenExpansion }),
+        );
+
+        expect(baseGameLinks.linkChosen).toHaveBeenCalledTimes(1);
+        expect(baseGameLinks.linkChosen).toHaveBeenCalledWith({
+          baseExternalIds: ['13', '822'],
+          expansionExternalIds: ['ext-1'],
+          gatewayId: 'bgg',
+        });
+      },
+    );
+
+    // The first look found one of the two; the other was stored since, and its
+    // link is made before the import is announced (#122).
+    it.each([1, 0])('reports the base games it is linked to by looking again (%s rows completed)', async (count) => {
+      expansionSpawner.requestedGamesThatChose.mockResolvedValue(['13', '822']);
+      gameUpsert.upsert.mockResolvedValue(linkedTo(['g-13']));
+      baseGameLinks.linkChosen.mockResolvedValue([
+        { baseGameId: 'g-822', expansionGameId: 'game-1' },
+        { baseGameId: 'g-13', expansionGameId: 'game-1' },
+      ]);
+      db.job.updateMany.mockImplementation(async ({ data }) => ({
+        count: data.status === JobStatus.Completed ? count : 1,
+      }));
+
+      const result = await processor.process(
+        makeJob(JobNames.ExpansionImport, { ...basePayload, origin: ImportJobOrigin.ChosenExpansion }),
       );
 
-      expect(gameUpsert.upsert.mock.calls.map((call) => call[3])).toEqual(['ext-base', undefined]);
+      expect(result).toMatchObject({ isExpansion: true, baseGameIds: ['g-13', 'g-822'] });
+      if (count === 0) {
+        expect(completedEvent()).toBeUndefined();
+        return;
+      }
+
+      expect(completedEvent()).toMatchObject({ isExpansion: true, baseGameIds: ['g-13', 'g-822'] });
+      expect(events.emit).toHaveBeenCalledWith(
+        WebhookEventType.GameImported,
+        expect.objectContaining({ data: expect.objectContaining({ baseGameIds: ['g-13', 'g-822'] }) }),
+      );
+    });
+
+    // The row is Completed already, so a throw would lose its events and the
+    // batch's, and no retry would send them.
+    it('still announces an expansion when looking again fails', async () => {
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      expansionSpawner.requestedGamesThatChose.mockResolvedValue(['13']);
+      gameUpsert.upsert.mockResolvedValue(linkedTo(['g-13']));
+      baseGameLinks.linkChosen.mockRejectedValue(new Error('connection reset'));
+
+      await processor.process(
+        makeJob(JobNames.ExpansionImport, { ...basePayload, origin: ImportJobOrigin.ChosenExpansion }),
+      );
+
+      expect(completedEvent()).toMatchObject({ isExpansion: true, baseGameIds: ['g-13'] });
+      expect(batchCompletion.checkAndEmit).toHaveBeenCalledWith('batch-1');
+      expect(error).toHaveBeenCalledTimes(1);
+      error.mockRestore();
     });
 
     it('carries the origin on the failed event and webhook, with no isExpansion', async () => {
@@ -534,9 +690,7 @@ describe('GameImportProcessor', () => {
     it.each([ImportJobOrigin.Requested, ImportJobOrigin.ChosenExpansion])(
       'adds the base game a %s job needs',
       async (origin) => {
-        await processor.process(
-          makeJob(JobNames.ExpansionImport, { ...basePayload, origin, requestedExternalId: 'ext-requested' }),
-        );
+        await processor.process(makeJob(JobNames.ExpansionImport, { ...basePayload, origin }));
 
         expect(expansionSpawner.spawnBaseGame).toHaveBeenCalledWith(
           expect.objectContaining({ parentJobId: 'job-1', externalId: '13' }),
@@ -557,6 +711,15 @@ describe('GameImportProcessor', () => {
       await processor.process(makeJob(JobNames.GameImport, { ...basePayload, origin: ImportJobOrigin.AddedBaseGame }));
 
       expect(expansionSpawner.spawnBaseGame).not.toHaveBeenCalled();
+    });
+
+    // Which of the two came first must not decide whether it gets its base game.
+    it('adds the base game of an added base game that a requested game also chose (#122)', async () => {
+      expansionSpawner.requestedGamesThatChose.mockResolvedValue(['822']);
+
+      await processor.process(makeJob(JobNames.GameImport, { ...basePayload, origin: ImportJobOrigin.AddedBaseGame }));
+
+      expect(expansionSpawner.spawnBaseGame).toHaveBeenCalledWith(expect.objectContaining({ externalId: '13' }), meta);
     });
 
     it('adds nothing for a game that needs no base game', async () => {
@@ -651,7 +814,7 @@ describe('GameImportProcessor', () => {
       await processor.onFailed(
         makeJob(
           JobNames.ExpansionImport,
-          { ...basePayload, jobId: 'exp-job', origin: ImportJobOrigin.ChosenExpansion, requestedExternalId: 'ext-1' },
+          { ...basePayload, jobId: 'exp-job', origin: ImportJobOrigin.ChosenExpansion },
           { attemptsMade: 3, attempts: 3 },
         ),
         new Error('boom'),

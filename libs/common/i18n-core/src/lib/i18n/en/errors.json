@@ -501,6 +501,8 @@
   "game_import": {
     "batch_not_found": "No import batch found for batchId={batchId}",
     "batch_id_invalid": "This isn't an import's id. Check the address, or update the app",
+    "too_many_games": "This import asks for {requested} games, counting expansions. One import can have at most {max}. Import them in smaller groups.",
+    "correlation_id_reused": "An import of different games was already started with this id. Start this one as a new import.",
     "failure": {
       "not_found": "The requested game could not be found on the gateway.",
       "gateway_error": "Fetching game data from the gateway failed.",

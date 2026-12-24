@@ -84,14 +84,14 @@ describe('GameImportStatusService', () => {
   describe('isWholeBatchReadable', () => {
     const BASE = { id: 'job-base', initiatorType: 'User', userId: ME };
 
-    /** One count of the batch's jobs, one of those the actor may read, and the base job. */
-    const arrangeSnapshot = (total: number, readable: number, base: typeof BASE | null = BASE): void => {
+    /** One count of the batch's jobs, one of those the actor may read, and the requested jobs. */
+    const arrangeSnapshot = (total: number, readable: number, requested: (typeof BASE)[] = [BASE]): void => {
       db.job.count.mockResolvedValueOnce(total).mockResolvedValueOnce(readable);
-      db.job.findFirst.mockResolvedValueOnce(base);
+      db.job.findMany.mockResolvedValueOnce(requested);
     };
 
     it('counts the readable jobs through the same composed where as the status route', async () => {
-      db.job.findMany.mockResolvedValue([]);
+      db.job.findMany.mockResolvedValueOnce([]);
       await service.getBatchStatus('batch-1').catch(() => undefined);
       const statusCall = compose.mock.calls[0];
       compose.mockClear();
@@ -106,7 +106,7 @@ describe('GameImportStatusService', () => {
       });
     });
 
-    it('reads the counts and the base job in one repeatable-read snapshot, so a new job cannot skew them', async () => {
+    it('reads the counts and the requested jobs in one repeatable-read snapshot, so a new job cannot skew them', async () => {
       arrangeSnapshot(2, 2);
 
       await service.isWholeBatchReadable('batch-1');
@@ -132,7 +132,7 @@ describe('GameImportStatusService', () => {
     });
 
     it('is false for an unknown batch, without asking about a job it could gain', async () => {
-      arrangeSnapshot(0, 0, null);
+      arrangeSnapshot(0, 0, []);
 
       await expect(service.isWholeBatchReadable('nope')).resolves.toBe(false);
       expect(ability.currentActorCan).not.toHaveBeenCalled();
@@ -148,6 +148,15 @@ describe('GameImportStatusService', () => {
     it('is false when the actor may read every job now but not one the batch gains, as a job-pinned allow leaves it', async () => {
       arrangeSnapshot(1, 1);
       ability.currentActorCan.mockReturnValueOnce(false);
+
+      await expect(service.isWholeBatchReadable('batch-1')).resolves.toBe(false);
+    });
+
+    it('is false when one requested game could spawn an expansion the actor may not read (#122)', async () => {
+      arrangeSnapshot(2, 2, [BASE, { ...BASE, id: 'job-second' }]);
+      ability.currentActorCan.mockImplementation(
+        (_action: unknown, _type: unknown, job: { parentJobId: string }) => job.parentJobId === BASE.id,
+      );
 
       await expect(service.isWholeBatchReadable('batch-1')).resolves.toBe(false);
     });
@@ -169,7 +178,7 @@ describe('GameImportStatusService', () => {
         gameId: 'game-1',
         result: { gameId: 'game-1', gameTitle: 'Catan', thumbnail: 'http://x/y.png', platformGames },
         importBatch: { correlationId: 'corr-1' },
-        payload: { externalId: 'ext-1', expansionExternalIds: ['ext-2'], origin: 'Requested' },
+        payload: { externalId: 'ext-1', expansionExternalIds: ['ext-2'], gatewayId: 'bgg', origin: 'Requested' },
         startedAt,
         completedAt,
       },
@@ -180,7 +189,7 @@ describe('GameImportStatusService', () => {
         gameId: null,
         result: null,
         importBatch: { correlationId: 'corr-1' },
-        payload: { externalId: 'ext-2', origin: 'ChosenExpansion' },
+        payload: { externalId: 'ext-2', gatewayId: 'bgg', origin: 'ChosenExpansion' },
         startedAt,
         completedAt: null,
       },
@@ -209,6 +218,7 @@ describe('GameImportStatusService', () => {
           parentJobId: null,
           requestedExpansions: ['ext-2'],
           externalId: 'ext-1',
+          gatewayId: 'bgg',
           gameId: 'game-1',
           gameTitle: 'Catan',
           thumbnail: 'http://x/y.png',
@@ -225,6 +235,7 @@ describe('GameImportStatusService', () => {
           parentJobId: 'base-job',
           requestedExpansions: undefined,
           externalId: 'ext-2',
+          gatewayId: 'bgg',
           gameId: undefined,
           gameTitle: undefined,
           thumbnail: undefined,
@@ -236,6 +247,21 @@ describe('GameImportStatusService', () => {
         },
       ],
     });
+  });
+
+  it('tells apart one external id at two DataGateways (#122)', async () => {
+    const job = { status: JobStatus.Pending, parentJobId: null, gameId: null, result: null };
+    db.job.findMany.mockResolvedValue([
+      { ...job, id: 'job-1', payload: { externalId: '13', gatewayId: 'bgg', origin: 'Requested' } },
+      { ...job, id: 'job-2', payload: { externalId: '13', gatewayId: 'igdb', origin: 'Requested' } },
+    ]);
+
+    const { jobs } = await service.getBatchStatus('batch-1');
+
+    expect(jobs.map(({ externalId, gatewayId }) => [gatewayId, externalId])).toEqual([
+      ['bgg', '13'],
+      ['igdb', '13'],
+    ]);
   });
 
   it('surfaces the sanitized failure classification, never a raw Job.error column value', async () => {

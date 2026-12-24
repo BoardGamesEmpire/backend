@@ -10,11 +10,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Job } from 'bullmq';
 import { firstValueFrom } from 'rxjs';
 import { JobNames, QueueNames } from '../constants/queue.constants';
-import type {
-  BatchedFetchJobPayload,
-  ExpansionFetchJobPayload,
-  GameFetchJobPayload,
-} from '../interfaces/import-job.interface';
+import type { BatchedFetchJobPayload, GameFetchJobPayload } from '../interfaces/import-job.interface';
 import { batchedFetchGameContext, BatchedFetchService } from '../services/batched-fetch.service';
 import { FetchJobFailureService } from '../services/fetch-job-failure.service';
 import { GatewayFetchFailedError } from '../utils/gateway-fetch-failed.error';
@@ -22,11 +18,12 @@ import { GatewayGameNotFoundError } from '../utils/gateway-game-not-found.error'
 import { GatewayThrottledTooLongError } from '../utils/gateway-throttled-too-long.error';
 import { holdsLock } from '../utils/holds-lock';
 import { ImportAlreadyFailedError } from '../utils/import-already-failed.error';
+import { ImportJobGoneError } from '../utils/import-job-gone.error';
 import { isFinalFailure, willFailFinally } from '../utils/is-final-failure';
 import { startFetchJobRow } from '../utils/start-fetch-job-row';
 import { decideThrottleWait, delayJobUntil } from '../utils/throttle-wait';
 
-type SingleFetchJob = Job<GameFetchJobPayload | ExpansionFetchJobPayload>;
+type SingleFetchJob = Job<GameFetchJobPayload>;
 type FetchQueueJob = SingleFetchJob | Job<BatchedFetchJobPayload>;
 
 /**
@@ -61,7 +58,7 @@ function isBatchedFetchJob(job: FetchQueueJob): job is Job<BatchedFetchJobPayloa
  */
 @Processor(QueueNames.GatewayFetch)
 export class GameFetchProcessor extends ActorAwareWorkerHost<
-  GameFetchJobPayload | ExpansionFetchJobPayload | BatchedFetchJobPayload,
+  GameFetchJobPayload | BatchedFetchJobPayload,
   proto.GameData | undefined
 > {
   private readonly logger = new Logger(GameFetchProcessor.name);
@@ -142,6 +139,10 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
     // the import has already reported as failed (#928).
     if (status === JobStatus.Failed) {
       throw new ImportAlreadyFailedError(jobId);
+    }
+
+    if (status === undefined) {
+      throw new ImportJobGoneError(jobId);
     }
 
     // Resolve (lazily connecting on a cache miss) outside the try below:
@@ -301,8 +302,9 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
     const { jobId, batchId, gatewayId, externalId, origin } = job.data;
 
     // The row already holds the failure an earlier attempt wrote, and the log
-    // has it; FetchJobFailureService leaves the row alone too (#928).
-    if (!(error instanceof ImportAlreadyFailedError)) {
+    // has it; FetchJobFailureService leaves the row alone too (#928). A row
+    // that is gone is no failure to report (#122).
+    if (!(error instanceof ImportAlreadyFailedError || error instanceof ImportJobGoneError)) {
       this.logger.error(`${job.name} jobId=${jobId} failed permanently`, error.stack);
     }
 

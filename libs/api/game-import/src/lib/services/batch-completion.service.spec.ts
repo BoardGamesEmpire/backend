@@ -14,6 +14,7 @@ describe('ImportBatchCompletionService', () => {
 
   const baseRow = (status: JobStatus) => ({
     id: 'base-job',
+    payload: {},
     status,
     parentJobId: null,
     userId: 'user-7',
@@ -21,6 +22,7 @@ describe('ImportBatchCompletionService', () => {
   });
   const expansionRow = (status: JobStatus, id = 'exp-job') => ({
     id,
+    payload: {},
     status,
     parentJobId: 'base-job',
     userId: 'user-7',
@@ -65,7 +67,6 @@ describe('ImportBatchCompletionService', () => {
       ImportEvents.BatchComplete,
       expect.objectContaining({
         batchId: 'batch-1',
-        baseJobId: 'base-job',
         correlationId: 'corr-1',
         status: ImportBatchStatus.PartiallyCompleted,
         counts: { total: 3, completed: 2, failed: 1, cancelled: 0 },
@@ -86,6 +87,27 @@ describe('ImportBatchCompletionService', () => {
     // the audit listener ignores it (each Job transition is audited itself).
     const batchCall = events.emit.mock.calls.find(([name]) => name === ImportEvents.BatchComplete);
     expect(batchCall![1]).not.toBeInstanceOf(MutationEvent);
+  });
+
+  // One insert writes the requested games' rows, so nothing but their position
+  // orders them: they are read here in another order than asked for.
+  it('delivers a batch of several requested games once, under the first one asked for (#122)', async () => {
+    db.job.findMany.mockResolvedValue([
+      { ...baseRow(JobStatus.Completed), id: 'third-requested', payload: { position: 2 } },
+      { ...baseRow(JobStatus.Failed), payload: { position: 0 } },
+      { ...baseRow(JobStatus.Completed), id: 'second-requested', payload: { position: 1 } },
+      expansionRow(JobStatus.Completed),
+    ]);
+
+    await service.checkAndEmit('batch-1');
+
+    const deliveries = events.emit.mock.calls.filter(([name]) => name === WebhookEventType.ImportBatchCompleted);
+    expect(deliveries).toHaveLength(1);
+    expect(deliveries[0][1]).toMatchObject({
+      subjectId: 'base-job',
+      data: { batchId: 'batch-1', status: ImportBatchStatus.PartiallyCompleted },
+    });
+    expect(deliveries[0][1].data).not.toHaveProperty('baseJobId');
   });
 
   it('never throws into the caller when the query fails', async () => {

@@ -31,9 +31,9 @@ const JOB_SELECT = {
 type JobRow = Prisma.JobGetPayload<{ select: typeof JOB_SELECT }>;
 
 /**
- * Base job first (parentJobId null), then expansions. The expansions of a batch
- * are created together, after their base, so createdAt does not order them
- * among themselves; id breaks ties deterministically.
+ * Requested games first (parentJobId null), then the games their jobs added.
+ * Rows of one insert share a createdAt, so it does not order them among
+ * themselves; id breaks ties deterministically.
  */
 const BATCH_JOB_ORDER = [
   { parentJobId: { sort: 'asc', nulls: 'first' } },
@@ -91,18 +91,20 @@ export class GameImportStatusService {
    *
    * Two checks, because a pinned permission can narrow the ceiling either way:
    * - Every job the batch has now must be readable. That catches a denial
-   *   pinned to one of them. The counts and the base job come from one
+   *   pinned to one of them. The counts and the requested jobs come from one
    *   snapshot, so a job created between them can't skew the comparison.
-   * - An expansion job the base job could spawn next must be readable. It has
-   *   no id yet, so an allow pinned to an existing job's id can't admit it.
+   * - An expansion job that each requested job could spawn next must be
+   *   readable. It has no id yet, so an allow pinned to an existing job's id
+   *   can't admit it. Each is asked about, because a permission pinned to one
+   *   parent job says nothing of what the others spawn (#122).
    */
   async isWholeBatchReadable(batchId: string): Promise<boolean> {
     const batchJobs = { batchId, type: JobType.GameImport } satisfies Prisma.JobWhereInput;
-    const [total, readable, base] = await this.db.$transaction(
+    const [total, readable, requested] = await this.db.$transaction(
       [
         this.db.job.count({ where: batchJobs }),
         this.db.job.count({ where: this.readableBatchJobsWhere(batchId) }),
-        this.db.job.findFirst({
+        this.db.job.findMany({
           where: { ...batchJobs, parentJobId: null },
           select: { id: true, initiatorType: true, userId: true },
         }),
@@ -110,21 +112,23 @@ export class GameImportStatusService {
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
 
-    if (base === null || total === 0 || readable !== total) {
+    if (requested.length === 0 || readable !== total) {
       return false;
     }
 
-    // The expansion the base job would spawn next. Its id is empty, so it
+    // The expansion each requested job would spawn next. Its id is empty, so it
     // matches no rule pinned to a job that exists.
-    return this.abilityService.currentActorCan(Action.read, ResourceType.Job, {
-      id: '',
-      type: JobType.GameImport,
-      status: JobStatus.Pending,
-      initiatorType: base.initiatorType,
-      userId: base.userId,
-      batchId,
-      parentJobId: base.id,
-    });
+    return requested.every(({ id, initiatorType, userId }) =>
+      this.abilityService.currentActorCan(Action.read, ResourceType.Job, {
+        id: '',
+        type: JobType.GameImport,
+        status: JobStatus.Pending,
+        initiatorType,
+        userId,
+        batchId,
+        parentJobId: id,
+      }),
+    );
   }
 
   /**
@@ -233,6 +237,7 @@ export class GameImportStatusService {
     const payload = (job.payload ?? {}) as {
       expansionExternalIds?: string[];
       externalId?: string;
+      gatewayId?: string;
       origin: ImportJobOrigin;
     };
     // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma types a JSON column as JsonValue; this lib's processors write the job's result in this shape (#1321)
@@ -249,6 +254,7 @@ export class GameImportStatusService {
       // spawned — or never spawned, if it failed — as pending/skipped nodes.
       requestedExpansions: payload.expansionExternalIds,
       externalId: payload.externalId ?? '',
+      gatewayId: payload.gatewayId ?? '',
       gameId: job.gameId ?? result?.gameId,
       gameTitle: result?.gameTitle,
       thumbnail: result?.thumbnail,

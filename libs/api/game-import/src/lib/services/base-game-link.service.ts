@@ -1,7 +1,16 @@
 import { ADD_ON_CONTENT_TYPES, ContentType, DatabaseService, isPrismaUniqueConstraintError } from '@bge/database';
 import { Injectable, Logger } from '@nestjs/common';
 
-export interface LinkBaseGamesInput {
+/** The choices of an import request that bear on one game's base game links (#122). */
+export interface ImportChoices {
+  /**
+   * The requested games of the import batch the game was chosen with, as an
+   * expansion. Linked only when the DataGateway names no base game (#971).
+   */
+  fallbackBaseExternalIds?: readonly string[];
+}
+
+export interface LinkBaseGamesInput extends ImportChoices {
   /** Every base game its DataGateway names for it, primary first. */
   baseExternalIds: string[];
 
@@ -11,16 +20,27 @@ export interface LinkBaseGamesInput {
   /** The game's external id on `gatewayId`. */
   externalId: string;
 
-  /**
-   * The requested game of the import batch, for an expansion chosen with it.
-   * Linked only when the DataGateway names no base game (#971).
-   */
-  fallbackBaseExternalId?: string;
-
   /** The game just imported. */
   gameId: string;
 
   gatewayId: string;
+}
+
+/** Requested games of an import batch and expansions chosen with them, by external id on `gatewayId`. */
+export interface LinkChosenInput {
+  /** The requested games. Every one of them chose every expansion listed. */
+  baseExternalIds: readonly string[];
+
+  /** Expansions the batch has imported already. */
+  expansionExternalIds: readonly string[];
+
+  gatewayId: string;
+}
+
+/** An add-on and a base game it is linked to. */
+export interface AddOnLink {
+  baseGameId: string;
+  expansionGameId: string;
 }
 
 export interface LinkBaseGamesResult {
@@ -35,8 +55,8 @@ export interface LinkBaseGamesResult {
   baseGameToAdd?: string;
 
   /**
-   * True when the game is an add-on that has a base game: linked to one, or
-   * missing the one it needs. A game of any other content type is not an
+   * True when the game is an add-on that has a base game: linked to one,
+   * missing the one it needs, or chosen with a requested game. A game of any other content type is not an
    * expansion and gets no add-on link (#971, #1391).
    */
   isExpansion: boolean;
@@ -72,6 +92,10 @@ export class BaseGameLinkService {
    * it looks for the other side, so whichever of the two looks second finds
    * the first. When both look at once, both write the same link, and the one
    * that loses the unique constraint counts it as made.
+   *
+   * An expansion whose DataGateway names no base game looks for the requested
+   * games it was chosen with instead. `linkChosen` makes the links to those
+   * stored after it (#122).
    */
   async link(input: LinkBaseGamesInput): Promise<LinkBaseGamesResult> {
     const named = this.namedBaseGames(input);
@@ -91,28 +115,70 @@ export class BaseGameLinkService {
     // A game of an add-on content type with a base game is an expansion to
     // the import's events, notifications and game watches; a game of any
     // other content type is not, and gets no add-on link (#971, #658, #1391).
-    // An add-on whose base game is being added counts already: the base
-    // game's own import makes the link, after this game's events fired.
-    const isExpansion = isAddOn && (baseGameIds.length > 0 || baseGameToAdd !== undefined);
+    // An add-on whose base game is being imported counts already, whether it is
+    // being added or is a requested game that chose this one: the base game's
+    // own import makes the link, after this game's events fired. So the answer
+    // never depends on which of the two is stored first (#122).
+    const isChosen = !named.fromDataGateway && named.externalIds.length > 0;
+    const isExpansion = isAddOn && (baseGameIds.length > 0 || baseGameToAdd !== undefined || isChosen);
 
     return baseGameToAdd ? { baseGameIds, baseGameToAdd, isExpansion } : { baseGameIds, isExpansion };
   }
 
   /**
+   * Links expansions to requested games that chose them, for each two that are
+   * both in the game catalog, unless the expansion's DataGateway link names a
+   * base game (#122).
+   *
+   * Only for expansions the import batch has imported. A link stored by an
+   * earlier import can name no base game where the DataGateway now names one,
+   * and nothing takes a wrong add-on link away again (#1178).
+   *
+   * Answers the links between them, those that were there already included.
+   */
+  async linkChosen({ baseExternalIds, expansionExternalIds, gatewayId }: LinkChosenInput): Promise<AddOnLink[]> {
+    const [bases, expansions] = await Promise.all([
+      this.db.gameSource.findMany({
+        where: { gatewayId, externalId: { in: [...baseExternalIds] } },
+        select: { gameId: true },
+      }),
+      this.db.gameSource.findMany({
+        where: {
+          gatewayId,
+          externalId: { in: [...expansionExternalIds] },
+          game: { is: { contentType: { in: [...ADD_ON_CONTENT_TYPES] } } },
+        },
+        select: { baseExternalIds: true, externalId: true, gameId: true },
+      }),
+    ]);
+    const withoutBaseGame = expansions.filter(
+      (expansion) => otherGames(expansion.baseExternalIds, expansion.externalId).length === 0,
+    );
+
+    const links = bases.flatMap((base) =>
+      withoutBaseGame
+        .filter((expansion) => expansion.gameId !== base.gameId)
+        .map((expansion) => ({ baseGameId: base.gameId, expansionGameId: expansion.gameId })),
+    );
+
+    await Promise.all(links.map(({ baseGameId, expansionGameId }) => this.linkPair(baseGameId, expansionGameId)));
+
+    return links;
+  }
+
+  /**
    * The base games to look for: those the DataGateway names, leaving out the
-   * game itself, or else the requested game it was chosen with. A DataGateway
-   * that names other base games decides; the requested game is not linked
+   * game itself, or else the requested games it was chosen with. A DataGateway
+   * that names other base games decides; the requested games are not linked
    * then (#971).
    */
   private namedBaseGames(input: LinkBaseGamesInput): { externalIds: string[]; fromDataGateway: boolean } {
-    const fromDataGateway = [...new Set(input.baseExternalIds)].filter((id) => id !== input.externalId);
+    const fromDataGateway = otherGames(input.baseExternalIds, input.externalId);
     if (fromDataGateway.length > 0) {
       return { externalIds: fromDataGateway, fromDataGateway: true };
     }
 
-    const fallback = input.fallbackBaseExternalId;
-    const externalIds = fallback && fallback !== input.externalId ? [fallback] : [];
-    return { externalIds, fromDataGateway: false };
+    return { externalIds: otherGames(input.fallbackBaseExternalIds ?? [], input.externalId), fromDataGateway: false };
   }
 
   /**
@@ -198,4 +264,9 @@ export class BaseGameLinkService {
       this.logger.debug(`Base game link ${baseGameId} ← ${expansionGameId} was made by another import`);
     }
   }
+}
+
+/** The ids, each once, without the game's own: a DataGateway can list a game as its own base game. */
+function otherGames(externalIds: readonly string[], ownExternalId: string): string[] {
+  return [...new Set(externalIds)].filter((id) => id !== ownExternalId);
 }
