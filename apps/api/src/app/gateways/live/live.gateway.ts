@@ -236,13 +236,13 @@ export class LiveGateway extends AuthenticatedGateway {
 
   /**
    * A short-lived notice to the others following a live topic, such as that
-   * the sender is typing (#1549). Nothing is stored, and only a refusal is
-   * answered. In order: the live topic has a type, the type takes a signal of
-   * this name, and the socket follows the live topic, which is its own state
-   * and says nothing of it. A repeat inside the interval is then dropped, with
-   * nothing asked of its type. The type decides the rest as the sender, since
-   * following the live topic says only that they could read it when they
-   * subscribed.
+   * the sender is typing (#1549). Nothing is written to the database, and only
+   * a refusal is answered. In order: the live topic has a type, the type takes
+   * a signal of this name, and the socket follows the live topic, which is its
+   * own state and says nothing of it. A repeat inside the interval is then
+   * dropped, with nothing asked of its type. The type decides the rest as the
+   * sender, since following the live topic says only that they could read it
+   * when they subscribed.
    *
    * A signal is not numbered by `LiveFrameOrder`: it changes no subscription,
    * so it can neither overtake a subscribe nor be overtaken.

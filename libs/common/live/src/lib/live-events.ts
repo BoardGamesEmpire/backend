@@ -11,8 +11,9 @@ export enum LiveEvents {
   Unsubscribe = 'unsubscribe',
   /**
    * A short-lived notice to the others following a live topic the socket already follows, such as that its user is
-   * typing: `{ topic, name, correlationId? }` (#1549). Never stored. Answered only when refused, on `exception`. A
-   * client may send one every 3 seconds per live topic and name; the server drops repeats sooner than 2.5 seconds.
+   * typing: `{ topic, name, correlationId? }` (#1549). Never written to the database. Answered only when refused, on
+   * `exception`. A client may send one every 3 seconds per live topic and name; each api process drops repeats sooner
+   * than 2.5 seconds, so one sent through two of them may be relayed twice.
    */
   Signal = 'signal',
   Subscribed = 'topic:subscribed',

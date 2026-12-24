@@ -616,7 +616,7 @@ The single WebSocket namespace through which a client subscribes to every live t
 _Avoid_: gateway on its own (it also names WebSocket endpoints and DataGateways)
 
 **Signal**:
-A short-lived notice one user sends to the others following a live topic, such as that they are typing. It is relayed and never stored.
+A short-lived notice one user sends to the others following a live topic, such as that they are typing. It is relayed and never written to the database.
 _Avoid_: domain event, notification
 
 **Host mute**:

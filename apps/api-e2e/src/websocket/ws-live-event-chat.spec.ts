@@ -491,11 +491,16 @@ describe("an event chat's live topic (#1546)", () => {
     const refusalsIn = (received: readonly Received[]): unknown[] =>
       received.filter(({ event }) => event === WsErrorEvents.Exception).map(({ payload }) => payload);
 
-    /** Sends a message and waits for each socket's frame of it, which follows whatever the server sent them before. */
+    /**
+     * Sends a message and waits for each socket's frame of it, then the time that took again, and a second. A signal
+     * that is dropped is answered nothing, so its decision may still be under way when the message arrives.
+     */
     const afterAMessage = async (host: SessionActor, eventId: string, ...heardBy: Socket[]): Promise<void> => {
+      const startedAt = Date.now();
       const frames = heardBy.map((socket) => nextMessage(socket, ChatLiveFrames.MessageCreated));
       await chat.sent(host, eventId, 'And then');
       await Promise.all(frames);
+      await sleep(Date.now() - startedAt + 1_000);
     };
 
     /**
