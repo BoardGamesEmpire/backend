@@ -104,6 +104,7 @@ import {
   PluginRegistryReleaseMismatchError,
   PluginRegistryReleaseNotOfferedError,
   PluginRegistrySchemaUnsupportedError,
+  PluginRegistrySourceDisabledError,
   PluginRegistrySourceNotFoundError,
   PluginRegistryUnreachableError,
 } from '@bge/plugin-artifacts';
@@ -939,6 +940,12 @@ function buildRenderers(): RendererMap {
   renders(PluginRegistrySourceNotFoundError, (exception) => ({
     status: Http.NotFound,
     message: t('errors.plugin.registry_source_not_found'),
+    fields: { registrySlug: exception.registrySlug },
+  }));
+
+  renders(PluginRegistrySourceDisabledError, (exception) => ({
+    status: Http.Conflict,
+    message: t('errors.plugin.registry_source_disabled'),
     fields: { registrySlug: exception.registrySlug },
   }));
 

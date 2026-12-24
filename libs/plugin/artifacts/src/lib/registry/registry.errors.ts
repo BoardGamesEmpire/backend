@@ -13,6 +13,22 @@ export class PluginRegistrySourceNotFoundError extends Error {
   }
 }
 
+/**
+ * The server admin asked to install from a registry source that is switched
+ * off (#1101). Its index isn't read for an install.
+ */
+export class PluginRegistrySourceDisabledError extends Error {
+  override readonly name = 'PluginRegistrySourceDisabledError';
+
+  constructor(readonly registrySlug: string) {
+    super(`Plugin registry '${registrySlug}' is switched off on this server.`);
+  }
+}
+
+/** How a message names the registry: an address being added has no slug yet (#1101). */
+const named = (registrySlug: string | null): string =>
+  registrySlug === null ? 'The registry' : `Plugin registry '${registrySlug}'`;
+
 /** Why the server could not read a plugin registry's index. */
 export type PluginRegistryUnreachableReason =
   PluginArtifactLinkRefusal | 'timeout' | 'too-large' | 'unreachable' | 'upstream-status';
@@ -32,18 +48,23 @@ const UNREACHABLE_REASONS: Readonly<Record<PluginRegistryUnreachableReason, (sta
  * The server could not read the registry's index (#1097): the outbound HTTP
  * policy refused its address, it did not answer, or it answered with an error.
  * `upstreamStatus` is the status it answered with, for `upstream-status`, and
- * null otherwise. Installing by link or upload still works.
+ * null otherwise. `registrySlug` is null for an address being added as a
+ * registry source (#1101). Installing by link or upload still works.
  */
 export class PluginRegistryUnreachableError extends Error {
   override readonly name = 'PluginRegistryUnreachableError';
 
   constructor(
-    readonly registrySlug: string,
+    readonly registrySlug: string | null,
     readonly reason: PluginRegistryUnreachableReason,
     readonly upstreamStatus: number | null,
     options?: ErrorOptions,
   ) {
-    super(`Plugin registry '${registrySlug}': ${UNREACHABLE_REASONS[reason](upstreamStatus)}`, options);
+    const why = UNREACHABLE_REASONS[reason](upstreamStatus);
+
+    // Each reason is a sentence about "the registry", so it stands alone
+    // when there is no slug to name.
+    super(registrySlug === null ? why : `${named(registrySlug)}: ${why}`, options);
   }
 }
 
@@ -57,13 +78,11 @@ export class PluginRegistryIndexMalformedError extends Error {
   override readonly name = 'PluginRegistryIndexMalformedError';
 
   constructor(
-    readonly registrySlug: string,
+    readonly registrySlug: string | null,
     readonly issues: string[],
   ) {
     // An issue can carry a key the registry chose, and the message is logged.
-    super(
-      `Plugin registry '${registrySlug}' sent an index the server cannot read: ${quoteUntrustedText(issues.join('; '))}.`,
-    );
+    super(`${named(registrySlug)} sent an index the server cannot read: ${quoteUntrustedText(issues.join('; '))}.`);
   }
 }
 
@@ -78,10 +97,10 @@ export class PluginRegistryIdentityMismatchError extends Error {
   override readonly name = 'PluginRegistryIdentityMismatchError';
 
   constructor(
-    readonly registrySlug: string,
+    readonly registrySlug: string | null,
     readonly indexSlug: string,
   ) {
-    super(`Plugin registry '${registrySlug}' sent the index of another registry, '${indexSlug}'.`);
+    super(`${named(registrySlug)} sent the index of another registry, '${indexSlug}'.`);
   }
 }
 
@@ -93,14 +112,27 @@ export class PluginRegistrySchemaUnsupportedError extends Error {
   override readonly name = 'PluginRegistrySchemaUnsupportedError';
 
   constructor(
-    readonly registrySlug: string,
+    readonly registrySlug: string | null,
     readonly registrySchemaVersion: number,
   ) {
     super(
-      `Plugin registry '${registrySlug}' uses registry schema version ${registrySchemaVersion}, which this server does not read.`,
+      `${named(registrySlug)} uses registry schema version ${registrySchemaVersion}, which this server does not read.`,
     );
   }
 }
+
+/** The ways reading a registry's index fails that the server answers for (#1097). */
+export type PluginRegistryReadError =
+  | PluginRegistryIdentityMismatchError
+  | PluginRegistryIndexMalformedError
+  | PluginRegistrySchemaUnsupportedError
+  | PluginRegistryUnreachableError;
+
+export const isPluginRegistryReadError = (err: unknown): err is PluginRegistryReadError =>
+  err instanceof PluginRegistryIdentityMismatchError ||
+  err instanceof PluginRegistryIndexMalformedError ||
+  err instanceof PluginRegistrySchemaUnsupportedError ||
+  err instanceof PluginRegistryUnreachableError;
 
 /** The registry's index no longer lists a plugin with this slug (#1097). */
 export class PluginRegistryEntryNotFoundError extends Error {

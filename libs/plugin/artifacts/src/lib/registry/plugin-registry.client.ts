@@ -7,7 +7,9 @@ import { parseRegistryIndex } from '@boardgamesempire/plugin-manifest';
 import { Injectable, Logger } from '@nestjs/common';
 import { outboundFailure } from '../receive/outbound-failure';
 import { requestWithDeadline } from '../receive/request-with-deadline';
+import type { PluginRegistryReadError } from './registry.errors';
 import {
+  isPluginRegistryReadError,
   PluginRegistryIdentityMismatchError,
   PluginRegistryIndexMalformedError,
   PluginRegistrySchemaUnsupportedError,
@@ -34,6 +36,16 @@ interface PluginRegistryRead {
 export interface PluginRegistryFetch extends PluginRegistryRead {
   readonly source: PluginRegistrySource;
 }
+
+/**
+ * How one read of a registry source went. A failure the server answers for is
+ * a value here, with the row as the failure write left it (or as the caller
+ * gave it, when that write failed), so a read of every registry can report it
+ * beside the others (#1101).
+ */
+export type PluginRegistryReadOutcome =
+  | ({ readonly kind: 'read' } & PluginRegistryFetch)
+  | { readonly error: PluginRegistryReadError; readonly kind: 'failed'; readonly source: PluginRegistrySource };
 
 /** The largest `registrySchemaVersion` the Int column holds. */
 const MAX_COLUMN_INT = 2 ** 31 - 1;
@@ -73,7 +85,7 @@ const describeFailure = (err: unknown): string => (err instanceof Error ? `${err
  * index is never stored: each browse and each install from an entry reads it
  * anew.
  *
- * Every call leaves its outcome on the registry source's row, so a server
+ * Every read of a registry source leaves its outcome on the registry source's row, so a server
  * admin can see why a registry stopped answering: `lastFetchedAt` and a null
  * `lastFetchError` after a success, the failure's code after a failure. That
  * write is bookkeeping, so a failure of it is logged and never replaces the
@@ -91,14 +103,31 @@ export class PluginRegistryClient {
     private readonly db: DatabaseService,
   ) {}
 
+  /** `readSource`, throwing the failure instead of answering it. */
   async fetchIndex(source: PluginRegistrySource): Promise<PluginRegistryFetch> {
+    const outcome = await this.readSource(source);
+
+    if (outcome.kind === 'failed') {
+      throw outcome.error;
+    }
+
+    return { index: outcome.index, skipped: outcome.skipped, source: outcome.source };
+  }
+
+  /** Reads a source's index and records the outcome on its row. Anything but a read error throws. */
+  async readSource(source: PluginRegistrySource): Promise<PluginRegistryReadOutcome> {
     let fetched: PluginRegistryRead;
 
     try {
-      fetched = await this.read(source);
+      fetched = await this.read(source.indexUrl, source.slug);
     } catch (err) {
-      await this.recordFailure(source.slug, err);
-      throw err;
+      const recorded = await this.recordFailure(source.slug, err);
+
+      if (!isPluginRegistryReadError(err)) {
+        throw err;
+      }
+
+      return { kind: 'failed', source: recorded ?? source, error: err };
     }
 
     for (const skip of fetched.skipped) {
@@ -111,22 +140,46 @@ export class PluginRegistryClient {
       registrySchemaVersion: fetched.index.registrySchemaVersion,
     });
 
-    return { ...fetched, source: recorded ?? source };
+    return { kind: 'read', ...fetched, source: recorded ?? source };
   }
 
-  /** The request and the parse, throwing the registry errors; nothing is recorded here. */
-  private async read(source: PluginRegistrySource): Promise<PluginRegistryRead> {
+  /**
+   * Reads an address no registry source has yet, to add one (#1101). The index
+   * says who it is, so no slug is expected of it, and there is no row to record
+   * on. The errors name no registry.
+   */
+  async readAddress(indexUrl: string): Promise<RegistryIndex> {
+    try {
+      const { index } = await this.read(indexUrl, null);
+
+      return index;
+    } catch (err) {
+      // The message holds no address, which may carry a token.
+      if (isPluginRegistryReadError(err)) {
+        this.logger.warn(`A plugin registry could not be added: ${describeFailure(err)}`);
+      }
+
+      throw err;
+    }
+  }
+
+  /**
+   * The request and the parse, throwing the registry errors; nothing is
+   * recorded here. `registrySlug` is the source's, which the index has to name,
+   * or null for an address being added.
+   */
+  private async read(indexUrl: string, registrySlug: string | null): Promise<PluginRegistryRead> {
     const response = await requestWithDeadline(
       this.http,
-      source.indexUrl,
+      indexUrl,
       { responseType: 'json' },
       PLUGIN_REGISTRY_FETCH_TIMEOUT_MS,
     ).catch((err: unknown) => {
-      throw this.unreachable(source.slug, err);
+      throw this.unreachable(registrySlug, err);
     });
 
     if (response.status < 200 || response.status >= 300) {
-      throw new PluginRegistryUnreachableError(source.slug, 'upstream-status', response.status);
+      throw new PluginRegistryUnreachableError(registrySlug, 'upstream-status', response.status);
     }
 
     // The service decodes a body it cannot parse, and an empty one, as null.
@@ -136,25 +189,25 @@ export class PluginRegistryClient {
       case 'parsed':
         // The index names its registry; one naming another is not this
         // source's, whatever the address served it (#1097).
-        if (parsed.index.slug !== source.slug) {
-          throw new PluginRegistryIdentityMismatchError(source.slug, parsed.index.slug);
+        if (registrySlug !== null && parsed.index.slug !== registrySlug) {
+          throw new PluginRegistryIdentityMismatchError(registrySlug, parsed.index.slug);
         }
 
         return { index: parsed.index, skipped: parsed.skipped };
 
       case 'unsupported':
-        throw new PluginRegistrySchemaUnsupportedError(source.slug, parsed.registrySchemaVersion);
+        throw new PluginRegistrySchemaUnsupportedError(registrySlug, parsed.registrySchemaVersion);
 
       case 'malformed':
         throw new PluginRegistryIndexMalformedError(
-          source.slug,
+          registrySlug,
           response.body === null ? ['the answer is empty or is not JSON'] : parsed.issues,
         );
     }
   }
 
   /** The registry error for a failed request; anything that is not an outbound failure goes on as it is. */
-  private unreachable(registrySlug: string, err: unknown): unknown {
+  private unreachable(registrySlug: string | null, err: unknown): unknown {
     const failure = outboundFailure(err);
     const options = { cause: err };
 
@@ -171,15 +224,21 @@ export class PluginRegistryClient {
     }
   }
 
-  private async recordFailure(registrySlug: string, err: unknown): Promise<void> {
+  /** Records and logs a failed read, and returns the row as written, or null when nothing was. */
+  private async recordFailure(registrySlug: string, err: unknown): Promise<PluginRegistrySource | null> {
+    let recorded: PluginRegistrySource | null = null;
+
     if (err instanceof PluginRegistryUnreachableError) {
-      await this.record(registrySlug, failureRecord(`PLUGIN_REGISTRY_UNREACHABLE:${err.reason}`));
+      recorded = await this.record(registrySlug, failureRecord(`PLUGIN_REGISTRY_UNREACHABLE:${err.reason}`));
     } else if (err instanceof PluginRegistryIndexMalformedError) {
-      await this.record(registrySlug, failureRecord('PLUGIN_REGISTRY_INDEX_MALFORMED'));
+      recorded = await this.record(registrySlug, failureRecord('PLUGIN_REGISTRY_INDEX_MALFORMED'));
     } else if (err instanceof PluginRegistrySchemaUnsupportedError) {
-      await this.record(registrySlug, failureRecord('PLUGIN_REGISTRY_SCHEMA_UNSUPPORTED', err.registrySchemaVersion));
+      recorded = await this.record(
+        registrySlug,
+        failureRecord('PLUGIN_REGISTRY_SCHEMA_UNSUPPORTED', err.registrySchemaVersion),
+      );
     } else if (err instanceof PluginRegistryIdentityMismatchError) {
-      await this.record(registrySlug, failureRecord('PLUGIN_REGISTRY_IDENTITY_MISMATCH'));
+      recorded = await this.record(registrySlug, failureRecord('PLUGIN_REGISTRY_IDENTITY_MISMATCH'));
     }
 
     if (err instanceof PluginRegistryIndexMalformedError || err instanceof PluginRegistryIdentityMismatchError) {
@@ -187,6 +246,8 @@ export class PluginRegistryClient {
     } else if (err instanceof PluginRegistryUnreachableError) {
       this.logger.warn(`Plugin registry ${registrySlug} could not be read: ${describeFailure(err.cause ?? err)}`);
     }
+
+    return recorded;
   }
 
   /** Writes the outcome on the row and returns the row, or null when the write failed. */

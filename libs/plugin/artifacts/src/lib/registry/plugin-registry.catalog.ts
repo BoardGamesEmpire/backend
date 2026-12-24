@@ -5,36 +5,68 @@ import {
   PluginInstallAuthorityError,
   PRISMA_RELEASE_CHANNEL_TO_MANIFEST,
 } from '@bge/plugin';
-import type { PluginReleaseChannelValue, RegistryEntry, RegistryRelease } from '@boardgamesempire/plugin-manifest';
-import { entryChannels, offeredRelease, PLUGIN_RELEASE_CHANNELS } from '@boardgamesempire/plugin-manifest';
+import type {
+  ListedRelease,
+  PluginReleaseChannelValue,
+  RegistryEntry,
+  RegistryIndex,
+  RegistryRelease,
+} from '@boardgamesempire/plugin-manifest';
+import {
+  listedReleases,
+  offeredRelease,
+  PLUGIN_RELEASE_CHANNELS,
+  PLUGIN_SLUG_PATTERN,
+} from '@boardgamesempire/plugin-manifest';
 import { Injectable } from '@nestjs/common';
 import { PluginRegistryClient } from './plugin-registry.client';
+import type { PluginRegistryReadError } from './registry.errors';
 import {
   PluginRegistryEntryNotFoundError,
   PluginRegistryReleaseNotOfferedError,
+  PluginRegistrySourceDisabledError,
   PluginRegistrySourceNotFoundError,
 } from './registry.errors';
+
+/**
+ * How many registries a read of every registry has open at once. Each keeps
+ * its own time limit, so a hung registry delays the answer by that long at
+ * most (#1101).
+ */
+const PLUGIN_REGISTRY_READ_CONCURRENCY = 8;
 
 /** One entry of a browse (#1097). */
 export interface RegistryBrowseEntry {
   /** Whether to show the official badge: the entry says it is official and its registry source is too. */
   readonly badge: boolean;
 
-  /** The release channels the entry has releases on, enabled or not, stable first. */
-  readonly channels: PluginReleaseChannelValue[];
-
   readonly entry: RegistryEntry;
 
-  /** The newest release on an enabled channel, or null when the entry has none. */
-  readonly offered: { readonly channel: PluginReleaseChannelValue; readonly release: RegistryRelease } | null;
+  /** The channel of the newest release among the enabled ones, or null when there is none (#1101). */
+  readonly newest: PluginReleaseChannelValue | null;
+
+  /** The entry's releases, stable first, each marked enabled or not (#1101). */
+  readonly releases: ListedRelease[];
 }
 
-/** What browsing a registry shows: every valid entry, each with what it offers (#1097). */
+/** What browsing a registry shows: every valid entry, each with its releases (#1097). */
 export interface RegistryBrowse {
+  /** The release channels enabled for this source: its own set, or the server's (#1101). */
   readonly enabledChannels: PluginReleaseChannelValue[];
+
   readonly entries: RegistryBrowseEntry[];
   readonly source: PluginRegistrySource;
 }
+
+/** One registry in a read of every registry: what it offers, or why it could not be read (#1101). */
+export type RegistryBrowseOutcome =
+  | ({ readonly kind: 'read' } & RegistryBrowse)
+  | {
+      readonly enabledChannels: PluginReleaseChannelValue[];
+      readonly error: PluginRegistryReadError;
+      readonly kind: 'failed';
+      readonly source: PluginRegistrySource;
+    };
 
 /** The release an install from an entry fetches (#1097). */
 export interface ResolvedRegistryRelease {
@@ -44,10 +76,62 @@ export interface ResolvedRegistryRelease {
   readonly slug: string;
 }
 
+/** Release channels as manifest values, in `PLUGIN_RELEASE_CHANNELS` order. */
+const toManifestChannels = (channels: PluginRegistrySource['releaseChannels']): PluginReleaseChannelValue[] => {
+  const enabled = new Set(channels.map((channel) => PRISMA_RELEASE_CHANNEL_TO_MANIFEST[channel]));
+
+  return PLUGIN_RELEASE_CHANNELS.filter((channel) => enabled.has(channel));
+};
+
+/** A source's own set replaces the server's; unset, stored empty, follows it (#1101). */
+const channelsFor = (
+  source: PluginRegistrySource,
+  serverChannels: PluginReleaseChannelValue[],
+): PluginReleaseChannelValue[] =>
+  source.releaseChannels.length === 0 ? serverChannels : toManifestChannels(source.releaseChannels);
+
+const toEntries = (
+  index: RegistryIndex,
+  source: PluginRegistrySource,
+  enabledChannels: PluginReleaseChannelValue[],
+): RegistryBrowseEntry[] => {
+  const enabled = new Set(enabledChannels);
+
+  return index.entries.map((entry) => ({
+    entry,
+    badge: entry.official && source.official,
+    newest: offeredRelease(entry, enabled)?.channel ?? null,
+    releases: listedReleases(entry, enabled),
+  }));
+};
+
+/** What every registry shows together: only releases on enabled channels, and no entry without one (#1101). */
+const enabledOnly = (entries: RegistryBrowseEntry[]): RegistryBrowseEntry[] =>
+  entries
+    .map((listed) => ({ ...listed, releases: listed.releases.filter((release) => release.enabled) }))
+    .filter((listed) => listed.releases.length > 0);
+
+/** `Promise.all` over `items`, with no more than `limit` of them running at once. */
+const mapWithLimit = async <T, R>(items: readonly T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> => {
+  const results: R[] = [];
+  // One iterator for every worker, so each item is taken once.
+  const queue = items.entries();
+  const worker = async (): Promise<void> => {
+    for (const [position, item] of queue) {
+      results[position] = await run(item);
+    }
+  };
+
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+
+  return results;
+};
+
 /**
  * Looks up plugin registries and their entries (#1097): the registry sources
- * a server has, a registry's entries as a server admin may install them, and
- * the one release an install from an entry names.
+ * a server has, one registry's entries or every registry's (#1101), and the
+ * one release an install from an entry names. It is the only reader of the
+ * sources' indexes for browsing and installing.
  *
  * Every public method but `resolveRelease` checks `isServerAdmin` first, the
  * way the artifact receiver does, so anyone else triggers no read and no
@@ -73,39 +157,75 @@ export class PluginRegistryCatalog {
     return this.db.pluginRegistrySource.findMany({ orderBy: [{ official: 'desc' }, { name: 'asc' }] });
   }
 
-  /** The registry's entries, each with the release this server would offer. */
+  /**
+   * One registry's entries with every release, those on channels that aren't
+   * enabled too. A source that is switched off is read as well, so a server
+   * admin can look before switching it on (#1101).
+   */
   async browse(registrySlug: string, actorId: string): Promise<RegistryBrowse> {
     await this.assertServerAdmin(actorId);
 
     const source = await this.findSource(registrySlug);
-    const enabledChannels = await this.enabledChannels();
-    const enabled = new Set(enabledChannels);
+    const enabledChannels = channelsFor(source, await this.serverChannels());
     // The fetch wrote its outcome on the row and hands the row back, so the
     // answer shows this attempt's outcome, not the last attempt's.
     const { index, source: fetched } = await this.client.fetchIndex(source);
 
-    return {
-      source: fetched,
-      enabledChannels,
-      entries: index.entries.map((entry) => ({
-        entry,
-        badge: entry.official && fetched.official,
-        offered: offeredRelease(entry, enabled),
-        channels: entryChannels(entry),
-      })),
-    };
+    return { source: fetched, enabledChannels, entries: toEntries(index, fetched, enabledChannels) };
   }
 
   /**
-   * The release of `slug` at `version`, when the registry lists it on an
-   * enabled release channel. Not the newest: staging accepts any version but
-   * the active one (#1096), so an older release on an enabled channel is
-   * installable too. Stable wins when two enabled channels carry the version.
+   * Every switched-on registry, the official one first, each with the releases
+   * it offers on its enabled channels. A registry that can't be read is an
+   * outcome of its own and never fails the call (#1101).
    */
-  async resolveRelease(registrySlug: string, slug: string, version: string): Promise<ResolvedRegistryRelease> {
+  async browseAll(actorId: string): Promise<RegistryBrowseOutcome[]> {
+    await this.assertServerAdmin(actorId);
+
+    const sources = await this.db.pluginRegistrySource.findMany({
+      where: { enabled: true },
+      orderBy: [{ official: 'desc' }, { name: 'asc' }],
+    });
+    const serverChannels = await this.serverChannels();
+
+    return mapWithLimit(sources, PLUGIN_REGISTRY_READ_CONCURRENCY, async (source) => {
+      const enabledChannels = channelsFor(source, serverChannels);
+      const outcome = await this.client.readSource(source);
+
+      if (outcome.kind === 'failed') {
+        return { kind: 'failed', source: outcome.source, enabledChannels, error: outcome.error };
+      }
+
+      return {
+        kind: 'read',
+        source: outcome.source,
+        enabledChannels,
+        entries: enabledOnly(toEntries(outcome.index, outcome.source, enabledChannels)),
+      };
+    });
+  }
+
+  /**
+   * The release of `slug` at `version`, when the registry lists it on a
+   * release channel enabled for the source. Not the newest: staging accepts any
+   * version but the active one (#1096), so an older release on an enabled
+   * channel is installable too. One version can be on two channels with
+   * different files, so the caller may name the channel; otherwise stable wins
+   * (#1101). Nothing is resolved from a source that is switched off.
+   */
+  async resolveRelease(
+    registrySlug: string,
+    slug: string,
+    version: string,
+    channel?: PluginReleaseChannelValue,
+  ): Promise<ResolvedRegistryRelease> {
     const source = await this.findSource(registrySlug);
-    const enabledChannels = await this.enabledChannels();
-    const enabled = new Set(enabledChannels);
+
+    if (!source.enabled) {
+      throw new PluginRegistrySourceDisabledError(registrySlug);
+    }
+
+    const enabled = new Set(channelsFor(source, await this.serverChannels()));
     const { index } = await this.client.fetchIndex(source);
 
     const entry = index.entries.find((candidate) => candidate.slug === slug);
@@ -113,12 +233,14 @@ export class PluginRegistryCatalog {
       throw new PluginRegistryEntryNotFoundError(registrySlug, slug);
     }
 
-    for (const channel of PLUGIN_RELEASE_CHANNELS) {
-      const release = entry.releases[channel];
-
-      if (enabled.has(channel) && release !== undefined && release.version === version) {
-        return { registrySlug, slug, channel, release };
-      }
+    const listed = listedReleases(entry, enabled).find(
+      (candidate) =>
+        candidate.enabled &&
+        candidate.release.version === version &&
+        (channel === undefined || candidate.channel === channel),
+    );
+    if (listed !== undefined) {
+      return { registrySlug, slug, channel: listed.channel, release: listed.release };
     }
 
     throw new PluginRegistryReleaseNotOfferedError(
@@ -136,7 +258,11 @@ export class PluginRegistryCatalog {
   }
 
   private async findSource(registrySlug: string): Promise<PluginRegistrySource> {
-    const source = await this.db.pluginRegistrySource.findUnique({ where: { slug: registrySlug } });
+    // A slug from a request path is unvalidated text, and Postgres refuses a
+    // NUL byte in text, so a slug no source can have is not asked about (#1101).
+    const source = PLUGIN_SLUG_PATTERN.test(registrySlug)
+      ? await this.db.pluginRegistrySource.findUnique({ where: { slug: registrySlug } })
+      : null;
 
     if (source === null) {
       throw new PluginRegistrySourceNotFoundError(registrySlug);
@@ -146,13 +272,12 @@ export class PluginRegistryCatalog {
   }
 
   /** The release channels the server accepts, as manifest values in `PLUGIN_RELEASE_CHANNELS` order. */
-  private async enabledChannels(): Promise<PluginReleaseChannelValue[]> {
+  private async serverChannels(): Promise<PluginReleaseChannelValue[]> {
     const { pluginReleaseChannels } = await this.db.systemSetting.findUniqueOrThrow({
       where: { singleton: true },
       select: { pluginReleaseChannels: true },
     });
-    const enabled = new Set(pluginReleaseChannels.map((channel) => PRISMA_RELEASE_CHANNEL_TO_MANIFEST[channel]));
 
-    return PLUGIN_RELEASE_CHANNELS.filter((channel) => enabled.has(channel));
+    return toManifestChannels(pluginReleaseChannels);
   }
 }

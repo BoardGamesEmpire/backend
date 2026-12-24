@@ -2,6 +2,7 @@ import type { PluginRegistrySource } from '@bge/database';
 import { PluginReleaseChannel } from '@bge/database';
 import { MANIFEST_RELEASE_CHANNEL_TO_PRISMA } from '@bge/plugin';
 import type { RegistryBrowse, RegistryBrowseEntry } from '@bge/plugin-artifacts';
+import { recordedLink } from '@bge/plugin-artifacts';
 import type { LocalizedString } from '@boardgamesempire/plugin-manifest';
 import { PLUGIN_CATEGORIES } from '@boardgamesempire/plugin-manifest';
 import { ApiProperty } from '@nestjs/swagger';
@@ -16,7 +17,7 @@ import { ApiProperty } from '@nestjs/swagger';
 
 export class PluginRegistrySourceResponseDto implements Pick<
   PluginRegistrySource,
-  'lastFetchError' | 'lastFetchedAt' | 'name' | 'official' | 'registrySchemaVersion' | 'slug'
+  'enabled' | 'indexUrl' | 'lastFetchError' | 'lastFetchedAt' | 'name' | 'official' | 'registrySchemaVersion' | 'slug'
 > {
   @ApiProperty({ description: 'The name of the registry on this server; the path to browse it by' })
   slug!: string;
@@ -26,6 +27,26 @@ export class PluginRegistrySourceResponseDto implements Pick<
 
   @ApiProperty({ description: 'True for the registry the project runs, which every server has and cannot remove' })
   official!: boolean;
+
+  @ApiProperty({
+    description:
+      'False when a server admin has switched the registry off: it is left out of the read of every registry, ' +
+      'and nothing is installed from it. Plugins already installed from it are untouched',
+  })
+  enabled!: boolean;
+
+  @ApiProperty({
+    enum: PluginReleaseChannel,
+    enumName: 'PluginReleaseChannel',
+    isArray: true,
+    nullable: true,
+    description:
+      "The release channels enabled for this registry, in place of the server's; null when it follows the server's",
+  })
+  releaseChannels!: PluginReleaseChannel[] | null;
+
+  @ApiProperty({ description: "Where the registry's index is, without its query or fragment" })
+  indexUrl!: string;
 
   @ApiProperty({
     type: Number,
@@ -72,15 +93,30 @@ export class PluginRegistryReleaseDto {
   @ApiProperty({
     enum: PluginReleaseChannel,
     enumName: 'PluginReleaseChannel',
-    description: 'The release channel the release is on, one the server has switched on',
+    description: 'The release channel the release is on',
   })
   channel!: PluginReleaseChannel;
 
   @ApiProperty({ description: 'The SHA-256 the registry lists for the release, lowercase' })
   sha256!: string;
+
+  @ApiProperty({
+    description: 'Whether the channel is enabled for this registry. Only a release on an enabled channel installs',
+  })
+  enabled!: boolean;
+
+  @ApiProperty({
+    description:
+      'True for the newest release among those on an enabled channel; false on every release when none is ' +
+      'on one. Of two channels with the same version, the more settled one is marked',
+  })
+  newest!: boolean;
 }
 
 export class PluginRegistryEntryResponseDto {
+  @ApiProperty({ description: 'The registry that lists the entry' })
+  registrySlug!: string;
+
   @ApiProperty({ description: "The plugin's slug" })
   slug!: string;
 
@@ -114,21 +150,12 @@ export class PluginRegistryEntryResponseDto {
   licenseSpdx!: string | null;
 
   @ApiProperty({
-    type: PluginRegistryReleaseDto,
-    nullable: true,
+    type: [PluginRegistryReleaseDto],
     description:
-      'The newest release on a release channel the server has switched on. Null when the entry has none, in ' +
-      '`channels` the release channels it does have releases on, so a server admin can see which to switch on',
+      "The entry's releases, one for each release channel it has one on, Stable first. One registry's read " +
+      'includes those on channels that are not enabled, so a server admin can see which to switch on',
   })
-  release!: PluginRegistryReleaseDto | null;
-
-  @ApiProperty({
-    enum: PluginReleaseChannel,
-    enumName: 'PluginReleaseChannel',
-    isArray: true,
-    description: 'The release channels the entry has releases on, whether or not the server has them on',
-  })
-  channels!: PluginReleaseChannel[];
+  releases!: PluginRegistryReleaseDto[];
 }
 
 export class PluginRegistryBrowseResponseDto {
@@ -139,7 +166,7 @@ export class PluginRegistryBrowseResponseDto {
     enum: PluginReleaseChannel,
     enumName: 'PluginReleaseChannel',
     isArray: true,
-    description: 'The release channels this server has switched on',
+    description: "The release channels enabled for this registry: its own set, or the server's",
   })
   enabledChannels!: PluginReleaseChannel[];
 
@@ -149,25 +176,35 @@ export class PluginRegistryBrowseResponseDto {
 
 /** A registry source's own fields, as a server admin reads them. */
 export const presentRegistrySource = ({
+  enabled,
+  indexUrl,
   lastFetchError,
   lastFetchedAt,
   name,
   official,
   registrySchemaVersion,
+  releaseChannels,
   slug,
 }: PluginRegistrySource): PluginRegistrySourceResponseDto => ({
   slug,
   name,
   official,
+  enabled,
+  // Unset is stored as an empty list (#1101).
+  releaseChannels: releaseChannels.length === 0 ? null : releaseChannels,
+  // A token may sit in the query, as in a plugin artifact's link.
+  indexUrl: recordedLink(indexUrl),
   registrySchemaVersion,
   lastFetchedAt,
   lastFetchError,
 });
 
 const presentEntry = (
-  { badge, channels, entry, offered }: RegistryBrowseEntry,
+  registrySlug: string,
+  { badge, entry, newest, releases }: RegistryBrowseEntry,
   text: (value: LocalizedString) => string,
 ): PluginRegistryEntryResponseDto => ({
+  registrySlug,
   slug: entry.slug,
   displayName: text(entry.displayName),
   description: text(entry.description),
@@ -178,15 +215,13 @@ const presentEntry = (
   sourceUrl: entry.sourceUrl ?? null,
   homepageUrl: entry.homepageUrl ?? null,
   licenseSpdx: entry.licenseSpdx ?? null,
-  release:
-    offered === null
-      ? null
-      : {
-          version: offered.release.version,
-          channel: MANIFEST_RELEASE_CHANNEL_TO_PRISMA[offered.channel],
-          sha256: offered.release.sha256,
-        },
-  channels: channels.map((channel) => MANIFEST_RELEASE_CHANNEL_TO_PRISMA[channel]),
+  releases: releases.map(({ channel, enabled, release }) => ({
+    version: release.version,
+    channel: MANIFEST_RELEASE_CHANNEL_TO_PRISMA[channel],
+    sha256: release.sha256,
+    enabled,
+    newest: channel === newest,
+  })),
 });
 
 /**
@@ -200,5 +235,5 @@ export const presentRegistryBrowse = (
 ): PluginRegistryBrowseResponseDto => ({
   source: presentRegistrySource(browse.source),
   enabledChannels: browse.enabledChannels.map((channel) => MANIFEST_RELEASE_CHANNEL_TO_PRISMA[channel]),
-  entries: browse.entries.map((entry) => presentEntry(entry, text)),
+  entries: browse.entries.map((entry) => presentEntry(browse.source.slug, entry, text)),
 });

@@ -5,10 +5,16 @@ import { createMockDatabaseService } from '@bge/testing';
 import type { RegistryEntry, RegistryIndex } from '@boardgamesempire/plugin-manifest';
 import { PluginRegistryCatalog } from './plugin-registry.catalog';
 import type { PluginRegistryClient } from './plugin-registry.client';
+import type { PluginRegistryReadError } from './registry.errors';
 import {
   PluginRegistryEntryNotFoundError,
+  PluginRegistryIdentityMismatchError,
+  PluginRegistryIndexMalformedError,
   PluginRegistryReleaseNotOfferedError,
+  PluginRegistrySchemaUnsupportedError,
+  PluginRegistrySourceDisabledError,
   PluginRegistrySourceNotFoundError,
+  PluginRegistryUnreachableError,
 } from './registry.errors';
 
 const ADMIN = 'admin-1';
@@ -45,6 +51,9 @@ const sourceRow = (overrides: Record<string, unknown> = {}) => ({
   name: 'Board Games Empire official registry',
   indexUrl: 'https://registry.example.test/index.json',
   official: true,
+  enabled: true,
+  releaseChannels: [],
+  addedById: null,
   registrySchemaVersion: null,
   lastFetchedAt: null,
   lastFetchError: null,
@@ -55,7 +64,7 @@ const sourceRow = (overrides: Record<string, unknown> = {}) => ({
 
 describe('PluginRegistryCatalog (#1097)', () => {
   let db: MockDatabaseService;
-  let client: { fetchIndex: jest.Mock };
+  let client: { fetchIndex: jest.Mock; readSource: jest.Mock };
   let authority: { isServerAdmin: jest.Mock };
   let catalog: PluginRegistryCatalog;
 
@@ -75,7 +84,7 @@ describe('PluginRegistryCatalog (#1097)', () => {
 
   beforeEach(() => {
     db = createMockDatabaseService();
-    client = { fetchIndex: jest.fn() };
+    client = { fetchIndex: jest.fn(), readSource: jest.fn() };
     authority = { isServerAdmin: jest.fn().mockResolvedValue(true) };
     catalog = new PluginRegistryCatalog(
       client as unknown as PluginRegistryClient,
@@ -92,13 +101,41 @@ describe('PluginRegistryCatalog (#1097)', () => {
 
       const stable = await catalog.browse('bge-official', ADMIN);
       expect(stable.enabledChannels).toEqual(['stable']);
-      expect(stable.entries[0].offered).toEqual({ channel: 'stable', release: release('1.2.0', 'digest') });
+      expect(stable.entries[0].newest).toBe('stable');
 
       enable('stable', 'beta');
 
       const both = await catalog.browse('bge-official', ADMIN);
       expect(both.enabledChannels).toEqual(['stable', 'beta']);
-      expect(both.entries[0].offered).toEqual({ channel: 'beta', release: release('1.3.0-beta.2', 'digest') });
+      expect(both.entries[0].newest).toBe('beta');
+    });
+
+    // An admin sees what a channel holds before switching it on (#1101).
+    it('shows every release, each marked enabled or not (#1101)', async () => {
+      serve(entry('digest'));
+
+      const { entries } = await catalog.browse('bge-official', ADMIN);
+
+      expect(entries[0].releases).toEqual([
+        { channel: 'stable', enabled: true, release: release('1.2.0', 'digest') },
+        { channel: 'beta', enabled: false, release: release('1.3.0-beta.2', 'digest') },
+      ]);
+    });
+
+    it('marks the newest among the enabled channels only, stable when two carry one version (#1101)', async () => {
+      serve(entry('digest'));
+      enable('stable');
+      expect((await catalog.browse('bge-official', ADMIN)).entries[0].newest).toBe('stable');
+
+      enable('stable', 'beta');
+      expect((await catalog.browse('bge-official', ADMIN)).entries[0].newest).toBe('beta');
+
+      enable('dev');
+      expect((await catalog.browse('bge-official', ADMIN)).entries[0].newest).toBeNull();
+
+      enable('stable', 'beta');
+      serve(entry('digest', { releases: { stable: release('1.2.0'), beta: release('1.2.0') } }));
+      expect((await catalog.browse('bge-official', ADMIN)).entries[0].newest).toBe('stable');
     });
 
     it('reads the enabled channels fresh on every call, never from a stored copy (#1097)', async () => {
@@ -114,13 +151,13 @@ describe('PluginRegistryCatalog (#1097)', () => {
       });
     });
 
-    it('lists an entry with nothing on an enabled channel, with its channels (#1097)', async () => {
+    it('lists an entry with nothing on an enabled channel (#1101)', async () => {
       serve(entry('digest', { releases: { beta: release('1.3.0-beta.2', 'digest') } }));
 
       const { entries } = await catalog.browse('bge-official', ADMIN);
 
       expect(entries).toHaveLength(1);
-      expect(entries[0]).toMatchObject({ offered: null, channels: ['beta'] });
+      expect(entries[0]).toMatchObject({ newest: null, releases: [{ channel: 'beta', enabled: false }] });
     });
 
     it('lists a deprecated entry, flagged, so it can still be installed (#1097)', async () => {
@@ -129,7 +166,7 @@ describe('PluginRegistryCatalog (#1097)', () => {
       const { entries } = await catalog.browse('bge-official', ADMIN);
 
       expect(entries[0].entry.deprecated).toBe(true);
-      expect(entries[0].offered).not.toBeNull();
+      expect(entries[0].newest).not.toBeNull();
     });
 
     it('the badge needs an official source (#1097)', async () => {
@@ -192,6 +229,234 @@ describe('PluginRegistryCatalog (#1097)', () => {
     });
   });
 
+  // The source's own set of release channels replaces the server's for that
+  // source; unset (stored as an empty list) follows the server's (#1101).
+  describe("a source's own release channels (#1101)", () => {
+    const ownSet = (releaseChannels: string[]) =>
+      db.pluginRegistrySource.findUnique.mockResolvedValue(sourceRow({ releaseChannels }) as never);
+
+    it("replaces the server's set, both ways", async () => {
+      ownSet(['Beta']);
+      enable('stable');
+      serve(entry('digest'));
+
+      const { enabledChannels, entries } = await catalog.browse('bge-official', ADMIN);
+
+      expect(enabledChannels).toEqual(['beta']);
+      expect(entries[0].releases.map((listed) => listed.enabled)).toEqual([false, true]);
+      await expect(catalog.resolveRelease('bge-official', 'digest', '1.3.0-beta.2')).resolves.toMatchObject({
+        channel: 'beta',
+      });
+      await expect(catalog.resolveRelease('bge-official', 'digest', '1.2.0')).rejects.toBeInstanceOf(
+        PluginRegistryReleaseNotOfferedError,
+      );
+    });
+
+    it("follows the server's set when it has none", async () => {
+      ownSet([]);
+      enable('stable');
+      serve(entry('digest'));
+
+      const { enabledChannels } = await catalog.browse('bge-official', ADMIN);
+
+      expect(enabledChannels).toEqual(['stable']);
+      await expect(catalog.resolveRelease('bge-official', 'digest', '1.2.0')).resolves.toMatchObject({
+        channel: 'stable',
+      });
+      await expect(catalog.resolveRelease('bge-official', 'digest', '1.3.0-beta.2')).rejects.toBeInstanceOf(
+        PluginRegistryReleaseNotOfferedError,
+      );
+    });
+
+    it('answers its channels stable first, whatever order they were stored in', async () => {
+      ownSet(['Dev', 'Stable']);
+      serve();
+
+      const { enabledChannels } = await catalog.browse('bge-official', ADMIN);
+
+      expect(enabledChannels).toEqual(['stable', 'dev']);
+    });
+  });
+
+  describe('a slug no source can have (#1101)', () => {
+    // Postgres refuses a NUL byte in text, so without this `%00` in the path
+    // would be a 500.
+    it.each(['bge\u0000official', 'BGE', 'a'])('answers %j not found without a query', async (slug) => {
+      await expect(catalog.browse(slug, ADMIN)).rejects.toBeInstanceOf(PluginRegistrySourceNotFoundError);
+      await expect(catalog.resolveRelease(slug, 'digest', '1.2.0')).rejects.toBeInstanceOf(
+        PluginRegistrySourceNotFoundError,
+      );
+      expect(db.pluginRegistrySource.findUnique).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('a source that is switched off (#1101)', () => {
+    beforeEach(() => {
+      db.pluginRegistrySource.findUnique.mockResolvedValue(sourceRow({ enabled: false }) as never);
+    });
+
+    it('can still be browsed on its own, so an admin can look before switching it on', async () => {
+      serve(entry('digest'));
+
+      const { entries, source } = await catalog.browse('bge-official', ADMIN);
+
+      expect(source.enabled).toBe(false);
+      expect(entries.map((e) => e.entry.slug)).toEqual(['digest']);
+    });
+
+    it('installs nothing, and is not contacted for an install', async () => {
+      serve(entry('digest'));
+
+      await expect(catalog.resolveRelease('bge-official', 'digest', '1.2.0')).rejects.toEqual(
+        new PluginRegistrySourceDisabledError('bge-official'),
+      );
+      expect(client.fetchIndex).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('browseAll (#1101)', () => {
+    const rows = (...overrides: Record<string, unknown>[]) =>
+      overrides.map((override, i) => sourceRow({ id: `src-${i}`, ...override }));
+
+    const list = (...sources: ReturnType<typeof rows>) =>
+      db.pluginRegistrySource.findMany.mockResolvedValue(sources as never);
+
+    const read = (source: { slug: string }, ...entries: RegistryEntry[]) => ({
+      kind: 'read',
+      index: indexOf(entries),
+      skipped: [],
+      source,
+    });
+
+    const onBoth = entry('both', { releases: { stable: release('1.0.0'), beta: release('1.1.0') } });
+    const betaOnly = entry('beta-only', { releases: { beta: release('2.0.0') } });
+
+    it('reads the sources that are switched on, the official one first, then by name', async () => {
+      list();
+
+      await catalog.browseAll(ADMIN);
+
+      expect(db.pluginRegistrySource.findMany).toHaveBeenCalledWith({
+        where: { enabled: true },
+        orderBy: [{ official: 'desc' }, { name: 'asc' }],
+      });
+    });
+
+    it("keeps only releases on each source's enabled channels, and leaves out an entry with none", async () => {
+      const [a, b] = rows(
+        { slug: 'registry-a', releaseChannels: ['Stable'] },
+        { slug: 'registry-b', official: false, releaseChannels: ['Stable', 'Beta'] },
+      );
+      list(a, b);
+      client.readSource.mockImplementation(async (source: { slug: string }) => read(source, onBoth, betaOnly));
+
+      const [first, second] = await catalog.browseAll(ADMIN);
+
+      expect(first).toMatchObject({ kind: 'read', source: a, enabledChannels: ['stable'] });
+      expect(first).toHaveProperty('entries', [
+        expect.objectContaining({
+          newest: 'stable',
+          releases: [{ channel: 'stable', enabled: true, release: release('1.0.0') }],
+        }),
+      ]);
+      expect(second).toMatchObject({ kind: 'read', source: b, enabledChannels: ['stable', 'beta'] });
+      expect(second.kind === 'read' && second.entries.map((e) => [e.entry.slug, e.releases.length])).toEqual([
+        ['both', 2],
+        ['beta-only', 1],
+      ]);
+    });
+
+    it('badges an entry official only for an official source', async () => {
+      const [a, b] = rows({ slug: 'registry-a' }, { slug: 'registry-b', official: false });
+      list(a, b);
+      client.readSource.mockImplementation(async (source: { slug: string }) => read(source, entry('digest')));
+
+      const outcomes = await catalog.browseAll(ADMIN);
+
+      expect(outcomes.map((o) => o.kind === 'read' && o.entries[0].badge)).toEqual([true, false]);
+    });
+
+    it("reads the server's channel set once, however many sources there are", async () => {
+      list(...rows({ slug: 'registry-a' }, { slug: 'registry-b' }, { slug: 'registry-c' }));
+      client.readSource.mockImplementation(async (source: { slug: string }) => read(source));
+
+      await catalog.browseAll(ADMIN);
+
+      expect(db.systemSetting.findUniqueOrThrow).toHaveBeenCalledTimes(1);
+    });
+
+    const readErrors: PluginRegistryReadError[] = [
+      new PluginRegistryUnreachableError('registry-b', 'timeout', null),
+      new PluginRegistryIndexMalformedError('registry-b', ['index is not an object']),
+      new PluginRegistrySchemaUnsupportedError('registry-b', 2),
+      new PluginRegistryIdentityMismatchError('registry-b', 'someone-else'),
+    ];
+
+    it.each(readErrors)('reports $name beside the other registries entries', async (error) => {
+      const [a, b] = rows({ slug: 'registry-a' }, { slug: 'registry-b', releaseChannels: ['Beta'] });
+      list(a, b);
+      // The row as the client's failure write left it, not the one listed.
+      const recorded = { ...b, lastFetchError: 'recorded' };
+      client.readSource.mockImplementation(async (source: { slug: string }) =>
+        source.slug === 'registry-b' ? { kind: 'failed', source: recorded, error } : read(source, entry('digest')),
+      );
+
+      const outcomes = await catalog.browseAll(ADMIN);
+
+      expect(outcomes[0]).toMatchObject({ kind: 'read', source: a });
+      expect(outcomes[1]).toEqual({ kind: 'failed', source: recorded, enabledChannels: ['beta'], error });
+    });
+
+    it('answers only failures when every registry fails', async () => {
+      list(...rows({ slug: 'registry-a' }, { slug: 'registry-b' }));
+      client.readSource.mockImplementation(async (source: { slug: string }) => ({
+        kind: 'failed',
+        source,
+        error: new PluginRegistryUnreachableError(source.slug, 'unreachable', null),
+      }));
+
+      const outcomes = await catalog.browseAll(ADMIN);
+
+      expect(outcomes.map((o) => o.kind)).toEqual(['failed', 'failed']);
+    });
+
+    it('lets an error that is not a read error reject the whole call', async () => {
+      list(...rows({ slug: 'registry-a' }, { slug: 'registry-b' }));
+      const broken = new Error('the database is down');
+      client.readSource.mockRejectedValue(broken);
+
+      await expect(catalog.browseAll(ADMIN)).rejects.toBe(broken);
+    });
+
+    it('has no more than 8 registries open at once, and answers them in order', async () => {
+      const sources = rows(...Array.from({ length: 20 }, (_, i) => ({ slug: `registry-${i}` })));
+      list(...sources);
+      let open = 0;
+      let most = 0;
+      client.readSource.mockImplementation(async (source: { slug: string }) => {
+        open += 1;
+        most = Math.max(most, open);
+        await new Promise((resolve) => setImmediate(resolve));
+        open -= 1;
+
+        return read(source);
+      });
+
+      const outcomes = await catalog.browseAll(ADMIN);
+
+      expect(most).toBe(8);
+      expect(outcomes.map((o) => o.source.slug)).toEqual(sources.map((s) => s.slug));
+    });
+
+    it('refuses a caller who is not a server admin before reading anything', async () => {
+      authority.isServerAdmin.mockResolvedValue(false);
+
+      await expect(catalog.browseAll('user-1')).rejects.toBeInstanceOf(PluginInstallAuthorityError);
+      expect(db.pluginRegistrySource.findMany).not.toHaveBeenCalled();
+      expect(client.readSource).not.toHaveBeenCalled();
+    });
+  });
+
   describe('listSources', () => {
     it('lists the registry sources for a server admin, the official one first', async () => {
       db.pluginRegistrySource.findMany.mockResolvedValue([sourceRow()] as never);
@@ -238,6 +503,31 @@ describe('PluginRegistryCatalog (#1097)', () => {
       await expect(catalog.resolveRelease('bge-official', 'digest', '1.2.0')).resolves.toMatchObject({
         channel: 'stable',
       });
+    });
+
+    // One version can be on two channels with different files (#1101).
+    it('takes the named channel, so Beta downloads the checksum Beta lists (#1101)', async () => {
+      enable('stable', 'beta');
+      const beta = { ...release('1.5.0', 'beta-build'), sha256: 'b'.repeat(64) };
+      serve(entry('digest', { releases: { stable: release('1.5.0'), beta } }));
+
+      await expect(catalog.resolveRelease('bge-official', 'digest', '1.5.0', 'beta')).resolves.toMatchObject({
+        channel: 'beta',
+        release: beta,
+      });
+      await expect(catalog.resolveRelease('bge-official', 'digest', '1.5.0')).resolves.toMatchObject({
+        channel: 'stable',
+        release: { sha256: SHA },
+      });
+    });
+
+    it('refuses a named channel that is not enabled, though another channel has the version (#1101)', async () => {
+      enable('stable');
+      serve(entry('digest', { releases: { stable: release('1.5.0'), beta: release('1.5.0') } }));
+
+      await expect(catalog.resolveRelease('bge-official', 'digest', '1.5.0', 'beta')).rejects.toBeInstanceOf(
+        PluginRegistryReleaseNotOfferedError,
+      );
     });
 
     it('refuses a version not on an enabled channel, naming the offered one', async () => {

@@ -394,4 +394,102 @@ describe('PluginRegistryClient (#1097)', () => {
 
     expect(await failure()).toBeInstanceOf(PluginRegistryUnreachableError);
   });
+
+  // The read of every registry reports a failed one beside the others, so it
+  // takes the failure as a value, with the row as the failure write left it
+  // (#1101).
+  describe('readSource (#1101)', () => {
+    const FAILED: PluginRegistrySource = { ...SOURCE, lastFetchError: 'PLUGIN_REGISTRY_UNREACHABLE:timeout' };
+
+    it.each([
+      [
+        'unreachable',
+        () => http.request.mockRejectedValue(new RequestTimeoutError(SOURCE.indexUrl, 30_000)),
+        PluginRegistryUnreachableError,
+      ],
+      ['not an index', () => http.request.mockResolvedValue(answer([])), PluginRegistryIndexMalformedError],
+      [
+        'a newer format',
+        () => http.request.mockResolvedValue(answer({ registrySchemaVersion: 2, plugins: [] })),
+        PluginRegistrySchemaUnsupportedError,
+      ],
+      [
+        'another registry',
+        () => http.request.mockResolvedValue(answer({ ...index(), slug: 'someone-else' })),
+        PluginRegistryIdentityMismatchError,
+      ],
+    ])(
+      'answers a registry that is %s as a failure, with the row the failure write returned',
+      async (_, serve, error) => {
+        db.pluginRegistrySource.update.mockResolvedValue(FAILED as never);
+        serve();
+
+        const outcome = await client.readSource(SOURCE);
+
+        expect(outcome).toEqual({ kind: 'failed', source: FAILED, error: expect.any(error) });
+      },
+    );
+
+    it('answers the row it was given when the failure cannot be recorded', async () => {
+      db.pluginRegistrySource.update.mockRejectedValue(new Error('the database is down'));
+      http.request.mockResolvedValue(answer([]));
+
+      const outcome = await client.readSource(SOURCE);
+
+      expect(outcome).toMatchObject({ kind: 'failed' });
+      expect(outcome.source).toBe(SOURCE);
+    });
+
+    it('answers a good read with the index and the row the success write returned', async () => {
+      http.request.mockResolvedValue(answer(index()));
+
+      const outcome = await client.readSource(SOURCE);
+
+      expect(outcome).toMatchObject({ kind: 'read', source: RECORDED, skipped: [] });
+      expect(outcome.kind === 'read' && outcome.index.slug).toBe('bge-official');
+    });
+
+    it('lets an error that is not a read error through', async () => {
+      const bug = new TypeError('a bug');
+      http.request.mockRejectedValue(bug);
+
+      await expect(client.readSource(SOURCE)).rejects.toBe(bug);
+    });
+  });
+
+  describe('readAddress (#1101)', () => {
+    const ADDRESS = 'https://other.example.test/index.json?token=secret';
+
+    const failureOf = () =>
+      client.readAddress(ADDRESS).then(
+        () => null,
+        (err: unknown) => err,
+      );
+
+    it('answers the index, whatever slug it names, and records nothing', async () => {
+      http.request.mockResolvedValue(answer({ ...index(), slug: 'someone-else' }));
+
+      const read = await client.readAddress(ADDRESS);
+
+      expect(read).toMatchObject({ slug: 'someone-else', name: 'Official' });
+      expect(http.request).toHaveBeenCalledWith(ADDRESS, expect.objectContaining({ responseType: 'json' }));
+      expect(db.pluginRegistrySource.update).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['unreachable', () => http.request.mockRejectedValue(new RequestTimeoutError(ADDRESS, 30_000))],
+      ['not an index', () => http.request.mockResolvedValue(answer([]))],
+      ['a newer format', () => http.request.mockResolvedValue(answer({ registrySchemaVersion: 2, plugins: [] }))],
+    ])('refuses an address that is %s with no registry slug, and records nothing', async (_, serve) => {
+      serve();
+
+      const err = await failureOf();
+
+      expect(err).toMatchObject({ registrySlug: null });
+      expect((err as Error).message).not.toContain('null');
+      expect(db.pluginRegistrySource.update).not.toHaveBeenCalled();
+      // A token in the address stays out of the log.
+      expect(warn.mock.calls.map(([line]) => String(line)).join('\n')).not.toContain('secret');
+    });
+  });
 });

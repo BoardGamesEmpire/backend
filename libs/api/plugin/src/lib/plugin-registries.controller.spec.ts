@@ -12,12 +12,19 @@ import { PluginExceptionFilter } from './filters/plugin-exception.filter';
 import { PLUGIN_REGISTRY_SLUG_PARAM_MAX_LENGTH, PluginRegistriesController } from './plugin-registries.controller';
 
 const SHA = 'a'.repeat(64);
+const SHA_B = 'b'.repeat(64);
+
+const release = (version: string, sha256 = SHA) => ({
+  version,
+  tarballUrl: 'https://registry.example.test/d.tgz',
+  sha256,
+});
 
 const SOURCE = {
   id: 'src-1',
   slug: 'bge-official',
   name: 'Board Games Empire official registry',
-  indexUrl: 'https://registry.example.test/index.json',
+  indexUrl: 'https://registry.example.test/index.json?token=secret#part',
   official: true,
   enabled: true,
   releaseChannels: [],
@@ -35,7 +42,11 @@ const browse = (overrides: Partial<RegistryBrowse> = {}): RegistryBrowse => ({
   entries: [
     {
       badge: true,
-      channels: ['stable', 'beta'],
+      newest: 'beta',
+      releases: [
+        { channel: 'stable', enabled: true, release: release('1.2.0') },
+        { channel: 'beta', enabled: true, release: release('1.3.0-beta.2', SHA_B) },
+      ],
       entry: {
         slug: 'digest',
         displayName: { en: 'Digest', de: 'Zusammenfassung' },
@@ -47,14 +58,11 @@ const browse = (overrides: Partial<RegistryBrowse> = {}): RegistryBrowse => ({
         sourceUrl: 'https://github.example/someone/digest',
         releases: {},
       },
-      offered: {
-        channel: 'beta',
-        release: { version: '1.3.0-beta.2', tarballUrl: 'https://registry.example.test/d.tgz', sha256: SHA },
-      },
     },
     {
       badge: false,
-      channels: ['dev'],
+      newest: null,
+      releases: [{ channel: 'dev', enabled: false, release: release('0.1.0') }],
       entry: {
         slug: 'sketch',
         displayName: 'Sketch',
@@ -65,7 +73,6 @@ const browse = (overrides: Partial<RegistryBrowse> = {}): RegistryBrowse => ({
         deprecated: true,
         releases: {},
       },
-      offered: null,
     },
   ],
   ...overrides,
@@ -98,10 +105,14 @@ describe('PluginRegistriesController (#1097)', () => {
       const result = await firstValueFrom(controller.entries('bge-official'));
 
       expect(catalog.browse).toHaveBeenCalledWith('bge-official', MOCK_ACTING_USER_ID);
+      // The address is shown without its query, where a token may sit (#1101).
       expect(result.source).toEqual({
         slug: 'bge-official',
         name: 'Board Games Empire official registry',
         official: true,
+        enabled: true,
+        releaseChannels: null,
+        indexUrl: 'https://registry.example.test/index.json',
         registrySchemaVersion: 1,
         lastFetchedAt: SOURCE.lastFetchedAt,
         lastFetchError: null,
@@ -109,6 +120,7 @@ describe('PluginRegistriesController (#1097)', () => {
       // Channels leave in the form every Prisma enum on this API does.
       expect(result.enabledChannels).toEqual([PluginReleaseChannel.Stable, PluginReleaseChannel.Beta]);
       expect(result.entries[0]).toEqual({
+        registrySlug: 'bge-official',
         slug: 'digest',
         displayName: 'Zusammenfassung',
         description: 'Sendet eine Zusammenfassung.',
@@ -119,8 +131,10 @@ describe('PluginRegistriesController (#1097)', () => {
         sourceUrl: 'https://github.example/someone/digest',
         homepageUrl: null,
         licenseSpdx: null,
-        release: { version: '1.3.0-beta.2', channel: PluginReleaseChannel.Beta, sha256: SHA },
-        channels: [PluginReleaseChannel.Stable, PluginReleaseChannel.Beta],
+        releases: [
+          { version: '1.2.0', channel: PluginReleaseChannel.Stable, sha256: SHA, enabled: true, newest: false },
+          { version: '1.3.0-beta.2', channel: PluginReleaseChannel.Beta, sha256: SHA_B, enabled: true, newest: true },
+        ],
       });
     });
 
@@ -137,7 +151,7 @@ describe('PluginRegistriesController (#1097)', () => {
       expect(unlisted.entries[0].displayName).toBe('Digest');
     });
 
-    it('returns null for a release with nothing offered, and null for each link the entry left out (#1097)', async () => {
+    it('marks no release newest when none is on an enabled channel, and returns null for each link the entry left out (#1101)', async () => {
       catalog.browse.mockResolvedValue(browse());
 
       const result = await firstValueFrom(controller.entries('bge-official'));
@@ -151,8 +165,7 @@ describe('PluginRegistriesController (#1097)', () => {
         sourceUrl: null,
         homepageUrl: null,
         licenseSpdx: null,
-        release: null,
-        channels: [PluginReleaseChannel.Dev],
+        releases: [{ version: '0.1.0', channel: PluginReleaseChannel.Dev, sha256: SHA, enabled: false, newest: false }],
       });
     });
 
@@ -195,7 +208,7 @@ describe('PluginRegistriesController (#1097)', () => {
   });
 
   describe('list', () => {
-    it('lists the registry sources by their own fields, never their index address', async () => {
+    it('lists the registry sources by their own fields, their address without its query (#1101)', async () => {
       catalog.listSources.mockResolvedValue([SOURCE]);
 
       const result = await firstValueFrom(controller.list());
@@ -208,12 +221,24 @@ describe('PluginRegistriesController (#1097)', () => {
             slug: 'bge-official',
             name: 'Board Games Empire official registry',
             official: true,
+            enabled: true,
+            releaseChannels: null,
+            indexUrl: 'https://registry.example.test/index.json',
             registrySchemaVersion: 1,
             lastFetchedAt: SOURCE.lastFetchedAt,
             lastFetchError: null,
           },
         ],
       });
+      expect(JSON.stringify(result)).not.toContain('secret');
+    });
+
+    it("shows a source's own release channels, and that it is switched off (#1101)", async () => {
+      catalog.listSources.mockResolvedValue([{ ...SOURCE, enabled: false, releaseChannels: ['Beta'] }]);
+
+      const { sources } = await firstValueFrom(controller.list());
+
+      expect(sources[0]).toMatchObject({ enabled: false, releaseChannels: [PluginReleaseChannel.Beta] });
     });
   });
 

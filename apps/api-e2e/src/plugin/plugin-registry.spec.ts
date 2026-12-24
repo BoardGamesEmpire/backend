@@ -195,8 +195,10 @@ describe('browsing and installing from a plugin registry (#1097)', () => {
       lastFetchedAt: null,
       lastFetchError: null,
       registrySchemaVersion: null,
+      enabled: true,
+      releaseChannels: null,
+      indexUrl: `${registry.url}${FAKE_REGISTRY_INDEX_PATH}`,
     });
-    expect(JSON.stringify(body)).not.toContain(registry.url);
   });
 
   it('an unknown registrySchemaVersion is reported as unsupported (#1097)', async () => {
@@ -274,7 +276,7 @@ describe('browsing and installing from a plugin registry (#1097)', () => {
     expect(body.entries).toEqual([]);
   });
 
-  it('with only stable enabled no beta release is offered; switching beta on offers it (#1097)', async () => {
+  it('with only stable enabled a beta release is shown as not enabled; switching beta on makes it the newest (#1101)', async () => {
     const admin = await actors.admin();
     const artifact = await buildArtifact({ manifest: { version: '1.2.0' } });
     registry.serve(
@@ -289,22 +291,25 @@ describe('browsing and installing from a plugin registry (#1097)', () => {
     try {
       await patchChannels(admin, [PluginReleaseChannel.Stable]).expect(200);
 
+      const beta = { version: '1.3.0-beta.2', channel: 'Beta', sha256: 'b'.repeat(64) };
+      const release = { version: '1.2.0', channel: 'Stable', sha256: artifact.sha256, enabled: true };
+
       const stable = await browse(admin).expect(200);
       expect(stable.body.enabledChannels).toEqual(['Stable']);
-      expect(stable.body.entries[0]).toMatchObject({
-        release: { version: '1.2.0', channel: 'Stable', sha256: artifact.sha256 },
-        channels: ['Stable', 'Beta'],
-      });
+      expect(stable.body.entries[0]).toMatchObject({ registrySlug: OFFICIAL });
+      expect(stable.body.entries[0].releases).toEqual([
+        { ...release, newest: true },
+        { ...beta, enabled: false, newest: false },
+      ]);
 
       await patchChannels(admin, [PluginReleaseChannel.Stable, PluginReleaseChannel.Beta]).expect(200);
 
       const both = await browse(admin).expect(200);
       expect(both.body.enabledChannels).toEqual(['Stable', 'Beta']);
-      expect(both.body.entries[0].release).toEqual({
-        version: '1.3.0-beta.2',
-        channel: 'Beta',
-        sha256: 'b'.repeat(64),
-      });
+      expect(both.body.entries[0].releases).toEqual([
+        { ...release, newest: false },
+        { ...beta, enabled: true, newest: true },
+      ]);
     } finally {
       await db.client.systemSetting.update({
         where: { id: settingsId },
@@ -313,14 +318,17 @@ describe('browsing and installing from a plugin registry (#1097)', () => {
     }
   });
 
-  it('lists an entry with nothing on an enabled channel, with the channels it has (#1097)', async () => {
+  it('lists an entry with nothing on an enabled channel, with the releases it has (#1101)', async () => {
     const admin = await actors.admin();
     const artifact = await buildArtifact();
     registry.serve(indexOf([entryFor(artifact, { beta: {} })]));
 
     const { body } = await browse(admin).expect(200);
 
-    expect(body.entries[0]).toMatchObject({ slug: artifact.slug, release: null, channels: ['Beta'] });
+    expect(body.entries[0]).toMatchObject({
+      slug: artifact.slug,
+      releases: [{ channel: 'Beta', enabled: false, newest: false }],
+    });
   });
 
   it("installing from an entry records the registry and checks the entry's checksum (#1097)", async () => {
