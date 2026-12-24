@@ -232,7 +232,13 @@ function byDataGateway(games: readonly DispatchedGame[]): Map<string, Dispatched
   const held = new Map<string, DispatchedGame[]>();
 
   for (const game of games) {
-    held.set(game.gatewayId, [...(held.get(game.gatewayId) ?? []), game]);
+    const group = held.get(game.gatewayId);
+
+    if (group) {
+      group.push(game);
+    } else {
+      held.set(game.gatewayId, [game]);
+    }
   }
 
   return held;
