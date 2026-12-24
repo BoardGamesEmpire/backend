@@ -60,6 +60,13 @@ describe('parseLockfile (#1093)', () => {
     expect(thrown).toMatchObject({ at: 'package-lock.json', code: 'LOCKFILE_UNSUPPORTED' });
   });
 
+  it('reads a lockfile that starts with a byte order mark, as npm does (#1855)', () => {
+    expect(parseLockfile(`\uFEFF${JSON.stringify({ lockfileVersion: 3, packages: {} })}`)).toEqual({
+      lockfileVersion: 3,
+      packages: {},
+    });
+  });
+
   it('refuses a lockfile that is not JSON as LOCKFILE_UNSUPPORTED at package-lock.json, and says why', () => {
     const thrown = thrownBy(() => parseLockfile('{ "lockfileVersion": '));
 

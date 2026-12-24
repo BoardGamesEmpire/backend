@@ -1,4 +1,4 @@
-import { quoteUntrustedText } from '@boardgamesempire/plugin-analysis';
+import { parseNpmJson, quoteUntrustedText } from '@boardgamesempire/plugin-analysis';
 import { readFile, rm } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { z } from 'zod';
@@ -70,7 +70,7 @@ const relativePathDependencies = async (stageDir: string): Promise<string[]> => 
   let json: unknown;
 
   try {
-    json = JSON.parse(await readFile(join(stageDir, 'package.json'), 'utf8'));
+    json = parseNpmJson(await readFile(join(stageDir, 'package.json'), 'utf8'));
   } catch {
     return [];
   }

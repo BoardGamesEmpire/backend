@@ -1,3 +1,4 @@
+import { parseNpmJson } from '@boardgamesempire/plugin-analysis';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { message } from '../messages.js';
@@ -75,7 +76,7 @@ const keyLabel = (key: string): string => (key === '' ? '(root)' : key);
 
 const readJson = async (file: string): Promise<unknown> => {
   try {
-    return JSON.parse(await readFile(file, 'utf8'));
+    return parseNpmJson(await readFile(file, 'utf8'));
   } catch {
     // A missing or unreadable file has nothing to ship; other checks report it.
     return undefined;

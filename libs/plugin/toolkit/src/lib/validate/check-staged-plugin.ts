@@ -30,8 +30,10 @@ export interface StagedPluginCheck {
  * npm-shrinkwrap.json (npm ci would install from it, not package-lock.json),
  * and a slug and version too long to name the plugin artifact's files. A name
  * too long is reported once, and the entries are listed under `package`, so
- * the archive rules don't report it again on every entry. `validate` and
- * `build` both judge a plugin folder this way, so they reach the same report.
+ * the archive rules don't report it again on every entry. `validatePluginTree`
+ * adds one more error the server has no rule for: a package.json version other
+ * than the plugin manifest's (#1855). `validate` and `build` both judge a
+ * plugin folder this way, so they reach the same report.
  */
 export const checkStagedPlugin = async (
   stageDir: string,

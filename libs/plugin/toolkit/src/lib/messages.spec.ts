@@ -41,6 +41,8 @@ const ALL_PARAMS = {
   detail: 'disk full',
   entry: 'package/x',
   field: 'dependencies > dep',
+  manifestVersion: '1.2.0',
+  packageVersion: '1.3.0',
   permission: 'manage:plugin',
   specifier: 'axios',
 };
@@ -68,6 +70,7 @@ describe('messages (#1093)', () => {
         'SYMLINK_REFUSED',
         'URL_CREDENTIALS_REFUSED',
         'SHRINKWRAP_REFUSED',
+        'PACKAGE_VERSION_MISMATCH',
         'ARTIFACT_TOO_LARGE',
         'ARTIFACT_NAME_TOO_LONG',
         'PLUGIN_ARTIFACT_LEFT_OUT',

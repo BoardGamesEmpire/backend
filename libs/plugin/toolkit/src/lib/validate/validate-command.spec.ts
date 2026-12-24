@@ -51,6 +51,14 @@ const PLUGIN_ENTRIES: readonly PluginTarballEntry[] = [
   { content: PACKAGE_JSON, name: 'demo-sink-1.2.0/package.json' },
 ];
 
+/** `PLUGIN_ENTRIES` with `content` as the text of its `file`. */
+const withFile = (file: string, content: string): PluginTarballEntry[] =>
+  PLUGIN_ENTRIES.map((entry) => (entry.name.endsWith(`/${file}`) ? { content, name: entry.name } : entry));
+
+/** `PLUGIN_ENTRIES` with another version in package.json, or none. */
+const withPackageVersion = (version: unknown): PluginTarballEntry[] =>
+  withFile('package.json', JSON.stringify({ ...JSON.parse(PACKAGE_JSON), version }));
+
 describe('runValidate (#1093)', () => {
   let root: string;
 
@@ -277,6 +285,42 @@ describe('runValidate (#1093)', () => {
       },
       NPM_TIMEOUT,
     );
+
+    it(
+      "fails a plugin whose package.json gives another version than the plugin manifest's (#1855)",
+      async () => {
+        const pluginDir = await writePluginFixture(root, { packageJson: { version: '1.3.0' } });
+
+        const report = await runValidate(pluginDir, OPTIONS);
+
+        expect(report.errors).toEqual([
+          { at: 'package.json', code: 'PACKAGE_VERSION_MISMATCH', message: expect.stringContaining('"1.3.0"') },
+        ]);
+        expect(report.errors[0]?.message).toContain('"1.2.0"');
+      },
+      NPM_TIMEOUT,
+    );
+
+    it(
+      'reads a package.json that starts with a byte order mark, as npm does, so its version is still compared (#1855)',
+      async () => {
+        const packageJson = {
+          files: ['dist'],
+          main: 'dist/index.js',
+          name: 'demo-sink',
+          type: 'module',
+          version: '1.3.0',
+        };
+        const pluginDir = await writePluginFixture(root, {
+          files: { 'package.json': `\uFEFF${JSON.stringify(packageJson)}` },
+        });
+
+        const report = await runValidate(pluginDir, OPTIONS);
+
+        expect(codes(report.errors)).toEqual(['PACKAGE_VERSION_MISMATCH']);
+      },
+      NPM_TIMEOUT,
+    );
   });
 
   describe('a plugin artifact', () => {
@@ -285,6 +329,41 @@ describe('runValidate (#1093)', () => {
 
       expect(report.errors).toEqual([]);
       expect(codes(report.notes)).toContain('NOT_CHECKED_BEYOND_SCAN');
+    });
+
+    it("fails a plugin artifact whose package.json gives another version than the plugin manifest's (#1855)", async () => {
+      const report = await runValidate(await writeArtifact(withPackageVersion('1.3.0')), OPTIONS);
+
+      expect(codes(report.errors)).toEqual(['PACKAGE_VERSION_MISMATCH']);
+    });
+
+    // Only a plugin artifact can lack one: npm refuses to pack a folder whose package.json has no version.
+    it('accepts a plugin artifact whose package.json has no version (#1855)', async () => {
+      const report = await runValidate(await writeArtifact(withPackageVersion(undefined)), OPTIONS);
+
+      expect(report.errors).toEqual([]);
+    });
+
+    it('compares no version when package.json gives one that is not a string (#1855)', async () => {
+      const report = await runValidate(await writeArtifact(withPackageVersion(120)), OPTIONS);
+
+      expect(report.errors).toEqual([]);
+    });
+
+    it('warns that a package.json that is not JSON was not checked, and compares no version (#1855)', async () => {
+      const report = await runValidate(await writeArtifact(withFile('package.json', '{ "version": ')), OPTIONS);
+
+      expect(report.errors).toEqual([]);
+      expect(report.warnings).toEqual([expect.objectContaining({ at: 'package.json', code: 'parse-failure' })]);
+    });
+
+    it('leaves a plugin manifest version that is not canonical to the manifest check (#1855)', async () => {
+      const manifest = JSON.stringify({ ...JSON.parse(MANIFEST), version: 'v1.3' });
+
+      const report = await runValidate(await writeArtifact(withFile('manifest.json', manifest)), OPTIONS);
+
+      expect(report.errors).not.toEqual([]);
+      expect(codes(report.errors)).not.toContain('PACKAGE_VERSION_MISMATCH');
     });
 
     it('reports a forbidden import inside the plugin artifact', async () => {

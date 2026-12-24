@@ -5,7 +5,7 @@
  * `BoardGamesEmpire/plugin-registry` (#1098).
  */
 export const OFFICIAL_REGISTRY_SOURCE = {
-  indexUrl: 'https://raw.githubusercontent.com/BoardGamesEmpire/plugin-registry/main/registry/index.json',
+  indexUrl: 'https://raw.githubusercontent.com/BoardGamesEmpire/plugin-registry/master/registry/index.json',
   name: 'Board Games Empire official registry',
   slug: 'bge-official',
 } as const;

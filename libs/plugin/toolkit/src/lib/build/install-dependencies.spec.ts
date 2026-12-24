@@ -1,7 +1,7 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runNpm } from '../npm/run-npm.js';
+import { NpmCommandError, runNpm } from '../npm/run-npm.js';
 import { installDependencies } from './install-dependencies.js';
 
 jest.mock('../npm/run-npm.js', () => ({
@@ -31,5 +31,18 @@ describe('installDependencies (#1093)', () => {
     await installDependencies(stageDir);
 
     expect(runNpm).toHaveBeenCalledWith(expect.arrayContaining(['ci', '--omit=dev', '--include=prod']), stageDir);
+  });
+
+  it('names a relative file: dependency of a package.json that starts with a byte order mark (#1855)', async () => {
+    jest.mocked(runNpm).mockRejectedValueOnce(new NpmCommandError(['ci'], 'npm error', 1));
+    await writeFile(
+      join(stageDir, 'package.json'),
+      `\uFEFF${JSON.stringify({ dependencies: { dice: 'file:../dice' } })}`,
+    );
+
+    await expect(installDependencies(stageDir)).rejects.toMatchObject({
+      code: 'DEPENDENCY_INSTALL_FAILED',
+      message: expect.stringContaining('package.json names "dice" by a relative file: path'),
+    });
   });
 });

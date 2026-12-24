@@ -1,5 +1,6 @@
 import { valid } from 'semver';
 import { z } from 'zod';
+import { parseNpmJson } from '../parse-npm-json.js';
 
 /** The locked packages an advisory check asks about: each name with the versions installed (#1095). */
 export type LockedPackages = ReadonlyMap<string, readonly string[]>;
@@ -76,7 +77,7 @@ export const readLockedPackages = (text: string): LockedPackagesResult => {
   let json: unknown;
 
   try {
-    json = JSON.parse(text);
+    json = parseNpmJson(text);
   } catch {
     return unreadable('it is not valid JSON');
   }

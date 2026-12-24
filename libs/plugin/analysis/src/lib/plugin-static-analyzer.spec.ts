@@ -257,6 +257,55 @@ describe('PluginStaticAnalyzer', () => {
     expect(gatingFindings(report)).toHaveLength(1);
   });
 
+  // npm reads both files past a byte order mark, so the scan must too, or the mark hides what they name.
+  it('screens a package.json and a package-lock.json that start with a byte order mark (#1855)', async () => {
+    await write('package.json', `\uFEFF${JSON.stringify({ name: 'demo-sink', dependencies: { axios: '^1.7.0' } })}`);
+    await write(
+      'package-lock.json',
+      `\uFEFF${JSON.stringify({ lockfileVersion: 3, packages: { 'node_modules/undici': { version: '7.0.0' } } })}`,
+    );
+
+    const report = await analyze();
+
+    expect(report.findings).toEqual([
+      expect.objectContaining({ kind: 'declared-dependency', severity: 'forbidden', specifier: 'axios' }),
+      expect.objectContaining({ kind: 'lockfile-package', severity: 'warning', specifier: 'undici' }),
+    ]);
+  });
+
+  it.each([
+    ['package.json', 'is not JSON', '{ "dependencies": '],
+    ['package.json', 'is JSON but not an object', '["axios"]'],
+    ['package-lock.json', 'is not JSON', '{ "packages": '],
+  ])('warns that %s was not screened when it %s (#1855)', async (file, _label, content) => {
+    await write(file, content);
+
+    const report = await analyze();
+
+    expect(report.findings).toEqual([
+      { file, kind: 'parse-failure', scanScope: 'default', severity: 'warning', specifier: null },
+    ]);
+  });
+
+  it('warns that package.json was not screened when it cannot be read (#1855)', async () => {
+    await rm(join(rootDir, 'package.json'));
+    await mkdir(join(rootDir, 'package.json'));
+
+    const report = await analyze();
+
+    expect(report.findings).toEqual([
+      { file: 'package.json', kind: 'read-failure', scanScope: 'default', severity: 'warning', specifier: null },
+    ]);
+  });
+
+  it('reports nothing for a package.json or package-lock.json that is absent (#1855)', async () => {
+    await rm(join(rootDir, 'package.json'));
+
+    const report = await analyze();
+
+    expect(report.findings).toEqual([]);
+  });
+
   /**
    * The lockfile describes the RESOLVED tree, most of which is transitive —
    * the same third-party code the deep scan treats as advisory — so a

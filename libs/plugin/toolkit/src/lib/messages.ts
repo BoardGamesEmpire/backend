@@ -40,6 +40,9 @@ export const TOOLKIT_MESSAGE_CODES = [
   // npm ci installs from npm-shrinkwrap.json in place of package-lock.json,
   // which SOURCES.md and the checks read, so the two could disagree (#1093).
   'SHRINKWRAP_REFUSED',
+  // package.json and the plugin manifest disagree about the version, and a
+  // server reads only the second (#1855).
+  'PACKAGE_VERSION_MISMATCH',
   'ARTIFACT_TOO_LARGE',
   // A file name past the filesystem limit fails the write; the plugin author
   // hears why, with a code, rather than as UNEXPECTED_ERROR (#1093).
@@ -102,6 +105,8 @@ const MESSAGES: Readonly<Record<MessageCode, string>> = {
     'This file holds a URL with a user name or password in it, at {field}, and the file ships in the plugin artifact. Take the credentials out of every URL in the file and give them to npm another way, such as an auth token in the .npmrc in your home folder, or a git credential helper, then run npm install again.',
   SHRINKWRAP_REFUSED:
     'The plugin has an npm-shrinkwrap.json. npm would install its dependencies from that file, but SOURCES.md and these checks read package-lock.json, so the two could disagree. Delete npm-shrinkwrap.json and run npm install to bring package-lock.json up to date.',
+  PACKAGE_VERSION_MISMATCH:
+    "package.json gives the version {packageVersion}, but the plugin manifest gives {manifestVersion}. A server reads the plugin manifest's version. Give both files the same version.",
   ARTIFACT_TOO_LARGE: `The plugin artifact is larger than the ${mebibytes(PLUGIN_ARCHIVE_MAX_COMPRESSED_BYTES)} a server accepts.`,
   ARTIFACT_NAME_TOO_LONG: `The plugin manifest's slug and version make the plugin artifact's file names longer than the ${PLUGIN_ARCHIVE_MAX_SEGMENT_BYTES} bytes a file name may have, counting the .tgz.sha256 its checksum file adds. Shorten the slug or the version.`,
   PLUGIN_ARTIFACT_LEFT_OUT:

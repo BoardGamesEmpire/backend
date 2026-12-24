@@ -8,6 +8,7 @@ import type { ESTree } from 'meriyah';
 import { parse as parseAst } from 'meriyah';
 import { readdir, readFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
+import { parseNpmJson } from './parse-npm-json.js';
 import {
   MODULE_PARSE_OPTIONS,
   PARSER_CAPABILITY_PROBES,
@@ -27,6 +28,7 @@ import { isGatingFinding, MAX_ADVISORY_FINDINGS, MAX_GATING_EXAMPLES_PER_SPECIFI
 
 const SCANNABLE_EXTENSIONS = ['.js', '.mjs', '.cjs'] as const;
 const NODE_MODULES = 'node_modules';
+const PACKAGE_JSON_NAME = 'package.json';
 const LOCKFILE_NAME = 'package-lock.json';
 
 /**
@@ -544,7 +546,20 @@ export class PluginStaticAnalyzer {
       byIdentity.set(identity, { file, kind, specifier: packageName, severity, scanScope: 'default' });
     };
 
-    const packageJson = await this.readJson(root.packageJsonPath);
+    const unscreened: StaticAnalysisFinding[] = [];
+    const read = async (path: string, file: string): Promise<Record<string, unknown> | null> => {
+      const descriptor = await this.readDescriptor(path);
+
+      if (typeof descriptor !== 'string') {
+        return descriptor;
+      }
+
+      unscreened.push({ file, kind: descriptor, specifier: null, severity: 'warning', scanScope: 'default' });
+
+      return null;
+    };
+
+    const packageJson = await read(root.packageJsonPath, PACKAGE_JSON_NAME);
 
     if (packageJson !== null) {
       const screenField = (field: string, severity: StaticAnalysisSeverity): void => {
@@ -555,12 +570,12 @@ export class PluginStaticAnalyzer {
         }
 
         for (const [name, range] of Object.entries(entries)) {
-          screen(name, 'package.json', 'declared-dependency', severity);
+          screen(name, PACKAGE_JSON_NAME, 'declared-dependency', severity);
 
           const aliased = typeof range === 'string' ? resolveAliasedPackageName(range) : null;
 
           if (aliased !== null) {
-            screen(aliased, 'package.json', 'declared-dependency', severity);
+            screen(aliased, PACKAGE_JSON_NAME, 'declared-dependency', severity);
           }
         }
       };
@@ -586,7 +601,7 @@ export class PluginStaticAnalyzer {
             continue;
           }
 
-          screen(name, 'package.json', 'declared-dependency', 'forbidden');
+          screen(name, PACKAGE_JSON_NAME, 'declared-dependency', 'forbidden');
 
           for (const field of [...GATING_DEPENDENCY_FIELDS, ...ADVISORY_DEPENDENCY_FIELDS]) {
             const entries = packageJson[field];
@@ -594,29 +609,51 @@ export class PluginStaticAnalyzer {
             const aliased = typeof range === 'string' ? resolveAliasedPackageName(range) : null;
 
             if (aliased !== null) {
-              screen(aliased, 'package.json', 'declared-dependency', 'forbidden');
+              screen(aliased, PACKAGE_JSON_NAME, 'declared-dependency', 'forbidden');
             }
           }
         }
       }
     }
 
-    const lockfile = await this.readJson(join(root.rootDir, LOCKFILE_NAME));
+    const lockfile = await read(join(root.rootDir, LOCKFILE_NAME), LOCKFILE_NAME);
 
     for (const name of this.lockfilePackageNames(lockfile)) {
       screen(name, LOCKFILE_NAME, 'lockfile-package', 'warning');
     }
 
-    return [...byIdentity.values()];
+    return [...unscreened, ...byIdentity.values()];
   }
 
-  private async readJson(path: string): Promise<Record<string, unknown> | null> {
-    try {
-      const parsed: unknown = JSON.parse(await readFile(path, 'utf-8'));
+  /**
+   * A dependency descriptor's contents, null when there is no such file, or
+   * the finding kind that says why it was not screened. A descriptor that is
+   * there but can't be screened is reported, never read as one that declares
+   * nothing (#1855).
+   */
+  private async readDescriptor(
+    path: string,
+  ): Promise<Record<string, unknown> | 'parse-failure' | 'read-failure' | null> {
+    let text: string;
 
-      return isPlainJsonObject(parsed) ? parsed : null;
+    try {
+      text = await readFile(path, 'utf-8');
+    } catch (err) {
+      if (errorCode(err) === 'ENOENT') {
+        return null;
+      }
+
+      this.logger.debug(`Static analysis could not read '${path}': ${err instanceof Error ? err.message : err}`);
+
+      return 'read-failure';
+    }
+
+    try {
+      const parsed = parseNpmJson(text);
+
+      return isPlainJsonObject(parsed) ? parsed : 'parse-failure';
     } catch {
-      return null;
+      return 'parse-failure';
     }
   }
 

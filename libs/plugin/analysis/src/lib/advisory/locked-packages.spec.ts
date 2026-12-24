@@ -36,6 +36,10 @@ describe('readLockedPackages (#1095)', () => {
     expect(read(lockfile(installed))).toEqual(expected);
   });
 
+  it('reads a lockfile that starts with a byte order mark, as npm does (#1855)', () => {
+    expect(read(`\uFEFF${lockfile(installed)}`)).toEqual(expected);
+  });
+
   it('reads a version 2 lockfile the same way, ignoring its old dependencies field (#1095)', () => {
     const text = JSON.stringify({
       lockfileVersion: 2,

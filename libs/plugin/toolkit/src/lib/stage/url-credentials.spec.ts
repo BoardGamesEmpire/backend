@@ -65,6 +65,18 @@ describe('urlCredentialErrors (#1093)', () => {
     ]);
   });
 
+  // npm reads both files past the mark, so a token in either would ship.
+  it.each(['package.json', 'package-lock.json'])(
+    'refuses a URL with a password in a %s that starts with a byte order mark (#1855)',
+    async (file) => {
+      await write({ [file]: `\uFEFF${JSON.stringify({ dependencies: { dep: `https://a:${SECRET}@h/x.tgz` } })}` });
+
+      expect(await urlCredentialErrors(dir)).toEqual([
+        { at: file, code: 'URL_CREDENTIALS_REFUSED', message: expect.stringContaining('"dependencies > dep"') },
+      ]);
+    },
+  );
+
   it('reports each file once, at its first such URL', async () => {
     await write({
       'package-lock.json': { packages: { '': { dependencies: { dep: `http://a:${SECRET}@h/x.tgz` } } } },

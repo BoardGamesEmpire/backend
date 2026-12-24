@@ -163,6 +163,9 @@ Messages are in English for now (#1514).
   `build` before npm installs anything, and fails `validate` of a plugin
   folder, with `SHRINKWRAP_REFUSED`. Delete it and run `npm install` to bring
   `package-lock.json` up to date.
+- **One version.** `package.json`'s `version`, when it has one, must equal the
+  plugin manifest's (`PACKAGE_VERSION_MISMATCH`). A server doesn't check this.
+  A plugin folder always needs one, because npm won't pack it without.
 - **Symbolic links.** npm leaves a plugin author's symbolic links out of its
   selection, as `npm publish` would. Only a linked `manifest.json` or
   `package-lock.json`, or a link under `node_modules` after the install,
@@ -222,12 +225,15 @@ a plugin still decides.
 
 ```sh
 npm run nx -- build plugin-toolkit
-node libs/plugin/toolkit/dist/bin/bge-plugin.js validate path/to/plugin
-node libs/plugin/toolkit/dist/bin/bge-plugin.js build path/to/plugin
+node_modules/.bin/bge-plugin validate path/to/plugin
+node_modules/.bin/bge-plugin build path/to/plugin
 ```
 
-Run these from the repository root after building. An installed copy of the
-package (from npm) provides the `bge-plugin` command itself.
+Run these from the repository root. `npm ci` links the `bge-plugin` command,
+before anything is built, and until the CLI is built the command only says how
+to build it. A checkout installed before the command was linked this way has no
+link yet: if `bge-plugin` isn't found, run `npm ci` again. An installed copy of
+the package (from npm) provides the `bge-plugin` command itself.
 
 ## Building
 
