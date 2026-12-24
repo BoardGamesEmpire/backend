@@ -110,6 +110,8 @@ import { ArgumentsHost, Catch, Logger } from '@nestjs/common';
 import { BaseExceptionFilter } from '@nestjs/core';
 import { Http } from '@status/codes';
 import { I18nService } from 'nestjs-i18n';
+import { presentManifestIssues } from '../issues/manifest-issue.presentation';
+import { presentSettingsIssues } from '../issues/settings-issue.presentation';
 import { PluginArtifactSourceError } from '../plugin-artifact-source.error';
 import { PluginArtifactUploadInvalidError } from '../upload/plugin-artifact-upload-invalid.error';
 
@@ -133,6 +135,14 @@ import { PluginArtifactUploadInvalidError } from '../upload/plugin-artifact-uplo
  */
 interface PluginErrorRendering {
   fields?: Record<string, unknown>;
+
+  /**
+   * What the operator's log carries in place of `fields`, for a rendering
+   * whose fields hold text the edge has yet to translate (#1173). The log
+   * keeps the English.
+   */
+  logFields?: Record<string, unknown>;
+
   message: I18nMessage;
   operatorActionable?: boolean;
   status: Http;
@@ -339,7 +349,8 @@ function buildRenderers(): RendererMap {
   ): PluginErrorRendering => ({
     status: Http.InternalServerError,
     message: t('errors.plugin.stored_manifest_invalid', { slug: exception.pluginSlug }),
-    fields: { slug: exception.pluginSlug, issues: exception.issues ?? [] },
+    fields: { slug: exception.pluginSlug, issues: presentManifestIssues(exception.issues ?? []) },
+    logFields: { slug: exception.pluginSlug, issues: exception.issues ?? [] },
     operatorActionable: true,
   });
 
@@ -610,7 +621,11 @@ function buildRenderers(): RendererMap {
       exception.documentRequired ? 'errors.plugin.unit_config_document_required' : 'errors.plugin.unit_config_required',
       { slug: exception.pluginSlug },
     ),
-    fields: { slug: exception.pluginSlug, issues: exception.issues, documentRequired: exception.documentRequired },
+    fields: {
+      slug: exception.pluginSlug,
+      issues: presentSettingsIssues(exception.issues),
+      documentRequired: exception.documentRequired,
+    },
   }));
 
   // A switch-on refused while the server's settings fail the active schema
@@ -700,7 +715,7 @@ function buildRenderers(): RendererMap {
   renders(PluginInstallManifestError, (exception) => ({
     status: Http.UnprocessableEntity,
     message: t('errors.plugin.install_manifest', { slug: exception.slug }),
-    fields: { slug: exception.slug, issues: exception.issues ?? [] },
+    fields: { slug: exception.slug, issues: presentManifestIssues(exception.issues ?? []) },
   }));
 
   // The update error says WHICH manifest failed, and the mapping follows:
@@ -710,21 +725,27 @@ function buildRenderers(): RendererMap {
   // logs loud; 'active' is the stored active manifest, corrupted server
   // state the caller cannot touch — the same 500 contract as the three
   // stored-manifest read-path errors below.
-  renders(PluginUpdateManifestError, (exception) =>
-    exception.source === 'active'
+  renders(PluginUpdateManifestError, (exception) => {
+    const { issues = [], slug, source } = exception;
+    const fields = { slug, source, issues: presentManifestIssues(issues) };
+    const logFields = { slug, source, issues };
+
+    return source === 'active'
       ? {
           status: Http.InternalServerError,
-          message: t('errors.plugin.stored_manifest_invalid', { slug: exception.slug }),
-          fields: { slug: exception.slug, source: exception.source, issues: exception.issues ?? [] },
+          message: t('errors.plugin.stored_manifest_invalid', { slug }),
+          fields,
+          logFields,
           operatorActionable: true,
         }
       : {
           status: Http.UnprocessableEntity,
-          message: t('errors.plugin.update_manifest', { slug: exception.slug }),
-          fields: { slug: exception.slug, source: exception.source, issues: exception.issues ?? [] },
-          operatorActionable: exception.source === 'pending',
-        },
-  );
+          message: t('errors.plugin.update_manifest', { slug }),
+          fields,
+          logFields,
+          operatorActionable: source === 'pending',
+        };
+  });
 
   renders(
     PluginInstallUnknownCorePermissionError,
@@ -754,7 +775,7 @@ function buildRenderers(): RendererMap {
   renders(PluginConfigValidationError, (exception) => ({
     status: Http.UnprocessableEntity,
     message: t('errors.plugin.config_invalid', { slug: exception.slug }),
-    fields: { slug: exception.slug, issues: exception.issues },
+    fields: { slug: exception.slug, issues: presentSettingsIssues(exception.issues) },
   }));
 
   // ─── 400 — a plugin activity range the read can't serve (#67) ────────────
@@ -1040,13 +1061,16 @@ export class PluginExceptionFilter extends BaseExceptionFilter {
       return;
     }
 
-    const { status, message, fields, operatorActionable } = render(shown);
+    const { status, message, fields, logFields = fields, operatorActionable } = render(shown);
 
     if (operatorActionable) {
       // The domain message interpolates its own prose detail, but the
       // structured fields (issues[], failedCapabilities, …) don't all fit
       // it — carry them so the log is diagnosable without request replay.
-      this.logger.error(`${shown.name}: ${shown.message}${fields ? ` ${JSON.stringify(fields)}` : ''}`, shown.stack);
+      this.logger.error(
+        `${shown.name}: ${shown.message}${logFields ? ` ${JSON.stringify(logFields)}` : ''}`,
+        shown.stack,
+      );
     }
 
     // Thrown as any coded refusal is, so the code and the marker win over a

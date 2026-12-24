@@ -3,6 +3,7 @@ import { toErrorCode } from '@bge/i18n';
 import type { PluginConfigIssue, StaticAnalysisFinding } from '@bge/plugin';
 import * as pluginRuntime from '@bge/plugin';
 import {
+  PluginConfigValidationError,
   PluginConsentPresentationManifestError,
   PluginConsentPresentationNoStagedUpdateError,
   PluginConsentPresentationNotFoundError,
@@ -22,6 +23,8 @@ import {
   PluginInstallPermissionCollisionError,
   PluginInstallStaticAnalysisError,
   PluginInstallUnknownCorePermissionError,
+  PluginInventoryManifestError,
+  PluginLifecycleManifestError,
   PluginLifecyclePluginChangedError,
   PluginReinstallConflictError,
   PluginServerSettingsRequiredError,
@@ -108,6 +111,10 @@ const CONFIG_ISSUE: PluginConfigIssue = {
   message: "must have required property 'webhookUrl'",
   params: {},
 };
+
+/** The issues as a response carries them: only the message changes (#1173). */
+const SCHEMA_ISSUE_ANSWERED = { ...SCHEMA_ISSUE, message: 't:errors.plugin_manifest.bge_compat_unsatisfied' };
+const CONFIG_ISSUE_ANSWERED = { ...CONFIG_ISSUE, message: 't:errors.invalid_value.required' };
 
 describe('PluginExceptionFilter', () => {
   let filter: PluginExceptionFilter;
@@ -420,7 +427,7 @@ describe('PluginExceptionFilter', () => {
 
       expect(rendered().getStatus()).toBe(Http.UnprocessableEntity);
       expect(body()['message']).toBe(`t:errors.plugin.${key}`);
-      expect(body()['issues']).toEqual([SCHEMA_ISSUE]);
+      expect(body()['issues']).toEqual([SCHEMA_ISSUE_ANSWERED]);
       expect(Logger.prototype.error).not.toHaveBeenCalled();
     });
 
@@ -444,7 +451,7 @@ describe('PluginExceptionFilter', () => {
       expect(rendered().getStatus()).toBe(Http.InternalServerError);
       expect(body()['message']).toBe('t:errors.plugin.stored_manifest_invalid');
       expect(body()['source']).toBe('active');
-      expect(body()['issues']).toEqual([SCHEMA_ISSUE]);
+      expect(body()['issues']).toEqual([SCHEMA_ISSUE_ANSWERED]);
       expect(Logger.prototype.error).toHaveBeenCalled();
     });
 
@@ -568,7 +575,7 @@ describe('PluginExceptionFilter', () => {
       expect(rendered().getStatus()).toBe(Http.Conflict);
       expect(body()['message']).toBe('t:errors.plugin.unit_config_required');
       expect(body()['slug']).toBe('sample');
-      expect(body()['issues']).toEqual([CONFIG_ISSUE]);
+      expect(body()['issues']).toEqual([CONFIG_ISSUE_ANSWERED]);
     });
 
     // A switch-on refused while the server's settings fail the active schema,
@@ -678,7 +685,7 @@ describe('PluginExceptionFilter', () => {
 
       expect(rendered().getStatus()).toBe(Http.InternalServerError);
       expect(body()['message']).toBe('t:errors.plugin.stored_manifest_invalid');
-      expect(body()['issues']).toEqual([SCHEMA_ISSUE]);
+      expect(body()['issues']).toEqual([SCHEMA_ISSUE_ANSWERED]);
     });
   });
 
@@ -694,7 +701,7 @@ describe('PluginExceptionFilter', () => {
       expect(body()['slug']).toBe('sample');
       // Admin-diagnosable: the re-validation issues describe the plugin's own
       // stored manifest, not infrastructure state — they render (class doc).
-      expect(body()['issues']).toEqual([SCHEMA_ISSUE]);
+      expect(body()['issues']).toEqual([SCHEMA_ISSUE_ANSWERED]);
       // ...and the operator log carries the structured fields, not just the
       // prose message — diagnosable without request replay.
       expect(Logger.prototype.error).toHaveBeenCalledWith(
@@ -730,6 +737,71 @@ describe('PluginExceptionFilter', () => {
     });
   });
 
+  describe("issues in the reader's language (#1173)", () => {
+    const secretIssue: PluginConfigIssue = {
+      path: 'secrets.apiKey',
+      keyword: 'secret-required',
+      message: "Secret 'apiKey' of plugin 'sample' is required and isn't set",
+      params: { name: 'apiKey' },
+    };
+
+    beforeEach(() => {
+      translate.mockImplementation((key: string, { lang }: { lang: string }) => `${lang}:${key}`);
+      filter = new PluginExceptionFilter(
+        { translate } as never,
+        { getLocale: () => 'de' } as never,
+        { getCurrentAbilities, getActingUserId: () => 'user-1' } as never,
+      );
+    });
+
+    it.each([
+      [new PluginInstallManifestError('sample', 'detail', [SCHEMA_ISSUE])],
+      [new PluginUpdateManifestError('sample', 'new', 'detail', [SCHEMA_ISSUE])],
+      [new PluginUpdateManifestError('sample', 'pending', 'detail', [SCHEMA_ISSUE])],
+      [new PluginUpdateManifestError('sample', 'active', 'detail', [SCHEMA_ISSUE])],
+      [new PluginFeatureStateManifestError('sample', 'detail', [SCHEMA_ISSUE])],
+      [new PluginConsentPresentationManifestError('sample', 'detail', [SCHEMA_ISSUE])],
+      [new PluginLifecycleManifestError('sample', 'detail', [SCHEMA_ISSUE])],
+      [new PluginUnitManifestError('sample', 'detail', [SCHEMA_ISSUE])],
+      [new PluginInventoryManifestError('sample', 'detail', [SCHEMA_ISSUE])],
+    ])('translates the manifest issues of %s, and no other field of them', (exception) => {
+      filter.catch(exception, host);
+
+      expect(body()['issues']).toEqual([
+        { ...SCHEMA_ISSUE, message: 'de:errors.plugin_manifest.bge_compat_unsatisfied' },
+      ]);
+    });
+
+    it.each([
+      [new PluginConfigValidationError('sample', [CONFIG_ISSUE, secretIssue])],
+      [new PluginUnitConfigRequiredError('sample', [CONFIG_ISSUE, secretIssue])],
+    ])('translates the settings and secret issues of %s, and no other field of them', (exception) => {
+      filter.catch(exception, host);
+
+      expect(body()['issues']).toEqual([
+        { ...CONFIG_ISSUE, message: 'de:errors.invalid_value.required' },
+        { ...secretIssue, message: 'de:errors.plugin_secret.required' },
+      ]);
+    });
+
+    it.each([
+      [new PluginUnitManifestError('sample', 'detail', [SCHEMA_ISSUE])],
+      [new PluginUpdateManifestError('sample', 'active', 'detail', [SCHEMA_ISSUE])],
+      [new PluginUpdateManifestError('sample', 'pending', 'detail', [SCHEMA_ISSUE])],
+    ])("logs %s with each issue's English text, for the operator", (exception) => {
+      filter.catch(exception, host);
+
+      expect(Logger.prototype.error).toHaveBeenCalledWith(
+        expect.stringContaining(SCHEMA_ISSUE.message),
+        expect.any(String),
+      );
+      expect(Logger.prototype.error).not.toHaveBeenCalledWith(
+        expect.stringContaining('__i18nMessage'),
+        expect.anything(),
+      );
+    });
+  });
+
   describe('delegation', () => {
     it('hands an unmapped error to the base filter untouched', () => {
       // Unreachable through @Catch (every caught class has a mapped ancestor),
@@ -755,7 +827,7 @@ describe('PluginExceptionFilter', () => {
 
       expect(rendered().getStatus()).toBe(Http.UnprocessableEntity);
       expect(body()['message']).toBe('t:errors.plugin.update_manifest');
-      expect(body()['issues']).toEqual([SCHEMA_ISSUE]);
+      expect(body()['issues']).toEqual([SCHEMA_ISSUE_ANSWERED]);
       // The runtime pins `name` as a literal instance field, so the subclass
       // inherits the ancestor's wire code — the dispatch contract stays stable.
       expect(body()['code']).toBe('PLUGIN_UPDATE_MANIFEST');

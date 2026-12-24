@@ -380,8 +380,17 @@ exports has no mapping. The codes plugin settings and secrets add or change
 
 A refused plugin secret is not a code of its own: its issue joins the settings
 document's in `issues[]`, at the path `secrets.<name>` with a `secret-*`
-keyword. Each issue's `message` stays English, as the schema issues beside it
-do; the keyword and the path are what a client localizes from.
+keyword.
+
+Each issue's `message` is translated (#1173), here and in the `issues[]` of a
+refused plugin manifest and the `warnings[]` of a plugin response. The plugin
+libraries write their own English `message`, which the logs and `bge-plugin`
+print, and put the values behind it in `params`. The API swaps the `message`
+for a `t()` marker chosen by the issue's code or keyword
+(`libs/api/plugin/src/lib/issues`), and the edge renders it. `params` stays on
+the response, so a client can say the same thing in its own words. An error an
+operator must act on is logged with the English `message`, through the
+renderer's `logFields`.
 
 ### Errors thrown into plugin code
 

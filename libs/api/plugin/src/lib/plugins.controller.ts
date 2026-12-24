@@ -57,6 +57,7 @@ import {
   UpdatePluginConfigDto,
 } from './dto';
 import { PluginExceptionFilter } from './filters/plugin-exception.filter';
+import { presentManifestWarnings } from './issues/manifest-issue.presentation';
 import { PLUGIN_ACTIVITY_RANGE_DESCRIPTION, PLUGIN_ACTIVITY_RANGE_REFUSED_RESPONSE } from './plugin-activity.openapi';
 import { canReadServerPlugins, SERVER_PLUGIN_COLUMN, serverPluginCeiling } from './policies/read-server-plugins.policy';
 
@@ -540,7 +541,7 @@ export class PluginsController {
         activated: staging.activated,
         plugin,
         dataGatewayNameConflict: staging.dataGatewayNameConflict,
-        warnings: [...staging.warnings],
+        warnings: presentManifestWarnings(staging.warnings),
       })),
     );
   }

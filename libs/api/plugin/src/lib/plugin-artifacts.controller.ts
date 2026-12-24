@@ -12,6 +12,7 @@ import {
 } from '@bge/plugin';
 import type { PluginArtifactReceipt } from '@bge/plugin-artifacts';
 import { PluginArtifactInstaller, PluginArtifactReceiver } from '@bge/plugin-artifacts';
+import type { ManifestWarning } from '@boardgamesempire/plugin-manifest';
 import { resolveLocalizedString } from '@boardgamesempire/plugin-manifest';
 import {
   Body,
@@ -51,9 +52,16 @@ import {
   PostPluginArtifactDto,
 } from './dto';
 import { PluginExceptionFilter } from './filters/plugin-exception.filter';
+import { presentManifestWarnings } from './issues/manifest-issue.presentation';
+import type { Translated } from './issues/value-copy';
 import { PluginArtifactSourceError } from './plugin-artifact-source.error';
 import { PluginArtifactUploadInterceptor } from './upload/plugin-artifact-upload.interceptor';
 import type { PluginArtifactUploadedFile } from './upload/plugin-artifact-upload.storage';
+
+/** The response before the edge renders the warnings' text in the reader's language (#1173). */
+type PluginArtifactAnswer = Omit<PluginArtifactResponseDto, 'warnings'> & {
+  readonly warnings: Translated<ManifestWarning>[];
+};
 
 /** The multipart body as OpenAPI documents it: the same route also takes the JSON body below. */
 const UPLOAD_BODY_SCHEMA = {
@@ -370,7 +378,7 @@ export class PluginArtifactsController {
    * receipt is the artifact's own, apart from `installedPlugin`'s state and
    * version, which these routes served before the block.
    */
-  private async presentUnderCeiling(receipt: PluginArtifactReceipt): Promise<PluginArtifactResponseDto> {
+  private async presentUnderCeiling(receipt: PluginArtifactReceipt): Promise<PluginArtifactAnswer> {
     if (receipt.update === null && receipt.installedPlugin.executionModeOverride === null) {
       return this.present(receipt);
     }
@@ -387,7 +395,7 @@ export class PluginArtifactsController {
     );
   }
 
-  private present(receipt: PluginArtifactReceipt): PluginArtifactResponseDto {
+  private present(receipt: PluginArtifactReceipt): PluginArtifactAnswer {
     const locale = this.auditContext.getLocale() ?? undefined;
     const { defaultLocale } = this.options;
     const { artifact, assessment, installedPlugin, update } = receipt;
@@ -442,7 +450,7 @@ export class PluginArtifactsController {
         truncated: assessment.analysis.truncated,
         scannedFileCount: assessment.analysis.scannedFileCount,
       },
-      warnings: [...warnings],
+      warnings: presentManifestWarnings(warnings),
       advisoryCheck: presentAdvisoryCheck(receipt.advisoryCheck),
       installedPlugin: { state: installedPlugin.state, version: installedPlugin.version },
       update: update === null ? null : this.presentUpdate(update),
