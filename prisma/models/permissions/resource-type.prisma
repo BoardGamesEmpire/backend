@@ -19,6 +19,7 @@ enum ResourceType {
   HouseholdPlugin
   UserPlugin
   PluginLifecycleEvent
+  PluginRegistrySource
 
   // ─── User ───────────────────────────────────────────────
   User

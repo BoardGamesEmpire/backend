@@ -113,6 +113,7 @@ export type SubjectWhereInput = ForEverySubject<{
 
   PluginGrant: Prisma.PluginGrantWhereInput;
   PluginLifecycleEvent: Prisma.PluginLifecycleEventWhereInput;
+  PluginRegistrySource: Prisma.PluginRegistrySourceWhereInput;
   PrivacyPolicy: Prisma.PrivacyPolicyWhereInput;
   Quota: Prisma.QuotaWhereInput;
   Role: Prisma.RoleWhereInput;
@@ -202,6 +203,7 @@ export type SubjectScalarField = ForEverySubject<{
 
   PluginGrant: Prisma.PluginGrantScalarFieldEnum;
   PluginLifecycleEvent: Prisma.PluginLifecycleEventScalarFieldEnum;
+  PluginRegistrySource: Prisma.PluginRegistrySourceScalarFieldEnum;
   PrivacyPolicy: Prisma.PrivacyPolicyScalarFieldEnum;
   Quota: Prisma.QuotaScalarFieldEnum;
   Role: Prisma.RoleScalarFieldEnum;

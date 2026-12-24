@@ -1,9 +1,9 @@
 /// A plugin registry the server reads from (#1097, from the 2026-07-22 model on
 /// #84). Every server has the official registry, `bge-official`: a boot seed
 /// restores its name, index URL and `official` flag, and a database trigger
-/// refuses to delete it. Other registry sources are #1101's, and so are the
-/// columns they need (`channelFloor` is dropped for a set of enabled channels,
-/// `enabled` and `addedById` come with the routes that write them).
+/// refuses to delete it. Server admins add, switch off, configure and remove
+/// other registry sources, and switch off or configure the official one
+/// (#1101).
 ///
 /// The row is bookkeeping only: the index itself is fetched on each browse and
 /// each install from an entry, and never stored (#1097). The last attempt's
@@ -21,8 +21,9 @@ model PluginRegistrySource {
   /// Stable name of the registry on this server, such as `bge-official`.
   slug String @unique
 
-  /// Display name, written in the server's own words, never read from the
-  /// registry.
+  /// Display name. The official registry's is written in the server's own
+  /// words; an added source takes its name from its index when it is added
+  /// (#1101).
   name String
 
   /// Where the registry's index document lives.
@@ -31,6 +32,20 @@ model PluginRegistrySource {
   /// True for a registry the project runs. An entry's `official` badge shows
   /// only when its registry source is official too (#1097).
   official Boolean @default(false)
+
+  /// False when a server admin has switched the source off: the read of every
+  /// registry leaves it out, and nothing is installed from it. Plugins already
+  /// installed from it are untouched (#1101).
+  enabled Boolean @default(true)
+
+  /// The release channels enabled for this source, in place of the server's.
+  /// Empty follows the server's set; Prisma has no optional scalar list, so
+  /// empty is how unset is stored (#1101).
+  releaseChannels PluginReleaseChannel[] @default([]) @map("release_channels")
+
+  /// Id of the server admin who added the source; null for the official one.
+  /// A plain String id, not a relation, as on `PluginArtifact.receivedById`.
+  addedById String? @map("added_by_id")
 
   /// The `registrySchemaVersion` the registry's index last announced.
   registrySchemaVersion Int? @map("registry_schema_version")
