@@ -317,13 +317,37 @@ describe('PluginRegistryClient (#1097)', () => {
     expect(result.source).toEqual(RECORDED);
   });
 
-  it('hands back the row it was given when the bookkeeping write fails', async () => {
-    db.pluginRegistrySource.update.mockRejectedValue(new Error('the database is down'));
-    http.request.mockResolvedValue(answer(index()));
+  // The caller judges the source on this row, so one read before the fetch
+  // would let a source switched off meanwhile still serve an install.
+  describe('when the bookkeeping write fails (#1101)', () => {
+    const SWITCHED_OFF: PluginRegistrySource = { ...SOURCE, enabled: false };
 
-    const result = await client.fetchIndex(SOURCE);
+    beforeEach(() => {
+      db.pluginRegistrySource.update.mockRejectedValue(new Error('the write timed out'));
+      http.request.mockResolvedValue(answer(index()));
+    });
 
-    expect(result.source).toBe(SOURCE);
+    it('hands back the row as it is now, not as it was given', async () => {
+      db.pluginRegistrySource.findUnique.mockResolvedValue(SWITCHED_OFF as never);
+
+      const result = await client.fetchIndex(SOURCE);
+
+      expect(result.source).toEqual(SWITCHED_OFF);
+      expect(db.pluginRegistrySource.findUnique).toHaveBeenCalledWith({ where: { id: 'src-1' } });
+    });
+
+    it('says the source is removed when its row is gone', async () => {
+      db.pluginRegistrySource.findUnique.mockResolvedValue(null);
+
+      await expect(client.readSource(SOURCE)).resolves.toEqual({ kind: 'removed' });
+    });
+
+    it('fails when the row cannot be read either, rather than answer from the old one', async () => {
+      const down = new Error('the database is down');
+      db.pluginRegistrySource.findUnique.mockRejectedValue(down);
+
+      await expect(client.readSource(SOURCE)).rejects.toBe(down);
+    });
   });
 
   it('records the failure code after a failure and keeps lastFetchedAt', async () => {
@@ -386,11 +410,12 @@ describe('PluginRegistryClient (#1097)', () => {
   });
 
   it('lets a failure of the bookkeeping write be logged, never thrown over the real result (#1097)', async () => {
-    db.pluginRegistrySource.update.mockRejectedValue(new Error('the database is down'));
+    db.pluginRegistrySource.update.mockRejectedValue(new Error('the write timed out'));
+    db.pluginRegistrySource.findUnique.mockResolvedValue(SOURCE as never);
     http.request.mockResolvedValue(answer(index()));
 
     await expect(client.fetchIndex(SOURCE)).resolves.toMatchObject({ index: { slug: 'bge-official' } });
-    expect(warn.mock.calls.map(([line]) => String(line)).join('\n')).toMatch(/the database is down/);
+    expect(warn.mock.calls.map(([line]) => String(line)).join('\n')).toMatch(/the write timed out/);
 
     http.request.mockRejectedValue(new RequestTimeoutError(SOURCE.indexUrl, 30_000));
 
@@ -456,15 +481,17 @@ describe('PluginRegistryClient (#1097)', () => {
       },
     );
 
-    it('answers the row it was given when the failure cannot be recorded', async () => {
-      db.pluginRegistrySource.update.mockRejectedValue(new Error('the database is down'));
+    it('answers the row as it is now when the failure cannot be recorded', async () => {
+      const current: PluginRegistrySource = { ...SOURCE, releaseChannels: ['Beta'] };
+      db.pluginRegistrySource.update.mockRejectedValue(new Error('the write timed out'));
+      db.pluginRegistrySource.findUnique.mockResolvedValue(current as never);
       http.request.mockResolvedValue(answer([]));
 
       const outcome = await client.readSource(SOURCE);
 
       expect(outcome).toEqual({
         kind: 'failed',
-        source: SOURCE,
+        source: current,
         error: expect.any(PluginRegistryIndexMalformedError),
       });
     });

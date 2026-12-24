@@ -33,7 +33,7 @@ interface PluginRegistryRead {
 /**
  * A registry's index as read, with what the reader skipped as malformed, and
  * the registry source's row as the read left it: the row the bookkeeping write
- * returned, or the row the caller gave when that write failed.
+ * returned, or the row read again when that write failed.
  */
 export interface PluginRegistryFetch extends PluginRegistryRead {
   readonly source: PluginRegistrySource;
@@ -41,8 +41,8 @@ export interface PluginRegistryFetch extends PluginRegistryRead {
 
 /**
  * How one read of a registry source went. A failure the server answers for is
- * a value here, with the row as the failure write left it (or as the caller
- * gave it, when that write failed), so a read of every registry can report it
+ * a value here, with the row as the failure write left it (or as it was read
+ * again, when that write failed), so a read of every registry can report it
  * beside the others. `removed` is a source a server admin removed while its
  * index was read, whichever way the read went (#1101).
  */
@@ -115,7 +115,8 @@ const describeReadFailure = (err: PluginRegistryReadError): string =>
  * admin can see why a registry stopped answering: `lastFetchedAt` and a null
  * `lastFetchError` after a success, the failure's code after a failure. That
  * write is bookkeeping, so a failure of it is logged and never replaces the
- * real result.
+ * real result. The row is then read again, because the caller judges the
+ * source on it, and a failure of that read is thrown (#1101).
  *
  * A registry is a convenience, not a gate: its failures are refusals with
  * stable codes, and each says installing by link or upload still works.
@@ -270,7 +271,9 @@ export class PluginRegistryClient {
   /**
    * Writes the outcome on the source's row and returns the row, or null when
    * the source is gone. Any other failure of the write is logged, and the row
-   * comes back as it was given.
+   * is read again: a server admin may have switched the source off or changed
+   * its channels since the caller read it, so that row can't be answered. When
+   * the row can't be read either, that failure is thrown (#1101).
    *
    * By id, not by slug: a source removed during a slow read may have been added
    * again under the same slug, at another address, and this outcome is not that
@@ -291,7 +294,7 @@ export class PluginRegistryClient {
         `The outcome of reading plugin registry ${source.slug} could not be recorded: ${describeFailure(err)}`,
       );
 
-      return source;
+      return this.db.pluginRegistrySource.findUnique({ where: { id: source.id } });
     }
   }
 }

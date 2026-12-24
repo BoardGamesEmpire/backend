@@ -3,6 +3,7 @@ import { PluginInstallAuthorityError } from '@bge/plugin';
 import type { MockDatabaseService } from '@bge/testing';
 import { createMockDatabaseService } from '@bge/testing';
 import type { RegistryEntry, RegistryIndex } from '@boardgamesempire/plugin-manifest';
+import { Logger } from '@nestjs/common';
 import { PluginRegistryCatalog } from './plugin-registry.catalog';
 import type { PluginRegistryClient } from './plugin-registry.client';
 import type { PluginRegistryReadError } from './registry.errors';
@@ -598,6 +599,37 @@ describe('PluginRegistryCatalog (#1097)', () => {
     it('answers null without a query for what came from no registry', async () => {
       await expect(catalog.outOfUse(null)).resolves.toBeNull();
       expect(db.pluginRegistrySource.findUnique).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('outOfUseAfterCommit (#1101)', () => {
+    let error: jest.SpyInstance;
+
+    beforeEach(() => {
+      error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => error.mockRestore());
+
+    it('answers what outOfUse does', async () => {
+      db.pluginRegistrySource.findUnique.mockResolvedValue({ enabled: false } as never);
+
+      await expect(catalog.outOfUseAfterCommit('digest', 'acme')).resolves.toEqual({
+        registrySlug: 'acme',
+        state: 'switched_off',
+      });
+      expect(error).not.toHaveBeenCalled();
+    });
+
+    // Undefined, not null: null says the registry is in use, which nobody checked.
+    it('answers undefined and logs the plugin when the registry cannot be read', async () => {
+      db.pluginRegistrySource.findUnique.mockRejectedValue(new Error('the database is down'));
+
+      await expect(catalog.outOfUseAfterCommit('digest', 'acme')).resolves.toBeUndefined();
+      expect(error).toHaveBeenCalledWith(
+        expect.stringMatching(/'digest'.*'acme'.*the database is down/),
+        expect.any(String),
+      );
     });
   });
 

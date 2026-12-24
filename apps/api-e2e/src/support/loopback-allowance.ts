@@ -54,21 +54,31 @@ export async function readLoopbackAllowance({
    * stored row proves what the next request meets (#1097). The probe is a link
    * to the fake server: refused by the policy, or a download that fails before
    * placement. Neither writes anything, and a browse would record a fetch that
-   * a spec may expect not to find.
+   * a spec may expect not to find. Any other answer says nothing about the
+   * policy, so the wait goes on, and names the last one if it runs out (#1101).
    */
-  const awaitLoopback = (admin: SessionActor, expected: 'allowed' | 'refused') =>
-    pollUntil(
+  const awaitLoopback = (admin: SessionActor, expected: 'allowed' | 'refused') => {
+    let last = 'none';
+
+    return pollUntil(
       async () => {
         const probe = await request(baseUrl)
           .post(ARTIFACTS_PATH)
           .set(admin.headers)
           .send({ url: `${probeOrigin}/policy-probe.tgz`, sha256: 'a'.repeat(64) });
-        const refused = probe.body.code === 'PLUGIN_ARTIFACT_LINK_REFUSED' && probe.body.reason === 'blocked-by-policy';
+        const { code, reason } = probe.body;
+        last = `${probe.status} ${code} ${reason}`;
 
-        return refused === (expected === 'refused') ? true : undefined;
+        const answered =
+          expected === 'refused'
+            ? code === 'PLUGIN_ARTIFACT_LINK_REFUSED' && reason === 'blocked-by-policy'
+            : code === 'PLUGIN_ARTIFACT_DOWNLOAD_FAILED' && reason === 'upstream-status';
+
+        return answered ? true : undefined;
       },
-      { description: `the api's running policy to have loopback ${expected}` },
+      { description: () => `the api's running policy to have loopback ${expected} (last answer: ${last})` },
     );
+  };
 
   return {
     allow: async () => {

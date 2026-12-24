@@ -142,7 +142,7 @@ describe('PluginArtifactsController (#1094)', () => {
     recheckAdvisories: jest.Mock;
   };
   let installer: { install: jest.Mock };
-  let catalog: { outOfUse: jest.Mock };
+  let catalog: { outOfUse: jest.Mock; outOfUseAfterCommit: jest.Mock };
   let inventory: jest.Mocked<Pick<PluginInventoryService, 'getBySlug' | 'existsUnderCeiling'>>;
   let auditContext: jest.Mocked<Pick<AuditContextService, 'getLocale'>>;
   let abilityService: MockAbilityService;
@@ -171,7 +171,10 @@ describe('PluginArtifactsController (#1094)', () => {
       recheckAdvisories: jest.fn().mockResolvedValue(receipt()),
     };
     installer = { install: jest.fn().mockResolvedValue({ plugin: { slug: 'demo-sink', registrySlug: null } }) };
-    catalog = { outOfUse: jest.fn().mockResolvedValue(null) };
+    catalog = {
+      outOfUse: jest.fn().mockResolvedValue(null),
+      outOfUseAfterCommit: jest.fn().mockResolvedValue(null),
+    };
     inventory = {
       getBySlug: jest.fn().mockResolvedValue(INVENTORY_DETAIL as never),
       existsUnderCeiling: jest.fn().mockResolvedValue(true),
@@ -741,12 +744,21 @@ describe('PluginArtifactsController (#1094)', () => {
     // so the install says so itself.
     it('warns when the registry the plugin came from is switched off or removed (#1101)', async () => {
       installer.install.mockResolvedValue({ plugin: { slug: 'demo-sink', registrySlug: 'acme' } });
-      catalog.outOfUse.mockResolvedValue({ registrySlug: 'acme', state: 'removed' });
+      catalog.outOfUseAfterCommit.mockResolvedValue({ registrySlug: 'acme', state: 'removed' });
 
       const result = await firstValueFrom(controller.install({ sha256: SHA, shownRisks: SHOWN_RISKS }));
 
-      expect(catalog.outOfUse).toHaveBeenCalledWith('acme');
+      expect(catalog.outOfUseAfterCommit).toHaveBeenCalledWith('demo-sink', 'acme');
       expect(result.registryWarning).toMatchObject({ code: 'PLUGIN_REGISTRY_REMOVED', registrySlug: 'acme' });
+    });
+
+    it('answers the installed plugin without a warning when its registry could not be read (#1101)', async () => {
+      catalog.outOfUseAfterCommit.mockResolvedValue(undefined);
+
+      const result = await firstValueFrom(controller.install({ sha256: SHA, shownRisks: SHOWN_RISKS }));
+
+      expect(result.plugin).toEqual(INVENTORY_DETAIL);
+      expect(result.registryWarning).toBeUndefined();
     });
 
     it('answers 201, the default for a POST that creates (#1094)', () => {

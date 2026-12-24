@@ -1,5 +1,6 @@
 import type { PluginRegistrySource, Prisma } from '@bge/database';
 import { DatabaseService } from '@bge/database';
+import { logFailure } from '@bge/logger';
 import {
   PluginGrantAuthorityService,
   PluginInstallAuthorityError,
@@ -18,7 +19,7 @@ import {
   PLUGIN_RELEASE_CHANNELS,
   PLUGIN_SLUG_PATTERN,
 } from '@boardgamesempire/plugin-manifest';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { PluginRegistryClient } from './plugin-registry.client';
 import type { PluginRegistryReadError } from './registry.errors';
 import {
@@ -160,18 +161,20 @@ const mapWithLimit = async <T, R>(items: readonly T[], limit: number, run: (item
  * one release an install from an entry names. It is the only reader of the
  * sources' indexes for browsing and installing.
  *
- * Every public method but `resolveRelease` and `outOfUse` checks
+ * Every public method but `resolveRelease` and the two `outOfUse` reads checks
  * `isServerAdmin` first, the way the artifact receiver does, so anyone else
  * triggers no read and no fetch. `resolveRelease` is the receiver's to call,
  * after the receiver has checked the actor itself, so it leaves that check to
- * its caller rather than making it twice. `outOfUse` fetches nothing, and says
- * something only about a registry the caller's own answer already names.
+ * its caller rather than making it twice. The `outOfUse` reads fetch nothing,
+ * and say something only about a registry the caller's own answer already names.
  *
  * The enabled release channels are read fresh on each call: the server holds
  * no copy of the index or of the setting.
  */
 @Injectable()
 export class PluginRegistryCatalog {
+  private readonly logger = new Logger(PluginRegistryCatalog.name);
+
   constructor(
     private readonly client: PluginRegistryClient,
     private readonly db: DatabaseService,
@@ -269,6 +272,31 @@ export class PluginRegistryCatalog {
     }
 
     return source.enabled ? null : { registrySlug, state: 'switched_off' };
+  }
+
+  /**
+   * `outOfUse` for the answer to a write that has committed: an install, a
+   * staging or an update approval of `pluginSlug`. The write stands whatever
+   * this read does, so a read that fails is logged and answers undefined rather
+   * than failing the write's answer. Undefined and not null, which would say
+   * the registry is in use (#1101).
+   */
+  async outOfUseAfterCommit(
+    pluginSlug: string,
+    registrySlug: string | null,
+  ): Promise<RegistryOutOfUse | null | undefined> {
+    try {
+      return await this.outOfUse(registrySlug);
+    } catch (err) {
+      logFailure(
+        this.logger,
+        `Plugin '${pluginSlug}': its registry '${registrySlug}' could not be read after the write committed, so the ` +
+          'response carries no registry warning',
+        err,
+      );
+
+      return undefined;
+    }
   }
 
   /**

@@ -206,7 +206,7 @@ describe('PluginsController (delegation)', () => {
   >;
   let updates: jest.Mocked<Pick<PluginUpdateService, 'approve' | 'reject' | 'describePending'>>;
   let stager: jest.Mocked<Pick<PluginArtifactStager, 'stage'>>;
-  let catalog: jest.Mocked<Pick<PluginRegistryCatalog, 'outOfUse'>>;
+  let catalog: jest.Mocked<Pick<PluginRegistryCatalog, 'outOfUse' | 'outOfUseAfterCommit'>>;
   let presentation: jest.Mocked<
     Pick<PluginConsentPresentationService, 'presentPendingFromRow' | 'presentForUnitBySlug'>
   >;
@@ -380,7 +380,10 @@ describe('PluginsController (delegation)', () => {
         .fn()
         .mockResolvedValue({ plugin: STAGED_ROW, activated: false, dataGatewayNameConflict: null, warnings: [] }),
     };
-    catalog = { outOfUse: jest.fn().mockResolvedValue(null) };
+    catalog = {
+      outOfUse: jest.fn().mockResolvedValue(null),
+      outOfUseAfterCommit: jest.fn().mockResolvedValue(null),
+    };
     presentation = {
       presentPendingFromRow: jest.fn().mockResolvedValue(PRESENTATION),
       presentForUnitBySlug: jest.fn().mockResolvedValue(ACTIVE_PRESENTATION),
@@ -754,7 +757,10 @@ describe('PluginsController (delegation)', () => {
     const OUT_OF_USE = { registrySlug: 'acme', state: 'switched_off' } as const;
     const WARNING = expect.objectContaining({ code: 'PLUGIN_REGISTRY_SWITCHED_OFF', registrySlug: 'acme' });
 
-    beforeEach(() => catalog.outOfUse.mockResolvedValue(OUT_OF_USE));
+    beforeEach(() => {
+      catalog.outOfUse.mockResolvedValue(OUT_OF_USE);
+      catalog.outOfUseAfterCommit.mockResolvedValue(OUT_OF_USE);
+    });
 
     it.each([
       [
@@ -770,8 +776,15 @@ describe('PluginsController (delegation)', () => {
 
       const result = await firstValueFrom(controller.stageUpdate('demo-sink', { sha256: ARTIFACT_SHA }));
 
-      expect(catalog.outOfUse).toHaveBeenCalledWith('acme');
+      expect(catalog.outOfUseAfterCommit).toHaveBeenCalledWith('demo-sink', 'acme');
       expect(result.registryWarning).toEqual(WARNING);
+
+      // The staging stands whether or not its registry can be read.
+      catalog.outOfUseAfterCommit.mockResolvedValue(undefined);
+      const unread = await firstValueFrom(controller.stageUpdate('demo-sink', { sha256: ARTIFACT_SHA }));
+
+      expect(JSON.parse(JSON.stringify(unread))).not.toHaveProperty('registryWarning');
+      expect(unread.activated).toBe(staging.activated);
     });
 
     it("the staged-update read warns about the staged version's registry", async () => {
@@ -796,8 +809,28 @@ describe('PluginsController (delegation)', () => {
         controller.approveUpdate('demo-sink', { stagingId: 'staging-a', shownRisks: SHOWN_RISKS }),
       );
 
-      expect(catalog.outOfUse).toHaveBeenCalledWith('acme');
+      expect(catalog.outOfUseAfterCommit).toHaveBeenCalledWith('demo-sink', 'acme');
       expect(result.registryWarning).toEqual(WARNING);
+    });
+
+    // A retry would find no staged update, so an error here would hide an
+    // approval that was made.
+    it('the approval leaves the warning out when the registry could not be read after the commit', async () => {
+      catalog.outOfUseAfterCommit.mockResolvedValue(undefined);
+
+      const result = await firstValueFrom(
+        controller.approveUpdate('demo-sink', { stagingId: 'staging-a', shownRisks: SHOWN_RISKS }),
+      );
+
+      expect(result.registryWarning).toBeUndefined();
+      expect(result.restartRequired).toBe(true);
+    });
+
+    it('the staged-update read fails when the registry cannot be read: nothing has been approved yet', async () => {
+      const down = new Error('the database is down');
+      catalog.outOfUse.mockRejectedValue(down);
+
+      await expect(firstValueFrom(controller.pendingUpdate('demo-sink'))).rejects.toBe(down);
     });
   });
 

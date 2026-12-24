@@ -30,3 +30,16 @@ export const REGISTRY_WARNING_PROPERTY = {
     'A warning when the plugin registry this version came from is switched off or removed on this server, as of ' +
     'this answer. Nothing has to be confirmed. Null when the registry is in use, or the version came from none.',
 } as const;
+
+/**
+ * The same property in the answer to a write. The registry is read after the
+ * write has committed, so a read that fails leaves the property out rather than
+ * failing the answer (#1101).
+ */
+export const REGISTRY_WARNING_AFTER_WRITE_PROPERTY = {
+  ...REGISTRY_WARNING_PROPERTY,
+  required: false,
+  description:
+    `${REGISTRY_WARNING_PROPERTY.description} Left out when the server could not check the registry: the change ` +
+    'was made all the same.',
+} as const;

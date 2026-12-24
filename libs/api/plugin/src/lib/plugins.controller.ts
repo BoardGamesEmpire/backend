@@ -545,7 +545,8 @@ export class PluginsController {
         .then(async (staging) => ({
           staging,
           plugin: await this.inventory.getBySlug(slug, locale),
-          registryWarning: await this.registryWarningFor(
+          registryWarning: await this.registryWarningAfterCommit(
+            slug,
             staging.activated ? staging.plugin.registrySlug : staging.plugin.pendingRegistrySlug,
           ),
         })),
@@ -627,7 +628,7 @@ export class PluginsController {
       mergeMap(async (result) => ({
         result,
         plugin: await this.withServerSecrets(result.plugin),
-        registryWarning: await this.registryWarningFor(result.plugin.registrySlug),
+        registryWarning: await this.registryWarningAfterCommit(slug, result.plugin.registrySlug),
       })),
       map(({ result, plugin, registryWarning }) => ({
         // Activation always owes a restart, so the process role that loads
@@ -860,9 +861,16 @@ export class PluginsController {
     }
   }
 
-  /** The warning about the registry a version came from, as that registry stands now (#1101). */
-  private async registryWarningFor(registrySlug: string | null): Promise<RegistryWarningDto | null> {
-    return presentRegistryWarning(await this.catalog.outOfUse(registrySlug));
+  /**
+   * The warning about the registry a version came from, as that registry stands
+   * now, for the answer to a write that has committed (#1101). It is left out
+   * when the registry can't be read, since the write stands: the catalog logs it.
+   */
+  private async registryWarningAfterCommit(
+    slug: string,
+    registrySlug: string | null,
+  ): Promise<RegistryWarningDto | null | undefined> {
+    return presentRegistryWarning(await this.catalog.outOfUseAfterCommit(slug, registrySlug));
   }
 
   /**
@@ -963,8 +971,9 @@ export class PluginsController {
       // the update approval is refused until it is free (#1096).
       dataGatewayNameConflict: description.dataGatewayNameConflict,
       // The registry may have been switched off or removed since the staging,
-      // and approving is still allowed (#1101).
-      registryWarning: await this.registryWarningFor(description.plugin.pendingRegistrySlug),
+      // and approving is still allowed (#1101). Nothing has been written, so a
+      // registry that can't be read fails this read rather than hide a warning.
+      registryWarning: presentRegistryWarning(await this.catalog.outOfUse(description.plugin.pendingRegistrySlug)),
       // The plugin envelope ({id, slug, enabled}) rides inside — one wire
       // name for one fact.
       presentation,

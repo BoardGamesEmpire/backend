@@ -374,8 +374,11 @@ export class PluginArtifactsController {
         .then(async ({ plugin }) => ({
           plugin: await this.inventory.getBySlug(plugin.slug, locale),
           // Read now, not at the artifact's read: the registry may have been
-          // switched off or removed since (#1101).
-          registryWarning: presentRegistryWarning(await this.catalog.outOfUse(plugin.registrySlug)),
+          // switched off or removed since (#1101). The install has committed,
+          // so a registry that can't be read leaves the warning out.
+          registryWarning: presentRegistryWarning(
+            await this.catalog.outOfUseAfterCommit(plugin.slug, plugin.registrySlug),
+          ),
         })),
     );
   }

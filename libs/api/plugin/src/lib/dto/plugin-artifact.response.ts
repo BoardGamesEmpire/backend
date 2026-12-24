@@ -23,7 +23,11 @@ import { ApiProperty } from '@nestjs/swagger';
 import { ADVISORY_CHECK_CODES, ADVISORY_FAILURES } from '../advisory-check.presentation';
 import { ExecutionModeReadingDto, PluginInventoryDetailResponseDto } from './plugin-inventory.response';
 import { ManifestWarningDto, UpdateEscalationDto } from './plugin-update.response';
-import { REGISTRY_WARNING_PROPERTY, RegistryWarningDto } from './registry-warning.response';
+import {
+  REGISTRY_WARNING_AFTER_WRITE_PROPERTY,
+  REGISTRY_WARNING_PROPERTY,
+  RegistryWarningDto,
+} from './registry-warning.response';
 
 /**
  * OpenAPI models for the install ingress's artifact read (#1094). Each class
@@ -493,6 +497,6 @@ export class PluginArtifactResponseDto {
 
 /** What installing a posted plugin artifact answers (#1094): the plugin, and any warning about its registry (#1101). */
 export class InstallPluginResponseDto extends PluginInventoryDetailResponseDto {
-  @ApiProperty(REGISTRY_WARNING_PROPERTY)
-  registryWarning!: RegistryWarningDto | null;
+  @ApiProperty(REGISTRY_WARNING_AFTER_WRITE_PROPERTY)
+  registryWarning?: RegistryWarningDto | null;
 }
