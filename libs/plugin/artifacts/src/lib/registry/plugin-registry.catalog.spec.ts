@@ -332,6 +332,36 @@ describe('PluginRegistryCatalog (#1097)', () => {
     });
   });
 
+  // A slow registry holds a read open for up to 30 seconds, long enough for
+  // another server admin to change the source meanwhile.
+  describe('a source changed while an install read its index (#1101)', () => {
+    const changedTo = (overrides: Record<string, unknown>) =>
+      client.fetchIndex.mockResolvedValue({
+        index: indexOf([entry('digest')]),
+        skipped: [],
+        source: sourceRow(overrides),
+      });
+
+    it('installs nothing from one switched off', async () => {
+      changedTo({ enabled: false });
+
+      await expect(catalog.resolveRelease('bge-official', 'digest', '1.2.0')).rejects.toEqual(
+        new PluginRegistrySourceDisabledError('bge-official'),
+      );
+    });
+
+    it('offers only what its new release channels allow', async () => {
+      changedTo({ releaseChannels: ['Beta'] });
+
+      await expect(catalog.resolveRelease('bge-official', 'digest', '1.2.0')).rejects.toBeInstanceOf(
+        PluginRegistryReleaseNotOfferedError,
+      );
+      await expect(catalog.resolveRelease('bge-official', 'digest', '1.3.0-beta.2')).resolves.toMatchObject({
+        channel: 'beta',
+      });
+    });
+  });
+
   describe('browseAll (#1101)', () => {
     const rows = (...overrides: Record<string, unknown>[]) =>
       overrides.map((override, i) => sourceRow({ id: `src-${i}`, ...override }));
@@ -356,7 +386,7 @@ describe('PluginRegistryCatalog (#1097)', () => {
 
       expect(db.pluginRegistrySource.findMany).toHaveBeenCalledWith({
         where: { enabled: true },
-        orderBy: [{ official: 'desc' }, { name: 'asc' }],
+        orderBy: [{ official: 'desc' }, { name: 'asc' }, { slug: 'asc' }],
       });
     });
 
@@ -421,6 +451,17 @@ describe('PluginRegistryCatalog (#1097)', () => {
               error: new PluginRegistryUnreachableError(source.slug, 'timeout', null),
             };
       });
+
+      const outcomes = await catalog.browseAll(ADMIN);
+
+      expect(outcomes.map((o) => o.source.slug)).toEqual(['registry-a']);
+    });
+
+    it('leaves out a source removed while its index was read (#1101)', async () => {
+      list(...rows({ slug: 'registry-a' }, { slug: 'registry-b' }));
+      client.readSource.mockImplementation(async (source: { slug: string }) =>
+        source.slug === 'registry-b' ? { kind: 'removed' } : read(source, onBoth),
+      );
 
       const outcomes = await catalog.browseAll(ADMIN);
 
@@ -545,7 +586,7 @@ describe('PluginRegistryCatalog (#1097)', () => {
 
       await expect(catalog.listSources(ADMIN)).resolves.toEqual([sourceRow()]);
       expect(db.pluginRegistrySource.findMany).toHaveBeenCalledWith({
-        orderBy: [{ official: 'desc' }, { name: 'asc' }],
+        orderBy: [{ official: 'desc' }, { name: 'asc' }, { slug: 'asc' }],
       });
     });
 

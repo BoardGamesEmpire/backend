@@ -39,7 +39,8 @@ export class PluginRegistrySourceResponseDto implements Pick<
   @ApiProperty({
     description:
       'False when a server admin has switched the registry off: it is left out of the read of every registry, ' +
-      'and nothing is installed from it. Plugins already installed from it are untouched',
+      'and no new plugin artifact is taken from it. One already received can still be installed, and plugins ' +
+      'already installed from it are untouched',
   })
   enabled!: boolean;
 

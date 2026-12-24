@@ -50,7 +50,7 @@ export interface UpdatePluginRegistrySourceInput {
   readonly enabled?: boolean;
   readonly registrySlug: string;
 
-  /** The source's own set of release channels; null to follow the server's. */
+  /** The source's own set of release channels; null, or an empty set, to follow the server's. */
   readonly releaseChannels?: PluginReleaseChannel[] | null;
 }
 

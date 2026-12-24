@@ -25,6 +25,7 @@ import 'reflect-metadata';
 import { firstValueFrom, of } from 'rxjs';
 import { PluginExceptionFilter } from './filters/plugin-exception.filter';
 import { PLUGIN_REGISTRY_SLUG_PARAM_MAX_LENGTH, PluginRegistriesController } from './plugin-registries.controller';
+import { canManageEveryPlugin } from './policies/manage-every-plugin.policy';
 
 const SHA = 'a'.repeat(64);
 const SHA_B = 'b'.repeat(64);
@@ -454,19 +455,25 @@ describe('PluginRegistriesController (#1097)', () => {
   // The spec builds the class directly, so a dropped decorator would change
   // nothing above. These read the metadata instead.
   describe('gate and wiring', () => {
-    it.each(['list', 'allEntries', 'entries', 'add', 'update', 'remove'] as const)(
-      'gates %s on manage:Plugin',
-      (route) => {
-        const handlers = Reflect.getMetadata(CHECK_POLICIES_KEY, PluginRegistriesController.prototype[route]) as
-          Array<(ability: AppAbility) => boolean> | undefined;
-        expect(handlers).toHaveLength(1);
+    const gateOf = (route: 'add' | 'allEntries' | 'entries' | 'list' | 'remove' | 'update') =>
+      Reflect.getMetadata(CHECK_POLICIES_KEY, PluginRegistriesController.prototype[route]) as
+        Array<(ability: AppAbility) => boolean> | undefined;
 
-        const can = jest.fn().mockReturnValue(true);
-        handlers?.[0]({ can } as unknown as AppAbility);
+    it.each(['list', 'allEntries', 'entries'] as const)('gates %s on manage:Plugin', (route) => {
+      const handlers = gateOf(route);
+      expect(handlers).toHaveLength(1);
 
-        expect(can).toHaveBeenCalledWith(Action.manage, ResourceType.Plugin);
-      },
-    );
+      const can = jest.fn().mockReturnValue(true);
+      handlers?.[0]({ can } as unknown as AppAbility);
+
+      expect(can).toHaveBeenCalledWith(Action.manage, ResourceType.Plugin);
+    });
+
+    // A registry source is the whole server's, and a removal lists every plugin
+    // installed from it, so managing one plugin is not enough (#1101).
+    it.each(['add', 'update', 'remove'] as const)('gates %s on managing every plugin (#1101)', (route) => {
+      expect(gateOf(route)).toEqual([canManageEveryPlugin]);
+    });
 
     it('attaches PoliciesGuard and the plugin exception filter at the class level', () => {
       expect(Reflect.getMetadata('__guards__', PluginRegistriesController)).toContain(PoliciesGuard);

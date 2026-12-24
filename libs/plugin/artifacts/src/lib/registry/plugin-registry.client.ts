@@ -1,5 +1,5 @@
 import type { PluginRegistrySource, Prisma } from '@bge/database';
-import { DatabaseService } from '@bge/database';
+import { DatabaseService, isPrismaDependentRecordNotFoundError } from '@bge/database';
 import { SecureHttpService } from '@bge/secure-http';
 import { quoteUntrustedText } from '@boardgamesempire/plugin-analysis';
 import type { RegistryIndex, RegistrySkip } from '@boardgamesempire/plugin-manifest';
@@ -14,6 +14,7 @@ import {
   PluginRegistryIdentityMismatchError,
   PluginRegistryIndexMalformedError,
   PluginRegistrySchemaUnsupportedError,
+  PluginRegistrySourceNotFoundError,
   PluginRegistryUnreachableError,
 } from './registry.errors';
 
@@ -42,24 +43,40 @@ export interface PluginRegistryFetch extends PluginRegistryRead {
  * How one read of a registry source went. A failure the server answers for is
  * a value here, with the row as the failure write left it (or as the caller
  * gave it, when that write failed), so a read of every registry can report it
- * beside the others (#1101).
+ * beside the others. `removed` is a source a server admin removed while its
+ * index was read, whichever way the read went (#1101).
  */
 export type PluginRegistryReadOutcome =
   | ({ readonly kind: 'read' } & PluginRegistryFetch)
+  | { readonly kind: 'removed' }
   | { readonly error: PluginRegistryReadError; readonly kind: 'failed'; readonly source: PluginRegistrySource };
 
 /** The largest `registrySchemaVersion` the Int column holds. */
 const MAX_COLUMN_INT = 2 ** 31 - 1;
 
-/** What the row records after a failed fetch: the code, and the version when it was a number the column can hold. */
-const failureRecord = (code: string, registrySchemaVersion?: number) => ({
-  lastFetchError: code,
-  ...(registrySchemaVersion !== undefined &&
-  Number.isInteger(registrySchemaVersion) &&
-  Math.abs(registrySchemaVersion) <= MAX_COLUMN_INT
-    ? { registrySchemaVersion }
-    : {}),
-});
+/** What the row records after a failed read: its code, and the index's version when that is a number the column can hold. */
+const failureRecord = (err: PluginRegistryReadError): Prisma.PluginRegistrySourceUpdateInput => {
+  if (err instanceof PluginRegistryUnreachableError) {
+    return { lastFetchError: `PLUGIN_REGISTRY_UNREACHABLE:${err.reason}` };
+  }
+
+  if (err instanceof PluginRegistryIndexMalformedError) {
+    return { lastFetchError: 'PLUGIN_REGISTRY_INDEX_MALFORMED' };
+  }
+
+  if (err instanceof PluginRegistryIdentityMismatchError) {
+    return { lastFetchError: 'PLUGIN_REGISTRY_IDENTITY_MISMATCH' };
+  }
+
+  const { registrySchemaVersion } = err;
+
+  return {
+    lastFetchError: 'PLUGIN_REGISTRY_SCHEMA_UNSUPPORTED',
+    ...(Number.isInteger(registrySchemaVersion) && Math.abs(registrySchemaVersion) <= MAX_COLUMN_INT
+      ? { registrySchemaVersion }
+      : {}),
+  };
+};
 
 /**
  * One line for a skipped entry or release. Everything in it came from the
@@ -112,9 +129,13 @@ export class PluginRegistryClient {
     private readonly db: DatabaseService,
   ) {}
 
-  /** `readSource`, throwing the failure instead of answering it. */
+  /** `readSource`, throwing the failure instead of answering it. A source removed meanwhile is not found. */
   async fetchIndex(source: PluginRegistrySource): Promise<PluginRegistryFetch> {
     const outcome = await this.readSource(source);
+
+    if (outcome.kind === 'removed') {
+      throw new PluginRegistrySourceNotFoundError(source.slug);
+    }
 
     if (outcome.kind === 'failed') {
       throw outcome.error;
@@ -130,26 +151,26 @@ export class PluginRegistryClient {
     try {
       fetched = await this.read(source.indexUrl, source.slug);
     } catch (err) {
-      const recorded = await this.recordFailure(source.slug, err);
-
       if (!isPluginRegistryReadError(err)) {
         throw err;
       }
 
-      return { kind: 'failed', source: recorded ?? source, error: err };
+      const recorded = await this.recordFailure(source, err);
+
+      return recorded === null ? { kind: 'removed' } : { kind: 'failed', source: recorded, error: err };
     }
 
     for (const skip of fetched.skipped) {
       this.logger.warn(`Plugin registry ${source.slug} ${describeSkip(skip)}`);
     }
 
-    const recorded = await this.record(source.slug, {
+    const recorded = await this.record(source, {
       lastFetchedAt: new Date(),
       lastFetchError: null,
       registrySchemaVersion: fetched.index.registrySchemaVersion,
     });
 
-    return { kind: 'read', ...fetched, source: recorded ?? source };
+    return recorded === null ? { kind: 'removed' } : { kind: 'read', ...fetched, source: recorded };
   }
 
   /**
@@ -232,45 +253,45 @@ export class PluginRegistryClient {
     }
   }
 
-  /** Records and logs a failed read, and returns the row as written, or null when nothing was. */
-  private async recordFailure(registrySlug: string, err: unknown): Promise<PluginRegistrySource | null> {
-    let recorded: PluginRegistrySource | null = null;
-
-    if (err instanceof PluginRegistryUnreachableError) {
-      recorded = await this.record(registrySlug, failureRecord(`PLUGIN_REGISTRY_UNREACHABLE:${err.reason}`));
-    } else if (err instanceof PluginRegistryIndexMalformedError) {
-      recorded = await this.record(registrySlug, failureRecord('PLUGIN_REGISTRY_INDEX_MALFORMED'));
-    } else if (err instanceof PluginRegistrySchemaUnsupportedError) {
-      recorded = await this.record(
-        registrySlug,
-        failureRecord('PLUGIN_REGISTRY_SCHEMA_UNSUPPORTED', err.registrySchemaVersion),
-      );
-    } else if (err instanceof PluginRegistryIdentityMismatchError) {
-      recorded = await this.record(registrySlug, failureRecord('PLUGIN_REGISTRY_IDENTITY_MISMATCH'));
-    }
-
+  /** Logs and records a failed read. Returns what `record` does. */
+  private recordFailure(
+    source: PluginRegistrySource,
+    err: PluginRegistryReadError,
+  ): Promise<PluginRegistrySource | null> {
     if (err instanceof PluginRegistryIndexMalformedError || err instanceof PluginRegistryIdentityMismatchError) {
-      this.logger.warn(`Plugin registry ${registrySlug} sent an index the server cannot read: ${describeFailure(err)}`);
+      this.logger.warn(`Plugin registry ${source.slug} sent an index the server cannot read: ${describeFailure(err)}`);
     } else if (err instanceof PluginRegistryUnreachableError) {
-      this.logger.warn(`Plugin registry ${registrySlug} could not be read: ${describeReadFailure(err)}`);
+      this.logger.warn(`Plugin registry ${source.slug} could not be read: ${describeReadFailure(err)}`);
     }
 
-    return recorded;
+    return this.record(source, failureRecord(err));
   }
 
-  /** Writes the outcome on the row and returns the row, or null when the write failed. */
+  /**
+   * Writes the outcome on the source's row and returns the row, or null when
+   * the source is gone. Any other failure of the write is logged, and the row
+   * comes back as it was given.
+   *
+   * By id, not by slug: a source removed during a slow read may have been added
+   * again under the same slug, at another address, and this outcome is not that
+   * one's (#1101).
+   */
   private async record(
-    registrySlug: string,
+    source: PluginRegistrySource,
     data: Prisma.PluginRegistrySourceUpdateInput,
   ): Promise<PluginRegistrySource | null> {
     try {
-      return await this.db.pluginRegistrySource.update({ where: { slug: registrySlug }, data });
+      return await this.db.pluginRegistrySource.update({ where: { id: source.id }, data });
     } catch (err) {
+      if (isPrismaDependentRecordNotFoundError(err)) {
+        return null;
+      }
+
       this.logger.warn(
-        `The outcome of reading plugin registry ${registrySlug} could not be recorded: ${describeFailure(err)}`,
+        `The outcome of reading plugin registry ${source.slug} could not be recorded: ${describeFailure(err)}`,
       );
 
-      return null;
+      return source;
     }
   }
 }

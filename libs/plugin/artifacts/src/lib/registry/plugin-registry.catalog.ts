@@ -1,4 +1,4 @@
-import type { PluginRegistrySource } from '@bge/database';
+import type { PluginRegistrySource, Prisma } from '@bge/database';
 import { DatabaseService } from '@bge/database';
 import {
   PluginGrantAuthorityService,
@@ -34,6 +34,16 @@ import {
  * most (#1101).
  */
 const PLUGIN_REGISTRY_READ_CONCURRENCY = 8;
+
+/**
+ * The official registry first, then by name. An added registry chooses its own
+ * name, so two can share one; the slug settles their order (#1101).
+ */
+const SOURCE_ORDER = [
+  { official: 'desc' },
+  { name: 'asc' },
+  { slug: 'asc' },
+] satisfies Prisma.PluginRegistrySourceOrderByWithRelationInput[];
 
 /** One entry of a browse (#1097). */
 export interface RegistryBrowseEntry {
@@ -165,7 +175,7 @@ export class PluginRegistryCatalog {
   async listSources(actorId: string): Promise<PluginRegistrySource[]> {
     await this.assertServerAdmin(actorId);
 
-    return this.db.pluginRegistrySource.findMany({ orderBy: [{ official: 'desc' }, { name: 'asc' }] });
+    return this.db.pluginRegistrySource.findMany({ orderBy: SOURCE_ORDER });
   }
 
   /**
@@ -197,12 +207,17 @@ export class PluginRegistryCatalog {
 
     const sources = await this.db.pluginRegistrySource.findMany({
       where: { enabled: true },
-      orderBy: [{ official: 'desc' }, { name: 'asc' }],
+      orderBy: SOURCE_ORDER,
     });
     const serverChannels = await this.serverChannels();
 
-    const read = async (source: PluginRegistrySource): Promise<RegistryBrowseOutcome> => {
+    const read = async (source: PluginRegistrySource): Promise<RegistryBrowseOutcome | null> => {
       const outcome = await this.client.readSource(source);
+
+      if (outcome.kind === 'removed') {
+        return null;
+      }
+
       // From the row the read handed back, as the answer's source is: a server
       // admin may have changed it while the index was read.
       const enabledChannels = channelsFor(outcome.source, serverChannels);
@@ -221,8 +236,9 @@ export class PluginRegistryCatalog {
 
     const outcomes = await mapWithLimit(sources, PLUGIN_REGISTRY_READ_CONCURRENCY, read);
 
-    // One switched off while it was read is left out, as one already off is.
-    return outcomes.filter((outcome) => outcome.source.enabled);
+    // One switched off or removed while it was read is left out, as one already
+    // off or gone is.
+    return outcomes.filter((outcome) => outcome !== null).filter((outcome) => outcome.source.enabled);
   }
 
   /**
@@ -231,7 +247,9 @@ export class PluginRegistryCatalog {
    * version but the active one (#1096), so an older release on an enabled
    * channel is installable too. One version can be on two channels with
    * different files, so the caller may name the channel; otherwise stable wins
-   * (#1101). Nothing is resolved from a source that is switched off.
+   * (#1101). Nothing is resolved from a source that is switched off, before the
+   * index is read or while it is. A plugin artifact already received from it can
+   * still be installed or staged.
    */
   async resolveRelease(
     registrySlug: string,
@@ -245,8 +263,15 @@ export class PluginRegistryCatalog {
       throw new PluginRegistrySourceDisabledError(registrySlug);
     }
 
-    const enabled = new Set(channelsFor(source, await this.serverChannels()));
-    const { index } = await this.client.fetchIndex(source);
+    // Judged again on the row the read handed back: a slow registry leaves a
+    // server admin time to switch the source off or change its channels (#1101).
+    const { index, source: fetched } = await this.client.fetchIndex(source);
+
+    if (!fetched.enabled) {
+      throw new PluginRegistrySourceDisabledError(registrySlug);
+    }
+
+    const enabled = new Set(channelsFor(fetched, await this.serverChannels()));
 
     const entry = index.entries.find((candidate) => candidate.slug === slug);
     if (entry === undefined) {

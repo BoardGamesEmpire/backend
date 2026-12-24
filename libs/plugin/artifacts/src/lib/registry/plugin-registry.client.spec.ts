@@ -1,4 +1,5 @@
 import type { PluginRegistrySource } from '@bge/database';
+import { Prisma } from '@bge/database';
 import type { SafeHttpResponse, SecureHttpService } from '@bge/secure-http';
 import {
   OutboundNetworkError,
@@ -16,6 +17,7 @@ import {
   PluginRegistryIdentityMismatchError,
   PluginRegistryIndexMalformedError,
   PluginRegistrySchemaUnsupportedError,
+  PluginRegistrySourceNotFoundError,
   PluginRegistryUnreachableError,
 } from './registry.errors';
 
@@ -120,7 +122,7 @@ describe('PluginRegistryClient (#1097)', () => {
       expect(await failure()).toEqual(toUnreachable('blocked-by-policy'));
       expect(db.pluginRegistrySource.update).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { slug: 'bge-official' },
+          where: { id: 'src-1' },
           data: expect.objectContaining({ lastFetchError: 'PLUGIN_REGISTRY_UNREACHABLE:blocked-by-policy' }),
         }),
       );
@@ -160,7 +162,7 @@ describe('PluginRegistryClient (#1097)', () => {
 
       expect(await pending).toEqual(toUnreachable('timeout'));
       expect(db.pluginRegistrySource.update).toHaveBeenCalledWith({
-        where: { slug: 'bge-official' },
+        where: { id: 'src-1' },
         data: { lastFetchError: 'PLUGIN_REGISTRY_UNREACHABLE:timeout' },
       });
     });
@@ -265,7 +267,7 @@ describe('PluginRegistryClient (#1097)', () => {
     expect(err).toBeInstanceOf(PluginRegistryIdentityMismatchError);
     expect(err).toMatchObject({ registrySlug: 'bge-official', indexSlug: 'someone-else' });
     expect(db.pluginRegistrySource.update).toHaveBeenCalledWith({
-      where: { slug: 'bge-official' },
+      where: { id: 'src-1' },
       data: { lastFetchError: 'PLUGIN_REGISTRY_IDENTITY_MISMATCH' },
     });
   });
@@ -278,7 +280,7 @@ describe('PluginRegistryClient (#1097)', () => {
     expect(err).toBeInstanceOf(PluginRegistrySchemaUnsupportedError);
     expect(err).toMatchObject({ registrySlug: 'bge-official', registrySchemaVersion: 2 });
     expect(db.pluginRegistrySource.update).toHaveBeenCalledWith({
-      where: { slug: 'bge-official' },
+      where: { id: 'src-1' },
       data: { lastFetchError: 'PLUGIN_REGISTRY_SCHEMA_UNSUPPORTED', registrySchemaVersion: 2 },
     });
   });
@@ -288,7 +290,7 @@ describe('PluginRegistryClient (#1097)', () => {
 
     expect(await failure()).toBeInstanceOf(PluginRegistrySchemaUnsupportedError);
     expect(db.pluginRegistrySource.update).toHaveBeenCalledWith({
-      where: { slug: 'bge-official' },
+      where: { id: 'src-1' },
       data: { lastFetchError: 'PLUGIN_REGISTRY_SCHEMA_UNSUPPORTED' },
     });
   });
@@ -299,7 +301,7 @@ describe('PluginRegistryClient (#1097)', () => {
     await client.fetchIndex(SOURCE);
 
     expect(db.pluginRegistrySource.update).toHaveBeenCalledWith({
-      where: { slug: 'bge-official' },
+      where: { id: 'src-1' },
       data: { lastFetchedAt: NOW, lastFetchError: null, registrySchemaVersion: 1 },
     });
   });
@@ -395,6 +397,30 @@ describe('PluginRegistryClient (#1097)', () => {
     expect(await failure()).toBeInstanceOf(PluginRegistryUnreachableError);
   });
 
+  // The outcome is written by the row's id. By slug, a slow read of a removed
+  // source would land on another registry added since under the same slug.
+  describe('a source removed while its index was read (#1101)', () => {
+    beforeEach(() => {
+      db.pluginRegistrySource.update.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('No record was found for an update', {
+          code: 'P2025',
+          clientVersion: 'test',
+        }),
+      );
+    });
+
+    it.each([
+      ['a good read', () => http.request.mockResolvedValue(answer(index()))],
+      ['a failed read', () => http.request.mockRejectedValue(new RequestTimeoutError(SOURCE.indexUrl, 30_000))],
+    ])('says so after %s', async (_label, serve) => {
+      serve();
+
+      await expect(client.readSource(SOURCE)).resolves.toEqual({ kind: 'removed' });
+      expect(await failure()).toEqual(new PluginRegistrySourceNotFoundError('bge-official'));
+      expect(db.pluginRegistrySource.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'src-1' } }));
+    });
+  });
+
   // The read of every registry reports a failed one beside the others, so it
   // takes the failure as a value, with the row as the failure write left it
   // (#1101).
@@ -436,8 +462,11 @@ describe('PluginRegistryClient (#1097)', () => {
 
       const outcome = await client.readSource(SOURCE);
 
-      expect(outcome).toMatchObject({ kind: 'failed' });
-      expect(outcome.source).toBe(SOURCE);
+      expect(outcome).toEqual({
+        kind: 'failed',
+        source: SOURCE,
+        error: expect.any(PluginRegistryIndexMalformedError),
+      });
     });
 
     it('answers a good read with the index and the row the success write returned', async () => {

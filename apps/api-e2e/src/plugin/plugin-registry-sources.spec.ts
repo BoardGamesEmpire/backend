@@ -1,8 +1,10 @@
-import { OFFICIAL_REGISTRY_SOURCE, PluginReleaseChannel } from '@bge/database';
+import { OFFICIAL_REGISTRY_SOURCE, PluginReleaseChannel, ResourceType } from '@bge/database';
 import type { Actors, SessionActor } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
 import { pollUntil } from '@bge/testing-e2e/poll';
 import request from 'supertest';
+import type { Caller } from '../support/api-key';
+import { mintApiKey, mintApiKeyWithArrangedScopes } from '../support/api-key';
 import { resetDatabase } from '../support/database-reset';
 import { requireBaseUrl } from '../support/e2e-env';
 import { expectErrorEnvelope } from '../support/error-envelope';
@@ -12,6 +14,7 @@ import type { LoopbackAllowance } from '../support/loopback-allowance';
 import { readLoopbackAllowance } from '../support/loopback-allowance';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
+import { arrangeInventoryPlugin } from './inventory-fixtures';
 import type { BuiltArtifact } from './plugin-artifact-fixtures';
 import { ARTIFACTS_PATH, artifactRoutes, buildArtifact } from './plugin-artifact-fixtures';
 
@@ -50,13 +53,13 @@ describe('registry sources and the read of every registry (#1101)', () => {
   const readOne = (actor: SessionActor, registrySlug: string) =>
     request(baseUrl).get(`${REGISTRIES_PATH}/${registrySlug}/entries`).set(actor.headers);
 
-  const add = (actor: SessionActor, indexUrl: string) =>
+  const add = (actor: Caller, indexUrl: string) =>
     request(baseUrl).post(REGISTRIES_PATH).set(actor.headers).send({ indexUrl });
 
-  const change = (actor: SessionActor, registrySlug: string, body: Record<string, unknown>) =>
+  const change = (actor: Caller, registrySlug: string, body: Record<string, unknown>) =>
     request(baseUrl).patch(`${REGISTRIES_PATH}/${registrySlug}`).set(actor.headers).send(body);
 
-  const remove = (actor: SessionActor, registrySlug: string) =>
+  const remove = (actor: Caller, registrySlug: string) =>
     request(baseUrl).delete(`${REGISTRIES_PATH}/${registrySlug}`).set(actor.headers);
 
   const postEntry = (
@@ -403,6 +406,21 @@ describe('registry sources and the read of every registry (#1101)', () => {
     ]);
   });
 
+  // Switching a source off stops new plugin artifacts, not one a server admin
+  // already posted and reviewed (#1101).
+  it('still installs an artifact that was already received when its source was switched off', async () => {
+    const admin = await actors.admin();
+    serveAs(first, FIRST);
+    await add(admin, indexUrlOf(first)).expect(201);
+    const artifact = await buildArtifact();
+    serveAs(first, FIRST, [entryOf(artifact, { stable: releaseOf(first, artifact) })]);
+    await postEntry(admin, { registrySlug: FIRST, slug: artifact.slug, version: artifact.version }).expect(200);
+
+    await change(admin, FIRST, { enabled: false }).expect(200);
+
+    await install(admin, { sha256: artifact.sha256 }).expect(201);
+  });
+
   it('removes a source, listing the plugins installed from it, which stay as they were', async () => {
     const admin = await actors.admin();
     serveAs(first, FIRST);
@@ -464,6 +482,30 @@ describe('registry sources and the read of every registry (#1101)', () => {
     expect(await db.client.pluginRegistrySource.findUniqueOrThrow({ where: { slug: FIRST } })).toMatchObject({
       enabled: true,
     });
+  });
+
+  // The key route refuses to pin `manage:plugin` (#1418), so the pin's rows are
+  // arranged. The unpinned key is the control: the refusals are the pin's.
+  it("refuses a server admin's key limited to one plugin every change to a source", async () => {
+    const admin = await actors.admin();
+    serveAs(first, FIRST);
+    serveAs(second, SECOND);
+    await add(admin, indexUrlOf(first)).expect(201);
+    const plugin = await arrangeInventoryPlugin(db.client);
+    const scope = { slugs: ['manage:plugin'], resourceType: ResourceType.Plugin };
+    const pinned = await mintApiKeyWithArrangedScopes(baseUrl, db.client, admin, { ...scope, resourceId: plugin.id });
+    const unpinned = await mintApiKey(baseUrl, db.client, admin, scope);
+    const before = await db.client.pluginRegistrySource.findMany({ orderBy: { slug: 'asc' } });
+
+    await add(pinned, indexUrlOf(second)).expect(403);
+    await change(pinned, FIRST, { enabled: false }).expect(403);
+    await remove(pinned, FIRST).expect(403);
+
+    expect(await db.client.pluginRegistrySource.findMany({ orderBy: { slug: 'asc' } })).toEqual(before);
+
+    await add(unpinned, indexUrlOf(second)).expect(201);
+    await change(unpinned, FIRST, { enabled: false }).expect(200);
+    await remove(unpinned, FIRST).expect(200);
   });
 
   it('answers a slug no source can have with 404, and one with a NUL byte as an unreadable path', async () => {

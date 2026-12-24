@@ -15,7 +15,7 @@ export class PluginRegistrySourceNotFoundError extends Error {
 
 /**
  * The server admin asked to install from a registry source that is switched
- * off (#1101). Its index isn't read for an install.
+ * off (#1101), before its index was read for the install or while it was.
  */
 export class PluginRegistrySourceDisabledError extends Error {
   override readonly name = 'PluginRegistrySourceDisabledError';

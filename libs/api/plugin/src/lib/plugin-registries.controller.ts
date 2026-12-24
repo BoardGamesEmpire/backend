@@ -25,6 +25,7 @@ import {
   UpdatePluginRegistrySourceDto,
 } from './dto';
 import { PluginExceptionFilter } from './filters/plugin-exception.filter';
+import { canManageEveryPlugin } from './policies/manage-every-plugin.policy';
 
 /**
  * The longest registry slug a route reads from its path. A slug is far shorter,
@@ -54,9 +55,10 @@ const cutSlug = (registrySlug: string): string => cutText(registrySlug, PLUGIN_R
  * slugged `registries` would own: `GET /plugins/:slug` answers for any one
  * segment under `/plugins`, as `plugin-activity` found.
  *
- * The coarse `manage:plugin` gate is the edge's; the catalog and the source
- * service behind it check the actor is a server admin before they read, fetch
- * or write anything. The actor comes from CLS and never from the request. The
+ * The edge gates the reads on `manage:plugin`, and the changes on managing
+ * every plugin, since a registry source belongs to none. The catalog and the
+ * source service behind it check the actor is a server admin before they read,
+ * fetch or write anything. The actor comes from CLS and never from the request. The
  * reads stay out of the response cache, the way
  * `GET /plugins/artifacts/:sha256` does: the answer follows each registry's
  * index and the enabled release channels as they are now.
@@ -162,7 +164,7 @@ export class PluginRegistriesController {
     description: 'The address holds a user name or password (PLUGIN_REGISTRY_SOURCE_ADDRESS)',
   })
   @ApiResponse({ status: Http.BadGateway, description: REGISTRY_NOT_READ })
-  @CheckPolicies((ability) => ability.can(Action.manage, ResourceType.Plugin))
+  @CheckPolicies(canManageEveryPlugin)
   @Post()
   add(@Body() dto: AddPluginRegistrySourceDto) {
     return from(this.sources.add({ actorId: this.abilityService.getActingUserId(), indexUrl: dto.indexUrl })).pipe(
@@ -182,7 +184,7 @@ export class PluginRegistriesController {
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
   @ApiResponse({ status: Http.NotFound, description: REGISTRY_NOT_FOUND })
-  @CheckPolicies((ability) => ability.can(Action.manage, ResourceType.Plugin))
+  @CheckPolicies(canManageEveryPlugin)
   @Patch(':registrySlug')
   update(@Param('registrySlug') registrySlug: string, @Body() dto: UpdatePluginRegistrySourceDto) {
     const { enabled, releaseChannels } = dto;
@@ -215,7 +217,7 @@ export class PluginRegistriesController {
     status: Http.Conflict,
     description: 'The official registry cannot be removed (PLUGIN_REGISTRY_SOURCE_OFFICIAL)',
   })
-  @CheckPolicies((ability) => ability.can(Action.manage, ResourceType.Plugin))
+  @CheckPolicies(canManageEveryPlugin)
   @Delete(':registrySlug')
   remove(@Param('registrySlug') registrySlug: string) {
     return from(

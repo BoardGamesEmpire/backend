@@ -11,8 +11,9 @@ import { ArrayNotEmpty, ArrayUnique, IsArray, IsBoolean, IsEnum, IsOptional, Val
 export class UpdatePluginRegistrySourceDto {
   @ApiPropertyOptional({
     description:
-      'False switches the registry off: it is left out of the read of every registry and nothing is installed ' +
-      'from it. Plugins already installed from it are untouched.',
+      'False switches the registry off: it is left out of the read of every registry, and no new plugin artifact ' +
+      'is taken from it. One already received can still be installed, and plugins already installed from it are ' +
+      'untouched.',
   })
   // Not IsOptional, which would let a null through.
   @ValidateIf((_, value: unknown) => value !== undefined)
