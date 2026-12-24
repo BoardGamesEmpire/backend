@@ -2,7 +2,7 @@ import { AuditContextService } from '@bge/actor-context';
 import { Action, ResourceType } from '@bge/database';
 import { AbilityService, CheckPolicies, PoliciesGuard } from '@bge/permissions';
 import type { PluginModuleOptions } from '@bge/plugin';
-import { MODULE_OPTIONS_TOKEN } from '@bge/plugin';
+import { cutText, MODULE_OPTIONS_TOKEN } from '@bge/plugin';
 import { PluginRegistryCatalog } from '@bge/plugin-artifacts';
 import { resolveLocalizedString } from '@boardgamesempire/plugin-manifest';
 import { Controller, Get, Inject, Param, UseFilters, UseGuards } from '@nestjs/common';
@@ -101,7 +101,7 @@ export class PluginRegistriesController {
   entries(@Param('registrySlug') registrySlug: string) {
     const { defaultLocale } = this.options;
     const locale = this.auditContext.getLocale() ?? defaultLocale;
-    const asked = registrySlug.slice(0, PLUGIN_REGISTRY_SLUG_PARAM_MAX_LENGTH);
+    const asked = cutText(registrySlug, PLUGIN_REGISTRY_SLUG_PARAM_MAX_LENGTH);
 
     return from(this.catalog.browse(asked, this.abilityService.getActingUserId())).pipe(
       map((browse) =>

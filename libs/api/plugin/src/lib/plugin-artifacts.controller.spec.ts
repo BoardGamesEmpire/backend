@@ -542,6 +542,12 @@ describe('PluginArtifactsController (#1094)', () => {
       expect(receiver.read).toHaveBeenCalledWith('z'.repeat(128), MOCK_ACTING_USER_ID);
     });
 
+    it('cuts a route value before a character that crosses the cut (#1173)', async () => {
+      await firstValueFrom(controller.read(`${'z'.repeat(127)}😀`));
+
+      expect(receiver.read).toHaveBeenCalledWith('z'.repeat(127), MOCK_ACTING_USER_ID);
+    });
+
     it('passes a route value of exactly 128 characters as it is (#1094)', async () => {
       await firstValueFrom(controller.read('y'.repeat(128)));
 
@@ -577,6 +583,12 @@ describe('PluginArtifactsController (#1094)', () => {
       await firstValueFrom(controller.recheckAdvisories('z'.repeat(5000)));
 
       expect(receiver.recheckAdvisories).toHaveBeenCalledWith('z'.repeat(128), MOCK_ACTING_USER_ID);
+    });
+
+    it('cuts a route value before a character that crosses the cut, before running it again (#1173)', async () => {
+      await firstValueFrom(controller.recheckAdvisories(`${'z'.repeat(127)}😀`));
+
+      expect(receiver.recheckAdvisories).toHaveBeenCalledWith('z'.repeat(127), MOCK_ACTING_USER_ID);
     });
 
     it('answers 200, not 201: it creates nothing (#1095)', () => {

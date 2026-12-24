@@ -717,6 +717,7 @@
     "duplicate_items": "This list has the same item twice.",
     "not_allowed": "This must be one of: {allowedValues}.",
     "format_email": "This must be an email address.",
+    "format_uri": "This must be a full address, such as https://example.com.",
     "format_url": "This must be a full web address, such as https://example.com.",
     "format_date": "This must be a date, such as 2026-01-31.",
     "format_date_time": "This must be a date and time, such as 2026-01-31T18:30:00Z.",

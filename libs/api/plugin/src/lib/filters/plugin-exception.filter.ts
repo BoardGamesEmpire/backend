@@ -12,6 +12,7 @@ import {
 import { AbilityService } from '@bge/permissions';
 import type { PluginActivityRangeRefusal } from '@bge/plugin';
 import {
+  cutText,
   PluginActivityNotFoundError,
   PluginActivityRangeError,
   PluginConfigSchemaUnusableError,
@@ -867,7 +868,10 @@ function buildRenderers(): RendererMap {
     status: Http.UnprocessableEntity,
     message: t(ARCHIVE_RULE_COPY[exception.rule]),
     // An archive's own entry name: cut at the length the error's message cuts it.
-    fields: { rule: exception.rule, entry: exception.entry?.slice(0, ARCHIVE_ENTRY_FIELD_MAX_LENGTH) },
+    fields: {
+      rule: exception.rule,
+      entry: exception.entry && cutText(exception.entry, ARCHIVE_ENTRY_FIELD_MAX_LENGTH),
+    },
   }));
 
   renders(PluginArtifactLinkRefusedError, (exception) => ({

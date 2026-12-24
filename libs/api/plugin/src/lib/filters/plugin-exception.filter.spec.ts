@@ -963,6 +963,12 @@ describe('PluginExceptionFilter', () => {
       expect((body()['entry'] as string).length).toBe(200);
     });
 
+    it('cuts an archive entry name before a character that crosses the cut (#1173)', () => {
+      filter.catch(new PluginArchiveRefusedError('unsafe-path', `${'x'.repeat(199)}😀`), host);
+
+      expect(body()['entry']).toBe('x'.repeat(199));
+    });
+
     it('renders an unknown plugin artifact as 404 with the checksum asked for (#1094)', () => {
       filter.catch(new PluginArtifactNotFoundError('c'.repeat(64)), host);
 

@@ -123,6 +123,7 @@ describe('issue texts (real catalog, #1173)', () => {
     ['const', { const: { __i18nMessage: true, key: 'errors.game.not_found' } }, 'x'],
     ['format', { format: 'email' }, 'x'],
     ['format', { format: 'uri' }, 'x'],
+    ['format', { format: 'url' }, 'x'],
     ['format', { format: 'date' }, 'x'],
     ['format', { format: 'date-time' }, 'x'],
     ['format', { format: 'uuid' }, 'x'],
@@ -178,6 +179,16 @@ describe('issue texts (real catalog, #1173)', () => {
     const issue = raise(keyword, rule, value);
 
     expect(textOf(issue && presentSettingsIssues([issue])[0]?.message)).toBe("The plugin doesn't accept this here.");
+  });
+
+  // `uri` also takes `urn:` and `mailto:`, so only `url` may ask for a web address.
+  it.each([
+    ['uri', 'urn:example:two words', 'This must be a full address, such as https://example.com.'],
+    ['url', 'urn:example:one', 'This must be a full web address, such as https://example.com.'],
+  ])('a setting whose format is %s', (format, value, text) => {
+    const issue = raise('format', { format }, value);
+
+    expect(textOf(issue && presentSettingsIssues([issue])[0]?.message)).toBe(text);
   });
 
   it('every rule a name breaks says the name is refused', () => {

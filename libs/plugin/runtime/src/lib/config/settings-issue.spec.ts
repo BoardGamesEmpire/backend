@@ -83,6 +83,15 @@ describe('settings issues, through PluginConfigSchemaService.validate (#1173)', 
       expect(issue?.path).toBe(`/${'x'.repeat(64)}…`);
     });
 
+    it.each([
+      ['before a character that crosses the cut', `${'x'.repeat(63)}😀`, `/${'x'.repeat(63)}…`],
+      ['after a character that ends at the cut', `${'x'.repeat(62)}😀tail`, `/${'x'.repeat(62)}😀…`],
+    ])('cuts a long name %s, so no character is split', (_case, name, path) => {
+      const [issue] = issuesOf({ additionalProperties: false }, { [name]: 1 });
+
+      expect(issue?.path).toBe(path);
+    });
+
     it('cuts a long name before escaping it, so no escape is split', () => {
       const [issue] = issuesOf({ additionalProperties: false }, { [`${'x'.repeat(63)}/tail`]: 1 });
 

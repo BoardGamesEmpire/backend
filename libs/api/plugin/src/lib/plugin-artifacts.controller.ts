@@ -4,6 +4,7 @@ import { SupportedLocalesService } from '@bge/i18n';
 import { AbilityService, CheckPolicies, PoliciesGuard, ScopeComposer } from '@bge/permissions';
 import type { PluginModuleOptions, PluginUpdateAssessment } from '@bge/plugin';
 import {
+  cutText,
   MANIFEST_CATEGORY_TO_PRISMA,
   MODULE_OPTIONS_TOKEN,
   PluginExecutionPolicy,
@@ -254,7 +255,7 @@ export class PluginArtifactsController {
   read(@Param('sha256') sha256: string) {
     // Past the cap it is not a checksum whatever it holds. Cutting it keeps the
     // 404 from echoing an arbitrarily long path segment back.
-    const asked = sha256.slice(0, PLUGIN_ARTIFACT_SHA256_INPUT_MAX_LENGTH);
+    const asked = cutText(sha256, PLUGIN_ARTIFACT_SHA256_INPUT_MAX_LENGTH);
 
     return from(this.receiver.read(asked, this.abilityService.getActingUserId())).pipe(
       switchMap((received) => this.presentUnderCeiling(received)),
@@ -291,7 +292,7 @@ export class PluginArtifactsController {
   @Post('artifacts/:sha256/advisory-check')
   recheckAdvisories(@Param('sha256') sha256: string) {
     // Cut as the read cuts it.
-    const asked = sha256.slice(0, PLUGIN_ARTIFACT_SHA256_INPUT_MAX_LENGTH);
+    const asked = cutText(sha256, PLUGIN_ARTIFACT_SHA256_INPUT_MAX_LENGTH);
 
     return from(this.receiver.recheckAdvisories(asked, this.abilityService.getActingUserId())).pipe(
       switchMap((received) => this.presentUnderCeiling(received)),

@@ -166,6 +166,15 @@ describe('PluginRegistriesController (#1097)', () => {
       );
     });
 
+    it('cuts a registry slug before a character that crosses the cut (#1173)', async () => {
+      catalog.browse.mockResolvedValue(browse());
+      const kept = 'a'.repeat(PLUGIN_REGISTRY_SLUG_PARAM_MAX_LENGTH - 1);
+
+      await firstValueFrom(controller.entries(`${kept}😀`));
+
+      expect(catalog.browse).toHaveBeenCalledWith(kept, MOCK_ACTING_USER_ID);
+    });
+
     it('answers an empty list for a registry with no plugins', async () => {
       catalog.browse.mockResolvedValue(browse({ entries: [] }));
 

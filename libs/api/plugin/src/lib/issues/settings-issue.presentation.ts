@@ -22,8 +22,10 @@ const formatCopy = ({ format }: DiagnosticParams): I18nPath => {
     case 'email':
     case 'idn-email':
       return 'errors.invalid_value.format_email';
+    // Also `urn:` and `mailto:`, so not always a web address.
     case 'iri':
     case 'uri':
+      return 'errors.invalid_value.format_uri';
     case 'url':
       return 'errors.invalid_value.format_url';
     case 'date':
