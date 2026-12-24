@@ -1,13 +1,14 @@
 import { OFFICIAL_REGISTRY_SOURCE, PluginReleaseChannel } from '@bge/database';
 import type { Actors, SessionActor } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
-import { pollUntil } from '@bge/testing-e2e/poll';
 import request from 'supertest';
 import { resetDatabase } from '../support/database-reset';
 import { requireBaseUrl } from '../support/e2e-env';
 import { expectErrorEnvelope } from '../support/error-envelope';
 import type { FakePluginRegistry } from '../support/fake-plugin-registry';
 import { FAKE_REGISTRY_INDEX_PATH, startFakePluginRegistry } from '../support/fake-plugin-registry';
+import type { LoopbackAllowance } from '../support/loopback-allowance';
+import { readLoopbackAllowance } from '../support/loopback-allowance';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
 import type { BuiltArtifact } from './plugin-artifact-fixtures';
@@ -17,19 +18,14 @@ import { ARTIFACTS_PATH, artifactRoutes, buildArtifact } from './plugin-artifact
  * Browsing a plugin registry and installing from one of its entries, end to
  * end (#1097), against a registry the spec runs in its own process.
  *
- * The outbound HTTP policy keeps loopback blocked for the whole suite, so
- * `plugin-artifacts.spec.ts` can prove a loopback link is refused. This spec
- * allows `127.0.0.1/32` through the policy route, as an owner would (which
- * also publishes the change to the api's running policy), for its own run
- * only: `afterAll` puts the policy, the official registry's address, the
- * release channels and the server back, whatever failed. The suite runs one
- * worker, so nothing else sees the allowance.
+ * This spec allows loopback for its own run only (`support/loopback-allowance`):
+ * `afterAll` puts the policy, the official registry's address, the release
+ * channels and the server back, whatever failed.
  */
 describe('browsing and installing from a plugin registry (#1097)', () => {
   const baseUrl = requireBaseUrl(process.env);
   const { upload, install } = artifactRoutes(baseUrl);
   const REGISTRIES_PATH = '/api/plugin-registries';
-  const POLICY_PATH = '/api/safe-http-policy';
   const SETTINGS_PATH = '/api/system-settings';
   const OFFICIAL: string = OFFICIAL_REGISTRY_SOURCE.slug;
   const SHA = 'a'.repeat(64);
@@ -37,13 +33,10 @@ describe('browsing and installing from a plugin registry (#1097)', () => {
   let db: TestDatabase;
   let actors: Actors;
   let registry: FakePluginRegistry;
-  let policy: { allowedCidrs: string[]; id: string };
+  let loopback: LoopbackAllowance;
   let officialIndexUrl: string;
   let releaseChannels: PluginReleaseChannel[];
   let settingsId: string;
-
-  const patchPolicy = (owner: SessionActor, allowedCidrs: string[]) =>
-    request(baseUrl).patch(`${POLICY_PATH}/${policy.id}`).set(owner.headers).send({ allowedCidrs });
 
   const patchChannels = (admin: SessionActor, pluginReleaseChannels: PluginReleaseChannel[]) =>
     request(baseUrl).patch(`${SETTINGS_PATH}/${settingsId}`).set(admin.headers).send({ pluginReleaseChannels });
@@ -53,37 +46,13 @@ describe('browsing and installing from a plugin registry (#1097)', () => {
 
   const listSources = (actor: SessionActor) => request(baseUrl).get(REGISTRIES_PATH).set(actor.headers);
 
-  /**
-   * Waits until the api's running policy treats loopback as `expected`. The
-   * policy route answers once the change is published, and the api's snapshot
-   * catches up when the publication reaches it, so neither the answer nor the
-   * stored row proves what the next request meets (#1097). The probe is a link
-   * to the fake registry: refused by the policy, or a download that fails
-   * before placement. Neither writes anything, and a browse would record a
-   * fetch that the first test expects not to find.
-   */
-  const awaitLoopback = (admin: SessionActor, expected: 'allowed' | 'refused') =>
-    pollUntil(
-      async () => {
-        const probe = await request(baseUrl)
-          .post(ARTIFACTS_PATH)
-          .set(admin.headers)
-          .send({ url: `${registry.url}/policy-probe.tgz`, sha256: SHA });
-        const refused = probe.body.code === 'PLUGIN_ARTIFACT_LINK_REFUSED' && probe.body.reason === 'blocked-by-policy';
-
-        return refused === (expected === 'refused') ? true : undefined;
-      },
-      { description: `the api's running policy to have loopback ${expected}` },
-    );
-
   beforeAll(async () => {
     db = createTestDatabase();
     actors = createActors({ baseUrl, prisma: db.client });
     registry = await startFakePluginRegistry();
 
     // What `afterAll` puts back, read before anything changes.
-    const row = await db.client.safeHttpPolicy.findFirstOrThrow({ select: { allowedCidrs: true, id: true } });
-    policy = { id: row.id, allowedCidrs: row.allowedCidrs };
+    loopback = await readLoopbackAllowance({ actors, baseUrl, db, probeOrigin: registry.url });
     officialIndexUrl = (await db.client.pluginRegistrySource.findUniqueOrThrow({ where: { slug: OFFICIAL } })).indexUrl;
     const settings = await db.client.systemSetting.findUniqueOrThrow({
       where: { singleton: true },
@@ -97,9 +66,7 @@ describe('browsing and installing from a plugin registry (#1097)', () => {
     // the Owner seat this hook needs (#1097).
     await resetDatabase(db.client, db.schema);
 
-    const owner = await actors.owner();
-    await patchPolicy(owner, [...policy.allowedCidrs, '127.0.0.1/32']).expect(200);
-    await awaitLoopback(await actors.admin(), 'allowed');
+    await loopback.allow();
     await db.client.pluginRegistrySource.update({
       where: { slug: OFFICIAL },
       data: { indexUrl: `${registry.url}${FAKE_REGISTRY_INDEX_PATH}` },
@@ -126,15 +93,7 @@ describe('browsing and installing from a plugin registry (#1097)', () => {
         data: { indexUrl: officialIndexUrl, lastFetchError: null, lastFetchedAt: null, registrySchemaVersion: null },
       }),
     );
-    await attempt(async () => {
-      await patchPolicy(await actors.owner(), policy.allowedCidrs).expect(200);
-
-      // Loopback must be refused again for every spec after this one: the
-      // table says what was stored, and the probe that the api applies it.
-      const restored = await db.client.safeHttpPolicy.findUniqueOrThrow({ where: { id: policy.id } });
-      expect(restored.allowedCidrs).toEqual(policy.allowedCidrs);
-      await awaitLoopback(await actors.admin(), 'refused');
-    });
+    await attempt(() => loopback.restore());
     await attempt(() =>
       db.client.systemSetting.update({ where: { id: settingsId }, data: { pluginReleaseChannels: releaseChannels } }),
     );
