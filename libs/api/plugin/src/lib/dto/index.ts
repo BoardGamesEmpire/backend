@@ -9,6 +9,7 @@ export * from './plugin-activity-query.dto';
 export * from './plugin-activity.response';
 export * from './plugin-artifact.response';
 export * from './plugin-inventory.response';
+export * from './plugin-issue.response';
 export * from './plugin-registry.response';
 export * from './plugin-secret-status.response';
 export * from './plugin-settings.response';

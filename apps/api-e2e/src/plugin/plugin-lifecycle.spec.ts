@@ -186,7 +186,7 @@ describe('plugin lifecycle (server-level)', () => {
       expect(row.config).toEqual({ webhookUrl: 'https://e2e.example.test/hook' });
     });
 
-    it('rejects a schema-violating payload as 422 carrying the issues', async () => {
+    it('rejects a schema-violating payload as 422 carrying the issues, each in plain language (#1173)', async () => {
       const admin = await actors.admin();
       const plugin = await arrangePlugin({ config: { webhookUrl: 'https://before.example.test' } });
 
@@ -194,9 +194,11 @@ describe('plugin lifecycle (server-level)', () => {
 
       expect(response.body.code).toBe('PLUGIN_CONFIG_VALIDATION');
       expect(response.body.slug).toBe(plugin.slug);
-      expect(response.body.issues).toEqual(
-        expect.arrayContaining([expect.objectContaining({ path: '/webhookUrl', keyword: 'type' })]),
-      );
+      expect(response.body.issues).toEqual([
+        { path: '/webhookUrl', keyword: 'type', message: 'This must be text.', params: { types: ['string'] } },
+      ]);
+      // A marker the edge left unrendered would reach the client as an object.
+      expect(response.text).not.toContain('__i18nMessage');
 
       // The write never happened — LWW does not mean write-then-check.
       const row = await db.client.plugin.findUniqueOrThrow({ where: { id: plugin.id } });

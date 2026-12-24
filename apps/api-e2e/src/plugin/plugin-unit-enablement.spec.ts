@@ -388,7 +388,10 @@ describe('plugin unit enablement + feature state (#323)', () => {
       }).expect(422);
 
       expect(response.body.code).toBe('PLUGIN_CONFIG_VALIDATION');
-      expect(response.body.issues).toEqual([expect.objectContaining({ path: '/webhookUrl', keyword: 'type' })]);
+      expect(response.body.issues).toEqual([
+        expect.objectContaining({ path: '/webhookUrl', keyword: 'type', message: 'This must be text.' }),
+      ]);
+      expect(response.text).not.toContain('__i18nMessage');
       expect(await unitRow(household.id, plugin.id)).toBeNull();
     });
 
@@ -404,7 +407,11 @@ describe('plugin unit enablement + feature state (#323)', () => {
 
       const refused = await enableHousehold(owner, household.id, plugin.slug).expect(409);
       expect(refused.body.code).toBe('PLUGIN_UNIT_CONFIG_REQUIRED');
-      expect(refused.body.issues).toEqual([expect.objectContaining({ keyword: 'required' })]);
+      // The path names the missing setting, not the object it is missing from (#1173).
+      expect(refused.body.issues).toEqual([
+        expect.objectContaining({ path: '/webhookUrl', keyword: 'required', message: 'This is required.' }),
+      ]);
+      expect(refused.text).not.toContain('__i18nMessage');
       expect((await unitRow(household.id, plugin.id))?.enabled).toBe(false);
     });
 
@@ -424,7 +431,11 @@ describe('plugin unit enablement + feature state (#323)', () => {
 
       const refused = await enableHousehold(owner, household.id, plugin.slug).expect(409);
       expect(refused.body.code).toBe('PLUGIN_UNIT_CONFIG_REQUIRED');
-      expect(refused.body.issues).toEqual([expect.objectContaining({ keyword: 'required' })]);
+      // The path names the missing setting, not the object it is missing from (#1173).
+      expect(refused.body.issues).toEqual([
+        expect.objectContaining({ path: '/webhookUrl', keyword: 'required', message: 'This is required.' }),
+      ]);
+      expect(refused.text).not.toContain('__i18nMessage');
       expect(await unitRow(household.id, plugin.id)).toEqual(before);
       expect(await db.client.pluginConsentAct.count({ where: { pluginId: plugin.id } })).toBe(0);
 

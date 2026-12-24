@@ -49,6 +49,7 @@ import {
   PLUGIN_ARTIFACT_SHA256_INPUT_MAX_LENGTH,
   PluginArtifactResponseDto,
   PluginInventoryDetailResponseDto,
+  PluginManifestRefusalDto,
   PostPluginArtifactDto,
 } from './dto';
 import { PluginExceptionFilter } from './filters/plugin-exception.filter';
@@ -157,6 +158,7 @@ export class PluginArtifactsController {
   @ApiResponse({ status: Http.PayloadTooLarge, description: 'The plugin artifact is over the size limit' })
   @ApiResponse({
     status: Http.UnprocessableEntity,
+    type: PluginManifestRefusalDto,
     description:
       'The checksum does not match, the archive breaks an archive rule (`rule` says which), the link is refused ' +
       '(`reason` says why), the plugin manifest fails validation (PLUGIN_INSTALL_MANIFEST, with `issues`; ' +
@@ -238,6 +240,7 @@ export class PluginArtifactsController {
   })
   @ApiResponse({
     status: Http.UnprocessableEntity,
+    type: PluginManifestRefusalDto,
     description:
       'The plugin manifest no longer passes validation on this server (PLUGIN_INSTALL_MANIFEST, with `issues`)',
   })
@@ -275,6 +278,7 @@ export class PluginArtifactsController {
   })
   @ApiResponse({
     status: Http.UnprocessableEntity,
+    type: PluginManifestRefusalDto,
     description:
       'The plugin manifest no longer passes validation on this server (PLUGIN_INSTALL_MANIFEST, with `issues`)',
   })
@@ -321,6 +325,7 @@ export class PluginArtifactsController {
   })
   @ApiResponse({
     status: Http.UnprocessableEntity,
+    type: PluginManifestRefusalDto,
     description:
       'PLUGIN_CONSENT_ACT_LOCALE: locale is not one this server supports. PLUGIN_INSTALL_MANIFEST: the plugin ' +
       'manifest fails validation on this server, with `issues` (EXECUTION_MODE_UNSUPPORTED among them for a ' +

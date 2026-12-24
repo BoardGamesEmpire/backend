@@ -305,8 +305,13 @@ describe('plugin secrets over HTTP (#581)', () => {
     const refused = await switchOnHousehold(arranged, 409);
     expect(refused.body.code).toBe('PLUGIN_UNIT_CONFIG_REQUIRED');
     expect(refused.body.issues).toEqual([
-      expect.objectContaining({ path: 'secrets.token', keyword: 'secret-required' }),
+      expect.objectContaining({
+        path: 'secrets.token',
+        keyword: 'secret-required',
+        message: "The secret 'token' is required and isn't set.",
+      }),
     ]);
+    expect(refused.text).not.toContain('__i18nMessage');
 
     const admitted = await switchOnHousehold(arranged, 200, { secrets: { token: secretValue() } });
     expect(admitted.body.unit).toEqual(expect.objectContaining({ enabled: true }));

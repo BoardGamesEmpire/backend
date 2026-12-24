@@ -16,6 +16,7 @@ import type { DiagnosticParams, ManifestWarning, PluginConsentScopeValue } from 
 import { ManifestWarningCode, PLUGIN_CONSENT_SCOPES } from '@boardgamesempire/plugin-manifest';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { PluginInventoryDetailDto } from './plugin-inventory.response';
+import { DIAGNOSTIC_MESSAGE_DESCRIPTION, DIAGNOSTIC_PARAMS_PROPERTY } from './plugin-issue.response';
 import { PluginRowDto } from './plugin-write.response';
 
 /**
@@ -265,24 +266,13 @@ export class ManifestWarningDto implements ManifestWarning {
   @ApiProperty({ enum: ManifestWarningCode, enumName: 'ManifestWarningCode' })
   code!: ManifestWarningCode;
 
-  @ApiProperty()
+  @ApiProperty({ description: 'Where in the plugin manifest' })
   path!: string;
 
-  @ApiProperty()
+  @ApiProperty({ description: DIAGNOSTIC_MESSAGE_DESCRIPTION })
   message!: string;
 
-  @ApiProperty({
-    type: 'object',
-    additionalProperties: {
-      oneOf: [
-        { type: 'string' },
-        { type: 'number' },
-        { type: 'boolean' },
-        { type: 'array', items: { type: 'string' } },
-      ],
-    },
-    description: 'The values the message is built from (#1173): text, numbers, booleans and lists of text',
-  })
+  @ApiProperty(DIAGNOSTIC_PARAMS_PROPERTY)
   params!: DiagnosticParams;
 }
 

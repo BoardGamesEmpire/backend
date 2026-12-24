@@ -381,8 +381,15 @@ describe('plugin install ingress (#1094)', () => {
     expectErrorEnvelope(refused, { status: 422, code: 'PLUGIN_INSTALL_MANIFEST' });
     expect(refused.body.slug).toBe(artifact.slug);
     expect(refused.body.issues).toEqual(
-      expect.arrayContaining([expect.objectContaining({ code: 'EXECUTION_MODE_UNSUPPORTED', path: 'executionMode' })]),
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: 'EXECUTION_MODE_UNSUPPORTED',
+          path: 'executionMode',
+          message: "This plugin asks to run in its own process, and plugins of its kind can't run that way yet.",
+        }),
+      ]),
     );
+    expect(refused.text).not.toContain('__i18nMessage');
     expect(await db.client.pluginArtifact.count({ where: { slug: artifact.slug } })).toBe(0);
     // Nothing waits under the checksum, so the install route has nothing to install.
     await install(admin, { sha256: artifact.sha256 }).expect(404);

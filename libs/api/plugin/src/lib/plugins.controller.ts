@@ -41,7 +41,9 @@ import {
   PluginActivityReadResponseDto,
   PluginInventoryDetailResponseDto,
   PluginInventoryEntryDto,
+  PluginManifestRefusalDto,
   PluginRowResponseDto,
+  PluginSettingsRefusalDto,
   PluginSettingsResponseDto,
   PluginUninstallResponseDto,
   RejectPluginUpdateDto,
@@ -316,9 +318,11 @@ export class PluginsController {
   @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled' })
   @ApiResponse({
     status: Http.UnprocessableEntity,
+    type: PluginSettingsRefusalDto,
     description:
       'PLUGIN_CONFIG_VALIDATION: the settings document does not fit the server settings schema, or a sent ' +
-      "secret is refused; issues[] names every violation of both together, a document's by its JSON pointer " +
+      "secret is refused; issues[] names the violations of both together, a setting's by its JSON pointer, " +
+      'one that is missing or not accepted included, ' +
       `and a secret's by the path secrets.<name> with the keyword ${SENT_SECRET_ISSUE_KEYWORDS_TEXT}. ` +
       'PLUGIN_SETTINGS_UNDECLARED: the plugin has no server settings, so neither a document nor a secret can be ' +
       'written (#581).',
@@ -505,9 +509,10 @@ export class PluginsController {
   })
   @ApiResponse({
     status: Http.UnprocessableEntity,
+    type: PluginManifestRefusalDto,
     description:
       "The update's plugin manifest is not valid, requests a core permission that does not exist, or asks to " +
-      "run in its own process where its category can't (EXECUTION_MODE_UNSUPPORTED among the issues)",
+      "run in its own process where its category can't (EXECUTION_MODE_UNSUPPORTED among the `issues`)",
   })
   @ApiResponse({
     status: Http.ServiceUnavailable,
@@ -584,9 +589,10 @@ export class PluginsController {
   })
   @ApiResponse({
     status: Http.UnprocessableEntity,
+    type: PluginManifestRefusalDto,
     description:
-      'Stored PENDING manifest failed re-validation (a corrupt ACTIVE manifest renders as 500 by design), or ' +
-      'PLUGIN_CONSENT_ACT_LOCALE: locale is not one this server supports',
+      'Stored PENDING manifest failed re-validation, with `issues` (a corrupt ACTIVE manifest renders as 500 by ' +
+      'design), or PLUGIN_CONSENT_ACT_LOCALE: locale is not one this server supports',
   })
   @CheckPolicies((ability) => ability.can(Action.manage, ResourceType.Plugin))
   @HttpCode(Http.Ok)
@@ -693,7 +699,9 @@ export class PluginsController {
   @ApiResponse({ status: Http.Conflict, description: 'No pending update is staged' })
   @ApiResponse({
     status: Http.UnprocessableEntity,
-    description: 'Stored PENDING manifest failed re-validation (a corrupt ACTIVE manifest renders as 500 by design)',
+    type: PluginManifestRefusalDto,
+    description:
+      'Stored PENDING manifest failed re-validation, with `issues` (a corrupt ACTIVE manifest renders as 500 by design)',
   })
   @CheckPolicies(canReadServerPlugins)
   // The approval screen must stay out of the response cache — it exists to be
