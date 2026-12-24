@@ -133,7 +133,7 @@ describe('PATHS_WITHOUT_LAST_SEGMENT', () => {
     ['with a backslash and a fragment', `${route.replace('/:emoji', `\\${EMOJI}`)}#x`],
     ['with a backslash in the segment', route.replace(':emoji', `x\\${EMOJI}`)],
     ['with a backslash in an id', path.replaceAll('event-1', 'a\\b')],
-    ['with dot segments for ids', path.replace('event-1', '%2E%2E').replace('message-1', '..')],
+    ['with dot segments for ids', path.replaceAll('event-1', '%2E%2E').replaceAll('message-1', '..')],
   ])('withholds the emoji of a reaction sent %s', async (_, target) => {
     await expect(sent('PUT', target)).resolves.toBe(200);
 
