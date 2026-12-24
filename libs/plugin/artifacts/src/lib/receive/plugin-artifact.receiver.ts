@@ -20,6 +20,7 @@ import { rm } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { PluginAdvisoryCheck } from '../advisory/plugin-advisory-check';
 import { readArtifactIdentity } from '../archive/read-artifact-identity';
+import type { PluginArtifactLinkSource } from '../artifacts.errors';
 import {
   PluginArtifactChecksumMismatchError,
   PluginArtifactDownloadFailedError,
@@ -152,6 +153,10 @@ interface RegistryProvenance {
   readonly registrySlug: string;
 }
 
+/** Whose link and checksum they are: a registry entry's, or the server admin's own (#1097, #1864). */
+const sourceOf = (provenance: RegistryProvenance | undefined): PluginArtifactLinkSource =>
+  provenance === undefined ? 'given' : 'registry-entry';
+
 /** A received archive, once its bytes are counted. */
 interface ReceivedArchive {
   readonly archivePath: string;
@@ -225,10 +230,10 @@ const isIncomingArchive = (archivePath: string, pluginsRoot: string): boolean =>
  * a download that fails once allowed failed at the remote end or on the way.
  * The service's own error is kept as the cause, for the operator's log. A
  * file-system error on the destination is the server's own, and propagates
- * as it is.
+ * as it is. `source` says whose link failed, for the copy (#1864).
  */
-const artifactDownloadError = (err: unknown): unknown => {
-  const options = { cause: err };
+const artifactDownloadError = (err: unknown, source: PluginArtifactLinkSource): unknown => {
+  const options = { cause: err, source };
   const failure = outboundFailure(err);
 
   switch (failure.kind) {
@@ -239,7 +244,7 @@ const artifactDownloadError = (err: unknown): unknown => {
       return new PluginArtifactLinkRefusedError(failure.reason, options);
 
     case 'too-large':
-      return new PluginArtifactTooLargeError(failure.limitBytes, options);
+      return new PluginArtifactTooLargeError(failure.limitBytes, { cause: err });
 
     case 'other':
       return err;
@@ -465,12 +470,14 @@ export class PluginArtifactReceiver {
     actorId: string,
     provenance?: RegistryProvenance,
   ): Promise<PluginArtifactReceipt> {
+    const source = sourceOf(provenance);
+
     if (carriesCredentials(url)) {
-      throw new PluginArtifactLinkRefusedError('invalid-link');
+      throw new PluginArtifactLinkRefusedError('invalid-link', { source });
     }
 
     return this.withIncoming(async (incoming) => {
-      const written = await this.download(url, incoming.archivePath);
+      const written = await this.download(url, incoming.archivePath, source);
 
       return this.accept(
         incoming.extractDir,
@@ -502,6 +509,7 @@ export class PluginArtifactReceiver {
   private async download(
     url: string,
     destination: string,
+    source: PluginArtifactLinkSource,
   ): Promise<{ readonly bytes: number; readonly sha256: string }> {
     const result = await this.http
       .download(url, {
@@ -510,14 +518,14 @@ export class PluginArtifactReceiver {
         timeoutMs: PLUGIN_ARTIFACT_DOWNLOAD_TIMEOUT_MS,
       })
       .catch((err: unknown) => {
-        const mapped = artifactDownloadError(err);
+        const mapped = artifactDownloadError(err, source);
         this.logDownloadFailure(url, mapped, err);
         throw mapped;
       });
 
     // Any status but 2xx: the service wrote nothing.
     if (result.written === null) {
-      const refused = new PluginArtifactDownloadFailedError('upstream-status', result.status);
+      const refused = new PluginArtifactDownloadFailedError('upstream-status', result.status, { source });
       this.logDownloadFailure(url, refused);
       throw refused;
     }
@@ -540,11 +548,7 @@ export class PluginArtifactReceiver {
     provenance?: RegistryProvenance,
   ): Promise<PluginArtifactReceipt> {
     if (archive.sha256 !== expected) {
-      throw new PluginArtifactChecksumMismatchError(
-        expected,
-        archive.sha256,
-        provenance === undefined ? 'given' : 'registry-entry',
-      );
+      throw new PluginArtifactChecksumMismatchError(expected, archive.sha256, sourceOf(provenance));
     }
 
     await extractPluginArchive(archive.archivePath, extractDir);

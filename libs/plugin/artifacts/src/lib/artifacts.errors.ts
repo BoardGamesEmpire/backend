@@ -6,6 +6,14 @@ export { PluginArchiveRefusedError } from '@boardgamesempire/plugin-analysis';
 /** Where the expected checksum came from: the server admin, or the plugin registry entry's listing (#1097). */
 export type PluginArtifactChecksumSource = 'given' | 'registry-entry';
 
+/** Where the link came from: the server admin, or the plugin registry entry's listing (#1864). */
+export type PluginArtifactLinkSource = PluginArtifactChecksumSource;
+
+interface PluginArtifactLinkErrorOptions extends ErrorOptions {
+  /** `given` when left out. */
+  readonly source?: PluginArtifactLinkSource;
+}
+
 /**
  * The plugin artifact's bytes do not have the checksum the server admin
  * expected (#1094), and nothing of them is kept. `actualSha256` is null when
@@ -57,15 +65,19 @@ const LINK_REFUSALS: Readonly<Record<PluginArtifactLinkRefusal, string>> = {
 /**
  * The server will not fetch the link (#1094): it is not a usable address, or
  * it leads somewhere the outbound HTTP policy refuses. Nothing is kept.
+ * `source` says whose link it is: a server admin can correct one they gave,
+ * but not the one a registry entry lists (#1864).
  */
 export class PluginArtifactLinkRefusedError extends Error {
   override readonly name = 'PluginArtifactLinkRefusedError';
+  readonly source: PluginArtifactLinkSource;
 
   constructor(
     readonly reason: PluginArtifactLinkRefusal,
-    options?: ErrorOptions,
+    options?: PluginArtifactLinkErrorOptions,
   ) {
     super(LINK_REFUSALS[reason], options);
+    this.source = options?.source ?? 'given';
   }
 }
 
@@ -81,17 +93,20 @@ const DOWNLOAD_FAILURES: Readonly<Record<PluginArtifactDownloadFailure, (status:
 /**
  * The download of a plugin artifact failed (#1094), and nothing is kept.
  * `upstreamStatus` is the status the link answered with, for
- * `upstream-status`, and null otherwise.
+ * `upstream-status`, and null otherwise. `source` says whose link it is, as
+ * on a refused link (#1864).
  */
 export class PluginArtifactDownloadFailedError extends Error {
   override readonly name = 'PluginArtifactDownloadFailedError';
+  readonly source: PluginArtifactLinkSource;
 
   constructor(
     readonly reason: PluginArtifactDownloadFailure,
     readonly upstreamStatus: number | null,
-    options?: ErrorOptions,
+    options?: PluginArtifactLinkErrorOptions,
   ) {
     super(DOWNLOAD_FAILURES[reason](upstreamStatus), options);
+    this.source = options?.source ?? 'given';
   }
 }
 

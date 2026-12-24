@@ -918,6 +918,45 @@ describe('PluginExceptionFilter', () => {
       );
     });
 
+    // A server admin who picked a registry entry has no link to check or
+    // correct, so its copy names the plugin registry instead (#1864).
+    it.each([
+      [
+        new PluginArtifactLinkRefusedError('invalid-link', { source: 'registry-entry' }),
+        'artifact_link_refused_invalid_link',
+      ],
+      [
+        new PluginArtifactLinkRefusedError('blocked-by-policy', { source: 'registry-entry' }),
+        'artifact_link_refused_blocked_by_policy',
+      ],
+      [
+        new PluginArtifactLinkRefusedError('redirect-blocked', { source: 'registry-entry' }),
+        'artifact_link_refused_redirect_blocked',
+      ],
+      [
+        new PluginArtifactLinkRefusedError('too-many-redirects', { source: 'registry-entry' }),
+        'artifact_link_refused_too_many_redirects',
+      ],
+      [
+        new PluginArtifactDownloadFailedError('upstream-status', 404, { source: 'registry-entry' }),
+        'artifact_download_failed_upstream_status',
+      ],
+      [
+        new PluginArtifactDownloadFailedError('unreachable', null, { source: 'registry-entry' }),
+        'artifact_download_failed_unreachable',
+      ],
+      [
+        new PluginArtifactDownloadFailedError('timeout', null, { source: 'registry-entry' }),
+        'artifact_download_failed_timeout',
+      ],
+    ])("says it is the plugin registry's link in %s, and sends no source (#1864)", (exception, key) => {
+      filter.catch(exception, host);
+
+      expect(body()['message']).toBe(`t:errors.plugin.${key}_registry_entry`);
+      expect(body()['reason']).toBe(exception.reason);
+      expect(body()).not.toHaveProperty('source');
+    });
+
     it('cuts an archive entry name to 200 characters in the body (#1094)', () => {
       filter.catch(new PluginArchiveRefusedError('unsafe-path', '../'.repeat(300)), host);
 

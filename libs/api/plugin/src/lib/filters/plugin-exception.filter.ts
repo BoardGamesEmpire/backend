@@ -84,6 +84,7 @@ import type {
   PluginArtifactChecksumSource,
   PluginArtifactDownloadFailure,
   PluginArtifactLinkRefusal,
+  PluginArtifactLinkSource,
   PluginRegistryUnreachableReason,
 } from '@bge/plugin-artifacts';
 import {
@@ -191,11 +192,26 @@ const SETTINGS_UNDECLARED_COPY: Readonly<Record<PluginSettingsPart, I18nPath>> =
   user: 'errors.plugin.settings_undeclared_user',
 };
 
-const LINK_REFUSAL_COPY: Readonly<Record<PluginArtifactLinkRefusal, I18nPath>> = {
-  'invalid-link': 'errors.plugin.artifact_link_refused_invalid_link',
-  'blocked-by-policy': 'errors.plugin.artifact_link_refused_blocked_by_policy',
-  'redirect-blocked': 'errors.plugin.artifact_link_refused_redirect_blocked',
-  'too-many-redirects': 'errors.plugin.artifact_link_refused_too_many_redirects',
+/**
+ * One message per reason a link was refused, and per whose link it is (#1864).
+ * A server admin who picked a registry entry has no link to correct, so that
+ * copy says the plugin registry lists it and what to do instead.
+ */
+const LINK_REFUSAL_COPY: Readonly<
+  Record<PluginArtifactLinkSource, Readonly<Record<PluginArtifactLinkRefusal, I18nPath>>>
+> = {
+  given: {
+    'invalid-link': 'errors.plugin.artifact_link_refused_invalid_link',
+    'blocked-by-policy': 'errors.plugin.artifact_link_refused_blocked_by_policy',
+    'redirect-blocked': 'errors.plugin.artifact_link_refused_redirect_blocked',
+    'too-many-redirects': 'errors.plugin.artifact_link_refused_too_many_redirects',
+  },
+  'registry-entry': {
+    'invalid-link': 'errors.plugin.artifact_link_refused_invalid_link_registry_entry',
+    'blocked-by-policy': 'errors.plugin.artifact_link_refused_blocked_by_policy_registry_entry',
+    'redirect-blocked': 'errors.plugin.artifact_link_refused_redirect_blocked_registry_entry',
+    'too-many-redirects': 'errors.plugin.artifact_link_refused_too_many_redirects_registry_entry',
+  },
 };
 
 /** One message per way an advisory confirmation can miss, so the copy says what to do (#1095). */
@@ -215,10 +231,20 @@ const CHECKSUM_MISMATCH_COPY: Readonly<Record<PluginArtifactChecksumSource, I18n
   'registry-entry': 'errors.plugin.artifact_checksum_mismatch_registry_entry',
 };
 
-const DOWNLOAD_FAILURE_COPY: Readonly<Record<PluginArtifactDownloadFailure, I18nPath>> = {
-  'upstream-status': 'errors.plugin.artifact_download_failed_upstream_status',
-  unreachable: 'errors.plugin.artifact_download_failed_unreachable',
-  timeout: 'errors.plugin.artifact_download_failed_timeout',
+/** One message per reason a download failed, and per whose link it is, as for a refused link (#1864). */
+const DOWNLOAD_FAILURE_COPY: Readonly<
+  Record<PluginArtifactLinkSource, Readonly<Record<PluginArtifactDownloadFailure, I18nPath>>>
+> = {
+  given: {
+    'upstream-status': 'errors.plugin.artifact_download_failed_upstream_status',
+    unreachable: 'errors.plugin.artifact_download_failed_unreachable',
+    timeout: 'errors.plugin.artifact_download_failed_timeout',
+  },
+  'registry-entry': {
+    'upstream-status': 'errors.plugin.artifact_download_failed_upstream_status_registry_entry',
+    unreachable: 'errors.plugin.artifact_download_failed_unreachable_registry_entry',
+    timeout: 'errors.plugin.artifact_download_failed_timeout_registry_entry',
+  },
 };
 
 /**
@@ -846,7 +872,7 @@ function buildRenderers(): RendererMap {
 
   renders(PluginArtifactLinkRefusedError, (exception) => ({
     status: Http.UnprocessableEntity,
-    message: t(LINK_REFUSAL_COPY[exception.reason]),
+    message: t(LINK_REFUSAL_COPY[exception.source][exception.reason]),
     fields: { reason: exception.reason },
   }));
 
@@ -858,7 +884,7 @@ function buildRenderers(): RendererMap {
 
   renders(PluginArtifactDownloadFailedError, (exception) => ({
     status: Http.BadGateway,
-    message: t(DOWNLOAD_FAILURE_COPY[exception.reason], {
+    message: t(DOWNLOAD_FAILURE_COPY[exception.source][exception.reason], {
       upstreamStatus: exception.upstreamStatus,
     }),
     fields: { reason: exception.reason, upstreamStatus: exception.upstreamStatus },
