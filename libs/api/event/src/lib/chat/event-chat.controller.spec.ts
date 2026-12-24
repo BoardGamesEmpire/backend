@@ -19,6 +19,8 @@ import type { ChatMessageDto } from './dto/chat-message.dto';
 import { EventChatController } from './event-chat.controller';
 import { ChatMuteController } from './mute/chat-mute.controller';
 import { ChatMuteService } from './mute/chat-mute.service';
+import { ChatReactionController } from './reaction/chat-reaction.controller';
+import { ChatReactionService } from './reaction/chat-reaction.service';
 
 const USER: Actor = { kind: 'user', userId: 'user-1' };
 
@@ -32,6 +34,7 @@ const CHAT_MESSAGE: ChatMessageDto = {
   replyTo: null,
   occurrence: null,
   mentions: [],
+  reactions: [],
   clientRequestId: null,
   createdAt: new Date('2026-11-26T12:00:00.000Z'),
   editedAt: null,
@@ -202,10 +205,12 @@ describe('EventChatController (#1545)', () => {
   // `chatAccess` decides, so a route-level check could only refuse, with an
   // uncoded 403, someone it would admit or refuse with its own code, such as an
   // API key (ADR 0009). Nothing may be added to a route later without this
-  // failing. The host mute's routes are chat routes too (#1552).
+  // failing. The host mute's routes (#1552) and the reaction routes (#1548)
+  // are chat routes too.
   describe.each([
     ['EventChatController', EventChatController, 4],
     ['ChatMuteController', ChatMuteController, 3],
+    ['ChatReactionController', ChatReactionController, 2],
   ] as const)('no policy check on %s', (_name, Controller, routes) => {
     const handlersOf = (): unknown[] =>
       Object.getOwnPropertyNames(Controller.prototype)
@@ -317,6 +322,53 @@ describe('ChatMuteController: a caller who is no attendee (#1552)', () => {
       unmuteAttendee: () => firstValueFrom(controller.unmuteAttendee('event-1', 'attendee-2')),
     };
     const names = Object.getOwnPropertyNames(ChatMuteController.prototype).filter((name) => name !== 'constructor');
+
+    expect([...names].sort()).toEqual(Object.keys(calls).sort());
+
+    for (const name of names) {
+      await expect(calls[name]()).rejects.toMatchObject({
+        status: Http.NotFound,
+        response: expect.objectContaining({ code: 'EVENT_CHAT_NOT_FOUND' }),
+      });
+    }
+
+    expect(attendeeLookup).toHaveBeenCalledTimes(names.length);
+  });
+});
+
+/**
+ * The reaction routes, called through the real controller and the real
+ * service, for a user who is no attendee of the event: each is refused 404
+ * `EVENT_CHAT_NOT_FOUND`, as the chat's own routes are (#1548).
+ */
+describe('ChatReactionController: a caller who is no attendee (#1548)', () => {
+  let controller: ChatReactionController;
+  let attendeeLookup: MockDatabaseService['eventAttendee']['findFirst'];
+
+  beforeEach(async () => {
+    const { module, db } = await createTestingModuleWithDb({
+      controllers: [ChatReactionController],
+      providers: [
+        ChatReactionService,
+        ChatMessageService,
+        ScopeComposer,
+        { provide: AbilityService, useValue: createMockAbilityService() },
+        { provide: EventEmitter2, useValue: { emit: jest.fn() } },
+        { provide: AuditContextService, useValue: { getActor: jest.fn().mockReturnValue(USER) } },
+      ],
+    });
+
+    attendeeLookup = db.eventAttendee.findFirst;
+    attendeeLookup.mockResolvedValue(null);
+    controller = module.get(ChatReactionController);
+  });
+
+  it('refuses every route with EVENT_CHAT_NOT_FOUND', async () => {
+    const calls: Record<string, () => Promise<unknown>> = {
+      addReaction: () => firstValueFrom(controller.addReaction('event-1', 'message-1', '👍')),
+      removeReaction: () => firstValueFrom(controller.removeReaction('event-1', 'message-1', '👍')),
+    };
+    const names = Object.getOwnPropertyNames(ChatReactionController.prototype).filter((name) => name !== 'constructor');
 
     expect([...names].sort()).toEqual(Object.keys(calls).sort());
 

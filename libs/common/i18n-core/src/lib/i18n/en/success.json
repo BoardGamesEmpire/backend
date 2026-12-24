@@ -71,6 +71,8 @@
     "sent": "Message sent",
     "edited": "Message edited",
     "deleted": "Message deleted",
+    "reaction_added": "Reaction added",
+    "reaction_removed": "Reaction removed",
     "muted": "Host mute set",
     "unmuted": "Host mute lifted"
   },

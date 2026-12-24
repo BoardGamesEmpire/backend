@@ -1,7 +1,7 @@
 import { AuditContextService } from '@bge/actor-context';
 import type { I18nPath, I18nTranslations } from '@bge/i18n-core';
 import { t } from '@bge/i18n-core';
-import { ArgumentsHost, Catch, HttpException, Logger } from '@nestjs/common';
+import { ArgumentsHost, Catch, HttpException, Inject, Logger, Optional } from '@nestjs/common';
 import { BaseExceptionFilter } from '@nestjs/core';
 import { Http } from '@status/codes';
 import { I18nService } from 'nestjs-i18n';
@@ -11,9 +11,22 @@ import { LocaleResolutionService } from './locale-resolution.service';
 import type { EdgeLocaleSource } from './translate-exception';
 import { translateException } from './translate-exception';
 
+/**
+ * An optional provider for the filter, answering a value for a request address
+ * that holds what no log line may carry, and undefined for any other. The api
+ * provides the matcher its request log withholds with (#1548).
+ */
+export const WITHHELD_REQUEST_ADDRESS = Symbol('WITHHELD_REQUEST_ADDRESS');
+
+/** What {@link WITHHELD_REQUEST_ADDRESS} provides. */
+export type WithheldRequestAddress = (address: string) => string | undefined;
+
 /** What the filter reads from the request. */
 interface EdgeRequest {
   readonly headers?: { readonly 'accept-language'?: string };
+
+  /** The request target as sent, set by Express. */
+  readonly originalUrl?: string;
 
   /** Set by Express exactly when a route matched. */
   readonly route?: unknown;
@@ -74,6 +87,9 @@ export class I18nExceptionFilter extends BaseExceptionFilter {
     private readonly i18n: I18nService<I18nTranslations>,
     private readonly auditContext: AuditContextService,
     private readonly localeResolution: LocaleResolutionService,
+    @Optional()
+    @Inject(WITHHELD_REQUEST_ADDRESS)
+    private readonly withheldAddress?: WithheldRequestAddress,
   ) {
     super();
   }
@@ -86,13 +102,16 @@ export class I18nExceptionFilter extends BaseExceptionFilter {
       return;
     }
 
-    this.render(this.withoutFrameworkText(exception), host);
+    this.render(this.withoutFrameworkText(exception, host), host);
   }
 
   /** The exception, or the catalog's answer in place of one Nest made from a parser's or the router's error. */
-  private withoutFrameworkText(exception: HttpException): HttpException {
+  private withoutFrameworkText(exception: HttpException, host: ArgumentsHost): HttpException {
     if (isUndecodablePath(exception.cause)) {
-      return answerUndecodablePath(exception.cause, this.logger);
+      const { originalUrl } = host.switchToHttp().getRequest<EdgeRequest>();
+      const withheld = originalUrl !== undefined && this.withheldAddress?.(originalUrl) !== undefined;
+
+      return answerUndecodablePath(exception.cause, this.logger, withheld);
     }
 
     const httpError = mappedHttpError(exception);

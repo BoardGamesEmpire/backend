@@ -41,6 +41,13 @@ export interface OtelBootstrapHandle {
   shutdown(): Promise<void>;
 
   /**
+   * Keeps the last segment, and the query, of a request to any of the route
+   * `patterns`, global prefix included, out of every span from now on (#1548).
+   * Called as {@link withholdQueryFor} is.
+   */
+  withholdLastSegmentFor(patterns: readonly string[]): void;
+
+  /**
    * Keeps the query string of a request to any of `paths`, global prefix
    * included (`/api/...`), out of every span from now on (#935). Called once
    * the app has imported the libs that name those routes, before it serves
@@ -196,7 +203,7 @@ export const initOtel = (config: OtelInitConfig): OtelBootstrapHandle => {
     ...(config.environment ? { 'deployment.environment.name': config.environment } : {}),
   });
 
-  // First, so no other processor sees a withheld query.
+  // First, so no other processor sees what is withheld.
   const queryWithholding = new QueryWithholdingSpanProcessor();
   const spanProcessors: SpanProcessor[] = [queryWithholding, new ActorSpanProcessor(config.actorContextProvider)];
 
@@ -209,7 +216,13 @@ export const initOtel = (config: OtelInitConfig): OtelBootstrapHandle => {
   const sdk = new NodeSDK({
     resource,
     spanProcessors,
-    instrumentations: [getNodeAutoInstrumentations()],
+    instrumentations: [
+      getNodeAutoInstrumentations({
+        '@opentelemetry/instrumentation-http': {
+          startIncomingSpanHook: (request) => queryWithholding.incomingRequestAttributes(request.url),
+        },
+      }),
+    ],
     // `metricReaders`, plural: sdk-node 0.301 no longer reads the singular
     // `metricReader`, and a spread is not excess-property checked, so the
     // old key would compile and silently register no reader (#957).
@@ -224,6 +237,7 @@ export const initOtel = (config: OtelInitConfig): OtelBootstrapHandle => {
   return {
     sdk,
     shutdown: () => sdk.shutdown(),
+    withholdLastSegmentFor: (patterns) => queryWithholding.withholdLastSegmentFor(patterns),
     withholdQueryFor: (paths) => queryWithholding.withholdQueryFor(paths),
   };
 };

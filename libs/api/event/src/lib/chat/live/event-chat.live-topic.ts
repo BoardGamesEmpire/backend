@@ -45,7 +45,8 @@ interface ChatTopicState {
 
 /**
  * The live topic of one event chat, `event:<eventId>:chat` (#1546), which its
- * messages are published to as they are sent, edited and deleted.
+ * messages are published to as they are sent, edited and deleted, and as their
+ * reactions change (#1548).
  *
  * `authorize` is `chatAccess`, the one the REST routes ask, on the
  * subscriber's own actor. Past that it asks the subscriber's ability, and

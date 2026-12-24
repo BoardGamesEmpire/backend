@@ -97,10 +97,10 @@ interface MessageEdit extends MessageChange {
 }
 
 /**
- * What a delete reads of a message: what it is judged by and what its events
- * keep of it, and never its text (#1545).
+ * What a delete or a reaction reads of a message: what it is judged by and what
+ * its events keep of it, and never its text (#1545).
  */
-const SNAPSHOT_SELECT = {
+export const SNAPSHOT_SELECT = {
   id: true,
   eventId: true,
   authorId: true,
@@ -274,6 +274,18 @@ export class ChatMessageService {
   }
 
   /**
+   * The message as it stands now, as the caller is served it: the answer of a
+   * write to it, once the write has committed. It reads the message by its id
+   * alone, so ask the caller's access to the chat, and that they read the
+   * message, first.
+   */
+  async answer(eventId: string, id: string): Promise<ChatMessageDto> {
+    const [message] = await this.served(eventId, [await this.readMessage(id)]);
+
+    return message;
+  }
+
+  /**
    * One chat message as every reader of the whole chat sees it, or null when
    * the event has none by that id (#1546). It clips nothing to an ability, so
    * only the chat's live topic may send it on: that admits only who reads the
@@ -440,13 +452,6 @@ export class ChatMessageService {
       .getCurrentAbilities()
       .flatMap((ability) => ability.rulesFor(Action.read, ResourceType.EventChatMessage))
       .every(({ conditions }) => Object.keys(conditions ?? {}).every((key) => key === 'eventId'));
-  }
-
-  /** The message as it stands now, as the caller is served it. */
-  private async answer(eventId: string, id: string): Promise<ChatMessageDto> {
-    const [message] = await this.served(eventId, [await this.readMessage(id)]);
-
-    return message;
   }
 
   /**
@@ -797,8 +802,9 @@ async function unwritten(tx: Prisma.TransactionClient, messageId: string): Promi
  * delete anyone's message may delete it. Whether the caller may is judged
  * before whether it is deleted already, so one who may not is refused either
  * way. Of two deletes at once one writes, by the guard {@link editMessage}
- * describes. The write alone locks the message's row, and is the last
- * statement.
+ * describes. The write alone locks the message's row. Only the erasing of its
+ * reactions follows it: a reaction is added or removed under the same row's
+ * lock, so none can land in between (#1548).
  */
 async function deleteMessage(
   tx: Prisma.TransactionClient,
@@ -835,6 +841,8 @@ async function deleteMessage(
   if (count === 0) {
     return null;
   }
+
+  await tx.eventChatReaction.deleteMany({ where: { messageId } });
 
   return { before: message, after: { ...message, deletedAt }, moderated: !isOwn };
 }

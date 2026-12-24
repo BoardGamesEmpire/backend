@@ -6,6 +6,7 @@ import type {
   ChatMentionDto,
   ChatMessageDto,
   ChatOccurrenceTagDto,
+  ChatReactionDto,
   ChatReplyToDto,
 } from './dto/chat-message.dto';
 
@@ -23,9 +24,12 @@ export const CHAT_USER_SELECT = ATTENDEE_USER_AND_ROLE_INCLUDE.user.select;
  * event chat.
  *
  * It names no relation of the event's, so a message can't carry the event or
- * its attendees out with it, and no reactions. The occurrence tag is read
- * from the message's own columns, as it was when the message was sent, never
- * from the occurrence.
+ * its attendees out with it. A reaction is read by its emoji and its user's id
+ * alone, oldest first (#1548). Prisma reads the reactions in a statement after
+ * the message's own, so an answer read while one changes can hold reactions
+ * newer than its `revision`, never older, and the change's own frame, at the
+ * higher revision, follows it. The occurrence tag is read from the message's
+ * own columns, as it was when the message was sent, never from the occurrence.
  */
 export const CHAT_MESSAGE_SELECT = {
   id: true,
@@ -43,6 +47,11 @@ export const CHAT_MESSAGE_SELECT = {
   deletedAt: true,
 
   author: { select: CHAT_USER_SELECT },
+
+  reactions: {
+    select: { emoji: true, userId: true },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+  },
 
   replyTo: {
     select: {
@@ -75,7 +84,8 @@ const MENTIONED_ATTENDEE_SELECT = {
  * the caller to have settled first.
  *
  * A deleted message, and a deleted message replied to, carry no text. The
- * delete erases it, and a row that still held some would serve none here.
+ * delete erases it, and a row that still held some would serve none here. A
+ * deleted message likewise serves no reactions (#1548).
  * A message replied to whose id is in `unreadable`, one the caller has found
  * the reader may not read, carries no text and no author: only its id, its
  * place in the chat and its revision, so a reply still shows what it answers.
@@ -108,6 +118,7 @@ export async function toChatMessageDtos(
     replyTo: toReplyTo(row.replyTo, unreadable),
     occurrence: toOccurrenceTag(row),
     mentions: mentioned[index].flatMap((userId) => attendees.get(userId) ?? []),
+    reactions: toReactions(row),
     clientRequestId: row.clientRequestId,
     createdAt: row.createdAt,
     editedAt: row.editedAt,
@@ -118,6 +129,31 @@ export async function toChatMessageDtos(
 /** A message's text, or null once it is deleted, whatever its row still holds. */
 function shownBody(message: Pick<ChatMessageRow, 'body' | 'deletedAt'>): string | null {
   return message.deletedAt === null ? message.body : null;
+}
+
+/**
+ * A message's reactions by emoji, each with who reacted with it, or none once
+ * it is deleted (#1548). The rows come oldest first, so the emoji are in the
+ * order each was first reacted with, and so are the users under one.
+ */
+function toReactions({ deletedAt, reactions }: Pick<ChatMessageRow, 'deletedAt' | 'reactions'>): ChatReactionDto[] {
+  if (deletedAt !== null) {
+    return [];
+  }
+
+  const byEmoji = new Map<string, string[]>();
+
+  for (const { emoji, userId } of reactions) {
+    const userIds = byEmoji.get(emoji);
+
+    if (userIds === undefined) {
+      byEmoji.set(emoji, [userId]);
+    } else {
+      userIds.push(userId);
+    }
+  }
+
+  return [...byEmoji].map(([emoji, userIds]) => ({ emoji, userIds }));
 }
 
 /** Null for an author whose account is deleted, which leaves the message with no name on it (#1277). */

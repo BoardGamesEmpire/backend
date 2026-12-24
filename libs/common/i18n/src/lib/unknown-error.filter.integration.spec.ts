@@ -17,7 +17,7 @@ import { Test } from '@nestjs/testing';
 import { IsString } from 'class-validator';
 import type { NextFunction, Request, Response } from 'express';
 import { I18nModule, I18nService, I18nValidationExceptionFilter, I18nValidationPipe } from 'nestjs-i18n';
-import { I18nExceptionFilter } from './i18n-exception.filter';
+import { I18nExceptionFilter, WITHHELD_REQUEST_ADDRESS } from './i18n-exception.filter';
 import { LocaleResolutionService } from './locale-resolution.service';
 import { FALLBACK_LOCALE } from './locale.constants';
 import type { SupportedLocalesService } from './supported-locales.service';
@@ -115,6 +115,11 @@ describe('UnknownErrorFilter (integration, #527)', () => {
       controllers: [TestController],
       providers: [
         { provide: AuditContextService, useValue: { getLocale } },
+        // Stands in for the api's list of routes whose last segment is withheld.
+        {
+          provide: WITHHELD_REQUEST_ADDRESS,
+          useValue: (address: string) => (address.startsWith('/languages/private') ? '[withheld]' : undefined),
+        },
         // The real header lookup, which reads no database.
         { provide: LocaleResolutionService, useValue: new LocaleResolutionService({} as never, supportedLocales) },
         // The api's order (apps/api app.module.ts). Nest tries global filters
@@ -382,6 +387,17 @@ describe('UnknownErrorFilter (integration, #527)', () => {
         "Refused a request the server couldn't read (400): Failed to decode param '%FF'",
       );
       expect(logged).not.toHaveBeenCalled();
+    });
+
+    // The part that can't be decoded is what a log line would otherwise repeat.
+    it('names no part of a path whose segment is withheld (#1548)', async () => {
+      const res = await fetch(await url('/languages/private-%F0%9F%A6%A9%FF'));
+
+      expect(res.status).toBe(400);
+      expect(warned).toHaveBeenCalledTimes(1);
+      expect(warned).toHaveBeenCalledWith(
+        "Refused a request the server couldn't read (400): Failed to decode param '[withheld]'",
+      );
     });
 
     // In the api the path is first decoded to match a wildcard route registered

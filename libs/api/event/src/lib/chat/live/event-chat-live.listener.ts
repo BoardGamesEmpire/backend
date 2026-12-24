@@ -5,13 +5,19 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { ChatMessageService } from '../chat-message.service';
 import { ChatEvents } from '../constants';
-import type { ChatMessageDeletedEvent, ChatMessageEditedEvent, ChatMessageSentEvent } from '../events/chat.events';
+import type {
+  ChatMessageDeletedEvent,
+  ChatMessageEditedEvent,
+  ChatMessageSentEvent,
+  ChatReactionChangedEvent,
+} from '../events/chat.events';
 import { ChatLiveFrames, eventChatTopic } from './event-chat-live.constants';
 
 /**
  * Publishes each chat message to its event chat's live topic as it is sent,
- * edited or deleted (#1546). The frame is the message itself, as the REST
- * routes serve it, since everyone the live topic admits reads all of it.
+ * edited or deleted, or its reactions change (#1546, #1548). The frame is the
+ * message itself, as the REST routes serve it, since everyone the live topic
+ * admits reads all of it.
  *
  * It reads the message again and publishes what the row holds then, so a
  * frame built after a delete has committed carries none of the text it erased,
@@ -26,8 +32,8 @@ import { ChatLiveFrames, eventChatTopic } from './event-chat-live.constants';
  * The write has committed and been answered by then, so a failure to read or
  * to publish is one warning, naming the message and never its text. A client
  * that missed a frame catches up over REST: the history's `after` brings the
- * messages it lacks, and reading again the pages it holds brings the edits and
- * deletes, which move no sequence (#1545).
+ * messages it lacks, and reading again the pages it holds brings the edits,
+ * reaction changes and deletes, which move no sequence (#1545).
  */
 @Injectable()
 export class EventChatLiveListener {
@@ -46,6 +52,11 @@ export class EventChatLiveListener {
   @OnEvent(ChatEvents.MessageEdited, { async: true })
   async handleEdited(event: ChatMessageEditedEvent): Promise<void> {
     await this.publish(ChatLiveFrames.MessageEdited, event.after);
+  }
+
+  @OnEvent(ChatEvents.ReactionChanged, { async: true })
+  async handleReactionChanged(event: ChatReactionChangedEvent): Promise<void> {
+    await this.publish(ChatLiveFrames.ReactionChanged, event.after);
   }
 
   @OnEvent(ChatEvents.MessageSent, { async: true })

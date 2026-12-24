@@ -22,6 +22,10 @@ const chatMessagesPath = (eventId: string) => `${EVENTS_PATH}/${eventId}/chat/me
 /** `/api/events/:eventId/chat/messages/:messageId`: where one chat message is edited and deleted. */
 const chatMessagePath = (eventId: string, messageId: string) => `${chatMessagesPath(eventId)}/${messageId}`;
 
+/** `/api/events/:eventId/chat/messages/:messageId/reactions/:emoji`, the emoji percent-encoded (#1548). */
+const chatReactionPath = (eventId: string, messageId: string, emoji: string) =>
+  `${chatMessagePath(eventId, messageId)}/reactions/${encodeURIComponent(emoji)}`;
+
 /**
  * A word no other text holds, for a message whose text must be followed: a
  * test that looks for it and finds none can't have missed another spelling.
@@ -79,6 +83,9 @@ export interface EventChatClient {
   /** The page of history, failing the test unless the read answers 200. */
   page(caller: Caller, eventId: string, query?: ChatHistoryQuery): Promise<ChatHistoryWire>;
 
+  /** `PUT /api/events/:eventId/chat/messages/:messageId/reactions/:emoji`. */
+  react(caller: Caller, eventId: string, messageId: string, emoji: string): request.Test;
+
   /** `DELETE /api/events/:eventId/attendees/:attendeeId`: a host taking an attendee out of the event. */
   removeAttendee(caller: Caller, eventId: string, attendeeId: string): request.Test;
 
@@ -99,6 +106,9 @@ export interface EventChatClient {
 
   /** The sentence the unmute answers, failing the test unless it answers 200. */
   unmuted(caller: Caller, eventId: string, attendeeId: string): Promise<string>;
+
+  /** `DELETE /api/events/:eventId/chat/messages/:messageId/reactions/:emoji`. */
+  unreact(caller: Caller, eventId: string, messageId: string, emoji: string): request.Test;
 }
 
 export function createEventChatClient(baseUrl: string): EventChatClient {
@@ -146,6 +156,10 @@ export function createEventChatClient(baseUrl: string): EventChatClient {
     mutes,
     mutesHolding: async (caller, eventId) =>
       chatMutesEnvelope(await mutes(caller, eventId).expect(200), 'GET /api/events/:eventId/chat/mutes'),
+    react: (caller, eventId, messageId, emoji) =>
+      request(baseUrl)
+        .put(chatReactionPath(eventId, messageId, emoji))
+        .set(caller.headers),
     removeAttendee: (caller, eventId, attendeeId) =>
       request(baseUrl)
         .delete(`${attendeesPath(eventId)}/${attendeeId}`)
@@ -161,6 +175,10 @@ export function createEventChatClient(baseUrl: string): EventChatClient {
         await unmute(caller, eventId, attendeeId).expect(200),
         'DELETE /api/events/:eventId/chat/mutes/:attendeeId',
       ),
+    unreact: (caller, eventId, messageId, emoji) =>
+      request(baseUrl)
+        .delete(chatReactionPath(eventId, messageId, emoji))
+        .set(caller.headers),
     transition: (caller, eventId, action) =>
       request(baseUrl).post(`${EVENTS_PATH}/${eventId}/${action}`).set(caller.headers).send({}),
   };

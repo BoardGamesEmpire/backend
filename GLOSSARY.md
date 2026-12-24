@@ -597,6 +597,9 @@ _Avoid_: event messages, group chat
 **Chat message**:
 One message in an event chat. When it is deleted, a placeholder stays in its place and its text is erased.
 
+**Reaction**:
+One emoji a user puts on a chat message. Deleting the message erases its reactions.
+
 **Mention**:
 A chat message's naming of a user by `<@id>`, kept only for a user who can read the chat.
 _Avoid_: tag (that is the occurrence tag)
@@ -899,7 +902,7 @@ A copy or rating change the user says never happened. It counts as neither owned
 _Avoid_: deleted, or retracted, in prose. Code names it `retractedAt` and the `retraction` routes.
 
 **Revision**:
-An earlier state kept when something changes: a house rule's earlier wording, and the earlier values of a copy or rating change the user edited. A chat message keeps no earlier state: its revision is a number, raised by each edit and delete, that tells which of two copies of the message is newer.
+An earlier state kept when something changes: a house rule's earlier wording, and the earlier values of a copy or rating change the user edited. A chat message keeps no earlier state: its revision is a number, raised by each edit, reaction change and delete, that tells which of two copies of the message is newer.
 _Avoid_: version, for a revision
 
 **Loan**:

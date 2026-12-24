@@ -114,6 +114,24 @@ export class ChatMentionDto {
   displayName!: string | null;
 }
 
+/** One emoji on a chat message, and who reacted with it (#1548). */
+export class ChatReactionDto {
+  @ApiProperty({
+    description:
+      'The emoji, in the one form the server stores, which may not be the way it was sent: match on what the server ' +
+      'returns.',
+  })
+  emoji!: string;
+
+  @ApiProperty({
+    type: [String],
+    description:
+      "The ids of the users who reacted with it, in the order they did. A user who isn't in the event's attendees " +
+      'has no name to show.',
+  })
+  userIds!: string[];
+}
+
 /**
  * A chat message as every reader of its event chat is served it (#1545).
  * Nothing in it depends on who reads it, so one copy serves a page of history
@@ -139,10 +157,11 @@ export class ChatMessageDto {
     type: 'integer',
     format: 'int32',
     description:
-      'The revision of this copy of the message: 1 as sent, and higher after every edit and delete. Keep whichever ' +
-      'copy has the higher revision, whatever order copies arrive in. Of two with the same revision, keep the one ' +
-      "that arrived last: deleting the author's account, or removing the occurrence the message was sent from, " +
-      'changes the message and not its revision.',
+      'The revision of this copy of the message: 1 as sent, and higher after every edit, reaction change and ' +
+      'delete. Keep whichever copy has the higher revision, whatever order copies arrive in. Of two with the same ' +
+      'revision, keep the one that arrived last: deleting an account removes its name as the author and its ' +
+      'reactions, and removing the occurrence the message was sent from changes its tag, and none of these raises ' +
+      'the revision.',
   })
   revision!: number;
 
@@ -185,6 +204,14 @@ export class ChatMessageDto {
       `${MAX_CHAT_MENTIONS} for one message. Empty for a deleted message.`,
   })
   mentions!: ChatMentionDto[];
+
+  @ApiProperty({
+    type: [ChatReactionDto],
+    description:
+      "The message's reactions, one entry for each emoji, in the order each was first reacted with. Empty for a " +
+      'deleted message, whose delete erases them.',
+  })
+  reactions!: ChatReactionDto[];
 
   @ApiProperty({
     type: String,

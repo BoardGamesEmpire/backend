@@ -47,13 +47,14 @@ import { allowsEveryHost, createHostRule } from './app/lib/host-rule';
 import { createOperationalGate, OPERATIONAL_PATHS } from './app/lib/operational-gate';
 import { createSourceRule } from './app/lib/operational-sources';
 import { allOf, createOriginCheck } from './app/lib/origin-check';
-import { PATHS_WITHOUT_QUERY } from './app/lib/paths-without-query';
+import { PATHS_WITHOUT_LAST_SEGMENT, PATHS_WITHOUT_QUERY } from './app/lib/paths-without-query';
 import { RouteValidationPipe } from './app/lib/route-validation.pipe';
 import { createSecurityHeaders } from './app/lib/security-headers';
 
 // The paths name feature-lib routes, imported above, so they reach the SDK
-// only now; no request is served before the app listens (#935).
+// only now; no request is served before the app listens (#935, #1548).
 otel.withholdQueryFor(PATHS_WITHOUT_QUERY);
+otel.withholdLastSegmentFor(PATHS_WITHOUT_LAST_SEGMENT);
 
 async function bootstrap() {
   const LOGGER_CONTEXT = 'Bootstrap';

@@ -12,6 +12,7 @@ import type { Socket } from 'socket.io-client';
 import request from 'supertest';
 import { createEventChatClient, freshMarker } from '../event/event-chat-request';
 import type { ChatMessageWire } from '../event/event-chat-wire';
+import { chatMessageEnvelope } from '../event/event-chat-wire';
 import { hoursFromNow } from '../event/event-fixtures';
 import { inviteAndAccept } from '../event/event-join';
 import { attendeesPath, createEventClient, EVENTS_PATH } from '../event/event-request';
@@ -205,6 +206,33 @@ describe("an event chat's live topic (#1546)", () => {
       const reply = await created;
       expect(reply.data.replyTo).toMatchObject({ id: original.id, body: null });
       expect(JSON.stringify(reply)).not.toContain(marker);
+    });
+
+    it('brings a reaction change as REST answers it, and no frame for one repeated (#1548)', async () => {
+      const { host, participant, eventId } = await hostAndParticipant();
+      const sent = await chat.sent(host, eventId, 'Which game?');
+      const socket = await follower(participant, eventId);
+      const received = framesOn(socket);
+      const topic = eventChatTopic(eventId);
+      const answered = (response: request.Response) =>
+        chatMessageEnvelope(response, 'PUT or DELETE /api/events/:eventId/chat/messages/:messageId/reactions/:emoji');
+
+      const added = nextMessage(socket, ChatLiveFrames.ReactionChanged);
+      const reacted = answered(await chat.react(host, eventId, sent.id, '👍').expect(200));
+      expect(await added).toEqual({ topic, data: reacted });
+      expect(reacted).toMatchObject({ revision: 2, reactions: [{ emoji: '👍', userIds: [host.user.id] }] });
+
+      await chat.react(host, eventId, sent.id, '👍').expect(200);
+
+      // A later change's frame marks the end: the repeat came before it.
+      const removed = nextMessage(socket, ChatLiveFrames.ReactionChanged);
+      const unreacted = answered(await chat.unreact(host, eventId, sent.id, '👍').expect(200));
+      expect(await removed).toEqual({ topic, data: unreacted });
+      await sleep(1_000);
+
+      expect(
+        chatFramesIn(received).map(({ payload }) => (payload as LiveFrame<ChatMessageWire>).data.revision),
+      ).toEqual([2, 3]);
     });
 
     it('brings no second frame for a send that is repeated', async () => {

@@ -117,7 +117,7 @@ export function chatMessageNotFound(): CodedHttpException {
   );
 }
 
-/** 409 for editing a message deleted since, whose placeholder has no text to edit (#1545). */
+/** 409 for editing, or reacting to, a message deleted since, whose placeholder takes neither (#1545, #1548). */
 export function chatMessageDeleted(): CodedHttpException {
   return new CodedHttpException(Http.Conflict, 'EVENT_CHAT_MESSAGE_DELETED', t('errors.event_chat.message_deleted'));
 }
@@ -133,6 +133,25 @@ export function chatTooManyMentions(max: number): CodedHttpException {
     Http.BadRequest,
     'EVENT_CHAT_TOO_MANY_MENTIONS',
     t('errors.event_chat.too_many_mentions', { max }),
+    { fields: { max } },
+  );
+}
+
+/** 400 for a reaction that isn't a single emoji the server knows (#1548). */
+export function chatReactionInvalid(): CodedHttpException {
+  return new CodedHttpException(
+    Http.BadRequest,
+    'EVENT_CHAT_REACTION_INVALID',
+    t('errors.event_chat.reaction_invalid'),
+  );
+}
+
+/** 409 for a new emoji on a message that holds `max` different ones already. The limit is kept as a field (#1548). */
+export function chatTooManyReactions(max: number): CodedHttpException {
+  return new CodedHttpException(
+    Http.Conflict,
+    'EVENT_CHAT_TOO_MANY_REACTIONS',
+    t('errors.event_chat.too_many_reactions', { max }),
     { fields: { max } },
   );
 }

@@ -9,6 +9,7 @@ import request from 'supertest';
 import type { LogDestination } from './base-pino.options';
 import {
   buildBasePinoOptions,
+  buildLastSegmentWithholder,
   buildRequestSerializer,
   normalizeRequestPath,
   resolvePinoLevel,
@@ -414,5 +415,147 @@ describe('buildRequestSerializer (#935)', () => {
 
     expect(req.url).toBe('/api/games?search=catan');
     expect(req.query).toEqual({ search: 'catan' });
+  });
+});
+
+/** A route whose last segment is withheld, and requests to it as `req.url` holds them. */
+const REACTION_ROUTE = '/api/events/:eventId/chat/messages/:messageId/reactions/:emoji';
+const REACTIONS = '/api/events/e1/chat/messages/m1/reactions';
+
+describe('buildLastSegmentWithholder (#1548)', () => {
+  const withhold = buildLastSegmentWithholder([REACTION_ROUTE]);
+  const WITHHELD = `${REACTIONS}/[withheld]`;
+
+  it.each([
+    ['the path as sent', `${REACTIONS}/%F0%9F%91%8D`, WITHHELD],
+    ['a segment not encoded at all', `${REACTIONS}/👍`, WITHHELD],
+    ['a trailing slash', `${REACTIONS}/%F0%9F%91%8D/`, WITHHELD],
+    ['several trailing slashes', `${REACTIONS}/%F0%9F%91%8D///`, WITHHELD],
+    ['bytes that are no valid percent-encoding', `${REACTIONS}/%E0%A4%A`, WITHHELD],
+    ['an encoded slash', `${REACTIONS}/%F0%9F%91%8D%2Fmore`, WITHHELD],
+    ['a query string', `${REACTIONS}/%F0%9F%91%8D?again=%F0%9F%91%8D`, WITHHELD],
+    ['a fragment', `${REACTIONS}/%F0%9F%91%8D#%F0%9F%91%8D`, WITHHELD],
+    ['an absolute-form target', `http://api.example:3000${REACTIONS}/%F0%9F%91%8D?q=1`, WITHHELD],
+    ['a backslash Express reads as a slash', `http://api.example${REACTIONS}\\%F0%9F%91%8D`, WITHHELD],
+    // Express keeps a backslash in a plain path, as part of its segment.
+    ['a backslash in the segment', `${REACTIONS}/x\\%F0%9F%91%8D`, WITHHELD],
+    [
+      'a backslash in an id',
+      '/api/events/a\\b/chat/messages/m1/reactions/%F0%9F%91%8D',
+      '/api/events/a\\b/chat/messages/m1/reactions/[withheld]',
+    ],
+    [
+      'dot segments for ids, which a URL parser would resolve away',
+      '/api/events/%2E%2E/chat/messages/../reactions/%F0%9F%91%8D',
+      '/api/events/%2E%2E/chat/messages/../reactions/[withheld]',
+    ],
+    [
+      'other letter case',
+      '/API/Events/e1/CHAT/messages/m1/Reactions/%f0%9f%91%8d',
+      '/API/Events/e1/CHAT/messages/m1/Reactions/[withheld]',
+    ],
+  ])('withholds the last segment of %s', (_, address, expected) => {
+    expect(withhold(address)).toBe(expected);
+  });
+
+  it.each([
+    ['another route', '/api/events/e1/chat/messages/m1'],
+    ['the collection, with no last segment', REACTIONS],
+    ['the collection with a trailing slash', `${REACTIONS}/`],
+    ['a segment more', `${REACTIONS}/%F0%9F%91%8D/more`],
+    ['a segment before', `/stray${REACTIONS}/%F0%9F%91%8D`],
+    ['an empty id', '/api/events//chat/messages/m1/reactions/%F0%9F%91%8D'],
+    // What a span's `http.route` holds names no request's data.
+    ['the route as it is written', REACTION_ROUTE],
+    ['a bare slash', '/'],
+    ['a query that looks like the route', `/api/games?from=${REACTIONS}/x`],
+    ['nothing', ''],
+  ])('leaves %s alone', (_, address) => {
+    expect(withhold(address)).toBeUndefined();
+  });
+
+  it('withholds nothing when no route is listed', () => {
+    expect(buildLastSegmentWithholder([])(`${REACTIONS}/x`)).toBeUndefined();
+  });
+
+  // Every request's path passes through here, so a path at the request line's
+  // limit must cost no more than its length.
+  it('answers a long path of slashes, and of segments, at once', () => {
+    const started = process.hrtime.bigint();
+
+    for (let call = 0; call < 100; call++) {
+      withhold(`${'/'.repeat(16_384)}x`);
+      withhold(`/${'a/'.repeat(8_192)}`);
+      withhold(`/${'a\\'.repeat(8_192)}`);
+    }
+
+    // Some 3 MB read in all; a quadratic scan of one such path alone takes 90 ms.
+    expect(Number(process.hrtime.bigint() - started) / 1e6).toBeLessThan(1_000);
+  });
+});
+
+describe('buildRequestSerializer, a withheld last segment (#1548)', () => {
+  const EMOJI = '%F0%9F%A6%A9';
+
+  let server: http.Server;
+  let lines: string[];
+
+  beforeEach(() => {
+    lines = [];
+    const sink = new Writable({
+      write(chunk, _encoding, done) {
+        lines.push(String(chunk));
+        done();
+      },
+    });
+    const httpLogger = pinoHttp({
+      logger: pino(optionsWithoutTransport(), sink),
+      serializers: {
+        req: buildRequestSerializer({ pathsWithoutLastSegment: [REACTION_ROUTE], pathsWithoutQuery: [] }),
+      },
+    });
+
+    server = http.createServer((req, res) => {
+      // Express sets `query` and the decoded `params`; the bare http server
+      // stands in for it. Both repeat what the path holds.
+      Object.assign(req, { query: { again: '🦩' }, params: { path: ['reactions', '🦩'] } });
+      httpLogger(req, res);
+      res.end();
+    });
+  });
+
+  afterEach(() => {
+    server.close();
+  });
+
+  const logged = async (): Promise<string> => {
+    for (let attempt = 0; attempt < 100 && !lines.join('').includes('request completed'); attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+
+    return lines.join('');
+  };
+
+  it('logs a matching request with no trace of the segment, its params or its query', async () => {
+    await request(server).put(`${REACTIONS}/${EMOJI}?again=${EMOJI}`);
+
+    const output = await logged();
+    const { req } = JSON.parse(output.trim()) as { req: Record<string, unknown> };
+
+    expect(req['url']).toBe(`${REACTIONS}/[withheld]`);
+    expect(req).not.toHaveProperty('params');
+    expect(req).not.toHaveProperty('query');
+    expect(output).not.toContain(EMOJI);
+    expect(output).not.toContain('🦩');
+  });
+
+  it('logs any other request as it came, params and query included', async () => {
+    await request(server).get('/api/games?search=catan');
+
+    const { req } = JSON.parse((await logged()).trim()) as { req: Record<string, unknown> };
+
+    expect(req['url']).toBe('/api/games?search=catan');
+    expect(req['params']).toEqual({ path: ['reactions', '🦩'] });
+    expect(req['query']).toEqual({ again: '🦩' });
   });
 });

@@ -62,9 +62,11 @@ jest.mock('@opentelemetry/sdk-metrics', () => {
   };
 });
 
+import { getNodeAutoInstrumentations } from '@opentelemetry/auto-instrumentations-node';
 import { PeriodicExportingMetricReader } from '@opentelemetry/sdk-metrics';
 import { NodeSDK } from '@opentelemetry/sdk-node';
 import { BatchSpanProcessor } from '@opentelemetry/sdk-trace';
+import type { IncomingMessage } from 'node:http';
 import { noopActorContextProvider } from '../processors/actor-context-provider';
 import { ActorSpanProcessor } from '../processors/actor-span.processor';
 import { QueryWithholdingSpanProcessor } from '../processors/query-withholding.span-processor';
@@ -80,6 +82,7 @@ interface CapturedSdkConfig {
 }
 
 const NodeSDKMock = NodeSDK as unknown as jest.Mock;
+const autoInstrumentationsMock = getNodeAutoInstrumentations as jest.Mock;
 const BatchSpanProcessorMock = BatchSpanProcessor as unknown as jest.Mock;
 const PeriodicReaderMock = PeriodicExportingMetricReader as unknown as jest.Mock;
 const HttpExporterMock = jest.requireMock('@opentelemetry/exporter-trace-otlp-http').OTLPTraceExporter as jest.Mock;
@@ -169,6 +172,30 @@ describe('initOtel', () => {
       handle.withholdQueryFor(['/api/users/me/upstream-accounts/steam/return']);
 
       expect(withhold).toHaveBeenCalledWith(['/api/users/me/upstream-accounts/steam/return']);
+    });
+
+    it("hands the handle's withheld routes to the QueryWithholdingSpanProcessor (#1548)", () => {
+      const handle = initOtel(baseConfig);
+      const [queryWithholding] = lastSdkConfig().spanProcessors as [QueryWithholdingSpanProcessor];
+      const withhold = jest.spyOn(queryWithholding, 'withholdLastSegmentFor');
+
+      handle.withholdLastSegmentFor(['/api/reactions/:emoji']);
+
+      expect(withhold).toHaveBeenCalledWith(['/api/reactions/:emoji']);
+    });
+
+    it("has the HTTP instrumentation start a withheld request's span with its path withheld (#1548)", () => {
+      const handle = initOtel(baseConfig);
+      handle.withholdLastSegmentFor(['/api/reactions/:emoji']);
+      const [[configured]] = autoInstrumentationsMock.mock.calls as [
+        [Record<string, { startIncomingSpanHook: (request: IncomingMessage) => unknown }>],
+      ];
+
+      const attributes = configured['@opentelemetry/instrumentation-http'].startIncomingSpanHook({
+        url: '/api/reactions/%F0%9F%91%8D',
+      } as IncomingMessage);
+
+      expect(attributes).toEqual({ 'url.path': '/api/reactions/[withheld]' });
     });
 
     it('does NOT register a BatchSpanProcessor when no OTLP endpoint is set', () => {

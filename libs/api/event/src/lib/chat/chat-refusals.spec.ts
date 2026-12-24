@@ -22,9 +22,11 @@ import {
   chatMuteNotAllowed,
   chatNotAuthor,
   chatOccurrenceNotFound,
+  chatReactionInvalid,
   chatReadRefusal,
   chatReplyNotFound,
   chatTooManyMentions,
+  chatTooManyReactions,
   requireChatReader,
   requireChatUserId,
 } from './chat-refusals';
@@ -130,6 +132,26 @@ describe('the refusals of a message request (#1545)', () => {
     expect(refusal.getStatus()).toBe(400);
     expect(refusal.getResponse()).toEqual(
       body(400, 'EVENT_CHAT_TOO_MANY_MENTIONS', t('errors.event_chat.too_many_mentions', { max: 20 }), { max: 20 }),
+    );
+  });
+});
+
+describe('the refusals of a reaction request (#1548)', () => {
+  it('answers EVENT_CHAT_REACTION_INVALID with 400 and no fields', () => {
+    const refusal = chatReactionInvalid();
+
+    expect(refusal.getStatus()).toBe(400);
+    expect(refusal.getResponse()).toEqual(
+      body(400, 'EVENT_CHAT_REACTION_INVALID', t('errors.event_chat.reaction_invalid')),
+    );
+  });
+
+  it('answers EVENT_CHAT_TOO_MANY_REACTIONS with 409, naming the most different emoji a message holds', () => {
+    const refusal = chatTooManyReactions(20);
+
+    expect(refusal.getStatus()).toBe(409);
+    expect(refusal.getResponse()).toEqual(
+      body(409, 'EVENT_CHAT_TOO_MANY_REACTIONS', t('errors.event_chat.too_many_reactions', { max: 20 }), { max: 20 }),
     );
   });
 });

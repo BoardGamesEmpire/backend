@@ -1,4 +1,6 @@
-import { normalizeRequestPath } from '@bge/logger';
+import type { LastSegmentWithholder } from '@bge/logger';
+import { buildLastSegmentWithholder, normalizeRequestPath } from '@bge/logger';
+import type { Attributes } from '@opentelemetry/api';
 import type { Span, SpanProcessor } from '@opentelemetry/sdk-trace';
 
 /**
@@ -15,8 +17,20 @@ const QUERY_ATTRIBUTE = 'url.query';
 /** Where a span's request path is read from, the attribute that holds it alone first. */
 const PATH_ATTRIBUTES = ['url.path', ...ADDRESS_ATTRIBUTES] as const;
 
+/**
+ * Every attribute that can hold a request's path. `http.route` names a route's
+ * pattern, except on a span the router instrumentation starts for a middleware
+ * mounted with a wildcard, where it holds the path that wildcard matched.
+ */
+const LAST_SEGMENT_ATTRIBUTES = [...PATH_ATTRIBUTES, 'http.route'] as const;
+
 /** `address` up to its query string. */
 const withoutQuery = (address: string): string => address.split('?', 1)[0] ?? address;
+
+/** The Span API sets attributes but has no way to remove one. */
+function removeQuery(span: Span): void {
+  Reflect.deleteProperty(span.attributes, QUERY_ATTRIBUTE);
+}
 
 /**
  * The request path a span records, from an absolute address or a path, or
@@ -38,25 +52,30 @@ function requestPath(span: Span): string | undefined {
 }
 
 /**
- * OpenTelemetry {@link SpanProcessor} that keeps a request's query string out
- * of the spans for the paths it is told to withhold it for, as the api's
- * request log does (#935). The Steam sign-in's return carries the SteamID in
- * its query, and unlinking deletes the SteamID, so it must not stay in a
- * trace backend either.
+ * OpenTelemetry {@link SpanProcessor} that keeps parts of a request's address
+ * out of the spans, as the api's request log does:
+ *
+ * - The query string, for the paths it is told to withhold it for. The Steam
+ *   sign-in's return carries the SteamID in its query, and unlinking deletes
+ *   the SteamID, so it must not stay in a trace backend either (#935).
+ * - The last segment, and the query, for the routes it is told to withhold
+ *   them for. A reaction's route ends in the emoji the caller chose (#1548).
  *
  * The instrumentations record the address as the span starts, so `onStart`
- * rewrites each address attribute to its path and removes `url.query`. The
- * span is the SDK's own, still open, and nothing reads its attributes before
- * the export processors see the span end. It runs first, ahead of every
- * other processor.
+ * rewrites each attribute that holds one and removes `url.query`. The span is
+ * the SDK's own, still open, and nothing reads its attributes before the
+ * export processors see the span end. It runs first, ahead of every other
+ * processor.
  *
- * The paths are added after the SDK starts, through
- * {@link withholdQueryFor}: the list names routes from feature libs, and
- * importing those before the SDK starts would leave the modules they load
+ * The paths are added after the SDK starts, through {@link withholdQueryFor}
+ * and {@link withholdLastSegmentFor}: the lists name routes from feature libs,
+ * and importing those before the SDK starts would leave the modules they load
  * uninstrumented. No request is served before the app adds them.
  */
 export class QueryWithholdingSpanProcessor implements SpanProcessor {
   private readonly paths = new Set<string>();
+  private readonly patterns: string[] = [];
+  private withholdLastSegment: LastSegmentWithholder = buildLastSegmentWithholder([]);
 
   /**
    * Withholds the query of a request to any of `paths`, global prefix
@@ -68,7 +87,66 @@ export class QueryWithholdingSpanProcessor implements SpanProcessor {
     }
   }
 
+  /**
+   * Withholds the last segment, and the query, of a request to any of the
+   * route `patterns`, global prefix included, from every span that starts from
+   * now on. See {@link buildLastSegmentWithholder}.
+   */
+  withholdLastSegmentFor(patterns: readonly string[]): void {
+    this.patterns.push(...patterns);
+    this.withholdLastSegment = buildLastSegmentWithholder(this.patterns);
+  }
+
+  /**
+   * The attributes the HTTP instrumentation's server span starts with in place
+   * of its own, for a request whose last segment is withheld. It reads
+   * `url.path` through a URL parser, which resolves dot segments, so an id of
+   * `%2E%2E` would leave no route for `onStart` to match.
+   */
+  incomingRequestAttributes(url: string | undefined): Attributes {
+    const withheld = url === undefined ? undefined : this.withholdLastSegment(url);
+
+    return withheld === undefined ? {} : { 'url.path': withheld };
+  }
+
   onStart(span: Span): void {
+    this.withholdSegmentOf(span);
+    this.withholdQueryOf(span);
+  }
+
+  onEnd(): void {
+    // No-op: what is withheld is gone from the span once it starts.
+  }
+
+  async shutdown(): Promise<void> {
+    // No buffered state to flush.
+  }
+
+  async forceFlush(): Promise<void> {
+    // No buffered state to flush.
+  }
+
+  private withholdSegmentOf(span: Span): void {
+    let withheldAny = false;
+    for (const key of LAST_SEGMENT_ATTRIBUTES) {
+      const value = span.attributes[key];
+      if (typeof value !== 'string') {
+        continue;
+      }
+
+      const withheld = this.withholdLastSegment(value);
+      if (withheld !== undefined) {
+        span.setAttribute(key, withheld);
+        withheldAny = true;
+      }
+    }
+
+    if (withheldAny) {
+      removeQuery(span);
+    }
+  }
+
+  private withholdQueryOf(span: Span): void {
     if (this.paths.size === 0) {
       return;
     }
@@ -85,19 +163,6 @@ export class QueryWithholdingSpanProcessor implements SpanProcessor {
       }
     }
 
-    // The Span API sets attributes but has no way to remove one.
-    Reflect.deleteProperty(span.attributes, QUERY_ATTRIBUTE);
-  }
-
-  onEnd(): void {
-    // No-op: the query is gone from the span once it starts.
-  }
-
-  async shutdown(): Promise<void> {
-    // No buffered state to flush.
-  }
-
-  async forceFlush(): Promise<void> {
-    // No buffered state to flush.
+    removeQuery(span);
   }
 }

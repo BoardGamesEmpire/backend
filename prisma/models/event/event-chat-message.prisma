@@ -18,12 +18,13 @@ model EventChatMessage {
   // EventChatCounter, so a client can page and spot gaps by number (#1543).
   sequence Int
 
-  // Increased by the database on every edit and delete, so of two copies of a
-  // message the one with the higher revision is the newer, whatever order
-  // they arrive in. `editedAt` is an app clock's and can't order two edits
-  // (#1546). The SET NULL keys on the author and the occurrence don't raise
-  // it, so two copies with one revision can differ in those, and the one that
-  // arrived last is kept.
+  // Increased by the database on every edit, reaction change and delete, so of
+  // two copies of a message the one with the higher revision is the newer,
+  // whatever order they arrive in. `editedAt` is an app clock's and can't
+  // order two edits (#1546). The SET NULL keys on the author and the
+  // occurrence, and the cascade that removes a deleted account's reactions,
+  // don't raise it, so two copies with one revision can differ in those, and
+  // the one that arrived last is kept.
   revision Int @default(1)
 
   // Null once the message is deleted: its text is erased and the row

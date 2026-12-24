@@ -8,7 +8,8 @@ import { ResourceType } from '../client';
  * Admin and a Moderator read an event chat only as its attendees.
  * `AbilityFactory` enforces the list in every ability but the system actor's.
  *
- * A chat reaction's type joins the list when reactions get one (#1548).
+ * A chat reaction has no resource type of its own. It is served only with its
+ * message, so the message's entry covers it (#1548).
  */
 export const ATTENDANCE_ONLY_RESOURCE_TYPES: readonly ResourceType[] = [ResourceType.EventChatMessage];
 

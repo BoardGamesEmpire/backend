@@ -129,10 +129,28 @@ export function buildBasePinoOptions(
 /** The character code of `/`. */
 const SLASH = 0x2f;
 
+/** Stands in a log line or a trace span for a path segment that is withheld (#1548). */
+const WITHHELD_SEGMENT = '[withheld]';
+
+/**
+ * Answers the path of `address` with its last segment withheld, when it names a
+ * request to one of the routes it was built with, or undefined for any other.
+ * `address` is a path or an absolute URL, as `req.url` and a span's attributes
+ * hold one. The answer has no origin, query or fragment.
+ */
+export type LastSegmentWithholder = (address: string) => string | undefined;
+
 /**
  * Options for {@link buildRequestSerializer}.
  */
 export interface RequestSerializerOptions {
+  /**
+   * Route patterns, global prefix included (`/api/things/:thingId/:name`),
+   * whose last segment never reaches a log line. See
+   * {@link buildLastSegmentWithholder}.
+   */
+  readonly pathsWithoutLastSegment?: readonly string[];
+
   /**
    * Request paths, global prefix included (`/api/...`), whose query string
    * never reaches a log line. The caller supplies them, so this lib imports
@@ -155,29 +173,121 @@ export interface RequestSerializerOptions {
  * limit, held the event loop for about 90 ms, twice per request (#935).
  */
 export function normalizeRequestPath(path: string): string {
+  return withoutTrailingSlashes(path).toLowerCase() || '/';
+}
+
+function withoutTrailingSlashes(path: string): string {
   let end = path.length;
   while (end > 0 && path.charCodeAt(end - 1) === SLASH) {
     end -= 1;
   }
 
-  return path.slice(0, end).toLowerCase() || '/';
+  return path.slice(0, end);
 }
 
 /**
- * Returns a pino-http `req` serializer that logs only the path, with no
- * `query` object, for a request to one of `pathsWithoutQuery`; every other
- * request is logged unchanged. pino-http logs `req.url` as the original URL,
- * query string included, so a route whose query carries an identifier the
- * user can later delete (the Steam sign-in answer carries the SteamID, and
- * unlinking deletes it) keeps it out of the logs this way (#935).
+ * `target` without an absolute URL's scheme and host, and without trailing
+ * slashes.
+ */
+function pathWithoutOrigin(target: string): string {
+  const scheme = target.startsWith('/') ? -1 : target.indexOf('://');
+  if (scheme === -1) {
+    return withoutTrailingSlashes(target);
+  }
+
+  const path = target.indexOf('/', scheme + '://'.length);
+
+  return path === -1 ? '' : withoutTrailingSlashes(target.slice(path));
+}
+
+/**
+ * The paths Express may route `address` by, with no query or fragment. Express
+ * reads a backslash as a slash in an absolute URL, or in a path holding `#` or
+ * whitespace, and keeps it as part of its segment in any other, so an address
+ * holding one has both readings. Dot segments stay, since Express routes them
+ * as they are sent.
+ */
+function routedPaths(address: string): readonly string[] {
+  const target = address.split(/[?#]/, 1)[0] ?? '';
+  const readings = target.includes('\\') ? [target, target.replaceAll('\\', '/')] : [target];
+
+  return readings.map(pathWithoutOrigin);
+}
+
+/**
+ * Builds the matcher for routes whose last segment holds what may be neither
+ * logged nor traced, the emoji a reaction's route ends in (#1548). A segment of
+ * a pattern that starts with `:` matches any segment that isn't empty, so a
+ * segment that is no valid percent-encoding is withheld too. The others match
+ * as Express matches them: in any letter case, and only as they are written,
+ * not percent-encoded. A route named by its own pattern, as a span's
+ * `http.route` names it, holds nothing of a request and is left alone.
+ *
+ * Where it can't tell whether Express would route an address, it withholds. A
+ * request with repeated trailing slashes, or a backslash for the last slash,
+ * may reach no route and is withheld all the same: what the segment holds is
+ * the same text, and an address that was matched too narrowly would log it.
+ *
+ * Every request's path passes through here, so it is split and compared
+ * segment by segment, at a cost linear in its length (see
+ * {@link normalizeRequestPath}).
+ */
+export function buildLastSegmentWithholder(patterns: readonly string[]): LastSegmentWithholder {
+  const routes = patterns.map((pattern) => normalizeRequestPath(pattern).split('/'));
+
+  return (address) => {
+    if (routes.length === 0) {
+      return undefined;
+    }
+
+    const path = routedPaths(address).find((reading) => namesOne(routes, reading.toLowerCase().split('/')));
+
+    return path === undefined ? undefined : `${path.slice(0, path.lastIndexOf('/') + 1)}${WITHHELD_SEGMENT}`;
+  };
+}
+
+/** Whether a path's `segments` are a request to one of `routes`, both in lower case. */
+function namesOne(routes: readonly (readonly string[])[], segments: readonly string[]): boolean {
+  return routes.some(
+    (route) =>
+      route.length === segments.length &&
+      route.at(-1) !== segments.at(-1) &&
+      route.every((part, at) => (part.startsWith(':') ? segments[at] !== '' : part === segments[at])),
+  );
+}
+
+/**
+ * Returns a pino-http `req` serializer that keeps parts of a request's address
+ * out of the logs. pino-http logs `req.url` as the original URL, query string
+ * included, and `req.query` and `req.params` hold the same text decoded.
+ *
+ * - A request to one of `pathsWithoutQuery` is logged by its path, with no
+ *   `query`: a route whose query carries an identifier the user can later
+ *   delete (the Steam sign-in answer carries the SteamID, and unlinking deletes
+ *   it) keeps it out this way (#935).
+ * - A request to a route in `pathsWithoutLastSegment` is logged by its path
+ *   with the last segment withheld, and with no `query` or `params`, which
+ *   would repeat it (#1548).
+ *
+ * Every other request is logged unchanged.
  */
 export function buildRequestSerializer({
+  pathsWithoutLastSegment = [],
   pathsWithoutQuery,
 }: RequestSerializerOptions): (req: SerializedRequest) => SerializedRequest {
   const unlogged = new Set(pathsWithoutQuery.map(normalizeRequestPath));
+  const withholdLastSegment = buildLastSegmentWithholder(pathsWithoutLastSegment);
 
   return (req) => {
     if (typeof req.url !== 'string') {
+      return req;
+    }
+
+    const withheld = withholdLastSegment(req.url);
+    if (withheld !== undefined) {
+      req.url = withheld;
+      Reflect.deleteProperty(req, 'params');
+      Reflect.deleteProperty(req, 'query');
       return req;
     }
 

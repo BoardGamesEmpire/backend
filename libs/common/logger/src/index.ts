@@ -1,8 +1,10 @@
 export {
   buildBasePinoOptions,
+  buildLastSegmentWithholder,
   buildRequestSerializer,
   normalizeRequestPath,
   resolvePinoLevel,
+  type LastSegmentWithholder,
   type LogDestination,
   type RequestSerializerOptions,
 } from './lib/base-pino.options';

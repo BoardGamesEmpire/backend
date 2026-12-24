@@ -40,6 +40,7 @@ const row = (overrides: Partial<ChatMessageRow> = {}): ChatMessageRow => ({
   deletedAt: null,
   author: ANA,
   replyTo: null,
+  reactions: [],
   ...overrides,
 });
 
@@ -76,6 +77,7 @@ describe('CHAT_MESSAGE_SELECT (#1545)', () => {
         'occurrenceLabel',
         'occurrenceStartDate',
         'occurrenceTagged',
+        'reactions',
         'replyTo',
         'revision',
         'sequence',
@@ -83,13 +85,21 @@ describe('CHAT_MESSAGE_SELECT (#1545)', () => {
     );
   });
 
-  it('names no relation of the event, the occurrence or the reactions', () => {
+  it('names no relation of the event or the occurrence', () => {
     expect(CHAT_MESSAGE_SELECT).not.toHaveProperty('event');
     expect(CHAT_MESSAGE_SELECT).not.toHaveProperty('occurrence');
-    expect(CHAT_MESSAGE_SELECT).not.toHaveProperty('reactions');
     expect(CHAT_MESSAGE_SELECT).not.toHaveProperty('replies');
     expect(CHAT_MESSAGE_SELECT.replyTo.select).not.toHaveProperty('event');
     expect(CHAT_MESSAGE_SELECT.replyTo.select).not.toHaveProperty('reactions');
+  });
+
+  // Only who reacted with what, oldest first, with the id to settle two made in
+  // one millisecond, so every read serves one order (#1548).
+  it('reads each reaction by its emoji and user, oldest first (#1548)', () => {
+    expect(CHAT_MESSAGE_SELECT.reactions).toEqual({
+      select: { emoji: true, userId: true },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
   });
 
   // The names and avatar that show with a user wherever they appear, and
@@ -145,6 +155,7 @@ describe('toChatMessageDtos (#1545)', () => {
         replyTo: null,
         occurrence: null,
         mentions: [],
+        reactions: [],
         clientRequestId: 'key-1',
         createdAt: SENT,
         editedAt: EDITED,
@@ -178,6 +189,45 @@ describe('toChatMessageDtos (#1545)', () => {
     const page = await view(row({ id: 'message-9', sequence: 9 }), row({ id: 'message-8', sequence: 8 }));
 
     expect(page.map(({ id }) => id)).toEqual(['message-9', 'message-8']);
+  });
+
+  describe('reactions (#1548)', () => {
+    const reaction = (emoji: string, userId: string) => ({ emoji, userId });
+
+    it('serves each emoji once, with who reacted with it, both in the order they first reacted', async () => {
+      const [message] = await view(
+        row({ reactions: [reaction('👍', 'ann'), reaction('❤️', 'bea'), reaction('👍', 'cal')] }),
+      );
+
+      expect(message.reactions).toEqual([
+        { emoji: '👍', userIds: ['ann', 'cal'] },
+        { emoji: '❤️', userIds: ['bea'] },
+      ]);
+    });
+
+    it('serves none for a message nobody reacted to', async () => {
+      const [message] = await view(row());
+
+      expect(message.reactions).toEqual([]);
+    });
+
+    // The delete erases them. As with the text, the view doesn't rely on it.
+    it('serves none for a deleted message, even from a row that still holds some', async () => {
+      const [message] = await view(row({ deletedAt: DELETED, reactions: [reaction('👍', 'ann')] }));
+
+      expect(message.reactions).toEqual([]);
+    });
+
+    it('gives each message its own, and the message replied to none', async () => {
+      const [first, second] = await view(
+        row({ reactions: [reaction('👍', 'ann')], replyTo: parent() }),
+        row({ id: 'message-2', reactions: [reaction('🎲', 'bea')] }),
+      );
+
+      expect(first.reactions).toEqual([{ emoji: '👍', userIds: ['ann'] }]);
+      expect(second.reactions).toEqual([{ emoji: '🎲', userIds: ['bea'] }]);
+      expect(first.replyTo).not.toHaveProperty('reactions');
+    });
   });
 
   describe('a deleted message', () => {
