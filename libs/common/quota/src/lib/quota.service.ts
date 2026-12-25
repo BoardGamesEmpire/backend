@@ -1,12 +1,14 @@
 import { Action, DatabaseService, lockLiveHousehold, Prisma, Quota, QuotaScope, ResourceType } from '@bge/database';
 import { t } from '@bge/i18n';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
+import type { DefaultPaginationQueryDto, PaginatedRows } from '@bge/shared';
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { createHash } from 'node:crypto';
 import { QuotaEvents } from './constants/quota-events.constant';
 import type { QuotaResource } from './constants/quota-resource';
 import { DEFAULT_SCOPE_ID } from './constants/quota-resource';
+import type { ListQuotasQueryDto } from './dto/list-quotas.query.dto';
 import type { QuotaView } from './dto/quota-response.dto';
 import type { SetQuotaDto } from './dto/set-quota.dto';
 import type {
@@ -18,7 +20,7 @@ import type {
   QuotaUpdatedEvent,
   QuotaUsageProvider,
 } from './interfaces';
-import { toPublicScopeId, toQuotaView, toStorageScopeId } from './quota.serialization';
+import { toHouseholdQuotaView, toPublicScopeId, toQuotaView, toStorageScopeId } from './quota.serialization';
 import { QuotaResourceRegistry } from './registry/quota-resource.registry';
 
 /** A scope the check should evaluate, paired with its resolved concrete target. */
@@ -29,9 +31,8 @@ interface ResolvedTarget {
 
 /**
  * Both quota lists' order. `scopeId` comes last because `(scope, scopeId,
- * resource)` is unique, so the order is total: several users' quotas on one
- * resource, or several members', come back the same way on every call.
- * Prisma adds no tiebreaker of its own to an ordered read with no `take`.
+ * resource)` is unique, so the order is total: no two rows tie, and paging
+ * neither repeats a row nor skips one (#374).
  */
 const QUOTA_ORDER = [
   { scope: 'asc' },
@@ -249,20 +250,38 @@ export class QuotaService {
    * or admin, whose only quota permission is on their household's rows, gets
    * an empty list here rather than every household they administer mixed in
    * with the server's quotas.
+   *
+   * One page of them, with the total for the envelope (#374). `scope` and
+   * `resource` are filters beside the ceiling: they narrow what the request
+   * asks for, not what the actor may see.
    */
-  async getQuotas(): Promise<QuotaView[]> {
-    const quotas = await this.databaseService.quota.findMany({
-      where: this.scopeComposer.compose(ResourceType.Quota, Action.read, { householdId: null }),
-      orderBy: QUOTA_ORDER,
-    });
+  async getQuotas(query: ListQuotasQueryDto): Promise<PaginatedRows<QuotaView>> {
+    const where: Prisma.QuotaWhereInput = {
+      AND: [
+        this.scopeComposer.compose(ResourceType.Quota, Action.read, { householdId: null }),
+        ...(query.scope === undefined ? [] : [{ scope: query.scope }]),
+        ...(query.resource === undefined ? [] : [{ resource: query.resource }]),
+      ],
+    };
 
-    return quotas.map(toQuotaView);
+    // One snapshot, so a quota set between the two cannot make `total`
+    // disagree with the rows.
+    const [rows, total] = await this.databaseService.$transaction(
+      [
+        this.databaseService.quota.findMany({ where, orderBy: QUOTA_ORDER, skip: query.skip, take: query.pageSize }),
+        this.databaseService.quota.count({ where }),
+      ],
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
+
+    return { rows: rows.map(toQuotaView), total };
   }
 
   /**
-   * One household's own quotas and its members' quotas: every quota row bound
-   * to the household. Read by the household's owners and admins, by staff and
-   * by the Owner.
+   * One page of the quotas that limit one household: every quota row bound to
+   * it (its own and its members'), and the household default for each resource
+   * it has no quota of its own on (#1916). Read by the household's owners and
+   * admins, by staff and by the Owner.
    *
    * The instance check comes first, as on the invite list. Without it the
    * ceiling alone would answer, and a household member would get 403 at the
@@ -275,8 +294,13 @@ export class QuotaService {
    * that may not read households, such as an API key scoped to quotas alone,
    * and a soft delete leaves the household's quota rows in place. The 404 is
    * the guard's own.
+   *
+   * The defaults sit beside the ceiling, not under it: an owner's permission
+   * covers only their household's rows, and the instance check above is what
+   * lets them learn the limits on it. Reading defaults any other way stays
+   * with staff, on `GET /quotas`.
    */
-  async getHouseholdQuotas(householdId: string): Promise<QuotaView[]> {
+  async getHouseholdQuotas(householdId: string, query: DefaultPaginationQueryDto): Promise<PaginatedRows<QuotaView>> {
     this.abilityService.assertCurrentActorCan(Action.read, ResourceType.Quota, { householdId });
 
     const live = await this.databaseService.household.count({ where: { id: householdId, deletedAt: null } });
@@ -284,12 +308,45 @@ export class QuotaService {
       throw new NotFoundException(t('errors.household.not_found', { id: householdId }));
     }
 
-    const quotas = await this.databaseService.quota.findMany({
-      where: this.scopeComposer.compose(ResourceType.Quota, Action.read, { householdId }),
-      orderBy: QUOTA_ORDER,
+    const own = this.scopeComposer.compose(ResourceType.Quota, Action.read, { householdId });
+
+    // One snapshot, so a quota set between the reads can neither show a
+    // default beside the household's own nor make `total` disagree.
+    return this.databaseService.$transaction(
+      async (tx) => {
+        const where: Prisma.QuotaWhereInput = {
+          OR: [own, { id: { in: await this.householdDefaultIds(tx, householdId) } }],
+        };
+        const rows = await tx.quota.findMany({ where, orderBy: QUOTA_ORDER, skip: query.skip, take: query.pageSize });
+        const total = await tx.quota.count({ where });
+
+        return { rows: rows.map(toHouseholdQuotaView), total };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
+  }
+
+  /**
+   * The household default quotas that limit this household: those on a
+   * resource it has no quota of its own on. `mostSpecific` decides, as it does
+   * for enforcement, so the list and a refusal name the same limit. A quota of
+   * its own that is switched off still wins, and means no limit. Two rows a
+   * resource at most, so the read needs no bound.
+   */
+  private async householdDefaultIds(executor: QuotaExecutor, householdId: string): Promise<string[]> {
+    const candidates = await executor.quota.findMany({
+      where: { scope: QuotaScope.Household, scopeId: { in: [householdId, DEFAULT_SCOPE_ID] } },
     });
 
-    return quotas.map(toQuotaView);
+    return [...new Set(candidates.map(({ resource }) => resource))].flatMap((resource) => {
+      const applies = this.mostSpecific(
+        candidates.filter((row) => row.resource === resource),
+        QuotaScope.Household,
+        householdId,
+      );
+
+      return applies?.scopeId === DEFAULT_SCOPE_ID ? [applies.id] : [];
+    });
   }
 
   async setQuota(
@@ -448,11 +505,11 @@ export class QuotaService {
   }
 
   /** Instance row for the target, else the type-level default row, else undefined. */
-  private mostSpecific(
-    rows: readonly { enforced: boolean; limit: bigint; scope: QuotaScope; scopeId: string; softOverage: boolean }[],
+  private mostSpecific<TRow extends QuotaRow>(
+    rows: readonly TRow[],
     scope: QuotaScope,
     scopeId: string,
-  ) {
+  ): TRow | undefined {
     return (
       rows.find((row) => row.scope === scope && row.scopeId === scopeId) ??
       rows.find((row) => row.scope === scope && row.scopeId === DEFAULT_SCOPE_ID)

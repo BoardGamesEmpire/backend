@@ -1,16 +1,19 @@
-import type { HouseholdMember, Prisma, Quota } from '@bge/database';
-import { Action, QuotaScope, ResourceType } from '@bge/database';
+import type { HouseholdMember, Quota } from '@bge/database';
+import { Action, Prisma, QuotaScope, ResourceType } from '@bge/database';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
+import { DefaultPaginationQueryDto } from '@bge/shared';
 import type { MockAbilityService, MockDatabaseService } from '@bge/testing';
 import {
   createMockAbilityService,
   createTestingModuleWithDb,
   MOCK_RESOURCE_CONDITION,
   rawQueryText,
+  unwrapTransaction,
 } from '@bge/testing';
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { QuotaEvents } from './constants/quota-events.constant';
+import { ListQuotasQueryDto } from './dto/list-quotas.query.dto';
 import type { QuotaResourceDefinition, QuotaUsageProvider } from './interfaces';
 import { QuotaService } from './quota.service';
 import { QuotaResourceRegistry } from './registry/quota-resource.registry';
@@ -40,6 +43,16 @@ function makeQuota(overrides: Partial<Quota> & Pick<Quota, 'scope' | 'scopeId' |
     updatedAt: new Date(),
     ...overrides,
   } as Quota;
+}
+
+/** The order both quota lists are read in. */
+const LIST_ORDER = [{ scope: 'asc' }, { resource: 'asc' }, { scopeId: 'asc' }];
+
+const REPEATABLE_READ = { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead };
+
+/** A page query as the validation pipe hands it over: a class instance, so `skip` and `pageSize` resolve. */
+function pageOf<T extends DefaultPaginationQueryDto>(Query: new () => T, values: Partial<T> = {}): T {
+  return Object.assign(new Query(), values);
 }
 
 describe('QuotaService', () => {
@@ -625,28 +638,57 @@ describe('QuotaService', () => {
    * household's rows are read on that household's own route. Before, the
    * ceiling was the whole answer, so one list mixed every household a caller
    * administers with the server's quotas.
+   *
+   * #374 pages it and adds the filters.
    */
   describe('getQuotas', () => {
-    it('asks the composer for the quotas that belong to no household', async () => {
+    beforeEach(() => {
       db.quota.findMany.mockResolvedValue([]);
+      db.quota.count.mockResolvedValue(0);
+    });
 
-      await service.getQuotas();
+    it('asks the composer for the quotas that belong to no household', async () => {
+      await service.getQuotas(pageOf(ListQuotasQueryDto));
 
       expect(compose).toHaveBeenCalledWith(ResourceType.Quota, Action.read, { householdId: null });
     });
 
-    it('lists the rows the caller can read, narrowed by the ability conditions', async () => {
+    it('answers one page of the rows the caller can read, and the count of all of them', async () => {
       db.quota.findMany.mockResolvedValue([makeQuota({ scope: QuotaScope.User, scopeId: USER_ID, limit: 5n })]);
+      db.quota.count.mockResolvedValue(21);
 
-      const result = await service.getQuotas();
+      const result = await service.getQuotas(pageOf(ListQuotasQueryDto, { page: 3, limit: 10 }));
 
+      const where = { AND: [{ householdId: null, AND: [MOCK_RESOURCE_CONDITION] }] };
       expect(ability.getCurrentResourceConditions).toHaveBeenCalledWith(ResourceType.Quota, Action.read);
-      expect(db.quota.findMany).toHaveBeenCalledWith({
-        where: { householdId: null, AND: [MOCK_RESOURCE_CONDITION] },
-        orderBy: [{ scope: 'asc' }, { resource: 'asc' }, { scopeId: 'asc' }],
+      expect(db.quota.findMany).toHaveBeenCalledWith({ where, orderBy: LIST_ORDER, skip: 20, take: 10 });
+      expect(db.quota.count).toHaveBeenCalledWith({ where });
+      expect(result).toEqual({
+        rows: [expect.objectContaining({ scope: QuotaScope.User, limit: '5' })],
+        total: 21,
       });
-      expect(result).toHaveLength(1);
-      expect(result[0]).toMatchObject({ scope: QuotaScope.User, limit: '5' });
+    });
+
+    it('reads the page and the count from one snapshot', async () => {
+      await service.getQuotas(pageOf(ListQuotasQueryDto));
+
+      expect(db.$transaction).toHaveBeenCalledWith([expect.anything(), expect.anything()], REPEATABLE_READ);
+    });
+
+    it.each([
+      ['scope', { scope: QuotaScope.User }, [{ scope: QuotaScope.User }]],
+      ['resource', { resource: 'storage_bytes' as const }, [{ resource: 'storage_bytes' }]],
+      [
+        'scope and resource',
+        { scope: QuotaScope.User, resource: 'storage_bytes' as const },
+        [{ scope: QuotaScope.User }, { resource: 'storage_bytes' }],
+      ],
+    ])('filters by %s beside what the caller can read, in the page and the count', async (_name, filter, clauses) => {
+      await service.getQuotas(pageOf(ListQuotasQueryDto, filter));
+
+      const where = { AND: [{ householdId: null, AND: [MOCK_RESOURCE_CONDITION] }, ...clauses] };
+      expect(db.quota.findMany).toHaveBeenCalledWith(expect.objectContaining({ where }));
+      expect(db.quota.count).toHaveBeenCalledWith({ where });
     });
 
     it('propagates ForbiddenException (never an unfiltered query) when the caller has no abilities', async () => {
@@ -654,8 +696,9 @@ describe('QuotaService', () => {
         throw new ForbiddenException("You don't have permission to access this resource.");
       });
 
-      await expect(service.getQuotas()).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(service.getQuotas(pageOf(ListQuotasQueryDto))).rejects.toBeInstanceOf(ForbiddenException);
       expect(db.quota.findMany).not.toHaveBeenCalled();
+      expect(db.quota.count).not.toHaveBeenCalled();
     });
   });
 
@@ -668,7 +711,10 @@ describe('QuotaService', () => {
    */
   describe('getHouseholdQuotas', () => {
     beforeEach(() => {
+      unwrapTransaction(db);
       db.household.count.mockResolvedValue(1);
+      db.quota.findMany.mockResolvedValue([]);
+      db.quota.count.mockResolvedValue(0);
     });
 
     it("checks the caller may read this household's quotas before reading any", async () => {
@@ -676,7 +722,9 @@ describe('QuotaService', () => {
         throw new ForbiddenException('forbidden');
       });
 
-      await expect(service.getHouseholdQuotas(HOUSEHOLD_ID)).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(service.getHouseholdQuotas(HOUSEHOLD_ID, pageOf(DefaultPaginationQueryDto))).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
 
       expect(ability.assertCurrentActorCan).toHaveBeenCalledWith(Action.read, ResourceType.Quota, {
         householdId: HOUSEHOLD_ID,
@@ -694,36 +742,147 @@ describe('QuotaService', () => {
     it('answers 404 for a missing or deleted household, and reads no quotas', async () => {
       db.household.count.mockResolvedValue(0);
 
-      await expect(service.getHouseholdQuotas(HOUSEHOLD_ID)).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.getHouseholdQuotas(HOUSEHOLD_ID, pageOf(DefaultPaginationQueryDto))).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
 
       expect(db.household.count).toHaveBeenCalledWith({ where: { id: HOUSEHOLD_ID, deletedAt: null } });
       expect(db.quota.findMany).not.toHaveBeenCalled();
     });
 
     it("asks the composer for the household's quotas", async () => {
-      db.quota.findMany.mockResolvedValue([]);
-
-      await service.getHouseholdQuotas(HOUSEHOLD_ID);
+      await service.getHouseholdQuotas(HOUSEHOLD_ID, pageOf(DefaultPaginationQueryDto));
 
       expect(compose).toHaveBeenCalledWith(ResourceType.Quota, Action.read, { householdId: HOUSEHOLD_ID });
     });
 
-    it('lists the rows in the same order as the server list', async () => {
-      db.quota.findMany.mockResolvedValue([
-        makeQuota({ scope: QuotaScope.Household, scopeId: HOUSEHOLD_ID, householdId: HOUSEHOLD_ID, limit: 8n }),
-        makeQuota({ scope: QuotaScope.HouseholdMember, scopeId: MEMBER_ID, householdId: HOUSEHOLD_ID, limit: 2n }),
-      ]);
+    /** What the read finds: the household's and the default quotas on `Household` scope, then the page. */
+    const stubReads = (candidates: Quota[], page: Quota[] = []) =>
+      db.quota.findMany.mockResolvedValueOnce(candidates).mockResolvedValueOnce(page);
 
-      const result = await service.getHouseholdQuotas(HOUSEHOLD_ID);
+    /** The page's `where`: the household's own rows, and the defaults that limit it. */
+    const pageWhere = (defaultIds: string[]) => ({
+      OR: [{ householdId: HOUSEHOLD_ID, AND: [MOCK_RESOURCE_CONDITION] }, { id: { in: defaultIds } }],
+    });
 
-      expect(db.quota.findMany).toHaveBeenCalledWith({
-        where: { householdId: HOUSEHOLD_ID, AND: [MOCK_RESOURCE_CONDITION] },
-        orderBy: [{ scope: 'asc' }, { resource: 'asc' }, { scopeId: 'asc' }],
+    const ownQuota = (overrides: Partial<Quota> = {}) =>
+      makeQuota({
+        id: 'q_own',
+        scope: QuotaScope.Household,
+        scopeId: HOUSEHOLD_ID,
+        householdId: HOUSEHOLD_ID,
+        resource: 'household_member_count',
+        limit: 8n,
+        ...overrides,
       });
-      expect(result).toEqual([
-        expect.objectContaining({ scope: QuotaScope.Household, limit: '8' }),
-        expect.objectContaining({ scope: QuotaScope.HouseholdMember, limit: '2' }),
-      ]);
+
+    const defaultQuota = (overrides: Partial<Quota> = {}) =>
+      makeQuota({
+        id: 'q_default',
+        scope: QuotaScope.Household,
+        scopeId: '*',
+        resource: 'household_member_count',
+        limit: 5n,
+        ...overrides,
+      });
+
+    it('answers one page in the same order as the server list, and the count of all of them', async () => {
+      stubReads(
+        [],
+        [
+          ownQuota(),
+          makeQuota({ scope: QuotaScope.HouseholdMember, scopeId: MEMBER_ID, householdId: HOUSEHOLD_ID, limit: 2n }),
+        ],
+      );
+      db.quota.count.mockResolvedValue(12);
+
+      const result = await service.getHouseholdQuotas(
+        HOUSEHOLD_ID,
+        pageOf(DefaultPaginationQueryDto, { page: 2, limit: 10 }),
+      );
+
+      const where = pageWhere([]);
+      expect(db.quota.findMany).toHaveBeenLastCalledWith({ where, orderBy: LIST_ORDER, skip: 10, take: 10 });
+      expect(db.quota.count).toHaveBeenCalledWith({ where });
+      expect(result).toEqual({
+        rows: [
+          expect.objectContaining({ scope: QuotaScope.Household, limit: '8' }),
+          expect.objectContaining({ scope: QuotaScope.HouseholdMember, limit: '2' }),
+        ],
+        total: 12,
+      });
+    });
+
+    it('reads the defaults, the page and the count from one snapshot', async () => {
+      await service.getHouseholdQuotas(HOUSEHOLD_ID, pageOf(DefaultPaginationQueryDto));
+
+      expect(db.$transaction).toHaveBeenCalledTimes(1);
+      expect(db.$transaction).toHaveBeenCalledWith(expect.any(Function), REPEATABLE_READ);
+    });
+
+    /**
+     * #1916. A default limits every household with no quota of its own on that
+     * resource, so a household whose only limit is a default used to read an
+     * empty list. Which one applies is the rule enforcement resolves by.
+     */
+    describe('the default quotas that limit the household', () => {
+      it.each<[string, Quota[], string[]]>([
+        ['lists a default where the household has no quota of its own', [defaultQuota()], ['q_default']],
+        [
+          'lists a default that is switched off, which its row says means no limit',
+          [defaultQuota({ enforced: false })],
+          ['q_default'],
+        ],
+        ["leaves a default out where the household's own applies", [ownQuota(), defaultQuota()], []],
+        [
+          "leaves a default out where the household's own is switched off, which means no limit",
+          [ownQuota({ enforced: false }), defaultQuota()],
+          [],
+        ],
+        [
+          'decides each resource on its own',
+          [ownQuota(), defaultQuota(), defaultQuota({ id: 'q_invites', resource: 'household_invite_daily_count' })],
+          ['q_invites'],
+        ],
+      ])('%s', async (_name, candidates, defaultIds) => {
+        stubReads(candidates);
+
+        await service.getHouseholdQuotas(HOUSEHOLD_ID, pageOf(DefaultPaginationQueryDto));
+
+        const where = pageWhere(defaultIds);
+        expect(db.quota.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where }));
+        expect(db.quota.count).toHaveBeenCalledWith({ where });
+      });
+
+      it("looks only at Household scope, for this household's quotas and the defaults", async () => {
+        await service.getHouseholdQuotas(HOUSEHOLD_ID, pageOf(DefaultPaginationQueryDto));
+
+        expect(db.quota.findMany).toHaveBeenNthCalledWith(1, {
+          where: { scope: QuotaScope.Household, scopeId: { in: [HOUSEHOLD_ID, '*'] } },
+        });
+      });
+
+      // A default is the server's, not the household's: who set it and the
+      // note they left are for staff, on `GET /quotas`.
+      it("keeps a default's note and authors out, and a household quota's in", async () => {
+        const noted = { description: 'why', createdById: ACTOR_ID, updatedById: ACTOR_ID };
+        const page = [defaultQuota(noted), ownQuota({ resource: 'household_invite_daily_count', ...noted })];
+        stubReads(page, page);
+
+        const { rows } = await service.getHouseholdQuotas(HOUSEHOLD_ID, pageOf(DefaultPaginationQueryDto));
+
+        expect(rows).toEqual([
+          expect.objectContaining({
+            id: 'q_default',
+            scopeId: null,
+            limit: '5',
+            description: null,
+            createdById: null,
+            updatedById: null,
+          }),
+          expect.objectContaining({ id: 'q_own', scopeId: HOUSEHOLD_ID, ...noted }),
+        ]);
+      });
     });
   });
 });

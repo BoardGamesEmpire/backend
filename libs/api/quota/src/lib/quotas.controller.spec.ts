@@ -1,13 +1,17 @@
-import { QuotaScope } from '@bge/database';
+import { QuotaScope, ResourceType } from '@bge/database';
 import { t } from '@bge/i18n';
 import { PoliciesGuard } from '@bge/permissions';
 import type { QuotaView } from '@bge/quota';
-import { QuotaService } from '@bge/quota';
+import { ListQuotasQueryDto, QuotaService } from '@bge/quota';
+import { ListScopeNotComposedError } from '@bge/shared';
 import type { TestingModuleWithDb } from '@bge/testing';
 import { createTestingModuleWithDb } from '@bge/testing';
 import { BadRequestException } from '@nestjs/common';
+import { ClsServiceManager } from 'nestjs-cls';
 import { firstValueFrom } from 'rxjs';
 import { QuotasController } from './quotas.controller';
+
+const QUERY = Object.assign(new ListQuotasQueryDto(), { page: 2, limit: 10, scope: QuotaScope.Household });
 
 describe('QuotasController', () => {
   let moduleRef: TestingModuleWithDb;
@@ -27,13 +31,28 @@ describe('QuotasController', () => {
 
   afterEach(() => jest.clearAllMocks());
 
-  it('lists quotas the caller can read', async () => {
-    quotas.getQuotas.mockResolvedValue([stubQuotaView()]);
+  it('list forwards the query and answers the page in the shared envelope', async () => {
+    quotas.getQuotas.mockResolvedValue({ rows: [stubQuotaView()], total: 21 });
 
-    const result = await firstValueFrom(controller.list());
+    const result = await firstValueFrom(controller.list(QUERY));
 
-    expect(result).toEqual({ quotas: [stubQuotaView()] });
-    expect(quotas.getQuotas).toHaveBeenCalledWith();
+    expect(quotas.getQuotas).toHaveBeenCalledWith(QUERY);
+    expect(result).toEqual({
+      quotas: [stubQuotaView()],
+      pagination: { page: 2, limit: 10, total: 21, totalPages: 3, hasMore: true },
+    });
+  });
+
+  // The service composes the `Quota` scope; the envelope is where the guard
+  // checks for it. Built inside a request with nothing composed, it must fail,
+  // and must name `Quota`: an `Unscoped` envelope would switch the guard off
+  // for the route.
+  it('list builds its envelope under the Quota scope guard', async () => {
+    quotas.getQuotas.mockResolvedValue({ rows: [], total: 0 });
+    const envelope = ClsServiceManager.getClsService().runWith({}, () => firstValueFrom(controller.list(QUERY)));
+
+    await expect(envelope).rejects.toThrow(ListScopeNotComposedError);
+    await expect(envelope).rejects.toThrow(`intrinsic scope for '${ResourceType.Quota}'`);
   });
 
   it('maps a "*" scopeId to the type-level default (null) when setting', async () => {
