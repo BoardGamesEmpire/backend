@@ -535,7 +535,7 @@ async function prepareText(
  * nothing, as an image alone is, or text that can't be stored.
  */
 function storedText(markdown: ChatMarkdown, readers: ReadonlySet<string>): string {
-  const text = markdown.render(readers);
+  const { body: text } = markdown.render(readers);
 
   if (text === '') {
     throw chatMessageEmpty();

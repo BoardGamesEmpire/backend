@@ -53,13 +53,27 @@ type Keep = (id: string) => boolean;
 
 const nobody: Keep = () => false;
 
+/** A chat message as it's stored, rendered for whoever can read the chat. */
+export interface RenderedChatMessage {
+  /** The text to store. Empty when nothing is left. */
+  readonly body: string;
+
+  /** Distinct ids of the users `body` mentions, in the order it names them. */
+  readonly mentionIds: readonly string[];
+}
+
 /** A chat message's Markdown, read once, to be rendered for whoever can read the chat. */
 export interface ChatMarkdown {
   /** Distinct user ids the cleaned text names outside code, in order. */
   readonly mentionIds: readonly string[];
 
-  /** The text to store, with a mention kept only for a user in `readers`. Empty when nothing is left. */
-  render(readers: ReadonlySet<string>): string;
+  /**
+   * The message to store, with a mention kept only for a user in `readers`,
+   * and the ids of the users it keeps one of. They're answered together so
+   * that they're stored together, and a read parses nothing to know who is
+   * mentioned (#1954).
+   */
+  render(readers: ReadonlySet<string>): RenderedChatMessage;
 }
 
 /** A chat message as the tree of what one may hold. */
@@ -138,14 +152,20 @@ export function prepareChatMarkdown(markdown: string): ChatMarkdown {
       const resolved = resolveMentions(rendered, keep);
 
       if (rendered.children.length === 0) {
-        return '';
+        return { body: '', mentionIds: [] };
       }
 
+      // With its tokens resolved, those left in the tree's text are the mentions kept.
       if (isStorableAsSent && !encoded && !resolved) {
-        return markdown;
+        return { body: markdown, mentionIds: namedIn(rendered) };
       }
 
-      return write(rendered, keep) ?? writeAsPlainText(markdown);
+      const written = write(rendered, keep);
+
+      // Plain text keeps no mention, whoever the message named.
+      return written === null
+        ? { body: writeAsPlainText(markdown), mentionIds: [] }
+        : { body: written, mentionIds: namedIn(rendered) };
     },
   };
 }

@@ -16,7 +16,8 @@ const MAX_MARKUP_LENGTH = 20_000;
  * The most runs of an emphasis marker (`*`, `_` or `~`) Markdown is parsed
  * with. Matching them takes time that grows with the square of how many a
  * paragraph holds: 10,000 runs of `~a`, within the length bound, took half a
- * second, and 2,000 take about 25 ms. That's far more emphasis than a
+ * second, and a chat message with 1,990 runs of `a~` takes about 30 ms to
+ * parse on a developer laptop, 2026-12. 2,000 runs is far more emphasis than a
  * description uses.
  */
 const MAX_EMPHASIS_RUNS = 2_000;

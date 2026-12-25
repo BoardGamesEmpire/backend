@@ -727,7 +727,7 @@ describe('ChatMessageService.send (#1545)', () => {
           render: () => {
             order.push('render');
 
-            return '';
+            return { body: '', mentionIds: [] };
           },
         };
       });
@@ -975,7 +975,7 @@ describe('ChatMessageService.send (#1545)', () => {
           render: (readers) => {
             order.push('render');
 
-            return readers.has('ana') ? 'hi <@ana>' : '';
+            return readers.has('ana') ? { body: 'hi <@ana>', mentionIds: ['ana'] } : { body: '', mentionIds: [] };
           },
         }));
 
@@ -1128,7 +1128,7 @@ describe('ChatMessageService.send (#1545)', () => {
       // longer once it is written out again (#1545).
       it('stores a 4,000-character message whose stored text is longer', async () => {
         const body = `# Title\n\n${'a * b '.repeat(700)}`.slice(0, 4_000);
-        const stored = realPrepareChatMarkdown(body).render(new Set());
+        const { body: stored } = realPrepareChatMarkdown(body).render(new Set());
 
         expect(body).toHaveLength(4_000);
         expect(stored.length).toBeGreaterThan(4_000);
