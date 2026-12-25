@@ -1,4 +1,5 @@
 import { i18nValidationMessage } from '@bge/i18n';
+import { LANGUAGE_TAG_MAX_LENGTH } from '@bge/locale';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
@@ -56,18 +57,21 @@ export class ImportStartDto {
     description:
       'Links live events back to the originating search session, and makes the request safe to send again (#900). ' +
       'A repeat of the same games and expansions, in any order, starts nothing and answers with the first import, ' +
-      'even if its locale differs. The same id with different games is refused with 409 IMPORT_CORRELATION_ID_REUSED.',
+      'even if its search language differs. The same id with different games is refused with 409 IMPORT_CORRELATION_ID_REUSED.',
     format: 'uuid',
   })
   @IsUUID(undefined, { message: i18nValidationMessage('validation.isUUID') })
   correlationId!: string;
 
   @ApiPropertyOptional({
-    description: 'Language to ask each DataGateway for. Not every DataGateway supports this.',
+    description:
+      'The language to ask the DataGateways in, as a language tag such as "pt-BR". A DataGateway may ignore it.',
+    maxLength: LANGUAGE_TAG_MAX_LENGTH,
   })
   @IsString({ message: i18nValidationMessage('validation.isString') })
   @IsOptional()
-  locale?: string;
+  @MaxLength(LANGUAGE_TAG_MAX_LENGTH, { message: i18nValidationMessage('validation.maxLength') })
+  searchLanguage?: string;
 
   // No ArrayMaxSize: class-validator checks every entry even so, and its
   // message would replace the coded refusal, which counts expansions too.

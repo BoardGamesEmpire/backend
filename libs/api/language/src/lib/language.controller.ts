@@ -11,7 +11,7 @@ import { LanguageService } from './language.service';
 
 // Both reads opt into the response cache (#530). The catalogue is the same
 // for every caller and seldom changes: an import or a gateway sync may add a
-// language or tag, and the seed at each boot rewrites the curated rows, which
+// language or tag, and the seed at each boot rewrites the core rows, which
 // a release may change. A read up to the TTL behind either is harmless.
 @ApiTags('languages')
 @UseGuards(PoliciesGuard)

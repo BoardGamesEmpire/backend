@@ -29,7 +29,7 @@ describe('GameImportEnqueuerService', () => {
   const baseInput: StartGameImportInput = {
     correlationId: 'corr-1',
     games: [catan],
-    locale: 'en',
+    searchLanguage: 'en',
     userId: 'user-7',
   };
 
@@ -223,14 +223,14 @@ describe('GameImportEnqueuerService', () => {
       expect(addBulk).not.toHaveBeenCalled();
     });
 
-    it('is a repeat in another order and locale, and answers in its own order', async () => {
+    it('is a repeat in another order and search language, and answers in its own order', async () => {
       const { first, row } = await startedBy(input);
       findBatch.mockResolvedValue(row);
 
       const repeat = await service.enqueue({
         ...input,
         games: [root, { ...catan, expansionExternalIds: ['ext-exp-2', 'ext-exp-1'] }],
-        locale: 'de',
+        searchLanguage: 'de',
       });
 
       const { batchId, jobs } = first as Extract<EnqueueResult, { kind: 'queued' }>;

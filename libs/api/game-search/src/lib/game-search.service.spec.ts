@@ -391,7 +391,7 @@ describe('GameSearchService', () => {
 
     const expansionsQuery = (fields: Record<string, unknown>): ExpansionsQueryDto =>
       plainToInstance(ExpansionsQueryDto, fields);
-    const byExternalId = () => expansionsQuery({ gatewayId: 'bgg', externalId: '13', locale: 'en' });
+    const byExternalId = () => expansionsQuery({ gatewayId: 'bgg', externalId: '13', searchLanguage: 'en' });
     const byGame = () => expansionsQuery({ gameId: 'game-1' });
 
     const expansion = (gatewayId: string, externalId: string, title: string): proto.SearchGameResult => ({
@@ -477,7 +477,7 @@ describe('GameSearchService', () => {
         correlationId: response.correlationId,
         gatewayId: 'bgg',
         baseExternalId: '13',
-        locale: 'en',
+        searchLanguage: 'en',
       });
       expect(response.correlationId).toMatch(/^[0-9a-f-]{36}$/);
       expect(response.resultsBySource).toEqual({
@@ -496,13 +496,13 @@ describe('GameSearchService', () => {
       );
 
       const response = await firstValueFrom(
-        service.fetchExpansions(expansionsQuery({ gameId: 'game-1', locale: 'de' })),
+        service.fetchExpansions(expansionsQuery({ gameId: 'game-1', searchLanguage: 'de' })),
       );
 
       expect(gameService.readDataGatewayLinks).toHaveBeenCalledWith('game-1');
       expect(coordinator.fetchExpansions.mock.calls.map(([request]) => request)).toEqual([
-        { correlationId: response.correlationId, gatewayId: 'bgg', baseExternalId: '13', locale: 'de' },
-        { correlationId: response.correlationId, gatewayId: 'igdb', baseExternalId: '740', locale: 'de' },
+        { correlationId: response.correlationId, gatewayId: 'bgg', baseExternalId: '13', searchLanguage: 'de' },
+        { correlationId: response.correlationId, gatewayId: 'igdb', baseExternalId: '740', searchLanguage: 'de' },
       ]);
     });
 
@@ -657,7 +657,7 @@ describe('GameSearchService', () => {
     const familiesQuery = (fields: Record<string, unknown>): FamiliesQueryDto =>
       plainToInstance(FamiliesQueryDto, fields);
     const byGame = (fields: Record<string, unknown> = {}) =>
-      familiesQuery({ gatewayId: 'bgg', externalId: '13', locale: 'en', ...fields });
+      familiesQuery({ gatewayId: 'bgg', externalId: '13', searchLanguage: 'en', ...fields });
     const byFamily = (fields: Record<string, unknown> = {}) =>
       familiesQuery({ gatewayId: 'bgg', familyExternalId: '3', ...fields });
 
@@ -775,14 +775,14 @@ describe('GameSearchService', () => {
         correlationId: response.correlationId,
         gatewayId: 'bgg',
         externalId: '13',
-        locale: 'en',
+        searchLanguage: 'en',
       });
       expect(coordinator.fetchFamilyGames.mock.calls.map(([request]) => request)).toEqual([
         {
           correlationId: response.correlationId,
           gatewayId: 'bgg',
           familyExternalId: '3',
-          locale: 'en',
+          searchLanguage: 'en',
           limit: 20,
           offset: 0,
         },
@@ -790,7 +790,7 @@ describe('GameSearchService', () => {
           correlationId: response.correlationId,
           gatewayId: 'bgg',
           familyExternalId: '3-u',
-          locale: 'en',
+          searchLanguage: 'en',
           limit: 20,
           offset: 0,
         },
@@ -1002,7 +1002,7 @@ describe('GameSearchService', () => {
         correlationId: response.correlationId,
         gatewayId: 'bgg',
         familyExternalId: '3',
-        locale: undefined,
+        searchLanguage: undefined,
         limit: 5,
         offset: 35,
       });

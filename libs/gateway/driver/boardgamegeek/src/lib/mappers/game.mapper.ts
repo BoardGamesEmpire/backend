@@ -339,8 +339,6 @@ function toSyntheticTabletopRelease(thing: Pick<BggThing, 'yearpublished'>): pro
  * Maps a single BGG version to a release. Edition-level overrides are
  * intentionally not populated — BGG versions don't expose differing
  * gameplay parameters.
- *
- * @todo utilize locale to filter language links
  */
 function toVersionRelease(version: BggVersion): proto.GameReleaseData {
   return {
@@ -460,7 +458,7 @@ export function thingToGameSearchData(thing: BggThing): proto.GameSearchData {
  *    each becomes a GameReleaseData; otherwise a single synthetic "default"
  *    release is emitted.
  */
-export function thingToGameData(thing: BggThing, locale?: string): proto.GameData {
+export function thingToGameData(thing: BggThing): proto.GameData {
   const title = selectThingTitle(thing);
   const ratings = thing.statistics?.ratings;
 

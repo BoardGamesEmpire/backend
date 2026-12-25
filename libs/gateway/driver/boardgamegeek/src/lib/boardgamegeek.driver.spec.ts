@@ -859,7 +859,7 @@ describe('BoardGameGeekDriver', () => {
     });
   });
 
-  describe('fetchGame — locale handling', () => {
+  describe('fetchGame — without version data', () => {
     it('emits a single default release when the thing has no version data', async () => {
       bggCaller.call.mockReturnValue(of(CATAN_THING));
 

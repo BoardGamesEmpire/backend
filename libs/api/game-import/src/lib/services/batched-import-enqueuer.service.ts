@@ -22,7 +22,7 @@ export interface BatchedImportInput {
   externalIds: readonly string[];
 
   gatewayId: string;
-  locale?: string;
+  searchLanguage?: string;
   userId: string | null;
 }
 
@@ -75,7 +75,7 @@ export class BatchedImportEnqueuerService {
         background: input.background,
         correlationId: input.correlationId,
         initiatorType,
-        locale: input.locale,
+        searchLanguage: input.searchLanguage,
         userId: input.userId,
       },
       meta,

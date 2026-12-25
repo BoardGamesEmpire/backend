@@ -29,7 +29,7 @@ export interface DispatchContext {
 
   correlationId: string;
   initiatorType: InitiatorType;
-  locale?: string;
+  searchLanguage?: string;
   userId: string | null;
 }
 
@@ -202,7 +202,7 @@ function importPayload(game: DispatchedGame, context: DispatchContext): GameImpo
     initiatorType: context.initiatorType,
     userId: context.userId,
     expansionExternalIds: [...game.expansionExternalIds],
-    locale: context.locale,
+    searchLanguage: context.searchLanguage,
     origin: ImportJobOrigin.Requested,
   };
 }
@@ -215,7 +215,7 @@ function batchedFetchPayload(
   return {
     gatewayId,
     correlationId: context.correlationId,
-    locale: context.locale,
+    searchLanguage: context.searchLanguage,
     background: context.background,
     initiatorType: context.initiatorType,
     userId: context.userId,

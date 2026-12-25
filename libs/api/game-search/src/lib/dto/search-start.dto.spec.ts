@@ -1,3 +1,4 @@
+import { LANGUAGE_TAG_MAX_LENGTH } from '@bge/locale';
 import { GAME_SEARCH_MAX_GATEWAY_IDS } from '@bge/shared';
 import { validationCatalogKeys } from '@bge/testing';
 import { plainToInstance } from 'class-transformer';
@@ -30,6 +31,26 @@ describe('SearchStartDto', () => {
       const dto = toDto({ ...base, includeLocal: 'false', includeExternal: 'false' });
       expect(dto.includeLocal).toBe(false);
       expect(dto.includeExternal).toBe(false);
+    });
+  });
+
+  describe('query and searchLanguage lengths (#1969)', () => {
+    const failed = async (plain: Record<string, unknown>) =>
+      (await validate(toDto({ ...base, correlationId: '0198c0de-0000-7000-8000-000000000001', ...plain }))).map((e) => [
+        e.property,
+        Object.keys(e.constraints ?? {}),
+      ]);
+
+    it('takes a query of 200 characters and refuses one of 201', async () => {
+      await expect(failed({ query: 'a'.repeat(200) })).resolves.toEqual([]);
+      await expect(failed({ query: 'a'.repeat(201) })).resolves.toEqual([['query', ['maxLength']]]);
+    });
+
+    it('takes a language tag of the longest length and refuses one longer', async () => {
+      const longest = 'en-u-'.padEnd(LANGUAGE_TAG_MAX_LENGTH, 'a');
+
+      await expect(failed({ searchLanguage: longest })).resolves.toEqual([]);
+      await expect(failed({ searchLanguage: `${longest}a` })).resolves.toEqual([['searchLanguage', ['maxLength']]]);
     });
   });
 
@@ -237,7 +258,7 @@ describe('SearchStartDto', () => {
         gatewayIds: 42,
         includeLocal: 'yes',
         includeExternal: 'yes',
-        locale: 42,
+        searchLanguage: 42,
         limit: 'x',
         offset: 'x',
         platformTypes: 42,
@@ -247,6 +268,7 @@ describe('SearchStartDto', () => {
       expect(validationCatalogKeys(await validate(dto))).toEqual({
         'correlationId.isUuid': 'validation.isUUID',
         'query.isString': 'validation.isString',
+        'query.maxLength': 'validation.maxLength',
         'gatewayIds.isArray': 'validation.isArray',
         'gatewayIds.arrayMaxSize': 'validation.arrayMaxSize',
         'gatewayIds.isString': 'validation.each.isString',
@@ -256,7 +278,8 @@ describe('SearchStartDto', () => {
         'contentTypes.isIn': 'validation.each.isIn',
         'includeLocal.isBoolean': 'validation.isBoolean',
         'includeExternal.isBoolean': 'validation.isBoolean',
-        'locale.isString': 'validation.isString',
+        'searchLanguage.isString': 'validation.isString',
+        'searchLanguage.maxLength': 'validation.maxLength',
         'limit.isInt': 'validation.isInt',
         'limit.isPositive': 'validation.isPositive',
         'limit.max': 'validation.max',

@@ -64,7 +64,7 @@ interface JobContext {
  */
 export interface GameFetchJobPayload extends JobContext {
   externalId: string;
-  locale?: string;
+  searchLanguage?: string;
 
   /**
    * Set once a throttled DataGateway has delayed the job, and kept in the job's
@@ -100,10 +100,11 @@ export interface GameImportJobPayload extends JobContext {
   gameData?: GameData;
 
   /**
-   * Locale forwarded to the fetch jobs of the expansions this requested game
-   * spawns. Requested games only; expansion fetch payloads carry their own locale directly.
+   * Search language forwarded to the fetch jobs of the expansions this
+   * requested game spawns. Requested games only; expansion fetch payloads
+   * carry their own search language directly.
    */
-  locale?: string;
+  searchLanguage?: string;
 }
 
 /** One game of a batched fetch: its Job row, its import batch and its external id (#928). */
@@ -134,7 +135,7 @@ export interface BatchedFetchJobPayload {
   games: BatchedFetchGame[];
   gatewayId: string;
   initiatorType: InitiatorType;
-  locale?: string;
+  searchLanguage?: string;
 
   /**
    * Set once a throttled DataGateway has delayed the job, as on a fetch job:

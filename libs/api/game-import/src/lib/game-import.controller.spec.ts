@@ -75,7 +75,7 @@ describe('GameImportController', () => {
 
   describe('startImport', () => {
     const start = (games: ImportGameDto[]) =>
-      firstValueFrom(defer(() => controller.startImport({ correlationId: 'corr-1', games, locale: 'en' })));
+      firstValueFrom(defer(() => controller.startImport({ correlationId: 'corr-1', games, searchLanguage: 'en' })));
 
     it('sends every game with its expansions, and answers a job for each game (#122)', async () => {
       const response = await start([
@@ -86,7 +86,7 @@ describe('GameImportController', () => {
       expect(startGameImport).toHaveBeenCalledWith(
         expect.objectContaining({
           correlationId: 'corr-1',
-          locale: 'en',
+          searchLanguage: 'en',
           games: [
             { gatewayId: 'bgg', externalId: '13', expansionExternalIds: ['926'] },
             { gatewayId: 'igdb', externalId: '13', expansionExternalIds: [] },

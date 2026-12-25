@@ -1,3 +1,4 @@
+import { LANGUAGE_TAG_MAX_LENGTH } from '@bge/locale';
 import { plainToInstance } from 'class-transformer';
 import type { ValidationError } from 'class-validator';
 import { validateSync } from 'class-validator';
@@ -24,6 +25,20 @@ describe('ImportStartDto', () => {
         { gatewayId: 'igdb', externalId: '13' },
       ]),
     ).toEqual([]);
+  });
+
+  it('takes a search language of the longest tag length and refuses one longer (#1969)', () => {
+    const failed = (searchLanguage: string) =>
+      validateSync(
+        plainToInstance(ImportStartDto, {
+          correlationId: CORRELATION_ID,
+          games: [{ gatewayId: 'bgg', externalId: '13' }],
+          searchLanguage,
+        }),
+      ).map((e) => [e.property, Object.keys(e.constraints ?? {})]);
+
+    expect(failed('a'.repeat(LANGUAGE_TAG_MAX_LENGTH))).toEqual([]);
+    expect(failed('a'.repeat(LANGUAGE_TAG_MAX_LENGTH + 1))).toEqual([['searchLanguage', ['maxLength']]]);
   });
 
   it('trims every id, so a padded id names the same game', () => {
