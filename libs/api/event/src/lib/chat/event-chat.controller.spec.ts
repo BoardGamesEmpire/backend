@@ -17,6 +17,7 @@ import { ChatMessageService } from './chat-message.service';
 import type { ChatHistoryDto } from './dto/chat-history.dto';
 import type { ChatMessageDto } from './dto/chat-message.dto';
 import { EventChatController } from './event-chat.controller';
+import { ChatListController } from './list/chat-list.controller';
 import { ChatMuteController } from './mute/chat-mute.controller';
 import { ChatMuteService } from './mute/chat-mute.service';
 import { ChatReactionController } from './reaction/chat-reaction.controller';
@@ -208,13 +209,15 @@ describe('EventChatController (#1545)', () => {
   // `chatAccess` decides, so a route-level check could only refuse, with an
   // uncoded 403, someone it would admit or refuse with its own code, such as an
   // API key (ADR 0009). Nothing may be added to a route later without this
-  // failing. The host mute's routes (#1552), the reaction routes (#1548) and
-  // the read position route (#1550) are chat routes too.
+  // failing. The host mute's routes (#1552), the reaction routes (#1548), the
+  // read position route (#1550) and the list of event chats (#1874) are chat
+  // routes too.
   describe.each([
     ['EventChatController', EventChatController, 4],
     ['ChatMuteController', ChatMuteController, 3],
     ['ChatReactionController', ChatReactionController, 2],
     ['ReadPositionController', ReadPositionController, 1],
+    ['ChatListController', ChatListController, 1],
   ] as const)('no policy check on %s', (_name, Controller, routes) => {
     const handlersOf = (): unknown[] =>
       Object.getOwnPropertyNames(Controller.prototype)
