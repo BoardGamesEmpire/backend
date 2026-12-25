@@ -1,7 +1,15 @@
 import { i18nValidationMessage } from '@bge/i18n';
 import { CappedPaginationQueryDto, TransformBoolean } from '@bge/shared';
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBoolean, IsOptional, IsString } from 'class-validator';
+import { IsBoolean, IsOptional, IsString, MaxLength } from 'class-validator';
+
+/**
+ * Longest `name` filter the language list takes. The route is anonymous, so
+ * the text any caller can have matched against every language is bounded
+ * (#1976). It is well past the longest language name, so no filter a person
+ * would type is refused.
+ */
+export const LANGUAGE_NAME_FILTER_MAX_LENGTH = 100;
 
 // Exemplar of the #142 validation convention: point each class-validator
 // decorator at a `validation.*` catalog key via the `@bge/i18n` facade. The
@@ -15,6 +23,7 @@ import { IsBoolean, IsOptional, IsString } from 'class-validator';
 export class LanguageQueryDto extends CappedPaginationQueryDto(50, 20) {
   @ApiPropertyOptional({ description: 'Filter languages by name (case-insensitive, partial match)' })
   @IsString({ message: i18nValidationMessage('validation.isString') })
+  @MaxLength(LANGUAGE_NAME_FILTER_MAX_LENGTH, { message: i18nValidationMessage('validation.maxLength') })
   @IsOptional()
   name?: string;
 
