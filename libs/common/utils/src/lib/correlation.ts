@@ -14,10 +14,23 @@ import { firstValue } from './utils.js';
 const TRACEPARENT_PATTERN = /^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/;
 const INVALID_TRACE_ID = '0'.repeat(32);
 
+/** The longest `x-correlation-id` a caller may provide. */
+export const CORRELATION_ID_MAX_LENGTH = 128;
+
+/**
+ * The form a provided `x-correlation-id` must take: letters, digits and
+ * `._:-`, at most {@link CORRELATION_ID_MAX_LENGTH} long. It admits UUIDs,
+ * trace ids and what the api forwards over internal gRPC. The id lands in the
+ * indexed `audit_logs.correlation_id` column, where a caller's oversized value
+ * failed the audit insert (#1942).
+ */
+export const CORRELATION_ID_PATTERN = new RegExp(`^[A-Za-z0-9._:-]{1,${CORRELATION_ID_MAX_LENGTH}}$`);
+
 /**
  * Resolves a correlation id from inbound headers, with this priority:
  *   1. W3C `traceparent` header (extracts `trace_id`)
- *   2. `x-correlation-id` header (used verbatim)
+ *   2. `x-correlation-id` header, trimmed, if it matches
+ *      {@link CORRELATION_ID_PATTERN} (#1942)
  *   3. Generated UUID v4
  *
  * Array-valued headers (Node's HTTP type allows this) take the first entry.
@@ -29,7 +42,7 @@ export function resolveCorrelationId(headers: CorrelationHeaders): string {
   }
 
   const provided = firstValue(headers.correlationId)?.trim();
-  if (provided) {
+  if (provided && CORRELATION_ID_PATTERN.test(provided)) {
     return provided;
   }
 

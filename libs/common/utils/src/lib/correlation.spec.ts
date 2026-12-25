@@ -1,4 +1,4 @@
-import { parseTraceparent, resolveCorrelationId } from './correlation.js';
+import { CORRELATION_ID_MAX_LENGTH, parseTraceparent, resolveCorrelationId } from './correlation.js';
 
 describe('parseTraceparent', () => {
   it('extracts the trace_id from a valid traceparent', () => {
@@ -60,6 +60,35 @@ describe('resolveCorrelationId', () => {
   it('generates a UUID when correlation-id is whitespace only', () => {
     const id = resolveCorrelationId({ correlationId: '   ' });
     expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+  });
+
+  describe('the accepted form of x-correlation-id (#1942)', () => {
+    // A caller's value reaches the indexed audit_logs.correlation_id column,
+    // where an oversized one fails the audit insert.
+    it.each([
+      ['a UUID', '3f2b8c1e-9a4d-4e6f-8b7a-1c2d3e4f5a6b'],
+      ['a 32-hex trace id', '0af7651916cd43dd8448eb211c80319c'],
+      ['letters, digits and ._:-', 'svc.api:req_42-A'],
+      ['the longest accepted value', 'a'.repeat(CORRELATION_ID_MAX_LENGTH)],
+    ])('accepts %s', (_label, value) => {
+      expect(resolveCorrelationId({ correlationId: value })).toBe(value);
+    });
+
+    it('accepts a value with surrounding whitespace, trimmed', () => {
+      expect(resolveCorrelationId({ correlationId: '  corr-789\t' })).toBe('corr-789');
+    });
+
+    it.each([
+      ['one character too long', 'a'.repeat(CORRELATION_ID_MAX_LENGTH + 1)],
+      ['4 KB long', 'a'.repeat(4096)],
+      ['an inner space', 'corr 123'],
+      ['a slash', 'corr/123'],
+      ['non-ASCII letters', 'corré'],
+      ['a control character', 'corr\u0000123'],
+    ])('generates a UUID instead of a value with %s', (_label, value) => {
+      const id = resolveCorrelationId({ correlationId: value });
+      expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+    });
   });
 
   it('takes the first entry of array-valued headers', () => {

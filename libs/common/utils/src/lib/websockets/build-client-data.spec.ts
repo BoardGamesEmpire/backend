@@ -153,5 +153,11 @@ describe('buildWsClientData', () => {
     it('generates a UUID when neither header is present', () => {
       expect(accept(buildWsClientData(buildSession({}), {})).correlationId).toMatch(CORRELATION_UUID);
     });
+
+    it("generates a UUID instead of a handshake's oversized x-correlation-id, which every frame would carry (#1942)", () => {
+      const outcome = buildWsClientData(buildSession({}), { 'x-correlation-id': 'a'.repeat(4096) });
+
+      expect(accept(outcome).correlationId).toMatch(CORRELATION_UUID);
+    });
   });
 });
