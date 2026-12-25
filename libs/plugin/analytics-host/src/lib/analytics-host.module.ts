@@ -10,9 +10,9 @@ import { AnalyticsSinkScope } from './analytics-sink-scope';
  * `libs/plugin`, so those two feature libs share it without one importing the
  * other.
  *
- * No import for the `PluginInstanceRegistry` it reads: the plugin runtime is a
- * global module, configured once by the host's forRootAsync, and importing
- * `PluginModule` here would build a second one.
+ * No import for the `PluginInstanceRegistry` and `PluginConfigService` it
+ * reads: the plugin runtime is a global module, configured once by the host's
+ * forRootAsync, and importing `PluginModule` here would build a second one.
  */
 @Module({
   imports: [AuditContextModule],

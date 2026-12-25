@@ -72,7 +72,11 @@ import {
   PluginRegistryReleaseMismatchError,
   PluginRegistryReleaseNotOfferedError,
   PluginRegistrySchemaUnsupportedError,
+  PluginRegistrySourceAddressError,
+  PluginRegistrySourceDisabledError,
   PluginRegistrySourceNotFoundError,
+  PluginRegistrySourceOfficialError,
+  PluginRegistrySourceSlugTakenError,
   PluginRegistryUnreachableError,
 } from '@bge/plugin-artifacts';
 import type { ManifestIssue } from '@boardgamesempire/plugin-manifest';
@@ -890,6 +894,7 @@ describe('PluginExceptionFilter', () => {
       ['invalid-link', 'artifact_link_refused_invalid_link'],
       ['blocked-by-policy', 'artifact_link_refused_blocked_by_policy'],
       ['redirect-blocked', 'artifact_link_refused_redirect_blocked'],
+      ['redirect-insecure', 'artifact_link_refused_redirect_insecure'],
       ['too-many-redirects', 'artifact_link_refused_too_many_redirects'],
     ] as const)('says why a %s link was refused, as 422 (#1094)', (reason, key) => {
       filter.catch(new PluginArtifactLinkRefusedError(reason), host);
@@ -932,6 +937,10 @@ describe('PluginExceptionFilter', () => {
       [
         new PluginArtifactLinkRefusedError('redirect-blocked', { source: 'registry-entry' }),
         'artifact_link_refused_redirect_blocked',
+      ],
+      [
+        new PluginArtifactLinkRefusedError('redirect-insecure', { source: 'registry-entry' }),
+        'artifact_link_refused_redirect_insecure',
       ],
       [
         new PluginArtifactLinkRefusedError('too-many-redirects', { source: 'registry-entry' }),
@@ -1071,6 +1080,61 @@ describe('PluginExceptionFilter', () => {
       expect(body()['registrySlug']).toBe('nope');
     });
 
+    it('renders an install from a registry that is switched off as 409 (#1101)', () => {
+      filter.catch(new PluginRegistrySourceDisabledError('acme'), host);
+
+      expect(rendered().getStatus()).toBe(Http.Conflict);
+      expect(body()['code']).toBe('PLUGIN_REGISTRY_SOURCE_DISABLED');
+      expect(body()['message']).toBe('t:errors.plugin.registry_source_disabled');
+      expect(body()['registrySlug']).toBe('acme');
+    });
+
+    it.each([
+      [
+        'a slug a source already has',
+        new PluginRegistrySourceSlugTakenError('acme'),
+        Http.Conflict,
+        'PLUGIN_REGISTRY_SOURCE_SLUG_TAKEN',
+        'registry_source_slug_taken',
+        { registrySlug: 'acme' },
+      ],
+      [
+        'an address with a username or password',
+        new PluginRegistrySourceAddressError('credentials'),
+        Http.UnprocessableEntity,
+        'PLUGIN_REGISTRY_SOURCE_ADDRESS',
+        'registry_source_address',
+        { reason: 'credentials' },
+      ],
+      [
+        'removing the official registry',
+        new PluginRegistrySourceOfficialError('bge-official'),
+        Http.Conflict,
+        'PLUGIN_REGISTRY_SOURCE_OFFICIAL',
+        'registry_source_official',
+        { registrySlug: 'bge-official' },
+      ],
+    ])('refuses %s (#1101)', (_, error, status, code, key, fields) => {
+      filter.catch(error, host);
+
+      expect(rendered().getStatus()).toBe(status);
+      expect(body()['code']).toBe(code);
+      expect(body()['message']).toBe(`t:errors.plugin.${key}`);
+      expect(body()).toMatchObject(fields);
+    });
+
+    // An address being added has no source yet, so no slug to name (#1101).
+    it.each([
+      ['unreachable', new PluginRegistryUnreachableError(null, 'timeout', null)],
+      ['not an index', new PluginRegistryIndexMalformedError(null, ['index is not an object'])],
+      ['a newer format', new PluginRegistrySchemaUnsupportedError(null, 2)],
+    ])('renders an address being added that is %s with a null registry slug (#1101)', (_, error) => {
+      filter.catch(error, host);
+
+      expect(rendered().getStatus()).toBe(Http.BadGateway);
+      expect(body()).toHaveProperty('registrySlug', null);
+    });
+
     // Each reason has its own copy, and each copy ends by saying that
     // installing by link or upload still works.
     it.each([
@@ -1080,6 +1144,7 @@ describe('PluginExceptionFilter', () => {
       ['blocked-by-policy', null, 'registry_unreachable_blocked_by_policy'],
       ['invalid-link', null, 'registry_unreachable_invalid_link'],
       ['redirect-blocked', null, 'registry_unreachable_redirect_blocked'],
+      ['redirect-insecure', null, 'registry_unreachable_redirect_insecure'],
       ['too-many-redirects', null, 'registry_unreachable_too_many_redirects'],
       ['too-large', null, 'registry_unreachable_too_large'],
     ] as const)('says why a registry that is %s could not be read, as 502', (reason, upstreamStatus, key) => {

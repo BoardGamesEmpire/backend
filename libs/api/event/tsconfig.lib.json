@@ -27,6 +27,9 @@
       "path": "../../common/quota/tsconfig.lib.json"
     },
     {
+      "path": "../../common/throttling/tsconfig.lib.json"
+    },
+    {
       "path": "../../common/live/tsconfig.lib.json"
     },
     {

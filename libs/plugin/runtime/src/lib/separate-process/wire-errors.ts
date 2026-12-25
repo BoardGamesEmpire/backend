@@ -51,6 +51,25 @@ class RebuiltHttpRequestFailedError extends Error {
   }
 }
 
+/**
+ * A plugin's request went to a host or port that isn't among its outbound
+ * domains. Mirrors the server's `PluginOutboundDomainNotDeclaredError` by
+ * `name`, `code`, message and fields (#1083, #1332).
+ */
+class RebuiltOutboundDomainNotDeclaredError extends Error {
+  override readonly name = 'PluginOutboundDomainNotDeclaredError';
+  readonly code = 'PLUGIN_OUTBOUND_DOMAIN_NOT_DECLARED' as const;
+
+  constructor(
+    readonly slug: string,
+    readonly hostname: string,
+    readonly port: number | null,
+  ) {
+    const host = port === null ? hostname : `${hostname}:${port}`;
+    super(`Plugin '${slug}' may not reach '${host}': it is not one of the plugin's outbound domains`);
+  }
+}
+
 /** The unit a plugin acted for isn't served. Mirrors the server's class by `name`, `code` and fields (#581). */
 class RebuiltUnitNotServedError extends Error {
   override readonly name = 'PluginUnitNotServedError';
@@ -160,6 +179,13 @@ export function fromWireError(wire: WireError): Error {
         typeof fields['hostname'] === 'string' ? fields['hostname'] : null,
       );
 
+    case 'PluginOutboundDomainNotDeclaredError':
+      return new RebuiltOutboundDomainNotDeclaredError(
+        stringOr(fields['slug'], 'unknown'),
+        stringOr(fields['hostname'], 'unknown'),
+        portOrNull(fields['port']),
+      );
+
     case 'PluginUnitNotServedError':
       return new RebuiltUnitNotServedError(
         stringOr(fields['pluginSlug'], 'unknown'),
@@ -198,15 +224,22 @@ export function fromWireError(wire: WireError): Error {
 
 /**
  * The fields of the errors that have them, picked by name so nothing else
- * rides along. Each is text, or null where the error's field may be: a
- * plugin can throw an error by one of these names with anything in its
- * fields, and a function there would stop the frame from crossing at all
+ * rides along. Each is text, a port number, or null where the error's field
+ * may be: a plugin can throw an error by one of these names with anything in
+ * its fields, and a function there would stop the frame from crossing at all
  * (#197).
  */
-function fieldsOf(name: string, err: object): Record<string, string | null> | undefined {
+function fieldsOf(name: string, err: object): Record<string, string | number | null> | undefined {
   switch (name) {
     case 'PluginHttpRequestFailedError':
       return { slug: readField(err, 'slug', 'unknown'), hostname: readField(err, 'hostname', null) };
+
+    case 'PluginOutboundDomainNotDeclaredError':
+      return {
+        slug: readField(err, 'slug', 'unknown'),
+        hostname: readField(err, 'hostname', 'unknown'),
+        port: portOrNull(Reflect.get(err, 'port')),
+      };
 
     case 'PluginUnitNotServedError':
       return { pluginSlug: readField(err, 'pluginSlug', 'unknown'), scopeType: readField(err, 'scopeType', null) };
@@ -224,6 +257,11 @@ function readField<Fallback extends string | null>(source: object, key: string, 
   const value: unknown = Reflect.get(source, key);
 
   return typeof value === 'string' ? value : fallback;
+}
+
+/** `value` when it is a port number, else null. */
+function portOrNull(value: unknown): number | null {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 65_535 ? value : null;
 }
 
 function stringOr(value: unknown, fallback: string): string {

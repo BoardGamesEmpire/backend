@@ -89,7 +89,8 @@ model SystemSetting {
   selfCheckInHoursBeforeStart Int @default(2) @map("self_check_in_hours_before_start")
 
   /// The plugin release channels the server accepts (#1097): a plugin release
-  /// is offered only on a channel in this set. It is never empty (the
+  /// is offered only on a channel in this set, unless a registry source has its
+  /// own set, which replaces this one for that source (#1101). It is never empty (the
   /// migration's CHECK refuses an empty set), and an enabled channel may have
   /// no releases yet.
   pluginReleaseChannels PluginReleaseChannel[] @default([Stable]) @map("plugin_release_channels")

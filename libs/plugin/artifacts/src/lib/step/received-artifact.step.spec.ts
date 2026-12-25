@@ -20,10 +20,12 @@ describe('ReceivedArtifactStep (#1367)', () => {
     manifestPath: join(rootDir, 'manifest.json'),
     packageJsonPath: join(rootDir, 'package.json'),
   };
+  const refreshedExpiry = new Date('2026-12-28T10:00:00.000Z');
   const checkedRow = (packageName: string | null): PluginArtifact =>
     ({
       sha256,
       slug: 'demo-sink',
+      expiresAt: refreshedExpiry,
       advisoryOutcome: packageName === null ? 'NoLockfile' : 'Checked',
       advisoryCheckedAt: new Date('2026-12-21T10:00:00.000Z'),
       advisoryCompletedAt: new Date('2026-12-21T10:00:00.000Z'),
@@ -192,13 +194,15 @@ describe('ReceivedArtifactStep (#1367)', () => {
     expect(store.remove).not.toHaveBeenCalled();
   });
 
-  it('a row whose directory is gone is removed and not found (#1367)', async () => {
+  // A re-post places the directory again and moves the row's expiry, so the
+  // delete that names the expiry this step read leaves that row (#1180).
+  it('a row whose directory is gone is removed, as this step read it, and not found (#1367, #1180)', async () => {
     directories.resolve.mockRejectedValue(new PluginDirectoryNotFoundError('demo-sink', rootDir));
     const plan = planOf();
 
     await expect(step.run(plan)).rejects.toBeInstanceOf(PluginArtifactNotFoundError);
 
-    expect(store.remove).toHaveBeenCalledWith(sha256);
+    expect(store.remove).toHaveBeenCalledWith(sha256, refreshedExpiry);
     expect(plan.handOff).not.toHaveBeenCalled();
   });
 

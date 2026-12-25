@@ -63,6 +63,8 @@ describe('presentSettingsIssues (#1173)', () => {
     ['minimum', { limit: 1 }, 'minimum'],
     ['more-issues', { limit: 100 }, 'more_issues'],
     ['multipleOf', { multipleOf: 5 }, 'multiple_of'],
+    ['outbound-host', { format: 'uri' }, 'outbound_host'],
+    ['outbound-host', { format: 'hostname' }, 'format'],
     ['pattern', { pattern: '^a' }, 'format'],
     ['required', {}, 'required'],
     ['type', { types: ['string'] }, 'type_text'],

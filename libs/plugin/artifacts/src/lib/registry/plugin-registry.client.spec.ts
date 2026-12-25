@@ -1,4 +1,5 @@
 import type { PluginRegistrySource } from '@bge/database';
+import { Prisma } from '@bge/database';
 import type { SafeHttpResponse, SecureHttpService } from '@bge/secure-http';
 import {
   OutboundNetworkError,
@@ -16,6 +17,7 @@ import {
   PluginRegistryIdentityMismatchError,
   PluginRegistryIndexMalformedError,
   PluginRegistrySchemaUnsupportedError,
+  PluginRegistrySourceNotFoundError,
   PluginRegistryUnreachableError,
 } from './registry.errors';
 
@@ -27,6 +29,9 @@ const SOURCE: PluginRegistrySource = {
   name: 'Board Games Empire official registry',
   indexUrl: 'https://registry.example.test/registry/index.json',
   official: true,
+  enabled: true,
+  releaseChannels: [],
+  addedById: null,
   registrySchemaVersion: null,
   lastFetchedAt: null,
   lastFetchError: 'PLUGIN_REGISTRY_INDEX_MALFORMED',
@@ -117,7 +122,7 @@ describe('PluginRegistryClient (#1097)', () => {
       expect(await failure()).toEqual(toUnreachable('blocked-by-policy'));
       expect(db.pluginRegistrySource.update).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { slug: 'bge-official' },
+          where: { id: 'src-1' },
           data: expect.objectContaining({ lastFetchError: 'PLUGIN_REGISTRY_UNREACHABLE:blocked-by-policy' }),
         }),
       );
@@ -157,7 +162,7 @@ describe('PluginRegistryClient (#1097)', () => {
 
       expect(await pending).toEqual(toUnreachable('timeout'));
       expect(db.pluginRegistrySource.update).toHaveBeenCalledWith({
-        where: { slug: 'bge-official' },
+        where: { id: 'src-1' },
         data: { lastFetchError: 'PLUGIN_REGISTRY_UNREACHABLE:timeout' },
       });
     });
@@ -262,7 +267,7 @@ describe('PluginRegistryClient (#1097)', () => {
     expect(err).toBeInstanceOf(PluginRegistryIdentityMismatchError);
     expect(err).toMatchObject({ registrySlug: 'bge-official', indexSlug: 'someone-else' });
     expect(db.pluginRegistrySource.update).toHaveBeenCalledWith({
-      where: { slug: 'bge-official' },
+      where: { id: 'src-1' },
       data: { lastFetchError: 'PLUGIN_REGISTRY_IDENTITY_MISMATCH' },
     });
   });
@@ -275,7 +280,7 @@ describe('PluginRegistryClient (#1097)', () => {
     expect(err).toBeInstanceOf(PluginRegistrySchemaUnsupportedError);
     expect(err).toMatchObject({ registrySlug: 'bge-official', registrySchemaVersion: 2 });
     expect(db.pluginRegistrySource.update).toHaveBeenCalledWith({
-      where: { slug: 'bge-official' },
+      where: { id: 'src-1' },
       data: { lastFetchError: 'PLUGIN_REGISTRY_SCHEMA_UNSUPPORTED', registrySchemaVersion: 2 },
     });
   });
@@ -285,7 +290,7 @@ describe('PluginRegistryClient (#1097)', () => {
 
     expect(await failure()).toBeInstanceOf(PluginRegistrySchemaUnsupportedError);
     expect(db.pluginRegistrySource.update).toHaveBeenCalledWith({
-      where: { slug: 'bge-official' },
+      where: { id: 'src-1' },
       data: { lastFetchError: 'PLUGIN_REGISTRY_SCHEMA_UNSUPPORTED' },
     });
   });
@@ -296,7 +301,7 @@ describe('PluginRegistryClient (#1097)', () => {
     await client.fetchIndex(SOURCE);
 
     expect(db.pluginRegistrySource.update).toHaveBeenCalledWith({
-      where: { slug: 'bge-official' },
+      where: { id: 'src-1' },
       data: { lastFetchedAt: NOW, lastFetchError: null, registrySchemaVersion: 1 },
     });
   });
@@ -312,13 +317,37 @@ describe('PluginRegistryClient (#1097)', () => {
     expect(result.source).toEqual(RECORDED);
   });
 
-  it('hands back the row it was given when the bookkeeping write fails', async () => {
-    db.pluginRegistrySource.update.mockRejectedValue(new Error('the database is down'));
-    http.request.mockResolvedValue(answer(index()));
+  // The caller judges the source on this row, so one read before the fetch
+  // would let a source switched off meanwhile still serve an install.
+  describe('when the bookkeeping write fails (#1101)', () => {
+    const SWITCHED_OFF: PluginRegistrySource = { ...SOURCE, enabled: false };
 
-    const result = await client.fetchIndex(SOURCE);
+    beforeEach(() => {
+      db.pluginRegistrySource.update.mockRejectedValue(new Error('the write timed out'));
+      http.request.mockResolvedValue(answer(index()));
+    });
 
-    expect(result.source).toBe(SOURCE);
+    it('hands back the row as it is now, not as it was given', async () => {
+      db.pluginRegistrySource.findUnique.mockResolvedValue(SWITCHED_OFF as never);
+
+      const result = await client.fetchIndex(SOURCE);
+
+      expect(result.source).toEqual(SWITCHED_OFF);
+      expect(db.pluginRegistrySource.findUnique).toHaveBeenCalledWith({ where: { id: 'src-1' } });
+    });
+
+    it('says the source is removed when its row is gone', async () => {
+      db.pluginRegistrySource.findUnique.mockResolvedValue(null);
+
+      await expect(client.readSource(SOURCE)).resolves.toEqual({ kind: 'removed' });
+    });
+
+    it('fails when the row cannot be read either, rather than answer from the old one', async () => {
+      const down = new Error('the database is down');
+      db.pluginRegistrySource.findUnique.mockRejectedValue(down);
+
+      await expect(client.readSource(SOURCE)).rejects.toBe(down);
+    });
   });
 
   it('records the failure code after a failure and keeps lastFetchedAt', async () => {
@@ -381,14 +410,188 @@ describe('PluginRegistryClient (#1097)', () => {
   });
 
   it('lets a failure of the bookkeeping write be logged, never thrown over the real result (#1097)', async () => {
-    db.pluginRegistrySource.update.mockRejectedValue(new Error('the database is down'));
+    db.pluginRegistrySource.update.mockRejectedValue(new Error('the write timed out'));
+    db.pluginRegistrySource.findUnique.mockResolvedValue(SOURCE as never);
     http.request.mockResolvedValue(answer(index()));
 
     await expect(client.fetchIndex(SOURCE)).resolves.toMatchObject({ index: { slug: 'bge-official' } });
-    expect(warn.mock.calls.map(([line]) => String(line)).join('\n')).toMatch(/the database is down/);
+    expect(warn.mock.calls.map(([line]) => String(line)).join('\n')).toMatch(/the write timed out/);
 
     http.request.mockRejectedValue(new RequestTimeoutError(SOURCE.indexUrl, 30_000));
 
     expect(await failure()).toBeInstanceOf(PluginRegistryUnreachableError);
+  });
+
+  // The outcome is written by the row's id. By slug, a slow read of a removed
+  // source would land on another registry added since under the same slug.
+  describe('a source removed while its index was read (#1101)', () => {
+    beforeEach(() => {
+      db.pluginRegistrySource.update.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('No record was found for an update', {
+          code: 'P2025',
+          clientVersion: 'test',
+        }),
+      );
+    });
+
+    it.each([
+      ['a good read', () => http.request.mockResolvedValue(answer(index()))],
+      ['a failed read', () => http.request.mockRejectedValue(new RequestTimeoutError(SOURCE.indexUrl, 30_000))],
+    ])('says so after %s', async (_label, serve) => {
+      serve();
+
+      await expect(client.readSource(SOURCE)).resolves.toEqual({ kind: 'removed' });
+      expect(await failure()).toEqual(new PluginRegistrySourceNotFoundError('bge-official'));
+      expect(db.pluginRegistrySource.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'src-1' } }));
+    });
+  });
+
+  // The read of every registry reports a failed one beside the others, so it
+  // takes the failure as a value, with the row as the failure write left it
+  // (#1101).
+  describe('readSource (#1101)', () => {
+    const FAILED: PluginRegistrySource = { ...SOURCE, lastFetchError: 'PLUGIN_REGISTRY_UNREACHABLE:timeout' };
+
+    it.each([
+      [
+        'unreachable',
+        () => http.request.mockRejectedValue(new RequestTimeoutError(SOURCE.indexUrl, 30_000)),
+        PluginRegistryUnreachableError,
+      ],
+      ['not an index', () => http.request.mockResolvedValue(answer([])), PluginRegistryIndexMalformedError],
+      [
+        'a newer format',
+        () => http.request.mockResolvedValue(answer({ registrySchemaVersion: 2, plugins: [] })),
+        PluginRegistrySchemaUnsupportedError,
+      ],
+      [
+        'another registry',
+        () => http.request.mockResolvedValue(answer({ ...index(), slug: 'someone-else' })),
+        PluginRegistryIdentityMismatchError,
+      ],
+    ])(
+      'answers a registry that is %s as a failure, with the row the failure write returned',
+      async (_, serve, error) => {
+        db.pluginRegistrySource.update.mockResolvedValue(FAILED as never);
+        serve();
+
+        const outcome = await client.readSource(SOURCE);
+
+        expect(outcome).toEqual({ kind: 'failed', source: FAILED, error: expect.any(error) });
+      },
+    );
+
+    it('answers the row as it is now when the failure cannot be recorded', async () => {
+      const current: PluginRegistrySource = { ...SOURCE, releaseChannels: ['Beta'] };
+      db.pluginRegistrySource.update.mockRejectedValue(new Error('the write timed out'));
+      db.pluginRegistrySource.findUnique.mockResolvedValue(current as never);
+      http.request.mockResolvedValue(answer([]));
+
+      const outcome = await client.readSource(SOURCE);
+
+      expect(outcome).toEqual({
+        kind: 'failed',
+        source: current,
+        error: expect.any(PluginRegistryIndexMalformedError),
+      });
+    });
+
+    it('answers a good read with the index and the row the success write returned', async () => {
+      http.request.mockResolvedValue(answer(index()));
+
+      const outcome = await client.readSource(SOURCE);
+
+      expect(outcome).toMatchObject({ kind: 'read', source: RECORDED, skipped: [] });
+      expect(outcome.kind === 'read' && outcome.index.slug).toBe('bge-official');
+    });
+
+    it('lets an error that is not a read error through', async () => {
+      const bug = new TypeError('a bug');
+      http.request.mockRejectedValue(bug);
+
+      await expect(client.readSource(SOURCE)).rejects.toBe(bug);
+    });
+  });
+
+  // An address may carry a token in its query, as may a redirect's target, and
+  // the outbound errors quote both in their messages (#1101).
+  describe('what a failed request leaves in the log (#1101)', () => {
+    const ADDRESS = 'https://registry.example.test/index.json?token=secret';
+
+    const refused = () => Object.assign(new Error('connect ECONNREFUSED 203.0.113.5:443'), { code: 'ECONNREFUSED' });
+
+    const logged = () => warn.mock.calls.map(([line]) => String(line)).join('\n');
+
+    it.each([
+      [
+        'a network failure',
+        () => new OutboundNetworkError(ADDRESS, refused()),
+        ['could not reach the registry', 'OutboundNetworkError', 'OUTBOUND_NETWORK_ERROR', 'ECONNREFUSED'],
+      ],
+      [
+        'a timeout',
+        () => new RequestTimeoutError(ADDRESS, 30_000),
+        ['did not answer within the time limit', 'RequestTimeoutError', 'REQUEST_TIMEOUT'],
+      ],
+      [
+        'a redirect the policy refuses',
+        () =>
+          new RedirectToDisallowedTargetError(
+            ADDRESS,
+            'https://10.0.0.5/index.json?signature=secret',
+            new SsrfRejectionError('10.0.0.5', 'private-range'),
+          ),
+        ['RedirectToDisallowedTargetError', 'REDIRECT_DENIED', 'SSRF_REJECTION', 'private-range'],
+      ],
+    ])('names %s by its class and code, never its message', async (_, thrown, expected) => {
+      http.request.mockRejectedValue(thrown());
+
+      await client.readSource({ ...SOURCE, indexUrl: ADDRESS });
+
+      expect(logged()).not.toContain('secret');
+      for (const part of expected) {
+        expect(logged()).toContain(part);
+      }
+
+      await expect(client.readAddress(ADDRESS)).rejects.toBeInstanceOf(PluginRegistryUnreachableError);
+      expect(logged()).not.toContain('secret');
+      expect(warn.mock.calls.at(-1)?.[0]).toContain(expected.at(-1));
+    });
+  });
+
+  describe('readAddress (#1101)', () => {
+    const ADDRESS = 'https://other.example.test/index.json?token=secret';
+
+    const failureOf = () =>
+      client.readAddress(ADDRESS).then(
+        () => null,
+        (err: unknown) => err,
+      );
+
+    it('answers the index, whatever slug it names, and records nothing', async () => {
+      http.request.mockResolvedValue(answer({ ...index(), slug: 'someone-else' }));
+
+      const read = await client.readAddress(ADDRESS);
+
+      expect(read).toMatchObject({ slug: 'someone-else', name: 'Official' });
+      expect(http.request).toHaveBeenCalledWith(ADDRESS, expect.objectContaining({ responseType: 'json' }));
+      expect(db.pluginRegistrySource.update).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['unreachable', () => http.request.mockRejectedValue(new RequestTimeoutError(ADDRESS, 30_000))],
+      ['not an index', () => http.request.mockResolvedValue(answer([]))],
+      ['a newer format', () => http.request.mockResolvedValue(answer({ registrySchemaVersion: 2, plugins: [] }))],
+    ])('refuses an address that is %s with no registry slug, and records nothing', async (_, serve) => {
+      serve();
+
+      const err = await failureOf();
+
+      expect(err).toMatchObject({ registrySlug: null });
+      expect((err as Error).message).not.toContain('null');
+      expect(db.pluginRegistrySource.update).not.toHaveBeenCalled();
+      // A token in the address stays out of the log.
+      expect(warn.mock.calls.map(([line]) => String(line)).join('\n')).not.toContain('secret');
+    });
   });
 });

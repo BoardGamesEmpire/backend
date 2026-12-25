@@ -100,6 +100,54 @@ const chatHistoryEnvelopeSchema = z
 
 export type ChatHistoryWire = z.infer<typeof chatHistoryEnvelopeSchema>;
 
+/**
+ * Where one attendee stands in an event chat: their read position and their
+ * unread count (#1550). Served only to that attendee, and strict, like the rest.
+ */
+export const chatStandingWireSchema = z
+  .strictObject({ lastReadSequence: z.int().min(0), unreadCount: z.int().min(0) })
+  .readonly();
+
+export type ChatStandingWire = z.infer<typeof chatStandingWireSchema>;
+
+/** What marking as read answers: a sentence for the person, and where they now stand. */
+const readPositionEnvelopeSchema = z.strictObject({ chat: chatStandingWireSchema, message: z.string().min(1) });
+
+/** One entry of the caller's event chats: the event, when its latest message was sent, and no text (#1874). */
+const chatListEntryWireSchema = z
+  .strictObject({
+    chat: chatStandingWireSchema,
+    event: z
+      .strictObject({
+        archivedAt: timestampSchema.nullable(),
+        cancelledAt: timestampSchema.nullable(),
+        id: z.string().min(1),
+        image: z.string().nullable(),
+        title: z.string(),
+      })
+      .readonly(),
+    lastMessageAt: timestampSchema,
+  })
+  .readonly();
+
+/** `{ chats: [...], pagination }`: a page of the caller's event chats, and nothing beside it. */
+const chatListEnvelopeSchema = z
+  .strictObject({
+    chats: z.array(chatListEntryWireSchema).readonly(),
+    pagination: z
+      .strictObject({
+        hasMore: z.boolean(),
+        limit: z.int().positive(),
+        page: z.int().positive(),
+        total: z.int().min(0),
+        totalPages: z.int().min(0),
+      })
+      .readonly(),
+  })
+  .readonly();
+
+export type ChatListWire = z.infer<typeof chatListEnvelopeSchema>;
+
 const fail = envelopeFailure('apps/api-e2e/src/event/event-chat-wire.ts');
 
 /** The chat writes' `{ message, chatMessage }`, and nothing beside it: the message. */
@@ -169,4 +217,22 @@ export function chatUnmuteEnvelope(response: HttpResponseLike, request: RequestD
   return parsed.success
     ? parsed.data.message
     : fail(`it is not a 'message' and nothing else (${parsed.error.message})`, request, response);
+}
+
+/** `GET /api/event-chats`: a page of the caller's event chats. */
+export function chatListEnvelope(response: HttpResponseLike, request: RequestDescription): ChatListWire {
+  const parsed = chatListEnvelopeSchema.safeParse(response.body);
+
+  return parsed.success
+    ? parsed.data
+    : fail(`it is not a page of event chats (${parsed.error.message})`, request, response);
+}
+
+/** `PUT /api/events/:eventId/chat/read-position`'s `{ message, chat }`, and nothing beside it: the standing. */
+export function readPositionEnvelope(response: HttpResponseLike, request: RequestDescription): ChatStandingWire {
+  const parsed = readPositionEnvelopeSchema.safeParse(response.body);
+
+  return parsed.success
+    ? parsed.data.chat
+    : fail(`it is not a 'message' with a 'chat' standing (${parsed.error.message})`, request, response);
 }

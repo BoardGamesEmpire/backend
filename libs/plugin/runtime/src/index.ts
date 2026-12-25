@@ -26,6 +26,7 @@ export * from './lib/cut-text';
 // The one context error the server's side of a plugin's separate process
 // meets: what a call to a plugin whose process has exited fails with (#197).
 export { PluginProcessExitedError } from './lib/context/context.errors';
+export * from './lib/context/outbound-hosts';
 export * from './lib/context/plugin-context.factory';
 export * from './lib/context/plugin-unit-settings.reader';
 export * from './lib/events/consent-unit.events';
@@ -69,6 +70,7 @@ export * from './lib/lifecycle/plugin-lifecycle.service';
 export * from './lib/loader/entrypoint-resolver';
 export * from './lib/loader/loader.errors';
 export * from './lib/loader/path-containment';
+export * from './lib/loader/plugin-artifact-lock';
 export * from './lib/loader/plugin-definition';
 export * from './lib/loader/plugin-directory-resolver.service';
 export * from './lib/loader/plugin-instance-registry';

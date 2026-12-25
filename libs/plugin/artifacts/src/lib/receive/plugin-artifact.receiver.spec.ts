@@ -265,6 +265,8 @@ describe('PluginArtifactReceiver (#1094)', () => {
     catalog = { resolveRelease: jest.fn() };
     db = createMockDatabaseService();
     db.plugin.findUnique.mockResolvedValue(null);
+    // Placement runs in a transaction of its own, under the checksum's lock (#1180).
+    db.$transaction.mockImplementation((cb) => cb(db));
 
     receiver = new PluginArtifactReceiver(
       http,
@@ -377,7 +379,13 @@ describe('PluginArtifactReceiver (#1094)', () => {
         expect.any(Date),
       );
       expect(receipt.artifact).toBe(await store.recordReceived.mock.results[0]?.value);
-      expect(receipt.installedPlugin).toEqual({ state: 'none', version: null, executionModeOverride: null });
+      expect(receipt.installedPlugin).toEqual({
+        state: 'none',
+        version: null,
+        executionModeOverride: null,
+        registrySlug: null,
+        registryChanged: false,
+      });
       expect(await incoming()).toEqual([]);
     });
 
@@ -571,11 +579,22 @@ describe('PluginArtifactReceiver (#1094)', () => {
           () => {
             origin()
               .intercept({ path: PATH })
-              .reply(302, '', { headers: { location: `http://${BLOCKED_HOST}${PATH}` } });
+              .reply(302, '', { headers: { location: `https://${BLOCKED_HOST}${PATH}` } });
             return LINK;
           },
           PluginArtifactLinkRefusedError,
           { reason: 'redirect-blocked' },
+        ],
+        [
+          'a redirect from https to http, whatever the policy allows (#1331)',
+          () => {
+            origin()
+              .intercept({ path: PATH })
+              .reply(302, '', { headers: { location: `http://${HOST}${PATH}` } });
+            return LINK;
+          },
+          PluginArtifactLinkRefusedError,
+          { reason: 'redirect-insecure' },
         ],
         [
           'a link that redirects past the limit',
@@ -780,6 +799,16 @@ describe('PluginArtifactReceiver (#1094)', () => {
       expect(store.recordReceived).toHaveBeenCalledTimes(2);
     });
 
+    it('a re-post of an artifact already present leaves nothing in .incoming (#1180)', async () => {
+      await receiver.receiveUpload({ ...(await uploaded()), expectedSha256: sha256, actorId: ADMIN });
+      await receiver.receiveUpload({ ...(await uploaded()), expectedSha256: sha256, actorId: ADMIN });
+
+      expect(await readdir(join(root, 'demo-sink'))).toEqual([sha256]);
+      expect(await incoming()).toEqual([]);
+      // Each placement took the lock.
+      expect(db.$executeRaw).toHaveBeenCalledTimes(2);
+    });
+
     it('an archive the rules refuse keeps nothing and writes no row (#1094)', async () => {
       const hostile = await buildPluginTarball([...ENTRIES, { name: 'package/../escape.js', content: 'x' }]);
 
@@ -869,12 +898,21 @@ describe('PluginArtifactReceiver (#1094)', () => {
   // up itself and receives its release as a link, so what it records as the
   // registry is one it consulted.
   describe('receiveFromRegistry (#1097)', () => {
+    // One version can be on two channels with different files (#1101).
+    it('looks the release up on the channel the server admin named (#1101)', async () => {
+      serve();
+
+      await fromRegistry({ channel: 'beta' });
+
+      expect(catalog.resolveRelease).toHaveBeenCalledWith(REGISTRY, 'demo-sink', '1.2.0', 'beta');
+    });
+
     it('records the registry an artifact was received from (#1097)', async () => {
       serve();
 
       const receipt = await fromRegistry();
 
-      expect(catalog.resolveRelease).toHaveBeenCalledWith(REGISTRY, 'demo-sink', '1.2.0');
+      expect(catalog.resolveRelease).toHaveBeenCalledWith(REGISTRY, 'demo-sink', '1.2.0', undefined);
       expect(receipt.directory.rootDir).toBe(await placedAt());
       expect(store.recordReceived).toHaveBeenCalledWith(
         {
@@ -1252,17 +1290,33 @@ describe('PluginArtifactReceiver (#1094)', () => {
         string,
         {
           executionModeOverride: PluginExecutionMode | null;
+          registrySlug?: string | null;
           uninstalledAt: Date | null;
           version: string;
         } | null,
         PluginArtifactReceipt['installedPlugin'],
       ]
     >([
-      ['none, with no plugin row', null, { state: 'none', version: null, executionModeOverride: null }],
+      [
+        'none, with no plugin row',
+        null,
+        { state: 'none', version: null, executionModeOverride: null, registrySlug: null, registryChanged: false },
+      ],
       [
         'installed, while the row is live',
-        { version: '1.1.0', uninstalledAt: null, executionModeOverride: PluginExecutionMode.InProcess },
-        { state: 'installed', version: '1.1.0', executionModeOverride: PluginExecutionMode.InProcess },
+        {
+          version: '1.1.0',
+          uninstalledAt: null,
+          executionModeOverride: PluginExecutionMode.InProcess,
+          registrySlug: null,
+        },
+        {
+          state: 'installed',
+          version: '1.1.0',
+          executionModeOverride: PluginExecutionMode.InProcess,
+          registrySlug: null,
+          registryChanged: false,
+        },
       ],
       [
         'uninstalled, once the row is marked so',
@@ -1271,7 +1325,13 @@ describe('PluginArtifactReceiver (#1094)', () => {
           uninstalledAt: new Date('2026-11-01T00:00:00.000Z'),
           executionModeOverride: PluginExecutionMode.SeparateProcess,
         },
-        { state: 'uninstalled', version: '1.0.0', executionModeOverride: null },
+        {
+          state: 'uninstalled',
+          version: '1.0.0',
+          executionModeOverride: null,
+          registrySlug: null,
+          registryChanged: false,
+        },
       ],
     ])('%s (#1094, #197)', async (_label, row, expected) => {
       db.plugin.findUnique.mockResolvedValue(row as never);
@@ -1281,8 +1341,53 @@ describe('PluginArtifactReceiver (#1094)', () => {
       expect(receipt.installedPlugin).toEqual(expected);
       expect(db.plugin.findUnique).toHaveBeenCalledWith({
         where: { slug: 'demo-sink' },
-        select: { version: true, uninstalledAt: true, executionModeOverride: true },
+        select: { version: true, uninstalledAt: true, executionModeOverride: true, registrySlug: true },
       });
+    });
+
+    // Two registries can list one slug, so one could offer an update to a
+    // plugin installed from the other (#1101). The artifact's registry is the
+    // stored row's: a post by link keeps the registry the row had.
+    it.each([
+      ['another registry', 'a', 'b', null, { registrySlug: 'a', registryChanged: true }],
+      ['the same registry', 'a', 'a', null, { registrySlug: 'a', registryChanged: false }],
+      ['a plugin installed from no registry', null, 'b', null, { registrySlug: null, registryChanged: false }],
+      ['an artifact from no registry', 'a', null, null, { registrySlug: 'a', registryChanged: false }],
+      ['a plugin that was uninstalled', 'a', 'b', new Date(0), { registrySlug: null, registryChanged: false }],
+    ])('compares the registries for %s (#1101)', async (_, installed, stored, uninstalledAt, expected) => {
+      db.plugin.findUnique.mockResolvedValue({
+        version: '1.1.0',
+        uninstalledAt,
+        executionModeOverride: null,
+        registrySlug: installed,
+      } as never);
+      store.recordReceived.mockImplementation(async (input: RecordReceivedArtifactInput, now: Date) => ({
+        ...artifactRow(input, now),
+        registrySlug: stored,
+      }));
+
+      const receipt = await byUpload();
+
+      expect(receipt.installedPlugin).toMatchObject(expected);
+    });
+
+    it('compares the registries again when the artifact is read back (#1101)', async () => {
+      db.plugin.findUnique.mockResolvedValue({
+        version: '1.1.0',
+        uninstalledAt: null,
+        executionModeOverride: null,
+        registrySlug: 'a',
+      } as never);
+      store.recordReceived.mockImplementation(async (input: RecordReceivedArtifactInput, now: Date) => ({
+        ...artifactRow(input, now),
+        registrySlug: 'b',
+      }));
+      const received = await byUpload();
+      store.findLive.mockResolvedValue(received.artifact);
+
+      const receipt = await receiver.read(sha256, ADMIN);
+
+      expect(receipt.installedPlugin).toMatchObject({ registrySlug: 'a', registryChanged: true });
     });
 
     it('is read before the row is written, so a failure to read it leaves no row (#1094)', async () => {

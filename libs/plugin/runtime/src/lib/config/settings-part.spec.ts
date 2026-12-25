@@ -1,6 +1,7 @@
 import { EncryptionService } from '@bge/services';
 import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
 import { PluginSecretService } from '../secrets/plugin-secret.service';
+import type { PluginConfigIssue } from './config-schema.errors';
 import { PluginConfigValidationError, PluginSettingsUndeclaredError } from './config-schema.errors';
 import { PluginConfigSchemaService } from './plugin-config-schema.service';
 import {
@@ -24,11 +25,13 @@ describe('settings parts (#581)', () => {
       slug: 'demo-sink',
       version: '1.2.0',
       schema: serverSchema,
+      hostSettings: new Map(),
     });
     expect(settingsSchemaTargetOf(manifest, 'household')).toEqual({
       slug: 'demo-sink',
       version: '1.2.0',
       schema: householdSchema,
+      hostSettings: new Map(),
     });
   });
 
@@ -63,7 +66,7 @@ describe('settings parts (#581)', () => {
       }),
     );
     expect(writableSettingsPartOf(manifest, 'household')).toEqual({
-      target: { slug: 'demo-sink', version: '1.2.0', schema: householdSchema },
+      target: { slug: 'demo-sink', version: '1.2.0', schema: householdSchema, hostSettings: new Map() },
       declared: [],
     });
   });
@@ -126,6 +129,85 @@ describe('settings parts (#581)', () => {
       expect(sentWith({ secrets: { webhookUrl: null } })).not.toThrow();
       expect(sentWith({ secrets: { apiKey: '' } })).toThrow(PluginConfigValidationError);
       expect(sentWith({ config: { region: 42 } })).toThrow(PluginConfigValidationError);
+    });
+
+    describe('a setting the plugin takes a host from (#1293)', () => {
+      const hostSchema = {
+        type: 'object',
+        properties: {
+          'a/b': { type: 'string', format: 'uri' },
+          address: { type: 'string', format: 'uri' },
+          name: { type: 'string', format: 'hostname' },
+          list: { type: 'array', items: { type: 'number' } },
+          note: { type: 'string', format: 'uri' },
+        },
+      };
+      const withHosts = buildPluginManifest({
+        scope: 'household',
+        network: { outboundDomains: [{ setting: 'address' }, { setting: 'name' }, { setting: 'a/b' }] },
+        config: {
+          server: { schema: hostSchema },
+          household: { schema: hostSchema, required: false },
+        },
+      });
+      const sent =
+        (config: Record<string, unknown>, unit: 'household' | 'server' = 'server') =>
+        () =>
+          assertSentSettingsValid(configSchema, secretStore, writableSettingsPartOf(withHosts, unit), { config });
+      const issuesOf = (config: Record<string, unknown>): readonly PluginConfigIssue[] => {
+        try {
+          sent(config)();
+        } catch (err) {
+          return (err as PluginConfigValidationError).issues;
+        }
+
+        return [];
+      };
+
+      it('is refused once when the schema admits a value that names no host', () => {
+        expect(issuesOf({ address: 'ftp://nas' })).toEqual([
+          { path: '/address', keyword: 'outbound-host', message: expect.any(String), params: { format: 'uri' } },
+        ]);
+      });
+
+      it('is refused at the path the validator itself would give', () => {
+        expect(issuesOf({ 'a/b': 'mailto:a@b.c' }).map(({ path }) => path)).toEqual(['/a~1b']);
+      });
+
+      it('is admitted when it names a host, and when it is left out', () => {
+        expect(sent({ address: 'http://192.168.1.20:8000', name: 'nas' })).not.toThrow();
+        expect(sent({})).not.toThrow();
+      });
+
+      it("keeps the schema's own issue alone for a value the schema refuses", () => {
+        expect(issuesOf({ address: 'nas', name: 'a b' }).map(({ keyword, path }) => [path, keyword])).toEqual([
+          ['/address', 'format'],
+          ['/name', 'format'],
+        ]);
+      });
+
+      it("adds nothing once the schema's list stops short", () => {
+        const issues = issuesOf({ list: Array.from({ length: 101 }, () => 'x'), address: 'ftp://nas' });
+
+        expect(issues).toHaveLength(101);
+        expect(issues.at(-1)).toMatchObject({ keyword: 'more-issues' });
+      });
+
+      it('adds nothing to settings that could not be checked', () => {
+        const uncheckable = { path: '', keyword: 'uncheckable', message: 'x', params: {} };
+        const part = writableSettingsPartOf(withHosts, 'server');
+
+        expect(() =>
+          assertSentSettingsValid({ validate: () => [uncheckable] }, secretStore, part, {
+            config: { address: 'ftp://nas' },
+          }),
+        ).toThrow(expect.objectContaining({ issues: [uncheckable] }));
+      });
+
+      it("is not judged as a host in a setting the manifest doesn't name, or in a household's settings", () => {
+        expect(sent({ note: 'mailto:a@b.c' })).not.toThrow();
+        expect(sent({ address: 'ftp://nas' }, 'household')).not.toThrow();
+      });
     });
 
     // A required secret can be replaced, never taken away: a write that

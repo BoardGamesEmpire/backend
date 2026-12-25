@@ -20,6 +20,8 @@ export * from './lib/placement/place-plugin-artifact';
 export * from './lib/plugin-artifacts.module';
 export * from './lib/receive/outbound-failure';
 export * from './lib/receive/plugin-artifact.receiver';
+export * from './lib/registry/plugin-registry-source.events';
+export * from './lib/registry/plugin-registry-source.service';
 export * from './lib/registry/plugin-registry.catalog';
 export * from './lib/registry/plugin-registry.client';
 export * from './lib/registry/registry.errors';

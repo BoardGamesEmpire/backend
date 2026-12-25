@@ -12,6 +12,7 @@ import { SecureHttpService } from '@bge/secure-http';
 import { createMockDatabaseService } from '@bge/testing';
 import { buildPluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import { Global, Injectable, Logger, Module } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { ScheduleModule, SchedulerRegistry } from '@nestjs/schedule';
 import { Test } from '@nestjs/testing';
 import { ClsModule } from 'nestjs-cls';
@@ -23,6 +24,7 @@ import { PluginAdvisoryCheck } from './advisory/plugin-advisory-check';
 import { PluginArtifactInstaller } from './install/plugin-artifact.installer';
 import { PluginArtifactsModule } from './plugin-artifacts.module';
 import { PluginArtifactReceiver } from './receive/plugin-artifact.receiver';
+import { PluginRegistrySourceService } from './registry/plugin-registry-source.service';
 import { PluginRegistryCatalog } from './registry/plugin-registry.catalog';
 import { PluginRegistryClient } from './registry/plugin-registry.client';
 import { PluginArtifactStager } from './stage/plugin-artifact.stager';
@@ -31,8 +33,8 @@ import { PluginArtifactSweepService } from './sweep/plugin-artifact-sweep.servic
 
 /**
  * Stand-ins for what the api provides globally: the plugin runtime's exports
- * (configured once by its forRootAsync) and the global SecureHttpModule's
- * service. This asserts DI wiring, not behaviour.
+ * (configured once by its forRootAsync), the global SecureHttpModule's service
+ * and the event emitter. This asserts DI wiring, not behaviour.
  */
 @Global()
 @Module({
@@ -43,6 +45,7 @@ import { PluginArtifactSweepService } from './sweep/plugin-artifact-sweep.servic
     { provide: PluginDirectoryResolverService, useValue: {} },
     { provide: PluginGrantAuthorityService, useValue: {} },
     { provide: MODULE_OPTIONS_TOKEN, useValue: buildPluginModuleOptions() },
+    { provide: EventEmitter2, useValue: {} },
   ],
   exports: [
     SecureHttpService,
@@ -51,6 +54,7 @@ import { PluginArtifactSweepService } from './sweep/plugin-artifact-sweep.servic
     PluginDirectoryResolverService,
     PluginGrantAuthorityService,
     MODULE_OPTIONS_TOKEN,
+    EventEmitter2,
   ],
 })
 class StubGlobalsModule {}
@@ -64,6 +68,7 @@ class ArtifactsConsumer {
     readonly store: PluginArtifactStore,
     readonly registryCatalog: PluginRegistryCatalog,
     readonly registryClient: PluginRegistryClient,
+    readonly registrySources: PluginRegistrySourceService,
   ) {}
 }
 
@@ -123,6 +128,13 @@ describe('PluginArtifactsModule (#1094)', () => {
     await moduleRef.close();
   });
 
+  it('builds and exports the registry source service, over the global event emitter (#1101)', async () => {
+    const moduleRef = await compile(ConsumerModule);
+
+    expect(moduleRef.get(ArtifactsConsumer).registrySources).toBeInstanceOf(PluginRegistrySourceService);
+    await moduleRef.close();
+  });
+
   it('builds the advisory check over the global outbound HTTP service (#1095)', async () => {
     const moduleRef = await compile(PluginArtifactsModule);
 
@@ -139,6 +151,11 @@ describe('PluginArtifactsModule (#1094)', () => {
     await utimes(unnamed, new Date('2020-01-01T00:00:00.000Z'), new Date('2020-01-01T00:00:00.000Z'));
 
     const db = createMockDatabaseService();
+    // The sweep decides under the checksum's lock, in a transaction (#1180).
+    db.$transaction.mockImplementation((cb) => cb(db));
+    db.pluginArtifact.findFirst.mockResolvedValue(null);
+    db.plugin.findFirst.mockResolvedValue(null);
+    db.pluginProcessLoad.findFirst.mockResolvedValue(null);
     db.pluginArtifact.deleteMany.mockResolvedValue({ count: 0 });
     db.pluginProcessLoad.deleteMany.mockResolvedValue({ count: 0 });
     db.pluginArtifact.findMany.mockResolvedValue([]);

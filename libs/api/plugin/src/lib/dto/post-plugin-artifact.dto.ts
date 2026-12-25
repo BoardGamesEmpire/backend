@@ -1,7 +1,17 @@
+import { PluginReleaseChannel } from '@bge/database';
 import { i18nValidationMessage } from '@bge/i18n';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsNotEmpty, IsObject, IsOptional, IsString, MaxLength, ValidateIf, ValidateNested } from 'class-validator';
+import {
+  IsEnum,
+  IsNotEmpty,
+  IsObject,
+  IsOptional,
+  IsString,
+  MaxLength,
+  ValidateIf,
+  ValidateNested,
+} from 'class-validator';
 
 /**
  * The receiver keeps client values in the errors it raises (a value that is not
@@ -52,7 +62,7 @@ export class PostPluginArtifactRegistryEntryDto {
 
   @ApiProperty({
     description:
-      'The release to fetch. It must be one the registry lists on a release channel this server has switched on; ' +
+      'The release to fetch. It must be one the registry lists on a release channel enabled for the registry; ' +
       'it need not be the newest.',
     maxLength: PLUGIN_REGISTRY_ENTRY_VERSION_MAX_LENGTH,
   })
@@ -60,6 +70,18 @@ export class PostPluginArtifactRegistryEntryDto {
   @IsNotEmpty({ message: i18nValidationMessage('validation.isNotEmpty') })
   @IsString({ message: i18nValidationMessage('validation.isString') })
   version!: string;
+
+  @ApiPropertyOptional({
+    enum: PluginReleaseChannel,
+    enumName: 'PluginReleaseChannel',
+    description:
+      'The release channel to take the version from, which must be enabled for the registry. One version can be ' +
+      'on two channels with different files; without a channel the server takes the most settled one, Stable first.',
+  })
+  @IsEnum(PluginReleaseChannel, { message: i18nValidationMessage('validation.isEnum') })
+  // Not IsOptional, which would let a null through as a channel.
+  @ValidateIf((_, value: unknown) => value !== undefined)
+  channel?: PluginReleaseChannel;
 }
 
 /** Whether the body names a registry entry; a null one names none, as an empty `url` names no link. */
@@ -105,7 +127,7 @@ export class PostPluginArtifactDto {
   @ApiPropertyOptional({
     description:
       "A plugin registry's entry to fetch a release of (#1097). The server reads the registry's index, finds the " +
-      "release on a release channel it has switched on, and downloads it with the entry's checksum as the " +
+      "release on a release channel enabled for the registry, and downloads it with the entry's checksum as the " +
       'expected one. Send exactly one of it, a `url` or a `file`.',
     type: () => PostPluginArtifactRegistryEntryDto,
   })

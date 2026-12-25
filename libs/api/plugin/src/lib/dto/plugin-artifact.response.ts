@@ -21,8 +21,13 @@ import {
 } from '@boardgamesempire/plugin-manifest';
 import { ApiProperty } from '@nestjs/swagger';
 import { ADVISORY_CHECK_CODES, ADVISORY_FAILURES } from '../advisory-check.presentation';
-import { ExecutionModeReadingDto } from './plugin-inventory.response';
+import { ExecutionModeReadingDto, PluginInventoryDetailResponseDto } from './plugin-inventory.response';
 import { ManifestWarningDto, UpdateEscalationDto } from './plugin-update.response';
+import {
+  REGISTRY_WARNING_AFTER_WRITE_PROPERTY,
+  REGISTRY_WARNING_PROPERTY,
+  RegistryWarningDto,
+} from './registry-warning.response';
 
 /**
  * OpenAPI models for the install ingress's artifact read (#1094). Each class
@@ -72,6 +77,18 @@ class ArtifactFeatureDto {
   description!: string;
 }
 
+class ArtifactOutboundDomainSettingDto {
+  @ApiProperty({ description: 'The name of the setting, a property of the server settings' })
+  setting!: string;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: "The setting's title from the server settings schema, as the author wrote it; null when it has none",
+  })
+  title!: string | null;
+}
+
 class ArtifactManifestDto {
   @ApiProperty()
   slug!: string;
@@ -104,13 +121,20 @@ class ArtifactManifestDto {
   executionMode!: PluginExecutionModeValue | null;
 
   @ApiProperty({
-    oneOf: [
-      { type: 'array', items: { type: 'string' } },
-      { type: 'string', enum: ['configured'] },
-    ],
-    description: "The domains the plugin says it will reach, or 'configured' when a server admin supplies them",
+    type: [String],
+    description:
+      'The domains the plugin manifest names itself, each with its port when it is held to that one; without a port ' +
+      'the plugin may use 80 and 443. The plugin also reaches the hosts of outboundDomainSettings',
   })
-  outboundDomains!: string[] | 'configured';
+  outboundDomains!: string[];
+
+  @ApiProperty({
+    type: [ArtifactOutboundDomainSettingDto],
+    description:
+      'The server settings the plugin takes hosts from. It may reach whatever host a server admin enters there, and ' +
+      'nothing through a setting left empty',
+  })
+  outboundDomainSettings!: ArtifactOutboundDomainSettingDto[];
 
   @ApiProperty({ type: [ArtifactFeatureDto] })
   features!: ArtifactFeatureDto[];
@@ -289,6 +313,23 @@ class InstalledPluginDto {
 
   @ApiProperty({ type: String, nullable: true, description: 'That plugin’s version; null when there is none' })
   version!: string | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description:
+      'The plugin registry the installed version came from. Null when it came from none, as for a link or an ' +
+      'upload, when no plugin is installed, or when the caller may not manage that plugin',
+  })
+  registrySlug!: string | null;
+
+  @ApiProperty({
+    description:
+      'True when the plugin artifact comes from another plugin registry than the installed version did, since ' +
+      'two registries can list the same plugin. A notice: nothing has to be confirmed. False when either ' +
+      'registry is unknown, or when the caller may not manage that plugin',
+  })
+  registryChanged!: boolean;
 }
 
 class ArtifactUpdateDeclaresDto implements PluginUpdateDeclaresDiff {
@@ -459,6 +500,9 @@ export class PluginArtifactResponseDto {
   @ApiProperty({ type: InstalledPluginDto })
   installedPlugin!: InstalledPluginDto;
 
+  @ApiProperty(REGISTRY_WARNING_PROPERTY)
+  registryWarning!: RegistryWarningDto | null;
+
   @ApiProperty({
     type: ArtifactUpdateDto,
     nullable: true,
@@ -468,4 +512,10 @@ export class PluginArtifactResponseDto {
       'manage that plugin, as for an API key whose scope names another plugin.',
   })
   update!: ArtifactUpdateDto | null;
+}
+
+/** What installing a posted plugin artifact answers (#1094): the plugin, and any warning about its registry (#1101). */
+export class InstallPluginResponseDto extends PluginInventoryDetailResponseDto {
+  @ApiProperty(REGISTRY_WARNING_AFTER_WRITE_PROPERTY)
+  registryWarning?: RegistryWarningDto | null;
 }

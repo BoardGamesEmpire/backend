@@ -208,6 +208,7 @@ describe('issue texts (real catalog, #1173)', () => {
   it.each<[string, DiagnosticParams]>([
     ['uncheckable', {}],
     ['more-issues', { limit: 100 }],
+    ['outbound-host', { format: 'uri' }],
   ])("the server's own %s", (keyword, params) => {
     const issue = { keyword, params, path: '', message: 'English' };
 

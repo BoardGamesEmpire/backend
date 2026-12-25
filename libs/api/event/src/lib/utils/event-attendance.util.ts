@@ -1,15 +1,24 @@
 import type { EventOccurrence, EventParticipationStatus, Prisma } from '@bge/database';
+import type { ChatStandingDto } from '../chat/read-position/chat-standing.dto';
 import type { LiveFields } from '../occurrence/live-state';
 import type { EventPolicyView } from '../policy/policy-view';
 import type { EventWithStatus } from './event-status.util';
 
 /**
  * How the acting user attends an event, as an event read serves it (#867): which
- * attendee row is theirs, their RSVP, their role on the event by name, and the
- * row's RSVP date. `role` is `null` for an attendee with no role row.
+ * attendee row is theirs, their RSVP, their role on the event by name, the
+ * row's RSVP date, and where they stand in its event chat. `role` is `null` for
+ * an attendee with no role row.
  */
 export interface EventAttendance {
   readonly attendeeId: string;
+
+  /**
+   * The acting user's own read position and unread count in the event chat, or
+   * `null` when they can't read it, an API key included (#1550).
+   */
+  readonly chat: ChatStandingDto | null;
+
   readonly role: string | null;
 
   /** When the current answer was given; null exactly when the status is Invited (#1027). */
@@ -29,17 +38,28 @@ export const EVENT_ATTENDANCE_SELECT = {
 
 export type EventAttendanceRow = Prisma.EventAttendeeGetPayload<{ select: typeof EVENT_ATTENDANCE_SELECT }>;
 
-export function toEventAttendance(row: EventAttendanceRow): EventAttendance {
+export function toEventAttendance(row: EventAttendanceRow, chat: ChatStandingDto | null): EventAttendance {
   return {
     attendeeId: row.id,
     status: row.status,
     role: row.role?.role.name ?? null,
     rsvpDate: row.rsvpDate,
+    chat,
   };
 }
 
 /** Builds the where for the acting user's own attendee rows on these events. */
 export type OwnAttendeeWhere = (eventIds: readonly string[]) => Prisma.EventAttendeeWhereInput;
+
+/**
+ * Reads the request's own standing in each of these events' chats, on the
+ * transaction given (#1550): `ChatStandingService.read`. An event with no entry
+ * is one whose chat the caller can't read.
+ */
+export type ReadChatStandings = (
+  tx: Prisma.TransactionClient,
+  eventIds: readonly string[],
+) => Promise<ReadonlyMap<string, ChatStandingDto>>;
 
 /**
  * The acting user's attendance on each of these events, keyed by event id. An
@@ -56,13 +76,17 @@ export type OwnAttendeeWhere = (eventIds: readonly string[]) => Prisma.EventAtte
  * the rows of attendees with no account and hand the actor a stranger's
  * attendance.
  *
- * Takes the transaction client so the rows describe the snapshot of the page
- * they join (#372).
+ * `readChatStandings` is asked for the events a row was found on, and not at
+ * all when none was: no one else has a standing to serve (#1550).
+ *
+ * Takes the transaction client so the rows, and the unread counts on them,
+ * describe the snapshot of the page they join (#372).
  */
 export async function readEventAttendance(
   tx: Prisma.TransactionClient,
   eventIds: readonly string[],
   ownAttendeeWhere: OwnAttendeeWhere | null,
+  readChatStandings: ReadChatStandings,
 ): Promise<ReadonlyMap<string, EventAttendance>> {
   if (ownAttendeeWhere === null || eventIds.length === 0) {
     return new Map();
@@ -73,7 +97,16 @@ export async function readEventAttendance(
     select: EVENT_ATTENDANCE_SELECT,
   });
 
-  return new Map(rows.map((row) => [row.eventId, toEventAttendance(row)]));
+  if (rows.length === 0) {
+    return new Map();
+  }
+
+  const standings = await readChatStandings(
+    tx,
+    rows.map(({ eventId }) => eventId),
+  );
+
+  return new Map(rows.map((row) => [row.eventId, toEventAttendance(row, standings.get(row.eventId) ?? null)]));
 }
 
 export function withEventAttendance<T extends { id: string }>(

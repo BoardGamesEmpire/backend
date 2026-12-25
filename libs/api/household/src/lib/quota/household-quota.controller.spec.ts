@@ -3,9 +3,11 @@ import { Action, QuotaScope, ResourceType } from '@bge/database';
 import type { AbilityService, AppAbility } from '@bge/permissions';
 import { CHECK_POLICIES_KEY, PoliciesGuard } from '@bge/permissions';
 import type { QuotaService, QuotaView } from '@bge/quota';
+import { DefaultPaginationQueryDto, ListScopeNotComposedError } from '@bge/shared';
 import type { ExecutionContext } from '@nestjs/common';
 import { NotFoundException, RequestMethod } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { ClsServiceManager } from 'nestjs-cls';
 import 'reflect-metadata';
 import { firstValueFrom } from 'rxjs';
 import { HouseholdLivenessGuard } from '../guards/household-liveness.guard';
@@ -22,24 +24,40 @@ const VIEW = {
   enforced: true,
 } as unknown as QuotaView;
 
+const PAGINATION = Object.assign(new DefaultPaginationQueryDto(), { page: 1, limit: 10 });
+
 describe('HouseholdQuotaController', () => {
   let controller: HouseholdQuotaController;
   let quotas: jest.Mocked<Pick<QuotaService, 'getHouseholdQuotas'>>;
 
   beforeEach(() => {
-    quotas = { getHouseholdQuotas: jest.fn().mockResolvedValue([VIEW]) };
+    quotas = { getHouseholdQuotas: jest.fn().mockResolvedValue({ rows: [VIEW], total: 1 }) };
     controller = new HouseholdQuotaController(quotas as unknown as QuotaService);
   });
 
   afterEach(() => jest.clearAllMocks());
 
-  // A bare array, like `GET /quotas`: a household has at most one row per
-  // resource for itself and one per member, so there is nothing to page.
-  it("list forwards the path household and returns its quotas under 'quotas'", async () => {
-    const result = await firstValueFrom(controller.list('hh-1'));
+  it('list forwards the path household and the page, and answers in the shared envelope', async () => {
+    const result = await firstValueFrom(controller.list('hh-1', PAGINATION));
 
-    expect(quotas.getHouseholdQuotas).toHaveBeenCalledWith('hh-1');
-    expect(result).toEqual({ quotas: [VIEW] });
+    expect(quotas.getHouseholdQuotas).toHaveBeenCalledWith('hh-1', PAGINATION);
+    expect(result).toEqual({
+      quotas: [VIEW],
+      pagination: { page: 1, limit: 10, total: 1, totalPages: 1, hasMore: false },
+    });
+  });
+
+  // The service composes the `Quota` scope; the envelope is where the guard
+  // checks for it. Built inside a request with nothing composed, it must fail,
+  // and must name `Quota`: an `Unscoped` envelope would switch the guard off
+  // for the route.
+  it('list builds its envelope under the Quota scope guard', async () => {
+    const envelope = ClsServiceManager.getClsService().runWith({}, () =>
+      firstValueFrom(controller.list('hh-1', PAGINATION)),
+    );
+
+    await expect(envelope).rejects.toThrow(ListScopeNotComposedError);
+    await expect(envelope).rejects.toThrow(`intrinsic scope for '${ResourceType.Quota}'`);
   });
 
   it('binds GET under /households/:householdId/quotas', () => {

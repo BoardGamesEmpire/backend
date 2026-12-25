@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@bge/database';
 import { PluginCategory, PluginScope } from '@bge/database';
+import type { PluginManifestOverrides } from '@boardgamesempire/plugin-manifest';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
@@ -22,6 +23,9 @@ export interface Delivery {
   readonly actor: unknown;
 
   readonly batch: { readonly deviceId: string };
+
+  /** What the sink's `send` resolved to; absent for a sink given none. */
+  readonly outcome?: unknown;
 }
 
 export interface AnalyticsSinkFixture {
@@ -44,11 +48,27 @@ export interface AnalyticsSinkFixture {
   readonly slug: string;
 }
 
+export interface AnalyticsSinkOptions {
+  readonly displayName: string;
+
+  /** Written over the fixture's own manifest, whose one host is fixed. */
+  readonly manifest?: PluginManifestOverrides;
+
+  readonly recipientPrivacyPolicyUrl: string | null;
+
+  /**
+   * The source of an async function of the plugin's context and the batch,
+   * which the sink runs on each batch before it records it (#1293). Left out,
+   * the sink sends nothing.
+   */
+  readonly send?: string;
+}
+
 export async function placeAnalyticsSink(
   pluginsRoot: string,
-  options: { readonly displayName: string; readonly recipientPrivacyPolicyUrl: string | null },
+  options: AnalyticsSinkOptions,
 ): Promise<AnalyticsSinkFixture> {
-  const { displayName, recipientPrivacyPolicyUrl } = options;
+  const { displayName, recipientPrivacyPolicyUrl, send } = options;
   const slug = freshPluginSlug('analytics');
   const pluginId = randomUUID();
   const installedAt = new Date();
@@ -57,6 +77,7 @@ export async function placeAnalyticsSink(
     category: 'analytics-sink',
     displayName: { en: displayName },
     network: { outboundDomains: [`${slug}.test`] },
+    ...options.manifest,
   });
   const directory = path.join(pluginsRoot, slug, sha256);
 
@@ -66,7 +87,7 @@ export async function placeAnalyticsSink(
     path.join(directory, 'package.json'),
     JSON.stringify({ name: slug, version: manifest.version, main: 'index.js' }),
   );
-  await writeFile(path.join(directory, 'index.js'), sinkSource(recipientPrivacyPolicyUrl));
+  await writeFile(path.join(directory, 'index.js'), sinkSource(recipientPrivacyPolicyUrl, send));
 
   return {
     displayName,
@@ -112,17 +133,20 @@ export async function placeAnalyticsSink(
 }
 
 /** The plugin's `index.js`: CommonJS, a factory returning the sink. */
-function sinkSource(recipientPrivacyPolicyUrl: string | null): string {
+function sinkSource(recipientPrivacyPolicyUrl: string | null, send = 'async () => undefined'): string {
   return `const fs = require('node:fs');
 const path = require('node:path');
+
+const send = ${send};
 
 module.exports = (context) => ({
   recipientPrivacyPolicyUrl: ${JSON.stringify(recipientPrivacyPolicyUrl)},
   async deliver(batch) {
     context.logger.info(${JSON.stringify(SINK_LOG_MARKER)} + ' ' + batch.events[0].id);
+    const outcome = await send(context, batch);
     fs.appendFileSync(
       path.join(__dirname, ${JSON.stringify(RECEIVED_FILE)}),
-      JSON.stringify({ actor: context.actor.current(), batch }) + '\\n',
+      JSON.stringify({ actor: context.actor.current(), batch, outcome }) + '\\n',
     );
   },
 });

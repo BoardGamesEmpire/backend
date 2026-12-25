@@ -1,6 +1,6 @@
 import { PluginCategory } from '@bge/database';
 import type { RunningServerPlugin } from '@bge/plugin';
-import { PluginInstanceRegistry } from '@bge/plugin';
+import { formatOutboundHost, outboundHostsOf, PluginConfigService, PluginInstanceRegistry } from '@bge/plugin';
 import type { AnalyticsSink } from '@boardgamesempire/plugin-contract';
 import { readAnalyticsSink } from '@boardgamesempire/plugin-contract';
 import { Injectable, Logger } from '@nestjs/common';
@@ -33,14 +33,15 @@ export class AnalyticsRecipientsService {
 
   constructor(
     private readonly registry: PluginInstanceRegistry,
+    private readonly config: PluginConfigService,
     private readonly sinkScope: AnalyticsSinkScope,
   ) {}
 
   /**
    * The analytics recipients among `running`, in its order: each analytics
-   * sink this process has loaded, with hosts to derive its id from. One whose
-   * hosts are `'configured'` has none yet (#1293), so it isn't offered to
-   * users.
+   * sink this process has loaded, with hosts to derive its id from. One with
+   * no host to reach has nothing to derive it from, and could send nothing
+   * anywhere, so it isn't offered to users (#1293).
    */
   among(running: readonly RunningServerPlugin[]): AnalyticsRecipient[] {
     return running.flatMap(({ category, displayName, slug }) => {
@@ -54,10 +55,12 @@ export class AnalyticsRecipientsService {
         return [];
       }
 
-      // The loaded manifest, not the stored one: it is the code running.
-      const hosts = loaded.manifest.network.outboundDomains;
+      // The loaded manifest, not the stored one: it is the code running. The
+      // settings are the ones that code reads now, so a sink pointed at
+      // another host is another recipient at once (#1293).
+      const hosts = outboundHostsOf(loaded.manifest, this.config.snapshotFor(slug)).map(formatOutboundHost);
 
-      if (hosts === 'configured') {
+      if (hosts.length === 0) {
         return [];
       }
 

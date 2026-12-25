@@ -2,6 +2,7 @@ import {
   InvalidRequestUrlError,
   OutboundNetworkError,
   RedirectLimitExceededError,
+  RedirectSchemeDowngradeError,
   RedirectToDisallowedTargetError,
   RequestTimeoutError,
   ResponseTooLargeError,
@@ -28,6 +29,15 @@ describe('outboundFailure (#1097)', () => {
         new SsrfRejectionError('10.0.0.5', 'private-range'),
       ),
       'redirect-blocked',
+    ],
+    [
+      'a redirect from https to http',
+      new RedirectToDisallowedTargetError(
+        'https://a.test/',
+        'http://a.test/',
+        new RedirectSchemeDowngradeError('a.test'),
+      ),
+      'redirect-insecure',
     ],
     ['too many redirects', new RedirectLimitExceededError('https://a.test/', 5), 'too-many-redirects'],
   ])('reads %s as a refused link, not a failed download', (_label, err, reason) => {

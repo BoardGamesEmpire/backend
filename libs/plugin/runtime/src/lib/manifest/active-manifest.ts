@@ -18,7 +18,7 @@ import { PluginConfigSchemaUnusableError } from '../config/config-schema.errors'
 import { missingSecretIssues } from '../config/missing-secret-issues';
 import type { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import type { PluginSettingsSchemaTarget } from '../config/settings-part';
-import { settingsSchemaTargetOf } from '../config/settings-part';
+import { settingsDocumentIssues, settingsSchemaTargetOf } from '../config/settings-part';
 import { CONSENT_SCOPE_TO_GRANT_SCOPE } from '../grants/consent-scope.map';
 import { MANIFEST_SCOPE_TO_PRISMA } from '../install/manifest-enum.maps';
 
@@ -36,9 +36,10 @@ type SettingsPartsAgree = [DatabasePluginSettingsPart] extends [PluginSettingsPa
 export const settingsPartsAgree: SettingsPartsAgree = true;
 
 /**
- * What one settings part's schema says about one document (#1151, #581):
- * the violations, none when the document conforms. The one place the three
- * steps are written, so `judgeSettings`, the switch-on gates and the loader
+ * What one settings part says about one stored document (#1151, #581): its
+ * schema's violations and the settings that name no host where the plugin
+ * takes one from them (#1293), none when the document conforms. The one
+ * place these steps are written, so `judgeSettings`, the switch-on gates and the loader
  * cannot judge a document differently.
  *
  * The schema's usability is established first and
@@ -68,7 +69,7 @@ export function configDocumentIssues(
     ];
   }
 
-  return configSchema.validate({ ...target, config: document });
+  return settingsDocumentIssues(configSchema, target, document);
 }
 
 /**

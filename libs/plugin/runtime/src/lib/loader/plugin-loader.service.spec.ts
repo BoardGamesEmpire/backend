@@ -34,7 +34,7 @@ import type { LoadedPlugin } from './plugin-definition';
 import type { PluginDirectoryResolverService } from './plugin-directory-resolver.service';
 import { PluginInstanceRegistry } from './plugin-instance-registry';
 import type { PluginLoadRecorder } from './plugin-load-recorder.service';
-import { PluginLoaderService } from './plugin-loader.service';
+import { PLUGIN_BOOT_LOAD_PASSES, PluginLoaderService } from './plugin-loader.service';
 import type { PluginStarter } from './plugin-starter';
 
 /** Stands in for the in-process starter's import of a plugin's entrypoint. */
@@ -43,10 +43,8 @@ interface ModuleImporter {
 }
 
 jest.mock('@boardgamesempire/plugin-manifest', () => ({
+  ...jest.requireActual('@boardgamesempire/plugin-manifest'),
   validatePluginManifest: jest.fn(),
-  isPlainJsonObject: jest.requireActual('@boardgamesempire/plugin-manifest').isPlainJsonObject,
-  PLUGIN_SETTINGS_PARTS: jest.requireActual('@boardgamesempire/plugin-manifest').PLUGIN_SETTINGS_PARTS,
-  PLUGIN_SLUG_PATTERN: /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/,
 }));
 
 describe('PluginLoaderService', () => {
@@ -59,6 +57,7 @@ describe('PluginLoaderService', () => {
     scope: 'server',
     config: { server: { schema: { type: 'object' }, secrets: [] } },
     events: { subscribes: [], emits: [] },
+    network: { outboundDomains: [] },
   } as unknown as PluginManifest;
   const options = buildPluginModuleOptions({ bgeVersion: '0.1.0' });
 
@@ -111,6 +110,17 @@ describe('PluginLoaderService', () => {
       ...overrides,
     }) as Plugin;
 
+  /** What the loader asks the recorder to record for a row whose checksum is `a…`. */
+  const loadOf = (row: Plugin) => ({
+    installedAt: row.installedAt,
+    pluginId: row.id,
+    sha256: sha('a'),
+    slug: row.slug,
+  });
+
+  /** The guard on clearing a load failure: this install, living and still switched on. */
+  const stillOn = (row: Plugin) => ({ id: row.id, installedAt: INSTALLED_AT, enabled: true, uninstalledAt: null });
+
   /** Scaffolds a real on-disk plugin dir so descriptor reading + entrypoint resolution run unmocked. */
   const scaffoldDirectory = async (slug: string): Promise<PluginArtifactDirectory> => {
     const rootDir = join(workDir, slug);
@@ -157,7 +167,7 @@ describe('PluginLoaderService', () => {
       run: jest.fn(<T>(_pluginId: string, _unit: unknown, _reason: string, fn: () => T): T => fn()),
     } as unknown as jest.Mocked<Pick<PluginActorScope, 'run'>>;
     recorder = {
-      record: jest.fn().mockResolvedValue(undefined),
+      record: jest.fn().mockResolvedValue(true),
       markReady: jest.fn().mockResolvedValue(undefined),
       recordNotRunning: jest.fn().mockResolvedValue(undefined),
     };
@@ -385,7 +395,7 @@ describe('PluginLoaderService', () => {
       await loader.loadAllEnabled();
 
       expect(db.plugin.updateMany).toHaveBeenCalledWith({
-        where: { id: row.id, enabled: true },
+        where: stillOn(row),
         data: { loadFailed: false, loadError: null },
       });
     });
@@ -403,9 +413,7 @@ describe('PluginLoaderService', () => {
 
       await loader.loadAllEnabled();
 
-      expect(db.plugin.updateMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { id: row.id, enabled: true } }),
-      );
+      expect(db.plugin.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: stillOn(row) }));
       expect(log).not.toHaveBeenCalledWith(expect.stringContaining('recovered from a prior load failure'));
       expect(registry.isEnabled(row.slug)).toBe(true);
       log.mockRestore();
@@ -539,7 +547,7 @@ describe('PluginLoaderService', () => {
           imported: importer.importModule.mock.calls.length,
           registered: registry.has(row.slug),
         });
-        return Promise.resolve();
+        return Promise.resolve(true);
       });
 
       await loader.loadAllEnabled();
@@ -548,7 +556,7 @@ describe('PluginLoaderService', () => {
       // could remove it in the meantime.
       expect(atRecord).toEqual([{ resolved: 0, imported: 0, registered: false }]);
       expect(recorder.record).toHaveBeenCalledTimes(1);
-      expect(recorder.record).toHaveBeenCalledWith(row.slug, sha('a'), new Date('2026-10-01T00:00:00Z'));
+      expect(recorder.record).toHaveBeenCalledWith(loadOf(row));
       expect(registry.resolve(row.slug).sha256).toBe(sha('a'));
     });
 
@@ -577,7 +585,7 @@ describe('PluginLoaderService', () => {
 
       await checked.loadAllEnabled();
 
-      expect(recorder.record).toHaveBeenCalledWith(row.slug, sha('a'), row.installedAt);
+      expect(recorder.record).toHaveBeenCalledWith(loadOf(row));
       expect(recorder.markReady).not.toHaveBeenCalled();
       error.mockRestore();
     });
@@ -627,7 +635,7 @@ describe('PluginLoaderService', () => {
 
       await loader.loadAllEnabled();
 
-      expect(recorder.record).toHaveBeenCalledWith(row.slug, sha('a'), row.installedAt);
+      expect(recorder.record).toHaveBeenCalledWith(loadOf(row));
       expect(db.plugin.update).toHaveBeenCalled();
     });
 
@@ -638,7 +646,7 @@ describe('PluginLoaderService', () => {
 
       await loader.loadAllEnabled();
 
-      expect(recorder.record).toHaveBeenCalledWith(row.slug, sha('a'), row.installedAt);
+      expect(recorder.record).toHaveBeenCalledWith(loadOf(row));
       expect(db.plugin.update).toHaveBeenCalled();
     });
 
@@ -651,6 +659,106 @@ describe('PluginLoaderService', () => {
 
       expect(recorder.record).not.toHaveBeenCalled();
       expect(db.plugin.update).toHaveBeenCalled();
+    });
+  });
+
+  describe('a plugin row that moves on while the process boots (#1180)', () => {
+    const bootWhere = { enabled: true, uninstalledAt: null, category: { in: Object.values(PluginCategory) } };
+    let log: jest.SpyInstance;
+    let warn: jest.SpyInstance;
+    let error: jest.SpyInstance;
+
+    beforeEach(() => {
+      log = jest.spyOn(Logger.prototype, 'log').mockImplementation();
+      warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+      error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      importer.importModule.mockResolvedValue({ default: jest.fn().mockReturnValue({}) });
+    });
+
+    afterEach(() => {
+      log.mockRestore();
+      warn.mockRestore();
+      error.mockRestore();
+    });
+
+    it('loads what the plugin row names now when an update was approved while it booted (#1180)', async () => {
+      const updated = makePluginRow({ installedSha256: sha('b') });
+      db.plugin.findMany.mockResolvedValueOnce([makePluginRow()]).mockResolvedValueOnce([updated]);
+      recorder.record.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      directories.resolve.mockResolvedValue({ ...(await scaffoldDirectory('demo-sink')), sha256: sha('b') });
+
+      await loader.loadAllEnabled();
+
+      expect(db.plugin.findMany.mock.calls).toEqual([
+        [{ where: bootWhere }],
+        [{ where: { ...bootWhere, id: { in: ['plugin-1'] } } }],
+      ]);
+      expect(recorder.record.mock.calls.map(([load]) => load.sha256)).toEqual([sha('a'), sha('b')]);
+      expect(directories.resolve.mock.calls).toEqual([['demo-sink', sha('b')]]);
+      expect(registry.resolve('demo-sink').sha256).toBe(sha('b'));
+      expect(db.plugin.update).not.toHaveBeenCalled();
+      expect(log.mock.calls.filter(([line]) => String(line).startsWith("Loaded plugin 'demo-sink'"))).toHaveLength(1);
+    });
+
+    it('looks again only at the plugins whose row moved on (#1180)', async () => {
+      const other = makePluginRow({ id: 'plugin-2', slug: 'other-sink' });
+      db.plugin.findMany.mockResolvedValueOnce([makePluginRow(), other]).mockResolvedValueOnce([makePluginRow()]);
+      recorder.record.mockResolvedValueOnce(false);
+      const directory = {
+        'demo-sink': await scaffoldDirectory('demo-sink'),
+        'other-sink': await scaffoldDirectory('other-sink'),
+      };
+      directories.resolve.mockImplementation(async (slug) => directory[slug as keyof typeof directory]);
+
+      await loader.loadAllEnabled();
+
+      expect(recorder.record.mock.calls.map(([load]) => load.slug)).toEqual(['demo-sink', 'other-sink', 'demo-sink']);
+      expect(registry.has('demo-sink')).toBe(true);
+      expect(registry.has('other-sink')).toBe(true);
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('leaves a plugin switched off while it booted unloaded, and quarantines nothing (#1180)', async () => {
+      db.plugin.findMany.mockResolvedValueOnce([makePluginRow()]).mockResolvedValueOnce([]);
+      recorder.record.mockResolvedValue(false);
+
+      await loader.loadAllEnabled();
+
+      expect(recorder.record).toHaveBeenCalledTimes(1);
+      expect(directories.resolve).not.toHaveBeenCalled();
+      expect(registry.has('demo-sink')).toBe(false);
+      expect(db.plugin.update).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
+      expect(log).not.toHaveBeenCalledWith(expect.stringContaining('Loaded plugin'));
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('stops after three passes over a plugin whose row keeps moving on, and says so (#1180)', async () => {
+      db.plugin.findMany.mockResolvedValue([makePluginRow()]);
+      recorder.record.mockResolvedValue(false);
+
+      await loader.loadAllEnabled();
+
+      expect(PLUGIN_BOOT_LOAD_PASSES).toBe(3);
+      expect(recorder.record).toHaveBeenCalledTimes(3);
+      expect(directories.resolve).not.toHaveBeenCalled();
+      expect(db.plugin.update).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("'demo-sink'"));
+    });
+
+    it('a failed second read leaves the plugin for the next restart instead of failing the boot (#1180)', async () => {
+      db.plugin.findMany.mockResolvedValueOnce([makePluginRow()]).mockRejectedValueOnce(new Error('db down'));
+      recorder.record.mockResolvedValue(false);
+
+      await expect(loader.loadAllEnabled()).resolves.toBeUndefined();
+
+      expect(registry.has('demo-sink')).toBe(false);
+      expect(db.plugin.update).not.toHaveBeenCalled();
+      expect(error).toHaveBeenCalledWith(
+        expect.stringContaining("'demo-sink'"),
+        expect.stringContaining('Error: db down'),
+      );
     });
   });
 
@@ -704,7 +812,7 @@ describe('PluginLoaderService', () => {
       await buildLoader(separateOptions, oldNode).loadAllEnabled();
 
       expect(recorder.recordNotRunning).not.toHaveBeenCalled();
-      expect(recorder.record).toHaveBeenCalledWith(row.slug, sha('a'), row.installedAt);
+      expect(recorder.record).toHaveBeenCalledWith(loadOf(row));
       expect(registry.has(row.slug)).toBe(true);
     });
 
@@ -712,9 +820,8 @@ describe('PluginLoaderService', () => {
     // the cold enable is cleared as a load clears it; the inventory's
     // notRunning says why the plugin isn't running (#197).
     it('clears restartRequired as a load does, and nothing else', async () => {
-      db.plugin.findMany.mockResolvedValue([
-        gatewayRow({ restartRequired: true, loadFailed: true, loadError: 'old failure' }),
-      ]);
+      const row = gatewayRow({ restartRequired: true, loadFailed: true, loadError: 'old failure' });
+      db.plugin.findMany.mockResolvedValue([row]);
       const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
 
       await buildLoader(separateOptions, oldNode).loadAllEnabled();
@@ -722,9 +829,30 @@ describe('PluginLoaderService', () => {
       expect(db.plugin.update).not.toHaveBeenCalled();
       expect(db.plugin.updateMany).toHaveBeenCalledTimes(1);
       expect(db.plugin.updateMany).toHaveBeenCalledWith({
-        where: { id: 'plugin-1' },
+        where: {
+          id: row.id,
+          uninstalledAt: null,
+          installedSha256: 'a'.repeat(64),
+          installedAt: INSTALLED_AT,
+          // Either way it runs apart, which this process can't do.
+          OR: [{ executionModeOverride: null }, { executionModeOverride: PluginExecutionMode.SeparateProcess }],
+        },
         data: { restartRequired: false },
       });
+      error.mockRestore();
+    });
+
+    it('keeps the restart notice of a row that moved on, and says nothing was cleared (#1180)', async () => {
+      db.plugin.findMany.mockResolvedValue([gatewayRow({ restartRequired: true })]);
+      db.plugin.updateMany.mockResolvedValue({ count: 0 });
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      const log = jest.spyOn(Logger.prototype, 'log').mockImplementation();
+
+      await buildLoader(separateOptions, oldNode).loadAllEnabled();
+
+      expect(db.plugin.updateMany).toHaveBeenCalledTimes(1);
+      expect(log).not.toHaveBeenCalledWith(expect.stringContaining('restartRequired cleared'));
+      log.mockRestore();
       error.mockRestore();
     });
 
@@ -1544,7 +1672,7 @@ describe('PluginLoaderService', () => {
 
     /** What a skipped plugin must not leave: a load record, an import, a registration, a quarantine or an event. */
     const expectNothingLoadedOrQuarantined = (slug: string): void => {
-      expect(recorder.record).not.toHaveBeenCalledWith(slug, expect.anything(), expect.anything());
+      expect(recorder.record).not.toHaveBeenCalledWith(expect.objectContaining({ slug }));
       expect(recorder.markReady).not.toHaveBeenCalledWith(slug);
       expect(directories.resolve).not.toHaveBeenCalledWith(slug, expect.anything());
       expect(configService.prime).not.toHaveBeenCalledWith(slug, expect.anything());
@@ -1574,6 +1702,29 @@ describe('PluginLoaderService', () => {
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('webhookUrl'));
       // Skipped, not stopped: the boot goes on to the next plugin.
       expect(registry.isEnabled('healthy-sink')).toBe(true);
+      warn.mockRestore();
+    });
+
+    // An update can start taking a host from a setting that already holds
+    // something else. Loaded anyway, every request would fail with nothing
+    // said to the server admin (#1293).
+    it('skips a plugin whose stored settings name no host where it takes one from them, and says which (#1293)', async () => {
+      const row = makePluginRow({ config: { address: 'tcp://nas:9000' } });
+      db.plugin.findMany.mockResolvedValue([row]);
+      const validated = validatedWith({
+        type: 'object',
+        properties: { address: { type: 'string', format: 'uri' } },
+      });
+      validateMock.mockReturnValue({
+        ...validated,
+        manifest: { ...validated.manifest, network: { outboundDomains: [{ setting: 'address' }] } },
+      });
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+
+      await loader.loadAllEnabled();
+
+      expectNothingLoadedOrQuarantined(row.slug);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('/address: names no host'));
       warn.mockRestore();
     });
 
@@ -1832,7 +1983,12 @@ describe('PluginLoaderService', () => {
 
       await loader.loadAllEnabled();
 
-      expect(assertUsable).toHaveBeenCalledWith({ slug: 'demo-sink', version: '1.2.3', schema: requiringSchema });
+      expect(assertUsable).toHaveBeenCalledWith({
+        slug: 'demo-sink',
+        version: '1.2.3',
+        schema: requiringSchema,
+        hostSettings: new Map(),
+      });
     });
 
     describe('of the plugins another process loads (#697)', () => {
@@ -1861,7 +2017,12 @@ describe('PluginLoaderService', () => {
           },
           select: { slug: true, manifestJson: true },
         });
-        expect(warm).toHaveBeenCalledWith({ slug: 'demo-sink', version: '1.2.3', schema: requiringSchema });
+        expect(warm).toHaveBeenCalledWith({
+          slug: 'demo-sink',
+          version: '1.2.3',
+          schema: requiringSchema,
+          hostSettings: new Map(),
+        });
         // Its `{}` document fails the schema, and that is its own process's to say.
         expectNothingLoadedOrQuarantined(other.slug);
         expect(warn).not.toHaveBeenCalled();
@@ -1887,8 +2048,8 @@ describe('PluginLoaderService', () => {
         await gatewayOnly().loadAllEnabled();
 
         expect(warm.mock.calls).toEqual([
-          [{ slug: 'demo-sink', version: '1.2.3', schema: householdSchema }],
-          [{ slug: 'demo-sink', version: '1.2.3', schema: requiringSchema }],
+          [{ slug: 'demo-sink', version: '1.2.3', schema: householdSchema, hostSettings: new Map() }],
+          [{ slug: 'demo-sink', version: '1.2.3', schema: requiringSchema, hostSettings: new Map() }],
         ]);
       });
 

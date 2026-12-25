@@ -236,6 +236,32 @@ describe("an event chat's live topic (#1546)", () => {
       ).toEqual([2, 3]);
     });
 
+    // A read position is its owner's alone, so nothing tells anyone it moved,
+    // and no message carries one (#1550).
+    it('brings no frame when an attendee marks messages as read, and no read position with a send', async () => {
+      const { host, participant, eventId } = await hostAndParticipant();
+      const socket = await follower(host, eventId);
+      const received = framesOn(socket);
+
+      const first = nextMessage(socket, ChatLiveFrames.MessageCreated);
+      const sent = await chat.sent(host, eventId, 'Who is bringing what?');
+      await first;
+
+      await chat.markedRead(participant, eventId, sent.sequence);
+
+      // Control: a frame sent after the mark arrives, so one the mark caused would have too.
+      const second = nextMessage(socket, ChatLiveFrames.MessageCreated);
+      await chat.sent(host, eventId, 'Snacks, anyone?');
+      await second;
+      await sleep(1_000);
+
+      expect(received.map(({ event }) => event)).toEqual([
+        ChatLiveFrames.MessageCreated,
+        ChatLiveFrames.MessageCreated,
+      ]);
+      expect(JSON.stringify(received)).not.toContain('lastReadSequence');
+    });
+
     it('brings no second frame for a send that is repeated', async () => {
       const { host, participant, eventId } = await hostAndParticipant();
       const socket = await follower(participant, eventId);

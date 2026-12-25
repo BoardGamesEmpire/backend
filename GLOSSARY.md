@@ -597,6 +597,13 @@ _Avoid_: event messages, group chat
 **Chat message**:
 One message in an event chat. When it is deleted, a placeholder stays in its place and its text is erased.
 
+**Read position**:
+How far one attendee has read in an event chat, as the number of the last message that counts as read for them. It starts at the latest message when they join or are added back. It is private: only that attendee is ever shown it. It never moves back.
+_Avoid_: read receipt (that would show others who has read a message, and event chat has none), last seen
+
+**Unread count**:
+How many messages in an event chat are past an attendee's read position, deleted ones and their own left out.
+
 **Reaction**:
 One emoji a user puts on a chat message. Deleting the message erases its reactions.
 
@@ -1259,7 +1266,7 @@ One plugin as a plugin registry's index lists it, with its releases on each rele
 _Avoid_: listing, package
 
 **Registry source**:
-One plugin registry a server reads from. Every server has the official registry, which cannot be removed.
+One plugin registry a server reads from. Every server has the official registry, which cannot be removed. A server admin can add more by the address of their index, switch any one off, and remove any but the official one. Removing or switching off a source leaves the plugins installed from it.
 _Avoid_: registry on its own, source on its own
 
 **Official plugin**:
@@ -1326,7 +1333,7 @@ A look at npm's list of known security problems for the dependencies in a plugin
 _Avoid_: npm audit, audit (that is the audit log), vulnerability scan
 
 **Outbound domains**:
-The internet hosts a plugin declares it will contact. A plugin may instead declare them `configured`, which counts as widening its reach; until what that allows is designed, such a plugin is refused every request (#1293).
+The hosts a plugin declares it will contact, named in its plugin manifest or taken from a server setting the manifest names, which a server admin fills in. One that names a port allows that port only; one that names none allows 80 and 443. An update that adds a host, or a setting to take one from, needs approval.
 _Avoid_: allowlist, network reach
 
 **Plugin-owned storage**:
@@ -1350,7 +1357,7 @@ Counts of what a plugin did (outbound HTTP calls, emitted events, DataGateway ca
 _Avoid_: telemetry, usage stats
 
 **Refusal**:
-A plugin trying a host or an event its plugin manifest didn't declare, any host while its outbound domains are `configured`, or a host the outbound HTTP policy refuses. Plugin activity counts it by reason, never by the refused host, which only the server's log keeps.
+A plugin trying a host or port outside its outbound domains, an event its plugin manifest didn't declare, or a request the outbound HTTP policy refuses. Plugin activity counts it by reason, never by the refused host, which only the server's log keeps.
 _Avoid_: blocked call
 
 ### Plugin consent
@@ -1458,7 +1465,7 @@ A permanent record of one thing that happened to a plugin, recorded as its cause
 _Avoid_: plugin event, audit entry, provenance timeline
 
 **Enabled release channels**:
-The set of plugin release channels a server accepts: `dev`, `beta` and `stable`, each switched on or off by a server admin. Only `stable` is on at first, and the set is never empty. A channel can be switched on before any release is published on it. A release is offered only on a switched-on channel, whatever its version says.
+The set of plugin release channels a server accepts: `dev`, `beta` and `stable`, each switched on or off by a server admin. Only `stable` is on at first, and the set is never empty. A channel can be switched on before any release is published on it. A release is offered only on a switched-on channel, whatever its version says. A registry source may have its own set, which replaces the server's for that registry.
 _Avoid_: channel floor, minimum channel, train
 
 **Update check**:

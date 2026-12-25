@@ -9,7 +9,7 @@ import {
   DEFAULT_SELF_CHECK_IN_HOURS_BEFORE_START,
   liveDateWhere,
 } from '../occurrence/live-state';
-import type { OwnAttendeeWhere } from './event-attendance.util';
+import type { OwnAttendeeWhere, ReadChatStandings } from './event-attendance.util';
 import { EVENT_ATTENDANCE_SELECT } from './event-attendance.util';
 import type { ListPartsWhere } from './list-row-parts.util';
 import { pageUpcomingEvents, upcomingDateWhere, upcomingEventWhere } from './upcoming-events.util';
@@ -80,6 +80,8 @@ describe('pageUpcomingEvents (#962)', () => {
 
   let ownAttendeeWhere: jest.Mock;
 
+  let readChatStandings: jest.MockedFunction<ReadChatStandings>;
+
   /** The parts' ceilings a service hands over (#1026), as sentinels. */
   const PARTS_WHERE: ListPartsWhere = {
     occurrences: () => ({ id: 'sentinel-occurrences' }),
@@ -87,7 +89,15 @@ describe('pageUpcomingEvents (#962)', () => {
   };
 
   const page = (builder: OwnAttendeeWhere | null = ownAttendeeWhere) =>
-    pageUpcomingEvents(db as unknown as DatabaseService, WHERE, { skip: 25, take: 25 }, now, builder, PARTS_WHERE);
+    pageUpcomingEvents(
+      db as unknown as DatabaseService,
+      WHERE,
+      { skip: 25, take: 25 },
+      now,
+      builder,
+      PARTS_WHERE,
+      readChatStandings,
+    );
 
   beforeEach(() => {
     db = createMockDatabaseService();
@@ -100,6 +110,9 @@ describe('pageUpcomingEvents (#962)', () => {
     db.eventPolicy.findMany.mockResolvedValue([]);
     db.eventAttendee.findMany.mockResolvedValue([]);
     ownAttendeeWhere = jest.fn().mockReturnValue(OWN_WHERE);
+    readChatStandings = jest
+      .fn<ReturnType<ReadChatStandings>, Parameters<ReadChatStandings>>()
+      .mockResolvedValue(new Map());
   });
 
   // Prisma can't order events by an aggregate of only some of their dates, so
@@ -273,8 +286,33 @@ describe('pageUpcomingEvents (#962)', () => {
             status: EventParticipationStatus.Invited,
             role: 'EventParticipant',
             rsvpDate: null,
+            chat: null,
           },
         },
+      ]);
+    });
+
+    // The count joins the page's snapshot, like the attendance it sits on.
+    it("reads the chat standings on the page's transaction, for the rows with attendance (#1550)", async () => {
+      pageOfTwo();
+      const tx = createMockDatabaseService();
+      tx.eventOccurrence.groupBy = groupBy as never;
+      tx.event.count.mockResolvedValue(2);
+      tx.event.findMany = db.event.findMany;
+      tx.eventOccurrence.findMany.mockResolvedValue([]);
+      tx.eventPolicy.findMany.mockResolvedValue([]);
+      tx.eventAttendee.findMany.mockResolvedValue([
+        { id: 'attendee-a', eventId: 'a', status: EventParticipationStatus.Attending, rsvpDate: null, role: null },
+      ] as never);
+      db.$transaction.mockImplementation((cb) => cb(tx));
+      readChatStandings.mockResolvedValue(new Map([['a', { lastReadSequence: 3, unreadCount: 1 }]]));
+
+      const { rows } = await page();
+
+      expect(readChatStandings).toHaveBeenCalledWith(tx, ['a']);
+      expect(rows.map(({ id, attendance }) => [id, attendance?.chat])).toEqual([
+        ['b', undefined],
+        ['a', { lastReadSequence: 3, unreadCount: 1 }],
       ]);
     });
 

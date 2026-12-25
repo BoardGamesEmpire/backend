@@ -9,12 +9,17 @@ import { EventAttendeeController } from './attendee/event-attendee.controller';
 import { EventAttendeeService } from './attendee/event-attendee.service';
 import { ChatMessageService } from './chat/chat-message.service';
 import { EventChatController } from './chat/event-chat.controller';
+import { ChatListController } from './chat/list/chat-list.controller';
+import { ChatListService } from './chat/list/chat-list.service';
 import { EventChatLiveListener } from './chat/live/event-chat-live.listener';
 import { EventChatLiveTopic } from './chat/live/event-chat.live-topic';
 import { ChatMuteController } from './chat/mute/chat-mute.controller';
 import { ChatMuteService } from './chat/mute/chat-mute.service';
 import { ChatReactionController } from './chat/reaction/chat-reaction.controller';
 import { ChatReactionService } from './chat/reaction/chat-reaction.service';
+import { ChatStandingService } from './chat/read-position/chat-standing.service';
+import { ReadPositionController } from './chat/read-position/read-position.controller';
+import { ReadPositionService } from './chat/read-position/read-position.service';
 import { EventCheckInController } from './check-in/event-check-in.controller';
 import { EventCheckInService } from './check-in/event-check-in.service';
 import { EventController } from './event.controller';
@@ -52,7 +57,10 @@ import { UserEventsController } from './user-events.controller';
   // AuditContextModule supplies AuditContextService, which EventChatController
   // reads the request's actor from and passes to ChatMessageService (#1545).
   // ChatMuteController reads it for ChatMuteService too (#1552), and
-  // ChatReactionController for ChatReactionService (#1548).
+  // ChatReactionController for ChatReactionService (#1548), and
+  // ReadPositionController for ReadPositionService (#1550), and
+  // ChatListController for ChatListService (#1874). ChatStandingService reads
+  // the actor itself, for the reads that serve an unread count (#1550).
   imports: [
     AuditContextModule,
     DatabaseModule,
@@ -78,6 +86,8 @@ import { UserEventsController } from './user-events.controller';
     EventChatController,
     ChatMuteController,
     ChatReactionController,
+    ReadPositionController,
+    ChatListController,
   ],
   providers: [
     EventService,
@@ -96,6 +106,9 @@ import { UserEventsController } from './user-events.controller';
     ChatMessageService,
     ChatMuteService,
     ChatReactionService,
+    ChatStandingService,
+    ReadPositionService,
+    ChatListService,
     EventChatLiveListener,
     EventChatLiveTopic,
   ],

@@ -525,45 +525,44 @@ describe('compareForEscalations', () => {
     });
   });
 
-  describe("outbound domains ('configured' transitions)", () => {
-    it('flags each added domain', () => {
-      const result = compare({
-        active: view({ outboundDomains: ['a.example.com'] }),
-        next: view({ outboundDomains: ['a.example.com', 'b.example.com'] }),
-      });
+  describe('outbound domains (#1293, #1332)', () => {
+    type Entries = ManifestComparisonView['outboundDomains'];
 
-      expect(result.escalations).toEqual([{ kind: 'outbound-domain-added', domain: 'b.example.com' }]);
+    const compareDomains = (active: Entries, next: Entries) =>
+      compare({ active: view({ outboundDomains: active }), next: view({ outboundDomains: next }) });
+
+    const domain = (name: string) => ({ kind: 'outbound-domain-added', domain: name });
+    const setting = (name: string) => ({ kind: 'outbound-domain-setting-added', setting: name });
+
+    it.each<[string, Entries, Entries, unknown[]]>([
+      ['a new domain', ['a.example.com'], ['a.example.com', 'b.example.com'], [domain('b.example.com')]],
+      ['a list becoming a setting', ['a.example.com'], [{ setting: 'host' }], [setting('host')]],
+      // The admin chose the setting's host; the list's is the author's choice.
+      ['a setting becoming a list', [{ setting: 'host' }], ['a.example.com'], [domain('a.example.com')]],
+      ['another setting', [{ setting: 'host' }], [{ setting: 'mirror' }], [setting('mirror')]],
+      ['a setting named as a domain was', ['host.example'], [{ setting: 'host.example' }], [setting('host.example')]],
+      ['a new port', ['a.example.com'], ['a.example.com:8443'], [domain('a.example.com:8443')]],
+      ['another port', ['a.example.com:8443'], ['a.example.com:9443'], [domain('a.example.com:9443')]],
+      ['a port left out', ['a.example.com:443'], ['a.example.com'], [domain('a.example.com')]],
+    ])('needs approval for %s', (_label, active, next, escalations) => {
+      const result = compareDomains(active, next);
+
+      expect(result.escalations).toEqual(escalations);
       expect(result.serverGating).toBe(true);
     });
 
-    it("treats list → 'configured' as a broadening escalation", () => {
-      const result = compare({
-        active: view({ outboundDomains: ['a.example.com'] }),
-        next: view({ outboundDomains: 'configured' }),
-      });
-
-      expect(result.escalations).toEqual([{ kind: 'outbound-domains-configured' }]);
-      expect(result.serverGating).toBe(true);
-    });
-
-    it("treats 'configured' → list as a narrowing and 'configured' → 'configured' as no change", () => {
-      expect(
-        compare({ active: view({ outboundDomains: 'configured' }), next: view({ outboundDomains: ['a.example.com'] }) })
-          .escalations,
-      ).toEqual([]);
-      expect(
-        compare({ active: view({ outboundDomains: 'configured' }), next: view({ outboundDomains: 'configured' }) })
-          .escalations,
-      ).toEqual([]);
-    });
-
-    it('does not flag removed domains', () => {
-      const result = compare({
-        active: view({ outboundDomains: ['a.example.com', 'b.example.com'] }),
-        next: view({ outboundDomains: ['a.example.com'] }),
-      });
+    it.each<[string, Entries, Entries]>([
+      ['the same setting', [{ setting: 'host' }], [{ setting: 'host' }]],
+      ['a removed domain', ['a.example.com', 'b.example.com'], ['a.example.com']],
+      ['a removed setting', ['a.example.com', { setting: 'host' }], ['a.example.com']],
+      ['a domain narrowed to 443', ['a.example.com'], ['a.example.com:443']],
+      ['a domain narrowed to 80', ['a.example.com'], ['a.example.com:80']],
+      ['another order', ['a.example.com', { setting: 'host' }], [{ setting: 'host' }, 'a.example.com']],
+    ])('needs none for %s', (_label, active, next) => {
+      const result = compareDomains(active, next);
 
       expect(result.escalations).toEqual([]);
+      expect(result.serverGating).toBe(false);
     });
   });
 

@@ -7,9 +7,10 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PluginSettingsUndeclaredError } from '../config/config-schema.errors';
 import { PluginConfigSchemaService } from '../config/plugin-config-schema.service';
 import type { PluginSettingsRead } from '../config/plugin-settings-read';
-import { settingsReadOf } from '../config/plugin-settings-read';
+import { settingsDocumentOf, settingsReadOf } from '../config/plugin-settings-read';
 import { isSameConfigDocument } from '../config/same-config-document';
 import { assertSentSettingsValid, declaredSecretsOf, writableSettingsPartOf } from '../config/settings-part';
+import { formatOutboundHost, outboundHostsOf } from '../context/outbound-hosts';
 import { PluginUnitSwitchedOffEvent, PluginUnitSwitchedOnEvent } from '../events/consent-unit.events';
 import {
   PluginConfigUpdatedEvent,
@@ -302,7 +303,8 @@ export class PluginLifecycleService {
   /**
    * The server's settings as they stand, with what a form needs to show
    * them: the server part's schema, the stored document, and each declared
-   * server secret's label, in `locale`, and status, never a value (#581).
+   * server secret's label, in `locale`, and status, never a value (#581),
+   * and the hosts the plugin may reach with that document (#1293).
    * Asks what the write asks: a server admin, a plugin that is installed, and
    * a manifest with a server part, since a plugin without one has no server
    * settings to show. Takes no lock: a read of two tables sees a write that
@@ -330,10 +332,13 @@ export class PluginLifecycleService {
       unit: SERVER_PLUGIN_UNIT,
     });
 
-    return settingsReadOf(part, plugin.config, status, {
+    const read = settingsReadOf(part, plugin.config, status, {
       locale: locale ?? this.options.defaultLocale,
       defaultLocale: this.options.defaultLocale,
     });
+    const hosts = outboundHostsOf(validated.manifest, settingsDocumentOf(plugin.config));
+
+    return { ...read, outboundHosts: hosts.map(formatOutboundHost) };
   }
 
   /**

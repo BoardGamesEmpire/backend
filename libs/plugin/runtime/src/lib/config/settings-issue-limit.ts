@@ -1,4 +1,5 @@
 import type { PluginConfigIssue } from './config-schema.errors';
+import { MORE_ISSUES_KEYWORD } from './config-schema.errors';
 
 /**
  * The most issues one judgment of settings lists (#1173). A list setting
@@ -11,7 +12,7 @@ export const SETTINGS_ISSUES_MAX = 100;
 /** Says the list stops short, so a reader who fixes all of it isn't surprised by the rest. */
 const MORE_ISSUES: PluginConfigIssue = {
   path: '',
-  keyword: 'more-issues',
+  keyword: MORE_ISSUES_KEYWORD,
   message: `only the first ${SETTINGS_ISSUES_MAX} problems are listed`,
   params: { limit: SETTINGS_ISSUES_MAX },
 };

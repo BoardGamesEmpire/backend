@@ -19,6 +19,7 @@ import {
 } from '@bge/plugin';
 import { SecureHttpService } from '@bge/secure-http';
 import { Global, Module } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Test } from '@nestjs/testing';
 import { ClsModule } from 'nestjs-cls';
 import { I18nService } from 'nestjs-i18n';
@@ -61,6 +62,8 @@ import { PluginsController } from './plugins.controller';
     { provide: SecureHttpService, useValue: {} },
     // The artifact receipt works out the execution mode (#197).
     { provide: PluginExecutionPolicy, useValue: {} },
+    // Changes to registry sources are announced (#1101).
+    { provide: EventEmitter2, useValue: {} },
   ],
   exports: [
     I18nService,
@@ -81,6 +84,7 @@ import { PluginsController } from './plugins.controller';
     MODULE_OPTIONS_TOKEN,
     SecureHttpService,
     PluginExecutionPolicy,
+    EventEmitter2,
   ],
 })
 class StubGlobalsModule {}

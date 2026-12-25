@@ -174,10 +174,12 @@ export function decideChatAccess(facts: ChatFacts | null, now: Date): ChatAccess
 }
 
 /**
- * The one entry point to event chat access (#1543): every chat route (#1545)
- * and the chat live topic's authorize (#1546) call it, so the two can't
- * disagree about who takes part. It takes the actor explicitly, the route's
- * caller or the topic's subscriber, never the actor in scope.
+ * The one entry point to one event's chat access (#1543): every chat route
+ * under an event (#1545) and the chat live topic's authorize (#1546) call it,
+ * so the two can't disagree about who takes part. It takes the actor
+ * explicitly, the route's caller or the topic's subscriber, never the actor in
+ * scope. A read across many events, such as the list of event chats (#1874),
+ * gives each event's facts to {@link decideChatAccess} instead.
  *
  * Reading asks the ability too, past this function, and there the two differ
  * for one reader: someone a direct denial hides a message from. The history

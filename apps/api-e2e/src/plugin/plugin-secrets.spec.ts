@@ -527,6 +527,7 @@ describe('plugin secrets over HTTP (#581)', () => {
       expect(server.body).toEqual({
         schema: SETTINGS.server?.schema,
         config: { retries: 2 },
+        outboundHosts: ['api.example.com'],
         secrets: [
           { name: 'apiKey', label: 'API key', description: null, required: false, set: true, updatedAt: ISO_TIME },
           {

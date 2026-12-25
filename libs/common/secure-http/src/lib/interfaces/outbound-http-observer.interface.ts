@@ -64,10 +64,11 @@ export interface RedirectDeniedEvent {
   from: string;
 
   /**
-   * The gauntlet's reason, or `host-not-allowed` when the caller's own host
-   * rule (`SafeHttpRequestOptions.allowHost`) refused the target (#1083).
+   * The gauntlet's reason; `host-not-allowed` when the caller's own host rule
+   * (`SafeHttpRequestOptions.allowHost`) refused the target (#1083); or
+   * `scheme-downgrade` for a redirect from https to http (#1331).
    */
-  reason: SsrfRejectionReason | 'host-not-allowed';
+  reason: SsrfRejectionReason | 'host-not-allowed' | 'scheme-downgrade';
 
   /** The `Location` target that failed the gauntlet. */
   to: string;

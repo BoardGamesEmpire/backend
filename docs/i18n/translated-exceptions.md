@@ -400,9 +400,8 @@ translation, since no client renders them. `PluginUnitNotServedError`
 (`PLUGIN_UNIT_NOT_SERVED`, #228) is thrown by `context.config.unit()` and
 `context.secrets.unit()` when the unit the plugin acts for is not served.
 `context.http` rejects a refused outbound request with
-`PLUGIN_OUTBOUND_DOMAIN_NOT_DECLARED`,
-`PLUGIN_OUTBOUND_DOMAINS_CONFIGURED_UNSUPPORTED` or the outbound HTTP
-service's own code. Their codes are upper snake case, as the API's are.
+`PLUGIN_OUTBOUND_DOMAIN_NOT_DECLARED` or the outbound HTTP service's own
+code. Their codes are upper snake case, as the API's are.
 
 ### Copy that cannot render
 

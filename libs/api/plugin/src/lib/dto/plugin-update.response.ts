@@ -18,6 +18,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { PluginInventoryDetailDto } from './plugin-inventory.response';
 import { DIAGNOSTIC_MESSAGE_DESCRIPTION, DIAGNOSTIC_PARAMS_PROPERTY } from './plugin-issue.response';
 import { PluginRowDto } from './plugin-write.response';
+import { REGISTRY_WARNING_AFTER_WRITE_PROPERTY, RegistryWarningDto } from './registry-warning.response';
 
 /**
  * OpenAPI models for the staged update's routes: staging one from a plugin
@@ -33,7 +34,7 @@ const UPDATE_ESCALATION_KIND_KEYS: Record<UpdateEscalation['kind'], true> = {
   'permission-promoted-to-required': true,
   'risk-escalated': true,
   'outbound-domain-added': true,
-  'outbound-domains-configured': true,
+  'outbound-domain-setting-added': true,
   'consent-scope-changed': true,
   'writes-core-added': true,
 };
@@ -54,8 +55,8 @@ export class UpdateEscalationDto {
       'version does not request. permission-promoted-to-required: an optional permission becomes required. ' +
       'risk-escalated: a decided permission now carries a higher risk than when it was decided, listed once ' +
       'for each consent scope and earlier risk however many units decided it. ' +
-      'outbound-domain-added: a domain the plugin will reach. outbound-domains-configured: the plugin will reach ' +
-      'whatever domains a server admin configures, instead of a list. consent-scope-changed: another consent ' +
+      'outbound-domain-added: a domain the plugin will reach. outbound-domain-setting-added: a server ' +
+      'setting that names a host the plugin will reach. consent-scope-changed: another consent ' +
       'scope now answers a permission. writes-core-added: a core model the plugin will write.',
   })
   kind!: UpdateEscalation['kind'];
@@ -93,8 +94,13 @@ export class UpdateEscalationDto {
   })
   currentRiskLevel?: RiskLevel;
 
-  @ApiPropertyOptional({ description: 'outbound-domain-added: the domain' })
+  @ApiPropertyOptional({ description: 'outbound-domain-added: the domain, with its port when it names one' })
   domain?: string;
+
+  @ApiPropertyOptional({
+    description: 'outbound-domain-setting-added: the name of the server setting, a property of the server settings',
+  })
+  setting?: string;
 
   @ApiPropertyOptional({
     enum: PLUGIN_CONSENT_SCOPES,
@@ -259,6 +265,9 @@ export class ApprovePluginUpdateResponseDto {
     description: 'Users who owe a fresh decision under the new version. They keep running meanwhile.',
   })
   reconsentUserUnits!: ReconsentUserUnitDto[];
+
+  @ApiProperty(REGISTRY_WARNING_AFTER_WRITE_PROPERTY)
+  registryWarning?: RegistryWarningDto | null;
 }
 
 /** Author guidance from validating a plugin manifest; it never blocks (#1094, #197). */
@@ -319,4 +328,7 @@ export class StagePluginUpdateResponseDto {
       'they are empty then only when that manifest no longer passes validation.',
   })
   warnings!: ManifestWarningDto[];
+
+  @ApiProperty(REGISTRY_WARNING_AFTER_WRITE_PROPERTY)
+  registryWarning?: RegistryWarningDto | null;
 }

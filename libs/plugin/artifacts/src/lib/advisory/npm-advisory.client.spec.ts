@@ -2,6 +2,7 @@ import type { SecureHttpService } from '@bge/secure-http';
 import {
   OutboundNetworkError,
   RedirectLimitExceededError,
+  RedirectSchemeDowngradeError,
   RedirectToDisallowedTargetError,
   RequestTimeoutError,
   ResponseTooLargeError,
@@ -89,9 +90,17 @@ describe('NpmAdvisoryClient (#1095)', () => {
     new SsrfRejectionError('10.0.0.5', 'private-range'),
   );
 
+  // No setting of the policy allows it, so the check must not blame the policy (#1331).
+  const downgraded = new RedirectToDisallowedTargetError(
+    NPM_ADVISORY_URL,
+    'http://registry.npmjs.org/',
+    new RedirectSchemeDowngradeError('registry.npmjs.org'),
+  );
+
   it.each([
     ['a policy refusal', new SsrfRejectionError('registry.npmjs.org', 'private-range', '10.0.0.5'), 'BlockedByPolicy'],
     ['a refused redirect', redirected, 'BlockedByPolicy'],
+    ['a redirect from https to http', downgraded, 'Unreachable'],
     ['a host that does not resolve', new SsrfRejectionError('registry.npmjs.org', 'dns-failure'), 'Unreachable'],
     ['a network failure', new OutboundNetworkError(NPM_ADVISORY_URL, new Error('ECONNRESET')), 'Unreachable'],
     ['a redirect', new RedirectLimitExceededError(NPM_ADVISORY_URL, 0), 'Unreachable'],

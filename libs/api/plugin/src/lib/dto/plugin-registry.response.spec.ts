@@ -17,7 +17,7 @@ describe('plugin registry responses (#1097)', () => {
   // a browse.
   it('documents every release channel in the form the Prisma enum has, as the settings do', () => {
     const release = property(PluginRegistryReleaseDto.prototype, 'channel');
-    const channels = property(PluginRegistryEntryResponseDto.prototype, 'channels');
+    const channels = property(PluginRegistrySourceResponseDto.prototype, 'releaseChannels');
 
     // Swagger keeps an enum's values, not the object.
     expect(release['enum']).toEqual(['Dev', 'Beta', 'Stable']);
@@ -34,7 +34,14 @@ describe('plugin registry responses (#1097)', () => {
     expect(sources['isArray']).toBe(true);
   });
 
-  it("documents the entry's release as nullable", () => {
-    expect(property(PluginRegistryEntryResponseDto.prototype, 'release')['nullable']).toBe(true);
+  it('documents an entry as holding a list of releases (#1101)', () => {
+    const releases = property(PluginRegistryEntryResponseDto.prototype, 'releases');
+
+    expect(releases['type']).toBe(PluginRegistryReleaseDto);
+    expect(releases['isArray']).toBe(true);
+  });
+
+  it("documents a source's release channels as null when it follows the server's (#1101)", () => {
+    expect(property(PluginRegistrySourceResponseDto.prototype, 'releaseChannels')['nullable']).toBe(true);
   });
 });

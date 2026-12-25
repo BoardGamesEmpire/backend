@@ -33,6 +33,10 @@ export const DEFAULT_PRIVATE_CIDRS: readonly string[] = Object.freeze([
   'fe80::/10',
   // ── IPv6 unique local (RFC 4193) ──────────────────────────
   'fc00::/7',
+  // ── IPv6 local-use NAT64 (RFC 8215) ───────────────────────
+  // Where the IPv4 address sits in it is each network's choice, so it can't
+  // be read out and judged, as `carriedIpv4` does for `64:ff9b::/96` (#1293).
+  '64:ff9b:1::/48',
   // ── IPv6 multicast ────────────────────────────────────────
   'ff00::/8',
   // ── IPv6 discard prefix (RFC 6666) ────────────────────────

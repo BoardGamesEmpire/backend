@@ -130,8 +130,10 @@ export class ReceivedArtifactStep {
       return await this.directories.resolve(artifact.slug, sha256);
     } catch (err) {
       if (err instanceof PluginDirectoryNotFoundError) {
-        // A row without its directory can never be used: drop it.
-        await this.removeRow(sha256, "The plugin artifact's directory is gone");
+        // A row without its directory can never be used: drop it, but only as
+        // read here. A re-post since then has placed the directory again and
+        // written the row anew (#1180).
+        await this.removeRow(sha256, "The plugin artifact's directory is gone", artifact.expiresAt);
         throw new PluginArtifactNotFoundError(sha256);
       }
 
@@ -160,7 +162,7 @@ export class ReceivedArtifactStep {
     }
   }
 
-  private removeRow(sha256: PluginArtifactSha256, situation: string): Promise<void> {
-    return removeArtifactRowBestEffort(this.store, this.logger, sha256, situation);
+  private removeRow(sha256: PluginArtifactSha256, situation: string, readExpiresAt?: Date): Promise<void> {
+    return removeArtifactRowBestEffort(this.store, this.logger, sha256, situation, readExpiresAt);
   }
 }

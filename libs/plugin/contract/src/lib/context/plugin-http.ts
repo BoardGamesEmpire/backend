@@ -14,19 +14,24 @@ export interface PluginHttpRequest {
 }
 
 /**
- * Outbound HTTP for a plugin, held to the hostnames its plugin manifest declares in
+ * Outbound HTTP for a plugin, held to its plugin manifest's
  * `network.outboundDomains`, on the first URL and on every redirect, and
- * under the server's outbound HTTP policy (#1083).
+ * under the server's outbound HTTP policy (#1083). An entry that names a
+ * server setting allows the host the setting holds at the time of the
+ * request, so an admin's change needs no restart (#1293). An entry or a
+ * setting that names a port allows that port only; one that names none allows
+ * 80 and 443 (#1332).
  *
  * The client never asks for compression: the `Response` is built from the
  * bytes as they arrived. It carries what `fetch`'s own would: the status as
- * it arrived with its `statusText`, the `url` that answered, `redirected`, and each `Set-Cookie`
- * header by itself.
+ * it arrived with its `statusText`, the `url` that answered, `redirected`,
+ * and each `Set-Cookie` header by itself.
  *
- * A redirect to another origin (another declared host, another port, or
- * https down to http) goes on without the request's `authorization`,
- * `cookie` and `proxy-authorization` headers, as with `fetch`. Any other
- * header follows every redirect, a key in a header of its own included.
+ * A redirect to another origin (another declared host, port or scheme) goes
+ * on without the request's `authorization`, `cookie` and
+ * `proxy-authorization` headers, as with `fetch`. Any other header follows
+ * every redirect, a key in a header of its own included. A redirect from
+ * https to http is refused with `REDIRECT_DENIED` (#1331).
  */
 export interface PluginHttp {
   /**
@@ -38,11 +43,10 @@ export interface PluginHttp {
    * that carries a `code`, so a plugin can tell failures apart without
    * importing anything from the server, and names at most a hostname, never
    * the URL, which can carry a secret in its query (#1083):
-   *  - `PLUGIN_OUTBOUND_DOMAIN_NOT_DECLARED`, with `hostname`: the request, or
-   *    a redirect it was sent on, went to a host the plugin manifest doesn't
-   *    declare;
-   *  - `PLUGIN_OUTBOUND_DOMAINS_CONFIGURED_UNSUPPORTED`: the plugin manifest declares
-   *    `configured` outbound domains, and every request is refused (#1293);
+   *  - `PLUGIN_OUTBOUND_DOMAIN_NOT_DECLARED`, with `hostname` and `port`: the
+   *    request, or a redirect it was sent on, went to a host or a port that
+   *    isn't among the plugin's outbound domains, a setting that holds no host
+   *    yet included;
    *  - otherwise the outbound HTTP service's own code, such as
    *    `REQUEST_TIMEOUT`, `OUTBOUND_NETWORK_ERROR`, `SSRF_REJECTION` or
    *    `REDIRECT_DENIED`, with the `hostname` the plugin asked for, or

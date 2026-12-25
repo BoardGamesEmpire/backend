@@ -76,6 +76,7 @@ describe('settingsReadOf (#581)', () => {
       secrets: [],
     });
     expect(settingsReadOf(serverPart, {}, [], LOCALE)).not.toHaveProperty('required');
+    expect(settingsReadOf(unitPart, {}, [], LOCALE)).not.toHaveProperty('outboundHosts');
   });
 
   it('serves an empty document for a stored value that is not an object (#581)', () => {

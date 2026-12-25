@@ -52,13 +52,14 @@ export class PluginArtifactTooLargeError extends Error {
 
 /** Why the server would not fetch a link. */
 export type PluginArtifactLinkRefusal =
-  'invalid-link' | 'blocked-by-policy' | 'redirect-blocked' | 'too-many-redirects';
+  'invalid-link' | 'blocked-by-policy' | 'redirect-blocked' | 'redirect-insecure' | 'too-many-redirects';
 
 const LINK_REFUSALS: Readonly<Record<PluginArtifactLinkRefusal, string>> = {
   'invalid-link':
     'The link is not one the server can use: it must be an http or https address, with no username or password in it.',
   'blocked-by-policy': "The server's outbound HTTP policy does not allow the link's address.",
   'redirect-blocked': "The link redirects to an address the server's outbound HTTP policy does not allow.",
+  'redirect-insecure': 'The link redirects from https to http, which the server never follows.',
   'too-many-redirects': 'The link redirects too many times.',
 };
 

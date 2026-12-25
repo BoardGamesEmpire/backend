@@ -21,6 +21,8 @@ import type {
 } from '@bge/database';
 import type { HttpResponseLike, RequestDescription, Wire } from '../support/wire';
 import { envelopeFailure, isRecord } from '../support/wire';
+import type { ChatStandingWire } from './event-chat-wire';
+import { chatStandingWireSchema } from './event-chat-wire';
 
 /**
  * Fail-loud parsers for the event envelopes, on the pattern
@@ -36,6 +38,10 @@ import { envelopeFailure, isRecord } from '../support/wire';
  */
 export interface EventAttendanceWire {
   readonly attendeeId: string;
+
+  /** Where the acting user stands in the event chat, or `null` when they can't read it (#1550). */
+  readonly chat: ChatStandingWire | null;
+
   readonly role: string | null;
   readonly rsvpDate: string | null;
   readonly status: EventParticipationStatus;
@@ -405,9 +411,19 @@ export function eventEnvelope(response: HttpResponseLike, request: RequestDescri
   return event ?? fail("it carried no 'event' object with a string id", request, response);
 }
 
-/** Whether `value` carries `attendance`, an object or `null`: a read's row without the key changed shape (#867). */
+/**
+ * Whether `value` carries `attendance`, an object or `null`: a read's row
+ * without the key changed shape (#867). An object carries `chat`, `null` or
+ * the standing and nothing else (#1550).
+ */
 function hasAttendance(value: { readonly attendance?: unknown }): boolean {
-  return value.attendance === null || isRecord(value.attendance);
+  const { attendance } = value;
+
+  return (
+    attendance === null ||
+    (isRecord(attendance) &&
+      (attendance['chat'] === null || chatStandingWireSchema.safeParse(attendance['chat']).success))
+  );
 }
 
 /**
@@ -444,7 +460,11 @@ export function eventDetailEnvelope(response: HttpResponseLike, request: Request
 
   return hasAttendance(event) && Array.isArray(event.occurrencePolicies)
     ? (event as EventDetailWire)
-    : fail("its 'event' carried no 'attendance' object or null, or no 'occurrencePolicies' array", request, response);
+    : fail(
+        "its 'event' carried no 'attendance' object with its 'chat', or null, or no 'occurrencePolicies' array",
+        request,
+        response,
+      );
 }
 
 /**
@@ -486,7 +506,8 @@ const ROW_WITH_ID = 'an object with a string id';
 
 /** What a row must be for {@link eventRow}. */
 const EVENT_ROW =
-  "an object with a string id, an 'attendance' object or null, an 'occurrences' array and a 'policy' object or null";
+  "an object with a string id, an 'attendance' object with its 'chat', or null, an 'occurrences' array and a 'policy' " +
+  'object or null';
 
 /**
  * An event list's row: an id, `attendance`, which every list read carries

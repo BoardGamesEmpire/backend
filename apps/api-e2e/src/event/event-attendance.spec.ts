@@ -25,6 +25,9 @@ import { eventDetailEnvelope, listAttendeesEnvelope, listEventsEnvelope } from '
 describe("the acting user's attendance on event reads (#867)", () => {
   const baseUrl = requireBaseUrl(process.env);
 
+  /** The standing in an event chat no message was sent in (#1550). */
+  const NOTHING_SAID = { lastReadSequence: 0, unreadCount: 0 } as const;
+
   let db: TestDatabase;
   let actors: Actors;
 
@@ -99,6 +102,7 @@ describe("the acting user's attendance on event reads (#867)", () => {
       role: SystemRole.EventHost,
       // Creating an event makes its host an attendee who has answered (#1027).
       rsvpDate: expect.any(String),
+      chat: NOTHING_SAID,
     });
   });
 
@@ -115,6 +119,7 @@ describe("the acting user's attendance on event reads (#867)", () => {
       status: EventParticipationStatus.Attending,
       role: SystemRole.EventParticipant,
       rsvpDate: expect.any(String),
+      chat: NOTHING_SAID,
     });
 
     await rsvp(seated, eventId, attendeeId, EventParticipationStatus.Maybe);
@@ -125,6 +130,7 @@ describe("the acting user's attendance on event reads (#867)", () => {
       status: EventParticipationStatus.Maybe,
       role: SystemRole.EventParticipant,
       rsvpDate: expect.any(String),
+      chat: NOTHING_SAID,
     });
 
     await rsvp(seated, eventId, attendeeId, EventParticipationStatus.Attending);
@@ -135,6 +141,7 @@ describe("the acting user's attendance on event reads (#867)", () => {
       status: EventParticipationStatus.Attending,
       role: SystemRole.EventParticipant,
       rsvpDate: expect.any(String),
+      chat: NOTHING_SAID,
     });
     // A changed answer is a new answer, dated when it was given.
     expect(Date.parse(attending?.rsvpDate ?? '')).toBeGreaterThan(Date.parse(maybe?.rsvpDate ?? ''));
@@ -174,6 +181,7 @@ describe("the acting user's attendance on event reads (#867)", () => {
       status: EventParticipationStatus.Invited,
       role: SystemRole.EventParticipant,
       rsvpDate: null,
+      chat: NOTHING_SAID,
     });
   });
 
@@ -229,6 +237,7 @@ describe("the acting user's attendance on event reads (#867)", () => {
         status: EventParticipationStatus.Attending,
         role: SystemRole.EventParticipant,
         rsvpDate: expect.any(String),
+        chat: NOTHING_SAID,
       });
 
       expect((await readDetail(friend, eventId)).attendance).toBeNull();
@@ -312,6 +321,8 @@ describe("the acting user's attendance on event reads (#867)", () => {
         status: EventParticipationStatus.Attending,
         role: SystemRole.EventHost,
         rsvpDate: expect.any(String),
+        // A key is no user signed in as themself, so it has no count (#1550).
+        chat: null,
       });
     });
   });

@@ -282,6 +282,31 @@ export const parseRegistryIndex = (body: unknown): RegistryIndexParse => {
 export const entryChannels = (entry: RegistryEntry): PluginReleaseChannelValue[] =>
   PLUGIN_RELEASE_CHANNELS.filter((channel) => entry.releases[channel] !== undefined);
 
+/** A release an entry has, on the release channel it is on. */
+export interface ListedRelease {
+  readonly channel: PluginReleaseChannelValue;
+
+  /** Whether the channel is one of the enabled ones; only those install (#1101). */
+  readonly enabled: boolean;
+
+  readonly release: RegistryRelease;
+}
+
+/**
+ * Every release of an entry, in `PLUGIN_RELEASE_CHANNELS` order, those on
+ * channels that aren't enabled too, so a server admin can see what a channel
+ * holds before switching it on (#1101).
+ */
+export const listedReleases = (
+  entry: RegistryEntry,
+  enabled: ReadonlySet<PluginReleaseChannelValue>,
+): ListedRelease[] =>
+  entryChannels(entry).flatMap((channel) => {
+    const release = entry.releases[channel];
+
+    return release === undefined ? [] : [{ channel, enabled: enabled.has(channel), release }];
+  });
+
 /**
  * The release a server offers for an entry: the newest by version among the
  * releases on an enabled channel, or null when none is. The channel alone
@@ -293,13 +318,9 @@ export const offeredRelease = (
   entry: RegistryEntry,
   enabled: ReadonlySet<PluginReleaseChannelValue>,
 ): { channel: PluginReleaseChannelValue; release: RegistryRelease } | null => {
-  const candidates = entryChannels(entry)
-    .filter((channel) => enabled.has(channel))
-    .flatMap((channel) => {
-      const release = entry.releases[channel];
-
-      return release === undefined ? [] : [{ channel, release }];
-    });
+  const candidates = listedReleases(entry, enabled)
+    .filter((listed) => listed.enabled)
+    .map(({ channel, release }) => ({ channel, release }));
 
   return newestVersion(candidates, (candidate) => candidate.release.version) ?? null;
 };

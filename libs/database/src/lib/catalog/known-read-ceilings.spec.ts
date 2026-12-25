@@ -115,6 +115,7 @@ const KNOWN_READ_CEILINGS: PinnedReadCeilings = {
   },
   UserPlugin: {},
   PluginLifecycleEvent: {},
+  PluginRegistrySource: {},
   // User search composes its own scope against it: the name match, and the
   // caller left out.
   User: {
