@@ -97,8 +97,9 @@ plugin reaches it with `context.http.fetch` and nothing else.
   empty. A change applies to the next request, so read the setting on each use.
   Give the setting a `title`: a server admin sees it before installing.
   A value that names no host, such as `ftp://nas`, is refused when it is saved.
-  If your update starts to take a host from a setting that already holds one,
-  the plugin doesn't load until a server admin corrects it.
+  If your update starts to take a host from a setting that already holds such a
+  value, the plugin doesn't load until a server admin corrects it. A usable
+  address already stored there needs no change.
 
 - **A named port allows that port only.** `nas.example.com:8443`, or a setting
   holding `https://nas.example.com:8443`, allows 8443 and nothing else. Leave

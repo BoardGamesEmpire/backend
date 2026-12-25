@@ -116,8 +116,10 @@ The server calls `deliver` with a batch of events from one device:
   host taken from a setting (`{ "setting": "address" }`), that is the host the
   setting holds: the sink is offered to users once a server admin fills it in,
   and becomes a new recipient when the host changes.
-- **Read the host once for each delivery.** Users agreed to send that batch to
-  the host that was set at the time. Don't send it to another when you retry.
+- **Read the host once for each delivery, before the first `await`.** Users
+  agreed to send that batch to the host that was set at the time. An admin can
+  change it while `deliver` waits for something, so a later read can name a
+  host they weren't asked about. Don't send it to another when you retry.
 - **Send to one receiver only.** Users agree to a receiver, and the server
   can't see which one your settings pick. A setting may choose among one
   receiver's own hosts, such as its regions, but not between two companies:
