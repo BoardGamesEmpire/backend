@@ -824,6 +824,21 @@ describe('LiveGateway (over a real socket) (#1533)', () => {
       },
     );
 
+    // With two arguments Nest hands the pipe and the arrival number an array of
+    // them, which the middleware never numbers. The pipe must still be the one
+    // to answer (#1965).
+    it.each([
+      [LiveEvents.Subscribe, { correlationId: randomUUID(), topic: noteTopic(OWNER, 'groceries') }],
+      [LiveEvents.Unsubscribe, { topic: noteTopic(OWNER, 'groceries') }],
+    ])('refuses a %s sent with two arguments as a 400, and keeps the socket open (#1965)', async (event, body) => {
+      const socket = await connectedAs(OWNER);
+      const answer = new Promise<WsErrorPayload>((resolve) => socket.once(WsErrorEvents.Exception, resolve));
+      socket.emit(event, body, {});
+
+      expect(await answer).toMatchObject({ statusCode: 400, error: 'Bad Request', pattern: event });
+      expect(socket.connected).toBe(true);
+    });
+
     it('answers an authorize that throws unexpectedly with the 500 envelope, joins nothing, and keeps the socket open (#1533)', async () => {
       const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
       const socket = await connectedAs(OWNER);

@@ -45,21 +45,23 @@ export const liveFrameArrivalOf = (body: unknown): number | undefined =>
  * whichever fails first. A body that isn't an object, such as `null`, was
  * never numbered, and the pipe refuses it with a 400. Throwing here would
  * answer it with a 500 first, so it gets `NaN`, which the handler never sees.
- * An object body that reached a handler without a number is a bug, thrown
- * rather than ordered by guess.
+ * So does the array Nest makes of a frame's arguments when there are two or
+ * more, which `LiveFrameOrder` doesn't number and the pipe refuses too
+ * (#1965). Any other object body that reached a handler without a number is a
+ * bug, thrown rather than ordered by guess.
  */
 export const LiveFrameArrival = createParamDecorator((_data: unknown, context: ExecutionContext): number => {
   const body: unknown = context.switchToWs().getData();
-  if (!isNumberable(body)) {
+  const arrival = liveFrameArrivalOf(body);
+  if (arrival !== undefined) {
+    return arrival;
+  }
+
+  if (!isNumberable(body) || Array.isArray(body)) {
     return Number.NaN;
   }
 
-  const arrival = liveFrameArrivalOf(body);
-  if (arrival === undefined) {
-    throw new Error('A live frame reached its handler without an arrival number');
-  }
-
-  return arrival;
+  throw new Error('A live frame reached its handler without an arrival number');
 });
 
 /** One socket's subscribes and unsubscribes: those not yet done, and the latest about each live topic. */
