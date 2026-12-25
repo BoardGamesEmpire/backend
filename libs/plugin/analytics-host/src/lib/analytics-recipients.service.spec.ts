@@ -5,6 +5,7 @@ import { PluginCategory, PluginExecutionMode, PluginScope } from '@bge/database'
 import type { LoadedPlugin, RunningServerPlugin } from '@bge/plugin';
 import { PluginInstanceRegistry } from '@bge/plugin';
 import type { PluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
+import type { OutboundDomainEntry } from '@boardgamesempire/plugin-manifest';
 import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
 import { Logger } from '@nestjs/common';
 import type { TestingModule } from '@nestjs/testing';
@@ -35,7 +36,7 @@ describe('AnalyticsRecipientsService (#49)', () => {
   const load = (
     slug: string,
     instance: unknown,
-    outboundDomains: string[] | 'configured' = [`${slug}.example.test`],
+    outboundDomains: OutboundDomainEntry[] = [`${slug}.example.test`],
   ): void => {
     const loaded = {
       category: PluginCategory.AnalyticsSink,
@@ -117,8 +118,8 @@ describe('AnalyticsRecipientsService (#49)', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it('skips a sink whose hosts are configured, which has none to derive an id from', () => {
-    load('self-hosted', { deliver, recipientPrivacyPolicyUrl: null }, 'configured');
+  it('skips a sink with no host to reach, which has none to derive an id from (#1293)', () => {
+    load('self-hosted', { deliver, recipientPrivacyPolicyUrl: null }, [{ setting: 'host' }]);
 
     expect(service.among([running('self-hosted')])).toEqual([]);
   });

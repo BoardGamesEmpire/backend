@@ -25,6 +25,7 @@ import type {
 } from '@boardgamesempire/plugin-manifest';
 import {
   collectForbiddenPermissionViolations,
+  fixedOutboundDomains,
   PluginManifestValidationError,
   resolveLocalizedString,
   validatePluginManifest,
@@ -1839,7 +1840,7 @@ export class PluginUpdateService {
 
   private comparisonView(validated: PluginManifestValidationResult): ManifestComparisonView {
     return {
-      outboundDomains: validated.manifest.network.outboundDomains,
+      outboundDomains: fixedOutboundDomains(validated.manifest),
       writesCore: validated.manifest.storage.writesCore,
       checks: validated.permissionChecks.map((check) => ({
         canonicalSlug: check.canonicalSlug,

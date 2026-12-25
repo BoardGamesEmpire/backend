@@ -11,6 +11,7 @@ import type {
   PluginSecretAccessor,
 } from '@boardgamesempire/plugin-contract';
 import type { PluginManifest } from '@boardgamesempire/plugin-manifest';
+import { fixedOutboundDomains } from '@boardgamesempire/plugin-manifest';
 import { Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PluginActivityRecorder } from '../activity/plugin-activity.recorder';
@@ -73,7 +74,7 @@ export class PluginContextFactory {
         input.slug,
         input.pluginId,
         input.installedAt,
-        input.manifest.network.outboundDomains,
+        fixedOutboundDomains(input.manifest),
         this.secureHttp,
         this.record,
       ),

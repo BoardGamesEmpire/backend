@@ -3,6 +3,7 @@ import type { RunningServerPlugin } from '@bge/plugin';
 import { PluginInstanceRegistry } from '@bge/plugin';
 import type { AnalyticsSink } from '@boardgamesempire/plugin-contract';
 import { readAnalyticsSink } from '@boardgamesempire/plugin-contract';
+import { fixedOutboundDomains } from '@boardgamesempire/plugin-manifest';
 import { Injectable, Logger } from '@nestjs/common';
 import { analyticsRecipientId } from './analytics-recipient-id';
 import { AnalyticsSinkScope } from './analytics-sink-scope';
@@ -38,9 +39,9 @@ export class AnalyticsRecipientsService {
 
   /**
    * The analytics recipients among `running`, in its order: each analytics
-   * sink this process has loaded, with hosts to derive its id from. One whose
-   * hosts are `'configured'` has none yet (#1293), so it isn't offered to
-   * users.
+   * sink this process has loaded, with hosts to derive its id from. One with
+   * no host to reach has nothing to derive it from, and could send nothing
+   * anywhere, so it isn't offered to users (#1293).
    */
   among(running: readonly RunningServerPlugin[]): AnalyticsRecipient[] {
     return running.flatMap(({ category, displayName, slug }) => {
@@ -55,9 +56,9 @@ export class AnalyticsRecipientsService {
       }
 
       // The loaded manifest, not the stored one: it is the code running.
-      const hosts = loaded.manifest.network.outboundDomains;
+      const hosts = fixedOutboundDomains(loaded.manifest);
 
-      if (hosts === 'configured') {
+      if (hosts.length === 0) {
         return [];
       }
 

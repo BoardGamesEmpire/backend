@@ -129,7 +129,12 @@ export const pluginManifestSchema = z.strictObject({
   }),
   topics: z.array(pluginTopicDeclarationSchema),
   network: z.strictObject({
-    outboundDomains: z.union([z.array(z.string().min(1)), z.literal('configured')]),
+    /**
+     * The hosts the plugin may reach: each a fixed host with an optional port,
+     * or the server setting that holds one (#1293, #1332). Whether an entry
+     * reads as a host, or its setting can hold one, is semantic.
+     */
+    outboundDomains: z.array(z.union([z.string().min(1), z.strictObject({ setting: z.string().min(1) })])),
   }),
   storage: z.strictObject({
     ownTables: z.array(z.string().min(1)),

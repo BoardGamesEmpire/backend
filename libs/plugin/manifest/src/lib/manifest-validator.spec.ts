@@ -434,7 +434,7 @@ describe('validatePluginManifest', () => {
   describe('network.outboundDomains', () => {
     it.each([
       'https://api.example.com',
-      'api.example.com:8443',
+      'api.example.com:0',
       '*.example.com',
       '192.168.0.10',
       'API.example.com',
@@ -450,8 +450,8 @@ describe('validatePluginManifest', () => {
       );
     });
 
-    it("accepts the literal 'configured' and punycode FQDNs", () => {
-      validatePluginManifest(manifest({ network: { outboundDomains: 'configured' } }), options);
+    it('accepts a host with a port and punycode FQDNs', () => {
+      validatePluginManifest(manifest({ network: { outboundDomains: ['api.example.com:8443'] } }), options);
       validatePluginManifest(manifest({ network: { outboundDomains: ['example.xn--p1ai'] } }), options);
       validatePluginManifest(manifest({ network: { outboundDomains: ['xn--bcher-kva.example'] } }), options);
     });

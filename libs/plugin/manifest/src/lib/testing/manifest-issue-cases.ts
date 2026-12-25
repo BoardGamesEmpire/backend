@@ -46,6 +46,13 @@ const withSecrets = (names: readonly string[], schema: Record<string, unknown> =
     config: { server: { schema, secrets: names.map((name) => ({ name, label: 'A secret', required: false })) } },
   });
 
+/** The baseline manifest with its one outbound domain taken from the server setting `host`. */
+const withHostSetting = (server: Partial<NonNullable<PluginManifest['config']['server']>>): PluginManifest =>
+  buildPluginManifest({
+    config: { server: { schema: { type: 'object' }, secrets: [], ...server } },
+    network: { outboundDomains: [{ setting: 'host' }] },
+  });
+
 const feature = (name: string) => ({ name, displayName: { en: 'A feature' }, description: { en: 'What it does.' } });
 
 const topic = (name: string): PluginManifest['topics'][number] => ({
@@ -133,6 +140,24 @@ export const manifestIssueCases = (): readonly ManifestIssueCase[] => [
     code: ManifestErrorCode.OUTBOUND_DOMAIN_INVALID,
     manifest: buildPluginManifest({ network: { outboundDomains: ['https://api.example.com'] } }),
     params: { name: 'https://api.example.com' },
+  },
+  {
+    code: ManifestErrorCode.OUTBOUND_DOMAIN_SETTING_INVALID,
+    label: 'the setting is a secret',
+    manifest: withHostSetting({ secrets: [{ name: 'host', label: 'A secret', required: false }] }),
+    params: { name: 'host', reason: 'secret' },
+  },
+  {
+    code: ManifestErrorCode.OUTBOUND_DOMAIN_SETTING_INVALID,
+    label: 'the setting is not declared',
+    manifest: withHostSetting({}),
+    params: { name: 'host', reason: 'undeclared' },
+  },
+  {
+    code: ManifestErrorCode.OUTBOUND_DOMAIN_SETTING_INVALID,
+    label: "the setting can't hold a host",
+    manifest: withHostSetting({ schema: { type: 'object', properties: { host: { type: 'string' } } } }),
+    params: { name: 'host', reason: 'not-a-host' },
   },
   {
     code: ManifestErrorCode.OWN_TABLE_DUPLICATE,
