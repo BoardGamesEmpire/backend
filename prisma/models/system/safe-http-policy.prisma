@@ -22,9 +22,9 @@ model SafeHttpPolicy {
   /// Maximum redirect hops. Per-call options may override.
   defaultMaxRedirects Int @default(5) @map("default_max_redirects")
 
-  /// When true, wildcard entries in per-call `allowedDomains` and plugin
-  /// manifest `network.outboundDomains` are rejected. When false, wildcard
-  /// suffix matching (right-anchored, e.g. `*.example.com`) is permitted.
+  /// When true, wildcard entries in the host lists below are rejected. When
+  /// false, wildcard suffix matching (right-anchored, e.g. `*.example.com`)
+  /// is permitted. A plugin manifest's outbound domains never take one.
   strictMode Boolean @default(true) @map("strict_mode")
 
   /// Hostnames (lower-case, exact match) that bypass SSRF deny rules.

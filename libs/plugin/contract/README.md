@@ -111,10 +111,13 @@ The server calls `deliver` with a batch of events from one device:
   token, and a phone number as a count.
 - **Keep the device id out of your log lines.** The server's logs name its
   users on other lines, and the device id would let the two be matched.
-- **Changing your manifest's `outboundDomains` makes apps ask for consent
-  again.** A recipient is identified by your plugin's slug and the hosts it
-  sends to. A plugin whose manifest says `"outboundDomains": "configured"`
-  isn't offered to users yet.
+- **Another host makes apps ask for consent again.** A recipient is identified
+  by your plugin's slug and the hosts it may send to, ports included. For a
+  host taken from a setting (`{ "setting": "address" }`), that is the host the
+  setting holds: the sink is offered to users once a server admin fills it in,
+  and becomes a new recipient when the host changes.
+- **Read the host once for each delivery.** Users agreed to send that batch to
+  the host that was set at the time. Don't send it to another when you retry.
 - **Send to one receiver only.** Users agree to a receiver, and the server
   can't see which one your settings pick. A setting may choose among one
   receiver's own hosts, such as its regions, but not between two companies:
