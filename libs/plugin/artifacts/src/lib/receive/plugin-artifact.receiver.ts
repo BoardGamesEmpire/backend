@@ -29,7 +29,7 @@ import {
   PluginArtifactNotFoundError,
   PluginArtifactTooLargeError,
 } from '../artifacts.errors';
-import { placePluginArtifact } from '../placement/place-plugin-artifact';
+import { placePluginArtifactUnderLock } from '../placement/place-plugin-artifact';
 import { PluginRegistryCatalog } from '../registry/plugin-registry.catalog';
 import {
   PluginRegistryEntryChecksumMismatchError,
@@ -202,7 +202,7 @@ interface ReceivedArchive {
 }
 
 /**
- * The plugin artifact directory `placePluginArtifact` names by slug and
+ * The plugin artifact directory `placePluginArtifactUnderLock` names by slug and
  * checksum, `<root>/<slug>/<sha256>/`.
  */
 const placedDirectory = (pluginsRoot: string, slug: string, sha256: PluginArtifactSha256): PluginArtifactDirectory => {
@@ -607,7 +607,7 @@ export class PluginArtifactReceiver {
       );
     }
 
-    await placePluginArtifact(extractDir, this.options.pluginsRoot, slug, expected);
+    await placePluginArtifactUnderLock(this.db, extractDir, this.options.pluginsRoot, slug, expected);
 
     // Placed: from here a failure leaves the directory for the sweep.
     const directory = await this.directories.confirm(placedDirectory(this.options.pluginsRoot, slug, expected));

@@ -330,7 +330,7 @@ describe('PluginArtifactStager (#1096)', () => {
     const err = await failure(stage());
 
     expect(err).toBeInstanceOf(PluginArtifactNotFoundError);
-    expect(store.remove).toHaveBeenCalledWith(sha256);
+    expect(store.remove).toHaveBeenCalledWith(sha256, artifact().expiresAt);
     expect(updates.stage).not.toHaveBeenCalled();
   });
 

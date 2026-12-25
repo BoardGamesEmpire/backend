@@ -49,14 +49,19 @@ import { PluginLoadRecorder } from './plugin-load-recorder.service';
 import type { PluginStarter } from './plugin-starter';
 import { IN_PROCESS_PLUGIN_STARTER, SEPARATE_PROCESS_PLUGIN_STARTER } from './plugin-starter';
 
-/** The self-healing flags a boot clears on a plugin row, each when set. */
-interface SelfHealingFlags {
-  readonly loadFailed: boolean;
-  readonly restartRequired: boolean;
-}
+/**
+ * How many times one boot looks at a plugin whose row keeps moving on before
+ * it leaves the plugin for the next restart (#1180). Each pass takes another
+ * approval, reinstall or switch landing in the moments between a read of the
+ * row and its load record, so a second pass is rare and a third rarer still.
+ */
+export const PLUGIN_BOOT_LOAD_PASSES = 3;
 
 /** A stored manifest re-validated, or why it failed. */
 type ManifestReading = { readonly validated: PluginManifestValidationResult } | { readonly error: unknown };
+
+/** The plugins' slugs, quoted, for a log line. */
+const quotedSlugs = (plugins: readonly Plugin[]): string => plugins.map(({ slug }) => `'${slug}'`).join(', ');
 
 /**
  * The boot path (#59 Phase B): loads every ENABLED plugin row of the
@@ -107,6 +112,10 @@ type ManifestReading = { readonly validated: PluginManifestValidationResult } | 
  * and never quarantined, since nothing is wrong with it. The process records
  * the reason on its plugin load record, which the inventory reports, and
  * logs it. Upgrading Node.js and restarting loads it.
+ *
+ * A plugin row can move on between the boot's read and the plugin's turn, as
+ * when an update is approved (#1180). The load record is refused then, and the
+ * same boot reads the row again and loads what it names now.
  *
  * A process that loads a category whose plugins run in a separate process
  * must be able to start one for them: its options name the category's
@@ -165,16 +174,61 @@ export class PluginLoaderService implements OnApplicationBootstrap {
   private async loadAllEnabledOnce(): Promise<void> {
     await this.assertSeparateProcessesStartable();
 
+    let movedOn = await this.loadPass();
+
+    for (let passes = 1; movedOn.length > 0; passes += 1) {
+      if (passes === PLUGIN_BOOT_LOAD_PASSES) {
+        this.logger.warn(
+          `Plugins changed each of the ${PLUGIN_BOOT_LOAD_PASSES} times this process tried to load them, and are ` +
+            `not loaded until a restart: ${quotedSlugs(movedOn)}`,
+        );
+        break;
+      }
+
+      try {
+        movedOn = await this.loadPass(movedOn);
+      } catch (err) {
+        // Only the read of the rows can fail a pass. The first one's failure
+        // fails the boot; by now other plugins are loaded and serving.
+        logFailure(
+          this.logger,
+          `Failed to read again the plugins that changed while this process booted; not loaded until a restart: ${quotedSlugs(movedOn)}`,
+          err,
+        );
+        break;
+      }
+    }
+
+    await this.warmOtherCategories();
+  }
+
+  /**
+   * Reads the enabled plugin rows and loads each, and answers those whose row
+   * moved on before their load began (#1180). With `again`, it looks only at
+   * those plugins: one switched off or uninstalled meanwhile is not read back,
+   * and so stays unloaded.
+   */
+  private async loadPass(again?: readonly Plugin[]): Promise<Plugin[]> {
     // `uninstalledAt: null` is belt-and-braces with the invariant that
     // uninstall force-disables: the tombstone predicate every C3+ query
     // carries is cheapest to keep locally true rather than provably implied.
     // Each category loads in the one process that serves it (#1083), so a
     // plugin of a category this process doesn't name is another process's.
     const plugins = await this.db.plugin.findMany({
-      where: { enabled: true, uninstalledAt: null, category: { in: [...this.options.loadCategories] } },
+      where: {
+        enabled: true,
+        uninstalledAt: null,
+        category: { in: [...this.options.loadCategories] },
+        ...(again === undefined ? {} : { id: { in: again.map(({ id }) => id) } }),
+      },
     });
+    const movedOn: Plugin[] = [];
 
-    this.logger.log(`Loading ${plugins.length} enabled plugin(s)`);
+    this.logger.log(
+      again === undefined
+        ? `Loading ${plugins.length} enabled plugin(s)`
+        : `Loading ${plugins.length} plugin(s) again: they changed while this process booted`,
+    );
 
     const toLoad = plugins.filter((plugin) => {
       if (this.registry.has(plugin.slug)) {
@@ -231,14 +285,18 @@ export class PluginLoaderService implements OnApplicationBootstrap {
           continue;
         }
 
-        await this.loadOne(plugin, validated.manifest);
+        if (!(await this.loadOne(plugin, validated.manifest))) {
+          movedOn.push(plugin);
+          continue;
+        }
+
         this.logger.log(`Loaded plugin '${plugin.slug}' v${plugin.version} (${plugin.category})`);
       } catch (err) {
         await this.quarantine(plugin, err);
       }
     }
 
-    await this.warmOtherCategories();
+    return movedOn;
   }
 
   /**
@@ -443,21 +501,22 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     );
   }
 
-  private async loadOne(plugin: Plugin, manifest: PluginManifest): Promise<void> {
+  /** Loads one plugin. Answers false, having read and run nothing, when its row has moved on (#1180). */
+  private async loadOne(plugin: Plugin, manifest: PluginManifest): Promise<boolean> {
     // Recorded before anything is read from the directory, resolving it
-    // included (#1094). Recorded after the import, a sweep could remove it
-    // mid-load, as when an update is approved during a rolling restart and
-    // the process that ran the old code shuts down. This narrows that window
-    // without closing it: the row was read before the earlier plugins loaded,
-    // and a sweep that read what to keep before this record still walks
-    // after it. A failed load never disables a plugin whose row has since
-    // moved on (see quarantine). A load that fails after this keeps the
-    // record until shutdown, and with it the directory, whose code may be
-    // partly imported. A checksum that is not one records nothing; the
-    // resolver refuses it.
+    // included (#1094): from then on the sweep keeps it. The row was read
+    // before the earlier plugins loaded, and an update approved since leaves
+    // the old directory to the sweep, so the record is written only while the
+    // row still names it, under the lock the sweep takes (#1180). When the
+    // database can't say, the load goes ahead from the row as read, and a
+    // failed load never disables a plugin whose row has since moved on (see
+    // quarantine). A load that fails after this keeps the record until
+    // shutdown, and with it the directory, whose code may be partly imported.
+    // A checksum that is not one records nothing; the resolver refuses it.
     const sha256 = parsePluginArtifactSha256(plugin.installedSha256);
-    if (sha256 !== null) {
-      await this.recordLoad(plugin.slug, sha256, plugin.installedAt);
+
+    if (sha256 !== null && !(await this.recordLoad(plugin, sha256))) {
+      return false;
     }
 
     const directory = await this.directories.resolve(plugin.slug, plugin.installedSha256);
@@ -561,6 +620,8 @@ export class PluginLoaderService implements OnApplicationBootstrap {
 
       throw err;
     }
+
+    return true;
   }
 
   /** What a load does once the plugin is registered: records it ready, and clears the self-healing flags. */
@@ -571,43 +632,60 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     await this.markReady(plugin.slug);
 
     // The code now running is the activated version — the disk check above
-    // proved it — so a clean load is what clears both self-healing flags,
-    // in one recovery write.
-    if (plugin.loadFailed || plugin.restartRequired) {
-      const cleared = await this.clearSelfHealingFlags(plugin, plugin);
+    // proved it — so a clean load is what clears both self-healing flags.
+    if (plugin.loadFailed && (await this.clearLoadFailure(plugin))) {
+      this.logger.log(`Plugin '${plugin.slug}' recovered from a prior load failure`);
+    }
 
-      if (!cleared) {
-        return;
-      }
-
-      if (plugin.loadFailed) {
-        this.logger.log(`Plugin '${plugin.slug}' recovered from a prior load failure`);
-      }
-
-      if (plugin.restartRequired) {
-        this.logger.log(`Plugin '${plugin.slug}' v${plugin.version} loaded post-update — restartRequired cleared`);
-      }
+    if (plugin.restartRequired && (await this.clearRestartNotice(plugin))) {
+      this.logger.log(`Plugin '${plugin.slug}' v${plugin.version} loaded post-update — restartRequired cleared`);
     }
   }
 
   /**
-   * Clears the self-healing flags set in `flags` in one write on the row: what
-   * a clean load does with both, and a skip with `restartRequired` alone.
-   * Answers whether it wrote.
+   * Clears an earlier load failure after a clean load, and answers whether it
+   * did. A write of its own: an update approved, or the execution mode
+   * changed, during the load owes a restart, but this install did load, and a
+   * failure left on its row would hide it from the running plugins (#1180).
    *
-   * A load failure is cleared only while the row is still switched on (#197).
-   * The boot read the failure, and a plugin in a separate process can crash
-   * its way into a new quarantine before a slow write of its record lets the
-   * load finish. That quarantine switched the row off, and its failure is
-   * the one a server admin must see, not one this load cleared.
+   * Only while the row is still switched on (#197). The boot read the
+   * failure, and a plugin in a separate process can crash its way into a new
+   * quarantine before a slow write of its record lets the load finish. That
+   * quarantine switched the row off, and its failure is the one a server
+   * admin must see, not one this load cleared.
    */
-  private async clearSelfHealingFlags(plugin: Plugin, flags: SelfHealingFlags): Promise<boolean> {
+  private async clearLoadFailure(plugin: Plugin): Promise<boolean> {
     const { count } = await this.db.plugin.updateMany({
-      where: { id: plugin.id, ...(flags.loadFailed ? { enabled: true } : {}) },
-      data: {
-        ...(flags.loadFailed ? { loadFailed: false, loadError: null } : {}),
-        ...(flags.restartRequired ? { restartRequired: false } : {}),
+      where: { id: plugin.id, installedAt: plugin.installedAt, enabled: true, uninstalledAt: null },
+      data: { loadFailed: false, loadError: null },
+    });
+
+    return count === 1;
+  }
+
+  /**
+   * Clears `restartRequired`, after a clean load or a skip, and answers
+   * whether it did.
+   *
+   * Only while the row still names the living install, the artifact and the
+   * execution mode this process read (#1180). An update approved, an
+   * uninstall, or a change of mode while the plugin loaded asked for a restart
+   * of its own, and clearing that notice would hide it from the server admin.
+   * The mode is compared, not the override: an override that names the mode
+   * the plugin already runs in asks for no restart, so it keeps no notice.
+   */
+  private async clearRestartNotice(plugin: Plugin): Promise<boolean> {
+    const { count } = await this.db.plugin.updateMany({
+      where: {
+        id: plugin.id,
+        uninstalledAt: null,
+        installedSha256: plugin.installedSha256,
+        installedAt: plugin.installedAt,
+        OR: this.executionPolicy
+          .overridesKeepingModeOf(plugin)
+          .map((executionModeOverride) => ({ executionModeOverride })),
       },
+      data: { restartRequired: false },
     });
 
     return count === 1;
@@ -649,29 +727,36 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     }
 
     try {
-      await this.clearSelfHealingFlags(plugin, { loadFailed: false, restartRequired: true });
-      this.logger.log(
-        `Plugin '${plugin.slug}' can't run on this Node.js, so a restart on it changes nothing — restartRequired cleared`,
-      );
+      if (await this.clearRestartNotice(plugin)) {
+        this.logger.log(
+          `Plugin '${plugin.slug}' can't run on this Node.js, so a restart on it changes nothing — restartRequired cleared`,
+        );
+      }
     } catch (err) {
       logFailure(this.logger, `Failed to clear restartRequired for plugin '${plugin.slug}'`, err);
     }
   }
 
   /**
-   * Records the artifact this process is about to run (#1094). Its failure
-   * never stops the load: it is logged, and the recorder's next heartbeat
-   * writes the record again.
+   * Records the artifact this process is about to run (#1094), and answers
+   * whether to run it: not when the plugin row no longer names it (#1180). A
+   * failure never stops the load: it is logged, and the recorder's next
+   * heartbeat writes the record again.
    */
-  private async recordLoad(slug: string, sha256: PluginArtifactSha256, installedAt: Date): Promise<void> {
+  private async recordLoad(
+    { id: pluginId, installedAt, slug }: Plugin,
+    sha256: PluginArtifactSha256,
+  ): Promise<boolean> {
     try {
-      await this.recorder.record(slug, sha256, installedAt);
+      return await this.recorder.record({ installedAt, pluginId, sha256, slug });
     } catch (err) {
       logFailure(
         this.logger,
         `Failed to record the artifact plugin '${slug}' runs; the next heartbeat writes it again`,
         err,
       );
+
+      return true;
     }
   }
 

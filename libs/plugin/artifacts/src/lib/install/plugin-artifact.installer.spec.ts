@@ -362,7 +362,7 @@ describe('PluginArtifactInstaller (#1094)', () => {
     const err = await failure(installer.install({ sha256, actorId: 'admin-1' }));
 
     expect(err).toBeInstanceOf(PluginArtifactNotFoundError);
-    expect(store.remove).toHaveBeenCalledWith(sha256);
+    expect(store.remove).toHaveBeenCalledWith(sha256, artifact().expiresAt);
     expect(runtime.install).not.toHaveBeenCalled();
   });
 

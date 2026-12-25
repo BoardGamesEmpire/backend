@@ -1,7 +1,9 @@
 import { SystemActorScope } from '@bge/actor-context';
+import type { Prisma } from '@bge/database';
 import { DatabaseService, staleLoadHeartbeat } from '@bge/database';
 import type { PluginModuleOptions } from '@bge/plugin';
-import { MODULE_OPTIONS_TOKEN } from '@bge/plugin';
+import { lockPluginArtifact, MODULE_OPTIONS_TOKEN, PLUGIN_ARTIFACT_LOCK_TRANSACTION_TIMEOUT_MS } from '@bge/plugin';
+import type { PluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import { parsePluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import { PLUGIN_SLUG_PATTERN } from '@boardgamesempire/plugin-manifest';
 import type { BeforeApplicationShutdown, OnApplicationBootstrap } from '@nestjs/common';
@@ -9,7 +11,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
 import { createId } from '@paralleldrive/cuid2';
 import type { Stats } from 'node:fs';
-import { lstat, mkdir, readdir, rename, rm } from 'node:fs/promises';
+import { lstat, mkdir, readdir, rename, rm, utimes } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { PluginArtifactStore } from '../store/plugin-artifact.store';
 import { INCOMING_DIRNAME } from '../workspace/incoming';
@@ -19,11 +21,11 @@ export const PLUGIN_ARTIFACT_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 
 /**
  * How old, by its own mtime, anything the sweep removes must be (#1094): a
- * directory nothing names, or scratch under `.incoming/`. It covers the
- * moments when nothing names a directory that is about to be needed: between
- * placement and the artifact row's commit, and after the sweep has read what
- * to keep. Placement touches a directory an identical post finds already
- * present, so that one is young as well.
+ * directory nothing names, or scratch under `.incoming/`. It covers the time
+ * when nothing names a directory that is about to be needed: between
+ * placement and the artifact row's commit. Placement touches a directory an
+ * identical post finds already present, so that one is young as well, and the
+ * sweep reads the age again under the lock placement takes (#1180).
  */
 export const PLUGIN_ARTIFACT_SWEEP_GRACE_MS = 60 * 60 * 1000;
 
@@ -42,8 +44,9 @@ const SWEEP_NAME = 'plugin-artifact-sweep';
 
 /**
  * The name ending of a directory the sweep moved into `.incoming/` to remove
- * it there. Nothing else in `.incoming/` ends this way: a receipt names its
- * scratch by a bare id.
+ * it there, given once the move is final. Nothing else in `.incoming/` ends
+ * this way: a receipt names its scratch by a bare id, and so does the sweep a
+ * directory it may still put back (#1180).
  */
 const SWEPT_SUFFIX = '.swept';
 
@@ -67,7 +70,7 @@ export interface PluginArtifactSweepResult {
   readonly staleLoadRecords: number;
 }
 
-/** What a run keeps, read once before its walk. */
+/** What a run keeps for certain, read once before its walk; the rest it asks about again under the lock (#1180). */
 interface WhatToKeep {
   /** Whether the database holds any plugin row at all, uninstalled ones included. */
   readonly anyPlugin: boolean;
@@ -136,11 +139,15 @@ const summarize = (result: PluginArtifactSweepResult): string =>
  * checksum it loads before it reads that directory, and refreshes the record
  * every minute until it shuts down. A record five minutes without a refresh
  * is taken for a process that died, and deleted; a process that is still
- * running writes it again at its next refresh. A record written after a run
- * read what to keep is not seen by that run, and a process records a
- * checksum some time after it read the plugin row, so a load can still lose
- * its directory to a run that overlaps it. Such a load fails, and the loader
- * disables the plugin only while its row still names that checksum.
+ * running writes it again at its next refresh.
+ *
+ * What it reads before the walk only picks the directories worth a second
+ * look. Before it removes one, it takes the lock on that checksum and asks
+ * again (#1180): placement and every load record take the same lock, so a
+ * re-post or a load that got there first keeps the directory, and one that
+ * comes after finds it gone and never half removed. A process that records a
+ * load asks under the lock whether the plugin row still names the checksum,
+ * and loads what the row names now when it doesn't.
  *
  * It never follows a symbolic link it finds inside the root, and removing a
  * real directory recursively does not follow the links inside it either. The
@@ -151,10 +158,10 @@ const summarize = (result: PluginArtifactSweepResult): string =>
  * It runs at boot and every hour, in a system actor scope of its own. A run
  * that fails is logged and the next tries again. The boot run never holds up
  * or fails boot, and shutdown waits a few seconds at most for a run in
- * flight. Two runs at once, in one process or two, do no harm: each reads
- * what to keep before it walks, and a removal the other got to first is a
- * no-op. Requires `ScheduleModule.forRoot()` in the host for the hourly run,
- * which the api registers.
+ * flight. Two runs at once, in one process or two, do no harm: they take
+ * turns at each checksum, and a removal the other got to first is a no-op.
+ * Requires `ScheduleModule.forRoot()` in the host for the hourly run, which
+ * the api registers.
  */
 @Injectable()
 export class PluginArtifactSweepService implements OnApplicationBootstrap, BeforeApplicationShutdown {
@@ -253,8 +260,9 @@ export class PluginArtifactSweepService implements OnApplicationBootstrap, Befor
       where: { heartbeatAt: staleLoadHeartbeat(now) },
     });
 
-    // Read once, before the walk: anything placed after this read is younger
-    // than the grace period, so the walk leaves it.
+    // Read once, before the walk, so the walk takes no lock for a directory
+    // something names already. What it would remove, it asks about again
+    // under the checksum's lock (#1180).
     const keep = await this.readWhatToKeep();
     const walked = await this.walk(keep, now.getTime() - PLUGIN_ARTIFACT_SWEEP_GRACE_MS);
 
@@ -480,8 +488,7 @@ export class PluginArtifactSweepService implements OnApplicationBootstrap, Befor
           return 'spared';
         }
 
-        await this.removeArtifactDirectory(relative, path);
-        return 'removed';
+        return (await this.removeArtifactDirectory(relative, path, sha256, cutoffMs)) ? 'removed' : 'kept';
       });
 
       if (outcome === 'removed') {
@@ -496,52 +503,183 @@ export class PluginArtifactSweepService implements OnApplicationBootstrap, Befor
 
   /**
    * Moves an artifact directory into `.incoming/` under a fresh name, then
-   * removes it there.
+   * removes it there. Answers false when the directory turns out to be needed
+   * after all.
    *
-   * The decision to remove comes from an `lstat` just before this, and
-   * placement touches an existing directory without a lock (#1094). A
-   * re-post of the same expired artifact that lands between the two finds
-   * the directory present, and then loses it: its post fails, or its row
-   * names a directory that is gone, so reading or installing it answers not
-   * found until it is posted again. Both steps are adjacent system calls and
-   * the sweep runs hourly, so the race is left for a lock both sides take. The rename is one step, so the checksum path always
-   * holds the complete directory or nothing. A crash, a shutdown or a failure
-   * partway through the removal leaves a partial copy only in `.incoming/`,
-   * for the next run to clear: never a partial directory that placement would
-   * take for an artifact already present, nor one a new post adopts while it
-   * is being deleted. Both paths are inside the plugins root, so the rename
-   * never crosses a filesystem.
+   * The decision and the move happen under the checksum's lock (#1180), which
+   * placement and every load record take too, so nothing can come to need the
+   * directory between the two. The removal comes after the lock is released:
+   * it can take a while, and by then nothing can reach the copy.
+   *
+   * What names the directory is asked last, straight before the move. On slow
+   * storage the transaction can run out during the file work before it, which
+   * frees the lock while this code runs on; the question then fails, and the
+   * directory stays.
+   *
+   * The transaction can also run out, or lose its connection, during the move
+   * itself. Its commit then fails, and the directory is put back: someone may
+   * have come to need it since. Until the commit, every other sweep must leave
+   * the copy whole, so it is touched before the move and goes under a bare id,
+   * as scratch too young to remove. Only then is it named for removal.
+   *
+   * The rename is one step, so the checksum path always holds the complete
+   * directory or nothing. A crash, a shutdown or a failure partway through the
+   * removal leaves a partial copy only in `.incoming/`, for the next run to
+   * clear: never a partial directory that placement would take for an artifact
+   * already present, nor one a new post adopts while it is being deleted. Both
+   * paths are inside the plugins root, so the rename never crosses a
+   * filesystem.
    */
-  private async removeArtifactDirectory(relative: string, path: string): Promise<void> {
-    const aside = join(await this.incomingDirectory(), `${createId()}${SWEPT_SUFFIX}`);
-
-    await rename(path, aside);
-    this.logger.debug(`Removed the plugin artifact directory ${relative}: nothing names it`);
-
-    // A recursive removal can take a while, and shutdown should not wait on
-    // one: once shutdown has begun, the copy is left for the next run.
-    if (this.stopping) {
-      this.logger.debug(`Left ${INCOMING_DIRNAME}/${basename(aside)} for the next run to clear: shutting down`);
-      return;
-    }
+  private async removeArtifactDirectory(
+    relative: string,
+    path: string,
+    sha256: PluginArtifactSha256,
+    cutoffMs: number,
+  ): Promise<boolean> {
+    const aside = join(this.options.pluginsRoot, INCOMING_DIRNAME, createId());
+    let moved: boolean;
 
     try {
-      await rm(aside, { recursive: true, force: true });
+      moved = await this.db.$transaction(
+        async (tx) => {
+          await lockPluginArtifact(tx, sha256);
+
+          if (!(await this.isAgedDirectory(relative, path, cutoffMs))) {
+            return false;
+          }
+
+          await this.ensureIncomingDirectory();
+          const touchedAt = new Date();
+          await utimes(path, touchedAt, touchedAt);
+
+          if (await this.isNamed(tx, sha256)) {
+            return false;
+          }
+
+          await rename(path, aside);
+
+          return true;
+        },
+        { timeout: PLUGIN_ARTIFACT_LOCK_TRANSACTION_TIMEOUT_MS },
+      );
+    } catch (err) {
+      // Whatever failed: network storage can report a rename it did as failed.
+      await this.putBack(relative, aside, path);
+
+      throw err;
+    }
+
+    if (!moved) {
+      return false;
+    }
+
+    this.logger.debug(`Removed the plugin artifact directory ${relative}: nothing names it`);
+    await this.removeCopy(relative, aside);
+
+    return true;
+  }
+
+  /**
+   * Moves a directory back from `.incoming/` to its checksum path (#1180). It
+   * takes no lock and asks the database nothing, which may be out of reach:
+   * the rename restores the whole directory in one step, or is refused because
+   * a re-post has placed its own copy, which stays. If nothing needs the
+   * directory after all, a later run removes it.
+   */
+  private async putBack(relative: string, aside: string, path: string): Promise<void> {
+    const copy = `${INCOMING_DIRNAME}/${basename(aside)}`;
+
+    try {
+      await rename(aside, path);
+      this.logger.debug(`Put the plugin artifact directory ${relative} back: its removal could not be completed`);
+    } catch (err) {
+      const code = errorCode(err);
+
+      // Nothing was moved, so there is nothing to put back.
+      if (code === 'ENOENT') {
+        return;
+      }
+
+      if (code === 'EEXIST' || code === 'ENOTEMPTY') {
+        this.logger.debug(`Left ${copy} for a later run to clear: ${relative} has been placed again`);
+        return;
+      }
+
+      this.logger.warn(
+        `The plugin artifact sweep could not put ${relative} back from ${copy}, ` +
+          `and a later run clears it: ${describeError(err)}`,
+      );
+    }
+  }
+
+  /** Removes a directory whose move into `.incoming/` is final, naming it first so that any later run clears what is left. */
+  private async removeCopy(relative: string, aside: string): Promise<void> {
+    let copy = aside;
+
+    try {
+      const swept = `${aside}${SWEPT_SUFFIX}`;
+      await rename(aside, swept);
+      copy = swept;
+
+      // A recursive removal can take a while, and shutdown should not wait on
+      // one: once shutdown has begun, the copy is left for the next run.
+      if (this.stopping) {
+        this.logger.debug(`Left ${INCOMING_DIRNAME}/${basename(copy)} for the next run to clear: shutting down`);
+        return;
+      }
+
+      await rm(copy, { recursive: true, force: true });
     } catch (err) {
       this.logger.warn(
-        `The plugin artifact sweep could not finish removing ${INCOMING_DIRNAME}/${basename(aside)} ` +
-          `(it was ${relative}), and the next run clears it: ${describeError(err)}`,
+        `The plugin artifact sweep could not finish removing ${INCOMING_DIRNAME}/${basename(copy)} ` +
+          `(it was ${relative}), and a later run clears it: ${describeError(err)}`,
       );
     }
   }
 
   /**
-   * `<root>/.incoming`, made if it is missing. Refused unless it is a real
+   * Whether anything names the checksum now: what {@link readWhatToKeep} reads
+   * for all of them, asked about one. The questions come one after another in
+   * its order, and for its reason: an install commits the plugin row and only
+   * then deletes the artifact row, without this lock.
+   */
+  private async isNamed(tx: Prisma.TransactionClient, sha256: PluginArtifactSha256): Promise<boolean> {
+    const select = { sha256: true };
+
+    if ((await tx.pluginArtifact.findFirst({ where: { sha256 }, select })) !== null) {
+      return true;
+    }
+
+    const plugin = await tx.plugin.findFirst({
+      where: { uninstalledAt: null, OR: [{ installedSha256: sha256 }, { pendingSha256: sha256 }] },
+      select: { id: true },
+    });
+
+    return plugin !== null || (await tx.pluginProcessLoad.findFirst({ where: { sha256 }, select })) !== null;
+  }
+
+  /**
+   * Whether `path` is still a directory past the grace period: the walk's own
+   * two checks, made again under the lock. A re-post may have touched it since.
+   */
+  private async isAgedDirectory(relative: string, path: string, cutoffMs: number): Promise<boolean> {
+    const stats = await lstat(path);
+
+    if (!stats.isDirectory()) {
+      this.leaveAlone(relative, stats);
+      return false;
+    }
+
+    return stats.mtimeMs <= cutoffMs;
+  }
+
+  /**
+   * Makes `<root>/.incoming` if it is missing. Refused unless it is a real
    * directory: moving a directory through a link there could carry it out of
    * the root. A plain `mkdir`, which never follows a link, so a link there,
    * even one pointing nowhere, reaches the check below.
    */
-  private async incomingDirectory(): Promise<string> {
+  private async ensureIncomingDirectory(): Promise<void> {
     const dir = join(this.options.pluginsRoot, INCOMING_DIRNAME);
 
     try {
@@ -558,8 +696,6 @@ export class PluginArtifactSweepService implements OnApplicationBootstrap, Befor
         `${INCOMING_DIRNAME} in the plugins root is ${describeEntry(stats)}, so no directory is moved into it`,
       );
     }
-
-    return dir;
   }
 
   /** Removes `.incoming/` entries nothing needs: scratch a receipt that never finished left behind, once a grace period old. */

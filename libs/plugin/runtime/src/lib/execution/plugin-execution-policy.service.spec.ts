@@ -147,6 +147,22 @@ describe('PluginExecutionPolicy (#197)', () => {
   // The loader's skip and the inventory's notRunning both ask these, so the
   // rule that only a separate-process plugin can be not running lives here
   // once (#197).
+  it.each<[PluginCategory, PluginExecutionMode | null, (PluginExecutionMode | null)[]]>([
+    [PluginCategory.FeedbackSink, null, [null, PluginExecutionMode.InProcess]],
+    [PluginCategory.FeedbackSink, PluginExecutionMode.InProcess, [null, PluginExecutionMode.InProcess]],
+    [PluginCategory.DataGateway, null, [null, PluginExecutionMode.SeparateProcess]],
+    [PluginCategory.DataGateway, PluginExecutionMode.SeparateProcess, [null, PluginExecutionMode.SeparateProcess]],
+    [PluginCategory.DataGateway, PluginExecutionMode.InProcess, [PluginExecutionMode.InProcess]],
+  ])(
+    'overridesKeepingModeOf: a %s plugin with the override %s keeps its mode under %j (#1180)',
+    (category, executionModeOverride, keeping) => {
+      const overrides = policy.overridesKeepingModeOf({ category, executionModeOverride });
+
+      expect(new Set(overrides)).toEqual(new Set(keeping));
+      expect(overrides).toHaveLength(keeping.length);
+    },
+  );
+
   it('mayBeNotRunning holds only while the effective mode is SeparateProcess (#197)', () => {
     for (const category of Object.values(PluginCategory)) {
       for (const executionModeOverride of [null, ...Object.values(PluginExecutionMode)]) {

@@ -151,6 +151,11 @@ describe('PluginArtifactsModule (#1094)', () => {
     await utimes(unnamed, new Date('2020-01-01T00:00:00.000Z'), new Date('2020-01-01T00:00:00.000Z'));
 
     const db = createMockDatabaseService();
+    // The sweep decides under the checksum's lock, in a transaction (#1180).
+    db.$transaction.mockImplementation((cb) => cb(db));
+    db.pluginArtifact.findFirst.mockResolvedValue(null);
+    db.plugin.findFirst.mockResolvedValue(null);
+    db.pluginProcessLoad.findFirst.mockResolvedValue(null);
     db.pluginArtifact.deleteMany.mockResolvedValue({ count: 0 });
     db.pluginProcessLoad.deleteMany.mockResolvedValue({ count: 0 });
     db.pluginArtifact.findMany.mockResolvedValue([]);

@@ -442,6 +442,15 @@ describe('PluginArtifactStore (#1094)', () => {
       await expect(store.remove(sha256)).resolves.toBeUndefined();
       expect(db.pluginArtifact.deleteMany).toHaveBeenCalledWith({ where: { sha256 } });
     });
+
+    it('deletes only the row it was read as, when told its expiry (#1180)', async () => {
+      db.pluginArtifact.deleteMany.mockResolvedValue({ count: 0 });
+      const expiresAt = new Date('2026-11-12T12:00:00.000Z');
+
+      await expect(store.remove(sha256, expiresAt)).resolves.toBeUndefined();
+
+      expect(db.pluginArtifact.deleteMany).toHaveBeenCalledWith({ where: { sha256, expiresAt } });
+    });
   });
 
   describe('removeExpired', () => {
