@@ -1,6 +1,6 @@
 import { GatewayCoordinatorClientService } from '@bge/coordinator';
 import { JobStatus, ResourceType } from '@bge/database';
-import { CodedHttpException, t } from '@bge/i18n';
+import { CodedHttpException, LocaleResolutionService, SEARCH_LANGUAGE_INVALID, t } from '@bge/i18n';
 import { AbilityService, PoliciesGuard } from '@bge/permissions';
 import { ListScopeNotComposedError } from '@bge/shared';
 import { createMockAbilityService, createTestingModuleWithDb, paginationQuery } from '@bge/testing';
@@ -15,6 +15,7 @@ import { CORRELATION_ID_REUSED } from './utils/requested-games';
 describe('GameImportController', () => {
   let controller: GameImportController;
   let startGameImport: jest.Mock;
+  let storedLanguage: jest.Mock;
   let importStatus: { getBatchStatus: jest.Mock; listBatchesForUser: jest.Mock };
 
   const batchStatus = {
@@ -51,6 +52,8 @@ describe('GameImportController', () => {
       }),
     );
 
+    storedLanguage = jest.fn().mockResolvedValue('de');
+
     const { module } = await createTestingModuleWithDb({
       controllers: [GameImportController],
       overrideGuards: [PoliciesGuard],
@@ -63,6 +66,8 @@ describe('GameImportController', () => {
         },
         { provide: GameImportStatusService, useValue: importStatus },
         { provide: AbilityService, useValue: createMockAbilityService() },
+        // A user who prefers German, which no import may read.
+        { provide: LocaleResolutionService, useValue: { storedLanguage } },
       ],
     });
 
@@ -74,8 +79,9 @@ describe('GameImportController', () => {
   });
 
   describe('startImport', () => {
-    const start = (games: ImportGameDto[]) =>
-      firstValueFrom(defer(() => controller.startImport({ correlationId: 'corr-1', games, searchLanguage: 'en' })));
+    const start = (games: ImportGameDto[], searchLanguage: string | null | undefined = 'en') =>
+      firstValueFrom(defer(() => controller.startImport({ correlationId: 'corr-1', games, searchLanguage })));
+    const catan: ImportGameDto = { gatewayId: 'bgg', externalId: '13' };
 
     it('sends every game with its expansions, and answers a job for each game (#122)', async () => {
       const response = await start([
@@ -99,6 +105,39 @@ describe('GameImportController', () => {
         correlationId: 'corr-1',
         jobs: [{ gatewayId: 'bgg', externalId: '13', jobId: 'job-1' }],
       });
+    });
+
+    it('passes an explicit language on in canonical form (#39)', async () => {
+      await start([catan], 'PT-br');
+
+      expect(startGameImport).toHaveBeenCalledWith(expect.objectContaining({ searchLanguage: 'pt-BR' }));
+    });
+
+    // Everyone on the server reads the game an import stores, so the
+    // importer's own language must not decide it unasked.
+    it.each([null, '', '  '])("never imports in the importer's own language unasked, sent %p (#39)", async (sent) => {
+      await start([catan], sent);
+
+      expect(startGameImport).toHaveBeenCalledTimes(1);
+      expect(startGameImport.mock.calls[0][0].searchLanguage).toBeUndefined();
+      expect(storedLanguage).not.toHaveBeenCalled();
+    });
+
+    it("never imports in the importer's own language unasked, sent nothing (#39)", async () => {
+      await firstValueFrom(controller.startImport({ correlationId: 'corr-1', games: [catan] }));
+
+      expect(startGameImport).toHaveBeenCalledTimes(1);
+      expect(startGameImport.mock.calls[0][0].searchLanguage).toBeUndefined();
+      expect(storedLanguage).not.toHaveBeenCalled();
+    });
+
+    it('refuses what is no language tag, and starts nothing (#39)', async () => {
+      const refusal: unknown = await start([catan], 'english').catch((error: unknown) => error);
+
+      expect(refusal).toBeInstanceOf(CodedHttpException);
+      expect((refusal as CodedHttpException).getStatus()).toBe(400);
+      expect((refusal as CodedHttpException).getResponse()).toMatchObject({ code: SEARCH_LANGUAGE_INVALID });
+      expect(startGameImport).not.toHaveBeenCalled();
     });
 
     /** `count` games in all: one requested game, and the rest its expansions. */

@@ -366,6 +366,9 @@ describe('AuthenticatedGateway (over a real socket)', () => {
   /** The actor each call to the exception filter ran as. */
   const filterSaw: (Actor | null)[] = [];
 
+  /** Each user's preferred language, for a search that names none (#39). */
+  const storedLanguage = jest.fn<Promise<string | null>, [string]>(async () => 'de');
+
   /**
    * Stands in for the preference lookup, which needs the database. French is
    * treated as supported, so a French `Accept-Language` resolves to it.
@@ -424,7 +427,7 @@ describe('AuthenticatedGateway (over a real socket)', () => {
         UnauthenticatedGateway,
         UnscopedGateway,
         MarkedGateway,
-        { provide: LocaleResolutionService, useValue: { resolve: resolveLocale } },
+        { provide: LocaleResolutionService, useValue: { resolve: resolveLocale, storedLanguage } },
         { provide: AuthService, useValue: auth },
         GameSearchService,
         // Never read: the search's one query is spied below.
@@ -591,6 +594,7 @@ describe('AuthenticatedGateway (over a real socket)', () => {
       expect(sessionGuardSaw).toEqual([userActor(USER_A), userActor(USER_A)]);
       expect(policiesGuardSaw.map(({ actor }) => actor)).toEqual([userActor(USER_A), userActor(USER_A)]);
       expect(queryLocalGames.mock.calls.map(([, scope]) => scope)).toEqual([scopeOf(USER_A)]);
+      expect(storedLanguage.mock.calls).toEqual([[USER_A]]);
       expect(coordinatorSaw).toEqual([userActor(USER_A)]);
       expect(filterSaw).toEqual([userActor(USER_A)]);
     });

@@ -270,11 +270,14 @@ export abstract class SearchFieldsDto extends CappedOffsetPaginationQueryDto(100
 
   @ApiPropertyOptional({
     description:
-      'The language to ask the DataGateways in, as a language tag such as "pt-BR". A DataGateway may ignore it.',
+      'The language to ask the DataGateways in, as a language tag such as "pt-BR". A DataGateway may ignore it. ' +
+      'Defaults to your preferred language. It never leaves a game out.',
     maxLength: LANGUAGE_TAG_MAX_LENGTH,
+    nullable: true,
+    type: String,
   })
   @IsOptional()
   @IsString({ message: i18nValidationMessage('validation.isString') })
   @MaxLength(LANGUAGE_TAG_MAX_LENGTH, { message: i18nValidationMessage('validation.maxLength') })
-  searchLanguage?: string;
+  searchLanguage?: string | null;
 }

@@ -570,6 +570,9 @@
     "rate_limited": "Rate limited — please try again shortly",
     "source_error": "Search error"
   },
+  "search_language": {
+    "invalid": "{tag} isn't a valid language tag. A language tag looks like en, pt-BR or zh-Hant."
+  },
   "plugin": {
     "install_authority": "Installing a plugin requires a server administrator",
     "update_authority": "Staging, approving, or rejecting a plugin update requires a server administrator",

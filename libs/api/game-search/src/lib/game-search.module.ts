@@ -1,12 +1,14 @@
+import { AuditContextModule } from '@bge/actor-context';
 import { GatewayCoordinatorClientModule } from '@bge/coordinator';
 import { DatabaseModule } from '@bge/database';
 import { GameModule } from '@bge/game';
+import { I18nConfigModule } from '@bge/i18n';
 import { Module } from '@nestjs/common';
 import { GameSearchController } from './game-search.controller';
 import { GameSearchService } from './game-search.service';
 
 @Module({
-  imports: [DatabaseModule, GatewayCoordinatorClientModule, GameModule],
+  imports: [AuditContextModule, DatabaseModule, GatewayCoordinatorClientModule, GameModule, I18nConfigModule],
   controllers: [GameSearchController],
   providers: [GameSearchService],
   exports: [GameSearchService],

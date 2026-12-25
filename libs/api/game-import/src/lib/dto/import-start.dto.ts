@@ -65,13 +65,16 @@ export class ImportStartDto {
 
   @ApiPropertyOptional({
     description:
-      'The language to ask the DataGateways in, as a language tag such as "pt-BR". A DataGateway may ignore it.',
+      'The language to ask the DataGateways in, as a language tag such as "pt-BR". A DataGateway may ignore it. ' +
+      "Leave it out to import in the DataGateway's own default.",
     maxLength: LANGUAGE_TAG_MAX_LENGTH,
+    nullable: true,
+    type: String,
   })
   @IsString({ message: i18nValidationMessage('validation.isString') })
   @IsOptional()
   @MaxLength(LANGUAGE_TAG_MAX_LENGTH, { message: i18nValidationMessage('validation.maxLength') })
-  searchLanguage?: string;
+  searchLanguage?: string | null;
 
   // No ArrayMaxSize: class-validator checks every entry even so, and its
   // message would replace the coded refusal, which counts expansions too.
