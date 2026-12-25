@@ -238,12 +238,11 @@ async function bootstrap() {
   // A plugin artifact upload may be 100 MiB from a slow connection, so a request
   // may take up to an hour, which a 100 MiB body meets at an average of about
   // 29 KB/s. Within that hour, the rate guard cuts off a body that stops
-  // arriving much sooner: at least 64 KiB must arrive in every 60 seconds, on
-  // every route including `/api/auth` (#1094). `headersTimeout` keeps Node's
-  // default of 60 seconds, which is below `requestTimeout` as Node requires.
+  // arriving much sooner (#1094); it is installed after `app.init()` below.
+  // `headersTimeout` keeps Node's default of 60 seconds, which is below
+  // `requestTimeout` as Node requires.
   const httpServer = app.getHttpServer();
   httpServer.requestTimeout = API_REQUEST_TIMEOUT_MS;
-  installRequestBodyRateGuard(httpServer);
 
   // The second listener, for `/health`, `/metrics` and the API document
   // (#1511). It hands each request to the same Express app, marked, so the
@@ -289,6 +288,13 @@ async function bootstrap() {
   // readiness ever answers (#1511). Bound on every interface, as the public
   // port is: the allowed sources decide who may use it.
   await app.init();
+
+  // At least 64 KiB of a body must arrive in every 60 seconds, on every route
+  // including `/api/auth` and `/socket.io/` (#1094). The guard is installed
+  // after `app.init()`, which attaches Socket.IO: engine.io removes the
+  // 'request' listeners already on the server and hands them only the requests
+  // outside `/socket.io/`, so a guard installed earlier misses those (#1956).
+  installRequestBodyRateGuard(httpServer);
 
   const operationalPort = configService.getOrThrow<number>('operational.port');
   await listen(operationalServer, operationalPort);

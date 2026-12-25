@@ -43,7 +43,9 @@ export function installRequestBodyRateGuard(server: Server, options: RequestBody
   const minBytes = options.minBytes ?? REQUEST_BODY_MIN_BYTES;
   const windowMs = options.windowMs ?? REQUEST_BODY_WINDOW_MS;
 
-  // Prepended, so it runs ahead of Express and every route sees it.
+  // Prepended, so it runs ahead of Express and every route sees it. Attaching
+  // Socket.IO removes the listeners added before it, so install this after
+  // (#1956).
   server.prependListener('request', (req) => {
     // This header check and the `req.complete` check in the tick overlap on
     // purpose: either one alone keeps a request with no body from being cut off.

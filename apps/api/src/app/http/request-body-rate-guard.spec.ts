@@ -3,6 +3,8 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { createServer } from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
 import { connect } from 'node:net';
+import { Server as SocketIoServer } from 'socket.io';
+import { io as ioClient } from 'socket.io-client';
 import {
   API_REQUEST_TIMEOUT_MS,
   installRequestBodyRateGuard,
@@ -268,6 +270,91 @@ describe('request body rate guard (#1094)', () => {
     every(50, () => socket.write('0123456789'));
 
     expect(await closesWithin(closed, WAIT_MS)).toBe(true);
+  });
+});
+
+describe('request body rate guard alongside Socket.IO (#1956)', () => {
+  // Built in the order main.ts uses: Socket.IO attaches (in `app.init()`)
+  // before the guard is installed. engine.io removes the 'request' listeners
+  // already on the server when it attaches, and hands only paths outside
+  // /socket.io/ to them, so a guard installed first never sees its requests.
+  let server: Server;
+  let io: SocketIoServer;
+  let port: number;
+  const sockets = new Set<Socket>();
+  const timers = new Set<NodeJS.Timeout>();
+
+  beforeEach(async () => {
+    server = createServer((req, res) => {
+      req.on('data', () => undefined);
+      req.on('end', () => res.end('ok'));
+    });
+    io = new SocketIoServer(server);
+    io.on('connection', (socket) => socket.on('echo', (message: string, ack: (reply: string) => void) => ack(message)));
+    installRequestBodyRateGuard(server, { windowMs: WINDOW_MS, minBytes: MIN_BYTES });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    port = (server.address() as AddressInfo).port;
+  });
+
+  afterEach(async () => {
+    timers.forEach((timer) => clearInterval(timer));
+    timers.clear();
+    sockets.forEach((socket) => socket.destroy());
+    sockets.clear();
+    await io.close();
+  });
+
+  function dribble(path: string): Promise<void> {
+    const socket = connect(port, '127.0.0.1');
+    sockets.add(socket);
+    socket.on('error', () => undefined);
+    const closed = new Promise<void>((resolve) => socket.on('close', () => resolve()));
+    socket.write(`POST ${path} HTTP/1.1\r\nHost: x\r\nContent-Length: 1000000\r\n\r\n`);
+    timers.add(setInterval(() => socket.write('0123456789'), 50));
+
+    return closed;
+  }
+
+  async function closesWithin(closed: Promise<void>, ms: number): Promise<boolean> {
+    let timer: NodeJS.Timeout;
+    const timedOut = new Promise<boolean>((resolve) => (timer = setTimeout(() => resolve(false), ms)));
+    const result = await Promise.race([closed.then(() => true), timedOut]);
+    clearTimeout(timer!);
+
+    return result;
+  }
+
+  it('closes a connection whose body dribbles to /socket.io/, which engine.io answers ahead of Express (#1956)', async () => {
+    const closed = dribble('/socket.io/?EIO=4&transport=polling');
+
+    expect(await closesWithin(closed, WAIT_MS)).toBe(true);
+  });
+
+  it('still closes a connection whose body dribbles to a route outside /socket.io/ (#1956)', async () => {
+    const closed = dribble('/upload');
+
+    expect(await closesWithin(closed, WAIT_MS)).toBe(true);
+  });
+
+  it('lets a long-polling client connect and exchange a message (#1956)', async () => {
+    const closed = new Promise<void>((resolve) =>
+      io.on('connection', (socket) => socket.conn.on('close', () => resolve())),
+    );
+    const client = ioClient(`http://127.0.0.1:${port}`, {
+      forceNew: true,
+      reconnection: false,
+      transports: ['polling'],
+    });
+    try {
+      const reply = await client.timeout(WAIT_MS).emitWithAck('echo', 'hello');
+
+      expect(reply).toBe('hello');
+    } finally {
+      // The client sends its close packet in a request of its own. Closing the
+      // server before that arrives would fail the request after the test ends.
+      client.close();
+      await closed;
+    }
   });
 });
 
