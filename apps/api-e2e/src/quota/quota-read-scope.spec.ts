@@ -1,6 +1,6 @@
-import { QuotaScope, ResourceType, SystemRole } from '@bge/database';
+import { InviteStatus, QuotaScope, ResourceType, SystemRole } from '@bge/database';
 import type { Actors, SessionActor } from '@bge/testing-e2e';
-import { createActors } from '@bge/testing-e2e';
+import { arrangeInvite, createActors } from '@bge/testing-e2e';
 import request from 'supertest';
 import type { Caller } from '../support/api-key';
 import { mintApiKey } from '../support/api-key';
@@ -257,6 +257,132 @@ describe('quota read scope', () => {
 
       expectErrorEnvelope(refused, { status: 400, code: null });
       expect(refused.body.message).toEqual([expect.stringMatching(/\bscope\b/)]);
+    });
+  });
+
+  /**
+   * #1916. A default limits every household with no quota of its own on that
+   * resource. Its row belongs to no household, so the household's list used to
+   * leave it out, and an owner learned of the limit when an invite was refused.
+   */
+  describe('the default that limits a household', () => {
+    const RESOURCE = 'household_member_count';
+
+    /** A household of one, and a default member limit of `limit` set by an admin who left a note. */
+    const underDefault = async (limit: bigint) => {
+      const [admin, owner, invitee] = await Promise.all([actors.admin(), actors.user(), actors.user()]);
+      const { household } = await actors.householdWithMembers({ owner });
+      const { id: defaultId } = await db.client.quota.create({
+        data: {
+          scope: QuotaScope.Household,
+          scopeId: '*',
+          resource: RESOURCE,
+          limit,
+          description: 'a note for staff',
+          createdById: admin.user.id,
+          updatedById: admin.user.id,
+        },
+      });
+
+      return { admin, owner, invitee, household, defaultId };
+    };
+
+    const ownQuota = (householdId: string, limit: bigint, enforced = true) =>
+      db.client.quota.create({
+        data: { scope: QuotaScope.Household, scopeId: householdId, householdId, resource: RESOURCE, limit, enforced },
+      });
+
+    const householdQuotas = async (actor: SessionActor, householdId: string) =>
+      quotasEnvelope(
+        await listHouseholdQuotas(actor, householdId).expect(200),
+        'GET /api/households/:householdId/quotas',
+      );
+
+    /** Accepts an invite to the household, which takes a second place in it. */
+    const join = async (owner: SessionActor, invitee: SessionActor, householdId: string) => {
+      const invite = await arrangeInvite(db.client, {
+        inviter: owner,
+        householdId,
+        inviteeId: invitee.user.id,
+        status: InviteStatus.Pending,
+      });
+
+      return request(baseUrl).post(`/api/invites/${invite.id}/accept`).set(invitee.headers);
+    };
+
+    it('is listed for the owner, who is refused by the limit it names', async () => {
+      const { owner, invitee, household, defaultId } = await underDefault(1n);
+
+      const { quotas, pagination } = await householdQuotas(owner, household.id);
+
+      expect(pagination.total).toBe(1);
+      expect(quotas).toEqual([
+        expect.objectContaining({ id: defaultId, resource: RESOURCE, scopeId: null, enforced: true, limit: '1' }),
+      ]);
+
+      const refused = await join(owner, invitee, household.id);
+      expect(refused.status).toBe(402);
+      expect(refused.body).toMatchObject({ resource: RESOURCE, limit: quotas[0].limit });
+    });
+
+    // The note and the authors are staff's, and staff read them on the
+    // server's list. The answer is the same whoever asks, so it is asked twice.
+    it('carries no note and no authors, for the owner or for Admin, and opens no other default to the owner', async () => {
+      const { admin, owner, household, defaultId } = await underDefault(5n);
+      const withheld = { id: defaultId, description: null, createdById: null, updatedById: null };
+
+      expect((await householdQuotas(owner, household.id)).quotas).toEqual([expect.objectContaining(withheld)]);
+      expect((await householdQuotas(admin, household.id)).quotas).toEqual([expect.objectContaining(withheld)]);
+
+      const server = quotasEnvelope(await listServerQuotas(admin).expect(200), 'GET /api/quotas as Admin');
+      expect(server.quotas).toEqual([
+        expect.objectContaining({ id: defaultId, description: 'a note for staff', createdById: admin.user.id }),
+      ]);
+
+      const owners = quotasEnvelope(await listServerQuotas(owner).expect(200), 'GET /api/quotas as the owner');
+      expect(owners).toMatchObject({ quotas: [], pagination: { total: 0 } });
+    });
+
+    it("gives way to the household's own quota", async () => {
+      const { owner, invitee, household } = await underDefault(1n);
+      const own = await ownQuota(household.id, 2n);
+
+      const { quotas, pagination } = await householdQuotas(owner, household.id);
+
+      expect(pagination.total).toBe(1);
+      expect(quotas).toEqual([expect.objectContaining({ id: own.id, scopeId: household.id, limit: '2' })]);
+      expect((await join(owner, invitee, household.id)).status).toBeLessThan(300);
+    });
+
+    // The unit tests see only the arguments of the read. Here the page and the
+    // total come from Postgres, over the household's rows and the defaults at once.
+    it("is paged with the household's own quotas, and one that gives way is not counted", async () => {
+      const { owner, household } = await underDefault(1n);
+      const own = await ownQuota(household.id, 2n);
+      const invites = await db.client.quota.create({
+        data: { scope: QuotaScope.Household, scopeId: '*', resource: 'household_invite_daily_count', limit: 5n },
+      });
+      const page = async (number: number) =>
+        quotasEnvelope(
+          await listHouseholdQuotas(owner, household.id).query({ limit: 1, page: number }).expect(200),
+          `GET /api/households/:householdId/quotas?limit=1&page=${number}`,
+        );
+
+      const [first, second] = [await page(1), await page(2)];
+
+      expect(first.pagination).toEqual({ page: 1, limit: 1, total: 2, totalPages: 2, hasMore: true });
+      expect(second.pagination).toEqual({ page: 2, limit: 1, total: 2, totalPages: 2, hasMore: false });
+      expect([...first.quotas, ...second.quotas].map(({ id }) => id)).toEqual([invites.id, own.id]);
+    });
+
+    it("stays hidden by the household's own quota when that is switched off, which means no limit", async () => {
+      const { owner, invitee, household } = await underDefault(1n);
+      const own = await ownQuota(household.id, 1n, false);
+
+      const { quotas } = await householdQuotas(owner, household.id);
+
+      expect(quotas).toEqual([expect.objectContaining({ id: own.id, enforced: false })]);
+      expect((await join(owner, invitee, household.id)).status).toBeLessThan(300);
     });
   });
 });

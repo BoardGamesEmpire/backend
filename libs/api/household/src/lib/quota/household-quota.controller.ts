@@ -28,10 +28,14 @@ export class HouseholdQuotaController {
   constructor(private readonly quotas: QuotaService) {}
 
   @ApiOperation({
-    summary: 'List a household\u2019s quotas',
+    summary: 'List the quotas that limit a household',
     description:
-      'The household\u2019s own quotas and its members\u2019 quotas. Readable by the household\u2019s ' +
-      'owners and admins, by staff and by the Owner. Server, user and default quotas are on `GET /quotas`. ' +
+      'The household\u2019s own quotas, its members\u2019 quotas, and the default for each resource the household ' +
+      'has no quota of its own on. A `scopeId` of `null` marks a default, whose `description`, `createdById` and ' +
+      '`updatedById` are always null here. Where `enforced` is false, or a resource has no row, nothing limits ' +
+      'this household on it, though server and user quotas still apply. ' +
+      'Readable by the household\u2019s owners and admins, by staff and by the Owner. ' +
+      'Server, user and default quotas are on `GET /quotas`. ' +
       'Paginated: `?page=` (1-based) and `?limit=`, with a `pagination` envelope carrying `total`, `totalPages` ' +
       'and `hasMore`.',
   })

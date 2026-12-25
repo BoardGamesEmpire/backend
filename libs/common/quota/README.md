@@ -5,7 +5,7 @@ Operational cap primitive for Board Games Empire — configurable limits an admi
 The lib ships two things:
 
 - `QuotaService.check(...)` — call it on a write path to enforce a cap.
-- `QuotaService.getQuotas(...)` / `setQuota(...)` — read/write the cap rows (the HTTP admin surface that wraps these lives in `@bge/quotas`).
+- `QuotaService.getQuotas(...)` / `getHouseholdQuotas(...)` / `setQuota(...)` — read/write the cap rows. The HTTP routes that wrap them live in `@bge/quotas`, except a household's list, which is in `@bge/household`.
 
 > Absence of a quota row means **unlimited**. A fresh install enforces nothing until someone sets a row.
 
@@ -115,27 +115,23 @@ interface QuotaCheckResult {
 
 ---
 
-## Managing quotas (`setQuota` / `getQuotas`)
+## Managing quotas (`setQuota` / `getQuotas` / `getHouseholdQuotas`)
 
-These are normally reached through the `@bge/quotas` HTTP controller (`PATCH /api/quotas/:scope/:scopeId/:resource`), but the service methods are the programmatic entry points.
+These are normally reached over HTTP (`PATCH /api/quotas/:scope/:scopeId/:resource`, `GET /api/quotas` and `GET /api/households/:householdId/quotas`), but the service methods are the programmatic entry points. Each acts as the current actor, so none takes an actor id or abilities.
 
 ```ts
 // Set a default quota of 5 GiB of storage for every user (the User scope's default).
 // publicScopeId = null addresses the type-level default (stored as '*').
-await quotas.setQuota(QuotaScope.User, null, 'storage_bytes', { limit: '5368709120' }, actorId, abilities);
+await quotas.setQuota(QuotaScope.User, null, 'storage_bytes', { limit: '5368709120' });
 
 // Override one household to 25 members, with a note.
-await quotas.setQuota(
-  QuotaScope.Household,
-  'hh_42',
-  'household_member_count',
-  { limit: '25', description: 'Board game café — larger group' },
-  actorId,
-  abilities,
-);
+await quotas.setQuota(QuotaScope.Household, 'hh_42', 'household_member_count', {
+  limit: '25',
+  description: 'Board game café — larger group',
+});
 
 // Partial update: change only enforcement, leave the limit untouched.
-await quotas.setQuota(QuotaScope.Household, 'hh_42', 'household_member_count', { enforced: false }, actorId, abilities);
+await quotas.setQuota(QuotaScope.Household, 'hh_42', 'household_member_count', { enforced: false });
 ```
 
 Notes:
@@ -143,9 +139,12 @@ Notes:
 - **`limit` is required to create**, optional to update. A limit-less call on a non-existent row is rejected; on an existing row it patches only the fields you pass.
 - **`bigint` crosses every boundary as a decimal string** (`limit: '5368709120'`) — JSON can't carry `bigint` losslessly. `QuotaView.limit` comes back as a string too.
 - The `scope` must be one the resource declares in `applicableScopes`, otherwise the write is rejected (a row at an unmeasured scope would be dead config).
-- `abilities` is the caller's CASL ability set; `setQuota` re-authorizes the **concrete row** inside its transaction (the controller's type-level `PoliciesGuard` can't see conditions), so a household admin can't write a `Server` or other-household row even though they pass the guard.
+- `setQuota` re-authorizes the **concrete row** inside its transaction (the controller's type-level `PoliciesGuard` can't see conditions), so a household admin can't write a `Server` or other-household row even though they pass the guard.
 
-`getQuotas(abilities)` returns the rows the caller may read, narrowed by the two-ability intersection (server admin sees all; household admin sees their own household via the denormalized `householdId`).
+Both lists answer one page as `{ rows, total }`, clipped to what the current actor may read:
+
+- `getQuotas(query)` lists the quotas that belong to no household: server and user quotas, and every default. `query` is a `ListQuotasQueryDto`, so it can also filter by `scope` and `resource`. A household owner or admin gets an empty page.
+- `getHouseholdQuotas(householdId, query)` lists the quotas that limit one household: its own, its members', and the household default for each resource it has no quota of its own on. It picks the default by the rule under [Resolution](#resolution), the one `check()` and `consume()` use, so the limit listed is the one a refusal names. An own quota that is switched off still hides the default. A default's `description`, `createdById` and `updatedById` are null in this list.
 
 ---
 
@@ -155,14 +154,14 @@ Notes:
 
 Shipped resources:
 
-| Resource                       | Scopes                | Status                              |
-| ------------------------------ | --------------------- | ----------------------------------- |
-| `household_member_count`       | `Household`           | enforceable                         |
-| `webhook_subscription_count`   | `User`                | enforceable                         |
-| `storage_bytes`                | `Server`, `User`      | **pending #58** (no usage provider) |
-| `plugin_install_count`         | `Server`, `Household` | **pending #59**                     |
-| `household_invite_daily_count` | `User`, `Household`   | enforceable                         |
-| `event_invite_daily_count`     | `User`                | enforceable                         |
+| Resource                       | Scopes                | Status                          |
+| ------------------------------ | --------------------- | ------------------------------- |
+| `household_member_count`       | `Household`           | enforceable                     |
+| `webhook_subscription_count`   | `User`                | enforceable                     |
+| `storage_bytes`                | `Server`, `User`      | enforceable                     |
+| `plugin_install_count`         | `Server`, `Household` | **pending** (no usage provider) |
+| `household_invite_daily_count` | `User`, `Household`   | enforceable                     |
+| `event_invite_daily_count`     | `User`                | enforceable                     |
 
 `webhook_subscription_count` counts the webhook subscriptions a user created that are neither deleted nor off (#1253). One disabled by its owner, or by failed deliveries, frees its place; reactivating it takes the place back, and past a hard quota is refused like a create.
 
@@ -215,7 +214,7 @@ Payloads carry `bigint` fields as strings and surface `scopeId` as `null` for de
 
 ## Authorization
 
-CASL is DB-driven (`Permission` rows, Mustache-templated conditions). Server admins get unconditional `manage`/`read` on `Quota`; household admins (and owners) get `manage` on `{ scope: 'HouseholdMember', householdId: '{{ householdId }}' }` plus `read` on their household's rows. Because the controller guard is type-level, instance authorization is enforced in `setQuota` via `accessibleBy(ability, manage)` against the upserted row inside the transaction — an unauthorized target rolls the write back with `ForbiddenException`.
+CASL is DB-driven (`Permission` rows, Mustache-templated conditions). Server admins get unconditional `manage`/`read` on `Quota`; household admins (and owners) get `manage` on `{ scope: 'HouseholdMember', householdId: '{{ householdId }}' }` plus `read` on their household's rows, which they list with `getHouseholdQuotas`. That list also shows them the defaults that limit the household, after a check that they may read the household's quotas; no permission covers the default rows themselves. Because the controller guard is type-level, instance authorization is enforced in `setQuota` via `accessibleBy(ability, manage)` against the upserted row inside the transaction — an unauthorized target rolls the write back with `ForbiddenException`.
 
 ---
 
@@ -247,10 +246,10 @@ await expect(service.check('storage_bytes', 1n, { userId: 'user_1' })).resolves.
 
 ## API surface
 
-- `QuotaService` — `check`, `consume`, `emitSoftOverages`, `getQuotas`, `setQuota`
+- `QuotaService` — `check`, `consume`, `emitSoftOverages`, `getQuotas`, `getHouseholdQuotas`, `setQuota`
 - `QuotaResourceRegistry` — `has`, `require`, `requireUsage`, `keys`
 - `QuotaExceededException` — `402`, carries the binding constraint (bigints as strings)
 - Constants — `QUOTA_RESOURCES`, `QuotaResource`, `isQuotaResource`, `DEFAULT_SCOPE_ID`, `QuotaEvents`
-- DTOs / views — `SetQuotaDto`, `QuotaView`
-- Serialization — `toPublicScopeId`, `toStorageScopeId`, `toQuotaView`
+- DTOs / views — `SetQuotaDto`, `ListQuotasQueryDto`, `QuotaView`, `QuotaResponseDto`
+- Serialization — `toPublicScopeId`, `toStorageScopeId`, `toQuotaView`, `toHouseholdQuotaView`
 - Interfaces — `QuotaCheckContext`, `QuotaCheckResult`, `QuotaConstraint`, `QuotaResourceDefinition`, `QuotaUsageProvider`, `QuotaUpdatedEvent`, `QuotaSoftOverageEvent`

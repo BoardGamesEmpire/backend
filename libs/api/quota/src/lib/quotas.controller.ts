@@ -46,9 +46,9 @@ export class QuotasController {
     description:
       'Every quota that belongs to no household: server quotas, per-user quotas and the default ' +
       'quotas (`scopeId` of `null`). A household\u2019s own and per-member quotas are listed on ' +
-      '`GET /households/{householdId}/quotas` instead, so a household owner or admin gets an empty ' +
-      'list here. `scope` and `resource` each narrow the list to one value. Paginated: `?page=` (1-based) and ' +
-      '`?limit=`, with a `pagination` envelope carrying `total`, `totalPages` and `hasMore`.',
+      '`GET /households/{householdId}/quotas` instead, with the defaults that limit it, so a household owner or ' +
+      'admin gets an empty list here. `scope` and `resource` each narrow the list to one value. Paginated: ' +
+      '`?page=` (1-based) and `?limit=`, with a `pagination` envelope carrying `total`, `totalPages` and `hasMore`.',
   })
   @ApiResponse({ status: Http.Ok, type: PaginatedResponseDto(QuotaResponseDto, 'quotas') })
   @ApiResponse({
