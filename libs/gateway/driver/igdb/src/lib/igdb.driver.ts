@@ -241,7 +241,7 @@ export class IgdbDriver implements DataGatewayDriver {
     }
 
     return this.caller
-      .call(searchGamesRequest(request.query, request.limit ?? 20, request.offset ?? 0, request.locale, narrowing))
+      .call(searchGamesRequest(request.query, request.limit ?? 20, request.offset ?? 0, narrowing))
       .pipe(
         tap((games) => this.logger.info(`searchGames found ${games.length} results for query '${request.query}'`)),
 
@@ -337,7 +337,7 @@ export class IgdbDriver implements DataGatewayDriver {
         return from(notFound);
       }
 
-      const games$ = this.caller.call(fetchGamesRequest([...asked.values()], request.locale)).pipe(
+      const games$ = this.caller.call(fetchGamesRequest([...asked.values()])).pipe(
         mergeMap((games) => {
           const gamesById = new Map(games.map((game) => [game.id, game]));
 
@@ -400,7 +400,7 @@ export class IgdbDriver implements DataGatewayDriver {
   fetchGame(request: proto.FetchGameRequest): Observable<proto.FetchGameResponse> {
     // Deferred, so a malformed external ID, which fetchGameRequest refuses when
     // it's built, lands in catchError (#1067), which answers it NOT_FOUND (#970).
-    const gameRequest$ = defer(() => this.caller.call(fetchGameRequest(request.externalId, request.locale))).pipe(
+    const gameRequest$ = defer(() => this.caller.call(fetchGameRequest(request.externalId))).pipe(
       tap((games) =>
         this.logger.info(`fetchGame found ${games.length} results for externalId '${request.externalId}'`),
       ),
@@ -472,9 +472,7 @@ export class IgdbDriver implements DataGatewayDriver {
     // Deferred, as fetchGame's request is, so a malformed base external ID lands
     // in catchError, which ends the list with an ERROR frame (#1067).
     // Every page, so a game with more expansions than one page holds gets them all (#1092).
-    return defer(() =>
-      this.listAll((offset) => fetchExpansionsRequest(request.baseExternalId, offset, request.locale)),
-    ).pipe(
+    return defer(() => this.listAll((offset) => fetchExpansionsRequest(request.baseExternalId, offset))).pipe(
       mergeMap((games) => from(games)),
       map((game) => ({
         correlationId: request.correlationId,
@@ -531,11 +529,9 @@ export class IgdbDriver implements DataGatewayDriver {
 
       // IGDB reads a limit of 0 as no limit, so a page of no games is never asked for.
       const page$ = limit
-        ? this.caller.call(
-            fetchFamilyGamesRequest(request.familyExternalId, limit, Math.max(0, request.offset), request.locale),
-          )
+        ? this.caller.call(fetchFamilyGamesRequest(request.familyExternalId, limit, Math.max(0, request.offset)))
         : of<IgdbGame[]>([]);
-      const total$ = this.caller.call(countFamilyGamesRequest(request.familyExternalId, request.locale));
+      const total$ = this.caller.call(countFamilyGamesRequest(request.familyExternalId));
 
       return forkJoin([page$, total$]);
     }).pipe(

@@ -89,24 +89,9 @@ describe('GameRequests', () => {
       expect(result).toEqual(games);
     });
 
-    it('appends a language filter for a mapped locale', async () => {
-      const client = buildMockClient();
-      await searchGamesRequest('Hades', 20, 0, 'en-US')(client, signal);
-      expect(client.where).toHaveBeenCalledWith(
-        'version_parent = null & game_type != 14 & (language_supports.language = (7) | language_supports.language = null)',
-      );
-    });
-
-    it('keeps the base filter when the locale is unmapped', async () => {
-      const client = buildMockClient();
-      await searchGamesRequest('Hades', 20, 0, 'fr-CA')(client, signal);
-      // An unmapped locale must not drop the mandatory version_parent/game_type filter.
-      expect(client.where).toHaveBeenCalledWith('version_parent = null & game_type != 14');
-    });
-
     it('narrows to games first released within the range, in Unix seconds (#719)', async () => {
       const client = buildMockClient();
-      await searchGamesRequest('Hades', 20, 0, undefined, {
+      await searchGamesRequest('Hades', 20, 0, {
         releasedBetween: { from: 631152000, before: 946684800, orUnknown: false },
       })(client, signal);
       expect(client.where).toHaveBeenCalledWith(
@@ -116,19 +101,19 @@ describe('GameRequests', () => {
 
     it('asks only for games with no first release date when narrowed to them (#1082)', async () => {
       const client = buildMockClient();
-      await searchGamesRequest('Hades', 20, 0, undefined, { undatedOnly: true })(client, signal);
+      await searchGamesRequest('Hades', 20, 0, { undatedOnly: true })(client, signal);
       expect(client.where).toHaveBeenCalledWith('version_parent = null & game_type != 14 & first_release_date = null');
     });
 
     it('asks only for games with a first release date when narrowed to them (#1082)', async () => {
       const client = buildMockClient();
-      await searchGamesRequest('Hades', 20, 0, undefined, { datedOnly: true })(client, signal);
+      await searchGamesRequest('Hades', 20, 0, { datedOnly: true })(client, signal);
       expect(client.where).toHaveBeenCalledWith('version_parent = null & game_type != 14 & first_release_date != null');
     });
 
     it('keeps games with no first release date when the range includes unknown ones (#719)', async () => {
       const both = buildMockClient();
-      await searchGamesRequest('Hades', 20, 0, undefined, {
+      await searchGamesRequest('Hades', 20, 0, {
         releasedBetween: { from: 631152000, before: 946684800, orUnknown: true },
       })(both, signal);
       expect(both.where).toHaveBeenCalledWith(
@@ -137,7 +122,7 @@ describe('GameRequests', () => {
       );
 
       const before = buildMockClient();
-      await searchGamesRequest('Hades', 20, 0, undefined, { releasedBetween: { before: 946684800, orUnknown: true } })(
+      await searchGamesRequest('Hades', 20, 0, { releasedBetween: { before: 946684800, orUnknown: true } })(
         before,
         signal,
       );
@@ -148,7 +133,7 @@ describe('GameRequests', () => {
 
     it('leaves out the comparison of a bound left out (#719)', async () => {
       const client = buildMockClient();
-      await searchGamesRequest('Hades', 20, 0, undefined, {
+      await searchGamesRequest('Hades', 20, 0, {
         releasedBetween: { from: 631152000, orUnknown: false },
       })(client, signal);
       expect(client.where).toHaveBeenCalledWith(
@@ -156,15 +141,14 @@ describe('GameRequests', () => {
       );
     });
 
-    it('narrows to the game types and platform types it is given, before the language filter', async () => {
+    it('narrows to the game types and platform types it is given', async () => {
       const client = buildMockClient();
-      await searchGamesRequest('Hades', 20, 0, 'en-US', {
+      await searchGamesRequest('Hades', 20, 0, {
         gameTypes: [GameType.MainGame, GameType.Fork],
         platformTypes: [PlatformType.Console, PlatformType.PortableConsole],
       })(client, signal);
       expect(client.where).toHaveBeenCalledWith(
-        'version_parent = null & game_type != 14 & game_type = (0,12) & platforms.platform_type = (1,5)' +
-          ' & (language_supports.language = (7) | language_supports.language = null)',
+        'version_parent = null & game_type != 14 & game_type = (0,12) & platforms.platform_type = (1,5)',
       );
     });
   });
@@ -244,21 +228,6 @@ describe('GameRequests', () => {
       expect(result).toEqual(games);
     });
 
-    it('retains the id filter when the locale is unmapped', async () => {
-      const client = buildMockClient();
-      await fetchGameRequest('1942', 'fr-CA')(client, signal);
-      // Dropping the id filter here would fetch an arbitrary game, not game 1942.
-      expect(client.where).toHaveBeenCalledWith(`id = '1942' & game_type != 14`);
-    });
-
-    it('combines the id filter with a mapped locale language filter', async () => {
-      const client = buildMockClient();
-      await fetchGameRequest('1942', 'en-US')(client, signal);
-      expect(client.where).toHaveBeenCalledWith(
-        `id = '1942' & game_type != 14 & (language_supports.language = (7) | language_supports.language = null)`,
-      );
-    });
-
     it('refuses a malformed external ID when the request is built, before any client call', () => {
       // The external ID comes from a user's request, and IGDB's query language doesn't escape it (#1067).
       expect(() => fetchGameRequest("1' | id > 0")).toThrow(/expected positive integer/);
@@ -325,13 +294,6 @@ describe('GameRequests', () => {
       const client = buildMockClient(games);
       const result = await fetchExpansionsRequest('1942', 0)(client, signal);
       expect(result).toEqual(games);
-    });
-
-    it('retains the parent_game/version_parent filter when the locale is unmapped', async () => {
-      const client = buildMockClient();
-      await fetchExpansionsRequest('1942', 0, 'en-AU')(client, signal);
-      // Dropping this filter would return unrelated games.
-      expect(client.where).toHaveBeenCalledWith(`(parent_game = '1942' | version_parent = '1942') & game_type != 14`);
     });
 
     it('refuses a malformed external ID when the request is built, before any client call', () => {
@@ -410,20 +372,6 @@ describe('GameRequests', () => {
       expect(client.fields).toHaveBeenCalledWith(GAME_SEARCH_FIELDS);
     });
 
-    it('keeps the family clause when the locale is unmapped, and adds a language clause when it maps', async () => {
-      const unmapped = buildMockClient();
-      await fetchFamilyGamesRequest('franchise:7', 20, 0, 'en-AU')(unmapped, signal);
-      expect(unmapped.where).toHaveBeenCalledWith('(franchise = 7 | franchises = (7)) & game_type != 14');
-
-      const mapped = buildMockClient();
-      await fetchFamilyGamesRequest('franchise:7', 20, 0, 'en')(mapped, signal);
-      expect(mapped.where).toHaveBeenCalledWith(
-        expect.stringMatching(
-          /^\(franchise = 7 \| franchises = \(7\)\) & game_type != 14 & \(language_supports\.language = \(/,
-        ),
-      );
-    });
-
     it('resolves with the data array from the response', async () => {
       const games: IgdbGame[] = [{ id: 9001, name: 'Game', game_type: 0 }];
       await expect(fetchFamilyGamesRequest('franchise:7', 20, 0)(buildMockClient(games), signal)).resolves.toEqual(
@@ -448,16 +396,6 @@ describe('GameRequests', () => {
       expect(franchise.count).toHaveBeenCalledWith('/games', signal);
       expect(collection.where).toHaveBeenCalledWith('collections = (7) & game_type != 14');
       expect(franchise.request).not.toHaveBeenCalled();
-    });
-
-    it('carries the language clause the page carries', async () => {
-      const page = buildMockClient();
-      const count = buildMockClient();
-
-      await fetchFamilyGamesRequest('franchise:7', 20, 0, 'en')(page, signal);
-      await countFamilyGamesRequest('franchise:7', 'en')(count, signal);
-
-      expect(count.where.mock.calls).toEqual(page.where.mock.calls);
     });
 
     it('refuses a malformed family ID when the request is built, before any client call', () => {
@@ -486,18 +424,6 @@ describe('GameRequests', () => {
       const client = buildMockClient();
       await fetchGamesRequest(['1', '2'])(client, signal);
       expect(client.fields).toHaveBeenCalledWith(GAME_FETCH_FIELDS);
-    });
-
-    it('combines the id filter with a mapped locale language filter, and keeps it when the locale is unmapped', async () => {
-      const mapped = buildMockClient();
-      await fetchGamesRequest(['1', '2'], 'en-US')(mapped, signal);
-      expect(mapped.where).toHaveBeenCalledWith(
-        'id = (1,2) & game_type != 14 & (language_supports.language = (7) | language_supports.language = null)',
-      );
-
-      const unmapped = buildMockClient();
-      await fetchGamesRequest(['1', '2'], 'fr-CA')(unmapped, signal);
-      expect(unmapped.where).toHaveBeenCalledWith('id = (1,2) & game_type != 14');
     });
 
     it('resolves with the data array from the response', async () => {
