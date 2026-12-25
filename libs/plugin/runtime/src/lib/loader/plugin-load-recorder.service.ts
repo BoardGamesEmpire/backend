@@ -1,5 +1,5 @@
 import { SystemActorScope } from '@bge/actor-context';
-import type { PluginNotRunningReason } from '@bge/database';
+import type { PluginNotRunningReason, Prisma } from '@bge/database';
 import { DatabaseService, PLUGIN_LOAD_STALE_MS } from '@bge/database';
 import { logFailure } from '@bge/logger';
 import type { PluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
@@ -8,6 +8,7 @@ import { Interval } from '@nestjs/schedule';
 import { createId } from '@paralleldrive/cuid2';
 import type { PluginModuleOptions } from '../plugin-module.options';
 import { MODULE_OPTIONS_TOKEN } from '../plugin-module.options';
+import { lockPluginArtifact, PLUGIN_ARTIFACT_LOCK_TRANSACTION_TIMEOUT_MS } from './plugin-artifact-lock';
 
 /** How often a process refreshes the heartbeat of its load records (#1094). */
 export const PLUGIN_LOAD_HEARTBEAT_MS = 60_000;
@@ -43,6 +44,14 @@ interface LoadRecord {
   readonly sha256: PluginArtifactSha256;
 }
 
+/** A load about to begin, as the loader read it from the plugin row. */
+export interface LoadToRecord {
+  readonly installedAt: Date;
+  readonly pluginId: string;
+  readonly sha256: PluginArtifactSha256;
+  readonly slug: string;
+}
+
 /**
  * Records, per process, which plugin artifact each loaded plugin runs
  * (#1094), so the artifact sweep never removes code a running process still
@@ -71,6 +80,11 @@ interface LoadRecord {
  * minutes and a sweep deleted the row as stale. Without the rewrite, an
  * update or an uninstall would leave that code's directory unprotected until
  * the process restarts.
+ *
+ * Every write takes the lock on the record's checksum first (#1180), which
+ * the artifact sweep takes too before it asks what still names a directory.
+ * So the sweep either sees the record, or has moved the directory away before
+ * the record is written.
  *
  * Its work happens at boot, on a timer and at shutdown, outside any request,
  * so it reaches `DatabaseService` directly and runs the timer and shutdown
@@ -135,18 +149,44 @@ export class PluginLoadRecorder implements BeforeApplicationShutdown {
   }
 
   /**
-   * An upsert, so a restarted plugin's record and a reload both land on the
-   * one (process, slug) row. Not ready: the load has only begun. The record
-   * is held in memory before it is written, so a failed write is repaired by
-   * the next heartbeat. A failure still rejects, so the loader can log it.
-   * Once shutdown has begun it records nothing.
+   * Records a load about to begin, and answers whether to go on with it. An
+   * upsert, so a restarted plugin's record and a reload both land on the one
+   * (process, slug) row. Not ready: the load has only begun.
+   *
+   * Answers false, and records nothing, when the plugin row no longer names
+   * this install and artifact, or is switched off or uninstalled (#1180): an
+   * update approved since the loader read the row leaves nothing naming the
+   * old artifact, and the sweep may have removed it already.
+   *
+   * The record is held in memory only once its write has ended, not while it
+   * waits for the lock. A heartbeat would write one held earlier without
+   * asking the plugin row, and then refresh it for as long as the process
+   * runs. It is held after a failed write too, so the next heartbeat repairs
+   * it; the failure still rejects, so the loader can log it. Once shutdown
+   * has begun it records nothing and answers true.
    */
-  async record(slug: string, sha256: PluginArtifactSha256, installedAt: Date): Promise<void> {
+  async record({ installedAt, pluginId, sha256, slug }: LoadToRecord): Promise<boolean> {
     if (this.stopping) {
-      return;
+      return true;
     }
 
-    await this.recordNow(slug, { sha256, installedAt, ready: false, notRunningReason: null, loadedAt: new Date() });
+    const load: LoadRecord = { sha256, installedAt, ready: false, notRunningReason: null, loadedAt: new Date() };
+
+    try {
+      if (!(await this.writeNow(slug, load, load.loadedAt, pluginId))) {
+        return false;
+      }
+    } catch (err) {
+      this.hold(slug, load);
+      // Again, now that it is held: a heartbeat since the write failed has
+      // found nothing here to write.
+      this.rewritePending = true;
+      throw err;
+    }
+
+    this.hold(slug, load);
+
+    return true;
   }
 
   /**
@@ -154,8 +194,9 @@ export class PluginLoadRecorder implements BeforeApplicationShutdown {
    * and why (#197): the row is never ready, so no reader takes the plugin as
    * loaded, and it carries the reason the inventory reports. The heartbeat
    * keeps it fresh and writes it again if it goes missing, as it does every
-   * record. A failure rejects, as `record()` does; once shutdown has begun it
-   * records nothing.
+   * record. Unlike a load, it asks nothing of the plugin row, so it is held in
+   * memory before it is written. A failure rejects, as `record()` does; once
+   * shutdown has begun it records nothing.
    */
   async recordNotRunning(
     slug: string,
@@ -167,22 +208,27 @@ export class PluginLoadRecorder implements BeforeApplicationShutdown {
       return;
     }
 
-    await this.recordNow(slug, { sha256, installedAt, ready: false, notRunningReason: reason, loadedAt: new Date() });
-  }
-
-  /** Holds a new record in memory, then writes it. */
-  private async recordNow(slug: string, load: LoadRecord): Promise<void> {
-    this.loads.set(slug, load);
-    this.flagIfRewriting();
+    const load: LoadRecord = { sha256, installedAt, ready: false, notRunningReason: reason, loadedAt: new Date() };
+    this.hold(slug, load);
 
     await this.writeNow(slug, load, load.loadedAt);
+  }
+
+  /** Holds a record in memory, for the heartbeat to keep in place; none once shutdown has dropped them. */
+  private hold(slug: string, load: LoadRecord): void {
+    if (this.stopping) {
+      return;
+    }
+
+    this.loads.set(slug, load);
+    this.flagIfRewriting();
   }
 
   /**
    * Marks a recorded load ready once the plugin's product is registered
    * (#1083): from then on the row tells other processes this install is
-   * loaded here. Held in memory first and repaired by the next heartbeat,
-   * as `record()` is; a failure still rejects. A slug this process never
+   * loaded here. Held in memory first, so the next heartbeat repairs a failed
+   * write; a failure still rejects. A slug this process never
    * recorded has no row to mark, and once shutdown has begun none is marked.
    */
   async markReady(slug: string): Promise<void> {
@@ -211,8 +257,7 @@ export class PluginLoadRecorder implements BeforeApplicationShutdown {
     }
 
     const load: LoadRecord = { ...recorded, ready };
-    this.loads.set(slug, load);
-    this.flagIfRewriting();
+    this.hold(slug, load);
 
     await this.writeNow(slug, load, new Date());
   }
@@ -446,9 +491,10 @@ export class PluginLoadRecorder implements BeforeApplicationShutdown {
   /**
    * Writes one record, and leaves a failure for the next heartbeat to
    * repair, as it leaves a write that began while another of the same row
-   * was in flight: whichever of the two lands last stays in the row.
+   * was in flight: whichever of the two lands last stays in the row. Answers
+   * as `write` does.
    */
-  private async writeNow(slug: string, load: LoadRecord, heartbeatAt: Date): Promise<void> {
+  private async writeNow(slug: string, load: LoadRecord, heartbeatAt: Date, pluginId?: string): Promise<boolean> {
     const alreadyWriting = this.writing.get(slug) ?? 0;
 
     if (alreadyWriting > 0) {
@@ -458,7 +504,7 @@ export class PluginLoadRecorder implements BeforeApplicationShutdown {
     this.writing.set(slug, alreadyWriting + 1);
 
     try {
-      await this.track(this.write(slug, load, heartbeatAt));
+      return await this.track(this.write(slug, load, heartbeatAt, pluginId));
     } catch (err) {
       this.rewritePending = true;
       throw err;
@@ -473,17 +519,54 @@ export class PluginLoadRecorder implements BeforeApplicationShutdown {
     }
   }
 
-  private async write(
+  /**
+   * The one place a load record is written, under its checksum's lock (#1180).
+   * With a `pluginId`, it asks first whether that plugin row still names the
+   * load, and answers false without writing when it doesn't.
+   */
+  private async write(slug: string, load: LoadRecord, heartbeatAt: Date, pluginId?: string): Promise<boolean> {
+    return this.db.$transaction(
+      async (tx) => {
+        await lockPluginArtifact(tx, load.sha256);
+
+        if (pluginId !== undefined && !(await this.isStillNamed(tx, pluginId, load))) {
+          return false;
+        }
+
+        await this.upsert(tx, slug, load, heartbeatAt);
+
+        return true;
+      },
+      { timeout: PLUGIN_ARTIFACT_LOCK_TRANSACTION_TIMEOUT_MS },
+    );
+  }
+
+  /** Whether the plugin row is a living, switched-on one that names this install and artifact. */
+  private async isStillNamed(
+    tx: Prisma.TransactionClient,
+    pluginId: string,
+    { installedAt, sha256 }: LoadRecord,
+  ): Promise<boolean> {
+    const plugin = await tx.plugin.findFirst({
+      where: { id: pluginId, enabled: true, uninstalledAt: null, installedSha256: sha256, installedAt },
+      select: { id: true },
+    });
+
+    return plugin !== null;
+  }
+
+  private async upsert(
+    tx: Prisma.TransactionClient,
     slug: string,
     { sha256, installedAt, ready, notRunningReason, loadedAt }: LoadRecord,
     heartbeatAt: Date,
   ): Promise<void> {
     const processRole = this.options.processRole;
-    // Read as the write is sent, so a rewrite that reaches a record after
-    // `markServing()` writes it ready.
+    // Read as the write is sent, after the wait for the lock, so a rewrite
+    // that reaches a record after `markServing()` writes it ready.
     const readyHere = ready && this.serving;
 
-    await this.db.pluginProcessLoad.upsert({
+    await tx.pluginProcessLoad.upsert({
       where: { processId_slug: { processId: this.processId, slug } },
       create: {
         processId: this.processId,

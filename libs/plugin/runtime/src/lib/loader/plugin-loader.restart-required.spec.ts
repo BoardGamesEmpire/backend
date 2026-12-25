@@ -56,6 +56,7 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
   let emitter: jest.Mocked<Pick<EventEmitter2, 'emit'>>;
   let loader: PluginLoaderService;
 
+  const INSTALLED_AT = new Date('2026-10-01T00:00:00Z');
   const context: PluginContext = {} as PluginContext;
   const validateMock = validatePluginManifest as jest.MockedFunction<typeof validatePluginManifest>;
 
@@ -67,6 +68,8 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
       category: PluginCategory.FeedbackSink,
       scope: PluginScope.Server,
       enabled: true,
+      installedSha256: sha('a'),
+      installedAt: INSTALLED_AT,
       manifestJson: { slug: 'demo-sink' },
       config: {},
       loadFailed: false,
@@ -115,7 +118,7 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
     });
 
     const recorder = {
-      record: jest.fn().mockResolvedValue(undefined),
+      record: jest.fn().mockResolvedValue(true),
       markReady: jest.fn().mockResolvedValue(undefined),
     };
     const contextFactory = { create: jest.fn().mockReturnValue(context) };
