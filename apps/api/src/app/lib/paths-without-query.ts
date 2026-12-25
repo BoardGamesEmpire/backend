@@ -1,6 +1,7 @@
 import { APP_SIGN_IN_START_PATH } from '@bge/auth';
 import { CHAT_REACTION_PATH } from '@bge/event';
 import { buildRequestSerializer } from '@bge/logger';
+import { MEDIA_STREAM_ROUTE_PATH } from '@bge/media';
 import { STEAM_RETURN_PATH } from '@bge/upstream-account';
 
 /**
@@ -13,8 +14,15 @@ import { STEAM_RETURN_PATH } from '@bge/upstream-account';
  *   before the ticket is read, or held back by the rate limit, leaves the
  *   ticket unspent, and whoever reads the logs or traces could spend it
  *   before the app retries (#1049).
+ * - The media stream's signed URL carries its signature in its query, and
+ *   whoever reads the logs or traces could fetch the file with it until the
+ *   URL expires (#1973).
  */
-export const PATHS_WITHOUT_QUERY: readonly string[] = [STEAM_RETURN_PATH, APP_SIGN_IN_START_PATH];
+export const PATHS_WITHOUT_QUERY: readonly string[] = [
+  STEAM_RETURN_PATH,
+  APP_SIGN_IN_START_PATH,
+  MEDIA_STREAM_ROUTE_PATH,
+];
 
 /**
  * Route patterns whose last path segment reaches neither a log line nor a

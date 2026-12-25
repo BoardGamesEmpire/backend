@@ -11,6 +11,13 @@ import { MediaObjectService } from './media-object.service';
 import { RangeNotSatisfiableException } from './range/range-not-satisfiable.exception';
 
 /**
+ * The stream route as a request reaches it, global prefix included. Its query
+ * carries the signature, which lets anyone fetch the file until it expires,
+ * so the query stays out of logs and traces (#1973).
+ */
+export const MEDIA_STREAM_ROUTE_PATH = '/api/media-stream';
+
+/**
  * Sessionless byte streaming for signed GET URLs. `@AllowAnonymous()`
  * opts out of the global ActorAuthGuard; no PoliciesGuard (the HMAC
  * signature is the authorization). `nosniff` + a server-chosen disposition
