@@ -6,6 +6,7 @@ import { DnsResolutionError } from '../dns/dns-resolver.interface';
 import type { SafeHttpPolicySnapshot } from '../interfaces/safe-http-policy-snapshot.interface';
 import { DNS_RESOLVER } from '../safe-http.tokens';
 import { canonicalHostname } from './canonical-hostname';
+import { carriedIpv4 } from './carried-ipv4';
 import type { ParsedCidr } from './cidr';
 import { findContainingCidr, parseCidrList } from './cidr';
 import { hostnameMatchesAny } from './hostname-matcher';
@@ -31,6 +32,8 @@ const DEFAULT_PRIVATE_PARSED: readonly ParsedCidr[] = parseCidrList(DEFAULT_PRIV
  *      b. Admin CIDR blocklist.
  *      c. Admin hostname or CIDR allowlist → bypass (5d).
  *      d. Default private-range deny.
+ *      An IPv6 address that carries an IPv4 one (NAT64, 6to4) is judged as
+ *      both, and the connection still goes to the IPv6 one (#1293).
  *   6. Multi-record reject — if ANY resolved IP is rejected, reject the
  *      whole hostname. Closes the dual-record DNS evasion vector.
  *   7. Pin the first allowed IP for the connection.
@@ -140,7 +143,7 @@ export class IpPolicyService {
         });
       }
 
-      const permanentHit = findContainingCidr(PERMANENT_BLOCKED_PARSED, ip);
+      const permanentHit = firstHit(PERMANENT_BLOCKED_PARSED, ip);
       if (permanentHit) {
         this.logger.warn(
           `Rejecting hostname ${hostname} with resolved IP ${ip.canonical} on permanent blocklist (rule: ${cidrLabel(permanentHit)})`,
@@ -159,7 +162,7 @@ export class IpPolicyService {
         });
       }
 
-      const adminBlockHit = findContainingCidr(adminBlockedCidrs, ip);
+      const adminBlockHit = firstHit(adminBlockedCidrs, ip);
       if (adminBlockHit) {
         this.logger.warn(
           `Rejecting hostname ${hostname} with resolved IP ${ip.canonical} on admin blocklist (rule: ${cidrLabel(adminBlockHit)})`,
@@ -189,10 +192,10 @@ export class IpPolicyService {
     for (const addr of resolved) {
       const ip = parseIp(addr.address)!; // safe — already validated above
 
-      const adminAllowHit = hostOnAllowedList || findContainingCidr(adminAllowedCidrs, ip) !== null;
+      const adminAllowHit = hostOnAllowedList || firstHit(adminAllowedCidrs, ip) !== null;
 
       if (!adminAllowHit) {
-        const privateHit = findContainingCidr(DEFAULT_PRIVATE_PARSED, ip);
+        const privateHit = firstHit(DEFAULT_PRIVATE_PARSED, ip);
         if (privateHit) {
           const label = cidrLabel(privateHit);
 
@@ -257,6 +260,13 @@ export class IpPolicyService {
  */
 function schemeAndHost(url: URL): string {
   return `${url.protocol}//${url.host}`;
+}
+
+/** The first of `cidrs` that holds `ip`, or the IPv4 address it carries (#1293). */
+function firstHit(cidrs: readonly ParsedCidr[], ip: ParsedIp): ParsedCidr | null {
+  const carried = carriedIpv4(ip);
+
+  return findContainingCidr(cidrs, ip) ?? (carried === null ? null : findContainingCidr(cidrs, carried));
 }
 
 function cidrLabel(cidr: ParsedCidr): string {
