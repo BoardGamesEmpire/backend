@@ -34,9 +34,11 @@ export class ChatListController {
       'first, then by event id descending. A chat no message was ever sent in is left out. One whose messages were all deleted is ' +
       'listed, and so is a cancelled event’s. An archived event’s is listed only with `?includeArchived=true`. A ' +
       'chat the caller can’t read, one turned off or one their RSVP may not read included, is left out of the list ' +
-      'and of `total`. Each entry carries when the latest message was sent, no text, and the caller’s read position ' +
-      'and unread count. Editing, deleting or reacting to a message does not move a chat up. Nothing is pushed when ' +
-      'the list changes. Paginated: `?page=` (1-based) and `?limit=`, with a `pagination` envelope.',
+      'and of `total`. Hosts, co-hosts and event moderators read the chat whatever `chatReadAccess` is, and while it ' +
+      'is turned off, so it stays in their list. Each entry carries when the latest message was sent, no text, and ' +
+      'the caller’s read position and unread count. Editing, deleting or reacting to a message does not move a chat ' +
+      'up. Nothing is pushed when the list changes. Paginated: `?page=` (1-based) and `?limit=`, with a `pagination` ' +
+      'envelope.',
   })
   @ApiResponse({ status: Http.Ok, type: PaginatedResponseDto(EventChatDto, 'chats') })
   @ApiResponse({ status: Http.BadRequest, description: 'Invalid query' })
