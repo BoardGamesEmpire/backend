@@ -30,7 +30,8 @@ import { I18nExceptionFilter } from './i18n-exception.filter';
  * validation 400 among them, still reaches its own filter first, and one that
  * does reach this filter is answered exactly as `I18nExceptionFilter` would.
  *
- * A response whose headers were already sent is ended rather than answered:
+ * A response whose headers were already sent is destroyed rather than answered,
+ * so a client can't take the partial body for a complete one:
  * `BaseExceptionFilter` does that for the exception this filter hands it.
  */
 @Catch()
