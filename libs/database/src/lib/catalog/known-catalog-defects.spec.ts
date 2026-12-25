@@ -148,7 +148,7 @@ const DECLARED_GLOBAL_STAFF_GRANTS: readonly DeclaredGrant[] = [
   // bought from (#933), the games catalog and the gateways games are
   // imported through. There is no household or event these rows belong to, so
   // there is no coordinate a condition could bind them to — unconditioned is
-  // the only shape they can take, and curating them is what `Admin` is for.
+  // the only shape they can take, and looking after them is what `Admin` is for.
   ['create:platform', SystemRole.Admin, Action.create, ResourceType.Platform],
   ['update:platform', SystemRole.Admin, Action.update, ResourceType.Platform],
   ['delete:platform', SystemRole.Admin, Action.delete, ResourceType.Platform],

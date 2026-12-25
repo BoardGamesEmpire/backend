@@ -350,7 +350,7 @@ describe('the shipped catalogs', () => {
 
     it('leaves the createdById-scoped game grants to User, where every creator gets them', () => {
       // An imported game is always public and server-owned; a user-created one
-      // may be private and is its creator's to edit or delete. `Admin` curates
+      // may be private and is its creator's to edit or delete. `Admin` looks after
       // the install through the unconditioned pair, which subsumes these.
       expect(ROLE_PERMISSION_CATALOG[SystemRole.User]).toEqual(
         expect.arrayContaining(['update:game:own', 'delete:game:own']),
