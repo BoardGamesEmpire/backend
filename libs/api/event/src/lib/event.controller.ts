@@ -13,6 +13,7 @@ import { ListEventsQueryDto } from './dto/list-events.query.dto';
 import { UpdateEventDto } from './dto/update-event.dto';
 import { EventService } from './event.service';
 import {
+  ATTENDANCE_CHAT_DESCRIPTION,
   EVENT_LIVE_STATUS_DESCRIPTION,
   LIST_ROW_PARTS_DESCRIPTION,
   OCCURRENCE_LIVE_DESCRIPTION,
@@ -38,7 +39,7 @@ export class EventController {
       'Archived events are left out unless `?includeArchived=true`, and stay readable by id (#795). Each event ' +
       'carries a `status` worked out from its cancel, archive and confirmed dates. Each event carries ' +
       '`attendance`, ' +
-      'the acting user\u2019s own attendee row: `attendeeId`, `status` (their RSVP), `role` and `rsvpDate`. It is ' +
+      'the acting user\u2019s own attendee row: `attendeeId`, `status` (their RSVP), `role`, `rsvpDate` and `chat`. It is ' +
       '`null` when the actor can\u2019t read that row, as with an API key without permission to read attendees. ' +
       '**Breaking change (#512).** This route previously widened with the caller: a household member also received every event ' +
       'in their households, a friend received the events whose reach admits friends, and Owner/Admin/Moderator ' +
@@ -48,7 +49,7 @@ export class EventController {
       '`pagination` envelope carrying `total`, `totalPages` and `hasMore`; `total` counts the caller\u2019s ' +
       'visible events. `clientRequestId` is the client request id the creator sent with the create, or `null`. ' +
       'Every reader of this route gets it, so a client can match a create whose answer was lost (#942). ' +
-      `See #230; the row shape is modelled in #402. ${LIST_ROW_PARTS_DESCRIPTION} ${OCCURRENCE_LIVE_DESCRIPTION} ${EVENT_LIVE_STATUS_DESCRIPTION}`,
+      `See #230; the row shape is modelled in #402. ${LIST_ROW_PARTS_DESCRIPTION} ${ATTENDANCE_CHAT_DESCRIPTION} ${OCCURRENCE_LIVE_DESCRIPTION} ${EVENT_LIVE_STATUS_DESCRIPTION}`,
   })
   @ApiPaginatedEnvelope('events')
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
@@ -113,7 +114,9 @@ export class EventController {
       'to `true` mean no restriction of that kind on that date. A date\u2019s policy is the event\u2019s with ' +
       'those overrides laid over it. `occurrencePolicies` is `[]` when `policy` is `null` (#796, #1211). ' +
       '`attendance` is `null` when the acting user doesn\u2019t attend or was removed, or when the actor doesn\u2019t ' +
-      'have permission to read attendees. `clientRequestId` is the client request id the creator sent with the create, ' +
+      'have permission to read attendees. ' +
+      `${ATTENDANCE_CHAT_DESCRIPTION} ` +
+      '`clientRequestId` is the client request id the creator sent with the create, ' +
       'or `null`. Every reader of this route gets it, so a client can match a create whose answer was lost (#942). ' +
       `${OCCURRENCE_LIVE_DESCRIPTION} ${EVENT_LIVE_STATUS_DESCRIPTION}`,
   })

@@ -49,6 +49,7 @@ import {
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { plainToInstance } from 'class-transformer';
 import { browseEventScope } from './browse-event-scope';
+import { ChatStandingService } from './chat/read-position/chat-standing.service';
 import { EVENT_CREATE_ATTENDEE_INCLUDE } from './constants/event-create-include.constant';
 import type { CreateEventDto } from './dto/create-event.dto';
 import { ListEventsQueryDto } from './dto/list-events.query.dto';
@@ -135,6 +136,7 @@ describe('EventService', () => {
   let emitter: { emit: jest.Mock };
   let invites: jest.Mocked<Pick<InviteService, 'revokeOutstandingWithin' | 'createWithin' | 'emit'>>;
   let quotas: jest.Mocked<Pick<QuotaService, 'consume' | 'emitSoftOverages'>>;
+  let chatStandings: jest.Mocked<Pick<ChatStandingService, 'read'>>;
   let compose: jest.SpyInstance;
 
   beforeEach(async () => {
@@ -152,6 +154,7 @@ describe('EventService', () => {
       emit: jest.fn(),
     };
     quotas = { consume: jest.fn().mockResolvedValue(UNCONSTRAINED), emitSoftOverages: jest.fn() };
+    chatStandings = { read: jest.fn().mockResolvedValue(new Map()) };
 
     const ctx = await createTestingModuleWithDb({
       providers: [
@@ -167,6 +170,7 @@ describe('EventService', () => {
         { provide: PermissionsService, useValue: permissions },
         { provide: InviteService, useValue: invites },
         { provide: QuotaService, useValue: quotas },
+        { provide: ChatStandingService, useValue: chatStandings },
       ],
     });
 
@@ -389,8 +393,35 @@ describe('EventService', () => {
             status: EventParticipationStatus.Attending,
             role: 'EventHost',
             rsvpDate: OWN_RSVP_DATE,
+            chat: null,
           },
         },
+      ]);
+    });
+
+    // Read on the page's transaction, so a count describes the snapshot of its row.
+    it("gives each attended row the caller's standing in its event chat (#1550)", async () => {
+      const tx = createMockDatabaseService();
+      tx.event.findMany.mockResolvedValue([
+        { ...makeEvent({ id: 'event-1' }), occurrences: [] },
+        { ...makeEvent({ id: 'event-2' }), occurrences: [] },
+      ] as never);
+      tx.event.count.mockResolvedValue(2);
+      tx.eventOccurrence.findMany.mockResolvedValue([]);
+      tx.eventPolicy.findMany.mockResolvedValue([]);
+      tx.eventAttendee.findMany.mockResolvedValue([ownAttendeeRow('event-2')] as never);
+      db.$transaction.mockImplementation((cb) => cb(tx));
+      chatStandings.read.mockResolvedValue(new Map([['event-2', { lastReadSequence: 3, unreadCount: 1 }]]));
+
+      const { rows } = await read();
+
+      expect(chatStandings.read).toHaveBeenCalledTimes(1);
+      const [client, eventIds] = chatStandings.read.mock.calls[0];
+      expect(client).toBe(tx);
+      expect(eventIds).toEqual(['event-2']);
+      expect(rows.map(({ id, attendance }) => [id, attendance?.chat])).toEqual([
+        ['event-1', undefined],
+        ['event-2', { lastReadSequence: 3, unreadCount: 1 }],
       ]);
     });
 
@@ -857,6 +888,7 @@ describe('EventService', () => {
         status: EventParticipationStatus.Attending,
         role: 'EventHost',
         rsvpDate: OWN_RSVP_DATE,
+        chat: null,
       });
     });
 
@@ -864,6 +896,17 @@ describe('EventService', () => {
       const detail = await service.getEventById('event-1');
 
       expect(detail.attendance).toBeNull();
+      expect(chatStandings.read).not.toHaveBeenCalled();
+    });
+
+    it("serves the caller's standing in the event chat on their attendance (#1550)", async () => {
+      db.eventAttendee.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([ownAttendeeRow('event-1')] as never);
+      chatStandings.read.mockResolvedValue(new Map([['event-1', { lastReadSequence: 3, unreadCount: 1 }]]));
+
+      const detail = await service.getEventById('event-1');
+
+      expect(chatStandings.read).toHaveBeenCalledWith(db, ['event-1']);
+      expect(detail.attendance?.chat).toEqual({ lastReadSequence: 3, unreadCount: 1 });
     });
 
     // `EventAttendee.userId` is nullable, so a where on `userId: null` would
@@ -940,6 +983,17 @@ describe('EventService', () => {
     it('throws NotFound when the event is not visible', async () => {
       db.event.findUnique.mockResolvedValue(null);
       await expect(service.getEventById('event-1')).rejects.toThrow(NotFoundException);
+    });
+
+    // The standing is read after the batch, so a 404 costs none, even where
+    // the caller has a row on the event they can't read (#1550).
+    it('reads no chat standing on a 404', async () => {
+      db.event.findUnique.mockResolvedValue(null);
+      db.eventAttendee.findMany.mockResolvedValue([ownAttendeeRow('event-1')] as never);
+
+      await expect(service.getEventById('event-1')).rejects.toThrow(NotFoundException);
+
+      expect(chatStandings.read).not.toHaveBeenCalled();
     });
   });
 
