@@ -124,6 +124,7 @@ const row = (overrides: Partial<ChatMessageRow> = {}): ChatMessageRow => ({
   sequence: 7,
   revision: 1,
   body: TEXT,
+  mentionedUserIds: [],
   clientRequestId: null,
   occurrenceId: null,
   occurrenceTagged: false,
@@ -409,6 +410,7 @@ describe('ChatMessageService.send (#1545)', () => {
           id: 'message-8',
           sequence: data.sequence,
           body: data.body ?? null,
+          mentionedUserIds: Array.isArray(data.mentionedUserIds) ? data.mentionedUserIds : [],
           clientRequestId: data.clientRequestId ?? null,
           occurrenceId: data.occurrenceId ?? null,
           occurrenceTagged: data.occurrenceTagged ?? false,
@@ -567,7 +569,7 @@ describe('ChatMessageService.send (#1545)', () => {
     });
 
     it('answers it through the view, which names who it mentions', async () => {
-      keyed = [row({ ...original, body: 'hi <@ana>' })];
+      keyed = [row({ ...original, body: 'hi <@ana>', mentionedUserIds: ['ana'] })];
       attendees = [named('ana', 'Ana B')];
 
       await expect(send({ clientRequestId: 'key-1' })).resolves.toMatchObject({
@@ -891,13 +893,22 @@ describe('ChatMessageService.send (#1545)', () => {
 
         await send(everything);
 
-        expect(insertedData()).toMatchObject({ body: `${TEXT} <@ana> and @Bob` });
+        expect(insertedData()).toMatchObject({ body: `${TEXT} <@ana> and @Bob`, mentionedUserIds: ['ana'] });
       });
 
       it('stores every mention as text when none of the mentioned reads the chat', async () => {
         await send(everything);
 
-        expect(insertedData()).toMatchObject({ body: `${TEXT} @Ana B and @Bob` });
+        expect(insertedData()).toMatchObject({ body: `${TEXT} @Ana B and @Bob`, mentionedUserIds: [] });
+      });
+
+      // What a read serves as `mentions`, so that it parses nothing (#1954).
+      it('stores the ids of the mentioned in the order the text names them (#1954)', async () => {
+        reading('ana', 'bob');
+
+        await send({ body: '<@bob> <@ana> <@bob>' });
+
+        expect(insertedData()).toMatchObject({ mentionedUserIds: ['bob', 'ana'] });
       });
 
       // Rendering parses what it wrote, so it is done once, with no lock
@@ -933,7 +944,7 @@ describe('ChatMessageService.send (#1545)', () => {
           'tx: occurrence',
         ]);
         expect(renders()).toBe(2);
-        expect(insertedData()).toMatchObject({ body: `${TEXT} @Ana B and <@bob>` });
+        expect(insertedData()).toMatchObject({ body: `${TEXT} @Ana B and <@bob>`, mentionedUserIds: ['bob'] });
       });
 
       it('renders again under the locks for someone who reads only now, and stores that text', async () => {
@@ -943,7 +954,7 @@ describe('ChatMessageService.send (#1545)', () => {
         await send(everything);
 
         expect(renders()).toBe(2);
-        expect(insertedData()).toMatchObject({ body: `${TEXT} <@ana> and @Bob` });
+        expect(insertedData()).toMatchObject({ body: `${TEXT} <@ana> and @Bob`, mentionedUserIds: ['ana'] });
       });
 
       // As many read it, but not the same users.
@@ -1097,6 +1108,7 @@ describe('ChatMessageService.send (#1545)', () => {
             authorId: 'user-1',
             sequence: 8,
             body: `${TEXT} <@ana> and @Bob`,
+            mentionedUserIds: ['ana'],
             replyToId: 'message-0',
             clientRequestId: 'key-1',
             occurrenceId: 'occurrence-1',
@@ -1409,6 +1421,7 @@ describe('ChatMessageService.history (#1545)', () => {
     thrown = [];
     found = [];
     attendees = [];
+    prepare.mockClear();
 
     abilityService = Object.assign(createMockAbilityService(), {
       currentActorCan: jest.fn().mockImplementation(() => {
@@ -1759,7 +1772,10 @@ describe('ChatMessageService.history (#1545)', () => {
     });
 
     it("names a page's mentions in one read, as the view does", async () => {
-      found = [row({ sequence: 2, body: '<@ana> hello' }), row({ id: 'message-1', sequence: 1, body: '<@ana> again' })];
+      found = [
+        row({ sequence: 2, body: '<@ana> hello', mentionedUserIds: ['ana'] }),
+        row({ id: 'message-1', sequence: 1, body: '<@ana> again', mentionedUserIds: ['ana'] }),
+      ];
       attendees = [named('ana', 'Ana B')];
 
       const page = await history();
@@ -1770,6 +1786,8 @@ describe('ChatMessageService.history (#1545)', () => {
       ]);
       expect(order).toEqual(['access', 'can', 'ceiling', 'messages', 'names']);
       expect(db.eventAttendee.findMany).toHaveBeenCalledTimes(1);
+      // The ids are the stored ones: no text is read as Markdown (#1954).
+      expect(prepare).not.toHaveBeenCalled();
     });
 
     // A denial pinned to one message leaves it off the page, and out of every
@@ -2609,7 +2627,22 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
 
         expect(write()).toStrictEqual({
           where: { id: 'message-1', eventId: 'event-1', authorId: 'user-1', deletedAt: null, body: { not: TEXT } },
-          data: { body: TEXT, editedAt: NOW, revision: { increment: 1 } },
+          data: { body: TEXT, mentionedUserIds: [], editedAt: NOW, revision: { increment: 1 } },
+        });
+      });
+
+      // One write, so no read sees new text with the old ids (#1954).
+      it('sets the mentioned ids with the text they were rendered with (#1954)', async () => {
+        readersBefore = [reader('ana'), reader('bob')];
+        readersUnderLock = [reader('ana'), reader('bob')];
+
+        await edit('<@bob|Bob> and <@ana|Ana B>');
+
+        expect(write().data).toEqual({
+          body: '<@bob> and <@ana>',
+          mentionedUserIds: ['bob', 'ana'],
+          editedAt: NOW,
+          revision: { increment: 1 },
         });
       });
 
@@ -2636,7 +2669,7 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
 
         await edit();
 
-        expect(write().data).toEqual({ body: TEXT, editedAt: NOW, revision: { increment: 1 } });
+        expect(write().data).toEqual({ body: TEXT, mentionedUserIds: [], editedAt: NOW, revision: { increment: 1 } });
       });
 
       it('writes the text as it renders, not as it was sent', async () => {
@@ -2645,7 +2678,7 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
 
         await edit(MENTIONING);
 
-        expect(write().data).toMatchObject({ body: `${TEXT} <@ana> and @Bob` });
+        expect(write().data).toMatchObject({ body: `${TEXT} <@ana> and @Bob`, mentionedUserIds: ['ana'] });
         expect(order.filter((name) => name === 'render')).toHaveLength(1);
       });
 
@@ -2655,7 +2688,7 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
 
         await edit(MENTIONING);
 
-        expect(write().data).toMatchObject({ body: `${TEXT} @Ana B and <@bob>` });
+        expect(write().data).toMatchObject({ body: `${TEXT} @Ana B and <@bob>`, mentionedUserIds: ['bob'] });
         expect(order.slice(order.indexOf('tx: message'))).toEqual([
           'tx: message',
           'tx: readers',
@@ -2731,7 +2764,12 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
 
           await edit(sent);
 
-          expect(write().data).toEqual({ body: stored, editedAt: NOW, revision: { increment: 1 } });
+          expect(write().data).toEqual({
+            body: stored,
+            mentionedUserIds: [],
+            editedAt: NOW,
+            revision: { increment: 1 },
+          });
         },
       );
 
@@ -2854,14 +2892,14 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
     });
 
     describe('the write', () => {
-      it('erases the text and sets when it was deleted, guarded to a message still there', async () => {
+      it('erases the text and the mentioned ids (#1954) and sets when, guarded to a message still there', async () => {
         await remove();
 
         expect(tx.eventChatMessage.updateMany.mock.calls).toStrictEqual([
           [
             {
               where: { id: 'message-1', eventId: 'event-1', deletedAt: null },
-              data: { body: null, deletedAt: NOW, revision: { increment: 1 } },
+              data: { body: null, mentionedUserIds: [], deletedAt: NOW, revision: { increment: 1 } },
             },
           ],
         ]);

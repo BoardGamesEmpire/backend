@@ -1,6 +1,6 @@
 import type { Actor } from '@bge/actor-context';
 import { emitAfterCommit } from '@bge/actor-context';
-import type { ChatMarkdown } from '@bge/content-format';
+import type { ChatMarkdown, RenderedChatMessage } from '@bge/content-format';
 import { prepareChatMarkdown } from '@bge/content-format';
 import { Action, createOrReplay, DatabaseService, normalizeClientRequestId, Prisma, ResourceType } from '@bge/database';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
@@ -64,8 +64,8 @@ interface PreparedText {
   /** Who of the users the message mentions could read the chat when it was rendered. */
   readonly readers: ReadonlySet<string>;
 
-  /** The text to store, as rendered for {@link readers}. */
-  readonly stored: string;
+  /** The message to store, as rendered for {@link readers}: its text, and whom that mentions. */
+  readonly stored: RenderedChatMessage;
 }
 
 /** A chat message to write, as its send read it before the transaction. */
@@ -530,18 +530,19 @@ async function prepareText(
 }
 
 /**
- * The text to store for a message, with a mention kept only for a user in
- * `readers`. Refuses one with nothing that can be shown: blank, reduced to
- * nothing, as an image alone is, or text that can't be stored.
+ * The text to store for a message, and the ids of the users it mentions, with
+ * a mention kept only for a user in `readers`. Refuses one with nothing that
+ * can be shown: blank, reduced to nothing, as an image alone is, or text that
+ * can't be stored.
  */
-function storedText(markdown: ChatMarkdown, readers: ReadonlySet<string>): string {
-  const { body: text } = markdown.render(readers);
+function storedText(markdown: ChatMarkdown, readers: ReadonlySet<string>): RenderedChatMessage {
+  const rendered = markdown.render(readers);
 
-  if (text === '') {
+  if (rendered.body === '') {
     throw chatMessageEmpty();
   }
 
-  return text;
+  return rendered;
 }
 
 /**
@@ -559,7 +560,7 @@ async function textUnderLock(
   tx: Pick<Prisma.TransactionClient, 'eventAttendee'>,
   eventId: string,
   text: PreparedText,
-): Promise<string> {
+): Promise<RenderedChatMessage> {
   const readers = await chatReaders(tx, eventId, text.markdown.mentionIds);
 
   return areSameUsers(readers, text.readers) ? text.stored : storedText(text.markdown, readers);
@@ -608,13 +609,22 @@ async function writeMessage(
 
   assertMayPost(reader.post);
 
-  const body = await textUnderLock(tx, eventId, text);
+  const { body, mentionIds } = await textUnderLock(tx, eventId, text);
   const replyToId = await replyTarget(tx, message.replyTo);
   const occurrenceTag = await occurrenceTagOf(tx, eventId, message.occurrenceId);
   const sequence = await nextChatSequence(tx, eventId);
 
   const { id } = await tx.eventChatMessage.create({
-    data: { eventId, authorId, sequence, body, replyToId, clientRequestId: clientRequestId ?? null, ...occurrenceTag },
+    data: {
+      eventId,
+      authorId,
+      sequence,
+      body,
+      mentionedUserIds: [...mentionIds],
+      replyToId,
+      clientRequestId: clientRequestId ?? null,
+      ...occurrenceTag,
+    },
     select: { id: true },
   });
 
@@ -758,7 +768,7 @@ async function editMessage(
 
   const access = await lockChatReader(tx, actor, eventId);
   const stored = await requireEditable(tx, access, edit);
-  const body = await textUnderLock(tx, eventId, text);
+  const { body, mentionIds } = await textUnderLock(tx, eventId, text);
 
   if (body === stored.body) {
     return null;
@@ -766,7 +776,7 @@ async function editMessage(
 
   const { count } = await tx.eventChatMessage.updateMany({
     where: { id: messageId, eventId, authorId: userId, deletedAt: null, body: { not: body } },
-    data: { body, editedAt: new Date(), revision: { increment: 1 } },
+    data: { body, mentionedUserIds: [...mentionIds], editedAt: new Date(), revision: { increment: 1 } },
   });
 
   if (count === 0) {
@@ -834,7 +844,7 @@ async function deleteMessage(
   const deletedAt = new Date();
   const { count } = await tx.eventChatMessage.updateMany({
     where: { id: messageId, eventId, deletedAt: null },
-    data: { body: null, deletedAt, revision: { increment: 1 } },
+    data: { body: null, mentionedUserIds: [], deletedAt, revision: { increment: 1 } },
   });
 
   // None written: another delete came first, and its events are the ones emitted.

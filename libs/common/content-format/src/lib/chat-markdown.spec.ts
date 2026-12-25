@@ -1,6 +1,6 @@
 import type { Nodes } from 'mdast';
 import { holdsOnlyChat } from './chat';
-import { prepareChatMarkdown, storedMentionIds } from './chat-markdown';
+import { prepareChatMarkdown } from './chat-markdown';
 import { parseMarkdown, serializeMarkdown } from './markdown';
 
 // The parser and the serializer as they are, each behind a mock that a test
@@ -334,8 +334,7 @@ describe('prepareChatMarkdown (#1545)', () => {
 
     expect(prepared.mentionIds).toEqual([]);
     expect(prepared.render(ANA).body).toBe(markdown);
-    expect(prepared.render(EVERYBODY).body).toBe(markdown);
-    expect(storedMentionIds(markdown)).toEqual([]);
+    expect(prepared.render(EVERYBODY)).toEqual({ body: markdown, mentionIds: [] });
   });
 
   it('writes what only starts as a token as it was, where the message is written out again', () => {
@@ -414,8 +413,7 @@ describe('prepareChatMarkdown (#1545)', () => {
   });
 
   it.each(SPELLED)('writes the mention in %j as it is stored', (markdown, rendered) => {
-    expect(render(markdown)).toBe(rendered);
-    expect(storedMentionIds(render(markdown))).toEqual(['ana']);
+    expect(prepareChatMarkdown(markdown).render(ANA)).toEqual({ body: rendered, mentionIds: ['ana'] });
   });
 
   it.each(EMPTY)('renders nothing of %j, which shows nothing', (markdown) => {
@@ -470,6 +468,18 @@ describe('prepareChatMarkdown (#1545)', () => {
         expect(prepareChatMarkdown(markdown).render(ANA)).toEqual({ body: markdown, mentionIds: [] });
       },
     );
+
+    // Code is stored as it was sent, and a mention in it names nobody, so a
+    // user spelled there is no mention of theirs (#1545).
+    it.each([
+      ['inline code', '`<@bob>` and <@ana>'],
+      ['a fenced code block', '```\n<@bob>\n```\n\n<@ana>'],
+      ['a tilde fence', '~~~\n<@bob>\n~~~\n\n<@ana>'],
+      ['an indented code block', '    <@bob>\n\n<@ana>'],
+      ['code in a list', '- `<@bob>`\n- <@ana>'],
+    ])('leave out who %s spells', (_, markdown) => {
+      expect(prepareChatMarkdown(markdown).render(EVERYBODY)).toEqual({ body: markdown, mentionIds: ['ana'] });
+    });
 
     it('are none for a message kept as plain text, whoever it named', () => {
       const prepared = prepareChatMarkdown(`${FORMATTED}<@bob|B> <@ana>`);
@@ -668,7 +678,7 @@ describe('prepareChatMarkdown (#1545)', () => {
       // In the order the stored body names them, which the sorted checks don't hold.
       expect(mentionIds).toEqual([...new Set(storedOutsideCode(stored))]);
       expect(tokensInText(stored).filter((token) => !kept.some((id) => token === `<@${id}>`))).toEqual([]);
-      expect([...storedMentionIds(stored)].sort()).toEqual([...kept].sort());
+      expect([...mentionIds].sort()).toEqual([...kept].sort());
     });
 
     // chat.spec.ts holds holdsOnlyChat to a list of its own.
@@ -682,53 +692,5 @@ describe('prepareChatMarkdown (#1545)', () => {
       expect(prepared.render(ANA).body).toBe(stored);
       expect(render(stored)).toBe(stored);
     });
-  });
-});
-
-describe('storedMentionIds (#1545)', () => {
-  it('lists each id once, in order', () => {
-    expect(storedMentionIds('a <@bob> b <@ana>, <@bob>')).toEqual(['bob', 'ana']);
-  });
-
-  it('reads only tokens as they are stored', () => {
-    expect(storedMentionIds(`<@ana|A> <@> <@a b> <@${LONG_ID}> @bob <bob>`)).toEqual([]);
-    expect(storedMentionIds(`<@${'a'.repeat(64)}>`)).toEqual(['a'.repeat(64)]);
-  });
-
-  // Code is stored as it was sent, and a mention in it names nobody, so a
-  // user spelled there is no mention of theirs (#1545).
-  it.each([
-    ['inline code', '`<@bob>` and <@ana>'],
-    ['a fenced code block', '```\n<@bob>\n```\n\n<@ana>'],
-    ['a tilde fence', '~~~\n<@bob>\n~~~\n\n<@ana>'],
-    ['an indented code block', '    <@bob>\n\n<@ana>'],
-    ['code in a list', '- `<@bob>`\n- <@ana>'],
-  ])('lists no id that %s spells', (_, stored) => {
-    expect(storedMentionIds(stored)).toEqual(['ana']);
-  });
-
-  it('lists an id escaped as text, which is stored only where a send kept it', () => {
-    expect(storedMentionIds('\\<@bob>')).toEqual(['bob']);
-  });
-
-  it('parses only text that spells an id as stored', () => {
-    jest.mocked(parseMarkdown).mockClear();
-
-    expect(storedMentionIds('*hi* @ana <@ana|A>')).toEqual([]);
-    expect(parseMarkdown).not.toHaveBeenCalled();
-  });
-
-  it('names nobody in text over the bound on what is parsed, or too deep to read', () => {
-    expect(storedMentionIds(`<@ana> ${'*a* '.repeat(100_000)}`)).toEqual([]);
-
-    jest.mocked(parseMarkdown).mockImplementationOnce(() => {
-      throw new RangeError('Maximum call stack size exceeded');
-    });
-    expect(storedMentionIds('<@ana>')).toEqual([]);
-  });
-
-  it('lists nothing for text that names nobody', () => {
-    expect(storedMentionIds('')).toEqual([]);
-    expect(storedMentionIds('hi')).toEqual([]);
   });
 });

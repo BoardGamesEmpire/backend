@@ -31,6 +31,14 @@ model EventChatMessage {
   // stays as a placeholder (#1543).
   body String?
 
+  // The ids of the users `body` mentions, in the order it names them, stored so
+  // that reading a page parses no Markdown (#1954). The text stays the source
+  // of who is mentioned: a send or an edit takes these from the text it renders
+  // and writes both together, and a delete empties them. For a message older
+  // than the column, the migration read them by pattern, so they can hold an id
+  // that only its code spells, until an edit changes the text.
+  mentionedUserIds String[] @default([]) @map("mentioned_user_ids")
+
   // The reply key carries the event, so a reply can only point at a message
   // in the same event chat (#1543). No action on delete: messages are
   // deleted in place, and an event's cascade removes the whole chat at once.
