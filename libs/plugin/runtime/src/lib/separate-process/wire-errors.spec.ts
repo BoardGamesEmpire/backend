@@ -1,6 +1,6 @@
 import { PluginUnitNotServedError } from '@boardgamesempire/plugin-contract';
 import { deserialize, serialize } from 'node:v8';
-import { PluginHttpRequestFailedError } from '../context/context.errors';
+import { PluginHttpRequestFailedError, PluginOutboundDomainNotDeclaredError } from '../context/context.errors';
 import { PluginEmitNotDeclaredError } from '../loader/loader.errors';
 import {
   fromWireError,
@@ -63,6 +63,36 @@ describe('wire errors (#197)', () => {
 
     expect(rebuilt.message).not.toContain('s3cret');
     expect(rebuilt.message).toContain('api.igdb.com');
+  });
+
+  it('round-trips PluginOutboundDomainNotDeclaredError with its host and port (#1332)', () => {
+    const original = new PluginOutboundDomainNotDeclaredError('igdb', 'nas', 8443);
+
+    const rebuilt = fromWireError(crossed(toWireError(original))) as WireErrorLike;
+
+    expect(rebuilt).toMatchObject({
+      name: 'PluginOutboundDomainNotDeclaredError',
+      code: 'PLUGIN_OUTBOUND_DOMAIN_NOT_DECLARED',
+      slug: 'igdb',
+      hostname: 'nas',
+      port: 8443,
+    });
+    expect(rebuilt.message).toBe(original.message);
+  });
+
+  // The plugin's process can throw an error by this name with anything in it.
+  it.each(['8443', Number.NaN, 0, 70_000, 1.5, () => 80])('drops a port that is none: %p (#1332)', (port) => {
+    const forged = Object.assign(new Error('x'), {
+      name: 'PluginOutboundDomainNotDeclaredError',
+      slug: 'igdb',
+      hostname: 'nas',
+      port,
+    });
+
+    const wire = crossed(toWireError(forged));
+
+    expect(wire.fields).toEqual({ slug: 'igdb', hostname: 'nas', port: null });
+    expect(fromWireError(wire).message).toContain("may not reach 'nas'");
   });
 
   it('round-trips PluginUnitNotServedError with its slug and scope type (#197, #581)', () => {

@@ -103,7 +103,7 @@ export default async (context) => {
     context.logger.info('unit:' + JSON.stringify(await context.config.unit()));
   }
 
-  const describe = (err) => ({ name: err?.name, code: err?.code, hostname: err?.hostname, message: err?.message });
+  const describe = (err) => ({ name: err?.name, code: err?.code, hostname: err?.hostname, port: err?.port, message: err?.message });
   const get = (url, signal) => context.http.fetch(url, { method: 'GET', headers: { accept: 'text/plain' }, signal });
 
   const driver = {
@@ -818,6 +818,9 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
       expect(answer).toMatchObject({
         name: 'PluginOutboundDomainNotDeclaredError',
         code: 'PLUGIN_OUTBOUND_DOMAIN_NOT_DECLARED',
+        hostname: 'elsewhere.example.org',
+        port: 443,
+        message: expect.stringContaining("'elsewhere.example.org:443'"),
       });
       expect(server.recorded).toEqual([
         {

@@ -4,21 +4,21 @@ import {
   canonicalHostname,
   HostNotAllowedError,
   isSafeHttpMethod,
+  RedirectSchemeDowngradeError,
   RedirectToDisallowedTargetError,
+  requestPort,
   RequestTimeoutError,
   SafeHttpError,
   SsrfRejectionError,
 } from '@bge/secure-http';
 import type { PluginHttp, PluginHttpRequest } from '@boardgamesempire/plugin-contract';
+import type { OutboundHost } from '@boardgamesempire/plugin-manifest';
 import { Logger } from '@nestjs/common';
 import type { PluginActivityRefusal, PluginActivitySample } from '../activity/plugin-activity.types';
 import type { WireResponse } from '../separate-process/protocol';
-import {
-  PluginHttpRequestFailedError,
-  PluginOutboundDomainNotDeclaredError,
-  PluginOutboundDomainsNotSupportedError,
-} from './context.errors';
+import { PluginHttpRequestFailedError, PluginOutboundDomainNotDeclaredError } from './context.errors';
 import { toResponse, withoutSetCookie } from './fetched-response';
+import { isOutboundHostAllowed } from './outbound-hosts';
 import { createRefusalLog } from './refusal-log';
 
 /**
@@ -55,8 +55,12 @@ const IS_OUTBOUND_HTTP_POLICY_REASON: Readonly<Record<SsrfRejectionReason, boole
  * Builds a plugin's HTTP client (#1083): every request goes through the
  * server's `SecureHttpService`, so the outbound HTTP policy applies, and the
  * service asks `allowHost` on the first URL and on every redirect, so the
- * plugin is held to the hosts its plugin manifest declares wherever a
- * redirect sends it.
+ * plugin is held to its outbound domains wherever a redirect sends it.
+ *
+ * `currentHosts` answers those as they stand: the plugin manifest's fixed
+ * hosts and the ones the server's settings hold now, so an admin's change
+ * needs no restart (#1293). It is asked once for each fetch, and the whole
+ * request keeps that answer, its redirects and its count included.
  *
  * Each fetch hands `record` one sample for plugin activity (#67): an
  * `OutboundCall` labelled with the canonical declared host, or a `Refusal`
@@ -71,7 +75,7 @@ export function buildPluginHttp(
   slug: string,
   pluginId: string,
   installedAt: Date,
-  outboundDomains: readonly string[] | 'configured',
+  currentHosts: () => readonly OutboundHost[],
   secureHttp: Pick<SecureHttpService, 'request'>,
   record: (sample: PluginActivitySample) => void,
 ): PluginHttp {
@@ -86,40 +90,30 @@ export function buildPluginHttp(
     record({ pluginId, installedAt, slug, counter: PluginActivityCounter.Refusal, label: reason, failed: false });
   };
 
-  // The hosts of a `configured` plugin come from its configuration, which
-  // this client can't hold it to yet, so it reaches nothing (#1293).
-  if (outboundDomains === 'configured') {
-    return {
-      fetch: async (url: string): Promise<Response> => {
-        recordRefusal('configured_domains', requestedHostname(url));
-        throw new PluginOutboundDomainsNotSupportedError(slug);
-      },
-    };
-  }
-
-  // Copied into a Set at construction, as the emit allowlist is: a later
-  // mutation of the plugin manifest object must not widen where the plugin
-  // may go. An exact match in the canonical form the outbound HTTP policy
-  // compares its own lists in. No wildcard and no subdomain match: the
-  // plugin manifest validator accepts neither (#1083).
-  const declaredHosts: ReadonlySet<string> = new Set(outboundDomains.map(canonicalHostname));
-  const allowHost = (hostname: string): boolean => declaredHosts.has(canonicalHostname(hostname));
-
   /**
    * Counts the fetch as an outbound call to the host the plugin asked for.
-   * A host the plugin manifest doesn't declare is never a label, so a call
-   * the service let fail before asking the host rule (an unsupported scheme,
-   * say) counts as the refusal the rule would have given (#67).
+   * A host that isn't one of the plugin's is never a label, so a call the
+   * service let fail before asking the host rule (an unsupported scheme, say)
+   * counts as the refusal the rule would have given (#67).
    *
    * A declared host with a scheme secure-http won't send
    * (`ftp://api.example.com/`) counts as a failed outbound call, although
    * nothing left the server: the service refuses it before any lookup, and
-   * none of the fixed refusal reasons fits it.
+   * none of the fixed refusal reasons fits it. Such a URL has no port the
+   * service would use, so only its host is compared.
    */
-  const recordOutboundCall = (hostname: string, failed: boolean, startedAt: number): void => {
+  const recordOutboundCall = (
+    { hostname, port }: RequestedHost,
+    hosts: readonly OutboundHost[],
+    failed: boolean,
+    startedAt: number,
+  ): void => {
     const host = canonicalHostname(hostname);
-    if (!declaredHosts.has(host)) {
-      recordRefusal('undeclared_host', host);
+    const declared =
+      port === null ? hosts.some((known) => known.hostname === host) : isOutboundHostAllowed(hosts, host, port);
+
+    if (!declared) {
+      recordRefusal('undeclared_host', port === null ? host : `${host}:${port}`);
       return;
     }
 
@@ -142,14 +136,15 @@ export function buildPluginHttp(
       // is (#197).
       const method = methodOf(request.method);
 
-      const hostname = requestedHostname(url);
+      const asked = requestedHost(url);
       // A URL that names no host names none of the declared hosts. It never
       // goes out, and there's no host to label it with (#67).
-      if (hostname === null) {
+      if (asked === null) {
         recordRefusal('undeclared_host', null);
         throw new PluginHttpRequestFailedError(slug, 'INVALID_REQUEST_URL', null);
       }
 
+      const hosts = currentHosts();
       const startedAt = performance.now();
       let answer: SafeHttpResponse<ArrayBuffer>;
       try {
@@ -159,7 +154,7 @@ export function buildPluginHttp(
           body: request.body,
           signal: request.signal,
           responseType: 'arraybuffer',
-          allowHost,
+          allowHost: (hostname, port) => isOutboundHostAllowed(hosts, hostname, port),
         });
       } catch (err) {
         const refusal = refusalOf(err);
@@ -174,11 +169,13 @@ export function buildPluginHttp(
         // reporting it: the service's own timer had fired first (#67).
         if (refusal === undefined || refusal.onRedirect) {
           const failed = refusal !== undefined || !cancelled || err instanceof RequestTimeoutError;
-          recordOutboundCall(hostname, failed, startedAt);
+          recordOutboundCall(asked, hosts, failed, startedAt);
         }
 
         if (refusal !== undefined) {
-          recordRefusal(refusal.reason, refusal.refusedHost);
+          // An undeclared host is always named with its port: with `nas:8000`
+          // allowed, a refusal of plain `nas` would read as a contradiction.
+          recordRefusal(refusal.reason, refusedInLog(refusal));
         }
 
         // The plugin cancelled on purpose and must be able to tell that from
@@ -189,15 +186,21 @@ export function buildPluginHttp(
           throw request.signal?.reason;
         }
 
-        throw toPluginError(slug, hostname, err, refusal);
+        throw toPluginError(slug, asked.hostname, err, refusal);
       }
 
       // The host answered, whatever the status: the upstream's 404 or 503 is
       // its answer, not a failed request (#67).
-      recordOutboundCall(hostname, false, startedAt);
+      recordOutboundCall(asked, hosts, false, startedAt);
       return toResponse(wireResponseOfAnswer(answer));
     },
   };
+}
+
+/** The host a plugin's URL names. The port is null for a scheme the service won't send, which has no port to use. */
+interface RequestedHost {
+  readonly hostname: string;
+  readonly port: number | null;
 }
 
 /**
@@ -209,27 +212,48 @@ export function buildPluginHttp(
  * that error is never passed on. There is no host to send it to, and none to
  * name in a failure (#1083).
  */
-function requestedHostname(url: string): string | null {
-  let hostname: string;
-  try {
-    hostname = new URL(url).hostname;
-  } catch {
+function requestedHost(url: string): RequestedHost | null {
+  if (!URL.canParse(url)) {
     return null;
   }
 
-  return hostname === '' ? null : hostname;
+  const parsed = new URL(url);
+
+  if (parsed.hostname === '') {
+    return null;
+  }
+
+  const sendable = parsed.protocol === 'http:' || parsed.protocol === 'https:';
+
+  return { hostname: parsed.hostname, port: sendable ? requestPort(parsed) : null };
 }
 
 /**
  * A failed request that was a refusal: the plugin's own host rule refused a
- * host, which the plugin is told by name, or the outbound HTTP policy refused
- * an address (#67). `onRedirect` says the refusal came on a redirect, after
- * the first request had left.
+ * host, which the plugin is told by name and port, or the outbound HTTP policy
+ * refused an address or a redirect (#67). `onRedirect` says the refusal came
+ * on a redirect, after the first request had left.
  */
-interface RequestRefusal {
+type RequestRefusal = {
   readonly onRedirect: boolean;
-  readonly reason: Extract<PluginActivityRefusal, 'outbound_http_policy' | 'undeclared_host'>;
   readonly refusedHost: string;
+} & (
+  | { readonly port: number; readonly reason: Extract<PluginActivityRefusal, 'undeclared_host'> }
+  | {
+      /** A redirect from https to http, which no setting of the policy allows (#1331). */
+      readonly insecureRedirect: boolean;
+
+      readonly reason: Extract<PluginActivityRefusal, 'outbound_http_policy'>;
+    }
+);
+
+/** The refused host as the server's log names it, with what else a server admin needs to know why. */
+function refusedInLog(refusal: RequestRefusal): string {
+  if (refusal.reason === 'undeclared_host') {
+    return `${refusal.refusedHost}:${refusal.port}`;
+  }
+
+  return refusal.insecureRedirect ? `${refusal.refusedHost}, redirected from https to http` : refusal.refusedHost;
 }
 
 /**
@@ -238,7 +262,9 @@ interface RequestRefusal {
  * plugin's error, so the two can't disagree (#67).
  *
  * - secure-http raises HostNotAllowedError only from the plugin's own host
- *   rule, the hosts its plugin manifest declares (#1083).
+ *   rule, its outbound domains (#1083).
+ * - A redirect from https to http is refused for every caller, not by the
+ *   plugin's rule, so it counts as the outbound HTTP policy's (#1331).
  * - An SsrfRejectionError is a policy refusal only for the outbound HTTP
  *   policy's own reasons. A DNS failure arrives as one too, and counts as a
  *   failed call, so an upstream DNS outage reads as failures, not as a run of
@@ -249,11 +275,15 @@ function refusalOf(err: unknown): RequestRefusal | undefined {
   const failure = onRedirect ? err.cause : err;
 
   if (failure instanceof HostNotAllowedError) {
-    return { reason: 'undeclared_host', refusedHost: failure.host, onRedirect };
+    return { reason: 'undeclared_host', refusedHost: failure.host, port: failure.port, onRedirect };
+  }
+
+  if (failure instanceof RedirectSchemeDowngradeError) {
+    return { reason: 'outbound_http_policy', refusedHost: failure.host, onRedirect, insecureRedirect: true };
   }
 
   if (failure instanceof SsrfRejectionError && IS_OUTBOUND_HTTP_POLICY_REASON[failure.reason]) {
-    return { reason: 'outbound_http_policy', refusedHost: failure.host, onRedirect };
+    return { reason: 'outbound_http_policy', refusedHost: failure.host, onRedirect, insecureRedirect: false };
   }
 
   return undefined;
@@ -268,7 +298,7 @@ function refusalOf(err: unknown): RequestRefusal | undefined {
  */
 function toPluginError(slug: string, hostname: string, err: unknown, refusal: RequestRefusal | undefined): unknown {
   if (refusal?.reason === 'undeclared_host') {
-    return new PluginOutboundDomainNotDeclaredError(slug, refusal.refusedHost);
+    return new PluginOutboundDomainNotDeclaredError(slug, refusal.refusedHost, refusal.port);
   }
 
   if (err instanceof SafeHttpError) {

@@ -10,6 +10,7 @@ import {
   InvalidRequestUrlError,
   OutboundNetworkError,
   RedirectLimitExceededError,
+  RedirectSchemeDowngradeError,
   RedirectToDisallowedTargetError,
   RequestTimeoutError,
   ResponseTooLargeError,
@@ -17,20 +18,17 @@ import {
 } from '@bge/secure-http';
 import type { UpstreamFetch } from '@boardgamesempire/gateway-driver-contract';
 import type { PluginHttpRequest } from '@boardgamesempire/plugin-contract';
+import type { OutboundHost } from '@boardgamesempire/plugin-manifest';
 import { Logger } from '@nestjs/common';
 import type { PluginActivityRefusal, PluginActivitySample } from '../activity/plugin-activity.types';
-import {
-  PluginHttpRequestFailedError,
-  PluginOutboundDomainNotDeclaredError,
-  PluginOutboundDomainsNotSupportedError,
-} from './context.errors';
+import { PluginHttpRequestFailedError, PluginOutboundDomainNotDeclaredError } from './context.errors';
 import { buildPluginHttp } from './plugin-http';
 
 describe('buildPluginHttp', () => {
   const slug = 'demo-gateway';
   const pluginId = 'plugin-1';
   const installedAt = new Date('2026-01-01T00:00:00.000Z');
-  const declared = ['api.example.com'];
+  const declared = (): readonly OutboundHost[] => [{ hostname: 'api.example.com', port: null }];
 
   let request: jest.Mock;
   let secureHttp: Pick<SecureHttpService, 'request'>;
@@ -122,9 +120,8 @@ describe('buildPluginHttp', () => {
     expect(optionsOf().method).toBe('POST');
   });
 
-  // The service asks the rule with `URL.hostname` of every hop, which never
-  // carries a port, so a declared host passes on any port. The plugin
-  // manifest declares bare lowercase names, so a host in capitals or written with the
+  // The service asks the rule with `URL.hostname` of every hop. The plugin's
+  // hosts are bare lowercase names, so a host in capitals or written with the
   // DNS root's trailing dot is still that host; anything else is not, an IP
   // literal included (#1083).
   it('allowHost accepts a declared host in capitals or with a trailing dot, and nothing else (#1083)', async () => {
@@ -132,12 +129,12 @@ describe('buildPluginHttp', () => {
       method: 'GET',
       headers: {},
     });
-    const allowHost = optionsOf().allowHost as (hostname: string) => boolean;
+    const allowHost = optionsOf().allowHost as (hostname: string, port: number) => boolean;
 
-    expect(allowHost('API.Example.com')).toBe(true);
-    expect(allowHost('api.example.com.')).toBe(true);
+    expect(allowHost('API.Example.com', 443)).toBe(true);
+    expect(allowHost('api.example.com.', 80)).toBe(true);
     for (const hostname of ['evil.example.com', 'example.com', 'sub.api.example.com', '1.2.3.4', 'api.example.com..']) {
-      expect([hostname, allowHost(hostname)]).toEqual([hostname, false]);
+      expect([hostname, allowHost(hostname, 443)]).toEqual([hostname, false]);
     }
   });
 
@@ -162,8 +159,13 @@ describe('buildPluginHttp', () => {
         .catch((e: unknown) => e);
 
       expect(err).toBeInstanceOf(PluginOutboundDomainNotDeclaredError);
-      expect(err).toMatchObject({ code: 'PLUGIN_OUTBOUND_DOMAIN_NOT_DECLARED', slug, hostname: 'evil.example.com' });
-      expect((err as Error).message).toContain("'evil.example.com'");
+      expect(err).toMatchObject({
+        code: 'PLUGIN_OUTBOUND_DOMAIN_NOT_DECLARED',
+        slug,
+        hostname: 'evil.example.com',
+        port: 443,
+      });
+      expect((err as Error).message).toContain("'evil.example.com:443'");
       expect((err as Error).message).not.toContain('s3cret');
     }
   });
@@ -285,17 +287,73 @@ describe('buildPluginHttp', () => {
     },
   );
 
-  // `configured` means the hosts come from the plugin's configuration, which
-  // the client can't hold it to yet. Refusing is the bounded answer (#1293).
-  it('refuses every request of a plugin that declares configured, without calling out (#1293)', async () => {
-    const http = buildPluginHttp(slug, pluginId, installedAt, 'configured', secureHttp, record);
+  describe("the plugin's hosts as they stand (#1293)", () => {
+    const get = { method: 'GET', headers: {} } as const;
+    const nas: OutboundHost = { hostname: 'nas', port: 8000 };
 
-    await expect(http.fetch('https://api.example.com/', { method: 'GET', headers: {} })).rejects.toMatchObject({
-      constructor: PluginOutboundDomainsNotSupportedError,
-      code: 'PLUGIN_OUTBOUND_DOMAINS_CONFIGURED_UNSUPPORTED',
-      slug,
+    /** Answers as the service does: it asks the rule, and refuses what the rule refuses. */
+    const askingTheRule = async (url: string, options: SafeHttpRequestOptions): Promise<unknown> => {
+      const { hostname, port } = new URL(url);
+      const asked = port === '' ? 80 : Number(port);
+
+      if (options.allowHost?.(hostname, asked) !== true) {
+        throw new HostNotAllowedError(hostname, asked);
+      }
+
+      return answer();
+    };
+
+    it("reaches a host the server's settings name, on its port only (#1293, #1332)", async () => {
+      request.mockImplementation(askingTheRule);
+      const http = buildPluginHttp(slug, pluginId, installedAt, () => [nas], secureHttp, record);
+
+      await expect(http.fetch('http://nas:8000/v1', get)).resolves.toMatchObject({ status: 200 });
+      await expect(http.fetch('http://nas/v1', get)).rejects.toMatchObject({
+        code: 'PLUGIN_OUTBOUND_DOMAIN_NOT_DECLARED',
+        hostname: 'nas',
+        port: 80,
+      });
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0]?.[0]).toContain('nas:80');
+      expect(record.mock.calls.map(([{ counter, label }]) => [counter, label])).toEqual([
+        [PluginActivityCounter.OutboundCall, 'nas'],
+        [PluginActivityCounter.Refusal, 'undeclared_host'],
+      ]);
     });
-    expect(request).not.toHaveBeenCalled();
+
+    it('uses them as they are at each request, with no restart (#1293)', async () => {
+      request.mockImplementation(askingTheRule);
+      let hosts: readonly OutboundHost[] = [];
+      const http = buildPluginHttp(slug, pluginId, installedAt, () => hosts, secureHttp, record);
+
+      await expect(http.fetch('http://nas:8000/', get)).rejects.toMatchObject({ hostname: 'nas' });
+      hosts = [nas];
+      await expect(http.fetch('http://nas:8000/', get)).resolves.toMatchObject({ status: 200 });
+      hosts = [{ hostname: 'other', port: null }];
+      await expect(http.fetch('http://nas:8000/', get)).rejects.toMatchObject({ hostname: 'nas' });
+    });
+
+    it('keeps one rule for a whole request when the settings change during it (#1293)', async () => {
+      let hosts: readonly OutboundHost[] = [nas];
+      const answers: (boolean | undefined)[] = [];
+      request.mockImplementation(async (_url: string, options: SafeHttpRequestOptions) => {
+        answers.push(options.allowHost?.('nas', 8000));
+        hosts = [];
+        answers.push(options.allowHost?.('nas', 8000));
+
+        return answer();
+      });
+      const http = buildPluginHttp(slug, pluginId, installedAt, () => hosts, secureHttp, record);
+
+      await http.fetch('http://nas:8000/', get);
+
+      expect(answers).toEqual([true, true]);
+      expect(record).toHaveBeenCalledTimes(1);
+      expect(record).toHaveBeenCalledWith(
+        expect.objectContaining({ counter: PluginActivityCounter.OutboundCall, label: 'nas', failed: false }),
+      );
+    });
   });
 
   // The secure HTTP service hands back the bytes as they arrived and doesn't
@@ -716,18 +774,24 @@ describe('buildPluginHttp', () => {
       },
     );
 
-    it('counts every fetch of a plugin that declares configured as a refusal (#67)', async () => {
-      const err = await buildPluginHttp(slug, pluginId, installedAt, 'configured', secureHttp, record)
-        .fetch(asked, { method: 'GET', headers: {} })
-        .catch((e: unknown) => e);
+    // Refused for every caller, not by the plugin's own hosts, so the plugin's
+    // manifest is not what a server admin should look at (#1331).
+    it('counts a redirect from https to http as a failed outbound call and a refusal by the policy (#1331)', async () => {
+      request.mockRejectedValueOnce(
+        new RedirectToDisallowedTargetError(
+          asked,
+          'http://api.example.com/x',
+          new RedirectSchemeDowngradeError('api.example.com'),
+        ),
+      );
 
-      expect(err).toBeInstanceOf(PluginOutboundDomainsNotSupportedError);
-      expect(theSample()).toEqual(refusal('configured_domains'));
+      const err = await fetchOnce();
 
-      const line = theLogLine();
-      expect(line).toContain('configured_domains');
-      expect(line).toContain('api.example.com');
-      expect(line).not.toContain('s3cret');
+      expect(err).toBeInstanceOf(PluginHttpRequestFailedError);
+      expect(err).toMatchObject({ code: 'REDIRECT_DENIED', hostname: 'api.example.com' });
+      expect(record.mock.calls.map(([sample]) => sample)).toEqual([failedCall, refusal('outbound_http_policy')]);
+      // Named as what it is: no change to the policy would allow it.
+      expect(theLogLine()).toContain('api.example.com, redirected from https to http');
     });
 
     // Cancelling is the plugin's choice, not the host failing: counted as

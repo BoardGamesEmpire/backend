@@ -284,10 +284,34 @@ describe('PluginContextFactory', () => {
       await two.http.fetch('https://api.two.example/', { method: 'GET', headers: {} });
 
       const [allowOne, allowTwo] = secureHttp.request.mock.calls.map(
-        ([, options]) => (options as SafeHttpRequestOptions).allowHost as (hostname: string) => boolean,
+        ([, options]) => (options as SafeHttpRequestOptions).allowHost as (hostname: string, port: number) => boolean,
       );
-      expect([allowOne('api.one.example'), allowOne('api.two.example')]).toEqual([true, false]);
-      expect([allowTwo('api.two.example'), allowTwo('api.one.example')]).toEqual([true, false]);
+      expect([allowOne('api.one.example', 443), allowOne('api.two.example', 443)]).toEqual([true, false]);
+      expect([allowTwo('api.two.example', 443), allowTwo('api.one.example', 443)]).toEqual([true, false]);
+    });
+
+    it("reads the hosts the server's settings hold on each fetch, from the manifest it was given (#1293)", async () => {
+      const declaring = {
+        ...manifest([]),
+        network: { outboundDomains: [{ setting: 'address' }] },
+        config: { server: { schema: { properties: { address: { type: 'string', format: 'uri' } } }, secrets: [] } },
+      } as unknown as PluginManifest;
+      const context = factory.create({ pluginId, slug, installedAt, manifest: declaring });
+      const allowedAfter = async (settings: Record<string, unknown>): Promise<boolean[]> => {
+        configService.snapshotFor.mockReturnValue(Object.freeze(settings));
+        await context.http.fetch('http://nas:8000/', { method: 'GET', headers: {} });
+        const { allowHost } = secureHttp.request.mock.lastCall[1] as Required<SafeHttpRequestOptions>;
+
+        return [allowHost('nas', 8000), allowHost('added.example.com', 443)];
+      };
+
+      await expect(allowedAfter({})).resolves.toEqual([false, false]);
+      await expect(allowedAfter({ address: 'http://nas:8000' })).resolves.toEqual([true, false]);
+      expect(configService.snapshotFor).toHaveBeenCalledWith(slug);
+
+      // A manifest object changed after the load must not widen the hosts.
+      declaring.network.outboundDomains.push('added.example.com');
+      await expect(allowedAfter({ address: 'http://nas:8000' })).resolves.toEqual([true, false]);
     });
 
     it("counts the http client's calls against its own plugin (#67)", async () => {

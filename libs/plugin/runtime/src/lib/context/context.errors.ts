@@ -33,9 +33,11 @@ export class UnknownActorKindError extends Error {
 }
 
 /**
- * A plugin's request, or a redirect it was sent on, went to a host its
- * plugin manifest's `network.outboundDomains` doesn't declare. The message names the
- * hostname, never the URL: a URL can carry a token in its query (#1083).
+ * A plugin's request, or a redirect it was sent on, went to a host or a port
+ * that isn't among the plugin's outbound domains: the ones its plugin manifest
+ * fixes and the ones the server's settings hold (#1293, #1332). The message
+ * names the host and port, never the URL: a URL can carry a token in its query
+ * (#1083).
  */
 export class PluginOutboundDomainNotDeclaredError extends Error {
   override readonly name = 'PluginOutboundDomainNotDeclaredError';
@@ -44,10 +46,9 @@ export class PluginOutboundDomainNotDeclaredError extends Error {
   constructor(
     public readonly slug: string,
     public readonly hostname: string,
+    public readonly port: number,
   ) {
-    super(
-      `Plugin '${slug}' may not reach '${hostname}': it is not declared in the plugin manifest's network.outboundDomains`,
-    );
+    super(`Plugin '${slug}' may not reach '${hostname}:${port}': it is not one of the plugin's outbound domains`);
   }
 }
 
@@ -79,20 +80,6 @@ export class PluginHttpRequestFailedError extends Error {
         ? `Plugin '${slug}' made a request whose URL could not be parsed or names no host (${code})`
         : `Plugin '${slug}': the request to '${hostname}' failed (${code})`,
     );
-  }
-}
-
-/**
- * The plugin declares `network.outboundDomains: 'configured'`: the hosts come
- * from its configuration, which the HTTP client can't hold it to yet (#1293).
- * Every request is refused rather than let through unbounded.
- */
-export class PluginOutboundDomainsNotSupportedError extends Error {
-  override readonly name = 'PluginOutboundDomainsNotSupportedError';
-  readonly code = 'PLUGIN_OUTBOUND_DOMAINS_CONFIGURED_UNSUPPORTED' as const;
-
-  constructor(public readonly slug: string) {
-    super(`Plugin '${slug}' declares configured outbound domains, which the plugin HTTP client does not support yet`);
   }
 }
 

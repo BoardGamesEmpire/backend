@@ -11,7 +11,7 @@ import type { PluginHttp } from './plugin-http.js';
  * emission, read-only actor access, and outbound HTTP — the
  * capabilities with concrete server machinery behind them today. The HTTP
  * client arrived with its first consumer, data-gateway plugins (#1083): it
- * is held to the plugin manifest's `outboundDomains` on every hop. A
+ * is held to the plugin's outbound domains on every hop. A
  * `Response` can't cross a process boundary, so the separate-process mode's
  * shim rebuilds it on the plugin's side (#197). Category context wrappers
  * join the interface with their first consumers (#61 storage drivers) per
