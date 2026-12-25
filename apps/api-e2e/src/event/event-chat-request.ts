@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import type { Caller } from '../support/api-key';
-import type { ChatHistoryWire, ChatMessageWire, ChatMuteWire } from './event-chat-wire';
+import type { ChatHistoryWire, ChatMessageWire, ChatMuteWire, ChatStandingWire } from './event-chat-wire';
 import {
   chatHistoryEnvelope,
   chatMessageEnvelope,
   chatMuteEnvelope,
   chatMutesEnvelope,
   chatUnmuteEnvelope,
+  readPositionEnvelope,
 } from './event-chat-wire';
 import { attendeesPath, eventPolicyPath, EVENTS_PATH } from './event-request';
 
@@ -39,6 +40,9 @@ const chatMutesPath = (eventId: string) => `${EVENTS_PATH}/${eventId}/chat/mutes
 /** `/api/events/:eventId/chat/mutes/:attendeeId`: where one attendee's host mute is set and lifted (#1552). */
 const chatMutePath = (eventId: string, attendeeId: string) => `${chatMutesPath(eventId)}/${attendeeId}`;
 
+/** `/api/events/:eventId/chat/read-position`: where the caller marks an event chat as read (#1550). */
+const chatReadPositionPath = (eventId: string) => `${EVENTS_PATH}/${eventId}/chat/read-position`;
+
 /** A page of history to ask for, as its query is sent. */
 export interface ChatHistoryQuery {
   readonly after?: number;
@@ -67,6 +71,15 @@ export interface EventChatClient {
 
   /** `GET /api/events/:eventId/chat/messages`, with `query` as sent. */
   history(caller: Caller, eventId: string, query?: ChatHistoryQuery): request.Test;
+
+  /**
+   * Where the caller stands after marking as read, failing the test unless it
+   * answers 200. A `sequence` of 0 writes nothing, so it reads where they stand.
+   */
+  markedRead(caller: Caller, eventId: string, sequence: number): Promise<ChatStandingWire>;
+
+  /** `PUT /api/events/:eventId/chat/read-position` with `{ sequence }`. */
+  markRead(caller: Caller, eventId: string, sequence: number): request.Test;
 
   /** `PUT /api/events/:eventId/chat/mutes/:attendeeId` with `body` as sent: `{ until }`, or nothing. */
   mute(caller: Caller, eventId: string, attendeeId: string, body?: Record<string, unknown>): request.Test;
@@ -135,6 +148,9 @@ export function createEventChatClient(baseUrl: string): EventChatClient {
   const unmute = (caller: Caller, eventId: string, attendeeId: string) =>
     request(baseUrl).delete(chatMutePath(eventId, attendeeId)).set(caller.headers);
 
+  const markRead = (caller: Caller, eventId: string, sequence: number) =>
+    request(baseUrl).put(chatReadPositionPath(eventId)).set(caller.headers).send({ sequence });
+
   return {
     delete: (caller, eventId, messageId) =>
       request(baseUrl).delete(chatMessagePath(eventId, messageId)).set(caller.headers),
@@ -147,6 +163,12 @@ export function createEventChatClient(baseUrl: string): EventChatClient {
     history,
     page: async (caller, eventId, query) =>
       chatHistoryEnvelope(await history(caller, eventId, query).expect(200), 'GET /api/events/:eventId/chat/messages'),
+    markRead,
+    markedRead: async (caller, eventId, sequence) =>
+      readPositionEnvelope(
+        await markRead(caller, eventId, sequence).expect(200),
+        'PUT /api/events/:eventId/chat/read-position',
+      ),
     mute,
     muted: async (caller, eventId, attendeeId, body) =>
       chatMuteEnvelope(

@@ -21,6 +21,9 @@ import { ChatMuteController } from './mute/chat-mute.controller';
 import { ChatMuteService } from './mute/chat-mute.service';
 import { ChatReactionController } from './reaction/chat-reaction.controller';
 import { ChatReactionService } from './reaction/chat-reaction.service';
+import { ChatStandingService } from './read-position/chat-standing.service';
+import { ReadPositionController } from './read-position/read-position.controller';
+import { ReadPositionService } from './read-position/read-position.service';
 
 const USER: Actor = { kind: 'user', userId: 'user-1' };
 
@@ -205,12 +208,13 @@ describe('EventChatController (#1545)', () => {
   // `chatAccess` decides, so a route-level check could only refuse, with an
   // uncoded 403, someone it would admit or refuse with its own code, such as an
   // API key (ADR 0009). Nothing may be added to a route later without this
-  // failing. The host mute's routes (#1552) and the reaction routes (#1548)
-  // are chat routes too.
+  // failing. The host mute's routes (#1552), the reaction routes (#1548) and
+  // the read position route (#1550) are chat routes too.
   describe.each([
     ['EventChatController', EventChatController, 4],
     ['ChatMuteController', ChatMuteController, 3],
     ['ChatReactionController', ChatReactionController, 2],
+    ['ReadPositionController', ReadPositionController, 1],
   ] as const)('no policy check on %s', (_name, Controller, routes) => {
     const handlersOf = (): unknown[] =>
       Object.getOwnPropertyNames(Controller.prototype)
@@ -369,6 +373,51 @@ describe('ChatReactionController: a caller who is no attendee (#1548)', () => {
       removeReaction: () => firstValueFrom(controller.removeReaction('event-1', 'message-1', '👍')),
     };
     const names = Object.getOwnPropertyNames(ChatReactionController.prototype).filter((name) => name !== 'constructor');
+
+    expect([...names].sort()).toEqual(Object.keys(calls).sort());
+
+    for (const name of names) {
+      await expect(calls[name]()).rejects.toMatchObject({
+        status: Http.NotFound,
+        response: expect.objectContaining({ code: 'EVENT_CHAT_NOT_FOUND' }),
+      });
+    }
+
+    expect(attendeeLookup).toHaveBeenCalledTimes(names.length);
+  });
+});
+
+/**
+ * The read position route, called through the real controller and the real
+ * service, for a user who is no attendee of the event: it is refused 404
+ * `EVENT_CHAT_NOT_FOUND`, as the chat's own routes are (#1550).
+ */
+describe('ReadPositionController: a caller who is no attendee (#1550)', () => {
+  let controller: ReadPositionController;
+  let attendeeLookup: MockDatabaseService['eventAttendee']['findFirst'];
+
+  beforeEach(async () => {
+    const { module, db } = await createTestingModuleWithDb({
+      controllers: [ReadPositionController],
+      providers: [
+        ReadPositionService,
+        ChatStandingService,
+        ScopeComposer,
+        { provide: AbilityService, useValue: createMockAbilityService() },
+        { provide: AuditContextService, useValue: { getActor: jest.fn().mockReturnValue(USER) } },
+      ],
+    });
+
+    attendeeLookup = db.eventAttendee.findFirst;
+    attendeeLookup.mockResolvedValue(null);
+    controller = module.get(ReadPositionController);
+  });
+
+  it('refuses every route with EVENT_CHAT_NOT_FOUND', async () => {
+    const calls: Record<string, () => Promise<unknown>> = {
+      setReadPosition: () => firstValueFrom(controller.setReadPosition('event-1', { sequence: 1 })),
+    };
+    const names = Object.getOwnPropertyNames(ReadPositionController.prototype).filter((name) => name !== 'constructor');
 
     expect([...names].sort()).toEqual(Object.keys(calls).sort());
 
