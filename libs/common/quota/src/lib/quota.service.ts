@@ -1,8 +1,9 @@
 import { Action, DatabaseService, lockLiveHousehold, Prisma, Quota, QuotaScope, ResourceType } from '@bge/database';
-import { t } from '@bge/i18n';
+import { CodedHttpException, t } from '@bge/i18n';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { Http } from '@status/codes';
 import { createHash } from 'node:crypto';
 import { QuotaEvents } from './constants/quota-events.constant';
 import type { QuotaResource } from './constants/quota-resource';
@@ -38,6 +39,9 @@ const QUOTA_ORDER = [
   { resource: 'asc' },
   { scopeId: 'asc' },
 ] satisfies Prisma.QuotaOrderByWithRelationInput[];
+
+/** The largest `Quota.limit` the column holds: a Postgres `bigint`'s maximum (#1920). */
+const MAX_QUOTA_LIMIT = 9223372036854775807n;
 
 /** The subset of a quota row the resolver reads. */
 type QuotaRow = { enforced: boolean; limit: bigint; scope: QuotaScope; scopeId: string; softOverage: boolean };
@@ -518,7 +522,20 @@ export class QuotaService {
       throw new BadRequestException(t('errors.quota.limit_invalid', { raw }));
     }
 
-    return BigInt(raw);
+    const limit = BigInt(raw);
+
+    // A larger value would fail at the database as a server error (#1920).
+    if (limit > MAX_QUOTA_LIMIT) {
+      const max = MAX_QUOTA_LIMIT.toString();
+      throw new CodedHttpException(
+        Http.BadRequest,
+        'QUOTA_LIMIT_TOO_LARGE',
+        t('errors.quota.limit_too_large', { max }),
+        { fields: { max } },
+      );
+    }
+
+    return limit;
   }
 
   private unconstrained(): QuotaCheckResult {

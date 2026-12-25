@@ -476,7 +476,8 @@
     "server_no_target": "Server-scope quotas have no instance target",
     "household_not_found": "Household {scopeId} not found",
     "household_member_not_found": "Household member {scopeId} not found",
-    "limit_invalid": "limit must be a non-negative integer string (got \"{raw}\")"
+    "limit_invalid": "limit must be a non-negative integer string (got \"{raw}\")",
+    "limit_too_large": "limit can be at most {max}"
   },
   "webhook_subscription": {
     "not_found": "Webhook subscription {id} not found",

@@ -1,5 +1,6 @@
 import type { HouseholdMember, Prisma, Quota } from '@bge/database';
 import { Action, QuotaScope, ResourceType } from '@bge/database';
+import { CodedHttpException, t } from '@bge/i18n';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
 import type { MockAbilityService, MockDatabaseService } from '@bge/testing';
 import {
@@ -476,6 +477,40 @@ describe('QuotaService', () => {
       await expect(service.setQuota(QuotaScope.Server, null, 'storage_bytes', { limit: '1' })).rejects.toBeInstanceOf(
         ForbiddenException,
       );
+    });
+
+    // The column is a Postgres bigint; a larger limit would fail at the
+    // database as a server error instead of a coded 400 (#1920).
+    it.each(['9223372036854775808', '1'.repeat(40)])(
+      'refuses a limit of %s, past the bigint maximum, with a coded 400 and writes nothing (#1920)',
+      async (limit) => {
+        const refusal = await service.setQuota(QuotaScope.Server, null, 'storage_bytes', { limit }).catch((e) => e);
+
+        expect(refusal).toBeInstanceOf(CodedHttpException);
+        expect(refusal.getStatus()).toBe(400);
+        expect(refusal.getResponse()).toEqual({
+          statusCode: 400,
+          error: 'Bad Request',
+          message: t('errors.quota.limit_too_large', { max: '9223372036854775807' }),
+          code: 'QUOTA_LIMIT_TOO_LARGE',
+          max: '9223372036854775807',
+        });
+        expect(db.quota.upsert).not.toHaveBeenCalled();
+        expect(db.quota.update).not.toHaveBeenCalled();
+      },
+    );
+
+    it('saves the bigint maximum exactly and reads it back as the same string (#1920)', async () => {
+      db.quota.upsert.mockResolvedValue(
+        makeQuota({ scope: QuotaScope.Server, scopeId: '*', limit: 9223372036854775807n }),
+      );
+
+      const view = await service.setQuota(QuotaScope.Server, null, 'storage_bytes', { limit: '9223372036854775807' });
+
+      expect(db.quota.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({ create: expect.objectContaining({ limit: 9223372036854775807n }) }),
+      );
+      expect(view.limit).toBe('9223372036854775807');
     });
 
     it('rejects an unknown resource', async () => {
