@@ -421,7 +421,6 @@ export class SecureHttpService {
       // ── Execute single hop with pinned IP ──────────────────────
       const hop = await this.executeHop(
         parsedUrl,
-        decision.hostname,
         decision.pinnedIp,
         decision.pinnedFamily,
         currentMethod,
@@ -478,7 +477,6 @@ export class SecureHttpService {
 
   private async executeHop(
     url: URL,
-    hostname: string,
     pinnedIp: string,
     pinnedFamily: IpFamily,
     method: SafeHttpMethod,
@@ -489,7 +487,7 @@ export class SecureHttpService {
     deadline: AbortSignal | undefined,
     sink: DownloadSink | undefined,
   ): Promise<HopResult> {
-    const { headers, payload } = this.marshalRequest(callerHeaders, body, hostname);
+    const { headers, payload } = this.marshalRequest(callerHeaders, body, url.host);
 
     const timeoutSignal = deadline ?? AbortSignal.timeout(timeoutMs);
     const signal = callerSignal ? AbortSignal.any([timeoutSignal, callerSignal]) : timeoutSignal;
@@ -555,7 +553,7 @@ export class SecureHttpService {
   private marshalRequest(
     callerHeaders: Record<string, string>,
     body: SafeHttpRequestBody | undefined,
-    hostname: string,
+    host: string,
   ): { headers: Record<string, string>; payload: string | Buffer | undefined } {
     // Lower-case all header keys for consistent overrides and matching.
     const headers: Record<string, string> = {};
@@ -563,9 +561,11 @@ export class SecureHttpService {
       headers[k.toLowerCase()] = v;
     }
 
-    // Force Host header to the original hostname — undici typically sets
-    // this itself, but being explicit avoids surprises when pinning.
-    headers['host'] = hostname;
+    // Force the Host header to the URL's own host — undici typically sets
+    // this itself, but being explicit avoids surprises when pinning. It
+    // carries a port that isn't the scheme's own: a service builds the
+    // addresses it redirects to from it (#1293).
+    headers['host'] = host;
 
     if (body === undefined || body === null) {
       return { headers, payload: undefined };

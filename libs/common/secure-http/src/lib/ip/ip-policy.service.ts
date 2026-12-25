@@ -36,8 +36,8 @@ const DEFAULT_PRIVATE_PARSED: readonly ParsedCidr[] = parseCidrList(DEFAULT_PRIV
  *   7. Pin the first allowed IP for the connection.
  *
  * Returned `pinnedIp` is the value `SafeHttpService` passes to undici's
- * `Agent.connect` override. The hostname is preserved for the `Host` header
- * (vhost routing on the pinned IP).
+ * `Agent.connect` override. The `Host` header keeps the URL's own host (vhost
+ * routing on the pinned IP).
  */
 @Injectable()
 export class IpPolicyService {

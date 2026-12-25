@@ -581,6 +581,33 @@ describe('SecureHttpService', () => {
     });
   });
 
+  // A service builds its own addresses from Host. Without the port, one on
+  // 8000 redirects to port 80, which a caller held to 8000 may not reach (#1293).
+  it.each([
+    ['http://example.com:8000', 'example.com:8000'],
+    ['https://example.com:8443', 'example.com:8443'],
+    ['http://example.com', 'example.com'],
+    ['https://example.com:443', 'example.com'],
+    ['http://[2001:4860:4860::8888]:8000', '[2001:4860:4860::8888]:8000'],
+  ])('sends %s the Host header %s (#1293)', async (origin, host) => {
+    const url = new URL(origin);
+    const dns = new FakeDnsResolver();
+    dns.set(url.hostname, [v4('8.8.8.8')]);
+    let seen: Record<string, string> = {};
+    mockAgent
+      .get(url.origin)
+      .intercept({ path: '/data' })
+      .reply(Http.Ok, (opts) => {
+        seen = opts.headers as Record<string, string>;
+        return { ok: true };
+      });
+    const { service } = buildService({ dns, mockAgent });
+
+    await service.request(`${origin}/data`, { headers: { Host: 'spoofed.example.com' } });
+
+    expect(seen['host']).toBe(host);
+  });
+
   // The first URL was asked for over https, so an answer that moves it to http
   // would put the request, and what comes back, on the wire in the clear (#1331).
   describe('a redirect from https to http (#1331)', () => {
