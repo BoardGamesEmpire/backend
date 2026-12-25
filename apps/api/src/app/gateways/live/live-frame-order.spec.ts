@@ -110,6 +110,36 @@ describe('LiveFrameOrder (#1533)', () => {
     expect(order.isLatest(socket, 'note:b', inFlight)).toBe(true);
   });
 
+  // Spreading the set into Math.min passes each number as an argument, which
+  // overflows the call stack once enough frames are in flight (#1965).
+  it('ends a frame while 200,000 frames are in flight (#1965)', () => {
+    const { arrive, socket } = fakeSocket();
+    order.watch(socket);
+    const arrivals = Array.from({ length: 200_000 }, () =>
+      arrivalOf(arrive(LiveEvents.Subscribe, { topic: 'note:a' })),
+    );
+
+    expect(() => order.release(socket, arrivals[0])).not.toThrow();
+  });
+
+  // Nest hands a handler the arguments as an array once there are two, so a
+  // number keyed on the first could never be ended by its body (#1965).
+  it('numbers a frame only when it carries one argument, with or without an ack (#1965)', () => {
+    let middleware: (frame: Event, next: () => void) => void = () => undefined;
+    order.watch({ use: (fn: typeof middleware) => (middleware = fn) } as unknown as Socket);
+    const single = { topic: 'note:a' };
+    const acked = { topic: 'note:b' };
+    const first = { topic: 'note:c' };
+
+    middleware([LiveEvents.Subscribe, single] as Event, () => undefined);
+    middleware([LiveEvents.Subscribe, acked, () => undefined] as Event, () => undefined);
+    middleware([LiveEvents.Subscribe, first, {}] as Event, () => undefined);
+
+    expect(liveFrameArrivalOf(single)).toBeDefined();
+    expect(liveFrameArrivalOf(acked)).toBeDefined();
+    expect(liveFrameArrivalOf(first)).toBeUndefined();
+  });
+
   it('ignores ending a frame twice, and a body it never numbered (#1533)', () => {
     const { arrive, socket } = fakeSocket();
     order.watch(socket);

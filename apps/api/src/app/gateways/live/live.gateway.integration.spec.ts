@@ -736,11 +736,42 @@ describe('LiveGateway (over a real socket) (#1533)', () => {
           socket.emit(LiveEvents.Unsubscribe, { topic: refusedTopic });
         },
       ],
+      // Nest hands a handler the arguments as an array once there are two,
+      // so the filter never sees the first argument the middleware would
+      // have numbered (#1965).
+      [
+        'a subscribe sent with two arguments',
+        (socket) =>
+          socket.emit(LiveEvents.Subscribe, { correlationId: randomUUID(), topic: noteTopic(OWNER, 'd') }, {}),
+      ],
+      [
+        'an unsubscribe sent with two arguments',
+        (socket) => socket.emit(LiveEvents.Unsubscribe, { topic: noteTopic(OWNER, 'e') }, {}),
+      ],
     ])('ends %s (#1533)', async (_path, send) => {
       const socket = await connectedAs(OWNER);
 
       send(socket);
 
+      await expectEveryFrameEnded(socket);
+    });
+
+    it('ends a subscribe sent with two arguments that the throttle refuses (#1965)', async () => {
+      const socket = await connectedAs(OWNER);
+      const exceptions: WsErrorPayload[] = [];
+      socket.on(WsErrorEvents.Exception, (payload: WsErrorPayload) => exceptions.push(payload));
+
+      // The pipe refuses each, after the throttle has counted it.
+      for (let sent = 0; sent < 2 * MAX_LIVE_TOPICS_PER_SOCKET; sent++) {
+        socket.emit(LiveEvents.Subscribe, { correlationId: randomUUID(), topic: 42 });
+      }
+
+      socket.emit(LiveEvents.Subscribe, { correlationId: randomUUID(), topic: noteTopic(OWNER, 'f') }, {});
+      await until(() => exceptions.length > 2 * MAX_LIVE_TOPICS_PER_SOCKET);
+
+      expect(exceptions.filter(({ statusCode }) => statusCode === 429)).toEqual([
+        expect.objectContaining({ code: 'RATE_LIMITED' }),
+      ]);
       await expectEveryFrameEnded(socket);
     });
   });
