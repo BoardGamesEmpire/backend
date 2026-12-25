@@ -1,12 +1,14 @@
 import { Action, DatabaseService, lockLiveHousehold, Prisma, Quota, QuotaScope, ResourceType } from '@bge/database';
 import { t } from '@bge/i18n';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
+import type { DefaultPaginationQueryDto, PaginatedRows } from '@bge/shared';
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { createHash } from 'node:crypto';
 import { QuotaEvents } from './constants/quota-events.constant';
 import type { QuotaResource } from './constants/quota-resource';
 import { DEFAULT_SCOPE_ID } from './constants/quota-resource';
+import type { ListQuotasQueryDto } from './dto/list-quotas.query.dto';
 import type { QuotaView } from './dto/quota-response.dto';
 import type { SetQuotaDto } from './dto/set-quota.dto';
 import type {
@@ -29,9 +31,8 @@ interface ResolvedTarget {
 
 /**
  * Both quota lists' order. `scopeId` comes last because `(scope, scopeId,
- * resource)` is unique, so the order is total: several users' quotas on one
- * resource, or several members', come back the same way on every call.
- * Prisma adds no tiebreaker of its own to an ordered read with no `take`.
+ * resource)` is unique, so the order is total: no two rows tie, and paging
+ * neither repeats a row nor skips one (#374).
  */
 const QUOTA_ORDER = [
   { scope: 'asc' },
@@ -249,14 +250,22 @@ export class QuotaService {
    * or admin, whose only quota permission is on their household's rows, gets
    * an empty list here rather than every household they administer mixed in
    * with the server's quotas.
+   *
+   * One page of them, with the total for the envelope (#374). `scope` and
+   * `resource` are filters beside the ceiling: they narrow what the request
+   * asks for, not what the actor may see.
    */
-  async getQuotas(): Promise<QuotaView[]> {
-    const quotas = await this.databaseService.quota.findMany({
-      where: this.scopeComposer.compose(ResourceType.Quota, Action.read, { householdId: null }),
-      orderBy: QUOTA_ORDER,
-    });
-
-    return quotas.map(toQuotaView);
+  async getQuotas(query: ListQuotasQueryDto): Promise<PaginatedRows<QuotaView>> {
+    return this.readPage(
+      {
+        AND: [
+          this.scopeComposer.compose(ResourceType.Quota, Action.read, { householdId: null }),
+          ...(query.scope === undefined ? [] : [{ scope: query.scope }]),
+          ...(query.resource === undefined ? [] : [{ resource: query.resource }]),
+        ],
+      },
+      query,
+    );
   }
 
   /**
@@ -276,7 +285,7 @@ export class QuotaService {
    * and a soft delete leaves the household's quota rows in place. The 404 is
    * the guard's own.
    */
-  async getHouseholdQuotas(householdId: string): Promise<QuotaView[]> {
+  async getHouseholdQuotas(householdId: string, query: DefaultPaginationQueryDto): Promise<PaginatedRows<QuotaView>> {
     this.abilityService.assertCurrentActorCan(Action.read, ResourceType.Quota, { householdId });
 
     const live = await this.databaseService.household.count({ where: { id: householdId, deletedAt: null } });
@@ -284,12 +293,27 @@ export class QuotaService {
       throw new NotFoundException(t('errors.household.not_found', { id: householdId }));
     }
 
-    const quotas = await this.databaseService.quota.findMany({
-      where: this.scopeComposer.compose(ResourceType.Quota, Action.read, { householdId }),
-      orderBy: QUOTA_ORDER,
-    });
+    return this.readPage(this.scopeComposer.compose(ResourceType.Quota, Action.read, { householdId }), query);
+  }
 
-    return quotas.map(toQuotaView);
+  /**
+   * One page of `where` and the count of everything it matches, from one
+   * REPEATABLE READ snapshot, so a quota set between the two cannot make
+   * `total` disagree with the rows.
+   */
+  private async readPage(
+    where: Prisma.QuotaWhereInput,
+    query: DefaultPaginationQueryDto,
+  ): Promise<PaginatedRows<QuotaView>> {
+    const [rows, total] = await this.databaseService.$transaction(
+      [
+        this.databaseService.quota.findMany({ where, orderBy: QUOTA_ORDER, skip: query.skip, take: query.pageSize }),
+        this.databaseService.quota.count({ where }),
+      ],
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
+
+    return { rows: rows.map(toQuotaView), total };
   }
 
   async setQuota(

@@ -1,8 +1,26 @@
 import { Action, QuotaScope, ResourceType } from '@bge/database';
 import { t } from '@bge/i18n';
 import { CheckPolicies, PoliciesGuard } from '@bge/permissions';
-import { isQuotaResource, QuotaService, SetQuotaDto, toPublicScopeId } from '@bge/quota';
-import { BadRequestException, Body, Controller, Get, Param, ParseEnumPipe, Patch, UseGuards } from '@nestjs/common';
+import {
+  isQuotaResource,
+  ListQuotasQueryDto,
+  QuotaResponseDto,
+  QuotaService,
+  SetQuotaDto,
+  toPublicScopeId,
+} from '@bge/quota';
+import { paginated, PaginatedResponseDto } from '@bge/shared';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseEnumPipe,
+  Patch,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiResponse, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { Http } from '@status/codes';
 import { from } from 'rxjs';
@@ -29,15 +47,20 @@ export class QuotasController {
       'Every quota that belongs to no household: server quotas, per-user quotas and the default ' +
       'quotas (`scopeId` of `null`). A household\u2019s own and per-member quotas are listed on ' +
       '`GET /households/{householdId}/quotas` instead, so a household owner or admin gets an empty ' +
-      'list here. Not paginated: one row per scope, target and resource.',
+      'list here. `scope` and `resource` each narrow the list to one value. Paginated: `?page=` (1-based) and ' +
+      '`?limit=`, with a `pagination` envelope carrying `total`, `totalPages` and `hasMore`.',
   })
-  @ApiResponse({ status: Http.Ok, description: 'Quotas retrieved' })
+  @ApiResponse({ status: Http.Ok, type: PaginatedResponseDto(QuotaResponseDto, 'quotas') })
+  @ApiResponse({
+    status: Http.BadRequest,
+    description: 'An unknown scope or resource, a page or limit out of range, or an unknown query parameter',
+  })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
   @CheckPolicies((ability) => ability.can(Action.read, ResourceType.Quota))
   @Get()
-  list() {
-    return from(this.quotas.getQuotas()).pipe(map((quotas) => ({ quotas })));
+  list(@Query() query: ListQuotasQueryDto) {
+    return from(this.quotas.getQuotas(query)).pipe(map((page) => paginated('quotas', page, query, ResourceType.Quota)));
   }
 
   @ApiOperation({ summary: 'Create or update a quota (partial — only provided fields change)' })

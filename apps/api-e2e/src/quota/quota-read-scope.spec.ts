@@ -5,6 +5,7 @@ import request from 'supertest';
 import type { Caller } from '../support/api-key';
 import { mintApiKey } from '../support/api-key';
 import { requireBaseUrl } from '../support/e2e-env';
+import { expectErrorEnvelope } from '../support/error-envelope';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
 import { quotasEnvelope } from './quota-wire';
@@ -17,7 +18,8 @@ import { quotasEnvelope } from './quota-wire';
  * administers. It now lists only the quotas that belong to no household:
  * server and user quotas and the default quotas. A household's own and
  * per-member quotas moved to `GET /api/households/:householdId/quotas`, which
- * its owners and admins, staff and the Owner may read.
+ * its owners and admins, staff and the Owner may read. Both are paged, and the
+ * server's list takes filters (#374).
  *
  * The rows are arranged directly: setting a quota is not what is under test,
  * and no route writes a server or user quota for a household admin to see.
@@ -37,7 +39,8 @@ describe('quota read scope', () => {
     await db.close();
   });
 
-  const listServerQuotas = (actor: SessionActor) => request(baseUrl).get('/api/quotas').set(actor.headers);
+  const listServerQuotas = (actor: SessionActor, query: Record<string, string | number> = {}) =>
+    request(baseUrl).get('/api/quotas').query(query).set(actor.headers);
 
   const listHouseholdQuotas = (caller: Caller, householdId: string) =>
     request(baseUrl).get(`/api/households/${householdId}/quotas`).set(caller.headers);
@@ -75,7 +78,7 @@ describe('quota read scope', () => {
 
     const [server, user, memberDefault, own, perMember, others] = await Promise.all([
       quota(QuotaScope.Server, '*', null, 'storage_bytes'),
-      quota(QuotaScope.User, plainUser.user.id, null, 'storage_bytes'),
+      quota(QuotaScope.User, plainUser.user.id, null, 'webhook_subscription_count'),
       quota(QuotaScope.HouseholdMember, '*', null, 'storage_bytes'),
       quota(QuotaScope.Household, household.id, household.id, 'household_member_count'),
       quota(QuotaScope.HouseholdMember, members[0].member.id, household.id, 'storage_bytes'),
@@ -87,6 +90,8 @@ describe('quota read scope', () => {
       household,
       rows: {
         unattached: idsOf([server, user, memberDefault]),
+        user: user.id,
+        storage: idsOf([server, memberDefault]),
         household: idsOf([own, perMember]),
         otherHousehold: others.id,
       },
@@ -96,7 +101,7 @@ describe('quota read scope', () => {
   it("lists a household's owner its household's quotas on the household's route, and none on the server's", async () => {
     const { actors: who, household, rows } = await arrange();
 
-    const own = quotasEnvelope(
+    const { quotas: own } = quotasEnvelope(
       await listHouseholdQuotas(who.householdOwner, household.id).expect(200),
       'GET /api/households/:householdId/quotas as its owner',
     );
@@ -108,7 +113,8 @@ describe('quota read scope', () => {
       await listServerQuotas(who.householdOwner).expect(200),
       'GET /api/quotas as a household owner',
     );
-    expect(server).toEqual([]);
+    expect(server.quotas).toEqual([]);
+    expect(server.pagination.total).toBe(0);
   });
 
   // The member holds no quota permission at all and is refused at the route's
@@ -130,12 +136,15 @@ describe('quota read scope', () => {
     // from the list being open to everyone.
     await listServerQuotas(who.plainUser).expect(403);
 
-    const server = quotasEnvelope(await listServerQuotas(who.admin).expect(200), 'GET /api/quotas as Admin');
+    const { quotas: server } = quotasEnvelope(
+      await listServerQuotas(who.admin).expect(200),
+      'GET /api/quotas as Admin',
+    );
     expect(idsOf(server)).toEqual(rows.unattached);
 
     // Admin's ceiling admits every quota, the other household's included, so
     // the household's route is what narrows it to the one household.
-    const own = quotasEnvelope(
+    const { quotas: own } = quotasEnvelope(
       await listHouseholdQuotas(who.admin, household.id).expect(200),
       'GET /api/households/:householdId/quotas as Admin',
     );
@@ -155,7 +164,7 @@ describe('quota read scope', () => {
     });
 
     // The control: the key reads the household's quotas while it is live.
-    const live = quotasEnvelope(
+    const { quotas: live } = quotasEnvelope(
       await listHouseholdQuotas(key, household.id).expect(200),
       'GET /api/households/:householdId/quotas with a quota-scoped key',
     );
@@ -164,5 +173,90 @@ describe('quota read scope', () => {
     await db.client.household.update({ where: { id: household.id }, data: { deletedAt: new Date() } });
 
     await listHouseholdQuotas(key, household.id).expect(404);
+  });
+
+  describe('paging and filters (#374)', () => {
+    it('pages the server list, reaching every quota once', async () => {
+      const { actors: who, rows } = await arrange();
+
+      const first = quotasEnvelope(
+        await listServerQuotas(who.admin, { limit: 2 }).expect(200),
+        'GET /api/quotas?limit=2 as Admin',
+      );
+      const second = quotasEnvelope(
+        await listServerQuotas(who.admin, { limit: 2, page: 2 }).expect(200),
+        'GET /api/quotas?limit=2&page=2 as Admin',
+      );
+
+      expect(first.pagination).toEqual({ page: 1, limit: 2, total: 3, totalPages: 2, hasMore: true });
+      expect(second.pagination).toEqual({ page: 2, limit: 2, total: 3, totalPages: 2, hasMore: false });
+      expect(idsOf([...first.quotas, ...second.quotas])).toEqual(rows.unattached);
+
+      const past = quotasEnvelope(
+        await listServerQuotas(who.admin, { limit: 2, page: 3 }).expect(200),
+        'GET /api/quotas?limit=2&page=3 as Admin, past the final page',
+      );
+      expect(past.quotas).toEqual([]);
+      expect(past.pagination).toEqual({ page: 3, limit: 2, total: 3, totalPages: 2, hasMore: false });
+    });
+
+    it("pages a household's list", async () => {
+      const { actors: who, household, rows } = await arrange();
+      const page = async (number: number) =>
+        quotasEnvelope(
+          await listHouseholdQuotas(who.householdOwner, household.id).query({ limit: 1, page: number }).expect(200),
+          `GET /api/households/:householdId/quotas?limit=1&page=${number} as its owner`,
+        );
+
+      const [first, second] = [await page(1), await page(2)];
+
+      expect(first.pagination).toEqual({ page: 1, limit: 1, total: 2, totalPages: 2, hasMore: true });
+      expect(second.pagination.hasMore).toBe(false);
+      expect(idsOf([...first.quotas, ...second.quotas])).toEqual(rows.household);
+    });
+
+    it('filters the server list by scope and by resource, and counts only what matches', async () => {
+      const { actors: who, rows } = await arrange();
+      const filtered = async (query: Record<string, string>) => {
+        const { quotas, pagination } = quotasEnvelope(
+          await listServerQuotas(who.admin, query).expect(200),
+          `GET /api/quotas?${new URLSearchParams(query)} as Admin`,
+        );
+        expect(pagination.total).toBe(quotas.length);
+
+        return idsOf(quotas);
+      };
+
+      await expect(filtered({ scope: QuotaScope.User })).resolves.toEqual([rows.user]);
+      await expect(filtered({ resource: 'storage_bytes' })).resolves.toEqual(rows.storage);
+      // Each filter alone matches something here, so an empty answer means
+      // both were applied.
+      await expect(filtered({ scope: QuotaScope.User, resource: 'storage_bytes' })).resolves.toEqual([]);
+    });
+
+    // Each refusal is read, not only its status: a 400 alone would not say
+    // which parameter was refused, or that the message was translated.
+    it.each([
+      ['an unknown scope', { scope: 'Nope' }, /^scope must be one of the following values: .*HouseholdMember/],
+      ['an unknown resource', { resource: 'nope' }, /^resource must be one of the following values: .*storage_bytes/],
+      ['a limit below 1', { limit: 0 }, /^limit must be a positive number$/],
+      ['a page below 1', { page: 0 }, /^page must not be less than 1$/],
+    ])('refuses %s on the server list, naming it', async (_name, query, message) => {
+      const refused = await listServerQuotas(await actors.admin(), query);
+
+      expectErrorEnvelope(refused, { status: 400, code: null });
+      expect(refused.body.message).toEqual([expect.stringMatching(message)]);
+    });
+
+    it("refuses a filter on a household's list, which takes none", async () => {
+      const { actors: who, household } = await arrange();
+
+      const refused = await listHouseholdQuotas(who.householdOwner, household.id).query({
+        scope: QuotaScope.Household,
+      });
+
+      expectErrorEnvelope(refused, { status: 400, code: null });
+      expect(refused.body.message).toEqual([expect.stringMatching(/\bscope\b/)]);
+    });
   });
 });
