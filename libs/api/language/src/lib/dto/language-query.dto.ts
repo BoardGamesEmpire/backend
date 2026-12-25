@@ -4,10 +4,10 @@ import { ApiPropertyOptional } from '@nestjs/swagger';
 import { IsBoolean, IsOptional, IsString, MaxLength } from 'class-validator';
 
 /**
- * Longest `name` filter the language list takes. The route is anonymous and
- * its response is cached under the request URL, so an unbounded filter would
- * let any caller grow the cache keys without limit (#1976). It is well past
- * the longest language name, so no filter a person would type is refused.
+ * Longest `name` filter the language list takes. The route is anonymous, so
+ * the text any caller can have matched against every language is bounded
+ * (#1976). It is well past the longest language name, so no filter a person
+ * would type is refused.
  */
 export const LANGUAGE_NAME_FILTER_MAX_LENGTH = 100;
 

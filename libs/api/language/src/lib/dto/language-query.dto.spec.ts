@@ -67,8 +67,8 @@ describe('LanguageQueryDto', () => {
       expect(errors.filter((e) => e.property === 'name')).toHaveLength(0);
     });
 
-    // The route is anonymous and its response is cached under the request URL,
-    // so an unbounded filter would let any caller grow the cache keys (#1976).
+    // The route is anonymous, so the text any caller can have matched against
+    // every language is bounded (#1976).
     it('accepts a filter of the maximum length and refuses a longer one with the maxLength key', async () => {
       const atLimit = await validate(toDto({ name: 'a'.repeat(LANGUAGE_NAME_FILTER_MAX_LENGTH) }));
       expect(atLimit.filter((e) => e.property === 'name')).toHaveLength(0);

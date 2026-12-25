@@ -1,5 +1,6 @@
 import { PERMISSIONS_CACHE_NAMESPACE } from '@bge/permissions';
 import { cacheStoreKey, SCAN_PAGE } from '@bge/redis';
+import { createHash } from 'node:crypto';
 import { connectToHarnessRedis, requireDisposableRedis } from './redis-reset';
 
 /**
@@ -24,11 +25,11 @@ export function permissionsCacheKey(logicalKey: string): string {
 /**
  * The logical key the api's response cache writes for a request, laid out as
  * `UserAwareCacheInterceptor` lays it out: the caller's namespace (`anon`,
- * `user:<id>` or `apikey:<id>`), the request locale, then the URL. Spelled out
- * for the reason {@link API_CACHE_NAMESPACE} is.
+ * `user:<id>` or `apikey:<id>`), the request locale, then the URL's SHA-256
+ * digest (#1976). Spelled out for the reason {@link API_CACHE_NAMESPACE} is.
  */
 export function responseCacheKey(namespace: string, url: string, locale = 'en'): string {
-  return `${namespace}:${locale}:${url}`;
+  return `${namespace}:${locale}:${createHash('sha256').update(url).digest('hex')}`;
 }
 
 /** Whether the api's cache holds `logicalKey` right now. An exception for the reason {@link storeHas} gives. */

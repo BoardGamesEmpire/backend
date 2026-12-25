@@ -5,6 +5,7 @@ import { CACHE_RESPONSE_KEY } from '@bge/shared';
 import { CACHE_MANAGER, CacheInterceptor } from '@nestjs/cache-manager';
 import { ExecutionContext, Inject, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { createHash } from 'node:crypto';
 
 /**
  * Response cache keyed per caller and request locale.
@@ -27,6 +28,11 @@ import { Reflector } from '@nestjs/core';
  * another. An unresolved locale is keyed as {@link FALLBACK_LOCALE}, the locale
  * such a body renders in.
  *
+ * The URL is in the key as its SHA-256 digest, so a key's length doesn't grow
+ * with the URL's (#1976). A caller chooses the URL, and one that passes
+ * validation can still be of any length: leading zeros in a number and empty
+ * parameters both do. The caller and the locale stay readable.
+ *
  * Only a route marked `@CacheResponse()` is cached, and every other route
  * reaches its handler (#530). A hit skips the service, and with it the row
  * checks behind each type-level guard, so caching by default made each new
@@ -47,8 +53,9 @@ export class UserAwareCacheInterceptor extends CacheInterceptor {
       return undefined;
     }
 
-    const key = super.trackBy(context);
-    if (!key) {
+    // The stock method's type allows a promise, which it never returns.
+    const url = super.trackBy(context);
+    if (typeof url !== 'string' || url === '') {
       return undefined;
     }
 
@@ -58,7 +65,9 @@ export class UserAwareCacheInterceptor extends CacheInterceptor {
     }
 
     const locale = this.auditContext.getLocale() ?? FALLBACK_LOCALE;
-    return `${caller}:${locale}:${key}`;
+    const digest = createHash('sha256').update(url).digest('hex');
+
+    return `${caller}:${locale}:${digest}`;
   }
 }
 

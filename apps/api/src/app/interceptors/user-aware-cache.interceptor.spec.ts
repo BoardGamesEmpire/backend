@@ -3,6 +3,7 @@ import { FALLBACK_LOCALE } from '@bge/i18n';
 import { CACHE_RESPONSE_KEY, CacheResponse } from '@bge/shared';
 import type { ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { createHash } from 'node:crypto';
 import { UserAwareCacheInterceptor } from './user-aware-cache.interceptor';
 
 // A controller with one route that opts in and one that doesn't. The marker
@@ -29,6 +30,9 @@ const httpContext = (method: string, url: string, handler = HandlerHost.prototyp
     switchToHttp: () => ({ getRequest: () => request }),
   } as unknown as ExecutionContext;
 };
+
+/** The digest a key holds in place of the request's URL (#1976). */
+const digestOf = (url: string): string => createHash('sha256').update(url).digest('hex');
 
 describe('UserAwareCacheInterceptor', () => {
   let interceptor: UserAwareCacheInterceptor;
@@ -69,7 +73,7 @@ describe('UserAwareCacheInterceptor', () => {
   it('namespaces the cache key by the authenticated user and the request locale', () => {
     actor = user('user-1');
 
-    expect(trackBy(httpContext('GET', '/api/foo'))).toBe('user:user-1:en:/api/foo');
+    expect(trackBy(httpContext('GET', '/api/foo'))).toBe(`user:user-1:en:${digestOf('/api/foo')}`);
   });
 
   it('gives distinct users distinct keys for the same URL', () => {
@@ -84,7 +88,7 @@ describe('UserAwareCacheInterceptor', () => {
   it("namespaces an anonymous guest's key by its own user id", () => {
     actor = { kind: 'anonymous', userId: 'guest-1' };
 
-    expect(trackBy(httpContext('GET', '/api/foo'))).toBe('user:guest-1:en:/api/foo');
+    expect(trackBy(httpContext('GET', '/api/foo'))).toBe(`user:guest-1:en:${digestOf('/api/foo')}`);
   });
 
   // #529: a key's ability is narrower than its owner's, so a body one of them
@@ -95,7 +99,7 @@ describe('UserAwareCacheInterceptor', () => {
     actor = user('user-1');
     const viaSession = trackBy(httpContext('GET', '/api/foo'));
 
-    expect(viaKey).toBe('apikey:key-1:en:/api/foo');
+    expect(viaKey).toBe(`apikey:key-1:en:${digestOf('/api/foo')}`);
     expect(viaKey).not.toBe(viaSession);
   });
 
@@ -109,7 +113,7 @@ describe('UserAwareCacheInterceptor', () => {
   });
 
   it('uses a shared anon namespace for unauthenticated requests', () => {
-    expect(trackBy(httpContext('GET', '/api/languages'))).toBe('anon:en:/api/languages');
+    expect(trackBy(httpContext('GET', '/api/languages'))).toBe(`anon:en:${digestOf('/api/languages')}`);
   });
 
   it.each<Actor>([
@@ -121,6 +125,26 @@ describe('UserAwareCacheInterceptor', () => {
     expect(trackBy(httpContext('GET', '/api/foo'))).toBeUndefined();
   });
 
+  // An anonymous caller chooses the URL, and validation doesn't bound its
+  // length: leading zeros in `limit` or a run of bare `&` still pass (#1976).
+  it.each([
+    ['a long value', `/api/languages?limit=${'0'.repeat(8000)}5`],
+    ['bare separators', `/api/languages?${'&'.repeat(8000)}`],
+  ])('keeps the key as short for a URL grown by %s as for a short one (#1976)', (_label, url) => {
+    const short = trackBy(httpContext('GET', '/api/languages'));
+    const long = trackBy(httpContext('GET', url));
+
+    expect(long).toHaveLength(String(short).length);
+    expect(long).toMatch(/^anon:en:/);
+  });
+
+  it('gives distinct URLs distinct keys (#1976)', () => {
+    const first = trackBy(httpContext('GET', '/api/languages?page=1'));
+    const second = trackBy(httpContext('GET', '/api/languages?page=2'));
+
+    expect(first).not.toBe(second);
+  });
+
   // #358: a body rendered in one language must not be served to a request
   // resolved to another, which a key without the locale would do.
   it('gives the same user distinct keys for the same URL in different locales', () => {
@@ -129,21 +153,21 @@ describe('UserAwareCacheInterceptor', () => {
     locale = 'fr';
     const french = trackBy(httpContext('GET', '/api/foo'));
 
-    expect(french).toBe('user:user-1:fr:/api/foo');
+    expect(french).toBe(`user:user-1:fr:${digestOf('/api/foo')}`);
     expect(french).not.toBe(english);
   });
 
   it('keeps anonymous requests in different locales apart', () => {
     locale = 'fr';
 
-    expect(trackBy(httpContext('GET', '/api/languages'))).toBe('anon:fr:/api/languages');
+    expect(trackBy(httpContext('GET', '/api/languages'))).toBe(`anon:fr:${digestOf('/api/languages')}`);
   });
 
   it('keys an unresolved locale as the fallback locale, which is what the body renders in', () => {
     actor = user('user-1');
     locale = null;
 
-    expect(trackBy(httpContext('GET', '/api/foo'))).toBe(`user:user-1:${FALLBACK_LOCALE}:/api/foo`);
+    expect(trackBy(httpContext('GET', '/api/foo'))).toBe(`user:user-1:${FALLBACK_LOCALE}:${digestOf('/api/foo')}`);
   });
 
   it('does not cache non-GET requests (stock behavior preserved)', () => {
