@@ -265,6 +265,8 @@ describe('PluginArtifactReceiver (#1094)', () => {
     catalog = { resolveRelease: jest.fn() };
     db = createMockDatabaseService();
     db.plugin.findUnique.mockResolvedValue(null);
+    // Placement runs in a transaction of its own, under the checksum's lock (#1180).
+    db.$transaction.mockImplementation((cb) => cb(db));
 
     receiver = new PluginArtifactReceiver(
       http,
@@ -784,6 +786,16 @@ describe('PluginArtifactReceiver (#1094)', () => {
       expect(await readdir(join(root, 'demo-sink'))).toEqual([sha256]);
       expect(await incoming()).toEqual([]);
       expect(store.recordReceived).toHaveBeenCalledTimes(2);
+    });
+
+    it('a re-post of an artifact already present leaves nothing in .incoming (#1180)', async () => {
+      await receiver.receiveUpload({ ...(await uploaded()), expectedSha256: sha256, actorId: ADMIN });
+      await receiver.receiveUpload({ ...(await uploaded()), expectedSha256: sha256, actorId: ADMIN });
+
+      expect(await readdir(join(root, 'demo-sink'))).toEqual([sha256]);
+      expect(await incoming()).toEqual([]);
+      // Each placement took the lock.
+      expect(db.$executeRaw).toHaveBeenCalledTimes(2);
     });
 
     it('an archive the rules refuse keeps nothing and writes no row (#1094)', async () => {
